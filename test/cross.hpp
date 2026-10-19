@@ -3454,8 +3454,8 @@ std::size_t levenshtein_reference_(symbols_type_ const &first, symbols_type_ con
 inline bool levenshtein_rune_prefix_(char const *bytes, std::size_t length) {
     unsigned char const continuations[] = {0x80, 0x90, 0xA0, 0xBF};
     for (std::size_t completion = 0; completion != 64; ++completion) {
-        char padded[4];
-        for (std::size_t index = 0; index != 4; ++index)
+        char padded[4] = {bytes[0]};
+        for (std::size_t index = 1; index != 4; ++index)
             padded[index] = index < length ? bytes[index]
                                            : static_cast<char>(continuations[(completion >> (2 * (index - 1))) & 3]);
         sz_rune_t rune;
