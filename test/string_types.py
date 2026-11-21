@@ -694,6 +694,50 @@ def test_translation_out_buffers():
     assert sz.translate("abc", {}, out=None) == "abc"
 
 
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+@pytest.mark.parametrize("shape", [(5, 7), (4, 150, 3), (3, 1, 3)])
+def test_translation_writes_packed_rows_without_touching_padding(shape, capabilities, np_rng):
+    """`translate(out=...)` maps a read-only crop into a crop of another row stride, sparing the padding."""
+    height, width, *channels = shape
+    image = np_rng.integers(0, 256, (height, width + 13, *channels), dtype=np.uint8)
+    canvas = np_rng.integers(0, 256, (height, width + 29, *channels), dtype=np.uint8)
+    table = np_rng.permutation(256).astype(np.uint8)
+    source, target = image[:, 5 : 5 + width], canvas[:, 11 : 11 + width]
+    expected = canvas.copy()
+    expected[:, 11 : 11 + width] = table[source]
+    readonly = memoryview(source).toreadonly()
+    assert sz.translate(readonly, table.tobytes(), out=target, capabilities=capabilities) is target
+    np.testing.assert_array_equal(canvas, expected)
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+def test_translation_strided_rows_allow_exact_alias_and_reject_overlap():
+    """Permit exact layout aliases and reject shifted overlapping views before writing."""
+    storage = np.arange(32, dtype=np.uint8).reshape(4, 8)
+    original = storage.copy()
+    view = memoryview(storage[:, 1:6])
+    table = bytes(reversed(range(256)))
+    with pytest.raises(ValueError, match="overlap"):
+        sz.translate(view, table, out=memoryview(storage[:, 2:7]))
+    np.testing.assert_array_equal(storage, original)
+    assert sz.translate(view, table, out=view) is view
+    original[:, 1:6] = 255 - original[:, 1:6]
+    np.testing.assert_array_equal(storage, original)
+
+
+@pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
+def test_translation_strided_rows_reject_unsupported_layouts():
+    """Reject reversed rows, gaps within rows, and mismatched views."""
+    storage = np.zeros((4, 12), dtype=np.uint8)
+    table = bytes(range(256))
+    target = memoryview(np.empty((4, 6), dtype=np.uint8))
+    for source in (storage[::-1, :6], storage[:, ::2]):
+        with pytest.raises(BufferError):
+            sz.translate(memoryview(source), table, out=target)
+    with pytest.raises(ValueError, match="matching shapes"):
+        sz.translate(memoryview(storage[:, :5]), table, out=target)
+
+
 def test_translation_out_errors():
     """`translate(out=...)` rejects read-only, strided, wide, short, and in-place outputs before writing."""
     source = bytearray(b"abc")
