@@ -113,15 +113,23 @@ static sz_u32_t const sz_regex_none_simt_k = 0xFFFFFFFFu;
 /** The bit marking a walk's id as a group of paused walks rather than a link. */
 static sz_u32_t const sz_regex_group_simt_k = 0x80000000u;
 
+/** The link of a candidate whose PikeVM end walk waits for another pass, its end holding the fold
+ *  byte to walk from. */
+static sz_u32_t const sz_regex_ends_pike_waiting_simt_k = 0xFFFFFFFEu;
+
 /** The round's counters, as indices: links listed, groups opened, walks handed to warps, walks
- *  paused at the window's end, and the flag a walk that cannot pause sets where it would read the
- *  lookaround table past it. */
+ *  paused at the window's end, the flag a walk that cannot pause sets where it would read the
+ *  lookaround table past it, folded retries paused at the window's end, captures or PikeVM end
+ *  walks running on past it or waiting for another pass, and PikeVM end walks parked. */
 enum {
     sz_regex_links_counter_simt_k = 0,
     sz_regex_groups_counter_simt_k = 1,
     sz_regex_handed_counter_simt_k = 2,
     sz_regex_paused_counter_simt_k = 3,
     sz_regex_refused_counter_simt_k = 4,
+    sz_regex_retry_paused_counter_simt_k = 5,
+    sz_regex_captures_paused_counter_simt_k = 6,
+    sz_regex_ends_pike_parked_counter_simt_k = 7,
 };
 
 /** What a walk in some state at a checkpoint ends with: a link to follow, and the match
@@ -146,6 +154,16 @@ typedef struct sz_regex_continuation_simt_t {
     sz_u32_t link, state;
     sz_u64_t slot;
 } sz_regex_continuation_simt_t;
+
+/** A folded retry paused at the end of the lookaround table's window: the candidate it settles,
+ *  the end-finding state, the accepted pattern so far or none, the fold byte of the candidate's
+ *  unit it started at, the end of that accept, and the slot it resumes from. A zero state marks a
+ *  walk that ended, and a zero cursor a free record. */
+typedef struct sz_regex_retry_simt_t {
+    sz_u32_t item, state;
+    sz_u32_t pattern, cursor;
+    sz_u64_t last_end, slot;
+} sz_regex_retry_simt_t;
 
 /** The states the start-finding walk may hold at a chunk's right edge when priming did not
  *  collapse, and the state each would leave the chunk in. */
@@ -244,6 +262,9 @@ typedef struct sz_regex_round_simt_t {
     sz_u32_t flow, members, negated, body, body_states;
     sz_u64_t body_reach[sz_regex_body_states_simt_k / 64];
     sz_u32_t groups_begin, groups_capacity, scans;
+    sz_size_t retry_begin, retry_end;
+    sz_size_t captures_width, captures_chunks, captures_entries, captures_window;
+    sz_size_t ends_pike_pass, ends_pike_records, ends_pike_leaders;
 } sz_regex_round_simt_t;
 
 /** One automaton's transitions as a walk reads them: the class map, the first column of each block
@@ -282,6 +303,26 @@ STRINGZILLA_INLINE sz_size_t sz_regex_images_bytes_simt_(sz_regex_engine_t const
     return sz_size_divide_round_up(bytes, 16) * 16;
 }
 
+/** Chunks a segment spans on a device keeping @p resident threads: the most a power of two holds,
+ *  and a block's worth at least. */
+STRINGZILLA_INLINE sz_size_t sz_regex_segment_chunks_simt_(sz_size_t resident) {
+    return (sz_size_t)1 << sz_size_log2i_nonzero(sz_max_of_two(resident, (sz_size_t)sz_regex_threads_per_block_simt_k));
+}
+
+/** The most NFA threads a captures chunk may enter in: the range links any one byte value takes,
+ *  as the chunks enumerate them, at least one. */
+STRINGZILLA_INLINE sz_size_t sz_regex_captures_entries_simt_(sz_regex_engine_t const *engine) {
+    sz_size_t counts[257] = {0}, running = 0, most = 1, byte;
+    sz_u32_t state, link;
+    for (state = 0; state != engine->nfa_states_count; ++state) {
+        if (engine->nfa_states[state].kind != sz_regex_nfa_ranges_k) continue;
+        for (link = engine->nfa_states[state].first_link; link != sz_regex_none_k; link = engine->nfa_links[link].next)
+            ++counts[engine->nfa_links[link].low], --counts[engine->nfa_links[link].high + 1];
+    }
+    for (byte = 0; byte != 256; ++byte) running += counts[byte], most = sz_max_of_two(most, running);
+    return most;
+}
+
 /** Where a run of chunks leaves the start-finding walk, and whether a match starts inside it, for
  *  each state it may enter with: a priming frontier and each state's exit, or, with no entries,
  *  the one exit whatever the entry, a bit of @c founds per entry. */
@@ -312,6 +353,7 @@ typedef struct sz_regex_pike_simt_t {
     sz_size_t *dense_slots, *entered_slots, *current, *matched, *frames;
     sz_size_t count, entered_count, slots_count, end, first;
     sz_regex_looks_simt_t const *looks;
+    sz_size_t const *parked;
     sz_u32_t pattern;
     sz_bool_t found;
 } sz_regex_pike_simt_t;
@@ -999,53 +1041,51 @@ STRINGZILLA_DEVICE sz_u32_t sz_regex_prime_folded_simt_(sz_regex_engine_t const 
 }
 
 /**
- *  @brief Walks the end-finding automaton over folded bytes from @p offset bytes into the folds of
- *      the unit at @p start until it dies, as @c sz_regex_walk_end_folded_ does without
- *      checkpoints, raising the refusal rather than reading the lookaround table past its window.
- *  @return Whether a match ends there, an empty one counting only at the unit's own start.
+ *  @brief Walks the end-finding automaton over folded bytes from the state @p walk holds at its
+ *      slot, @p byte bytes into the folds of the unit there, until it dies, as
+ *      @c sz_regex_walk_end_folded_ does without checkpoints, an accept before the first byte
+ *      counting only at the unit's own start.
+ *  @return Whether the walk parked at a unit boundary, at or past @p handover or where it would
+ *      read the lookaround table past its window, @p walk keeping its state, accept and slot; else
+ *      @p walk takes a zero state and its match.
  */
 STRINGZILLA_DEVICE sz_bool_t sz_regex_walk_folded_simt_(sz_regex_engine_t const *engine,
                                                         sz_regex_table_simt_t const *table,
-                                                        sz_regex_haystack_simt_t const *haystack, sz_size_t start,
-                                                        sz_size_t offset, sz_size_t *end, sz_u32_t *pattern) {
+                                                        sz_regex_haystack_simt_t const *haystack, sz_size_t byte,
+                                                        sz_size_t handover, sz_regex_retry_simt_t *walk) {
     sz_u32_t const accepts = engine->forward_accepts_begin;
     sz_u8_t const *const text = haystack->text;
     sz_size_t const length = haystack->length;
     sz_utf8_folded_image_t image;
-    sz_size_t position = start, unit_end = start, byte = offset, kind = 0, consumed = 0, last_consumed = 0;
-    sz_size_t last_end = STRINGZILLA_SIZE_MAX;
-    sz_u32_t state, last = 0;
-    if (start != length) unit_end = sz_regex_unit_after_simt_(sz_true_k, text, length, start, &image);
-    if (offset) kind = sz_regex_byte_kind_(sz_regex_image_byte_simt_(&image, (sz_u32_t)offset - 1));
-    else if (start) {
-        sz_utf8_folded_image_t previous;
-        sz_regex_unit_before_simt_(sz_true_k, text, start, &previous);
-        kind = sz_regex_byte_kind_(sz_regex_image_byte_simt_(&previous, previous.length - 1u));
-    }
-    state = engine->forward_starts[kind];
+    sz_size_t position = walk->slot - haystack->first, unit_end = position;
+    sz_bool_t skipping = (sz_bool_t)(byte != 0);
+    sz_u32_t state = walk->state, last = 0;
+    if (position != length) unit_end = sz_regex_unit_after_simt_(sz_true_k, text, length, position, &image);
     while (state != 0) {
         sz_u32_t block = 0;
-        if (byte == 0 && sz_regex_past_simt_(table->looks, haystack->first + position)) {
-            *table->looks->refused = 1;
-            return sz_false_k;
+        if (byte == 0 && (position >= handover || sz_regex_past_simt_(table->looks, haystack->first + position))) {
+            if (last) walk->pattern = sz_regex_pattern_simt_(engine, last);
+            walk->state = state, walk->slot = haystack->first + position;
+            return sz_true_k;
         }
         if (byte == 0) block = sz_regex_block_at_simt_(table, haystack->first + position);
         if (position == length) {
             if ((state = sz_regex_move_simt_(table, state, block + table->edge_column)) >= accepts)
-                last = state, last_end = length, last_consumed = consumed;
+                last = state, walk->last_end = haystack->first + length;
             break;
         }
         state = sz_regex_move_simt_(table, state,
                                     block + table->classes[sz_regex_image_byte_simt_(&image, (sz_u32_t)byte)]);
-        if (state >= accepts) last = state, last_end = byte ? unit_end : position, last_consumed = consumed;
-        ++consumed;
+        if (state >= accepts && !skipping)
+            last = state, walk->last_end = haystack->first + (byte ? unit_end : position);
+        skipping = sz_false_k;
         if (++byte != image.length) continue;
         position = unit_end, byte = 0;
         if (position != length) unit_end = sz_regex_unit_after_simt_(sz_true_k, text, length, position, &image);
     }
-    if (last_end == STRINGZILLA_SIZE_MAX || (offset && !last_consumed)) return sz_false_k;
-    *end = last_end, *pattern = sz_regex_pattern_simt_(engine, last);
-    return sz_true_k;
+    if (last) walk->pattern = sz_regex_pattern_simt_(engine, last);
+    walk->state = 0;
+    return sz_false_k;
 }
 
 /** The unit class of folded @p rune, zero if malformed, as @c sz_regex_rune_class_ finds it. */
@@ -1191,6 +1231,7 @@ STRINGZILLA_DEVICE sz_regex_pike_simt_t sz_regex_pike_carve_simt_(sz_regex_round
     pike.entered = pike.sparse + states;
     pike.count = 0, pike.entered_count = 0, pike.slots_count = slots_count, pike.end = 0, pike.first = 0;
     pike.looks = &round->looks, pike.pattern = 0, pike.found = sz_false_k;
+    pike.parked = (sz_size_t const *)round->checkpoints;
     return pike;
 }
 
@@ -1299,6 +1340,60 @@ STRINGZILLA_DEVICE sz_bool_t sz_regex_pike_step_simt_(sz_regex_engine_t const *e
     return (sz_bool_t)(pike->entered_count != 0);
 }
 
+/** The folded byte, or the byte, before @p offset bytes into the folds of the unit at @p start, the
+ *  end of input at the haystack's start, as @c sz_regex_captures_before_metal_ reads it. */
+STRINGZILLA_DEVICE sz_u32_t sz_regex_captures_before_simt_(sz_bool_t folded, sz_u8_t const *text, sz_size_t length,
+                                                           sz_size_t start, sz_size_t offset) {
+    sz_utf8_folded_image_t image;
+    if (offset) {
+        sz_regex_unit_after_simt_(folded, text, length, start, &image);
+        return sz_regex_image_byte_simt_(&image, (sz_u32_t)offset - 1);
+    }
+    if (!start) return sz_regex_end_of_input_k;
+    sz_regex_unit_before_simt_(folded, text, start, &image);
+    return sz_regex_image_byte_simt_(&image, image.length - 1u);
+}
+
+/**
+ *  @brief Steps the PikeVM's entered threads from unit boundary @p position, @p byte bytes into the
+ *      folds of its unit after @p before, as @c sz_regex_captures_walk_metal_ does: short of the
+ *      unit boundary @p stop, and after the first step at the unit boundary @p bound.
+ *  @return Whether a step matched, @p last_step taking the last that did and @p pike its
+ *      match; none where the walk would read the lookaround table past its window, which
+ *      raises the refusal.
+ */
+STRINGZILLA_DEVICE sz_bool_t sz_regex_captures_walk_simt_(sz_regex_engine_t const *engine, sz_regex_pike_simt_t *pike,
+                                                          sz_u8_t const *text, sz_size_t length, sz_size_t position,
+                                                          sz_size_t byte, sz_u32_t before, sz_size_t stop,
+                                                          sz_size_t bound, sz_size_t *last_step) {
+    sz_bool_t const folded = (sz_bool_t)(engine->case_sensitivity != sz_cased_k);
+    sz_utf8_folded_image_t image;
+    sz_size_t unit_end = position, step;
+    sz_bool_t matched = sz_false_k;
+    image.length = 1;
+    if (position != length) unit_end = sz_regex_unit_after_simt_(folded, text, length, position, &image);
+    for (step = 0;; ++step) {
+        sz_u32_t const after = position == length ? (sz_u32_t)sz_regex_end_of_input_k
+                                                  : sz_regex_image_byte_simt_(&image, (sz_u32_t)byte);
+        sz_u32_t held;
+        sz_bool_t alive;
+        if (byte == 0 && position == stop) break;
+        if (byte == 0 && sz_regex_past_simt_(pike->looks, pike->first + position)) {
+            *pike->looks->refused = 1;
+            return sz_false_k;
+        }
+        held = byte ? 0 : sz_regex_looks_at_simt_(pike->looks, pike->first + position);
+        alive = sz_regex_pike_step_simt_(engine, pike, before, after, held, position, byte ? unit_end : position);
+        if (pike->found) matched = sz_true_k, *last_step = step;
+        if (!alive || (position == bound && byte == 0)) break;
+        before = after;
+        if (++byte != image.length) continue;
+        position = unit_end, byte = 0;
+        if (position != length) unit_end = sz_regex_unit_after_simt_(folded, text, length, position, &image);
+    }
+    return matched;
+}
+
 /**
  *  @brief Runs the PikeVM from the NFA state @p entry at @p offset bytes into the unit at @p start,
  *      until its threads die or it passes the unit boundary @p bound, as @c sz_regex_walk_pike_
@@ -1310,39 +1405,14 @@ STRINGZILLA_DEVICE sz_bool_t sz_regex_walk_pike_simt_(sz_regex_engine_t const *e
                                                       sz_size_t offset, sz_u32_t entry, sz_size_t bound, sz_size_t *end,
                                                       sz_u32_t *pattern) {
     sz_bool_t const folded = (sz_bool_t)(engine->case_sensitivity != sz_cased_k);
-    sz_utf8_folded_image_t image;
-    sz_size_t position = start, unit_end = start, byte = offset, last_step = 0, step, index;
-    sz_bool_t matched = sz_false_k;
-    sz_u32_t before = sz_regex_end_of_input_k;
-    image.length = 1;
-    if (start != length) unit_end = sz_regex_unit_after_simt_(folded, text, length, start, &image);
-    if (offset) before = sz_regex_image_byte_simt_(&image, (sz_u32_t)offset - 1);
-    else if (start) {
-        sz_utf8_folded_image_t previous;
-        sz_regex_unit_before_simt_(folded, text, start, &previous);
-        before = sz_regex_image_byte_simt_(&previous, previous.length - 1u);
-    }
+    sz_u32_t const before = sz_regex_captures_before_simt_(folded, text, length, start, offset);
+    sz_size_t last_step = 0, index;
+    sz_bool_t matched;
     pike->entered[0] = entry, pike->entered_count = 1;
     for (index = 0; index != pike->slots_count; ++index)
         pike->entered_slots[index] = STRINGZILLA_SIZE_MAX, pike->matched[index] = STRINGZILLA_SIZE_MAX;
-    for (step = 0;; ++step) {
-        sz_u32_t const after = position == length ? (sz_u32_t)sz_regex_end_of_input_k
-                                                  : sz_regex_image_byte_simt_(&image, (sz_u32_t)byte);
-        sz_u32_t held;
-        sz_bool_t alive;
-        if (byte == 0 && sz_regex_past_simt_(pike->looks, pike->first + position)) {
-            *pike->looks->refused = 1;
-            return sz_false_k;
-        }
-        held = byte ? 0 : sz_regex_looks_at_simt_(pike->looks, pike->first + position);
-        alive = sz_regex_pike_step_simt_(engine, pike, before, after, held, position, byte ? unit_end : position);
-        if (pike->found) matched = sz_true_k, last_step = step;
-        if (!alive || (position == bound && byte == 0)) break;
-        before = after;
-        if (++byte != image.length) continue;
-        position = unit_end, byte = 0;
-        if (position != length) unit_end = sz_regex_unit_after_simt_(folded, text, length, position, &image);
-    }
+    matched = sz_regex_captures_walk_simt_(engine, pike, text, length, start, offset, before, STRINGZILLA_SIZE_MAX,
+                                           bound, &last_step);
     if (!matched || (offset && last_step == 0)) return sz_false_k;
     *end = pike->end, *pattern = pike->pattern;
     return sz_true_k;
@@ -1350,13 +1420,11 @@ STRINGZILLA_DEVICE sz_bool_t sz_regex_walk_pike_simt_(sz_regex_engine_t const *e
 
 /**
  *  @brief The match a search takes at candidate @p start of @p haystack without links: each rune
- *      its unit folds to tried in turn, as @c sz_regex_search_serial_ tries them, by @p pike when
- *      there is one, else by the folded DFA of @p table.
+ *      its unit folds to tried in turn by @p pike, as @c sz_regex_search_serial_ tries them.
  *  @param[in,out] offset The folded bytes into the unit the first try starts at, then those the
  *      match starts at.
  */
-STRINGZILLA_DEVICE sz_bool_t sz_regex_match_at_simt_(sz_regex_engine_t const *engine,
-                                                     sz_regex_table_simt_t const *table, sz_regex_pike_simt_t *pike,
+STRINGZILLA_DEVICE sz_bool_t sz_regex_match_at_simt_(sz_regex_engine_t const *engine, sz_regex_pike_simt_t *pike,
                                                      sz_regex_haystack_simt_t const *haystack, sz_size_t start,
                                                      sz_size_t *end, sz_u32_t *pattern, sz_size_t *offset) {
     sz_u8_t const *const text = haystack->text;
@@ -1366,12 +1434,10 @@ STRINGZILLA_DEVICE sz_bool_t sz_regex_match_at_simt_(sz_regex_engine_t const *en
     image.length = 1, image.rune_ends = 1;
     if (engine->case_sensitivity != sz_cased_k && start != length)
         sz_regex_unit_after_simt_(sz_true_k, text, length, start, &image);
-    if (pike) pike->first = haystack->first;
+    pike->first = haystack->first;
     for (;;) {
-        sz_bool_t const found = pike ? sz_regex_walk_pike_simt_(engine, pike, text, length, start, rune_start,
-                                                                engine->nfa_start, length, end, pattern)
-                                     : sz_regex_walk_folded_simt_(engine, table, haystack, start, rune_start, end,
-                                                                  pattern);
+        sz_bool_t const found = sz_regex_walk_pike_simt_(engine, pike, text, length, start, rune_start,
+                                                         engine->nfa_start, length, end, pattern);
         if (found && !(*end == start && start < length && (text[start] & 0xC0) == 0x80)) {
             *offset = rune_start;
             return sz_true_k;
@@ -1382,15 +1448,35 @@ STRINGZILLA_DEVICE sz_bool_t sz_regex_match_at_simt_(sz_regex_engine_t const *en
     }
 }
 
+/** Where the match starting at @p start_slot stands among the parked captures states, by start:
+ *  its own index, or where it would be, as @c sz_regex_captures_parked_metal_ finds it. */
+STRINGZILLA_DEVICE sz_size_t sz_regex_captures_parked_simt_(sz_size_t const *parked, sz_size_t start_slot) {
+    sz_size_t low = 0, high = parked[0];
+    while (low != high) {
+        sz_size_t const middle = (low + high) / 2;
+        if (parked[2 + middle * parked[1]] < start_slot) low = middle + 1;
+        else high = middle;
+    }
+    return low;
+}
+
 /** Fills the matched slots of @p pike with the groups of the match of @p pattern over
  *  <tt>[start, end)</tt> of @p haystack, starting @p offset bytes into the folds of its first unit,
  *  where the search started it. */
-STRINGZILLA_DEVICE void sz_regex_groups_simt_(sz_regex_engine_t const *engine, sz_regex_table_simt_t const *table,
-                                              sz_regex_pike_simt_t *pike, sz_regex_haystack_simt_t const *haystack,
-                                              sz_size_t start, sz_size_t offset, sz_size_t end, sz_u32_t pattern,
+STRINGZILLA_DEVICE void sz_regex_groups_simt_(sz_regex_engine_t const *engine, sz_regex_pike_simt_t *pike,
+                                              sz_regex_haystack_simt_t const *haystack, sz_size_t start,
+                                              sz_size_t offset, sz_size_t end, sz_u32_t pattern,
                                               sz_size_t slots_count) {
-    sz_size_t found_end;
+    sz_size_t const start_slot = haystack->first + start;
+    sz_size_t const ordinal = sz_regex_captures_parked_simt_(pike->parked, start_slot);
+    sz_size_t const *const parked = pike->parked + 2 + ordinal * pike->parked[1];
+    sz_size_t found_end, slot;
     sz_u32_t found_pattern;
+    // A long match takes the slots its captures parked.
+    if (ordinal != pike->parked[0] && parked[0] == start_slot && parked[1] == 1) {
+        for (slot = 0; slot != slots_count; ++slot) pike->matched[slot] = parked[6 + slot];
+        return;
+    }
     pike->slots_count = slots_count, pike->first = haystack->first;
     sz_regex_walk_pike_simt_(engine, pike, haystack->text, haystack->length, start, offset,
                              engine->patterns_starts[pattern], end, &found_end, &found_pattern);
@@ -1402,12 +1488,11 @@ STRINGZILLA_DEVICE void sz_regex_groups_simt_(sz_regex_engine_t const *engine, s
  *      names, once per match.
  *  @return The bytes the replacement takes, whether or not they fit below @p capacity.
  */
-STRINGZILLA_DEVICE sz_size_t sz_regex_expand_simt_(sz_regex_engine_t const *engine, sz_regex_table_simt_t const *table,
-                                                   sz_regex_pike_simt_t *pike, sz_regex_haystack_simt_t const *haystack,
-                                                   sz_u8_t const *replacement, sz_size_t replacement_length,
-                                                   sz_size_t start, sz_size_t offset, sz_size_t end, sz_u32_t pattern,
-                                                   sz_size_t slots_count, sz_ptr_t target, sz_size_t capacity,
-                                                   sz_size_t written) {
+STRINGZILLA_DEVICE sz_size_t sz_regex_expand_simt_(sz_regex_engine_t const *engine, sz_regex_pike_simt_t *pike,
+                                                   sz_regex_haystack_simt_t const *haystack, sz_u8_t const *replacement,
+                                                   sz_size_t replacement_length, sz_size_t start, sz_size_t offset,
+                                                   sz_size_t end, sz_u32_t pattern, sz_size_t slots_count,
+                                                   sz_ptr_t target, sz_size_t capacity, sz_size_t written) {
     sz_u8_t const *const text = haystack->text;
     sz_u8_t const *const names = (sz_u8_t const *)engine->groups_names.data.u32_tape.data;
     sz_u32_t const *const names_offsets = engine->groups_names.data.u32_tape.offsets;
@@ -1451,7 +1536,7 @@ STRINGZILLA_DEVICE sz_size_t sz_regex_expand_simt_(sz_regex_engine_t const *engi
         while (!referenced && next != replacement_length && replacement[next] != '$') ++next, ++copied;
         if (referenced) source = text + start, copied = group == 0 ? end - start : 0;
         if (referenced && group != 0 && group != STRINGZILLA_SIZE_MAX) {
-            if (!walked) sz_regex_groups_simt_(engine, table, pike, haystack, start, offset, end, pattern, slots_count);
+            if (!walked) sz_regex_groups_simt_(engine, pike, haystack, start, offset, end, pattern, slots_count);
             walked = sz_true_k;
             if (pike->matched[2 * group] != STRINGZILLA_SIZE_MAX &&
                 pike->matched[2 * group + 1] != STRINGZILLA_SIZE_MAX)
@@ -1472,15 +1557,14 @@ STRINGZILLA_DEVICE sz_size_t sz_regex_expand_simt_(sz_regex_engine_t const *engi
  *      @p capacity counted only.
  *  @return The rows.
  */
-STRINGZILLA_DEVICE sz_size_t sz_regex_rows_write_simt_(sz_regex_engine_t const *engine,
-                                                       sz_regex_table_simt_t const *table, sz_regex_pike_simt_t *pike,
+STRINGZILLA_DEVICE sz_size_t sz_regex_rows_write_simt_(sz_regex_engine_t const *engine, sz_regex_pike_simt_t *pike,
                                                        sz_regex_haystack_simt_t const *haystack,
                                                        sz_size_t haystack_index, sz_size_t start, sz_size_t offset,
                                                        sz_size_t end, sz_u32_t pattern, sz_match_t *rows,
                                                        sz_size_t capacity, sz_size_t written) {
     sz_size_t const groups = engine->patterns_groups[pattern + 1] - engine->patterns_groups[pattern];
     sz_size_t count = 0, group;
-    if (groups) sz_regex_groups_simt_(engine, table, pike, haystack, start, offset, end, pattern, 2 * groups + 2);
+    if (groups) sz_regex_groups_simt_(engine, pike, haystack, start, offset, end, pattern, 2 * groups + 2);
     for (group = 0; group <= groups; ++group) {
         sz_size_t const *const slots = pike->matched + 2 * group;
         if (group && (slots[0] == STRINGZILLA_SIZE_MAX || slots[1] == STRINGZILLA_SIZE_MAX)) continue;

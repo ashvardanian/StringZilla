@@ -354,6 +354,76 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_retry_folded_simt_(engine, haystacks, round);
 }
 
+/** @ref sz_regex_retry_resume_simt_ , with the tier's cross-lane steps. */
+static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
+    sz_regex_retry_resume_ampere_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
+                                         sz_regex_round_simt_t round) {
+    sz_regex_retry_resume_simt_(&engine, haystacks, &round, sz_shuffle_down_cuda_, sz_lanes_broadcast_cuda_,
+                                sz_lanes_any_cuda_);
+}
+
+/** @ref sz_regex_retry_settle_simt_ . */
+static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
+    sz_regex_retry_settle_ampere_kernel_(sz_regex_round_simt_t round) {
+    sz_regex_retry_settle_simt_(round);
+}
+
+/** @ref sz_regex_captures_plan_simt_ . */
+static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
+    sz_regex_captures_plan_ampere_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
+                                          sz_regex_round_simt_t round) {
+    sz_regex_captures_plan_simt_(engine, haystacks, round);
+}
+
+/** @ref sz_regex_captures_chunks_simt_ . */
+static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
+    sz_regex_captures_chunks_ampere_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
+                                            sz_regex_round_simt_t round) {
+    sz_regex_captures_chunks_simt_(engine, haystacks, round);
+}
+
+/** @ref sz_regex_captures_merge_simt_ . */
+static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
+    sz_regex_captures_merge_ampere_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
+                                           sz_regex_round_simt_t round) {
+    sz_regex_captures_merge_simt_(engine, haystacks, round);
+}
+
+/** @ref sz_regex_ends_pike_intern_simt_ . */
+static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
+    sz_regex_ends_pike_intern_ampere_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
+                                             sz_regex_round_simt_t round) {
+    sz_regex_ends_pike_intern_simt_(engine, haystacks, round);
+}
+
+/** @ref sz_regex_ends_pike_reach_simt_ . */
+static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
+    sz_regex_ends_pike_reach_ampere_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
+                                            sz_regex_round_simt_t round) {
+    sz_regex_ends_pike_reach_simt_(engine, haystacks, round);
+}
+
+/** @ref sz_regex_ends_pike_chunks_simt_ . */
+static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
+    sz_regex_ends_pike_chunks_ampere_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
+                                             sz_regex_round_simt_t round) {
+    sz_regex_ends_pike_chunks_simt_(engine, haystacks, round);
+}
+
+/** @ref sz_regex_ends_pike_compose_simt_ . */
+static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
+    sz_regex_ends_pike_compose_ampere_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
+                                              sz_regex_round_simt_t round) {
+    sz_regex_ends_pike_compose_simt_(engine, haystacks, round);
+}
+
+/** @ref sz_regex_ends_pike_settle_simt_ . */
+static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
+    sz_regex_ends_pike_settle_ampere_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
+                                             sz_regex_round_simt_t round) {
+    sz_regex_ends_pike_settle_simt_(engine, haystacks, round);
+}
+
 /** @ref sz_regex_chain_simt_ . */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_chain_ampere_kernel_(sz_strings_view_t haystacks, sz_regex_round_simt_t round) {
@@ -465,6 +535,16 @@ static sz_regex_entry_points_cuda_t const sz_regex_entry_points_ampere_ = {
     (void const *)sz_regex_groups_double_ampere_kernel_,
     (void const *)sz_regex_take_ampere_kernel_,
     (void const *)sz_regex_retry_folded_ampere_kernel_,
+    (void const *)sz_regex_retry_resume_ampere_kernel_,
+    (void const *)sz_regex_retry_settle_ampere_kernel_,
+    (void const *)sz_regex_captures_plan_ampere_kernel_,
+    (void const *)sz_regex_captures_chunks_ampere_kernel_,
+    (void const *)sz_regex_captures_merge_ampere_kernel_,
+    (void const *)sz_regex_ends_pike_intern_ampere_kernel_,
+    (void const *)sz_regex_ends_pike_reach_ampere_kernel_,
+    (void const *)sz_regex_ends_pike_chunks_ampere_kernel_,
+    (void const *)sz_regex_ends_pike_compose_ampere_kernel_,
+    (void const *)sz_regex_ends_pike_settle_ampere_kernel_,
     (void const *)sz_regex_chain_ampere_kernel_,
     (void const *)sz_regex_double_ampere_kernel_,
     (void const *)sz_regex_sweep_ampere_kernel_,

@@ -79,16 +79,22 @@ constant uint sz_regex_none_metal_k = 0xFFFFFFFFu;
 /** The bit marking a walk's id as a group of paused walks rather than a link. */
 constant uint sz_regex_group_metal_k = 0x80000000u;
 
+/** The link of a candidate whose PikeVM end walk waits for another pass, its end holding the fold
+ *  byte to walk from. */
+constant uint sz_regex_ends_pike_waiting_metal_k = 0xFFFFFFFEu;
+
 /** Low bits of a kept match's pattern field holding the pattern, below the fold byte its match
  *  starts at, as @c sz_regex_pattern_bits_k counts them. */
 constant uint sz_regex_pattern_bits_metal_k = 29;
 
 /** The round's counters, as indices: links listed, groups opened, walks handed to SIMD groups,
- *  walks paused at the window's end, and the flag a walk that cannot pause sets where it would read
- *  the lookaround table past it. */
+ *  walks paused at the window's end, the flag a walk that cannot pause sets where it would read
+ *  the lookaround table past it, folded retries paused at the window's end, and captures running
+ *  on past it. */
 constant uint sz_regex_links_counter_metal_k = 0, sz_regex_groups_counter_metal_k = 1,
               sz_regex_handed_counter_metal_k = 2, sz_regex_paused_counter_metal_k = 3,
-              sz_regex_refused_counter_metal_k = 4;
+              sz_regex_refused_counter_metal_k = 4, sz_regex_retry_paused_counter_metal_k = 5,
+              sz_regex_captures_paused_counter_metal_k = 6, sz_regex_ends_pike_parked_counter_metal_k = 7;
 
 /** An unset capture slot or match end. */
 constant ulong sz_regex_unset_metal_k = 0xFFFFFFFFFFFFFFFFul;
@@ -125,12 +131,6 @@ enum sz_regex_folding_metal_t : uint {
 enum sz_regex_marking_metal_t : uint {
     sz_regex_unmarked_metal_k = 0,
     sz_regex_marked_metal_k = 1,
-};
-
-/** Which automaton walks a candidate to its end without links: the folded DFA or the PikeVM. */
-enum sz_regex_end_walk_metal_t : uint {
-    sz_regex_folded_dfa_metal_k = 0,
-    sz_regex_pike_vm_metal_k = 1,
 };
 
 /** Whether a lookaround pass's walk records where its lookarounds hold. */
@@ -193,6 +193,16 @@ struct sz_regex_continuation_metal_t {
     ulong slot;
 };
 
+/** A folded retry paused at the window's end, as @c sz_regex_retry_simt_t lays it out: the
+ *  candidate it settles, the end-finding state, the accepted pattern so far or none, the fold byte
+ *  of the candidate's unit it started at, the end of that accept, and the slot it resumes from. A
+ *  zero state marks a walk that ended, and a zero cursor a free record. */
+struct sz_regex_retry_metal_t {
+    uint item, state;
+    uint pattern, cursor;
+    ulong last_end, slot;
+};
+
 /** The states the start-finding walk may hold at a chunk's right edge when priming did not collapse
  *  within a chunk's width, and the state each would leave the chunk in. */
 struct sz_regex_frontier_metal_t {
@@ -233,7 +243,9 @@ struct sz_regex_arguments_metal_t {
     ulong segment, segment_begin, segment_end, chunk_width, chunk_shift, chunks_count, round, rounds, storing;
     ulong walks_count, walk_bytes, walk_sets, pike_slots, scan_count, scan_tiles, target, clear_words;
     ulong looks_begin, looks_end, looks_mask, set_words, bodies_begin, bodies_count;
-    ulong groups_first, groups_capacity;
+    ulong groups_first, groups_capacity, retry_begin, retry_end;
+    ulong captures_width, captures_chunks, captures_entries, captures_window;
+    ulong ends_pike_pass, ends_pike_records, ends_pike_leaders;
     ulong prefixes, looks_bytes, body_rows;
     ulong body_reach[sz_regex_body_words_metal_k];
     uint forward_starts[4], reverse_starts[4];
@@ -846,51 +858,47 @@ inline uint sz_regex_prime_folded_metal_(thread sz_regex_table_metal_t const &ta
 }
 
 /**
- *  @brief Walks the end-finding automaton over folded bytes, as @c sz_regex_walk_folded_simt_
- *      does, without links.
- *  @return Whether a match ends there, an empty one counting only at the unit's own start; none
- *      where the walk would read the lookaround table past its window, which it cannot pause at, so
- *      it flags the call refused.
+ *  @brief Walks the end-finding automaton over folded bytes from the state @p walk holds at its
+ *      slot, @p byte bytes into the folds of the unit there, as @c sz_regex_walk_folded_simt_ does,
+ *      without links, an accept before the first byte counting only at the unit's own start.
+ *  @return Whether the walk parked at a unit boundary, at or past @p handover or where it would
+ *      read the lookaround table past its window, @p walk keeping its state, accept and slot; else
+ *      @p walk takes a zero state and its match.
  */
 inline bool sz_regex_walk_folded_metal_(thread sz_regex_table_metal_t const &table,
                                         thread sz_regex_automata_metal_t const &automata,
                                         constant sz_regex_arguments_metal_t &arguments, device uchar const *text,
-                                        ulong first, ulong length, ulong start, ulong offset, thread ulong &end,
-                                        thread uint &pattern) {
+                                        ulong first, ulong length, ulong byte, ulong handover,
+                                        thread sz_regex_retry_metal_t &walk) {
     uint const accepts = arguments.forward_accepts_begin;
     sz_utf8_folded_image_metal_t image;
-    ulong position = start, unit_end = start, byte = offset, consumed = 0, last_consumed = 0;
-    ulong last_end = sz_regex_unset_metal_k;
-    uint kind = 0, last = 0;
-    if (start != length) unit_end = sz_regex_unit_after_metal_(sz_regex_folded_metal_k, text, length, start, image);
-    if (offset) kind = sz_regex_byte_kind_metal_(sz_regex_image_byte_metal_(image, uint(offset) - 1));
-    else if (start) {
-        sz_utf8_folded_image_metal_t previous;
-        sz_regex_unit_before_metal_(sz_regex_folded_metal_k, text, start, previous);
-        kind = sz_regex_byte_kind_metal_(sz_regex_image_byte_metal_(previous, previous.length - 1u));
-    }
-    uint state = arguments.forward_starts[kind];
+    ulong position = walk.slot - first, unit_end = position;
+    bool skipping = byte != 0;
+    uint state = walk.state, last = 0;
+    if (position != length)
+        unit_end = sz_regex_unit_after_metal_(sz_regex_folded_metal_k, text, length, position, image);
     while (state != 0) {
-        if (!byte && sz_regex_past_metal_(table, first + position)) {
-            atomic_store_explicit(table.refused, 1u, memory_order_relaxed);
-            return false;
+        if (!byte && (position >= handover || sz_regex_past_metal_(table, first + position))) {
+            if (last) walk.pattern = sz_regex_pattern_metal_(automata, arguments, last);
+            walk.state = state, walk.slot = first + position;
+            return true;
         }
         if (position == length) break;
         uint const block = byte ? 0 : sz_regex_block_at_metal_(table, first + position);
         state = sz_regex_move_metal_(table, state,
                                      block + table.classes[sz_regex_image_byte_metal_(image, uint(byte))]);
-        if (state >= accepts) last = state, last_end = byte ? unit_end : position, last_consumed = consumed;
-        ++consumed;
+        if (state >= accepts && !skipping) last = state, walk.last_end = first + (byte ? unit_end : position);
+        skipping = false;
         if (++byte != image.length) continue;
         position = unit_end, byte = 0;
         if (position != length)
             unit_end = sz_regex_unit_after_metal_(sz_regex_folded_metal_k, text, length, position, image);
     }
     if (state != 0 && (state = sz_regex_step_edge_metal_(table, state, first + length)) >= accepts)
-        last = state, last_end = length, last_consumed = consumed;
-    if (last_end == sz_regex_unset_metal_k || (offset && !last_consumed)) return false;
-    end = last_end, pattern = sz_regex_pattern_metal_(automata, arguments, last);
-    return true;
+        last = state, walk.last_end = first + length;
+    if (last) walk.pattern = sz_regex_pattern_metal_(automata, arguments, last);
+    walk.state = 0;
+    return false;
 }
 
 /** The unit class of a folded @p rune, zero for a malformed byte,
@@ -1023,6 +1031,7 @@ struct sz_regex_pike_metal_t {
     device ulong *dense_slots, *entered_slots, *current, *matched, *frames;
     device uint const *looks;
     device atomic_uint *refused;
+    device ulong const *parked;
     ulong count, entered_count, slots_count, end, first;
     uint pattern;
     bool found;
@@ -1048,6 +1057,7 @@ inline sz_regex_pike_metal_t sz_regex_pike_carve_metal_(thread sz_regex_round_me
     pike.entered = pike.sparse + states;
     pike.count = 0, pike.entered_count = 0, pike.slots_count = slots_count, pike.end = 0, pike.first = 0;
     pike.looks = round.looks, pike.refused = round.counters + sz_regex_refused_counter_metal_k;
+    pike.parked = (device ulong const *)round.checkpoints;
     pike.pattern = 0, pike.found = false;
     return pike;
 }
@@ -1153,34 +1163,41 @@ inline bool sz_regex_pike_step_metal_(thread sz_regex_automata_metal_t const &au
     return pike.entered_count != 0;
 }
 
+/** The folded byte, or the byte, before @p offset bytes into the folds of the unit at @p start, the
+ *  end of input at the haystack's start, as @c sz_regex_captures_before_simt_ reads it. */
+inline uint sz_regex_captures_before_metal_(sz_regex_folding_metal_t folded, device uchar const *text, ulong length,
+                                            ulong start, ulong offset) {
+    sz_utf8_folded_image_metal_t image;
+    if (offset) {
+        sz_regex_unit_after_metal_(folded, text, length, start, image);
+        return sz_regex_image_byte_metal_(image, uint(offset) - 1);
+    }
+    if (!start) return sz_regex_end_of_input_metal_k;
+    sz_regex_unit_before_metal_(folded, text, start, image);
+    return sz_regex_image_byte_metal_(image, image.length - 1u);
+}
+
 /**
- *  @brief Runs the PikeVM from the NFA state @p entry, as @c sz_regex_walk_pike_ does.
- *  @return Whether a match ends there, an empty one counting only at the unit's own start; none
- *      where the walk would read the lookaround table past its window, which it cannot pause at, so
- *      it flags the call refused.
+ *  @brief Steps the PikeVM's entered threads from unit boundary @p position, @p byte bytes into the
+ *      folds of its unit after @p before, as @c sz_regex_captures_walk_simt_ does: short of the
+ *      unit boundary @p stop, and after the first step at the unit boundary @p bound.
+ *  @return Whether a step matched, @p last_step taking the last that did and the PikeVM its
+ *      match; none where the walk would read the lookaround table past its window, which flags
+ *      the call refused.
  */
-inline bool sz_regex_walk_pike_metal_(thread sz_regex_automata_metal_t const &automata,
-                                      constant sz_regex_arguments_metal_t &arguments,
-                                      thread sz_regex_pike_metal_t &pike, device uchar const *text, ulong length,
-                                      ulong start, ulong offset, uint entry, ulong bound, thread ulong &end,
-                                      thread uint &pattern) {
+inline bool sz_regex_captures_walk_metal_(thread sz_regex_automata_metal_t const &automata,
+                                          constant sz_regex_arguments_metal_t &arguments,
+                                          thread sz_regex_pike_metal_t &pike, device uchar const *text, ulong length,
+                                          ulong position, ulong byte, uint before, ulong stop, ulong bound,
+                                          thread ulong &last_step) {
     sz_regex_folding_metal_t const folded = sz_regex_folding_metal_t(arguments.case_sensitivity != 0);
     sz_utf8_folded_image_metal_t image;
-    ulong position = start, unit_end = start, byte = offset, last_step = 0;
+    ulong unit_end = position;
     bool matched = false;
-    uint before = sz_regex_end_of_input_metal_k;
     image.length = 1;
-    if (start != length) unit_end = sz_regex_unit_after_metal_(folded, text, length, start, image);
-    if (offset) before = sz_regex_image_byte_metal_(image, uint(offset) - 1);
-    else if (start) {
-        sz_utf8_folded_image_metal_t previous;
-        sz_regex_unit_before_metal_(folded, text, start, previous);
-        before = sz_regex_image_byte_metal_(previous, previous.length - 1u);
-    }
-    pike.entered[0] = entry, pike.entered_count = 1;
-    for (ulong index = 0; index != pike.slots_count; ++index)
-        pike.entered_slots[index] = sz_regex_unset_metal_k, pike.matched[index] = sz_regex_unset_metal_k;
+    if (position != length) unit_end = sz_regex_unit_after_metal_(folded, text, length, position, image);
     for (ulong step = 0;; ++step) {
+        if (!byte && position == stop) break;
         uint const after = position == length ? sz_regex_end_of_input_metal_k
                                               : uint(sz_regex_image_byte_metal_(image, uint(byte)));
         if (!byte && arguments.lookarounds_count && pike.first + position >= arguments.looks_end) {
@@ -1197,29 +1214,48 @@ inline bool sz_regex_walk_pike_metal_(thread sz_regex_automata_metal_t const &au
         position = unit_end, byte = 0;
         if (position != length) unit_end = sz_regex_unit_after_metal_(folded, text, length, position, image);
     }
+    return matched;
+}
+
+/**
+ *  @brief Runs the PikeVM from the NFA state @p entry, as @c sz_regex_walk_pike_ does.
+ *  @return Whether a match ends there, an empty one counting only at the unit's own start; none
+ *      where the walk would read the lookaround table past its window, which it cannot pause at, so
+ *      it flags the call refused.
+ */
+inline bool sz_regex_walk_pike_metal_(thread sz_regex_automata_metal_t const &automata,
+                                      constant sz_regex_arguments_metal_t &arguments,
+                                      thread sz_regex_pike_metal_t &pike, device uchar const *text, ulong length,
+                                      ulong start, ulong offset, uint entry, ulong bound, thread ulong &end,
+                                      thread uint &pattern) {
+    sz_regex_folding_metal_t const folded = sz_regex_folding_metal_t(arguments.case_sensitivity != 0);
+    uint const before = sz_regex_captures_before_metal_(folded, text, length, start, offset);
+    ulong last_step = 0;
+    pike.entered[0] = entry, pike.entered_count = 1;
+    for (ulong index = 0; index != pike.slots_count; ++index)
+        pike.entered_slots[index] = sz_regex_unset_metal_k, pike.matched[index] = sz_regex_unset_metal_k;
+    bool const matched = sz_regex_captures_walk_metal_(automata, arguments, pike, text, length, start, offset, before,
+                                                       sz_regex_unset_metal_k, bound, last_step);
     if (!matched || (offset && last_step == 0)) return false;
     end = pike.end, pattern = pike.pattern;
     return true;
 }
 
 /** The match a search takes at candidate @p start without links, each rune its unit folds to tried
- *  in turn from the one @p offset bytes into its folds, which takes the offset found, by the PikeVM
- *  when @p piked, else by the folded DFA, as @c sz_regex_match_at_simt_ does. */
-inline bool sz_regex_match_at_metal_(thread sz_regex_table_metal_t const &table,
-                                     thread sz_regex_automata_metal_t const &automata,
+ *  in turn by the PikeVM from the one @p offset bytes into its folds, which takes the offset found,
+ *  as @c sz_regex_match_at_simt_ does. */
+inline bool sz_regex_match_at_metal_(thread sz_regex_automata_metal_t const &automata,
                                      constant sz_regex_arguments_metal_t &arguments, thread sz_regex_pike_metal_t &pike,
-                                     sz_regex_end_walk_metal_t piked, device uchar const *text, ulong length,
-                                     ulong start, thread ulong &end, thread uint &pattern, thread ulong &offset) {
+                                     device uchar const *text, ulong length, ulong start, thread ulong &end,
+                                     thread uint &pattern, thread ulong &offset) {
     sz_utf8_folded_image_metal_t image;
     uint rune_start = uint(offset);
     image.length = 1, image.rune_ends = 1;
     if (arguments.case_sensitivity != 0 && start != length)
         sz_regex_unit_after_metal_(sz_regex_folded_metal_k, text, length, start, image);
     for (;;) {
-        bool const found = piked ? sz_regex_walk_pike_metal_(automata, arguments, pike, text, length, start, rune_start,
-                                                             arguments.nfa_start, length, end, pattern)
-                                 : sz_regex_walk_folded_metal_(table, automata, arguments, text, pike.first, length,
-                                                               start, rune_start, end, pattern);
+        bool const found = sz_regex_walk_pike_metal_(automata, arguments, pike, text, length, start, rune_start,
+                                                     arguments.nfa_start, length, end, pattern);
         if (found && !(end == start && start < length && (text[start] & 0xC0) == 0x80)) {
             offset = rune_start;
             return true;
@@ -1231,16 +1267,34 @@ inline bool sz_regex_match_at_metal_(thread sz_regex_table_metal_t const &table,
     }
 }
 
+/** Where the match starting at @p start_slot stands among the parked captures states, by start:
+ *  its own index, or where it would be, as @c sz_regex_captures_parked_simt_ finds it. */
+inline ulong sz_regex_captures_parked_metal_(device ulong const *parked, ulong start_slot) {
+    ulong low = 0, high = parked[0];
+    while (low != high) {
+        ulong const middle = (low + high) / 2;
+        if (parked[2 + middle * parked[1]] < start_slot) low = middle + 1;
+        else high = middle;
+    }
+    return low;
+}
+
 /** Fills the matched slots of @p pike with the groups of the match of @p pattern over
  *  <tt>[start, end)</tt>, starting @p offset bytes into the folds of its first unit, as
  *  @c sz_regex_groups_simt_ does. */
-inline void sz_regex_groups_metal_(thread sz_regex_table_metal_t const &table,
-                                   thread sz_regex_automata_metal_t const &automata,
+inline void sz_regex_groups_metal_(thread sz_regex_automata_metal_t const &automata,
                                    constant sz_regex_arguments_metal_t &arguments, thread sz_regex_pike_metal_t &pike,
                                    device uchar const *text, ulong length, ulong start, ulong offset, ulong end,
                                    uint pattern, ulong slots_count) {
     ulong found_end;
     uint found_pattern;
+    // A long match takes the slots its captures parked.
+    ulong const ordinal = sz_regex_captures_parked_metal_(pike.parked, pike.first + start);
+    device ulong const *parked = pike.parked + 2 + ordinal * pike.parked[1];
+    if (ordinal != pike.parked[0] && parked[0] == pike.first + start && parked[1] == 1) {
+        for (ulong slot = 0; slot != slots_count; ++slot) pike.matched[slot] = parked[6 + slot];
+        return;
+    }
     pike.slots_count = slots_count;
     sz_regex_walk_pike_metal_(automata, arguments, pike, text, length, start, offset, automata.patterns_starts[pattern],
                               end, found_end, found_pattern);
@@ -1251,8 +1305,7 @@ inline void sz_regex_groups_metal_(thread sz_regex_table_metal_t const &table,
  *      for a null @p target.
  *  @return The bytes the replacement takes, whether or not they fit below @p capacity.
  */
-inline ulong sz_regex_expand_metal_(thread sz_regex_table_metal_t const &table,
-                                    thread sz_regex_automata_metal_t const &automata,
+inline ulong sz_regex_expand_metal_(thread sz_regex_automata_metal_t const &automata,
                                     constant sz_regex_arguments_metal_t &arguments, thread sz_regex_pike_metal_t &pike,
                                     device uchar const *text, ulong length, device uchar const *replacement,
                                     ulong replacement_length, ulong start, ulong offset, ulong end, uint pattern,
@@ -1296,7 +1349,7 @@ inline ulong sz_regex_expand_metal_(thread sz_regex_table_metal_t const &table,
         if (referenced) source = text + start, copied = group == 0 ? end - start : 0;
         if (referenced && group != 0 && group != sz_regex_unset_metal_k) {
             if (!walked)
-                sz_regex_groups_metal_(table, automata, arguments, pike, text, length, start, offset, end, pattern,
+                sz_regex_groups_metal_(automata, arguments, pike, text, length, start, offset, end, pattern,
                                        arguments.pike_slots);
             walked = true;
             if (pike.matched[2 * group] != sz_regex_unset_metal_k &&
@@ -1313,8 +1366,7 @@ inline ulong sz_regex_expand_metal_(thread sz_regex_table_metal_t const &table,
 
 /** Writes the rows of a haystack's first match of @p pattern from @p written on, as
  *  @c sz_regex_rows_write_simt_ does, or only counts them for a null @p rows. @return The rows. */
-inline ulong sz_regex_rows_write_metal_(thread sz_regex_table_metal_t const &table,
-                                        thread sz_regex_automata_metal_t const &automata,
+inline ulong sz_regex_rows_write_metal_(thread sz_regex_automata_metal_t const &automata,
                                         constant sz_regex_arguments_metal_t &arguments,
                                         thread sz_regex_pike_metal_t &pike, device uchar const *text, ulong length,
                                         ulong haystack_index, ulong start, ulong offset, ulong end, uint pattern,
@@ -1322,8 +1374,7 @@ inline ulong sz_regex_rows_write_metal_(thread sz_regex_table_metal_t const &tab
     ulong const groups = automata.patterns_groups[pattern + 1] - automata.patterns_groups[pattern];
     ulong count = 0;
     if (groups)
-        sz_regex_groups_metal_(table, automata, arguments, pike, text, length, start, offset, end, pattern,
-                               2 * groups + 2);
+        sz_regex_groups_metal_(automata, arguments, pike, text, length, start, offset, end, pattern, 2 * groups + 2);
     for (ulong group = 0; group <= groups; ++group) {
         device ulong const *slots = pike.matched + 2 * group;
         if (group && (slots[0] == sz_regex_unset_metal_k || slots[1] == sz_regex_unset_metal_k)) continue;
@@ -1664,24 +1715,6 @@ inline bool sz_regex_flow_handing_metal_(sz_regex_corpus_metal_t corpus, constan
     return backward ? haystack.first < low : haystack.first + haystack.length >= high;
 }
 
-/** The threadgroup's exclusive prefix sum of @p value, its own total left in @p total, over
- *  @p shared of one entry per thread. */
-inline ulong sz_regex_block_scan_metal_(ulong value, threadgroup ulong *shared, uint lane, uint width,
-                                        thread ulong &total) {
-    shared[lane] = value;
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    for (uint offset = 1; offset < width; offset *= 2) {
-        ulong const addend = lane >= offset ? shared[lane - offset] : 0;
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        shared[lane] += addend;
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-    }
-    ulong const inclusive = shared[lane];
-    total = shared[width - 1];
-    threadgroup_barrier(mem_flags::mem_threadgroup); // ! The caller reuses `shared` for the next tile.
-    return inclusive - value;
-}
-
 /** Where a run of chunks leaves the start-finding walk, and whether a match starts inside it, for
  *  each state it may enter with: a priming frontier and each state's exit, or, with no entries,
  *  the one exit whatever the entry, a bit of @c founds per entry, as @c sz_regex_exits_simt_t. */
@@ -1831,7 +1864,7 @@ kernel void sz_regex_scan_reduce_metal_kernel_(device uchar *scratch [[buffer(1)
     ulong running = 0, total;
     for (ulong first = begin; first < end; first += width) {
         ulong const index = first + lane;
-        sz_regex_block_scan_metal_(index < end ? values[index] : 0, shared, lane, width, total);
+        sz_block_scan_metal_(index < end ? values[index] : 0, shared, total, lane, width);
         running += total;
     }
     if (lane == 0) tile_sums[group] = running;
@@ -1847,8 +1880,8 @@ kernel void sz_regex_scan_carry_metal_kernel_(device uchar *scratch [[buffer(1)]
     ulong carry = 0, total;
     for (ulong first = 0; first < arguments.scan_tiles; first += width) {
         ulong const index = first + lane;
-        ulong const exclusive = sz_regex_block_scan_metal_(index < arguments.scan_tiles ? tile_sums[index] : 0, shared,
-                                                           lane, width, total);
+        ulong const exclusive = sz_block_scan_metal_(index < arguments.scan_tiles ? tile_sums[index] : 0, shared, total,
+                                                     lane, width);
         if (index < arguments.scan_tiles) tile_sums[index] = carry + exclusive;
         carry += total;
     }
@@ -1869,7 +1902,7 @@ kernel void sz_regex_scan_apply_metal_kernel_(device uchar *scratch [[buffer(1)]
     ulong running = tile_sums[group], total;
     for (ulong first = begin; first < end; first += width) {
         ulong const index = first + lane;
-        ulong const exclusive = sz_regex_block_scan_metal_(index < end ? values[index] : 0, shared, lane, width, total);
+        ulong const exclusive = sz_block_scan_metal_(index < end ? values[index] : 0, shared, total, lane, width);
         if (index < end) values[index] = running + exclusive;
         running += total;
     }
@@ -2710,37 +2743,116 @@ kernel void sz_regex_list_metal_kernel_(device uchar *scratch [[buffer(1)]],
     }
 }
 
-/** Walks every candidate to its end with a PikeVM, linking nothing,
- *  in each thread's share of the walks. */
+/** Where the PikeVM end walks park, in the links' second buffer, dead until the chain: the count of
+ *  parked records, the bitset of NFA states their leaders reach, the records, each leader's owner
+ *  and the leaders, as @c sz_regex_ends_pike_simt_t lays them out. */
+struct sz_regex_ends_pike_metal_t {
+    device ulong *header, *records, *leaders;
+    device uint *reach;
+    device atomic_uint *owners;
+    ulong record_words, leader_words;
+};
+
+inline sz_regex_ends_pike_metal_t sz_regex_ends_pike_metal_(thread sz_regex_round_metal_t const &round,
+                                                            constant sz_regex_arguments_metal_t &arguments) {
+    sz_regex_ends_pike_metal_t parked;
+    parked.record_words = 7 + arguments.captures_entries, parked.leader_words = 6 + 2 * arguments.captures_entries;
+    parked.header = (device ulong *)round.links_next, parked.reach = (device uint *)(parked.header + 2);
+    parked.records = parked.header + 2 + (arguments.nfa_states_count + 63) / 64;
+    parked.owners = (device atomic_uint *)(parked.records + arguments.ends_pike_records * parked.record_words);
+    parked.leaders = (device ulong *)parked.owners + (arguments.ends_pike_leaders + 1) / 2;
+    return parked;
+}
+
+/** Records the walk of candidate @p item from fold byte @p offset parked at chunk edge @p edge, its
+ *  accept @p saved so far and the threads entering the edge deduplicated in order, as
+ *  @c sz_regex_ends_pike_park_simt_ does. @return Whether the records had room for it. */
+inline bool sz_regex_ends_pike_park_metal_(thread sz_regex_round_metal_t const &round,
+                                           constant sz_regex_arguments_metal_t &arguments,
+                                           thread sz_regex_ends_pike_metal_t const &parked,
+                                           thread sz_regex_pike_metal_t const &pike, ulong item, ulong offset,
+                                           ulong saved, ulong edge, ulong start) {
+    ulong const index = atomic_fetch_add_explicit(round.counters + sz_regex_ends_pike_parked_counter_metal_k, 1u,
+                                                  memory_order_relaxed);
+    if (index >= arguments.ends_pike_records) return false;
+    device ulong *record = parked.records + index * parked.record_words;
+    ulong states = 0;
+    for (ulong thread_index = 0; thread_index != pike.entered_count; ++thread_index) {
+        bool known = false;
+        for (ulong other = 0; other != states && !known; ++other)
+            known = record[7 + other] == pike.entered[thread_index];
+        if (!known) record[7 + states++] = pike.entered[thread_index];
+    }
+    record[0] = item | offset << 32;
+    record[1] = saved | states << 32;
+    record[2] = pike.end, record[3] = edge, record[4] = pike.first, record[5] = sz_regex_none_metal_k;
+    record[6] = start;
+    return true;
+}
+
+/**
+ *  @brief Walks every candidate to its end with a PikeVM, linking nothing, in each thread's share
+ *      of the walks, as @c sz_regex_ends_pike_simt_ does.
+ *
+ *  Each rune its unit folds to walks in turn, as @ref sz_regex_match_at_metal_ tries them. A walk
+ *  outliving a chunk's width parks at the first chunk edge past it, at the window's end at the
+ *  latest, recording its accept so far and the threads entering the edge, for the leaders to walk
+ *  on; one past the records' room waits for the next pass.
+ */
 kernel void sz_regex_ends_pike_metal_kernel_(device uchar *engine [[buffer(0)]], device uchar *scratch [[buffer(1)]],
                                              device uchar const *haystacks [[buffer(2)]],
                                              device uchar const *haystacks_offsets [[buffer(3)]],
                                              constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
-                                             uint position [[thread_position_in_grid]],
-                                             threadgroup uchar *staged [[threadgroup(0)]],
-                                             uint lane [[thread_index_in_threadgroup]],
-                                             uint group_width [[threads_per_threadgroup]]) {
-    sz_regex_table_metal_t const table = sz_regex_direct_metal_(engine, scratch, arguments, arguments.forward_rows,
-                                                                staged, lane, group_width);
+                                             uint position [[thread_position_in_grid]]) {
     sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
-    ulong const count = round.chunk_offsets[arguments.chunks_count];
+    sz_regex_ends_pike_metal_t const parked = sz_regex_ends_pike_metal_(round, arguments);
+    sz_regex_folding_metal_t const folded = sz_regex_folding_metal_t(arguments.case_sensitivity != 0);
+    ulong const count = round.chunk_offsets[arguments.chunks_count], width = arguments.captures_width;
+    ulong const window_end = arguments.segment_begin + arguments.looks_mask + 1;
     if (position >= arguments.walks_count) return;
     sz_regex_pike_metal_t pike = sz_regex_pike_carve_metal_(round, arguments, position);
     pike.slots_count = 0;
     for (ulong item = position; item < count; item += arguments.walks_count) {
+        if (arguments.ends_pike_pass && round.results[item].link != sz_regex_ends_pike_waiting_metal_k) continue;
         ulong const mark = arguments.segment_begin + round.slots[item];
         sz_regex_haystack_metal_t const haystack = sz_regex_haystack_metal_(
             corpus, sz_regex_haystack_at_metal_(corpus, mark,
                                                 round.chunk_haystacks[round.slots[item] >> arguments.chunk_shift]));
+        device uchar const *text = haystack.text;
+        ulong const length = haystack.length, start = mark - haystack.first;
+        ulong const edge = min(
+            arguments.segment_begin +
+                sz_size_divide_round_up_metal_<ulong>(mark - arguments.segment_begin + width, width) * width,
+            window_end);
+        ulong stop = edge > haystack.first + length ? sz_regex_unset_metal_k : edge - haystack.first;
+        if (folded && stop < length) stop = sz_regex_boundary_metal_(text, length, stop);
         sz_regex_result_metal_t result = {sz_regex_none_metal_k, sz_regex_none_metal_k, 0};
-        ulong end, offset = 0;
-        uint pattern;
-        pike.first = haystack.first;
-        if (sz_regex_match_at_metal_(table, automata, arguments, pike, sz_regex_pike_vm_metal_k, haystack.text,
-                                     haystack.length, mark - haystack.first, end, pattern, offset))
-            result.pattern = pattern | uint(offset) << sz_regex_pattern_bits_metal_k, result.end = haystack.first + end;
+        sz_utf8_folded_image_metal_t image;
+        image.length = 1, image.rune_ends = 1;
+        if (folded && start != length) sz_regex_unit_after_metal_(sz_regex_folded_metal_k, text, length, start, image);
+        for (ulong offset = arguments.ends_pike_pass ? round.results[item].end : 0;;) {
+            uint const before = sz_regex_captures_before_metal_(folded, text, length, start, offset);
+            ulong last_step = 0;
+            pike.first = haystack.first, pike.entered[0] = arguments.nfa_start, pike.entered_count = 1;
+            bool const matched = sz_regex_captures_walk_metal_(automata, arguments, pike, text, length, start, offset,
+                                                               before, stop, length, last_step) &&
+                                 !(offset && last_step == 0) &&
+                                 !(pike.end == start && start < length && (text[start] & 0xC0) == 0x80);
+            ulong const saved = matched ? ulong(pike.pattern) : sz_regex_none_metal_k;
+            if (pike.entered_count &&
+                !sz_regex_ends_pike_park_metal_(round, arguments, parked, pike, item, offset, saved, edge, start))
+                result.link = sz_regex_ends_pike_waiting_metal_k, result.end = offset;
+            if (pike.entered_count) break;
+            if (matched) {
+                result.pattern = pike.pattern | uint(offset) << sz_regex_pattern_bits_metal_k;
+                result.end = haystack.first + pike.end;
+                break;
+            }
+            while (offset < image.length && !(image.rune_ends >> offset & 1)) ++offset;
+            if (++offset >= image.length) break;
+        }
         round.results[item] = result;
     }
 }
@@ -3040,17 +3152,151 @@ inline ulong sz_regex_piece_metal_(sz_regex_folding_metal_t folded, thread sz_re
     return folded ? min(sz_regex_boundary_metal_(haystack.text, haystack.length, piece), stop) : piece;
 }
 
+/** Walks every state of a piece's domain over the rest of the piece from the unit its first byte
+ *  starts, which ends at @p unit_end, as @c sz_regex_piece_domain_simt_ does, each remembering its
+ *  last accepting step as an offset into the piece. */
+inline void sz_regex_piece_domain_metal_(thread sz_regex_table_metal_t const &table, sz_regex_folding_metal_t folded,
+                                         thread sz_regex_haystack_metal_t const &haystack, ulong piece, ulong piece_end,
+                                         ulong unit_end, thread sz_utf8_folded_image_metal_t &image, uint accepts,
+                                         uint count, thread uint *set, thread uint *lasts, thread uint *lasts_offsets) {
+    for (ulong unit = piece, byte = 1;; ++byte) {
+        if (byte == image.length) {
+            unit = unit_end, byte = 0;
+            if (unit >= piece_end) return;
+            unit_end = sz_regex_unit_after_metal_(folded, haystack.text, haystack.length, unit, image);
+        }
+        uint const byte_column = (byte ? 0 : sz_regex_block_at_metal_(table, haystack.first + unit)) +
+                                 table.classes[sz_regex_image_byte_metal_(image, uint(byte))];
+        uint const ended = uint((byte ? unit_end : unit) - piece);
+        bool alive = false;
+#pragma unroll
+        for (uint index = 0; index != sz_regex_priming_states_metal_k; ++index) {
+            if (index >= count || !set[index]) continue;
+            set[index] = sz_regex_move_metal_(table, set[index], byte_column);
+            if (set[index] >= accepts) lasts[index] = set[index], lasts_offsets[index] = ended;
+            alive = alive || set[index];
+        }
+        if (!alive) return;
+    }
+}
+
+/** The state the piece of a lane leaves when the walk enters it in @p state over its first
+ *  @p column, with the last accept on the way and its offset into the piece, all zero when the
+ *  entered state is none of the domain's, as @c sz_regex_piece_exit_simt_ finds them. */
+inline void sz_regex_piece_exit_metal_(thread sz_regex_table_metal_t const &table, uint state, uint column, uint count,
+                                       thread uint const *domain, thread uint const *set, thread uint const *lasts,
+                                       thread uint const *lasts_offsets, thread uint &exit, thread uint &turn_last,
+                                       thread uint &turn_offset) {
+    uint const entered = sz_regex_move_metal_(table, state, column);
+#pragma unroll
+    for (uint index = 0; index != sz_regex_priming_states_metal_k; ++index)
+        if (index < count && entered && domain[index] == entered)
+            exit = set[index], turn_last = lasts[index], turn_offset = lasts_offsets[index];
+}
+
 /**
- *  @brief Walks every link or group handed to a SIMD group on to its end, one SIMD group each.
- *
- *  Each lane takes the next piece of the haystack in turn, the pieces of whole units over folds. A
- *  walk whose next step would read the lookaround table past its window pauses there, which its
- *  continuation keeps, counted; any other ends with a zero state.
+ *  @brief Walks a walk in @p state on from unit boundary @p at of @p haystack as one SIMD group,
+ *      each lane taking the next piece of the haystack in turn, the pieces of whole units over
+ *      folds, until it dies, ends its haystack, or would read the lookaround table past its window.
  *
  *  Only the first lane knows the state its piece starts in. Every other lane walks its piece from
  *  each state its first byte can lead to, the image of that byte's column, so once the lanes before
  *  it have settled, its own outcome is a lookup. A piece whose image is too wide to walk leaves the
  *  round to the first lane alone.
+ *
+ *  @return Whether it paused at the window's end, @p at holding the boundary; @p last takes its
+ *      last accepting state, if any, and @p last_end where that match ends.
+ */
+inline bool sz_regex_piece_walk_metal_(thread sz_regex_table_metal_t const &table,
+                                       constant sz_regex_arguments_metal_t &arguments, device uint const *images,
+                                       sz_regex_folding_metal_t folded,
+                                       thread sz_regex_haystack_metal_t const &haystack, thread uint &state,
+                                       thread ulong &at, thread uint &last, thread ulong &last_end, uint lane,
+                                       uint lanes) {
+    uint const accepts = arguments.forward_accepts_begin;
+    // The pieces end where the window does, at the first unit boundary at or past it.
+    ulong const stop = !sz_regex_past_metal_(table, haystack.first + haystack.length) ? haystack.length
+                       : folded
+                           ? sz_regex_boundary_metal_(haystack.text, haystack.length, table.looks_end - haystack.first)
+                           : table.looks_end - haystack.first;
+    ulong last_at, stepped;
+    while (state != 0) {
+        if (sz_regex_past_metal_(table, haystack.first + at)) return true;
+        if (at == haystack.length) {
+            state = sz_regex_step_edge_metal_(table, state, haystack.first + at);
+            if (state >= accepts) last = state, last_end = haystack.length;
+            break;
+        }
+        ulong const piece = sz_regex_piece_metal_(folded, haystack, at, lane, stop);
+        ulong const piece_end = sz_regex_piece_metal_(folded, haystack, at, lane + 1, stop);
+        sz_utf8_folded_image_metal_t image;
+        ulong unit_end = piece;
+        uint column = 0, domain[sz_regex_priming_states_metal_k], count = 0;
+        bool wide = false;
+        if (piece < piece_end) {
+            unit_end = sz_regex_unit_after_metal_(folded, haystack.text, haystack.length, piece, image);
+            column = sz_regex_block_at_metal_(table, haystack.first + piece) +
+                     table.classes[sz_regex_image_byte_metal_(image, 0)];
+        }
+        if (piece < piece_end && lane == 0) {
+            domain[0] = sz_regex_move_metal_(table, state, column);
+            count = domain[0] != 0;
+        }
+        else if (piece < piece_end) {
+            count = images[column];
+            wide = count > sz_regex_priming_states_metal_k;
+            for (uint index = 0; !wide && index != count; ++index)
+                domain[index] = images[arguments.stride + column * sz_regex_priming_states_metal_k + index];
+        }
+        if (simd_any(wide)) {
+            ulong const round_end = sz_regex_piece_metal_(folded, haystack, at, lanes, stop);
+            while (lane == 0 && state != 0 && at != round_end)
+                at = sz_regex_advance_metal_(table, folded, haystack, at, round_end, accepts, state, last, last_end,
+                                             last_at, stepped);
+            state = simd_shuffle(state, 0), last = simd_shuffle(last, 0);
+            last_end = (ulong(simd_shuffle(uint(last_end >> 32), 0)) << 32) | simd_shuffle(uint(last_end), 0);
+            at = state ? round_end : at;
+            continue;
+        }
+
+        // Every state of the domain walks the rest of the piece on its own, remembering its
+        // last accepting step, the folds after a unit's first ending a match at the unit's end.
+        uint set[sz_regex_priming_states_metal_k], lasts[sz_regex_priming_states_metal_k];
+        uint lasts_offsets[sz_regex_priming_states_metal_k];
+#pragma unroll
+        for (uint index = 0; index != sz_regex_priming_states_metal_k; ++index) {
+            set[index] = index < count ? domain[index] : 0, lasts_offsets[index] = 0;
+            lasts[index] = set[index] >= accepts ? set[index] : 0;
+        }
+        if (piece < piece_end)
+            sz_regex_piece_domain_metal_(table, folded, haystack, piece, piece_end, unit_end, image, accepts, count,
+                                         set, lasts, lasts_offsets);
+
+        // The lanes settle in turn, each from the state the one before it left.
+        ulong const round_at = at;
+        for (uint turn = 0; turn != lanes && state != 0; ++turn) {
+            ulong const turn_piece = sz_regex_piece_metal_(folded, haystack, round_at, turn, stop);
+            ulong const turn_end = sz_regex_piece_metal_(folded, haystack, round_at, turn + 1, stop);
+            if (turn_piece >= turn_end) break;
+            uint exit = 0, turn_last = 0, turn_offset = 0;
+            if (lane == turn)
+                sz_regex_piece_exit_metal_(table, state, column, count, domain, set, lasts, lasts_offsets, exit,
+                                           turn_last, turn_offset);
+            state = simd_shuffle(exit, turn), turn_last = simd_shuffle(turn_last, turn);
+            turn_offset = simd_shuffle(turn_offset, turn);
+            if (turn_last) last = turn_last, last_end = turn_piece + turn_offset;
+            at = turn_end;
+        }
+    }
+    return false;
+}
+
+/**
+ *  @brief Walks every link or group handed to a SIMD group on to its end, one SIMD group each, as
+ *      @ref sz_regex_piece_walk_metal_ walks it.
+ *
+ *  A walk whose next step would read the lookaround table past its window pauses there, which its
+ *  continuation keeps, counted; any other ends with a zero state.
  */
 kernel void sz_regex_continue_metal_kernel_(
     device uchar *engine [[buffer(0)]], device uchar *scratch [[buffer(1)]],
@@ -3067,113 +3313,16 @@ kernel void sz_regex_continue_metal_kernel_(
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
     device sz_regex_continuation_metal_t *continuations = (device sz_regex_continuation_metal_t *)round.links_next;
     uint const handed = atomic_load_explicit(round.counters + sz_regex_handed_counter_metal_k, memory_order_relaxed);
-    uint const accepts = arguments.forward_accepts_begin;
-    device uint const *images = round.forward_images;
     sz_regex_folding_metal_t const folded = sz_regex_folding_metal_t(arguments.case_sensitivity != 0);
 
     for (uint item = group * simdgroups + simdgroup; item < handed; item += groups * simdgroups) {
         sz_regex_continuation_metal_t const continuation = continuations[item];
         sz_regex_haystack_metal_t const haystack = sz_regex_haystack_metal_(
             corpus, sz_regex_haystack_at_metal_(corpus, continuation.slot, 0));
-        // The pieces end where the window does, at the first unit boundary at or past it.
-        ulong const stop = !sz_regex_past_metal_(table, haystack.first + haystack.length) ? haystack.length
-                           : folded ? sz_regex_boundary_metal_(haystack.text, haystack.length,
-                                                               table.looks_end - haystack.first)
-                                    : table.looks_end - haystack.first;
         uint state = continuation.state, last = 0;
-        ulong at = continuation.slot - haystack.first, last_end = 0, last_at, stepped;
-        bool paused = false;
-        while (state != 0) {
-            if (sz_regex_past_metal_(table, haystack.first + at)) {
-                paused = true;
-                break;
-            }
-            if (at == haystack.length) {
-                state = sz_regex_step_edge_metal_(table, state, haystack.first + at);
-                if (state >= accepts) last = state, last_end = haystack.length;
-                break;
-            }
-            ulong const piece = sz_regex_piece_metal_(folded, haystack, at, lane, stop);
-            ulong const piece_end = sz_regex_piece_metal_(folded, haystack, at, lane + 1, stop);
-            sz_utf8_folded_image_metal_t image;
-            ulong unit_end = piece;
-            uint column = 0, domain[sz_regex_priming_states_metal_k], count = 0;
-            bool wide = false;
-            if (piece < piece_end) {
-                unit_end = sz_regex_unit_after_metal_(folded, haystack.text, haystack.length, piece, image);
-                column = sz_regex_block_at_metal_(table, haystack.first + piece) +
-                         table.classes[sz_regex_image_byte_metal_(image, 0)];
-            }
-            if (piece < piece_end && lane == 0) {
-                domain[0] = sz_regex_move_metal_(table, state, column);
-                count = domain[0] != 0;
-            }
-            else if (piece < piece_end) {
-                count = images[column];
-                wide = count > sz_regex_priming_states_metal_k;
-                for (uint index = 0; !wide && index != count; ++index)
-                    domain[index] = images[arguments.stride + column * sz_regex_priming_states_metal_k + index];
-            }
-            if (simd_any(wide)) {
-                ulong const round_end = sz_regex_piece_metal_(folded, haystack, at, lanes, stop);
-                while (lane == 0 && state != 0 && at != round_end)
-                    at = sz_regex_advance_metal_(table, folded, haystack, at, round_end, accepts, state, last, last_end,
-                                                 last_at, stepped);
-                state = simd_shuffle(state, 0), last = simd_shuffle(last, 0);
-                last_end = (ulong(simd_shuffle(uint(last_end >> 32), 0)) << 32) | simd_shuffle(uint(last_end), 0);
-                at = state ? round_end : at;
-                continue;
-            }
-
-            // Every state of the domain walks the rest of the piece on its own, remembering its
-            // last accepting step, the folds after a unit's first ending a match at the unit's end.
-            uint set[sz_regex_priming_states_metal_k], lasts[sz_regex_priming_states_metal_k];
-            uint lasts_offsets[sz_regex_priming_states_metal_k];
-#pragma unroll
-            for (uint index = 0; index != sz_regex_priming_states_metal_k; ++index) {
-                set[index] = index < count ? domain[index] : 0, lasts_offsets[index] = 0;
-                lasts[index] = set[index] >= accepts ? set[index] : 0;
-            }
-            for (ulong unit = piece, byte = 1; piece < piece_end; ++byte) {
-                if (byte == image.length) {
-                    unit = unit_end, byte = 0;
-                    if (unit >= piece_end) break;
-                    unit_end = sz_regex_unit_after_metal_(folded, haystack.text, haystack.length, unit, image);
-                }
-                uint const byte_column = (byte ? 0 : sz_regex_block_at_metal_(table, haystack.first + unit)) +
-                                         table.classes[sz_regex_image_byte_metal_(image, uint(byte))];
-                uint const ended = uint((byte ? unit_end : unit) - piece);
-                bool alive = false;
-#pragma unroll
-                for (uint index = 0; index != sz_regex_priming_states_metal_k; ++index) {
-                    if (index >= count || !set[index]) continue;
-                    set[index] = sz_regex_move_metal_(table, set[index], byte_column);
-                    if (set[index] >= accepts) lasts[index] = set[index], lasts_offsets[index] = ended;
-                    alive = alive || set[index];
-                }
-                if (!alive) break;
-            }
-
-            // The lanes settle in turn, each from the state the one before it left.
-            ulong const round_at = at;
-            for (uint turn = 0; turn != lanes && state != 0; ++turn) {
-                ulong const turn_piece = sz_regex_piece_metal_(folded, haystack, round_at, turn, stop);
-                ulong const turn_end = sz_regex_piece_metal_(folded, haystack, round_at, turn + 1, stop);
-                if (turn_piece >= turn_end) break;
-                uint exit = 0, turn_last = 0, turn_offset = 0;
-                if (lane == turn) {
-                    uint const entered = sz_regex_move_metal_(table, state, column);
-#pragma unroll
-                    for (uint index = 0; index != sz_regex_priming_states_metal_k; ++index)
-                        if (index < count && entered && domain[index] == entered)
-                            exit = set[index], turn_last = lasts[index], turn_offset = lasts_offsets[index];
-                }
-                state = simd_shuffle(exit, turn), turn_last = simd_shuffle(turn_last, turn);
-                turn_offset = simd_shuffle(turn_offset, turn);
-                if (turn_last) last = turn_last, last_end = turn_piece + turn_offset;
-                at = turn_end;
-            }
-        }
+        ulong at = continuation.slot - haystack.first, last_end = 0;
+        bool const paused = sz_regex_piece_walk_metal_(table, arguments, round.forward_images, folded, haystack, state,
+                                                       at, last, last_end, lane, lanes);
         if (lane != 0) continue;
         if (last) {
             device sz_regex_result_metal_t *walked = sz_regex_walked_metal_(round, continuation.link);
@@ -3300,10 +3449,17 @@ kernel void sz_regex_take_metal_kernel_(device uchar *scratch [[buffer(1)]],
     }
 }
 
-/** Settles every folded candidate whose first rune found no match once the links settled, one
- *  thread per candidate: one whose unit folds to several runes tries the later ones, as
- *  @ref sz_regex_match_at_metal_ tries them, each walked to its end without links, as
- *  @c sz_regex_retry_folded_simt_ does. */
+/**
+ *  @brief Settles every folded candidate whose first rune found no match once the links settled,
+ *      one thread per candidate in slots <tt>[retry_begin, retry_end)</tt> of the segment, as
+ *      @c sz_regex_retry_folded_simt_ does.
+ *
+ *  A candidate whose unit folds to several runes walks each later rune to its end without links,
+ *  and the first that matches settles it. In a haystack running past the lookaround table's window,
+ *  a walk outliving a link's share of bytes parks in the links' second buffer from the candidate's
+ *  slot in the tile on, one record per rune, for @ref sz_regex_retry_resume_metal_kernel_ to walk
+ *  on, and a later rune's match holds only until a parked earlier one matches.
+ */
 kernel void sz_regex_retry_folded_metal_kernel_(
     device uchar *engine [[buffer(0)]], device uchar *scratch [[buffer(1)]],
     device uchar const *haystacks [[buffer(2)]], device uchar const *haystacks_offsets [[buffer(3)]],
@@ -3315,30 +3471,105 @@ kernel void sz_regex_retry_folded_metal_kernel_(
     sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    device sz_regex_retry_metal_t *retries = (device sz_regex_retry_metal_t *)round.links_next;
     ulong const count = round.chunk_offsets[arguments.chunks_count];
-    sz_regex_pike_metal_t pike;
     for (ulong item = position; item < count; item += threads) {
-        ulong const mark = arguments.segment_begin + round.slots[item];
+        ulong const offset = round.slots[item];
+        if (offset < arguments.retry_begin || offset >= arguments.retry_end) continue;
+        ulong const mark = arguments.segment_begin + offset;
         sz_regex_haystack_metal_t const haystack = sz_regex_haystack_metal_(
-            corpus, sz_regex_haystack_at_metal_(corpus, mark,
-                                                round.chunk_haystacks[round.slots[item] >> arguments.chunk_shift]));
+            corpus, sz_regex_haystack_at_metal_(corpus, mark, round.chunk_haystacks[offset >> arguments.chunk_shift]));
         ulong const start = mark - haystack.first;
         if (start == haystack.length ||
             sz_regex_settle_metal_(round, uint(item), mark, haystack).pattern != sz_regex_none_metal_k)
             continue;
         sz_utf8_folded_image_metal_t image;
         sz_regex_unit_after_metal_(sz_regex_folded_metal_k, haystack.text, haystack.length, start, image);
-        uint second = 0;
-        while (second < image.length && !(image.rune_ends >> second & 1)) ++second;
-        if (++second >= image.length) continue;
-        ulong end, offset = second;
-        uint pattern;
-        pike.first = haystack.first;
-        if (sz_regex_match_at_metal_(table, automata, arguments, pike, sz_regex_folded_dfa_metal_k, haystack.text,
-                                     haystack.length, start, end, pattern, offset))
-            round.results[item].link = sz_regex_none_metal_k,
-            round.results[item].pattern = pattern | uint(offset) << sz_regex_pattern_bits_metal_k,
-            round.results[item].end = haystack.first + end;
+        // A unit folding to several runes spans a byte per later rune,
+        // so its records end before the next candidate's begin.
+        device sz_regex_retry_metal_t *record = retries + (offset - arguments.retry_begin);
+        ulong const handover = sz_regex_past_metal_(table, haystack.first + haystack.length)
+                                   ? start + sz_regex_link_bytes_metal_k
+                                   : sz_regex_unset_metal_k;
+        for (uint cursor = 0;;) {
+            while (cursor < image.length && !(image.rune_ends >> cursor & 1)) ++cursor;
+            if (++cursor >= image.length) break;
+            uint const kind = sz_regex_byte_kind_metal_(sz_regex_image_byte_metal_(image, cursor - 1));
+            sz_regex_retry_metal_t walk = {uint(item), arguments.forward_starts[kind], sz_regex_none_metal_k, cursor, 0,
+                                           mark};
+            if (sz_regex_walk_folded_metal_(table, automata, arguments, haystack.text, haystack.first, haystack.length,
+                                            cursor, handover, walk)) {
+                *record++ = walk;
+                continue;
+            }
+            if (walk.pattern == sz_regex_none_metal_k) continue;
+            round.results[item] = {sz_regex_none_metal_k, walk.pattern | cursor << sz_regex_pattern_bits_metal_k,
+                                   walk.last_end};
+            break;
+        }
+    }
+}
+
+/** Walks every folded retry parked in the links' second buffer on, one SIMD group per record, as
+ *  @ref sz_regex_piece_walk_metal_ walks it and @c sz_regex_retry_resume_simt_ does: each pauses at
+ *  the end of the window, counted, or ends. */
+kernel void sz_regex_retry_resume_metal_kernel_(
+    device uchar *engine [[buffer(0)]], device uchar *scratch [[buffer(1)]],
+    device uchar const *haystacks [[buffer(2)]], device uchar const *haystacks_offsets [[buffer(3)]],
+    constant sz_regex_arguments_metal_t &arguments [[buffer(10)]], threadgroup uchar *staged [[threadgroup(0)]],
+    uint position [[thread_index_in_threadgroup]], uint group_width [[threads_per_threadgroup]],
+    uint group [[threadgroup_position_in_grid]], uint groups [[threadgroups_per_grid]],
+    uint simdgroup [[simdgroup_index_in_threadgroup]], uint simdgroups [[simdgroups_per_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]], uint lanes [[threads_per_simdgroup]]) {
+    sz_regex_table_metal_t const table = sz_regex_stage_metal_(engine, scratch, arguments, arguments.forward_rows,
+                                                               arguments.forward_cells, staged, position, group_width);
+    sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
+    sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
+    sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    device sz_regex_retry_metal_t *retries = (device sz_regex_retry_metal_t *)round.links_next;
+    ulong const records = arguments.retry_end - arguments.retry_begin + 1;
+    for (ulong record = group * simdgroups + simdgroup; record < records; record += groups * simdgroups) {
+        sz_regex_retry_metal_t walk = retries[record];
+        if (!walk.state) continue;
+        sz_regex_haystack_metal_t const haystack = sz_regex_haystack_metal_(
+            corpus, sz_regex_haystack_at_metal_(corpus, walk.slot, 0));
+        uint last = 0;
+        ulong at = walk.slot - haystack.first, last_end = 0;
+        bool const paused = sz_regex_piece_walk_metal_(table, arguments, round.forward_images, sz_regex_folded_metal_k,
+                                                       haystack, walk.state, at, last, last_end, lane, lanes);
+        if (lane != 0) continue;
+        if (last)
+            walk.pattern = sz_regex_pattern_metal_(automata, arguments, last),
+            walk.last_end = haystack.first + last_end;
+        if (paused)
+            walk.slot = haystack.first + at,
+            atomic_fetch_add_explicit(round.counters + sz_regex_retry_paused_counter_metal_k, 1u, memory_order_relaxed);
+        else walk.state = 0;
+        retries[record] = walk;
+    }
+}
+
+/** Settles every candidate whose retries parked, once all of them ended, one thread per candidate
+ *  at its first record, as @c sz_regex_retry_settle_simt_ does: to the lowest rune that matched,
+ *  ahead of any later rune's match the candidate holds. */
+kernel void sz_regex_retry_settle_metal_kernel_(device uchar *scratch [[buffer(1)]],
+                                                constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                                uint position [[thread_position_in_grid]],
+                                                uint threads [[threads_per_grid]]) {
+    sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    device sz_regex_retry_metal_t const *retries = (device sz_regex_retry_metal_t const *)round.links_next;
+    ulong const records = arguments.retry_end - arguments.retry_begin + 1;
+    for (ulong index = position; index < records; index += threads) {
+        uint const item = retries[index].item;
+        if (!retries[index].cursor || (index && retries[index - 1].cursor && retries[index - 1].item == item)) continue;
+        for (ulong record = index; record != records && retries[record].cursor && retries[record].item == item;
+             ++record) {
+            sz_regex_retry_metal_t const won = retries[record];
+            if (won.pattern == sz_regex_none_metal_k) continue;
+            round.results[item] = {sz_regex_none_metal_k, won.pattern | won.cursor << sz_regex_pattern_bits_metal_k,
+                                   won.last_end};
+            break;
+        }
     }
 }
 
@@ -3636,8 +3867,6 @@ kernel void sz_regex_expand_metal_kernel_(
     constant sz_regex_arguments_metal_t &arguments [[buffer(10)]], uint position [[thread_position_in_grid]],
     threadgroup uchar *staged [[threadgroup(0)]], uint lane [[thread_index_in_threadgroup]],
     uint group_width [[threads_per_threadgroup]]) {
-    sz_regex_table_metal_t const table = sz_regex_direct_metal_(engine, scratch, arguments, arguments.forward_rows,
-                                                                staged, lane, group_width);
     sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
@@ -3656,10 +3885,9 @@ kernel void sz_regex_expand_metal_kernel_(
         uint const pattern = result.pattern & ((1u << sz_regex_pattern_bits_metal_k) - 1);
         pike.first = haystack.first;
         ulong const expanded = sz_regex_expand_metal_(
-            table, automata, arguments, pike, haystack.text, haystack.length,
-            sz_strings_start_metal_(templates, pattern), sz_strings_length_metal_(templates, pattern),
-            mark - haystack.first, result.pattern >> sz_regex_pattern_bits_metal_k, result.end - haystack.first,
-            pattern, nullptr, 0, 0);
+            automata, arguments, pike, haystack.text, haystack.length, sz_strings_start_metal_(templates, pattern),
+            sz_strings_length_metal_(templates, pattern), mark - haystack.first,
+            result.pattern >> sz_regex_pattern_bits_metal_k, result.end - haystack.first, pattern, nullptr, 0, 0);
         round.drifts[item] = expanded - (result.end - mark);
     }
 }
@@ -3693,8 +3921,6 @@ kernel void sz_regex_rewrite_metal_kernel_(
     constant sz_regex_arguments_metal_t &arguments [[buffer(10)]], uint position [[thread_position_in_grid]],
     threadgroup uchar *staged [[threadgroup(0)]], uint lane [[thread_index_in_threadgroup]],
     uint group_width [[threads_per_threadgroup]]) {
-    sz_regex_table_metal_t const table = sz_regex_direct_metal_(engine, scratch, arguments, arguments.forward_rows,
-                                                                staged, lane, group_width);
     sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
@@ -3720,7 +3946,7 @@ kernel void sz_regex_rewrite_metal_kernel_(
                 sz_regex_result_metal_t const result = sz_regex_linked_metal_(round, index);
                 uint const pattern = result.pattern & ((1u << sz_regex_pattern_bits_metal_k) - 1);
                 pike.first = haystack.first;
-                sz_regex_expand_metal_(table, automata, arguments, pike, haystack.text, haystack.length,
+                sz_regex_expand_metal_(automata, arguments, pike, haystack.text, haystack.length,
                                        sz_strings_start_metal_(templates, pattern),
                                        sz_strings_length_metal_(templates, pattern), slot - haystack.first,
                                        result.pattern >> sz_regex_pattern_bits_metal_k, result.end - haystack.first,
@@ -3742,8 +3968,6 @@ kernel void sz_regex_firsts_metal_kernel_(device uchar *engine [[buffer(0)]], de
                                           threadgroup uchar *staged [[threadgroup(0)]],
                                           uint lane [[thread_index_in_threadgroup]],
                                           uint group_width [[threads_per_threadgroup]]) {
-    sz_regex_table_metal_t const table = sz_regex_direct_metal_(engine, scratch, arguments, arguments.forward_rows,
-                                                                staged, lane, group_width);
     sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
@@ -3772,7 +3996,7 @@ kernel void sz_regex_firsts_metal_kernel_(device uchar *engine [[buffer(0)]], de
             if (ranked++ != preceding) continue;
             pike.first = haystack.first;
             round.exits[index] = uint(sz_regex_rows_write_metal_(
-                table, automata, arguments, pike, haystack.text, haystack.length, haystack_index, mark - haystack.first,
+                automata, arguments, pike, haystack.text, haystack.length, haystack_index, mark - haystack.first,
                 result.pattern >> sz_regex_pattern_bits_metal_k, result.end - haystack.first, pattern, nullptr, 0, 0));
             rows += round.exits[index];
         }
@@ -3789,8 +4013,6 @@ kernel void sz_regex_rows_metal_kernel_(
     constant sz_regex_arguments_metal_t &arguments [[buffer(10)]], uint position [[thread_position_in_grid]],
     threadgroup uchar *staged [[threadgroup(0)]], uint lane [[thread_index_in_threadgroup]],
     uint group_width [[threads_per_threadgroup]]) {
-    sz_regex_table_metal_t const table = sz_regex_direct_metal_(engine, scratch, arguments, arguments.forward_rows,
-                                                                staged, lane, group_width);
     sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
@@ -3812,7 +4034,7 @@ kernel void sz_regex_rows_metal_kernel_(
             if (!round.exits[index]) continue;
             sz_regex_result_metal_t const result = sz_regex_linked_metal_(round, index);
             pike.first = haystack.first;
-            sz_regex_rows_write_metal_(table, automata, arguments, pike, haystack.text, haystack.length, haystack_index,
+            sz_regex_rows_write_metal_(automata, arguments, pike, haystack.text, haystack.length, haystack_index,
                                        mark - haystack.first, result.pattern >> sz_regex_pattern_bits_metal_k,
                                        result.end - haystack.first,
                                        result.pattern & ((1u << sz_regex_pattern_bits_metal_k) - 1), rows,
@@ -3821,5 +4043,511 @@ kernel void sz_regex_rows_metal_kernel_(
         }
         for (; pending < corpus.count && sz_regex_first_slot_metal_(corpus, pending) < high; ++pending)
             rows_offsets[pending] = base + written;
+    }
+}
+
+/** The top bit of a slot a captures chunk leaves symbolic: the chunk's entry thread's own slot of
+ *  the index below it, which the merge resolves. */
+constant ulong sz_regex_captures_symbol_metal_k = 0x8000000000000000ul;
+
+/**
+ *  @brief The piece of kept candidate @p index 's match that the captures of window
+ *  @c captures_window walk, as @c sz_regex_captures_piece_simt_ cuts it.
+ *
+ *  A match walks in captures when it is longer than a chunk or runs past the first window, and its
+ *  pattern has groups a call reads. Window @c w spans the slots two segments wide from the
+ *  segment's start plus @c w of them, its piece ending at the first unit boundary at or past the
+ *  window's end, short of the match's end. The step at the match's end reads the lookarounds there,
+ *  so only a window holding that slot takes it, the piece then being @p last.
+ *
+ *  @return The piece's chunks, none for a match that walks alone or has no piece in the window;
+ *  @p start and @p stop take the match's bounds and @p begin and @p end the piece's, all relative
+ *      to @p haystack, and @p pattern the kept pattern field.
+ */
+inline ulong sz_regex_captures_piece_metal_(thread sz_regex_round_metal_t const &round,
+                                            thread sz_regex_automata_metal_t const &automata,
+                                            constant sz_regex_arguments_metal_t &arguments,
+                                            sz_regex_corpus_metal_t corpus, ulong index,
+                                            thread sz_regex_haystack_metal_t &haystack, thread ulong &start,
+                                            thread ulong &stop, thread ulong &begin, thread ulong &end,
+                                            thread uint &pattern, thread bool &last) {
+    if (!arguments.captures_chunks || !round.kept[index]) return 0;
+    sz_regex_result_metal_t const result = sz_regex_linked_metal_(round, uint(index));
+    uint const pattern_index = result.pattern & ((1u << sz_regex_pattern_bits_metal_k) - 1);
+    if (automata.patterns_groups[pattern_index + 1] == automata.patterns_groups[pattern_index] ||
+        (arguments.verb == sz_regex_extracting_metal_k && pattern_index != arguments.pattern_index))
+        return 0;
+    ulong const mark = arguments.segment_begin + round.slots[index], span = arguments.looks_mask + 1;
+    haystack = sz_regex_haystack_metal_(
+        corpus,
+        sz_regex_haystack_at_metal_(corpus, mark, round.chunk_haystacks[round.slots[index] >> arguments.chunk_shift]));
+    start = mark - haystack.first, stop = result.end - haystack.first, pattern = result.pattern;
+    if (stop - start <= arguments.captures_width && result.end < arguments.segment_begin + span) return 0;
+    ulong const window_begin = arguments.segment_begin + arguments.captures_window * span;
+    if (arguments.captures_window && result.end < window_begin) return 0;
+    bool const folded = arguments.case_sensitivity != 0;
+    begin = arguments.captures_window ? window_begin - haystack.first : start;
+    if (folded && arguments.captures_window) begin = sz_regex_boundary_metal_(haystack.text, haystack.length, begin);
+    end = window_begin + span - haystack.first, last = stop < end;
+    if (folded && end < stop) end = sz_regex_boundary_metal_(haystack.text, haystack.length, end);
+    end = min(end, stop);
+    return max(1ul, sz_size_divide_round_up_metal_<ulong>(end - begin, arguments.captures_width));
+}
+
+/** Writes how many captures chunks each candidate's piece takes in the current window, plus one
+ *  above them per long match, one thread per slot of the segment, as
+ *  @c sz_regex_captures_plan_simt_ does, so a scan gives each piece its first chunk and each long
+ *  match its index among them. */
+kernel void sz_regex_captures_plan_metal_kernel_(device uchar *engine [[buffer(0)]],
+                                                 device uchar *scratch [[buffer(1)]],
+                                                 device uchar const *haystacks [[buffer(2)]],
+                                                 device uchar const *haystacks_offsets [[buffer(3)]],
+                                                 constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                                 uint position [[thread_position_in_grid]],
+                                                 uint threads [[threads_per_grid]]) {
+    sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
+    sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
+    sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    ulong const width = arguments.segment_end - arguments.segment_begin;
+    ulong const count = round.chunk_offsets[arguments.chunks_count];
+    for (ulong index = position; index < width; index += threads) {
+        sz_regex_haystack_metal_t haystack;
+        ulong start, stop, begin, end;
+        uint pattern;
+        bool last;
+        ulong const chunks = index < count
+                                 ? sz_regex_captures_piece_metal_(round, automata, arguments, corpus, index, haystack,
+                                                                  start, stop, begin, end, pattern, last)
+                                 : 0;
+        round.drifts[index] = chunks ? chunks | 1ul << 32 : 0;
+    }
+}
+
+/** The target of range link @p entry_index among every state's links that take the byte
+ *  @p before and lead into the bitset @p reach, all of them for a null one, in state order, none
+ *  past the last, as @c sz_regex_captures_entry_simt_ finds it. */
+inline uint sz_regex_captures_entry_metal_(thread sz_regex_automata_metal_t const &automata,
+                                           constant sz_regex_arguments_metal_t &arguments, device uint const *reach,
+                                           uint before, ulong entry_index) {
+    ulong seen = 0;
+    for (uint state = 0; state != arguments.nfa_states_count; ++state) {
+        if (automata.states[state].kind != sz_regex_nfa_ranges_metal_k) continue;
+        for (uint link = automata.states[state].first_link; link != sz_regex_none_metal_k;
+             link = automata.links[link].next) {
+            uint const target = automata.links[link].target;
+            if (before < automata.links[link].low || before > automata.links[link].high) continue;
+            if (reach && !(reach[target / 32] >> target % 32 & 1)) continue;
+            if (seen++ == entry_index) return target;
+        }
+    }
+    return sz_regex_none_metal_k;
+}
+
+/**
+ *  @brief Walks @p haystack from unit boundary @p begin, @p offset bytes into the folds of its unit
+ *      after @p before, in the NFA state @p entry with its slots symbolic, short of @p stop and
+ *      past @p bound as @ref sz_regex_captures_walk_metal_ steps, as
+ *      @c sz_regex_captures_record_simt_ does.
+ *
+ *  The @p record takes the entry and its exits, deduplicated in order, with their slots, and the
+ *  last match the walk found, if any.
+ */
+inline void sz_regex_captures_record_metal_(thread sz_regex_automata_metal_t const &automata,
+                                            constant sz_regex_arguments_metal_t &arguments,
+                                            thread sz_regex_pike_metal_t &pike,
+                                            thread sz_regex_haystack_metal_t const &haystack, ulong begin, ulong offset,
+                                            uint before, uint entry, ulong stop, ulong bound, ulong slots,
+                                            device ulong *record) {
+    pike.first = haystack.first, pike.slots_count = slots;
+    pike.entered[0] = entry, pike.entered_count = 1;
+    for (ulong slot = 0; slot != slots; ++slot)
+        pike.entered_slots[slot] = sz_regex_captures_symbol_metal_k | slot, pike.matched[slot] = sz_regex_unset_metal_k;
+    ulong last_step = 0;
+    bool const matched = sz_regex_captures_walk_metal_(automata, arguments, pike, haystack.text, haystack.length, begin,
+                                                       offset, before, stop, bound, last_step);
+    ulong exits = 0;
+    for (ulong thread_index = 0; thread_index != pike.entered_count; ++thread_index) {
+        bool known = false;
+        for (ulong other = 0; other != exits && !known; ++other)
+            known = uint(record[4 + slots + other * (1 + slots)]) == pike.entered[thread_index];
+        if (known) continue;
+        device ulong *exit = record + 4 + slots + exits++ * (1 + slots);
+        exit[0] = pike.entered[thread_index];
+        for (ulong slot = 0; slot != slots; ++slot) exit[1 + slot] = pike.entered_slots[thread_index * slots + slot];
+    }
+    for (ulong slot = 0; slot != slots; ++slot) record[4 + slot] = pike.matched[slot];
+    record[1] = ulong(matched) | ulong(pike.pattern) << 32, record[2] = pike.end;
+    record[0] = entry | exits << 32;
+}
+
+/**
+ *  @brief Walks every captures chunk from each NFA state it may enter in, one thread per chunk and
+ *      entry, as @c sz_regex_captures_chunks_simt_ does.
+ *
+ *  An entry is the target of a range link the byte before the chunk's edge takes, or the pattern's
+ *  start in a match's first chunk. Its PikeVM starts with the entry's slots symbolic and records
+ *  its exits at the chunk's end, deduplicated in order, and the last match it found, if any.
+ */
+kernel void sz_regex_captures_chunks_metal_kernel_(device uchar *engine [[buffer(0)]],
+                                                   device uchar *scratch [[buffer(1)]],
+                                                   device uchar const *haystacks [[buffer(2)]],
+                                                   device uchar const *haystacks_offsets [[buffer(3)]],
+                                                   constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                                   uint position [[thread_position_in_grid]],
+                                                   uint threads [[threads_per_grid]]) {
+    sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
+    sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
+    sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    sz_regex_folding_metal_t const folded = sz_regex_folding_metal_t(arguments.case_sensitivity != 0);
+    ulong const entries = arguments.captures_entries, slots = arguments.pike_slots;
+    ulong const words = 4 + slots + entries * (1 + slots), items = arguments.captures_chunks * entries;
+    ulong const width = arguments.segment_end - arguments.segment_begin;
+    device ulong *records = (device ulong *)(round.walks + items * arguments.walk_bytes);
+    sz_regex_pike_metal_t pike = sz_regex_pike_carve_metal_(round, arguments, position);
+    for (ulong item = position; item < items; item += threads) {
+        ulong const chunk = item / entries, entry_index = item % entries;
+        device ulong *record = records + item * words;
+        record[0] = sz_regex_none_metal_k;
+        // The owner is the last candidate whose first chunk is at or before this one.
+        ulong low = 0, high = width;
+        while (high - low > 1) {
+            ulong const middle = (low + high) / 2;
+            if (uint(round.drifts[middle]) <= chunk) low = middle;
+            else high = middle;
+        }
+        sz_regex_haystack_metal_t haystack;
+        ulong start, stop, begin, end;
+        uint pattern;
+        bool final;
+        ulong const chunks = sz_regex_captures_piece_metal_(round, automata, arguments, corpus, low, haystack, start,
+                                                            stop, begin, end, pattern, final);
+        ulong const local = chunk - uint(round.drifts[low]);
+        if (local >= chunks) continue;
+        device uchar const *text = haystack.text;
+        ulong const length = haystack.length, step = arguments.captures_width;
+        ulong chunk_begin = local ? min(begin + local * step, end) : begin;
+        ulong chunk_end = local + 1 == chunks ? end : min(begin + (local + 1) * step, end);
+        if (folded && local) chunk_begin = sz_regex_boundary_metal_(text, length, chunk_begin);
+        if (folded && local + 1 != chunks) chunk_end = sz_regex_boundary_metal_(text, length, chunk_end);
+        bool const first = !local && begin == start, last = final && local + 1 == chunks;
+        ulong const offset = first ? pattern >> sz_regex_pattern_bits_metal_k : 0;
+        uint const before = sz_regex_captures_before_metal_(folded, text, length, chunk_begin, offset);
+        uint const entry = !first ? sz_regex_captures_entry_metal_(automata, arguments, nullptr, before, entry_index)
+                           : entry_index
+                               ? sz_regex_none_metal_k
+                               : automata.patterns_starts[pattern & ((1u << sz_regex_pattern_bits_metal_k) - 1)];
+        if (entry == sz_regex_none_metal_k) continue;
+        sz_regex_captures_record_metal_(automata, arguments, pike, haystack, chunk_begin, offset, before, entry,
+                                        last ? sz_regex_unset_metal_k : chunk_end, last ? stop : sz_regex_unset_metal_k,
+                                        slots, record);
+    }
+}
+
+/** Resolves a chunk's @p value against the slots of the entry thread it started from. */
+inline ulong sz_regex_captures_resolve_metal_(ulong value, device ulong const *entry_slots) {
+    return value & sz_regex_captures_symbol_metal_k ? entry_slots[value & ~sz_regex_captures_symbol_metal_k] : value;
+}
+
+/**
+ *  @brief Composes one chunk's @p records into the parked captures @p state, as
+ *      @c sz_regex_captures_compose_simt_ does.
+ *
+ *  Each parked thread, in priority order, takes the record of its entry. The exits enter the next
+ *  chunk, the first occurrence of each state kept, until the first record that matched, which
+ *  gives the match and cuts every thread after it.
+ */
+inline void sz_regex_captures_compose_metal_(device ulong const *records, ulong entries, ulong slots,
+                                             device ulong *state) {
+    ulong const words = 4 + slots + entries * (1 + slots);
+    device ulong *current = state + 6 + slots, *next = current + entries * (1 + slots);
+    ulong next_count = 0;
+    for (ulong thread_index = 0; thread_index != state[3]; ++thread_index) {
+        device ulong const *thread_state = current + thread_index * (1 + slots);
+        device ulong const *record = nullptr;
+        for (ulong entry = 0; entry != entries && !record; ++entry)
+            if (uint(records[entry * words]) == uint(thread_state[0])) record = records + entry * words;
+        if (!record) continue;
+        for (ulong exit = 0; exit != record[0] >> 32; ++exit) {
+            device ulong const *source = record + 4 + slots + exit * (1 + slots);
+            bool known = false;
+            for (ulong other = 0; other != next_count && !known; ++other)
+                known = next[other * (1 + slots)] == uint(source[0]);
+            if (known) continue;
+            device ulong *target = next + next_count++ * (1 + slots);
+            target[0] = uint(source[0]);
+            for (ulong slot = 0; slot != slots; ++slot)
+                target[1 + slot] = sz_regex_captures_resolve_metal_(source[1 + slot], thread_state + 1);
+        }
+        if (!(record[1] & 1)) continue;
+        state[2] = 1, state[4] = record[1] >> 32, state[5] = record[2];
+        for (ulong slot = 0; slot != slots; ++slot)
+            state[6 + slot] = sz_regex_captures_resolve_metal_(record[4 + slot], thread_state + 1);
+        break;
+    }
+    for (ulong word = 0; word != next_count * (1 + slots); ++word) current[word] = next[word];
+    state[3] = next_count;
+}
+
+/**
+ *  @brief Composes the chunks of every long match's piece in order, one thread per long match, as
+ *      @c sz_regex_captures_merge_simt_ does, parking its state and slots in the checkpoints.
+ *
+ *  The real threads entering a chunk map to its entries in priority order. The first entry that
+ *  matched gives the match its last match, and cuts every entry after it, and the exits of the
+ *  entries up to it, first occurrence kept, enter the next chunk. A match running past the window
+ *  is counted, so its next piece composes on from the parked threads.
+ */
+kernel void sz_regex_captures_merge_metal_kernel_(device uchar *engine [[buffer(0)]],
+                                                  device uchar *scratch [[buffer(1)]],
+                                                  device uchar const *haystacks [[buffer(2)]],
+                                                  device uchar const *haystacks_offsets [[buffer(3)]],
+                                                  constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                                  uint position [[thread_position_in_grid]],
+                                                  uint threads [[threads_per_grid]]) {
+    sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
+    sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
+    sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    ulong const entries = arguments.captures_entries, slots = arguments.pike_slots;
+    ulong const words = 4 + slots + entries * (1 + slots), stride = 6 + slots + 2 * entries * (1 + slots);
+    ulong const width = arguments.segment_end - arguments.segment_begin;
+    device ulong const *records = (device ulong const *)(round.walks +
+                                                         arguments.captures_chunks * entries * arguments.walk_bytes);
+    device ulong *parked = (device ulong *)round.checkpoints;
+    for (ulong index = position; index < width; index += threads) {
+        sz_regex_haystack_metal_t haystack;
+        ulong start, stop, begin, end;
+        uint pattern;
+        bool last;
+        ulong const chunks = sz_regex_captures_piece_metal_(round, automata, arguments, corpus, index, haystack, start,
+                                                            stop, begin, end, pattern, last);
+        if (!arguments.captures_window && index + 1 == width)
+            parked[0] = (round.drifts[index] >> 32) + (chunks != 0), parked[1] = stride;
+        if (!chunks) continue;
+        ulong const ordinal = arguments.captures_window
+                                  ? sz_regex_captures_parked_metal_(parked, haystack.first + start)
+                                  : round.drifts[index] >> 32;
+        device ulong *state = parked + 2 + ordinal * stride, *current = state + 6 + slots;
+        if (!arguments.captures_window) {
+            state[0] = haystack.first + start, state[1] = 0, state[2] = 0, state[3] = 1;
+            state[4] = sz_regex_none_metal_k, state[5] = 0;
+            current[0] = automata.patterns_starts[pattern & ((1u << sz_regex_pattern_bits_metal_k) - 1)];
+            for (ulong slot = 0; slot != slots; ++slot)
+                state[6 + slot] = sz_regex_unset_metal_k, current[1 + slot] = sz_regex_unset_metal_k;
+        }
+        for (ulong chunk = uint(round.drifts[index]); chunk != uint(round.drifts[index]) + chunks; ++chunk)
+            sz_regex_captures_compose_metal_(records + chunk * entries * words, entries, slots, state);
+        if (last) state[1] = 1;
+        else
+            atomic_fetch_add_explicit(round.counters + sz_regex_captures_paused_counter_metal_k, 1u,
+                                      memory_order_relaxed);
+    }
+}
+
+/** Gives the threads parked at each chunk edge one leader per distinct ordered list, one thread per
+ *  record, as @c sz_regex_ends_pike_intern_simt_ does: the first to take a slot of the table owns
+ *  it, and a record joins the leader whose owner's edge and list equal its own, exactly. */
+kernel void sz_regex_ends_pike_intern_metal_kernel_(device uchar *scratch [[buffer(1)]],
+                                                    constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                                    uint position [[thread_position_in_grid]],
+                                                    uint threads [[threads_per_grid]]) {
+    sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    sz_regex_ends_pike_metal_t const parked = sz_regex_ends_pike_metal_(round, arguments);
+    ulong const count = min(
+        ulong(atomic_load_explicit(round.counters + sz_regex_ends_pike_parked_counter_metal_k, memory_order_relaxed)),
+        arguments.ends_pike_records);
+    ulong const leaders = arguments.ends_pike_leaders;
+    if (position == 0) parked.header[0] = count;
+    for (ulong index = position; index < count; index += threads) {
+        device ulong *record = parked.records + index * parked.record_words;
+        ulong const states = record[1] >> 32;
+        ulong hash = record[3] * 0x9E3779B97F4A7C15ul;
+        for (ulong state = 0; state != states; ++state) hash = (hash ^ record[7 + state]) * 0x100000001B3ul;
+        for (ulong probe = 0, slot = hash % leaders; probe != leaders; ++probe, slot = (slot + 1) % leaders) {
+            // The owners start cleared, and a weak exchange may fail with none taken,
+            // so only a taken one stops it.
+            uint owner = 0;
+            while (!atomic_compare_exchange_weak_explicit(parked.owners + slot, &owner, uint(index + 1),
+                                                          memory_order_relaxed, memory_order_relaxed) &&
+                   !owner) {}
+            device ulong const *other = owner ? parked.records + (owner - 1) * parked.record_words : record;
+            bool same = other[3] == record[3] && other[1] >> 32 == states;
+            for (ulong state = 0; same && state != states; ++state) same = other[7 + state] == record[7 + state];
+            if (!same) continue;
+            record[5] = slot;
+            break;
+        }
+        // The record that took its slot starts the leader with its own threads.
+        if (record[5] == sz_regex_none_metal_k ||
+            atomic_load_explicit(parked.owners + record[5], memory_order_relaxed) != index + 1)
+            continue;
+        device ulong *leader = parked.leaders + record[5] * parked.leader_words;
+        leader[0] = record[3], leader[1] = 0, leader[2] = 0, leader[3] = states;
+        leader[4] = sz_regex_none_metal_k, leader[5] = 0;
+        for (ulong state = 0; state != states; ++state) leader[6 + state] = record[7 + state];
+    }
+}
+
+/** Marks NFA state @p state in the bitset @p reach. @return Whether it was not marked yet. */
+inline bool sz_regex_ends_pike_mark_metal_(device uint *reach, uint state) {
+    if (state == sz_regex_none_metal_k || reach[state / 32] >> state % 32 & 1) return false;
+    reach[state / 32] |= 1u << state % 32;
+    return true;
+}
+
+/** Marks every NFA state the leaders' threads can reach, on one thread, as
+ *  @c sz_regex_ends_pike_reach_simt_ does, so their chunks enter in those alone. */
+kernel void sz_regex_ends_pike_reach_metal_kernel_(device uchar *engine [[buffer(0)]],
+                                                   device uchar *scratch [[buffer(1)]],
+                                                   constant sz_regex_arguments_metal_t &arguments [[buffer(10)]]) {
+    sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
+    sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    sz_regex_ends_pike_metal_t const parked = sz_regex_ends_pike_metal_(round, arguments);
+    uint const states_count = arguments.nfa_states_count;
+    for (uint word = 0; word != (states_count + 31) / 32; ++word) parked.reach[word] = 0;
+    // Every record lists the threads of its leader, if it has one.
+    for (ulong index = 0; index != parked.header[0]; ++index) {
+        device ulong const *record = parked.records + index * parked.record_words;
+        for (ulong state = 0; state != record[1] >> 32; ++state)
+            sz_regex_ends_pike_mark_metal_(parked.reach, uint(record[7 + state]));
+    }
+    // A look or an empty state steps on to its target, and any other follows its links.
+    for (bool grown = true; grown;) {
+        grown = false;
+        for (uint state = 0; state != states_count; ++state) {
+            sz_regex_nfa_state_metal_t const node = automata.states[state];
+            if (!(parked.reach[state / 32] >> state % 32 & 1)) continue;
+            if (node.kind == sz_regex_nfa_look_metal_k || node.kind == sz_regex_nfa_empty_metal_k) {
+                grown = sz_regex_ends_pike_mark_metal_(parked.reach, node.target) || grown;
+                continue;
+            }
+            for (uint link = node.first_link; link != sz_regex_none_metal_k; link = automata.links[link].next)
+                grown = sz_regex_ends_pike_mark_metal_(parked.reach, automata.links[link].target) || grown;
+        }
+    }
+}
+
+/**
+ *  @brief Walks every chunk of the current window's grid from each NFA state the leaders reach that
+ *      it may enter in, one thread per chunk and entry, as @c sz_regex_ends_pike_chunks_simt_ does.
+ *
+ *  A chunk belongs to the haystack holding its first slot, and takes the step at that haystack's
+ *  end when the end falls inside it.
+ */
+kernel void sz_regex_ends_pike_chunks_metal_kernel_(device uchar *engine [[buffer(0)]],
+                                                    device uchar *scratch [[buffer(1)]],
+                                                    device uchar const *haystacks [[buffer(2)]],
+                                                    device uchar const *haystacks_offsets [[buffer(3)]],
+                                                    constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                                    uint position [[thread_position_in_grid]],
+                                                    uint threads [[threads_per_grid]]) {
+    sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
+    sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
+    sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    sz_regex_ends_pike_metal_t const parked = sz_regex_ends_pike_metal_(round, arguments);
+    sz_regex_folding_metal_t const folded = sz_regex_folding_metal_t(arguments.case_sensitivity != 0);
+    ulong const entries = arguments.captures_entries, words = 4 + entries, items = arguments.captures_chunks * entries;
+    ulong const span = arguments.looks_mask + 1, origin = arguments.segment_begin + arguments.captures_window * span;
+    device ulong *records = (device ulong *)(round.walks + items * arguments.walk_bytes);
+    if (!parked.header[0]) return;
+    sz_regex_pike_metal_t pike = sz_regex_pike_carve_metal_(round, arguments, position);
+    for (ulong item = position; item < items; item += threads) {
+        ulong const chunk = item / entries, begin_slot = origin + chunk * arguments.captures_width;
+        ulong const end_slot = min(begin_slot + arguments.captures_width, origin + span);
+        device ulong *record = records + item * words;
+        record[0] = sz_regex_none_metal_k;
+        if (begin_slot >= arguments.slots_count) continue;
+        sz_regex_haystack_metal_t const haystack = sz_regex_haystack_metal_(
+            corpus, sz_regex_haystack_at_metal_(corpus, begin_slot, 0));
+        ulong const length = haystack.length;
+        ulong begin = begin_slot - haystack.first, stop = end_slot - haystack.first;
+        bool const last = haystack.first + length < end_slot;
+        if (folded && begin < length) begin = sz_regex_boundary_metal_(haystack.text, length, begin);
+        if (folded && !last && stop < length) stop = sz_regex_boundary_metal_(haystack.text, length, stop);
+        uint const before = sz_regex_captures_before_metal_(folded, haystack.text, length, begin, 0);
+        uint const entry = sz_regex_captures_entry_metal_(automata, arguments, parked.reach, before, item % entries);
+        if (entry == sz_regex_none_metal_k) continue;
+        sz_regex_captures_record_metal_(automata, arguments, pike, haystack, begin, 0, before, entry,
+                                        last ? sz_regex_unset_metal_k : stop, last ? length : sz_regex_unset_metal_k, 0,
+                                        record);
+    }
+}
+
+/** Composes each leader's threads over the current window's chunks from its edge on, one thread per
+ *  leader, as @c sz_regex_ends_pike_compose_simt_ does: a leader ends with its haystack or its
+ *  threads, and one still walking at the window's end is counted. */
+kernel void sz_regex_ends_pike_compose_metal_kernel_(device uchar *scratch [[buffer(1)]],
+                                                     device uchar const *haystacks [[buffer(2)]],
+                                                     device uchar const *haystacks_offsets [[buffer(3)]],
+                                                     constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                                     uint position [[thread_position_in_grid]],
+                                                     uint threads [[threads_per_grid]]) {
+    sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
+    sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    sz_regex_ends_pike_metal_t const parked = sz_regex_ends_pike_metal_(round, arguments);
+    ulong const entries = arguments.captures_entries, words = 4 + entries, items = arguments.captures_chunks * entries;
+    ulong const span = arguments.looks_mask + 1, origin = arguments.segment_begin + arguments.captures_window * span;
+    device ulong const *records = (device ulong const *)(round.walks + items * arguments.walk_bytes);
+    for (ulong slot = position; slot < arguments.ends_pike_leaders; slot += threads) {
+        if (!atomic_load_explicit(parked.owners + slot, memory_order_relaxed)) continue;
+        device ulong *leader = parked.leaders + slot * parked.leader_words;
+        if (leader[1]) continue;
+        sz_regex_haystack_metal_t const haystack = sz_regex_haystack_metal_(
+            corpus, sz_regex_haystack_at_metal_(corpus, leader[0], 0));
+        ulong chunk = arguments.captures_window ? 0 : (leader[0] - origin) / arguments.captures_width;
+        for (; chunk < arguments.captures_chunks && !leader[1]; ++chunk) {
+            ulong const end_slot = min(origin + (chunk + 1) * arguments.captures_width, origin + span);
+            sz_regex_captures_compose_metal_(records + chunk * entries * words, entries, 0, leader);
+            if (!leader[3] || haystack.first + haystack.length < end_slot) leader[1] = 1;
+        }
+        if (!leader[1])
+            atomic_fetch_add_explicit(round.counters + sz_regex_captures_paused_counter_metal_k, 1u,
+                                      memory_order_relaxed);
+    }
+}
+
+/** Settles every parked candidate, one thread per record, as @c sz_regex_ends_pike_settle_simt_
+ *  does: to its leader's match when it found one, which outranks every accept before the edge, else
+ *  to its accept so far, else to the next rune its unit folds to, which waits for another pass. */
+kernel void sz_regex_ends_pike_settle_metal_kernel_(device uchar *scratch [[buffer(1)]],
+                                                    device uchar const *haystacks [[buffer(2)]],
+                                                    device uchar const *haystacks_offsets [[buffer(3)]],
+                                                    constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                                    uint position [[thread_position_in_grid]],
+                                                    uint threads [[threads_per_grid]]) {
+    sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
+    sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    sz_regex_ends_pike_metal_t const parked = sz_regex_ends_pike_metal_(round, arguments);
+    for (ulong index = position; index < parked.header[0]; index += threads) {
+        device ulong const *record = parked.records + index * parked.record_words;
+        ulong const item = uint(record[0]), offset = record[0] >> 32;
+        sz_regex_result_metal_t result = {sz_regex_none_metal_k, sz_regex_none_metal_k, 0};
+        device ulong const *leader = record[5] != sz_regex_none_metal_k
+                                         ? parked.leaders + record[5] * parked.leader_words
+                                         : nullptr;
+        if (leader && leader[2])
+            result.pattern = uint(leader[4]) | uint(offset) << sz_regex_pattern_bits_metal_k,
+            result.end = record[4] + leader[5];
+        else if (leader && uint(record[1]) != sz_regex_none_metal_k)
+            result.pattern = uint(record[1]) | uint(offset) << sz_regex_pattern_bits_metal_k,
+            result.end = record[4] + record[2];
+        else {
+            sz_regex_haystack_metal_t const haystack = sz_regex_haystack_metal_(
+                corpus, sz_regex_haystack_at_metal_(corpus, record[4], 0));
+            sz_utf8_folded_image_metal_t image;
+            image.length = 1, image.rune_ends = 1;
+            if (arguments.case_sensitivity != 0 && record[6] != haystack.length)
+                sz_regex_unit_after_metal_(sz_regex_folded_metal_k, haystack.text, haystack.length, record[6], image);
+            // A record no leader took walks its rune again,
+            // else the next rune its unit folds to walks.
+            ulong next = offset;
+            while (leader && next < image.length && !(image.rune_ends >> next & 1)) ++next;
+            next += leader != nullptr;
+            if (next < image.length) {
+                result.link = sz_regex_ends_pike_waiting_metal_k, result.end = next;
+                atomic_fetch_add_explicit(round.counters + sz_regex_ends_pike_parked_counter_metal_k, 1u,
+                                          memory_order_relaxed);
+            }
+        }
+        round.results[item] = result;
     }
 }

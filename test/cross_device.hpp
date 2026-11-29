@@ -1700,17 +1700,13 @@ inline bool regex_same_match_(sz_match_t const &device, sz_match_t const &serial
            device.byte_offset == serial.byte_offset && device.byte_length == serial.byte_length;
 }
 
-/** The device's boundaries, matches, counts, rewrites and rows of groups against serial's, in
- *  order, under capacities holding them all and fewer, which leave the rest unwritten. */
-inline void check_regex_against_serial_(auto const &backend, std::vector<std::string> const &haystacks,
-                                        std::vector<std::string> const &patterns,
-                                        sz_case_sensitivity_t sensitivity = sz_cased_k) {
-    device_corpus_t corpus(backend.runtime, haystacks);
-    pinned_strings_t const vocabulary = staged_(backend.runtime, patterns);
-    regex_device_engines_t engines(vocabulary, backend, sensitivity);
+/** The device's boundaries, matches and counts against serial's over @p corpus, in order, under
+ *  capacities holding them all and fewer, which leave the rest unwritten. */
+inline void check_regex_finds_against_serial_(auto const &backend, device_corpus_t const &corpus,
+                                              regex_device_engines_t &engines) {
     sz_strings_view_t const pinned_tape = corpus.pinned.view().raw, device_tape = corpus.device;
     sz_stream_t const stream = backend.runtime.stream;
-    std::size_t const count = haystacks.size();
+    std::size_t const count = pinned_tape.count;
 
     std::vector<sz_size_t> serial_offsets(count + 1, 0);
     expect_equal(sz_regex_find_serial(&engines.host, &pinned_tape, nullptr, 0, serial_offsets.data(), nullptr),
@@ -1747,6 +1743,74 @@ inline void check_regex_against_serial_(auto const &backend, std::vector<std::st
     for (std::size_t index = 0; index != count; ++index)
         expect_true(device_counts[index] == serial_offsets[index + 1] - serial_offsets[index] &&
                     dispatched_counts[index] == device_counts[index]);
+}
+
+/** The device's rewrite of every match into its first group and the rows of the first pattern's
+ *  groups against serial's over @p corpus, each in one call holding all of it. */
+inline void check_regex_spans_against_serial_(auto const &backend, device_corpus_t const &corpus,
+                                              regex_device_engines_t &engines) {
+    sz_strings_view_t const pinned_tape = corpus.pinned.view().raw, device_tape = corpus.device;
+    sz_stream_t const stream = backend.runtime.stream;
+    std::size_t const count = pinned_tape.count;
+    std::size_t bound = 0;
+    for (sz_string_view_t const view : views_of_(corpus.pinned)) bound += view.length + 2;
+    device_corpus_t replacements(backend.runtime, {"<$1>"});
+    sz_strings_view_t const pinned_replacements = replacements.pinned.view().raw,
+                            device_replacements = replacements.device;
+    std::vector<sz_size_t> serial_rewritten(count + 1, 0);
+    std::string serial_target(bound, '\0');
+    expect_equal(sz_regex_replace(&engines.host, &pinned_tape, &pinned_replacements, serial_target.data(), bound,
+                                  serial_rewritten.data(), nullptr),
+                 sz_success_k);
+    std::size_t const bytes = serial_rewritten[count];
+    pinned_vector<sz_size_t> offsets(count + 1, STRINGZILLA_SIZE_MAX, pinned_alloc_<sz_size_t>(backend.runtime));
+    pinned_vector<char> target(bytes, '\x01', pinned_alloc_<char>(backend.runtime));
+    expect_equal(backend.regex_replace(&engines.device, &device_tape, &device_replacements, target.data(), bytes,
+                                       offsets.data(), stream),
+                 sz_success_k);
+    join_(backend.runtime, stream);
+    for (std::size_t index = 0; index <= count; ++index) expect_equal(offsets[index], serial_rewritten[index]);
+    expect_true(std::equal(target.begin(), target.end(), serial_target.begin()));
+
+    std::size_t const rows_capacity = 4 * count;
+    std::vector<sz_size_t> serial_rows_offsets(count + 1, 0);
+    std::vector<sz_match_t> serial_rows(rows_capacity);
+    expect_equal(sz_regex_extract(&engines.host, &pinned_tape, 0, serial_rows.data(), rows_capacity,
+                                  serial_rows_offsets.data(), nullptr),
+                 sz_success_k);
+    pinned_vector<sz_match_t> rows(rows_capacity, sz_match_t {}, pinned_alloc_<sz_match_t>(backend.runtime));
+    expect_equal(
+        backend.regex_extract(&engines.device, &device_tape, 0, rows.data(), rows_capacity, offsets.data(), stream),
+        sz_success_k);
+    join_(backend.runtime, stream);
+    for (std::size_t index = 0; index <= count; ++index) expect_equal(offsets[index], serial_rows_offsets[index]);
+    for (std::size_t index = 0; index != serial_rows_offsets[count]; ++index)
+        expect_true(regex_same_match_(rows[index], serial_rows[index]));
+}
+
+/** A haystack past every backend's window holding one match from byte 100 to near its end, with
+ *  digits spread through it every 64 KiB for lookbehinds to read. */
+inline std::string regex_spanning_haystack_() {
+    std::string spanning(((std::size_t)1 << 26) + 4096, 'a');
+    for (std::size_t offset = 1 << 16; offset < spanning.size(); offset += 1 << 16)
+        spanning[offset] = static_cast<char>('0' + offset % 7);
+    spanning[100] = 'q', spanning[spanning.size() - 10] = '7';
+    return spanning;
+}
+
+/** The device's boundaries, matches, counts, rewrites and rows of groups against serial's, in
+ *  order, under capacities holding them all and fewer, which leave the rest unwritten. */
+inline void check_regex_against_serial_(auto const &backend, std::vector<std::string> const &haystacks,
+                                        std::vector<std::string> const &patterns,
+                                        sz_case_sensitivity_t sensitivity = sz_cased_k) {
+    device_corpus_t corpus(backend.runtime, haystacks);
+    pinned_strings_t const vocabulary = staged_(backend.runtime, patterns);
+    regex_device_engines_t engines(vocabulary, backend, sensitivity);
+    sz_strings_view_t const pinned_tape = corpus.pinned.view().raw, device_tape = corpus.device;
+    sz_stream_t const stream = backend.runtime.stream;
+    std::size_t const count = haystacks.size();
+    sz_match_t const untouched {STRINGZILLA_SIZE_MAX, STRINGZILLA_SIZE_MAX, STRINGZILLA_SIZE_MAX, STRINGZILLA_SIZE_MAX};
+    check_regex_finds_against_serial_(backend, corpus, engines);
     if (backend.regex_contains) {
         std::vector<sz_u1x8_t> serial_contained(sz_size_divide_round_up(count, 8), 0);
         expect_equal(sz_regex_contains_serial(&engines.host, &pinned_tape, serial_contained.data(), nullptr),
@@ -1928,6 +1992,19 @@ inline void check_regex_device_equivalence_(split_mix_generator_t &generator, au
         check_regex_against_serial_(backend, haystacks, patterns);
     }
 
+    // Uncased matches start on every rune of multi-rune folds: `ß` folds to "ss", the `ffi`
+    // ligature to "ffi", `ΐ` to iota and two combining marks, and `İ` to "i" and a dot above.
+    std::vector<std::string> const folds {
+        "\xC3\x9F", "\xEF\xAC\x83", "\xCE\x90", "\xC4\xB0", "s", "t", "f", "i", "x", "a", " ", "\xCC\x81"};
+    std::vector<std::string> multi_rune;
+    for (std::size_t index = 0; index != 6; ++index)
+        multi_rune.push_back(random_string(generator, index % 2 ? 4096 : 16, folds));
+    for (std::vector<std::string> const &vocabulary :
+         std::vector<std::vector<std::string>> {{"(s)(t)", "(f)(i)", "(i)(x|a)"},
+                                                {"\xCC\x88(\xCC\x81)", "(\xCC\x81)(a?)", "(\xCC\x87)(x)"},
+                                                {"(s+)(t?)", "(?<rest>f+)(i)", "(i)(\xCC\x87|\xCC\x88)"}})
+        check_regex_against_serial_(backend, multi_rune, vocabulary, sz_uncased_k);
+
     // Segments span a power of two of slots on every vendor, 2^22 on Metal and 2^24 on an H100, a
     // slot per byte and one per haystack ahead of its bytes. At every power from 2^20 on, a quoted
     // line alternately ends exactly at that edge or crosses it, so any vendor's first two edges
@@ -1945,21 +2022,56 @@ inline void check_regex_device_equivalence_(split_mix_generator_t &generator, au
     check_regex_against_serial_(backend, {prefix, haystack, "\"x\""}, {"\"[^\"]*\"\n?", "(?m)^", "[0-9]+"});
 }
 
-/**
- *  @brief One unbalanced batch per kind of engine: a haystack of a mebibyte per unit of
- *      @c STRINGZILLA_SCALE between thousands of empty and few-byte ones.
- *
- *  Half of that haystack is one quoted span that the start-finding walk, the end walks and the
- *  lookaround passes all carry across thousands of chunks. The kinds are a cased DFA, an
- *  uncased one, position sets for the starts, a PikeVM for the ends, lookarounds ahead of the
- *  span, inside it, and before digits as DFA columns, and five of them, more than the columns
- *  hold, on positions and the PikeVM. The serial walks that check them cost most of the time,
- *  so the haystack crosses a segment only from a scale of 8 on Metal and 32 on an H100. A last
- *  batch holds a haystack of 9 MiB per unit of scale, whose end walks outlive the lookaround
- *  table's window of two segments and slide past it: on Metal at the default scale, on an H100
- *  from a scale of 4.
- */
-inline void check_regex_device_unbalanced_(split_mix_generator_t &generator, auto const &backend) {
+/** Uncased walks of later runes of multi-rune folds past every backend's window, which pause at
+ *  its end and retry in the next. */
+inline void check_regex_device_retries_(split_mix_generator_t &generator, auto const &backend) {
+    // An uncased match starts on the second rune of `ß` and runs past every backend's window to a
+    // `#`, then one starts on the third rune of the `ffi` ligature, whose second rune walks to the
+    // haystack's end and fails.
+    std::string span = random_string(generator, ((std::size_t)1 << 26) + 4096, "abcdefgh ");
+    for (std::size_t offset = 1 << 16; offset < span.size(); offset += 1 << 16)
+        span[offset] = static_cast<char>('0' + offset % 7);
+    std::size_t const ligature = ((std::size_t)1 << 25) + (1 << 16) + 100;
+    span[span.size() - 7] = '9', span[ligature - 50] = '#';
+    span.replace(100, 2, "\xC3\x9F"), span.replace(ligature, 3, "\xEF\xAC\x83");
+    device_corpus_t const spans(backend.runtime, {"\xC3\x9F" "1", span}); // "\x9F1" is one escape
+    pinned_strings_t const spans_vocabulary = staged_(backend.runtime, {"fi[^s#]*z", "[si][^s#]*(?<=\\d)"});
+    regex_device_engines_t spans_engines(spans_vocabulary, backend, sz_uncased_k);
+    check_regex_finds_against_serial_(backend, spans, spans_engines);
+}
+
+/** A group spanning a haystack past every backend's window, its lookbehind reading digits spread
+ *  through it, so its captures compose over many windows; a counted repetition lets a chunk enter
+ *  in many threads. */
+inline void check_regex_device_spans_(auto const &backend) {
+    device_corpus_t const corpus(backend.runtime, {regex_spanning_haystack_(), "q1 xq"});
+    pinned_strings_t const vocabulary = staged_(backend.runtime, {"(?s)q(.{0,4}.*)(?<=\\d)"});
+    regex_device_engines_t engines(vocabulary, backend, sz_cased_k);
+    check_regex_spans_against_serial_(backend, corpus, engines);
+}
+
+/** The uncased group of @c check_regex_device_spans_ without the counted repetition. */
+inline void check_regex_device_uncased_spans_(auto const &backend) {
+    device_corpus_t const corpus(backend.runtime, {regex_spanning_haystack_(), "Q1 xq"});
+    pinned_strings_t const vocabulary = staged_(backend.runtime, {"(?s)q(.*)(?<=\\d)"});
+    regex_device_engines_t engines(vocabulary, backend, sz_uncased_k);
+    check_regex_spans_against_serial_(backend, corpus, engines);
+}
+
+/** End walks of an engine without forward rows past every backend's window, which park at the
+ *  chunk grid's edges and slide on as leaders, among lookarounds the PikeVM alone runs. */
+inline void check_regex_device_pike_ends_(auto const &backend) {
+    device_corpus_t const corpus(backend.runtime, {regex_spanning_haystack_(), "q1 xq"});
+    pinned_strings_t const vocabulary = staged_(
+        backend.runtime, {"(?s)q.*(?<=\\d)", "(?<=#)\\w+", "\\w+(?=:)", "(?<=\")[^\"]+(?=\")", "(?<=\\$)[0-9]+",
+                          "[0-9]+(?=%)", "(?<![A-Za-z])[A-Z]{2,}(?![a-z])"});
+    regex_device_engines_t engines(vocabulary, backend, sz_cased_k);
+    check_regex_finds_against_serial_(backend, corpus, engines);
+}
+
+/** A haystack of words, at least @p length bytes, quoted from a quarter of it to three quarters,
+ *  between thousands of empty and few-byte ones. */
+inline std::vector<std::string> regex_unbalanced_haystacks_(split_mix_generator_t &generator, std::size_t length) {
     std::vector<std::string> const words {"lorem",
                                           "ipsum",
                                           " ",
@@ -1976,7 +2088,6 @@ inline void check_regex_device_unbalanced_(split_mix_generator_t &generator, aut
                                           "Strasse",
                                           "stra\xC3\x9F" "e",      // "\x9Fe" is one escape
                                           "\xE2\x84\xAA" "elvin"}; // "\xAAe" is one escape
-    std::size_t const length = scaled_iterations((std::size_t)1 << 20) + 4096;
     std::string haystack;
     while (haystack.size() < length) haystack += words[generator() % words.size()];
     haystack[haystack.size() / 4] = '"', haystack[haystack.size() / 4 * 3] = '"';
@@ -1985,10 +2096,29 @@ inline void check_regex_device_unbalanced_(split_mix_generator_t &generator, aut
         if (index == 2048) haystacks.push_back(haystack);
         haystacks.push_back(random_string(generator, generator() % 8, "aq\"x1 "));
     }
+    return haystacks;
+}
+
+/**
+ *  @brief One unbalanced batch per kind of engine: a haystack of a mebibyte per unit of
+ *      @c STRINGZILLA_SCALE between thousands of empty and few-byte ones.
+ *
+ *  Half of that haystack is one quoted span that the start-finding walk, the end walks and the
+ *  lookaround passes all carry across thousands of chunks. The kinds are a cased DFA, an uncased
+ *  one, position sets for the starts, lookarounds ahead of the span, inside it, and before digits
+ *  as DFA columns, and five of them, more than the columns hold, on positions and the PikeVM;
+ *  @c check_regex_device_pike_batch_ takes the PikeVM for the ends. The serial walks that check
+ *  them cost most of the time, so the haystack crosses a segment only from a scale of 8 on Metal
+ *  and 32 on an H100. A last batch holds a haystack of 9 MiB per unit of scale, whose end walks
+ *  outlive the lookaround table's window of two segments and slide past it: on Metal at the default
+ *  scale, on an H100 from a scale of 4.
+ */
+inline void check_regex_device_unbalanced_(split_mix_generator_t &generator, auto const &backend) {
+    std::vector<std::string> const haystacks = regex_unbalanced_haystacks_(
+        generator, scaled_iterations((std::size_t)1 << 20) + 4096);
     check_regex_against_serial_(backend, haystacks, {"\"[^\"]*\"", "[0-9]+", "\\b[A-Z][a-z]+\\b"});
     check_regex_against_serial_(backend, haystacks, {"\"[^\"]*\"", "stra(ss|\xC3\x9F)e", "\\bk[a-z]+"}, sz_uncased_k);
     check_regex_against_serial_(backend, haystacks, {"\"[^\"]*\"", "x.{16}[0-9]"});
-    check_regex_against_serial_(backend, haystacks, {"\"[^\"]*\"", "(?:[a-c ]{1,14}.{0,13}\\s)*a"});
     check_regex_against_serial_(backend, haystacks, {"(?<=\"[^\"]*)q", "x(?=[^\"]*\")", "\\d+(?!\\d)"});
     check_regex_against_serial_(backend, haystacks,
                                 {"(?<=\"[^\"]*)q", "x(?=[^\"]*\")", "\\d+(?!\\d)", "(?<!\\w)[A-Z]", "z(?=\\s)"});
@@ -2008,8 +2138,22 @@ inline void check_regex_device_unbalanced_(split_mix_generator_t &generator, aut
     check_regex_against_serial_(backend, sliding_batch, {"(?s)q.*(?<=\\d)", "\\s+(?!\\S)"});
 }
 
-/** What the device verbs refuse: outputs a kernel cannot reach, a zero stride, replacements or a
- *  pattern the vocabulary lacks, and groups of a match wider than the lookaround table's window. */
+/** The unbalanced batch whose counted repetition leaves the ends to a PikeVM, every candidate
+ *  walking far: its finds and counts at a mebibyte per unit of @c STRINGZILLA_SCALE, and every
+ *  verb at a quarter of that. */
+inline void check_regex_device_pike_batch_(split_mix_generator_t &generator, auto const &backend) {
+    std::vector<std::string> const patterns {"\"[^\"]*\"", "(?:[a-c ]{1,14}.{0,13}\\s)*a"};
+    device_corpus_t const corpus(
+        backend.runtime, regex_unbalanced_haystacks_(generator, scaled_iterations((std::size_t)1 << 20) + 4096));
+    pinned_strings_t const vocabulary = staged_(backend.runtime, patterns);
+    regex_device_engines_t engines(vocabulary, backend, sz_cased_k);
+    check_regex_finds_against_serial_(backend, corpus, engines);
+    check_regex_against_serial_(
+        backend, regex_unbalanced_haystacks_(generator, scaled_iterations((std::size_t)1 << 18)), patterns);
+}
+
+/** What the device verbs refuse: outputs a kernel cannot reach, a zero stride, and replacements or
+ *  a pattern the vocabulary lacks. */
 inline void check_regex_device_safety_(auto const &backend) {
     sz_stream_t const stream = backend.runtime.stream;
     device_corpus_t corpus(backend.runtime, {"abcdabcd"});
@@ -2044,19 +2188,6 @@ inline void check_regex_device_safety_(auto const &backend) {
     expect_true(offsets[0] == STRINGZILLA_SIZE_MAX && offsets[1] == STRINGZILLA_SIZE_MAX);
     engines.reset();
     expect_equal(engines.heap.live_allocations, 0);
-
-    // A group walk reads the table from the match's start to its end,
-    // past the window of every vendor's segments.
-    std::string spanning(((std::size_t)1 << 26) + 4096, 'a');
-    spanning[100] = 'q', spanning[spanning.size() - 10] = '7';
-    device_corpus_t spanning_corpus(backend.runtime, {spanning});
-    pinned_strings_t const spanning_vocabulary = staged_(backend.runtime, {"(?s)q(.*)(?<=\\d)"});
-    regex_device_engines_t spanning_engines(spanning_vocabulary, backend, sz_cased_k);
-    sz_strings_view_t const spanning_tape = spanning_corpus.device;
-    expect_equal(backend.regex_extract(&spanning_engines.device, &spanning_tape, 0, nullptr, 0, offsets.data(), stream),
-                 sz_unexpected_dimensions_k);
-    spanning_engines.reset();
-    expect_equal(spanning_engines.heap.live_allocations, 0);
 }
 
 #pragma endregion Regex Checks
@@ -2856,6 +2987,19 @@ inline void check_device_regex_(capability_gate_t const &gate, auto const &backe
                   rewound_(backend.runtime, [&](split_mix_generator_t &generator) {
                       check_regex_device_unbalanced_(generator, backend);
                   }));
+    run_test_case(("check_regex_device_pike_batch_(" + suffix + ")").c_str(), gate,
+                  rewound_(backend.runtime, [&](split_mix_generator_t &generator) {
+                      check_regex_device_pike_batch_(generator, backend);
+                  }));
+    run_test_case(("check_regex_device_retries_(" + suffix + ")").c_str(), gate,
+                  rewound_(backend.runtime,
+                           [&](split_mix_generator_t &generator) { check_regex_device_retries_(generator, backend); }));
+    run_test_case(("check_regex_device_spans_(" + suffix + ")").c_str(), gate,
+                  rewound_(backend.runtime, [&] { check_regex_device_spans_(backend); }));
+    run_test_case(("check_regex_device_uncased_spans_(" + suffix + ")").c_str(), gate,
+                  rewound_(backend.runtime, [&] { check_regex_device_uncased_spans_(backend); }));
+    run_test_case(("check_regex_device_pike_ends_(" + suffix + ")").c_str(), gate,
+                  rewound_(backend.runtime, [&] { check_regex_device_pike_ends_(backend); }));
     run_test_case(("check_regex_device_safety_(" + suffix + ")").c_str(), gate,
                   rewound_(backend.runtime, [&] { check_regex_device_safety_(backend); }));
 }

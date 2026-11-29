@@ -174,6 +174,43 @@ typedef struct sz_regex_entry_points_cuda_t {
      *  @ref sz_regex_retry_folded_cuda_kernel_ does. */
     void const *retry_folded;
 
+    /** Walks the folded retries that paused at the window's end on, as
+     *  @ref sz_regex_retry_resume_cuda_kernel_ does. */
+    void const *retry_resume;
+
+    /** Settles every candidate whose retries paused, as @ref sz_regex_retry_settle_cuda_kernel_
+     *  does. */
+    void const *retry_settle;
+
+    /** Counts each long match's captures chunks, as @ref sz_regex_captures_plan_cuda_kernel_
+     *  does. */
+    void const *captures_plan;
+
+    /** Walks every captures chunk from each entry, as
+     *  @ref sz_regex_captures_chunks_cuda_kernel_ does. */
+    void const *captures_chunks;
+
+    /** Composes each long match's chunks, as @ref sz_regex_captures_merge_cuda_kernel_ does. */
+    void const *captures_merge;
+
+    /** Gives the parked end walks their leaders, as @ref sz_regex_ends_pike_intern_cuda_kernel_
+     *  does. */
+    void const *ends_pike_intern;
+
+    /** Marks the states the leaders reach, as @ref sz_regex_ends_pike_reach_cuda_kernel_ does. */
+    void const *ends_pike_reach;
+
+    /** Walks the window's chunk grid from each entry, as
+     *  @ref sz_regex_ends_pike_chunks_cuda_kernel_ does. */
+    void const *ends_pike_chunks;
+
+    /** Composes each leader over the window's chunks, as
+     *  @ref sz_regex_ends_pike_compose_cuda_kernel_ does. */
+    void const *ends_pike_compose;
+
+    /** Settles every parked end walk, as @ref sz_regex_ends_pike_settle_cuda_kernel_ does. */
+    void const *ends_pike_settle;
+
     /** Follows the search through each chunk from every candidate, as
      *  @ref sz_regex_chain_cuda_kernel_ does. */
     void const *chain;
@@ -275,7 +312,8 @@ STRINGZILLA_INLINE sz_regex_arena_cuda_t sz_regex_arena_cuda_(sz_regex_engine_t 
     arena.edges = arena.entries + sz_regex_aligned_cuda_(chunks * sizeof(sz_u32_t));
     arena.carry = arena.edges + sz_regex_aligned_cuda_(chunks * sizeof(sz_u32_t));
     arena.counters = arena.carry + sz_regex_aligned_cuda_(sizeof(sz_regex_carry_simt_t));
-    arena.flags = arena.counters + sz_regex_aligned_cuda_((sz_regex_refused_counter_simt_k + 1) * sizeof(sz_u32_t));
+    arena.flags = arena.counters +
+                  sz_regex_aligned_cuda_((sz_regex_ends_pike_parked_counter_simt_k + 1) * sizeof(sz_u32_t));
     arena.scan_chain = arena.flags +
                        sz_regex_aligned_cuda_((sz_regex_rounds_count_cuda_(chunks) + 2) * sizeof(sz_u32_t));
     arena.scan_states = arena.scan_chain + 2 * sizeof(sz_u64_t);
@@ -337,9 +375,8 @@ STRINGZILLA_INLINE void sz_regex_images_cuda_(sz_regex_engine_t const *engine, s
  *  the device's resident threads, and writes the column images at its head, so no compute
  *  verb ever allocates. */
 STRINGZILLA_INLINE sz_status_t sz_regex_arena_reserve_cuda_(sz_regex_engine_t *engine, sz_stream_t stream) {
-    sz_size_t const resident = sz_device_multiprocessors_cuda_() * sz_device_threads_per_multiprocessor_cuda_();
-    sz_size_t const chunks = (sz_size_t)1 << sz_size_log2i_nonzero(
-                                 sz_max_of_two(resident, (sz_size_t)sz_regex_threads_per_block_simt_k));
+    sz_size_t const chunks = sz_regex_segment_chunks_simt_(sz_device_multiprocessors_cuda_() *
+                                                           sz_device_threads_per_multiprocessor_cuda_());
     sz_regex_arena_cuda_t const arena = sz_regex_arena_cuda_(engine, chunks);
     sz_allocator_t *const allocator = &engine->allocator;
     void *const block = allocator->allocate(arena.total, allocator->handle, stream);
@@ -590,7 +627,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_prime_segment_cuda_(
 STRINGZILLA_INLINE sz_status_t sz_regex_counters_cuda_(sz_regex_round_simt_t const *round, sz_u32_t *counters,
                                                        sz_stream_t stream) {
     sz_status_t status = sz_copy_cuda_(counters, round->counters,
-                                       (sz_regex_refused_counter_simt_k + 1) * sizeof(sz_u32_t), stream);
+                                       (sz_regex_ends_pike_parked_counter_simt_k + 1) * sizeof(sz_u32_t), stream);
     if (status == sz_success_k) status = sz_stream_synchronize_cuda_(stream);
     if (status == sz_success_k && counters[sz_regex_refused_counter_simt_k]) status = sz_unexpected_dimensions_k;
     return status;
@@ -617,7 +654,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_slides_cuda_(sz_regex_engine_t const *en
     sz_bool_t const folded = (sz_bool_t)(engine->case_sensitivity != sz_cased_k);
     unsigned const grid = sz_regex_grid_cuda_(slots);
     void *walk_arguments[3], *group_arguments[2], *round_arguments[1];
-    sz_u32_t counters[sz_regex_refused_counter_simt_k + 1];
+    sz_u32_t counters[sz_regex_ends_pike_parked_counter_simt_k + 1];
     sz_size_t ends = 0, step;
     sz_status_t status = sz_regex_counters_cuda_(round, counters, stream);
     walk_arguments[0] = &launched_engine, walk_arguments[1] = &launched_haystacks, walk_arguments[2] = round;
@@ -665,6 +702,247 @@ STRINGZILLA_INLINE sz_status_t sz_regex_slides_cuda_(sz_regex_engine_t const *en
 }
 
 /**
+ *  @brief Launches the folded retries of the segment @p round points at, settling every candidate
+ *      whose first rune found no match, and slides the retries that paused at the end of the
+ *      lookaround table's window when the segment's last haystack may run @p past it, as
+ *      @c sz_regex_retries_metal_ does.
+ *
+ *  In a segment running past the window, a retry outliving a link's share of bytes parks in the
+ *  links' second buffer, a record per rune at the candidate's slot in its tile on, so a tile spans
+ *  one slot fewer than the buffer holds records, and a warp walks each parked one on. After each
+ *  tile, while retries are paused at the window's end, the host refills the ring two segments on
+ *  and resumes them; once all ended, each candidate settles, and the ring is refilled for the
+ *  segment and its neighbour.
+ */
+STRINGZILLA_INLINE sz_status_t sz_regex_retries_cuda_(sz_regex_engine_t const *engine,
+                                                      sz_strings_view_t const *haystacks, sz_regex_round_simt_t *round,
+                                                      sz_regex_arena_cuda_t const *arena, sz_u32_t levels,
+                                                      sz_bool_t past, sz_regex_entry_points_cuda_t const *entry_points,
+                                                      sz_stream_t stream) {
+    sz_regex_engine_t launched_engine = *engine;
+    sz_strings_view_t launched_haystacks = *haystacks;
+    sz_size_t const segment = round->segment, slots = arena->segment_slots;
+    sz_size_t const width = round->segment_end - round->segment_begin;
+    sz_size_t const records = (arena->links_list - arena->links_next) / sizeof(sz_regex_retry_simt_t);
+    sz_size_t const tile = past ? records - 1 : width;
+    sz_size_t const shared_bytes = sz_regex_staged_bytes_simt_(engine, round->staged_cells);
+    void *walk_arguments[3], *round_arguments[1];
+    sz_u32_t counters[sz_regex_ends_pike_parked_counter_simt_k + 1];
+    sz_size_t begin, windows;
+    sz_status_t status = sz_success_k;
+    walk_arguments[0] = &launched_engine, walk_arguments[1] = &launched_haystacks, walk_arguments[2] = round;
+    round_arguments[0] = round;
+    for (begin = 0; status == sz_success_k && begin < width; begin += tile) {
+        round->retry_begin = begin, round->retry_end = sz_min_of_two(begin + tile, width);
+        if (past)
+            status = sz_fill_cuda_(round->links_next, (round->retry_end - begin + 1) * sizeof(sz_regex_retry_simt_t), 0,
+                                   stream);
+        if (status == sz_success_k)
+            status = sz_regex_launch_cuda_(entry_points->retry_folded, sz_regex_grid_cuda_(slots), walk_arguments,
+                                           shared_bytes, stream);
+        if (status != sz_success_k || !past) continue;
+        status = sz_regex_launch_cuda_(entry_points->retry_resume, sz_regex_grid_cuda_(round->retry_end - begin + 1),
+                                       walk_arguments, shared_bytes, stream);
+        for (windows = 0; status == sz_success_k; ++windows) {
+            sz_size_t const first = segment + 2 * (windows + 1);
+            status = sz_regex_counters_cuda_(round, counters, stream);
+            if (status != sz_success_k || !counters[sz_regex_retry_paused_counter_simt_k]) break;
+            status = sz_fill_cuda_(round->counters + sz_regex_retry_paused_counter_simt_k, sizeof(sz_u32_t), 0, stream);
+            if (status == sz_success_k)
+                status = sz_regex_looks_cuda_(engine, haystacks, round, arena, first, first, levels, entry_points,
+                                              stream);
+            if (status == sz_success_k)
+                status = sz_regex_looks_cuda_(engine, haystacks, round, arena, first + 1, first, levels, entry_points,
+                                              stream);
+            sz_regex_segment_cuda_(round, segment, slots);
+            if (status == sz_success_k)
+                status = sz_regex_launch_cuda_(entry_points->retry_resume,
+                                               sz_regex_grid_cuda_(round->retry_end - begin + 1), walk_arguments,
+                                               shared_bytes, stream);
+        }
+        if (status == sz_success_k)
+            status = sz_regex_launch_cuda_(entry_points->retry_settle,
+                                           sz_regex_grid_cuda_(round->retry_end - begin + 1), round_arguments, 0,
+                                           stream);
+        if (status == sz_success_k && windows)
+            status = sz_regex_looks_cuda_(engine, haystacks, round, arena, segment, segment, levels, entry_points,
+                                          stream);
+        if (status == sz_success_k && windows)
+            status = sz_regex_looks_cuda_(engine, haystacks, round, arena, segment + 1, segment, levels, entry_points,
+                                          stream);
+        sz_regex_segment_cuda_(round, segment, slots);
+    }
+    return status;
+}
+
+/**
+ *  @brief Launches the captures of the segment @p round points at, as @c sz_regex_captures_metal_
+ *      encodes them: every long kept match's groups, walked in chunks from each NFA state a chunk
+ *      may enter in, then composed in order and parked in the checkpoints.
+ *
+ *  Each chunk and entry takes a PikeVM and a record of the walk region, and each long match a
+ *  parked state of the checkpoints, so the chunk count follows from the smaller of the two. Chunks
+ *  span twice a window over the chunk count. While a match runs past a window, the host refills the
+ *  ring two segments on and composes the next, then refills it for the segment and its neighbour.
+ */
+STRINGZILLA_INLINE sz_status_t sz_regex_captures_cuda_(sz_regex_engine_t const *engine,
+                                                       sz_strings_view_t const *haystacks, sz_regex_round_simt_t *round,
+                                                       sz_regex_arena_cuda_t const *arena, sz_u32_t levels,
+                                                       sz_regex_entry_points_cuda_t const *entry_points,
+                                                       sz_stream_t stream) {
+    sz_regex_engine_t launched_engine = *engine;
+    sz_strings_view_t launched_haystacks = *haystacks;
+    sz_size_t const slots = arena->segment_slots, segment = round->segment, span = 2 * slots;
+    sz_size_t const width = round->segment_end - round->segment_begin, pike_slots = arena->pike_slots;
+    sz_size_t const entries = sz_regex_captures_entries_simt_(engine);
+    sz_size_t const record_bytes = (4 + pike_slots + entries * (1 + pike_slots)) * sizeof(sz_size_t);
+    sz_size_t const parked_bytes = (6 + pike_slots + 2 * entries * (1 + pike_slots)) * sizeof(sz_size_t);
+    sz_size_t const chunks = sz_min_of_two(
+        (arena->total - arena->walks) / (entries * (arena->pike_bytes + record_bytes)),
+        (arena->slots - arena->checkpoints - 2 * sizeof(sz_size_t)) / parked_bytes);
+    void *walk_arguments[3];
+    sz_u32_t counters[sz_regex_ends_pike_parked_counter_simt_k + 1];
+    sz_size_t window = 0;
+    sz_status_t status = sz_success_k;
+    walk_arguments[0] = &launched_engine, walk_arguments[1] = &launched_haystacks, walk_arguments[2] = round;
+    round->captures_chunks = chunks > 1 ? chunks : 0, round->captures_entries = entries;
+    round->captures_width = chunks > 1 ? sz_size_divide_round_up(2 * span, chunks - 1) : 0;
+    for (;; ++window) {
+        sz_size_t const first = segment + 2 * (window + 1);
+        round->captures_window = window, round->walk_bytes = arena->pike_bytes;
+        status = sz_regex_launch_cuda_(entry_points->captures_plan, sz_regex_grid_cuda_(width), walk_arguments, 0,
+                                       stream);
+        if (status == sz_success_k)
+            status = sz_regex_scan_cuda_(round, round->drifts, width, entry_points->scan, entry_points->cluster_blocks,
+                                         stream);
+        if (status == sz_success_k)
+            status = sz_regex_launch_cuda_(entry_points->captures_chunks,
+                                           sz_regex_grid_cuda_(round->captures_chunks * entries), walk_arguments, 0,
+                                           stream);
+        if (status == sz_success_k)
+            status = sz_regex_launch_cuda_(entry_points->captures_merge, sz_regex_grid_cuda_(width), walk_arguments, 0,
+                                           stream);
+        // Only a corpus reaching past the window can hold a match running past it.
+        if (status != sz_success_k || round->segment_begin + (window + 1) * span >= round->slots_count) break;
+        status = sz_regex_counters_cuda_(round, counters, stream);
+        if (status != sz_success_k || !counters[sz_regex_captures_paused_counter_simt_k]) break;
+        status = sz_fill_cuda_(round->counters + sz_regex_captures_paused_counter_simt_k, sizeof(sz_u32_t), 0, stream);
+        if (status == sz_success_k && levels)
+            status = sz_regex_looks_cuda_(engine, haystacks, round, arena, first, first, levels, entry_points, stream);
+        if (status == sz_success_k && levels)
+            status = sz_regex_looks_cuda_(engine, haystacks, round, arena, first + 1, first, levels, entry_points,
+                                          stream);
+        sz_regex_segment_cuda_(round, segment, slots);
+    }
+    if (status == sz_success_k && levels && window)
+        status = sz_regex_looks_cuda_(engine, haystacks, round, arena, segment, segment, levels, entry_points, stream);
+    if (status == sz_success_k && levels && window)
+        status = sz_regex_looks_cuda_(engine, haystacks, round, arena, segment + 1, segment, levels, entry_points,
+                                      stream);
+    sz_regex_segment_cuda_(round, segment, slots);
+    return status;
+}
+
+/**
+ *  @brief Launches the PikeVM end walks of the segment @p round points at, for an engine without
+ *      forward rows, sliding the walks that outlive a chunk's width on as leaders, as
+ *      @c sz_regex_ends_pike_slides_metal_ encodes them.
+ *
+ *  Each pass walks the candidates not yet settled, the first pass all of them. A walk past a
+ *  chunk's width parks at the next edge of the window's chunk grid, and the parked ones sharing an
+ *  edge and an ordered list of threads share one leader. Every window's chunks then walk from each
+ *  state the leaders reach, the leaders compose over them, and while one walks on past the window,
+ *  the host refills the ring two segments on, then refills it for the segment and its neighbour.
+ *  Each parked candidate then settles, and one left out waits for the next pass.
+ */
+STRINGZILLA_INLINE sz_status_t sz_regex_ends_pike_slides_cuda_(
+    sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks, sz_regex_round_simt_t *round,
+    sz_regex_arena_cuda_t const *arena, sz_u32_t levels, sz_size_t pike_walks,
+    sz_regex_entry_points_cuda_t const *entry_points, sz_stream_t stream) {
+    sz_regex_engine_t launched_engine = *engine;
+    sz_strings_view_t launched_haystacks = *haystacks;
+    sz_size_t const slots = arena->segment_slots, segment = round->segment, span = 2 * slots;
+    sz_size_t const entries = sz_regex_captures_entries_simt_(engine), region = arena->links_list - arena->links_next;
+    sz_size_t const reach_bytes = (2 + (engine->nfa_states_count + 63) / 64) * sizeof(sz_size_t);
+    sz_size_t const records = (region / 2 - reach_bytes) / ((7 + entries) * sizeof(sz_size_t));
+    sz_size_t const leaders = (region / 2 - sizeof(sz_size_t)) /
+                              ((6 + 2 * entries) * sizeof(sz_size_t) + sizeof(sz_u32_t));
+    sz_size_t const fitting = (arena->total - arena->walks) /
+                              (entries * (arena->pike_bytes + (4 + entries) * sizeof(sz_size_t)));
+    // A power of two of chunks divides the window, a power of two of slots, so its edges end it.
+    sz_size_t const chunks = fitting ? (sz_size_t)1 << sz_size_log2i_nonzero(sz_min_of_two(fitting, span)) : 1;
+    sz_u32_t *const owners = (sz_u32_t *)((char *)round->links_next + reach_bytes +
+                                          records * (7 + entries) * sizeof(sz_size_t));
+    void *walk_arguments[3];
+    sz_u32_t counters[sz_regex_ends_pike_parked_counter_simt_k + 1];
+    sz_size_t pass, window;
+    sz_status_t status = sz_success_k;
+    walk_arguments[0] = &launched_engine, walk_arguments[1] = &launched_haystacks, walk_arguments[2] = round;
+    round->captures_entries = entries, round->captures_width = span / chunks, round->captures_chunks = chunks;
+    round->ends_pike_records = records, round->ends_pike_leaders = leaders;
+    for (pass = 0; status == sz_success_k; ++pass) {
+        round->ends_pike_pass = pass, round->captures_window = 0;
+        round->walks_count = pike_walks, round->walk_bytes = arena->pike_bytes;
+        status = sz_fill_cuda_(owners, leaders * sizeof(sz_u32_t), 0, stream);
+        if (status == sz_success_k)
+            status = sz_fill_cuda_(round->counters + sz_regex_captures_paused_counter_simt_k, 2 * sizeof(sz_u32_t), 0,
+                                   stream);
+        if (status == sz_success_k)
+            status = sz_regex_launch_cuda_(
+                entry_points->ends_pike,
+                (unsigned)sz_size_divide_round_up(pike_walks, sz_regex_threads_per_block_simt_k), walk_arguments, 0,
+                stream);
+        if (status == sz_success_k)
+            status = sz_regex_launch_cuda_(entry_points->ends_pike_intern, sz_regex_grid_cuda_(records), walk_arguments,
+                                           0, stream);
+        if (status == sz_success_k)
+            status = sz_regex_launch_cuda_(entry_points->ends_pike_reach, 1, walk_arguments, 0, stream);
+        for (window = 0; status == sz_success_k; ++window) {
+            sz_size_t const first = segment + 2 * (window + 1);
+            round->captures_window = window, round->walk_bytes = arena->pike_bytes;
+            status = sz_regex_launch_cuda_(entry_points->ends_pike_chunks, sz_regex_grid_cuda_(chunks * entries),
+                                           walk_arguments, 0, stream);
+            if (status == sz_success_k)
+                status = sz_regex_launch_cuda_(entry_points->ends_pike_compose, sz_regex_grid_cuda_(leaders),
+                                               walk_arguments, 0, stream);
+            // Only a corpus reaching past the window can hold a walk running past it.
+            if (status != sz_success_k || round->segment_begin + (window + 1) * span >= round->slots_count) break;
+            status = sz_regex_counters_cuda_(round, counters, stream);
+            if (status != sz_success_k || !counters[sz_regex_captures_paused_counter_simt_k]) break;
+            status = sz_fill_cuda_(round->counters + sz_regex_captures_paused_counter_simt_k, sizeof(sz_u32_t), 0,
+                                   stream);
+            if (status == sz_success_k && levels)
+                status = sz_regex_looks_cuda_(engine, haystacks, round, arena, first, first, levels, entry_points,
+                                              stream);
+            if (status == sz_success_k && levels)
+                status = sz_regex_looks_cuda_(engine, haystacks, round, arena, first + 1, first, levels, entry_points,
+                                              stream);
+            sz_regex_segment_cuda_(round, segment, slots);
+        }
+        if (status == sz_success_k && levels && window)
+            status = sz_regex_looks_cuda_(engine, haystacks, round, arena, segment, segment, levels, entry_points,
+                                          stream);
+        if (status == sz_success_k && levels && window)
+            status = sz_regex_looks_cuda_(engine, haystacks, round, arena, segment + 1, segment, levels, entry_points,
+                                          stream);
+        sz_regex_segment_cuda_(round, segment, slots);
+        if (status == sz_success_k)
+            status = sz_fill_cuda_(round->counters + sz_regex_captures_paused_counter_simt_k, 2 * sizeof(sz_u32_t), 0,
+                                   stream);
+        if (status == sz_success_k)
+            status = sz_regex_launch_cuda_(entry_points->ends_pike_settle, sz_regex_grid_cuda_(records), walk_arguments,
+                                           0, stream);
+        if (status == sz_success_k) status = sz_regex_counters_cuda_(round, counters, stream);
+        if (status != sz_success_k || !counters[sz_regex_ends_pike_parked_counter_simt_k]) break;
+    }
+    if (status == sz_success_k)
+        status = sz_fill_cuda_(round->counters + sz_regex_captures_paused_counter_simt_k, 2 * sizeof(sz_u32_t), 0,
+                               stream);
+    round->walks_count = pike_walks, round->walk_bytes = arena->pike_bytes;
+    return status;
+}
+
+/**
  *  @brief Launches the whole call on @p stream: the passes that hand lookaround sets across
  *      segments, the priming segments right to left, then the walking ones left to right, each
  *      storing what @p round asks, the outputs its caller set and nulled.
@@ -695,7 +973,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_cuda_(sz_regex_engine_t const *en
     sz_size_t slots_count, segments, segment, step, shared_bytes;
     sz_size_t *chunk_offsets, *chunk_kept, *chunk_sums, *chunk_covers;
     void *round_arguments[1], *walk_arguments[3], *chain_arguments[2];
-    sz_u32_t level, lookaround, negated, counters[sz_regex_refused_counter_simt_k + 1];
+    sz_u32_t level, lookaround, negated;
     sz_status_t status = sz_regex_slots_count_cuda_(haystacks, &slots_count, stream);
     if (status != sz_success_k) return status;
     segments = sz_size_divide_round_up(slots_count, slots);
@@ -837,10 +1115,8 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_cuda_(sz_regex_engine_t const *en
             round->walks_count = pike_walks, round->walk_bytes = arena.pike_bytes;
             status = sz_regex_launch_cuda_(entry_points->list, grid, round_arguments, 0, stream);
             if (status == sz_success_k)
-                status = sz_regex_launch_cuda_(
-                    entry_points->ends_pike,
-                    (unsigned)sz_size_divide_round_up(pike_walks, sz_regex_threads_per_block_simt_k), walk_arguments, 0,
-                    stream);
+                status = sz_regex_ends_pike_slides_cuda_(engine, haystacks, round, &arena, levels, pike_walks,
+                                                         entry_points, stream);
         }
         else if (status == sz_success_k) {
             status = sz_regex_launch_cuda_(entry_points->ends, grid, walk_arguments, shared_bytes, stream);
@@ -859,8 +1135,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_cuda_(sz_regex_engine_t const *en
             status = sz_regex_launch_cuda_(entry_points->links_double, grid, round_arguments, 0, stream);
         }
         if (status == sz_success_k && engine->forward_rows && folded)
-            status = sz_regex_launch_cuda_(entry_points->retry_folded, sz_regex_grid_cuda_(slots), walk_arguments,
-                                           shared_bytes, stream);
+            status = sz_regex_retries_cuda_(engine, haystacks, round, &arena, levels, past, entry_points, stream);
         if (status == sz_success_k)
             status = sz_regex_launch_cuda_(entry_points->chain, grid, chain_arguments, 0, stream);
         for (step = 0; status == sz_success_k && step != round->rounds; ++step) {
@@ -874,6 +1149,8 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_cuda_(sz_regex_engine_t const *en
         if (status == sz_success_k)
             status = sz_regex_scan_cuda_(round, chunk_kept, round->chunks_count + 1, entry_points->scan,
                                          entry_points->cluster_blocks, stream);
+        if (status == sz_success_k && (round->offsets || round->rows_offsets))
+            status = sz_regex_captures_cuda_(engine, haystacks, round, &arena, levels, entry_points, stream);
 
         // A rewrite or an extraction runs on the walks between the counting sweep and the storing
         // one, which moves the carry's last match on.
@@ -909,11 +1186,6 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_cuda_(sz_regex_engine_t const *en
                 status = sz_regex_launch_cuda_(entry_points->rows, walks_grid, walk_arguments,
                                                sz_regex_staged_bytes_simt_k, stream);
         }
-        // Retries and group walks read the table too, so where walks may run past it
-        // they are read back once more.
-        if (status == sz_success_k && past &&
-            ((folded && engine->forward_rows) || round->offsets || round->rows_offsets))
-            status = sz_regex_counters_cuda_(round, counters, stream);
         round->storing = 1;
         if (status == sz_success_k)
             status = sz_regex_launch_cuda_(entry_points->sweep, grid, chain_arguments, 0, stream);
@@ -1304,6 +1576,76 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_retry_folded_simt_(engine, haystacks, round);
 }
 
+/** @ref sz_regex_retry_resume_simt_ , with the tier's cross-lane steps. */
+static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
+    sz_regex_retry_resume_cuda_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
+                                       sz_regex_round_simt_t round) {
+    sz_regex_retry_resume_simt_(&engine, haystacks, &round, sz_shuffle_down_cuda_, sz_lanes_broadcast_cuda_,
+                                sz_lanes_any_cuda_);
+}
+
+/** @ref sz_regex_retry_settle_simt_ . */
+static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
+    sz_regex_retry_settle_cuda_kernel_(sz_regex_round_simt_t round) {
+    sz_regex_retry_settle_simt_(round);
+}
+
+/** @ref sz_regex_captures_plan_simt_ . */
+static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
+    sz_regex_captures_plan_cuda_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
+                                        sz_regex_round_simt_t round) {
+    sz_regex_captures_plan_simt_(engine, haystacks, round);
+}
+
+/** @ref sz_regex_captures_chunks_simt_ . */
+static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
+    sz_regex_captures_chunks_cuda_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
+                                          sz_regex_round_simt_t round) {
+    sz_regex_captures_chunks_simt_(engine, haystacks, round);
+}
+
+/** @ref sz_regex_captures_merge_simt_ . */
+static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
+    sz_regex_captures_merge_cuda_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
+                                         sz_regex_round_simt_t round) {
+    sz_regex_captures_merge_simt_(engine, haystacks, round);
+}
+
+/** @ref sz_regex_ends_pike_intern_simt_ . */
+static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
+    sz_regex_ends_pike_intern_cuda_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
+                                           sz_regex_round_simt_t round) {
+    sz_regex_ends_pike_intern_simt_(engine, haystacks, round);
+}
+
+/** @ref sz_regex_ends_pike_reach_simt_ . */
+static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
+    sz_regex_ends_pike_reach_cuda_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
+                                          sz_regex_round_simt_t round) {
+    sz_regex_ends_pike_reach_simt_(engine, haystacks, round);
+}
+
+/** @ref sz_regex_ends_pike_chunks_simt_ . */
+static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
+    sz_regex_ends_pike_chunks_cuda_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
+                                           sz_regex_round_simt_t round) {
+    sz_regex_ends_pike_chunks_simt_(engine, haystacks, round);
+}
+
+/** @ref sz_regex_ends_pike_compose_simt_ . */
+static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
+    sz_regex_ends_pike_compose_cuda_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
+                                            sz_regex_round_simt_t round) {
+    sz_regex_ends_pike_compose_simt_(engine, haystacks, round);
+}
+
+/** @ref sz_regex_ends_pike_settle_simt_ . */
+static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
+    sz_regex_ends_pike_settle_cuda_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
+                                           sz_regex_round_simt_t round) {
+    sz_regex_ends_pike_settle_simt_(engine, haystacks, round);
+}
+
 /** @ref sz_regex_chain_simt_ . */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_chain_cuda_kernel_(sz_strings_view_t haystacks, sz_regex_round_simt_t round) {
@@ -1413,6 +1755,16 @@ static sz_regex_entry_points_cuda_t const sz_regex_entry_points_cuda_ = {
     (void const *)sz_regex_groups_double_cuda_kernel_,
     (void const *)sz_regex_take_cuda_kernel_,
     (void const *)sz_regex_retry_folded_cuda_kernel_,
+    (void const *)sz_regex_retry_resume_cuda_kernel_,
+    (void const *)sz_regex_retry_settle_cuda_kernel_,
+    (void const *)sz_regex_captures_plan_cuda_kernel_,
+    (void const *)sz_regex_captures_chunks_cuda_kernel_,
+    (void const *)sz_regex_captures_merge_cuda_kernel_,
+    (void const *)sz_regex_ends_pike_intern_cuda_kernel_,
+    (void const *)sz_regex_ends_pike_reach_cuda_kernel_,
+    (void const *)sz_regex_ends_pike_chunks_cuda_kernel_,
+    (void const *)sz_regex_ends_pike_compose_cuda_kernel_,
+    (void const *)sz_regex_ends_pike_settle_cuda_kernel_,
     (void const *)sz_regex_chain_cuda_kernel_,
     (void const *)sz_regex_double_cuda_kernel_,
     (void const *)sz_regex_sweep_cuda_kernel_,
