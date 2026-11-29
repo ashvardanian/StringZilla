@@ -96,7 +96,7 @@ extern "C" {
  *  @par Statuses:
  *  - @c sz_invalid_syntax_k An empty vocabulary or a pattern outside the syntax above.
  *  - @c sz_missing_kernel_k No capability of the mask has an init.
- *  - @c sz_overflow_risk_k An NFA exceeds a 32-bit state id.
+ *  - @c sz_overflow_risk_k An NFA exceeds a 32-bit state id, or @p patterns holds 2^29 or more.
  *  - @c sz_device_memory_mismatch_k A @p stream or @p allocator its capability cannot use.
  */
 STRINGZILLA_API sz_status_t sz_regex_engine_init(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,

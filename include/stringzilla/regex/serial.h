@@ -91,6 +91,10 @@ enum { sz_regex_depth_limit_k = 250 };
 /** The largest product of nested counted repetitions, as RE2 allows. */
 enum { sz_regex_repeats_limit_k = 1000 };
 
+/** Low bits of a GPU tier's kept match that hold its pattern, below the fold byte the match starts
+ *  at, which bounds a vocabulary below <tt>1 << 29</tt> patterns on every tier. */
+enum { sz_regex_pattern_bits_k = 29 };
+
 /** The input unit past a haystack's last byte or before its first, after the 256 byte values. */
 enum { sz_regex_end_of_input_k = 256 };
 
@@ -3219,7 +3223,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_engine_compile_(sz_regex_engine_t *engin
         if (malformed_index) *malformed_index = 0;
         return sz_invalid_syntax_k;
     }
-    if (patterns->count >= sz_regex_none_k) return sz_overflow_risk_k;
+    if (patterns->count >= (sz_size_t)1 << sz_regex_pattern_bits_k) return sz_overflow_risk_k;
     memset(&builder, 0, sizeof(builder));
     builder.allocator = &resolved, builder.stream = stream;
     builder.patterns_count = patterns->count, builder.case_sensitivity = case_sensitivity;

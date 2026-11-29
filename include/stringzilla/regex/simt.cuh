@@ -133,7 +133,8 @@ typedef struct sz_regex_checkpoint_simt_t {
 
 /** An end walk's outcome, a link's or a group's: the link or group whose match wins when it has
  *  one, else this match, its end an absolute slot. A link or group holds the end-finding state it
- *  resumes in until it walks. */
+ *  resumes in until it walks. @c pattern holds the pattern in its low bits and, above
+ *  @c sz_regex_pattern_bits_k, the byte of its first unit's folds the match starts at. */
 typedef struct sz_regex_result_simt_t {
     sz_u32_t link, pattern;
     sz_u64_t end;
@@ -1382,18 +1383,14 @@ STRINGZILLA_DEVICE sz_bool_t sz_regex_match_at_simt_(sz_regex_engine_t const *en
 }
 
 /** Fills the matched slots of @p pike with the groups of the match of @p pattern over
- *  <tt>[start, end)</tt> of @p haystack, starting inside the folds of its first unit wherever the
- *  search started it. */
+ *  <tt>[start, end)</tt> of @p haystack, starting @p offset bytes into the folds of its first unit,
+ *  where the search started it. */
 STRINGZILLA_DEVICE void sz_regex_groups_simt_(sz_regex_engine_t const *engine, sz_regex_table_simt_t const *table,
                                               sz_regex_pike_simt_t *pike, sz_regex_haystack_simt_t const *haystack,
-                                              sz_size_t start, sz_size_t end, sz_u32_t pattern, sz_size_t slots_count) {
-    sz_size_t offset = 0, found_end;
+                                              sz_size_t start, sz_size_t offset, sz_size_t end, sz_u32_t pattern,
+                                              sz_size_t slots_count) {
+    sz_size_t found_end;
     sz_u32_t found_pattern;
-    if (engine->case_sensitivity != sz_cased_k) {
-        pike->slots_count = 0;
-        sz_regex_match_at_simt_(engine, table, engine->forward_rows ? STRINGZILLA_NULL : pike, haystack, start,
-                                &found_end, &found_pattern, &offset);
-    }
     pike->slots_count = slots_count, pike->first = haystack->first;
     sz_regex_walk_pike_simt_(engine, pike, haystack->text, haystack->length, start, offset,
                              engine->patterns_starts[pattern], end, &found_end, &found_pattern);
@@ -1408,7 +1405,7 @@ STRINGZILLA_DEVICE void sz_regex_groups_simt_(sz_regex_engine_t const *engine, s
 STRINGZILLA_DEVICE sz_size_t sz_regex_expand_simt_(sz_regex_engine_t const *engine, sz_regex_table_simt_t const *table,
                                                    sz_regex_pike_simt_t *pike, sz_regex_haystack_simt_t const *haystack,
                                                    sz_u8_t const *replacement, sz_size_t replacement_length,
-                                                   sz_size_t start, sz_size_t end, sz_u32_t pattern,
+                                                   sz_size_t start, sz_size_t offset, sz_size_t end, sz_u32_t pattern,
                                                    sz_size_t slots_count, sz_ptr_t target, sz_size_t capacity,
                                                    sz_size_t written) {
     sz_u8_t const *const text = haystack->text;
@@ -1452,16 +1449,14 @@ STRINGZILLA_DEVICE sz_size_t sz_regex_expand_simt_(sz_regex_engine_t const *engi
             }
         }
         while (!referenced && next != replacement_length && replacement[next] != '$') ++next, ++copied;
-        if (referenced) {
-            source = text + start, copied = group == 0 ? end - start : 0;
-            if (group != 0 && group != STRINGZILLA_SIZE_MAX) {
-                if (!walked) sz_regex_groups_simt_(engine, table, pike, haystack, start, end, pattern, slots_count);
-                walked = sz_true_k;
-                if (pike->matched[2 * group] != STRINGZILLA_SIZE_MAX &&
-                    pike->matched[2 * group + 1] != STRINGZILLA_SIZE_MAX)
-                    source = text + pike->matched[2 * group],
-                    copied = pike->matched[2 * group + 1] - pike->matched[2 * group];
-            }
+        if (referenced) source = text + start, copied = group == 0 ? end - start : 0;
+        if (referenced && group != 0 && group != STRINGZILLA_SIZE_MAX) {
+            if (!walked) sz_regex_groups_simt_(engine, table, pike, haystack, start, offset, end, pattern, slots_count);
+            walked = sz_true_k;
+            if (pike->matched[2 * group] != STRINGZILLA_SIZE_MAX &&
+                pike->matched[2 * group + 1] != STRINGZILLA_SIZE_MAX)
+                source = text + pike->matched[2 * group],
+                copied = pike->matched[2 * group + 1] - pike->matched[2 * group];
         }
         if (target)
             for (copy = 0; copy != copied && written + appended + copy < capacity; ++copy)
@@ -1480,12 +1475,12 @@ STRINGZILLA_DEVICE sz_size_t sz_regex_expand_simt_(sz_regex_engine_t const *engi
 STRINGZILLA_DEVICE sz_size_t sz_regex_rows_write_simt_(sz_regex_engine_t const *engine,
                                                        sz_regex_table_simt_t const *table, sz_regex_pike_simt_t *pike,
                                                        sz_regex_haystack_simt_t const *haystack,
-                                                       sz_size_t haystack_index, sz_size_t start, sz_size_t end,
-                                                       sz_u32_t pattern, sz_match_t *rows, sz_size_t capacity,
-                                                       sz_size_t written) {
+                                                       sz_size_t haystack_index, sz_size_t start, sz_size_t offset,
+                                                       sz_size_t end, sz_u32_t pattern, sz_match_t *rows,
+                                                       sz_size_t capacity, sz_size_t written) {
     sz_size_t const groups = engine->patterns_groups[pattern + 1] - engine->patterns_groups[pattern];
     sz_size_t count = 0, group;
-    if (groups) sz_regex_groups_simt_(engine, table, pike, haystack, start, end, pattern, 2 * groups + 2);
+    if (groups) sz_regex_groups_simt_(engine, table, pike, haystack, start, offset, end, pattern, 2 * groups + 2);
     for (group = 0; group <= groups; ++group) {
         sz_size_t const *const slots = pike->matched + 2 * group;
         if (group && (slots[0] == STRINGZILLA_SIZE_MAX || slots[1] == STRINGZILLA_SIZE_MAX)) continue;
@@ -1508,7 +1503,8 @@ STRINGZILLA_DEVICE sz_size_t sz_regex_counted_before_simt_(sz_regex_round_simt_t
     sz_u32_t index;
     for (index = (sz_u32_t)round->chunk_offsets[chunk];
          index != (sz_u32_t)round->chunk_offsets[chunk + 1] && begin + round->slots[index] < slot; ++index)
-        counted += round->kept[index] && sz_regex_linked_simt_(round, index).pattern == round->pattern_index;
+        counted += round->kept[index] && (sz_regex_linked_simt_(round, index).pattern &
+                                          ((1u << sz_regex_pattern_bits_k) - 1u)) == round->pattern_index;
     return counted;
 }
 

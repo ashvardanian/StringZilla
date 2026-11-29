@@ -988,7 +988,7 @@ STRINGZILLA_DEVICE void sz_regex_ends_pike_simt_(sz_regex_engine_t engine, sz_st
         result.link = sz_regex_none_simt_k, result.pattern = sz_regex_none_simt_k, result.end = 0;
         if (sz_regex_match_at_simt_(&engine, STRINGZILLA_NULL, &pike, &haystack, mark - haystack.first, &end, &pattern,
                                     &offset))
-            result.pattern = pattern, result.end = haystack.first + end;
+            result.pattern = pattern | (sz_u32_t)offset << sz_regex_pattern_bits_k, result.end = haystack.first + end;
         round.results[item] = result;
     }
 }
@@ -1251,7 +1251,8 @@ STRINGZILLA_DEVICE void sz_regex_retry_folded_simt_(sz_regex_engine_t engine, sz
         if (!(image.rune_ends & (image.rune_ends - 1))) continue;
         offset = sz_u64_ctz_simt_(image.rune_ends) + 1;
         if (sz_regex_match_at_simt_(&engine, &table, STRINGZILLA_NULL, &haystack, start, &end, &pattern, &offset))
-            round.results[item].link = sz_regex_none_simt_k, round.results[item].pattern = pattern,
+            round.results[item].link = sz_regex_none_simt_k,
+            round.results[item].pattern = pattern | (sz_u32_t)offset << sz_regex_pattern_bits_k,
             round.results[item].end = haystack.first + end;
     }
 }
@@ -1373,6 +1374,7 @@ STRINGZILLA_DEVICE void sz_regex_sweep_simt_(sz_strings_view_t haystacks, sz_reg
         for (index = first; index != end; ++index) {
             sz_size_t const mark = begin + round.slots[index];
             sz_regex_result_simt_t result;
+            sz_u32_t pattern;
             if (round.storing)
                 for (; pending < haystacks.count && sz_regex_first_slot_simt_(haystacks, pending) <= mark; ++pending)
                     sz_regex_boundary_store_simt_(&round, pending, base + kept);
@@ -1384,15 +1386,16 @@ STRINGZILLA_DEVICE void sz_regex_sweep_simt_(sz_strings_view_t haystacks, sz_reg
             expected = round.nexts[index];
             result = sz_regex_settle_simt_(&round, index, mark, &haystack);
             if (result.pattern == sz_regex_none_simt_k) continue;
+            pattern = result.pattern & ((1u << sz_regex_pattern_bits_k) - 1u);
             if (round.storing && round.contained && haystack_index != marked)
                 sz_regex_contained_set_simt_(&round, haystacks.count, marked = haystack_index);
             if (round.storing && base + kept < round.matches_capacity) {
                 sz_match_t match;
-                match.haystack_index = haystack_index, match.needle_index = result.pattern;
+                match.haystack_index = haystack_index, match.needle_index = pattern;
                 match.byte_offset = mark - haystack.first, match.byte_length = result.end - mark;
                 round.matches[base + kept] = match;
             }
-            if (!round.storing) round.kept[index] = 1, kept_pattern += result.pattern == round.pattern_index;
+            if (!round.storing) round.kept[index] = 1, kept_pattern += pattern == round.pattern_index;
             last_start = mark, last_end = result.end, ++kept;
         }
         if (!round.storing) {
@@ -1472,17 +1475,19 @@ STRINGZILLA_DEVICE void sz_regex_expand_kept_simt_(sz_regex_engine_t engine, sz_
         sz_regex_haystack_simt_t haystack;
         sz_regex_result_simt_t result;
         sz_size_t expanded;
+        sz_u32_t pattern;
         round.drifts[item] = 0;
         if (!round.kept[item]) continue;
         haystack = sz_regex_haystack_simt_(
             haystacks,
             sz_regex_haystack_at_simt_(haystacks, mark, round.chunk_haystacks[round.slots[item] >> round.chunk_shift]));
         result = sz_regex_linked_simt_(&round, (sz_u32_t)item);
+        pattern = result.pattern & ((1u << sz_regex_pattern_bits_k) - 1u);
         expanded = sz_regex_expand_simt_(&engine, &table, &pike, &haystack,
-                                         (sz_u8_t const *)sz_strings_start_simt_(round.replacements, result.pattern),
-                                         sz_strings_length_simt_(round.replacements, result.pattern),
-                                         mark - haystack.first, result.end - haystack.first, result.pattern,
-                                         round.pike_slots, STRINGZILLA_NULL, 0, 0);
+                                         (sz_u8_t const *)sz_strings_start_simt_(round.replacements, pattern),
+                                         sz_strings_length_simt_(round.replacements, pattern), mark - haystack.first,
+                                         result.pattern >> sz_regex_pattern_bits_k, result.end - haystack.first,
+                                         pattern, round.pike_slots, STRINGZILLA_NULL, 0, 0);
         round.drifts[item] = expanded - (result.end - mark);
     }
 }
@@ -1539,10 +1544,11 @@ STRINGZILLA_DEVICE void sz_regex_rewrite_simt_(sz_regex_engine_t engine, sz_stri
             if (index == end || begin + round.slots[index] != slot) continue;
             if (round.kept[index]) {
                 sz_regex_result_simt_t const result = sz_regex_linked_simt_(&round, index);
+                sz_u32_t const pattern = result.pattern & ((1u << sz_regex_pattern_bits_k) - 1u);
                 sz_regex_expand_simt_(&engine, &table, &pike, &haystack,
-                                      (sz_u8_t const *)sz_strings_start_simt_(round.replacements, result.pattern),
-                                      sz_strings_length_simt_(round.replacements, result.pattern),
-                                      slot - haystack.first, result.end - haystack.first, result.pattern,
+                                      (sz_u8_t const *)sz_strings_start_simt_(round.replacements, pattern),
+                                      sz_strings_length_simt_(round.replacements, pattern), slot - haystack.first,
+                                      result.pattern >> sz_regex_pattern_bits_k, result.end - haystack.first, pattern,
                                       round.pike_slots, round.target, round.target_capacity,
                                       slot - haystack_index + drift);
                 drift += round.drifts[index], covered = result.end;
@@ -1573,22 +1579,25 @@ STRINGZILLA_DEVICE void sz_regex_firsts_simt_(sz_regex_engine_t engine, sz_strin
         for (index = (sz_u32_t)round.chunk_offsets[chunk]; index != (sz_u32_t)round.chunk_offsets[chunk + 1]; ++index) {
             sz_size_t const mark = begin + round.slots[index];
             sz_regex_result_simt_t result;
+            sz_u32_t pattern;
             round.exits[index] = 0;
             while (haystack_index + 1 < haystacks.count &&
                    sz_regex_first_slot_simt_(haystacks, haystack_index + 1) <= mark)
                 haystack = sz_regex_haystack_simt_(haystacks, ++haystack_index);
             if (!round.kept[index]) continue;
             result = sz_regex_linked_simt_(&round, index);
-            if (result.pattern != round.pattern_index) continue;
+            pattern = result.pattern & ((1u << sz_regex_pattern_bits_k) - 1u);
+            if (pattern != round.pattern_index) continue;
             if (ranked_haystack != haystack_index)
                 ranked_haystack = haystack_index,
                 preceding = haystack.first >= begin
                                 ? round.carry->counted + sz_regex_counted_before_simt_(&round, haystack.first)
                                 : round.carry->straddle;
             if (ranked++ != preceding) continue;
-            round.exits[index] = (sz_u32_t)sz_regex_rows_write_simt_(&engine, &table, &pike, &haystack, haystack_index,
-                                                                     mark - haystack.first, result.end - haystack.first,
-                                                                     result.pattern, STRINGZILLA_NULL, 0, 0);
+            round.exits[index] = (sz_u32_t)sz_regex_rows_write_simt_(
+                &engine, &table, &pike, &haystack, haystack_index, mark - haystack.first,
+                result.pattern >> sz_regex_pattern_bits_k, result.end - haystack.first, pattern, STRINGZILLA_NULL, 0,
+                0);
             rows += round.exits[index];
         }
         round.chunk_covers[chunk] = rows;
@@ -1624,8 +1633,9 @@ STRINGZILLA_DEVICE void sz_regex_rows_simt_(sz_regex_engine_t engine, sz_strings
             if (!round.exits[index]) continue;
             result = sz_regex_linked_simt_(&round, index);
             sz_regex_rows_write_simt_(&engine, &table, &pike, &haystack, haystack_index, mark - haystack.first,
-                                      result.end - haystack.first, result.pattern, round.rows, round.rows_capacity,
-                                      base + written);
+                                      result.pattern >> sz_regex_pattern_bits_k, result.end - haystack.first,
+                                      result.pattern & ((1u << sz_regex_pattern_bits_k) - 1u), round.rows,
+                                      round.rows_capacity, base + written);
             written += round.exits[index];
         }
         for (; pending < haystacks.count && sz_regex_first_slot_simt_(haystacks, pending) < high; ++pending)
