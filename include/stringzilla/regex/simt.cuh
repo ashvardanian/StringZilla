@@ -98,6 +98,10 @@ enum { sz_regex_round_hops_simt_k = 32 };
 /** Slots between the checkpoints where end walks leave their state for later walks to stop at. */
 enum { sz_regex_checkpoint_slots_simt_k = 16 };
 
+/** Words at the checkpoints' head holding the groups of a captures window's scan, chunks and merge,
+ *  ahead of the parked states, as @c sz_regex_captures_dispatches_metal_k lays them out. */
+enum { sz_regex_captures_dispatches_simt_k = 8 };
+
 /** Bytes a run loads ahead together, so their latency overlaps the walk over the ones before. */
 enum { sz_regex_run_bytes_simt_k = 16 };
 
@@ -1231,7 +1235,7 @@ STRINGZILLA_DEVICE sz_regex_pike_simt_t sz_regex_pike_carve_simt_(sz_regex_round
     pike.entered = pike.sparse + states;
     pike.count = 0, pike.entered_count = 0, pike.slots_count = slots_count, pike.end = 0, pike.first = 0;
     pike.looks = &round->looks, pike.pattern = 0, pike.found = sz_false_k;
-    pike.parked = (sz_size_t const *)round->checkpoints;
+    pike.parked = (sz_size_t const *)round->checkpoints + sz_regex_captures_dispatches_simt_k;
     return pike;
 }
 

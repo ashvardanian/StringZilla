@@ -136,16 +136,16 @@ STRINGZILLA_DEVICE void sz_regex_mark_ampere_(sz_regex_engine_t engine, sz_strin
  *  of which a step of a tile holds at most 64 per value. */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_scan_bounded_ampere_kernel_(sz_size_t *values, sz_size_t count, sz_size_t elements_per_tile,
-                                         sz_size_t *chain, sz_u64_t *states, sz_u64_t *stale) {
-    sz_regex_scan_tile_simt_(values, count, elements_per_tile, chain, states, stale, sz_block_scan_bounded_cuda_,
+                                         sz_size_t *chain, sz_u64_t *states, sz_u64_t *stale, sz_u32_t const *gate) {
+    sz_regex_scan_tile_simt_(values, count, elements_per_tile, chain, states, stale, gate, sz_block_scan_bounded_cuda_,
                              sz_block_sum_cuda_, sz_chain_tile_simt_, sz_chain_look_back_cuda_);
 }
 
 /** @ref sz_regex_scan_tile_simt_ over CUDA's warps. */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_scan_ampere_kernel_(sz_size_t *values, sz_size_t count, sz_size_t elements_per_tile, sz_size_t *chain,
-                                 sz_u64_t *states, sz_u64_t *stale) {
-    sz_regex_scan_tile_simt_(values, count, elements_per_tile, chain, states, stale, sz_block_scan_cuda_,
+                                 sz_u64_t *states, sz_u64_t *stale, sz_u32_t const *gate) {
+    sz_regex_scan_tile_simt_(values, count, elements_per_tile, chain, states, stale, gate, sz_block_scan_cuda_,
                              sz_block_sum_cuda_, sz_chain_tile_simt_, sz_chain_look_back_cuda_);
 }
 

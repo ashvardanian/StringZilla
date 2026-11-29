@@ -23,10 +23,11 @@ extern "C" {
 
 /** Scans the tile @p ticket hands the block in place, as @c sz_substrings_scan_tile_simt_ does,
  *  seeded by the totals the tiles before it publish in @p states and @p look_back reads, so one
- *  launch makes a whole scan;
- *  it clears @p stale, the states the next scan takes. */
+ *  launch makes a whole scan, unless a non-null @p gate reads zero;
+ *  either way it clears @p stale, the states the next scan takes. */
 STRINGZILLA_DEVICE void sz_regex_scan_tile_simt_(sz_size_t *values, sz_size_t count, sz_size_t elements_per_tile,
                                                  sz_size_t *chain, sz_u64_t *states, sz_u64_t *stale,
+                                                 sz_u32_t const *gate,
                                                  sz_size_t (*block_scan)(sz_size_t, sz_size_t *, sz_size_t *, unsigned),
                                                  sz_size_t (*block_sum)(sz_size_t, sz_size_t *, unsigned),
                                                  sz_size_t (*ticket)(sz_size_t *, sz_size_t),
@@ -40,6 +41,9 @@ STRINGZILLA_DEVICE void sz_regex_scan_tile_simt_(sz_size_t *values, sz_size_t co
     end = sz_min_of_two(begin + elements_per_tile, count);
     for (first = tile * blockDim.x + threadIdx.x; first < sz_chain_tiles_max_k; first += tiles * blockDim.x)
         stale[first] = 0;
+    // A closed gate leaves the values alone; the last tile still frees the chain for the next scan.
+    if (gate && !*gate && tile + 1 == tiles && threadIdx.x == 0) *chain = 0;
+    if (gate && !*gate) return;
     for (first = begin + threadIdx.x; first < end; first += blockDim.x) running += values[first];
     running = block_sum(running, shared, sz_regex_threads_per_block_simt_k);
     // The look-back ends in the barrier that frees `shared` for the scans after it.
@@ -1508,18 +1512,20 @@ STRINGZILLA_DEVICE sz_size_t sz_regex_captures_piece_simt_(sz_regex_engine_t con
  *  each long match its index among them. */
 STRINGZILLA_DEVICE void sz_regex_captures_plan_simt_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
                                                      sz_regex_round_simt_t round) {
-    sz_size_t const width = round.segment_end - round.segment_begin, count = round.chunk_offsets[round.chunks_count];
-    sz_size_t const stride = (sz_size_t)gridDim.x * blockDim.x;
+    sz_size_t const count = round.chunk_offsets[round.chunks_count], stride = (sz_size_t)gridDim.x * blockDim.x;
+    sz_u32_t *const dispatches = (sz_u32_t *)round.checkpoints;
     sz_size_t index = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x;
-    for (; index < width; index += stride) {
+    for (; index < count; index += stride) {
         sz_regex_haystack_simt_t haystack;
-        sz_size_t start, stop, begin, end, chunks = 0;
-        sz_u32_t pattern;
+        sz_size_t start, stop, begin, end, chunks;
+        sz_u32_t pattern, dispatch;
         sz_bool_t last;
-        if (index < count)
-            chunks = sz_regex_captures_piece_simt_(&engine, haystacks, &round, index, &haystack, &start, &stop, &begin,
-                                                   &end, &pattern, &last);
+        chunks = sz_regex_captures_piece_simt_(&engine, haystacks, &round, index, &haystack, &start, &stop, &begin,
+                                               &end, &pattern, &last);
         round.drifts[index] = chunks ? chunks | (sz_size_t)1 << 32 : 0;
+        if (!chunks) continue;
+        // Every long match opens the chunks and the merge, in the words Metal dispatches them by.
+        for (dispatch = 0; dispatch != 15; ++dispatch) dispatches[dispatch] = 1;
     }
 }
 
@@ -1592,15 +1598,18 @@ STRINGZILLA_DEVICE void sz_regex_captures_chunks_simt_(sz_regex_engine_t engine,
     sz_bool_t const folded = (sz_bool_t)(engine.case_sensitivity != sz_cased_k);
     sz_size_t const entries = round.captures_entries, slots = round.pike_slots;
     sz_size_t const words = 4 + slots + entries * (1 + slots), items = round.captures_chunks * entries;
-    sz_size_t const width = round.segment_end - round.segment_begin, stride = (sz_size_t)gridDim.x * blockDim.x;
+    sz_size_t const count = round.chunk_offsets[round.chunks_count], stride = (sz_size_t)gridDim.x * blockDim.x;
     sz_size_t const thread = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    sz_u32_t const *const dispatches = (sz_u32_t const *)round.checkpoints;
     sz_size_t *const records = (sz_size_t *)(round.walks + items * round.walk_bytes);
     sz_regex_pike_simt_t pike = sz_regex_pike_carve_simt_(&round, thread, &engine);
     sz_size_t item = thread;
+    // Only a long match opens the window's chunks, so each block returns at once without one.
+    if (!dispatches[9]) return;
     for (; item < items; item += stride) {
         sz_size_t const chunk = item / entries, entry_index = item % entries;
         sz_size_t *const record = records + item * words;
-        sz_size_t low = 0, high = width, start, stop, begin, end, chunks, local, chunk_begin, chunk_end, offset;
+        sz_size_t low = 0, high = count, start, stop, begin, end, chunks, local, chunk_begin, chunk_end, offset;
         sz_regex_haystack_simt_t haystack;
         sz_u32_t pattern, before, entry;
         sz_bool_t final, first, last;
@@ -1692,13 +1701,16 @@ STRINGZILLA_DEVICE void sz_regex_captures_merge_simt_(sz_regex_engine_t engine, 
                                                       sz_regex_round_simt_t round) {
     sz_size_t const entries = round.captures_entries, slots = round.pike_slots;
     sz_size_t const words = 4 + slots + entries * (1 + slots), parked_stride = 6 + slots + 2 * entries * (1 + slots);
-    sz_size_t const width = round.segment_end - round.segment_begin;
+    sz_size_t const count = round.chunk_offsets[round.chunks_count];
     sz_size_t const *const records = (sz_size_t const *)(round.walks +
                                                          round.captures_chunks * entries * round.walk_bytes);
-    sz_size_t *const parked = (sz_size_t *)round.checkpoints;
+    sz_u32_t const *const dispatches = (sz_u32_t const *)round.checkpoints;
+    sz_size_t *const parked = (sz_size_t *)round.checkpoints + sz_regex_captures_dispatches_simt_k;
     sz_size_t const stride = (sz_size_t)gridDim.x * blockDim.x;
     sz_size_t index = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x;
-    for (; index < width; index += stride) {
+    // Only a long match opens the window's merge, so each block returns at once without one.
+    if (!dispatches[12]) return;
+    for (; index < count; index += stride) {
         sz_regex_haystack_simt_t haystack;
         sz_size_t start, stop, begin, end, chunks, ordinal, chunk, slot;
         sz_size_t *state, *current;
@@ -1706,7 +1718,7 @@ STRINGZILLA_DEVICE void sz_regex_captures_merge_simt_(sz_regex_engine_t engine, 
         sz_bool_t last;
         chunks = sz_regex_captures_piece_simt_(&engine, haystacks, &round, index, &haystack, &start, &stop, &begin,
                                                &end, &pattern, &last);
-        if (!round.captures_window && index + 1 == width)
+        if (!round.captures_window && index + 1 == count)
             parked[0] = (round.drifts[index] >> 32) + (chunks != 0), parked[1] = parked_stride;
         if (!chunks) continue;
         ordinal = round.captures_window ? sz_regex_captures_parked_simt_(parked, haystack.first + start)

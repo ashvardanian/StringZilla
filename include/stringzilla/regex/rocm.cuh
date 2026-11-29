@@ -47,16 +47,16 @@ enum { sz_regex_blocks_per_multiprocessor_rocm_k = 8 };
  *  starts per chunk, of which a step of a tile holds at most 64 per value. */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_scan_bounded_rocm_kernel_(sz_size_t *values, sz_size_t count, sz_size_t elements_per_tile,
-                                       sz_size_t *chain, sz_u64_t *states, sz_u64_t *stale) {
-    sz_regex_scan_tile_simt_(values, count, elements_per_tile, chain, states, stale, sz_block_scan_bounded_rocm_,
+                                       sz_size_t *chain, sz_u64_t *states, sz_u64_t *stale, sz_u32_t const *gate) {
+    sz_regex_scan_tile_simt_(values, count, elements_per_tile, chain, states, stale, gate, sz_block_scan_bounded_rocm_,
                              sz_block_sum_rocm_, sz_chain_tile_simt_, sz_chain_look_back_rocm_);
 }
 
 /** @ref sz_regex_scan_tile_simt_ over ROCm's 32-lane halves of wavefronts. */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_scan_rocm_kernel_(sz_size_t *values, sz_size_t count, sz_size_t elements_per_tile, sz_size_t *chain,
-                               sz_u64_t *states, sz_u64_t *stale) {
-    sz_regex_scan_tile_simt_(values, count, elements_per_tile, chain, states, stale, sz_block_scan_rocm_,
+                               sz_u64_t *states, sz_u64_t *stale, sz_u32_t const *gate) {
+    sz_regex_scan_tile_simt_(values, count, elements_per_tile, chain, states, stale, gate, sz_block_scan_rocm_,
                              sz_block_sum_rocm_, sz_chain_tile_simt_, sz_chain_look_back_rocm_);
 }
 
@@ -564,15 +564,15 @@ STRINGZILLA_INLINE sz_status_t sz_regex_launch_rocm_(void const *kernel, unsigne
 /** Turns @p count values at @p values into their exclusive prefix sum in one launch of @p kernel,
  *  each scan of @p round reading the tile states the last one cleared and clearing the others. */
 STRINGZILLA_INLINE sz_status_t sz_regex_scan_rocm_(sz_regex_round_simt_t *round, sz_size_t *values, sz_size_t count,
-                                                   void const *kernel, sz_stream_t stream) {
+                                                   sz_u32_t const *gate, void const *kernel, sz_stream_t stream) {
     sz_size_t const tiles = sz_min_of_two(sz_size_divide_round_up(count, sz_regex_threads_per_block_simt_k),
                                           (sz_size_t)sz_chain_tiles_max_k);
     sz_size_t elements_per_tile = sz_size_divide_round_up(count, tiles);
     sz_u64_t *states = round->scan_states + (round->scans % 2) * sz_chain_tiles_max_k;
     sz_u64_t *stale = round->scan_states + (++round->scans % 2) * sz_chain_tiles_max_k;
-    void *arguments[6];
+    void *arguments[7];
     arguments[0] = &values, arguments[1] = &count, arguments[2] = &elements_per_tile, arguments[3] = &round->scan_chain;
-    arguments[4] = &states, arguments[5] = &stale;
+    arguments[4] = &states, arguments[5] = &stale, arguments[6] = &gate;
     return sz_regex_launch_rocm_(kernel, (unsigned)tiles, arguments, 0, stream);
 }
 
@@ -941,7 +941,8 @@ STRINGZILLA_INLINE sz_status_t sz_regex_captures_rocm_(sz_regex_engine_t const *
     sz_size_t const parked_bytes = (6 + pike_slots + 2 * entries * (1 + pike_slots)) * sizeof(sz_size_t);
     sz_size_t const chunks = sz_min_of_two(
         (arena->total - arena->walks) / (entries * (arena->pike_bytes + record_bytes)),
-        (arena->slots - arena->checkpoints - 2 * sizeof(sz_size_t)) / parked_bytes);
+        (arena->slots - arena->checkpoints - (sz_regex_captures_dispatches_simt_k + 2) * sizeof(sz_size_t)) /
+            parked_bytes);
     void *walk_arguments[3];
     sz_u32_t counters[sz_regex_ends_pike_parked_counter_simt_k + 1];
     sz_size_t window = 0;
@@ -952,10 +953,15 @@ STRINGZILLA_INLINE sz_status_t sz_regex_captures_rocm_(sz_regex_engine_t const *
     for (;; ++window) {
         sz_size_t const first = segment + 2 * (window + 1);
         round->captures_window = window, round->walk_bytes = arena->pike_bytes;
-        status = sz_regex_launch_rocm_((void const *)sz_regex_captures_plan_rocm_kernel_, sz_regex_grid_rocm_(width),
-                                       walk_arguments, 0, stream);
+        // The chunks and the merge start closed; the first window empties the parked states too.
+        status = sz_fill_rocm_(round->checkpoints,
+                               (sz_regex_captures_dispatches_simt_k + (window ? 0 : 2)) * sizeof(sz_size_t), 0, stream);
         if (status == sz_success_k)
-            status = sz_regex_scan_rocm_(round, round->drifts, width, (void const *)sz_regex_scan_rocm_kernel_, stream);
+            status = sz_regex_launch_rocm_((void const *)sz_regex_captures_plan_rocm_kernel_,
+                                           sz_regex_grid_rocm_(round->chunks_count), walk_arguments, 0, stream);
+        if (status == sz_success_k)
+            status = sz_regex_scan_rocm_(round, round->drifts, width, (sz_u32_t const *)round->checkpoints,
+                                         (void const *)sz_regex_scan_rocm_kernel_, stream);
         if (status == sz_success_k)
             status = sz_regex_launch_rocm_((void const *)sz_regex_captures_chunks_rocm_kernel_,
                                            sz_regex_grid_rocm_(round->captures_chunks * entries), walk_arguments, 0,
@@ -1242,7 +1248,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_rocm_(sz_regex_engine_t const *en
                 folded ? (void const *)sz_regex_mark_folded_rocm_kernel_ : (void const *)sz_regex_mark_rocm_kernel_,
                 grid, walk_arguments, shared_bytes + (folded ? 0 : sz_regex_staged_text_bytes_simt_k), stream);
         if (status == sz_success_k)
-            status = sz_regex_scan_rocm_(round, chunk_offsets, round->chunks_count + 1,
+            status = sz_regex_scan_rocm_(round, chunk_offsets, round->chunks_count + 1, STRINGZILLA_NULL,
                                          (void const *)sz_regex_scan_bounded_rocm_kernel_, stream);
         if (status == sz_success_k && !engine->forward_rows) {
             round->walks_count = pike_walks, round->walk_bytes = arena.pike_bytes;
@@ -1283,7 +1289,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_rocm_(sz_regex_engine_t const *en
         if (status == sz_success_k)
             status = sz_regex_launch_rocm_((void const *)sz_regex_sweep_rocm_kernel_, grid, chain_arguments, 0, stream);
         if (status == sz_success_k)
-            status = sz_regex_scan_rocm_(round, chunk_kept, round->chunks_count + 1,
+            status = sz_regex_scan_rocm_(round, chunk_kept, round->chunks_count + 1, STRINGZILLA_NULL,
                                          (void const *)sz_regex_scan_rocm_kernel_, stream);
         if (status == sz_success_k && (round->offsets || round->rows_offsets))
             status = sz_regex_captures_rocm_(engine, haystacks, round, &arena, levels, stream);
@@ -1302,7 +1308,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_rocm_(sz_regex_engine_t const *en
                 status = sz_regex_launch_rocm_((void const *)sz_regex_drift_rocm_kernel_, grid, round_arguments, 0,
                                                stream);
             if (status == sz_success_k)
-                status = sz_regex_scan_rocm_(round, chunk_sums, round->chunks_count + 1,
+                status = sz_regex_scan_rocm_(round, chunk_sums, round->chunks_count + 1, STRINGZILLA_NULL,
                                              (void const *)sz_regex_scan_rocm_kernel_, stream);
             if (status == sz_success_k)
                 status = sz_regex_launch_rocm_((void const *)sz_regex_rewrite_rocm_kernel_, walks_grid, walk_arguments,
@@ -1311,13 +1317,13 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_rocm_(sz_regex_engine_t const *en
         if (status == sz_success_k && round->rows_offsets) {
             unsigned const walks_grid = (unsigned)sz_size_divide_round_up(pike_walks,
                                                                           sz_regex_threads_per_block_simt_k);
-            status = sz_regex_scan_rocm_(round, chunk_sums, round->chunks_count + 1,
+            status = sz_regex_scan_rocm_(round, chunk_sums, round->chunks_count + 1, STRINGZILLA_NULL,
                                          (void const *)sz_regex_scan_rocm_kernel_, stream);
             if (status == sz_success_k)
                 status = sz_regex_launch_rocm_((void const *)sz_regex_firsts_rocm_kernel_, walks_grid, walk_arguments,
                                                sz_regex_staged_bytes_simt_k, stream);
             if (status == sz_success_k)
-                status = sz_regex_scan_rocm_(round, chunk_covers, round->chunks_count + 1,
+                status = sz_regex_scan_rocm_(round, chunk_covers, round->chunks_count + 1, STRINGZILLA_NULL,
                                              (void const *)sz_regex_scan_rocm_kernel_, stream);
             if (status == sz_success_k)
                 status = sz_regex_launch_rocm_((void const *)sz_regex_rows_rocm_kernel_, walks_grid, walk_arguments,

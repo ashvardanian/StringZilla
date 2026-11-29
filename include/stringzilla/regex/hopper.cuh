@@ -34,8 +34,8 @@ extern "C" {
  *  clusters of @c sz_cluster_blocks_cuda_k blocks. */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_scan_bounded_hopper_kernel_(sz_size_t *values, sz_size_t count, sz_size_t elements_per_tile,
-                                         sz_size_t *chain, sz_u64_t *states, sz_u64_t *stale) {
-    sz_regex_scan_tile_simt_(values, count, elements_per_tile, chain, states, stale, sz_block_scan_bounded_cuda_,
+                                         sz_size_t *chain, sz_u64_t *states, sz_u64_t *stale, sz_u32_t const *gate) {
+    sz_regex_scan_tile_simt_(values, count, elements_per_tile, chain, states, stale, gate, sz_block_scan_bounded_cuda_,
                              sz_block_sum_cuda_, sz_chain_tile_hopper_, sz_chain_look_back_hopper_);
 }
 
@@ -43,8 +43,8 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
  *  @c sz_cluster_blocks_cuda_k blocks. */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_scan_hopper_kernel_(sz_size_t *values, sz_size_t count, sz_size_t elements_per_tile, sz_size_t *chain,
-                                 sz_u64_t *states, sz_u64_t *stale) {
-    sz_regex_scan_tile_simt_(values, count, elements_per_tile, chain, states, stale, sz_block_scan_cuda_,
+                                 sz_u64_t *states, sz_u64_t *stale, sz_u32_t const *gate) {
+    sz_regex_scan_tile_simt_(values, count, elements_per_tile, chain, states, stale, gate, sz_block_scan_cuda_,
                              sz_block_sum_cuda_, sz_chain_tile_hopper_, sz_chain_look_back_hopper_);
 }
 

@@ -416,16 +416,17 @@ STRINGZILLA_INLINE sz_status_t sz_regex_launch_cuda_(void const *kernel, unsigne
 /** Turns @p count values at @p values into their exclusive prefix sum in one launch of @p kernel,
  *  each scan of @p round reading the tile states the last one cleared and clearing the others. */
 STRINGZILLA_INLINE sz_status_t sz_regex_scan_cuda_(sz_regex_round_simt_t *round, sz_size_t *values, sz_size_t count,
-                                                   void const *kernel, sz_size_t cluster_blocks, sz_stream_t stream) {
+                                                   sz_u32_t const *gate, void const *kernel, sz_size_t cluster_blocks,
+                                                   sz_stream_t stream) {
     sz_size_t const tiles = sz_min_of_two(sz_size_divide_round_up(count, sz_regex_threads_per_block_simt_k),
                                           (sz_size_t)sz_chain_tiles_max_k);
     sz_size_t elements_per_tile = sz_size_divide_round_up(count, tiles);
     sz_u64_t *states = round->scan_states + (round->scans % 2) * sz_chain_tiles_max_k;
     sz_u64_t *stale = round->scan_states + (++round->scans % 2) * sz_chain_tiles_max_k;
-    void *arguments[6];
+    void *arguments[7];
     dim3 grid, block;
     arguments[0] = &values, arguments[1] = &count, arguments[2] = &elements_per_tile, arguments[3] = &round->scan_chain;
-    arguments[4] = &states, arguments[5] = &stale;
+    arguments[4] = &states, arguments[5] = &stale, arguments[6] = &gate;
     grid.x = (unsigned)(sz_size_divide_round_up(tiles, cluster_blocks) * cluster_blocks), grid.y = 1, grid.z = 1;
     block.x = sz_regex_threads_per_block_simt_k, block.y = 1, block.z = 1;
     return sz_launch_clustered_cuda_(kernel, grid, block, arguments, 0, cluster_blocks, stream);
@@ -799,7 +800,8 @@ STRINGZILLA_INLINE sz_status_t sz_regex_captures_cuda_(sz_regex_engine_t const *
     sz_size_t const parked_bytes = (6 + pike_slots + 2 * entries * (1 + pike_slots)) * sizeof(sz_size_t);
     sz_size_t const chunks = sz_min_of_two(
         (arena->total - arena->walks) / (entries * (arena->pike_bytes + record_bytes)),
-        (arena->slots - arena->checkpoints - 2 * sizeof(sz_size_t)) / parked_bytes);
+        (arena->slots - arena->checkpoints - (sz_regex_captures_dispatches_simt_k + 2) * sizeof(sz_size_t)) /
+            parked_bytes);
     void *walk_arguments[3];
     sz_u32_t counters[sz_regex_ends_pike_parked_counter_simt_k + 1];
     sz_size_t window = 0;
@@ -810,11 +812,15 @@ STRINGZILLA_INLINE sz_status_t sz_regex_captures_cuda_(sz_regex_engine_t const *
     for (;; ++window) {
         sz_size_t const first = segment + 2 * (window + 1);
         round->captures_window = window, round->walk_bytes = arena->pike_bytes;
-        status = sz_regex_launch_cuda_(entry_points->captures_plan, sz_regex_grid_cuda_(width), walk_arguments, 0,
-                                       stream);
+        // The chunks and the merge start closed; the first window empties the parked states too.
+        status = sz_fill_cuda_(round->checkpoints,
+                               (sz_regex_captures_dispatches_simt_k + (window ? 0 : 2)) * sizeof(sz_size_t), 0, stream);
         if (status == sz_success_k)
-            status = sz_regex_scan_cuda_(round, round->drifts, width, entry_points->scan, entry_points->cluster_blocks,
-                                         stream);
+            status = sz_regex_launch_cuda_(entry_points->captures_plan, sz_regex_grid_cuda_(round->chunks_count),
+                                           walk_arguments, 0, stream);
+        if (status == sz_success_k)
+            status = sz_regex_scan_cuda_(round, round->drifts, width, (sz_u32_t const *)round->checkpoints,
+                                         entry_points->scan, entry_points->cluster_blocks, stream);
         if (status == sz_success_k)
             status = sz_regex_launch_cuda_(entry_points->captures_chunks,
                                            sz_regex_grid_cuda_(round->captures_chunks * entries), walk_arguments, 0,
@@ -1109,8 +1115,8 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_cuda_(sz_regex_engine_t const *en
                                            walk_arguments,
                                            shared_bytes + (folded ? 0 : sz_regex_staged_text_bytes_simt_k), stream);
         if (status == sz_success_k)
-            status = sz_regex_scan_cuda_(round, chunk_offsets, round->chunks_count + 1, entry_points->scan_bounded,
-                                         entry_points->cluster_blocks, stream);
+            status = sz_regex_scan_cuda_(round, chunk_offsets, round->chunks_count + 1, STRINGZILLA_NULL,
+                                         entry_points->scan_bounded, entry_points->cluster_blocks, stream);
         if (status == sz_success_k && !engine->forward_rows) {
             round->walks_count = pike_walks, round->walk_bytes = arena.pike_bytes;
             status = sz_regex_launch_cuda_(entry_points->list, grid, round_arguments, 0, stream);
@@ -1147,8 +1153,8 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_cuda_(sz_regex_engine_t const *en
         if (status == sz_success_k)
             status = sz_regex_launch_cuda_(entry_points->sweep, grid, chain_arguments, 0, stream);
         if (status == sz_success_k)
-            status = sz_regex_scan_cuda_(round, chunk_kept, round->chunks_count + 1, entry_points->scan,
-                                         entry_points->cluster_blocks, stream);
+            status = sz_regex_scan_cuda_(round, chunk_kept, round->chunks_count + 1, STRINGZILLA_NULL,
+                                         entry_points->scan, entry_points->cluster_blocks, stream);
         if (status == sz_success_k && (round->offsets || round->rows_offsets))
             status = sz_regex_captures_cuda_(engine, haystacks, round, &arena, levels, entry_points, stream);
 
@@ -1165,8 +1171,8 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_cuda_(sz_regex_engine_t const *en
             if (status == sz_success_k)
                 status = sz_regex_launch_cuda_(entry_points->drift, grid, round_arguments, 0, stream);
             if (status == sz_success_k)
-                status = sz_regex_scan_cuda_(round, chunk_sums, round->chunks_count + 1, entry_points->scan,
-                                             entry_points->cluster_blocks, stream);
+                status = sz_regex_scan_cuda_(round, chunk_sums, round->chunks_count + 1, STRINGZILLA_NULL,
+                                             entry_points->scan, entry_points->cluster_blocks, stream);
             if (status == sz_success_k)
                 status = sz_regex_launch_cuda_(entry_points->rewrite, walks_grid, walk_arguments,
                                                sz_regex_staged_bytes_simt_k, stream);
@@ -1174,14 +1180,14 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_cuda_(sz_regex_engine_t const *en
         if (status == sz_success_k && round->rows_offsets) {
             unsigned const walks_grid = (unsigned)sz_size_divide_round_up(pike_walks,
                                                                           sz_regex_threads_per_block_simt_k);
-            status = sz_regex_scan_cuda_(round, chunk_sums, round->chunks_count + 1, entry_points->scan,
-                                         entry_points->cluster_blocks, stream);
+            status = sz_regex_scan_cuda_(round, chunk_sums, round->chunks_count + 1, STRINGZILLA_NULL,
+                                         entry_points->scan, entry_points->cluster_blocks, stream);
             if (status == sz_success_k)
                 status = sz_regex_launch_cuda_(entry_points->firsts, walks_grid, walk_arguments,
                                                sz_regex_staged_bytes_simt_k, stream);
             if (status == sz_success_k)
-                status = sz_regex_scan_cuda_(round, chunk_covers, round->chunks_count + 1, entry_points->scan,
-                                             entry_points->cluster_blocks, stream);
+                status = sz_regex_scan_cuda_(round, chunk_covers, round->chunks_count + 1, STRINGZILLA_NULL,
+                                             entry_points->scan, entry_points->cluster_blocks, stream);
             if (status == sz_success_k)
                 status = sz_regex_launch_cuda_(entry_points->rows, walks_grid, walk_arguments,
                                                sz_regex_staged_bytes_simt_k, stream);
@@ -1361,16 +1367,16 @@ STRINGZILLA_INLINE sz_status_t sz_regex_extract_scoped_cuda_(sz_regex_engine_t *
  *  of which a step of a tile holds at most 64 per value. */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_scan_bounded_cuda_kernel_(sz_size_t *values, sz_size_t count, sz_size_t elements_per_tile,
-                                       sz_size_t *chain, sz_u64_t *states, sz_u64_t *stale) {
-    sz_regex_scan_tile_simt_(values, count, elements_per_tile, chain, states, stale, sz_block_scan_bounded_cuda_,
+                                       sz_size_t *chain, sz_u64_t *states, sz_u64_t *stale, sz_u32_t const *gate) {
+    sz_regex_scan_tile_simt_(values, count, elements_per_tile, chain, states, stale, gate, sz_block_scan_bounded_cuda_,
                              sz_block_sum_cuda_, sz_chain_tile_simt_, sz_chain_look_back_cuda_);
 }
 
 /** @ref sz_regex_scan_tile_simt_ over CUDA's warps. */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_scan_cuda_kernel_(sz_size_t *values, sz_size_t count, sz_size_t elements_per_tile, sz_size_t *chain,
-                               sz_u64_t *states, sz_u64_t *stale) {
-    sz_regex_scan_tile_simt_(values, count, elements_per_tile, chain, states, stale, sz_block_scan_cuda_,
+                               sz_u64_t *states, sz_u64_t *stale, sz_u32_t const *gate) {
+    sz_regex_scan_tile_simt_(values, count, elements_per_tile, chain, states, stale, gate, sz_block_scan_cuda_,
                              sz_block_sum_cuda_, sz_chain_tile_simt_, sz_chain_look_back_cuda_);
 }
 
