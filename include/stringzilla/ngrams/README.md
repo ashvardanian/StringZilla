@@ -12,8 +12,9 @@ An engine of no queries only sketches.
 
 Two verbs serve callers, and two lower levels serve those driving their own loops, with the capability last in the name.
 The N-gram residues of one text at every width come from one call per CPU capability, a sketch of one text from another that takes its slot state from the caller, and the device walks are public too, so a kernel of another library can roll, probe and sketch inside its own launch.
+A device step that counts returns the calling lane's share, on CUDA, ROCm and Metal alike, and the caller sums the shares with its own vendor's lane step.
 
-> `sz_ngrams_overlaps`, `sz_ngrams_sketches`, `sz_ngrams_residues_haswell`, `sz_ngrams_sketch_haswell`, `sz_ngrams_roll_simt`, `sz_ngrams_sketch_simt`, `sz_ngrams_sketch_metal`
+> `sz_ngrams_overlaps`, `sz_ngrams_sketches`, `sz_ngrams_residues_haswell`, `sz_ngrams_sketch_haswell`, `sz_ngrams_roll_simt`, `sz_ngrams_query_prepare_simt`, `sz_ngrams_candidate_matches_simt`, `sz_ngrams_candidate_clear_simt`, `sz_ngrams_sketch_simt`, `sz_ngrams_roll_metal`, `sz_ngrams_query_prepare_metal`, `sz_ngrams_candidate_matches_metal`, `sz_ngrams_candidate_clear_metal`, `sz_ngrams_sketch_metal`
 
 ## Methodology
 

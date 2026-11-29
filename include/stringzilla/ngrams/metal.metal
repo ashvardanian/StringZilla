@@ -272,15 +272,20 @@ inline uint sz_ngrams_slot_file_metal_(device atomic_uint *halves, device atomic
  *  @ref sz_ngrams_slot_file_metal_. The simdgroup is synchronized on entry, as the span may still
  *  serve the previous query, and on return.
  *
+ *  The count of distinct N-grams is the sum of every lane's return, which the caller stores in
+ *  @p query's @c distinct with its own lane sum.
+ *
  *  @param[in] text The query, read by plain loads, at most @c sz_ngrams_query_bytes_max_k bytes.
  *  @param[in] widths The @b [widths_count] window widths, kept where every walk reads them, at most
  *      @c sz_ngrams_widths_max_k of them.
  *  @param[out] span Eight-byte aligned, @c sz_ngrams_query_span_bytes long: the slots, their
  *      miss filter, then a power per width.
- *  @param[out] query Points into @p span and at @p widths, complete in every lane.
+ *  @param[out] query Points into @p span and at @p widths, the same in every lane, its
+ *      @c distinct zero.
  *  @param[in] lane The calling lane, below 32.
+ *  @return This lane's share of the distinct N-grams.
  */
-inline void sz_ngrams_query_prepare_metal(device uchar const *text, ulong length, device ulong const *widths,
+inline uint sz_ngrams_query_prepare_metal(device uchar const *text, ulong length, device ulong const *widths,
                                           ulong widths_count, device uchar *span, thread sz_ngrams_query_metal_t &query,
                                           uint lane) {
     uint const lanes = 32;
@@ -323,7 +328,6 @@ inline void sz_ngrams_query_prepare_metal(device uchar const *text, ulong length
                 rolled && ending >= width ? sz_ngrams_lane_filing_metal_k : sz_ngrams_lane_idle_metal_k, group);
         }
     }
-    distinct = simd_sum(distinct);
     group.sync();
     query.slots = slots;
     query.slots_count = slots_count;
@@ -332,8 +336,9 @@ inline void sz_ngrams_query_prepare_metal(device uchar const *text, ulong length
     query.powers = powers;
     query.widths_count = widths_count;
     query.ngrams = ngrams;
-    query.distinct = distinct;
+    query.distinct = 0;
     query.length = length;
+    return distinct;
 }
 
 #pragma endregion Prepared Queries
@@ -351,7 +356,7 @@ inline bool sz_ngrams_group_any_metal_(int predicate, uint lanes) {
 }
 
 /** The sum of @p value over this lane's aligned group of @p lanes, in every lane of the group, as
- *  @c sz_ngrams_lanes_sum_simt_ sums it: in one step for the simdgroup, by halves otherwise. */
+ *  @c sz_simt_group_t sums it: in one step for the simdgroup, by halves otherwise. */
 inline uint sz_ngrams_lanes_sum_metal_(uint value, uint lanes) {
     if (lanes == 32) return simd_sum(value);
     for (uint distance = lanes / 2; distance != 0; distance >>= 1) value += simd_shuffle_xor(value, ushort(distance));
@@ -400,29 +405,11 @@ inline void sz_ngrams_roll_walk_metal_(device uchar const *walk, ulong walk_byte
     }
 }
 
-/**
- *  @brief Counts the distinct N-grams of one prepared query that one candidate holds, at every
- *      width, every lane of an aligned group of @p lanes taking part, as
- *      @c sz_ngrams_candidate_walk_simt_ counts them.
- *
- *  Each lane of the group rolls an even run of the candidate's bytes, primed from the widest
- *  window's bytes before it, and a hit sets the bit of the query window's first byte in
- *  @p hit_words, so a window either side repeats counts once. The words go back to zero before the
- *  group returns, ready for its next candidate, and the vote on what the clears read closes the
- *  walk, so no lane starts another candidate before every word is zero.
- *
- *  @param[in] slots The query's table, @c query.slots or a staged copy of it.
- *  @param[in,out] hit_words The group's own <tt>(query.ngrams+31)/32</tt> words, zero on entry
- *      and on return.
- *  @param[in] lane The calling lane within its group, below @p lanes.
- *  @param[in] lanes The group's lanes, one of 1, 2, 4, 8, 16 and 32, aligned within the simdgroup.
- *  @param[in] distinct_counts The query's distinct N-grams at each width, null when @p shares is.
- *  @param[out] shares The pair's @b [widths_count] shares of @p distinct_counts, written by lane
- *      zero, or null when only the count's sum is wanted.
- *  @return The count over every width, in every lane of the group.
- */
+/** This lane's share of the distinct N-grams of @p query that one candidate holds, probing
+ *  @p slots, @c query.slots or a staged copy of it; with @p shares not null, lane zero also writes
+ *  the pair's @b [widths_count] shares of @p distinct_counts, summed over the group. */
 template <typename slots_type_, typename hit_words_type_>
-inline ulong sz_ngrams_candidate_walk_metal_(thread sz_ngrams_query_metal_t const &query, slots_type_ slots,
+inline uint sz_ngrams_candidate_share_metal_(thread sz_ngrams_query_metal_t const &query, slots_type_ slots,
                                              device uchar const *text, ulong length, hit_words_type_ hit_words,
                                              uint lane, uint lanes, device uint const *distinct_counts,
                                              device float *shares) {
@@ -467,35 +454,64 @@ inline ulong sz_ngrams_candidate_walk_metal_(thread sz_ngrams_query_metal_t cons
                 shares[first_width + index] = distinct ? precise::divide((float)total, (float)distinct) : 0.0f;
         }
     }
+    return held;
+}
 
-    // Every lane's hits returned before it adds them here, so no word is cleared under a pending
-    // hit of another lane.
-    held = sz_ngrams_lanes_sum_metal_(held, lanes);
+/**
+ *  @brief Sets the bits of the distinct N-grams of a prepared query that one candidate holds, every
+ *      lane of an aligned group of @p lanes taking part, and returns this lane's share of them, as
+ *      @c sz_ngrams_candidate_matches_simt does.
+ *
+ *  Each lane of the group rolls an even run of the candidate's bytes, primed from the widest
+ *  window's bytes before it, and a hit sets the bit of the query window's first byte in
+ *  @p hit_words, so a window either side repeats counts once. The caller sums the shares over the
+ *  group, whose lanes have then all returned, reads the bits if it wants per-width counts, and
+ *  clears them with @ref sz_ngrams_candidate_clear_metal.
+ *
+ *  @param[in] query Prepared by @ref sz_ngrams_query_prepare_metal or laid out by the host, its
+ *      span read through plain loads, so the same kernel may have written it.
+ *  @param[in,out] hit_words The group's own <tt>(query.ngrams+31)/32</tt> words in threadgroup or
+ *      device memory, zero on entry; groups scoring at once need words of their own.
+ *  @param[in] lane The calling lane within its group, below @p lanes.
+ *  @param[in] lanes The group's lanes, one of 1, 2, 4, 8, 16 and 32, aligned within the simdgroup.
+ *  @return This lane's share of the count over every width; the group's sum is the count.
+ */
+inline uint sz_ngrams_candidate_matches_metal(thread sz_ngrams_query_metal_t const &query, device uchar const *text,
+                                              ulong length, device atomic_uint *hit_words, uint lane, uint lanes) {
+    return sz_ngrams_candidate_share_metal_(query, query.slots, text, length, hit_words, lane, lanes,
+                                            (device uint const *)nullptr, (device float *)nullptr);
+}
+
+/**
+ *  @brief Zeroes the hit words @ref sz_ngrams_candidate_matches_metal set, every lane of the group
+ *      taking part, once the group's shares are summed, as @c sz_ngrams_candidate_clear_simt does.
+ *  @return Whether this lane cleared a set bit; the caller joins the group on it, so no lane starts
+ *      another candidate before every word is zero.
+ */
+inline bool sz_ngrams_candidate_clear_metal(thread sz_ngrams_query_metal_t const &query, device atomic_uint *hit_words,
+                                            uint lane, uint lanes) {
+    uint cleared = 0;
+    for (ulong word = lane; word < sz_size_divide_round_up_metal_<ulong>(query.ngrams, 32); word += lanes)
+        cleared |= atomic_exchange_explicit(hit_words + word, 0u, memory_order_relaxed);
+    return cleared != 0;
+}
+
+/** One pair's walk for the overlaps kernel over @p slots: the count summed over the group, the
+ *  per-width shares of @p distinct_counts into @p shares by lane zero, and the words cleared before
+ *  the group returns. */
+template <typename slots_type_, typename hit_words_type_>
+inline ulong sz_ngrams_candidate_walk_metal_(thread sz_ngrams_query_metal_t const &query, slots_type_ slots,
+                                             device uchar const *text, ulong length, hit_words_type_ hit_words,
+                                             uint lane, uint lanes, device uint const *distinct_counts,
+                                             device float *shares) {
+    // The sum returns once every lane's hits have, so no word is cleared under another lane's hit.
+    uint const held = sz_ngrams_lanes_sum_metal_(
+        sz_ngrams_candidate_share_metal_(query, slots, text, length, hit_words, lane, lanes, distinct_counts, shares),
+        lanes);
     uint cleared = 0;
     for (ulong word = lane; word < sz_size_divide_round_up_metal_<ulong>(query.ngrams, 32); word += lanes)
         cleared |= atomic_exchange_explicit(hit_words + word, 0u, memory_order_relaxed);
     return sz_ngrams_group_any_metal_(cleared != 0, lanes) ? held : 0;
-}
-
-/**
- *  @brief Counts the distinct N-grams of a prepared query that one candidate holds, over every
- *      width, every lane of an aligned group of @p lanes taking part, as
- *      @c sz_ngrams_candidate_matches_simt counts them.
- *
- *  The share the candidate lacks is the query's @c distinct less this count, over @c distinct.
- *
- *  @param[in] query Prepared by @ref sz_ngrams_query_prepare_metal, its span read through plain
- *      loads, so the same kernel may have written it.
- *  @param[in,out] hit_words The group's own <tt>(query.ngrams+31)/32</tt> words, zero on entry
- *      and on return; groups scoring at once need words of their own.
- *  @param[in] lane The calling lane within its group, below @p lanes.
- *  @param[in] lanes The group's lanes, one of 1, 2, 4, 8, 16 and 32, aligned within the simdgroup.
- *  @return The same count in every lane of the group.
- */
-inline ulong sz_ngrams_candidate_matches_metal(thread sz_ngrams_query_metal_t const &query, device uchar const *text,
-                                               ulong length, device atomic_uint *hit_words, uint lane, uint lanes) {
-    return sz_ngrams_candidate_walk_metal_(query, query.slots, text, length, hit_words, lane, lanes,
-                                           (device uint const *)nullptr, (device float *)nullptr);
 }
 
 /**
