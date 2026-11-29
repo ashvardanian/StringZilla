@@ -196,8 +196,9 @@ if (STRINGZILLA_BUILD_TEST OR STRINGZILLA_BUILD_BENCH)
     FetchContent_MakeAvailable(fmt)
 endif ()
 
-# Native vendor sources remain separate objects so one C++ runner can link both CUDA and HIP.
-function (stringzilla_add_gpu_suite target_ source_)
+# Native vendor sources remain separate objects so one C++ runner can link both CUDA and HIP. A vendor this build
+# compiles takes its `capabilities_` target, and with it the vendor's flag.
+function (stringzilla_add_gpu_suite target_ source_ enabled_ capabilities_)
     add_library(${target_} OBJECT ${source_})
     stringzilla_set_compiler_flags(${target_} 20)
     set_target_properties(
@@ -209,10 +210,11 @@ function (stringzilla_add_gpu_suite target_ source_)
     if (MSVC)
         target_compile_definitions(${target_} PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:FMT_UNICODE=0>)
     endif ()
-    target_link_libraries(
-        ${target_} PRIVATE stringzilla_cpu_capabilities_disabled_ stringzilla_cuda_capabilities_compiled_
-                           stringzilla_rocm_capabilities_compiled_ stringzilla_static fmt::fmt
-    )
+    # The cross suites include the C++ SDK's verbs from `cpp/`, as the CPU launchers do.
+    target_link_libraries(${target_} PRIVATE stringzilla_cpu_capabilities_disabled_ stringzilla_cpp fmt::fmt)
+    if (enabled_)
+        target_link_libraries(${target_} PRIVATE ${capabilities_})
+    endif ()
 endfunction ()
 
 # One CPU test or benchmark linking `library_`, whose capability `verdicts_` declare every kernel the
@@ -442,11 +444,11 @@ if (NOT STRINGZILLA_MULTIVERSIONED)
 endif ()
 
 # Adds one GPU unit, like `src/capabilities/cuda.cu`, to the archive and the shared library: compiled for `codes_` alone,
-# without the CPU capabilities and with the GPU ones the build's codes run, and linked with the runtime libraries that
-# follow. A unit without codes to compile is skipped. Both the unit and the libraries' host units see `definition_`,
-# so the dispatch lists name the unit's kernels, and the per-device `sz_capabilities_compiled_<vendor>` asks the runtime
-# whether it loads the unit's probe kernel.
-function (stringzilla_add_gpu_unit source_ codes_ definition_)
+# without the CPU capabilities and with its vendor's `capabilities_` target, and linked with the runtime libraries that
+# follow. A unit without codes to compile is skipped. The libraries' host units link the same target, whose vendor flag
+# makes the dispatch lists name the unit's kernels, and the per-device `sz_capabilities_compiled_<vendor>` asks the
+# runtime whether it loads the unit's probe kernel.
+function (stringzilla_add_gpu_unit source_ codes_ capabilities_)
     if (NOT codes_)
         return()
     endif ()
@@ -468,7 +470,7 @@ function (stringzilla_add_gpu_unit source_ codes_ definition_)
                    HIP_ARCHITECTURES "${codes_}"
     )
     stringzilla_set_compiler_flags(stringzilla_${unit_}_ "")
-    target_compile_definitions(stringzilla_${unit_}_ PRIVATE "STRINGZILLA_WITH_LIBC=1" "${definition_}")
+    target_compile_definitions(stringzilla_${unit_}_ PRIVATE "STRINGZILLA_WITH_LIBC=1")
     # A monoversioned build links the host side as bitcode too, but only bitcode the C units' compiler can read back.
     if (NOT STRINGZILLA_MULTIVERSIONED
         AND stringzilla_ipo_supported_
@@ -481,17 +483,12 @@ function (stringzilla_add_gpu_unit source_ codes_ definition_)
             target_compile_options(stringzilla_${unit_}_ PRIVATE "$<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-flto>")
         endif ()
     endif ()
-    target_link_libraries(
-        stringzilla_${unit_}_ PRIVATE stringzilla_cpu_capabilities_disabled_ stringzilla_cuda_capabilities_compiled_
-                                      stringzilla_rocm_capabilities_compiled_ ${ARGN}
-    )
+    target_link_libraries(stringzilla_${unit_}_ PRIVATE stringzilla_cpu_capabilities_disabled_ ${capabilities_} ${ARGN})
     foreach (library_ IN LISTS stringzilla_libraries_)
         target_sources(${library_} PRIVATE $<TARGET_OBJECTS:stringzilla_${unit_}_>)
-        target_compile_definitions(${library_} PRIVATE "${definition_}")
         target_link_libraries(
             ${library_}
-            PRIVATE $<BUILD_INTERFACE:stringzilla_cuda_capabilities_compiled_>
-                    $<BUILD_INTERFACE:stringzilla_rocm_capabilities_compiled_>
+            PRIVATE $<BUILD_INTERFACE:${capabilities_}>
             PUBLIC ${ARGN}
         )
     endforeach ()
@@ -532,19 +529,19 @@ if (STRINGZILLA_CUDA_ARCH)
         set(stringzilla_cuda_runtime_ CUDA::cudart_static)
     endif ()
     stringzilla_add_gpu_unit(
-        src/capabilities/cuda.cu "${stringzilla_cuda_unit_codes_}" "STRINGZILLA_ARCH_CUDA_=1"
+        src/capabilities/cuda.cu "${stringzilla_cuda_unit_codes_}" stringzilla_cuda_capabilities_compiled_
         ${stringzilla_cuda_runtime_}
     )
     stringzilla_add_gpu_unit(
-        src/capabilities/ampere.cu "${stringzilla_ampere_unit_codes_}" "STRINGZILLA_ARCH_CUDA_=1"
+        src/capabilities/ampere.cu "${stringzilla_ampere_unit_codes_}" stringzilla_cuda_capabilities_compiled_
         ${stringzilla_cuda_runtime_}
     )
     stringzilla_add_gpu_unit(
-        src/capabilities/hopper.cu "${stringzilla_hopper_unit_codes_}" "STRINGZILLA_ARCH_CUDA_=1"
+        src/capabilities/hopper.cu "${stringzilla_hopper_unit_codes_}" stringzilla_cuda_capabilities_compiled_
         ${stringzilla_cuda_runtime_}
     )
     stringzilla_add_gpu_unit(
-        src/capabilities/blackwell.cu "${stringzilla_blackwell_unit_codes_}" "STRINGZILLA_ARCH_CUDA_=1"
+        src/capabilities/blackwell.cu "${stringzilla_blackwell_unit_codes_}" stringzilla_cuda_capabilities_compiled_
         ${stringzilla_cuda_runtime_}
     )
 endif ()
@@ -572,23 +569,24 @@ if (STRINGZILLA_ROCM_ARCH)
         )
     endif ()
     stringzilla_add_gpu_unit(
-        src/capabilities/rocm.hip "${stringzilla_rocm_resolved_architectures_}" "STRINGZILLA_ARCH_ROCM_=1" hip::host
+        src/capabilities/rocm.hip "${stringzilla_rocm_resolved_architectures_}" stringzilla_rocm_capabilities_compiled_
+        hip::host
     )
     stringzilla_add_gpu_unit(
-        src/capabilities/cdna3.hip "${stringzilla_cdna3_unit_codes_}" "STRINGZILLA_ARCH_ROCM_=1" hip::host
+        src/capabilities/cdna3.hip "${stringzilla_cdna3_unit_codes_}" stringzilla_rocm_capabilities_compiled_ hip::host
     )
     stringzilla_add_gpu_unit(
-        src/capabilities/cdna4.hip "${stringzilla_cdna4_unit_codes_}" "STRINGZILLA_ARCH_ROCM_=1" hip::host
+        src/capabilities/cdna4.hip "${stringzilla_cdna4_unit_codes_}" stringzilla_rocm_capabilities_compiled_ hip::host
     )
     stringzilla_add_gpu_unit(
-        src/capabilities/cdna5.hip "${stringzilla_cdna5_unit_codes_}" "STRINGZILLA_ARCH_ROCM_=1" hip::host
+        src/capabilities/cdna5.hip "${stringzilla_cdna5_unit_codes_}" stringzilla_rocm_capabilities_compiled_ hip::host
     )
 endif ()
 if (STRINGZILLA_METAL_ARCH)
     # Metal compiles on the device, so its codes name the families the unit serves.
     stringzilla_add_gpu_unit(
-        src/capabilities/metal.c "${stringzilla_metal_resolved_architectures_}" "STRINGZILLA_ARCH_METAL_=1"
-        "-framework Metal" "-framework Foundation"
+        src/capabilities/metal.c "${stringzilla_metal_resolved_architectures_}"
+        stringzilla_metal_capabilities_compiled_ "-framework Metal" "-framework Foundation"
     )
     target_compile_options(stringzilla_metal_ PRIVATE ${stringzilla_embed_options_})
     foreach (library_ IN LISTS stringzilla_libraries_)
@@ -814,12 +812,18 @@ foreach (suite_ bench test)
     if (NOT TARGET stringzilla_${suite_})
         continue()
     endif ()
-    stringzilla_add_gpu_suite(stringzilla_cuda_${suite_}_ ${suite_}/cross_cuda.cu)
-    stringzilla_add_gpu_suite(stringzilla_rocm_${suite_}_ ${suite_}/cross_rocm.hip)
-    stringzilla_add_gpu_suite(stringzilla_metal_${suite_}_ ${suite_}/cross_metal.cpp)
-    if (STRINGZILLA_METAL_ARCH)
-        target_compile_definitions(stringzilla_metal_${suite_}_ PRIVATE STRINGZILLA_ARCH_METAL_=1)
-    endif ()
+    stringzilla_add_gpu_suite(
+        stringzilla_cuda_${suite_}_ ${suite_}/cross_cuda.cu "${STRINGZILLA_CUDA_ARCH}"
+        stringzilla_cuda_capabilities_compiled_
+    )
+    stringzilla_add_gpu_suite(
+        stringzilla_rocm_${suite_}_ ${suite_}/cross_rocm.hip "${STRINGZILLA_ROCM_ARCH}"
+        stringzilla_rocm_capabilities_compiled_
+    )
+    stringzilla_add_gpu_suite(
+        stringzilla_metal_${suite_}_ ${suite_}/cross_metal.cpp "${STRINGZILLA_METAL_ARCH}"
+        stringzilla_metal_capabilities_compiled_
+    )
     set(units_ $<TARGET_OBJECTS:stringzilla_cuda_${suite_}_> $<TARGET_OBJECTS:stringzilla_rocm_${suite_}_>
                $<TARGET_OBJECTS:stringzilla_metal_${suite_}_>
     )

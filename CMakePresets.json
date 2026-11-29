@@ -95,11 +95,12 @@
     },
     {
       "name": "cuda",
-      "inherits": ["base", "clang"],
+      "inherits": ["base", "linux", "clang"],
       "displayName": "Release with CUDA",
-      "description": "NVCC over Clang, and Clang for the C and C++ sources too - the three must agree. Clang mangles a C++20 requires-clause into the symbol name and GCC does not, so a build that compiled .cpp with GCC and .cu with NVCC-over-Clang would give the tree's constrained engine entry points two different symbols and fail to link. GCC also miscompiles the engines' return-by-value in the large benchmark translation units, handing the caller the kernel timing where the status belongs, which is why measured numbers come from here. Each toolkit supports a range of Clang versions and parses that Clang's own headers, so the version that fits belongs in CMakeUserPresets.json; Clang additionally reads its standard library from the newest GCC installed, which -Xcompiler=--gcc-install-dir=<path> redirects when that one is ahead of the toolkit too.",
+      "description": "NVCC over Clang, and Clang for the C and C++ sources too - the three must agree. Clang mangles a C++20 requires-clause into the symbol name and GCC does not, so a build that compiled .cpp with GCC and .cu with NVCC-over-Clang would give the tree's constrained engine entry points two different symbols and fail to link. GCC also miscompiles the engines' return-by-value in the large benchmark translation units, handing the caller the kernel timing where the status belongs, which is why measured numbers come from here, with STRINGZILLA_BUILD_BENCH switched on. Each toolkit supports a range of Clang versions and parses that Clang's own headers, so the version that fits belongs in CMakeUserPresets.json; Clang additionally reads its standard library from the newest GCC installed, which -Xcompiler=--gcc-install-dir=<path> redirects when that one is ahead of the toolkit too.",
       "cacheVariables": {
         "CMAKE_CUDA_HOST_COMPILER": "clang++",
+        "STRINGZILLA_BUILD_BENCH": "OFF",
         "STRINGZILLA_CUDA_ARCH": "all"
       }
     },
@@ -202,6 +203,18 @@
       "generator": "Visual Studio 18 2026",
       "architecture": "x64",
       "cacheVariables": { "STRINGZILLA_BUILD_LIBRARIES": "ON" }
+    },
+    {
+      "name": "msvc_cuda",
+      "inherits": ["base", "windows"],
+      "displayName": "Windows CUDA - MSVC and Ninja",
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "cl",
+        "CMAKE_CXX_COMPILER": "cl",
+        "STRINGZILLA_BUILD_BENCH": "OFF",
+        "STRINGZILLA_BUILD_SHARED": "ON",
+        "STRINGZILLA_CUDA_ARCH": "native"
+      }
     },
     {
       "name": "msvc2026_arm64",
@@ -320,6 +333,7 @@
     { "name": "wasm64_emscripten", "configurePreset": "wasm64_emscripten" },
     { "name": "android_arm64", "configurePreset": "android_arm64" },
     { "name": "msvc2026_x64", "configurePreset": "msvc2026_x64", "configuration": "Release" },
+    { "name": "msvc_cuda", "configurePreset": "msvc_cuda" },
     { "name": "msvc2026_arm64", "configurePreset": "msvc2026_arm64", "configuration": "Release" },
     { "name": "xeon4_hopper", "configurePreset": "xeon4_hopper" },
     { "name": "xeon6_blackwell", "configurePreset": "xeon6_blackwell" },
@@ -377,6 +391,7 @@
       "environment": { "STRINGZILLA_FILTER": "utf8" }
     },
     { "name": "msvc2026_x64", "inherits": "base", "configurePreset": "msvc2026_x64", "configuration": "Release" },
+    { "name": "msvc_cuda", "inherits": "base", "configurePreset": "msvc_cuda" },
     { "name": "msvc2026_arm64", "inherits": "base", "configurePreset": "msvc2026_arm64", "configuration": "Release" }
   ],
   "workflowPresets": [

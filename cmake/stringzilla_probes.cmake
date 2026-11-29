@@ -250,26 +250,39 @@ elseif (stringzilla_arch_ppc64_)
     )
 endif ()
 
-# Linked by the GPU units, the libraries and the GPU suites: each CUDA or ROCm capability's macro is 1 where some code
-# the build compiles, without CMake's "-real" or "-virtual" or ROCm's ":xnack-" features, runs the capability, else 0.
+# Linked by the GPU units, the libraries and the GPU suites: each GPU capability's macro is 1 where some code the build
+# compiles, without CMake's "-real" or "-virtual" or ROCm's ":xnack-" features, runs the capability, else 0. Each target
+# also switches its vendor flag on, as a host unit calling the vendor's kernels has no compiler macro saying the vendor's
+# runtime is in the build, and Metal has none even in its device code.
 add_library(stringzilla_cuda_capabilities_compiled_ INTERFACE)
+add_library(stringzilla::cuda_capabilities_compiled ALIAS stringzilla_cuda_capabilities_compiled_)
+target_compile_definitions(stringzilla_cuda_capabilities_compiled_ INTERFACE STRINGZILLA_ARCH_CUDA_=1)
 add_library(stringzilla_rocm_capabilities_compiled_ INTERFACE)
+add_library(stringzilla::rocm_capabilities_compiled ALIAS stringzilla_rocm_capabilities_compiled_)
+target_compile_definitions(stringzilla_rocm_capabilities_compiled_ INTERFACE STRINGZILLA_ARCH_ROCM_=1)
+add_library(stringzilla_metal_capabilities_compiled_ INTERFACE)
+add_library(stringzilla::metal_capabilities_compiled ALIAS stringzilla_metal_capabilities_compiled_)
+target_compile_definitions(stringzilla_metal_capabilities_compiled_ INTERFACE STRINGZILLA_ARCH_METAL_=1)
 
-# One GPU capability, named `capability_name_` in its cache variable: caches the `CUDA_ARCHITECTURES` or
-# `ROCM_ARCHITECTURES` running it as `stringzilla_target_<capability>_architectures`, the twin of a CPU capability's
-# `stringzilla_target_<capability>_flags`, and defines `capability_macro_` from the codes in that vendor's
-# `stringzilla_<vendor>_resolved_architectures_`. `-D STRINGZILLA_TARGET_<CAPABILITY>=0` leaves it out, as on the CPU,
-# and `stringzilla_target_<capability>_compiled` caches the verdict.
+# One GPU capability, named `capability_name_` in its cache variable: caches the `CUDA_ARCHITECTURES`,
+# `ROCM_ARCHITECTURES` or `METAL_ARCHITECTURES` running it as `stringzilla_target_<capability>_architectures`, the twin
+# of a CPU capability's `stringzilla_target_<capability>_flags`, and defines `capability_macro_` from the codes in that
+# vendor's `stringzilla_<vendor>_resolved_architectures_`. `-D STRINGZILLA_TARGET_<CAPABILITY>=0` leaves it out, as on
+# the CPU, and `stringzilla_target_<capability>_compiled` caches the verdict.
 function (stringzilla_add_gpu_capability capability_name_ capability_macro_)
-    cmake_parse_arguments(PARSE_ARGV 2 arg "" "" "CUDA_ARCHITECTURES;ROCM_ARCHITECTURES")
+    cmake_parse_arguments(PARSE_ARGV 2 arg "" "" "CUDA_ARCHITECTURES;ROCM_ARCHITECTURES;METAL_ARCHITECTURES")
     if (arg_CUDA_ARCHITECTURES)
         set(capability_architectures_ ${arg_CUDA_ARCHITECTURES})
         set(compiled_architectures_ ${stringzilla_cuda_resolved_architectures_})
         set(capabilities_target_ stringzilla_cuda_capabilities_compiled_)
-    else ()
+    elseif (arg_ROCM_ARCHITECTURES)
         set(capability_architectures_ ${arg_ROCM_ARCHITECTURES})
         set(compiled_architectures_ ${stringzilla_rocm_resolved_architectures_})
         set(capabilities_target_ stringzilla_rocm_capabilities_compiled_)
+    else ()
+        set(capability_architectures_ ${arg_METAL_ARCHITECTURES})
+        set(compiled_architectures_ ${stringzilla_metal_resolved_architectures_})
+        set(capabilities_target_ stringzilla_metal_capabilities_compiled_)
     endif ()
     set(stringzilla_target_${capability_name_}_architectures
         "${capability_architectures_}"
