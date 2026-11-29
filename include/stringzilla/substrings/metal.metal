@@ -513,24 +513,6 @@ inline bool sz_substrings_first_group_metal_(thread sz_substrings_automaton_meta
     return group.any(found);
 }
 
-/** The threadgroup's exclusive prefix sum of @p value, its own total left in @p total, over
- *  @p shared of one entry per thread. */
-inline ulong sz_substrings_block_scan_metal_(ulong value, threadgroup ulong *shared, uint lane, uint width,
-                                             thread ulong &total) {
-    shared[lane] = value;
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    for (uint offset = 1; offset < width; offset *= 2) {
-        ulong const addend = lane >= offset ? shared[lane - offset] : 0;
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        shared[lane] += addend;
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-    }
-    ulong const inclusive = shared[lane];
-    total = shared[width - 1];
-    threadgroup_barrier(mem_flags::mem_threadgroup); // ! The caller reuses `shared` for the next tile.
-    return inclusive - value;
-}
-
 /** Index of the last entry at or below @p value in an ascending array; zero when none is. */
 inline ulong sz_substrings_last_not_above_metal_(device ulong const *ascending, ulong count, ulong value) {
     ulong low = 0, high = count;
@@ -572,7 +554,7 @@ kernel void sz_substrings_scan_reduce_metal_kernel_(device uchar *scratch [[buff
     ulong running = 0, total;
     for (ulong first = begin; first < end; first += width) {
         ulong const index = first + lane;
-        sz_substrings_block_scan_metal_(index < end ? values[index] : 0, shared, lane, width, total);
+        sz_block_scan_metal_(index < end ? values[index] : 0, shared, total, lane, width);
         running += total;
     }
     if (lane == 0) tile_sums[group] = running;
@@ -588,8 +570,8 @@ kernel void sz_substrings_scan_carry_metal_kernel_(device uchar *scratch [[buffe
     ulong carry = 0, total;
     for (ulong first = 0; first < arguments.scan_tiles; first += width) {
         ulong const index = first + lane;
-        ulong const exclusive = sz_substrings_block_scan_metal_(index < arguments.scan_tiles ? tile_sums[index] : 0,
-                                                                shared, lane, width, total);
+        ulong const exclusive = sz_block_scan_metal_(index < arguments.scan_tiles ? tile_sums[index] : 0, shared, total,
+                                                     lane, width);
         if (index < arguments.scan_tiles) tile_sums[index] = carry + exclusive;
         carry += total;
     }
@@ -610,8 +592,7 @@ kernel void sz_substrings_scan_apply_metal_kernel_(device uchar *scratch [[buffe
     ulong running = tile_sums[group], total;
     for (ulong first = begin; first < end; first += width) {
         ulong const index = first + lane;
-        ulong const exclusive = sz_substrings_block_scan_metal_(index < end ? values[index] : 0, shared, lane, width,
-                                                                total);
+        ulong const exclusive = sz_block_scan_metal_(index < end ? values[index] : 0, shared, total, lane, width);
         if (index < end) values[index] = running + exclusive;
         running += total;
     }
@@ -636,7 +617,7 @@ kernel void sz_substrings_chunk_bytes_metal_kernel_(device uchar *scratch [[buff
     ulong mine = 0, total;
     for (ulong index = lane; index < arguments.haystacks_count; index += width)
         mine += sz_strings_length_metal_(tape, index);
-    sz_substrings_block_scan_metal_(mine, shared, lane, width, total);
+    sz_block_scan_metal_(mine, shared, total, lane, width);
     if (lane) return;
     ulong const budget = max(arguments.chunk_budget, 1ul);
     *sz_reach_metal_<ulong>(scratch, arguments.scratch_host, arguments.chunk_bytes) = max(
@@ -981,7 +962,7 @@ kernel void sz_substrings_rewrite_offsets_metal_kernel_(
                 if (match_index != first)
                     previous_end = matches[match_index - 1].byte_offset + matches[match_index - 1].byte_length;
             }
-            ulong const drift_before = sz_substrings_block_scan_metal_(drift_here, shared, lane, width, drift_in_tile);
+            ulong const drift_before = sz_block_scan_metal_(drift_here, shared, drift_in_tile, lane, width);
             if (owns) gap_offsets[match_index] = previous_end + drift_carry + drift_before;
             drift_carry += drift_in_tile;
         }

@@ -148,6 +148,36 @@ struct sz_group_metal_t {
     void sync() const { simdgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup); }
 };
 
+/**
+ *  @brief The threadgroup's exclusive prefix sum of @p value, its own total left in @p total, as
+ *      @c sz_block_scan_simt_ scans a block.
+ *
+ *  Each SIMD group of 32 lanes scans itself in 32-bit halves, as MSL's SIMD scans take no 64-bit
+ *  values, one barrier publishes every group's total into @p shared, an entry per group, and each
+ *  thread then adds the totals before its own; a trailing barrier frees @p shared. The threadgroup
+ *  is @p threads, a whole number of SIMD groups, and @p lane is this thread's index in it. Sums
+ *  wrap modulo 2^64, as unsigned ones do.
+ */
+inline ulong sz_block_scan_metal_(ulong value, threadgroup ulong *shared, thread ulong &total, uint lane,
+                                  uint threads) {
+    uint const group = lane / 32, groups = threads / 32;
+    uint const low = uint(value);
+    uint const low_prefix = simd_prefix_exclusive_sum(low);
+    uint const carries = simd_prefix_exclusive_sum(uint(low_prefix + low < low_prefix));
+    uint const high_prefix = simd_prefix_exclusive_sum(uint(value >> 32));
+    ulong exclusive = (ulong(high_prefix + carries) << 32) | low_prefix, sum = 0;
+    if (lane % 32 == 31) shared[group] = exclusive + value;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint other = 0; other != groups; ++other) {
+        ulong const other_total = shared[other];
+        exclusive += other < group ? other_total : 0;
+        sum += other_total;
+    }
+    total = sum;
+    threadgroup_barrier(mem_flags::mem_threadgroup); // ! The caller reuses `shared` for the next tile.
+    return exclusive;
+}
+
 /** Decodes one well-formed rune, returning zero for an opaque malformed byte. */
 inline uint sz_utf8_decode_rune_metal_(device uchar const *text, ulong length, ulong offset, thread uint &rune) {
     if (offset >= length) return 0;

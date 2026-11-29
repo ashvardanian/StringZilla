@@ -2,8 +2,8 @@
  *  @file include/stringzilla/subdocuments/metal.metal
  *  @author Ash Vardanian
  *  @date October 13, 2026
- *  @brief Path queries on Apple GPUs of Metal family 7, M1 and newer: one thread walks one document
- *      the way the serial tier does, its depth stack in the round block.
+ *  @brief Path queries on Apple GPUs of Metal family 7, M1 and newer: one thread, or one SIMD group
+ *      for JSON, walks one document as the serial tier does, its depth stack in the round block.
  *
  *  @sa include/stringzilla/subdocuments/metal.h, which embeds and launches this source
  *  @sa include/stringzilla/subdocuments/simt.cuh, the CUDA sibling this mirrors kernel for kernel
@@ -2242,6 +2242,77 @@ kernel void sz_subdocuments_walk_metal_kernel_(
         else if (ending == sz_subdocuments_malformed_metal_k)
             atomic_fetch_min_explicit(header, uint(document), memory_order_relaxed);
         else if (!arguments.listed)
+            sz_subdocuments_list_metal_(engine, arguments, header, large_list, deep, counted, counts, text, document,
+                                        length, sz_subdocuments_frames_metal_(engine, text, length));
+    }
+}
+
+/**
+ *  @brief Walks every JSON document of the first walk, a SIMD group each with
+ *      @ref sz_subdocuments_walk_group_metal_, as @ref sz_subdocuments_walk_metal_kernel_ walks
+ *      them a thread each and the CUDA tier's warps walk them.
+ *
+ *  Each group walks on its own stack and key buffer, those of the thread its index names. Every
+ *  lane walks the same document and ends with the same count, so the first lane alone writes
+ *  boundaries and counts, lists the large and the too-deep documents and lowers the header for a
+ *  malformed one, while a storing walk's matches land from the lanes that report them.
+ */
+kernel void sz_subdocuments_walk_group_metal_kernel_(
+    device uchar *engine_block [[buffer(0)]], device uchar *scratch [[buffer(1)]],
+    device uchar const *documents [[buffer(2)]], device uchar const *documents_offsets [[buffer(3)]],
+    device sz_match_metal_t *matches [[buffer(4)]], device ulong *matches_offsets [[buffer(5)]],
+    device ulong *counts [[buffer(6)]], device uchar *regex_block [[buffer(7)]],
+    constant sz_subdocuments_arguments_metal_t &arguments [[buffer(8)]],
+    uint group_index [[threadgroup_position_in_grid]], uint simdgroup [[simdgroup_index_in_threadgroup]],
+    uint simdgroups [[simdgroups_per_threadgroup]], uint lane [[thread_index_in_simdgroup]],
+    uint lanes [[threads_per_simdgroup]]) {
+    ulong const scratch_host = arguments.scratch_host;
+    sz_subdocuments_engine_metal_t const engine = sz_subdocuments_engine_reach_metal_(engine_block, regex_block,
+                                                                                      arguments);
+    sz_strings_tape_metal_t const tape = {documents, documents_offsets, arguments.documents_layout};
+    device atomic_uint *const header = sz_reach_metal_<atomic_uint>(scratch, scratch_host, arguments.header);
+    device ulong *const large_list = sz_reach_metal_<ulong>(scratch, scratch_host, arguments.large_list);
+    device ulong *const counted = arguments.counted ? sz_reach_metal_<ulong>(scratch, scratch_host, arguments.counted)
+                                                    : (device ulong *)nullptr;
+    device uint *const deep = sz_reach_metal_<uint>(scratch, scratch_host, arguments.deep);
+    ulong const walker = ulong(group_index) * simdgroups + simdgroup;
+    device ulong *const stack = sz_reach_metal_<ulong>(scratch, scratch_host, arguments.stacks) +
+                                walker * arguments.frames * arguments.frame_words;
+    device uchar *const key = sz_reach_metal_<uchar>(scratch, scratch_host, arguments.keys) +
+                              walker * arguments.key_bytes;
+    ulong const matches_capacity = arguments.storing ? arguments.matches_capacity : 0;
+    sz_group_metal_t const group = {lanes, lane};
+
+    // Only the groups the stacks were sized for walk, whatever the grid rounds up to.
+    for (ulong document = walker; walker < arguments.threads && document < arguments.items;
+         document += arguments.threads) {
+        device uchar const *const text = sz_strings_start_metal_(tape, document);
+        ulong const length = sz_strings_length_metal_(tape, document);
+        ulong emitted = arguments.storing ? counted[document] : 0;
+        bool const large = length > arguments.large_bytes && length <= 0xFFFFFFFFul;
+        if (arguments.storing) {
+            if (lane == 0) matches_offsets[document] = emitted;
+            if (lane == 0 && document + 1 == arguments.documents_count)
+                matches_offsets[arguments.documents_count] = counted[arguments.documents_count];
+            if (emitted >= matches_capacity || large) continue;
+        }
+        else if (large) {
+            if (lane == 0)
+                sz_subdocuments_list_metal_(engine, arguments, header, large_list, deep, counted, counts, text,
+                                            document, length, 0);
+            continue;
+        }
+        int const ending = sz_subdocuments_walk_group_metal_(engine, text, length, document, stack, arguments.frames,
+                                                             arguments.frame_words, key, arguments.key_bytes, matches,
+                                                             matches_capacity, emitted, group);
+        if (arguments.storing || lane != 0) continue;
+        if (ending == sz_subdocuments_walked_metal_k) {
+            if (counted) counted[document] = emitted;
+            else counts[document * arguments.counts_stride] = emitted;
+        }
+        else if (ending == sz_subdocuments_malformed_metal_k)
+            atomic_fetch_min_explicit(header, uint(document), memory_order_relaxed);
+        else
             sz_subdocuments_list_metal_(engine, arguments, header, large_list, deep, counted, counts, text, document,
                                         length, sz_subdocuments_frames_metal_(engine, text, length));
     }

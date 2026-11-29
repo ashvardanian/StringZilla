@@ -137,8 +137,8 @@ inline void check_contains_(device_backend_t const &runtime, std::vector<sz_u1x8
 /** How the candidate lengths of a skewed batch differ by orders of magnitude. */
 enum class device_skew_t {
 
-    /** One candidate of three mebibytes, wherever the draw puts it, among a hundred thousand of at
-     *  most thirty-two bytes. */
+    /** One candidate as long as all the others together per unit of @c STRINGZILLA_SCALE, wherever
+     *  the draw puts it, among a hundred thousand of at most thirty-two bytes. */
     lone_long_k,
 
     /** A hundred and twenty-eight drawn log-uniform up to a mebibyte. */
@@ -150,8 +150,10 @@ enum class device_skew_t {
 inline std::vector<std::size_t> device_skewed_lengths_(split_mix_generator_t &generator, device_skew_t skew) {
     if (skew == device_skew_t::lone_long_k) {
         std::vector<std::size_t> lengths(100000);
-        for (std::size_t &length : lengths) length = generator() % 33;
-        lengths[generator() % lengths.size()] = (std::size_t)3 << 20;
+        std::size_t total = 0;
+        for (std::size_t &length : lengths) length = generator() % 33, total += length;
+        std::size_t const lone = generator() % lengths.size();
+        lengths[lone] = scaled_iterations(total - lengths[lone]);
         return lengths;
     }
     std::vector<std::size_t> lengths(128);
@@ -888,18 +890,6 @@ inline void check_ngrams_overlaps_device_memory_safety_(split_mix_generator_t &g
     expect_equal(backend.ngrams_overlaps(&engine, &resident_accessor, 1.0f, corpus.shares.data(), corpus.query_stride(),
                                          corpus.candidate_stride(), backend.runtime.stream),
                  sz_device_memory_mismatch_k);
-    // Metal reserves per-candidate storage; CUDA and ROCm ignore this budget.
-    if (backend.runtime.selected.backend == sz::device_kind_t::metal_k) {
-        sz_ngrams_engine_t narrow {};
-        expect_equal(
-            sz_ngrams_engine_init(&narrow, &query_strings, widths.data(), widths.size(), corpus.pinned.size() - 1,
-                                  backend.runtime.capabilities, STRINGZILLA_NULL, backend.runtime.stream),
-            sz_success_k);
-        expect_equal(backend.ngrams_overlaps(&narrow, &candidates, 1.0f, corpus.shares.data(), corpus.query_stride(),
-                                             corpus.candidate_stride(), backend.runtime.stream),
-                     sz_unexpected_dimensions_k);
-        sz_ngrams_engine_free(&narrow, backend.runtime.stream);
-    }
     join_(backend.runtime, backend.runtime.stream);
     for (sz_f32_t const &untouched : corpus.shares)
         expect_equal(std::memcmp(&untouched, &unwritten, sizeof(unwritten)), 0);

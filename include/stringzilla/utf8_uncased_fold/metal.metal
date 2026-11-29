@@ -127,19 +127,6 @@ kernel void sz_utf8_uncased_fold_count_metal_kernel_(device uchar const *source 
     if (lane == 255) scratch[group] = ulong(preceding) + measured;
 }
 
-inline ulong sz_utf8_uncased_fold_scan_metal_(ulong value, uint lane, threadgroup ulong *totals) {
-    uint const low = uint(value);
-    uint const low_prefix = simd_prefix_exclusive_sum(low);
-    uint const carries = simd_prefix_exclusive_sum(uint(low_prefix + low < low_prefix));
-    uint const high_prefix = simd_prefix_exclusive_sum(uint(value >> 32));
-    ulong const prefix = (ulong(high_prefix + carries) << 32) | low_prefix;
-    if ((lane & 31) == 31) totals[lane / 32] = prefix + value;
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    ulong preceding = prefix;
-    for (uint group = 0; group != lane / 32; ++group) preceding += totals[group];
-    return preceding;
-}
-
 kernel void sz_utf8_uncased_fold_scan_metal_kernel_(device ulong *target_length [[buffer(2)]],
                                                     device ulong *scratch [[buffer(3)]],
                                                     constant sz_utf8_uncased_fold_arguments_metal_t &args [[buffer(4)]],
@@ -149,8 +136,9 @@ kernel void sz_utf8_uncased_fold_scan_metal_kernel_(device ulong *target_length 
     ulong const begin = min(ulong(lane) * span, args.groups), end = min(begin + span, args.groups);
     ulong measured = 0;
     for (ulong index = begin; index != end; ++index) measured += scratch[index];
-    ulong preceding = sz_utf8_uncased_fold_scan_metal_(measured, lane, totals);
-    if (lane == 255) *target_length = preceding + measured;
+    ulong total;
+    ulong preceding = sz_block_scan_metal_(measured, totals, total, lane, 256);
+    if (lane == 0) *target_length = total;
     for (ulong index = begin; index != end; ++index) {
         ulong const count = scratch[index];
         scratch[index] = preceding;

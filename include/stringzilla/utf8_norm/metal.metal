@@ -344,19 +344,6 @@ struct sz_utf8_norm_span_metal_t {
     ulong begin, end, offset;
 };
 
-inline ulong sz_utf8_norm_scan_metal_(ulong value, uint lane, threadgroup ulong *totals) {
-    uint const low = uint(value);
-    uint const low_prefix = simd_prefix_exclusive_sum(low);
-    uint const carries = simd_prefix_exclusive_sum(uint(low_prefix + low < low_prefix));
-    uint const high_prefix = simd_prefix_exclusive_sum(uint(value >> 32));
-    ulong const prefix = (ulong(high_prefix + carries) << 32) | low_prefix;
-    if ((lane & 31) == 31) totals[lane / 32] = prefix + value;
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    ulong preceding = 0;
-    for (uint group = 0; group < lane / 32; ++group) preceding += totals[group];
-    return preceding + prefix;
-}
-
 kernel void sz_utf8_norm_count_metal_kernel_(device uchar const *text [[buffer(0)]],
                                              device sz_utf8_norm_span_metal_t *spans [[buffer(3)]],
                                              device ulong *blocks [[buffer(4)]],
@@ -375,9 +362,10 @@ kernel void sz_utf8_norm_count_metal_kernel_(device uchar const *text [[buffer(0
         }
         else begin = end;
     }
-    ulong const offset = sz_utf8_norm_scan_metal_(bytes, lane, totals);
+    ulong total;
+    ulong const offset = sz_block_scan_metal_(bytes, totals, total, lane, 32);
     if (index < arguments.chunks) spans[index] = {begin, end, offset};
-    if (lane == 31) blocks[group] = offset + bytes;
+    if (lane == 0) blocks[group] = total;
 }
 
 kernel void sz_utf8_norm_offsets_metal_kernel_(device ulong *target_length [[buffer(2)]],
@@ -394,9 +382,10 @@ kernel void sz_utf8_norm_offsets_metal_kernel_(device ulong *target_length [[buf
         blocks[index] = sum;
         sum += bytes;
     }
-    ulong const offset = sz_utf8_norm_scan_metal_(sum, lane, totals);
+    ulong total;
+    ulong const offset = sz_block_scan_metal_(sum, totals, total, lane, 256);
     for (ulong index = begin; index < end; ++index) blocks[index] += offset;
-    if (lane == 255) *target_length = offset + sum;
+    if (lane == 0) *target_length = total;
 }
 
 kernel void sz_utf8_norm_write_metal_kernel_(device uchar const *text [[buffer(0)]], device uchar *target [[buffer(1)]],

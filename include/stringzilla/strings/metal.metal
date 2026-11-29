@@ -481,20 +481,6 @@ struct sz_strings_scan_arguments_metal_t {
     ulong offset, count, blocks;
 };
 
-inline ulong sz_strings_scan_metal_(ulong value, uint lane, threadgroup ulong *totals) {
-    uint const low = uint(value);
-    uint const low_prefix = simd_prefix_exclusive_sum(low);
-    uint const carries = simd_prefix_exclusive_sum(uint(low_prefix + low < low_prefix));
-    uint const high_prefix = simd_prefix_exclusive_sum(uint(value >> 32));
-    ulong const prefix = (ulong(high_prefix + carries) << 32) | low_prefix;
-    if ((lane & 31) == 31) totals[lane / 32] = prefix + value;
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    ulong preceding = 0;
-    for (uint group = 0; group < lane / 32; ++group) preceding += totals[group];
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    return preceding + prefix;
-}
-
 kernel void sz_strings_scan_local_metal_kernel_(device ulong *offsets [[buffer(0)]],
                                                 device ulong const *lengths [[buffer(1)]],
                                                 device ulong *blocks [[buffer(2)]],
@@ -504,9 +490,10 @@ kernel void sz_strings_scan_local_metal_kernel_(device ulong *offsets [[buffer(0
     threadgroup ulong totals[8];
     ulong const row = ulong(group) * 256 + lane;
     ulong const length = row < arguments.count ? lengths[row] : 0;
-    ulong const prefix = sz_strings_scan_metal_(length, lane, totals);
+    ulong total;
+    ulong const prefix = sz_block_scan_metal_(length, totals, total, lane, sz_strings_threads_metal_k);
     if (row < arguments.count) offsets[row] = prefix;
-    if (lane == 255) blocks[group] = prefix + length;
+    if (lane == 0) blocks[group] = total;
 }
 
 kernel void sz_strings_scan_blocks_metal_kernel_(device ulong *offsets [[buffer(0)]],
@@ -524,9 +511,10 @@ kernel void sz_strings_scan_blocks_metal_kernel_(device ulong *offsets [[buffer(
         blocks[block] = sum;
         sum += value;
     }
-    ulong const prefix = sz_strings_scan_metal_(sum, lane, totals);
+    ulong total;
+    ulong const prefix = sz_block_scan_metal_(sum, totals, total, lane, sz_strings_threads_metal_k);
     for (ulong block = first; block < end; ++block) blocks[block] += arguments.offset + prefix;
-    if (lane == 255) offsets[arguments.count] = arguments.offset + prefix + sum;
+    if (lane == 0) offsets[arguments.count] = arguments.offset + total;
 }
 
 kernel void sz_strings_scan_offsets_metal_kernel_(device ulong *offsets [[buffer(0)]],

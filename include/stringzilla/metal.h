@@ -516,7 +516,10 @@ STRINGZILLA_INLINE sz_status_t sz_allocator_init_unified_metal_(sz_allocator_t *
 /** Kernel @p name's pipeline from the library built out of @p source, built on first use under the
  *  lock. @return The pipeline, or null when it fails to build. */
 STRINGZILLA_INLINE void *sz_metal_pipeline_(sz_metal_context_t *context, char const *source, char const *name) {
-    sz_size_t const language_version = (3u << 16) | 2u;
+    // Metal 4.0, which every Apple GPU runs from macOS 26, with no unsafe floating-point
+    // optimizations and precise library functions: kernels name `fast::` where speed wins
+    sz_size_t const language_version = (4u << 16) | 0u;
+    sz_ssize_t const math_mode_safe = 0, math_functions_precise = 1;
     void *pipeline = STRINGZILLA_NULL;
     os_unfair_lock_lock(&context->lock);
     sz_size_t source_length = 0, name_length = 0;
@@ -562,6 +565,10 @@ STRINGZILLA_INLINE void *sz_metal_pipeline_(sz_metal_context_t *context, char co
                                                 "init");
             ((void (*)(void *, SEL, sz_size_t))objc_msgSend)(options, sel_registerName("setLanguageVersion:"),
                                                              language_version);
+            ((void (*)(void *, SEL, sz_ssize_t))objc_msgSend)(options, sel_registerName("setMathMode:"),
+                                                              math_mode_safe);
+            ((void (*)(void *, SEL, sz_ssize_t))objc_msgSend)(
+                options, sel_registerName("setMathFloatingPointFunctions:"), math_functions_precise);
             void *error = STRINGZILLA_NULL;
             void *const library = ((void *(*)(void *, SEL, void *, void *, void **))objc_msgSend)(
                 context->device, sel_registerName("newLibraryWithSource:options:error:"),
