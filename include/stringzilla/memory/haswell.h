@@ -44,9 +44,9 @@ SZ_API_COMPTIME void sz_fill_haswell(sz_ptr_t target, sz_size_t length, sz_u8_t 
 
         // Fill the head of the buffer. This part is much cleaner with AVX-512.
         if (head_length & 1) *(sz_u8_t *)target = value, target++, head_length--;
-        if (head_length & 2) *(sz_u16_t *)target = value16, target += 2, head_length -= 2;
-        if (head_length & 4) *(sz_u32_t *)target = value32, target += 4, head_length -= 4;
-        if (head_length & 8) *(sz_u64_t *)target = value64, target += 8, head_length -= 8;
+        if (head_length & 2) sz_u16_store((sz_ptr_t)target, value16), target += 2, head_length -= 2;
+        if (head_length & 4) sz_u32_store((sz_ptr_t)target, value32), target += 4, head_length -= 4;
+        if (head_length & 8) sz_u64_store((sz_ptr_t)target, value64), target += 8, head_length -= 8;
         if (head_length & 16)
             _mm_store_si128((__m128i *)target, _mm_set1_epi8(value_char)), target += 16, head_length -= 16;
         sz_assert_((sz_size_t)target % 32 == 0 && "Target is supposed to be aligned to the YMM register size.");
@@ -58,9 +58,9 @@ SZ_API_COMPTIME void sz_fill_haswell(sz_ptr_t target, sz_size_t length, sz_u8_t 
         sz_assert_((sz_size_t)target % 32 == 0 && "Target is supposed to be aligned to the YMM register size.");
         if (tail_length & 16)
             _mm_store_si128((__m128i *)target, _mm_set1_epi8(value_char)), target += 16, tail_length -= 16;
-        if (tail_length & 8) *(sz_u64_t *)target = value64, target += 8, tail_length -= 8;
-        if (tail_length & 4) *(sz_u32_t *)target = value32, target += 4, tail_length -= 4;
-        if (tail_length & 2) *(sz_u16_t *)target = value16, target += 2, tail_length -= 2;
+        if (tail_length & 8) sz_u64_store((sz_ptr_t)target, value64), target += 8, tail_length -= 8;
+        if (tail_length & 4) sz_u32_store((sz_ptr_t)target, value32), target += 4, tail_length -= 4;
+        if (tail_length & 2) sz_u16_store((sz_ptr_t)target, value16), target += 2, tail_length -= 2;
         if (tail_length & 1) *(sz_u8_t *)target = value, target++, tail_length--;
     }
 }

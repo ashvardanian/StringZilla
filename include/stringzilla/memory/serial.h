@@ -37,7 +37,7 @@ SZ_API_COMPTIME void sz_fill_serial(sz_ptr_t target, sz_size_t length, sz_u8_t v
     else {
         sz_u64_t value64 = (sz_u64_t)value * 0x0101010101010101ull;
         while ((sz_size_t)target & 7ull) *(target++) = value;
-        while (target + 8 <= end) *(sz_u64_t *)target = value64, target += 8;
+        while (target + 8 <= end) sz_u64_store((sz_ptr_t)target, value64), target += 8;
         while (target != end) *(target++) = value;
     }
 }

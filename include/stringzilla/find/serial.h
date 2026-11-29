@@ -145,7 +145,7 @@ SZ_API_COMPTIME sz_cptr_t sz_find_byte_serial(sz_cptr_t haystack, sz_size_t hays
     match_vec.u64 = 0;
     needle_vec.u64 = (sz_u64_t)*needle_u8 * 0x0101010101010101ull;
     for (; haystack_cursor + 8 <= haystack_end; haystack_cursor += 8) {
-        haystack_vec.u64 = *(sz_u64_t const *)haystack_cursor;
+        haystack_vec.u64 = sz_u64_load((sz_cptr_t)(haystack_cursor)).u64;
         match_vec = sz_u64_each_byte_equal_(haystack_vec, needle_vec);
         if (match_vec.u64) return (sz_cptr_t)(haystack_cursor + sz_u64_ctz(match_vec.u64) / 8);
     }
@@ -179,7 +179,7 @@ SZ_API_COMPTIME sz_cptr_t sz_rfind_byte_serial(sz_cptr_t haystack, sz_size_t hay
     sz_u64_vec_t haystack_vec, needle_vec, match_vec;
     needle_vec.u64 = (sz_u64_t)*needle_u8 * 0x0101010101010101ull;
     for (; haystack_cursor >= haystack_start + 7; haystack_cursor -= 8) {
-        haystack_vec.u64 = *(sz_u64_t const *)(haystack_cursor - 7);
+        haystack_vec.u64 = sz_u64_load((sz_cptr_t)(haystack_cursor - 7)).u64;
         match_vec = sz_u64_each_byte_equal_(haystack_vec, needle_vec);
         if (match_vec.u64) return (sz_cptr_t)(haystack_cursor - sz_u64_clz(match_vec.u64) / 8);
     }
@@ -249,7 +249,7 @@ SZ_HELPER_NOINLINE sz_cptr_t sz_find_2byte_serial_(sz_cptr_t haystack, sz_size_t
 
     // This code simulates hyper-scalar execution, analyzing 8 offsets at a time.
     for (; haystack + 9 <= haystack_end; haystack += 8) {
-        haystack_even_vec.u64 = *(sz_u64_t *)haystack;
+        haystack_even_vec.u64 = sz_u64_load((sz_cptr_t)(haystack)).u64;
         haystack_odd_vec.u64 = (haystack_even_vec.u64 >> 8) | ((sz_u64_t)haystack[8] << 56);
         matches_even_vec = sz_u64_each_2byte_equal_(haystack_even_vec, needle_vec);
         matches_odd_vec = sz_u64_each_2byte_equal_(haystack_odd_vec, needle_vec);
@@ -322,8 +322,8 @@ SZ_HELPER_NOINLINE sz_cptr_t sz_find_4byte_serial_(sz_cptr_t haystack, sz_size_t
     // We load the subsequent four-byte word as well, taking its first bytes. Think of it as a glorified prefetch :)
     sz_u64_t haystack_page_current, haystack_page_next;
     for (; haystack + sizeof(sz_u64_t) + sizeof(sz_u32_t) <= haystack_end; haystack += sizeof(sz_u64_t)) {
-        haystack_page_current = *(sz_u64_t *)haystack;
-        haystack_page_next = *(sz_u32_t *)(haystack + 8);
+        haystack_page_current = sz_u64_load((sz_cptr_t)(haystack)).u64;
+        haystack_page_next = sz_u32_load((sz_cptr_t)(haystack + 8)).u32;
         haystack0_vec.u64 = (haystack_page_current);
         haystack1_vec.u64 = (haystack_page_current >> 8) | (haystack_page_next << 56);
         haystack2_vec.u64 = (haystack_page_current >> 16) | (haystack_page_next << 48);
@@ -402,8 +402,8 @@ SZ_HELPER_NOINLINE sz_cptr_t sz_find_3byte_serial_(sz_cptr_t haystack, sz_size_t
     // We load the subsequent two-byte word as well.
     sz_u64_t haystack_page_current, haystack_page_next;
     for (; haystack + sizeof(sz_u64_t) + sizeof(sz_u16_t) <= haystack_end; haystack += sizeof(sz_u64_t)) {
-        haystack_page_current = *(sz_u64_t *)haystack;
-        haystack_page_next = *(sz_u16_t *)(haystack + 8);
+        haystack_page_current = sz_u64_load((sz_cptr_t)(haystack)).u64;
+        haystack_page_next = sz_u16_load((sz_cptr_t)(haystack + 8)).u16;
         haystack0_vec.u64 = (haystack_page_current);
         haystack1_vec.u64 = (haystack_page_current >> 8) | (haystack_page_next << 56);
         haystack2_vec.u64 = (haystack_page_current >> 16) | (haystack_page_next << 48);
@@ -464,7 +464,7 @@ SZ_HELPER_NOINLINE sz_cptr_t sz_rfind_2byte_serial_(sz_cptr_t haystack, sz_size_
     // This code simulates hyper-scalar execution, analyzing 8 offsets `[last - 7, last]` at a time.
     for (; last >= haystack + 7; last -= 8) {
         sz_cptr_t const window = last - 7;
-        haystack_even_vec.u64 = *(sz_u64_t *)window;
+        haystack_even_vec.u64 = sz_u64_load((sz_cptr_t)(window)).u64;
         haystack_odd_vec.u64 = (haystack_even_vec.u64 >> 8) | ((sz_u64_t)(sz_u8_t)window[8] << 56);
         matches_even_vec = sz_u64_each_2byte_equal_(haystack_even_vec, needle_vec);
         matches_odd_vec = sz_u64_each_2byte_equal_(haystack_odd_vec, needle_vec);
@@ -517,8 +517,8 @@ SZ_HELPER_NOINLINE sz_cptr_t sz_rfind_3byte_serial_(sz_cptr_t haystack, sz_size_
     sz_u64_t haystack_page_current, haystack_page_next;
     for (; last >= haystack + 7; last -= 8) {
         sz_cptr_t const window = last - 7;
-        haystack_page_current = *(sz_u64_t *)window;
-        haystack_page_next = *(sz_u16_t *)(window + 8);
+        haystack_page_current = sz_u64_load((sz_cptr_t)(window)).u64;
+        haystack_page_next = sz_u16_load((sz_cptr_t)(window + 8)).u16;
         haystack0_vec.u64 = (haystack_page_current);
         haystack1_vec.u64 = (haystack_page_current >> 8) | (haystack_page_next << 56);
         haystack2_vec.u64 = (haystack_page_current >> 16) | (haystack_page_next << 48);
@@ -585,8 +585,8 @@ SZ_HELPER_NOINLINE sz_cptr_t sz_rfind_4byte_serial_(sz_cptr_t haystack, sz_size_
     sz_u64_t haystack_page_current, haystack_page_next;
     for (; last >= haystack + 7; last -= 8) {
         sz_cptr_t const window = last - 7;
-        haystack_page_current = *(sz_u64_t *)window;
-        haystack_page_next = (sz_u64_t)(*(sz_u16_t *)(window + 8)) | ((sz_u64_t)(sz_u8_t)window[10] << 16);
+        haystack_page_current = sz_u64_load((sz_cptr_t)(window)).u64;
+        haystack_page_next = (sz_u64_t)(sz_u16_load((sz_cptr_t)(window + 8)).u16) | ((sz_u64_t)(sz_u8_t)window[10] << 16);
         haystack0_vec.u64 = (haystack_page_current);
         haystack1_vec.u64 = (haystack_page_current >> 8) | (haystack_page_next << 56);
         haystack2_vec.u64 = (haystack_page_current >> 16) | (haystack_page_next << 48);
