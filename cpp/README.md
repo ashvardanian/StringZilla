@@ -487,6 +487,7 @@ assert(sz::string_view_t(target, offsets[2]) == "a#b#none");
 ## Capabilities & Devices
 
 Every verb that takes a mask, like `sz::lookup` or `sz::argsort`, defaults to `sz::default_capabilities()` from `<stringzilla/devices.hpp>`, the enabled CPU mask, while `sz::device_t::make(kind, ordinal)` opens one GPU to ask its `capabilities_enabled()`, and `sz::device_t::cpu().configure_thread(mask)` wraps `sz_configure_thread_cpu`.
+A monoversioned build keeps only its best capability, so a mask narrowed below it answers `sz::status_t::missing_kernel_k`.
 The [C guide](../c/README.md#runtime-dispatch) describes the masks and the capabilities they hold.
 
 ## What's Wrong with the C++ Standard Library?

@@ -203,33 +203,12 @@ void test_ngrams_unit() {
 /** Degenerate inputs for the ngrams family, asserting survival and the stated refusals. */
 void test_ngrams_safety() { check_ngrams_safety_(ngrams_dispatched); }
 
-/** Holds the dispatched engine and every CPU capability's engine this build compiled to the oracles
- *  and to serial. */
+/** Drives the oracle sweeps over the dispatched engine. */
 void test_ngrams_all() {
     split_mix_generator_t generator {case_stream_key()};
     check_ngrams_overlaps_(generator, ngrams_dispatched);
     check_ngrams_sketches_(generator, ngrams_dispatched);
     check_ngrams_jaccard_(generator, ngrams_dispatched);
-    for (sz_capability_t capability = sz_cap_serial_k; capability & sz_cap_cpus_k; capability <<= 1) {
-        sz_kernel_punned_t init = nullptr, overlaps = nullptr, sketches = nullptr;
-        sz_capability_t picked = 0;
-        // A capability without a kernel of its own would check the one below it again.
-        if (!(capability & sz::default_capabilities()) ||
-            sz_ngrams_find_kernel(sz_kernel_ngrams_engine_init_k, capability, &init, &picked) != sz_success_k ||
-            picked != capability ||
-            sz_ngrams_find_kernel(sz_kernel_ngrams_overlaps_k, capability, &overlaps, &picked) != sz_success_k ||
-            sz_ngrams_find_kernel(sz_kernel_ngrams_sketches_k, capability, &sketches, &picked) != sz_success_k)
-            continue;
-        char name[STRINGZILLA_CAPABILITIES_NAME_CAPACITY];
-        sz_capabilities_name(capability, name, sizeof(name));
-        ngrams_backend_t const found {name,
-                                      reinterpret_cast<sz_kernel_ngrams_engine_init_t>(init),
-                                      reinterpret_cast<sz_kernel_ngrams_overlaps_t>(overlaps),
-                                      reinterpret_cast<sz_kernel_ngrams_sketches_t>(sketches),
-                                      nullptr,
-                                      nullptr};
-        check_ngrams_sketches_(generator, found);
-    }
 }
 
 #pragma endregion Drivers

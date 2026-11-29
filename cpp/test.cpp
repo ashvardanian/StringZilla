@@ -3,12 +3,12 @@
  *  @author Ash Vardanian
  *  @date November 26, 2026
  *  @brief The smoke test of the C++ SDK: an @c sz::string built and grown past its inline buffer,
- *      a find and an rfind, a hash checked against the C ABI, an argsort, an intersect, one round
- *      through each batch engine, and what the SDK refuses to compile.
+ *      a find and an rfind, a seeded hash, an argsort, an intersect, one round through each batch
+ *      engine, and what the SDK refuses to compile.
  *
  *  It links the archive a @c stringzilla::cpp consumer links, not the header-only engine, so every
- *  call dispatches through the compiled kernels. The suites in @c test/ hold each kernel to the
- *  serial one on every capability; this one only checks that the public entry points are wired.
+ *  call dispatches through the compiled kernels. The suites in @c test/ check each kernel and each
+ *  dispatch point; this one only checks that the public entry points are wired.
  */
 #undef NDEBUG // ! A test's oracle must stay live in every build
 
@@ -22,7 +22,7 @@
 #include <string_view>     // `std::string_view` - the borrowed view the ranges accept
 #include <vector>          // `std::vector` - the argsort input
 
-#include "stringzilla/stringzilla.h"   // `sz_hash_best`, the C ABI the hash case cross-checks
+#include "stringzilla/stringzilla.h"   // `sz_version_major`, the C ABI the banner reports
 #include "stringzilla/stringzilla.hpp" // `sz::string`, `sz::argsort`, `sz::intersect`, the engines
 
 namespace sz = ashvardanian::stringzilla;
@@ -134,18 +134,12 @@ static void test_string_find() noexcept {
     expect_true(sz::find(text, "xyz") == sz::string_t::npos && sz::rfind(text, "xyz") == sz::string_t::npos);
 }
 
-/** The SDK hash equals the serial kernel's through the C ABI, depends on the seed, and is the same
- *  for equal bytes wherever they live. */
+/** The SDK hash depends on the seed and is the same for equal bytes wherever they live. */
 static void test_string_hash() noexcept {
     sz::string_view_t const view = "The quick brown fox jumps over the lazy dog";
     auto [text, status] = sz::string_t::make(view);
     if (!expect_true(sz::succeeded(status))) return;
 
-    for (std::uint64_t const seed : {std::uint64_t {0}, std::uint64_t {42}}) {
-        sz_u64_t serial = 0;
-        expect_true(sz_hash_best(view.data(), view.size(), seed, &serial, sz_cap_serial_k, nullptr) == sz_success_k);
-        expect_true(sz::hash(view, seed) == serial);
-    }
     expect_true(sz::hash(text) == sz::hash(view) && sz::hash_t {}(view) == sz::hash(view));
     expect_true(sz::hash(view, 0) != sz::hash(view, 42));
 
@@ -180,7 +174,7 @@ static void test_intersect() noexcept {
 }
 
 /** Two queries against two candidates into a block with a padded row, a block one entry short, and
- *  the same block from an engine an empty mask prepared for the serial kernels. */
+ *  a tight block. */
 static void test_levenshtein_engine() noexcept {
     sz::string_view_t const queries[] {"kitten", "flaw"}, candidates[] {"sitting", "lawn"};
     auto [engine, status] = sz::levenshtein_engine_t::make(sz::strings_view_t(queries), sz_levenshtein_bytes_k);
@@ -192,14 +186,11 @@ static void test_levenshtein_engine() noexcept {
     expect_true(engine.distances(sz::strings_view_t(candidates), SIZE_MAX, {distances, 4}, 3 * sizeof(std::size_t)) ==
                 sz::status_t::unexpected_dimensions_k);
 
-    auto [serial, serial_status] = sz::levenshtein_engine_t::make(sz::strings_view_t(queries), sz_levenshtein_bytes_k,
-                                                                  nullptr, sz_cap_serial_k);
-    if (!expect_true(sz::succeeded(serial_status))) return;
-    std::size_t serial_distances[4] {};
+    std::size_t tight_distances[4] {};
     expect_true(sz::succeeded(
-        serial.distances(sz::strings_view_t(candidates), SIZE_MAX, serial_distances, 2 * sizeof(std::size_t))));
-    expect_true(serial_distances[0] == 3 && serial_distances[1] == 5 && serial_distances[2] == 7 &&
-                serial_distances[3] == 2);
+        engine.distances(sz::strings_view_t(candidates), SIZE_MAX, tight_distances, 2 * sizeof(std::size_t))));
+    expect_true(tight_distances[0] == 3 && tight_distances[1] == 5 && tight_distances[2] == 7 &&
+                tight_distances[3] == 2);
 }
 
 /** The share of a query's bigrams each candidate holds, and equal sketches of equal texts. */

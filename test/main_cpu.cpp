@@ -55,7 +55,8 @@ void test_missing_library() {
 }
 
 /** Each family's finder picks what @c sz_find_kernel_punned picks for the family's kinds and misses
- *  every other kind, while a header-only build reports the missing library from all of them. */
+ *  every other kind, while a header-only build reports the missing library from all of them, and a
+ *  mask of GPU capabilities alone finds no CPU kernel. */
 void test_find_kernel_unit() {
     sz_status_t (*const find_kernels[])(sz_kernel_kind_t, sz_capability_t, sz_kernel_punned_t *, sz_capability_t *) = {
         sz_compare_find_kernel,
@@ -85,21 +86,27 @@ void test_find_kernel_unit() {
     sz_capability_t enabled = 0;
     sz_capabilities_enabled_cpu(&enabled);
     for (int kind = sz_kernel_unknown_k; kind <= sz_kernel_subdocuments_find_k; ++kind) {
+        sz_kernel_kind_t const kernel_kind = static_cast<sz_kernel_kind_t>(kind);
         sz_kernel_punned_t expected_kernel = poison;
         sz_capability_t expected_capability = sz_cap_serial_k;
-        sz_status_t const expected = sz_find_kernel_punned(static_cast<sz_kernel_kind_t>(kind), enabled,
-                                                           &expected_kernel, &expected_capability);
+        sz_status_t const expected = sz_find_kernel_punned(kernel_kind, enabled, &expected_kernel,
+                                                           &expected_capability);
         expect_true(expected == sz_success_k || (expected == missing && !expected_kernel && !expected_capability));
         std::size_t owners = 0;
         for (auto find_kernel : find_kernels) {
             sz_kernel_punned_t kernel = poison;
             sz_capability_t capability = sz_cap_serial_k;
-            sz_status_t const status = find_kernel(static_cast<sz_kernel_kind_t>(kind), enabled, &kernel, &capability);
+            sz_status_t const status = find_kernel(kernel_kind, enabled, &kernel, &capability);
             if (status == sz_success_k) expect_true(kernel == expected_kernel && capability == expected_capability);
             else expect_true(status == missing && !kernel && !capability);
             owners += status == sz_success_k;
         }
         expect_equal(owners, expected == sz_success_k ? 1u : 0u);
+        sz_kernel_punned_t gpu_kernel = poison;
+        sz_capability_t gpu_capability = sz_cap_serial_k;
+        sz_status_t const gpu = sz_find_kernel_punned(kernel_kind, sz_cap_gpus_k, &gpu_kernel, &gpu_capability);
+        if (gpu == sz_success_k) expect_true(gpu_capability && !(gpu_capability & sz_cap_cpus_k));
+        else expect_true(gpu == missing && !gpu_kernel && !gpu_capability);
     }
 }
 

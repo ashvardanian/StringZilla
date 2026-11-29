@@ -101,7 +101,8 @@ class device_t {
 };
 
 /** The mask every verb dispatches over by default: the CPU's enabled capabilities, as
- *  @c device_t::cpu().capabilities_enabled() reports them. */
+ *  @c device_t::cpu().capabilities_enabled() reports them. A monoversioned build keeps only its
+ *  best capability, so a mask narrowed below it answers @c missing_kernel_k. */
 inline sz_capability_t default_capabilities() noexcept {
     sz_capability_t capabilities = 0;
     return sz_capabilities_enabled_cpu(&capabilities) == sz_success_k ? capabilities : sz_cap_serial_k;

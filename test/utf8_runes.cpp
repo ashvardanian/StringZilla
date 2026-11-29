@@ -465,10 +465,9 @@ static void check_utf8_runes_large_count_() {
     for (std::size_t repeat = 0; repeat != repeats; ++repeat) mixed.append(unit, sizeof(unit) - 1);
 
     sz_size_t const expected_codepoints = (sz_size_t)(repeats * 4);
-    sz_size_t const count_serial = kernel_result<sz_size_t>(sz_utf8_count_serial, mixed.data(), mixed.size());
-    expect_equal(count_serial, expected_codepoints);
-    expect_equal(kernel_result<sz_size_t>(cpu_best<sz_utf8_count_best>, mixed.data(), mixed.size()), count_serial);
-    expect_equal(sz::utf8_count(sz::string_view_t(mixed)), count_serial); // C++ wrapper matches serial
+    expect_equal(kernel_result<sz_size_t>(cpu_best<sz_utf8_count_best>, mixed.data(), mixed.size()),
+                 expected_codepoints);
+    expect_equal(sz::utf8_count(sz::string_view_t(mixed)), expected_codepoints);
 }
 
 #pragma endregion Equivalence

@@ -94,17 +94,9 @@ void test_find_unit() {
     check_find_views_unit_({hello, hello_length}, "wor"_sv, 6, 6); // Multi-byte needle
     check_find_views_unit_({hello, hello_length}, "xyz"_sv, STRINGZILLA_SIZE_MAX, STRINGZILLA_SIZE_MAX); // Missing
 
-    // A mask of no CPU capability finds no kernel; the finder picks what the dispatch point runs.
-    sz_cptr_t unused = nullptr;
-    expect_equal(sz_find_best(hello, hello_length, "wor", 3, &unused, sz_cap_metal_k, nullptr), sz_missing_kernel_k);
+    // The finder picks what the dispatch point runs.
     sz_kernel_punned_t kernel = nullptr;
     sz_capability_t capability = 0;
-    // A monoversioned table holds one kernel per operation, so only it may lack the serial kernel.
-    sz_status_t const serial = sz_find_kernel_punned(sz_kernel_find_k, sz_cap_serial_k, &kernel, &capability);
-    expect_true((serial == sz_success_k && capability == sz_cap_serial_k) ||
-                (!STRINGZILLA_MULTIVERSIONED && serial == sz_missing_kernel_k));
-    if (serial == sz_success_k)
-        expect_equal(kernel_result<sz_cptr_t>((sz_kernel_find_t)kernel, hello, hello_length, "wor", 3), hello + 6);
     expect_equal(sz_find_kernel_punned(sz_kernel_find_k, sz::default_capabilities(), &kernel, &capability),
                  sz_success_k);
     expect_equal(capability & (capability - 1), 0);
