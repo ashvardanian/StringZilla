@@ -231,8 +231,9 @@ void test_regex_safety() {
         for (std::size_t granted = 0;; ++granted) {
             rationed_heap_t rationed(granted);
             sz_regex_engine_t engine {};
-            sz_status_t const status = regex_compile_(*vocabulary, vocabulary == &folded ? sz_uncased_k : sz_cased_k, 0,
-                                                      0, &rationed.allocator, &engine, sz::default_capabilities());
+            sz_status_t const status = regex_compile_(
+                regex_engine_init_dispatched_, {regex_past_reverse_budget_k, regex_past_forward_budget_k}, *vocabulary,
+                vocabulary == &folded ? sz_uncased_k : sz_cased_k, &rationed.allocator, &engine);
             if (status == sz_success_k) {
                 sz_regex_engine_free(&engine, nullptr);
                 expect_equal(rationed.live_allocations, 0);

@@ -383,10 +383,6 @@ struct utf8_repro_t {
     utf8_corpus_flavor_t flavor;
 };
 
-/** A per-position boundary rule, as the serial word and grapheme boundary checks spell it. Only
- *  the tests call one, so it lives here rather than beside @c sz_kernel_utf8_segmenter_t. */
-typedef sz_bool_t (*utf8_boundary_oracle_t)(sz_cptr_t, sz_size_t, sz_size_t);
-
 #pragma endregion Shared constants and types
 
 #pragma region Shared helpers
@@ -887,39 +883,6 @@ inline void check_utf8_segment_safety_(split_mix_generator_t &generator, char co
         }
     };
     for_each_adversarial_utf8_input_(generator, scaled_iterations(10000), probe);
-}
-
-/**
- *  @brief Holds a streaming segmenter to the per-position rule oracle over one text.
- *
- *  The segmenters carry left context forward in a state machine; the oracles re-walk it at every
- *  position. Both transcribe the same annex, and the headers only ever claimed they agree - this is
- *  where that is checked. Inputs the segmenter could not drain in one call are skipped, since the
- *  oracle reads the whole text and a truncated prefix would ask the two a different question.
- */
-inline void check_utf8_segment_against_oracle_(char const *family, sz_kernel_utf8_segmenter_t segmenter,
-                                               utf8_boundary_oracle_t oracle, char const *text, std::size_t length) {
-    sz_size_t lengths[utf8_unit_capacity_k + 1];
-    sz_size_t found = 0, covered = 0;
-    expect_equal(segmenter(text, (sz_size_t)length, lengths, (sz_size_t)(utf8_unit_capacity_k + 1), &found, nullptr),
-                 sz_success_k);
-    for (sz_size_t index = 0; index != found; ++index) covered += lengths[index];
-    if (covered != (sz_size_t)length || found > utf8_unit_capacity_k) return;
-
-    // Segments tile the input, so a position is a boundary exactly when one starts there.
-    bool starts_a_segment[utf8_unit_capacity_k + 1] = {};
-    starts_a_segment[0] = true, starts_a_segment[length] = true;
-    for (sz_size_t index = 0, start = 0; index != found; start += lengths[index++]) starts_a_segment[start] = true;
-
-    for (sz_size_t position = 0; position <= (sz_size_t)length; ++position) {
-        bool const oracle_says = oracle(text, (sz_size_t)length, position) == sz_true_k;
-        if (oracle_says == starts_a_segment[position]) continue;
-        fmt::println(stderr, "{}: segmenter and rule oracle disagree at position {} of {} ({} vs {})", family,
-                     (std::size_t)position, length, starts_a_segment[position] ? "boundary" : "interior",
-                     oracle_says ? "boundary" : "interior");
-        print_utf8_test_bytes_("input", {text, length});
-        expect_true(false, "The streaming segmenter must agree with the per-position rule oracle");
-    }
 }
 
 #pragma endregion Safety sweep

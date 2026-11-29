@@ -124,13 +124,6 @@ typedef enum sz_regex_look_t {
     sz_regex_look_lookaround_k = 64,
 } sz_regex_look_t;
 
-/** Lookarounds one vocabulary may hold, as many as the look bits past the assertions. */
-enum { sz_regex_lookarounds_limit_k = 26 };
-
-/** Lookarounds the DFAs test through their columns, where a wider row costs only cache, as the
- *  halved budgets keep the tables' bytes; a vocabulary with more walks positions and the PikeVM. */
-enum { sz_regex_columned_lookarounds_k = 6 };
-
 /** Words of @c sz_regex_engine_t::looks_bytes: the mask of one-byte lookarounds, then two rows of
  *  256. */
 enum { sz_regex_singles_k = 513 };

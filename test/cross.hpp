@@ -34,15 +34,6 @@
 #include <string_view> // `std::string_view`
 #include <vector>      // `std::vector`
 
-#include "stringzilla/utf8_graphemes/serial.h"  // `sz_utf8_is_grapheme_boundary_serial`
-#include "stringzilla/utf8_norm/serial.h"       // `sz_utf8_norm_decomp_max_k`
-#include "stringzilla/utf8_wordbreaks/serial.h" // `sz_utf8_is_word_boundary_serial`, `sz_rune_is_word_char`
-#include "stringzilla/hash/serial.h"            // `sz_hash_serial_`
-#include "stringzilla/levenshtein/serial.h"     // `sz_levenshtein_engine_layout_`, `sz_levenshtein_length_bucket_`
-#include "stringzilla/ngrams/serial.h"          // `sz_ngrams_engine_query`, `sz_ngrams_overlap_counts_serial_`
-#include "stringzilla/regex/serial.h"           // `sz_regex_engine_compile_`, `sz_regex_forward_budget_k`
-#include "stringzilla/utf8_uncased/serial.h"    // `sz_rune_is_uncased_`, `sz_unicode_fold_codepoint_`
-
 #include "harness.hpp"
 #include "utf8.hpp"
 
@@ -2354,7 +2345,7 @@ inline void hashed_alone_(std::vector<std::string> const &strings, std::vector<s
                           std::span<sz_u64_t> hashes) {
     for (std::size_t position = 0; position != hashes.size(); ++position) {
         std::string const &string = strings[order ? order->at(position) : position];
-        hashes[position] = sz_hash_serial_(string.data(), string.size(), seed);
+        hashes[position] = kernel_result<sz_u64_t>(sz_hash_serial, string.data(), string.size(), seed);
     }
 }
 
@@ -3549,9 +3540,8 @@ inline void check_levenshtein_distances_(levenshtein_backend_t const &backend, s
     // them in the caller's reversed order with its symbol counts, which change no distance.
     std::vector<sz_size_t> symbol_counts(candidates.size()), reversed(candidates.size());
     for (std::size_t index = 0; index != candidates.size(); ++index) {
-        symbol_counts[index] = symbol == sz_levenshtein_bytes_k
-                                   ? candidates[index].size()
-                                   : sz_levenshtein_utf8_runes(candidates[index].data(), candidates[index].size());
+        symbol_counts[index] = symbol == sz_levenshtein_bytes_k ? candidates[index].size()
+                                                                : levenshtein_runes_(candidates[index]).size();
         reversed[index] = candidates.size() - 1 - index;
     }
     for (sz_size_t const bound : {(sz_size_t)0, (sz_size_t)1, (sz_size_t)2, (sz_size_t)3, (sz_size_t)8, (sz_size_t)64,
@@ -3786,10 +3776,33 @@ inline void check_levenshtein_equivalence_(split_mix_generator_t &generator, lev
         check_levenshtein_case_(backend, queries, candidates);
     }
 
-    // The engine is the candidate's, and serial scores the same batch, over random batches on a
-    // two-letter and a multi-byte rune alphabet, with several queries in flight to cover that axis.
-    std::vector<std::string> candidates, queries;
+    // The engine is the candidate's, and serial scores the same batch.
     std::vector<sz_size_t> from_reference, from_candidate;
+    auto const check_against_serial = [&](std::vector<std::string> const &queries,
+                                          std::vector<std::string> const &candidates) {
+        sz_strings_view_t const query_strings = strings_from_(queries);
+        sz_strings_view_t const candidate_strings = strings_from_(candidates);
+        std::size_t const cells = queries.size() * candidates.size();
+        for (sz_levenshtein_symbol_t const symbol : {sz_levenshtein_bytes_k, sz_levenshtein_runes_k}) {
+            handle_checked_heap_t heap;
+            levenshtein_prepared_t prepared = levenshtein_prepare_(backend, heap, query_strings, symbol);
+            from_reference.assign(cells, STRINGZILLA_SIZE_MAX), from_candidate.assign(cells, STRINGZILLA_SIZE_MAX);
+            expect_equal(sz_levenshtein_distances_serial(&prepared.raw, &candidate_strings, nullptr, nullptr,
+                                                         STRINGZILLA_SIZE_MAX, from_reference.data(),
+                                                         candidates.size() * sizeof(sz_size_t), nullptr),
+                         sz_success_k);
+            if (backend.distances(&prepared.raw, &candidate_strings, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
+                                  from_candidate.data(), candidates.size() * sizeof(sz_size_t),
+                                  nullptr) != sz_success_k)
+                fail_backend_(backend.name, "a batch serial accepted was refused");
+            if (from_reference != from_candidate) fail_backend_(backend.name, "distances disagreed with serial");
+            prepared = {};
+            expect_equal(heap.live_allocations, 0);
+        }
+    };
+
+    // Random batches on a two-letter and a multi-byte rune alphabet, several queries in flight.
+    std::vector<std::string> candidates, queries;
     for (std::size_t round = 0; round != scaled_iterations(8); ++round)
         for (char const *alphabet : {"ab", "aé日€𝄞"}) {
             randomize_strings(generator, fuzzy_config_t(alphabet, 16, 0, 900), candidates);
@@ -3798,36 +3811,27 @@ inline void check_levenshtein_equivalence_(split_mix_generator_t &generator, lev
                 std::size_t const query_length = std::uniform_int_distribution<std::size_t>(1, 700)(generator);
                 queries.push_back(random_string(generator, query_length, alphabet_characters(alphabet)));
             }
-            sz_strings_view_t const query_strings = strings_from_(queries);
-            sz_strings_view_t const candidate_strings = strings_from_(candidates);
-            std::size_t const cells = queries.size() * candidates.size();
-
-            for (sz_levenshtein_symbol_t const symbol : {sz_levenshtein_bytes_k, sz_levenshtein_runes_k}) {
-                handle_checked_heap_t heap;
-                levenshtein_prepared_t prepared = levenshtein_prepare_(backend, heap, query_strings, symbol);
-                from_reference.assign(cells, STRINGZILLA_SIZE_MAX), from_candidate.assign(cells, STRINGZILLA_SIZE_MAX);
-                expect_equal(sz_levenshtein_distances_serial(&prepared.raw, &candidate_strings, nullptr, nullptr,
-                                                             STRINGZILLA_SIZE_MAX, from_reference.data(),
-                                                             candidates.size() * sizeof(sz_size_t), nullptr),
-                             sz_success_k);
-                if (backend.distances(&prepared.raw, &candidate_strings, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
-                                      from_candidate.data(), candidates.size() * sizeof(sz_size_t),
-                                      nullptr) != sz_success_k)
-                    fail_backend_(backend.name, "a batch serial accepted was refused");
-                if (from_reference != from_candidate) fail_backend_(backend.name, "distances disagreed with serial");
-                prepared = {};
-                expect_equal(heap.live_allocations, 0);
-            }
+            check_against_serial(queries, candidates);
         }
+
+    // Lengths either side of every power-of-two edge up to 16384, where batches split into length
+    // buckets: candidates at each, and queries from one word of an eight-class table to past the
+    // register-resident words.
+    candidates.assign(1, std::string());
+    for (std::size_t edge = 1; edge <= 16384; edge *= 2)
+        for (std::size_t const length : {edge, edge + 1}) candidates.push_back(random_string(generator, length, "ab"));
+    queries.clear();
+    for (std::size_t const length : {0, 64, 65, 512, 513, 1024, 1025})
+        queries.push_back(random_string(generator, length, "ab"));
+    check_against_serial(queries, candidates);
 }
 
 #pragma endregion Levenshtein
 
 #pragma region Ngrams
 
-/** One backend's N-grams kernels: the engine constructor, its two verbs, the per-text residues and
- *  sketch kernels, null at a dispatch point, and the inline counting entry, which only the serial
- *  tier offers to every build, as the others compile only in header-only units. */
+/** One backend's N-grams kernels: the engine constructor, its two verbs, and the per-text residues
+ *  and sketch kernels, null at a dispatch point. */
 struct ngrams_backend_t {
     char const *name;
     sz_kernel_ngrams_engine_init_t init;
@@ -3835,8 +3839,6 @@ struct ngrams_backend_t {
     sz_kernel_ngrams_sketches_t sketches;
     void (*residues)(sz_cptr_t, sz_size_t, sz_size_t const *, sz_size_t, sz_f64_t *, sz_u32_t *);
     sz_status_t (*sketch)(sz_cptr_t, sz_size_t, sz_size_t const *, sz_size_t, sz_u32_t *, sz_size_t, sz_u8_t *);
-    sz_status_t (*counts)(sz_ngrams_engine_t *, sz_strings_view_t const *, sz_f32_t, sz_u32_t *, sz_size_t,
-                          sz_size_t) = nullptr;
 };
 
 /** A window's residue by its definition: its bytes as one big-endian integer under the prime. */
@@ -4003,37 +4005,6 @@ inline void check_ngrams_bounds_(ngrams_backend_t const &backend, std::vector<st
     }
 }
 
-/** One backend's counting entry, where it has one, against its own unbounded @p shares: every count
- *  is its share times the query's distinct N-grams at that width, rounded. */
-inline void check_ngrams_counts_(ngrams_backend_t const &backend, std::vector<std::string> const &queries,
-                                 std::vector<std::string> const &candidates, std::vector<std::size_t> const &widths,
-                                 std::vector<sz_f32_t> const &shares) {
-    if (!backend.counts) return;
-    handle_checked_heap_t heap;
-    sz_strings_view_t const query_strings = strings_from_(queries);
-    sz_strings_view_t const candidate_strings = strings_from_(candidates);
-    sz_ngrams_engine_t engine {};
-    std::vector<sz_u32_t> counts(shares.size(), 0x55555555u);
-    if (backend.init(&engine, &query_strings, widths.data(), widths.size(), 0, &heap.allocator, nullptr) !=
-        sz_success_k)
-        fail_backend_(backend.name, "the engine refused a well-formed batch of queries");
-    std::size_t const row_bytes = widths.size() * sizeof(sz_u32_t);
-    if (backend.counts(&engine, &candidate_strings, 1.0f, counts.data(), candidates.size() * row_bytes, row_bytes) !=
-        sz_success_k)
-        fail_backend_(backend.name, "the counting entry refused a well-formed batch of candidates");
-    sz_ngrams_engine_free(&engine, nullptr);
-    expect_equal(heap.live_allocations, 0);
-    std::vector<double> distinct(widths.size());
-    for (std::size_t query = 0, slot = 0; query != queries.size(); ++query) {
-        for (std::size_t width_index = 0; width_index != widths.size(); ++width_index)
-            distinct[width_index] = (double)ngrams_reference_residues_(queries[query], widths[width_index]).size();
-        for (std::size_t candidate = 0; candidate != candidates.size(); ++candidate)
-            for (std::size_t width_index = 0; width_index != widths.size(); ++width_index, ++slot)
-                if (counts[slot] != (sz_u32_t)std::lround(shares[slot] * distinct[width_index]))
-                    fail_backend_(backend.name, "a count is not its share times the query's distinct N-grams");
-    }
-}
-
 /**
  *  @brief One backend's overlaps against the @c std::set oracle and against serial, bit for bit.
  *
@@ -4074,8 +4045,7 @@ inline void check_ngrams_overlaps_(split_mix_generator_t &generator, ngrams_back
                                       sz_ngrams_overlaps_serial,
                                       sz_ngrams_sketches_serial,
                                       sz_ngrams_residues_serial,
-                                      sz_ngrams_sketch_serial,
-                                      sz_ngrams_overlap_counts_serial_};
+                                      sz_ngrams_sketch_serial};
     std::vector<std::string> candidates;
     for (std::size_t round = 0; round != scaled_iterations(8); ++round) {
         std::string query(std::uniform_int_distribution<std::size_t>(0, 700)(generator), '\0');
@@ -4103,7 +4073,6 @@ inline void check_ngrams_overlaps_(split_mix_generator_t &generator, ngrams_back
         ngrams_overlaps_tensor_(backend, queries, candidates, widths, 1.0f, from_candidate);
         if (std::memcmp(from_reference.data(), from_candidate.data(), from_reference.size() * sizeof(sz_f32_t)) != 0)
             fail_backend_(backend.name, "the engine's shares disagreed with serial");
-        check_ngrams_counts_(reference, queries, candidates, widths, from_reference);
         check_ngrams_bounds_(backend, queries, candidates, widths, from_reference, bounded);
     }
 }
@@ -4947,15 +4916,23 @@ struct regex_rewriting_t {
 inline regex_tier_t const regex_serial_ {sz_regex_engine_init_serial, sz_regex_counts_serial, sz_regex_find_serial};
 inline regex_rewriting_t const regex_serial_rewriting_ {sz_regex_replace_serial, sz_regex_extract_serial};
 
-/** Compiles @p patterns past any tier's init, so zero budgets can force the bit-parallel
- *  start pass and the PikeVM. */
-inline sz_status_t regex_compile_(std::vector<std::string> const &patterns, sz_case_sensitivity_t sensitivity,
-                                  sz_size_t reverse_budget, sz_size_t forward_budget, sz_allocator_t *allocator,
-                                  sz_regex_engine_t *engine, sz_capability_t capability) {
+/** A pattern no haystack matches whose start-finding automaton outgrows any budget, tracking every
+ *  <tt>a</tt> of the last 17 letters, so a vocabulary holding it starts bit-parallel. */
+inline constexpr char regex_past_reverse_budget_k[] = "\x01\\A[ab]{0,16}a";
+
+/** A pattern no haystack matches whose end-finding automaton outgrows any budget, tracking every
+ *  <tt>a</tt> of the last 15 letters, so a vocabulary holding it ends through the PikeVM. */
+inline constexpr char regex_past_forward_budget_k[] = "\x01[ab]*a[ab]{14}\\z\x01";
+
+/** Compiles @p forcing, then @p patterns, through @p init, the builder of one tier. The forcing
+ *  patterns go first, as one matching empty cuts every later pattern from the end-finding DFA. */
+inline sz_status_t regex_compile_(sz_kernel_regex_engine_init_t init, std::vector<std::string> const &forcing,
+                                  std::vector<std::string> patterns, sz_case_sensitivity_t sensitivity,
+                                  sz_allocator_t *allocator, sz_regex_engine_t *engine) {
+    patterns.insert(patterns.begin(), forcing.begin(), forcing.end());
     std::vector<sz_string_view_t> views;
     sz_strings_view_t const strings = strings_over_(patterns, views);
-    return sz_regex_engine_compile_(engine, &strings, sensitivity, nullptr, capability, allocator, reverse_budget,
-                                    forward_budget, nullptr);
+    return init(engine, &strings, sensitivity, nullptr, allocator, nullptr);
 }
 
 /** Every match @p tier finds, sized by one call and written by a second,
@@ -4982,6 +4959,12 @@ inline std::vector<substrings_case_t> regex_matches_(regex_tier_t const &tier, s
     for (std::size_t index = 0; index != matches.size(); ++index)
         found[index] = {matches[index].haystack_index, matches[index].needle_index, matches[index].byte_offset,
                         matches[index].byte_length};
+    return found;
+}
+
+/** @p found with each pattern index taken back past the @p forcing patterns compiled first. */
+inline std::vector<substrings_case_t> regex_unforced_(std::vector<substrings_case_t> found, std::size_t forcing) {
+    for (substrings_case_t &match : found) match.needle_index -= forcing;
     return found;
 }
 
@@ -5027,20 +5010,18 @@ inline void check_regex_known_(regex_tier_t const &tier, regex_known_t const &kn
     sz_regex_engine_t engine;
     expect_equal(tier.init(&engine, &patterns, sensitivity, nullptr, &heap.allocator, nullptr), sz_success_k);
     expect_equal(regex_matches_(tier, &engine, known.haystacks), known.expected);
-    // A monoversioned table holds only the kernel its init picked, so forced engines record it too.
-    sz_capability_t const capability = engine.capability;
     sz_regex_engine_free(&engine, nullptr);
     expect_equal(
-        regex_compile_(known.patterns, sensitivity, 0, sz_regex_forward_budget_k, &heap.allocator, &engine, capability),
+        regex_compile_(tier.init, {regex_past_reverse_budget_k}, known.patterns, sensitivity, &heap.allocator, &engine),
         sz_success_k);
     expect_true(engine.positions_words != 0);
-    expect_equal(regex_matches_(tier, &engine, known.haystacks), known.expected);
+    expect_equal(regex_unforced_(regex_matches_(tier, &engine, known.haystacks), 1), known.expected);
     sz_regex_engine_free(&engine, nullptr);
     expect_equal(
-        regex_compile_(known.patterns, sensitivity, sz_regex_reverse_budget_k, 0, &heap.allocator, &engine, capability),
+        regex_compile_(tier.init, {regex_past_forward_budget_k}, known.patterns, sensitivity, &heap.allocator, &engine),
         sz_success_k);
     expect_equal(engine.forward_rows, nullptr);
-    expect_equal(regex_matches_(tier, &engine, known.haystacks), known.expected);
+    expect_equal(regex_unforced_(regex_matches_(tier, &engine, known.haystacks), 1), known.expected);
     sz_regex_engine_free(&engine, nullptr);
     expect_equal(heap.live_allocations, 0);
 }
@@ -5056,10 +5037,12 @@ inline void check_regex_replace_(regex_tier_t const &tier, sz_kernel_regex_repla
     sz_regex_engine_t engine;
     expect_equal(tier.init(&engine, &strings, sensitivity, nullptr, &heap.allocator, nullptr), sz_success_k);
     expect_equal(regex_replaced_(replace, &engine, haystacks, replacements), expected);
-    sz_capability_t const capability = engine.capability;
     sz_regex_engine_free(&engine, nullptr);
-    expect_equal(regex_compile_(patterns, sensitivity, 0, 0, &heap.allocator, &engine, capability), sz_success_k);
-    expect_equal(regex_replaced_(replace, &engine, haystacks, replacements), expected);
+    std::vector<std::string> const forcing = {regex_past_reverse_budget_k, regex_past_forward_budget_k};
+    expect_equal(regex_compile_(tier.init, forcing, patterns, sensitivity, &heap.allocator, &engine), sz_success_k);
+    std::vector<std::string> forced_replacements = replacements;
+    forced_replacements.insert(forced_replacements.begin(), forcing.size(), std::string());
+    expect_equal(regex_replaced_(replace, &engine, haystacks, forced_replacements), expected);
     sz_regex_engine_free(&engine, nullptr);
     expect_equal(heap.live_allocations, 0);
 }
@@ -5102,37 +5085,39 @@ inline void check_regex_extract_(regex_tier_t const &tier, sz_kernel_regex_extra
     sz_regex_engine_t engine;
     expect_equal(tier.init(&engine, &strings, sensitivity, nullptr, &heap.allocator, nullptr), sz_success_k);
     expect_equal(regex_extracted_(extract, &engine, pattern, haystacks), expected);
-    sz_capability_t const capability = engine.capability;
     sz_regex_engine_free(&engine, nullptr);
-    expect_equal(regex_compile_(patterns, sensitivity, 0, 0, &heap.allocator, &engine, capability), sz_success_k);
-    expect_equal(regex_extracted_(extract, &engine, pattern, haystacks), expected);
+    expect_equal(regex_compile_(tier.init, {regex_past_reverse_budget_k, regex_past_forward_budget_k}, patterns,
+                                sensitivity, &heap.allocator, &engine),
+                 sz_success_k);
+    expect_equal(regex_extracted_(extract, &engine, pattern + 2, haystacks), expected);
     sz_regex_engine_free(&engine, nullptr);
     expect_equal(heap.live_allocations, 0);
 }
 
-/** The same vocabulary through @p tier and through the serial tier compiled with the given budgets,
+/** The same vocabulary through @p tier and through the serial tier with @p forcing before it,
  *  whose rewrites and the groups of the first pattern must agree too. */
 inline void check_regex_against_serial_(regex_tier_t const &tier, regex_rewriting_t const &rewriting,
                                         std::vector<std::string> const &patterns,
                                         std::vector<std::string> const &haystacks, sz_case_sensitivity_t sensitivity,
-                                        sz_size_t reverse_budget, sz_size_t forward_budget) {
+                                        std::vector<std::string> const &forcing) {
     handle_checked_heap_t heap;
     std::vector<sz_string_view_t> views;
     sz_strings_view_t const strings = strings_over_(patterns, views);
     sz_regex_engine_t engine, reference;
     expect_equal(tier.init(&engine, &strings, sensitivity, nullptr, &heap.allocator, nullptr), sz_success_k);
-    expect_equal(regex_compile_(patterns, sensitivity, reverse_budget, forward_budget, &heap.allocator, &reference,
-                                sz_cap_serial_k),
+    expect_equal(regex_compile_(regex_serial_.init, forcing, patterns, sensitivity, &heap.allocator, &reference),
                  sz_success_k);
-    expect_equal(regex_matches_(tier, &engine, haystacks), regex_matches_(regex_serial_, &reference, haystacks));
+    expect_equal(regex_matches_(tier, &engine, haystacks),
+                 regex_unforced_(regex_matches_(regex_serial_, &reference, haystacks), forcing.size()));
     if (rewriting.replace) {
         std::vector<std::string> const replacements(patterns.size(), "<$1|$0>");
+        std::vector<std::string> const reference_replacements(forcing.size() + patterns.size(), "<$1|$0>");
         expect_equal(regex_replaced_(rewriting.replace, &engine, haystacks, replacements),
-                     regex_replaced_(regex_serial_rewriting_.replace, &reference, haystacks, replacements));
+                     regex_replaced_(regex_serial_rewriting_.replace, &reference, haystacks, reference_replacements));
     }
     if (rewriting.extract)
         expect_equal(regex_extracted_(rewriting.extract, &engine, 0, haystacks),
-                     regex_extracted_(regex_serial_rewriting_.extract, &reference, 0, haystacks));
+                     regex_extracted_(regex_serial_rewriting_.extract, &reference, forcing.size(), haystacks));
     sz_regex_engine_free(&engine, nullptr);
     sz_regex_engine_free(&reference, nullptr);
     expect_equal(heap.live_allocations, 0);
@@ -5501,9 +5486,11 @@ inline void check_regex_equivalence_(split_mix_generator_t &generator, regex_tie
         // Haystacks past a batch of windows prime every window's edge
         // and walk their start passes in lockstep.
         if (round % 8 == 7) haystacks.push_back(random_string(generator, 40000 + round * 7919 % 300000, characters));
+        std::vector<std::string> forcing;
+        if (round % 2) forcing.push_back(regex_past_reverse_budget_k);
+        if (round % 4 >= 2) forcing.push_back(regex_past_forward_budget_k);
         check_regex_against_serial_(tier, rewriting, patterns, haystacks, round % 3 == 2 ? sz_uncased_k : sz_cased_k,
-                                    round % 2 ? sz_size_t(0) : sz_size_t(sz_regex_reverse_budget_k),
-                                    round % 4 >= 2 ? sz_size_t(0) : sz_size_t(sz_regex_forward_budget_k));
+                                    forcing);
     }
 }
 
@@ -6170,7 +6157,7 @@ inline counted_strings_t counted_alone_(std::vector<std::string> const &strings,
             counted.status = sz_invalid_utf8_k, counted.malformed_index = position;
             break;
         }
-        counted.runes.push_back(sz_utf8_count_serial_(string.data(), string.size()));
+        counted.runes.push_back(kernel_result<sz_size_t>(sz_utf8_count_serial, string.data(), string.size()));
     }
     return counted;
 }
@@ -7301,13 +7288,6 @@ inline void check_utf8_wordbreaks_equivalence_(split_mix_generator_t &generator,
                                     scaled_iterations(20));
 }
 
-/** The serial word segmenter against its per-position WB1-WB16 rules, called nowhere else. */
-inline void check_utf8_wordbreaks_oracle_() {
-    for (std::string_view const motif : span_over(utf8_wordbreaks_motifs))
-        check_utf8_segment_against_oracle_("word", sz_utf8_wordbreaks_serial, sz_utf8_is_word_boundary_serial,
-                                           motif.data(), motif.size());
-}
-
 #pragma endregion UTF8 Wordbreaks
 
 #pragma region UTF8 Graphemes
@@ -7536,13 +7516,6 @@ inline void check_utf8_graphemes_equivalence_(split_mix_generator_t &generator, 
     utf8_segment_backend_t const candidates[] = {backend};
     check_utf8_segment_equivalence_(generator, sz_utf8_graphemes_serial, span_over(candidates), corpora,
                                     scaled_iterations(8)); // This family's share of the suite budget
-}
-
-/** The serial grapheme segmenter against its per-position GB1-GB999 rules, called nowhere else. */
-inline void check_utf8_graphemes_oracle_() {
-    for (std::string_view const motif : span_over(utf8_graphemes_motifs))
-        check_utf8_segment_against_oracle_("grapheme", sz_utf8_graphemes_serial, sz_utf8_is_grapheme_boundary_serial,
-                                           motif.data(), motif.size());
 }
 
 #pragma endregion UTF8 Graphemes
@@ -8109,6 +8082,19 @@ inline void check_uncased_fold_unit_( //
     expect_equal(std::memcmp(produced, expected, expected_length), 0);
 }
 
+/** The at most three runes @p rune folds to, into @p folded, by the serial fold of its UTF-8. */
+inline sz_size_t uncased_fold_rune_(sz_rune_t rune, sz_rune_t *folded) {
+    sz_u8_t utf8[4];
+    sz_size_t const length = (sz_size_t)sz_rune_encode(rune, utf8);
+    char target[12];
+    sz_size_t const target_length = kernel_result<sz_size_t>(sz_utf8_uncased_fold_serial, (sz_cptr_t)utf8, length,
+                                                             target);
+    sz_size_t count = 0;
+    for (char const *cursor = target, *end = target + target_length; cursor < end; ++count)
+        cursor += sz_rune_decode(cursor, end, folded + count);
+    return count;
+}
+
 /**
  *  @brief Independent ground-truth uncased search: `fold(needle)` as a run of `fold(haystack)`.
  *
@@ -8137,7 +8123,7 @@ inline sz_cptr_t reference_uncased_find_(char const *haystack, std::size_t hayst
             continue;
         }
         sz_rune_t folded[3];
-        sz_size_t folded_count = sz_unicode_fold_codepoint_(rune, folded);
+        sz_size_t folded_count = uncased_fold_rune_(rune, folded);
         for (sz_size_t index = 0; index < folded_count; ++index) {
             expect_true(needle_folded_count < 128, "reference needle buffer overflow");
             needle_folded[needle_folded_count++] = folded[index];
@@ -8165,7 +8151,7 @@ inline sz_cptr_t reference_uncased_find_(char const *haystack, std::size_t hayst
             continue;
         }
         sz_rune_t folded[3];
-        sz_size_t folded_count = sz_unicode_fold_codepoint_(rune, folded);
+        sz_size_t folded_count = uncased_fold_rune_(rune, folded);
         for (sz_size_t index = 0; index < folded_count; ++index) {
             expect_true(haystack_folded_count < 512, "reference haystack buffer overflow");
             haystack_folded[haystack_folded_count] = folded[index];
@@ -8553,7 +8539,7 @@ struct uncased_fold_t {
 };
 
 /**
- *  @brief Every non-identity fold in Unicode, derived from @c sz_unicode_fold_codepoint_.
+ *  @brief Every non-identity fold in Unicode, derived from @c sz_utf8_uncased_fold_serial.
  *
  *  The whole-range scan is slow, so a battery derives it once and hands it to each enumerator.
  */
@@ -8563,7 +8549,7 @@ inline std::vector<uncased_fold_t> uncased_folds_() {
         if (preimage >= 0xD800 && preimage <= 0xDFFF) continue; // Surrogates aren't valid UTF-8
         uncased_fold_t fold;
         fold.preimage = preimage;
-        fold.folded_count = sz_unicode_fold_codepoint_(preimage, fold.folded_runes);
+        fold.folded_count = uncased_fold_rune_(preimage, fold.folded_runes);
         if (fold.folded_count == 1 && fold.folded_runes[0] == preimage) continue; // Identity folds are inert
         fold.preimage_length = (std::size_t)sz_rune_encode(preimage, fold.preimage_utf8);
         fold.folded_length = 0;
@@ -8580,11 +8566,10 @@ inline std::vector<uncased_fold_t> uncased_folds_() {
  *
  *  Random fuzzing rarely places a rare preimage (like 'ϴ' U+03F4 → 'θ') right where a SIMD
  *  danger-detection "alarm" crosses a chunk boundary - structured enumeration does. For every
- *  codepoint whose @c sz_unicode_fold_codepoint_ output differs from identity, the folded output
- *  becomes the needle (bare, "x"-prefixed, "x"-suffixed) and the UTF-8 @b preimage hides in
- *  'y'-padded haystacks at offsets straddling the 64-byte SIMD chunk boundary. Haystacks are
- *  built both with and without the mirroring "x" context, so the not-found path is exercised
- *  with the same adversarial shapes.
+ *  codepoint whose fold differs from identity, the folded output becomes the needle (bare,
+ *  "x"-prefixed, "x"-suffixed) and the UTF-8 @b preimage hides in 'y'-padded haystacks at
+ *  offsets straddling the 64-byte SIMD chunk boundary. Haystacks are built both with and
+ *  without the mirroring "x" context, so the not-found path meets the same adversarial shapes.
  */
 inline void check_uncased_find_preimages_(std::vector<uncased_fold_t> const &folds,
                                           sz_kernel_utf8_uncased_search_t find_base,
@@ -9075,20 +9060,25 @@ inline void check_uncased_fold_equivalence_(split_mix_generator_t &generator, sz
  *  @brief Closure property of the case-invariant classifier over the Unicode fold table.
  *
  *  A rune may be treated as case-invariant only if no uncased match can start or hide inside it.
- *  That demands two closures over @c sz_unicode_fold_codepoint_: every preimage with a non-identity
- *  fold participates in case, and every rune @b emitted by such a fold can appear inside a folded
+ *  That demands two closures over the fold table: every preimage with a non-identity fold
+ *  participates in case, and every rune @b emitted by such a fold can appear inside a folded
  *  expansion (like 'ʾ' U+02BE inside 'ẚ' → "aʾ"), so neither may be invariant.
  *  Fully generative: a Unicode table update re-derives the expected set automatically.
  */
 inline void check_uncased_invariant_reference_() {
+    auto const cased = [](sz_rune_t rune) {
+        sz_u8_t utf8[4];
+        sz_size_t const length = (sz_size_t)sz_rune_encode(rune, utf8);
+        return kernel_result<sz_cptr_t>(sz_utf8_find_cased_serial, (sz_cptr_t)utf8, length) != nullptr;
+    };
     for (uncased_fold_t const &fold : uncased_folds_()) {
-        if (sz_rune_is_uncased_(fold.preimage) != sz_false_k) {
+        if (!cased(fold.preimage)) {
             fmt::println(stderr, "Fold preimage U+{:04X} is wrongly classified as case-invariant", fold.preimage);
             expect_true(false, "Fold preimages must not be case-invariant");
         }
 
         for (sz_size_t index = 0; index < fold.folded_count; ++index) {
-            if (sz_rune_is_uncased_(fold.folded_runes[index]) != sz_false_k) {
+            if (!cased(fold.folded_runes[index])) {
                 fmt::println(stderr,
                              "Fold output U+{:04X} (from preimage U+{:04X}) is wrongly classified as case-invariant",
                              fold.folded_runes[index], fold.preimage);

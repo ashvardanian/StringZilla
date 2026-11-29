@@ -18,31 +18,9 @@
 extern "C" {
 #endif
 
-/** The 32-bit prime every N-gram residue is reduced by; the SIMD backends hold it as an @c f64 and
- *  reduce through a rounded reciprocal. Its cheapest signed base-256 multiple within a machine word
- *  has digit weight twenty-four. */
-static sz_u32_t const sz_ngrams_modulus_k = 4026525731u;
-
 /** 256ᵏ mod p for k ∈ [0, 8]: the multipliers that carry a prefix k bytes on. */
 static sz_f64_t const sz_ngrams_powers_of_256_k[9] = {1.0,         256.0,       65536.0,     16777216.0,  268441565.0,
                                                       270103213.0, 695485101.0, 877053692.0, 3066829947.0};
-
-/** A slot's layout, high to low: the window's residue in 32 bits, its first byte in the query in
- *  24, its width's index in 6, then the repeat bit and the occupied bit; an empty slot is zero.
- *  The layout is the family's own: read a slot through @ref sz_ngrams_slot_first and
- *  @ref sz_ngrams_slot_repeated. */
-enum {
-    sz_ngrams_slot_first_shift_k = 8,
-    sz_ngrams_slot_width_shift_k = 2,
-    sz_ngrams_slot_repeat_k = 2,
-    sz_ngrams_slot_occupied_k = 1,
-};
-
-/** The bits two slots of one window share: the residue, the width's index and the occupied bit. */
-static sz_u64_t const sz_ngrams_slot_key_mask_k = 0xFFFFFFFF000000FDull;
-
-/** Widths one engine or sketch holds at most, as a slot spends six bits on the width's index. */
-enum { sz_ngrams_widths_max_k = 64 };
 
 /** Bytes one query spans at most, as a slot spends 24 bits on a window's first byte. */
 enum { sz_ngrams_query_bytes_max_k = 1 << 24 };
@@ -62,18 +40,6 @@ enum { sz_ngrams_sketch_reach_k = 192 };
 
 #pragma region Public Helpers
 
-/** 256 raised to @p width, mod p: the multiplier that shifts a prefix past that many bytes. */
-STRINGZILLA_CONSTEXPR sz_u32_t sz_ngrams_power(sz_size_t width) {
-    sz_u64_t const prime = sz_ngrams_modulus_k;
-    sz_u64_t result = 1, base = 256ull % prime, exponent = width;
-    while (exponent) {
-        if (exponent & 1) result = result * base % prime;
-        base = base * base % prime;
-        exponent >>= 1;
-    }
-    return (sz_u32_t)result;
-}
-
 /**
  *  @brief Mixes 32 bits, so every bit of the result depends on every bit of @p value.
  *
@@ -91,42 +57,12 @@ STRINGZILLA_CONSTEXPR sz_u32_t sz_ngrams_mix_(sz_u32_t value) {
     return value ^ (value >> 16);
 }
 
-/** Unequal bytes of the words @p a_word and @p b_word, four slots of two sketches: a byte's high
- *  bit is raised where any of its bits differ, without a carry into its neighbour, and one
- *  multiply sums the four. */
-STRINGZILLA_CONSTEXPR sz_u32_t sz_ngrams_sketch_word_distance(sz_u32_t a_word, sz_u32_t b_word) {
-    sz_u32_t const differing = a_word ^ b_word;
-    sz_u32_t const raised = (((differing & 0x7F7F7F7Fu) + 0x7F7F7F7Fu) | differing) & 0x80808080u;
-    return ((raised >> 7) * 0x01010101u) >> 24;
-}
-
 /** Slots a table of @p ngrams N-grams takes: a power of two, at least twice @p ngrams and at
  *  least 64, so a probe meets an empty slot within a few steps. */
 STRINGZILLA_CONSTEXPR sz_size_t sz_ngrams_slots_count_(sz_size_t ngrams) {
     sz_size_t slots_count = 64;
     while (slots_count < 2 * ngrams) slots_count *= 2;
     return slots_count;
-}
-
-/** The bit of a table's miss filter, eight bits a slot, that a window of @p residue sets in a table
- *  of @p mask plus one slots: the high bits of one multiply, as the low bits of a short window's
- *  residue are its last byte's. Its bits past the low three name the slot a probe starts at. */
-STRINGZILLA_CONSTEXPR sz_size_t sz_ngrams_filter_bit_(sz_u32_t residue, sz_size_t mask) {
-    return (sz_size_t)(((sz_u64_t)(sz_u32_t)(residue * 2654435761u) * (mask + 1)) >> 29);
-}
-
-/** The slot of @p slots_count @p slots holding @p residue at width @p width_index, or zero when the
- *  query lacks that window, which its @p filter tells for most such N-grams by one load. */
-STRINGZILLA_CONSTEXPR sz_u64_t sz_ngrams_slot_probe_(sz_u64_t const *slots, sz_u32_t const *filter,
-                                                     sz_size_t slots_count, sz_u32_t residue, sz_size_t width_index) {
-    sz_u64_t const wanted = ((sz_u64_t)residue << 32) | ((sz_u64_t)width_index << sz_ngrams_slot_width_shift_k) |
-                            sz_ngrams_slot_occupied_k;
-    sz_size_t const mask = slots_count - 1, bit = sz_ngrams_filter_bit_(residue, mask);
-    if (!((filter[bit / 32] >> (bit % 32)) & 1)) return 0;
-    for (sz_size_t slot = bit >> 3;; slot = (slot + 1) & mask) {
-        sz_u64_t const entry = slots[slot];
-        if (!entry || ((entry ^ wanted) & sz_ngrams_slot_key_mask_k) == 0) return entry;
-    }
 }
 
 /** Files the window starting at byte @p first of width @p width_index with @p residue into @p slots
@@ -157,24 +93,6 @@ STRINGZILLA_CONSTEXPR sz_size_t sz_ngrams_query_span_bytes(sz_size_t length, sz_
                                                            sz_size_t widths_count) {
     return sz_ngrams_slots_count_(sz_ngrams_count(length, widths, widths_count)) * (sizeof(sz_u64_t) + 1) +
            widths_count * sizeof(sz_u32_t);
-}
-
-/** The slot of @p query holding the window of @p residue at width @p width_index, or zero when the
- *  query lacks that window. */
-STRINGZILLA_CONSTEXPR sz_u64_t sz_ngrams_query_probe(sz_ngrams_query_t const *query, sz_u32_t residue,
-                                                     sz_size_t width_index) {
-    return sz_ngrams_slot_probe_(query->slots, query->filter, query->slots_count, residue, width_index);
-}
-
-/** The first byte in its query of the window a nonzero @p slot holds. */
-STRINGZILLA_CONSTEXPR sz_size_t sz_ngrams_slot_first(sz_u64_t slot) {
-    return (sz_size_t)((slot >> sz_ngrams_slot_first_shift_k) & 0xFFFFFFu);
-}
-
-/** Whether the query holds the window a nonzero @p slot holds more than once, so it names no single
- *  first byte. */
-STRINGZILLA_CONSTEXPR sz_bool_t sz_ngrams_slot_repeated(sz_u64_t slot) {
-    return (sz_bool_t)((slot & sz_ngrams_slot_repeat_k) != 0);
 }
 
 /** The share of the query's distinct N-grams a pair may miss within @p radius, rounded up to 24
@@ -300,27 +218,6 @@ STRINGZILLA_CONSTEXPR sz_f64_t sz_ngrams_prefix_serial_(sz_cptr_t text, sz_size_
  *  reserved it. */
 STRINGZILLA_INLINE void *sz_ngrams_engine_head_(sz_ngrams_engine_t const *engine) {
     return (void *)(((sz_size_t)engine->memory + 63) & ~(sz_size_t)63);
-}
-
-/** The distinct N-grams query @p index of @p engine holds over every width. */
-STRINGZILLA_CONSTEXPR sz_size_t sz_ngrams_engine_distinct_(sz_ngrams_engine_t const *engine, sz_size_t index) {
-    sz_size_t distinct = 0;
-    for (sz_size_t width_index = 0; width_index != engine->widths_count; ++width_index)
-        distinct += engine->distinct_counts[index * engine->widths_count + width_index];
-    return distinct;
-}
-
-/** Query @p index of a host @p engine as one table, for a caller probing it window by window. */
-STRINGZILLA_CONSTEXPR sz_ngrams_query_t sz_ngrams_engine_query(sz_ngrams_engine_t const *engine, sz_size_t index) {
-    sz_size_t const first = engine->slots_offsets[index];
-    sz_ngrams_query_t query = {STRINGZILLA_NULL, 0, STRINGZILLA_NULL, STRINGZILLA_NULL, STRINGZILLA_NULL, 0, 0, 0, 0};
-    query.slots = engine->slots + first, query.slots_count = engine->slots_offsets[index + 1] - first;
-    query.filter = engine->filters + first / 4;
-    query.widths = engine->widths, query.powers = engine->powers, query.widths_count = engine->widths_count;
-    query.length = engine->lengths[index];
-    query.ngrams = sz_ngrams_count(query.length, engine->widths, engine->widths_count);
-    query.distinct = sz_ngrams_engine_distinct_(engine, index);
-    return query;
 }
 
 /** The most N-grams any query of @p engine holds, which sizes a candidate's hit words. */

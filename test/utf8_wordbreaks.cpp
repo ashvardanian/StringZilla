@@ -4,6 +4,9 @@
  *  @date June 22, 2026
  *  @brief UAX-29 word-boundary (Word_Break) tests: known-answer goldens, malformed-input safety,
  *      and the serial-vs-dispatched differential over hardened corpora.
+ *
+ *  No rule transcription checks the serial kernel here: @c test/utf8_wordbreaks.py holds every
+ *  capability to each boundary of Unicode's own WordBreakTest.txt, at the tables' version.
  */
 #undef NDEBUG // ! A test's oracle must stay live in every build
 
@@ -24,44 +27,54 @@ static utf8_segment_backend_t const utf8_wordbreaks_dispatched = {"dispatched", 
 
 #pragma region Unit
 
-/** Known-answer table for @c sz_rune_is_word_char, the UAX-29 word-character classification. */
+/** Whether @p rune between two Latin letters keeps them one UAX-29 word, as word characters do. */
+static bool joins_letters_(sz_rune_t rune) {
+    char text[6] = {'a'};
+    sz_size_t const length = 1 + (sz_size_t)sz_rune_encode(rune, (sz_u8_t *)text + 1);
+    text[length] = 'a';
+    sz_size_t lengths[3], count = 0;
+    expect_equal(utf8_wordbreaks_dispatched.finder(text, length + 1, lengths, 3, &count, nullptr), sz_success_k);
+    return count == 1;
+}
+
+/** Known answers on which runes form words, read from the dispatched segmenter. */
 static void check_utf8_wordbreaks_classification_() {
     // ASCII letters, digits, underscore, and the mid-word apostrophe are word characters.
-    expect_equal(sz_rune_is_word_char('A'), sz_true_k);
-    expect_equal(sz_rune_is_word_char('z'), sz_true_k);
-    expect_equal(sz_rune_is_word_char('0'), sz_true_k);
-    expect_equal(sz_rune_is_word_char('9'), sz_true_k);
-    expect_equal(sz_rune_is_word_char('_'), sz_true_k);
-    expect_equal(sz_rune_is_word_char('\''), sz_true_k);
+    expect_true(joins_letters_('A'));
+    expect_true(joins_letters_('z'));
+    expect_true(joins_letters_('0'));
+    expect_true(joins_letters_('9'));
+    expect_true(joins_letters_('_'));
+    expect_true(joins_letters_('\''));
 
     // ASCII whitespace and punctuation are boundaries.
-    expect_equal(sz_rune_is_word_char(' '), sz_false_k);
-    expect_equal(sz_rune_is_word_char('\n'), sz_false_k);
-    expect_equal(sz_rune_is_word_char('\t'), sz_false_k);
-    expect_equal(sz_rune_is_word_char('!'), sz_false_k);
-    expect_equal(sz_rune_is_word_char('-'), sz_false_k);
+    expect_true(!joins_letters_(' '));
+    expect_true(!joins_letters_('\n'));
+    expect_true(!joins_letters_('\t'));
+    expect_true(!joins_letters_('!'));
+    expect_true(!joins_letters_('-'));
 
     // Latin Extended, Greek, Cyrillic, Hebrew, Arabic letters and Hangul syllables are word characters.
-    expect_equal(sz_rune_is_word_char(0x00DF), sz_true_k); // ß
-    expect_equal(sz_rune_is_word_char(0x0100), sz_true_k); // Latin Extended-A start
-    expect_equal(sz_rune_is_word_char(0x03B1), sz_true_k); // Greek alpha
-    expect_equal(sz_rune_is_word_char(0x0430), sz_true_k); // Cyrillic a
-    expect_equal(sz_rune_is_word_char(0x05D0), sz_true_k); // Hebrew alef
-    expect_equal(sz_rune_is_word_char(0x0627), sz_true_k); // Arabic alef
-    expect_equal(sz_rune_is_word_char(0xAC00), sz_true_k); // Hangul first
-    expect_equal(sz_rune_is_word_char(0xD7A3), sz_true_k); // Hangul last
+    expect_true(joins_letters_(0x00DF)); // ß
+    expect_true(joins_letters_(0x0100)); // Latin Extended-A start
+    expect_true(joins_letters_(0x03B1)); // Greek alpha
+    expect_true(joins_letters_(0x0430)); // Cyrillic a
+    expect_true(joins_letters_(0x05D0)); // Hebrew alef
+    expect_true(joins_letters_(0x0627)); // Arabic alef
+    expect_true(joins_letters_(0xAC00)); // Hangul first
+    expect_true(joins_letters_(0xD7A3)); // Hangul last
 
     // CJK ideographs, spaces, dashes, and emoji are boundaries (not word characters under TR29).
-    expect_equal(sz_rune_is_word_char(0x4E00), sz_false_k);  // CJK first
-    expect_equal(sz_rune_is_word_char(0x9FFF), sz_false_k);  // CJK last
-    expect_equal(sz_rune_is_word_char(0x3000), sz_false_k);  // Ideographic space
-    expect_equal(sz_rune_is_word_char(0x2014), sz_false_k);  // Em dash
-    expect_equal(sz_rune_is_word_char(0x1F600), sz_false_k); // emoji
+    expect_true(!joins_letters_(0x4E00));  // CJK first
+    expect_true(!joins_letters_(0x9FFF));  // CJK last
+    expect_true(!joins_letters_(0x3000));  // Ideographic space
+    expect_true(!joins_letters_(0x2014));  // Em dash
+    expect_true(!joins_letters_(0x1F600)); // emoji
 
     // Edge cases.
-    expect_equal(sz_rune_is_word_char(0x0000), sz_false_k); // NUL
-    expect_equal(sz_rune_is_word_char(0x007F), sz_false_k); // DEL
-    expect_equal(sz_rune_is_word_char(0xFFFF), sz_false_k); // BMP max
+    expect_true(!joins_letters_(0x0000)); // NUL
+    expect_true(!joins_letters_(0x007F)); // DEL
+    expect_true(!joins_letters_(0xFFFF)); // BMP max
 }
 
 /** Known-answer word-break vectors via the dispatch point and the C++ range. */

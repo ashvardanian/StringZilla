@@ -25,7 +25,7 @@
  *  - @c sz_strings_view_t - an ordered collection of strings, as a tape or behind an accessor.
  *  - @c sz_byteset_t - a bitset for 256 possible byte values.
  */
-#if !defined(STRINGZILLA_TYPES_H_)
+#ifndef STRINGZILLA_TYPES_H_
 #define STRINGZILLA_TYPES_H_
 
 #define STRINGZILLA_VERSION_MAJOR 6
@@ -1258,6 +1258,9 @@ typedef enum sz_normal_form_t {
      *  the Unicode toNFKC_Casefold that caseless identifier and search matching rely on. */
     sz_normal_form_nfkc_casefold_k = 4,
 } sz_normal_form_t;
+
+/** Longest single-codepoint decomposition in the UCD, and the target bytes per source byte. */
+enum { sz_utf8_norm_decomp_max_k = 18 };
 
 /** Which symbols a batch counts, as the alphabet picks the transpose and the mask layout alike. */
 typedef enum sz_levenshtein_symbol_t {
@@ -2570,6 +2573,88 @@ typedef struct sz_ngrams_query_t {
     sz_size_t length;
 } sz_ngrams_query_t;
 
+/** The 32-bit prime every N-gram residue is reduced by; the SIMD backends hold it as an @c f64 and
+ *  reduce through a rounded reciprocal. Its cheapest signed base-256 multiple within a machine word
+ *  has digit weight twenty-four. */
+static sz_u32_t const sz_ngrams_modulus_k = 4026525731u;
+
+/** A slot's layout, high to low: the window's residue in 32 bits, its first byte in the query in
+ *  24, its width's index in 6, then the repeat bit and the occupied bit; an empty slot is zero.
+ *  The layout is the family's own: read a slot through @ref sz_ngrams_slot_first and
+ *  @ref sz_ngrams_slot_repeated. */
+enum {
+    sz_ngrams_slot_first_shift_k = 8,
+    sz_ngrams_slot_width_shift_k = 2,
+    sz_ngrams_slot_repeat_k = 2,
+    sz_ngrams_slot_occupied_k = 1,
+};
+
+/** The bits two slots of one window share: the residue, the width's index and the occupied bit. */
+static sz_u64_t const sz_ngrams_slot_key_mask_k = 0xFFFFFFFF000000FDull;
+
+/** Widths one engine or sketch holds at most, as a slot spends six bits on the width's index. */
+enum { sz_ngrams_widths_max_k = 64 };
+
+/** 256 raised to @p width, mod p: the multiplier that shifts a prefix past that many bytes. */
+STRINGZILLA_CONSTEXPR sz_u32_t sz_ngrams_power(sz_size_t width) {
+    sz_u64_t const prime = sz_ngrams_modulus_k;
+    sz_u64_t result = 1, base = 256ull % prime, exponent = width;
+    while (exponent) {
+        if (exponent & 1) result = result * base % prime;
+        base = base * base % prime;
+        exponent >>= 1;
+    }
+    return (sz_u32_t)result;
+}
+
+/** Unequal bytes of the words @p a_word and @p b_word, four slots of two sketches: a byte's high
+ *  bit is raised where any of its bits differ, without a carry into its neighbour, and one
+ *  multiply sums the four. */
+STRINGZILLA_CONSTEXPR sz_u32_t sz_ngrams_sketch_word_distance(sz_u32_t a_word, sz_u32_t b_word) {
+    sz_u32_t const differing = a_word ^ b_word;
+    sz_u32_t const raised = (((differing & 0x7F7F7F7Fu) + 0x7F7F7F7Fu) | differing) & 0x80808080u;
+    return ((raised >> 7) * 0x01010101u) >> 24;
+}
+
+/** The bit of a table's miss filter, eight bits a slot, that a window of @p residue sets in a table
+ *  of @p mask plus one slots: the high bits of one multiply, as the low bits of a short window's
+ *  residue are its last byte's. Its bits past the low three name the slot a probe starts at. */
+STRINGZILLA_CONSTEXPR sz_size_t sz_ngrams_filter_bit_(sz_u32_t residue, sz_size_t mask) {
+    return (sz_size_t)(((sz_u64_t)(sz_u32_t)(residue * 2654435761u) * (mask + 1)) >> 29);
+}
+
+/** The slot of @p slots_count @p slots holding @p residue at width @p width_index, or zero when the
+ *  query lacks that window, which its @p filter tells for most such N-grams by one load. */
+STRINGZILLA_CONSTEXPR sz_u64_t sz_ngrams_slot_probe_(sz_u64_t const *slots, sz_u32_t const *filter,
+                                                     sz_size_t slots_count, sz_u32_t residue, sz_size_t width_index) {
+    sz_u64_t const wanted = ((sz_u64_t)residue << 32) | ((sz_u64_t)width_index << sz_ngrams_slot_width_shift_k) |
+                            sz_ngrams_slot_occupied_k;
+    sz_size_t const mask = slots_count - 1, bit = sz_ngrams_filter_bit_(residue, mask);
+    if (!((filter[bit / 32] >> (bit % 32)) & 1)) return 0;
+    for (sz_size_t slot = bit >> 3;; slot = (slot + 1) & mask) {
+        sz_u64_t const entry = slots[slot];
+        if (!entry || ((entry ^ wanted) & sz_ngrams_slot_key_mask_k) == 0) return entry;
+    }
+}
+
+/** The slot of @p query holding the window of @p residue at width @p width_index, or zero when the
+ *  query lacks that window. */
+STRINGZILLA_CONSTEXPR sz_u64_t sz_ngrams_query_probe(sz_ngrams_query_t const *query, sz_u32_t residue,
+                                                     sz_size_t width_index) {
+    return sz_ngrams_slot_probe_(query->slots, query->filter, query->slots_count, residue, width_index);
+}
+
+/** The first byte in its query of the window a nonzero @p slot holds. */
+STRINGZILLA_CONSTEXPR sz_size_t sz_ngrams_slot_first(sz_u64_t slot) {
+    return (sz_size_t)((slot >> sz_ngrams_slot_first_shift_k) & 0xFFFFFFu);
+}
+
+/** Whether the query holds the window a nonzero @p slot holds more than once, so it names no single
+ *  first byte. */
+STRINGZILLA_CONSTEXPR sz_bool_t sz_ngrams_slot_repeated(sz_u64_t slot) {
+    return (sz_bool_t)((slot & sz_ngrams_slot_repeat_k) != 0);
+}
+
 /**
  *  @brief Every prepared query's table over one block, the widths every one of them holds, and the
  *      scratch both verbs grow.
@@ -2627,6 +2712,27 @@ typedef struct sz_ngrams_engine_t {
     /** Bytes of that block, zero until a verb sizes it. */
     sz_size_t scratch_bytes;
 } sz_ngrams_engine_t;
+
+/** The distinct N-grams query @p index of @p engine holds over every width. */
+STRINGZILLA_CONSTEXPR sz_size_t sz_ngrams_engine_distinct_(sz_ngrams_engine_t const *engine, sz_size_t index) {
+    sz_size_t distinct = 0;
+    for (sz_size_t width_index = 0; width_index != engine->widths_count; ++width_index)
+        distinct += engine->distinct_counts[index * engine->widths_count + width_index];
+    return distinct;
+}
+
+/** Query @p index of a host @p engine as one table, for a caller probing it window by window. */
+STRINGZILLA_CONSTEXPR sz_ngrams_query_t sz_ngrams_engine_query(sz_ngrams_engine_t const *engine, sz_size_t index) {
+    sz_size_t const first = engine->slots_offsets[index];
+    sz_ngrams_query_t query = {STRINGZILLA_NULL, 0, STRINGZILLA_NULL, STRINGZILLA_NULL, STRINGZILLA_NULL, 0, 0, 0, 0};
+    query.slots = engine->slots + first, query.slots_count = engine->slots_offsets[index + 1] - first;
+    query.filter = engine->filters + first / 4;
+    query.widths = engine->widths, query.powers = engine->powers, query.widths_count = engine->widths_count;
+    query.length = engine->lengths[index];
+    query.ngrams = sz_ngrams_count(query.length, engine->widths, engine->widths_count);
+    query.distinct = sz_ngrams_engine_distinct_(engine, index);
+    return query;
+}
 
 /**
  *  @brief One needle ending on one state, as the engine stores it.
@@ -3143,6 +3249,13 @@ typedef struct sz_regex_engine_t {
     /** Bytes of that block. */
     sz_size_t scratch_bytes;
 } sz_regex_engine_t;
+
+/** Lookarounds one vocabulary may hold, as many as the look bits past the assertions. */
+enum { sz_regex_lookarounds_limit_k = 26 };
+
+/** Lookarounds the DFAs test through their columns, where a wider row costs only cache, as the
+ *  halved budgets keep the tables' bytes; a vocabulary with more walks positions and the PikeVM. */
+enum { sz_regex_columned_lookarounds_k = 6 };
 
 /** The array positions one selector picks, RFC 9535's <tt>[begin:end:step]</tt>, an index @c n being
  *  <tt>[n:n+1:1]</tt>, or <tt>[-1::1]</tt> for the last element; negative bounds count from the array's end. */

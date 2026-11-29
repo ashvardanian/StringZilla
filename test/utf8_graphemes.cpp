@@ -4,6 +4,9 @@
  *  @date June 22, 2026
  *  @brief UAX-29 grapheme-cluster (Grapheme_Cluster_Break) tests: known-answer goldens,
  *      malformed-input safety, and the serial-vs-dispatched differential over hardened corpora.
+ *
+ *  No rule transcription checks the serial kernel here: @c test/utf8_graphemes.py holds every
+ *  capability to each boundary of Unicode's own GraphemeBreakTest.txt, at the tables' version.
  */
 #undef NDEBUG // ! A test's oracle must stay live in every build
 

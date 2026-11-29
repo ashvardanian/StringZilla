@@ -790,14 +790,6 @@ if (STRINGZILLA_BUILD_TEST)
     )
     add_test(NAME stringzilla_cpu_header_test COMMAND stringzilla_cpu_header_test)
 
-    # The tile scheduler the bindings share, on every thread count, under whatever sanitizer the build enables.
-    find_package(Threads REQUIRED)
-    add_executable(stringzilla_parallel_test test/parallel.cpp src/parallel.c)
-    stringzilla_set_compiler_flags(stringzilla_parallel_test 20)
-    target_include_directories(stringzilla_parallel_test PRIVATE src)
-    target_link_libraries(stringzilla_parallel_test PRIVATE stringzilla_static fmt::fmt Threads::Threads)
-    add_test(NAME stringzilla_parallel_test COMMAND stringzilla_parallel_test)
-
 endif ()
 
 # The GPU rows of each suite: a vendor this build compiles takes its own language, otherwise its unit compiles away as

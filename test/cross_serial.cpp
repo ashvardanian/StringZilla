@@ -167,7 +167,6 @@ void test_cross_serial() {
     run_test_case(
         "check_utf8_wordbreaks_safety_(utf8_wordbreaks_serial)", serial,
         [&](split_mix_generator_t &generator) { check_utf8_wordbreaks_safety_(generator, utf8_wordbreaks_serial); });
-    run_test_case("check_utf8_wordbreaks_oracle_()", serial, [] { check_utf8_wordbreaks_oracle_(); });
 
     constexpr utf8_segment_backend_t utf8_graphemes_serial {"serial", sz_utf8_graphemes_serial};
     run_test_case("check_utf8_graphemes_unit_(utf8_graphemes_serial)", serial,
@@ -175,7 +174,6 @@ void test_cross_serial() {
     run_test_case("check_utf8_graphemes_safety_(utf8_graphemes_serial)", serial, [&](split_mix_generator_t &generator) {
         check_utf8_graphemes_safety_(generator, utf8_graphemes_serial);
     });
-    run_test_case("check_utf8_graphemes_oracle_()", serial, [] { check_utf8_graphemes_oracle_(); });
 
     constexpr utf8_segment_backend_t utf8_sentences_serial {"serial", sz_utf8_sentences_serial};
     run_test_case("check_utf8_sentences_unit_(utf8_sentences_serial)", serial,

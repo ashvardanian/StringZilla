@@ -147,15 +147,15 @@ def test_utf8_grapheme_seam(rng: Random):
 # region Conformance
 
 
-def test_utf8_grapheme_boundary_official_conformance(grapheme_break_cases):
-    """Full UAX-29 conformance against every case in the official GraphemeBreakTest.txt."""
+def test_utf8_grapheme_boundary_official_conformance(grapheme_break_cases, capabilities):
+    """Full UAX-29 conformance against every case in the official GraphemeBreakTest.txt, under the serial
+    capability, each SIMD one and the dispatched default. The C++ suite keeps no rule transcription of its
+    own, so this is the gate the kernels are held to."""
     test_cases = grapheme_break_cases
 
     failures = []
     for test_str, expected_byte_boundaries in test_cases:
-        if not test_str:
-            continue
-        sz_boundaries = _byte_boundaries(sz.utf8_graphemes(test_str))
+        sz_boundaries = _byte_boundaries(sz.utf8_graphemes(test_str, capabilities=capabilities))
         if sz_boundaries != expected_byte_boundaries:
             cps = " ".join(f"{ord(c):04X}" for c in test_str)
             failures.append(f"  {cps}: expected {expected_byte_boundaries}, got {sz_boundaries}")

@@ -69,9 +69,6 @@ enum {
     /** Max runes buffered per combining segment. */
     sz_utf8_norm_seg_cap_k = 256,
 
-    /** Longest single-codepoint decomposition in the UCD. */
-    sz_utf8_norm_decomp_max_k = 18,
-
     /** Bytes of a clean run folded at once when checking it against NFKC_Casefold. */
     sz_utf8_norm_fold_chunk_k = 256
 };

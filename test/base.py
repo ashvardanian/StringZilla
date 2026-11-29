@@ -383,70 +383,14 @@ def get_word_break_properties(version: str = UNICODE_VERSION) -> dict[int, str]:
     return properties
 
 
-def _download_word_break_test_file(version: str) -> str:
-    """Download WordBreakTest.txt and return the cache path."""
-    cache_path = os.path.join(tempfile.gettempdir(), f"WordBreakTest-{version}.txt")
-
-    if not os.path.exists(cache_path):
-        url = f"https://www.unicode.org/Public/{version}/ucd/auxiliary/WordBreakTest.txt"
-        print(f"Downloading Unicode {version} WordBreakTest.txt from {url}...")
-        try:
-            with urllib.request.urlopen(url, timeout=30) as response:
-                _write_cache_atomically(cache_path, response.read())
-            print(f"Cached to {cache_path}")
-        except OSError as error:
-            raise UnicodeDataDownloadError(f"Could not download WordBreakTest.txt from {url}: {error}")
-
-    return cache_path
-
-
 def get_word_break_test_cases(version: str = UNICODE_VERSION) -> list[tuple]:
-    """Download and parse WordBreakTest.txt.
+    """Download and parse the official WordBreakTest.txt.
 
-    Args:
-        version: Unicode version string (e.g., "17.0.0")
-
-    Returns:
-        List of tuples: (text: str, boundary_positions: list[int])
-        boundary_positions includes 0 and len(text) as TR29 specifies.
+    Returns a list of (text: str, boundary_positions: list[int]) tuples; boundary
+    positions are byte offsets and include 0 and len(text).
     """
-    cache_path = _download_word_break_test_file(version)
-
-    test_cases = []
-    with open(cache_path, encoding="utf-8") as data_file:
-        for line in data_file:
-            line = line.split("#")[0].strip()
-            if not line:
-                continue
-
-            # Parse format: ÷ 0061 × 0027 × 0061 ÷
-            # ÷ = break, × = no break
-            # Numbers are hex codepoints
-            parts = line.replace("÷", " ÷ ").replace("×", " × ").split()
-
-            codepoints = []
-            boundaries = []
-            byte_position = 0
-
-            for part in parts:
-                part = part.strip()
-                if part == "÷":
-                    boundaries.append(byte_position)
-                elif part == "×":
-                    pass  # No boundary
-                elif part:
-                    try:
-                        codepoint = int(part, 16)
-                        codepoints.append(codepoint)
-                        byte_position += len(chr(codepoint).encode("utf-8"))
-                    except ValueError:
-                        continue
-
-            if codepoints:
-                text = "".join(chr(codepoint) for codepoint in codepoints)
-                test_cases.append((text, boundaries))
-
-    return test_cases
+    cache_path = _download_break_test_file("WordBreakTest.txt", version)
+    return _parse_break_test_file(cache_path)
 
 
 def baseline_word_boundaries(text: str, word_break_properties: dict[int, str] | None = None) -> list[int]:

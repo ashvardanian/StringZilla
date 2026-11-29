@@ -586,7 +586,6 @@ Shared libraries stay off in both configurations, since WASI has no dynamic load
 ### Principles
 
 Tests reach the library through its public surface: the C ABI in `c/stringzilla/`, `stringzilla.hpp`, the capability kernels the public headers declare by name, and the `pub` items of the Python module and the Rust crate.
-The few private includes are listed under [Private Surface Waivers](#private-surface-waivers), each with what the public surface lacks.
 A kernel is never its own oracle: each capability is held to its reference or to known answers, and the inputs are never drawn through the kernels under test.
 Tests never read a library's internal layouts, and each family's oracle is the `<verb>_reference` beside it, never a serial kernel or a helper named `_oracle`, `_naive` or `_golden`.
 Oracles never compile out, so a test checks with `expect_true` and its siblings, never `assert`, and every test unit opens with `#undef NDEBUG // ! A test's oracle must stay live in every build`.
@@ -796,17 +795,6 @@ Anything in a shared header whose meaning depends on the vendor takes internal l
 Unset, the runner visits device zero of each compiled vendor that answers, and an explicitly named device that is unavailable ends the run with 1.
 A GPU case on a machine without that vendor's device reports `skipped: no CUDA device`, and the Python and Rust suites skip theirs the same way.
 The benchmarks pick theirs the same way, through `STRINGWARS_DEVICES`.
-
-### Private Surface Waivers
-
-These test files include a header the public surface does not cover, each for what that surface lacks:
-
-- `test/cross.hpp` includes `stringzilla/utf8_graphemes/serial.h`, `stringzilla/utf8_norm/serial.h` and `stringzilla/utf8_wordbreaks/serial.h` for the per-position rule oracles `sz_utf8_is_grapheme_boundary_serial`, `sz_utf8_is_word_boundary_serial` and `sz_rune_is_word_char`, and the decomposition bound `sz_utf8_norm_decomp_max_k`, which the C ABI does not export.
-- `test/cross.hpp` includes `stringzilla/hash/serial.h`, `stringzilla/levenshtein/serial.h`, `stringzilla/regex/serial.h` and `stringzilla/utf8_uncased/serial.h` for the one-string hash `sz_hash_serial_` the column hashes are held to, the engine layout and length buckets `sz_levenshtein_engine_layout_` and `sz_levenshtein_length_bucket_`, the budgeted `sz_regex_engine_compile_` that forces the bit-parallel start pass and the PikeVM, and the per-rune case helpers `sz_unicode_fold_codepoint_` and `sz_rune_is_uncased_`, none of which the C ABI exports.
-- `test/cross.hpp` includes `stringzilla/ngrams/serial.h` for the `STRINGZILLA_INLINE` counting entries, such as `sz_ngrams_overlap_counts_serial_`, in its header-only N-gram cross tests, because the CPU kits are their only users and no export reaches them.
-- `test/parallel.cpp` includes `src/parallel.h`, the tile scheduler the Python and Node extensions share, which no public header declares.
-
-The Python and Rust tests need no waiver.
 
 ## CUDA
 

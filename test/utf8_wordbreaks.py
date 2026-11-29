@@ -196,20 +196,17 @@ def test_utf8_word_seam(rng: Random):
 # region Conformance
 
 
-def test_utf8_word_boundary_official_conformance(word_break_cases):
+def test_utf8_word_boundary_official_conformance(word_break_cases, capabilities):
     """Full UAX-29 conformance: exact boundary match against every case in the official Unicode
-    WordBreakTest.txt. This is the authoritative gate, matching on all cases rather than a "first 50"
-    sample with a `len >= 2` placeholder that let a ~50%-conformant kernel ship undetected."""
+    WordBreakTest.txt, under the serial capability, each SIMD one and the dispatched default. This is the
+    authoritative gate, and the C++ suite keeps no rule transcription of its own to hold the kernels to."""
     test_cases = word_break_cases
 
     failures = []
     for test_str, expected_boundaries in test_cases:
-        if not test_str:
-            continue
-
         # The StringZilla iterator yields words back-to-back; their cumulative byte lengths are the boundaries.
         sz_boundaries = [0]
-        for word in sz.utf8_wordbreaks(test_str):
+        for word in sz.utf8_wordbreaks(test_str, capabilities=capabilities):
             sz_boundaries.append(sz_boundaries[-1] + len(str(word).encode("utf-8")))
 
         # `get_word_break_test_cases` already returns BYTE boundaries (including 0 and len), matching `sz_boundaries`.
