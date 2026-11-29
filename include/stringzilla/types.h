@@ -220,21 +220,6 @@
 #endif
 
 /**
- *  @brief Suppresses the alignment check on an intentionally misaligned SWAR access.
- *
- *  `aligned(1)` on the pointer variable does not change the pointee alignment, so UndefinedBehaviorSanitizer
- *  still instruments the load. Under a sanitizer build the helper is also `noinline`: once inlined, the check
- *  is re-inserted at the caller and the attribute no longer covers it. Release builds stay inline.
- */
-#if (defined(__GNUC__) || defined(__clang__)) && SZ_UBSAN_ENABLED_
-#define SZ_NO_SANITIZE_ALIGNMENT_ __attribute__((no_sanitize("alignment"), noinline))
-#elif defined(__GNUC__) || defined(__clang__)
-#define SZ_NO_SANITIZE_ALIGNMENT_ __attribute__((no_sanitize("alignment")))
-#else
-#define SZ_NO_SANITIZE_ALIGNMENT_
-#endif
-
-/**
  *  @brief Alignment macro for N-byte alignment.
  */
 #if defined(_MSC_VER)
@@ -1883,9 +1868,18 @@ SZ_HELPER_AUTO sz_u64_t sz_u64_transpose(sz_u64_t x) {
     return x;
 }
 
+#if SZ_USE_MISALIGNED_LOADS && (!defined(_MSC_VER) || defined(__clang__))
+/** The words at byte alignment, which the loads and stores below access memory through. The
+ *  attribute must sit on a typedef: on a pointer's declaration it aligns the pointer variable, and
+ *  GCC keeps assuming the pointee is word-aligned. */
+typedef sz_u16_t __attribute__((aligned(1))) sz_u16_unaligned_t;
+typedef sz_u32_t __attribute__((aligned(1))) sz_u32_unaligned_t;
+typedef sz_u64_t __attribute__((aligned(1))) sz_u64_unaligned_t;
+#endif
+
 /** @brief Load a 16-bit unsigned integer from a potentially unaligned pointer. Can be expensive on some platforms.
  */
-SZ_HELPER_AUTO SZ_NO_SANITIZE_ALIGNMENT_ sz_u16_vec_t sz_u16_load(sz_cptr_t ptr) {
+SZ_HELPER_AUTO sz_u16_vec_t sz_u16_load(sz_cptr_t ptr) {
 #if !SZ_USE_MISALIGNED_LOADS
     sz_u16_vec_t result_vec;
     result_vec.u8s[0] = ptr[0];
@@ -1898,14 +1892,15 @@ SZ_HELPER_AUTO SZ_NO_SANITIZE_ALIGNMENT_ sz_u16_vec_t sz_u16_load(sz_cptr_t ptr)
     return *((__unaligned sz_u16_vec_t *)ptr);
 #endif
 #else
-    __attribute__((aligned(1))) sz_u16_vec_t const *result_vec = (sz_u16_vec_t const *)ptr;
-    return *result_vec;
+    sz_u16_vec_t result_vec;
+    result_vec.u16 = *(sz_u16_unaligned_t const *)ptr;
+    return result_vec;
 #endif
 }
 
 /** @brief Load a 32-bit unsigned integer from a potentially unaligned pointer. Can be expensive on some platforms.
  */
-SZ_HELPER_AUTO SZ_NO_SANITIZE_ALIGNMENT_ sz_u32_vec_t sz_u32_load(sz_cptr_t ptr) {
+SZ_HELPER_AUTO sz_u32_vec_t sz_u32_load(sz_cptr_t ptr) {
 #if !SZ_USE_MISALIGNED_LOADS
     sz_u32_vec_t result_vec;
     result_vec.u8s[0] = ptr[0];
@@ -1920,14 +1915,15 @@ SZ_HELPER_AUTO SZ_NO_SANITIZE_ALIGNMENT_ sz_u32_vec_t sz_u32_load(sz_cptr_t ptr)
     return *((__unaligned sz_u32_vec_t *)ptr);
 #endif
 #else
-    __attribute__((aligned(1))) sz_u32_vec_t const *result_vec = (sz_u32_vec_t const *)ptr;
-    return *result_vec;
+    sz_u32_vec_t result_vec;
+    result_vec.u32 = *(sz_u32_unaligned_t const *)ptr;
+    return result_vec;
 #endif
 }
 
 /** @brief Load a 64-bit unsigned integer from a potentially unaligned pointer. Can be expensive on some platforms.
  */
-SZ_HELPER_AUTO SZ_NO_SANITIZE_ALIGNMENT_ sz_u64_vec_t sz_u64_load(sz_cptr_t ptr) {
+SZ_HELPER_AUTO sz_u64_vec_t sz_u64_load(sz_cptr_t ptr) {
 #if !SZ_USE_MISALIGNED_LOADS
     sz_u64_vec_t result_vec;
     result_vec.u8s[0] = ptr[0];
@@ -1946,13 +1942,14 @@ SZ_HELPER_AUTO SZ_NO_SANITIZE_ALIGNMENT_ sz_u64_vec_t sz_u64_load(sz_cptr_t ptr)
     return *((__unaligned sz_u64_vec_t *)ptr);
 #endif
 #else
-    __attribute__((aligned(1))) sz_u64_vec_t const *result_vec = (sz_u64_vec_t const *)ptr;
-    return *result_vec;
+    sz_u64_vec_t result_vec;
+    result_vec.u64 = *(sz_u64_unaligned_t const *)ptr;
+    return result_vec;
 #endif
 }
 
 /** @brief Store a 16-bit unsigned integer to a potentially unaligned pointer. Can be expensive on some platforms. */
-SZ_HELPER_AUTO SZ_NO_SANITIZE_ALIGNMENT_ void sz_u16_store(sz_ptr_t ptr, sz_u16_t value) {
+SZ_HELPER_AUTO void sz_u16_store(sz_ptr_t ptr, sz_u16_t value) {
 #if !SZ_USE_MISALIGNED_LOADS
     sz_u16_vec_t vec;
     vec.u16 = value;
@@ -1965,13 +1962,12 @@ SZ_HELPER_AUTO SZ_NO_SANITIZE_ALIGNMENT_ void sz_u16_store(sz_ptr_t ptr, sz_u16_
     ((__unaligned sz_u16_vec_t *)ptr)->u16 = value;
 #endif
 #else
-    __attribute__((aligned(1))) sz_u16_vec_t *result_vec = (sz_u16_vec_t *)ptr;
-    result_vec->u16 = value;
+    *(sz_u16_unaligned_t *)ptr = value;
 #endif
 }
 
 /** @brief Store a 32-bit unsigned integer to a potentially unaligned pointer. Can be expensive on some platforms. */
-SZ_HELPER_AUTO SZ_NO_SANITIZE_ALIGNMENT_ void sz_u32_store(sz_ptr_t ptr, sz_u32_t value) {
+SZ_HELPER_AUTO void sz_u32_store(sz_ptr_t ptr, sz_u32_t value) {
 #if !SZ_USE_MISALIGNED_LOADS
     sz_u32_vec_t vec;
     vec.u32 = value;
@@ -1986,13 +1982,12 @@ SZ_HELPER_AUTO SZ_NO_SANITIZE_ALIGNMENT_ void sz_u32_store(sz_ptr_t ptr, sz_u32_
     ((__unaligned sz_u32_vec_t *)ptr)->u32 = value;
 #endif
 #else
-    __attribute__((aligned(1))) sz_u32_vec_t *result_vec = (sz_u32_vec_t *)ptr;
-    result_vec->u32 = value;
+    *(sz_u32_unaligned_t *)ptr = value;
 #endif
 }
 
 /** @brief Store a 64-bit unsigned integer to a potentially unaligned pointer. Can be expensive on some platforms. */
-SZ_HELPER_AUTO SZ_NO_SANITIZE_ALIGNMENT_ void sz_u64_store(sz_ptr_t ptr, sz_u64_t value) {
+SZ_HELPER_AUTO void sz_u64_store(sz_ptr_t ptr, sz_u64_t value) {
 #if !SZ_USE_MISALIGNED_LOADS
     sz_u64_vec_t vec;
     vec.u64 = value;
@@ -2011,8 +2006,7 @@ SZ_HELPER_AUTO SZ_NO_SANITIZE_ALIGNMENT_ void sz_u64_store(sz_ptr_t ptr, sz_u64_
     ((__unaligned sz_u64_vec_t *)ptr)->u64 = value;
 #endif
 #else
-    __attribute__((aligned(1))) sz_u64_vec_t *result_vec = (sz_u64_vec_t *)ptr;
-    result_vec->u64 = value;
+    *(sz_u64_unaligned_t *)ptr = value;
 #endif
 }
 
