@@ -221,8 +221,6 @@ endfunction ()
 function (stringzilla_add_cpu_launcher executable_ library_ verdicts_)
     add_executable(${executable_} ${ARGN})
     stringzilla_set_compiler_flags(${executable_} 20)
-    # A monoversioned library holds one kernel per operation, which the harnesses check.
-    target_compile_definitions(${executable_} PRIVATE STRINGZILLA_MULTIVERSIONED=$<BOOL:${STRINGZILLA_MULTIVERSIONED}>)
     if (verdicts_ STREQUAL "SERIAL")
         target_link_libraries(${executable_} PRIVATE stringzilla_cpu_capabilities_disabled_)
     else ()
