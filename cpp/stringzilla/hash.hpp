@@ -13,7 +13,6 @@
 #endif
 
 #include <cstdint> // `std::uint64_t`
-#include <cstdlib> // `std::rand`
 
 #include "stringzilla/hash.h" // `sz_hash_best`, `sz_hash_multiseed_best`, `sz_bytesum_best`
 
@@ -92,14 +91,6 @@ inline status_t fill_random(string_span_t string, std::uint64_t nonce,
                             sz_stream_t stream = nullptr) noexcept {
     return static_cast<status_t>(
         sz_fill_random_best(string.data(), string.size(), static_cast<sz_u64_t>(nonce), capabilities, stream));
-}
-
-/**
- *  @brief Overwrites the @p string slice with random bytes using @c std::rand for the nonce.
- *  @sa sz_fill_random_best
- */
-inline status_t fill_random(string_span_t string) noexcept {
-    return fill_random(string, static_cast<std::uint64_t>(std::rand()));
 }
 
 /**

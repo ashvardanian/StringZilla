@@ -1772,7 +1772,7 @@ void test_extensions_updates_unit() {
     }
     {
         str s;
-        expect_true(sz::succeeded(sz::fill_random(s.span())) && s.empty());
+        expect_true(sz::succeeded(sz::fill_random(s.span(), 42)) && s.empty());
     }
 }
 
