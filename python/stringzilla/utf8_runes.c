@@ -82,7 +82,13 @@ PyObject *String_like_utf8_count(PyObject *self, PyObject *const *args, Py_ssize
     }
 
     sz_size_t count = 0;
-    sz_status_t const status = sz_utf8_count_best(text.start, text.length, &count, capabilities, NULL);
+    sz_status_t status = sz_success_k;
+    if (text.length >= sz_py_gil_release_threshold_k && sz_py_buffer_is_immutable_(text_obj)) {
+        Py_BEGIN_ALLOW_THREADS;
+        status = sz_utf8_count_best(text.start, text.length, &count, capabilities, NULL);
+        Py_END_ALLOW_THREADS;
+    }
+    else { status = sz_utf8_count_best(text.start, text.length, &count, capabilities, NULL); }
     if (status != sz_success_k) {
         sz_py_raise_status(status, "utf8_count()");
         return NULL;
@@ -139,8 +145,10 @@ PyObject *Strings_utf8_count(Strings *self, PyObject *const *args, Py_ssize_t po
     sz_strings_view_t strings;
     sz_strings_from_span(&self->tape, &strings);
     sz_size_t malformed_index = count;
-    sz_status_t const status = sz_utf8_count_strings_best(&strings, NULL, count, runes, &malformed_index, capabilities,
-                                                          NULL);
+    sz_status_t status = sz_success_k;
+    Py_BEGIN_ALLOW_THREADS;
+    status = sz_utf8_count_strings_best(&strings, NULL, count, runes, &malformed_index, capabilities, NULL);
+    Py_END_ALLOW_THREADS;
     PyObject *result = NULL;
     if (status == sz_invalid_utf8_k)
         PyErr_Format(PyExc_ValueError, "utf8_count(): the string at index %zu holds ill-formed UTF-8", malformed_index);

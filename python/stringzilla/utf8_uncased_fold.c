@@ -68,11 +68,18 @@ PyObject *String_like_utf8_uncased_fold(PyObject *self, PyObject *const *args, P
         return NULL;
     }
 
+    int const allow_threads = str.length >= sz_py_gil_release_threshold_k && sz_py_buffer_is_immutable_(str_obj);
+
     // Validate UTF-8 input only if requested
     if (validate) {
         sz_cptr_t malformed = STRINGZILLA_NULL_CHAR;
-        sz_status_t const validation_status = sz_utf8_find_malformed_best(str.start, str.length, &malformed,
-                                                                          capabilities, NULL);
+        sz_status_t validation_status = sz_success_k;
+        if (allow_threads) {
+            Py_BEGIN_ALLOW_THREADS;
+            validation_status = sz_utf8_find_malformed_best(str.start, str.length, &malformed, capabilities, NULL);
+            Py_END_ALLOW_THREADS;
+        }
+        else { validation_status = sz_utf8_find_malformed_best(str.start, str.length, &malformed, capabilities, NULL); }
         if (validation_status != sz_success_k) {
             sz_py_raise_status(validation_status, "utf8_uncased_fold()");
             return NULL;
@@ -92,8 +99,13 @@ PyObject *String_like_utf8_uncased_fold(PyObject *self, PyObject *const *args, P
 
     sz_ptr_t destination = (sz_ptr_t)PyBytes_AsString(result_bytes);
     sz_size_t actual_length = 0;
-    sz_status_t const status = sz_utf8_uncased_fold_best(str.start, str.length, destination, &actual_length,
-                                                         capabilities, NULL);
+    sz_status_t status = sz_success_k;
+    if (allow_threads) {
+        Py_BEGIN_ALLOW_THREADS;
+        status = sz_utf8_uncased_fold_best(str.start, str.length, destination, &actual_length, capabilities, NULL);
+        Py_END_ALLOW_THREADS;
+    }
+    else { status = sz_utf8_uncased_fold_best(str.start, str.length, destination, &actual_length, capabilities, NULL); }
     if (status != sz_success_k) {
         Py_DECREF(result_bytes);
         sz_py_raise_status(status, "utf8_uncased_fold()");
