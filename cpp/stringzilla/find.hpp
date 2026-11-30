@@ -450,6 +450,19 @@ struct string_view_for<string_type_> {
     using type = typename string_type_::string_view_t;
 };
 
+/** Owning strings without a view member, like the standard one, split through a view. */
+template <typename string_type_>
+    requires(!a_type_with_string_view_member_<string_type_> && !std::is_trivially_copyable_v<string_type_> &&
+             std::is_convertible_v<string_type_ const &, std::string_view>)
+struct string_view_for<string_type_> {
+    using type = std::string_view;
+};
+
+template <std::size_t length_>
+struct string_view_for<char[length_]> {
+    using type = string_view_t;
+};
+
 /**
  *  @brief A string a lazy range may keep past the call that made it: an lvalue, which the range
  *      borrows, or a view that borrows its bytes itself, like @c string_view_t or a pointer.
@@ -519,7 +532,7 @@ class find_matches_view {
         using reference = string_view_type; // Needed for compatibility with STL container constructors.
 
         iterator_t(string_view_type haystack, matcher_type const &matcher) noexcept
-            : matcher_(matcher), remaining_(haystack) {
+            : matcher_(matcher), remaining_(haystack.data() ? haystack : string_view_type("", 0)) {
             find_();
         }
         iterator_t(matcher_type const &matcher, end_sentinel_t) noexcept : matcher_(matcher), remaining_() {}
@@ -622,7 +635,7 @@ class rfind_matches_view {
         using reference = string_view_type; // Needed for compatibility with STL container constructors.
 
         iterator_t(string_view_type haystack, matcher_type const &matcher) noexcept
-            : matcher_(matcher), remaining_(haystack) {
+            : matcher_(matcher), remaining_(haystack.data() ? haystack : string_view_type("", 0)) {
             rfind_();
         }
         iterator_t(matcher_type const &matcher, end_sentinel_t) noexcept : matcher_(matcher), remaining_() {}

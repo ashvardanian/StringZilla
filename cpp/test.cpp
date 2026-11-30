@@ -75,6 +75,7 @@ concept a_splittable_haystack = requires(haystack_type_ &&haystack) {
 static_assert(a_splittable_haystack<sz::string_view_t>);
 static_assert(a_splittable_haystack<std::string_view>);
 static_assert(a_splittable_haystack<sz::string_t &>);
+static_assert(a_splittable_haystack<std::string &>);
 static_assert(!a_splittable_haystack<std::string>);
 static_assert(!a_splittable_haystack<sz::string_t>);
 
@@ -135,6 +136,10 @@ static void test_string_find() noexcept {
     expect_true(sz::find(text, "cad") == 4 && sz::find(text, "abra", 1) == 7);
     expect_true(sz::find(text, 'c') == 4 && sz::rfind(text, 'a') == 10);
     expect_true(sz::find(text, "xyz") == sz::string_t::npos && sz::rfind(text, "xyz") == sz::string_t::npos);
+    expect_true(sz::count(sz::string_view_t(), "") == 1);
+    std::size_t split_bytes = 0;
+    for (sz::string_view_t const part : sz::split("ab cd", " ")) split_bytes += part.size();
+    expect_true(split_bytes == 4);
 }
 
 /** The SDK hash depends on the seed and is the same for equal bytes wherever they live. */
