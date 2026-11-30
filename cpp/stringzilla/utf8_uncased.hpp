@@ -199,12 +199,14 @@ status_t utf8_uncased_fold(string<allocator_type_> &text, sz_capability_t capabi
     string_view_t const source = text.view();
     string<allocator_type_> result(text.get_allocator());
     status_t status = status_t::success_k;
-    status_t const resized = result.resize_and_overwrite(source.size() * 3, [&](char *output, std::size_t) {
-        sz_size_t length = 0;
-        status = static_cast<status_t>(
-            sz_utf8_uncased_fold_best(source.data(), source.size(), output, &length, capabilities, stream));
-        return length;
-    });
+    if (source.size() > result.max_size() / 3) return status_t::overflow_risk_k;
+    status_t const resized = result.resize_and_overwrite(
+        source.size() * 3, [&](char *output, std::size_t) -> std::size_t {
+            sz_size_t length = 0;
+            status = static_cast<status_t>(
+                sz_utf8_uncased_fold_best(source.data(), source.size(), output, &length, capabilities, stream));
+            return length;
+        });
     if (failed(resized)) return resized;
     if (failed(status)) return status;
     text.swap(result);

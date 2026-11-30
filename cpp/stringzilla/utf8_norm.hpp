@@ -60,12 +60,14 @@ status_t utf8_normalize(string<allocator_type_> &text, sz_normal_form_t form,
     string_view_t const source = text.view();
     string<allocator_type_> result(text.get_allocator());
     status_t status = status_t::success_k;
-    status_t const resized = result.resize_and_overwrite(source.size() * 18, [&](char *output, std::size_t) {
-        sz_size_t length = 0;
-        status = static_cast<status_t>(
-            sz_utf8_norm_best(source.data(), source.size(), form, output, &length, capabilities, stream));
-        return length;
-    });
+    if (source.size() > result.max_size() / sz_utf8_norm_decomp_max_k) return status_t::overflow_risk_k;
+    status_t const resized = result.resize_and_overwrite(
+        source.size() * sz_utf8_norm_decomp_max_k, [&](char *output, std::size_t) -> std::size_t {
+            sz_size_t length = 0;
+            status = static_cast<status_t>(
+                sz_utf8_norm_best(source.data(), source.size(), form, output, &length, capabilities, stream));
+            return length;
+        });
     if (failed(resized)) return resized;
     if (failed(status)) return status;
     text.swap(result);
