@@ -1054,49 +1054,58 @@ STRINGZILLA_INLINE sz_status_t sz_utf8_count_run_haswell_(sz_strings_view_t cons
 /**
  *  @brief AVX2 vectorized scan for the first malformed UTF-8 byte, or null when well-formed.
  *
- *  Processes 64 bytes per iteration with an all-ASCII fast lane and falls back to the serial
- *  scanner from the last lead byte before any offending block or incomplete tail.
+ *  Processes 64 bytes per iteration with an all-ASCII fast lane and converges all error and tail
+ *  exits onto a single serial fallback call so the compiler inlines the scalar DFA at most once
+ *  (keeping the AVX2 kernel compact in L1i).
  */
 STRINGZILLA_INLINE sz_cptr_t sz_utf8_find_malformed_haswell_(sz_cptr_t text, sz_size_t length) {
-    if (length < 32) return sz_utf8_find_malformed(text, length);
     sz_u8_t const *const text_u8 = (sz_u8_t const *)text;
     __m256i previous_u8x32 = _mm256_setzero_si256();
     int previous_ascii = 1;
+    int malformed = 0;
     sz_size_t block = 0;
 
-    for (; block + 64 <= length; block += 64) {
-        __m256i const first_u8x32 = _mm256_loadu_si256((__m256i const *)(text_u8 + block));
-        __m256i const second_u8x32 = _mm256_loadu_si256((__m256i const *)(text_u8 + block + 32));
-        if (previous_ascii && _mm256_movemask_epi8(_mm256_or_si256(first_u8x32, second_u8x32)) == 0) {
+    if (length >= 32) {
+        for (; block + 64 <= length; block += 64) {
+            __m256i const first_u8x32 = _mm256_loadu_si256((__m256i const *)(text_u8 + block));
+            __m256i const second_u8x32 = _mm256_loadu_si256((__m256i const *)(text_u8 + block + 32));
+            if (previous_ascii && _mm256_movemask_epi8(_mm256_or_si256(first_u8x32, second_u8x32)) == 0) {
+                previous_u8x32 = second_u8x32;
+                continue;
+            }
+            // Evaluate each 32-byte half before its branch so GCC does not interleave both halves
+            // across 16 YMM registers and spill LUT constants onto the stack inside the hot loop.
+            __m256i const first_errors_u8x32 = sz_utf8_errors_haswell_(first_u8x32, previous_u8x32);
+            if (!_mm256_testz_si256(first_errors_u8x32, first_errors_u8x32)) {
+                malformed = 1;
+                break;
+            }
+            __m256i const second_errors_u8x32 = sz_utf8_errors_haswell_(second_u8x32, first_u8x32);
+            if (!_mm256_testz_si256(second_errors_u8x32, second_errors_u8x32)) {
+                malformed = 1;
+                break;
+            }
+            previous_ascii = (_mm256_movemask_epi8(second_u8x32) == 0);
             previous_u8x32 = second_u8x32;
-            continue;
         }
-        __m256i const first_errors_u8x32 = sz_utf8_errors_haswell_(first_u8x32, previous_u8x32);
-        __m256i const second_errors_u8x32 = sz_utf8_errors_haswell_(second_u8x32, first_u8x32);
-        __m256i const combined_u8x32 = _mm256_or_si256(first_errors_u8x32, second_errors_u8x32);
-        if (!_mm256_testz_si256(combined_u8x32, combined_u8x32)) {
-            sz_size_t const start = previous_ascii ? block : sz_utf8_rewind_to_lead_(text_u8, block);
-            return sz_utf8_find_malformed((sz_cptr_t)(text_u8 + start), length - start);
-        }
-        previous_ascii = (_mm256_movemask_epi8(second_u8x32) == 0);
-        previous_u8x32 = second_u8x32;
-    }
 
-    if (block + 32 <= length) {
-        __m256i const text_u8x32 = _mm256_loadu_si256((__m256i const *)(text_u8 + block));
-        int const block_ascii = (_mm256_movemask_epi8(text_u8x32) == 0);
-        if (!(previous_ascii && block_ascii)) {
-            __m256i const errors_u8x32 = sz_utf8_errors_haswell_(text_u8x32, previous_u8x32);
-            if (!_mm256_testz_si256(errors_u8x32, errors_u8x32)) {
-                sz_size_t const start = previous_ascii ? block : sz_utf8_rewind_to_lead_(text_u8, block);
-                return sz_utf8_find_malformed((sz_cptr_t)(text_u8 + start), length - start);
+        if (!malformed && block + 32 <= length) {
+            __m256i const text_u8x32 = _mm256_loadu_si256((__m256i const *)(text_u8 + block));
+            int const block_ascii = (_mm256_movemask_epi8(text_u8x32) == 0);
+            if (!(previous_ascii && block_ascii)) {
+                __m256i const errors_u8x32 = sz_utf8_errors_haswell_(text_u8x32, previous_u8x32);
+                if (!_mm256_testz_si256(errors_u8x32, errors_u8x32)) malformed = 1;
+            }
+            if (!malformed) {
+                previous_ascii = block_ascii;
+                block += 32;
             }
         }
-        previous_ascii = block_ascii;
-        block += 32;
+
+        if (!malformed && block == length && previous_ascii) return STRINGZILLA_NULL_CHAR;
     }
 
-    if (block == length && previous_ascii) return STRINGZILLA_NULL_CHAR;
+    // Single fallback exit keeps compilers from duplicating the scalar DFA across branches.
     sz_size_t const start = previous_ascii ? block : sz_utf8_rewind_to_lead_(text_u8, block);
     return sz_utf8_find_malformed((sz_cptr_t)(text_u8 + start), length - start);
 }
