@@ -606,6 +606,20 @@ STRINGZILLA_INLINE sz_size_t sz_regex_first_slot_metal_(sz_strings_view_t const 
     return (sz_size_t)(haystacks->data.u32_tape.offsets[index] - haystacks->data.u32_tape.offsets[0]) + index;
 }
 
+/** The most NFA threads a captures chunk may enter in: the range links any one byte value takes,
+ *  as the chunks enumerate them, at least one. */
+STRINGZILLA_INLINE sz_size_t sz_regex_captures_entries_metal_(sz_regex_engine_t const *engine) {
+    sz_size_t counts[257] = {0}, running = 0, most = 1;
+    for (sz_u32_t state = 0; state != engine->nfa_states_count; ++state) {
+        if (engine->nfa_states[state].kind != sz_regex_nfa_ranges_k) continue;
+        for (sz_u32_t link = engine->nfa_states[state].first_link; link != sz_regex_none_k;
+             link = engine->nfa_links[link].next)
+            ++counts[engine->nfa_links[link].low], --counts[engine->nfa_links[link].high + 1];
+    }
+    for (sz_size_t byte = 0; byte != 256; ++byte) running += counts[byte], most = sz_max_of_two(most, running);
+    return most;
+}
+
 /** Zeroes @p arguments and fills what every dispatch of a call reads: both blocks' host addresses,
  *  the engine's arrays and scalars, the round block's layout, and what @p verb writes. */
 STRINGZILLA_INLINE void sz_regex_arguments_metal_(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
@@ -645,6 +659,10 @@ STRINGZILLA_INLINE void sz_regex_arguments_metal_(sz_regex_engine_t const *engin
     arguments->undecided = host + arena.undecided, arguments->affines = host + arena.affines;
     arguments->affines_next = host + arena.affines_next, arguments->looks = host + arena.looks;
     arguments->set_words = arena.set_words, arguments->bodies_begin = sz_regex_bodies_begin_metal_(engine);
+    arguments->captures_entries = verb == sz_regex_replacing_metal_k || verb == sz_regex_extracting_metal_k ||
+                                          !engine->forward_rows
+                                      ? sz_regex_captures_entries_metal_(engine)
+                                      : 0;
     arguments->bodies_count = engine->nfa_states_count - arguments->bodies_begin;
     arguments->starts = host + arena.starts, arguments->checkpoints = host + arena.checkpoints;
     arguments->slots = host + arena.slots, arguments->results = host + arena.results;
@@ -978,20 +996,6 @@ STRINGZILLA_INLINE sz_status_t sz_regex_retries_metal_(sz_regex_engine_t const *
     return status;
 }
 
-/** The most NFA threads a captures chunk may enter in: the range links any one byte value takes,
- *  as the chunks enumerate them, at least one. */
-STRINGZILLA_INLINE sz_size_t sz_regex_captures_entries_metal_(sz_regex_engine_t const *engine) {
-    sz_size_t counts[257] = {0}, running = 0, most = 1;
-    for (sz_u32_t state = 0; state != engine->nfa_states_count; ++state) {
-        if (engine->nfa_states[state].kind != sz_regex_nfa_ranges_k) continue;
-        for (sz_u32_t link = engine->nfa_states[state].first_link; link != sz_regex_none_k;
-             link = engine->nfa_links[link].next)
-            ++counts[engine->nfa_links[link].low], --counts[engine->nfa_links[link].high + 1];
-    }
-    for (sz_size_t byte = 0; byte != 256; ++byte) running += counts[byte], most = sz_max_of_two(most, running);
-    return most;
-}
-
 /**
  *  @brief Encodes the captures of the segment @p arguments points at: every long kept match's
  *      groups, walked in chunks from each NFA state a chunk may enter in, then composed in order
@@ -1012,7 +1016,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_captures_metal_(sz_regex_engine_t const 
     sz_size_t const slots = arena->segment_slots, segment = arguments->segment, span = 2 * slots;
     sz_size_t const segments = sz_size_divide_round_up(arguments->slots_count, slots);
     sz_size_t const width = arguments->segment_end - arguments->segment_begin, pike_slots = arena->pike_slots;
-    sz_size_t const entries = sz_regex_captures_entries_metal_(engine);
+    sz_size_t const entries = arguments->captures_entries;
     sz_size_t const record_bytes = (4 + pike_slots + entries * (1 + pike_slots)) * sizeof(sz_u64_t);
     sz_size_t const parked_bytes = (6 + pike_slots + 2 * entries * (1 + pike_slots)) * sizeof(sz_u64_t);
     sz_size_t const dispatches = sz_regex_captures_dispatches_metal_k * sizeof(sz_u64_t);
@@ -1026,7 +1030,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_captures_metal_(sz_regex_engine_t const 
     sz_u32_t const *const counters = (sz_u32_t const *)((char const *)engine->scratch + arena->counters);
     sz_size_t window = 0;
     sz_status_t status = sz_success_k;
-    arguments->captures_chunks = chunks > 1 ? chunks : 0, arguments->captures_entries = entries;
+    arguments->captures_chunks = chunks > 1 ? chunks : 0;
     arguments->captures_width = chunks > 1 ? sz_size_divide_round_up(2 * span, chunks - 1) : 0;
     for (;; ++window) {
         // The dispatches start empty, and the first window also empties the parked states.
@@ -1098,7 +1102,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_ends_pike_slides_metal_(sz_regex_engine_
                                                                 sz_size_t pike_walks, sz_stream_t stream) {
     sz_size_t const slots = arena->segment_slots, segment = arguments->segment, span = 2 * slots;
     sz_size_t const segments = sz_size_divide_round_up(arguments->slots_count, slots);
-    sz_size_t const entries = sz_regex_captures_entries_metal_(engine), region = arena->links_list - arena->links_next;
+    sz_size_t const entries = arguments->captures_entries, region = arena->links_list - arena->links_next;
     sz_size_t const reach_bytes = (2 + (engine->nfa_states_count + 63) / 64) * sizeof(sz_u64_t);
     sz_size_t const records = (region / 2 - reach_bytes) / ((7 + entries) * sizeof(sz_u64_t));
     sz_size_t const leaders = (region / 2 - sizeof(sz_u64_t)) /
@@ -1112,7 +1116,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_ends_pike_slides_metal_(sz_regex_engine_
     sz_u32_t const *const counters = (sz_u32_t const *)((char const *)engine->scratch + arena->counters);
     sz_size_t const counters_word = arena->counters + sz_regex_captures_paused_counter_metal_k * sizeof(sz_u32_t);
     sz_status_t status = sz_success_k;
-    arguments->captures_entries = entries, arguments->captures_width = width;
+    arguments->captures_width = width;
     arguments->captures_chunks = chunks;
     arguments->ends_pike_records = records, arguments->ends_pike_leaders = leaders;
     for (sz_size_t pass = 0; status == sz_success_k; ++pass) {

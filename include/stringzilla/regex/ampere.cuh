@@ -368,6 +368,12 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_retry_settle_simt_(round);
 }
 
+/** @ref sz_regex_longest_simt_ . */
+static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
+    sz_regex_longest_ampere_kernel_(sz_strings_view_t haystacks, sz_size_t *longest) {
+    sz_regex_longest_simt_(haystacks, longest);
+}
+
 /** @ref sz_regex_captures_plan_simt_ . */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_captures_plan_ampere_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
@@ -504,6 +510,7 @@ static sz_regex_entry_points_cuda_t const sz_regex_entry_points_ampere_ = {
     (void const *)sz_regex_mark_ampere_kernel_,
     (void const *)sz_regex_scan_ampere_kernel_,
     (void const *)sz_regex_scan_bounded_ampere_kernel_,
+    (void const *)sz_regex_longest_ampere_kernel_,
     (void const *)sz_regex_bound_ampere_kernel_,
     (void const *)sz_regex_bound_dfa_ampere_kernel_,
     (void const *)sz_regex_bound_pieces_ampere_kernel_,

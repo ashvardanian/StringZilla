@@ -59,6 +59,26 @@ STRINGZILLA_DEVICE void sz_regex_scan_tile_simt_(sz_size_t *values, sz_size_t co
     }
 }
 
+/** Raises @p longest to the length of each haystack, reduced per block before one atomic, so the
+ *  host learns how far past a segment's end a haystack can carry a match. */
+STRINGZILLA_DEVICE void sz_regex_longest_simt_(sz_strings_view_t haystacks, sz_size_t *longest) {
+    __shared__ sz_size_t shared[sz_regex_threads_per_block_simt_k];
+    sz_size_t const stride = (sz_size_t)gridDim.x * blockDim.x;
+    sz_size_t index = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x, most = 0;
+    unsigned half;
+    for (; index < haystacks.count; index += stride) {
+        sz_size_t const length = sz_strings_length_simt_(haystacks, index);
+        most = sz_max_of_two(most, length);
+    }
+    // Every thread of the block, past the haystacks or not, reaches each barrier.
+    shared[threadIdx.x] = most;
+    for (half = sz_regex_threads_per_block_simt_k / 2; half != 0; half /= 2) {
+        __syncthreads();
+        if (threadIdx.x < half) shared[threadIdx.x] = sz_max_of_two(shared[threadIdx.x], shared[threadIdx.x + half]);
+    }
+    if (threadIdx.x == 0 && shared[0]) atomicMax((unsigned long long *)longest, (unsigned long long)shared[0]);
+}
+
 /**
  *  @brief Bounds the set each chunk's walk of the round's flow hands downstream, one thread per
  *      chunk in each thread's share of the walks.

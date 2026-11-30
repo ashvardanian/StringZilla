@@ -2020,6 +2020,20 @@ inline void check_regex_device_equivalence_(split_mix_generator_t &generator, au
         else haystack[edge - 50] = '"', haystack[edge - 2] = '"', haystack[edge - 1] = '\n';
     }
     check_regex_against_serial_(backend, {prefix, haystack, "\"x\""}, {"\"[^\"]*\"\n?", "(?m)^", "[0-9]+"});
+
+    // Short haystacks past every backend's window keep each group inside its segment's, so their
+    // captures skip the window's reads; the longest sits where the last block of its search ends.
+    std::size_t const shorts = ((std::size_t)1 << 16) + 100, longer = ((std::size_t)1 << 16) + 37;
+    std::vector<std::string> many;
+    for (std::size_t index = 0; index != shorts; ++index) {
+        std::string line(index == longer ? (std::size_t)1 << 16 : 1028, 'a');
+        line[100] = 'q', line[line.size() - 50] = '1';
+        many.push_back(line);
+    }
+    device_corpus_t const many_corpus(backend.runtime, many);
+    pinned_strings_t const many_vocabulary = staged_(backend.runtime, {"q(a*)1"});
+    regex_device_engines_t many_engines(many_vocabulary, backend, sz_cased_k);
+    check_regex_spans_against_serial_(backend, many_corpus, many_engines);
 }
 
 /** Uncased walks of later runes of multi-rune folds past every backend's window, which pause at
@@ -2042,9 +2056,19 @@ inline void check_regex_device_retries_(split_mix_generator_t &generator, auto c
 
 /** A group spanning a haystack past every backend's window, its lookbehind reading digits spread
  *  through it, so its captures compose over many windows; a counted repetition lets a chunk enter
- *  in many threads. */
+ *  in many threads. A group longer than a chunk opens in the same window ahead of it and ends
+ *  there, so the two compose side by side until the second runs on alone. */
 inline void check_regex_device_spans_(auto const &backend) {
-    device_corpus_t const corpus(backend.runtime, {regex_spanning_haystack_(), "q1 xq"});
+    std::string ahead((std::size_t)1 << 16, 'a');
+    ahead[100] = 'q', ahead[ahead.size() - 10] = '7';
+    // The groups sit in the last, partial block of the longest-haystack search, which must count
+    // them for the window's read to happen.
+    std::vector<std::string> haystacks(((std::size_t)1 << 16) + 36);
+    haystacks.push_back(ahead);
+    haystacks.push_back(regex_spanning_haystack_());
+    haystacks.resize(((std::size_t)1 << 16) + 100);
+    haystacks.back() = "q1 xq";
+    device_corpus_t const corpus(backend.runtime, haystacks);
     pinned_strings_t const vocabulary = staged_(backend.runtime, {"(?s)q(.{0,4}.*)(?<=\\d)"});
     regex_device_engines_t engines(vocabulary, backend, sz_cased_k);
     check_regex_spans_against_serial_(backend, corpus, engines);

@@ -277,6 +277,12 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_retry_settle_simt_(round);
 }
 
+/** @ref sz_regex_longest_simt_ . */
+static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
+    sz_regex_longest_rocm_kernel_(sz_strings_view_t haystacks, sz_size_t *longest) {
+    sz_regex_longest_simt_(haystacks, longest);
+}
+
 /** @ref sz_regex_captures_plan_simt_ . */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_captures_plan_rocm_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
@@ -578,9 +584,13 @@ STRINGZILLA_INLINE sz_status_t sz_regex_scan_rocm_(sz_regex_round_simt_t *round,
 
 /** Reads into @p slots_count the slots a tape of haystacks spans, one per byte and one per
  *  haystack, from its first and last offsets copied back on @p stream and joined: the tape may
- *  live where only the device reads it. */
-STRINGZILLA_INLINE sz_status_t sz_regex_slots_count_rocm_(sz_strings_view_t const *haystacks, sz_size_t *slots_count,
+ *  live where only the device reads it. Into @p longest it reads the longest haystack, raised in
+ *  the device's @p word on the way, unless @p word is null. */
+STRINGZILLA_INLINE sz_status_t sz_regex_slots_count_rocm_(sz_strings_view_t const *haystacks, sz_size_t *word,
+                                                          sz_size_t *slots_count, sz_size_t *longest,
                                                           sz_stream_t stream) {
+    sz_strings_view_t launched_haystacks = *haystacks;
+    void *arguments[2];
     sz_bool_t const wide = (sz_bool_t)(haystacks->layout == sz_strings_u64_tape_k);
     sz_size_t const width = wide ? sizeof(sz_u64_t) : sizeof(sz_u32_t);
     sz_cptr_t const offsets = wide ? (sz_cptr_t)haystacks->data.u64_tape.offsets
@@ -590,10 +600,16 @@ STRINGZILLA_INLINE sz_status_t sz_regex_slots_count_rocm_(sz_strings_view_t cons
         sz_u32_t u32s[2];
     } ends;
     sz_status_t status;
-    ends.u64s[0] = 0, ends.u64s[1] = 0;
-    status = sz_copy_rocm_(&ends, offsets, width, stream);
+    ends.u64s[0] = 0, ends.u64s[1] = 0, *longest = 0;
+    arguments[0] = &launched_haystacks, arguments[1] = &word;
+    status = word ? sz_fill_rocm_(word, sizeof(sz_size_t), 0, stream) : sz_success_k;
+    if (status == sz_success_k && word && haystacks->count)
+        status = sz_regex_launch_rocm_((void const *)sz_regex_longest_rocm_kernel_,
+                                       sz_regex_grid_rocm_(haystacks->count), arguments, 0, stream);
+    if (status == sz_success_k) status = sz_copy_rocm_(&ends, offsets, width, stream);
     if (status == sz_success_k)
         status = sz_copy_rocm_((sz_ptr_t)&ends + width, offsets + haystacks->count * width, width, stream);
+    if (status == sz_success_k && word) status = sz_copy_rocm_(longest, word, sizeof(sz_size_t), stream);
     if (status == sz_success_k) status = sz_stream_synchronize_rocm_(stream);
     *slots_count = (sz_size_t)(wide ? ends.u64s[1] - ends.u64s[0] : ends.u32s[1] - ends.u32s[0]) + haystacks->count;
     return status;
@@ -931,12 +947,12 @@ STRINGZILLA_INLINE sz_status_t sz_regex_retries_rocm_(sz_regex_engine_t const *e
 STRINGZILLA_INLINE sz_status_t sz_regex_captures_rocm_(sz_regex_engine_t const *engine,
                                                        sz_strings_view_t const *haystacks, sz_regex_round_simt_t *round,
                                                        sz_regex_arena_rocm_t const *arena, sz_u32_t levels,
-                                                       sz_stream_t stream) {
+                                                       sz_size_t longest, sz_stream_t stream) {
     sz_regex_engine_t launched_engine = *engine;
     sz_strings_view_t launched_haystacks = *haystacks;
     sz_size_t const slots = arena->segment_slots, segment = round->segment, span = 2 * slots;
     sz_size_t const width = round->segment_end - round->segment_begin, pike_slots = arena->pike_slots;
-    sz_size_t const entries = sz_regex_captures_entries_simt_(engine);
+    sz_size_t const entries = round->captures_entries;
     sz_size_t const record_bytes = (4 + pike_slots + entries * (1 + pike_slots)) * sizeof(sz_size_t);
     sz_size_t const parked_bytes = (6 + pike_slots + 2 * entries * (1 + pike_slots)) * sizeof(sz_size_t);
     sz_size_t const chunks = sz_min_of_two(
@@ -948,7 +964,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_captures_rocm_(sz_regex_engine_t const *
     sz_size_t window = 0;
     sz_status_t status = sz_success_k;
     walk_arguments[0] = &launched_engine, walk_arguments[1] = &launched_haystacks, walk_arguments[2] = round;
-    round->captures_chunks = chunks > 1 ? chunks : 0, round->captures_entries = entries;
+    round->captures_chunks = chunks > 1 ? chunks : 0;
     round->captures_width = chunks > 1 ? sz_size_divide_round_up(2 * span, chunks - 1) : 0;
     for (;; ++window) {
         sz_size_t const first = segment + 2 * (window + 1);
@@ -969,8 +985,11 @@ STRINGZILLA_INLINE sz_status_t sz_regex_captures_rocm_(sz_regex_engine_t const *
         if (status == sz_success_k)
             status = sz_regex_launch_rocm_((void const *)sz_regex_captures_merge_rocm_kernel_,
                                            sz_regex_grid_rocm_(width), walk_arguments, 0, stream);
-        // Only a corpus reaching past the window can hold a match running past it.
-        if (status != sz_success_k || round->segment_begin + (window + 1) * span >= round->slots_count) break;
+        // Only a haystack longer than the stretch from the segment's end to the window's can
+        // carry a match past it, and only a corpus reaching past the window can hold one.
+        if (status != sz_success_k || longest <= round->segment_begin + (window + 1) * span - round->segment_end ||
+            round->segment_begin + (window + 1) * span >= round->slots_count)
+            break;
         status = sz_regex_counters_rocm_(round, counters, stream);
         if (status != sz_success_k || !counters[sz_regex_captures_paused_counter_simt_k]) break;
         status = sz_fill_rocm_(round->counters + sz_regex_captures_paused_counter_simt_k, sizeof(sz_u32_t), 0, stream);
@@ -1008,7 +1027,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_ends_pike_slides_rocm_(sz_regex_engine_t
     sz_regex_engine_t launched_engine = *engine;
     sz_strings_view_t launched_haystacks = *haystacks;
     sz_size_t const slots = arena->segment_slots, segment = round->segment, span = 2 * slots;
-    sz_size_t const entries = sz_regex_captures_entries_simt_(engine), region = arena->links_list - arena->links_next;
+    sz_size_t const entries = round->captures_entries, region = arena->links_list - arena->links_next;
     sz_size_t const reach_bytes = (2 + (engine->nfa_states_count + 63) / 64) * sizeof(sz_size_t);
     sz_size_t const records = (region / 2 - reach_bytes) / ((7 + entries) * sizeof(sz_size_t));
     sz_size_t const leaders = (region / 2 - sizeof(sz_size_t)) /
@@ -1024,7 +1043,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_ends_pike_slides_rocm_(sz_regex_engine_t
     sz_size_t pass, window;
     sz_status_t status = sz_success_k;
     walk_arguments[0] = &launched_engine, walk_arguments[1] = &launched_haystacks, walk_arguments[2] = round;
-    round->captures_entries = entries, round->captures_width = span / chunks, round->captures_chunks = chunks;
+    round->captures_width = span / chunks, round->captures_chunks = chunks;
     round->ends_pike_records = records, round->ends_pike_leaders = leaders;
     for (pass = 0; status == sz_success_k; ++pass) {
         round->ends_pike_pass = pass, round->captures_window = 0;
@@ -1112,11 +1131,14 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_rocm_(sz_regex_engine_t const *en
     sz_size_t const groups_capacity = (slots / sz_regex_checkpoint_slots_simt_k + 1) / 2;
     sz_regex_engine_t launched_engine = *engine;
     sz_strings_view_t launched_haystacks = *haystacks;
-    sz_size_t slots_count, segments, segment, step, shared_bytes;
+    sz_size_t slots_count, longest, segments, segment, step, shared_bytes;
     sz_size_t *chunk_offsets, *chunk_kept, *chunk_sums, *chunk_covers;
     void *round_arguments[1], *walk_arguments[3], *chain_arguments[2];
     sz_u32_t level, lookaround, negated;
-    sz_status_t status = sz_regex_slots_count_rocm_(haystacks, &slots_count, stream);
+    // The checkpoints stay dead until the first segment's end walks, so one holds the longest.
+    sz_size_t *const word = round->offsets || round->rows_offsets ? (sz_size_t *)(block + arena.checkpoints)
+                                                                  : STRINGZILLA_NULL;
+    sz_status_t status = sz_regex_slots_count_rocm_(haystacks, word, &slots_count, &longest, stream);
     if (status != sz_success_k) return status;
     segments = sz_size_divide_round_up(slots_count, slots);
     if (segments > arena.chunks) return sz_unexpected_dimensions_k;
@@ -1145,7 +1167,12 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_rocm_(sz_regex_engine_t const *en
     round->looks.refused = round->counters + sz_regex_refused_counter_simt_k, round->looks.mask = 2 * slots - 1;
     round->looks.begin = 0, round->looks.end = 0, round->set_words = arena.set_words,
     round->body = sz_regex_none_simt_k;
+    // The engine's NFA arrays may be managed memory, which a host read pulls off the device, so
+    // the host reads them once ahead of the rounds, never inside each segment's captures.
     round->bodies_begin = sz_regex_bodies_begin_simt_(engine);
+    round->captures_entries = round->offsets || round->rows_offsets || !engine->forward_rows
+                                  ? sz_regex_captures_entries_simt_(engine)
+                                  : 0;
     round->bodies_count = engine->nfa_states_count - round->bodies_begin;
     round->checkpoints = (sz_regex_checkpoint_simt_t *)(block + arena.checkpoints);
     round->groups = (sz_regex_result_simt_t *)round->checkpoints, round->groups_next = round->groups + groups_capacity;
@@ -1292,7 +1319,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_rocm_(sz_regex_engine_t const *en
             status = sz_regex_scan_rocm_(round, chunk_kept, round->chunks_count + 1, STRINGZILLA_NULL,
                                          (void const *)sz_regex_scan_rocm_kernel_, stream);
         if (status == sz_success_k && (round->offsets || round->rows_offsets))
-            status = sz_regex_captures_rocm_(engine, haystacks, round, &arena, levels, stream);
+            status = sz_regex_captures_rocm_(engine, haystacks, round, &arena, levels, longest, stream);
 
         // A rewrite or an extraction runs on the walks between the counting sweep and the storing
         // one, which moves the carry's last match on.
