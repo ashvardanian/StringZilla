@@ -1700,6 +1700,14 @@ void test_extensions_updates_unit() {
         str s = owned_("hello");
         expect_true(sz::succeeded(sz::replace_all(s, "lo"_bs, "lo")) && s == "helololo");
     }
+    {
+        str s = owned_("aaa");
+        expect_true(sz::succeeded(sz::replace_all(s, "aa", "bbb")) && s == "bbba");
+    }
+    {
+        str s = owned_("hello");
+        expect_true(sz::succeeded(sz::replace_all(s, "h", s.view().sub(3, 5))) && s == "loello");
+    }
 
     // Directly mapping bytes using a Look-Up Table.
     sz::look_up_table_t invert_case = sz::look_up_table_t::identity();

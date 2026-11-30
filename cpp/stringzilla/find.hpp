@@ -1087,46 +1087,29 @@ status_t replace_all_(string<allocator_type_> &text, pattern_type_ pattern, stri
         return text.resize(static_cast<std::size_t>(compacted_end - text.view().begin()));
     }
 
-    // 3. The pattern is shorter than the replacement. We may have to allocate more memory.
+    // 3. The pattern is shorter than the replacement: a new buffer is built forward, so matches go
+    //    left to right like the other branches, and a replacement inside the text stays valid
     else {
-        using rmatcher_type =
-            typename std::conditional<std::is_same_v<pattern_type_, byteset_t>, matcher_find_last_of<string_view_t>,
-                                      matcher_rfind<string_view_t, exclude_overlaps_t>>::type;
-        using rmatches_type = rfind_matches_view<string_view_t, rmatcher_type>;
-        rmatches_type rmatches(this_view, rmatcher_type {pattern});
-
-        // It's cheaper to iterate through the whole string once, counting the number of matches,
-        // reserving memory once, than re-allocating and copying the string multiple times.
-        auto matches_count = rmatches.size();
-        if (matches_count == 0) return status_t::success_k; // No matches.
-
-        // TODO: Resize without initializing the memory.
-        auto replacement_delta_length = replacement.length() - matcher.needle_length();
-        auto added_length = matches_count * replacement_delta_length;
-        auto old_length = text.size();
-        auto new_length = old_length + added_length;
-        status_t const status = text.resize(new_length);
-        if (failed(status)) return status;
-        this_view = text.view().front(old_length);
-
-        // Now iterate through splits similarly to the 2nd case, but in reverse order.
-        using rsplits_type = rfind_splits_view<string_view_t, rmatcher_type>;
-        rsplits_type splits(this_view, rmatcher_type {pattern});
-        auto splits_iterator = splits.begin();
-
-        // Put the compacted pointer to the end of the new string, and walk left.
-        auto compacted_begin = this_view.data() + new_length;
-
-        // By now we know that at least one match exists, which means the splits .
-        do {
-            string_view_t slice_view = *splits_iterator;
-            compacted_begin -= slice_view.length();
-            std::memmove(const_cast<pointer>(compacted_begin), slice_view.begin(), slice_view.length());
-            compacted_begin -= replacement.length();
-            replacement.copy(const_cast<pointer>(compacted_begin));
-            ++splits_iterator;
-        } while (!splits_iterator.is_last());
-
+        using matches_type = find_matches_view<string_view_t, matcher_type>;
+        std::size_t const matches_count = matches_type(this_view, matcher).size();
+        if (matches_count == 0) return status_t::success_k;
+        std::size_t const old_length = text.size();
+        std::size_t const delta = replacement.length() - matcher.needle_length();
+        if (matches_count > (text.max_size() - old_length) / delta) return status_t::overflow_risk_k;
+        string<allocator_type_> result(text.get_allocator());
+        if (status_t const resized = result.resize(old_length + matches_count * delta); failed(resized)) return resized;
+        pointer output = const_cast<pointer>(result.view().data());
+        using splits_type = find_splits_view<string_view_t, matcher_type>;
+        splits_type splits(this_view, matcher);
+        for (auto splits_iterator = splits.begin();; ++splits_iterator) {
+            string_view_t const slice = *splits_iterator;
+            std::memcpy(output, slice.data(), slice.length());
+            output += slice.length();
+            if (splits_iterator.is_last()) break;
+            replacement.copy(output);
+            output += replacement.length();
+        }
+        text = std::move(result);
         return status_t::success_k;
     }
 }
