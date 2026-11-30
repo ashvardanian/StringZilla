@@ -2492,6 +2492,8 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_replace_with_(sz_substrings_engine_
 STRINGZILLA_CONSTEXPR sz_status_t sz_substrings_bm25_check(sz_substrings_bm25_t const *parameters,
                                                            sz_f32_t const *needle_weights) {
     if (!parameters || !needle_weights) return sz_unexpected_dimensions_k;
+    if (!(parameters->length_normalization >= 0 && parameters->length_normalization <= 1))
+        return sz_unexpected_dimensions_k;
     if (parameters->length_normalization > 0 && !(parameters->average_document_length > 0))
         return sz_unexpected_dimensions_k;
     return sz_success_k;

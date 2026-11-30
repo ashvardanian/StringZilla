@@ -23,6 +23,7 @@
 #include <cstdlib> // `std::malloc`, `std::free`
 
 #include <algorithm> // `std::sort`
+#include <limits>    // `std::numeric_limits`
 #include <string>    // Baseline
 #include <vector>    // `std::vector`
 
@@ -215,16 +216,24 @@ void test_substrings_safety() {
         expect_true(counts[0] == STRINGZILLA_SIZE_MAX && score == -1);
     }
 
-    // BM25 needs one weight per needle, and a mean to normalize by whenever it normalizes at all.
+    // BM25 needs a weight per needle, a normalization in [0, 1], and a mean when it normalizes.
     {
         sz_f32_t const weights[] {1.0f, 2.0f};
         sz_f32_t score = -1;
         sz_substrings_bm25_t const meanless {1.2f, 0.75f, 0.0f};
         sz_substrings_bm25_t const unnormalized {1.2f, 0.0f, 0.0f};
+        sz_substrings_bm25_t const undefined {1.2f, std::numeric_limits<sz_f32_t>::quiet_NaN(), 1.0f};
+        sz_substrings_bm25_t const overnormalized {1.2f, 1.5f, 1.0f};
         expect_equal(sz_substrings_bm25_scores(&engine, &haystack_strings, nullptr, &unnormalized, nullptr, &score,
                                                sizeof(sz_f32_t), nullptr),
                      sz_unexpected_dimensions_k);
         expect_equal(sz_substrings_bm25_scores(&engine, &haystack_strings, nullptr, &meanless, weights, &score,
+                                               sizeof(sz_f32_t), nullptr),
+                     sz_unexpected_dimensions_k);
+        expect_equal(sz_substrings_bm25_scores(&engine, &haystack_strings, nullptr, &undefined, weights, &score,
+                                               sizeof(sz_f32_t), nullptr),
+                     sz_unexpected_dimensions_k);
+        expect_equal(sz_substrings_bm25_scores(&engine, &haystack_strings, nullptr, &overnormalized, weights, &score,
                                                sizeof(sz_f32_t), nullptr),
                      sz_unexpected_dimensions_k);
         expect_equal(score, -1);
