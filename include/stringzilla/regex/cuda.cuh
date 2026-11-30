@@ -307,7 +307,7 @@ STRINGZILLA_INLINE sz_regex_arena_cuda_t sz_regex_arena_cuda_(sz_regex_engine_t 
     flows = 1 + 2 * (sz_size_t)sz_regex_levels_simt_(engine) + (sz_size_t)sz_u32_popcount(dfas);
     arena.chunks = chunks, arena.segment_slots = slots, arena.set_words = set_words;
     arena.images_bytes = sz_regex_images_bytes_simt_(engine);
-    arena.pike_slots = 2 * sz_regex_groups_most_(engine) + 2;
+    arena.pike_slots = 2 * (sz_size_t)engine->groups_most + 2;
     arena.pike_bytes = sz_regex_pike_bytes_simt_(engine, arena.pike_slots);
     arena.positions_bytes = sz_regex_aligned_cuda_(2 * (sz_size_t)engine->positions_words * sizeof(sz_u64_t));
     arena.passes_bytes = looks_words ? arena.pike_bytes + 2 * looks_words * sizeof(sz_u64_t) : 0;
@@ -1029,12 +1029,9 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_cuda_(sz_regex_engine_t const *en
     round->looks.refused = round->counters + sz_regex_refused_counter_simt_k, round->looks.mask = 2 * slots - 1;
     round->looks.begin = 0, round->looks.end = 0, round->set_words = arena.set_words,
     round->body = sz_regex_none_simt_k;
-    // The engine's NFA arrays may be managed memory, which a host read pulls off the device, so
-    // the host reads them once ahead of the rounds, never inside each segment's captures.
-    round->bodies_begin = sz_regex_bodies_begin_simt_(engine);
-    round->captures_entries = round->offsets || round->rows_offsets || !engine->forward_rows
-                                  ? sz_regex_captures_entries_simt_(engine)
-                                  : 0;
+    round->bodies_begin = engine->bodies_begin;
+    round->captures_entries = round->offsets || round->rows_offsets || !engine->forward_rows ? engine->captures_entries
+                                                                                             : 0;
     round->bodies_count = engine->nfa_states_count - round->bodies_begin;
     round->checkpoints = (sz_regex_checkpoint_simt_t *)(block + arena.checkpoints);
     round->groups = (sz_regex_result_simt_t *)round->checkpoints, round->groups_next = round->groups + groups_capacity;

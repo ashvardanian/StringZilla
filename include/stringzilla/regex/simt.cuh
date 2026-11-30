@@ -313,20 +313,6 @@ STRINGZILLA_INLINE sz_size_t sz_regex_segment_chunks_simt_(sz_size_t resident) {
     return (sz_size_t)1 << sz_size_log2i_nonzero(sz_max_of_two(resident, (sz_size_t)sz_regex_threads_per_block_simt_k));
 }
 
-/** The most NFA threads a captures chunk may enter in: the range links any one byte value takes,
- *  as the chunks enumerate them, at least one. */
-STRINGZILLA_INLINE sz_size_t sz_regex_captures_entries_simt_(sz_regex_engine_t const *engine) {
-    sz_size_t counts[257] = {0}, running = 0, most = 1, byte;
-    sz_u32_t state, link;
-    for (state = 0; state != engine->nfa_states_count; ++state) {
-        if (engine->nfa_states[state].kind != sz_regex_nfa_ranges_k) continue;
-        for (link = engine->nfa_states[state].first_link; link != sz_regex_none_k; link = engine->nfa_links[link].next)
-            ++counts[engine->nfa_links[link].low], --counts[engine->nfa_links[link].high + 1];
-    }
-    for (byte = 0; byte != 256; ++byte) running += counts[byte], most = sz_max_of_two(most, running);
-    return most;
-}
-
 /** Where a run of chunks leaves the start-finding walk, and whether a match starts inside it, for
  *  each state it may enter with: a priming frontier and each state's exit, or, with no entries,
  *  the one exit whatever the entry, a bit of @c founds per entry. */
@@ -371,16 +357,6 @@ STRINGZILLA_INLINE sz_size_t sz_regex_pike_bytes_simt_(sz_regex_engine_t const *
     return (bytes + 15) / 16 * 16;
 }
 
-/** Where the lookaround bodies begin among the NFA states: past the last pattern's match state, as
- *  the patterns compile ahead of the bodies and each closes with its own. */
-STRINGZILLA_INLINE sz_size_t sz_regex_bodies_begin_simt_(sz_regex_engine_t const *engine) {
-    sz_size_t state, matches = 0;
-    for (state = 0; state != engine->nfa_states_count; ++state)
-        if (engine->nfa_states[state].kind == sz_regex_nfa_match_k && ++matches == engine->patterns_count)
-            return state + 1;
-    return engine->nfa_states_count;
-}
-
 /** Levels of nested lookarounds, each a pass behind and a pass ahead over the levels
  *  below; zero without any. */
 STRINGZILLA_INLINE sz_u32_t sz_regex_levels_simt_(sz_regex_engine_t const *engine) {
@@ -393,7 +369,7 @@ STRINGZILLA_INLINE sz_u32_t sz_regex_levels_simt_(sz_regex_engine_t const *engin
 /** Words of a lookaround pass's set: a bit per body state, then a bit per lookaround to record. */
 STRINGZILLA_INLINE sz_size_t sz_regex_looks_words_simt_(sz_regex_engine_t const *engine) {
     if (!engine->lookarounds_count) return 0;
-    return (engine->nfa_states_count - sz_regex_bodies_begin_simt_(engine) + engine->lookarounds_count + 63) / 64;
+    return ((sz_size_t)engine->nfa_states_count - engine->bodies_begin + engine->lookarounds_count + 63) / 64;
 }
 
 /** The look bits of the lookarounds of @p level whose bodies look behind when @p behind, else

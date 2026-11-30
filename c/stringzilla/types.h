@@ -3223,6 +3223,16 @@ typedef struct sz_regex_engine_t {
      *  and more leave walks on positions and the PikeVM. */
     sz_u32_t lookarounds_count;
 
+    /** Capturing groups of the pattern with the most, which sizes every walk's capture slots. */
+    sz_u32_t groups_most;
+
+    /** Where the lookaround bodies begin in @c nfa_states, past the last pattern's match state. */
+    sz_u32_t bodies_begin;
+
+    /** Range links any one byte value takes across @c nfa_states, at least one: the most NFA
+     *  threads a chunk of a group walked in pieces may enter in. */
+    sz_u32_t captures_entries;
+
     /** Every capturing group's name, in the order @c patterns_groups numbers them,
      *  empty for an unnamed group. */
     sz_strings_view_t groups_names;

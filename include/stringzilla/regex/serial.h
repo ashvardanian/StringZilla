@@ -2814,6 +2814,7 @@ STRINGZILLA_INLINE void sz_regex_engine_free_(sz_regex_engine_t *engine, sz_stre
     engine->nfa_states_count = 0, engine->nfa_links_count = 0, engine->nfa_start = 0;
     engine->patterns_starts = STRINGZILLA_NULL, engine->patterns_groups = STRINGZILLA_NULL;
     engine->lookarounds = STRINGZILLA_NULL, engine->bodies = STRINGZILLA_NULL, engine->lookarounds_count = 0;
+    engine->groups_most = 0, engine->bodies_begin = 0, engine->captures_entries = 0;
     engine->looks_bytes = STRINGZILLA_NULL;
     engine->groups_names.layout = sz_strings_u32_tape_k, engine->groups_names.count = 0;
     engine->groups_names.data.u32_tape.data = STRINGZILLA_NULL,
@@ -3191,6 +3192,39 @@ STRINGZILLA_INLINE sz_status_t sz_regex_builder_publish_(sz_regex_builder_t *bui
     return sz_success_k;
 }
 
+/** The groups the pattern with the most of them has, which sizes every walk's capture slots. */
+STRINGZILLA_INLINE sz_size_t sz_regex_groups_most_(sz_regex_engine_t const *engine) {
+    sz_size_t most = 0;
+    for (sz_size_t pattern = 0; pattern != engine->patterns_count; ++pattern)
+        most = sz_max_of_two(most,
+                             (sz_size_t)(engine->patterns_groups[pattern + 1] - engine->patterns_groups[pattern]));
+    return most;
+}
+
+/** Where the lookaround bodies begin among the NFA states: past the last pattern's match state, as
+ *  the patterns compile ahead of the bodies and each closes with its own. */
+STRINGZILLA_INLINE sz_size_t sz_regex_bodies_begin_(sz_regex_engine_t const *engine) {
+    sz_size_t matches = 0;
+    for (sz_size_t state = 0; state != engine->nfa_states_count; ++state)
+        if (engine->nfa_states[state].kind == sz_regex_nfa_match_k && ++matches == engine->patterns_count)
+            return state + 1;
+    return engine->nfa_states_count;
+}
+
+/** The range links any one byte value takes across the NFA, at least one, which bounds the threads
+ *  a chunk of a group walked in pieces enters in. */
+STRINGZILLA_INLINE sz_size_t sz_regex_captures_entries_(sz_regex_engine_t const *engine) {
+    sz_size_t counts[257] = {0}, running = 0, most = 1;
+    for (sz_u32_t state = 0; state != engine->nfa_states_count; ++state) {
+        if (engine->nfa_states[state].kind != sz_regex_nfa_ranges_k) continue;
+        for (sz_u32_t link = engine->nfa_states[state].first_link; link != sz_regex_none_k;
+             link = engine->nfa_links[link].next)
+            ++counts[engine->nfa_links[link].low], --counts[engine->nfa_links[link].high + 1];
+    }
+    for (sz_size_t byte = 0; byte != 256; ++byte) running += counts[byte], most = sz_max_of_two(most, running);
+    return most;
+}
+
 /**
  *  @brief Compiles @p patterns into @p engine, leaving the round's scratch to grow on demand.
  *
@@ -3258,6 +3292,9 @@ STRINGZILLA_INLINE sz_status_t sz_regex_engine_compile_(sz_regex_engine_t *engin
     sz_regex_builder_free_(&builder);
     if (status != sz_success_k) return status;
     engine->patterns_count = (sz_u32_t)patterns->count;
+    engine->groups_most = (sz_u32_t)sz_regex_groups_most_(engine);
+    engine->bodies_begin = (sz_u32_t)sz_regex_bodies_begin_(engine);
+    engine->captures_entries = (sz_u32_t)sz_regex_captures_entries_(engine);
     engine->case_sensitivity = case_sensitivity;
     engine->capability = capability;
     engine->allocator = resolved;
@@ -5203,15 +5240,6 @@ STRINGZILLA_INLINE void sz_regex_append_(sz_ptr_t target, sz_size_t capacity, sz
     if (at < capacity) memcpy(target + at, source, sz_min_of_two(count, capacity - at));
 }
 
-/** The groups the pattern with the most of them has, which sizes every walk's capture slots. */
-STRINGZILLA_INLINE sz_size_t sz_regex_groups_most_(sz_regex_engine_t const *engine) {
-    sz_size_t most = 0;
-    for (sz_size_t pattern = 0; pattern != engine->patterns_count; ++pattern)
-        most = sz_max_of_two(most,
-                             (sz_size_t)(engine->patterns_groups[pattern + 1] - engine->patterns_groups[pattern]));
-    return most;
-}
-
 /**
  *  @brief Appends one match's replacement to @p target at @p written.
  *  @return The bytes the replacement takes, whether or not they fit below @p capacity.
@@ -5298,7 +5326,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_replace_with_(
     sz_size_t written = 0, slots_count;
     if (!engine->memory) return sz_missing_kernel_k;
     if (replacements->count != engine->patterns_count) return sz_unexpected_dimensions_k;
-    slots_count = 2 * sz_regex_groups_most_(engine) + 2;
+    slots_count = 2 * (sz_size_t)engine->groups_most + 2;
     for (sz_size_t haystack_index = 0; haystack_index != haystacks->count; ++haystack_index) {
         sz_regex_walk_t walk;
         sz_size_t cursor = 0, found = 0, start, end, offset, length;

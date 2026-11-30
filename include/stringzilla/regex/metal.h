@@ -314,16 +314,6 @@ STRINGZILLA_INLINE sz_size_t sz_regex_pike_bytes_metal_(sz_regex_engine_t const 
                                    (2 * states + entered) * sizeof(sz_u32_t));
 }
 
-/** Where the lookaround bodies begin among the NFA states,
- *  as @c sz_regex_bodies_begin_simt_ finds it. */
-STRINGZILLA_INLINE sz_size_t sz_regex_bodies_begin_metal_(sz_regex_engine_t const *engine) {
-    sz_size_t matches = 0;
-    for (sz_size_t state = 0; state != engine->nfa_states_count; ++state)
-        if (engine->nfa_states[state].kind == sz_regex_nfa_match_k && ++matches == engine->patterns_count)
-            return state + 1;
-    return engine->nfa_states_count;
-}
-
 /** Levels of nested lookarounds, each a pass behind and a pass ahead over the levels below;
  *  zero without any. */
 STRINGZILLA_INLINE sz_u32_t sz_regex_levels_metal_(sz_regex_engine_t const *engine) {
@@ -337,7 +327,7 @@ STRINGZILLA_INLINE sz_u32_t sz_regex_levels_metal_(sz_regex_engine_t const *engi
  *  then a bit per lookaround still to record. */
 STRINGZILLA_INLINE sz_size_t sz_regex_looks_words_metal_(sz_regex_engine_t const *engine) {
     if (!engine->lookarounds_count) return 0;
-    return (engine->nfa_states_count - sz_regex_bodies_begin_metal_(engine) + engine->lookarounds_count + 63) / 64;
+    return ((sz_size_t)engine->nfa_states_count - engine->bodies_begin + engine->lookarounds_count + 63) / 64;
 }
 
 /** The look bits of the lookarounds of @p level whose bodies look behind when @p behind, else
@@ -424,7 +414,7 @@ STRINGZILLA_INLINE sz_regex_arena_metal_t sz_regex_arena_metal_(sz_regex_engine_
     sets = set_words ? chunks : 0;
     flows = 1 + 2 * (sz_size_t)sz_regex_levels_metal_(engine) + (sz_size_t)sz_u32_popcount(dfas);
     arena.segment_slots = slots, arena.set_words = set_words;
-    arena.pike_slots = 2 * sz_regex_groups_most_(engine) + 2;
+    arena.pike_slots = 2 * (sz_size_t)engine->groups_most + 2;
     arena.pike_bytes = sz_regex_pike_bytes_metal_(engine, arena.pike_slots);
     arena.positions_bytes = sz_regex_aligned_metal_(2 * (sz_size_t)engine->positions_words * sizeof(sz_u64_t));
     arena.passes_bytes = looks_words ? arena.pike_bytes + 2 * looks_words * sizeof(sz_u64_t) : 0;
@@ -606,20 +596,6 @@ STRINGZILLA_INLINE sz_size_t sz_regex_first_slot_metal_(sz_strings_view_t const 
     return (sz_size_t)(haystacks->data.u32_tape.offsets[index] - haystacks->data.u32_tape.offsets[0]) + index;
 }
 
-/** The most NFA threads a captures chunk may enter in: the range links any one byte value takes,
- *  as the chunks enumerate them, at least one. */
-STRINGZILLA_INLINE sz_size_t sz_regex_captures_entries_metal_(sz_regex_engine_t const *engine) {
-    sz_size_t counts[257] = {0}, running = 0, most = 1;
-    for (sz_u32_t state = 0; state != engine->nfa_states_count; ++state) {
-        if (engine->nfa_states[state].kind != sz_regex_nfa_ranges_k) continue;
-        for (sz_u32_t link = engine->nfa_states[state].first_link; link != sz_regex_none_k;
-             link = engine->nfa_links[link].next)
-            ++counts[engine->nfa_links[link].low], --counts[engine->nfa_links[link].high + 1];
-    }
-    for (sz_size_t byte = 0; byte != 256; ++byte) running += counts[byte], most = sz_max_of_two(most, running);
-    return most;
-}
-
 /** Zeroes @p arguments and fills what every dispatch of a call reads: both blocks' host addresses,
  *  the engine's arrays and scalars, the round block's layout, and what @p verb writes. */
 STRINGZILLA_INLINE void sz_regex_arguments_metal_(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
@@ -658,10 +634,10 @@ STRINGZILLA_INLINE void sz_regex_arguments_metal_(sz_regex_engine_t const *engin
     arguments->handoffs = host + arena.handoffs, arguments->handoff_edges = host + arena.handoff_edges;
     arguments->undecided = host + arena.undecided, arguments->affines = host + arena.affines;
     arguments->affines_next = host + arena.affines_next, arguments->looks = host + arena.looks;
-    arguments->set_words = arena.set_words, arguments->bodies_begin = sz_regex_bodies_begin_metal_(engine);
+    arguments->set_words = arena.set_words, arguments->bodies_begin = engine->bodies_begin;
     arguments->captures_entries = verb == sz_regex_replacing_metal_k || verb == sz_regex_extracting_metal_k ||
                                           !engine->forward_rows
-                                      ? sz_regex_captures_entries_metal_(engine)
+                                      ? engine->captures_entries
                                       : 0;
     arguments->bodies_count = engine->nfa_states_count - arguments->bodies_begin;
     arguments->starts = host + arena.starts, arguments->checkpoints = host + arena.checkpoints;
