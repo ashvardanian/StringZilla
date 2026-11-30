@@ -190,17 +190,186 @@ STRINGZILLA_CONSTEXPR sz_rune_length_t sz_rune_encode(sz_rune_t rune, sz_u8_t *u
     return sz_rune_invalid_k;
 }
 
+/**
+ *  @brief Shift-DFA transition table for branchless, parallel UTF-8 validation.
+ *
+ *  Each byte maps to a 32-bit word whose bits at offset <tt>state & 31</tt> encode the next state,
+ *  so each transition is a single table lookup and right shift with no state-dependent memory
+ *  addressing. Includes a @c SYNC state (16) that absorbs continuation bytes, allowing two
+ *  overlapping streams (4-byte overlap) to validate 32- or 64-byte blocks in parallel.
+ */
+enum {
+    sz_utf8_dfa_accept_k = 2,
+    sz_utf8_dfa_sync_k = 16,
+};
+
+sz_align_(64) static sz_u32_t const sz_utf8_dfa_transitions_[256] = {
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au,
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, // 0x00..0x07
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au,
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, // 0x08..0x0F
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au,
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, // 0x10..0x17
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au,
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, // 0x18..0x1F
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au,
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, // 0x20..0x27
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au,
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, // 0x28..0x2F
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au,
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, // 0x30..0x37
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au,
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, // 0x38..0x3F
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au,
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, // 0x40..0x47
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au,
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, // 0x48..0x4F
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au,
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, // 0x50..0x57
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au,
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, // 0x58..0x5F
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au,
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, // 0x60..0x67
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au,
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, // 0x68..0x6F
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au,
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, // 0x70..0x77
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au,
+    0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, 0xCAE2BB8Au, // 0x78..0x7F
+    0xAEF05F22u, 0xAEF05F22u, 0xAEF05F22u, 0xAEF05F22u,
+    0xAEF05F22u, 0xAEF05F22u, 0xAEF05F22u, 0xAEF05F22u, // 0x80..0x87
+    0xAEF05F22u, 0xAEF05F22u, 0xAEF05F22u, 0xAEF05F22u,
+    0xAEF05F22u, 0xAEF05F22u, 0xAEF05F22u, 0xAEF05F22u, // 0x88..0x8F
+    0xBFF05F22u, 0xBFF05F22u, 0xBFF05F22u, 0xBFF05F22u,
+    0xBFF05F22u, 0xBFF05F22u, 0xBFF05F22u, 0xBFF05F22u, // 0x90..0x97
+    0xBFF05F22u, 0xBFF05F22u, 0xBFF05F22u, 0xBFF05F22u,
+    0xBFF05F22u, 0xBFF05F22u, 0xBFF05F22u, 0xBFF05F22u, // 0x98..0x9F
+    0xBF905F22u, 0xBF905F22u, 0xBF905F22u, 0xBF905F22u,
+    0xBF905F22u, 0xBF905F22u, 0xBF905F22u, 0xBF905F22u, // 0xA0..0xA7
+    0xBF905F22u, 0xBF905F22u, 0xBF905F22u, 0xBF905F22u,
+    0xBF905F22u, 0xBF905F22u, 0xBF905F22u, 0xBF905F22u, // 0xA8..0xAF
+    0xBF905F22u, 0xBF905F22u, 0xBF905F22u, 0xBF905F22u,
+    0xBF905F22u, 0xBF905F22u, 0xBF905F22u, 0xBF905F22u, // 0xB0..0xB7
+    0xBF905F22u, 0xBF905F22u, 0xBF905F22u, 0xBF905F22u,
+    0xBF905F22u, 0xBF905F22u, 0xBF905F22u, 0xBF905F22u, // 0xB8..0xBF
+    0xC6318CBBu, 0xC6318CBBu, 0xCB8DC637u, 0xCB8DC637u,
+    0xCB8DC637u, 0xCB8DC637u, 0xCB8DC637u, 0xCB8DC637u, // 0xC0..0xC7
+    0xCB8DC637u, 0xCB8DC637u, 0xCB8DC637u, 0xCB8DC637u,
+    0xCB8DC637u, 0xCB8DC637u, 0xCB8DC637u, 0xCB8DC637u, // 0xC8..0xCF
+    0xCB8DC637u, 0xCB8DC637u, 0xCB8DC637u, 0xCB8DC637u,
+    0xCB8DC637u, 0xCB8DC637u, 0xCB8DC637u, 0xCB8DC637u, // 0xD0..0xD7
+    0xCB8DC637u, 0xCB8DC637u, 0xCB8DC637u, 0xCB8DC637u,
+    0xCB8DC637u, 0xCB8DC637u, 0xCB8DC637u, 0xCB8DC637u, // 0xD8..0xDF
+    0xC6565DD9u, 0xC8C7771Du, 0xC8C7771Du, 0xC8C7771Du,
+    0xC8C7771Du, 0xC8C7771Du, 0xC8C7771Du, 0xC8C7771Du, // 0xE0..0xE7
+    0xC8C7771Du, 0xC8C7771Du, 0xC8C7771Du, 0xC8C7771Du,
+    0xC8C7771Du, 0xC63318CCu, 0xC8C7771Du, 0xC8C7771Du, // 0xE8..0xEF
+    0xCBBAEEEBu, 0xC8C97725u, 0xC8C97725u, 0xC8C97725u,
+    0xC6546551u, 0xC6318CBBu, 0xC6318CBBu, 0xC6318CBBu, // 0xF0..0xF7
+    0xC6318CBBu, 0xC6318CBBu, 0xC6318CBBu, 0xC6318CBBu,
+    0xC6318CBBu, 0xC6318CBBu, 0xC6318CBBu, 0xC6318CBBu, // 0xF8..0xFF
+};
+
+STRINGZILLA_INLINE sz_u32_t sz_utf8_dfa_step_(sz_u32_t state, sz_u8_t byte) {
+    return sz_utf8_dfa_transitions_[byte] >> (state & 31u);
+}
+
+STRINGZILLA_INLINE sz_u32_t sz_utf8_dfa_is_error_(sz_u32_t state) { return !((0x4459A285u >> (state & 31u)) & 1u); }
+
+STRINGZILLA_INLINE sz_size_t sz_utf8_dfa_partial_(sz_u32_t state) {
+    return (sz_size_t)((0x92283845u >> ((state + 12u) & 31u)) & 3u);
+}
+
+/** Counts UTF-8 start bytes (non-continuation bytes) across 32 bytes via SWAR. */
+STRINGZILLA_INLINE sz_size_t sz_utf8_count_starts_32_serial_(sz_cptr_t text) {
+    sz_u64_t const w0 = sz_u64_load(text).u64;
+    sz_u64_t const w1 = sz_u64_load(text + 8).u64;
+    sz_u64_t const w2 = sz_u64_load(text + 16).u64;
+    sz_u64_t const w3 = sz_u64_load(text + 24).u64;
+    sz_u64_t const c0 = ((w0 & (~w0 << 1)) & 0x8080808080808080ull) >> 7;
+    sz_u64_t const c1 = ((w1 & (~w1 << 1)) & 0x8080808080808080ull) >> 7;
+    sz_u64_t const c2 = ((w2 & (~w2 << 1)) & 0x8080808080808080ull) >> 7;
+    sz_u64_t const c3 = ((w3 & (~w3 << 1)) & 0x8080808080808080ull) >> 7;
+    return 32u - (sz_size_t)(((c0 + c1 + c2 + c3) * 0x0101010101010101ull) >> 56);
+}
+
 /** Locate the first ill-formed byte in <tt>[text, text+length)</tt>; @c STRINGZILLA_NULL_CHAR if
  *  entirely well-formed UTF-8. */
-STRINGZILLA_CONSTEXPR sz_cptr_t sz_utf8_find_malformed(sz_cptr_t text, sz_size_t length) {
-    sz_cptr_t const end = text + length;
-    while (text < end) {
-        sz_rune_t rune;
-        sz_rune_length_t const consumed = sz_rune_decode(text, end, &rune);
-        if (consumed == sz_rune_invalid_k) return text;
-        text += consumed;
+STRINGZILLA_INLINE sz_cptr_t sz_utf8_find_malformed(sz_cptr_t text, sz_size_t length) {
+    sz_size_t index = 0;
+
+    // Fast ASCII prefix: pure-ASCII strings never touch the 1 KiB DFA lookup table.
+    while (index + 32 <= length) {
+        sz_u64_t const or_all = sz_u64_load(text + index).u64 | sz_u64_load(text + index + 8).u64 |
+                                sz_u64_load(text + index + 16).u64 | sz_u64_load(text + index + 24).u64;
+        if (or_all & 0x8080808080808080ull) goto non_ascii;
+        index += 32;
+    }
+    while (index + 8 <= length) {
+        if (sz_u64_load(text + index).u64 & 0x8080808080808080ull) goto non_ascii;
+        index += 8;
+    }
+    while (index < length) {
+        if (sz_utf8_byte_at_(text, index) & 0x80u) goto non_ascii;
+        ++index;
     }
     return STRINGZILLA_NULL_CHAR;
+
+non_ascii:;
+    sz_u32_t state = sz_utf8_dfa_accept_k;
+    for (; index + 64 <= length; index += 64) {
+        sz_u64_t const or_low = sz_u64_load(text + index).u64 | sz_u64_load(text + index + 8).u64 |
+                                sz_u64_load(text + index + 16).u64 | sz_u64_load(text + index + 24).u64;
+        sz_u64_t const or_high = sz_u64_load(text + index + 32).u64 | sz_u64_load(text + index + 40).u64 |
+                                 sz_u64_load(text + index + 48).u64 | sz_u64_load(text + index + 56).u64;
+        if ((state & 31u) == sz_utf8_dfa_accept_k && !((or_low | or_high) & 0x8080808080808080ull)) continue;
+        // Two overlapping 34-byte streams (4-byte overlap at offsets 30..33) validate 64 bytes.
+        sz_u32_t s1 = state, s2 = sz_utf8_dfa_sync_k;
+        for (sz_size_t step = 0; step < 32; step += 4) {
+            s1 = sz_utf8_dfa_step_(s1, sz_utf8_byte_at_(text, index + step));
+            s2 = sz_utf8_dfa_step_(s2, sz_utf8_byte_at_(text, index + step + 30));
+            s1 = sz_utf8_dfa_step_(s1, sz_utf8_byte_at_(text, index + step + 1));
+            s2 = sz_utf8_dfa_step_(s2, sz_utf8_byte_at_(text, index + step + 31));
+            s1 = sz_utf8_dfa_step_(s1, sz_utf8_byte_at_(text, index + step + 2));
+            s2 = sz_utf8_dfa_step_(s2, sz_utf8_byte_at_(text, index + step + 32));
+            s1 = sz_utf8_dfa_step_(s1, sz_utf8_byte_at_(text, index + step + 3));
+            s2 = sz_utf8_dfa_step_(s2, sz_utf8_byte_at_(text, index + step + 33));
+        }
+        s1 = sz_utf8_dfa_step_(s1, sz_utf8_byte_at_(text, index + 32));
+        s2 = sz_utf8_dfa_step_(s2, sz_utf8_byte_at_(text, index + 62));
+        s1 = sz_utf8_dfa_step_(s1, sz_utf8_byte_at_(text, index + 33));
+        s2 = sz_utf8_dfa_step_(s2, sz_utf8_byte_at_(text, index + 63));
+        if (sz_utf8_dfa_is_error_(s1) | sz_utf8_dfa_is_error_(s2)) break;
+        state = s2;
+    }
+    // Validate a 16..63 byte remainder with one half-split two-stream pass (4-5 byte overlap);
+    // fall through to the exact byte-by-byte loop only when malformed or shorter than 16 bytes.
+    {
+        sz_size_t const remaining = length - index;
+        if (remaining >= 16 && remaining < 64) {
+            sz_size_t const half = (remaining + 5u) >> 1;
+            sz_size_t const offset2 = remaining - half;
+            sz_u32_t s1 = state, s2 = sz_utf8_dfa_sync_k;
+            sz_size_t step = 0;
+            for (; step + 2 <= half; step += 2) {
+                s1 = sz_utf8_dfa_step_(s1, sz_utf8_byte_at_(text, index + step));
+                s2 = sz_utf8_dfa_step_(s2, sz_utf8_byte_at_(text, index + offset2 + step));
+                s1 = sz_utf8_dfa_step_(s1, sz_utf8_byte_at_(text, index + step + 1));
+                s2 = sz_utf8_dfa_step_(s2, sz_utf8_byte_at_(text, index + offset2 + step + 1));
+            }
+            if (step < half) {
+                s1 = sz_utf8_dfa_step_(s1, sz_utf8_byte_at_(text, index + step));
+                s2 = sz_utf8_dfa_step_(s2, sz_utf8_byte_at_(text, index + offset2 + step));
+            }
+            if (!sz_utf8_dfa_is_error_(s1) && (s2 & 31u) == sz_utf8_dfa_accept_k) return STRINGZILLA_NULL_CHAR;
+        }
+    }
+    for (; index < length; ++index) {
+        sz_u32_t const next = sz_utf8_dfa_step_(state, sz_utf8_byte_at_(text, index));
+        if (sz_utf8_dfa_is_error_(next)) return text + (index - sz_utf8_dfa_partial_(state));
+        state = next;
+    }
+    return (state & 31u) == sz_utf8_dfa_accept_k ? STRINGZILLA_NULL_CHAR : text + (index - sz_utf8_dfa_partial_(state));
 }
 
 #pragma endregion Rune Codec
@@ -652,20 +821,56 @@ static sz_u8_t const sz_utf8_errors_[48] = {
     0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0xE6, 0xAE, 0xBA, 0xBA, 0x01, 0x01, 0x01, 0x01, //
 };
 
-/** Validates the @p length bytes at @p text as UTF-8, counting their runes into @p runes, a word of
- *  8 ASCII bytes at a time. */
+/** Validates the @p length bytes at @p text as UTF-8, counting their runes into @p runes, using a
+ *  SWAR ASCII fast path and two-stream parallel shift-DFA for non-ASCII blocks. */
 STRINGZILLA_INLINE sz_bool_t sz_utf8_count_valid_serial_(sz_cptr_t text, sz_size_t length, sz_size_t *runes) {
-    sz_size_t counted = 0;
-    for (sz_size_t index = 0; index < length;) {
-        if (length - index >= 8 && !(sz_u64_load(text + index).u64 & 0x8080808080808080ull)) {
-            index += 8, counted += 8;
+    sz_size_t index = 0, counted = 0;
+
+    // Fast ASCII prefix: pure-ASCII strings never touch the 1 KiB DFA lookup table.
+    while (index + 32 <= length) {
+        sz_u64_t const or_all = sz_u64_load(text + index).u64 | sz_u64_load(text + index + 8).u64 |
+                                sz_u64_load(text + index + 16).u64 | sz_u64_load(text + index + 24).u64;
+        if (or_all & 0x8080808080808080ull) goto non_ascii;
+        index += 32, counted += 32;
+    }
+    while (index + 8 <= length) {
+        if (sz_u64_load(text + index).u64 & 0x8080808080808080ull) goto non_ascii;
+        index += 8, counted += 8;
+    }
+    while (index < length) {
+        if (sz_utf8_byte_at_(text, index) & 0x80u) goto non_ascii;
+        ++index, ++counted;
+    }
+    *runes = counted;
+    return sz_true_k;
+
+non_ascii:;
+    sz_u32_t state = sz_utf8_dfa_accept_k;
+    for (; index + 32 <= length; index += 32) {
+        sz_u64_t const or_all = sz_u64_load(text + index).u64 | sz_u64_load(text + index + 8).u64 |
+                                sz_u64_load(text + index + 16).u64 | sz_u64_load(text + index + 24).u64;
+        if ((state & 31u) == sz_utf8_dfa_accept_k && !(or_all & 0x8080808080808080ull)) {
+            counted += 32;
             continue;
         }
-        sz_rune_t rune;
-        sz_rune_length_t const rune_length = sz_rune_decode(text + index, text + length, &rune);
-        if (rune_length == sz_rune_invalid_k) return sz_false_k;
-        index += (sz_size_t)rune_length, ++counted;
+        sz_u32_t s1 = state, s2 = sz_utf8_dfa_sync_k;
+        for (sz_size_t step = 0; step < 18; step += 2) {
+            s1 = sz_utf8_dfa_step_(s1, sz_utf8_byte_at_(text, index + step));
+            s2 = sz_utf8_dfa_step_(s2, sz_utf8_byte_at_(text, index + step + 14));
+            s1 = sz_utf8_dfa_step_(s1, sz_utf8_byte_at_(text, index + step + 1));
+            s2 = sz_utf8_dfa_step_(s2, sz_utf8_byte_at_(text, index + step + 15));
+        }
+        if (sz_utf8_dfa_is_error_(s1) | sz_utf8_dfa_is_error_(s2)) return sz_false_k;
+        state = s2;
+        counted += sz_utf8_count_starts_32_serial_(text + index);
     }
+    // Error states are absorbing, so checking accept once after the tail catches every error.
+    for (; index < length; ++index) {
+        sz_u8_t const byte = sz_utf8_byte_at_(text, index);
+        state = sz_utf8_dfa_step_(state, byte);
+        counted += (sz_size_t)((byte & 0xC0u) != 0x80u);
+    }
+    if ((state & 31u) != sz_utf8_dfa_accept_k) return sz_false_k;
     *runes = counted;
     return sz_true_k;
 }
