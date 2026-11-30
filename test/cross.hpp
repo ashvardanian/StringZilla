@@ -4582,7 +4582,7 @@ inline void check_bm25_(substrings_tier_t const &tier, sz_substrings_engine_t *e
                                           &parameters, weights.data(), scores.data(), sizeof(sz_f32_t), nullptr),
                          sz_success_k);
             for (std::size_t index = 0; index != haystacks.size(); ++index)
-                expect_near(scores[index], expected[index], 1e-5 * max_of(1.0, std::fabs(expected[index])));
+                expect_near(scores[index], expected[index], 1e-5);
         }
     }
 }

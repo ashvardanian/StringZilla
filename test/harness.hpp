@@ -752,14 +752,17 @@ bool expect_equal(actual_type_ const &actual, wanted_type_ const &wanted,
 }
 
 /** Holds when @p actual lies within @p tolerance of @p wanted, scaled by the larger of one and
- *  either magnitude, and never for NaN; otherwise counts a failed check at the caller's line
- *  and prints both. */
+ *  either magnitude, never for NaN, and for an infinity only beside the same infinity; otherwise
+ *  counts a failed check at the caller's line and prints both. */
 template <typename actual_type_, typename wanted_type_, typename tolerance_type_>
 bool expect_near(actual_type_ const &actual, wanted_type_ const &wanted, tolerance_type_ const &tolerance,
                  std::source_location where = std::source_location::current()) {
     double const actual_value = static_cast<double>(actual), wanted_value = static_cast<double>(wanted);
     double const magnitude = max_of(max_of(1.0, std::fabs(actual_value)), std::fabs(wanted_value));
-    bool const held = std::fabs(actual_value - wanted_value) <= static_cast<double>(tolerance) * magnitude;
+    bool const held = std::isinf(wanted_value)
+                          ? actual_value == wanted_value
+                          : std::isfinite(actual_value) &&
+                                std::fabs(actual_value - wanted_value) <= static_cast<double>(tolerance) * magnitude;
     if (!held) {
         record_failed_check(where);
         fmt::println(stderr, "    expected {} within {}, got {}", wanted, tolerance, actual);

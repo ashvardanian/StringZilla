@@ -1388,10 +1388,8 @@ inline void check_bm25_against_serial_(auto const &backend, device_corpus_t &cor
                                                     device_scores.data(), sizeof(sz_f32_t), backend.runtime.stream),
                      sz_success_k);
         join_(backend.runtime, backend.runtime.stream);
-        for (std::size_t index = 0; index != haystacks.size(); ++index) {
-            double const tolerance = 1e-5 * max_of(1.0, std::fabs((double)serial_scores[index]));
-            expect_near(device_scores[index], serial_scores[index], tolerance);
-        }
+        for (std::size_t index = 0; index != haystacks.size(); ++index)
+            expect_near(device_scores[index], serial_scores[index], 1e-5);
     }
     engines.reset();
     expect_equal(engines.heap.live_allocations, 0);
