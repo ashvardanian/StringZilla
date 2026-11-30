@@ -854,12 +854,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_decrypt_sve2aes(sz_aes256_gcm_key_t co
     verdict = sz_aes256_gcm_decryptor_verify_sve2aes_(&decryptor, tag);
     sz_aes256_gcm_state_scrub_sve2aes_(&decryptor.state);
 
-    //  A caller who drops the status must still be unable to act on forged plaintext.
-    if (verdict != sz_success_k) {
-        memset(target, 0, length);
-        sz_keep_alive_(target);
-    }
-    return verdict;
+    return sz_aes256_gcm_decrypt_finish_(verdict, target, length);
 }
 
 #pragma endregion One Shot Interface

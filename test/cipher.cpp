@@ -108,6 +108,15 @@ void test_cipher_safety() {
                          sz_authentication_failed_k);
         });
     }
+    // An empty message may carry no buffer at all, and refusing its forged tag must not touch one.
+    sz_u8_t empty_tag[16];
+    expect_equal(sz_aes256_gcm_encrypt_best(&authenticated_key, nonce, STRINGZILLA_NULL, 0, STRINGZILLA_NULL, 0,
+                                            STRINGZILLA_NULL, empty_tag, capabilities, nullptr),
+                 sz_success_k);
+    empty_tag[0] ^= 0x01;
+    expect_equal(sz_aes256_gcm_decrypt_best(&authenticated_key, nonce, STRINGZILLA_NULL, 0, STRINGZILLA_NULL, 0,
+                                            STRINGZILLA_NULL, empty_tag, capabilities, nullptr),
+                 sz_authentication_failed_k);
 }
 
 /** Drives the serial-versus-dispatched differential over both cipher modes. */

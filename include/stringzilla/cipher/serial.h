@@ -451,6 +451,15 @@ STRINGZILLA_INLINE void sz_aes256_gcm_state_scrub_serial_(sz_aes256_gcm_state_t 
     sz_keep_alive_(state);
 }
 
+/** Keeps the tag verdict branch in its own symbol for constant-time checks. */
+STRINGZILLA_OUTLINED sz_status_t sz_aes256_gcm_decrypt_finish_(sz_status_t verdict, sz_ptr_t target, sz_size_t length) {
+    if (verdict != sz_success_k && length != 0) {
+        memset(target, 0, length);
+        sz_keep_alive_(target);
+    }
+    return verdict;
+}
+
 /** Prepares the payload both directions share: counter block, tag mask and empty carries. */
 STRINGZILLA_INLINE void sz_aes256_gcm_begin_serial_(sz_aes256_gcm_state_t *state, sz_aes256_gcm_key_t const *key,
                                                     sz_u8_t const nonce[sz_at_least_(12)]) {
@@ -733,12 +742,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_decrypt_serial(sz_aes256_gcm_key_t con
     verdict = sz_aes256_gcm_decryptor_verify_serial_(&decryptor, tag);
     sz_aes256_gcm_state_scrub_serial_(&decryptor.state);
 
-    // A caller who drops the status must still be unable to act on forged plaintext.
-    if (verdict != sz_success_k) {
-        memset(target, 0, length);
-        sz_keep_alive_(target);
-    }
-    return verdict;
+    return sz_aes256_gcm_decrypt_finish_(verdict, target, length);
 }
 
 #endif // STRINGZILLA_TARGET_SERIAL
