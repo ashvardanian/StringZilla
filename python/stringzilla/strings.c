@@ -663,7 +663,9 @@ static sz_cptr_t export_escaped_unquoted_to_utf8_buffer(sz_cptr_t cstr, sz_size_
     *did_fit = 1;
 
     // Validate UTF-8 first
-    if (sz_utf8_find_malformed(cstr, cstr_length) != STRINGZILLA_NULL_CHAR) {
+    sz_cptr_t malformed = STRINGZILLA_NULL_CHAR;
+    if (sz_utf8_find_malformed_best(cstr, cstr_length, &malformed, sz_cap_cpus_k, NULL) != sz_success_k ||
+        malformed != STRINGZILLA_NULL_CHAR) {
         *did_fit = -1; // Signal UTF-8 error
         return buffer_ptr;
     }
@@ -778,7 +780,10 @@ static PyObject *Strings_repr(Strings *self) {
 
         // Check if the string contains valid UTF-8
         int did_fit;
-        repr_buffer_ptr = sz_utf8_find_malformed(string.start, string.length) == STRINGZILLA_NULL_CHAR
+        sz_cptr_t malformed = STRINGZILLA_NULL_CHAR;
+        sz_status_t const utf8_status = sz_utf8_find_malformed_best(string.start, string.length, &malformed,
+                                                                    sz_cap_cpus_k, NULL);
+        repr_buffer_ptr = (utf8_status == sz_success_k && malformed == STRINGZILLA_NULL_CHAR)
                               ? export_escaped_unquoted_to_utf8_buffer(
                                     string.start, string.length, repr_buffer_ptr,
                                     repr_buffer_end - repr_buffer_ptr - non_fitting_array_tail_length, &did_fit)
@@ -811,7 +816,10 @@ static PyObject *Strings_to_unicode(Strings *self) {
         if (i != 0) total_bytes += 2; // For the preceding comma and space
 
         // Check if string is valid UTF-8 to determine format
-        if (sz_utf8_find_malformed(string.start, string.length) == STRINGZILLA_NULL_CHAR) {
+        sz_cptr_t malformed = STRINGZILLA_NULL_CHAR;
+        sz_status_t const utf8_status = sz_utf8_find_malformed_best(string.start, string.length, &malformed,
+                                                                    sz_cap_cpus_k, NULL);
+        if (utf8_status == sz_success_k && malformed == STRINGZILLA_NULL_CHAR) {
             // Valid UTF-8: format as '...' with escaped quotes
             total_bytes += 2;             // Opening and closing quotes
             total_bytes += string.length; // Base string length
@@ -860,7 +868,10 @@ static PyObject *Strings_to_unicode(Strings *self) {
         sz_string_view_t const string = sz_py_tape_string_(&self->tape, i);
         int did_fit;
         // Check if the string contains valid UTF-8 and export appropriately
-        result_ptr = sz_utf8_find_malformed(string.start, string.length) == STRINGZILLA_NULL_CHAR
+        sz_cptr_t malformed = STRINGZILLA_NULL_CHAR;
+        sz_status_t const utf8_status = sz_utf8_find_malformed_best(string.start, string.length, &malformed,
+                                                                    sz_cap_cpus_k, NULL);
+        result_ptr = (utf8_status == sz_success_k && malformed == STRINGZILLA_NULL_CHAR)
                          ? export_escaped_unquoted_to_utf8_buffer(string.start, string.length, result_ptr,
                                                                   total_bytes - (result_ptr - result_buffer), &did_fit)
                          : export_escaped_unquoted_to_binary_buffer(string.start, string.length, result_ptr,

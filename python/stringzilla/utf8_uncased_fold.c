@@ -69,9 +69,18 @@ PyObject *String_like_utf8_uncased_fold(PyObject *self, PyObject *const *args, P
     }
 
     // Validate UTF-8 input only if requested
-    if (validate && sz_utf8_find_malformed(str.start, str.length) != STRINGZILLA_NULL_CHAR) {
-        PyErr_SetString(PyExc_ValueError, "Input is not valid UTF-8");
-        return NULL;
+    if (validate) {
+        sz_cptr_t malformed = STRINGZILLA_NULL_CHAR;
+        sz_status_t const validation_status = sz_utf8_find_malformed_best(str.start, str.length, &malformed,
+                                                                          capabilities, NULL);
+        if (validation_status != sz_success_k) {
+            sz_py_raise_status(validation_status, "utf8_uncased_fold()");
+            return NULL;
+        }
+        if (malformed != STRINGZILLA_NULL_CHAR) {
+            PyErr_SetString(PyExc_ValueError, "Input is not valid UTF-8");
+            return NULL;
+        }
     }
 
     // Allocate buffer with 3x capacity for maximum expansion (e.g., some Greek characters)

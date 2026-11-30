@@ -95,8 +95,12 @@ std::size_t test_cross_arm64(environment_t const &env) {
     check("test_subdocuments_equivalence_neon",
           [&](test_context_t &context) { check_subdocuments_equivalence_(context, subdocuments_neon); });
 
-    constexpr utf8_runes_backend_t utf8_runes_neon {"neon", sz_utf8_count_neon, sz_utf8_seek_neon, sz_utf8_decode_neon,
-                                                    sz_utf8_count_strings_neon};
+    constexpr utf8_runes_backend_t utf8_runes_neon {"neon",
+                                                    sz_utf8_count_neon,
+                                                    sz_utf8_seek_neon,
+                                                    sz_utf8_decode_neon,
+                                                    sz_utf8_count_strings_neon,
+                                                    sz_utf8_find_malformed_neon};
     check("test_utf8_runes_unit_neon", [&] { check_utf8_runes_unit_(utf8_runes_neon); });
     check("test_utf8_runes_safety_neon",
           [&](test_context_t &context) { check_utf8_runes_safety_(context, utf8_runes_neon); });

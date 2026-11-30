@@ -892,6 +892,16 @@ STRINGZILLA_INLINE sz_status_t sz_utf8_count_rows_serial_(sz_strings_view_t cons
     return row == count ? sz_success_k : sz_invalid_utf8_k;
 }
 
+/** Rewind from a validated block boundary by at most 4 bytes to any straddling rune lead. */
+STRINGZILLA_INLINE sz_size_t sz_utf8_rewind_to_lead_(sz_u8_t const *text, sz_size_t block) {
+    sz_size_t back = 0;
+    while (block > 0 && back < 4) {
+        --block, ++back;
+        if ((text[block] & 0xC0u) != 0x80u) break;
+    }
+    return block;
+}
+
 #if STRINGZILLA_TARGET_SERIAL
 
 STRINGZILLA_API sz_status_t sz_utf8_count_serial(sz_cptr_t text, sz_size_t length, sz_size_t *count,
@@ -919,6 +929,13 @@ STRINGZILLA_API sz_status_t sz_utf8_count_strings_serial(sz_strings_view_t const
     }
     *malformed_index = row;
     return row == count ? sz_success_k : sz_invalid_utf8_k;
+}
+
+STRINGZILLA_API sz_status_t sz_utf8_find_malformed_serial(sz_cptr_t text, sz_size_t length, sz_cptr_t *position,
+                                                          sz_stream_t stream) {
+    sz_assert_(stream == STRINGZILLA_NULL);
+    *position = sz_utf8_find_malformed(text, length);
+    return sz_success_k;
 }
 
 STRINGZILLA_API sz_status_t sz_utf8_seek_serial(sz_cptr_t text, sz_size_t length, sz_size_t n, sz_cptr_t *position,

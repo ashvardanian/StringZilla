@@ -707,6 +707,58 @@ STRINGZILLA_API sz_status_t sz_utf8_count_strings_icelake(sz_strings_view_t cons
     return row == count ? sz_success_k : sz_invalid_utf8_k;
 }
 
+/**
+ *  @brief AVX-512 vectorized scan for the first malformed UTF-8 byte, or null when well-formed.
+ *
+ *  Processes 64 bytes per iteration with an all-ASCII fast lane and falls back to the serial
+ *  scanner from the last lead byte before any offending block or incomplete tail.
+ */
+STRINGZILLA_INLINE sz_cptr_t sz_utf8_find_malformed_icelake_(sz_cptr_t text, sz_size_t length) {
+    if (length < 64) return sz_utf8_find_malformed(text, length);
+    static sz_u8_t const iota[64] = {0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15, //
+                                     16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, //
+                                     32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, //
+                                     48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63};
+    sz_u8_t const *const text_u8 = (sz_u8_t const *)text;
+    __m512i const iota_u8x64 = _mm512_loadu_si512(iota);
+    __m512i const one_back_indices_u8x64 = _mm512_add_epi8(iota_u8x64, _mm512_set1_epi8(63));
+    __m512i const two_back_indices_u8x64 = _mm512_add_epi8(iota_u8x64, _mm512_set1_epi8(62));
+    __m512i const three_back_indices_u8x64 = _mm512_add_epi8(iota_u8x64, _mm512_set1_epi8(61));
+    __m512i previous_u8x64 = _mm512_setzero_si512();
+    int previous_ascii = 1;
+    sz_size_t block = 0;
+
+    for (; block + 64 <= length; block += 64) {
+        __m512i const text_u8x64 = _mm512_loadu_si512(text_u8 + block);
+        int const block_ascii = (_cvtmask64_u64(_mm512_movepi8_mask(text_u8x64)) == 0);
+        if (previous_ascii && block_ascii) {
+            previous_u8x64 = text_u8x64;
+            continue;
+        }
+        __m512i const errors_u8x64 = sz_utf8_errors_icelake_(
+            text_u8x64, _mm512_permutex2var_epi8(previous_u8x64, one_back_indices_u8x64, text_u8x64),
+            _mm512_permutex2var_epi8(previous_u8x64, two_back_indices_u8x64, text_u8x64),
+            _mm512_permutex2var_epi8(previous_u8x64, three_back_indices_u8x64, text_u8x64));
+        if (_cvtmask64_u64(_mm512_test_epi8_mask(errors_u8x64, errors_u8x64))) {
+            sz_size_t const start = previous_ascii ? block : sz_utf8_rewind_to_lead_(text_u8, block);
+            return sz_utf8_find_malformed((sz_cptr_t)(text_u8 + start), length - start);
+        }
+        previous_ascii = block_ascii;
+        previous_u8x64 = text_u8x64;
+    }
+
+    if (block == length && previous_ascii) return STRINGZILLA_NULL_CHAR;
+    sz_size_t const start = previous_ascii ? block : sz_utf8_rewind_to_lead_(text_u8, block);
+    return sz_utf8_find_malformed((sz_cptr_t)(text_u8 + start), length - start);
+}
+
+STRINGZILLA_API sz_status_t sz_utf8_find_malformed_icelake(sz_cptr_t text, sz_size_t length, sz_cptr_t *position,
+                                                           sz_stream_t stream) {
+    sz_assert_(stream == STRINGZILLA_NULL);
+    *position = sz_utf8_find_malformed_icelake_(text, length);
+    return sz_success_k;
+}
+
 STRINGZILLA_API sz_status_t sz_utf8_seek_icelake(sz_cptr_t text, sz_size_t length, sz_size_t n, sz_cptr_t *position,
                                                  sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);

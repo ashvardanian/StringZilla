@@ -174,8 +174,12 @@ std::size_t test_cross_x8664(environment_t const &env) {
     check("test_subdocuments_equivalence_haswell",
           [&](test_context_t &context) { check_subdocuments_equivalence_(context, subdocuments_haswell); });
 
-    constexpr utf8_runes_backend_t utf8_runes_haswell {"haswell", sz_utf8_count_haswell, sz_utf8_seek_haswell,
-                                                       sz_utf8_decode_haswell, sz_utf8_count_strings_haswell};
+    constexpr utf8_runes_backend_t utf8_runes_haswell {"haswell",
+                                                       sz_utf8_count_haswell,
+                                                       sz_utf8_seek_haswell,
+                                                       sz_utf8_decode_haswell,
+                                                       sz_utf8_count_strings_haswell,
+                                                       sz_utf8_find_malformed_haswell};
     check("test_utf8_runes_unit_haswell", [&] { check_utf8_runes_unit_(utf8_runes_haswell); });
     check("test_utf8_runes_safety_haswell",
           [&](test_context_t &context) { check_utf8_runes_safety_(context, utf8_runes_haswell); });
@@ -410,8 +414,12 @@ std::size_t test_cross_x8664(environment_t const &env) {
     check("test_subdocuments_equivalence_icelake",
           [&](test_context_t &context) { check_subdocuments_equivalence_(context, subdocuments_icelake); });
 
-    constexpr utf8_runes_backend_t utf8_runes_icelake {"icelake", sz_utf8_count_icelake, sz_utf8_seek_icelake,
-                                                       sz_utf8_decode_icelake, sz_utf8_count_strings_icelake};
+    constexpr utf8_runes_backend_t utf8_runes_icelake {"icelake",
+                                                       sz_utf8_count_icelake,
+                                                       sz_utf8_seek_icelake,
+                                                       sz_utf8_decode_icelake,
+                                                       sz_utf8_count_strings_icelake,
+                                                       sz_utf8_find_malformed_icelake};
     check("test_utf8_runes_unit_icelake", [&] { check_utf8_runes_unit_(utf8_runes_icelake); });
     check("test_utf8_runes_safety_icelake",
           [&](test_context_t &context) { check_utf8_runes_safety_(context, utf8_runes_icelake); });
