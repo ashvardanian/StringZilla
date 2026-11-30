@@ -49,6 +49,15 @@ void test_utf8_runes_unit() {
     // The count + find-nth + unpack known-answer through the dispatch points.
     check_utf8_runes_unit_(utf8_runes_dispatched);
 
+    // The rune codec reads nothing from an empty range, even with a valid byte at its end.
+    {
+        char const text[] = "a";
+        sz_rune_t rune = 0;
+        expect_equal(sz_rune_decode(text, text, &rune), sz_rune_invalid_k);
+        expect_equal(sz_rune_decode(text, text + 1, &rune), sz_rune_1byte_k);
+        expect_equal(rune, 'a');
+    }
+
     // C++ API: character counting vs byte length through the `sz::string_view_t` wrappers.
     expect_equal(sz::utf8_count(sz::string_view_t("a\xC3\x9F\xE4\xB8\xAD")), 3u); // `a` + U+00DF + U+4E2D
     expect_equal(sz::utf8_count("hello"_sv), 5);

@@ -1505,6 +1505,7 @@ STRINGZILLA_CONSTEXPR sz_bool_t sz_utf8_first_continuation_ok_(sz_u8_t lead, sz_
  *  many bytes the resulting U+FFFD consumes. */
 STRINGZILLA_CONSTEXPR sz_rune_length_t sz_rune_decode(sz_cptr_t utf8, sz_cptr_t utf8_end, sz_rune_t *rune) {
     sz_size_t const available = (sz_size_t)(utf8_end - utf8);
+    if (!available) return sz_rune_invalid_k;
     sz_u8_t const lead = sz_utf8_byte_at_(utf8, 0);
     if (lead < 0x80) {
         *rune = lead;
