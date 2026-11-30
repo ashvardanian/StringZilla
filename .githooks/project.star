@@ -1,0 +1,1589 @@
+# StringZilla's own checks, behind the settings the shared checks read.
+#
+# The library is C, CUDA tiers included: every include/stringzilla `.cuh` is C with `extern "C"` linkage.
+
+settings(
+    shared_sha256 = "4d7fcdbba5fbddfc69287c01490afadc7fc97cd37a1288f48162d4dfab45284b",
+    project_name = "StringZilla",
+    project_namespace = "ashvardanian::stringzilla",
+    project_include_prefix = "stringzilla",
+    sibling_projects = ["numkong", "usearch", "forkunion", "smashtable", "ucall", "ustore", "uform"],
+    abbreviations_refused = ["hi", "lo", "bot", "acc", "accum", "tmp", "temp", "res", "bcast", "ext", "idx", "cnt", "buf", "len", "str", "val", "obj", "elem", "iter"],
+    # Words a member access may repeat beyond the shared idioms, such as a symmetric link `rival->rival`.
+    self_repeat_words_kept = [],
+    # Words no library C or C++ name carries as a whole snake_case word; the Vocabulary table in CONTRIBUTING.md
+    # names the word that replaces each.
+    identifier_words_refused = [],
+    # Hand-over words no name carries in any language, split at camelCase too: say who owns a thing and until when.
+    ownership_words_refused = [],
+    # Names no library record member carries, trailing underscore stripped: say what it holds and when.
+    member_names_refused = [],
+    # Names the word lists above let pass: spellings of the languages and libraries called, qualified as `fu::pool_t`
+    # or ending in `*` for a prefix.
+    identifier_words_exempt = [],
+    # Name prefixes of third-party APIs the code calls, whose abbreviations are not this project's to spell out.
+    third_party_identifier_prefixes = ["vec_", "c_str"],
+    rustfmt_command = "cargo +stable fmt",
+    std_collections_baseline_paths = [],
+    # Uppercase non-cache CMake names this project publishes, and the third-party and toolchain inputs it sets.
+    cmake_published_variables = [],
+    cmake_third_party_variables = ["WASI_SDK_PREFIX", "BUILD_TYPE"],
+    codegen_macro_prefix = "",
+    # Its macro prefix, the headers that alone read the operating-system predefines, and the predefines beyond
+    # the operating systems that its identity also answers.
+    macro_prefix = "STRINGZILLA",
+    include_root = "include/stringzilla",
+    identity_headers = ["c/stringzilla/types.h"],
+    platform_predefines_refused = [],
+    # The helpers that replace `std::min` and `std::max`, which spell no name `<windows.h>` takes as a macro.
+    minmax_helpers = "min_of or max_of from types.hpp",
+    # The one header whose helpers may call the device bit intrinsics, empty where the project has no device code.
+    device_bit_helpers_path = "include/stringzilla/types.cuh",
+    # The libraries this one builds on, as an alternation of their macro prefixes, whose `_ARCH_` flags and GPU
+    # generation targets belong to their own builds.
+    library_macro_prefixes = [],
+    # What a rejected owning container or string gives way to here.
+    owning_replacements = "the caller's buffer or allocator",
+    # The short namespace alias a harness may declare, beside the full namespace and the include prefix.
+    project_namespace_alias = "sz",
+    # The test files that are harness and own stdout, as shell patterns.
+    stdout_harness_paths = ["test/harness.*", "test/main.*", "test/main_*.*"],
+    # The directories whose C and C++ sources the three gates and the nesting limit judge.
+    gated_source_directories = ["include", "src", "cpp"],
+    # The `::types` container headers, as shell patterns, which link nothing but the C ABI; empty without containers.
+    types_header_paths = ["include/stringzilla/*.hpp", "include/stringzilla/small_string.h"],
+    # Test and bench units waived to include a private header or source, each explained under CONTRIBUTING's
+    # "Private Surface Waivers"; adding one is a decision for review, so it lands with the include it waives.
+    private_surface_tests = ["test/cross.hpp", "test/parallel.cpp"],
+    # The Python test files that are scaffolding, the only ones that may skip from inside a function.
+    python_test_scaffolding_paths = ["test/conftest.py", "test/base.py", "test/utf8_helpers.py"],
+    # The GPU vendors whose `<PREFIX>_ARCH_<VENDOR>_` switches one unit may carry together, empty without GPU code.
+    gpu_vendor_switches = ["CUDA", "ROCM", "METAL"],
+
+    # Generations a kernel name ends in, `serial` among them, that no registration mixes with a `_best` export.
+    generation_suffixes = ["serial", "westmere", "goldmont", "haswell", "skylake", "icelake", "neon", "neonaes", "neonsha", "sve", "sve2", "sve2aes", "rvv", "rvvcrypto", "v128", "v128relaxed", "powervsx", "loongsonasx", "cuda", "ampere", "hopper", "blackwell", "rocm", "cdna3", "cdna4", "cdna5", "metal"],
+    # The files a `Release: vX.Y.Z` commit must carry the version in, checked site by site by commit-msg.
+    release_sites = [
+        {"kind": "equals", "path": "VERSION", "text": "{version}"},
+        {"kind": "line", "path": "Cargo.toml", "text": "version = \"{version}\""},
+        {"kind": "after", "path": "Cargo.lock", "anchor": "name = \"stringzilla\"", "text": "version = \"{version}\""},
+        {"kind": "line", "path": "package.json", "text": "  \"version\": \"{version}\","},
+        {"kind": "contains", "path": "package.json", "text": "\"@stringzilla/darwin-arm64\": \"{version}\"", "label": "package.json:@stringzilla/darwin-arm64"},
+        {"kind": "line", "path": "javascript/@stringzilla-darwin-arm64/package.json", "text": "  \"version\": \"{version}\","},
+        {"kind": "contains", "path": "package.json", "text": "\"@stringzilla/darwin-x64\": \"{version}\"", "label": "package.json:@stringzilla/darwin-x64"},
+        {"kind": "line", "path": "javascript/@stringzilla-darwin-x64/package.json", "text": "  \"version\": \"{version}\","},
+        {"kind": "contains", "path": "package.json", "text": "\"@stringzilla/linux-arm64\": \"{version}\"", "label": "package.json:@stringzilla/linux-arm64"},
+        {"kind": "line", "path": "javascript/@stringzilla-linux-arm64/package.json", "text": "  \"version\": \"{version}\","},
+        {"kind": "contains", "path": "package.json", "text": "\"@stringzilla/linux-x64\": \"{version}\"", "label": "package.json:@stringzilla/linux-x64"},
+        {"kind": "line", "path": "javascript/@stringzilla-linux-x64/package.json", "text": "  \"version\": \"{version}\","},
+        {"kind": "contains", "path": "package.json", "text": "\"@stringzilla/win32-arm64\": \"{version}\"", "label": "package.json:@stringzilla/win32-arm64"},
+        {"kind": "line", "path": "javascript/@stringzilla-win32-arm64/package.json", "text": "  \"version\": \"{version}\","},
+        {"kind": "contains", "path": "package.json", "text": "\"@stringzilla/win32-x64\": \"{version}\"", "label": "package.json:@stringzilla/win32-x64"},
+        {"kind": "line", "path": "javascript/@stringzilla-win32-x64/package.json", "text": "  \"version\": \"{version}\","},
+        {"kind": "line", "path": "StringZilla.csproj", "text": "    <Version>{version}</Version>"},
+        {"kind": "line", "path": "c/stringzilla/types.h", "text": "#define STRINGZILLA_VERSION_MAJOR {major}", "label": "c/stringzilla/types.h:MAJOR"},
+        {"kind": "line", "path": "c/stringzilla/types.h", "text": "#define STRINGZILLA_VERSION_MINOR {minor}", "label": "c/stringzilla/types.h:MINOR"},
+        {"kind": "line", "path": "c/stringzilla/types.h", "text": "#define STRINGZILLA_VERSION_PATCH {patch}", "label": "c/stringzilla/types.h:PATCH"},
+        {"kind": "contains", "path": "Package.swift", "text": "/releases/download/v{version}\""},
+        {"kind": "count", "path": "Package.swift", "pattern": "^let (apple|portable)Checksum = \"[0-9a-f]{64}\"$", "exclude": "\"0{64}\"", "count": 2, "label": "Package.swift:checksums"},
+    ],
+    # Paths no check judges: the selftest carries one violation per check by design.
+    judging_exempt = [".githooks/selftest", ".githooks/*.star"],
+)
+
+# region StringZilla Rules
+
+def _hit_texts(c, keys, scope = "file"):
+    """Each line the keys hit, once, mapped to its text in the check's view."""
+    return {hit.line: hit.text for hit in c.hits(keys, scope = scope)}
+
+def _base_name(path):
+    return path.split("/")[-1]
+
+def _guarded_source(path, body):
+    """An `example()` source: a Haswell tier, or a CUDA header defining kernels, inside its shape's guards unless it opens its own."""
+    guards = []
+    if re.match("include/stringzilla/.+/haswell\\.h$", path):
+        guards = ["STRINGZILLA_ARCH_X8664_", "STRINGZILLA_ARCH_X8664_HASWELL_", "STRINGZILLA_TARGET_HASWELL"]
+    elif path == "include/stringzilla/probe.cuh" and "__global__" in body:
+        guards = ["STRINGZILLA_ARCH_CUDA_", "STRINGZILLA_TARGET_CUDA"]
+    if guards and not re.search("(^|\n)#if STRINGZILLA_(ARCH|TARGET)_", body):
+        body = ("".join(["#if %s\n" % guard for guard in guards]) + "\n" + body.rstrip("\n") + "\n\n" +
+                "".join(["#endif // %s\n" % guard for guard in reversed(guards)]))
+    return source_file(path, body)
+
+def _capability_architectures(t):
+    """Every capability c/stringzilla/types.h detects, mapped to the architecture its target's force-off clause names.
+
+    Read from the proposed copy, else the one beside the hooks, as fixtures have none.
+    """
+    text = t.read("proposed", "c/stringzilla/types.h")
+    if text == None:
+        text = t.read("hooks", "c/stringzilla/types.h") or ""
+    architectures = {}
+    for line in text.split("\n"):
+        found = re.search(r"STRINGZILLA_TARGET_[A-Z0-9]+ && !\(?STRINGZILLA_ARCH_[A-Z0-9]+_", line)
+        if found:
+            names = re.split(r" && !\(?STRINGZILLA_ARCH_", found.group(0)[19:-1])
+            architectures[names[0].lower()] = names[1] if len(names) > 1 else ""
+    return architectures
+
+fact("capability_architectures", _capability_architectures)
+
+def _directive_condition(text):
+    text = re.sub(r"^\s*#\s*[a-z]+\s*", "", text, 1)
+    return re.sub(r" $", "", re.sub(r"\s+", " ", text), 1)
+
+check("iterator_address_not_laundered", paths = C_SOURCES, patterns = {"laundered": r"&\*"},
+      message = "{path} takes &* of an iterator; use .data(), std::to_address or a raw pointer:")
+example(rejects = "iterator_address_not_laundered", path = "include/stringzilla/probe.hpp", text = source_file("include/stringzilla/probe.hpp", r"""inline char const *probe(std::string_view text) { return &*text.begin(); }
+"""))
+example(accepts = "iterator_address_not_laundered", path = "include/stringzilla/probe.hpp", text = source_file("include/stringzilla/probe.hpp", r"""inline char const *probe(std::string_view text) { return text.data(); }
+"""))
+
+check("pointer_not_cast_through_integer", paths = C_SOURCES,
+      patterns = {"integer": r"\(\s*(sz_size_t|sz_u64_t|uintptr_t|size_t|unsigned long|long)\s*\)\s*[A-Za-z_]",
+                  "pointer": r"\)\s*\(\s*(void|[A-Za-z_][A-Za-z_0-9]*)\s*\*"},
+      message = "{path} casts a pointer through an integer; cast to the pointer type you mean, once:")
+example(rejects = "pointer_not_cast_through_integer", path = "include/stringzilla/probe.h", text = source_file("include/stringzilla/probe.h", r"""static char *probe(char const *text) { return (char *)(void *)(sz_size_t)text; }
+"""))
+example(accepts = "pointer_not_cast_through_integer", path = "include/stringzilla/probe.h", text = source_file("include/stringzilla/probe.h", r"""static char *probe(char const *text) { return (char *)text; }
+"""))
+
+def _call_result_not_indexed(c):
+    chains = []
+    for text in _hit_texts(c, "indexed", "added").values():
+        text = re.sub(r'"(\\.|[^"\\])*"', '""', text)
+        if re.search(r"\)\[", text) and not re.search(r"\(&[A-Za-z_][A-Za-z0-9_]*\)\[", text):
+            chains.append("+" + text)
+    if not chains:
+        return []
+    return [c.deny(chains, "%s indexes through a call or a cast; index the owning container, or bind a named local:" % c.path())]
+
+check("call_result_not_indexed", _call_result_not_indexed, paths = C_SOURCES, patterns = {"indexed": r"\)\["})
+example(rejects = "call_result_not_indexed", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""char probe(owner_t const &owner) { return owner.view()[0]; }
+"""))
+example(accepts = "call_result_not_indexed", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""char probe(char const (&letters)[4]) { return letters[0]; }
+"""))
+example(accepts = "call_result_not_indexed", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""char const *probe() { return "/store/text()[5]"; }
+"""))
+
+check("call_value_unwrap", paths = C_SOURCES, patterns = {"unwrap": r"\)\.value\b([^(]|$)"},
+      message = "{path} unwraps a call result with .value; bind it as auto [value, status] = call(...),\n" +
+                "            and check the status:")
+example(rejects = "call_value_unwrap", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""inline int probe(text_t text) { return parse(text).value; }
+"""))
+example(accepts = "call_value_unwrap", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""inline int probe(text_t text) { auto [value, status] = parse(text); static_assert(std::is_same_v<int, int> && std::is_integral<int>::value); return value; }
+"""))
+
+check("expected_local_binding", paths = C_SOURCES, unless = ["statement"],
+      patterns = {"binding": r"^\s*([A-Za-z_]+::)?expected<[^()]*>(\s+const)?\s+[A-Za-z_][A-Za-z0-9_]*\s*(=|\{)\s*[A-Za-z_]",
+                  "statement": r"^\s*(return|using|typedef|template)\b"},
+      message = "{path} declares an expected<…> local; bind it as auto [value, status] = call(...):")
+example(rejects = "expected_local_binding", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""    util::expected<matrix_t> made = matrix_t::make(2, 3);
+"""))
+example(rejects = "expected_local_binding", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""    expected<refine_report_t> const healed = heal_(shard_plans_);
+"""))
+example(rejects = "expected_local_binding", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""    sz::expected<text_t> joined {text_t::make("a")};
+"""))
+example(accepts = "expected_local_binding", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""    auto [matrix, status] = matrix_t::make(2, 3);
+"""))
+example(accepts = "expected_local_binding", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""expected<index_t> make(config_t const &config) noexcept;
+"""))
+example(accepts = "expected_local_binding", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""    expected<cursor_t> cursor_init(std::span<key_t const> starts = {}) const noexcept;
+"""))
+example(accepts = "expected_local_binding", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""    expected<index_t> built {};
+    expected<index_t> assigned = {};
+"""))
+example(accepts = "expected_local_binding", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""    expected<response_t> response {{}, status_t {status_code_t::would_block_k}};
+"""))
+
+check("libc_absent_from_library", unless = ["wrapped"],
+      paths = ["c/stringzilla/*.h", "include/stringzilla/*.h", "include/stringzilla/*.cuh", "include/stringzilla/*/*.h",
+               "include/stringzilla/*/*.cuh"],
+      exclude = ["c/stringzilla/types.h"],
+      patterns = {"libc": r"\b(memcmp|strlen|strcpy|strncpy|strcat|strcmp|strncmp|strchr|strrchr|strstr|strcasecmp|strncasecmp)\b",
+                  "wrapped": r"__builtin_|sz_(equal|order|hash)|alloc(ator)?->"},
+      message = "{path} calls a LibC string function; use sz_equal, sz_order or the find family, or stage through\n" +
+                "            a sz_u(128|256|512)_vec_t union's .u8s[] buffer:")
+example(rejects = "libc_absent_from_library", path = "include/stringzilla/probe.h", text = source_file("include/stringzilla/probe.h", r"""static int probe(char const *first, char const *second, sz_size_t length) { return memcmp(first, second, length); }
+"""))
+example(accepts = "libc_absent_from_library", path = "include/stringzilla/probe.h", text = source_file("include/stringzilla/probe.h", r"""/** Fills like memset, without LibC. */
+static void probe(char *target, sz_size_t length) { sz_fill(target, length, 0); }
+"""))
+
+check("iostreams_absent", paths = C_SOURCES, exclude = ["test/string.cpp"],
+      patterns = {"stream": r"#include\s*<(iostream|fstream|sstream)>|std::(cout|cerr|cin|ifstream|ofstream|fstream|stringstream|ostringstream|istringstream|endl)([^A-Za-z0-9_]|$)"},
+      message = "{path} uses iostreams; use std::fopen, std::fread, std::fwrite or std::snprintf from <cstdio>:")
+example(rejects = "iostreams_absent", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""#include <iostream>
+"""))
+example(accepts = "iostreams_absent", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""#include <cstdio>
+"""))
+example(accepts = "iostreams_absent", path = "test/string.cpp", text = source_file("test/string.cpp", r"""#include <sstream>
+"""))
+
+def _bit_scans_per_isa(c):
+    base = _base_name(c.path())
+    if base in ["westmere.h", "goldmont.h", "haswell.h", "skylake.h", "icelake.h", "neon.h"]:
+        scans = c.hit_lines(["wrapper", "builtin"])
+    elif base in ["sve.h", "sve2.h"]:
+        scans = c.hit_lines("wrapper")
+    else:
+        return []
+    scans = [number for number in scans if c.is_added(number)]
+    if not scans:
+        return []
+    return [c.deny(scans, "%s bit-scans through a portable wrapper; x86 calls _tzcnt_u32, _lzcnt_u32 or\n" % c.path() +
+                          "            _mm_popcnt_u32, SVE2 calls __clz or __builtin_popcount, NEON calls sz_u32_ctz_neon_ and kin:")]
+
+check("bit_scans_per_isa", _bit_scans_per_isa,
+      paths = ["include/stringzilla/*/*.h", "c/stringzilla/types.h"],
+      exclude = ["include/stringzilla/*/serial.h", "include/stringzilla/*/tables.h"],
+      patterns = {"wrapper": r"sz_u(32|64)_(ctz|clz|popcount)\(", "builtin": "__builtin_(ctz|clz|popcount)"})
+example(rejects = "bit_scans_per_isa", path = "include/stringzilla/probe/haswell.h", text = _guarded_source("include/stringzilla/probe/haswell.h", r"""static int probe(sz_u32_t mask_u32) { return __builtin_ctz(mask_u32); }
+"""))
+example(accepts = "bit_scans_per_isa", path = "include/stringzilla/probe/haswell.h", text = _guarded_source("include/stringzilla/probe/haswell.h", r"""static int probe(sz_u32_t mask_u32) { return _tzcnt_u32(mask_u32); }
+"""))
+
+def _bit_masks_use_helpers(c):
+    masks = c.hit_lines(["mask", "serial"] if _base_name(c.path()) in ["skylake.h", "icelake.h"] else "mask")
+    masks = [number for number in masks if c.is_added(number)]
+    if not masks:
+        return []
+    return [c.deny(masks, "%s builds a bit mask by hand; call sz_u64_mask_until_serial_, or in Skylake and Ice Lake\n" % c.path() +
+                          "            tiers sz_u64_mask_until_ and sz_u64_clamp_mask_until_:")]
+
+check("bit_masks_use_helpers", _bit_masks_use_helpers, paths = ["include/stringzilla/*/*.h"],
+      patterns = {"mask": r"\(\(sz_u(32|64)_t\)1 << [^()]+\) - 1|~\(sz_u(32|64)_t\)0 *(<<|>>)|~0ull *(<<|>>)|>> \(6[34] - ",
+                  "serial": r"sz_u64_mask_until_serial_\("})
+example(rejects = "bit_masks_use_helpers", path = "include/stringzilla/probe/serial.h", text = source_file("include/stringzilla/probe/serial.h", r"""static sz_u64_t probe(sz_size_t count) { return ((sz_u64_t)1 << count) - 1; }
+"""))
+example(rejects = "bit_masks_use_helpers", path = "include/stringzilla/probe/icelake.h", text = source_file("include/stringzilla/probe/icelake.h", r"""#if STRINGZILLA_ARCH_X8664_
+#if STRINGZILLA_ARCH_X8664_ICELAKE_
+static sz_u64_t probe(sz_size_t count) { return sz_u64_mask_until_serial_(count); }
+#endif // STRINGZILLA_ARCH_X8664_ICELAKE_
+#endif // STRINGZILLA_ARCH_X8664_
+"""))
+example(accepts = "bit_masks_use_helpers", path = "include/stringzilla/probe/serial.h", text = source_file("include/stringzilla/probe/serial.h", r"""/** The low bits, which <tt>((sz_u64_t)1 << count) - 1</tt> would spell without the guard at 64. */
+static sz_u64_t probe(sz_size_t count) { return sz_u64_mask_until_serial_(count); }
+"""))
+
+REGISTER_RAW_TYPES = r"(__m128i|__m256i|__m512i|__mmask(8|16|32|64)|uint8x16_t|v128_t|sv(uint|int|float)(8|16|32|64)_t|svbool_t|v(uint|int|float)(8|16|32|64)m[1248]_t|vbool[0-9]+_t|__vector_uchar|__vector_uint|__vector_ulonglong)"
+
+def _register_names_carry_dtype_and_width(c):
+    misnamed = []
+    code = c.lines(view = "code")
+    for index in [number - 1 for number in _hit_texts(c, "register", "added")]:
+        if c.has("exempt", index + 1):
+            continue
+        line = code[index].replace("__vector unsigned char", "__vector_uchar")
+        line = line.replace("__vector unsigned int", "__vector_uint").replace("__vector unsigned long long", "__vector_ulonglong")
+        tokens = re.split(r"\s+", line)
+        for position in range(len(tokens)):
+            token = tokens[position]
+            is_raw = re.fullmatch(REGISTER_RAW_TYPES, token) != None
+            is_union = re.fullmatch(r"sz_u(16|32|64|128|256|512)_vec_t", token) != None
+            if not is_raw and not is_union:
+                continue
+            name = tokens[position + 1] if position + 1 < len(tokens) else ""
+            if re.fullmatch(r"const,?", name):
+                name = tokens[position + 2] if position + 2 < len(tokens) else ""
+            if name == "" or "(" in name:
+                continue
+            name = re.sub(r"[=;,)*\[].*", "", re.sub(r"^\*+", "", name, 1), 1)
+            if name == "" or re.search(r"[^A-Za-z0-9_]", name):
+                continue
+            if is_raw:
+                valid = re.search(r"_[a-z]{1,2}[0-9]{1,2}(x[0-9]*|m[0-9])s?$", name) or re.search(r"_m[0-9]+$", name) or re.search(r"_b[0-9]+x?$", name)
+            else:
+                valid = re.search(r"_vec$", name) or name == "vec"
+            if not valid:
+                misnamed.append("line %d: %s %s" % (index + 1, token, name))
+    if not misnamed:
+        return []
+    return [c.deny(misnamed, "%s names a SIMD register without its dtype and width, <role>_u8x16, _u8x, _u8m1,\n" % c.path() +
+                             "            _m64 or _b8, or a sz_u*_vec_t union without _vec; grandfather a line with // sz-nolint: naming:")]
+
+check("register_names_carry_dtype_and_width", _register_names_carry_dtype_and_width, view = "raw",
+      paths = ["include/stringzilla/*/*.h", "c/stringzilla/types.h"],
+      exclude = ["include/stringzilla/*/serial.h", "include/stringzilla/*/tables.h"],
+      patterns = {"register": REGISTER_RAW_TYPES[1:-1] + r"|sz_u(16|32|64|128|256|512)_vec_t|__vector unsigned (char|int|long long)",
+                  "exempt": "sz-nolint: naming"}, unless = ["exempt"])
+example(rejects = "register_names_carry_dtype_and_width", path = "include/stringzilla/probe/haswell.h", text = _guarded_source("include/stringzilla/probe/haswell.h", r"""static void probe(void) {
+    __m256i text = _mm256_setzero_si256();
+}
+"""))
+example(accepts = "register_names_carry_dtype_and_width", path = "include/stringzilla/probe/haswell.h", text = _guarded_source("include/stringzilla/probe/haswell.h", r"""static void probe(void) {
+    __m256i text_u8x32 = _mm256_setzero_si256();
+    sz_u256_vec_t text_vec;
+    __m256i legacy = _mm256_setzero_si256(); // sz-nolint: naming
+}
+"""))
+
+BACKEND_NAMES = ["serial", "westmere", "goldmont", "haswell", "skylake", "icelake", "neon", "neonaes", "neonsha", "sve", "sve2",
+                 "sve2aes", "simt", "metal", "ampere", "blackwell", "rocm", "cdna3", "cdna4", "cdna5", "loongsonasx", "powervsx",
+                 "rvv", "rvvcrypto", "v128", "v128relaxed"]
+
+check("copydoc_absent_in_backends", paths = ["include/stringzilla/*/%s.*" % name for name in BACKEND_NAMES], view = "raw",
+      patterns = {"copydoc": "@copydoc"},
+      message = "{path} repeats @copydoc in a backend; the family header already documents the declaration:")
+example(rejects = "copydoc_absent_in_backends", path = "include/stringzilla/probe/haswell.h", text = _guarded_source("include/stringzilla/probe/haswell.h", r"""/** @copydoc sz_probe */
+STRINGZILLA_API void sz_probe_haswell(void);
+"""))
+example(accepts = "copydoc_absent_in_backends", path = "c/stringzilla/probe.h", text = source_file("c/stringzilla/probe.h", r"""/** @copydoc sz_probe */
+STRINGZILLA_API void sz_probe_haswell(void);
+"""))
+
+CUDA_HEADERS = ["include/stringzilla/*.cuh", "include/stringzilla/*/*.cuh"]
+
+check("cuda_headers_stay_c", paths = CUDA_HEADERS, unless = ["extern"],
+      patterns = {"construct": r"(^|[^A-Za-z0-9_])(template\s*<|class\s+[A-Za-z_]|namespace\s|auto\s+[A-Za-z_*&]|nullptr|new\s+[A-Za-z_]|" +
+                               r"delete\s|std::|constexpr\s|noexcept|public:|private:|protected:|operator\s*[^(])|<<<",
+                  "extern": r'extern\s+"C"'},
+      message = "{path} adds C++, but include/stringzilla .cuh tiers are C with `extern \"C\"` linkage;\n" +
+                "            write C, and launch with cudaLaunchKernel and an explicit dim3 instead of <<< >>>:")
+example(rejects = "cuda_headers_stay_c", path = "include/stringzilla/probe.cuh", text = _guarded_source("include/stringzilla/probe.cuh", r"""template <typename type_> struct probe;
+"""))
+example(accepts = "cuda_headers_stay_c", path = "include/stringzilla/probe.cuh", text = _guarded_source("include/stringzilla/probe.cuh", r"""/* No template <typename> or std:: here, and no nullptr either. */
+extern "C" void sz_probe_cuda(void);
+"""))
+
+check("launches_report_status", paths = ["src/*.cu", "src/*.hip"], patterns = {"launch": "<<<"},
+      message = "{path} launches with <<< >>>, which loses the launch status; call the vendor's launch API:")
+example(rejects = "launches_report_status", path = "src/capabilities/probe.cu", text = source_file("src/capabilities/probe.cu", r"""void probe(void) { sz_probe_simt_kernel_<<<1, 32>>>(); }
+"""))
+example(accepts = "launches_report_status", path = "src/capabilities/probe.cu", text = source_file("src/capabilities/probe.cu", r"""/* Never <<< >>>, which drops the status. */
+void probe(void) { cudaLaunchKernel(kernel, grid, block, arguments, 0, stream); }
+"""))
+
+def _kernels_bounded_by_named_widths(c):
+    if not c.added() or not c.hit_lines("global"):
+        return []
+    unbounded = []
+    start = 0
+    touched = False
+    declaration = ""
+    for index, line in enumerate(c.lines(view = "code")):
+        number = index + 1
+        if c.has("global", number):
+            start = number
+            touched = False
+            declaration = ""
+        if not start:
+            continue
+        touched = touched or c.is_added(number)
+        declaration = declaration + " " + line
+        if not re.search(r"[{;]", line):
+            continue
+        declaration = re.sub(r"[\s\\]+", " ", declaration)
+        if touched and not re.search(r"__launch_bounds__\( *[a-z][a-z0-9_#]*_k *(, *([a-z][a-z0-9_#]*_k|[0-9]+) *)?\)", declaration):
+            unbounded.append("%d:%s" % (start, declaration[:160]))
+        start = 0
+    if not unbounded:
+        return []
+    return [c.deny(unbounded, "%s declares a kernel without a named launch width; write\n" % c.path() +
+                              "            `static __global__ void __launch_bounds__(<family>_threads_<tier>_k)`, the constant its launch passes:")]
+
+check("kernels_bounded_by_named_widths", _kernels_bounded_by_named_widths, paths = CUDA_HEADERS + ["src/*.cu", "src/*.hip"],
+      when = "always", patterns = {"global": r"(^|[^A-Za-z0-9_])__global__([^A-Za-z0-9_]|$)"})
+example(rejects = "kernels_bounded_by_named_widths", path = "include/stringzilla/probe.cuh", text = _guarded_source("include/stringzilla/probe.cuh", r"""static __global__ void sz_probe_simt_kernel_(sz_size_t count) {}
+"""))
+example(rejects = "kernels_bounded_by_named_widths", path = "include/stringzilla/probe.cuh", text = _guarded_source("include/stringzilla/probe.cuh", r"""static __global__ void __launch_bounds__(256) sz_probe_simt_kernel_(sz_size_t count) {}
+"""))
+example(rejects = "kernels_bounded_by_named_widths", path = "include/stringzilla/probe.cuh", text = _guarded_source("include/stringzilla/probe.cuh", r"""static __global__ void __launch_bounds__(sz_probe_warps_k * 32) sz_probe_simt_kernel_(sz_size_t count) {}
+"""))
+example(accepts = "kernels_bounded_by_named_widths", path = "include/stringzilla/probe.cuh", text = _guarded_source("include/stringzilla/probe.cuh", r"""static __global__ void __launch_bounds__(sz_probe_threads_simt_k) sz_probe_simt_kernel_(sz_size_t count) {}
+/* Every __global__ here declares its width. */
+static __global__ void __launch_bounds__(sz_probe_threads_simt_k, sz_probe_blocks_cuda_k)
+    sz_probe_resident_cuda_kernel_(sz_size_t count) {}
+static __global__ void __launch_bounds__(sz_probe_threads_simt_k, 1) sz_probe_single_cuda_kernel_(void) {}
+static __global__
+__launch_bounds__(sz_probe_threads_simt_k,
+                  sz_probe_blocks_cuda_k) void sz_probe_wrapped_cuda_kernel_(sz_size_t count) {}
+"""))
+
+def _vendor_tested_only_in_kernels(c):
+    tests = ["%d:%s" % (number, text) for number, text in _hit_texts(c, "vendor", "added").items()]
+    if not tests:
+        return []
+    if c.path().startswith("test/") or c.path().startswith("bench/"):
+        return [c.deny(tests, "%s tests the GPU compiler in harness code; use STRINGZILLA_ARCH_CUDA_ or STRINGZILLA_ARCH_ROCM_:" % c.path())]
+    return [c.deny(tests, "%s tests the GPU compiler; open with STRINGZILLA_ARCH_CUDA_ or STRINGZILLA_ARCH_ROCM_:" % c.path())]
+
+check("vendor_tested_only_in_kernels", _vendor_tested_only_in_kernels,
+      paths = ["c/stringzilla/*.h", "include/stringzilla/*.h", "include/stringzilla/*/*.h", "include/stringzilla/*.cuh",
+               "include/stringzilla/*/*.cuh", "src/*.c", "src/*.h", "src/*.cu", "src/*.hip",
+               "test/*.h", "test/*.hpp", "test/*.cpp", "test/*.cu", "test/*.cuh", "test/*.hip",
+               "bench/*.h", "bench/*.hpp", "bench/*.cpp", "bench/*.cu", "bench/*.cuh", "bench/*.hip"],
+      exclude = ["c/stringzilla/types.h"], patterns = {"vendor": "__CUDACC__|__HIPCC__|__HIP__|__HIP_DEVICE_COMPILE__"})
+example(rejects = "vendor_tested_only_in_kernels", path = "include/stringzilla/probe/cuda.cuh", text = source_file("include/stringzilla/probe/cuda.cuh", r"""#if STRINGZILLA_ARCH_CUDA_
+#if defined(__HIP__)
+void probe(void) { hipFree(0); }
+#endif
+#endif // STRINGZILLA_ARCH_CUDA_
+"""))
+example(rejects = "vendor_tested_only_in_kernels", path = "include/stringzilla/rocm.cuh", text = source_file("include/stringzilla/rocm.cuh", r"""#if STRINGZILLA_ARCH_ROCM_
+#if STRINGZILLA_TARGET_ROCM && defined(__HIP__)
+void probe(void) { hipFree(0); }
+#endif // STRINGZILLA_TARGET_ROCM && defined(__HIP__)
+#endif // STRINGZILLA_ARCH_ROCM_
+"""))
+example(rejects = "vendor_tested_only_in_kernels", path = "include/stringzilla/probe/simt.cuh", text = source_file("include/stringzilla/probe/simt.cuh", r"""#if defined(__HIP__)
+void probe(void) { __builtin_amdgcn_s_barrier(); }
+#endif
+"""))
+example(accepts = "vendor_tested_only_in_kernels", path = "include/stringzilla/probe/blackwell.cuh", text = source_file("include/stringzilla/probe/blackwell.cuh", r"""#if STRINGZILLA_ARCH_CUDA_
+#if STRINGZILLA_ARCH_CUDA_BLACKWELL_
+#if STRINGZILLA_TARGET_BLACKWELL
+void probe(void) { __nanosleep(64); }
+#endif // STRINGZILLA_TARGET_BLACKWELL
+#endif // STRINGZILLA_ARCH_CUDA_BLACKWELL_
+#endif // STRINGZILLA_ARCH_CUDA_
+"""))
+example(rejects = "vendor_tested_only_in_kernels", path = "bench/probe.cpp", text = source_file("bench/probe.cpp", r"""#if defined(__CUDACC__)
+int probe();
+#endif
+"""))
+example(rejects = "vendor_tested_only_in_kernels", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""#if defined(__HIPCC__) || defined(__HIP__)
+int probe();
+#endif
+"""))
+example(rejects = "vendor_tested_only_in_kernels", path = "bench/cuda.cuh", text = source_file("bench/cuda.cuh", r"""namespace @project_namespace@::bench {
+#if defined(__CUDACC__)
+int probe();
+#endif
+}
+"""))
+example(accepts = "vendor_tested_only_in_kernels", path = "bench/probe.cpp", text = source_file("bench/probe.cpp", r"""#if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
+int probe();
+#endif
+"""))
+
+check("generations_split_into_tiers", paths = CUDA_HEADERS,
+      patterns = {"generation": r"__CUDA_ARCH(_FAMILY_SPECIFIC|_SPECIFIC|_LIST)?__|(^|[^A-Za-z0-9_])__trap\s*\("},
+      message = "{path} tests the compute capability in a GPU header; move the instruction into its tier's header\n" +
+                "            and unit, like levenshtein/blackwell.cuh and src/capabilities/blackwell.cu:")
+example(rejects = "generations_split_into_tiers", path = "include/stringzilla/probe/simt.cuh", text = source_file("include/stringzilla/probe/simt.cuh", r"""#if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
+void probe(void) { __nanosleep(64); }
+#endif
+#endif // STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
+"""))
+
+GPU_DECLARATION = r"^(STRINGZILLA_[A-Z_]+|static|inline)\s[^(=;]*[^A-Za-z0-9_]sz_[a-z0-9_]+\s*\("
+
+def _gpu_entry_points_under_targets(c):
+    if not c.added() or not c.hit_lines("declaration"):
+        return []
+    architectures = c.fact("capability_architectures")
+    gpu_capabilities = "|".join([name for name in architectures if architectures[name] in ["CUDA", "ROCM", "METAL"]])
+    lines = c.lines(view = "code")
+    guard = {}
+    depth = 0
+    following = 0
+    misguarded = []
+    for index in range(len(lines)):
+        if index < following:
+            continue
+        number = index + 1
+        text = lines[index]
+        following = index + 1
+        for _ in range(len(lines)):
+            if following >= len(lines) or not re.search(r"^\s*#.*\\\s*$", text):
+                break
+            text = re.sub(r"\\\s*$", " ", text, 1) + lines[following]
+            following += 1
+        if re.search(r"^\s*#\s*if", text):
+            depth += 1
+            guard[depth] = _directive_condition(text)
+            continue
+        if re.search(r"^\s*#\s*el(if|se)", text):
+            guard[depth] = "#else of " + guard.get(depth, "")
+            continue
+        if re.search(r"^\s*#\s*endif", text):
+            depth -= 1
+            continue
+        if depth <= 0 or re.search(r"^STRINGZILLA_DEVICE\s", text):
+            continue
+        found = re.search(GPU_DECLARATION, text)
+        if not found:
+            continue
+        name = re.sub(r".*[^a-z0-9_]", "", re.sub(r"\s*\($", "", found.group(0), 1), 1)
+        if re.search("allocator|memory_|stream_|sequence_realloc|count_devices|capabilities_", name):
+            continue
+        innermost = ""
+        for level in range(depth, 0, -1):
+            if re.search("STRINGZILLA_(TARGET|ARCH)_", guard.get(level, "")):
+                innermost = guard[level]
+                break
+        if re.search("_(" + gpu_capabilities + ")$", name) and re.search("STRINGZILLA_ARCH_(CUDA|ROCM|METAL)_", innermost):
+            misguarded.append("line %d: kernel %s under %s" % (number, name, innermost))
+    if not misguarded:
+        return []
+    return [c.deny(misguarded, "%s guards a GPU kernel by its vendor; put it under #if STRINGZILLA_TARGET_<CAPABILITY>, inside the\n" % c.path() +
+                               "            vendor's guard:")]
+
+check("gpu_entry_points_under_targets", _gpu_entry_points_under_targets, when = "always",
+      paths = ["c/stringzilla/*.h", "include/stringzilla/*.h", "include/stringzilla/*.cuh", "include/stringzilla/*/*.cuh",
+               "include/stringzilla/*/metal.h"],
+      patterns = {"declaration": GPU_DECLARATION})
+example(rejects = "gpu_entry_points_under_targets", path = "include/stringzilla/cuda.cuh", text = source_file("include/stringzilla/cuda.cuh", r"""#if STRINGZILLA_ARCH_CUDA_
+STRINGZILLA_API sz_status_t sz_probe_cuda(sz_stream_t stream) { return sz_success_k; }
+#endif // STRINGZILLA_ARCH_CUDA_
+"""))
+example(rejects = "gpu_entry_points_under_targets", path = "include/stringzilla/metal.h", text = source_file("include/stringzilla/metal.h", r"""#if STRINGZILLA_ARCH_METAL_
+STRINGZILLA_API sz_status_t sz_probe_metal(sz_stream_t stream) { return sz_success_k; }
+#endif // STRINGZILLA_ARCH_METAL_
+"""))
+example(accepts = "gpu_entry_points_under_targets", path = "include/stringzilla/cuda.cuh", text = source_file("include/stringzilla/cuda.cuh", r"""#if STRINGZILLA_ARCH_CUDA_
+STRINGZILLA_INLINE sz_status_t sz_stream_probe_cuda(sz_stream_t stream) { return sz_success_k; }
+#if STRINGZILLA_TARGET_CUDA
+STRINGZILLA_API sz_status_t sz_probe_cuda(sz_stream_t stream) { return sz_success_k; }
+#endif // STRINGZILLA_TARGET_CUDA
+#endif // STRINGZILLA_ARCH_CUDA_
+"""))
+
+def _warp_reductions_through_ptx(c):
+    reductions = ["%d:%s" % (number, text) for number, text in _hit_texts(c, "reduction").items()]
+    if not c.added() or not reductions:
+        return []
+    return [c.deny(reductions, "%s reduces across a warp with a CUDA 8.0 intrinsic; spell it as redux.sync in inline PTX:" % c.path())]
+
+check("warp_reductions_through_ptx", _warp_reductions_through_ptx, paths = CUDA_HEADERS, when = "always",
+      patterns = {"reduction": r"(^|[^A-Za-z0-9_])__reduce_[a-z]+_sync\s*\("})
+example(rejects = "warp_reductions_through_ptx", path = "include/stringzilla/probe/cuda.cuh", text = source_file("include/stringzilla/probe/cuda.cuh", r"""#if STRINGZILLA_ARCH_CUDA_
+STRINGZILLA_DEVICE sz_u32_t sz_probe_cuda_(sz_u32_t value) { return __reduce_add_sync(0xFFFFFFFFu, value); }
+#endif // STRINGZILLA_ARCH_CUDA_
+"""))
+example(accepts = "warp_reductions_through_ptx", path = "include/stringzilla/probe/cuda.cuh", text = source_file("include/stringzilla/probe/cuda.cuh", r"""/* Spelled in PTX, never __reduce_add_sync(mask, value). */
+#if STRINGZILLA_ARCH_CUDA_
+STRINGZILLA_DEVICE sz_u32_t sz_probe_cuda_(sz_u32_t value) {
+    sz_u32_t sum;
+    asm volatile("redux.sync.add.u32 %0, %1, 0xFFFFFFFF;" : "=r"(sum) : "r"(value));
+    return sum;
+}
+#endif // STRINGZILLA_ARCH_CUDA_
+"""))
+
+GPU_SERVICE = r"sz_(allocator_init_[a-z]+|stream_(init|free|synchronize)|count_devices|capabilities_detected)_(cuda|rocm|metal)\s*\("
+
+def _gpu_services_under_architectures(c):
+    guard = {}
+    guard_line = {}
+    depth = 0
+    misguarded = []
+    for number, line in _hit_texts(c, ["if", "elif", "endif", "service"]).items():
+        if c.has("if", number):
+            depth += 1
+            guard[depth] = line
+            guard_line[depth] = number
+            continue
+        if c.has("elif", number):
+            guard[depth] = line
+            guard_line[depth] = number
+            continue
+        if c.has("endif", number):
+            depth -= 1
+            continue
+        if depth <= 0 or not "STRINGZILLA_TARGET_" in guard.get(depth, ""):
+            continue
+        if not (re.search(r"^(STRINGZILLA_[A-Z_]+|static|inline)\s", line) or re.search(r"^\s*case\s", line)):
+            continue
+        found = re.search(GPU_SERVICE, line)
+        if found and (c.is_added(number) or c.is_added(guard_line.get(depth, 0))):
+            misguarded.append("line %d: %s under %s" % (number, found.group(0)[:-1], guard[depth]))
+    if not misguarded:
+        return []
+    return [c.deny(misguarded, "%s guards a GPU runtime service by a capability; open #if STRINGZILLA_ARCH_<VENDOR>_ instead:" % c.path())]
+
+check("gpu_services_under_architectures", _gpu_services_under_architectures,
+      paths = ["c/stringzilla/*.h", "include/stringzilla/*.h", "include/stringzilla/*.cuh", "include/stringzilla/*/*.cuh",
+               "include/stringzilla/*/metal.h", "src/*.c", "src/dispatch/*.c"],
+      patterns = {"if": r"^\s*#\s*if", "elif": r"^\s*#\s*elif", "endif": r"^\s*#\s*endif", "service": GPU_SERVICE}, unless = ["endif"])
+example(rejects = "gpu_services_under_architectures", path = "include/stringzilla/probe.h", text = source_file("include/stringzilla/probe.h", r"""#if STRINGZILLA_TARGET_ROCM
+STRINGZILLA_API sz_status_t sz_stream_synchronize_rocm(sz_stream_t stream);
+#endif
+"""))
+example(rejects = "gpu_services_under_architectures", path = "src/dispatch/probe.c", text = source_file("src/dispatch/probe.c", r"""STRINGZILLA_API sz_status_t sz_probe_best(sz_capability_t capabilities, sz_stream_t stream) {
+    switch (sz_capability_group_of_(capabilities)) {
+#if STRINGZILLA_TARGET_METAL
+    case sz_capability_group_metal_k: return sz_stream_synchronize_metal(stream);
+#endif
+    default: return sz_missing_gpu_k;
+    }
+}
+"""))
+example(accepts = "gpu_services_under_architectures", path = "include/stringzilla/metal.h", text = source_file("include/stringzilla/metal.h", r"""#if STRINGZILLA_ARCH_METAL_
+STRINGZILLA_API sz_status_t sz_stream_synchronize_metal(sz_stream_t stream);
+#if STRINGZILLA_TARGET_METAL
+STRINGZILLA_API sz_status_t sz_probe_metal(sz_stream_t stream) { return sz_success_k; }
+#endif // STRINGZILLA_TARGET_METAL
+#endif // STRINGZILLA_ARCH_METAL_
+"""))
+
+check("binding_exports_absent", paths = ["python/*.c", "python/*/*.c", "javascript/*.c"], patterns = {"exported": r"^\s*STRINGZILLA_API\s"},
+      message = "{path} exports a binding-internal definition; drop the macro, the module exports only its init:")
+example(rejects = "binding_exports_absent", path = "python/probe.c", text = source_file("python/probe.c", r"""STRINGZILLA_API void probe(void) {}
+"""))
+example(accepts = "binding_exports_absent", path = "python/probe.c", text = source_file("python/probe.c", r"""void probe(void) {}
+"""))
+
+check("coverage_verify_pinned", view = "raw", unless = ["pinned"],
+      paths = ["test/*.c", "test/*.h", "test/*.cpp", "test/*.hpp", "test/*.cu", "test/*.cuh", "test/*.hip"],
+      patterns = {"coverage": r"verify\(\s*(saw|seen|observed)_", "pinned": "sz-nolint: coverage"},
+      message = "{path} asserts coverage over a randomized sweep; walk the pool, or pin it with // sz-nolint: coverage:")
+example(rejects = "coverage_verify_pinned", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""void probe(void) {
+    verify(saw_empty);
+}
+"""))
+example(accepts = "coverage_verify_pinned", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""void probe(void) {
+    verify(saw_empty); // sz-nolint: coverage
+}
+"""))
+
+check("cuda_memory_through_scaffolding", paths = ["test/*.cu", "test/*.cuh", "bench/*.cu", "bench/*.cuh"], unless = ["primer"],
+      patterns = {"memory": r"(^|[^A-Za-z0-9_])cuda(Malloc|MallocHost|MallocManaged|HostAlloc|Free|FreeHost|Memcpy|MemcpyAsync)\s*\(",
+                  "primer": r"cudaFree\s*\(\s*(0|NULL|nullptr)\s*\)"},
+      message = "{path} manages CUDA memory by hand; use unified_vector, device_vector, pinned_vector or\n" +
+                "            unified_memory_allocator() from the harness.hpp beside it:")
+example(rejects = "cuda_memory_through_scaffolding", path = "test/probe.cu", text = source_file("test/probe.cu", r"""void probe(void **pointer) { cudaMalloc(pointer, 64); }
+"""))
+example(accepts = "cuda_memory_through_scaffolding", path = "test/probe.cu", text = source_file("test/probe.cu", r"""void probe(void) { cudaFree(0); }
+"""))
+
+CPP_HARNESS_SOURCES = ["test/*.cpp", "test/*.hpp", "test/*.cu", "test/*.cuh", "test/*.hip", "bench/*.cpp", "bench/*.hpp",
+                       "bench/*.cu", "bench/*.cuh", "bench/*.hip"]
+
+check("test_destructors_own_nothing", paths = CPP_HARNESS_SOURCES,
+      patterns = {"releasing": r"~[A-Za-z_][A-Za-z0-9_]*\s*\(\)[^;]*\{.*(cudaFree|cuMemFree|\sdelete|::free|\sfree)\s*[\(\[]"},
+      message = "{path} releases memory in a destructor; hold the storage in a container with its own copy control:")
+example(rejects = "test_destructors_own_nothing", path = "bench/probe.cpp", text = source_file("bench/probe.cpp", r"""struct probe_t {
+    char *buffer;
+    ~probe_t() { std::free(buffer); }
+};
+"""))
+example(accepts = "test_destructors_own_nothing", path = "bench/probe.cpp", text = source_file("bench/probe.cpp", r"""struct probe_t {
+    ~probe_t() { fmt::println("done"); }
+};
+"""))
+
+check("cpp_scaffolding_in_one_header", paths = CPP_HARNESS_SOURCES, exclude = ["test/harness.hpp", "bench/harness.hpp"],
+      patterns = {"redefined": r"using\s+(unified|pinned|device)_vector\s*=|using\s+unified_strings_t\s*=|" +
+                               r"(unified|pinned|device)_alloc<[^>]*>\s*\{\s*\}\s*\.\s*(allocate|deallocate)"},
+      message = "{path} redefines scaffolding its harness.hpp owns; extend that header instead:")
+example(rejects = "cpp_scaffolding_in_one_header", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""template <typename value_type_> using unified_vector = std::vector<value_type_>;
+"""))
+example(accepts = "cpp_scaffolding_in_one_header", path = "test/harness.hpp", text = source_file("test/harness.hpp", r"""namespace ashvardanian::stringzilla::test {
+template <typename value_type_> using unified_vector = std::vector<value_type_>;
+} // namespace ashvardanian::stringzilla::test
+"""))
+example(accepts = "cpp_scaffolding_in_one_header", path = "bench/harness.hpp", text = source_file("bench/harness.hpp", r"""namespace ashvardanian::stringzilla::bench {
+template <typename value_type_> using unified_vector = std::vector<value_type_>;
+} // namespace ashvardanian::stringzilla::bench
+"""))
+
+check("python_scaffolding_in_helpers", paths = ["test/*.py"], exclude = ["test/base.py", "test/utf8_helpers.py", "test/conftest.py"], view = "raw",
+      patterns = {"redefined": r"^(def (vector_width_bracketing_strings|malformed_utf8_corpus|boundary_strings|differential_bodies|" +
+                               r"get_random_string|is_equal_strings|seed_random_generators|scale_iterations|unaligned_views|" +
+                               r"run_across_backends|assert_backends_agree|run_across_engines|assert_engines_agree|" +
+                               r"device_scope_and_capabilities|generate_string_batches|capability_sweep|forced_capabilities)\(|" +
+                               r"(SEED_VALUES|ITERATIONS_MULTIPLIER)\s*=)"},
+      message = "{path} redefines shared test scaffolding; import it from test/base.py:")
+example(rejects = "python_scaffolding_in_helpers", path = "test/probe.py", text = source_file("test/probe.py", r"""
+def scale_iterations(count):
+    return count
+"""))
+example(accepts = "python_scaffolding_in_helpers", path = "test/base.py", text = source_file("test/base.py", r"""
+def scale_iterations(count):
+    return count
+"""))
+
+check("seed_values_parametrized", paths = ["test/*.py"], view = "raw", patterns = {"literal": r"parametrize\(.*\"seed_value\".*,\s*\["},
+      message = "{path} parametrizes seed_value over a literal list; use base.SEED_VALUES:")
+example(rejects = "seed_values_parametrized", path = "test/probe.py", text = source_file("test/probe.py", r"""import pytest
+
+
+@pytest.mark.parametrize("seed_value", [42, 0])
+def test_probe(seed_value):
+    pass
+"""))
+
+check("fuzz_loops_scaled", paths = ["test/*.py"], view = "raw", patterns = {"frozen": r"for _ in range\([0-9]"},
+      message = "{path} freezes a fuzz-loop count; write for _ in range(scale_iterations(N)):")
+example(rejects = "fuzz_loops_scaled", path = "test/probe.py", text = source_file("test/probe.py", r"""
+def test_probe():
+    for _ in range(100):
+        pass
+"""))
+example(accepts = "fuzz_loops_scaled", path = "test/probe.py", text = source_file("test/probe.py", r"""import pytest
+from base import SEED_VALUES, scale_iterations
+
+
+@pytest.mark.parametrize("seed_value", SEED_VALUES)
+def test_probe(seed_value):
+    for _ in range(scale_iterations(100)):
+        pass
+"""))
+
+check("full_prefix", exclude = ["CHANGELOG*"], view = "raw", patterns = {"shortened": r"(^|[^A-Za-z0-9_]|-D)SZ_[A-Z0-9]"},
+      message = "{path} spells an all-caps name with SZ_; write STRINGZILLA_ in full:")
+example(rejects = "full_prefix", path = "include/stringzilla/probe.h", text = source_file("include/stringzilla/probe.h", r"""static int probe(void) { return SZ_DEBUG; }
+"""))
+example(accepts = "full_prefix", path = "include/stringzilla/probe.h", text = source_file("include/stringzilla/probe.h", r"""static int probe(void) { return STRINGZILLA_DEBUG + sz_probe_(); }
+"""))
+
+check("include_guards_internal", paths = C_SOURCES, patterns = {"guard": r"^#\s*(ifndef|define)\s+STRINGZILLA_[A-Z0-9_]*_(H|HPP|CUH)(\s|$)"},
+      message = "{path} names an include guard without its trailing _; write STRINGZILLA_<PATH>_H_:")
+example(rejects = "include_guards_internal", path = "include/stringzilla/probe.h", text = source_file("include/stringzilla/probe.h", r"""#ifndef STRINGZILLA_PROBE_H
+#define STRINGZILLA_PROBE_H
+#endif // STRINGZILLA_PROBE_H
+"""))
+example(accepts = "include_guards_internal", path = "include/stringzilla/probe.h", text = source_file("include/stringzilla/probe.h", r"""#ifndef STRINGZILLA_PROBE_H_
+#define STRINGZILLA_PROBE_H_
+#endif // STRINGZILLA_PROBE_H_
+"""))
+
+def _ceiling_divisions_use_helpers(c):
+    ceilings = []
+    helper = False
+    for number, line in _hit_texts(c, ["helper", "closer", "ceiling"]).items():
+        if c.has("helper", number):
+            helper = True
+            continue
+        if helper:
+            if c.has("closer", number):
+                helper = False
+            continue
+        if c.is_added(number) and c.has("ceiling", number):
+            ceilings.append("line %d: %s" % (number, line))
+    if not ceilings:
+        return []
+    return [c.deny(ceilings, "%s hand-rolls a ceiling division; write sz_size_divide_round_up(value, divisor) in C,\n" % c.path() +
+                             "            divide_round_up(value, divisor) in C++, or sz_size_divide_round_up_metal_(value, divisor) in Metal:")]
+
+check("ceiling_divisions_use_helpers", _ceiling_divisions_use_helpers, paths = C_SOURCES, unless = ["helper", "closer"],
+      patterns = {"helper": r"^(STRINGZILLA_CONSTEXPR|constexpr)[^(]*\s(sz_[a-z0-9]+_)?divide_round_up(_[a-z0-9]+)?_?\(", "closer": "^}",
+                  "ceiling": r"\(([^()]|\([^()]*\))+\+([^()]|\([^()]*\))+-\s*1[uUlL]*\s*\)\s*/"})
+example(rejects = "ceiling_divisions_use_helpers", path = "include/stringzilla/probe.h", text = source_file("include/stringzilla/probe.h", r"""static sz_size_t probe(sz_size_t count) { return (count + 16 - 1) / 16; }
+"""))
+example(rejects = "ceiling_divisions_use_helpers", path = "include/stringzilla/probe.cuh", text = _guarded_source("include/stringzilla/probe.cuh", r"""static sz_u32_t probe(sz_u32_t count, sz_u32_t first) { return (count + (count - first) - 1u) / (count - first); }
+"""))
+example(accepts = "ceiling_divisions_use_helpers", path = "include/stringzilla/probe.h", text = source_file("include/stringzilla/probe.h", r"""/* Spelled `(number + divisor - 1) / divisor` only inside the helper. */
+STRINGZILLA_CONSTEXPR sz_u32_t sz_u32_divide_round_up(sz_u32_t number, sz_u32_t divisor) {
+    return (number + divisor - 1) / divisor;
+}
+static sz_size_t probe(sz_size_t count) { return sz_size_divide_round_up(count, 16); }
+"""))
+
+check("cpython_format_shortcuts_absent", paths = ["python/*.c", "python/*.h"],
+      patterns = {"shortcut": r"\b(Py_BuildValue|PyArg_Parse[A-Za-z]*|PyArg_UnpackTuple|PyObject_CallFunction|PyObject_CallMethod)\s*\("},
+      message = "{path} calls a format-string shortcut of the CPython API; parse METH_FASTCALL arguments by hand,\n" +
+                "            build tuples with PyTuple_Pack and PyLong_From*, and call with PyObject_CallOneArg:")
+example(rejects = "cpython_format_shortcuts_absent", path = "python/probe.c", text = source_file("python/probe.c", r"""static PyObject *probe(PyObject *type, Py_ssize_t width) { return PyObject_CallFunction(type, "n", width); }
+"""))
+example(accepts = "cpython_format_shortcuts_absent", path = "python/probe.c", text = source_file("python/probe.c", r"""/* Built by hand rather than with Py_BuildValue("(nn)", ...). */
+static PyObject *probe(PyObject *type, PyObject *width) { return PyObject_CallFunctionObjArgs(type, width, NULL); }
+"""))
+
+def _capability_guards_shaped(c):
+    prefix = c.setting("macro_prefix")
+    base = _base_name(c.path())
+    capability = base.rsplit(".", 1)[0] if "." in base else base
+    upper = capability.upper()
+    opening = []
+    inner = ""
+    if capability == "serial":
+        shape = "serial"
+        inner = prefix + "_TARGET_SERIAL"
+    elif capability in ["simt", "kernels"]:
+        shape = "portable"
+    else:
+        architecture = c.fact("capability_architectures").get(capability, "")
+        if architecture == "":
+            return [c.deny([c.path()], "%s is named after no capability c/%s/types.h detects:" %
+                                       (c.path(), c.setting("include_root").removeprefix("include/")))]
+        elif architecture == upper:
+            shape = "floor"
+            opening = [prefix + "_ARCH_" + upper + "_"]
+            inner = prefix + "_TARGET_" + upper
+        else:
+            shape = "gpu" if architecture in ["CUDA", "ROCM"] else "capability"
+            inner = prefix + "_TARGET_" + upper
+            opening = [prefix + "_ARCH_" + architecture + "_", prefix + "_ARCH_" + architecture + "_" + upper + "_"]
+    layout = "opens #if " + ", then #if ".join(opening) + " right after its include guard" if opening else "opens no guard"
+    if inner != "":
+        layout += ", with its public kernels in #if " + inner
+    kernel_macros = c.setting("kernel_codegen_macros")
+    lines = c.lines(view = "code")
+    raws = c.lines()
+    violations = []
+    kind = {}
+    guard = {}
+    group = {}
+    pushed = {}
+    popped = {}
+    depth = 0
+    outer_depth = 0
+    stage = 0
+    opened = 0
+    open_alive = 0
+    groups = 0
+    inner_open = False
+    inner_code = False
+    inner_raw = ""
+    inner_count = 0
+    targets_seen = False
+    push_open = False
+    push_in_inner = False
+    code_since_push = False
+    pushes = 0
+    extern_open = False
+    outside_reported = False
+    after_reported = False
+    following = 0
+    for index in range(len(lines)):
+        if index < following:
+            continue
+        number = index + 1
+        text = lines[index]
+        raw = raws[index] if index < len(raws) else ""
+        following = index + 1
+        for _ in range(len(lines)):
+            if following >= len(lines) or not ("\\" in text and re.search(r"^\s*#.*\\\s*$", text)):
+                break
+            text = re.sub(r"\\\s*$", " ", text, 1) + lines[following]
+            following += 1
+        if text.strip(" \t\n\r\f\v") == "":
+            continue
+        directive = ""
+        found = "#" in text and re.search(r"^\s*#\s*[a-z]+", text)
+        if found:
+            directive = re.sub(r"[\s#]", "", found.group(0))
+        platform = (directive in ["if", "ifdef", "ifndef", "elif"] and re.search(prefix + "_(ARCH|TARGET)_", text) != None and
+                    not re.search(prefix + "_ARCH_(BIG_ENDIAN|64BIT)_", text))
+        if stage == 0 and directive == "ifndef" and not platform:
+            depth += 1
+            kind[depth] = "include"
+            outer_depth = depth
+            stage = 1
+            continue
+        if stage == 0 and directive == "pragma" and "once" in text:
+            stage = 2
+            continue
+        if stage == 1 and directive == "define":
+            stage = 2
+            continue
+        stage = 2
+        if (directive == "if" and opened < len(opening) and depth == outer_depth + opened and
+            _directive_condition(text) == opening[opened]):
+            depth += 1
+            kind[depth] = "open"
+            guard[depth] = opening[opened]
+            opened += 1
+            open_alive += 1
+            groups += 1
+            group[depth] = groups
+            continue
+        if directive in ["if", "ifdef", "ifndef"]:
+            depth += 1
+            guard[depth] = _directive_condition(text)
+            kind[depth] = "plain"
+            groups += 1
+            group[depth] = groups
+            if not platform:
+                continue
+            if opening:
+                directly_inside = open_alive == len(opening) and kind.get(depth - 1, "") == "open"
+            else:
+                directly_inside = open_alive == 0 and kind.get(depth - 1, "") in ["", "include"]
+            if directive == "if" and inner != "" and guard[depth] == inner and directly_inside:
+                kind[depth] = "inner"
+                inner_open = True
+                targets_seen = True
+                inner_code = False
+                inner_raw = raw
+                inner_count += 1
+                if inner_count > 1 and shape != "serial":
+                    violations.append("line %d: repeats #if %s; group the helpers ahead of one block of kernels" % (number, inner))
+                if shape != "serial" and push_open and not push_in_inner and not code_since_push:
+                    violations.append("line %d: pushes its pragma over no building block; a header of kernels only pushes it first inside #if %s" % (number, inner))
+                continue
+            if shape == "portable" and guard[depth] == prefix + "_ARCH_CUDA_ || " + prefix + "_ARCH_ROCM_":
+                continue
+            compiler_workaround = (not re.search(prefix + "_TARGET_", guard[depth]) and
+                                   re.search(r"defined\((__GNUC__|__clang__|_MSC_VER)\)", guard[depth]) != None)
+            if shape == "serial" and compiler_workaround:
+                continue
+            violations.append("line %d: tests %s, which its shape does not allow" % (number, guard[depth]))
+            continue
+        if directive in ["elif", "else"]:
+            if platform:
+                violations.append("line %d: tests %s, which its shape does not allow" % (number, _directive_condition(text)))
+            elif kind.get(depth, "") in ["open", "inner"]:
+                violations.append("line %d: branches its guard %s with #%s" % (number, guard.get(depth, ""), directive))
+            continue
+        if directive == "endif":
+            if kind.get(depth, "") in ["open", "inner"]:
+                comment = ""
+                marker = re.match(r"[^/]*//\s*", raw)
+                if marker:
+                    comment = raw[marker.end():]
+                comment = re.sub(r" $", "", re.sub(r"\s+", " ", comment), 1)
+                condition = guard.get(depth, "")
+                if not (comment == condition or (comment.endswith(" ...") and condition.startswith(comment[:-3]))):
+                    violations.append("line %d: closes %s without naming it in a // comment" % (number, condition))
+                if kind[depth] == "open":
+                    open_alive -= 1
+                else:
+                    inner_open = False
+            kind[depth] = ""
+            depth -= 1
+            continue
+        if shape != "serial" and directive == "pragma" and re.search(r"attribute\s+push|GCC\s+push_options", text):
+            key = group.get(depth, "")
+            if not pushed.get(key, False):
+                pushed[key] = True
+                push_open = True
+                push_in_inner = inner_open
+                code_since_push = False
+                pushes += 1
+                if inner_open and inner_code:
+                    violations.append("line %d: pushes its pragma after code in #if %s; a header of kernels only pushes it first" % (number, inner))
+                if inner_open and not "//" in inner_raw:
+                    violations.append("line %d: opens #if %s over its pragma without the one-line comment saying why" % (number, inner))
+        if shape != "serial" and directive == "pragma" and re.search(r"attribute\s+pop|GCC\s+pop_options", text):
+            key = group.get(depth, "")
+            if not popped.get(key, False):
+                popped[key] = True
+                if push_in_inner != inner_open:
+                    violations.append("line %d: pops its pragma on the other side of #endif %s from its push" % (number, inner))
+                push_open = False
+        if directive == "" and "extern" in text and re.search(r"^\s*extern\s+\"C\"\s*\{", text):
+            extern_open = True
+            if open_alive < len(opening):
+                violations.append("line %d: opens extern \"C\" outside its guards, which enclose it" % number)
+            if targets_seen:
+                violations.append("line %d: opens extern \"C\" in or after #if %s, which it encloses" % (number, inner))
+            if pushes:
+                violations.append("line %d: opens extern \"C\" after its pragma push, which it encloses" % number)
+            continue
+        if directive == "" and extern_open and re.fullmatch(r"\s*\}\s*", text) and "extern \"C\"" in raw:
+            extern_open = False
+            if inner_open or push_open:
+                violations.append("line %d: closes extern \"C\" before #endif %s and its pragma pop, which it encloses" % (number, inner))
+            if open_alive < len(opening):
+                violations.append("line %d: closes extern \"C\" outside its guards, which enclose it" % number)
+            continue
+        if directive == "":
+            code_since_push = True
+            if inner_open:
+                inner_code = True
+        if open_alive < len(opening) and directive != "include" and not outside_reported:
+            violations.append("line %d: sits outside its guards, which open right after the include guard and hold everything" % number)
+            outside_reported = True
+        if (shape == "gpu" and targets_seen and not inner_open and directive == "" and not re.fullmatch(r"\s*\}\s*", text) and
+            not after_reported):
+            violations.append("line %d: follows the kernels; building blocks sit above the first #if %s_TARGET_ region" % (number, prefix))
+            after_reported = True
+        if inner != "" and not inner_open and (text.startswith(prefix) or "_define_" in text):
+            stamped = re.match(r"[a-z]+_define_[A-Za-z0-9_]*\(", text)
+            if re.search("^(" + prefix + "_API|" + prefix + "_PUBLIC)\\s", text) or (stamped and stamped.group(0)[:-1] in kernel_macros):
+                violations.append("line %d: defines a public kernel outside #if %s" % (number, inner))
+    if opened < len(opening):
+        violations.append("line %d: never opens #if %s" % (len(lines), opening[opened]))
+    if not violations:
+        return []
+    return [c.deny(violations, ("%s breaks the guards of a %s capability header, which %s;\n" % (c.path(), shape, layout)) +
+                               "            extern \"C\" encloses the pragma, which encloses the building blocks and the target region or opens\n" +
+                               ("            first inside it; no other condition tests %s_ARCH_ or %s_TARGET_, and each\n" % (prefix, prefix)) +
+                               "            guard's #endif names it:")]
+
+check("capability_guards_shaped", _capability_guards_shaped, view = "raw",
+      paths = ["include/stringzilla/*/westmere.h", "include/stringzilla/*/goldmont.h", "include/stringzilla/*/haswell.h",
+               "include/stringzilla/*/skylake.h", "include/stringzilla/*/icelake.h", "include/stringzilla/*/neon*.h",
+               "include/stringzilla/*/sve*.h", "include/stringzilla/*/rvv*.h", "include/stringzilla/*/v128*.h",
+               "include/stringzilla/*/loongsonasx.h", "include/stringzilla/*/powervsx.h", "include/stringzilla/*/*.cuh",
+               "include/stringzilla/*/metal.h"])
+example(accepts = "capability_guards_shaped", path = "include/stringzilla/probe/ampere.cuh", text = source_file("include/stringzilla/probe/ampere.cuh", r"""#if STRINGZILLA_ARCH_CUDA_
+#if STRINGZILLA_ARCH_CUDA_AMPERE_
+
+#if defined(__cplusplus)
+extern "C" {
+#endif
+
+STRINGZILLA_DEVICE int sz_probe_ampere_(int value) { return value; }
+
+#if STRINGZILLA_TARGET_AMPERE
+static __global__ void __launch_bounds__(sz_probe_threads_ampere_k, 1) sz_probe_ampere_kernel_(int *value) {
+    *value = sz_probe_ampere_(*value);
+}
+#endif // STRINGZILLA_TARGET_AMPERE
+
+#if defined(__cplusplus)
+} // extern "C"
+#endif
+
+#endif // STRINGZILLA_ARCH_CUDA_AMPERE_
+#endif // STRINGZILLA_ARCH_CUDA_
+"""))
+example(accepts = "capability_guards_shaped", path = "include/stringzilla/probe/haswell.h", text = _guarded_source("include/stringzilla/probe/haswell.h", r"""#if STRINGZILLA_ARCH_X8664_
+#if STRINGZILLA_ARCH_X8664_HASWELL_
+
+#if defined(__cplusplus)
+extern "C" {
+#endif
+
+#if defined(__clang__)
+#pragma clang attribute push(__attribute__((target("avx2"))), apply_to = function)
+#endif
+
+STRINGZILLA_INLINE int sz_probe_haswell_(int value) { return value; }
+
+#if STRINGZILLA_TARGET_HASWELL
+STRINGZILLA_INLINE int sz_probe_twice_haswell_(int value) { return sz_probe_haswell_(value) * 2; }
+#endif // STRINGZILLA_TARGET_HASWELL
+
+#if defined(__clang__)
+#pragma clang attribute pop
+#endif
+
+#if defined(__cplusplus)
+} // extern "C"
+#endif
+
+#endif // STRINGZILLA_ARCH_X8664_HASWELL_
+#endif // STRINGZILLA_ARCH_X8664_
+"""))
+example(accepts = "capability_guards_shaped", path = "include/stringzilla/probe/haswell.h", text = _guarded_source("include/stringzilla/probe/haswell.h", r"""#if STRINGZILLA_ARCH_X8664_
+#if STRINGZILLA_ARCH_X8664_HASWELL_
+
+#if defined(__cplusplus)
+extern "C" {
+#endif
+
+#if STRINGZILLA_TARGET_HASWELL // Kernels only: an empty pragma region would fail under -Werror
+#if defined(__clang__)
+#pragma clang attribute push(__attribute__((target("avx2"))), apply_to = function)
+#endif
+
+STRINGZILLA_INLINE int sz_probe_haswell_(int value) { return value; }
+
+#if defined(__clang__)
+#pragma clang attribute pop
+#endif
+#endif // STRINGZILLA_TARGET_HASWELL
+
+#if defined(__cplusplus)
+} // extern "C"
+#endif
+
+#endif // STRINGZILLA_ARCH_X8664_HASWELL_
+#endif // STRINGZILLA_ARCH_X8664_
+"""))
+example(rejects = "capability_guards_shaped", path = "include/stringzilla/probe/haswell.h", text = _guarded_source("include/stringzilla/probe/haswell.h", r"""#if STRINGZILLA_ARCH_X8664_
+#if STRINGZILLA_ARCH_X8664_HASWELL_
+
+#if defined(__clang__)
+#pragma clang attribute push(__attribute__((target("avx2"))), apply_to = function)
+#endif
+
+#if defined(__cplusplus)
+extern "C" {
+#endif
+
+STRINGZILLA_INLINE int sz_probe_haswell_(int value) { return value; }
+
+#if STRINGZILLA_TARGET_HASWELL
+STRINGZILLA_INLINE int sz_probe_twice_haswell_(int value) { return sz_probe_haswell_(value) * 2; }
+#endif // STRINGZILLA_TARGET_HASWELL
+
+#if defined(__cplusplus)
+} // extern "C"
+#endif
+
+#if defined(__clang__)
+#pragma clang attribute pop
+#endif
+
+#endif // STRINGZILLA_ARCH_X8664_HASWELL_
+#endif // STRINGZILLA_ARCH_X8664_
+"""))
+example(rejects = "capability_guards_shaped", path = "include/stringzilla/probe/haswell.h", text = _guarded_source("include/stringzilla/probe/haswell.h", r"""#if STRINGZILLA_ARCH_X8664_
+#if STRINGZILLA_ARCH_X8664_HASWELL_
+
+#if defined(__cplusplus)
+extern "C" {
+#endif
+
+#if defined(__clang__)
+#pragma clang attribute push(__attribute__((target("avx2"))), apply_to = function)
+#endif
+
+#if STRINGZILLA_TARGET_HASWELL
+STRINGZILLA_INLINE int sz_probe_haswell_(int value) { return value; }
+#endif // STRINGZILLA_TARGET_HASWELL
+
+#if defined(__clang__)
+#pragma clang attribute pop
+#endif
+
+#if defined(__cplusplus)
+} // extern "C"
+#endif
+
+#endif // STRINGZILLA_ARCH_X8664_HASWELL_
+#endif // STRINGZILLA_ARCH_X8664_
+"""))
+example(rejects = "capability_guards_shaped", path = "include/stringzilla/probe/haswell.h", text = _guarded_source("include/stringzilla/probe/haswell.h", r"""#if defined(__cplusplus)
+extern "C" {
+#endif
+
+#if STRINGZILLA_ARCH_X8664_
+#if STRINGZILLA_ARCH_X8664_HASWELL_
+
+#if STRINGZILLA_TARGET_HASWELL
+STRINGZILLA_INLINE int sz_probe_haswell_(int value) { return value; }
+#endif // STRINGZILLA_TARGET_HASWELL
+
+#endif // STRINGZILLA_ARCH_X8664_HASWELL_
+#endif // STRINGZILLA_ARCH_X8664_
+
+#if defined(__cplusplus)
+} // extern "C"
+#endif
+"""))
+example(rejects = "capability_guards_shaped", path = "include/stringzilla/probe/haswell.h", text = _guarded_source("include/stringzilla/probe/haswell.h", r"""#if STRINGZILLA_ARCH_X8664_
+#include "stringzilla/types.h"
+#endif // STRINGZILLA_ARCH_X8664_
+"""))
+example(rejects = "capability_guards_shaped", path = "include/stringzilla/probe/haswell.h", text = _guarded_source("include/stringzilla/probe/haswell.h", r"""#if STRINGZILLA_ARCH_X8664_
+#if STRINGZILLA_ARCH_X8664_HASWELL_
+STRINGZILLA_API int sz_probe_haswell(int value) { return value; }
+#endif // STRINGZILLA_ARCH_X8664_HASWELL_
+#endif // STRINGZILLA_ARCH_X8664_
+"""))
+example(rejects = "capability_guards_shaped", path = "include/stringzilla/probe/skylake.h", text = source_file("include/stringzilla/probe/skylake.h", r"""#if STRINGZILLA_ARCH_X8664_
+#if STRINGZILLA_ARCH_X8664_HASWELL_
+STRINGZILLA_INLINE int sz_probe_skylake_(int value) { return value; }
+#endif // STRINGZILLA_ARCH_X8664_HASWELL_
+#endif // STRINGZILLA_ARCH_X8664_
+"""))
+example(rejects = "capability_guards_shaped", path = "include/stringzilla/probe/hopper.cuh", text = source_file("include/stringzilla/probe/hopper.cuh", r"""#if STRINGZILLA_ARCH_CUDA_
+#if STRINGZILLA_ARCH_CUDA_HOPPER_
+#if STRINGZILLA_TARGET_HOPPER
+#if STRINGZILLA_TARGET_BLACKWELL
+STRINGZILLA_INLINE int sz_probe_hopper_(int value) { return value; }
+#endif // STRINGZILLA_TARGET_BLACKWELL
+#endif // STRINGZILLA_TARGET_HOPPER
+#endif // STRINGZILLA_ARCH_CUDA_HOPPER_
+#endif // STRINGZILLA_ARCH_CUDA_
+"""))
+example(rejects = "capability_guards_shaped", path = "include/stringzilla/probe/haswell.h", text = _guarded_source("include/stringzilla/probe/haswell.h", r"""#if STRINGZILLA_ARCH_ARM64_
+#if STRINGZILLA_ARCH_ARM64_HASWELL_
+#if STRINGZILLA_TARGET_HASWELL
+STRINGZILLA_INLINE int sz_probe_haswell_(int value) { return value; }
+#endif // STRINGZILLA_TARGET_HASWELL
+#endif // STRINGZILLA_ARCH_ARM64_HASWELL_
+#endif // STRINGZILLA_ARCH_ARM64_
+"""))
+example(rejects = "capability_guards_shaped", path = "include/stringzilla/probe/ampere.cuh", text = source_file("include/stringzilla/probe/ampere.cuh", r"""#if STRINGZILLA_ARCH_CUDA_
+#if STRINGZILLA_ARCH_CUDA_AMPERE_
+
+#if STRINGZILLA_TARGET_AMPERE || STRINGZILLA_TARGET_HOPPER
+static __global__ void __launch_bounds__(sz_probe_threads_ampere_k, 1) sz_probe_ampere_kernel_(int *value) {}
+#endif // STRINGZILLA_TARGET_AMPERE || STRINGZILLA_TARGET_HOPPER
+
+#endif // STRINGZILLA_ARCH_CUDA_AMPERE_
+#endif // STRINGZILLA_ARCH_CUDA_
+"""))
+example(rejects = "capability_guards_shaped", path = "include/stringzilla/probe/ampere.cuh", text = source_file("include/stringzilla/probe/ampere.cuh", r"""#if STRINGZILLA_ARCH_CUDA_
+#if STRINGZILLA_ARCH_CUDA_AMPERE_
+
+#if STRINGZILLA_TARGET_HOPPER
+static __global__ void __launch_bounds__(sz_probe_threads_ampere_k, 1) sz_probe_ampere_kernel_(int *value) {}
+#endif // STRINGZILLA_TARGET_HOPPER
+
+#endif // STRINGZILLA_ARCH_CUDA_AMPERE_
+#endif // STRINGZILLA_ARCH_CUDA_
+"""))
+example(rejects = "capability_guards_shaped", path = "include/stringzilla/probe/cdna3.cuh", text = source_file("include/stringzilla/probe/cdna3.cuh", r"""#if STRINGZILLA_ARCH_ROCM_
+#if STRINGZILLA_ARCH_ROCM_CDNA3_
+
+#if STRINGZILLA_TARGET_CDNA3
+static __global__ void __launch_bounds__(sz_probe_threads_cdna3_k, 1) sz_probe_cdna3_kernel_(int *value) {}
+#endif // STRINGZILLA_TARGET_CDNA3
+
+STRINGZILLA_DEVICE int sz_probe_cdna3_(int value) { return value; }
+
+#endif // STRINGZILLA_ARCH_ROCM_CDNA3_
+#endif // STRINGZILLA_ARCH_ROCM_
+"""))
+example(rejects = "capability_guards_shaped", path = "include/stringzilla/probe/rocm.cuh", text = source_file("include/stringzilla/probe/rocm.cuh", r"""#if STRINGZILLA_ARCH_ROCM_
+#if STRINGZILLA_TARGET_ROCM
+static __global__ void __launch_bounds__(sz_probe_threads_rocm_k, 1) sz_probe_rocm_kernel_(int *value) {}
+#endif // STRINGZILLA_TARGET_CUDA
+#endif
+"""))
+example(rejects = "capability_guards_shaped", path = "include/stringzilla/probe/simt.cuh", text = source_file("include/stringzilla/probe/simt.cuh", r"""#if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
+#if STRINGZILLA_TARGET_CUDA
+STRINGZILLA_INLINE int sz_probe_simt_(int value) { return value; }
+#endif // STRINGZILLA_TARGET_CUDA
+#endif // STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
+"""))
+
+def _joined_by_raw_continuations(c):
+    """The code view as `[number, text]`, each line joined to the ones its raw line continues with a backslash."""
+    lines = c.lines(view = "code")
+    raws = c.lines()
+    joined = []
+    following = 0
+    for index in range(len(lines)):
+        if index < following:
+            continue
+        text = lines[index]
+        raw = raws[index] if index < len(raws) else ""
+        following = index + 1
+        for _ in range(len(lines)):
+            if following >= len(lines) or not re.search(r"\\\s*$", raw):
+                break
+            raw = raws[following] if following < len(raws) else raw
+            text = re.sub(r"\\\s*$", " ", text, 1) + " " + lines[following]
+            following += 1
+        joined.append([index + 1, text])
+    return joined
+
+def _architecture_flags_read_no_target(c):
+    prefix = c.setting("macro_prefix")
+    guard = {}
+    depth = 0
+    readers = []
+    for number, text in _joined_by_raw_continuations(c):
+        if re.search(r"^\s*#\s*if", text):
+            depth += 1
+            guard[depth] = text
+        elif re.search(r"^\s*#\s*el(if|se)", text):
+            guard[depth] = guard.get(depth, "") + " " + text
+        elif re.search(r"^\s*#\s*endif", text):
+            depth -= 1
+        elif re.search(r"^\s*#\s*define\s+" + prefix + "_ARCH_", text):
+            read = prefix + "_TARGET_" in text or any([prefix + "_TARGET_" in guard.get(level, "") for level in range(1, depth + 1)])
+            if read:
+                readers.append("line %d: %s" % (number, text))
+    if not readers:
+        return []
+    return [c.deny(readers, "%s defines a %s_ARCH_ flag from a %s_TARGET_; detect it from the unit's\n" % (c.path(), prefix, prefix) +
+                            "            flags or its vendor, and raise a base's flag from the flags built on it:")]
+
+check("architecture_flags_read_no_target", _architecture_flags_read_no_target, paths = ["c/stringzilla/types.h"], view = "raw")
+example(accepts = "architecture_flags_read_no_target", path = "c/stringzilla/types.h", text = source_file("c/stringzilla/types.h", r"""#if STRINGZILLA_ARCH_X8664_SKYLAKE_
+#undef STRINGZILLA_ARCH_X8664_HASWELL_
+#define STRINGZILLA_ARCH_X8664_HASWELL_ (1)
+#endif
+"""))
+example(rejects = "architecture_flags_read_no_target", path = "c/stringzilla/types.h", text = source_file("c/stringzilla/types.h", r"""#define STRINGZILLA_ARCH_CUDA_AMPERE_ (STRINGZILLA_TARGET_AMPERE || STRINGZILLA_TARGET_HOPPER)
+"""))
+example(rejects = "architecture_flags_read_no_target", path = "c/stringzilla/types.h", text = source_file("c/stringzilla/types.h", r"""#if STRINGZILLA_TARGET_SKYLAKE
+#undef STRINGZILLA_ARCH_X8664_HASWELL_
+#define STRINGZILLA_ARCH_X8664_HASWELL_ 1
+#endif
+"""))
+example(accepts = "architecture_flags_read_no_target", path = "c/stringzilla/types.h", text = source_file("c/stringzilla/types.h", r"""#if STRINGZILLA_ARCH_X8664_SKYLAKE_
+#undef STRINGZILLA_ARCH_X8664_HASWELL_
+#define STRINGZILLA_ARCH_X8664_HASWELL_ 1
+#endif
+"""))
+
+def _gpu_kernels_under_their_own_target(c):
+    if not c.added() or not c.hit_lines("gpu"):
+        return []
+    prefix = c.setting("macro_prefix")
+    root = c.setting("include_root") + "/"
+    own = ""
+    if c.path().startswith(root) and "/" in c.path()[len(root):]:
+        base = _base_name(c.path())
+        own = prefix + "_TARGET_" + (base.rsplit(".", 1)[0] if "." in base else base).upper()
+    guard = {}
+    depth = 0
+    misplaced = []
+    for number, text in _joined_by_raw_continuations(c):
+        if re.search(r"^\s*#\s*define", text):
+            continue
+        if re.search(r"^\s*#\s*if", text):
+            depth += 1
+            guard[depth] = re.sub(r"^\s*#\s*if(n?def)?\s*", "", text, 1)
+            continue
+        if re.search(r"^\s*#\s*elif", text):
+            guard[depth] = re.sub(r"^\s*#\s*elif\s*", "", text, 1)
+            continue
+        if re.search(r"^\s*#\s*else", text):
+            guard[depth] = "!(" + guard.get(depth, "") + ")"
+            continue
+        if re.search(r"^\s*#\s*endif", text):
+            depth -= 1
+            continue
+        if re.search(r"^\s*#", text):
+            continue
+        if not (re.search(r"(^|[^A-Za-z0-9_])__global__([^A-Za-z0-9_]|$)", text) or
+                (re.search(r"(^|[^A-Za-z0-9_])(__device__|__constant__)([^A-Za-z0-9_]|$)", text) and
+                 not re.search(r"__(force|no)inline__", text) and re.search(r"^[^(]*(\[|=)", text))):
+            continue
+        targets = 0
+        target = ""
+        for level in range(1, depth + 1):
+            if not re.search(prefix + "_TARGET_", guard.get(level, "")):
+                continue
+            targets += 1
+            target = re.sub(r" $", "", re.sub(r"\s+", " ", guard[level]), 1)
+        if own != "":
+            wrong = targets == 0
+        else:
+            wrong = targets > 1 or (targets > 0 and not re.search("^" + prefix + "_TARGET_[A-Z0-9]+$", target))
+        if wrong:
+            misplaced.append("line %d: under %s: %s" % (number, target if targets else "no target", text))
+    if not misplaced:
+        return []
+    return [c.deny(misplaced, "%s defines a GPU kernel or table outside its own #if %s;\n" % (c.path(), own or prefix + "_TARGET_<CAPABILITY>") +
+                              "            each generation file wraps the shared device bodies in its own kernels and tables, under its target alone:")]
+
+check("gpu_kernels_under_their_own_target", _gpu_kernels_under_their_own_target, paths = CUDA_HEADERS, when = "always",
+      patterns = {"gpu": "__global__|__device__|__constant__"})
+example(rejects = "gpu_kernels_under_their_own_target", path = "include/stringzilla/probe/simt.cuh", text = source_file("include/stringzilla/probe/simt.cuh", r"""#if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
+static __global__ void __launch_bounds__(sz_probe_threads_simt_k, 1) sz_probe_simt_kernel_(int *value) {}
+#endif // STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
+"""))
+example(rejects = "gpu_kernels_under_their_own_target", path = "include/stringzilla/cuda.cuh", text = source_file("include/stringzilla/cuda.cuh", r"""#if STRINGZILLA_TARGET_CUDA || STRINGZILLA_TARGET_AMPERE
+static __global__ void __launch_bounds__(sz_probe_threads_cuda_k, 1) sz_probe_cuda_kernel_(int *value) {}
+#endif // STRINGZILLA_TARGET_CUDA || STRINGZILLA_TARGET_AMPERE
+"""))
+example(rejects = "gpu_kernels_under_their_own_target", path = "include/stringzilla/cuda.cuh", text = source_file("include/stringzilla/cuda.cuh", r"""#if STRINGZILLA_TARGET_CUDA
+#if STRINGZILLA_TARGET_AMPERE
+static __device__ int sz_probe_table_cuda_[4] = {1, 2, 3, 4};
+#endif // STRINGZILLA_TARGET_AMPERE
+#endif // STRINGZILLA_TARGET_CUDA
+"""))
+example(accepts = "gpu_kernels_under_their_own_target", path = "include/stringzilla/cuda.cuh", text = source_file("include/stringzilla/cuda.cuh", r"""#if STRINGZILLA_TARGET_CUDA
+static __device__ int sz_probe_table_cuda_[4] = {1, 2, 3, 4};
+static __global__ void __launch_bounds__(sz_probe_threads_cuda_k, 1) sz_probe_cuda_kernel_(int *value) {}
+#endif // STRINGZILLA_TARGET_CUDA
+"""))
+
+def _registration_paths_unmixed(c):
+    if not c.added() or not c.hit_lines("opener"):
+        return []
+    prefix = c.setting("project_namespace_alias")
+    generations = "|".join(c.setting("generation_suffixes"))
+    mixed = []
+    opened = False
+    text = ""
+    start = 0
+    touched = False
+    for index, line in enumerate(c.lines(view = "code")):
+        if not opened and c.has("opener", index + 1):
+            opened = True
+            text = ""
+            start = index + 1
+            touched = False
+        if not opened:
+            continue
+        text = text + " " + line
+        if c.is_added(index + 1):
+            touched = True
+        if not ";" in line:
+            continue
+        opened = False
+        if (touched and re.search("(^|[^A-Za-z0-9_])" + prefix + "_[a-z0-9_]+_best([^A-Za-z0-9_]|$)", text) and
+            re.search("(^|[^A-Za-z0-9_])" + prefix + "_[a-z0-9_]+_(" + generations + ")([^A-Za-z0-9_]|$)", text)):
+            mixed.append("line %d: %s" % (start, text[:160]))
+    if not mixed:
+        return []
+    return [c.deny(mixed, "%s mixes a dispatch export with a generation kernel in one registration; test each through its own:" % c.path())]
+
+check("registration_paths_unmixed", _registration_paths_unmixed, when = "always",
+      paths = ["test/*.c", "test/*.h", "test/*.cpp", "test/*.hpp", "test/*.cu", "test/*.cuh", "test/*.hip", "test/*.mm",
+               "bench/*.c", "bench/*.h", "bench/*.cpp", "bench/*.hpp", "bench/*.cu", "bench/*.cuh", "bench/*.hip", "bench/*.mm"],
+      patterns = {"opener": r"run_(kernel|test)_case\(|_backend_t const [A-Za-z_0-9]* *\{"})
+example(rejects = "registration_paths_unmixed", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""void run_probe_cases() {
+    run_kernel_case("sz_find_best", test_find, haswell, cpu_best<sz_find_best>,
+                    sz_find_haswell);
+}
+"""))
+example(accepts = "registration_paths_unmixed", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""void run_probe_cases() {
+    run_kernel_case("sz_find_serial", test_find, serial, sz_find_serial);
+    run_kernel_case("test_find(cpu_best<sz_find_best>)", test_find, serial, cpu_best<sz_find_best>);
+}
+"""))
+
+TEMPLATE_OPENER = r"(^|[^A-Za-z0-9_])template\s*<"
+
+def _materialized_names_suffixed(c):
+    if not c.added() or not (c.hits("record") or c.hit_lines("enum")):
+        return []
+    unsuffixed = []
+    in_enum = False
+    fresh = True
+    previous = ""
+    for index, line in enumerate(c.lines(view = "code")):
+        number = index + 1
+        if re.search(r"^\s*#", line):
+            continue
+        code = re.sub(r'"([^"\\]|\\.)*"', "", line)
+        body = None
+        if in_enum:
+            body = code
+            closing = body.find("}")
+            if closing >= 0:
+                body = body[:closing]
+                in_enum = False
+        else:
+            found = re.search(r"(^|[^A-Za-z0-9_])enum(\s+(class|struct))?(\s+[A-Za-z_][A-Za-z0-9_]*)?(\s*:[^{]*)?\s*\{", code)
+            if found:
+                body = code[found.end():]
+                closing = body.find("}")
+                if closing >= 0:
+                    body = body[:closing]
+                else:
+                    in_enum = True
+                fresh = True
+            elif (c.is_added(number) and not re.search(TEMPLATE_OPENER, previous) and not re.search(r">\s*$", previous) and
+                  not re.search(TEMPLATE_OPENER, code) and
+                  re.search(r"^\s*(typedef\s+)?(struct|class)\s+[A-Za-z_][A-Za-z0-9_]*\s*(final\s*)?(\{|:[^:])", code)):
+                name = re.sub(r"^\s*(typedef\s+)?(struct|class)\s+", "", code, 1)
+                name = re.sub(r"[^A-Za-z0-9_].*$", "", name, 1)
+                if not name.endswith("_t"):
+                    unsuffixed.append("line %d: %s" % (number, line))
+        if body != None:
+            items = body.split(",")
+            for item in range(0 if fresh else 1, len(items)):
+                name = re.sub(r"[\s{}]", "", re.sub(r"=.*$", "", items[item], 1))
+                if name != "" and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name) and not name.endswith("_k") and c.is_added(number):
+                    unsuffixed.append("line %d: %s" % (number, line))
+            # A line not ending in a comma leaves the next one continuing its initializer, not naming an enumerator.
+            trimmed = re.sub(r"\s", "", body)
+            if trimmed != "":
+                fresh = trimmed.endswith(",")
+        if re.search(r"[^\s]", code):
+            previous = code
+    if not unsuffixed:
+        return []
+    return [c.deny(unsuffixed, "%s names a type without '_t' or a constant without '_k' - a materialized struct or class ends in '_t', and every enumerator in '_k':" % c.path())]
+
+check("materialized_names_suffixed", _materialized_names_suffixed, paths = C_SOURCES, when = "always",
+      patterns = {"record": r"^\s*(typedef\s+)?(struct|class)\s+[A-Za-z_][A-Za-z0-9_]*\s*(final\s*)?(\{|:[^:])",
+                  "enum": r"(^|[^A-Za-z0-9_])enum"})
+example(rejects = "materialized_names_suffixed", path = "include/probe.hpp", text = source_file("include/probe.hpp", r"""struct probe {
+    int value;
+};
+"""))
+example(rejects = "materialized_names_suffixed", path = "include/probe.h", text = source_file("include/probe.h", r"""enum { probe_threads_per_block = 256 };
+"""))
+example(rejects = "materialized_names_suffixed", path = "include/probe.h", text = source_file("include/probe.h", r"""enum {
+    probe_first_k = 1,
+    probe_second = 2,
+};
+"""))
+example(accepts = "materialized_names_suffixed", path = "include/probe.hpp", text = source_file("include/probe.hpp", r"""struct probe_t {
+    int value;
+};
+template <typename type_>
+struct probe_tape {
+    type_ value;
+};
+enum { probe_threads_per_block_k = 256 };
+enum class probe_order_t : int { shuffled_k, sorted_k };
+enum {
+    probe_mask_k = (probe_first_bit_k | probe_second_bit_k) &
+                   probe_profile_bits_k
+};
+"""))
+
+def _tiers_skip_own_family_header(c):
+    prefix = c.setting("project_include_prefix")
+    own = "^\\s*#\\s*include\\s*[<\"]" + prefix + "/" + c.path().split("/")[2] + "\\.h[>\"]"
+    included = ["line %d: %s" % (hit.line, hit.text.rstrip()) for hit in c.hits("include") if re.search(own, hit.text)]
+    if not included:
+        return []
+    return [c.deny(included, "%s includes its family's public header;\n" % c.path() +
+                             "            shared constants and types belong in c/%s/types.h:" % prefix)]
+
+check("tiers_skip_own_family_header", _tiers_skip_own_family_header, paths = ["include/stringzilla/*/*.h", "include/stringzilla/*/*.cuh"], patterns = {"include": INCLUDE_LINE})
+example(rejects = "tiers_skip_own_family_header", path = "include/@project_include_prefix@/probe/serial.h", text = source_file("include/@project_include_prefix@/probe/serial.h", r"""#include "@project_include_prefix@/probe.h"
+"""))
+example(accepts = "tiers_skip_own_family_header", path = "include/@project_include_prefix@/probe/serial.h", text = source_file("include/@project_include_prefix@/probe/serial.h", r"""#include "@project_include_prefix@/other.h"
+"""))
+
+example(rejects = "test_bodies_quiet", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""void probe(void) { fmt::println("  - testing the probe..."); }
+"""))
+example(rejects = "test_bodies_quiet", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""void probe(void) { std::fprintf(stdout, "probe passed\n"); }
+"""))
+example(accepts = "test_bodies_quiet", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""/** Reports a failure to stderr, where a bare @c fmt::println would reach stdout. */
+void probe(int value) {
+    if (value < 0) fmt::println(stderr, "negative value {}", value);
+}
+"""))
+example(rejects = "test_bodies_quiet", path = "test/probe.hip", text = source_file("test/probe.hip", r"""void probe(void) { fmt::println("  - testing the probe..."); }
+"""))
+example(accepts = "test_bodies_quiet", path = "test/main_cpu.cpp", text = source_file("test/main_cpu.cpp", r"""void print_summary(void) { fmt::println("All tests passed!"); }
+"""))
+example(rejects = "macro_families", path = "CMakeLists.txt", text = source_file("CMakeLists.txt", r"""option(STRINGZILLA_USE_SANITIZERS "Sanitize Debug builds" ON)
+"""))
+example(rejects = "type_suffixes", path = "include/probe.hpp", text = source_file("include/probe.hpp", r"""template <typename type_> struct probe_t;
+"""))
+example(rejects = "type_suffixes", path = "include/probe.hpp", text = source_file("include/probe.hpp", r"""template <
+    typename first_type_,
+    typename second_type_>
+struct probe2_t;
+"""))
+example(accepts = "type_suffixes", path = "include/probe.hpp", text = source_file("include/probe.hpp", r"""template <typename value_type_> value_type_ probe() { struct local_t {}; return {}; }
+"""))
+example(accepts = "type_suffixes", path = "include/probe.hpp", text = source_file("include/probe.hpp", r"""template <typename type_> struct probe;
+using probe_t = probe<int>;
+"""))
+example(rejects = "type_suffixes", path = "include/probe.hpp", head = source_file("include/probe.hpp", "template <typename type_>\nstruct probe;\n"),
+        text = source_file("include/probe.hpp", "template <typename type_>\nstruct probe_t;\n"))
+example(rejects = "type_suffixes", path = "include/probe.hpp", head = source_file("include/probe.hpp", "template <typename type_>\nstruct probe_t;\n"),
+        text = source_file("include/probe.hpp", "template <typename value_type_>\nstruct probe_t;\n"))
+example(rejects = "tsdoc_file_header", path = "swift/Probe.swift", text = r"""/**
+ *  @brief One staged fixture for one rule.
+ *  @file swift/Probe.swift
+ *  @author Selftest
+ *  @date January 1, 2026
+ */
+public struct Probe {}
+""")
+example(accepts = "tsdoc_file_header", path = "swift/Probe.swift", text = r"""/**
+ *  @file swift/Probe.swift
+ *  @author Selftest
+ *  @date January 1, 2026
+ *  @brief One staged fixture for one rule.
+ */
+public struct Probe {}
+""")
+def _release_files(version, stale = None):
+    """Every version site a release stamps at one version, with `stale` as `[path, old, new]` editing one site."""
+    major, minor, patch = version.split("-")[0].split(".")
+    platforms = ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win32-arm64", "win32-x64"]
+    files = {
+        "VERSION": version + "\n",
+        "Cargo.toml": "[package]\nname = \"stringzilla\"\nversion = \"%s\"\n" % version,
+        "Cargo.lock": "[[package]]\nname = \"stringzilla\"\nversion = \"%s\"\n" % version,
+        "package.json": ("{\n  \"name\": \"stringzilla\",\n  \"version\": \"%s\",\n  \"optionalDependencies\": {\n" % version +
+                         "".join(["    \"@stringzilla/%s\": \"%s\",\n" % (platform, version) for platform in platforms]) + "  }\n}\n"),
+        "StringZilla.csproj": "<Project>\n  <PropertyGroup>\n    <Version>%s</Version>\n  </PropertyGroup>\n</Project>\n" % version,
+        "c/stringzilla/types.h": "#define STRINGZILLA_VERSION_MAJOR %s\n#define STRINGZILLA_VERSION_MINOR %s\n#define STRINGZILLA_VERSION_PATCH %s\n" % (major, minor, patch),
+        "Package.swift": ("let release = \"https://github.com/ashvardanian/StringZilla/releases/download/v%s\"\n" % version +
+                          "let appleChecksum = \"%s\"\nlet portableChecksum = \"%s\"\n" % ("a" * 64, "a" * 64)),
+    }
+    for platform in platforms:
+        files["javascript/@stringzilla-%s/package.json" % platform] = "{\n  \"name\": \"@stringzilla/%s\",\n  \"version\": \"%s\",\n}\n" % (platform, version)
+    if stale:
+        files[stale[0]] = files[stale[0]].replace(stale[1], stale[2])
+    return files
+
+example(accepts = "message_release", files = _release_files("6.1.0-rc.9"), message = "Release: v6.1.0-rc.9\n")
+example(rejects = "message_release", files = _release_files("6.1.0-rc.9", ["javascript/@stringzilla-win32-x64/package.json", "6.1.0-rc.9", "6.1.0-rc.8"]), message = "Release: v6.1.0-rc.9\n")
+example(rejects = "message_release", files = _release_files("6.1.0", ["Cargo.lock", "6.1.0", "6.0.0"]), message = "Release: v6.1.0\n")
+example(rejects = "message_release", files = _release_files("6.1.0", ["c/stringzilla/types.h", "MINOR 1", "MINOR 0"]), message = "Release: v6.1.0\n")
+example(rejects = "message_release", files = _release_files("6.1.0", ["Package.swift", "a" * 64, "0" * 64]), message = "Release: v6.1.0\n")
+example(rejects = "message_subject", files = _release_files("6.1.0"), message = "Make: Bump the version\n")
+
+# endregion StringZilla Rules
