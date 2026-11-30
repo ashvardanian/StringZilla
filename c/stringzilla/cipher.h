@@ -44,18 +44,11 @@
  *  mode nonce seals at most 2^36 - 32 bytes, past which its 32-bit block counter would wrap.
  *
  *  The AES round instructions are those @c sz_hash_best and @c sz_fill_random_best already use, so
- *  the tier structure matches <tt>hash.h</tt>. Carry-less multiplication for the Galois hash is new;
- *  platforms lacking it - WebAssembly, base RISC-V vector, LoongArch - use a constant-time
- *  shift-and-add reduction rather than a subkey-indexed table, which would leak the key through
- *  the data cache.
+ *  the tier structure matches <tt>hash.h</tt>.
  *
- *  @b Constant @b time is a property of the backend, not of this API. Every tier with cipher
- *  instructions is constant time, and so are the WebAssembly tiers, which substitute through
- *  swizzles over a fixed address stream. The @c serial tier is @b not: its round indexes a 256-byte
- *  table, so its timing depends on the key through the cache. It runs only where no cipher
- *  instruction exists, the alternative being bit-slicing at an order of magnitude. The Galois hash
- *  is constant time everywhere, including @c serial, since a table indexed by its subkey would leak
- *  the key outright.
+ *  The WebAssembly tiers substitute through swizzles over a fixed address stream. The @c serial
+ *  tier evaluates the AES substitution box with Boolean operations over bit planes. Constant-time
+ *  serial GHASH requires operand-independent integer multiplication.
  *
  *  Galois/counter mode comes from The Galois/Counter Mode of Operation by David McGrew and John
  *  Viega. NIST specifies both in its Recommendation for Block Cipher Modes of Operation series.

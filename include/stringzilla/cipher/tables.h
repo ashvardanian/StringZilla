@@ -2,13 +2,9 @@
  *  @file include/stringzilla/cipher/tables.h
  *  @author Ash Vardanian
  *  @date February 25, 2025
- *  @brief Constant tables shared by every AES backend, and by the AES-derived hash.
+ *  @brief The AES substitution box, for the software @c AESENC of the AES-derived hash.
  *
- *  The substitution box of FIPS 197 is needed in two places that are otherwise unrelated: the
- *  cipher's software round function, and the software emulation of @c AESENC that @c sz_hash falls
- *  back to where no round instruction exists.
- *
- *  @sa c/stringzilla/cipher.h
+ *  @sa sz_hash_serial
  */
 #ifndef STRINGZILLA_CIPHER_TABLES_H_
 #define STRINGZILLA_CIPHER_TABLES_H_
