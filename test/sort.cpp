@@ -116,7 +116,7 @@ void test_sort_unit() {
         auto const [matched, status] = sz::intersect( //
             first, as_view, second, as_view, /*seed*/ 0u, {first_positions.data(), first_positions.size()},
             {second_positions.data(), second_positions.size()});
-        expect_true(sz::succeeded(status));
+        if (!expect_true(sz::succeeded(status))) return;
         expect_equal(matched, 2u);
         std::set<intersect_match_t> low_level_pairs;
         for (std::size_t index = 0; index != matched; ++index)

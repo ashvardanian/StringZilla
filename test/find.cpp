@@ -97,8 +97,9 @@ void test_find_unit() {
     // The finder picks what the dispatch point runs.
     sz_kernel_punned_t kernel = nullptr;
     sz_capability_t capability = 0;
-    expect_equal(sz_find_kernel_punned(sz_kernel_find_k, sz::default_capabilities(), &kernel, &capability),
-                 sz_success_k);
+    if (!expect_equal(sz_find_kernel_punned(sz_kernel_find_k, sz::default_capabilities(), &kernel, &capability),
+                      sz_success_k))
+        return;
     expect_equal(capability & (capability - 1), 0);
     expect_equal(kernel_result<sz_cptr_t>((sz_kernel_find_t)kernel, hello, hello_length, "wor", 3),
                  kernel_result<sz_cptr_t>(cpu_best<sz_find_best>, hello, hello_length, "wor", 3));

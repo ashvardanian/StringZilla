@@ -131,8 +131,9 @@ void test_subdocuments_unit() {
                      sz_success_k);
         subdocuments_found_t const found = subdocuments_find_(
             subdocuments_dispatched, &engine, {R"({"a":1,"b":2})", R"({"a":5})", R"({"c":3})", "[1,2]"});
-        expect_equal(found.status, sz_success_k);
-        expect_equal(found.offsets, std::vector<sz_size_t>({0, 0, 1, 2, 2}));
+        if (!expect_equal(found.status, sz_success_k) ||
+            !expect_equal(found.offsets, std::vector<sz_size_t>({0, 0, 1, 2, 2})))
+            return;
         expect_true(found.matches[0].haystack_index == 1 && found.matches[0].needle_index == 0);
         expect_true(found.matches[0].byte_offset == 0 && found.matches[0].byte_length == 7);
         expect_true(found.matches[1].haystack_index == 2 && found.matches[1].needle_index == 1);

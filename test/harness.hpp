@@ -144,12 +144,18 @@ void print_line(std::FILE *stream, fmt::format_string<args_types_...> format, ar
     std::exit(1);
 }
 
-/** The text of a setting: its @p flag when given, else its environment @p variable , else null. */
-inline char const *setting_text(int argc, char **argv, char const *variable, std::string_view flag) noexcept {
+/** The text of a setting: its @p flag when given, else its environment @p variable , else null.
+ *  An @p is_valued flag takes the next argument, exiting without one; a switch alone reads 1. */
+inline char const *setting_text(int argc, char **argv, char const *variable, std::string_view flag,
+                                bool is_valued) noexcept {
     for (int index = 1; index < argc; ++index) {
         std::string_view const argument {argv[index]};
-        if (argument == flag)
-            return index + 1 < argc && std::strncmp(argv[index + 1], "--", 2) != 0 ? argv[index + 1] : "1";
+        if (argument == flag) {
+            if (!is_valued) return "1";
+            if (index + 1 < argc && std::strncmp(argv[index + 1], "--", 2) != 0) return argv[index + 1];
+            fmt::println(stderr, "{} needs a value", flag);
+            std::exit(EXIT_FAILURE);
+        }
         if (argument.size() > flag.size() && argument.starts_with(flag) && argument[flag.size()] == '=')
             return argv[index] + flag.size() + 1;
     }
@@ -160,7 +166,7 @@ inline char const *setting_text(int argc, char **argv, char const *variable, std
 /** A switch, @p fallback when unset: 0, false, off and no turn it off, anything else on. */
 inline bool read_flag_setting(int argc, char **argv, char const *variable, std::string_view flag,
                               bool fallback = false) noexcept {
-    char const *text = setting_text(argc, argv, variable, flag);
+    char const *text = setting_text(argc, argv, variable, flag, false);
     if (!text) return fallback;
     for (char const *off : {"0", "false", "off", "no"})
         if (std::strcmp(text, off) == 0) return false;
@@ -170,7 +176,7 @@ inline bool read_flag_setting(int argc, char **argv, char const *variable, std::
 /** A whole number, @p fallback when unset. */
 inline std::size_t read_count_setting(int argc, char **argv, char const *variable, std::string_view flag,
                                       std::size_t fallback) noexcept {
-    char const *text = setting_text(argc, argv, variable, flag);
+    char const *text = setting_text(argc, argv, variable, flag, true);
     if (!text) return fallback;
     std::string_view const spelled {text};
     std::size_t count = 0;
@@ -183,7 +189,7 @@ inline std::size_t read_count_setting(int argc, char **argv, char const *variabl
 /** A positive real, @p fallback when unset. */
 inline double read_real_setting(int argc, char **argv, char const *variable, std::string_view flag,
                                 double fallback) noexcept {
-    char const *text = setting_text(argc, argv, variable, flag);
+    char const *text = setting_text(argc, argv, variable, flag, true);
     if (!text) return fallback;
     char *end = nullptr;
     double const value = std::strtod(text, &end);
@@ -196,7 +202,7 @@ inline double read_real_setting(int argc, char **argv, char const *variable, std
 inline std::chrono::milliseconds read_duration_setting(int argc, char **argv, char const *variable,
                                                        std::string_view flag,
                                                        std::chrono::milliseconds fallback) noexcept {
-    char const *text = setting_text(argc, argv, variable, flag);
+    char const *text = setting_text(argc, argv, variable, flag, true);
     if (!text) return fallback;
     std::string_view const spelled {text};
     std::uint32_t count = 0;
@@ -212,7 +218,7 @@ inline std::chrono::milliseconds read_duration_setting(int argc, char **argv, ch
 
 /** The run's seed: 42 when unset, drawn afresh for @c random , else any unsigned 64-bit value. */
 inline std::uint64_t read_seed_setting(int argc, char **argv, char const *variable, std::string_view flag) noexcept {
-    char const *text = setting_text(argc, argv, variable, flag);
+    char const *text = setting_text(argc, argv, variable, flag, true);
     if (!text) return 42;
     std::string_view const spelled {text};
     if (spelled == "random") {
@@ -238,7 +244,7 @@ struct regex_filter_t {
 inline regex_filter_t read_regex_filter_setting(int argc, char **argv, char const *variable,
                                                 std::string_view flag) noexcept {
     regex_filter_t filter;
-    char const *text = setting_text(argc, argv, variable, flag);
+    char const *text = setting_text(argc, argv, variable, flag, true);
     if (!text) return filter;
     filter.text = text;
 #if defined(__cpp_exceptions) && __cpp_exceptions
@@ -591,7 +597,7 @@ inline test_settings_t read_test_settings(int argc, char **argv) noexcept {
     settings.scale = read_real_setting(argc, argv, "STRINGZILLA_SCALE", "--scale", 1.0);
     settings.trap_on_failure = read_flag_setting(argc, argv, "STRINGZILLA_TRAP_ON_FAILURE", "--trap-on-failure");
     settings.refuse_skips = read_flag_setting(argc, argv, "STRINGZILLA_NO_SKIPS", "--no-skips");
-    if (char const *text = setting_text(argc, argv, "STRINGZILLA_DEVICES", "--devices")) {
+    if (char const *text = setting_text(argc, argv, "STRINGZILLA_DEVICES", "--devices", true)) {
         settings.devices = parse_devices(text);
         if (!settings.devices)
             exit_unparsed("STRINGZILLA_DEVICES", text, "comma-separated devices such as cuda:0,rocm:1");

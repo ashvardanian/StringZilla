@@ -76,13 +76,15 @@ void test_ngrams_unit() {
     sz_strings_view_t const query_strings = strings_from_(queries);
     sz_strings_view_t const candidate_strings = strings_from_(candidates);
     sz_ngrams_engine_t engine {};
-    expect_equal(sz_ngrams_engine_init(&engine, &query_strings, widths.data(), widths.size(), 0,
-                                       sz::default_capabilities(), &heap.allocator, nullptr),
-                 sz_success_k);
+    if (!expect_equal(sz_ngrams_engine_init(&engine, &query_strings, widths.data(), widths.size(), 0,
+                                            sz::default_capabilities(), &heap.allocator, nullptr),
+                      sz_success_k))
+        return;
     sz_f32_t shares[4 * 7];
-    expect_equal(sz_ngrams_overlaps(&engine, &candidate_strings, 1.0f, shares, 4 * 7 * sizeof(sz_f32_t),
-                                    7 * sizeof(sz_f32_t), nullptr),
-                 sz_success_k);
+    if (!expect_equal(sz_ngrams_overlaps(&engine, &candidate_strings, 1.0f, shares, 4 * 7 * sizeof(sz_f32_t),
+                                         7 * sizeof(sz_f32_t), nullptr),
+                      sz_success_k))
+        return;
     sz_u32_t const the_counts[7] = {3, 2, 1, 0, 0, 0, 0};
     for (std::size_t width_index = 0; width_index != widths.size(); ++width_index) {
         std::set<std::string> distinct;

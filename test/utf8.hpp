@@ -644,9 +644,10 @@ inline utf8_segment_cursor_t utf8_segment_cursor_make_(sz_kernel_utf8_segmenter_
 inline sz_bool_t utf8_segment_cursor_next_(utf8_segment_cursor_t &cursor, sz_size_t &out_start, sz_size_t &out_length) {
     if (cursor.index == cursor.count) {
         if (cursor.next_start >= cursor.length) return sz_false_k;
-        expect_equal(cursor.finder(cursor.data + cursor.next_start, cursor.length - cursor.next_start, cursor.lengths,
-                                   cursor.capacity, &cursor.count, nullptr),
-                     sz_success_k);
+        if (!expect_equal(cursor.finder(cursor.data + cursor.next_start, cursor.length - cursor.next_start,
+                                        cursor.lengths, cursor.capacity, &cursor.count, nullptr),
+                          sz_success_k))
+            return sz_false_k;
         cursor.index = 0;
         if (cursor.count == 0) return sz_false_k;
     }
