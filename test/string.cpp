@@ -1836,6 +1836,8 @@ void test_extensions_ranges_unit() {
     expect_equal(sz::partition("abbccc"_sv, "bb").match, "bb");
     expect_equal(sz::partition("abbccc"_sv, "bb").after, "ccc");
     expect_equal(sz::partition("abb ccc"_sv, sz::whitespaces_set()).after, "ccc");
+    expect_equal(sz::rpartition("abbccc"_sv, "x").before.size(), 0);
+    expect_equal(sz::rpartition("abbccc"_sv, "x").after, "abbccc");
 
     // Check ranges of search matches
     expect_equal(sz::find_all("hello"_sv, "l").size(), 2);

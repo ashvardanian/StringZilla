@@ -363,9 +363,12 @@ string_partition_result<string_view_t> partition(text_type_ const &text, pattern
 template <a_string text_type_, typename pattern_type_>
 string_partition_result<string_view_t> rpartition(text_type_ const &text, pattern_type_ const &pattern) noexcept {
     string_view_t const view = view_of(text);
-    if constexpr (std::is_same_v<pattern_type_, byteset_t>) return partition_at_(view, find_last_of(view, pattern), 1);
-    else if constexpr (std::is_same_v<pattern_type_, char>) return partition_at_(view, rfind(view, pattern), 1);
-    else return partition_at_(view, rfind(view, pattern), view_of(pattern).size());
+    std::size_t position = string_view_t::npos, length = 1;
+    if constexpr (std::is_same_v<pattern_type_, byteset_t>) position = find_last_of(view, pattern);
+    else if constexpr (std::is_same_v<pattern_type_, char>) position = rfind(view, pattern);
+    else position = rfind(view, pattern), length = view_of(pattern).size();
+    if (!length || position == string_view_t::npos) return {string_view_t(), string_view_t(), view};
+    return partition_at_(view, position, length);
 }
 
 #pragma endregion Partitions
