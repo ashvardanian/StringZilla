@@ -1743,47 +1743,63 @@ inline void check_regex_finds_against_serial_(auto const &backend, device_corpus
                     dispatched_counts[index] == device_counts[index]);
 }
 
-/** The device's rewrite of every match into its first group and the rows of the first pattern's
- *  groups against serial's over @p corpus, each in one call holding all of it. */
-inline void check_regex_spans_against_serial_(auto const &backend, device_corpus_t const &corpus,
-                                              regex_device_engines_t &engines) {
-    sz_strings_view_t const pinned_tape = corpus.pinned.view().raw, device_tape = corpus.device;
+/** Where one haystack's single match of the first pattern lies, and its first group, if any. */
+struct regex_span_t {
+    sz_size_t match_offset = STRINGZILLA_SIZE_MAX, match_length = 0, group_offset = 0, group_length = 0;
+};
+
+/** The device's rewrite of every match into its first group, and its rows of the first pattern's
+ *  groups, against the @p spans each fixture was built to hold. */
+inline void check_regex_spans_(auto const &backend, device_corpus_t const &corpus, regex_device_engines_t &engines,
+                               std::vector<regex_span_t> const &spans) {
+    sz_strings_view_t const device_tape = corpus.device;
     sz_stream_t const stream = backend.runtime.stream;
-    std::size_t const count = pinned_tape.count;
-    std::size_t bound = 0;
-    for (sz_string_view_t const view : views_of_(corpus.pinned)) bound += view.length + 2;
+    std::vector<sz_string_view_t> const haystacks = views_of_(corpus.pinned);
+    std::size_t const count = haystacks.size();
+    expect_equal(spans.size(), count);
+
+    // `<$1>` replaces each match: its bytes leave, its group's and two brackets arrive
+    std::vector<sz_size_t> expected_rewritten(count + 1, 0), expected_rows_offsets(count + 1, 0);
+    std::string expected_target;
+    std::vector<sz_match_t> expected_rows;
+    for (std::size_t index = 0; index != count; ++index) {
+        std::string_view const text {haystacks[index].start, haystacks[index].length};
+        regex_span_t const span = spans[index];
+        if (span.match_offset == STRINGZILLA_SIZE_MAX) expected_target += text;
+        else {
+            expected_target += text.substr(0, span.match_offset);
+            expected_target += '<';
+            expected_target += text.substr(span.group_offset, span.group_length);
+            expected_target += '>';
+            expected_target += text.substr(span.match_offset + span.match_length);
+            expected_rows.push_back({index, 0, span.match_offset, span.match_length});
+            expected_rows.push_back({index, 1, span.group_offset, span.group_length});
+        }
+        expected_rewritten[index + 1] = expected_target.size();
+        expected_rows_offsets[index + 1] = expected_rows.size();
+    }
+
     device_corpus_t replacements(backend.runtime, {"<$1>"});
-    sz_strings_view_t const pinned_replacements = replacements.pinned.view().raw,
-                            device_replacements = replacements.device;
-    std::vector<sz_size_t> serial_rewritten(count + 1, 0);
-    std::string serial_target(bound, '\0');
-    expect_equal(sz_regex_replace(&engines.host, &pinned_tape, &pinned_replacements, serial_target.data(), bound,
-                                  serial_rewritten.data(), nullptr),
-                 sz_success_k);
-    std::size_t const bytes = serial_rewritten[count];
+    sz_strings_view_t const device_replacements = replacements.device;
+    std::size_t const bytes = expected_target.size();
     pinned_vector<sz_size_t> offsets(count + 1, STRINGZILLA_SIZE_MAX, pinned_alloc_<sz_size_t>(backend.runtime));
     pinned_vector<char> target(bytes, '\x01', pinned_alloc_<char>(backend.runtime));
     expect_equal(backend.regex_replace(&engines.device, &device_tape, &device_replacements, target.data(), bytes,
                                        offsets.data(), stream),
                  sz_success_k);
     join_(backend.runtime, stream);
-    for (std::size_t index = 0; index <= count; ++index) expect_equal(offsets[index], serial_rewritten[index]);
-    expect_true(std::equal(target.begin(), target.end(), serial_target.begin()));
+    for (std::size_t index = 0; index <= count; ++index) expect_equal(offsets[index], expected_rewritten[index]);
+    expect_true(std::equal(target.begin(), target.end(), expected_target.begin()));
 
     std::size_t const rows_capacity = 4 * count;
-    std::vector<sz_size_t> serial_rows_offsets(count + 1, 0);
-    std::vector<sz_match_t> serial_rows(rows_capacity);
-    expect_equal(sz_regex_extract(&engines.host, &pinned_tape, 0, serial_rows.data(), rows_capacity,
-                                  serial_rows_offsets.data(), nullptr),
-                 sz_success_k);
     pinned_vector<sz_match_t> rows(rows_capacity, sz_match_t {}, pinned_alloc_<sz_match_t>(backend.runtime));
     expect_equal(
         backend.regex_extract(&engines.device, &device_tape, 0, rows.data(), rows_capacity, offsets.data(), stream),
         sz_success_k);
     join_(backend.runtime, stream);
-    for (std::size_t index = 0; index <= count; ++index) expect_equal(offsets[index], serial_rows_offsets[index]);
-    for (std::size_t index = 0; index != serial_rows_offsets[count]; ++index)
-        expect_true(regex_same_match_(rows[index], serial_rows[index]));
+    for (std::size_t index = 0; index <= count; ++index) expect_equal(offsets[index], expected_rows_offsets[index]);
+    for (std::size_t index = 0; index != expected_rows.size(); ++index)
+        expect_true(regex_same_match_(rows[index], expected_rows[index]));
 }
 
 /** A haystack past every backend's window holding one match from byte 100 to near its end, with
@@ -2023,15 +2039,17 @@ inline void check_regex_device_equivalence_(split_mix_generator_t &generator, au
     // captures skip the window's reads; the longest sits where the last block of its search ends.
     std::size_t const shorts = ((std::size_t)1 << 16) + 100, longer = ((std::size_t)1 << 16) + 37;
     std::vector<std::string> many;
+    std::vector<regex_span_t> many_spans;
     for (std::size_t index = 0; index != shorts; ++index) {
         std::string line(index == longer ? (std::size_t)1 << 16 : 1028, 'a');
         line[100] = 'q', line[line.size() - 50] = '1';
+        many_spans.push_back({100, line.size() - 149, 101, line.size() - 151});
         many.push_back(line);
     }
     device_corpus_t const many_corpus(backend.runtime, many);
     pinned_strings_t const many_vocabulary = staged_(backend.runtime, {"q(a*)1"});
     regex_device_engines_t many_engines(many_vocabulary, backend, sz_cased_k);
-    check_regex_spans_against_serial_(backend, many_corpus, many_engines);
+    check_regex_spans_(backend, many_corpus, many_engines, many_spans);
 }
 
 /** Uncased walks of later runes of multi-rune folds past every backend's window, which pause at
@@ -2064,20 +2082,27 @@ inline void check_regex_device_spans_(auto const &backend) {
     std::vector<std::string> haystacks(((std::size_t)1 << 16) + 36);
     haystacks.push_back(ahead);
     haystacks.push_back(regex_spanning_haystack_());
-    haystacks.resize(((std::size_t)1 << 16) + 100);
+    std::vector<regex_span_t> spans(((std::size_t)1 << 16) + 100);
+    // Both long matches run from the `q` at byte 100 to the digit 10 bytes before their end
+    for (std::size_t const index : {haystacks.size() - 2, haystacks.size() - 1})
+        spans[index] = {100, haystacks[index].size() - 109, 101, haystacks[index].size() - 110};
+    haystacks.resize(spans.size());
     haystacks.back() = "q1 xq";
+    spans.back() = {0, 2, 1, 1};
     device_corpus_t const corpus(backend.runtime, haystacks);
     pinned_strings_t const vocabulary = staged_(backend.runtime, {"(?s)q(.{0,4}.*)(?<=\\d)"});
     regex_device_engines_t engines(vocabulary, backend, sz_cased_k);
-    check_regex_spans_against_serial_(backend, corpus, engines);
+    check_regex_spans_(backend, corpus, engines, spans);
 }
 
 /** The uncased group of @c check_regex_device_spans_ without the counted repetition. */
 inline void check_regex_device_uncased_spans_(auto const &backend) {
-    device_corpus_t const corpus(backend.runtime, {regex_spanning_haystack_(), "Q1 xq"});
+    std::string const spanning = regex_spanning_haystack_();
+    device_corpus_t const corpus(backend.runtime, {spanning, "Q1 xq"});
     pinned_strings_t const vocabulary = staged_(backend.runtime, {"(?s)q(.*)(?<=\\d)"});
     regex_device_engines_t engines(vocabulary, backend, sz_uncased_k);
-    check_regex_spans_against_serial_(backend, corpus, engines);
+    check_regex_spans_(backend, corpus, engines,
+                       {{100, spanning.size() - 109, 101, spanning.size() - 110}, {0, 2, 1, 1}});
 }
 
 /** End walks of an engine without forward rows past every backend's window, which park at the
@@ -2821,9 +2846,9 @@ inline void check_strings_device_verb_(device_backend_t const &runtime, strings_
         }
 
         sz_strings_span_t aliased {};
-        expect_equal(
-            sz_strings_to_tape_best(&host_view, nullptr, strings.size(), &pinned, &aliased, sz_cap_serial_k, nullptr),
-            sz_success_k);
+        expect_equal(sz_strings_to_tape_best(&host_view, nullptr, strings.size(), &pinned, &aliased,
+                                             sz::default_capabilities(), nullptr),
+                     sz_success_k);
         sz_strings_view_t own;
         sz_strings_from_span(&aliased, &own);
         demand("the tape it writes", "itself",

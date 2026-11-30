@@ -150,11 +150,9 @@ void bench_ngrams(environment_t &env) {
 
     fmt::println("Starting MinHash sketch benchmarks...");
     for (std::size_t const slots : {128, 512, 2048}) {
-        print(bench_unary(env, corpus, fmt::format("sz_ngrams_sketches:s{}", slots),
-                          ngrams_sketches_callable_t {corpus, cpu_capabilities_enabled(), slots, candidates}));
-        ngrams_sketches_callable_t serial {corpus, sz_cap_serial_k, slots, candidates};
-        std::optional<double> const baseline = bench_baseline(
-            env, corpus, fmt::format("sz_ngrams_sketches_serial:s{}", slots), {}, serial);
+        ngrams_sketches_callable_t enabled {corpus, cpu_capabilities_enabled(), slots, candidates};
+        std::optional<double> const baseline = bench_baseline(env, corpus, fmt::format("sz_ngrams_sketches:s{}", slots),
+                                                              {}, enabled);
         for (sz_capability_t capability = sz_cap_serial_k << 1; capability & sz_cap_cpus_k; capability <<= 1) {
             sz_kernel_punned_t kernel = nullptr;
             sz_capability_t picked = 0;
@@ -165,7 +163,7 @@ void bench_ngrams(environment_t &env) {
                 continue;
             char name[STRINGZILLA_CAPABILITIES_NAME_CAPACITY];
             sz_capabilities_name(capability, name, sizeof(name));
-            print(bench_unary(env, corpus, fmt::format("sz_ngrams_sketches_{}:s{}", name, slots), serial,
+            print(bench_unary(env, corpus, fmt::format("sz_ngrams_sketches_{}:s{}", name, slots), enabled,
                               ngrams_sketches_callable_t {corpus, capability, slots, candidates}),
                   baseline);
         }
