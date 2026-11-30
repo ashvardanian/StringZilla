@@ -152,14 +152,15 @@ STRINGZILLA_INLINE sz_capability_t sz_capabilities_detected_arm64_(void) {
     // AdvSIMD, bits [23:20] of ID_AA64PFR0_EL1, reads 0b1111 on the R-profile CPUs that lack NEON.
     unsigned supports_neon = ((id_aa64pfr0_el1 >> 20) & 0xF) != 0xF;
     // AES, bits [7:4], and SHA2, bits [15:12], of ID_AA64ISAR0_EL1.
-    unsigned supports_neonaes = ((id_aa64isar0_el1 >> 4) & 0xF) >= 1;
+    // Value 2 of each AES field adds the 64- and 128-bit polynomial multiplies the tiers call
+    unsigned supports_neonaes = ((id_aa64isar0_el1 >> 4) & 0xF) >= 2;
     unsigned supports_neonsha = ((id_aa64isar0_el1 >> 12) & 0xF) >= 1;
     // SVE, bits [35:32] of ID_AA64PFR0_EL1, gates ID_AA64ZFR0_EL1: SVEver in [3:0], AES in [7:4].
     unsigned supports_sve = ((id_aa64pfr0_el1 >> 32) & 0xF) >= 1;
     if (supports_sve)
         __asm__ __volatile__(".inst 0xD5380480\n\tmov %0, x0" : "=r"(id_aa64zfr0_el1) : : "x0"); // ID_AA64ZFR0_EL1
     unsigned supports_sve2 = ((id_aa64zfr0_el1) & 0xF) >= 1;
-    unsigned supports_sve2aes = ((id_aa64zfr0_el1 >> 4) & 0xF) >= 1;
+    unsigned supports_sve2aes = ((id_aa64zfr0_el1 >> 4) & 0xF) >= 2;
 
     // The `+crypto` in the NEON and SVE2 AES tiers' targets enables AES and SHA2 together.
     unsigned supports_crypto = supports_neonaes && supports_neonsha;
