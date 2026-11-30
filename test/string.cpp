@@ -27,6 +27,7 @@
 
 #include <algorithm>     // `std::transform`
 #include <iterator>      // `std::distance`
+#include <limits>        // `std::numeric_limits`
 #include <map>           // `std::map`
 #include <memory>        // `std::allocator`
 #include <numeric>       // `std::accumulate`
@@ -885,15 +886,12 @@ void test_stl_reads_unit() {
     expect_equal(sz::ends_with(str("string_view"), "view"), true);
     expect_equal(sz::ends_with(str("string_view"), "View"), false);
 
-#if defined(__cpp_lib_string_contains)
-    // Checking basic substring presence.
-    expect_equal(str("hello").contains(str("ell")), true);
-    expect_equal(str("hello").contains(str("oll")), false);
-    expect_equal(str("hello").contains('l'), true);
-    expect_equal(str("hello").contains('x'), false);
-    expect_equal(str("hello").contains("lo"), true);
-    expect_equal(str("hello").contains("lx"), false);
-#endif
+    expect_equal(sz::contains(str("hello"), str("ell")), true);
+    expect_equal(sz::contains(str("hello"), str("oll")), false);
+    expect_equal(sz::contains(str("hello"), 'l'), true);
+    expect_equal(sz::contains(str("hello"), 'x'), false);
+    expect_equal(sz::contains(str("hello"), "lo"), true);
+    expect_equal(sz::contains(str("hello"), "lx"), false);
 
     // Exporting the contents of the string using the `str::copy` method.
     {
@@ -1415,14 +1413,27 @@ void test_extensions_reads_unit() {
     expect_equal(str("hello").sub(-2, -2), "");
     expect_equal(str("hello").sub(100, -100), "");
 
-    // Passing initializer lists to `operator[]`.
-    // Put extra braces to correctly estimate the number of macro arguments :)
     str const hello_text("hello");
-    expect_true((hello_text[{1, 2}] == "e"));
-    expect_true((hello_text[{1, 100}] == "ello"));
-    expect_true((hello_text[{100, 100}] == ""));
-    expect_true((hello_text[{100, -100}] == ""));
-    expect_true((hello_text[{-100, -100}] == ""));
+    expect_true(hello_text[1, 2] == "e");
+    expect_true(hello_text[1, 100] == "ello");
+    expect_true(hello_text[100, 100] == "");
+    expect_true(hello_text[100, -100] == "");
+    expect_true(hello_text[-100, -100] == "");
+
+    // Signed offsets count from the end when negative, unsigned ones are positions that clamp
+    std::size_t const past_signed = static_cast<std::size_t>((std::numeric_limits<std::ptrdiff_t>::max)()) + 1;
+    expect_true(hello_text[1, -1] == "ell" && hello_text[1L, std::size_t {4}] == "ell");
+    expect_true(hello_text[1u, -1L] == "ell" && hello_text[std::int8_t {-4}, std::uint64_t {4}] == "ell");
+    expect_true(hello_text[0, str::npos] == "hello" && hello_text[past_signed, str::npos] == "");
+    expect_true(hello_text[std::uint8_t {1}, past_signed] == "ello" && hello_text.sub(-2) == "lo");
+    expect_true(hello_text.sub(std::size_t {3}) == "lo" && hello_text.sub(past_signed).empty());
+    std::ptrdiff_t const min_signed = (std::numeric_limits<std::ptrdiff_t>::min)();
+    expect_true(hello_text[min_signed, std::uint64_t {1} << 32] == "hello");
+    expect_true(hello_text[-(std::int64_t {1} << 32), std::int8_t {-128}] == "");
+    // Checked at compile time too, as 32-bit builds whose runs skip this test still widen
+    static constexpr sz::string_view_t compile_time_hello = "hello";
+    static_assert(compile_time_hello[std::uint64_t {1} << 32, sz::string_view_t::npos].empty());
+    static_assert(compile_time_hello.sub(-(std::int64_t {1} << 32)) == "hello");
 
     // Checksums
     auto accumulate_bytes = [](str const &s) -> std::size_t {
@@ -1494,8 +1505,20 @@ void test_extensions_updates_unit() {
         expect_true(sz::succeeded(s.insert_at(9, "test")) && s == "__test");
     }
     {
+        str text = owned_("test");
+        text[1, -1][0] = 'a';
+        str const &read_only = text;
+        expect_true(read_only[1, -1] == "as" && text == "tast");
+    }
+    {
         str s = owned_("test");
         expect_true(s.erase_slice(1, -1) == 2 && s == "tt");
+        expect_true(s.erase_slice(std::size_t {1}) == 1 && s == "t" && s.erase_slice() == 1 && s.empty());
+    }
+    {
+        str s = owned_("test");
+        expect_true(sz::succeeded(s.insert_at(str::npos, "!")) && s == "test!");
+        expect_true(sz::succeeded(s.replace_slice(std::size_t {1}, str::npos, "a")) && s == "ta");
     }
     {
         str s = owned_("test");
@@ -1504,6 +1527,7 @@ void test_extensions_updates_unit() {
     {
         str s;
         expect_true(s.reserve(s.max_size() + 1) == sz::status_t::overflow_risk_k && s.empty());
+        expect_true(s.append(s.max_size() + 1, 'a') == sz::status_t::overflow_risk_k && s.empty());
     }
 
     // On 32-bit systems the base capacity can be larger than our `z::string::min_capacity`.

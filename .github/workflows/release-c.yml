@@ -28,12 +28,7 @@ jobs:
       contents: write
     runs-on: ubuntu-26.04
     timeout-minutes: 20
-    env:
-      CC: clang-22
-      CXX: clang++-22
-      AR: llvm-ar-22
-      NM: llvm-nm-22
-      RANLIB: llvm-ranlib-22
+    container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
     strategy:
       fail-fast: false
       matrix:
@@ -48,20 +43,12 @@ jobs:
       - name: Get Version
         id: set_version
         run: echo "version=$(cat VERSION)" >> $GITHUB_OUTPUT
-      - name: Install Dependencies
-        run: |
-          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key \
-            | sudo gpg --dearmor -o /usr/share/keyrings/llvm.gpg
-          echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/resolute/ llvm-toolchain-resolute-22 main" \
-            | sudo tee /etc/apt/sources.list.d/llvm.list > /dev/null
-          sudo apt-get update
-          sudo apt-get install -y clang-22 lld-22 make crossbuild-essential-arm64
       - name: Build Shared Library
         run: |
           cmake --preset release_shared \
             -D CMAKE_C_COMPILER_TARGET=${{ matrix.target }} \
             -D CMAKE_CXX_COMPILER_TARGET=${{ matrix.target }} \
-            -D CMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld-22" \
+            -D CMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld" \
             -D CMAKE_SYSTEM_NAME=Linux \
             -D CMAKE_SYSTEM_PROCESSOR=${{ matrix.arch }}
           cmake --build --preset release_shared
@@ -89,7 +76,9 @@ jobs:
       - name: Upload to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload ${{ github.event.release.tag_name }} *.so *.deb --clobber
+        run: |
+          apt-get update && apt-get install -y --no-install-recommends gh
+          gh release upload ${{ github.event.release.tag_name }} *.so *.deb --clobber
 
   create_windows_dll_library:
     name: Create Library for Windows ${{ matrix.arch }} with ${{ matrix.preset }}

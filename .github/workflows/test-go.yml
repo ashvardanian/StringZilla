@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   test_go:
-    name: Test Go on ${{ matrix.os }} with the ${{ matrix.cc }} Floor
+    name: Test Go on ${{ matrix.os }} with ${{ matrix.cc }} and ${{ matrix.cxx }}${{ matrix.tags && ' without SHA' || '' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -16,23 +16,20 @@ jobs:
       matrix:
         # The GCC rows skip the SHA tests.
         include:
-          - { os: ubuntu-26.04, cc: gcc-13, cxx: g++-13, tags: no_sha256 }
-          - { os: ubuntu-26.04-arm, cc: gcc-13, cxx: g++-13, tags: no_sha256 }
-          - { os: ubuntu-26.04, cc: clang-18, cxx: clang++-18, tags: "" }
-          - { os: ubuntu-26.04-arm, cc: clang-18, cxx: clang++-18, tags: "" }
+          - { os: ubuntu-26.04, cc: gcc-15, cxx: g++-15, tags: no_sha256 }
+          - { os: ubuntu-26.04-arm, cc: gcc-15, cxx: g++-15, tags: no_sha256 }
+          - { os: ubuntu-26.04, cc: clang-22, cxx: clang++-22, tags: "" }
+          - { os: ubuntu-26.04-arm, cc: clang-22, cxx: clang++-22, tags: "" }
+    container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
     env:
       CC: ${{ matrix.cc }}
       CXX: ${{ matrix.cxx }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
-      - name: Install Dependencies
-        run: |
-          sudo apt update
-          sudo apt install -y build-essential ninja-build ${{ matrix.cc }} ${{ matrix.cxx }}
       - name: Build the Library
         run: |
-          cmake --preset release_shared -D CMAKE_C_COMPILER="$CC" -D CMAKE_CXX_COMPILER="$CXX"
+          cmake --preset release_shared
           cmake --build --preset release_shared --target stringzilla_static
           cp build_release_shared/libstringzilla_static.a golang/
       - name: Set Up Go
@@ -49,19 +46,16 @@ jobs:
     name: Test Go Debug Build on Ubuntu
     runs-on: ubuntu-26.04
     timeout-minutes: 30
+    container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
     env:
-      CC: gcc-16
-      CXX: g++-16
+      CC: gcc-16.2
+      CXX: g++-16.2
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
-      - name: Install Dependencies
-        run: |
-          sudo apt update
-          sudo apt install -y build-essential gcc-16 g++-16
       - name: Build the Debug Library
         run: |
-          cmake --preset debug -B build_golang -D STRINGZILLA_BUILD_SANITIZERS=off -D CMAKE_C_COMPILER="$CC" -D CMAKE_CXX_COMPILER="$CXX"
+          cmake --preset debug -B build_golang -D STRINGZILLA_BUILD_SANITIZERS=off
           cmake --build build_golang --target stringzilla_static
       - name: Set Up Go
         uses: actions/setup-go@v7

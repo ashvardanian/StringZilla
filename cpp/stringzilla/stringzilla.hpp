@@ -2,7 +2,7 @@
  *  @file cpp/stringzilla/stringzilla.hpp
  *  @author Ash Vardanian
  *  @date December 19, 2023
- *  @brief StringZilla SDK for C++20 and newer, improving over the performance of
+ *  @brief StringZilla SDK for C++23 and newer, improving over the performance of
  *      @c std::string_view and @c std::string, mostly for substring search.
  *
  *  Every header stands alone, and this one includes them all. The containers, which call no kernel

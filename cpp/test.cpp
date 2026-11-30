@@ -85,14 +85,17 @@ static_assert(!a_splittable_haystack<sz::string_t>);
 /** Whether a view built at compile time sizes, indexes, slices and walks backwards. */
 consteval bool a_view_reads_at_compile_time() {
     sz::string_view_t const hello = "hello";
-    return hello.size() == 5 && hello[1] == 'e' && hello.sub(1, -1) == "ell" && hello.substr(3) == "lo" &&
+    return hello.size() == 5 && hello[1] == 'e' && hello[1, -1] == "ell" && hello[std::size_t {1}, -1] == "ell" &&
+           hello.sub(1, -1) == "ell" && hello.sub(std::size_t {9}).empty() && hello.substr(3) == "lo" &&
            *hello.rbegin() == 'o';
 }
 
 static_assert(a_view_reads_at_compile_time());
+static_assert(sz::string_view_t::npos == std::string::npos && sz::string_t::npos == std::string::npos);
 static_assert(sz::string_view_t("ab") < "abc" && sz::string_view_t("abc") < "abd" && sz::string_view_t("\xFF") > "a" &&
               sz::string_view_t {} == "" && sz::string_view_t {} < "a");
-static_assert(sz::less_t {}("abc", "abd") && sz::equal_to_t {}("abc", "abc") && !sz::equal_to_t {}("abc", "ab"));
+static_assert(sz::less_t::operator()("abc", "abd") && sz::equal_to_t::operator()("abc", "abc") &&
+              !sz::equal_to_t::operator()("abc", "ab"));
 
 /** Whether an Apache Arrow column built at compile time reads its strings in place. */
 consteval bool a_tape_indexes_at_compile_time() {
@@ -140,7 +143,9 @@ static void test_string_hash() noexcept {
     auto [text, status] = sz::string_t::make(view);
     if (!expect_true(sz::succeeded(status))) return;
 
-    expect_true(sz::hash(text) == sz::hash(view) && sz::hash_t {}(view) == sz::hash(view));
+    expect_true(sz::hash(text) == sz::hash(view) && sz::hash_t::operator()(view) == sz::hash(view) &&
+                std::hash<sz::string_view_t>::operator()(view) == sz::hash(view) &&
+                std::hash<sz::string_t>::operator()(text) == sz::hash(view));
     expect_true(sz::hash(view, 0) != sz::hash(view, 42));
 
     std::uint64_t const seeds[2] {0, 42};

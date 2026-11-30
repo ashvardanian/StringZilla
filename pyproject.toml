@@ -46,6 +46,7 @@ Homepage = "https://github.com/ashvardanian/StringZilla"
 # The extension installs at the wheel's root as the `stringzilla` module, so no Python package rides along with it:
 # `python/stringzilla` holds its C sources alone.
 [tool.scikit-build]
+cmake.version = ">=4.3"
 build.targets = ["stringzilla_python"]
 build-dir = "build_python/{wheel_tag}"
 install.components = ["stringzilla_python"]

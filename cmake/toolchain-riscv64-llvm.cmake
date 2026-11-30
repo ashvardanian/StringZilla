@@ -3,8 +3,7 @@
 # Usage: cmake --preset linux_riscv64, then ctest --preset linux_riscv64, which runs the static
 # binaries under qemu-riscv64-static.
 #
-# The RVV and RVV-crypto kernels need Clang 21 or newer; with an older compiler those kits probe as
-# 0. Every unit compiles at the `rv64gc` floor, and each kit's kernels pick their own extensions per
+# Every unit compiles at the `rv64gc` floor, and each kit's kernels pick their own extensions per
 # function.
 #
 # `-D RISCV_QEMU_CPU=...`, or the environment variable, picks the emulated CPU: `max`, the

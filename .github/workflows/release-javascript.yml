@@ -38,10 +38,10 @@ jobs:
             os: macos-26
             script: prebuild-x64
           - platform: win32-x64
-            os: windows-2025
+            os: windows-2025-vs2026
             script: prebuild
           - platform: win32-arm64
-            os: windows-2025
+            os: windows-2025-vs2026
             script: prebuild-arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15

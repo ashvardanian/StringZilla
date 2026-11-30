@@ -2,11 +2,14 @@
 
 # Enable CUDA if requested
 if (STRINGZILLA_CUDA_ARCH)
-    enable_language(CUDA)
-    if (CMAKE_CUDA_COMPILER_VERSION VERSION_LESS 13)
-        message(FATAL_ERROR "StringZilla needs CUDA 13 or newer, found ${CMAKE_CUDA_COMPILER_VERSION}")
+    if (CMAKE_VERSION VERSION_LESS 4.4)
+        message(FATAL_ERROR "CUDA builds need CMake 4.4, the first to pass CUDA_STANDARD 23 to nvcc")
     endif ()
-    set(CMAKE_CUDA_STANDARD 20)
+    enable_language(CUDA)
+    if (CMAKE_CUDA_COMPILER_VERSION VERSION_LESS 13.5)
+        message(FATAL_ERROR "StringZilla needs CUDA 13.5 or newer, found ${CMAKE_CUDA_COMPILER_VERSION}")
+    endif ()
+    set(CMAKE_CUDA_STANDARD 23)
     set(CMAKE_CUDA_STANDARD_REQUIRED ON)
     set(CMAKE_CUDA_EXTENSIONS OFF)
     set(CMAKE_CUDA_SEPARABLE_COMPILATION ON)
@@ -47,9 +50,6 @@ if (STRINGZILLA_CUDA_ARCH)
         message(
             FATAL_ERROR "STRINGZILLA_CUDA_ARCH takes all, native or one code like 100f, not `${STRINGZILLA_CUDA_ARCH}`"
         )
-    endif ()
-    if (CMAKE_VERSION VERSION_LESS 3.31 AND stringzilla_cuda_resolved_architectures_ MATCHES "1[0-9][0-9][af]")
-        message(FATAL_ERROR "Three-digit \"a\" and \"f\" CUDA codes need CMake 3.31, found ${CMAKE_VERSION}")
     endif ()
     # A monoversioned build folds each GPU dispatch row to one capability, and sibling capabilities form no chain, so
     # it takes one architecture per vendor.
@@ -151,6 +151,8 @@ if (STRINGZILLA_ROCM_ARCH)
         set(CMAKE_HIP_ARCHITECTURES ${STRINGZILLA_ROCM_ARCH})
     endif ()
     enable_language(HIP)
+    set(CMAKE_HIP_STANDARD 23)
+    set(CMAKE_HIP_STANDARD_REQUIRED ON)
     # Every HIP unit parses CDNA5's building blocks, as they compile wherever the vendor does; older Clangs reject them.
     include(CheckSourceCompiles)
     check_source_compiles(

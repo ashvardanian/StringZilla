@@ -36,7 +36,7 @@ jobs:
     needs: hooks
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     timeout-minutes: 10
-    container: swift:6.4
+    container: swift:6.4@sha256:e0f67c4120502628d4ced5058df25d334332e21501ae1a0797fd0c0a96486e79
     strategy:
       matrix:
         arch: [x86_64, arm64]

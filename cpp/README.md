@@ -9,7 +9,8 @@ Batch calls and engine verbs forward to their C twins, and the references that c
 
 ## Installation
 
-C++ code links `stringzilla::cpp`, which adds `cpp/` as an include root beside the `c/` and `include/` of `stringzilla::abi`, requires C++20, and links `stringzilla::static`:
+C++ code links `stringzilla::cpp`, which adds `cpp/` as an include root beside the `c/` and `include/` of `stringzilla::abi`, requires C++23, and links `stringzilla::static`. The supported floor is GCC 15, Clang 22 with libstdc++ 15 or libc++ 22, Xcode 26 or VS 2026; CUDA code needs nvcc 13.5.
+Building from source needs CMake 4.3, or 4.4 with CUDA, which `pip install cmake` provides where the system package is older:
 
 ```cmake
 include(FetchContent)
@@ -544,7 +545,7 @@ str("a:b").back(-2) == ":b"; // similar to Python's `"a:b"[-2:]`
 str("a:b").sub(1, -1) == ":"; // similar to Python's `"a:b"[1:-1]`
 str("a:b").sub(-2, -1) == ":"; // similar to Python's `"a:b"[-2:-1]`
 str("a:b").sub(-2, 1) == ""; // similar to Python's `"a:b"[-2:1]`
-"a:b"_sv[{-2, -1}] == ":"; // works on views and overloads `operator[]`
+"a:b"_sv[-2, -1] == ":"; // works on views and overloads `operator[]`
 ```
 
 The containers are headers alone, so you can use them in some translation units and gradually transition to the safer restricted API in others.

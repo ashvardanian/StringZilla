@@ -25,8 +25,8 @@
 #include "stringzilla/types.h"
 #include "stringzilla/capabilities.h" // `sz_cap_serial_k`
 
-#if STRINGZILLA_CXX_STANDARD_ < 202002L
-#error "StringZilla's C++ interface requires C++20; the C interface in `stringzilla.h` has no such floor."
+#if STRINGZILLA_CXX_STANDARD_ < 202302L
+#error "StringZilla's C++ interface requires C++23; the C interface in `stringzilla.h` has no such floor."
 #endif
 
 #include <initializer_list> // `std::initializer_list` is only ~100 LOC

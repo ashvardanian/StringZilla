@@ -111,7 +111,7 @@ jobs:
     if: ${{ !failure() && !cancelled() }}
     runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     timeout-minutes: 10
-    container: swift:6.4
+    container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
     strategy:
       fail-fast: false
       matrix:
@@ -119,8 +119,6 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
-      - name: Install CMake
-        run: apt-get update && apt-get install -y cmake ninja-build
       - name: Take the Release Version
         if: inputs.version != ''
         uses: actions/download-artifact@v8
@@ -129,11 +127,8 @@ jobs:
           path: .
       - name: Build Artifact Bundle
         run: |
-          cmake --preset swift -G Ninja -D CMAKE_C_COMPILER=clang -D CMAKE_CXX_COMPILER=clang++
+          cmake --preset swift
           cmake --build --preset swift
-      # SE-0482 admits libraries that need nothing beyond the C library and runtime.
-      - name: Audit Artifact Bundle
-        run: swift package experimental-audit-binary-artifact build_swift/StringZillaC.artifactbundle
       - name: Upload Artifact Bundle
         uses: actions/upload-artifact@v7
         with:
@@ -142,13 +137,34 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # SE-0482 admits libraries that need nothing beyond the C library and runtime.
+  audit_linux:
+    name: Audit Swift Artifact Bundle for Linux ${{ matrix.arch }}
+    needs: build_linux
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
+    timeout-minutes: 10
+    container: swift:6.4@sha256:e0f67c4120502628d4ced5058df25d334332e21501ae1a0797fd0c0a96486e79
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    steps:
+      - name: Download Artifact Bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: swift-part-linux-${{ matrix.arch }}
+          path: StringZillaC.artifactbundle
+      - name: Audit Artifact Bundle
+        run: swift package experimental-audit-binary-artifact StringZillaC.artifactbundle
+
   # Swift on Windows links the MSVC ABI, so the archive comes from `cl`, which only a developer prompt puts on the
   # `PATH` for the Ninja generator the preset picks.
   build_windows:
     name: Build Swift Artifact Bundle for Windows ${{ matrix.arch }}
     needs: bump_version
     if: ${{ !failure() && !cancelled() }}
-    runs-on: ${{ matrix.arch == 'aarch64' && 'windows-11-arm' || 'windows-2025' }}
+    runs-on: ${{ matrix.arch == 'aarch64' && 'windows-11-arm' || 'windows-2025-vs2026' }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -168,8 +184,11 @@ jobs:
         with:
           arch: ${{ matrix.arch == 'aarch64' && 'arm64' || 'x64' }}
       - name: Build Artifact Bundle
+        env:
+          CC: cl
+          CXX: cl
         run: |
-          cmake --preset swift -D CMAKE_C_COMPILER=cl -D CMAKE_CXX_COMPILER=cl
+          cmake --preset swift
           cmake --build --preset swift
       - name: Upload Artifact Bundle
         uses: actions/upload-artifact@v7
@@ -261,7 +280,7 @@ jobs:
   # Each part's variants go through the same CMake script that wrote them, into one bundle.
   merge_artifact_bundle:
     name: Merge Swift Artifact Bundle
-    needs: [build_linux, build_windows, build_android, build_wasi]
+    needs: [audit_linux, build_windows, build_android, build_wasi]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:

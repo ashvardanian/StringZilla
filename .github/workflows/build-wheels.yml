@@ -31,7 +31,7 @@ jobs:
           - { platform: Linux ARM, os: ubuntu-26.04-arm, archs: aarch64, slug: linux-aarch64 }
           - { platform: macOS, os: macos-26, archs: auto, slug: macos }
           # Native AMD64 and 32-bit x86 on an Intel runner.
-          - { platform: Windows x86, os: windows-2025, archs: AMD64 x86, slug: windows-x86 }
+          - { platform: Windows x86, os: windows-2025-vs2026, archs: AMD64 x86, slug: windows-x86 }
           - { platform: Windows ARM, os: windows-11-arm, archs: ARM64, slug: windows-arm64 }
     steps:
       - name: Checkout Repository

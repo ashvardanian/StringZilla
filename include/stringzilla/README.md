@@ -32,19 +32,18 @@ The umbrella header also exposes the version triple as `STRINGZILLA_VERSION_MAJO
 
 ## Compilers and Platforms
 
-The headers require only C 99 and C++ 20, so any reasonably modern compiler builds the serial and SWAR baseline.
+The headers require only C 99 and C++ 23, so any reasonably modern compiler builds the serial and SWAR baseline.
 The per-ISA SIMD kernels and the project's own tests are CI-validated with these toolchains:
 
 | Toolchain | Recommended Versions |
 | :-------- | :------------------- |
-| GCC       | 13 or newer          |
-| Clang     | 18 or newer          |
+| GCC       | 15 or newer          |
+| Clang     | 22 or newer          |
 | MSVC      | Visual Studio 2026   |
-| NVCC      | CUDA 13+             |
+| NVCC      | CUDA 13.5+           |
 
-The RVV kernels need Clang 21 or newer, as older Clang hides the 64-bit vector types from a unit compiled without `v`, and an older compiler builds the libraries without them.
 On macOS, prefer Homebrew Clang over Apple Clang; on Windows, MinGW with GCC works alongside MSVC.
-NVCC with CUDA 13 builds the device backends of the engine families, reached by building an engine with the mask `sz_capabilities_enabled_cuda` reports for a device.
+NVCC with CUDA 13.5 builds the device backends of the engine families, reached by building an engine with the mask `sz_capabilities_enabled_cuda` reports for a device.
 HIP-Clang builds the same sources for AMD GPUs, reached through `sz_capabilities_enabled_rocm`.
 Built with `STRINGZILLA_METAL_ARCH`, the three engines also run on Apple GPUs of the Apple7 family and newer, through the same constructors and verbs.
 

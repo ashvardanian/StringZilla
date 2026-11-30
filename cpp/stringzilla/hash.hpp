@@ -117,7 +117,7 @@ struct hash_t {
     using is_transparent = void;
 
     /** Hashes @p text with seed zero through @c sz_hash_best, as @c sz::hash(text) does. */
-    std::size_t operator()(string_view_t text) const noexcept { return static_cast<std::size_t>(hash(text)); }
+    static std::size_t operator()(string_view_t text) noexcept { return static_cast<std::size_t>(hash(text)); }
 };
 
 } // namespace stringzilla
@@ -127,14 +127,14 @@ namespace std {
 
 template <>
 struct hash<ashvardanian::stringzilla::string_view_t> {
-    size_t operator()(ashvardanian::stringzilla::string_view_t str) const noexcept {
+    static size_t operator()(ashvardanian::stringzilla::string_view_t str) noexcept {
         return static_cast<size_t>(ashvardanian::stringzilla::hash(str));
     }
 };
 
 template <>
 struct hash<ashvardanian::stringzilla::string_t> {
-    size_t operator()(ashvardanian::stringzilla::string_t const &str) const noexcept {
+    static size_t operator()(ashvardanian::stringzilla::string_t const &str) noexcept {
         return static_cast<size_t>(ashvardanian::stringzilla::hash(str));
     }
 };

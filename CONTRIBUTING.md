@@ -243,11 +243,13 @@ These rules are shared by every sibling library, and the pre-commit hook enforce
 ## C++ and C
 
 The primary C implementation and the C++ wrapper are built with CMake.
-StringZilla builds with GCC 13, Clang 18, Apple Clang 16, MSVC 19.40 or newer.
-On Ubuntu 24.04 the default packages are enough:
+StringZilla builds with GCC 15, Clang 22 with libstdc++ 15 or libc++ 22, Xcode 26 or VS 2026; CUDA code needs nvcc 13.5.
+Building from source needs CMake 4.3, or 4.4 with CUDA, which `pip install cmake` provides where the system package is older.
+On Ubuntu 26.04, whose CMake is 4.2, take the compilers from the default packages and CMake from pip:
 
 ```bash
-sudo apt-get install cmake g++ gcc
+sudo apt-get install g++ gcc ninja-build
+pip install cmake
 ```
 
 On Linux, after that, if you want to compile the minimal set of tests, use the presets CI uses:
@@ -293,7 +295,6 @@ Sibling GPU capabilities form no chain, so with `STRINGZILLA_MULTIVERSIONED=OFF`
 
 The baseline is each architecture's floor: `-march=x86-64`, `-march=armv8-a`, `-march=rv64gc`, `-mcpu=power8`, and `-march=loongarch64`.
 WebAssembly is the exception, as an engine validates a module whole, so its one capability, `STRINGZILLA_MARCH`, reaches every unit.
-The RVV kernels need Clang 21 or newer; an older compiler probes those capabilities as 0.
 The `linux_arm64` and `linux_riscv64` presets cross-compile with Clang, through `cmake/toolchain-<arch>-llvm.cmake`, and `linux_ppc64le` and `linux_loongarch64` with GCC 15, through `cmake/toolchain-<arch>-gnu.cmake`, as only GCC scopes POWER9 and LASX per function; each runs the tests under QEMU.
 Each toolchain emulates the richest CPU by default, so the tests reach every capability, and its `<ARCH>_QEMU_CPU` variable, like `-D PPC_QEMU_CPU=power8`, runs them on the floor instead.
 
@@ -433,7 +434,7 @@ cmake -D CMAKE_BUILD_TYPE=Release -D STRINGZILLA_BUILD_BENCH=1 -D STRINGZILLA_BU
     -D CMAKE_CXX_COMPILER=g++ -D CMAKE_C_COMPILER=gcc \
     -B build_release/gcc && cmake --build build_release/gcc --config Release --parallel
 cmake -D CMAKE_BUILD_TYPE=Release -D STRINGZILLA_BUILD_BENCH=1 -D STRINGZILLA_BUILD_LIBRARIES=1 \
-    -D CMAKE_CXX_COMPILER=clang++-18 -D CMAKE_C_COMPILER=clang-18 \
+    -D CMAKE_CXX_COMPILER=clang++-22 -D CMAKE_C_COMPILER=clang-22 \
     -B build_release/clang && cmake --build build_release/clang --config Release --parallel
 ```
 
@@ -1103,6 +1104,12 @@ It builds the Swift binaries for that version, stamps every version site and the
 `.github/scripts/check-release.sh` then checks that commit, even in a clone where `core.hooksPath` is unset, before the script tags it and pushes both.
 Then it publishes the GitHub release with the binaries attached, marking `X.Y.Z-rc.N` candidates as prereleases.
 Publishing starts every `release-<binding>.yml` at once, and each runs `check-release.sh` before it builds anything, so each registry trusts only its own binding's file.
+
+## Continuous Integration
+
+CI rows run inside the FatWheels images, pinned by digest, which carry every toolchain: see FatWheels' Scope for the vocabulary.
+A row chooses its compiler once, through the image default or `CC` and `CXX`, and never installs a compiler, edits `PATH` or `LD_LIBRARY_PATH` for one, or repeats it as `-D CMAKE_*_COMPILER`.
+This project's own dependencies, such as the bindings' packages, install in its CI or vendor in its build, never in an image.
 
 ## General Recommendations
 

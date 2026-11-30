@@ -9,13 +9,12 @@ target_include_directories(
                               $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/stringzilla-cpp>
 )
 target_link_libraries(stringzilla_cpp INTERFACE stringzilla::types stringzilla::static)
-target_compile_features(stringzilla_cpp INTERFACE cxx_std_20)
 
 # The smoke test of the SDK, against the compiled kernels a `stringzilla::cpp` consumer links, never the header-only
 # engine.
 if (STRINGZILLA_BUILD_TEST)
     add_executable(stringzilla_test_cpp test.cpp)
-    stringzilla_set_compiler_flags(stringzilla_test_cpp 20)
+    stringzilla_set_compiler_flags(stringzilla_test_cpp 23)
     target_link_libraries(stringzilla_test_cpp PRIVATE stringzilla::cpp stringzilla_warnings)
     add_test(NAME stringzilla_test_cpp COMMAND stringzilla_test_cpp)
 endif ()

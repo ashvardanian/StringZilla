@@ -1,6 +1,6 @@
 {
   "version": 6,
-  "cmakeMinimumRequired": { "major": 3, "minor": 28, "patch": 0 },
+  "cmakeMinimumRequired": { "major": 4, "minor": 3, "patch": 0 },
   "configurePresets": [
     {
       "name": "base",
@@ -18,11 +18,6 @@
         "STRINGZILLA_BUILD_BENCH": "ON",
         "STRINGZILLA_WERROR": "ON"
       }
-    },
-    {
-      "name": "clang",
-      "hidden": true,
-      "cacheVariables": { "CMAKE_C_COMPILER": "clang", "CMAKE_CXX_COMPILER": "clang++" }
     },
     {
       "name": "darwin",
@@ -48,7 +43,7 @@
 
     {
       "name": "debug",
-      "inherits": ["base", "clang"],
+      "inherits": "base",
       "displayName": "Debug, no CUDA",
       "description": "Sanitized host build for iterating on kernels and tests.",
       "cacheVariables": {
@@ -58,7 +53,7 @@
     },
     {
       "name": "check",
-      "inherits": ["base", "clang"],
+      "inherits": "base",
       "displayName": "Clang with warnings as errors, no CUDA",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
@@ -68,7 +63,7 @@
     },
     {
       "name": "release",
-      "inherits": ["base", "clang"],
+      "inherits": "base",
       "displayName": "Release, no CUDA"
     },
     {
@@ -95,11 +90,10 @@
     },
     {
       "name": "cuda",
-      "inherits": ["base", "linux", "clang"],
+      "inherits": ["base", "linux"],
       "displayName": "Release with CUDA",
-      "description": "NVCC over Clang, and Clang for the C and C++ sources too - the three must agree. Clang mangles a C++20 requires-clause into the symbol name and GCC does not, so a build that compiled .cpp with GCC and .cu with NVCC-over-Clang would give the tree's constrained engine entry points two different symbols and fail to link. GCC also miscompiles the engines' return-by-value in the large benchmark translation units, handing the caller the kernel timing where the status belongs, which is why measured numbers come from here, with STRINGZILLA_BUILD_BENCH switched on. Each toolkit supports a range of Clang versions and parses that Clang's own headers, so the version that fits belongs in CMakeUserPresets.json; Clang additionally reads its standard library from the newest GCC installed, which -Xcompiler=--gcc-install-dir=<path> redirects when that one is ahead of the toolkit too.",
+      "description": "NVCC over Clang, and Clang for the C and C++ sources too - the three must agree, so CC, CXX and CUDAHOSTCXX name one Clang. Clang mangles a C++20 requires-clause into the symbol name and GCC does not, so a build that compiled .cpp with GCC and .cu with NVCC-over-Clang would give the tree's constrained engine entry points two different symbols and fail to link. GCC also miscompiles the engines' return-by-value in the large benchmark translation units, handing the caller the kernel timing where the status belongs, which is why measured numbers come from here, with STRINGZILLA_BUILD_BENCH switched on. Each toolkit supports a range of Clang versions and parses that Clang's own headers, so the version that fits belongs in CMakeUserPresets.json; Clang additionally reads its standard library from the newest GCC installed, which -Xcompiler=--gcc-install-dir=<path> redirects when that one is ahead of the toolkit too.",
       "cacheVariables": {
-        "CMAKE_CUDA_HOST_COMPILER": "clang++",
         "STRINGZILLA_BUILD_BENCH": "OFF",
         "STRINGZILLA_CUDA_ARCH": "all"
       }
@@ -227,10 +221,9 @@
     {
       "name": "machine",
       "hidden": true,
-      "inherits": ["base", "linux", "clang"],
+      "inherits": ["base", "linux"],
       "description": "Libraries for one machine: its CPU floor, every kernel-library capability spelled as 1 or 0, and its one GPU code.",
       "cacheVariables": {
-        "CMAKE_CUDA_HOST_COMPILER": "clang++",
         "STRINGZILLA_BUILD_TEST": "OFF",
         "STRINGZILLA_BUILD_BENCH": "OFF",
         "STRINGZILLA_BUILD_LIBRARIES": "ON",
@@ -285,7 +278,7 @@
       "name": "vera_rubin",
       "inherits": "machine",
       "displayName": "Vera with Rubin - compile only",
-      "description": "Olympus cores need Clang 22 or GCC 15 and CUDA 13.4 names no Rubin code, so it compiles 100f; WFET is on, as no compiler macro reports it, and SVE off, as on Grace.",
+      "description": "Olympus cores need Clang 22 or GCC 15 and CUDA 13.5 names no Rubin code, so it compiles 100f; WFET is on, as no compiler macro reports it, and SVE off, as on Grace.",
       "cacheVariables": {
         "STRINGZILLA_MARCH": "olympus",
         "STRINGZILLA_CUDA_ARCH": "100f",

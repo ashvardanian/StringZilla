@@ -33,7 +33,7 @@
 #
 # Python, Node, and Swift build their artifacts through this file, while Rust's `build.rs` and Go's cgo link
 # `stringzilla_static`; Java and C# load `stringzilla_shared`.
-cmake_minimum_required(VERSION 3.28)
+cmake_minimum_required(VERSION 4.3)
 
 # Every binding reads its version from `VERSION`, which the release bumps.
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" stringzilla_version_line_ LIMIT_COUNT 1)
@@ -200,12 +200,10 @@ endif ()
 # compiles takes its `capabilities_` target, and with it the vendor's flag.
 function (stringzilla_add_gpu_suite target_ source_ enabled_ capabilities_)
     add_library(${target_} OBJECT ${source_})
-    stringzilla_set_compiler_flags(${target_} 20)
+    stringzilla_set_compiler_flags(${target_} 23)
     set_target_properties(
-        ${target_}
-        PROPERTIES CUDA_ARCHITECTURES "${stringzilla_cuda_resolved_architectures_}"
-                   HIP_ARCHITECTURES "${stringzilla_rocm_resolved_architectures_}"
-                   HIP_STANDARD 20
+        ${target_} PROPERTIES CUDA_ARCHITECTURES "${stringzilla_cuda_resolved_architectures_}"
+                              HIP_ARCHITECTURES "${stringzilla_rocm_resolved_architectures_}"
     )
     if (MSVC)
         target_compile_definitions(${target_} PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:FMT_UNICODE=0>)
@@ -222,7 +220,7 @@ endfunction ()
 # the dispatch points (SERIAL).
 function (stringzilla_add_cpu_launcher executable_ library_ verdicts_)
     add_executable(${executable_} ${ARGN})
-    stringzilla_set_compiler_flags(${executable_} 20)
+    stringzilla_set_compiler_flags(${executable_} 23)
     if (verdicts_ STREQUAL "SERIAL")
         target_link_libraries(${executable_} PRIVATE stringzilla_cpu_capabilities_disabled_)
     else ()
@@ -267,6 +265,7 @@ target_include_directories(
               $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 target_link_libraries(stringzilla_types INTERFACE stringzilla_abi)
+target_compile_features(stringzilla_types INTERFACE cxx_std_23)
 
 # The whole library header-only: the C headers and the kernels of `include/`, beside the containers. The C++ SDK of
 # `cpp/` links the library, so it stays out. The roots are listed here, not only inherited, as
@@ -279,7 +278,7 @@ target_include_directories(
     INTERFACE $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/c> $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
               $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
-target_link_libraries(stringzilla_header INTERFACE stringzilla_types)
+target_link_libraries(stringzilla_header INTERFACE stringzilla_abi)
 # Consumers of the header target compile every kernel themselves, and link no dispatch points.
 target_compile_definitions(stringzilla_header INTERFACE STRINGZILLA_HEADER_ONLY=1)
 if (APPLE)
@@ -463,8 +462,6 @@ function (stringzilla_add_gpu_unit source_ codes_ capabilities_)
                    C_VISIBILITY_PRESET hidden
                    CUDA_VISIBILITY_PRESET hidden
                    HIP_VISIBILITY_PRESET hidden
-                   CUDA_STANDARD 20
-                   HIP_STANDARD 20
                    CUDA_SEPARABLE_COMPILATION OFF
                    CUDA_ARCHITECTURES "${codes_}"
                    HIP_ARCHITECTURES "${codes_}"

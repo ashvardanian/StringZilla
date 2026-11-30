@@ -39,7 +39,8 @@ Each family can also be included on its own when you only need a slice of the AP
 
 ### CMake, Precompiled Library
 
-With CMake 3.14 or newer, pull the project in with `FetchContent` and link the static target `stringzilla::static`, which compiles every capability the toolchain can build.
+Building from source needs CMake 4.3, or 4.4 with CUDA, which `pip install cmake` provides where the system package is older.
+Pull the project in with `FetchContent` and link the static target `stringzilla::static`, which compiles every capability the toolchain can build.
 
 ```cmake
 include(FetchContent)

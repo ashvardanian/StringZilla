@@ -78,7 +78,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     container:
-      image: alpine:latest
+      image: alpine:edge@sha256:020dfcbaaf4cc1078bf2d9c7ba31a8466e334061dcd2f248001d68f79e52c000
     steps:
       # bash and curl are required by dtolnay/rust-toolchain
       - name: Install Git for Checkout
@@ -161,12 +161,8 @@ jobs:
     name: Build Rust with CUDA
     runs-on: ubuntu-26.04
     timeout-minutes: 30
-    container: nvidia/cuda:13.4.3-devel-ubuntu26.04
+    container: ghcr.io/ashvardanian/fatwheels:gpu@sha256:ff4feb361f90aeb7cd19a2718e4788bb2cbbf73764e10d2072b1fd784aa350dd
     steps:
-      - name: Install Dependencies
-        run: |
-          apt-get update && apt-get install -y build-essential git curl python3-pip
-          pip install --break-system-packages "cmake>=3.31"
       - name: Checkout Repository
         uses: actions/checkout@v7
       - name: Install Rust Toolchain
@@ -180,10 +176,8 @@ jobs:
     name: Build Rust with ROCm
     runs-on: ubuntu-26.04
     timeout-minutes: 20
-    container: rocm/dev-ubuntu-26.04:10.0.0-full
+    container: ghcr.io/ashvardanian/fatwheels:gpu@sha256:ff4feb361f90aeb7cd19a2718e4788bb2cbbf73764e10d2072b1fd784aa350dd
     steps:
-      - name: Install Dependencies
-        run: apt-get update && apt-get install -y cmake make git curl
       - name: Checkout Repository
         uses: actions/checkout@v7
       - name: Install Rust Toolchain

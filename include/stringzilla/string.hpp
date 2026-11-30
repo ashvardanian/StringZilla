@@ -15,7 +15,7 @@
 #include <cstring> // `std::memcpy`, `std::memmove`, `std::memset`, `std::strlen`
 
 #include <compare>     // `std::strong_ordering`
-#include <concepts>    // `std::convertible_to`
+#include <concepts>    // `std::convertible_to`, `std::integral`
 #include <iosfwd>      // `std::basic_ostream`
 #include <string>      // vendor-boundary `std::string`, `std::char_traits`
 #include <string_view> // `std::string_view`
@@ -189,6 +189,22 @@ struct concatenation {
 
 #pragma region String Views and Spans
 
+/** Clamps a byte offset into @p length, counting negative signed offsets from the end. */
+template <std::integral offset_type_>
+constexpr std::size_t clamped_offset_(offset_type_ offset, std::size_t length) noexcept {
+    // Compared in the wider type, so a 64-bit offset doesn't narrow on 32-bit targets
+    using comparison_t = std::common_type_t<std::make_unsigned_t<offset_type_>, std::size_t>;
+    comparison_t const limit = static_cast<comparison_t>(length);
+    if constexpr (std::is_signed_v<offset_type_>) {
+        if (offset < 0) {
+            comparison_t const before_end = static_cast<comparison_t>(-(offset + 1));
+            return before_end < limit ? length - static_cast<std::size_t>(before_end) - 1 : 0;
+        }
+    }
+    comparison_t const position = static_cast<comparison_t>(offset);
+    return position < limit ? static_cast<std::size_t>(position) : length;
+}
+
 /**
  *  @brief A string slice (view/span) class implementing a superset of C++23 functionality
  *      with much faster SIMD-accelerated substring search and approximate matching.
@@ -229,13 +245,8 @@ class string_slice {
     using string_span_t = string_slice<mutable_char_type>;
     using string_view_t = string_slice<immutable_char_type>;
 
-    /**
-     *  @brief Special value for missing matches.
-     *
-     *  We take the largest 63-bit unsigned integer on 64-bit machines.
-     *  We take the largest 31-bit unsigned integer on 32-bit machines.
-     */
-    static constexpr size_type npos = STRINGZILLA_SSIZE_MAX;
+    /** The missing match and the "to the end" length, equal to @c std::string::npos. */
+    static constexpr size_type npos = static_cast<size_type>(-1);
 
 #pragma region Constructors and STL Utilities
 
@@ -318,7 +329,9 @@ class string_slice {
     constexpr difference_type ssize() const noexcept { return static_cast<difference_type>(length_); }
     constexpr size_type size() const noexcept { return length_; }
     constexpr size_type length() const noexcept { return length_; }
-    constexpr size_type max_size() const noexcept { return npos - 1; }
+
+    /** The longest length a view can name: the largest signed offset. */
+    constexpr size_type max_size() const noexcept { return STRINGZILLA_SSIZE_MAX; }
     constexpr bool empty() const noexcept { return length_ == 0; }
 
 #pragma endregion
@@ -327,12 +340,10 @@ class string_slice {
 
 #pragma region Safe and Signed Extensions
 
-    /** Equivalent to Python's <tt>"abc"[-3:-1]</tt>. Exception-safe, unlike STL's @c substr.
-     *  Supports signed and unsigned intervals. */
-    constexpr string_slice_t operator[](std::initializer_list<difference_type> signed_offsets) const noexcept {
-        sz_assert_(signed_offsets.size() == 2 && "operator[] can't take more than 2 offsets");
-        difference_type const *bounds = signed_offsets.begin();
-        return sub(bounds[0], bounds[1]);
+    /** Python's <tt>"abc"[-3:-1]</tt>, spelled <tt>text[-3, -1]</tt>, as @c sub slices. */
+    template <std::integral begin_type_, std::integral end_type_>
+    constexpr string_slice_t operator[](begin_type_ begin, end_type_ end) const noexcept {
+        return sub(begin, end);
     }
 
     /**
@@ -369,13 +380,12 @@ class string_slice {
     }
 
     /** Equivalent to Python's <tt>"abc"[-3:-1]</tt>. Exception-safe, unlike STL's @c substr.
-     *  Supports signed and unsigned intervals. */
-    constexpr string_slice_t sub(difference_type signed_start_offset,
-                                 difference_type signed_end_offset = npos) const noexcept {
-        sz_size_t normalized_offset, normalized_length;
-        sz_ssize_clamp_interval(length_, signed_start_offset, signed_end_offset, &normalized_offset,
-                                &normalized_length);
-        return string_slice_t(start_ + normalized_offset, normalized_length);
+     *  Signed offsets count from the end when negative, unsigned ones are positions that clamp. */
+    template <std::integral begin_type_, std::integral end_type_ = size_type>
+    constexpr string_slice_t sub(begin_type_ begin, end_type_ end = npos) const noexcept {
+        size_type const last = clamped_offset_(end, length_), first = clamped_offset_(begin, length_);
+        size_type const offset = first < last ? first : last;
+        return string_slice_t(start_ + offset, last - offset);
     }
 
     /** Exports this entire view. Not an STL function, but useful for concatenations.
@@ -752,13 +762,8 @@ class string {
     using string_span_t = string_slice<char_type>;
     using string_view_t = string_slice<typename std::add_const<char_type>::type>;
 
-    /**
-     *  @brief Special value for missing matches.
-     *
-     *  We take the largest 63-bit unsigned integer on 64-bit machines.
-     *  We take the largest 31-bit unsigned integer on 32-bit machines.
-     */
-    static constexpr size_type npos = STRINGZILLA_SSIZE_MAX;
+    /** The missing match and the "to the end" length, equal to @c std::string::npos. */
+    static constexpr size_type npos = static_cast<size_type>(-1);
 
     /** The number of characters that can be stored in the internal buffer.
      *  Depends on the size of the internal buffer for the "Small String Optimization". */
@@ -919,7 +924,9 @@ class string {
     difference_type ssize() const noexcept { return static_cast<difference_type>(size()); }
     size_type size() const noexcept { return sz_string_length(&string_); }
     size_type length() const noexcept { return size(); }
-    size_type max_size() const noexcept { return npos - 1; }
+
+    /** The longest length an allocation can reach: the largest signed offset, less a terminator. */
+    size_type max_size() const noexcept { return static_cast<size_type>(STRINGZILLA_SSIZE_MAX) - 1; }
     bool empty() const noexcept { return sz_string_length(&string_) == 0; }
     size_type capacity() const noexcept {
         sz_ptr_t string_start;
@@ -938,15 +945,14 @@ class string {
 
 #pragma region Safe and Signed Extensions
 
-    /** Equivalent to Python's <tt>"abc"[-3:-1]</tt>. Exception-safe, unlike STL's @c substr.
-     *  Supports signed and unsigned intervals. */
-    string_view_t operator[](std::initializer_list<difference_type> offsets) const noexcept sz_lifetime_bound_ {
-        string_view_t const whole = view();
-        return whole[offsets];
+    /** Python's <tt>"abc"[-3:-1]</tt>, spelled <tt>text[-3, -1]</tt>, as @c sub slices. */
+    template <std::integral begin_type_, std::integral end_type_>
+    string_view_t operator[](begin_type_ begin, end_type_ end) const noexcept sz_lifetime_bound_ {
+        return sub(begin, end);
     }
-    string_span_t operator[](std::initializer_list<difference_type> offsets) noexcept sz_lifetime_bound_ {
-        string_span_t const whole = span();
-        return whole[offsets];
+    template <std::integral begin_type_, std::integral end_type_>
+    string_span_t operator[](begin_type_ begin, end_type_ end) noexcept sz_lifetime_bound_ {
+        return sub(begin, end);
     }
 
     /**
@@ -971,12 +977,14 @@ class string {
     string_span_t back(difference_type n) noexcept sz_lifetime_bound_ { return span().back(n); }
 
     /** Equivalent to Python's <tt>"abc"[-3:-1]</tt>. Exception-safe, unlike STL's @c substr.
-     *  Supports signed and unsigned intervals. @b Doesn't copy or allocate memory! */
-    string_view_t sub(difference_type start, difference_type end = npos) const noexcept sz_lifetime_bound_ {
-        return view().sub(start, end);
+     *  Signed offsets count from the end when negative, unsigned ones clamp. No copies. */
+    template <std::integral begin_type_, std::integral end_type_ = size_type>
+    string_view_t sub(begin_type_ begin, end_type_ end = npos) const noexcept sz_lifetime_bound_ {
+        return view().sub(begin, end);
     }
-    string_span_t sub(difference_type start, difference_type end = npos) noexcept sz_lifetime_bound_ {
-        return span().sub(start, end);
+    template <std::integral begin_type_, std::integral end_type_ = size_type>
+    string_span_t sub(begin_type_ begin, end_type_ end = npos) noexcept sz_lifetime_bound_ {
+        return span().sub(begin, end);
     }
 
     /** Exports this entire view. Not an STL function, but useful for concatenations.
@@ -1163,42 +1171,40 @@ class string {
     status_t append(string_view_t str) noexcept { return append(str.data(), str.size()); }
 
     /**
-     *  @brief Erases @b (in-place) the characters between two signed offsets, counted from the
-     *      end when negative, like Python's <tt>del text[start:end]</tt>.
+     *  @brief Erases @b (in-place) the characters between two offsets, like Python's
+     *      <tt>del text[start:end]</tt>, as @c sub reads them.
      *  @return Number of characters removed.
      */
-    size_type erase_slice(difference_type signed_start_offset = 0, difference_type signed_end_offset = npos) noexcept {
-        sz_size_t normalized_offset, normalized_length;
-        sz_ssize_clamp_interval(size(), signed_start_offset, signed_end_offset, &normalized_offset, &normalized_length);
-        if (normalized_length) sz_string_erase(&string_, normalized_offset, normalized_length);
-        return normalized_length;
+    template <std::integral begin_type_ = difference_type, std::integral end_type_ = size_type>
+    size_type erase_slice(begin_type_ begin = 0, end_type_ end = npos) noexcept {
+        string_view_t const erased = view().sub(begin, end);
+        if (!erased.empty()) sz_string_erase(&string_, static_cast<size_type>(erased.data() - data()), erased.size());
+        return erased.size();
     }
 
     /**
-     *  @brief Inserts @b (in-place) @p string at a signed offset, counted from the end when
-     *      negative, like Python's <tt>text[offset:offset] = string</tt>.
+     *  @brief Inserts @b (in-place) @p string at an offset, like Python's
+     *      <tt>text[offset:offset] = string</tt>, as @c sub reads offsets.
      *
      *  @par Statuses:
      *  - @c overflow_risk_k Past @c max_size.
      */
-    status_t insert_at(difference_type signed_offset, string_view_t string) noexcept {
-        sz_size_t normalized_offset, normalized_length;
-        sz_ssize_clamp_interval(size(), signed_offset, signed_offset, &normalized_offset, &normalized_length);
-        return insert(normalized_offset, string);
+    template <std::integral offset_type_>
+    status_t insert_at(offset_type_ offset, string_view_t string) noexcept {
+        return insert(clamped_offset_(offset, size()), string);
     }
 
     /**
-     *  @brief Replaces @b (in-place) the characters between two signed offsets, counted from the
-     *      end when negative, like Python's <tt>text[start:end] = replacement</tt>.
+     *  @brief Replaces @b (in-place) the characters between two offsets, like Python's
+     *      <tt>text[start:end] = replacement</tt>, as @c sub reads them.
      *
      *  @par Statuses:
      *  - @c overflow_risk_k Past @c max_size.
      */
-    status_t replace_slice(difference_type signed_start_offset, difference_type signed_end_offset,
-                           string_view_t replacement) noexcept {
-        sz_size_t normalized_offset, normalized_length;
-        sz_ssize_clamp_interval(size(), signed_start_offset, signed_end_offset, &normalized_offset, &normalized_length);
-        return replace(normalized_offset, normalized_length, replacement);
+    template <std::integral begin_type_, std::integral end_type_>
+    status_t replace_slice(begin_type_ begin, end_type_ end, string_view_t replacement) noexcept {
+        string_view_t const replaced = view().sub(begin, end);
+        return replace(static_cast<size_type>(replaced.data() - data()), replaced.size(), replacement);
     }
 
     /**
@@ -1811,7 +1817,7 @@ struct less_t {
 
     /** Lets ordered containers find owning keys by views, without building a key to search for. */
     using is_transparent = void;
-    constexpr bool operator()(string_view_t a, string_view_t b) const noexcept { return a < b; }
+    static constexpr bool operator()(string_view_t a, string_view_t b) noexcept { return a < b; }
 };
 
 /**
@@ -1827,7 +1833,7 @@ struct equal_to_t {
 
     /** Lets hashed containers find owning keys by views, beside a transparent @ref hash_t. */
     using is_transparent = void;
-    constexpr bool operator()(string_view_t a, string_view_t b) const noexcept { return a == b; }
+    static constexpr bool operator()(string_view_t a, string_view_t b) noexcept { return a == b; }
 };
 
 /** SFINAE-type used to infer the resulting type of concatenating multiple string together. */

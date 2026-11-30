@@ -62,7 +62,6 @@ if (STRINGZILLA_BUILD_TEST)
     # Built by the tests rather than by default, so a failure reads as a failed guard.
     add_library(stringzilla_types_standalone OBJECT EXCLUDE_FROM_ALL ${stringzilla_types_units_})
     target_link_libraries(stringzilla_types_standalone PRIVATE stringzilla_types stringzilla_warnings)
-    target_compile_features(stringzilla_types_standalone PRIVATE cxx_std_20)
     add_test(NAME stringzilla_types_standalone COMMAND "${CMAKE_COMMAND}" --build "${PROJECT_BINARY_DIR}" --config
                                                        $<CONFIG> --target stringzilla_types_standalone
     )
@@ -70,13 +69,12 @@ if (STRINGZILLA_BUILD_TEST)
     # Every inline function is emitted, so the references in its body reach the symbol table.
     add_library(stringzilla_types_exports STATIC EXCLUDE_FROM_ALL "${PROJECT_BINARY_DIR}/stringzilla_types/exports.cpp")
     target_link_libraries(stringzilla_types_exports PRIVATE stringzilla_types)
-    target_compile_features(stringzilla_types_exports PRIVATE cxx_std_20)
     target_compile_options(
         stringzilla_types_exports PRIVATE "$<$<CXX_COMPILER_ID:Clang,AppleClang>:-O0;-femit-all-decls>"
                                           "$<$<CXX_COMPILER_ID:GNU>:-O0;-fkeep-inline-functions>"
     )
 
-    # One C99 and one C++20 unit per tier, tables aside, with every capability the toolchain compiles, as a header-only
+    # One C99 and one C++23 unit per tier, tables aside, with every capability the toolchain compiles, as a header-only
     # consumer may include any tier before its hub.
     file(
         GLOB stringzilla_tiers_headers_
@@ -103,7 +101,7 @@ if (STRINGZILLA_BUILD_TEST)
         stringzilla_tiers_first
         PROPERTIES C_STANDARD 99
                    C_STANDARD_REQUIRED ON
-                   CXX_STANDARD 20
+                   CXX_STANDARD 23
                    CXX_STANDARD_REQUIRED ON
     )
     add_test(NAME stringzilla_tiers_first COMMAND "${CMAKE_COMMAND}" --build "${PROJECT_BINARY_DIR}" --config $<CONFIG>

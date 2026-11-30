@@ -24,8 +24,8 @@ StringZilla is the GodZilla of string libraries, accelerating exact and fuzzy ma
 Reach for it from your language of choice:
 
 - 🐂 __[C](#c--c):__ Upgrade LibC's `<string.h>` to `<stringzilla/stringzilla.h>` in C 99
-- 🐉 __[C++](#c--c):__ Upgrade STL's `<string>` to `<stringzilla/stringzilla.hpp>` in C++ 20
-- 🧮 __[CUDA](https://github.com/ashvardanian/StringZilla/blob/main/c/README.md#engines--devices):__ Score batches on a device with engines built for its capabilities in CUDA C++ 20
+- 🐉 __[C++](#c--c):__ Upgrade STL's `<string>` to `<stringzilla/stringzilla.hpp>` in C++ 23
+- 🧮 __[CUDA](https://github.com/ashvardanian/StringZilla/blob/main/c/README.md#engines--devices):__ Score batches on a device with engines built for its capabilities in CUDA C++ 23
 - 🐍 __[Python](#python):__ Upgrade your `str` to faster `String`
 - 🦀 __[Rust](#rust):__ Use the `StringZilla` traits crate
 - 🦫 __[Go](#go):__ Use the `StringZilla` cGo module
