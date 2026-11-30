@@ -84,9 +84,13 @@ func TestDevices(t *testing.T) {
 			continue
 		}
 		gpu, err := sz.NewDevice(kind, 0)
-		compiled, _ := gpu.CapabilitiesCompiled()
+		if err != nil {
+			t.Errorf("NewDevice(%d, 0) = %v", kind, err)
+			continue
+		}
+		compiled, err := gpu.CapabilitiesCompiled()
 		if err != nil || compiled&sz.CapCPUs != 0 {
-			t.Errorf("NewDevice(%d, 0) = %v, compiling %v", kind, err, compiled)
+			t.Errorf("NewDevice(%d, 0).CapabilitiesCompiled() = %v, %v", kind, compiled, err)
 		}
 		if _, err := gpu.ConfigureThread(sz.CapAny); err == nil {
 			t.Errorf("a GPU of kind %d configured a CPU thread", kind)

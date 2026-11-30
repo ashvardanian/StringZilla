@@ -165,7 +165,7 @@ static void test_argsort() noexcept {
     std::vector<sz::string_view_t> const words {"banana", "apple", "cherry", "apple"};
     auto [order, status] = sz::argsort(words);
     if (!expect_true(sz::succeeded(status) && order.size() == words.size())) return;
-    expect_true((order[0] == 1 && order[1] == 3) || (order[0] == 3 && order[1] == 1));
+    expect_true(order[0] == 1 && order[1] == 3);
     expect_true(order[2] == 0 && order[3] == 2);
 
     auto [descending, descending_status] = sz::argsort(words, 0, sz::sort_direction_t::descending_k);
