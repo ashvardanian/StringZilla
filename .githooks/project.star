@@ -3,7 +3,7 @@
 # The library is C, CUDA tiers included: every include/stringzilla `.cuh` is C with `extern "C"` linkage.
 
 settings(
-    shared_sha256 = "4d7fcdbba5fbddfc69287c01490afadc7fc97cd37a1288f48162d4dfab45284b",
+    shared_sha256 = "1403166d911f7663eb6be95b1d753d43c2c97040ba72da628b9a3a22e3b7d60f",
     project_name = "StringZilla",
     project_namespace = "ashvardanian::stringzilla",
     project_include_prefix = "stringzilla",
