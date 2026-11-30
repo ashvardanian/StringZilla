@@ -233,6 +233,7 @@ int main(int argc, char **argv) {
     run_test_case("test_missing_library<sz_intersect_best>", test_missing_library<sz_intersect_best>);
     run_test_case("test_missing_library<sz_utf8_count_best>", test_missing_library<sz_utf8_count_best>);
     run_test_case("test_missing_library<sz_utf8_count_strings_best>", test_missing_library<sz_utf8_count_strings_best>);
+    run_test_case("test_missing_library<sz_utf8_find_malformed_best>", test_missing_library<sz_utf8_find_malformed_best>);
     run_test_case("test_missing_library<sz_utf8_seek_best>", test_missing_library<sz_utf8_seek_best>);
     run_test_case("test_missing_library<sz_utf8_decode_best>", test_missing_library<sz_utf8_decode_best>);
     run_test_case("test_missing_library<sz_utf8_newlines_best>", test_missing_library<sz_utf8_newlines_best>);

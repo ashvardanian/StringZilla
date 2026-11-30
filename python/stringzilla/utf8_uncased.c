@@ -215,11 +215,22 @@ PyObject *String_like_utf8_uncased_search(PyObject *self, PyObject *const *args,
 
     // Validate UTF-8 input only if requested
     if (validate) {
-        if (sz_utf8_find_malformed(haystack.start, haystack.length) != STRINGZILLA_NULL_CHAR) {
+        sz_cptr_t malformed = STRINGZILLA_NULL_CHAR;
+        status = sz_utf8_find_malformed_best(haystack.start, haystack.length, &malformed, capabilities, NULL);
+        if (status != sz_success_k) {
+            sz_py_raise_status(status, "utf8_uncased_search()");
+            return NULL;
+        }
+        if (malformed != STRINGZILLA_NULL_CHAR) {
             PyErr_SetString(PyExc_ValueError, "Haystack is not valid UTF-8");
             return NULL;
         }
-        if (sz_utf8_find_malformed(needle.start, needle.length) != STRINGZILLA_NULL_CHAR) {
+        status = sz_utf8_find_malformed_best(needle.start, needle.length, &malformed, capabilities, NULL);
+        if (status != sz_success_k) {
+            sz_py_raise_status(status, "utf8_uncased_search()");
+            return NULL;
+        }
+        if (malformed != STRINGZILLA_NULL_CHAR) {
             PyErr_SetString(PyExc_ValueError, "Needle is not valid UTF-8");
             return NULL;
         }
@@ -329,11 +340,22 @@ PyObject *String_like_utf8_uncased_order(PyObject *self, PyObject *const *args, 
 
     // Validate UTF-8 input only if requested
     if (validate) {
-        if (sz_utf8_find_malformed(a.start, a.length) != STRINGZILLA_NULL_CHAR) {
+        sz_cptr_t malformed = STRINGZILLA_NULL_CHAR;
+        sz_status_t validation_status = sz_utf8_find_malformed_best(a.start, a.length, &malformed, capabilities, NULL);
+        if (validation_status != sz_success_k) {
+            sz_py_raise_status(validation_status, "utf8_uncased_order()");
+            return NULL;
+        }
+        if (malformed != STRINGZILLA_NULL_CHAR) {
             PyErr_SetString(PyExc_ValueError, "First argument is not valid UTF-8");
             return NULL;
         }
-        if (sz_utf8_find_malformed(b.start, b.length) != STRINGZILLA_NULL_CHAR) {
+        validation_status = sz_utf8_find_malformed_best(b.start, b.length, &malformed, capabilities, NULL);
+        if (validation_status != sz_success_k) {
+            sz_py_raise_status(validation_status, "utf8_uncased_order()");
+            return NULL;
+        }
+        if (malformed != STRINGZILLA_NULL_CHAR) {
             PyErr_SetString(PyExc_ValueError, "Second argument is not valid UTF-8");
             return NULL;
         }

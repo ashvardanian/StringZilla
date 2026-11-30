@@ -137,7 +137,8 @@ void test_cross_serial() {
     });
 
     constexpr utf8_runes_backend_t utf8_runes_serial {"serial", sz_utf8_count_serial, sz_utf8_seek_serial,
-                                                      sz_utf8_decode_serial, sz_utf8_count_strings_serial};
+                                                      sz_utf8_decode_serial, sz_utf8_count_strings_serial,
+                                                      sz_utf8_find_malformed_serial};
     run_test_case("check_utf8_runes_unit_(utf8_runes_serial)", serial,
                   [&] { check_utf8_runes_unit_(utf8_runes_serial); });
     run_test_case("check_utf8_runes_safety_(utf8_runes_serial)", serial,

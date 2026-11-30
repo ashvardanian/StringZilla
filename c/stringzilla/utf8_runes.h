@@ -70,6 +70,25 @@ STRINGZILLA_API sz_status_t sz_utf8_count_strings_best(sz_strings_view_t const *
                                                        sz_capability_t capabilities, sz_stream_t stream);
 
 /**
+ *  @brief Finds the first ill-formed byte in a UTF-8 string, or null when well-formed.
+ *
+ *  Checks RFC 3629 UTF-8 well-formedness: rejects overlong forms, surrogates, codepoints past
+ *  U+10FFFF, stray continuation bytes, invalid lead bytes, and truncated trailing sequences.
+ *  When ill-formed, @p position receives a pointer to the first offending byte; otherwise null.
+ *
+ *  @param[in] text String to validate.
+ *  @param[in] length Number of bytes in the string.
+ *  @param[out] position First ill-formed byte in @p text, or null when valid UTF-8.
+ *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu reports.
+ *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
+ *
+ *  @par Statuses:
+ *  - @c sz_missing_kernel_k No capability in @p capabilities has it.
+ */
+STRINGZILLA_API sz_status_t sz_utf8_find_malformed_best(sz_cptr_t text, sz_size_t length, sz_cptr_t *position,
+                                                        sz_capability_t capabilities, sz_stream_t stream);
+
+/**
  *  @brief Skip forward to the Nth UTF-8 character.
  *
  *  Skipping to character 1000, e.g. for pagination:
@@ -180,6 +199,9 @@ STRINGZILLA_API sz_status_t sz_utf8_count_serial(sz_cptr_t text, sz_size_t lengt
 STRINGZILLA_API sz_status_t sz_utf8_count_strings_serial(sz_strings_view_t const *strings, sz_size_t const *order,
                                                          sz_size_t count, sz_size_t *runes, sz_size_t *malformed_index,
                                                          sz_stream_t stream);
+/** @copydoc sz_utf8_find_malformed_best */
+STRINGZILLA_API sz_status_t sz_utf8_find_malformed_serial(sz_cptr_t text, sz_size_t length, sz_cptr_t *position,
+                                                          sz_stream_t stream);
 /** @copydoc sz_utf8_seek_best */
 STRINGZILLA_API sz_status_t sz_utf8_seek_serial(sz_cptr_t text, sz_size_t length, sz_size_t n, sz_cptr_t *position,
                                                 sz_stream_t stream);
@@ -197,6 +219,9 @@ STRINGZILLA_API sz_status_t sz_utf8_count_haswell(sz_cptr_t text, sz_size_t leng
 STRINGZILLA_API sz_status_t sz_utf8_count_strings_haswell(sz_strings_view_t const *strings, sz_size_t const *order,
                                                           sz_size_t count, sz_size_t *runes, sz_size_t *malformed_index,
                                                           sz_stream_t stream);
+/** @copydoc sz_utf8_find_malformed_best */
+STRINGZILLA_API sz_status_t sz_utf8_find_malformed_haswell(sz_cptr_t text, sz_size_t length, sz_cptr_t *position,
+                                                           sz_stream_t stream);
 /** @copydoc sz_utf8_seek_best */
 STRINGZILLA_API sz_status_t sz_utf8_seek_haswell(sz_cptr_t text, sz_size_t length, sz_size_t n, sz_cptr_t *position,
                                                  sz_stream_t stream);
@@ -215,6 +240,9 @@ STRINGZILLA_API sz_status_t sz_utf8_count_icelake(sz_cptr_t text, sz_size_t leng
 STRINGZILLA_API sz_status_t sz_utf8_count_strings_icelake(sz_strings_view_t const *strings, sz_size_t const *order,
                                                           sz_size_t count, sz_size_t *runes, sz_size_t *malformed_index,
                                                           sz_stream_t stream);
+/** @copydoc sz_utf8_find_malformed_best */
+STRINGZILLA_API sz_status_t sz_utf8_find_malformed_icelake(sz_cptr_t text, sz_size_t length, sz_cptr_t *position,
+                                                           sz_stream_t stream);
 /** @copydoc sz_utf8_seek_best */
 STRINGZILLA_API sz_status_t sz_utf8_seek_icelake(sz_cptr_t text, sz_size_t length, sz_size_t n, sz_cptr_t *position,
                                                  sz_stream_t stream);
@@ -232,6 +260,9 @@ STRINGZILLA_API sz_status_t sz_utf8_count_neon(sz_cptr_t text, sz_size_t length,
 STRINGZILLA_API sz_status_t sz_utf8_count_strings_neon(sz_strings_view_t const *strings, sz_size_t const *order,
                                                        sz_size_t count, sz_size_t *runes, sz_size_t *malformed_index,
                                                        sz_stream_t stream);
+/** @copydoc sz_utf8_find_malformed_best */
+STRINGZILLA_API sz_status_t sz_utf8_find_malformed_neon(sz_cptr_t text, sz_size_t length, sz_cptr_t *position,
+                                                        sz_stream_t stream);
 /** @copydoc sz_utf8_seek_best */
 STRINGZILLA_API sz_status_t sz_utf8_seek_neon(sz_cptr_t text, sz_size_t length, sz_size_t n, sz_cptr_t *position,
                                               sz_stream_t stream);
@@ -348,6 +379,12 @@ STRINGZILLA_API sz_status_t sz_utf8_count_strings_best(sz_strings_view_t const *
                                                        sz_capability_t capabilities, sz_stream_t stream) {
     sz_unused_(strings), sz_unused_(order), sz_unused_(count), sz_unused_(runes), sz_unused_(malformed_index),
         sz_unused_(capabilities), sz_unused_(stream);
+    return sz_missing_library_k;
+}
+
+STRINGZILLA_API sz_status_t sz_utf8_find_malformed_best(sz_cptr_t text, sz_size_t length, sz_cptr_t *position,
+                                                        sz_capability_t capabilities, sz_stream_t stream) {
+    sz_unused_(text), sz_unused_(length), sz_unused_(position), sz_unused_(capabilities), sz_unused_(stream);
     return sz_missing_library_k;
 }
 
