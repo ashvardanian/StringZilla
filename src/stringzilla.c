@@ -69,6 +69,7 @@ STRINGZILLA_API sz_status_t sz_find_kernel_punned(sz_kernel_kind_t kind, sz_capa
     case sz_kernel_intersect_k: return sz_intersect_find_kernel(kind, capabilities, kernel, capability);
     case sz_kernel_utf8_count_k:
     case sz_kernel_utf8_count_strings_k:
+    case sz_kernel_utf8_find_malformed_k:
     case sz_kernel_utf8_seek_k:
     case sz_kernel_utf8_decode_k: return sz_utf8_runes_find_kernel(kind, capabilities, kernel, capability);
     case sz_kernel_utf8_newlines_k:

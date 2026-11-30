@@ -31,9 +31,12 @@ namespace ashvardanian::stringzilla::test {
 using sz::literals::operator""_sv; // for `sz::string_view_t`
 
 /** The dispatch points in the shape of a codepoint backend. */
-static utf8_runes_backend_t const utf8_runes_dispatched = {"dispatched", cpu_best<sz_utf8_count_best>,
-                                                           cpu_best<sz_utf8_seek_best>, cpu_best<sz_utf8_decode_best>,
-                                                           cpu_best<sz_utf8_count_strings_best>};
+static utf8_runes_backend_t const utf8_runes_dispatched = {"dispatched",
+                                                           cpu_best<sz_utf8_count_best>,
+                                                           cpu_best<sz_utf8_seek_best>,
+                                                           cpu_best<sz_utf8_decode_best>,
+                                                           cpu_best<sz_utf8_count_strings_best>,
+                                                           cpu_best<sz_utf8_find_malformed_best>};
 
 #pragma region Unit
 
@@ -156,6 +159,57 @@ void test_utf8_runes_unit() {
         sz::utf8_runes_view<sz::string_view_t, 2> pairs("a\xD0\x9F\xE4\xB8\x96\xF0\x9F\x98\x80xy"_sv);
         auto paired = pairs.begin();
         verify(*(paired += 3) == 0x1F600 && *(paired += 2) == 'y' && ++paired == pairs.end());
+    }
+
+    // `sz_utf8_find_malformed`: exact offset agreement with `sz_rune_decode` across ASCII,
+    // half-split (16..63B), 64B/128B chunk boundaries, truncated tails, and per-offset corruptions.
+    {
+        auto find_malformed_oracle = [](sz_cptr_t text, sz_size_t length) -> sz_cptr_t {
+            sz_cptr_t const end = text + length;
+            while (text < end) {
+                sz_rune_t rune;
+                sz_rune_length_t const consumed = sz_rune_decode(text, end, &rune);
+                if (consumed == sz_rune_invalid_k) return text;
+                text += consumed;
+            }
+            return STRINGZILLA_NULL_CHAR;
+        };
+
+        verify(sz_utf8_find_malformed("", 0) == STRINGZILLA_NULL_CHAR);
+        std::string ascii(96, 'a');
+        for (sz_size_t length = 0; length <= ascii.size(); ++length)
+            verify(sz_utf8_find_malformed(ascii.data(), length) == STRINGZILLA_NULL_CHAR);
+
+        std::string mixed;
+        for (int i = 0; i < 15; ++i) mixed += "a\xC3\x9F\xE4\xB8\xAD\xF0\x9F\x98\x80";
+        for (sz_size_t length = 0; length <= 140; ++length)
+            verify(sz_utf8_find_malformed(mixed.data(), length) == find_malformed_oracle(mixed.data(), length));
+
+        // 64B chunk ending mid-rune followed by pure ASCII must not take the ASCII block skip.
+        {
+            std::string cross_ascii = std::string(63, 'a') + "\xE4" + std::string(64, 'b');
+            verify(sz_utf8_find_malformed(cross_ascii.data(), cross_ascii.size()) == cross_ascii.data() + 63);
+            std::string cross_valid = std::string(63, 'a') + "\xE4\xB8\xAD" + std::string(64, 'b');
+            verify(sz_utf8_find_malformed(cross_valid.data(), cross_valid.size()) == STRINGZILLA_NULL_CHAR);
+            std::string prefix_half = std::string(32, 'a') +
+                                      "\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8";
+            verify(sz_utf8_find_malformed(prefix_half.data(), prefix_half.size()) == prefix_half.data() + 47);
+        }
+
+        sz_size_t const probe_lengths[] = {16, 17, 31, 32, 48, 63, 64, 65, 96, 128};
+        sz_u8_t const bad_bytes[] = {0x41, 0x80, 0xA0, 0xC0, 0xE0, 0xED, 0xF0, 0xF4, 0xFF};
+        for (sz_size_t const length : probe_lengths) {
+            std::string sample = mixed.substr(0, length);
+            for (sz_size_t position = 0; position < length; ++position) {
+                char const saved = sample[position];
+                for (sz_u8_t const bad : bad_bytes) {
+                    sample[position] = (char)bad;
+                    verify(sz_utf8_find_malformed(sample.data(), length) ==
+                           find_malformed_oracle(sample.data(), length));
+                }
+                sample[position] = saved;
+            }
+        }
     }
 }
 

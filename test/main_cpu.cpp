@@ -135,6 +135,7 @@ void test_dispatch_stubs_unit() {
         call_stub_(sz_intersect_best),
         call_stub_(sz_utf8_count_best),
         call_stub_(sz_utf8_count_strings_best),
+        call_stub_(sz_utf8_find_malformed_best),
         call_stub_(sz_utf8_seek_best),
         call_stub_(sz_utf8_decode_best),
         call_stub_(sz_utf8_newlines_best),

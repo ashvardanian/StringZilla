@@ -359,6 +359,9 @@ typedef enum sz_kernel_kind_t {
     /** Validation and rune count of every string of a collection. */
     sz_kernel_utf8_count_strings_k,
 
+    /** First malformed byte offset in a UTF-8 string. */
+    sz_kernel_utf8_find_malformed_k,
+
     /** Offset of the n-th UTF-8 rune. */
     sz_kernel_utf8_seek_k,
 
@@ -522,6 +525,7 @@ STRINGZILLA_CONSTEXPR char const *sz_kernel_name(sz_kernel_kind_t kind) {
     case sz_kernel_intersect_k: return "intersect";
     case sz_kernel_utf8_count_k: return "utf8_count";
     case sz_kernel_utf8_count_strings_k: return "utf8_count_strings";
+    case sz_kernel_utf8_find_malformed_k: return "utf8_find_malformed";
     case sz_kernel_utf8_seek_k: return "utf8_seek";
     case sz_kernel_utf8_decode_k: return "utf8_decode";
     case sz_kernel_utf8_newlines_k: return "utf8_newlines";
@@ -617,6 +621,7 @@ STRINGZILLA_CONSTEXPR sz_kernel_kind_t sz_kernel_named(char const *name, sz_size
     if (sz_same_literal_(name, length, "intersect")) return sz_kernel_intersect_k;
     if (sz_same_literal_(name, length, "utf8_count")) return sz_kernel_utf8_count_k;
     if (sz_same_literal_(name, length, "utf8_count_strings")) return sz_kernel_utf8_count_strings_k;
+    if (sz_same_literal_(name, length, "utf8_find_malformed")) return sz_kernel_utf8_find_malformed_k;
     if (sz_same_literal_(name, length, "utf8_seek")) return sz_kernel_utf8_seek_k;
     if (sz_same_literal_(name, length, "utf8_decode")) return sz_kernel_utf8_decode_k;
     if (sz_same_literal_(name, length, "utf8_newlines")) return sz_kernel_utf8_newlines_k;
@@ -685,6 +690,9 @@ typedef sz_status_t (*sz_kernel_utf8_count_t)(sz_cptr_t, sz_size_t, sz_size_t *,
 /** Signature of the kernels behind @c sz_utf8_count_strings_best. */
 typedef sz_status_t (*sz_kernel_utf8_count_strings_t)(sz_strings_view_t const *, sz_size_t const *, sz_size_t,
                                                       sz_size_t *, sz_size_t *, sz_stream_t);
+
+/** Signature of the kernels behind @c sz_utf8_find_malformed_best. */
+typedef sz_status_t (*sz_kernel_utf8_find_malformed_t)(sz_cptr_t, sz_size_t, sz_cptr_t *, sz_stream_t);
 
 /** Signature of the kernels behind @c sz_utf8_seek_best. */
 typedef sz_status_t (*sz_kernel_utf8_seek_t)(sz_cptr_t, sz_size_t, sz_size_t, sz_cptr_t *, sz_stream_t);

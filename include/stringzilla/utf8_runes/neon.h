@@ -1187,6 +1187,43 @@ STRINGZILLA_INLINE sz_status_t sz_utf8_count_run_neon_(sz_strings_view_t const *
     return sz_success_k;
 }
 
+/**
+ *  @brief NEON vectorized scan for the first malformed UTF-8 byte, or null when well-formed.
+ *
+ *  Processes 64 bytes per iteration with an all-ASCII fast lane and converges all error and tail
+ *  exits onto a single serial fallback call to keep the NEON function compact in L1i.
+ */
+STRINGZILLA_INLINE sz_cptr_t sz_utf8_find_malformed_neon_(sz_cptr_t text, sz_size_t length) {
+    sz_u8_t const *const text_u8 = (sz_u8_t const *)text;
+    int previous_ascii = 1;
+    sz_size_t block = 0;
+
+    if (length >= 64) {
+        uint8x16x4_t previous_u8x16x4;
+        for (int chunk = 0; chunk != 4; ++chunk) previous_u8x16x4.val[chunk] = vdupq_n_u8(0);
+
+        for (; block + 64 <= length; block += 64) {
+            uint8x16x4_t const text_u8x16x4 = vld4q_u8(text_u8 + block);
+            uint8x16_t const any_high_u8x16 = vorrq_u8(vorrq_u8(text_u8x16x4.val[0], text_u8x16x4.val[1]),
+                                                       vorrq_u8(text_u8x16x4.val[2], text_u8x16x4.val[3]));
+            int const block_ascii = (vmaxvq_u8(any_high_u8x16) < 0x80u);
+            if (previous_ascii && block_ascii) {
+                previous_u8x16x4 = text_u8x16x4;
+                continue;
+            }
+            if (vmaxvq_u8(sz_utf8_block_errors_neon_(text_u8x16x4, previous_u8x16x4))) break;
+            previous_ascii = block_ascii;
+            previous_u8x16x4 = text_u8x16x4;
+        }
+
+        if (block == length && previous_ascii) return STRINGZILLA_NULL_CHAR;
+    }
+
+    // Single fallback exit keeps compilers from duplicating the scalar DFA across branches.
+    sz_size_t const start = previous_ascii ? block : sz_utf8_rewind_to_lead_(text_u8, block);
+    return sz_utf8_find_malformed((sz_cptr_t)(text_u8 + start), length - start);
+}
+
 #if STRINGZILLA_TARGET_NEON
 
 STRINGZILLA_API sz_status_t sz_utf8_count_neon(sz_cptr_t text, sz_size_t length, sz_size_t *count, sz_stream_t stream) {
@@ -1217,6 +1254,13 @@ STRINGZILLA_API sz_status_t sz_utf8_count_strings_neon(sz_strings_view_t const *
     }
     *malformed_index = row;
     return row == count ? sz_success_k : sz_invalid_utf8_k;
+}
+
+STRINGZILLA_API sz_status_t sz_utf8_find_malformed_neon(sz_cptr_t text, sz_size_t length, sz_cptr_t *position,
+                                                        sz_stream_t stream) {
+    sz_assert_(stream == STRINGZILLA_NULL);
+    *position = sz_utf8_find_malformed_neon_(text, length);
+    return sz_success_k;
 }
 
 STRINGZILLA_API sz_status_t sz_utf8_seek_neon(sz_cptr_t text, sz_size_t length, sz_size_t n, sz_cptr_t *position,

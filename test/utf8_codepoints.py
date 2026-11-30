@@ -188,3 +188,79 @@ def test_utf8_count_backend_differential_random(backend_results, rng: Random):
 
 
 # endregion Backend differential
+
+
+# region Generated assembly
+
+
+def test_utf8_find_malformed_simd_asm_no_hot_loop_spills():
+    """Compiled x86-64 Haswell/Ice Lake UTF-8 validation loops keep constants in SIMD registers with
+    zero stack spills, zero RIP-relative constant reloads, and compact L1i single-exit codegen."""
+    import os
+    import platform
+    import re
+    import shutil
+    import subprocess
+
+    if platform.machine() not in ("x86_64", "AMD64"):
+        pytest.skip("x86-64 assembly check")
+    compiler = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    include_dir = os.path.join(repo_root, "include")
+    c_dir = os.path.join(repo_root, "c")
+    if compiler is None or not os.path.isdir(include_dir) or not os.path.isdir(c_dir):
+        pytest.skip("C compiler or repository headers unavailable")
+
+    checks = [
+        (
+            "haswell",
+            ["-O2", "-march=haswell", "-DSTRINGZILLA_TARGET_HASWELL=1"],
+            "stringzilla/utf8_runes/haswell.h",
+            "sz_utf8_find_malformed_haswell_",
+            ("vpshufb", "vptest"),
+        ),
+        (
+            "icelake",
+            ["-O2", "-march=icelake-server", "-DSTRINGZILLA_TARGET_ICELAKE=1"],
+            "stringzilla/utf8_runes/icelake.h",
+            "sz_utf8_find_malformed_icelake_",
+            ("vpermt2b", "vpternlog", "vpshufb"),
+        ),
+    ]
+    for name, flags, header, fn, expected_ops in checks:
+        source = f"#include <{header}>\nsz_cptr_t entry(sz_cptr_t t, sz_size_t n) {{ return {fn}(t, n); }}\n"
+        asm = subprocess.check_output(
+            [compiler, "-x", "c", "-S", "-o", "-", f"-I{include_dir}", f"-I{c_dir}", *flags, "-"],
+            input=source,
+            text=True,
+        )
+        match = re.search(r"^entry:[^\n]*\n(.*?)(?:^\s*\.size\s+entry|^\.Lfunc_end)", asm, re.M | re.S)
+        assert match is not None, f"{name}: entry symbol missing in generated assembly"
+        body = match.group(1).splitlines()
+        insns = [line.strip() for line in body if line.strip() and not line.strip().startswith(".")]
+        # Single serial-DFA fallback exit keeps each SIMD kernel compact in L1i (< 500 insns).
+        assert len(insns) < 500, f"{name}: bloated to {len(insns)} instructions"
+
+        # Isolate the contiguous 64B hot-loop cluster (gaps > 30 insns split off the 32B tail).
+        shuf_idxs = [i for i, line in enumerate(insns) if "vpshufb" in line]
+        assert shuf_idxs, f"{name}: missing vpshufb in generated assembly"
+        cluster_end = shuf_idxs[0]
+        for idx in shuf_idxs[1:]:
+            if idx - cluster_end <= 30:
+                cluster_end = idx
+            else:
+                break
+        start = max(0, shuf_idxs[0] - 10)
+        end = min(len(insns), cluster_end + 15)
+        hot = insns[start:end]
+        for opcode in expected_ops:
+            assert any(opcode in line for line in hot), f"{name}: missing {opcode} in SIMD hot loop"
+        spills = [line for line in hot if "(%rsp)" in line or "(%rbp)" in line]
+        rip_loads = [line for line in hot if "(%rip)" in line]
+        calls = [line for line in hot if line.startswith("call")]
+        assert not spills, f"{name} stack spills in SIMD hot loop:\n" + "\n".join(spills)
+        assert not rip_loads, f"{name} RIP constant reloads in SIMD hot loop:\n" + "\n".join(rip_loads)
+        assert not calls, f"{name} calls in SIMD hot loop:\n" + "\n".join(calls)
+
+
+# endregion Generated assembly

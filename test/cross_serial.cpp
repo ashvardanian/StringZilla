@@ -108,8 +108,12 @@ std::size_t test_cross_serial(environment_t const &env) {
     check("test_substrings_equivalence_serial",
           [&](test_context_t &context) { check_substrings_equivalence_(context, substrings_serial); });
 
-    constexpr utf8_runes_backend_t utf8_runes_serial {"serial", sz_utf8_count_serial, sz_utf8_seek_serial,
-                                                      sz_utf8_decode_serial, sz_utf8_count_strings_serial};
+    constexpr utf8_runes_backend_t utf8_runes_serial {"serial",
+                                                      sz_utf8_count_serial,
+                                                      sz_utf8_seek_serial,
+                                                      sz_utf8_decode_serial,
+                                                      sz_utf8_count_strings_serial,
+                                                      sz_utf8_find_malformed_serial};
     check("test_utf8_runes_unit_serial", [&] { check_utf8_runes_unit_(utf8_runes_serial); });
     check("test_utf8_runes_safety_serial",
           [&](test_context_t &context) { check_utf8_runes_safety_(context, utf8_runes_serial); });

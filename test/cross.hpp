@@ -5703,6 +5703,7 @@ struct utf8_runes_backend_t {
     sz_kernel_utf8_seek_t seek;
     sz_kernel_utf8_decode_t decode;
     sz_kernel_utf8_count_strings_t count_strings = nullptr;
+    sz_kernel_utf8_find_malformed_t find_malformed = nullptr;
 };
 
 /** What a column count reports: its status, the first ill-formed string and the runes before it. */
@@ -5901,6 +5902,26 @@ inline void check_utf8_runes_unit_(utf8_runes_backend_t const &backend) {
            STRINGZILLA_NULL_CHAR); // Beyond the last codepoint
 
     if (backend.count_strings) check_utf8_count_strings_unit_(backend.count_strings);
+    if (backend.find_malformed) {
+        verify(kernel_result<sz_cptr_t>(backend.find_malformed, "", 0) == STRINGZILLA_NULL_CHAR);
+        verify(kernel_result<sz_cptr_t>(backend.find_malformed, text, length) == STRINGZILLA_NULL_CHAR);
+        std::string const ascii(160, 'a');
+        for (sz_size_t len = 0; len <= ascii.size(); ++len)
+            verify(kernel_result<sz_cptr_t>(backend.find_malformed, ascii.data(), len) == STRINGZILLA_NULL_CHAR);
+        // Mid-rune boundary crossing into pure ASCII across 32B and 64B chunk edges.
+        std::string const cross31 = std::string(31, 'a') + "\xE4" + std::string(64, 'b');
+        verify(kernel_result<sz_cptr_t>(backend.find_malformed, cross31.data(), cross31.size()) == cross31.data() + 31);
+        std::string const cross63 = std::string(63, 'a') + "\xE4" + std::string(64, 'b');
+        verify(kernel_result<sz_cptr_t>(backend.find_malformed, cross63.data(), cross63.size()) == cross63.data() + 63);
+        std::string const cross63_ok = std::string(63, 'a') + "\xE4\xB8\xAD" + std::string(64, 'b');
+        verify(kernel_result<sz_cptr_t>(backend.find_malformed, cross63_ok.data(), cross63_ok.size()) ==
+               STRINGZILLA_NULL_CHAR);
+        // Trailing truncated rune at exact 32B and 64B multiples.
+        std::string const trunc32 = std::string(31, 'a') + "\xC3";
+        verify(kernel_result<sz_cptr_t>(backend.find_malformed, trunc32.data(), trunc32.size()) == trunc32.data() + 31);
+        std::string const trunc64 = std::string(62, 'a') + "\xE4\xB8";
+        verify(kernel_result<sz_cptr_t>(backend.find_malformed, trunc64.data(), trunc64.size()) == trunc64.data() + 62);
+    }
 
     // `sz_utf8_decode_best`: streaming the decoder must reproduce exactly the expected runes at
     // every caller capacity, the tiny ones landing mid-rune-sequence on each resume.
@@ -5946,6 +5967,8 @@ inline void check_utf8_runes_equivalence_(test_context_t &context, utf8_runes_ba
         verify(runes_serial.size() == count_reference);
 
         verify(kernel_result<sz_size_t>(candidate.count, data, length) == count_reference);
+        if (candidate.find_malformed)
+            verify(kernel_result<sz_cptr_t>(candidate.find_malformed, data, length) == STRINGZILLA_NULL_CHAR);
         for (sz_size_t rune_index = 0; rune_index <= count_reference + 2u; ++rune_index)
             verify(kernel_result<sz_cptr_t>(candidate.seek, data, length, rune_index) == offsets_serial[rune_index]);
         if (!candidate.decode) return;
@@ -6012,6 +6035,11 @@ inline void check_utf8_runes_safety_(test_context_t &context, utf8_runes_backend
         // Counting must survive any bytes and never report more runes than the input holds bytes.
         sz_size_t const counted = kernel_result<sz_size_t>(backend.count, input, (sz_size_t)input_length);
         verify(counted <= input_length && "Count reported more runes than the input holds bytes");
+
+        if (backend.find_malformed)
+            verify(kernel_result<sz_cptr_t>(backend.find_malformed, input, (sz_size_t)input_length) ==
+                       sz_utf8_find_malformed(input, (sz_size_t)input_length) &&
+                   "SIMD find_malformed disagreed with serial find_malformed");
 
         // The column count over the bytes cut in two must name the first of the halves that the
         // serial validator rejects.
