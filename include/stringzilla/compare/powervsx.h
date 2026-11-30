@@ -119,6 +119,7 @@ STRINGZILLA_INLINE sz_ordering_t sz_order_powervsx_(sz_cptr_t a, sz_size_t a_len
 
     // Two `lxvl` read the bytes left, padding both sides with the same zeros.
     sz_size_t const tail_length = shared_length - offset;
+    if (!tail_length) return sz_order_scalars_(a_length, b_length);
     sz_size_t const first_length = sz_min_of_two(tail_length, (sz_size_t)16);
     sz_size_t const first_index = vec_first_mismatch_index(vec_xl_len((unsigned char *)(a_u8 + offset), first_length),
                                                            vec_xl_len((unsigned char *)(b_u8 + offset), first_length));

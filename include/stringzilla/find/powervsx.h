@@ -85,7 +85,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_rfind_byte_powervsx_(sz_cptr_t haystack, sz_size
     __vector unsigned char haystack_u8x16 = vec_xl_len((unsigned char *)haystack, haystack_length);
     sz_u64_t matches = sz_movemask_powervsx_((__vector unsigned char)vec_cmpeq(haystack_u8x16, needle_u8x16)) &
                        sz_u64_mask_until_serial_(haystack_length);
-    return matches ? haystack + 63 - sz_u64_clz(matches) : STRINGZILLA_NULL_CHAR;
+    return matches ? haystack + (63 - sz_u64_clz(matches)) : STRINGZILLA_NULL_CHAR;
 }
 
 STRINGZILLA_API sz_status_t sz_rfind_byte_powervsx(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
@@ -371,7 +371,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_rfind_byteset_powervsx_(sz_cptr_t haystack, sz_s
     __vector unsigned char matched_u8x16 = (__vector unsigned char)vec_cmpne(
         sz_byteset_members_powervsx_(haystack_u8x16, set_low_u8x16, set_high_u8x16), zero_u8x16);
     sz_u64_t matches = sz_movemask_powervsx_(matched_u8x16) & sz_u64_mask_until_serial_(haystack_length);
-    return matches ? haystack + 63 - sz_u64_clz(matches) : STRINGZILLA_NULL_CHAR;
+    return matches ? haystack + (63 - sz_u64_clz(matches)) : STRINGZILLA_NULL_CHAR;
 }
 
 STRINGZILLA_API sz_status_t sz_rfind_byteset_powervsx(sz_cptr_t haystack, sz_size_t haystack_length,
