@@ -713,7 +713,8 @@ Each setting is an environment variable, and in the C++ runners a `--name` flag 
 | `STRINGZILLA_IN_QEMU`         | -                   | `0`     | Python only: marks the run as emulated in the pytest header                             |
 | `STRINGZILLA_EXPECT_SIMD`     | -                   | `1`     | Python only: `0` skips the check that a SIMD machine's baseline was compiled in         |
 
-A switch is off when unset, empty or `0`, and on otherwise.
+A switch is off when unset, empty, `0`, `false`, `off` or `no`, and on otherwise.
+A flag takes its value as `--name value` or `--name=value`, and a switch given alone, like `--no-skips`, is on.
 Python reads only the variables, beside `pytest -k` and pytest's own options, and Rust reads only `STRINGZILLA_SEED`, filtering through `cargo test <name>`.
 
 `STRINGZILLA_SEED` keys every case's own stream by the case's name, as `stream_key(seed, name, index)`, identical in C++, Python and Rust.

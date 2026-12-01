@@ -141,12 +141,25 @@ std::vector<device_selection_t> selected_devices() {
     return devices;
 }
 
+/** A switch reads a following value, like @c off, and leaves a following flag to itself. */
+void test_switch_values_unit() {
+    char program[] = "stringzilla_test", flag[] = "--no-skips", off[] = "off";
+    char filter[] = "--filter", pattern[] = "^test_switch_values_unit$";
+    char *disabled[] = {program, flag, off, nullptr};
+    char *filtered[] = {program, flag, filter, pattern, nullptr};
+    expect_true(!read_flag_setting(3, disabled, "STRINGZILLA_SWITCH_UNSET", flag));
+    expect_true(read_flag_setting(4, filtered, "STRINGZILLA_SWITCH_UNSET", flag));
+    char const *const filter_text = setting_text(4, filtered, "STRINGZILLA_FILTER_UNSET", filter, true);
+    expect_true(filter_text && std::strcmp(filter_text, pattern) == 0);
+}
+
 } // namespace ashvardanian::stringzilla::test
 
 int main(int argc, char **argv) {
     start_test_run(argc, argv);
     std::vector<device_selection_t> const devices = selected_devices();
 
+    run_test_case("test_switch_values_unit", test_switch_values_unit);
     run_test_case("test_find_kernel_unit", test_find_kernel_unit);
 
 #if STRINGZILLA_HEADER_ONLY

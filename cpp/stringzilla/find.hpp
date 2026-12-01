@@ -458,8 +458,11 @@ struct string_view_for<string_type_> {
     using type = std::string_view;
 };
 
-template <std::size_t length_>
-struct string_view_for<char[length_]> {
+/** NUL-terminated strings, arrays and pointers alike, view through @c string_view_t, as
+ *  @ref view_of measures them. */
+template <typename string_type_>
+    requires std::convertible_to<string_type_ const &, char const *>
+struct string_view_for<string_type_> {
     using type = string_view_t;
 };
 

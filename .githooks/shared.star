@@ -7446,12 +7446,13 @@ def _sibling_pins_agree(c):
                 drifts.append("%s: Cargo.toml takes it from git without a rev, %s says %s" % (name, pins, pin_of[name][:12]))
             elif record["rev"] != pin_of[name]:
                 drifts.append("%s: %s says %s, Cargo.toml says %s" % (name, pins, pin_of[name][:12], record["rev"][:12]))
-        elif name in siblings and ("rev" in record or "branch" in record or "tag" in record):
-            drifts.append("%s: Cargo.toml selects a git ref of a sibling no CMake pin holds" % name)
+        elif name in siblings and ("branch" in record or "tag" in record or
+                                   not re.fullmatch(r"[0-9a-f]{40}", record.get("rev", ""))):
+            drifts.append("%s: Cargo.toml takes a sibling no CMake pin holds by other than a full-SHA rev" % name)
     if not drifts:
         return []
     return [c.deny(drifts, "the sibling pins disagree; give the CMake pin, the submodule and the Cargo `rev` one commit,\n" +
-                           "            and name a sibling without a CMake pin by version and URL alone:")]
+                           "            and pin a sibling without a CMake pin by a full-SHA rev, as Cargo keys a source by its rev:")]
 
 check("sibling_pins_agree", _sibling_pins_agree, trigger = "tree")
 PROBE_PIN = """@project_include_prefix@_sibling(
@@ -7478,12 +7479,18 @@ example(rejects = "sibling_pins_agree", path = "Cargo.toml",
         text = "[dependencies]\nprobe = { version = \"1.0.0\", git = 'https://github.com/ashvardanian/Probe', branch = 'main' }\n",
         settings = PROBE_SIBLINGS)
 example(accepts = "sibling_pins_agree", path = "Cargo.toml",
-        text = "[dependencies.probe]\nversion = \"1.0.0\" # example, rev = \"abc\"\ngit = \"https://github.com/ashvardanian/Probe\"\n\n[package.metadata.example]\nprobe = { git = \"https://github.com/ashvardanian/Probe\", rev = \"abc\" }\n",
+        text = "[dependencies.probe]\nrev = \"4444444444444444444444444444444444444444\"\nversion = \"1.0.0\" # example, rev = \"abc\"\ngit = \"https://github.com/ashvardanian/Probe\"\n\n[package.metadata.example]\nprobe = { git = \"https://github.com/ashvardanian/Probe\", rev = \"abc\" }\n",
         settings = PROBE_SIBLINGS)
 example(rejects = "sibling_pins_agree", path = "Cargo.toml",
         text = "[patch.crates-io]\nprobe = { git = \"https://github.com/ashvardanian/Probe\", tag = \"v1.0.0\" }\n", settings = PROBE_SIBLINGS)
-example(accepts = "sibling_pins_agree", path = "Cargo.toml",
+example(rejects = "sibling_pins_agree", path = "Cargo.toml",
         text = "[dependencies]\nprobe = { version = \"1.0.0\", git = \"https://github.com/ashvardanian/Probe\" }\n", settings = PROBE_SIBLINGS)
+example(rejects = "sibling_pins_agree", path = "Cargo.toml",
+        text = "[dependencies]\nprobe = { version = \"1.0.0\", git = \"https://github.com/ashvardanian/Probe\", rev = \"4444444\" }\n",
+        settings = PROBE_SIBLINGS)
+example(accepts = "sibling_pins_agree", path = "Cargo.toml",
+        text = "[dependencies]\nprobe = { version = \"1.0.0\", git = \"https://github.com/ashvardanian/Probe\", " +
+               "rev = \"4444444444444444444444444444444444444444\" }\n", settings = PROBE_SIBLINGS)
 example(rejects = "sibling_pins_agree", path = "cmake/@project_include_prefix@_siblings.cmake", text = PROBE_PIN,
         files = {"probe": gitlink("2222222222222222222222222222222222222222")}, settings = PROBE_SIBLINGS)
 example(accepts = "sibling_pins_agree", path = "cmake/@project_include_prefix@_siblings.cmake", text = PROBE_PIN,

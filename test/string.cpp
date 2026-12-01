@@ -1920,6 +1920,10 @@ void test_extensions_ranges_unit() {
         expect_equal(sz::split(owning, "-").size(), 3);
         expect_equal(sz::rsplit(view, needle).size(), 3);
         expect_equal(sz::split_characters(owning, "-").size(), 3);
+        sz::string_t const &read_only = owning;
+        expect_equal(sz::find_all(read_only.c_str(), "-").size(), 2);
+        expect_equal(sz::split(owning.c_str(), "-").size(), 3);
+        expect_equal(sz::rsplit(read_only.c_str(), "-").size(), 3);
     }
 
     // Check splitting - the inverse of `find_all` ranges

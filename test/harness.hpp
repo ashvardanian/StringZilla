@@ -145,14 +145,15 @@ void print_line(std::FILE *stream, fmt::format_string<args_types_...> format, ar
 }
 
 /** The text of a setting: its @p flag when given, else its environment @p variable , else null.
- *  An @p is_valued flag takes the next argument, exiting without one; a switch alone reads 1. */
+ *  A flag takes the next argument unless it starts with <tt>--</tt>; without one, a switch reads 1 and
+ *  an @p is_valued flag exits. */
 inline char const *setting_text(int argc, char **argv, char const *variable, std::string_view flag,
                                 bool is_valued) noexcept {
     for (int index = 1; index < argc; ++index) {
         std::string_view const argument {argv[index]};
         if (argument == flag) {
-            if (!is_valued) return "1";
             if (index + 1 < argc && std::strncmp(argv[index + 1], "--", 2) != 0) return argv[index + 1];
+            if (!is_valued) return "1";
             fmt::println(stderr, "{} needs a value", flag);
             std::exit(EXIT_FAILURE);
         }

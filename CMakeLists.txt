@@ -735,12 +735,12 @@ if (STRINGZILLA_BUILD_BENCH)
     )
     if (NOT stringzilla_FAMILIES_left_out_)
         stringzilla_add_cpu_launcher(stringzilla_bench stringzilla_cpp COMPILE ${stringzilla_cpu_bench_sources_})
+        # Header-only builds have no dispatch points to time, but their kernels compile inline, which also reaches the
+        # private helpers the library keeps to itself, like the SIMD sorts of pgrams.
+        stringzilla_add_cpu_launcher(
+            stringzilla_cpu_header_bench stringzilla_header COMPILE bench/main.cpp ${stringzilla_cross_bench_sources_}
+        )
     endif ()
-    # Header-only builds have no dispatch points to time, but their kernels compile inline, which also reaches the
-    # private helpers the library keeps to itself, like the SIMD sorts of pgrams.
-    stringzilla_add_cpu_launcher(
-        stringzilla_cpu_header_bench stringzilla_header COMPILE bench/main.cpp ${stringzilla_cross_bench_sources_}
-    )
 
 endif ()
 

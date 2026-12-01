@@ -165,7 +165,7 @@ typedef enum sz_levenshtein_group_lanes_t {
     sz_levenshtein_group_quad_k = 4,
 
     /** The whole warp splits the words, for the longest queries. */
-    sz_levenshtein_group_warp_k = 32,
+    sz_levenshtein_group_warp_k = sz_levenshtein_gpu_warp_lanes_k,
 } sz_levenshtein_group_lanes_t;
 
 /** Steps between a group's radius tests: a test costs a broadcast across the group, and a candidate
@@ -445,7 +445,8 @@ STRINGZILLA_DEVICE int sz_levenshtein_warp_draw_simt_(
     int drawn = 0;
     sz_u32_t drawn_row = 0;
     sz_size_t drawn_candidate = 0;
-    if ((threadIdx.x & 31u) == 0) drawn = draw(queue, tile_size, count, &drawn_row, &drawn_candidate);
+    if (threadIdx.x % sz_levenshtein_group_warp_k == 0)
+        drawn = draw(queue, tile_size, count, &drawn_row, &drawn_candidate);
     *row_index = broadcast(drawn_row);
     *candidate = (sz_size_t)broadcast((sz_u32_t)drawn_candidate) |
                  ((sz_size_t)broadcast((sz_u32_t)(drawn_candidate >> 32)) << 32);
@@ -460,10 +461,10 @@ STRINGZILLA_DEVICE int sz_levenshtein_warp_first_simt_(
     int drawn = 0;
     sz_u32_t drawn_row = 0;
     sz_size_t drawn_candidate = 0;
-    open(queue, tile_size, count, blockDim.x >> 5);
-    if ((threadIdx.x & 31u) == 0)
-        drawn = sz_tile_queue_first_simt_(queue, tile_size, count, threadIdx.x >> 5, &drawn_row, &drawn_candidate,
-                                          draw);
+    open(queue, tile_size, count, blockDim.x / sz_levenshtein_group_warp_k);
+    if (threadIdx.x % sz_levenshtein_group_warp_k == 0)
+        drawn = sz_tile_queue_first_simt_(queue, tile_size, count, threadIdx.x / sz_levenshtein_group_warp_k,
+                                          &drawn_row, &drawn_candidate, draw);
     *row_index = broadcast(drawn_row);
     *candidate = (sz_size_t)broadcast((sz_u32_t)drawn_candidate) |
                  ((sz_size_t)broadcast((sz_u32_t)(drawn_candidate >> 32)) << 32);
@@ -509,9 +510,9 @@ STRINGZILLA_DEVICE void sz_levenshtein_warp_sweep_simt_(
         sz_levenshtein_query_t const query = sz_levenshtein_engine_row_(&engine, query_index);
         sz_ssize_t const distance = sz_levenshtein_group_score_simt_(
             &query, sz_strings_start_simt_(candidates, candidate), sz_strings_length_simt_(candidates, candidate),
-            words_per_lane, sz_levenshtein_group_warp_k, radius, threadIdx.x & 31u, shuffle_up, shuffle_index,
-            u32_lanes_sum);
-        if ((threadIdx.x & 31u) == 0)
+            words_per_lane, sz_levenshtein_group_warp_k, radius, threadIdx.x % sz_levenshtein_group_warp_k, shuffle_up,
+            shuffle_index, u32_lanes_sum);
+        if (threadIdx.x % sz_levenshtein_group_warp_k == 0)
             distances[query_index * distances_stride + candidate] = sz_levenshtein_bounded_((sz_size_t)distance, bound);
     }
 }
@@ -785,9 +786,9 @@ STRINGZILLA_DEVICE void sz_levenshtein_warp_sweep_utf8_simt_(
         sz_levenshtein_query_t const query = sz_levenshtein_engine_row_(&engine, query_index);
         sz_ssize_t const distance = sz_levenshtein_group_score_utf8_simt_(
             &query, sz_strings_start_simt_(candidates, candidate), sz_strings_length_simt_(candidates, candidate),
-            words_per_lane, sz_levenshtein_group_warp_k, radius, threadIdx.x & 31u, shuffle_up, shuffle_index,
-            u32_lanes_sum);
-        if ((threadIdx.x & 31u) == 0)
+            words_per_lane, sz_levenshtein_group_warp_k, radius, threadIdx.x % sz_levenshtein_group_warp_k, shuffle_up,
+            shuffle_index, u32_lanes_sum);
+        if (threadIdx.x % sz_levenshtein_group_warp_k == 0)
             distances[query_index * distances_stride + candidate] = sz_levenshtein_bounded_((sz_size_t)distance, bound);
     }
 }
@@ -821,7 +822,7 @@ STRINGZILLA_DEVICE void sz_levenshtein_query_prepare_simt_(sz_cptr_t text, sz_si
     sz_size_t const words = sz_levenshtein_query_words(length);
     sz_u32_t lane_present[8] = {0, 0, 0, 0, 0, 0, 0, 0};
     sz_size_t position, entry, word;
-    for (position = lane; position < length; position += 32) {
+    for (position = lane; position < length; position += sz_levenshtein_group_warp_k) {
         sz_u8_t const byte = (sz_u8_t)text[position];
         lane_present[byte >> 5] |= 1u << (byte & 31u);
     }
@@ -844,9 +845,9 @@ STRINGZILLA_DEVICE void sz_levenshtein_query_prepare_simt_(sz_cptr_t text, sz_si
         byte_to_class[word * 32 + lane] = (lane_present[word] >> lane) & 1u ? (sz_u8_t)rank : (sz_u8_t)(classes - 1);
         below += sz_u32_popcount_simt_(lane_present[word]);
     }
-    for (entry = lane; entry < classes * stride; entry += 32) masks[entry] = 0;
+    for (entry = lane; entry < classes * stride; entry += sz_levenshtein_group_warp_k) masks[entry] = 0;
     __syncwarp();
-    for (word = lane; word < words; word += 32)
+    for (word = lane; word < words; word += sz_levenshtein_group_warp_k)
         for (position = word * 64; position != sz_min_of_two(word * 64 + 64, length); ++position)
             masks[byte_to_class[(sz_u8_t)text[position]] * stride + word] |= (sz_u64_t)1 << (position & 63);
     __syncwarp();
@@ -881,8 +882,8 @@ STRINGZILLA_DEVICE void sz_levenshtein_query_prepare_utf8_simt_(sz_cptr_t text, 
     sz_size_t position, entry;
     // The span may still serve the previous query's readers until every lane gets here.
     __syncwarp();
-    for (entry = lane; entry < sz_levenshtein_utf8_pages_k; entry += 32) page_rows[entry] = 0;
-    for (entry = lane; entry < 256; entry += 32) class_rows[entry] = 0;
+    for (entry = lane; entry < sz_levenshtein_utf8_pages_k; entry += sz_levenshtein_group_warp_k) page_rows[entry] = 0;
+    for (entry = lane; entry < 256; entry += sz_levenshtein_group_warp_k) class_rows[entry] = 0;
     __syncwarp();
     if (lane == 0) {
         sz_u32_t rows = 1, classes = 1, runes = 0;
@@ -902,7 +903,7 @@ STRINGZILLA_DEVICE void sz_levenshtein_query_prepare_utf8_simt_(sz_cptr_t text, 
     sz_size_t const classes = header[0], runes = header[2];
     sz_size_t const stride = sz_levenshtein_walk_stride(sz_levenshtein_query_words(runes));
     sz_u64_t *const masks = (sz_u64_t *)(class_rows + (sz_size_t)header[1] * 256);
-    for (entry = lane; entry < classes * stride; entry += 32) masks[entry] = 0;
+    for (entry = lane; entry < classes * stride; entry += sz_levenshtein_group_warp_k) masks[entry] = 0;
     __syncwarp();
     if (lane == 0)
         for (sz_size_t rune_index = position = 0; position < length; ++rune_index) {
@@ -986,7 +987,7 @@ STRINGZILLA_DEVICE void sz_levenshtein_length_scatter_simt_(sz_strings_view_t ca
 enum {
     sz_levenshtein_tile_side_simt_k = sz_levenshtein_tile_side_k,
     sz_levenshtein_micro_side_simt_k = 4,
-    sz_levenshtein_lanes_simt_k = 32,
+    sz_levenshtein_lanes_simt_k = sz_levenshtein_gpu_warp_lanes_k,
     sz_levenshtein_micro_rows_simt_k = sz_levenshtein_tile_side_simt_k / sz_levenshtein_micro_side_simt_k,
     sz_levenshtein_tiled_warps_per_block_simt_k = 8,
 };
@@ -1212,12 +1213,15 @@ STRINGZILLA_DEVICE void sz_levenshtein_tiled_simt_(sz_cptr_t shorter_text, sz_u3
             // Holds this tile-row's staging behind the previous one's reads of the same shared window.
             __syncwarp();
             if (tile_column == 0)
-                for (stage_row = lane_index; stage_row < sz_levenshtein_tile_side_simt_k; stage_row += 32u)
+                for (stage_row = lane_index; stage_row < sz_levenshtein_tile_side_simt_k;
+                     stage_row += sz_levenshtein_lanes_simt_k)
                     shared_left[warp_in_block][stage_row] = tile_first_row + 1u + stage_row;
             else
-                for (stage_row = lane_index; stage_row < sz_levenshtein_tile_side_simt_k; stage_row += 32u)
+                for (stage_row = lane_index; stage_row < sz_levenshtein_tile_side_simt_k;
+                     stage_row += sz_levenshtein_lanes_simt_k)
                     shared_left[warp_in_block][stage_row] = row_frontier[tile_first_row + 1u + stage_row];
-            for (stage_row = lane_index; stage_row < sz_levenshtein_tile_side_simt_k; stage_row += 32u)
+            for (stage_row = lane_index; stage_row < sz_levenshtein_tile_side_simt_k;
+                 stage_row += sz_levenshtein_lanes_simt_k)
                 shared_query[warp_in_block][stage_row] = tile_first_row + stage_row < shorter_length
                                                              ? shorter_text[tile_first_row + stage_row]
                                                              : (char)sz_levenshtein_past_query_simt_k;

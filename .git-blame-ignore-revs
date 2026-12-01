@@ -1,67 +1,136 @@
+# Large formatting commits that should be ignored in git blame
+
+# Split the CPython extensions into per-domain files
 06f808e287cec69c431447a6cd7d8e485592d63e
+# Split ./include/stringzilla/stringzilla.h to ./include/stringzilla/sort.h
 085d2d3c8b99e0f90d320dd027040e554e410929
+# Split ./include/stringzilla/stringzilla.h to ./include/stringzilla/hash.h
 08d0a20d35d3b29a44b9c8a826d53435c3ef839c
+# New formatting in C++
 0d982a45f842287d7e344f0d8b360f52482017f5
+# Split ./include/stringzilla/stringzilla.h to ./include/stringzilla/similarity.h
 10d829efcb8ed4cfa5f2db4050f8403184484423
+# Enforce sz_unused_ over bare (void) discards
 1106220a82f6691823e5d8bb49c8a55bd530ff3e
+# Split ./include/stringzilla/stringzilla.h to ./include/stringzilla/find.h
 14ba3bf3c43408438a7de9ad57118c747c1347b1
+# Make SIMD vector dtypes explicit across every backend
 14d0f69afd4d5a3563e878ba01fee3b79c385aac
+# Filter `sort.h` file
 1ba7982559111d4fc9b58caa7bc7aa1c6e64257c
+# Split ./include/stringzilla/stringzilla.h to ./include/stringzilla/hash.h
 1f60e6d7c81f0e285e594eb63fee6119e05a3e69
+# Split ./include/stringzilla/stringzilla.h to ./include/stringzilla/types.h
 22e3d1e34d62d68c1e89df7c8bdc201faa18a9de
+# Filter `memory.h` file
 295d49a38d66b08075357ac829ad66d80b5edab0
+# Filter `find.h` file
 2a1fcd113d217e3124f6501c38e93a318aca37f0
+# Split ./include/stringzilla/stringzilla.h to ./include/stringzilla/memory.h
 2f7652141bd8dc3c2c38ab34321567bfcdb91d93
+# JSON & YAML uniform formatting
 320bddd1eef68d53fdd67ecd2694c677be84b037
+# Split ./include/stringzilla/stringzilla.h to ./include/stringzilla/small_string.h
 3464cb428ae9a8721ab82a8c4bff214aa9ce6254
+# Formatting & docs
 36d6ba72687024ee2e4e015b3e6f5a9741ca58cd
+# Split ./include/stringzilla/stringzilla.h to ./include/stringzilla/small_string.h
 3f9c248fbf59add2246055462e8fc19dc9f1693b
+# Split ./include/stringzilla/stringzilla.h to ./include/stringzilla/memory.h
 45e57eefd796841cbd14ee7f75ec42b42b5bde0c
+# Formatting CMakeLists.txt
 467b4b81cb4bc0e9a64844748a417762378918c9
+# Split ./include/stringzilla/find.h to ./include/stringzilla/compare.h
 49e8d9d240993bdf68715a9c87824a032752798d
-596c95d3ff6304bb13c4d952d5418a6f3fe3b98e
+# Filter `small_string.h` file
 5b55e19d1378c61da88309b30a38f9cf7c64bf79
+# Split ./include/stringzilla/stringzilla.h to ./include/stringzilla/small_string.h
 5d0d2da422c7df96f9613ec843cd47c579a2edce
+# Filter `compare.h` file
 6512f1d129aeddc8601c9df7332c135038914b68
+# Split ./include/stringzilla/stringzilla.h to ./include/stringzilla/memory.h
 66778d6b2b3aa0eed27e32fbdceef79b8c54eda5
+# Avoid UB with underscore prefixes
 74e3b6fce1a94820c26ab0d91efe08a483d1368d
+# Split ./include/stringzilla/stringzilla.h to ./include/stringzilla/similarity.h
 7fdc58fd26e06c41052287d47a9c729c068a95ca
+# Split the Rust crate into per-domain modules
 80637fc03b2b23e44d22aebe2e9749f7817e382e
+# Formatting Unicode symbols
 86f5a23a6d54e0f11d04c4d5e9a64e3a558b4308
+# Configure 2-space JSON indent
 87c14650b16a57e5b33f41b95835fc9024597845
+# Split ./include/stringzilla/stringzilla.h to ./include/stringzilla/small_string.h
 89c46810c2f9bfafa31f8592339f9a1b45dcc245
+# Word-bounds code formatting
 89d553041e5618289cba61117f254e3963768ca5
+# Filter `similarity.h` file
 8b401bd41e4bd9c29c8fad9a5b83d8232efa50c7
+# Split ./include/stringzilla/stringzilla.h to ./include/stringzilla/types.h
 8cb0742b2d1b31b61fac5272f17017953c6677e6
+# Split ./include/stringzilla/stringzilla.h to ./include/stringzilla/find.h
 974ed78822dc0b519dd61bc1c4dc18d59fe4ad15
+# Split ./include/stringzilla/stringzilla.h to ./include/stringzilla/sort.h
 9b1948b3771c21dd56954e5f43301ca8a0b8b1a9
+# Split ./include/stringzilla/stringzilla.h to ./include/stringzilla/memory.h
 9e3180019acffe5261f0a1713b4ea324dca79ea0
+# Split ./include/stringzilla/stringzilla.h to ./include/stringzilla/find.h
 9e577be71dcd2e20854bf55f08c54854b3e82989
+# Split ./include/stringzilla/stringzilla.h to ./include/stringzilla/hash.h
 9e9f2567d052d635722921a1d70ec63d69ec6669
+# Split ./include/stringzilla/stringzilla.h to ./include/stringzilla/hash.h
 a6768af38b40307fe66364403f141c285b3e164c
+# Better filename
 aa822968f9f9dfb596032d26ccbd3a286a5890a7
+# Split ./include/stringzilla/find.h to ./include/stringzilla/compare.h
 ad2af78f8651870727c5b39e1fea2eff26d71d2f
+# Safe 1-, 2-, 3-byte ranges
 af181210c2446c942ed60c476efa866a148ad965
+# Explore equi-width Unicode folds
 af3ce4a6bd7cfdd7c438cb8c0238e783c08c5678
+# Split ./include/stringzilla/stringzilla.h to ./include/stringzilla/find.h
 b007ba571860e1d3737d1478c7f8d66ae1839e36
+# `let_assert` and `scope_assert`
 b6b7825dce8c71f5e0ad8d01196c881156b6b710
+# Reflow the workflows to the configured 2-space YAML
+b81f8c2725198e120d2ec76a6a8f0cbfb7111076
+# Filter `types.h` file
 b835051c09a0ecfc420932de444f3c6839610764
+# Split ./include/stringzilla/stringzilla.h to ./include/stringzilla/types.h
 bd547453122e9f8565e5be15f137e7b0de37caca
+# Filter `hash.h` file
 be4c63d926c8628451726863e4d14dbd1ea374dd
+# Deprecate old Ice Lake case-insensitive kernels
 c34f94ce7c8b900f5878df383f55b230e7dc15dd
+# Split ./include/stringzilla/stringzilla.h to ./include/stringzilla/sort.h
 c357c3ea756523d3bcc8d8f25068ad08aef5456d
+# Disambiguate test-suite assertions from libc assert
 c35bc1cc4472e854cf9642420a2320a2ff1786fc
+# Consistent variable naming
 c811f3ba0cb83b156b2418e41e67405107e611b7
+# Split ./include/stringzilla/stringzilla.h to ./include/stringzilla/sort.h
 cbfe5c7ac6371047eae88621b092297474d0b82a
+# Variable naming
 cc2b5a6b9cb941becf10ad3631dfa28620a71f10
+# Split ./include/stringzilla/stringzilla.h to ./include/stringzilla/similarity.h
 d74e5dca2e62eb0078cb2ebacc0dac2b8bb92d54
+# Spelling mistakes
 d7e4c584e2f0e81fe3a696bab217ab5004a1ef45
+# Explore case-folding & norms in Unicode 17
 d9690bfa3194e266eeac0b5f3754d8e0f969cc6d
+# Unit tests for case-insensitive search
 de6ea0dd063b5e0850773a7ab7d4428e3e9ae4f6
+# Remove exploration notebooks from history
 e0f8e220876952968eab0a8aee617eaf007f7bbd
+# Split ./include/stringzilla/stringzilla.h to ./include/stringzilla/similarity.h
 e23c35ff2c2d4ccb752f4ffbf9b6f39a1677b532
+# Split ./include/stringzilla/stringzilla.h to ./include/stringzilla/types.h
 ecb377541d0c706cf8997faff4f026b07e3f76f3
+# Contextually-safe single-byte folds
 efbfc27692263c3e4155bdd1561b8af36ae6537e
+# Naming template parameters
 f26ffc8d1ff373938be539e3e7bae0d51431eb8d
+# Split ./include/stringzilla/find.h to ./include/stringzilla/compare.h
 fc408fa0a0f2d947c610568bd7a5c4a60ecca443
+# Split ./include/stringzilla/find.h to ./include/stringzilla/compare.h
 fc9e5d61e5fb1c5031f6f10920f6b50e2530de1e
