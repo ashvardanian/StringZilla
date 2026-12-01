@@ -5,7 +5,7 @@
  *  @brief Substring, byte and byte-set search over any string, and the lazy ranges of matches and
  *      splits, through the dispatch points of @c find.h.
  *
- *  Every verb takes @ref a_string, from StringZilla and STL strings to string literals. The default
+ *  Every verb takes @c a_string, from StringZilla and STL strings to string literals. The default
  *  mask returns a plain result, while an explicit capability mask and stream return an @c expected.
  */
 #ifndef STRINGZILLA_FIND_HPP_
@@ -25,7 +25,7 @@
 
 #include "stringzilla/devices.hpp"
 
-/** A string slice borrows its bytes, so the ranges may keep one past the call that made them. */
+/** A string slice borrows its bytes, so a range may keep one past the call that made it. @cond */
 template <typename char_type_>
 inline constexpr bool std::ranges::enable_borrowed_range<ashvardanian::stringzilla::string_slice<char_type_>> = true;
 
@@ -35,8 +35,9 @@ namespace stringzilla {
 #pragma region Search
 
 /**
+ *  @endcond
  *  @brief Finds the first inclusion of @p needle in @p haystack, past its first @p skip bytes.
- *  @return The offset of the match, @p skip for an empty @p needle, or @ref npos_of the haystack
+ *  @return The offset of the match, @p skip for an empty @p needle, or @c npos_of the haystack
  *      when there is none or @p skip passes the end.
  *  @sa sz_find_best
  */
@@ -53,7 +54,7 @@ expected<std::size_t> find(haystack_type_ const &haystack, needle_type_ const &n
             static_cast<status_t>(status)};
 }
 
-/** @copydoc find */
+/** Finds the first @p needle past the first @p skip bytes, over the default mask. */
 template <a_string haystack_type_, a_string needle_type_>
 std::size_t find(haystack_type_ const &haystack, needle_type_ const &needle, std::size_t skip = 0) noexcept {
     return default_mask_value_(find(haystack, needle, skip, default_capabilities(), nullptr));
@@ -84,7 +85,7 @@ std::size_t find(haystack_type_ const &haystack, char character, std::size_t ski
 /**
  *  @brief Finds the last inclusion of @p needle in @p haystack.
  *  @return The offset of the match, the haystack's length for an empty @p needle, or
- *      @ref npos_of the haystack.
+ *      @c npos_of the haystack.
  *  @sa sz_rfind_best
  */
 template <a_string haystack_type_, a_string needle_type_>
@@ -99,7 +100,7 @@ expected<std::size_t> rfind(haystack_type_ const &haystack, needle_type_ const &
             static_cast<status_t>(status)};
 }
 
-/** @copydoc rfind */
+/** Finds the last @p needle, over the default mask. */
 template <a_string haystack_type_, a_string needle_type_>
 std::size_t rfind(haystack_type_ const &haystack, needle_type_ const &needle) noexcept {
     return default_mask_value_(rfind(haystack, needle, default_capabilities(), nullptr));

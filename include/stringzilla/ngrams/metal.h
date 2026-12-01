@@ -17,7 +17,7 @@
  *  accessor through, so a round's texts must be a tape, as @ref sz_strings_to_tape_best writes one
  *  with that allocator; an accessor draws @c sz_device_memory_mismatch_k.
  *
- *  A kit composing its own kernels compiles @ref sz_ngrams_source_metal behind the shared prelude
+ *  A kit composing its own kernels compiles @c sz_ngrams_source_metal behind the shared prelude
  *  and calls its @c sz_ngrams_*_metal steps.
  */
 #ifndef STRINGZILLA_NGRAMS_METAL_H_

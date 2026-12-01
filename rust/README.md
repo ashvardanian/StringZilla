@@ -4,7 +4,7 @@
 It exposes its functions, traits, and engines directly at the crate root, covering two kinds of work:
 
 - __single-string operations__ — search, counting, splitting, hashing, sorting, UTF-8 segmentation, normalization, and case folding.
-- __batch engines__ — Levenshtein distances, N-gram overlaps and MinHash sketches, and multi-pattern substring search, each a stateful cross-product engine prepared once from a batch of queries and reused across every later round.
+- __batch engines__ — Levenshtein distances, N-gram overlaps and MinHash sketches, multi-pattern substring search, regular expressions, and JSONPath and XPath subdocuments, each a stateful cross-product engine prepared once from a batch of queries and reused across every later round.
 
 The crate is `no_std`-friendly and SIMD-accelerated; most of the single-string surface is exposed both as free functions and as ergonomic extension-trait methods on any `AsRef<[u8]>` — `&str`, `String`, `&[u8]`, `Vec<u8>`, `Cow<str>`, and more.
 The engines take slices of anything `AsRef<[u8]>` and write through spans over caller-owned buffers at caller-chosen byte strides, so a pipeline allocates once and reuses those buffers across every batch.
@@ -139,6 +139,8 @@ pub fn find_byte_not_from<H, N>(haystack: H, needles: N) -> Option<usize>;  // f
 pub fn rfind_byte_not_from<H, N>(haystack: H, needles: N) -> Option<usize>; // last  byte not in the set
 ```
 
+Each returns its match as a byte offset from the start of the haystack, even when searching from the end:
+
 ```rust
 use stringzilla as sz;
 
@@ -198,6 +200,8 @@ pub fn order<A: AsRef<[u8]>, B: AsRef<[u8]>>(a: A, b: B) -> core::cmp::Ordering;
 pub fn equal<A: AsRef<[u8]>, B: AsRef<[u8]>>(a: A, b: B) -> bool;               // SIMD sz_equal_best
 pub fn utf8_uncased_order<A, B>(a: A, b: B) -> core::cmp::Ordering;             // Unicode case-folded
 ```
+
+Case folding makes `"Hello"` and `"HELLO"` equal, which the byte order would not:
 
 ```rust
 use stringzilla as sz;

@@ -32,7 +32,7 @@ expected<std::size_t> utf8_count(text_type_ const &text, sz_capability_t capabil
     return {runes, static_cast<status_t>(status)};
 }
 
-/** @copydoc utf8_count */
+/** Counts the UTF-8 runes, not bytes, of @p text, over the default mask. */
 template <a_string text_type_>
 std::size_t utf8_count(text_type_ const &text) noexcept {
     return default_mask_value_(utf8_count(text, default_capabilities(), nullptr));
@@ -40,7 +40,7 @@ std::size_t utf8_count(text_type_ const &text) noexcept {
 
 /**
  *  @brief The byte offset of rune @p runes of @p text, counting from zero.
- *  @return The offset, or @ref npos_of the text when it holds no more than @p runes runes.
+ *  @return The offset, or @c npos_of the text when it holds no more than @p runes runes.
  *  @sa sz_utf8_seek_best
  */
 template <a_string text_type_>
@@ -53,7 +53,7 @@ expected<std::size_t> utf8_seek(text_type_ const &text, std::size_t runes, sz_ca
             static_cast<status_t>(status)};
 }
 
-/** @copydoc utf8_seek */
+/** The byte offset of rune @p runes of @p text, over the default mask. */
 template <a_string text_type_>
 std::size_t utf8_seek(text_type_ const &text, std::size_t runes) noexcept {
     return default_mask_value_(utf8_seek(text, runes, default_capabilities(), nullptr));

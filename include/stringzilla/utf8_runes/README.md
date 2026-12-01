@@ -2,7 +2,7 @@
 
 This directory holds the kernels behind `sz_utf8_count_best`, `sz_utf8_decode_best`, and `sz_utf8_seek_best`, the low-level rune operations that count the codepoints in a UTF-8 string, decode each variable-length byte sequence into its 32-bit codepoint, and locate the byte offset of the Nth codepoint.
 `sz_utf8_count_strings_best` validates and counts every string of a collection in one call, naming the first malformed one.
-Each operation has a serial baseline plus `haswell` and `icelake` SIMD backends on x86 plus `neon` and `sve2` on Arm, and each `_best` dispatch point runs the best kernel among the capabilities its caller passes.
+Each operation has a serial baseline plus `haswell` and `icelake` SIMD backends on x86, `neon` and `sve2` on Arm, `rvv` on RISC-V, `loongsonasx` on LoongArch, `powervsx` on Power, and `v128` and `v128relaxed` on WebAssembly, and each `_best` dispatch point runs the best kernel among the capabilities its caller passes.
 
 ## Methodology
 

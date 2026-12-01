@@ -319,14 +319,13 @@ class Aes256GcmDecryptor:
 
 @final
 class File:
-    r"""File(path, mode='r')
+    r"""File(path, /)
 
     Memory-mapped file class that exposes the memory range for low-level access.
     Provides efficient read-only access to file contents without loading into memory.
 
     Args:
-      path (str): Path to the file to memory-map.
-      mode (str): File access mode, defaulting to 'r' for read-only.
+      path (str): Path to the file to memory-map, read-only.
 
     Example:
       >>> import os, tempfile, pathlib
@@ -337,7 +336,7 @@ class File:
       2
     """
 
-    def __init__(self, path: str, mode: str = "r") -> None: ...
+    def __init__(self, path: str, /) -> None: ...
 
 # endregion Memory-Mapped Files
 
@@ -366,6 +365,7 @@ def equal(first: _StringLike, second: _StringLike, /, *, capabilities: Capabilit
 def contains(
     text: _StringLike,
     substring: _StringLike,
+    /,
     start: int = 0,
     end: int | None = None,
     *,
@@ -390,6 +390,7 @@ def contains(
 def find(
     text: _StringLike,
     substring: _StringLike,
+    /,
     start: int = 0,
     end: int | None = None,
     *,
@@ -414,6 +415,7 @@ def find(
 def index(
     text: _StringLike,
     substring: _StringLike,
+    /,
     start: int = 0,
     end: int | None = None,
     *,
@@ -440,6 +442,7 @@ def index(
 def rfind(
     text: _StringLike,
     substring: _StringLike,
+    /,
     start: int = 0,
     end: int | None = None,
     *,
@@ -464,6 +467,7 @@ def rfind(
 def rindex(
     text: _StringLike,
     substring: _StringLike,
+    /,
     start: int = 0,
     end: int | None = None,
     *,
@@ -488,7 +492,7 @@ def rindex(
     """
 
 def partition(
-    text: _StringLike, separator: _StringLike, *, capabilities: Capability | None = None
+    text: _StringLike, separator: _StringLike, /, *, capabilities: Capability | None = None
 ) -> tuple[String, String, String]:
     """Split the string into a 3-tuple around the first occurrence of a separator.
 
@@ -505,7 +509,7 @@ def partition(
     """
 
 def rpartition(
-    text: _StringLike, separator: _StringLike, *, capabilities: Capability | None = None
+    text: _StringLike, separator: _StringLike, /, *, capabilities: Capability | None = None
 ) -> tuple[String, String, String]:
     """Split the string into a 3-tuple around the last occurrence of a separator.
 
@@ -524,6 +528,7 @@ def rpartition(
 def count(
     text: _StringLike,
     substring: _StringLike,
+    /,
     start: int = 0,
     end: int | None = None,
     allowoverlap: bool = False,
@@ -550,6 +555,7 @@ def count(
 def startswith(
     text: _StringLike,
     prefix: _StringLike,
+    /,
     start: int = 0,
     end: int | None = None,
     *,
@@ -574,6 +580,7 @@ def startswith(
 def endswith(
     text: _StringLike,
     suffix: _StringLike,
+    /,
     start: int = 0,
     end: int | None = None,
     *,
@@ -598,6 +605,7 @@ def endswith(
 def find_first_of(
     text: _StringLike,
     chars: _StringLike,
+    /,
     start: int = 0,
     end: int | None = None,
     *,
@@ -622,6 +630,7 @@ def find_first_of(
 def find_first_not_of(
     text: _StringLike,
     chars: _StringLike,
+    /,
     start: int = 0,
     end: int | None = None,
     *,
@@ -646,6 +655,7 @@ def find_first_not_of(
 def find_last_of(
     text: _StringLike,
     chars: _StringLike,
+    /,
     start: int = 0,
     end: int | None = None,
     *,
@@ -670,6 +680,7 @@ def find_last_of(
 def find_last_not_of(
     text: _StringLike,
     chars: _StringLike,
+    /,
     start: int = 0,
     end: int | None = None,
     *,
@@ -721,6 +732,7 @@ def count_byteset(
 
 def split(
     text: _StringLike,
+    /,
     separator: _StringLike,
     maxsplit: int = -1,
     keepseparator: bool = False,
@@ -747,6 +759,7 @@ def split(
 
 def rsplit(
     text: _StringLike,
+    /,
     separator: _StringLike,
     maxsplit: int = -1,
     keepseparator: bool = False,
@@ -773,7 +786,8 @@ def rsplit(
 
 def split_byteset(
     text: _StringLike,
-    separators: _StringLike,
+    /,
+    separator: _StringLike,
     maxsplit: int = -1,
     keepseparator: bool = False,
     skip_empty: bool = False,
@@ -784,7 +798,7 @@ def split_byteset(
 
     Args:
       text (String or str or bytes): The string object.
-      separators (str): A string containing separator characters.
+      separator (str): A string containing separator characters.
       maxsplit (int, optional): Maximum number of splits, defaulting to no limit.
       keepseparator (bool, optional): Include separators in results, defaulting to False.
       skip_empty (bool, optional): Skip empty segments, defaulting to False.
@@ -799,7 +813,8 @@ def split_byteset(
 
 def rsplit_byteset(
     text: _StringLike,
-    separators: _StringLike,
+    /,
+    separator: _StringLike,
     maxsplit: int = -1,
     keepseparator: bool = False,
     skip_empty: bool = False,
@@ -810,7 +825,7 @@ def rsplit_byteset(
 
     Args:
       text (String or str or bytes): The string object.
-      separators (str): A string containing separator characters.
+      separator (str): A string containing separator characters.
       maxsplit (int, optional): Maximum number of splits, defaulting to no limit.
       keepseparator (bool, optional): Include separators in results, defaulting to False.
       skip_empty (bool, optional): Skip empty segments, defaulting to False.
@@ -825,6 +840,7 @@ def rsplit_byteset(
 
 def split_iter(
     text: _StringLike,
+    /,
     separator: _StringLike,
     maxsplit: int = -1,
     keepseparator: bool = False,
@@ -852,6 +868,7 @@ def split_iter(
 
 def rsplit_iter(
     text: _StringLike,
+    /,
     separator: _StringLike,
     maxsplit: int = -1,
     keepseparator: bool = False,
@@ -879,7 +896,8 @@ def rsplit_iter(
 
 def split_byteset_iter(
     text: _StringLike,
-    separators: _StringLike,
+    /,
+    separator: _StringLike,
     maxsplit: int = -1,
     keepseparator: bool = False,
     skip_empty: bool = False,
@@ -890,7 +908,7 @@ def split_byteset_iter(
 
     Args:
       text (String or str or bytes): The string object.
-      separators (str): A string containing separator characters.
+      separator (str): A string containing separator characters.
       maxsplit (int, optional): Maximum number of splits, defaulting to no limit.
       keepseparator (bool, optional): Include separators in results, defaulting to False.
       skip_empty (bool, optional): Skip empty segments, defaulting to False.
@@ -906,7 +924,8 @@ def split_byteset_iter(
 
 def rsplit_byteset_iter(
     text: _StringLike,
-    separators: _StringLike,
+    /,
+    separator: _StringLike,
     maxsplit: int = -1,
     keepseparator: bool = False,
     skip_empty: bool = False,
@@ -917,7 +936,7 @@ def rsplit_byteset_iter(
 
     Args:
       text (String or str or bytes): The string object.
-      separators (str): A string containing separator characters.
+      separator (str): A string containing separator characters.
       maxsplit (int, optional): Maximum number of splits, defaulting to no limit.
       keepseparator (bool, optional): Include separators in results, defaulting to False.
       skip_empty (bool, optional): Skip empty segments, defaulting to False.
@@ -932,7 +951,7 @@ def rsplit_byteset_iter(
     """
 
 def splitlines(
-    text: _StringLike, keeplinebreaks: bool = False, maxsplit: int = -1, *, capabilities: Capability | None = None
+    text: _StringLike, /, keeplinebreaks: bool = False, maxsplit: int = -1, *, capabilities: Capability | None = None
 ) -> Strings:
     r"""Split a string by line breaks, like `str.splitlines`.
 
@@ -953,7 +972,7 @@ def splitlines(
 
 # region Trimming
 
-def lstrip(text: _StringLike, chars: _StringLike | None = None, *, capabilities: Capability | None = None) -> String:
+def lstrip(text: _StringLike, /, chars: _StringLike | None = None, *, capabilities: Capability | None = None) -> String:
     """Remove leading characters from a string.
 
     Args:
@@ -968,7 +987,7 @@ def lstrip(text: _StringLike, chars: _StringLike | None = None, *, capabilities:
       True
     """
 
-def rstrip(text: _StringLike, chars: _StringLike | None = None, *, capabilities: Capability | None = None) -> String:
+def rstrip(text: _StringLike, /, chars: _StringLike | None = None, *, capabilities: Capability | None = None) -> String:
     """Remove trailing characters from a string.
 
     Args:
@@ -983,7 +1002,7 @@ def rstrip(text: _StringLike, chars: _StringLike | None = None, *, capabilities:
       True
     """
 
-def strip(text: _StringLike, chars: _StringLike | None = None, *, capabilities: Capability | None = None) -> String:
+def strip(text: _StringLike, /, chars: _StringLike | None = None, *, capabilities: Capability | None = None) -> String:
     """Remove leading and trailing characters from a string.
 
     Args:
@@ -1002,7 +1021,7 @@ def strip(text: _StringLike, chars: _StringLike | None = None, *, capabilities: 
 
 # region Hashing and Checksums
 
-def hash(text: _StringLike, seed: int = 0, /, *, capabilities: Capability | None = None) -> int:
+def hash(text: _StringLike, /, seed: int = 0, *, capabilities: Capability | None = None) -> int:
     """Compute the hash value of the string.
 
     This function can be called as a method on a String object or as a standalone function.
@@ -1016,11 +1035,11 @@ def hash(text: _StringLike, seed: int = 0, /, *, capabilities: Capability | None
     Raises:
       TypeError: If the argument is not string-like or incorrect number of arguments is provided.
     Signature:
-      >>> def hash(text, seed=0, /, *, capabilities=None) -> int: ...
+      >>> def hash(text, /, seed=0, *, capabilities=None) -> int: ...
     """
 
 def hash_multiseed(
-    text: _StringLike, seeds: _Buffer, /, out: _Buffer | None = None, *, capabilities: Capability | None = None
+    text: _StringLike, /, seeds: _Buffer, out: _Buffer | None = None, *, capabilities: Capability | None = None
 ) -> tuple[int, ...] | None:
     """Hash one string under many seeds at once.
 
@@ -1039,11 +1058,12 @@ def hash_multiseed(
       tuple[int, ...] | None: Tuple of 64-bit hashes, or None when writing into `out`.
 
     Example:
-      >>> def hash_multiseed(text, seeds, /, out=None, *, capabilities=None) -> tuple | None: ...
+      >>> def hash_multiseed(text, /, seeds, out=None, *, capabilities=None) -> tuple | None: ...
     """
 
 def fill_random(
     buffer: _Buffer,
+    /,
     nonce: int = 0,
     alphabet: str | bytes | None = None,
     start: int = 0,
@@ -1070,7 +1090,7 @@ def fill_random(
       16
     """
 
-def bytesum(text: _StringLike, *, capabilities: Capability | None = None) -> int:
+def bytesum(text: _StringLike, /, *, capabilities: Capability | None = None) -> int:
     """Compute the checksum of individual byte values in a string.
 
     This function can be called as a method on a String object or as a standalone function.
@@ -1087,7 +1107,7 @@ def bytesum(text: _StringLike, *, capabilities: Capability | None = None) -> int
       294
     """
 
-def sha256(text: _StringLike, *, capabilities: Capability | None = None) -> bytes:
+def sha256(text: _StringLike, /, *, capabilities: Capability | None = None) -> bytes:
     """Compute SHA256 cryptographic hash of the input data.
 
     This function can be called as a method on a String object or as a standalone function.
@@ -1141,7 +1161,7 @@ def hmac_sha256(
     """
 
 def random(
-    length: int, *, nonce: int = 0, alphabet: str | bytes | None = None, capabilities: Capability | None = None
+    length: int, /, *, nonce: int = 0, alphabet: str | bytes | None = None, capabilities: Capability | None = None
 ) -> bytes:
     """random(length, *, nonce=0, alphabet=None, capabilities=None) -> bytes
 
@@ -1158,7 +1178,7 @@ def random(
 
 # region Decoding and Translating
 
-def decode(text: _StringLike, encoding: str = "utf-8", errors: str = "strict") -> str:
+def decode(text: _StringLike, /, encoding: str = "utf-8", errors: str = "strict") -> str:
     """Decode the bytes into a Unicode string with a given encoding.
 
     Args:
@@ -1175,7 +1195,7 @@ def decode(text: _StringLike, encoding: str = "utf-8", errors: str = "strict") -
       True
     """
 
-def write_to(text: _StringLike, filename: str) -> None:
+def write_to(text: _StringLike, filename: str, /) -> None:
     """Write the string to a file.
 
     Args:
@@ -1190,7 +1210,7 @@ def write_to(text: _StringLike, filename: str) -> None:
       >>> sz.String('payload').write_to(path)
     """
 
-def offset_within(text: _StringLike, larger: String) -> int:
+def offset_within(text: _StringLike, larger: String, /) -> int:
     """Return the raw byte offset of this StringZilla string within a larger StringZilla string.
 
     Args:
@@ -1208,6 +1228,7 @@ def offset_within(text: _StringLike, larger: String) -> int:
 def translate(
     text: _StringLike,
     table: str | bytes | dict[str, str],
+    /,
     inplace: bool = False,
     start: int = 0,
     end: int | None = None,
@@ -1618,7 +1639,7 @@ def copy(buffer: _Buffer, capabilities: Capability, stream: int | None = None) -
 
 # region Unicode Segmentation
 
-def utf8_count(text: _StringLike, *, capabilities: Capability | None = None) -> int:
+def utf8_count(text: _StringLike, /, *, capabilities: Capability | None = None) -> int:
     r"""Count the number of UTF-8 characters in a string.
 
     Unlike len() which returns bytes, this counts actual Unicode characters,
@@ -1638,7 +1659,12 @@ def utf8_count(text: _StringLike, *, capabilities: Capability | None = None) -> 
     """
 
 def utf8_split_newlines(
-    text: _StringLike, skip_empty: bool = False, with_separators: bool = False, *, capabilities: Capability | None = None
+    text: _StringLike,
+    /,
+    skip_empty: bool = False,
+    with_separators: bool = False,
+    *,
+    capabilities: Capability | None = None,
 ) -> Utf8SplitNewlines:
     r"""Create an iterator over the lines, the content between Unicode newlines.
 
@@ -1663,7 +1689,7 @@ def utf8_split_newlines(
     """
 
 def utf8_newlines(
-    text: _StringLike, skip_empty: bool = False, *, capabilities: Capability | None = None
+    text: _StringLike, /, skip_empty: bool = False, *, capabilities: Capability | None = None
 ) -> Utf8Newlines:
     r"""Create an iterator over the Unicode newline separators, one per codepoint, CR+LF kept together.
 
@@ -1687,7 +1713,12 @@ def utf8_newlines(
     """
 
 def utf8_split_whitespaces(
-    text: _StringLike, skip_empty: bool = False, with_separators: bool = False, *, capabilities: Capability | None = None
+    text: _StringLike,
+    /,
+    skip_empty: bool = False,
+    with_separators: bool = False,
+    *,
+    capabilities: Capability | None = None,
 ) -> Utf8SplitWhitespaces:
     """Create an iterator over the tokens, the content between Unicode whitespace.
 
@@ -1714,7 +1745,7 @@ def utf8_split_whitespaces(
     """
 
 def utf8_whitespaces(
-    text: _StringLike, skip_empty: bool = False, *, capabilities: Capability | None = None
+    text: _StringLike, /, skip_empty: bool = False, *, capabilities: Capability | None = None
 ) -> Utf8Whitespaces:
     """Create an iterator over Unicode whitespace separators, one per codepoint, CR+LF kept together.
 
@@ -1740,7 +1771,12 @@ def utf8_whitespaces(
     """
 
 def utf8_split_delimiters(
-    text: _StringLike, skip_empty: bool = False, with_separators: bool = False, *, capabilities: Capability | None = None
+    text: _StringLike,
+    /,
+    skip_empty: bool = False,
+    with_separators: bool = False,
+    *,
+    capabilities: Capability | None = None,
 ) -> Utf8SplitDelimiters:
     """Create an iterator over the fields, the content between Unicode delimiters.
 
@@ -1762,7 +1798,7 @@ def utf8_split_delimiters(
     """
 
 def utf8_delimiters(
-    text: _StringLike, skip_empty: bool = False, *, capabilities: Capability | None = None
+    text: _StringLike, /, skip_empty: bool = False, *, capabilities: Capability | None = None
 ) -> Utf8Delimiters:
     """Create an iterator over Unicode delimiter separators, one per codepoint, CR+LF kept together.
 
@@ -1885,7 +1921,7 @@ def utf8_linebreaks(string: _StringLike, /, *, capabilities: Capability | None =
     """
 
 def utf8_uncased_fold(
-    text: _StringLike, validate: bool = False, *, capabilities: Capability | None = None
+    text: _StringLike, /, validate: bool = False, *, capabilities: Capability | None = None
 ) -> bytes:
     r"""Apply Unicode case folding to a UTF-8 string.
 
@@ -1908,7 +1944,7 @@ def utf8_uncased_fold(
     """
 
 def utf8_norm(
-    text: _StringLike, form: str, validate: bool = False, *, capabilities: Capability | None = None
+    text: _StringLike, /, form: str, validate: bool = False, *, capabilities: Capability | None = None
 ) -> bytes:
     r"""Normalize a UTF-8 string to a Unicode normalization form.
 
@@ -1935,7 +1971,7 @@ def utf8_norm(
     """
 
 def utf8_find_denormalized(
-    text: _StringLike, form: str, *, capabilities: Capability | None = None
+    text: _StringLike, /, form: str, *, capabilities: Capability | None = None
 ) -> int | None:
     r"""Return the byte offset of the first normalization violation, or None.
 
@@ -1962,6 +1998,7 @@ def utf8_find_denormalized(
 def utf8_uncased_search(
     haystack: _StringLike,
     needle: _StringLike,
+    /,
     start: int = 0,
     end: int | None = None,
     validate: bool = False,
@@ -1998,7 +2035,7 @@ def utf8_uncased_search(
     """
 
 def utf8_uncased_order(
-    a: _StringLike, b: _StringLike, validate: bool = False, *, capabilities: Capability | None = None
+    a: _StringLike, b: _StringLike, /, validate: bool = False, *, capabilities: Capability | None = None
 ) -> int:
     """Compare two UTF-8 strings uncasedly.
 
@@ -2352,9 +2389,23 @@ class LevenshteinEngine:
     """
 
     def __init__(
-        self, queries: Strings, symbol: str = "bytes", *, capabilities: Capability | None = None, stream: int | None = None
+        self,
+        queries: Strings,
+        /,
+        symbol: str = "bytes",
+        *,
+        capabilities: Capability | None = None,
+        stream: int | None = None,
     ) -> None: ...
-    def distances(self, candidates: Strings, out: _Buffer, *, bound: int | None = None, stream: int | None = None) -> None:
+    def distances(
+        self,
+        candidates: Strings,
+        /,
+        out: _Buffer,
+        *,
+        bound: int | None = None,
+        stream: int | None = None,
+    ) -> None:
         """distances(candidates, out, *, bound=None, stream=None) -> None
 
         Score every prepared query against every candidate, into `out`.
@@ -2408,6 +2459,7 @@ class NgramsEngine:
     def __init__(
         self,
         queries: Strings,
+        /,
         widths: Sequence[int],
         *,
         candidates_budget: int = 0,
@@ -2415,7 +2467,7 @@ class NgramsEngine:
         stream: int | None = None,
     ) -> None: ...
     def overlaps(
-        self, candidates: Strings, out: _Buffer, *, radius: float | None = None, stream: int | None = None
+        self, candidates: Strings, /, out: _Buffer, *, radius: float | None = None, stream: int | None = None
     ) -> None:
         """overlaps(candidates, out, *, radius=None, stream=None) -> None
 
@@ -2441,7 +2493,7 @@ class NgramsEngine:
           >>> out[0, 0, 0]
           1.0
         """
-    def sketches(self, texts: Strings, out: _Buffer, *, stream: int | None = None) -> None:
+    def sketches(self, texts: Strings, /, out: _Buffer, *, stream: int | None = None) -> None:
         """sketches(texts, out, *, stream=None) -> None
 
         One MinHash sketch per text, summarizing the set of its N-grams at the engine's widths.
@@ -2674,12 +2726,13 @@ class RegexEngine:
     def __init__(
         self,
         patterns: Strings,
+        /,
         case_sensitivity: str = "cased",
         *,
         capabilities: Capability | None = None,
         stream: int | None = None,
     ) -> None: ...
-    def counts(self, haystacks: Strings, out: _Buffer, *, stream: int | None = None) -> None:
+    def counts(self, haystacks: Strings, /, out: _Buffer, *, stream: int | None = None) -> None:
         """counts(haystacks, out, *, stream=None) -> None
 
         Count the leftmost-first matches of the vocabulary in every haystack, into `out`.
@@ -2695,7 +2748,15 @@ class RegexEngine:
           >>> out[0]
           3
         """
-    def find(self, haystacks: Strings, matches: _Buffer | None, offsets: _Buffer, *, stream: int | None = None) -> None:
+    def find(
+        self,
+        haystacks: Strings,
+        /,
+        matches: _Buffer | None,
+        offsets: _Buffer,
+        *,
+        stream: int | None = None,
+    ) -> None:
         """find(haystacks, matches, offsets, *, stream=None) -> None
 
         Locate every leftmost-first match, writing one row per match and one boundary per haystack.
@@ -2718,7 +2779,7 @@ class RegexEngine:
           >>> matches[1, 2], matches[1, 3]
           (7, 3)
         """
-    def replace(self, haystacks: Strings, replacements: Strings, target: _Buffer | None, offsets: _Buffer) -> None:
+    def replace(self, haystacks: Strings, replacements: Strings, /, target: _Buffer | None, offsets: _Buffer) -> None:
         r"""replace(haystacks, replacements, target, offsets) -> None
 
         Rewrite every haystack into one target buffer, one replacement per pattern.
@@ -2741,7 +2802,14 @@ class RegexEngine:
           b'host/bob'
         """
     def extract(
-        self, haystacks: Strings, pattern_index: int, groups: _Buffer | None, offsets: _Buffer, *, stream: int | None = None
+        self,
+        haystacks: Strings,
+        pattern_index: int,
+        /,
+        groups: _Buffer | None,
+        offsets: _Buffer,
+        *,
+        stream: int | None = None,
     ) -> None:
         r"""extract(haystacks, pattern_index, groups, offsets, *, stream=None) -> None
 
@@ -2800,9 +2868,15 @@ class SubdocumentsEngine:
     """
 
     def __init__(
-        self, paths: Strings, format: str = "json", *, capabilities: Capability | None = None, stream: int | None = None
+        self,
+        paths: Strings,
+        /,
+        format: str = "json",
+        *,
+        capabilities: Capability | None = None,
+        stream: int | None = None,
     ) -> None: ...
-    def counts(self, documents: Strings, out: _Buffer, *, stream: int | None = None) -> None:
+    def counts(self, documents: Strings, /, out: _Buffer, *, stream: int | None = None) -> None:
         """counts(documents, out, *, stream=None) -> None
 
         Count the nodes of every document that some path selects, once per path, into `out`.
@@ -2822,7 +2896,15 @@ class SubdocumentsEngine:
           >>> out[0]
           2
         """
-    def find(self, documents: Strings, matches: _Buffer | None, offsets: _Buffer, *, stream: int | None = None) -> None:
+    def find(
+        self,
+        documents: Strings,
+        /,
+        matches: _Buffer | None,
+        offsets: _Buffer,
+        *,
+        stream: int | None = None,
+    ) -> None:
         """find(documents, matches, offsets, *, stream=None) -> None
 
         Locate every selected node, writing one row per match and one boundary per document.
@@ -2884,6 +2966,7 @@ class SubstringsEngine:
     def __init__(
         self,
         needles: Strings,
+        /,
         case_sensitivity: str = "cased",
         overlap_policy: str = "overlapping",
         hot_states: int | None = None,
@@ -2908,7 +2991,7 @@ class SubstringsEngine:
           >>> engine.report['matches_emitted']
           3
         """
-    def counts(self, haystacks: Strings, out: _Buffer, *, stream: int | None = None) -> None:
+    def counts(self, haystacks: Strings, /, out: _Buffer, *, stream: int | None = None) -> None:
         """counts(haystacks, out, *, stream=None) -> None
 
         Count the matches of every needle in every haystack, into `out`.
@@ -2926,7 +3009,15 @@ class SubstringsEngine:
           >>> out[0]
           3
         """
-    def find(self, haystacks: Strings, matches: _Buffer | None, offsets: _Buffer, *, stream: int | None = None) -> None:
+    def find(
+        self,
+        haystacks: Strings,
+        /,
+        matches: _Buffer | None,
+        offsets: _Buffer,
+        *,
+        stream: int | None = None,
+    ) -> None:
         """find(haystacks, matches, offsets, *, stream=None) -> None
 
         Locate every match, writing one row per match and one boundary per haystack.
@@ -2956,6 +3047,7 @@ class SubstringsEngine:
         self,
         haystacks: Strings,
         replacements: Strings,
+        /,
         target: _Buffer | None,
         offsets: _Buffer,
         *,
@@ -2990,6 +3082,7 @@ class SubstringsEngine:
         self,
         haystacks: Strings,
         needle_weights: _Buffer,
+        /,
         out: _Buffer,
         *,
         document_lengths: _Buffer | None = None,
@@ -3378,13 +3471,14 @@ class Strings:
 
 @final
 class String:
-    """String(source)
+    """String(parent)
 
     Immutable byte-string/slice class with SIMD and SWAR-accelerated operations.
     Provides high-performance byte-string operations using modern CPU instructions.
 
     Args:
-      source (str, bytes, bytearray, or buffer): Source data to wrap.
+      parent (str, bytes, bytearray, or buffer, optional): Source data to wrap,
+        an empty string when omitted.
 
     Methods:
       - find(), rfind(): Fast substring search with SIMD acceleration
@@ -3401,7 +3495,7 @@ class String:
       'brown'
     """
 
-    def __init__(self, source: Any) -> None: ...
+    def __init__(self, parent: Any = ...) -> None: ...
     def __len__(self) -> int: ...
     def __contains__(self, item: _StringLike, /) -> bool: ...
     def __add__(self, other: _StringLike, /) -> String: ...
@@ -3430,7 +3524,13 @@ class String:
           3
         """
     def contains(
-        self, substring: _StringLike, start: int = 0, end: int | None = None, *, capabilities: Capability | None = None
+        self,
+        substring: _StringLike,
+        /,
+        start: int = 0,
+        end: int | None = None,
+        *,
+        capabilities: Capability | None = None,
     ) -> bool:
         """Check if a string contains a substring.
 
@@ -3449,6 +3549,7 @@ class String:
     def count(
         self,
         substring: _StringLike,
+        /,
         start: int = 0,
         end: int | None = None,
         allowoverlap: bool = False,
@@ -3487,7 +3588,7 @@ class String:
           ['a', 'b', 'c']
         """
     def startswith(
-        self, prefix: _StringLike, start: int = 0, end: int | None = None, *, capabilities: Capability | None = None
+        self, prefix: _StringLike, /, start: int = 0, end: int | None = None, *, capabilities: Capability | None = None
     ) -> bool:
         """Check if a string starts with a given prefix.
 
@@ -3504,7 +3605,7 @@ class String:
           True
         """
     def endswith(
-        self, suffix: _StringLike, start: int = 0, end: int | None = None, *, capabilities: Capability | None = None
+        self, suffix: _StringLike, /, start: int = 0, end: int | None = None, *, capabilities: Capability | None = None
     ) -> bool:
         """Check if a string ends with a given suffix.
 
@@ -3535,7 +3636,7 @@ class String:
           >>> sz.String('abc').decode() == 'abc'
           True
         """
-    def hash(self, seed: int = 0, /, *, capabilities: Capability | None = None) -> int:
+    def hash(self, /, seed: int = 0, *, capabilities: Capability | None = None) -> int:
         """Compute the hash value of the string.
 
         This function can be called as a method on a String object or as a standalone function.
@@ -3549,10 +3650,10 @@ class String:
         Raises:
           TypeError: If the argument is not string-like or incorrect number of arguments is provided.
         Signature:
-          >>> def hash(text, seed=0, /, *, capabilities=None) -> int: ...
+          >>> def hash(text, /, seed=0, *, capabilities=None) -> int: ...
         """
     def hash_multiseed(
-        self, seeds: _Buffer, /, out: _Buffer | None = None, *, capabilities: Capability | None = None
+        self, /, seeds: _Buffer, out: _Buffer | None = None, *, capabilities: Capability | None = None
     ) -> tuple[int, ...] | None:
         """Hash one string under many seeds at once.
 
@@ -3570,7 +3671,7 @@ class String:
           tuple[int, ...] | None: Tuple of 64-bit hashes, or None when writing into `out`.
 
         Example:
-          >>> def hash_multiseed(text, seeds, /, out=None, *, capabilities=None) -> tuple | None: ...
+          >>> def hash_multiseed(text, /, seeds, out=None, *, capabilities=None) -> tuple | None: ...
         """
     def sha256(self, *, capabilities: Capability | None = None) -> bytes:
         """Compute SHA256 cryptographic hash of the input data.
@@ -3644,7 +3745,13 @@ class String:
           'Ada, Grace, Linus'
         """
     def find(
-        self, substring: _StringLike, start: int = 0, end: int | None = None, *, capabilities: Capability | None = None
+        self,
+        substring: _StringLike,
+        /,
+        start: int = 0,
+        end: int | None = None,
+        *,
+        capabilities: Capability | None = None,
     ) -> int:
         """Find the first occurrence of a substring.
 
@@ -3661,7 +3768,13 @@ class String:
           2
         """
     def index(
-        self, substring: _StringLike, start: int = 0, end: int | None = None, *, capabilities: Capability | None = None
+        self,
+        substring: _StringLike,
+        /,
+        start: int = 0,
+        end: int | None = None,
+        *,
+        capabilities: Capability | None = None,
     ) -> int:
         """Find the first occurrence of a substring or raise an error if not found.
 
@@ -3680,7 +3793,7 @@ class String:
           2
         """
     def partition(
-        self, separator: _StringLike, *, capabilities: Capability | None = None
+        self, separator: _StringLike, /, *, capabilities: Capability | None = None
     ) -> tuple[String, String, String]:
         """Split the string into a 3-tuple around the first occurrence of a separator.
 
@@ -3719,7 +3832,13 @@ class String:
           ['a', 'b', 'c']
         """
     def rfind(
-        self, substring: _StringLike, start: int = 0, end: int | None = None, *, capabilities: Capability | None = None
+        self,
+        substring: _StringLike,
+        /,
+        start: int = 0,
+        end: int | None = None,
+        *,
+        capabilities: Capability | None = None,
     ) -> int:
         """Find the last occurrence of a substring.
 
@@ -3736,7 +3855,13 @@ class String:
           3
         """
     def rindex(
-        self, substring: _StringLike, start: int = 0, end: int | None = None, *, capabilities: Capability | None = None
+        self,
+        substring: _StringLike,
+        /,
+        start: int = 0,
+        end: int | None = None,
+        *,
+        capabilities: Capability | None = None,
     ) -> int:
         """Find the last occurrence of a substring or raise an error if not found.
 
@@ -3755,7 +3880,7 @@ class String:
           3
         """
     def rpartition(
-        self, separator: _StringLike, *, capabilities: Capability | None = None
+        self, separator: _StringLike, /, *, capabilities: Capability | None = None
     ) -> tuple[String, String, String]:
         """Split the string into a 3-tuple around the last occurrence of a separator.
 
@@ -3794,7 +3919,7 @@ class String:
           ['a', 'b', 'c']
         """
     def find_first_of(
-        self, chars: _StringLike, start: int = 0, end: int | None = None, *, capabilities: Capability | None = None
+        self, chars: _StringLike, /, start: int = 0, end: int | None = None, *, capabilities: Capability | None = None
     ) -> int:
         """Find the index of the first occurrence of any character from another string.
 
@@ -3811,7 +3936,7 @@ class String:
           1
         """
     def find_last_of(
-        self, chars: _StringLike, start: int = 0, end: int | None = None, *, capabilities: Capability | None = None
+        self, chars: _StringLike, /, start: int = 0, end: int | None = None, *, capabilities: Capability | None = None
     ) -> int:
         """Find the index of the last occurrence of any character from another string.
 
@@ -3828,7 +3953,7 @@ class String:
           4
         """
     def find_first_not_of(
-        self, chars: _StringLike, start: int = 0, end: int | None = None, *, capabilities: Capability | None = None
+        self, chars: _StringLike, /, start: int = 0, end: int | None = None, *, capabilities: Capability | None = None
     ) -> int:
         """Find the index of the first character not in another string.
 
@@ -3845,7 +3970,7 @@ class String:
           2
         """
     def find_last_not_of(
-        self, chars: _StringLike, start: int = 0, end: int | None = None, *, capabilities: Capability | None = None
+        self, chars: _StringLike, /, start: int = 0, end: int | None = None, *, capabilities: Capability | None = None
     ) -> int:
         """Find the index of the last character not in another string.
 
@@ -3880,7 +4005,7 @@ class String:
         """
     def split_byteset(
         self,
-        separators: _StringLike,
+        separator: _StringLike,
         maxsplit: int = -1,
         keepseparator: bool = False,
         skip_empty: bool = False,
@@ -3890,7 +4015,7 @@ class String:
         """Split a string by a set of character separators.
 
         Args:
-          separators (str): A string containing separator characters.
+          separator (str): A string containing separator characters.
           maxsplit (int, optional): Maximum number of splits, defaulting to no limit.
           keepseparator (bool, optional): Include separators in results, defaulting to False.
           skip_empty (bool, optional): Skip empty segments, defaulting to False.
@@ -3904,7 +4029,7 @@ class String:
         """
     def rsplit_byteset(
         self,
-        separators: _StringLike,
+        separator: _StringLike,
         maxsplit: int = -1,
         keepseparator: bool = False,
         skip_empty: bool = False,
@@ -3914,7 +4039,7 @@ class String:
         """Split a string by a set of character separators in reverse order.
 
         Args:
-          separators (str): A string containing separator characters.
+          separator (str): A string containing separator characters.
           maxsplit (int, optional): Maximum number of splits, defaulting to no limit.
           keepseparator (bool, optional): Include separators in results, defaulting to False.
           skip_empty (bool, optional): Skip empty segments, defaulting to False.
@@ -3978,7 +4103,7 @@ class String:
         """
     def split_byteset_iter(
         self,
-        separators: _StringLike,
+        separator: _StringLike,
         maxsplit: int = -1,
         keepseparator: bool = False,
         skip_empty: bool = False,
@@ -3988,7 +4113,7 @@ class String:
         """Create an iterator for splitting a string by a set of character separators.
 
         Args:
-          separators (str): A string containing separator characters.
+          separator (str): A string containing separator characters.
           maxsplit (int, optional): Maximum number of splits, defaulting to no limit.
           keepseparator (bool, optional): Include separators in results, defaulting to False.
           skip_empty (bool, optional): Skip empty segments, defaulting to False.
@@ -4003,7 +4128,7 @@ class String:
         """
     def rsplit_byteset_iter(
         self,
-        separators: _StringLike,
+        separator: _StringLike,
         maxsplit: int = -1,
         keepseparator: bool = False,
         skip_empty: bool = False,
@@ -4013,7 +4138,7 @@ class String:
         """Create an iterator for splitting a string by a set of character separators in reverse order.
 
         Args:
-          separators (str): A string containing separator characters.
+          separator (str): A string containing separator characters.
           maxsplit (int, optional): Maximum number of splits, defaulting to no limit.
           keepseparator (bool, optional): Include separators in results, defaulting to False.
           skip_empty (bool, optional): Skip empty segments, defaulting to False.
@@ -4334,6 +4459,7 @@ class String:
     def utf8_uncased_search(
         self,
         needle: _StringLike,
+        /,
         start: int = 0,
         end: int | None = None,
         validate: bool = False,
@@ -4394,7 +4520,7 @@ class String:
             [sz.String('Straße'), sz.String('STRASSE')]
         """
     def utf8_uncased_order(
-        self, other: _StringLike, validate: bool = False, *, capabilities: Capability | None = None
+        self, other: _StringLike, /, validate: bool = False, *, capabilities: Capability | None = None
     ) -> int:
         """Compare two UTF-8 strings uncasedly.
 
@@ -4415,7 +4541,7 @@ class String:
             >>> sz.utf8_uncased_order('apple', 'BANANA')
             -1
         """
-    def offset_within(self, larger: String) -> int:
+    def offset_within(self, larger: String, /) -> int:
         """Return the raw byte offset of this StringZilla string within a larger StringZilla string.
 
         Args:
@@ -4428,7 +4554,7 @@ class String:
           >>> big[6:].offset_within(big)
           6
         """
-    def write_to(self, filename: str) -> None:
+    def write_to(self, filename: str, /) -> None:
         """Write the string to a file.
 
         Args:
@@ -4444,6 +4570,7 @@ class String:
     def translate(
         self,
         table: str | bytes | dict[str, str],
+        /,
         inplace: bool = False,
         start: int = 0,
         end: int | None = None,

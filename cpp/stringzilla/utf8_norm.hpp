@@ -22,9 +22,12 @@ namespace stringzilla {
 
 /**
  *  @brief The offset of the first byte of @p text breaking the normalization @p form.
+ *  @param[in] text Any @c a_string.
  *  @param[in] form One of @c sz_normal_form_nfd_k, @c sz_normal_form_nfc_k,
  *      @c sz_normal_form_nfkd_k, or @c sz_normal_form_nfkc_k.
- *  @return The offset, or @ref npos_of the text when it is already in @p form.
+ *  @param[in] capabilities Capabilities to pick from.
+ *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @return The offset, or @c npos_of the text when it is already in @p form.
  *  @sa sz_utf8_find_denormalized_best
  */
 template <a_string text_type_>
@@ -38,7 +41,7 @@ expected<std::size_t> utf8_find_denormalized(text_type_ const &text, sz_normal_f
             static_cast<status_t>(status)};
 }
 
-/** @copydoc utf8_find_denormalized */
+/** The offset of the first byte of @p text breaking @p form, over the default mask. */
 template <a_string text_type_>
 std::size_t utf8_find_denormalized(text_type_ const &text, sz_normal_form_t form) noexcept {
     return default_mask_value_(utf8_find_denormalized(text, form, default_capabilities(), nullptr));

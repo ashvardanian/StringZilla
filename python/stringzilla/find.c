@@ -1614,7 +1614,7 @@ char const doc_split_byteset[] =                                                
     "\n"                                                                                                  //
     "Args:\n"                                                                                             //
     "  text (String or str or bytes): The string object.\n"                                               //
-    "  separators (str): A string containing separator characters.\n"                                     //
+    "  separator (str): A string containing separator characters.\n"                                      //
     "  maxsplit (int, optional): Maximum number of splits, defaulting to no limit.\n"                     //
     "  keepseparator (bool, optional): Include separators in results, defaulting to False.\n"             //
     "  skip_empty (bool, optional): Skip empty segments, defaulting to False.\n"                          //
@@ -1637,7 +1637,7 @@ char const doc_rsplit_byteset[] =                                               
     "\n"                                                                                                  //
     "Args:\n"                                                                                             //
     "  text (String or str or bytes): The string object.\n"                                               //
-    "  separators (str): A string containing separator characters.\n"                                     //
+    "  separator (str): A string containing separator characters.\n"                                      //
     "  maxsplit (int, optional): Maximum number of splits, defaulting to no limit.\n"                     //
     "  keepseparator (bool, optional): Include separators in results, defaulting to False.\n"             //
     "  skip_empty (bool, optional): Skip empty segments, defaulting to False.\n"                          //
@@ -1708,7 +1708,7 @@ char const doc_split_byteset_iter[] =                                           
     "\n"                                                                                                  //
     "Args:\n"                                                                                             //
     "  text (String or str or bytes): The string object.\n"                                               //
-    "  separators (str): A string containing separator characters.\n"                                     //
+    "  separator (str): A string containing separator characters.\n"                                      //
     "  maxsplit (int, optional): Maximum number of splits, defaulting to no limit.\n"                     //
     "  keepseparator (bool, optional): Include separators in results, defaulting to False.\n"             //
     "  skip_empty (bool, optional): Skip empty segments, defaulting to False.\n"                          //
@@ -1732,7 +1732,7 @@ char const doc_rsplit_byteset_iter[] =                                          
     "\n"                                                                                                  //
     "Args:\n"                                                                                             //
     "  text (String or str or bytes): The string object.\n"                                               //
-    "  separators (str): A string containing separator characters.\n"                                     //
+    "  separator (str): A string containing separator characters.\n"                                      //
     "  maxsplit (int, optional): Maximum number of splits, defaulting to no limit.\n"                     //
     "  keepseparator (bool, optional): Include separators in results, defaulting to False.\n"             //
     "  skip_empty (bool, optional): Skip empty segments, defaulting to False.\n"                          //

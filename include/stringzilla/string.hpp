@@ -286,10 +286,8 @@ class string_slice {
 
     operator std::string() const { return {data(), size()}; } // vendor-boundary
 
-    /**
-     *  @brief Formatted output function for compatibility with STL's @c std::basic_ostream.
-     *  @throws @c std::ios_base::failure if an exception occurred during output.
-     */
+    /** Formatted output for STL's @c std::basic_ostream. A failed write raises
+     *  @c std::ios_base::failure where the stream's exception mask asks for it. */
     template <typename stream_traits_>
     friend std::basic_ostream<value_type, stream_traits_> &operator<<(
         std::basic_ostream<value_type, stream_traits_> &os, string_slice_t const &str) noexcept(false) {
@@ -865,10 +863,8 @@ class string {
     // and `sz_string_unpack` is faster than separate invocations.
     operator std::string() const { return view(); } // vendor-boundary
 
-    /**
-     *  @brief Formatted output function for compatibility with STL's @c std::basic_ostream.
-     *  @throws @c std::ios_base::failure if an exception occurred during output.
-     */
+    /** Formatted output for STL's @c std::basic_ostream. A failed write raises
+     *  @c std::ios_base::failure where the stream's exception mask asks for it. */
     template <typename stream_traits_>
     friend std::basic_ostream<value_type, stream_traits_> &operator<<(
         std::basic_ostream<value_type, stream_traits_> &os, string const &str) noexcept(false) {
@@ -1883,7 +1879,7 @@ typename concatenation_result<first_type_, second_type_, following_types_...>::t
 }
 
 /** Whether @p type_ reads as a run of bytes: a StringZilla or STL string, a span of characters or
- *  a NUL-terminated pointer like a string literal, which @ref view_of measures by @c strlen. */
+ *  a NUL-terminated pointer like a string literal, which @c view_of measures by @c strlen. */
 template <typename type_>
 concept a_string = std::convertible_to<type_ const &, char const *> || requires(type_ const &text) {
     { text.data() } -> std::convertible_to<char const *>;

@@ -560,17 +560,20 @@ Times are the best of 5 runs, each producing the whole `bytes` object:
 
 ## Batch Engines
 
-Three engines prepare one set of queries once and score it against as many collections of candidates as a caller has.
+Five engines prepare one set of queries once and score it against as many collections of candidates as a caller has.
 Preparation fixes the alphabet or the vocabulary, resolves the SIMD tier, and takes the memory the rounds reuse; every later call only streams candidates past what is already there.
-Each engine writes into a writable buffer the caller supplies as `out`, so nothing is allocated per round and a round can fill one slice of a larger matrix.
+Each engine writes into writable buffers the caller supplies, so nothing is allocated per round and a round can fill one slice of a larger matrix.
+Scores, counts and sketches land in `out`, while `find` and `extract` write `matches` or `groups` rows with their `offsets`, and `replace` writes a `target` with its `offsets`.
 
-| Engine              | Constructed from                               | Scores with                                                      |
-| :------------------ | :--------------------------------------------- | :--------------------------------------------------------------- |
-| `LevenshteinEngine` | a batch of query strings and a symbol alphabet | `distances(candidates, out, bound=None)`                         |
-| `NgramsEngine`     | a batch of query strings and window widths     | `overlaps(candidates, out, radius=None)`, `sketches(texts, out)` |
-| `SubstringsEngine`  | a vocabulary of needles and an overlap policy  | `counts`, `find`, `replace`, and `bm25_scores` over haystacks    |
+| Engine               | Constructed from                               | Scores with                                             |
+| :------------------- | :--------------------------------------------- | :------------------------------------------------------ |
+| `LevenshteinEngine`  | a batch of query strings and a symbol alphabet | `distances(candidates, out, bound=None)`                |
+| `NgramsEngine`       | a batch of query strings and window widths     | `overlaps(candidates, out, radius=None)` and `sketches` |
+| `SubstringsEngine`   | a vocabulary of needles and an overlap policy  | `counts`, `find`, `replace` and `bm25_scores`           |
+| `RegexEngine`        | a vocabulary of RE2-syntax patterns            | `counts`, `find`, `replace` and `extract`               |
+| `SubdocumentsEngine` | JSONPath or XPath queries and a format         | `counts` and `find` over JSON or XML documents          |
 
-Queries, candidates, and haystacks all arrive as `sz.Strings`, and every `out` buffer is any writable object supporting the buffer protocol — a NumPy array, an `array.array`, or a plain `memoryview`.
+Queries, candidates, and haystacks all arrive as `sz.Strings`, and every output buffer is any writable object supporting the buffer protocol — a NumPy array, an `array.array`, or a plain `memoryview`.
 Engine calls release the GIL, and calls into one engine take turns on its lock, so build one engine per thread to score in parallel.
 
 ### Edit Distances
@@ -641,12 +644,15 @@ assert sketches.tolist()[0] == sketches.tolist()[1]
 The policy belongs to the engine rather than to a call, because the round's arena is sized for one cover and holds no other.
 Four verbs share the compiled automaton:
 
-| Call                                                | Writes                                                                                  |
-| :-------------------------------------------------- | :-------------------------------------------------------------------------------------- |
-| `counts(haystacks, out)`                            | One pointer-width count per haystack.                                                   |
-| `find(haystacks, matches, offsets)`                 | One `(haystack, needle, offset, length)` row per match, plus one boundary per haystack. |
-| `replace(haystacks, replacements, target, offsets)` | The rewritten haystacks into one target buffer, plus one boundary per haystack.         |
-| `bm25_scores(haystacks, needle_weights, out, ...)`  | One 32-bit score per haystack, the vocabulary being the query.                          |
+| Call                                                | Writes                                                  |
+| :-------------------------------------------------- | :------------------------------------------------------ |
+| `counts(haystacks, out)`                            | One pointer-width count per haystack                    |
+| `find(haystacks, matches, offsets)`                 | One `(haystack, needle, offset, length)` row per match¹ |
+| `replace(haystacks, replacements, target, offsets)` | The rewritten haystacks, in one target buffer¹          |
+| `bm25_scores(haystacks, needle_weights, out, ...)`  | One 32-bit score per haystack²                          |
+
+> ¹ Plus one boundary per haystack, in `offsets`.
+> ² The vocabulary is the query.
 
 A capacity too small is not an error for `find` or `replace`: the boundaries and the `report` are filled either way, which is what sizes the next call.
 Passing `None` for `matches` or `target` makes the call a pure size query.
@@ -735,19 +741,27 @@ So a block from a NumKong copy is unreachable for a StringZilla Metal engine, an
 `String`, along with the matching module-level functions, exposes lazy iterators over Unicode boundaries.
 Each yields `String` views into the original buffer, so segmentation stays allocation-free, except `utf8_codepoints`, which yields `int` code points.
 
-| Method / function                                                         | Standard                         | Yields                                                                                 |
-| :------------------------------------------------------------------------ | :------------------------------- | :------------------------------------------------------------------------------------- |
-| `utf8_codepoints(string)`                                                 | scalar values                    | `int` code points; ill-formed bytes decode to `U+FFFD`, so iteration never raises.     |
-| `utf8_graphemes(string, skip_empty=False)`                                | UAX-29 grapheme clusters         | user-perceived characters such as a base plus combining marks, or emoji ZWJ sequences. |
-| `utf8_wordbreaks(string, skip_empty=False)`                               | UAX-29 word boundaries           | all UAX-29 word segments (words and the separators between them; they tile).           |
-| `utf8_sentences(string, skip_empty=False)`                                | UAX-29 sentence boundaries       | sentences.                                                                             |
-| `utf8_linebreaks(string, skip_empty=False)`                               | UAX-14 line-break opportunities  | soft-wrap segments.                                                                    |
-| `utf8_split_newlines(string, skip_empty=False, with_separators=False)`    | 7 Unicode newlines + CRLF        | content BETWEEN hard newlines (LF, VT, FF, CR, NEL, `U+2028`, `U+2029`, CRLF).         |
-| `utf8_newlines(string, skip_empty=False)`                                 | 7 Unicode newlines + CRLF        | the newline runs themselves (the separators).                                          |
-| `utf8_split_whitespaces(string, skip_empty=False, with_separators=False)` | 25 Unicode `"White_Space"`       | content BETWEEN whitespace runs, like `str.split()` with no separator.                 |
-| `utf8_whitespaces(string, skip_empty=False)`                              | 25 Unicode `"White_Space"` chars | the whitespace runs themselves (the separators).                                       |
-| `utf8_split_delimiters(string, skip_empty=False, with_separators=False)`  | punctuation/symbol/separator     | content BETWEEN any Unicode delimiter (superset of whitespace).                        |
-| `utf8_delimiters(string, skip_empty=False)`                               | punctuation/symbol/separator     | the delimiter runs themselves (the separators).                                        |
+| Method / function¹       | Standard                         | Yields                               |
+| :----------------------- | :------------------------------- | :----------------------------------- |
+| `utf8_codepoints`        | scalar values                    | `int` code points²                   |
+| `utf8_graphemes`         | UAX-29 grapheme clusters         | user-perceived characters³           |
+| `utf8_wordbreaks`        | UAX-29 word boundaries           | all UAX-29 word segments⁴            |
+| `utf8_sentences`         | UAX-29 sentence boundaries       | sentences                            |
+| `utf8_linebreaks`        | UAX-14 line-break opportunities  | soft-wrap segments                   |
+| `utf8_split_newlines`    | 7 Unicode newlines + CRLF        | content __between__ hard newlines⁵   |
+| `utf8_newlines`          | 7 Unicode newlines + CRLF        | the newline runs themselves          |
+| `utf8_split_whitespaces` | 25 Unicode `"White_Space"`       | content __between__ whitespace runs⁶ |
+| `utf8_whitespaces`       | 25 Unicode `"White_Space"` chars | the whitespace runs themselves       |
+| `utf8_split_delimiters`  | punctuation/symbol/separator     | content __between__ delimiters⁷      |
+| `utf8_delimiters`        | punctuation/symbol/separator     | the delimiter runs themselves        |
+
+> ¹ Each takes `string`, the newline, whitespace and delimiter ones also `skip_empty=False`, and their `split_*` forms `with_separators=False`.
+> ² Ill-formed bytes decode to `U+FFFD`, so iteration never raises.
+> ³ Such as a base plus combining marks, or emoji ZWJ sequences.
+> ⁴ Words and the separators between them, which tile the text.
+> ⁵ LF, VT, FF, CR, NEL, `U+2028`, `U+2029` and CRLF.
+> ⁶ Like `str.split()` with no separator.
+> ⁷ Any Unicode delimiter, a superset of whitespace.
 
 Naming follows one rule: the bare name (`newlines`/`whitespaces`/`delimiters`) yields the __separators__, while `split_*` yields the content __between__ them.
 `skip_empty` drops empty segments, and `with_separators=True` interleaves both losslessly, so concatenating the result reproduces the input.

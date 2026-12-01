@@ -1,12 +1,12 @@
 # StringZilla for C
 
-The C ABI exposes each kernel family as a stable C 99 surface: substring and byte-set search, non-cryptographic hashing and checksums, lexicographic comparison, sorting and intersection of string collections, collection conversions from escaping and normalization to byte translation, and the stateful cross-product engines for edit distances, N-gram overlaps and MinHash sketches, and multi-pattern search.
+The C ABI exposes each kernel family as a stable C 99 surface: substring and byte-set search, non-cryptographic hashing and checksums, lexicographic comparison, sorting and intersection of string collections, collection conversions from escaping and normalization to byte translation, AES-256 encryption, UTF-8 decoding, segmentation and case folding, and the five stateful cross-product engines, for edit distances, N-grams and MinHash sketches, multi-pattern search, regular expressions, and subdocuments.
 It ships as a precompiled __static__ or __shared__ library that compiles every capability once and picks one per call, for maximum portability, declared by the C headers `<stringzilla/stringzilla.h>`, which can also compile the kernels inline with `STRINGZILLA_HEADER_ONLY=1`.
 The [C++ SDK](../cpp/README.md) is built on this library, and the [kernels](../include/stringzilla/README.md) it compiles are described beside their sources.
 
 Every verb has a dispatch point, like `sz_find_best`, which runs the best capability a mask shares with the verb's list, and the mask to pass on the CPU is the one `sz_capabilities_enabled_cpu` reports.
 There is no hidden global allocation and no thread pool: every function that may allocate takes an explicit `sz_allocator_t *`, and an engine holds the blocks its allocator handed it until you free it.
-An engine is prepared by `sz_levenshtein_engine_init`, and its twins for N-grams and substrings, for one device's capabilities and a stream, which names the device, so choosing a device is choosing the mask and the stream an engine is built with rather than setting a global.
+An engine is prepared by `sz_levenshtein_engine_init`, and its twins for N-grams, substrings, regular expressions and subdocuments, for one device's capabilities and a stream, which names the device, so choosing a device is choosing the mask and the stream an engine is built with rather than setting a global.
 Its rounds, such as `sz_levenshtein_distances`, take a trailing stream: null on the CPU, while on a GPU they enqueue there and return, leaving the join to the caller.
 A GPU engine's init uses its stream for its own work alone and sizes a round's device memory from the budgets it takes, so no compute verb allocates or joins, and a round carrying more haystacks than its budget, or on Metal more candidates, is refused with `sz_unexpected_dimensions_k`.
 N-gram and Levenshtein engines keep no per-round state on a CUDA device, so several streams may score one engine at once, while the rounds of one substrings engine share its arena and its report, so the caller orders them.
@@ -35,6 +35,18 @@ Each family can also be included on its own when you only need a slice of the AP
 #include <stringzilla/levenshtein.h> // `sz_levenshtein_engine_init`, `sz_levenshtein_distances`
 #include <stringzilla/ngrams.h> // `sz_ngrams_engine_init`, `sz_ngrams_overlaps`, `sz_ngrams_sketches`
 #include <stringzilla/substrings.h> // `sz_substrings_engine_init`, `sz_substrings_counts`
+#include <stringzilla/regex.h> // `sz_regex_engine_init`, `sz_regex_counts`, `sz_regex_find`
+#include <stringzilla/subdocuments.h> // `sz_subdocuments_engine_init`, `sz_subdocuments_find`
+#include <stringzilla/cipher.h> // `sz_aes256_ctr_xor_best`, `sz_aes256_gcm_encrypt_best`
+#include <stringzilla/utf8_runes.h> // `sz_utf8_count_best`, `sz_utf8_decode_best`, `sz_utf8_seek_best`
+#include <stringzilla/utf8_tokens.h> // `sz_utf8_newlines_best`, `sz_utf8_whitespaces_best`, `sz_utf8_delimiters_best`
+#include <stringzilla/utf8_wordbreaks.h> // `sz_utf8_wordbreaks_best`
+#include <stringzilla/utf8_graphemes.h> // `sz_utf8_graphemes_best`
+#include <stringzilla/utf8_sentences.h> // `sz_utf8_sentences_best`
+#include <stringzilla/utf8_linebreaks.h> // `sz_utf8_linebreaks_best`
+#include <stringzilla/utf8_norm.h> // `sz_utf8_norm_best`, `sz_utf8_find_denormalized_best`
+#include <stringzilla/utf8_uncased.h> // `sz_utf8_uncased_needle_init_best`, `sz_utf8_uncased_search_best`
+#include <stringzilla/utf8_uncased_fold.h> // `sz_utf8_uncased_fold_best`
 ```
 
 ### CMake, Precompiled Library
@@ -100,6 +112,8 @@ cc main.c $(pkg-config --cflags --libs stringzilla) -o main
 The build knobs and the supported toolchains are listed beside the [kernels](../include/stringzilla/README.md#build-knobs).
 
 ## Quickstart
+
+This program finds the first match of a needle through the `sz_find_best` dispatch point, with the capabilities this CPU runs:
 
 ```c
 #include <stdio.h>
@@ -554,7 +568,7 @@ printf("%.*s\n", (int)string_length, string_start);
 
 ## Engines & Devices
 
-The three engine families prepare a batch of queries once and score it against many batches of candidates, writing into a strided block the caller supplies rather than allocating one per round.
+The five engine families prepare a batch of queries once and score it against many batches of candidates, writing into a strided block the caller supplies rather than allocating one per round.
 Every output stride counts bytes, as NumKong's do, and a stride that splits an entry answers `sz_unexpected_dimensions_k`.
 Each init takes the mask, the allocator and a stream last, and each round is a single verb with no `_best` twin, as the engine already holds the capability its init picked:
 
@@ -568,7 +582,7 @@ sz_status_t sz_levenshtein_distances(sz_levenshtein_engine_t *engine, sz_strings
 void sz_levenshtein_engine_free(sz_levenshtein_engine_t *engine, sz_stream_t stream);
 ```
 
-Their per-tier building blocks and their design notes live beside the kernels, in [`levenshtein/README.md`](../include/stringzilla/levenshtein/README.md), [`ngrams/README.md`](../include/stringzilla/ngrams/README.md), and [`substrings/README.md`](../include/stringzilla/substrings/README.md).
+Their per-tier building blocks and their design notes live beside the kernels, in [`levenshtein/README.md`](../include/stringzilla/levenshtein/README.md), [`ngrams/README.md`](../include/stringzilla/ngrams/README.md), [`substrings/README.md`](../include/stringzilla/substrings/README.md), [`regex/README.md`](../include/stringzilla/regex/README.md), and [`subdocuments/README.md`](../include/stringzilla/subdocuments/README.md).
 
 A device round reads memory the device reaches, and strings only as a tape, never through an accessor, which is host code. `strings.h` declares allocation and gathering into tapes; `capabilities.h` declares stream creation, synchronization and release. Their `_best` dispatch points take a mask, with `_serial`, `_cuda`, `_rocm` and `_metal` twins, the GPU ones exported only where built:
 
@@ -660,14 +674,21 @@ Libraries compile every capability the toolchain builds and leave the rest to th
 `-D STRINGZILLA_TARGET_<CAPABILITY>=0` drops a capability from the libraries, and `=1` keeps one only where its probe compiles.
 Six words name a capability's states, from configure to dispatch:
 
-| Word | Question | When | Scope |
-| --- | --- | --- | --- |
-| __probe__ | Can the toolchain build this capability? | configure: `try_compile` of `probes/<capability>.c` | build |
-| __target__ | Is this capability's unit in the build? | compile: `STRINGZILLA_TARGET_<CAPABILITY>` | build |
-| __implied__ | What do the baseline flags already guarantee? | compile, from predefined macros, and at runtime where the OS cannot be asked | build |
-| __compiled__ | Does the binary carry this capability's code for this processor? | runtime: `sz_capabilities_compiled_<group>` | CPU: the build; GPU: each device |
-| __detected__ | Does this processor offer the capability? | runtime: `sz_capabilities_detected_<group>` | processor |
-| __enabled__ | What may dispatch pick? | runtime: `sz_capabilities_enabled_<group>`, detected and compiled | processor |
+| Word         | Question                                                         | When       | Scope                  |
+| :----------- | :--------------------------------------------------------------- | :--------- | :--------------------- |
+| __probe__    | Can the toolchain build this capability?                         | Configure¹ | build                  |
+| __target__   | Is this capability's unit in the build?                          | Compile²   | build                  |
+| __implied__  | What do the baseline flags already guarantee?                    | Compile³   | build                  |
+| __compiled__ | Does the binary carry this capability's code for this processor? | Runtime⁴   | build, or each GPU     |
+| __detected__ | Does this processor offer the capability?                        | Runtime⁵   | processor              |
+| __enabled__  | What may dispatch pick?                                          | Runtime⁶   | processor              |
+
+> ¹ `try_compile` of `probes/<capability>.c`.
+> ² `STRINGZILLA_TARGET_<CAPABILITY>`.
+> ³ From predefined macros, and at runtime where the OS cannot be asked.
+> ⁴ `sz_capabilities_compiled_<group>`.
+> ⁵ `sz_capabilities_detected_<group>`.
+> ⁶ `sz_capabilities_enabled_<group>`, detected and compiled.
 
 A monoversioned build names one machine: one CPU and at most one GPU architecture per vendor, shared by every GPU in it.
 It compiles the best capability for that machine and folds every dispatch row to it, so link-time optimization drops every other kernel.

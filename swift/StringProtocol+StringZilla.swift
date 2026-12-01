@@ -935,6 +935,7 @@ public enum Status: Int32, Sendable {
     case authenticationFailed = -19
     case missingKernel = -20
     case missingLibrary = -21
+    case invalidSyntax = -22
     case unsupported = -23
     case unknown = -1
 

@@ -5,11 +5,13 @@ SIMD-accelerated search, comparison, hashing, UTF-8 segmentation, case-folding, 
 
 ## Installation
 
+Declare the artifact in a Maven `pom.xml`, or under the same coordinates in Gradle:
+
 ```xml
 <dependency>
   <groupId>com.github.ashvardanian</groupId>
   <artifactId>stringzilla</artifactId>
-  <version>5.1.1</version>
+  <version>6.0.0-rc.1</version>
 </dependency>
 ```
 
@@ -18,6 +20,8 @@ The bindings require JDK 25+ and native access enabled at launch.
 ```sh
 java --enable-native-access=ALL-UNNAMED ...
 ```
+
+With that in place, search and hash UTF-8 byte arrays directly:
 
 ```java
 import com.stringzilla.StringZilla;
@@ -34,6 +38,8 @@ Buffer-filling operations write into caller-provided arrays and return a count, 
 
 ## Searching and Counting
 
+Find a needle in a byte array, or count the code points of UTF-8 text:
+
 ```java
 long position = StringZilla.indexOf(haystack, needle);  // first match, or -1 (cf. String.indexOf, on bytes)
 long runeCount = StringZilla.countRunes(text);          // cf. String.codePointCount
@@ -41,12 +47,16 @@ long runeCount = StringZilla.countRunes(text);          // cf. String.codePointC
 
 ## Comparison and Equality
 
+Compare two byte arrays for equality or for their lexicographic order:
+
 ```java
 boolean same = StringZilla.equal(left, right);      // cf. Arrays.equals
 int ordering = StringZilla.compare(left, right);    // -1 / 0 / 1
 ```
 
 ## Hashing and Checksums
+
+Hash an array in one call or chunk by chunk through a `Hasher`, or take its SHA-256:
 
 ```java
 long digest = StringZilla.hash(data, 42);
@@ -133,6 +143,8 @@ byte[] key = StringZilla.normalize("Straße".getBytes(UTF_8), StringZilla.Normal
 ```
 
 ## Sorting and Sets
+
+Sort a list of byte arrays, or the segments of one buffer, into a permutation, and intersect two lists into their matching index pairs:
 
 ```java
 long[] order = new long[items.size()];

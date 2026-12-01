@@ -34,7 +34,7 @@ expected<bool> starts_with(text_type_ const &text, prefix_type_ const &prefix, s
     return {equal == sz_true_k, static_cast<status_t>(status)};
 }
 
-/** @copydoc starts_with */
+/** Whether @p text starts with @p prefix, over the default mask. */
 template <a_string text_type_, a_string prefix_type_>
 bool starts_with(text_type_ const &text, prefix_type_ const &prefix) noexcept {
     return default_mask_value_(starts_with(text, prefix, default_capabilities(), nullptr));
@@ -62,7 +62,7 @@ expected<bool> ends_with(text_type_ const &text, suffix_type_ const &suffix, sz_
     return {equal == sz_true_k, static_cast<status_t>(status)};
 }
 
-/** @copydoc ends_with */
+/** Whether @p text ends with @p suffix, over the default mask. */
 template <a_string text_type_, a_string suffix_type_>
 bool ends_with(text_type_ const &text, suffix_type_ const &suffix) noexcept {
     return default_mask_value_(ends_with(text, suffix, default_capabilities(), nullptr));

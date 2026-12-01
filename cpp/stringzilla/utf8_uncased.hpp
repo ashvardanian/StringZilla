@@ -135,7 +135,7 @@ expected<sized_match_t> utf8_uncased_search(haystack_type_ const &haystack, utf8
     return {{static_cast<std::size_t>(match - text.data()), match_length}, static_cast<status_t>(status)};
 }
 
-/** @copydoc utf8_uncased_search */
+/** Finds the first case-insensitive match of @p needle in @p haystack, over the default mask. */
 template <a_string haystack_type_>
 sized_match_t utf8_uncased_search(haystack_type_ const &haystack, utf8_uncased_needle_t const &needle) noexcept {
     return default_mask_value_(utf8_uncased_search(haystack, needle, default_capabilities(), nullptr));
@@ -182,7 +182,7 @@ expected<int> utf8_uncased_order(first_type_ const &first, second_type_ const &s
     return {static_cast<int>(ordering), static_cast<status_t>(status)};
 }
 
-/** @copydoc utf8_uncased_order */
+/** Orders @p first and @p second ignoring case, over the default mask. */
 template <a_string first_type_, a_string second_type_>
 int utf8_uncased_order(first_type_ const &first, second_type_ const &second) noexcept {
     return default_mask_value_(utf8_uncased_order(first, second, default_capabilities(), nullptr));

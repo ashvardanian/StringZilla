@@ -1,7 +1,7 @@
 # UTF-8 Tokens: Whitespace and Newline Splitting
 
 This directory holds the kernels behind `sz_utf8_whitespaces_best` and `sz_utf8_newlines_best`, the fast token splitters that cut a UTF-8 string at runs of Unicode whitespace or at line boundaries, recognizing the full set of UTF-8 space and newline codepoints rather than only the ASCII ones.
-Each operation has a serial baseline plus `haswell` and `icelake` SIMD backends on x86, and each `_best` dispatch point runs the best kernel among the capabilities its caller passes.
+Each operation has a serial baseline plus `haswell` and `icelake` SIMD backends on x86, `neon` and `sve2` on Arm, `rvv` on RISC-V, `loongsonasx` on LoongArch, `powervsx` on Power, and `v128` on WebAssembly, and each `_best` dispatch point runs the best kernel among the capabilities its caller passes.
 
 ## Methodology
 

@@ -12,6 +12,8 @@ Install the package from npm:
 npm install stringzilla
 ```
 
+Then import its default export in an ES module:
+
 ```js
 import sz from "stringzilla";
 ```

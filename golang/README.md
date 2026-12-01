@@ -45,6 +45,8 @@ fmt.Println(enabled)                    // like "serial,neon,neonaes,neonsha"
 fmt.Println(enabled.Has(sz.CapNEON))    // test one capability
 ```
 
+These signatures count and open devices, query their capabilities, and prepare a thread:
+
 ```go
 func CPU() Device
 func CountDevices(kind DeviceKind) (int, error)
@@ -102,6 +104,8 @@ A fast 64-bit additive checksum and a seeded 64-bit non-cryptographic hash:
 func Bytesum(str string) uint64
 func Hash(str string, seed uint64) uint64
 ```
+
+Call either on a string, passing the hash a seed of your choice:
 
 ```go
 sum := sz.Bytesum("hello")
@@ -202,6 +206,8 @@ type Utf8CaseInsensitiveNeedle struct { /* ... */ }
 func NewUtf8CaseInsensitiveNeedle(needle string, validate bool) (*Utf8CaseInsensitiveNeedle, error)
 func (n *Utf8CaseInsensitiveNeedle) FindIn(haystack string, validate bool) (index int64, length int64, err error)
 ```
+
+Prepare the needle once, then search any number of haystacks with it:
 
 ```go
 needle, _ := sz.NewUtf8CaseInsensitiveNeedle("wörld", false)

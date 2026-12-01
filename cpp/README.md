@@ -28,6 +28,8 @@ A header-only build may include the containers of `include/stringzilla/`, while 
 
 ## Quickstart
 
+This program finds the offset of a needle in a string view through the free `sz::find` verb:
+
 ```cpp
 #include <stringzilla/stringzilla.hpp>
 namespace sz = ashvardanian::stringzilla;

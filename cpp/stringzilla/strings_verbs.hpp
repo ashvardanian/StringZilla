@@ -26,7 +26,11 @@ namespace stringzilla {
 
 /**
  *  @brief Finds @p needle in every string, like a @c LIKE '%needle%' filter over a column.
+ *  @param[in] strings The column to search.
+ *  @param[in] needle The substring to find.
  *  @param[out] positions The offset of each string's first match, or @c STRINGZILLA_SIZE_MAX.
+ *  @param[in] capabilities Capabilities to pick from.
+ *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
  *  @sa sz_find_strings_best
  *
  *  @par Statuses:
@@ -55,8 +59,11 @@ inline status_t hashes(strings_view_t strings, std::span<u64_t> hashes, u64_t se
 
 /**
  *  @brief Validates every string as UTF-8 and, unless @p runes is empty, counts its runes.
+ *  @param[in] strings The column to validate.
  *  @param[out] runes Empty, or each string's runes, unspecified from the first ill-formed one.
  *  @param[out] malformed_index The first ill-formed string, or the column size if none is.
+ *  @param[in] capabilities Capabilities to pick from.
+ *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
  *  @sa sz_utf8_count_strings_best
  *
  *  @par Statuses:
@@ -123,7 +130,12 @@ expected<strings<allocator_type_>> escape(strings_view_t strings, sz_escape_kind
 
 /**
  *  @brief Unescapes every string from @p kind, checking all of them before writing any.
+ *  @param[in] strings The column to unescape.
+ *  @param[in] kind The escaping to undo, like JSON or CSV.
  *  @param[out] malformed_index The first malformed string, set on @c invalid_utf8_k.
+ *  @param[in] allocator Serves the returned column.
+ *  @param[in] capabilities Capabilities to pick from.
+ *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
  *  @sa sz_strings_unescape_best
  */
 template <typename allocator_type_ = heap_alloc<char>>
@@ -257,7 +269,11 @@ expected<strings<allocator_type_>> split_lines(string_view_t text, allocator_typ
 /**
  *  @brief Maps all characters in the @p source string into the @p target buffer using the provided
  *      lookup @p table.
+ *  @param[in] source The characters to map.
+ *  @param[in] table The byte-to-byte mapping.
  *  @param[out] target Where the mapped characters go, @p source's own bytes for an in-place map.
+ *  @param[in] capabilities Capabilities to pick from.
+ *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
  *  @sa sz_strings_lookup_best
  */
 inline status_t lookup(string_view_t source, look_up_table_t const &table, char *target,

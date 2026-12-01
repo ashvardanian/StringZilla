@@ -116,7 +116,7 @@ char const doc_like_hash[] =                                                    
     "Raises:\n"                                                                                           //
     "  TypeError: If the argument is not string-like or incorrect number of arguments is provided.\n"     //
     "Signature:\n"                                                                                        //
-    "  >>> def hash(text, seed=0, /, *, capabilities=None) -> int: ...";
+    "  >>> def hash(text, /, seed=0, *, capabilities=None) -> int: ...";
 
 PyObject *String_like_hash(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                            PyObject *args_names_tuple) {
@@ -299,7 +299,7 @@ char const doc_hash_multiseed[] =                                               
     "  tuple[int, ...] | None: Tuple of 64-bit hashes, or None when writing into `out`.\n"                //
     "\n"                                                                                                  //
     "Example:\n"                                                                                          //
-    "  >>> def hash_multiseed(text, seeds, /, out=None, *, capabilities=None) -> tuple | None: ...";
+    "  >>> def hash_multiseed(text, /, seeds, out=None, *, capabilities=None) -> tuple | None: ...";
 
 PyObject *String_like_hash_multiseed(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                      PyObject *args_names_tuple) {

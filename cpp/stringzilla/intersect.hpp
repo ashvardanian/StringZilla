@@ -81,7 +81,14 @@ using intersect_result_t = intersect_result<>;
 
 /**
  *  @brief Locates identical elements in two arrays.
+ *  @param[in] first The first array of string-like elements.
+ *  @param[in] first_extractor Extracts the string from each object of the first array.
+ *  @param[in] second The second array of string-like elements.
+ *  @param[in] second_extractor Extracts the string from each object of the second array.
+ *  @param[in] seed Randomizes the internal hash table to resist adversarial inputs.
  *  @param[in] allocator Serves the returned indices and the scratch memory of the hash table.
+ *  @param[in] capabilities Capabilities to pick from.
+ *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
  *  @return Two arrays of indices, mapping the elements of the first and the second array that
  *      hold identical values, with @c bad_alloc_k if an allocation failed.
  */

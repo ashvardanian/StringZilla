@@ -117,7 +117,7 @@ value_type_ default_mask_value_(expected<value_type_> const &result) noexcept {
 }
 
 /**
- *  @brief A @ref unified_alloc over the unified memory of @p capabilities_, or the heap for serial.
+ *  @brief A @c unified_alloc over the unified memory of @p capabilities_, or the heap for serial.
  *  @param[in] stream Null for the vendor's default device, or a stream of the device to serve.
  */
 template <typename value_type_, sz_capability_t capabilities_ = sz_cap_serial_k>

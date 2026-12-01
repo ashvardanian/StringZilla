@@ -117,7 +117,7 @@ The Python package upgrades `str` and `bytes` with SIMD search, sorting, hashing
 
 Link `stringzilla::static` from C or `stringzilla::cpp` from C++ through CMake `FetchContent`, or `find_package(stringzilla)` an installed build, or go header-only in C &centerdot; guides: [`c/README.md`](https://github.com/ashvardanian/StringZilla/blob/main/c/README.md) and [`cpp/README.md`](https://github.com/ashvardanian/StringZilla/blob/main/cpp/README.md)
 
-The library covers search, hashing, sorting, comparison, set intersection, collection conversions like escaping, normalization and Arrow-compatible tapes, and lazy UTF-8 segmentation, plus the engines for edit distances, N-gram overlaps and MinHash sketches, and multi-pattern search, each with a host arm, a CUDA and ROCm one, and a Metal one.
+The library covers search, hashing, encryption, sorting, comparison, set intersection, collection conversions like escaping, normalization and Arrow-compatible tapes, and lazy UTF-8 segmentation, plus five engines, for edit distances, N-grams and MinHash sketches, multi-pattern search, regular expressions, and subdocuments, each with a host arm, a CUDA and ROCm one, and a Metal one.
 
 ### Rust
 
@@ -130,7 +130,7 @@ assert_eq!(sz::find("the quick brown fox", "brown"), Some(10));
 let digest = sz::hash("hello"); // fast 64-bit hash
 ```
 
-The crate adds SIMD search, sorting, hashing, and UTF-8 segmentation to any `AsRef<[u8]>`, plus the `LevenshteinEngine`, `NgramsEngine` and `SubstringsEngine` batch engines, whose device arms come with the `cuda` feature.
+The crate adds SIMD search, sorting, hashing, and UTF-8 segmentation to any `AsRef<[u8]>`, plus the `LevenshteinEngine`, `NgramsEngine`, `SubstringsEngine`, `RegexEngine` and `SubdocumentsEngine` batch engines, whose device arms come with the `cuda`, `rocm` and `metal` features.
 
 ### JavaScript
 
@@ -255,12 +255,14 @@ Consider contributing if you need a feature that's not yet implemented.
 | Set Intersection & Joins       |    🧐    | ✅  | ✅  |   ✅   |  ✅  | ⚪  |  ⚪   | ⚪  | ✅  |  ✅  |
 | Lazy Ranges, Compressed Arrays |    🌳    | ❌  | ✅  |   ✅   |  ✅  | ❌  |  ⚪   | ⚪  | ✅  |  ✅  |
 | One-Shot & Streaming Hashes    |    🌳    | ✅  | ✅  |   ✅   |  ✅  | ✅  |  ✅   | ✅  | ✅  |  ✅  |
-| Cryptographic Hashes           |    🌳    | ✅  | ✅  |   ✅   |  ✅  | ✅  |  ✅   | ✅  | ✅  |  ✅  |
+| Cryptographic Hashes           |    🌳    | ✅  | ⚪  |   ✅   |  ✅  | ✅  |  ✅   | ✅  | ✅  |  ✅  |
+| AES-256 Encryption             |    🚧    | ✅  | ⚪  |   ✅   |  ✅  | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |
 | Small String Class             |    🧐    | ✅  | ✅  |   ❌   |  ⚪  | ❌  |  ❌   | ❌  | ❌  |  ❌  |
 | Random String Generation       |    🌳    | ✅  | ✅  |   ✅   |  ✅  | ⚪  |  ⚪   | ⚪  | ✅  |  ✅  |
 |                                |          |     |     |        |      |     |       |     |     |      |
 | Unicode Case Folding           |    🧐    | ✅  | ✅  |   ✅   |  ✅  | ✅  |  ✅   | ✅  | ✅  |  ✅  |
 | Uncased UTF-8 Search           |    🚧    | ✅  | ✅  |   ✅   |  ✅  | ✅  |  ✅   | ✅  | ✅  |  ✅  |
+| UTF-8 Delimiter Tokenization   |    🧐    | ✅  | ✅  |   ✅   |  ✅  | ⚪  |  ✅   | ⚪  | ✅  |  ✅  |
 | TR29 Word Boundary Detection   |    🚧    | ✅  | ✅  |   ✅   |  ✅  | ✅  |  ✅   | ⚪  | ✅  |  ✅  |
 | TR29 Grapheme Segmentation     |    🚧    | ✅  | ✅  |   ✅   |  ✅  | ✅  |  ⚪   | ⚪  | ✅  |  ✅  |
 | TR29 Sentence Segmentation     |    🚧    | ✅  | ✅  |   ✅   |  ✅  | ✅  |  ⚪   | ⚪  | ✅  |  ✅  |
@@ -269,8 +271,10 @@ Consider contributing if you need a feature that's not yet implemented.
 | Codepoint Counting & Indexing  |    🌳    | ✅  | ✅  |   ✅   |  ✅  | ✅  |  ✅   | ✅  | ✅  |  ✅  |
 |                                |          |     |     |        |      |     |       |     |     |      |
 | Batch Edit Distances           |    🌳    | ✅  | ✅  |   ✅   |  ✅  | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |
-| Batch Overlaps & Sketches      |    🚧    | ✅  | ✅  |   ✅   |  ✅  | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |
+| Batch N-grams & Sketches       |    🚧    | ✅  | ✅  |   ✅   |  ✅  | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |
 | Batch Multi-Pattern Search     |    🚧    | ✅  | ✅  |   ✅   |  ✅  | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |
+| Batch Regular Expressions      |    🚧    | ✅  | ✅  |   ✅   |  ✅  | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |
+| Batch JSONPath & XPath Queries |    🚧    | ✅  | ✅  |   ✅   |  ✅  | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |
 
 > 🌳 parts are used in production.
 > 🧐 parts are in beta.
@@ -660,16 +664,17 @@ The implementation lives in `include/stringzilla/ngrams/`, one backend per capab
 
 On the GPU a candidate's recurrence is a dependency chain, so it stays on one thread, and the parallelism comes from the candidates on `blockIdx.x` and from the queries on `blockIdx.y`.
 The verticals live in the thread's own registers while the match masks are read-only and shared, every thread indexing the same plane by the class of the byte it is stepping, so the rows stay hot in cache instead of being rebuilt per candidate.
-Myers is add-with-carry and bitwise operations over 64-bit words, all of which the device runs at its integer rate, so each vendor has one GPU tier rather than a ladder of them: `cuda`, `rocm` and `metal`.
+Myers is add-with-carry and bitwise operations over 64-bit words, all of which the device runs at its integer rate, so the `cuda`, `rocm` and `metal` tiers share one set of walks.
+The `ampere` and `blackwell` tiers over CUDA and the `cdna3`, `cdna4` and `cdna5` tiers over ROCm compile those walks into kernels of their own, changing how lanes pass carries and sum and how blocks draw tiles, rather than the arithmetic.
 Long byte pairs use an internal tiled wavefront across tile columns on CUDA, ROCm and Metal; long rune queries use dynamic Myers state.
 The CUDA and ROCm kernels share `include/stringzilla/levenshtein/simt.cuh`, each vendor launches them from its own host code in `cuda.cuh` and `rocm.cuh`, compiled into the library by `src/capabilities/cuda.cu` and `src/capabilities/rocm.hip`, and the Metal ones live beside them in `metal.h` and `metal.metal`, compiled by `src/capabilities/metal.c`.
 
 ## Dynamic Dispatch
 
 Due to the high-level of fragmentation of SIMD support in different CPUs, StringZilla names its backends after select CPU generations and instruction-set extensions.
-The full v5 set spans the serial SWAR fallback, x86 (Westmere, Goldmont, Haswell, Skylake, Ice Lake), Arm (NEON, NEON-AES, NEON-SHA, SVE, SVE2, SVE2-AES), RISC-V (RVV, RVV-crypto), LoongArch (LASX), IBM Power (PowerVSX), and WebAssembly (v128 and relaxed v128).
+The full v6 set spans the serial SWAR fallback, x86 (Westmere, Goldmont, Haswell, Skylake, Ice Lake), Arm (NEON, NEON-AES, NEON-SHA, SVE, SVE2, SVE2-AES), RISC-V (RVV, RVV-crypto), LoongArch (LASX), IBM Power (PowerVSX), and WebAssembly (v128 and relaxed v128).
 The libraries compile every one of them the toolchain builds, as one probe per kit under `probes/` finds, at the architecture's baseline flags, so one binary runs on any CPU of its architecture and picks among them at runtime.
-GPUs add one capability per vendor, `cuda`, `rocm` and `metal`, which `sz_capabilities_enabled_cuda` and its ROCm and Metal twins report for one device, named by that runtime's ordinal.
+GPUs add `cuda` with its `ampere`, `hopper` and `blackwell` tiers, `rocm` with its `cdna3`, `cdna4` and `cdna5` tiers, and `metal`, which `sz_capabilities_enabled_cuda` and its ROCm and Metal twins report for one device, named by that runtime's ordinal.
 In C, `sz_capabilities_detected_cpu` reports what the CPU runs as a bitmask, `sz_capabilities_compiled_cpu` what the binary holds kernels for, and `sz_capabilities_enabled_cpu` both at once, while `sz_capabilities_name` spells any mask into a buffer of `STRINGZILLA_CAPABILITIES_NAME_CAPACITY` bytes.
 Every verb has a dispatch point, like `sz_find_best`, which takes such a mask and a stream, and runs the best capability the mask shares with the verb's list, `serial` first on the CPU.
 The stream is null on the CPU, and on a GPU names the device, null meaning the default one, while `sz_stream_init_cuda(ordinal, &stream)` and its ROCm and Metal twins make one on any other.
@@ -686,7 +691,7 @@ sz_find_best(text, length, pattern, 3, &match, sz_cap_serial_k, NULL);          
 
 Each capability kernel is also callable directly, with the same arguments short of the mask.
 Use it to guarantee constant performance, or to explore how different algorithms scale on your hardware.
-Header-only C builds, with `STRINGZILLA_HEADER_ONLY=1`, compile the kernels into your translation unit for exactly that, while their dispatch points return `sz_missing_library_k`, so the C++ layer falls back to the serial kernels and the bindings link the library.
+Header-only C builds, with `STRINGZILLA_HEADER_ONLY=1`, compile the kernels into your translation unit for exactly that, while their dispatch points return `sz_missing_library_k`; the C++ verbs of `cpp/` refuse to compile there, and the bindings link the library.
 
 ```c
 sz_find_westmere(text, length, pattern, 3, &match, NULL); // Intel Westmere+ SSE4.2
@@ -723,16 +728,43 @@ sz.find("haystack", "st", capabilities=sz.Capability.SERIAL) # one call on the s
 
 Six words name a capability's states, from configure to dispatch:
 
-| Word | Question | When | Scope |
-| --- | --- | --- | --- |
-| __probe__ | Can the toolchain build this capability? | configure: `try_compile` of `probes/<capability>.c` | build |
-| __target__ | Is this capability's unit in the build? | compile: `STRINGZILLA_TARGET_<CAPABILITY>` | build |
-| __implied__ | What do the baseline flags already guarantee? | compile, from predefined macros, and at runtime where the OS cannot be asked | build |
-| __compiled__ | Does the binary carry this capability's code for this processor? | runtime: `sz_capabilities_compiled_<group>` | CPU: the build; GPU: each device |
-| __detected__ | Does this processor offer the capability? | runtime: `sz_capabilities_detected_<group>` | processor |
-| __enabled__ | What may dispatch pick? | runtime: `sz_capabilities_enabled_<group>`, detected and compiled | processor |
+| Word         | Question                                                         | When       | Scope                  |
+| :----------- | :--------------------------------------------------------------- | :--------- | :--------------------- |
+| __probe__    | Can the toolchain build this capability?                         | Configure¹ | build                  |
+| __target__   | Is this capability's unit in the build?                          | Compile²   | build                  |
+| __implied__  | What do the baseline flags already guarantee?                    | Compile³   | build                  |
+| __compiled__ | Does the binary carry this capability's code for this processor? | Runtime⁴   | build, or each GPU     |
+| __detected__ | Does this processor offer the capability?                        | Runtime⁵   | processor              |
+| __enabled__  | What may dispatch pick?                                          | Runtime⁶   | processor              |
 
-## Multiversioned and Monoversioned Builds
+> ¹ `try_compile` of `probes/<capability>.c`.
+> ² `STRINGZILLA_TARGET_<CAPABILITY>`.
+> ³ From predefined macros, and at runtime where the OS cannot be asked.
+> ⁴ `sz_capabilities_compiled_<group>`.
+> ⁵ `sz_capabilities_detected_<group>`.
+> ⁶ `sz_capabilities_enabled_<group>`, detected and compiled.
+
+## Build Variants
+
+A build ranges from the C headers alone to every capability of every family on three GPU vendors:
+
+- __Headers alone.__
+  `stringzilla::abi` carries the C headers, which need C 99, and `stringzilla::types` the C++ containers, which need C++ 23, with nothing to compile or link.
+- __Header-only kernels.__
+  `stringzilla::header` compiles the kernels your own flags enable into every translation unit that includes them, which costs compile time but links no library, and its dispatch points answer `sz_missing_library_k`.
+  `STRINGZILLA_WITH_LIBC=0` builds them freestanding, without the C standard library and its `malloc`-based default allocator, as the libraries build on OS-less targets.
+- __Precompiled libraries.__
+  `stringzilla::static` and `stringzilla::shared` compile every CPU capability the toolchain builds and pick one per call, so the binary and the build grow with each tier, while one artifact runs on any CPU of its architecture.
+  `stringzilla::cpp` wraps the static one for C++, and `STRINGZILLA_FAMILIES` and a monoversioned build, below, cut both the binary and the build down.
+- __GPU vendors.__
+  `STRINGZILLA_CUDA_ARCH`, `STRINGZILLA_ROCM_ARCH` and `STRINGZILLA_METAL_ARCH` each add one vendor's units beside the CPU ones, and one library may hold all three.
+  CUDA and ROCm compile device code for every architecture listed, adding compile time and binary size, and need the CUDA Toolkit or HIP; Metal links the Metal and Foundation frameworks and compiles its shaders on the device at first use.
+
+`STRINGZILLA_FAMILIES` lists the kernel families to compile, every one by default, and the hidden `features_empty`, `features_minimal`, `features_default` and `features_full` presets name common lists, for a `CMakeUserPresets.json` to inherit.
+A dispatch point or finder of a left-out family answers `sz_unsupported_k`, -23, and Cargo builds compile every family.
+The Rust SDK needs every family, a prebuilt archive passed through `STRINGZILLA_LIBRARY_DIR` included.
+
+### Multiversioned and Monoversioned Builds
 
 - __Multiversioned builds are for distribution.__
   One binary runs well across diverse machines and environments, as each CPU and each GPU picks its own capability at runtime.
@@ -747,19 +779,16 @@ A monoversioned build names one machine: one CPU and at most one GPU architectur
 It compiles the best capability for that machine and folds every dispatch row to it, so link-time optimization drops every other kernel.
 On any other machine a call answers `sz_missing_kernel_k`, never a crash and never a slower kernel in silence.
 Sibling GPU capabilities form no chain, so with `STRINGZILLA_MULTIVERSIONED=OFF` a configure listing two CUDA or two ROCm architectures fails.
-`STRINGZILLA_FAMILIES` lists the kernel families to compile, every one by default, and the `features_empty`, `features_minimal` and `features_full` presets name common lists.
-A dispatch point or finder of a left-out family answers `sz_unsupported_k`, -23, and Cargo builds compile every family.
-The Rust SDK needs every family, a prebuilt archive passed through `STRINGZILLA_LIBRARY_DIR` included.
 
 ## Contributing
 
 Please check out the [contributing guide](https://github.com/ashvardanian/StringZilla/blob/main/CONTRIBUTING.md) for more details on how to set up the development environment and contribute to this project.
-If you like this project, you may also enjoy [USearch][usearch], [UCall][ucall], [UForm][uform], and [SimSIMD][simsimd]. 🤗
+If you like this project, you may also enjoy [USearch][usearch], [UCall][ucall], [UForm][uform], and [NumKong][numkong]. 🤗
 
 [usearch]: https://github.com/unum-cloud/USearch
 [ucall]: https://github.com/unum-cloud/UCall
 [uform]: https://github.com/unum-cloud/UForm
-[simsimd]: https://github.com/ashvardanian/SimSIMD
+[numkong]: https://github.com/ashvardanian/NumKong
 
 If you like strings and value efficiency, you may also enjoy the following projects:
 
@@ -776,6 +805,17 @@ If you are looking for more reading materials on this topic, consider the follow
 - [Processing Strings 109x Faster than Nvidia on H100](https://ashvardanian.com/posts/stringwars-on-gpus/).
 - [How a String Library Beat OpenCV at Image Processing by 4x](https://ashvardanian.com/posts/image-processing-with-strings/).
 - [2x Faster Hashes on AWS Graviton: NEON → SVE2](https://ashvardanian.com/posts/aws-graviton-checksums-on-neon-vs-sve/).
+
+## Experimental Parts
+
+Experimental parts work today.
+What we reserve is the right to change them before the final release: their ABI, what the default binaries include, the compilation matrix, and the set of kernels and backends.
+
+- __Every 🧐 and 🚧 row__ of the [Maturity column](#functionality), from regular expressions, subdocuments and AES-256 encryption to the Unicode segmenters and normalization.
+- __The GPU arms__, which build from source through `STRINGZILLA_CUDA_ARCH`, `STRINGZILLA_ROCM_ARCH` and `STRINGZILLA_METAL_ARCH`.
+  `cuda`, `rocm` and `metal` serve the five engines, the collection conversions, Unicode normalization and case folding, while batched SHA-256 runs on `cuda` and `rocm` alone.
+  Over `cuda`, the `ampere` tier serves the five engines, `hopper` multi-pattern search, regular expressions and subdocuments, and `blackwell` edit distances and N-grams.
+  Over `rocm`, the `cdna3`, `cdna4` and `cdna5` tiers serve every engine but regular expressions.
 
 ## Citation
 

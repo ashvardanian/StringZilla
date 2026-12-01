@@ -163,14 +163,13 @@ static PyMethodDef File_methods[] = {//
                                      {NULL, NULL, 0, NULL}};
 
 static char const doc_File[] =                                                               //
-    "File(path, mode='r')\n"                                                                 //
+    "File(path, /)\n"                                                                        //
     "\n"                                                                                     //
     "Memory-mapped file class that exposes the memory range for low-level access.\n"         //
     "Provides efficient read-only access to file contents without loading into memory.\n"    //
     "\n"                                                                                     //
     "Args:\n"                                                                                //
-    "  path (str): Path to the file to memory-map.\n"                                        //
-    "  mode (str): File access mode, defaulting to 'r' for read-only.\n"                     //
+    "  path (str): Path to the file to memory-map, read-only.\n"                             //
     "\n"                                                                                     //
     "Example:\n"                                                                             //
     "  >>> import os, tempfile, pathlib\n"                                                   //

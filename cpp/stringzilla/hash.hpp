@@ -36,7 +36,7 @@ expected<std::uint64_t> hash(text_type_ const &text, std::uint64_t seed, sz_capa
     return {hashed, static_cast<status_t>(status)};
 }
 
-/** @copydoc hash */
+/** Hashes @p text under @p seed, over the default mask. */
 template <a_string text_type_>
 std::uint64_t hash(text_type_ const &text, std::uint64_t seed = 0) noexcept {
     return default_mask_value_(hash(text, seed, default_capabilities(), nullptr));
@@ -72,7 +72,7 @@ expected<std::uint64_t> bytesum(text_type_ const &text, sz_capability_t capabili
     return {sum, static_cast<status_t>(status)};
 }
 
-/** @copydoc bytesum */
+/** Sums the values of the bytes of @p text, over the default mask. */
 template <a_string text_type_>
 std::uint64_t bytesum(text_type_ const &text) noexcept {
     return default_mask_value_(bytesum(text, default_capabilities(), nullptr));

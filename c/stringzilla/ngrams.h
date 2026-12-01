@@ -63,10 +63,10 @@ extern "C" {
  *
  *  @param[out] engine Left untouched unless the call succeeds.
  *  @param[in] queries The texts whose N-grams are filed into the tables, read on the host, each
- *      at most @ref sz_ngrams_query_bytes_max_k bytes; null or empty for a sketch-only engine.
+ *      at most @c sz_ngrams_query_bytes_max_k bytes; null or empty for a sketch-only engine.
  *  @param[in] window_widths Window widths in bytes, each at least one; a width past a text holds no
  *      N-grams of it.
- *  @param[in] window_widths_count Number of widths, at most @ref sz_ngrams_widths_max_k, which is
+ *  @param[in] window_widths_count Number of widths, at most @c sz_ngrams_widths_max_k, which is
  *      the last axis of every overlap output.
  *  @param[in] candidates_budget Candidates one round may carry, for a backend whose rounds keep
  *      state per candidate, zero asking for its default; one that keeps none ignores it.
@@ -199,7 +199,7 @@ STRINGZILLA_API void sz_ngrams_residues_serial(sz_cptr_t text, sz_size_t length,
  *  @param[in] length Bytes of the text.
  *  @param[in] widths Window widths in bytes, each at least one; a width past the text yields no
  *      N-grams of it.
- *  @param[in] widths_count Number of widths, at most @ref sz_ngrams_widths_max_k.
+ *  @param[in] widths_count Number of widths, at most @c sz_ngrams_widths_max_k.
  *  @param[out] ranks Working space of @p slots ranks, 4 bytes a slot, overwritten.
  *  @param[in] slots Bytes of the sketch, at least one and below 2³².
  *  @param[out] sketch The @p slots bytes.
@@ -214,7 +214,14 @@ STRINGZILLA_API sz_status_t sz_ngrams_sketch_serial(sz_cptr_t text, sz_size_t le
 
 /**
  *  @brief Prepares @p queries into one block from @p allocator, for the serial kernels.
+ *  @param[out] engine Untouched unless the call succeeds; @ref sz_ngrams_engine_free frees it.
+ *  @param[in] queries The texts whose N-grams are filed into the tables, each at most
+ *      @c sz_ngrams_query_bytes_max_k bytes; null or empty for a sketch-only engine.
+ *  @param[in] window_widths Window widths in bytes, each at least one.
+ *  @param[in] window_widths_count Number of widths, at most @c sz_ngrams_widths_max_k.
+ *  @param[in] candidates_budget Ignored, as the serial rounds keep no state per candidate.
  *  @param[in] allocator Source of the engine's blocks, or @c STRINGZILLA_NULL for the heap.
+ *  @param[in] stream Null on the CPU.
  *  @sa sz_ngrams_engine_init
  */
 STRINGZILLA_API sz_status_t sz_ngrams_engine_init_serial(sz_ngrams_engine_t *engine, sz_strings_view_t const *queries,

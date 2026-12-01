@@ -5,6 +5,8 @@ SIMD-accelerated search, comparison, hashing, UTF-8 segmentation, case-folding, 
 
 ## Installation
 
+Add the package from NuGet, which bundles the native library for each supported platform:
+
 ```sh
 dotnet add package StringZilla
 ```
@@ -26,6 +28,8 @@ Buffer-filling operations write into a caller-provided `Span<T>` and return a co
 
 ## Searching and Counting
 
+Search a span of UTF-8 bytes for a needle from either end, or for any byte of a set:
+
 ```csharp
 long position = Sz.IndexOf(haystack, needle);     // first match, or -1 (cf. MemoryExtensions.IndexOf)
 long last = Sz.LastIndexOf(haystack, needle);
@@ -35,12 +39,16 @@ long anyVowel = Sz.IndexOfAny(haystack, ref vowels); // first byte in the set (c
 
 ## Comparison and Equality
 
+Compare two byte spans for equality or for their lexicographic order:
+
 ```csharp
 bool same = Sz.Equal(left, right);    // cf. ReadOnlySpan<byte>.SequenceEqual
 int ordering = Sz.Compare(left, right); // -1 / 0 / 1 (cf. SequenceCompareTo)
 ```
 
 ## Hashing and Checksums
+
+Hash a span in one call or chunk by chunk through a `Hasher`, or take its SHA-256:
 
 ```csharp
 ulong digest = Sz.Hash(data, seed: 42);

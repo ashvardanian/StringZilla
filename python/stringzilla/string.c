@@ -574,13 +574,14 @@ static PyMethodDef String_methods[] = {
 };
 
 static char const doc_String[] =                                                             //
-    "String(source)\n"                                                                       //
+    "String(parent)\n"                                                                       //
     "\n"                                                                                     //
     "Immutable byte-string/slice class with SIMD and SWAR-accelerated operations.\n"         //
     "Provides high-performance byte-string operations using modern CPU instructions.\n"      //
     "\n"                                                                                     //
     "Args:\n"                                                                                //
-    "  source (str, bytes, bytearray, or buffer): Source data to wrap.\n"                    //
+    "  parent (str, bytes, bytearray, or buffer, optional): Source data to wrap,\n"          //
+    "    an empty string when omitted.\n"                                                    //
     "\n"                                                                                     //
     "Methods:\n"                                                                             //
     "  - find(), rfind(): Fast substring search with SIMD acceleration\n"                    //

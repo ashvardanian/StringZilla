@@ -162,7 +162,13 @@ status_t resize_or_bad_alloc_(container_type_ &container, std::size_t count) noe
 
 /**
  *  @brief Computes the permutation of an array, that would lead to sorted order.
+ *  @param[in] container The array of string-like elements to sort.
+ *  @param[in] extractor The function object that extracts the string from the object.
+ *  @param[in] top_count If non-zero, only the first @p top_count entries are sorted fully.
+ *  @param[in] direction Whether the smallest or the largest strings come first.
  *  @param[in] allocator Serves the returned indices and the scratch memory of the sort.
+ *  @param[in] capabilities Capabilities to pick from.
+ *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
  *  @return The permutation.
  */
 template <typename container_type_, a_string_extractor<container_type_> string_extractor_,
@@ -195,7 +201,13 @@ expected<sorted_indices<allocator_type_>> argsort(container_type_ const &contain
 
 /**
  *  @brief Uncased (Unicode case-folded) permutation that would lead to sorted order.
+ *  @param[in] container The array of string-like elements to sort.
+ *  @param[in] extractor The function object that extracts the string from the object.
+ *  @param[in] top_count If non-zero, only the first @p top_count entries are sorted fully.
+ *  @param[in] direction Whether the smallest or the largest strings come first.
  *  @param[in] allocator Serves the returned indices and the scratch memory of the sort.
+ *  @param[in] capabilities Capabilities to pick from.
+ *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
  *  @return The permutation.
  */
 template <typename container_type_, a_string_extractor<container_type_> string_extractor_,
