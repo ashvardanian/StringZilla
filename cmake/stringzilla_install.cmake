@@ -102,12 +102,12 @@ if (STRINGZILLA_INSTALL)
             DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/stringzilla
     )
 
-    # The C and kernel header roots merge into one `stringzilla/` folder, and the SDK keeps a root of its own, which only
-    # `stringzilla::cpp` names. `c/module.modulemap` stays out: SwiftPM reads it from the artifact `stringzilla_swift`
-    # packs, and at an installed include root Clang treats it as authoritative for the whole prefix.
+    # The C headers, the kernels and the SDK merge into one `stringzilla/` folder. `c/module.modulemap` stays out: SwiftPM
+    # reads it from the artifact `stringzilla_swift` packs, and at an installed include root Clang treats it as
+    # authoritative for the whole prefix.
     install(DIRECTORY c/stringzilla include/stringzilla DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
     if (STRINGZILLA_BUILD_LIBRARIES)
-        install(DIRECTORY cpp/stringzilla DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/stringzilla-cpp)
+        install(DIRECTORY cpp/stringzilla DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
     endif ()
     install(DIRECTORY src/ DESTINATION ${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}/src)
 
@@ -132,11 +132,10 @@ if (STRINGZILLA_INSTALL)
         else ()
             set(stringzilla_pc_includedir_ "\${prefix}/${CMAKE_INSTALL_INCLUDEDIR}")
         endif ()
-        # The SDK root and the library join the header root only where the libraries install.
+        # The library joins the header root only where the libraries install.
         set(stringzilla_pc_cflags_ "-I\${includedir}")
         set(stringzilla_pc_libs_ "")
         if (STRINGZILLA_BUILD_LIBRARIES)
-            string(APPEND stringzilla_pc_cflags_ " -I\${includedir}/stringzilla-cpp")
             set(stringzilla_pc_libs_ "-L\${libdir} -lstringzilla_shared")
         endif ()
 

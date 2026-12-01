@@ -1,12 +1,12 @@
 # The C++ SDK over the C interface: `cpp/stringzilla/*.hpp` hold the verbs over the containers of `stringzilla::types`,
-# so a consumer linking `stringzilla::cpp` gets the static library its verbs dispatch through. Installed under its own
-# `stringzilla-cpp/` root, which no other target names.
+# so a consumer linking `stringzilla::cpp` gets the static library its verbs dispatch through. Installed beside the C
+# headers in `stringzilla/`, so a consumer's include path never changes.
 add_library(stringzilla_cpp INTERFACE)
 add_library(stringzilla::cpp ALIAS stringzilla_cpp)
 set_target_properties(stringzilla_cpp PROPERTIES EXPORT_NAME cpp)
 target_include_directories(
     stringzilla_cpp INTERFACE $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/cpp>
-                              $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/stringzilla-cpp>
+                              $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 target_link_libraries(stringzilla_cpp INTERFACE stringzilla::types stringzilla::static)
 
