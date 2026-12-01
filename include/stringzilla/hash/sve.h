@@ -47,12 +47,14 @@ STRINGZILLA_INLINE sz_u64_t sz_bytesum_sve_(sz_cptr_t text, sz_size_t length) {
 }
 
 #if STRINGZILLA_TARGET_SVE
+#if STRINGZILLA_FAMILY_HASH
 
 STRINGZILLA_API sz_status_t sz_bytesum_sve(sz_cptr_t text, sz_size_t length, sz_u64_t *checksum, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     *checksum = sz_bytesum_sve_(text, length);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 #endif // STRINGZILLA_TARGET_SVE
 

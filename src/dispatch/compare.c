@@ -19,7 +19,8 @@ static sz_capability_kernels_t const *sz_equal_capabilities(void) {
                    sz_cap_v128relaxed_k * STRINGZILLA_TARGET_V128RELAXED |
                    sz_cap_loongsonasx_k * STRINGZILLA_TARGET_LOONGSONASX |
                    sz_cap_powervsx_k * STRINGZILLA_TARGET_POWERVSX) *
-                  !STRINGZILLA_MULTIVERSIONED
+                      !STRINGZILLA_MULTIVERSIONED |
+                  sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_COMPARE
     };
     static sz_kernel_punned_t const cpu[] = {
         STRINGZILLA_NULL,
@@ -67,7 +68,7 @@ static sz_capability_kernels_t const *sz_equal_capabilities(void) {
         {0, sz_no_kernels_},
         {0, sz_no_kernels_},
     };
-    return lists;
+    return STRINGZILLA_FAMILY_COMPARE ? lists : sz_left_out_kernels_;
 }
 
 static sz_capability_kernels_t const *sz_order_capabilities(void) {
@@ -79,7 +80,8 @@ static sz_capability_kernels_t const *sz_order_capabilities(void) {
                    sz_cap_v128relaxed_k * STRINGZILLA_TARGET_V128RELAXED |
                    sz_cap_loongsonasx_k * STRINGZILLA_TARGET_LOONGSONASX |
                    sz_cap_powervsx_k * STRINGZILLA_TARGET_POWERVSX) *
-                  !STRINGZILLA_MULTIVERSIONED
+                      !STRINGZILLA_MULTIVERSIONED |
+                  sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_COMPARE
     };
     static sz_kernel_punned_t const cpu[] = {
         STRINGZILLA_NULL,
@@ -127,19 +129,21 @@ static sz_capability_kernels_t const *sz_order_capabilities(void) {
         {0, sz_no_kernels_},
         {0, sz_no_kernels_},
     };
-    return lists;
+    return STRINGZILLA_FAMILY_COMPARE ? lists : sz_left_out_kernels_;
 }
 
 STRINGZILLA_API sz_status_t sz_equal_best(sz_cptr_t a, sz_cptr_t b, sz_size_t length, sz_bool_t *equal,
                                           sz_capability_t capabilities, sz_stream_t stream) {
-    sz_kernel_equal_t const kernel = (sz_kernel_equal_t)sz_kernel_pick_(capabilities, sz_equal_capabilities());
-    return kernel ? kernel(a, b, length, equal, stream) : sz_missing_kernel_k;
+    sz_capability_kernels_t const *lists = sz_equal_capabilities();
+    sz_kernel_equal_t const kernel = (sz_kernel_equal_t)sz_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(a, b, length, equal, stream) : sz_kernel_miss_(lists);
 }
 
 STRINGZILLA_API sz_status_t sz_order_best(sz_cptr_t a, sz_size_t a_length, sz_cptr_t b, sz_size_t b_length,
                                           sz_ordering_t *ordering, sz_capability_t capabilities, sz_stream_t stream) {
-    sz_kernel_order_t const kernel = (sz_kernel_order_t)sz_kernel_pick_(capabilities, sz_order_capabilities());
-    return kernel ? kernel(a, a_length, b, b_length, ordering, stream) : sz_missing_kernel_k;
+    sz_capability_kernels_t const *lists = sz_order_capabilities();
+    sz_kernel_order_t const kernel = (sz_kernel_order_t)sz_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(a, a_length, b, b_length, ordering, stream) : sz_kernel_miss_(lists);
 }
 
 STRINGZILLA_API sz_status_t sz_compare_find_kernel(sz_kernel_kind_t kind, sz_capability_t capabilities,
@@ -152,5 +156,5 @@ STRINGZILLA_API sz_status_t sz_compare_find_kernel(sz_kernel_kind_t kind, sz_cap
     }
     *kernel = lists ? sz_kernel_pick_(capabilities, lists) : (sz_kernel_punned_t)STRINGZILLA_NULL;
     *capability = *kernel ? sz_capability_pick_(capabilities, lists) : 0;
-    return *kernel ? sz_success_k : sz_missing_kernel_k;
+    return *kernel ? sz_success_k : lists ? sz_kernel_miss_(lists) : sz_missing_kernel_k;
 }

@@ -229,6 +229,7 @@ STRINGZILLA_INLINE void sz_ngrams_sketch_segment_powervsx_(sz_size_t first, sz_s
 
 #if STRINGZILLA_TARGET_POWERVSX
 
+#if STRINGZILLA_FAMILY_NGRAMS
 STRINGZILLA_API void sz_ngrams_residues_powervsx(sz_cptr_t text, sz_size_t length, sz_size_t const *widths,
                                                  sz_size_t widths_count, sz_f64_t *prefixes, sz_u32_t *residues) {
     prefixes[0] = 0.0;
@@ -266,6 +267,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_powervsx(sz_ngrams_engine_t *e
     engine->capability = sz_cap_powervsx_k;
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_NGRAMS
 
 /** Hashes the candidates of @p round, four chains at a time, and scores each as @p round says. */
 STRINGZILLA_INLINE void sz_ngrams_round_powervsx_(sz_ngrams_engine_t *engine, sz_strings_view_t const *candidates,
@@ -321,6 +323,7 @@ STRINGZILLA_INLINE void sz_ngrams_round_powervsx_(sz_ngrams_engine_t *engine, sz
     }
 }
 
+#if STRINGZILLA_FAMILY_NGRAMS
 STRINGZILLA_API sz_status_t sz_ngrams_overlaps_powervsx(sz_ngrams_engine_t *engine, sz_strings_view_t const *candidates,
                                                         sz_f32_t radius, sz_f32_t *shares,
                                                         sz_size_t shares_query_stride,
@@ -335,6 +338,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_overlaps_powervsx(sz_ngrams_engine_t *engi
     sz_ngrams_round_powervsx_(engine, candidates, longest_candidate, &round);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_NGRAMS
 
 /** Counts what @ref sz_ngrams_overlaps_powervsx shares: each query's distinct N-grams each
  *  candidate holds, at every width, with @p counts_query_stride and @p counts_candidate_stride
@@ -353,6 +357,7 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_overlap_counts_powervsx_(sz_ngrams_engi
     return sz_success_k;
 }
 
+#if STRINGZILLA_FAMILY_NGRAMS
 STRINGZILLA_API sz_status_t sz_ngrams_sketch_powervsx(sz_cptr_t text, sz_size_t length, sz_size_t const *widths,
                                                       sz_size_t widths_count, sz_u32_t *ranks, sz_size_t slots,
                                                       sz_u8_t *sketch) {
@@ -413,6 +418,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_sketches_powervsx(sz_ngrams_engine_t *engi
     }
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_NGRAMS
 
 #endif // STRINGZILLA_TARGET_POWERVSX
 

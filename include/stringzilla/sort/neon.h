@@ -395,6 +395,7 @@ STRINGZILLA_INLINE sz_status_t sz_sort_uncased_order_neon_(      //
 }
 
 #if STRINGZILLA_TARGET_NEON
+#if STRINGZILLA_FAMILY_SORT
 
 STRINGZILLA_API sz_status_t sz_sort_order_neon(sz_strings_view_t const *strings, sz_size_t top_count, sz_bool_t reverse,
                                                sz_allocator_t *allocator, sz_size_t *order, sz_stream_t stream) {
@@ -408,6 +409,7 @@ STRINGZILLA_API sz_status_t sz_sort_uncased_order_neon(                       //
     sz_assert_(stream == STRINGZILLA_NULL);
     return sz_sort_uncased_order_neon_(strings, allocator, order, top_count, reverse);
 }
+#endif // STRINGZILLA_FAMILY_SORT
 
 #endif // STRINGZILLA_TARGET_NEON
 

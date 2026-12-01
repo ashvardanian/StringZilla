@@ -29,6 +29,7 @@ extern "C" {
 #endif
 
 #if STRINGZILLA_TARGET_HOPPER
+#if STRINGZILLA_FAMILY_REGEX
 
 /** @ref sz_regex_scan_tile_simt_ in 32 bits, looking back once per cluster; launched only in
  *  clusters of @c sz_cluster_blocks_cuda_k blocks. */
@@ -536,6 +537,7 @@ STRINGZILLA_API sz_status_t sz_regex_extract_hopper(sz_regex_engine_t *engine, s
     sz_device_leave_cuda_(caller);
     return status;
 }
+#endif // STRINGZILLA_FAMILY_REGEX
 
 #endif // STRINGZILLA_TARGET_HOPPER
 

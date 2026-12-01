@@ -227,6 +227,7 @@ STRINGZILLA_INLINE void sz_ngrams_sketch_segment_neon_(sz_size_t first, sz_size_
 
 #if STRINGZILLA_TARGET_NEON
 
+#if STRINGZILLA_FAMILY_NGRAMS
 STRINGZILLA_API void sz_ngrams_residues_neon(sz_cptr_t text, sz_size_t length, sz_size_t const *widths,
                                              sz_size_t widths_count, sz_f64_t *prefixes, sz_u32_t *residues) {
     prefixes[0] = 0.0;
@@ -263,6 +264,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_neon(sz_ngrams_engine_t *engin
     engine->capability = sz_cap_neon_k;
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_NGRAMS
 
 /** Hashes the candidates of @p round, four chains at a time, and scores each as @p round says. */
 STRINGZILLA_INLINE void sz_ngrams_round_neon_(sz_ngrams_engine_t *engine, sz_strings_view_t const *candidates,
@@ -318,6 +320,7 @@ STRINGZILLA_INLINE void sz_ngrams_round_neon_(sz_ngrams_engine_t *engine, sz_str
     }
 }
 
+#if STRINGZILLA_FAMILY_NGRAMS
 STRINGZILLA_API sz_status_t sz_ngrams_overlaps_neon(sz_ngrams_engine_t *engine, sz_strings_view_t const *candidates,
                                                     sz_f32_t radius, sz_f32_t *shares, sz_size_t shares_query_stride,
                                                     sz_size_t shares_candidate_stride, sz_stream_t stream) {
@@ -331,6 +334,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_overlaps_neon(sz_ngrams_engine_t *engine, 
     sz_ngrams_round_neon_(engine, candidates, longest_candidate, &round);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_NGRAMS
 
 /** Counts what @ref sz_ngrams_overlaps_neon shares: each query's distinct N-grams each candidate
  *  holds, at every width, @p counts_query_stride and @p counts_candidate_stride bytes apart. */
@@ -348,6 +352,7 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_overlap_counts_neon_(sz_ngrams_engine_t
     return sz_success_k;
 }
 
+#if STRINGZILLA_FAMILY_NGRAMS
 STRINGZILLA_API sz_status_t sz_ngrams_sketch_neon(sz_cptr_t text, sz_size_t length, sz_size_t const *widths,
                                                   sz_size_t widths_count, sz_u32_t *ranks, sz_size_t slots,
                                                   sz_u8_t *sketch) {
@@ -407,6 +412,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_sketches_neon(sz_ngrams_engine_t *engine, 
     }
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_NGRAMS
 
 #endif // STRINGZILLA_TARGET_NEON
 

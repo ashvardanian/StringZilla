@@ -48,6 +48,7 @@ extern "C" {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wc23-extensions"
 
+#if STRINGZILLA_FAMILY_REGEX
 /** The MSL source of the regex kernels, compiled once per device behind the shared prelude. */
 static char const sz_regex_source_metal_[] = {
 #embed "stringzilla/utf8_uncased_fold/tables.h"
@@ -56,6 +57,7 @@ static char const sz_regex_source_metal_[] = {
     ,
 #embed "stringzilla/regex/metal.metal"
     , 0};
+#endif // STRINGZILLA_FAMILY_REGEX
 #pragma clang diagnostic pop
 
 /** Threads every threadgroup runs, as in the kernels. */
@@ -489,6 +491,7 @@ STRINGZILLA_INLINE sz_metal_size_t sz_regex_groups_metal_(sz_size_t items) {
     return grid;
 }
 
+#if STRINGZILLA_FAMILY_REGEX
 /** Encodes kernel @p name over @p groups of the tier's width, with the call's @p buffers and room
  *  for the walks' staged class map, blocks and rows. */
 STRINGZILLA_INLINE sz_status_t sz_regex_encode_metal_(sz_metal_call_t *call, sz_metal_bound_t const *buffers,
@@ -575,6 +578,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_scan_metal_(sz_metal_call_t *call, sz_me
         status = sz_regex_encode_metal_(call, buffers, "sz_regex_scan_apply_metal_kernel_", arguments, tile_groups);
     return status;
 }
+#endif // STRINGZILLA_FAMILY_REGEX
 
 /** Binds what every verb reads, the engine's two blocks and the haystacks' tape, the first thing
  *  every verb checks. */
@@ -683,6 +687,7 @@ STRINGZILLA_INLINE void sz_regex_segment_metal_(sz_regex_arguments_metal_t *argu
                                                       sz_regex_chunk_slots_metal_k);
 }
 
+#if STRINGZILLA_FAMILY_REGEX
 /**
  *  @brief Encodes one flow of sets over the segment @p arguments points at.
  *
@@ -816,6 +821,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_prime_segment_metal_(sz_regex_engine_t c
     }
     return status;
 }
+#endif // STRINGZILLA_FAMILY_REGEX
 
 /** Whether the haystack holding the last slot of the segment @p arguments points at runs past the
  *  end of the lookaround table's window, the one haystack whose walks from the segment can reach
@@ -841,6 +847,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_synchronize_metal_(sz_metal_call_t *call
     return status;
 }
 
+#if STRINGZILLA_FAMILY_REGEX
 /**
  *  @brief Settles the links of the segment @p arguments points at that paused at the end of the
  *      lookaround table's window, the one place a regex verb joins its stream.
@@ -1324,6 +1331,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_metal_(sz_regex_engine_t const *e
     }
     return status;
 }
+#endif // STRINGZILLA_FAMILY_REGEX
 
 /** Takes the one round block every call of @p engine runs out of and writes the column images at
  *  its head, so no compute verb ever allocates; the host writes the images, so the block must be
@@ -1353,6 +1361,7 @@ STRINGZILLA_INLINE void sz_regex_bind_unused_metal_(sz_metal_bound_t *buffers) {
         if (!buffers[index].buffer) buffers[index] = buffers[sz_regex_scratch_buffer_metal_k];
 }
 
+#if STRINGZILLA_FAMILY_REGEX
 STRINGZILLA_API sz_status_t sz_regex_engine_init_metal(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
                                                        sz_case_sensitivity_t case_sensitivity,
                                                        sz_size_t *malformed_index, sz_allocator_t *allocator,
@@ -1537,6 +1546,7 @@ STRINGZILLA_API sz_status_t sz_regex_extract_metal(sz_regex_engine_t *engine, sz
     status = sz_regex_rounds_metal_(engine, &call, buffers, haystacks, &arguments, stream);
     return sz_metal_commit_(&call, status);
 }
+#endif // STRINGZILLA_FAMILY_REGEX
 
 #pragma endregion Metal
 

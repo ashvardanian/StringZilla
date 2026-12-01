@@ -15,7 +15,8 @@ static sz_capability_kernels_t const *sz_aes256_key_init_capabilities(void) {
                    sz_cap_sve2aes_k * STRINGZILLA_TARGET_SVE2AES | sz_cap_rvvcrypto_k * STRINGZILLA_TARGET_RVVCRYPTO |
                    sz_cap_v128_k * STRINGZILLA_TARGET_V128 | sz_cap_v128relaxed_k * STRINGZILLA_TARGET_V128RELAXED |
                    sz_cap_powervsx_k * STRINGZILLA_TARGET_POWERVSX) *
-                  !STRINGZILLA_MULTIVERSIONED
+                      !STRINGZILLA_MULTIVERSIONED |
+                  sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_CIPHER
     };
     static sz_kernel_punned_t const cpu[] = {
         STRINGZILLA_NULL,
@@ -57,7 +58,7 @@ static sz_capability_kernels_t const *sz_aes256_key_init_capabilities(void) {
         {0, sz_no_kernels_},
         {0, sz_no_kernels_},
     };
-    return lists;
+    return STRINGZILLA_FAMILY_CIPHER ? lists : sz_left_out_kernels_;
 }
 
 static sz_capability_kernels_t const *sz_aes256_gcm_key_init_capabilities(void) {
@@ -67,7 +68,8 @@ static sz_capability_kernels_t const *sz_aes256_gcm_key_init_capabilities(void) 
                    sz_cap_sve2aes_k * STRINGZILLA_TARGET_SVE2AES | sz_cap_rvvcrypto_k * STRINGZILLA_TARGET_RVVCRYPTO |
                    sz_cap_v128_k * STRINGZILLA_TARGET_V128 | sz_cap_v128relaxed_k * STRINGZILLA_TARGET_V128RELAXED |
                    sz_cap_powervsx_k * STRINGZILLA_TARGET_POWERVSX) *
-                  !STRINGZILLA_MULTIVERSIONED
+                      !STRINGZILLA_MULTIVERSIONED |
+                  sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_CIPHER
     };
     static sz_kernel_punned_t const cpu[] = {
         STRINGZILLA_NULL,
@@ -112,7 +114,7 @@ static sz_capability_kernels_t const *sz_aes256_gcm_key_init_capabilities(void) 
         {0, sz_no_kernels_},
         {0, sz_no_kernels_},
     };
-    return lists;
+    return STRINGZILLA_FAMILY_CIPHER ? lists : sz_left_out_kernels_;
 }
 
 static sz_capability_kernels_t const *sz_aes256_ctr_xor_capabilities(void) {
@@ -122,7 +124,8 @@ static sz_capability_kernels_t const *sz_aes256_ctr_xor_capabilities(void) {
                    sz_cap_sve2aes_k * STRINGZILLA_TARGET_SVE2AES | sz_cap_rvvcrypto_k * STRINGZILLA_TARGET_RVVCRYPTO |
                    sz_cap_v128_k * STRINGZILLA_TARGET_V128 | sz_cap_v128relaxed_k * STRINGZILLA_TARGET_V128RELAXED |
                    sz_cap_powervsx_k * STRINGZILLA_TARGET_POWERVSX) *
-                  !STRINGZILLA_MULTIVERSIONED
+                      !STRINGZILLA_MULTIVERSIONED |
+                  sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_CIPHER
     };
     static sz_kernel_punned_t const cpu[] = {
         STRINGZILLA_NULL,
@@ -164,7 +167,7 @@ static sz_capability_kernels_t const *sz_aes256_ctr_xor_capabilities(void) {
         {0, sz_no_kernels_},
         {0, sz_no_kernels_},
     };
-    return lists;
+    return STRINGZILLA_FAMILY_CIPHER ? lists : sz_left_out_kernels_;
 }
 
 static sz_capability_kernels_t const *sz_aes256_gcm_encrypt_capabilities(void) {
@@ -174,7 +177,8 @@ static sz_capability_kernels_t const *sz_aes256_gcm_encrypt_capabilities(void) {
                    sz_cap_sve2aes_k * STRINGZILLA_TARGET_SVE2AES | sz_cap_rvvcrypto_k * STRINGZILLA_TARGET_RVVCRYPTO |
                    sz_cap_v128_k * STRINGZILLA_TARGET_V128 | sz_cap_v128relaxed_k * STRINGZILLA_TARGET_V128RELAXED |
                    sz_cap_powervsx_k * STRINGZILLA_TARGET_POWERVSX) *
-                  !STRINGZILLA_MULTIVERSIONED
+                      !STRINGZILLA_MULTIVERSIONED |
+                  sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_CIPHER
     };
     static sz_kernel_punned_t const cpu[] = {
         STRINGZILLA_NULL,
@@ -217,7 +221,7 @@ static sz_capability_kernels_t const *sz_aes256_gcm_encrypt_capabilities(void) {
         {0, sz_no_kernels_},
         {0, sz_no_kernels_},
     };
-    return lists;
+    return STRINGZILLA_FAMILY_CIPHER ? lists : sz_left_out_kernels_;
 }
 
 static sz_capability_kernels_t const *sz_aes256_gcm_decrypt_capabilities(void) {
@@ -227,7 +231,8 @@ static sz_capability_kernels_t const *sz_aes256_gcm_decrypt_capabilities(void) {
                    sz_cap_sve2aes_k * STRINGZILLA_TARGET_SVE2AES | sz_cap_rvvcrypto_k * STRINGZILLA_TARGET_RVVCRYPTO |
                    sz_cap_v128_k * STRINGZILLA_TARGET_V128 | sz_cap_v128relaxed_k * STRINGZILLA_TARGET_V128RELAXED |
                    sz_cap_powervsx_k * STRINGZILLA_TARGET_POWERVSX) *
-                  !STRINGZILLA_MULTIVERSIONED
+                      !STRINGZILLA_MULTIVERSIONED |
+                  sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_CIPHER
     };
     static sz_kernel_punned_t const cpu[] = {
         STRINGZILLA_NULL,
@@ -270,7 +275,7 @@ static sz_capability_kernels_t const *sz_aes256_gcm_decrypt_capabilities(void) {
         {0, sz_no_kernels_},
         {0, sz_no_kernels_},
     };
-    return lists;
+    return STRINGZILLA_FAMILY_CIPHER ? lists : sz_left_out_kernels_;
 }
 
 static sz_capability_kernels_t const *sz_aes256_gcm_encryptor_init_capabilities(void) {
@@ -280,7 +285,8 @@ static sz_capability_kernels_t const *sz_aes256_gcm_encryptor_init_capabilities(
                    sz_cap_sve2aes_k * STRINGZILLA_TARGET_SVE2AES | sz_cap_rvvcrypto_k * STRINGZILLA_TARGET_RVVCRYPTO |
                    sz_cap_v128_k * STRINGZILLA_TARGET_V128 | sz_cap_v128relaxed_k * STRINGZILLA_TARGET_V128RELAXED |
                    sz_cap_powervsx_k * STRINGZILLA_TARGET_POWERVSX) *
-                  !STRINGZILLA_MULTIVERSIONED
+                      !STRINGZILLA_MULTIVERSIONED |
+                  sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_CIPHER
     };
     static sz_kernel_punned_t const cpu[] = {
         STRINGZILLA_NULL,
@@ -329,7 +335,7 @@ static sz_capability_kernels_t const *sz_aes256_gcm_encryptor_init_capabilities(
         {0, sz_no_kernels_},
         {0, sz_no_kernels_},
     };
-    return lists;
+    return STRINGZILLA_FAMILY_CIPHER ? lists : sz_left_out_kernels_;
 }
 
 static sz_capability_kernels_t const *sz_aes256_gcm_encryptor_associate_capabilities(void) {
@@ -339,7 +345,8 @@ static sz_capability_kernels_t const *sz_aes256_gcm_encryptor_associate_capabili
                    sz_cap_sve2aes_k * STRINGZILLA_TARGET_SVE2AES | sz_cap_rvvcrypto_k * STRINGZILLA_TARGET_RVVCRYPTO |
                    sz_cap_v128_k * STRINGZILLA_TARGET_V128 | sz_cap_v128relaxed_k * STRINGZILLA_TARGET_V128RELAXED |
                    sz_cap_powervsx_k * STRINGZILLA_TARGET_POWERVSX) *
-                  !STRINGZILLA_MULTIVERSIONED
+                      !STRINGZILLA_MULTIVERSIONED |
+                  sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_CIPHER
     };
     static sz_kernel_punned_t const cpu[] = {
         STRINGZILLA_NULL,
@@ -389,7 +396,7 @@ static sz_capability_kernels_t const *sz_aes256_gcm_encryptor_associate_capabili
         {0, sz_no_kernels_},
         {0, sz_no_kernels_},
     };
-    return lists;
+    return STRINGZILLA_FAMILY_CIPHER ? lists : sz_left_out_kernels_;
 }
 
 static sz_capability_kernels_t const *sz_aes256_gcm_encryptor_update_capabilities(void) {
@@ -399,7 +406,8 @@ static sz_capability_kernels_t const *sz_aes256_gcm_encryptor_update_capabilitie
                    sz_cap_sve2aes_k * STRINGZILLA_TARGET_SVE2AES | sz_cap_rvvcrypto_k * STRINGZILLA_TARGET_RVVCRYPTO |
                    sz_cap_v128_k * STRINGZILLA_TARGET_V128 | sz_cap_v128relaxed_k * STRINGZILLA_TARGET_V128RELAXED |
                    sz_cap_powervsx_k * STRINGZILLA_TARGET_POWERVSX) *
-                  !STRINGZILLA_MULTIVERSIONED
+                      !STRINGZILLA_MULTIVERSIONED |
+                  sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_CIPHER
     };
     static sz_kernel_punned_t const cpu[] = {
         STRINGZILLA_NULL,
@@ -449,7 +457,7 @@ static sz_capability_kernels_t const *sz_aes256_gcm_encryptor_update_capabilitie
         {0, sz_no_kernels_},
         {0, sz_no_kernels_},
     };
-    return lists;
+    return STRINGZILLA_FAMILY_CIPHER ? lists : sz_left_out_kernels_;
 }
 
 static sz_capability_kernels_t const *sz_aes256_gcm_encryptor_digest_capabilities(void) {
@@ -459,7 +467,8 @@ static sz_capability_kernels_t const *sz_aes256_gcm_encryptor_digest_capabilitie
                    sz_cap_sve2aes_k * STRINGZILLA_TARGET_SVE2AES | sz_cap_rvvcrypto_k * STRINGZILLA_TARGET_RVVCRYPTO |
                    sz_cap_v128_k * STRINGZILLA_TARGET_V128 | sz_cap_v128relaxed_k * STRINGZILLA_TARGET_V128RELAXED |
                    sz_cap_powervsx_k * STRINGZILLA_TARGET_POWERVSX) *
-                  !STRINGZILLA_MULTIVERSIONED
+                      !STRINGZILLA_MULTIVERSIONED |
+                  sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_CIPHER
     };
     static sz_kernel_punned_t const cpu[] = {
         STRINGZILLA_NULL,
@@ -509,7 +518,7 @@ static sz_capability_kernels_t const *sz_aes256_gcm_encryptor_digest_capabilitie
         {0, sz_no_kernels_},
         {0, sz_no_kernels_},
     };
-    return lists;
+    return STRINGZILLA_FAMILY_CIPHER ? lists : sz_left_out_kernels_;
 }
 
 static sz_capability_kernels_t const *sz_aes256_gcm_decryptor_init_capabilities(void) {
@@ -519,7 +528,8 @@ static sz_capability_kernels_t const *sz_aes256_gcm_decryptor_init_capabilities(
                    sz_cap_sve2aes_k * STRINGZILLA_TARGET_SVE2AES | sz_cap_rvvcrypto_k * STRINGZILLA_TARGET_RVVCRYPTO |
                    sz_cap_v128_k * STRINGZILLA_TARGET_V128 | sz_cap_v128relaxed_k * STRINGZILLA_TARGET_V128RELAXED |
                    sz_cap_powervsx_k * STRINGZILLA_TARGET_POWERVSX) *
-                  !STRINGZILLA_MULTIVERSIONED
+                      !STRINGZILLA_MULTIVERSIONED |
+                  sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_CIPHER
     };
     static sz_kernel_punned_t const cpu[] = {
         STRINGZILLA_NULL,
@@ -568,7 +578,7 @@ static sz_capability_kernels_t const *sz_aes256_gcm_decryptor_init_capabilities(
         {0, sz_no_kernels_},
         {0, sz_no_kernels_},
     };
-    return lists;
+    return STRINGZILLA_FAMILY_CIPHER ? lists : sz_left_out_kernels_;
 }
 
 static sz_capability_kernels_t const *sz_aes256_gcm_decryptor_associate_capabilities(void) {
@@ -578,7 +588,8 @@ static sz_capability_kernels_t const *sz_aes256_gcm_decryptor_associate_capabili
                    sz_cap_sve2aes_k * STRINGZILLA_TARGET_SVE2AES | sz_cap_rvvcrypto_k * STRINGZILLA_TARGET_RVVCRYPTO |
                    sz_cap_v128_k * STRINGZILLA_TARGET_V128 | sz_cap_v128relaxed_k * STRINGZILLA_TARGET_V128RELAXED |
                    sz_cap_powervsx_k * STRINGZILLA_TARGET_POWERVSX) *
-                  !STRINGZILLA_MULTIVERSIONED
+                      !STRINGZILLA_MULTIVERSIONED |
+                  sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_CIPHER
     };
     static sz_kernel_punned_t const cpu[] = {
         STRINGZILLA_NULL,
@@ -628,7 +639,7 @@ static sz_capability_kernels_t const *sz_aes256_gcm_decryptor_associate_capabili
         {0, sz_no_kernels_},
         {0, sz_no_kernels_},
     };
-    return lists;
+    return STRINGZILLA_FAMILY_CIPHER ? lists : sz_left_out_kernels_;
 }
 
 static sz_capability_kernels_t const *sz_aes256_gcm_decryptor_update_unverified_capabilities(void) {
@@ -638,7 +649,8 @@ static sz_capability_kernels_t const *sz_aes256_gcm_decryptor_update_unverified_
                    sz_cap_sve2aes_k * STRINGZILLA_TARGET_SVE2AES | sz_cap_rvvcrypto_k * STRINGZILLA_TARGET_RVVCRYPTO |
                    sz_cap_v128_k * STRINGZILLA_TARGET_V128 | sz_cap_v128relaxed_k * STRINGZILLA_TARGET_V128RELAXED |
                    sz_cap_powervsx_k * STRINGZILLA_TARGET_POWERVSX) *
-                  !STRINGZILLA_MULTIVERSIONED
+                      !STRINGZILLA_MULTIVERSIONED |
+                  sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_CIPHER
     };
     static sz_kernel_punned_t const cpu[] = {
         STRINGZILLA_NULL,
@@ -692,7 +704,7 @@ static sz_capability_kernels_t const *sz_aes256_gcm_decryptor_update_unverified_
         {0, sz_no_kernels_},
         {0, sz_no_kernels_},
     };
-    return lists;
+    return STRINGZILLA_FAMILY_CIPHER ? lists : sz_left_out_kernels_;
 }
 
 static sz_capability_kernels_t const *sz_aes256_gcm_decryptor_verify_capabilities(void) {
@@ -702,7 +714,8 @@ static sz_capability_kernels_t const *sz_aes256_gcm_decryptor_verify_capabilitie
                    sz_cap_sve2aes_k * STRINGZILLA_TARGET_SVE2AES | sz_cap_rvvcrypto_k * STRINGZILLA_TARGET_RVVCRYPTO |
                    sz_cap_v128_k * STRINGZILLA_TARGET_V128 | sz_cap_v128relaxed_k * STRINGZILLA_TARGET_V128RELAXED |
                    sz_cap_powervsx_k * STRINGZILLA_TARGET_POWERVSX) *
-                  !STRINGZILLA_MULTIVERSIONED
+                      !STRINGZILLA_MULTIVERSIONED |
+                  sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_CIPHER
     };
     static sz_kernel_punned_t const cpu[] = {
         STRINGZILLA_NULL,
@@ -752,22 +765,23 @@ static sz_capability_kernels_t const *sz_aes256_gcm_decryptor_verify_capabilitie
         {0, sz_no_kernels_},
         {0, sz_no_kernels_},
     };
-    return lists;
+    return STRINGZILLA_FAMILY_CIPHER ? lists : sz_left_out_kernels_;
 }
 
 STRINGZILLA_API sz_status_t sz_aes256_key_init_best(sz_aes256_key_t *key, sz_u8_t const secret[sz_at_least_(32)],
                                                     sz_capability_t capabilities, sz_stream_t stream) {
-    sz_kernel_aes256_key_init_t const kernel = (sz_kernel_aes256_key_init_t)sz_kernel_pick_(
-        capabilities, sz_aes256_key_init_capabilities());
-    return kernel ? kernel(key, secret, stream) : sz_missing_kernel_k;
+    sz_capability_kernels_t const *lists = sz_aes256_key_init_capabilities();
+    sz_kernel_aes256_key_init_t const kernel = (sz_kernel_aes256_key_init_t)sz_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(key, secret, stream) : sz_kernel_miss_(lists);
 }
 
 STRINGZILLA_API sz_status_t sz_aes256_gcm_key_init_best(sz_aes256_gcm_key_t *key,
                                                         sz_u8_t const secret[sz_at_least_(32)],
                                                         sz_capability_t capabilities, sz_stream_t stream) {
-    sz_kernel_aes256_gcm_key_init_t const kernel = (sz_kernel_aes256_gcm_key_init_t)sz_kernel_pick_(
-        capabilities, sz_aes256_gcm_key_init_capabilities());
-    return kernel ? kernel(key, secret, stream) : sz_missing_kernel_k;
+    sz_capability_kernels_t const *lists = sz_aes256_gcm_key_init_capabilities();
+    sz_kernel_aes256_gcm_key_init_t const kernel = (sz_kernel_aes256_gcm_key_init_t)sz_kernel_pick_(capabilities,
+                                                                                                    lists);
+    return kernel ? kernel(key, secret, stream) : sz_kernel_miss_(lists);
 }
 
 STRINGZILLA_API sz_status_t sz_aes256_ctr_xor_best(    //
@@ -776,9 +790,9 @@ STRINGZILLA_API sz_status_t sz_aes256_ctr_xor_best(    //
     sz_u64_t byte_offset,                              //
     sz_cptr_t text, sz_size_t length, sz_ptr_t target, //
     sz_capability_t capabilities, sz_stream_t stream) {
-    sz_kernel_aes256_ctr_xor_t const kernel = (sz_kernel_aes256_ctr_xor_t)sz_kernel_pick_(
-        capabilities, sz_aes256_ctr_xor_capabilities());
-    return kernel ? kernel(key, nonce, byte_offset, text, length, target, stream) : sz_missing_kernel_k;
+    sz_capability_kernels_t const *lists = sz_aes256_ctr_xor_capabilities();
+    sz_kernel_aes256_ctr_xor_t const kernel = (sz_kernel_aes256_ctr_xor_t)sz_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(key, nonce, byte_offset, text, length, target, stream) : sz_kernel_miss_(lists);
 }
 
 STRINGZILLA_API sz_status_t sz_aes256_gcm_encrypt_best( //
@@ -788,10 +802,10 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encrypt_best( //
     sz_cptr_t text, sz_size_t length, sz_ptr_t target,  //
     sz_u8_t tag[sz_at_least_(16)],                      //
     sz_capability_t capabilities, sz_stream_t stream) {
-    sz_kernel_aes256_gcm_encrypt_t const kernel = (sz_kernel_aes256_gcm_encrypt_t)sz_kernel_pick_(
-        capabilities, sz_aes256_gcm_encrypt_capabilities());
+    sz_capability_kernels_t const *lists = sz_aes256_gcm_encrypt_capabilities();
+    sz_kernel_aes256_gcm_encrypt_t const kernel = (sz_kernel_aes256_gcm_encrypt_t)sz_kernel_pick_(capabilities, lists);
     return kernel ? kernel(key, nonce, associated, associated_length, text, length, target, tag, stream)
-                  : sz_missing_kernel_k;
+                  : sz_kernel_miss_(lists);
 }
 
 STRINGZILLA_API sz_status_t sz_aes256_gcm_decrypt_best( //
@@ -801,60 +815,66 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_decrypt_best( //
     sz_cptr_t text, sz_size_t length, sz_ptr_t target,  //
     sz_u8_t const tag[sz_at_least_(16)],                //
     sz_capability_t capabilities, sz_stream_t stream) {
-    sz_kernel_aes256_gcm_decrypt_t const kernel = (sz_kernel_aes256_gcm_decrypt_t)sz_kernel_pick_(
-        capabilities, sz_aes256_gcm_decrypt_capabilities());
+    sz_capability_kernels_t const *lists = sz_aes256_gcm_decrypt_capabilities();
+    sz_kernel_aes256_gcm_decrypt_t const kernel = (sz_kernel_aes256_gcm_decrypt_t)sz_kernel_pick_(capabilities, lists);
     return kernel ? kernel(key, nonce, associated, associated_length, text, length, target, tag, stream)
-                  : sz_missing_kernel_k;
+                  : sz_kernel_miss_(lists);
 }
 
 STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_init_best(sz_aes256_gcm_encryptor_t *encryptor,
                                                               sz_aes256_gcm_key_t const *key,
                                                               sz_u8_t const nonce[sz_at_least_(12)],
                                                               sz_capability_t capabilities, sz_stream_t stream) {
+    sz_capability_kernels_t const *lists = sz_aes256_gcm_encryptor_init_capabilities();
     sz_kernel_aes256_gcm_encryptor_init_t const kernel = (sz_kernel_aes256_gcm_encryptor_init_t)sz_kernel_pick_(
-        capabilities, sz_aes256_gcm_encryptor_init_capabilities());
-    return kernel ? kernel(encryptor, key, nonce, stream) : sz_missing_kernel_k;
+        capabilities, lists);
+    return kernel ? kernel(encryptor, key, nonce, stream) : sz_kernel_miss_(lists);
 }
 
 STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_associate_best(sz_aes256_gcm_encryptor_t *encryptor, sz_cptr_t text,
                                                                    sz_size_t length, sz_capability_t capabilities,
                                                                    sz_stream_t stream) {
-    sz_kernel_aes256_gcm_encryptor_associate_t const kernel = (sz_kernel_aes256_gcm_encryptor_associate_t)
-        sz_kernel_pick_(capabilities, sz_aes256_gcm_encryptor_associate_capabilities());
-    return kernel ? kernel(encryptor, text, length, stream) : sz_missing_kernel_k;
+    sz_capability_kernels_t const *lists = sz_aes256_gcm_encryptor_associate_capabilities();
+    sz_kernel_aes256_gcm_encryptor_associate_t const kernel =
+        (sz_kernel_aes256_gcm_encryptor_associate_t)sz_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(encryptor, text, length, stream) : sz_kernel_miss_(lists);
 }
 
 STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_update_best(sz_aes256_gcm_encryptor_t *encryptor, sz_cptr_t text,
                                                                 sz_size_t length, sz_ptr_t target,
                                                                 sz_capability_t capabilities, sz_stream_t stream) {
+    sz_capability_kernels_t const *lists = sz_aes256_gcm_encryptor_update_capabilities();
     sz_kernel_aes256_gcm_encryptor_update_t const kernel = (sz_kernel_aes256_gcm_encryptor_update_t)sz_kernel_pick_(
-        capabilities, sz_aes256_gcm_encryptor_update_capabilities());
-    return kernel ? kernel(encryptor, text, length, target, stream) : sz_missing_kernel_k;
+        capabilities, lists);
+    return kernel ? kernel(encryptor, text, length, target, stream) : sz_kernel_miss_(lists);
 }
 
 STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_best(sz_aes256_gcm_encryptor_t const *encryptor,
                                                                 sz_u8_t tag[sz_at_least_(16)],
                                                                 sz_capability_t capabilities, sz_stream_t stream) {
+    sz_capability_kernels_t const *lists = sz_aes256_gcm_encryptor_digest_capabilities();
     sz_kernel_aes256_gcm_encryptor_digest_t const kernel = (sz_kernel_aes256_gcm_encryptor_digest_t)sz_kernel_pick_(
-        capabilities, sz_aes256_gcm_encryptor_digest_capabilities());
-    return kernel ? kernel(encryptor, tag, stream) : sz_missing_kernel_k;
+        capabilities, lists);
+    return kernel ? kernel(encryptor, tag, stream) : sz_kernel_miss_(lists);
 }
 
 STRINGZILLA_API sz_status_t sz_aes256_gcm_decryptor_init_best(sz_aes256_gcm_decryptor_t *decryptor,
                                                               sz_aes256_gcm_key_t const *key,
                                                               sz_u8_t const nonce[sz_at_least_(12)],
                                                               sz_capability_t capabilities, sz_stream_t stream) {
+    sz_capability_kernels_t const *lists = sz_aes256_gcm_decryptor_init_capabilities();
     sz_kernel_aes256_gcm_decryptor_init_t const kernel = (sz_kernel_aes256_gcm_decryptor_init_t)sz_kernel_pick_(
-        capabilities, sz_aes256_gcm_decryptor_init_capabilities());
-    return kernel ? kernel(decryptor, key, nonce, stream) : sz_missing_kernel_k;
+        capabilities, lists);
+    return kernel ? kernel(decryptor, key, nonce, stream) : sz_kernel_miss_(lists);
 }
 
 STRINGZILLA_API sz_status_t sz_aes256_gcm_decryptor_associate_best(sz_aes256_gcm_decryptor_t *decryptor, sz_cptr_t text,
                                                                    sz_size_t length, sz_capability_t capabilities,
                                                                    sz_stream_t stream) {
-    sz_kernel_aes256_gcm_decryptor_associate_t const kernel = (sz_kernel_aes256_gcm_decryptor_associate_t)
-        sz_kernel_pick_(capabilities, sz_aes256_gcm_decryptor_associate_capabilities());
-    return kernel ? kernel(decryptor, text, length, stream) : sz_missing_kernel_k;
+    sz_capability_kernels_t const *lists = sz_aes256_gcm_decryptor_associate_capabilities();
+    sz_kernel_aes256_gcm_decryptor_associate_t const kernel =
+        (sz_kernel_aes256_gcm_decryptor_associate_t)sz_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(decryptor, text, length, stream) : sz_kernel_miss_(lists);
 }
 
 STRINGZILLA_API sz_status_t sz_aes256_gcm_decryptor_update_unverified_best(sz_aes256_gcm_decryptor_t *decryptor,
@@ -862,18 +882,19 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_decryptor_update_unverified_best(sz_ae
                                                                            sz_ptr_t target,
                                                                            sz_capability_t capabilities,
                                                                            sz_stream_t stream) {
+    sz_capability_kernels_t const *lists = sz_aes256_gcm_decryptor_update_unverified_capabilities();
     sz_kernel_aes256_gcm_decryptor_update_unverified_t const kernel =
-        (sz_kernel_aes256_gcm_decryptor_update_unverified_t)sz_kernel_pick_(
-            capabilities, sz_aes256_gcm_decryptor_update_unverified_capabilities());
-    return kernel ? kernel(decryptor, text, length, target, stream) : sz_missing_kernel_k;
+        (sz_kernel_aes256_gcm_decryptor_update_unverified_t)sz_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(decryptor, text, length, target, stream) : sz_kernel_miss_(lists);
 }
 
 STRINGZILLA_API sz_status_t sz_aes256_gcm_decryptor_verify_best(sz_aes256_gcm_decryptor_t const *decryptor,
                                                                 sz_u8_t const tag[sz_at_least_(16)],
                                                                 sz_capability_t capabilities, sz_stream_t stream) {
+    sz_capability_kernels_t const *lists = sz_aes256_gcm_decryptor_verify_capabilities();
     sz_kernel_aes256_gcm_decryptor_verify_t const kernel = (sz_kernel_aes256_gcm_decryptor_verify_t)sz_kernel_pick_(
-        capabilities, sz_aes256_gcm_decryptor_verify_capabilities());
-    return kernel ? kernel(decryptor, tag, stream) : sz_missing_kernel_k;
+        capabilities, lists);
+    return kernel ? kernel(decryptor, tag, stream) : sz_kernel_miss_(lists);
 }
 
 STRINGZILLA_API sz_status_t sz_cipher_find_kernel(sz_kernel_kind_t kind, sz_capability_t capabilities,
@@ -899,5 +920,5 @@ STRINGZILLA_API sz_status_t sz_cipher_find_kernel(sz_kernel_kind_t kind, sz_capa
     }
     *kernel = lists ? sz_kernel_pick_(capabilities, lists) : (sz_kernel_punned_t)STRINGZILLA_NULL;
     *capability = *kernel ? sz_capability_pick_(capabilities, lists) : 0;
-    return *kernel ? sz_success_k : sz_missing_kernel_k;
+    return *kernel ? sz_success_k : lists ? sz_kernel_miss_(lists) : sz_missing_kernel_k;
 }

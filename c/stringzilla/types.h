@@ -66,6 +66,71 @@
 #define STRINGZILLA_MULTIVERSIONED 1
 #endif
 
+/** 0 leaves the kernel family out of the library; 1, the default, compiles it. */
+#if !defined(STRINGZILLA_FAMILY_FIND)
+#define STRINGZILLA_FAMILY_FIND 1
+#endif
+#if !defined(STRINGZILLA_FAMILY_COMPARE)
+#define STRINGZILLA_FAMILY_COMPARE 1
+#endif
+#if !defined(STRINGZILLA_FAMILY_HASH)
+#define STRINGZILLA_FAMILY_HASH 1
+#endif
+#if !defined(STRINGZILLA_FAMILY_CIPHER)
+#define STRINGZILLA_FAMILY_CIPHER 1
+#endif
+#if !defined(STRINGZILLA_FAMILY_INTERSECT)
+#define STRINGZILLA_FAMILY_INTERSECT 1
+#endif
+#if !defined(STRINGZILLA_FAMILY_LEVENSHTEIN)
+#define STRINGZILLA_FAMILY_LEVENSHTEIN 1
+#endif
+#if !defined(STRINGZILLA_FAMILY_NGRAMS)
+#define STRINGZILLA_FAMILY_NGRAMS 1
+#endif
+#if !defined(STRINGZILLA_FAMILY_REGEX)
+#define STRINGZILLA_FAMILY_REGEX 1
+#endif
+#if !defined(STRINGZILLA_FAMILY_SORT)
+#define STRINGZILLA_FAMILY_SORT 1
+#endif
+#if !defined(STRINGZILLA_FAMILY_STRINGS)
+#define STRINGZILLA_FAMILY_STRINGS 1
+#endif
+#if !defined(STRINGZILLA_FAMILY_SUBDOCUMENTS)
+#define STRINGZILLA_FAMILY_SUBDOCUMENTS 1
+#endif
+#if !defined(STRINGZILLA_FAMILY_SUBSTRINGS)
+#define STRINGZILLA_FAMILY_SUBSTRINGS 1
+#endif
+#if !defined(STRINGZILLA_FAMILY_UTF8_GRAPHEMES)
+#define STRINGZILLA_FAMILY_UTF8_GRAPHEMES 1
+#endif
+#if !defined(STRINGZILLA_FAMILY_UTF8_LINEBREAKS)
+#define STRINGZILLA_FAMILY_UTF8_LINEBREAKS 1
+#endif
+#if !defined(STRINGZILLA_FAMILY_UTF8_NORM)
+#define STRINGZILLA_FAMILY_UTF8_NORM 1
+#endif
+#if !defined(STRINGZILLA_FAMILY_UTF8_RUNES)
+#define STRINGZILLA_FAMILY_UTF8_RUNES 1
+#endif
+#if !defined(STRINGZILLA_FAMILY_UTF8_SENTENCES)
+#define STRINGZILLA_FAMILY_UTF8_SENTENCES 1
+#endif
+#if !defined(STRINGZILLA_FAMILY_UTF8_TOKENS)
+#define STRINGZILLA_FAMILY_UTF8_TOKENS 1
+#endif
+#if !defined(STRINGZILLA_FAMILY_UTF8_UNCASED)
+#define STRINGZILLA_FAMILY_UTF8_UNCASED 1
+#endif
+#if !defined(STRINGZILLA_FAMILY_UTF8_UNCASED_FOLD)
+#define STRINGZILLA_FAMILY_UTF8_UNCASED_FOLD 1
+#endif
+#if !defined(STRINGZILLA_FAMILY_UTF8_WORDBREAKS)
+#define STRINGZILLA_FAMILY_UTF8_WORDBREAKS 1
+#endif
+
 /**
  *  @brief A misaligned load can be - trying to fetch eight consecutive bytes from an address that
  *      is not divisible by eight. On x86 enabled by default. On Arm it's not.
@@ -1337,13 +1402,9 @@ typedef enum sz_substrings_overlap_policy_t {
  *      call failed and its outputs hold no result. Positive values are reserved for results
  *      with a caveat.
  *
- *  Statuses fall into four categories, with no interruptions to report. Resources:
- *  @c sz_bad_alloc_k, @c sz_missing_gpu_k, @c sz_device_code_mismatch_k, @c sz_missing_kernel_k
- *  and @c sz_missing_library_k. Input: @c sz_invalid_utf8_k, @c sz_contains_duplicates_k,
- *  @c sz_unexpected_dimensions_k, @c sz_device_memory_mismatch_k, @c sz_authentication_failed_k
- *  and @c sz_invalid_syntax_k. State: @c sz_overflow_risk_k. Defects: @c sz_status_unknown_k. Any
- *  verb that allocates, binds a device or touches a file may also return a Resources status. A
- *  verb's own block lists only what its contract adds.
+ *  Statuses fall into four categories, with no interruptions to report: Resources, Input, State and
+ *  Defects. Any verb that allocates, binds a device or touches a file may also return a Resources
+ *  status. A verb's own block lists only what its contract adds.
  */
 typedef enum sz_status_t {
 
@@ -1386,6 +1447,9 @@ typedef enum sz_status_t {
     /** A pattern, path or document breaking its grammar, or using a construct no automaton runs. */
     sz_invalid_syntax_k = -22,
 
+    /** The build leaves out the kernel's family, through @c STRINGZILLA_FAMILIES. */
+    sz_unsupported_k = -23,
+
     /** A sink-hole status for unknown errors. */
     sz_status_unknown_k = -1,
 } sz_status_t;
@@ -1406,6 +1470,7 @@ STRINGZILLA_CONSTEXPR char const *sz_status_name_(sz_status_t status) {
     case sz_missing_kernel_k: return "no kernel for these capabilities";
     case sz_missing_library_k: return "the StringZilla library is not linked; call a capability's kernel or link it";
     case sz_invalid_syntax_k: return "pattern, path or document breaks its grammar";
+    case sz_unsupported_k: return "the build leaves out this kernel's family";
     case sz_status_unknown_k: return "unknown failure";
     }
     return "an unrecognized status";

@@ -19,6 +19,7 @@ extern "C" {
 #endif
 
 #if STRINGZILLA_TARGET_METAL
+#if STRINGZILLA_FAMILY_UTF8_NORM
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wc23-extensions"
@@ -92,6 +93,7 @@ STRINGZILLA_API sz_status_t sz_utf8_norm_metal(sz_cptr_t source, sz_size_t sourc
     sz_metal_do_(scratch, "release");
     return sz_metal_commit_(&call, sz_success_k);
 }
+#endif // STRINGZILLA_FAMILY_UTF8_NORM
 
 #endif // STRINGZILLA_TARGET_METAL
 

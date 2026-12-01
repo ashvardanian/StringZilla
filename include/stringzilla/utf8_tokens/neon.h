@@ -558,6 +558,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_neon_(  //
 #pragma endregion Forward driver
 
 #if STRINGZILLA_TARGET_NEON
+#if STRINGZILLA_FAMILY_UTF8_TOKENS
 
 STRINGZILLA_API sz_status_t sz_utf8_newlines_neon(                                  //
     sz_cptr_t text, sz_size_t length,                                               //
@@ -590,6 +591,7 @@ STRINGZILLA_API sz_status_t sz_utf8_delimiters_neon(                            
                                          bytes_consumed ? *bytes_consumed : length, match_offsets, match_lengths));
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_TOKENS
 
 #endif // STRINGZILLA_TARGET_NEON
 

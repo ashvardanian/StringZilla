@@ -26,6 +26,7 @@ extern "C" {
 #endif
 
 #if STRINGZILLA_TARGET_CDNA4
+#if STRINGZILLA_FAMILY_LEVENSHTEIN
 
 #pragma region Entry Points
 
@@ -588,6 +589,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_distances_cdna4(sz_levenshtein_engine
     return sz_levenshtein_distances_scoped_rocm_(engine, candidates, distances, distances_stride, bound,
                                                  &sz_levenshtein_entry_points_cdna4_, stream);
 }
+#endif // STRINGZILLA_FAMILY_LEVENSHTEIN
 
 #endif // STRINGZILLA_TARGET_CDNA4
 

@@ -27,6 +27,7 @@ extern "C" {
 /** Bytes one thread folds at the least, which keeps a short text to few tiles. */
 enum { sz_utf8_uncased_fold_thread_bytes_cuda_k = 64 };
 
+#if STRINGZILLA_FAMILY_UTF8_UNCASED_FOLD
 /** @ref sz_utf8_uncased_fold_tile_simt_ over CUDA's warps. */
 static __global__ void __launch_bounds__(sz_utf8_uncased_fold_threads_simt_k)
     sz_utf8_uncased_fold_cuda_kernel_(sz_u8_t const *source, sz_size_t length, sz_size_t tile_bytes, sz_size_t tiles,
@@ -84,6 +85,7 @@ STRINGZILLA_API sz_status_t sz_utf8_uncased_fold_cuda(sz_cptr_t source, sz_size_
                                                       sz_size_t *target_length, sz_stream_t stream) {
     return sz_utf8_uncased_fold_scoped_cuda_(source, source_length, target, target_length, stream);
 }
+#endif // STRINGZILLA_FAMILY_UTF8_UNCASED_FOLD
 
 #endif // STRINGZILLA_TARGET_CUDA
 

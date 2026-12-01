@@ -636,6 +636,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_linebreaks_neon_( //
 #pragma endregion UAX 14 Line Boundaries forward kernel
 
 #if STRINGZILLA_TARGET_NEON
+#if STRINGZILLA_FAMILY_UTF8_LINEBREAKS
 
 /** Forward UAX-14 line-break-opportunity kernel for NEON AArch64. Bit-exact with
  *  @c sz_utf8_linebreaks_serial, @c sz_utf8_linebreaks_haswell, and
@@ -647,6 +648,7 @@ STRINGZILLA_API sz_status_t sz_utf8_linebreaks_neon(sz_cptr_t text, sz_size_t le
     sz_assert_(sz_utf8_segments_consistent_(length, capacity, *count, lengths));
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_LINEBREAKS
 
 #endif // STRINGZILLA_TARGET_NEON
 

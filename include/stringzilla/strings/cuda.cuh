@@ -30,6 +30,7 @@ extern "C" {
 
 #if STRINGZILLA_TARGET_CUDA
 
+#if STRINGZILLA_FAMILY_STRINGS
 /** @ref sz_strings_scan_offsets_simt_ as a CUDA kernel. */
 static __global__ void __launch_bounds__(sz_strings_threads_simt_k)
     sz_strings_scan_offsets_cuda_kernel_(sz_u64_t *offsets, sz_size_t count, sz_size_t const *blocks) {
@@ -130,6 +131,7 @@ static __global__ void __launch_bounds__(sz_strings_threads_simt_k)
                                         sz_size_t target_offset) {
     sz_strings_scan_blocks_simt_(blocks, block_count, offsets, count, target_offset, sz_block_scan_cuda_);
 }
+#endif // STRINGZILLA_FAMILY_STRINGS
 
 /** Whether the device reaches every block a call over @p count strings touches: the tape @p strings
  *  views, @p order, and the blocks a non-null @p tape already holds. */
@@ -164,6 +166,7 @@ STRINGZILLA_INLINE sz_status_t sz_strings_scratch_cuda_(sz_size_t count, sz_u64_
     return sz_fill_cuda_(*scratch + count + 1, sizeof(sz_u64_t), 0xFF, stream);
 }
 
+#if STRINGZILLA_FAMILY_STRINGS
 /** Scans the lengths in @p scratch into offsets and reads back how many strings precede the first
  *  malformed one and the payload they take, synchronizing @p stream once. */
 STRINGZILLA_INLINE sz_status_t sz_strings_measured_cuda_(sz_u64_t *scratch, sz_size_t count, sz_size_t *valid,
@@ -197,6 +200,7 @@ STRINGZILLA_INLINE sz_status_t sz_strings_measured_cuda_(sz_u64_t *scratch, sz_s
     *valid = (sz_size_t)sz_min_of_two(report[0], (sz_u64_t)count), *payload = (sz_size_t)report[1];
     return status;
 }
+#endif // STRINGZILLA_FAMILY_STRINGS
 
 /** Reads offsets <tt>[0]</tt> and <tt>[count]</tt> of the tape @p strings views back, synchronizing @p stream. */
 STRINGZILLA_INLINE sz_status_t sz_strings_bounds_cuda_(sz_strings_view_t const *strings, sz_size_t count,
@@ -227,6 +231,7 @@ STRINGZILLA_INLINE sz_status_t sz_strings_open_cuda_(sz_strings_span_t const *ta
     return sz_fill_cuda_(sz_strings_offsets_block_(tape), sz_strings_offsets_bytes_(tape->layout, 0), 0, stream);
 }
 
+#if STRINGZILLA_FAMILY_STRINGS
 /** Rewrites @p count strings into @p tape through the @p measure and @p write kernels, which take
  *  the strings, their order and count, the escape kind or normal form @p mode points at, and a
  *  scratch block, or names the first string @p measure finds malformed in @p malformed_index. */
@@ -437,6 +442,7 @@ STRINGZILLA_API sz_status_t sz_strings_normalize_cuda(sz_strings_view_t const *s
     sz_device_leave_cuda_(caller);
     return status;
 }
+#endif // STRINGZILLA_FAMILY_STRINGS
 
 #endif // STRINGZILLA_TARGET_CUDA
 

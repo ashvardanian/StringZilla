@@ -649,12 +649,14 @@ STRINGZILLA_INLINE sz_status_t sz_utf8_count_run_icelake_(sz_strings_view_t cons
 
 #if STRINGZILLA_TARGET_ICELAKE
 
+#if STRINGZILLA_FAMILY_UTF8_RUNES
 STRINGZILLA_API sz_status_t sz_utf8_count_icelake(sz_cptr_t text, sz_size_t length, sz_size_t *count,
                                                   sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     *count = sz_utf8_count_icelake_(text, length);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_RUNES
 
 STRINGZILLA_INLINE sz_cptr_t sz_utf8_seek_icelake_(sz_cptr_t text, sz_size_t length, sz_size_t n) {
 
@@ -687,6 +689,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_seek_icelake_(sz_cptr_t text, sz_size_t len
     return sz_utf8_seek_serial_((sz_cptr_t)text_u8, length, n);
 }
 
+#if STRINGZILLA_FAMILY_UTF8_RUNES
 STRINGZILLA_API sz_status_t sz_utf8_count_strings_icelake(sz_strings_view_t const *strings, sz_size_t const *order,
                                                           sz_size_t count, sz_size_t *runes, sz_size_t *malformed_index,
                                                           sz_stream_t stream) {
@@ -717,6 +720,7 @@ STRINGZILLA_API sz_status_t sz_utf8_seek_icelake(sz_cptr_t text, sz_size_t lengt
     *position = sz_utf8_seek_icelake_(text, length, n);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_RUNES
 
 /** Decode one window of @p text into dense UTF-32 @p runes by the uniform "classify → per-lane
  *  well-formed + orphan promotion → compress emitted starts → gather → width-blend → blend U+FFFD"
@@ -968,6 +972,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_decode_icelake_( //
     return cursor;
 }
 
+#if STRINGZILLA_FAMILY_UTF8_RUNES
 STRINGZILLA_API sz_status_t sz_utf8_decode_icelake( //
     sz_cptr_t text, sz_size_t length,               //
     sz_rune_t *runes, sz_size_t runes_capacity,     //
@@ -976,6 +981,7 @@ STRINGZILLA_API sz_status_t sz_utf8_decode_icelake( //
     *bytes_consumed = (sz_size_t)(sz_utf8_decode_icelake_(text, length, runes, runes_capacity, runes_count) - text);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_RUNES
 
 #endif // STRINGZILLA_TARGET_ICELAKE
 

@@ -31,6 +31,7 @@ extern "C" {
 #pragma region relaxed_simd
 
 #if STRINGZILLA_TARGET_V128RELAXED // Kernels only: an empty pragma region would fail under -Werror
+#if STRINGZILLA_FAMILY_UTF8_NORM
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((target("relaxed-simd"))), apply_to = function)
 #endif
@@ -57,6 +58,7 @@ STRINGZILLA_API sz_status_t sz_utf8_find_denormalized_v128relaxed(sz_cptr_t sour
 #if defined(__clang__)
 #pragma clang attribute pop
 #endif
+#endif // STRINGZILLA_FAMILY_UTF8_NORM
 #endif // STRINGZILLA_TARGET_V128RELAXED
 
 #if defined(__cplusplus)

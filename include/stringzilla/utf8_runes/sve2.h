@@ -846,6 +846,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_decode_sve2_( //
 #pragma endregion Codepoint unpack
 
 #if STRINGZILLA_TARGET_SVE2
+#if STRINGZILLA_FAMILY_UTF8_RUNES
 
 STRINGZILLA_API sz_status_t sz_utf8_count_sve2(sz_cptr_t text, sz_size_t length, sz_size_t *count, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
@@ -868,6 +869,7 @@ STRINGZILLA_API sz_status_t sz_utf8_decode_sve2( //
     *bytes_consumed = (sz_size_t)(sz_utf8_decode_sve2_(text, length, runes, runes_capacity, runes_count) - text);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_RUNES
 
 #endif // STRINGZILLA_TARGET_SVE2
 

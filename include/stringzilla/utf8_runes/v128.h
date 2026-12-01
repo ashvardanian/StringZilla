@@ -721,6 +721,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_decode_v128_( //
 #pragma endregion Vectorized rune decode
 
 #if STRINGZILLA_TARGET_V128
+#if STRINGZILLA_FAMILY_UTF8_RUNES
 
 STRINGZILLA_API sz_status_t sz_utf8_count_v128(sz_cptr_t text, sz_size_t length, sz_size_t *count, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
@@ -743,6 +744,7 @@ STRINGZILLA_API sz_status_t sz_utf8_decode_v128( //
     *bytes_consumed = (sz_size_t)(sz_utf8_decode_v128_(text, length, runes, runes_capacity, runes_count) - text);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_RUNES
 
 #endif // STRINGZILLA_TARGET_V128
 

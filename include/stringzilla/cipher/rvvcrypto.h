@@ -163,12 +163,14 @@ STRINGZILLA_INLINE void sz_aes256_key_init_rvvcrypto_(sz_aes256_key_t *key, sz_u
 
 #if STRINGZILLA_TARGET_RVVCRYPTO
 
+#if STRINGZILLA_FAMILY_CIPHER
 STRINGZILLA_API sz_status_t sz_aes256_key_init_rvvcrypto(sz_aes256_key_t *key, sz_u8_t const secret[sz_at_least_(32)],
                                                          sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     sz_aes256_key_init_rvvcrypto_(key, secret);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_CIPHER
 
 #pragma endregion Key Schedule
 
@@ -359,6 +361,7 @@ STRINGZILLA_INLINE vuint32m1_t sz_ghash_multiply_rvvcrypto_(vuint32m1_t accumula
     return __riscv_vgmul_vv_u32m1(accumulator_u32m1, subkey_u32m1, 4);
 }
 
+#if STRINGZILLA_FAMILY_CIPHER
 STRINGZILLA_API sz_status_t sz_aes256_gcm_key_init_rvvcrypto(sz_aes256_gcm_key_t *key,
                                                              sz_u8_t const secret[sz_at_least_(32)],
                                                              sz_stream_t stream) {
@@ -378,11 +381,13 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_key_init_rvvcrypto(sz_aes256_gcm_key_t
     }
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_CIPHER
 
 #pragma endregion Galois Hashing
 
 #pragma region Counter Mode
 
+#if STRINGZILLA_FAMILY_CIPHER
 STRINGZILLA_API sz_status_t sz_aes256_ctr_xor_rvvcrypto(sz_aes256_key_t const *key,
                                                         sz_u8_t const nonce[sz_at_least_(12)], sz_u64_t byte_offset,
                                                         sz_cptr_t text, sz_size_t length, sz_ptr_t target,
@@ -438,6 +443,7 @@ STRINGZILLA_API sz_status_t sz_aes256_ctr_xor_rvvcrypto(sz_aes256_key_t const *k
     }
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_CIPHER
 
 #pragma endregion Counter Mode
 
@@ -674,6 +680,7 @@ STRINGZILLA_INLINE void sz_aes256_gcm_digest_rvvcrypto_(sz_aes256_gcm_state_t co
     sz_aes256_block_store_rvvcrypto_(tag, accumulator_u32m1);
 }
 
+#if STRINGZILLA_FAMILY_CIPHER
 STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_init_rvvcrypto(sz_aes256_gcm_encryptor_t *encryptor,
                                                                    sz_aes256_gcm_key_t const *key,
                                                                    sz_u8_t const nonce[sz_at_least_(12)],
@@ -731,6 +738,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_decryptor_update_unverified_rvvcrypto(
     sz_aes256_gcm_transform_rvvcrypto_(&decryptor->state, text, length, target, sz_aes256_gcm_decrypting_k);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_CIPHER
 
 STRINGZILLA_INLINE sz_status_t sz_aes256_gcm_decryptor_verify_rvvcrypto_(sz_aes256_gcm_decryptor_t const *decryptor,
                                                                          sz_u8_t const tag[sz_at_least_(16)]) {
@@ -739,17 +747,20 @@ STRINGZILLA_INLINE sz_status_t sz_aes256_gcm_decryptor_verify_rvvcrypto_(sz_aes2
     return sz_aes256_tag_equal_rvvcrypto_(expected, tag) == sz_true_k ? sz_success_k : sz_authentication_failed_k;
 }
 
+#if STRINGZILLA_FAMILY_CIPHER
 STRINGZILLA_API sz_status_t sz_aes256_gcm_decryptor_verify_rvvcrypto(sz_aes256_gcm_decryptor_t const *decryptor,
                                                                      sz_u8_t const tag[sz_at_least_(16)],
                                                                      sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     return sz_aes256_gcm_decryptor_verify_rvvcrypto_(decryptor, tag);
 }
+#endif // STRINGZILLA_FAMILY_CIPHER
 
 #pragma endregion Streaming Interface
 
 #pragma region One Shot Interface
 
+#if STRINGZILLA_FAMILY_CIPHER
 STRINGZILLA_API sz_status_t sz_aes256_gcm_encrypt_rvvcrypto(sz_aes256_gcm_key_t const *key,
                                                             sz_u8_t const nonce[sz_at_least_(12)], sz_cptr_t associated,
                                                             sz_size_t associated_length, sz_cptr_t text,
@@ -781,6 +792,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_decrypt_rvvcrypto(sz_aes256_gcm_key_t 
 
     return sz_aes256_gcm_decrypt_finish_(verdict, target, length);
 }
+#endif // STRINGZILLA_FAMILY_CIPHER
 
 #pragma endregion One Shot Interface
 

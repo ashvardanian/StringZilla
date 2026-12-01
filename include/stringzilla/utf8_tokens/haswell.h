@@ -538,6 +538,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_haswell_( //
 #pragma endregion Enumerate delimiters
 
 #if STRINGZILLA_TARGET_HASWELL
+#if STRINGZILLA_FAMILY_UTF8_TOKENS
 
 STRINGZILLA_API sz_status_t sz_utf8_newlines_haswell(                               //
     sz_cptr_t text, sz_size_t length,                                               //
@@ -570,6 +571,7 @@ STRINGZILLA_API sz_status_t sz_utf8_delimiters_haswell(                         
                                          bytes_consumed ? *bytes_consumed : length, match_offsets, match_lengths));
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_TOKENS
 
 #endif // STRINGZILLA_TARGET_HASWELL
 

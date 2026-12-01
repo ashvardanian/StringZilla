@@ -1313,6 +1313,7 @@ public final class StringZilla {
                 case -19 -> "sz_authentication_failed_k";
                 case -20 -> "sz_missing_kernel_k";
                 case -21 -> "sz_missing_library_k";
+                case -23 -> "sz_unsupported_k";
                 default -> "sz_status_unknown_k";
             };
         }

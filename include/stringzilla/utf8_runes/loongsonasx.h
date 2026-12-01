@@ -537,6 +537,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_decode_loongsonasx_( //
 
 #if STRINGZILLA_TARGET_LOONGSONASX
 
+#if STRINGZILLA_FAMILY_UTF8_RUNES
 STRINGZILLA_API sz_status_t sz_utf8_decode_loongsonasx( //
     sz_cptr_t text, sz_size_t length,                   //
     sz_rune_t *runes, sz_size_t runes_capacity,         //
@@ -545,6 +546,7 @@ STRINGZILLA_API sz_status_t sz_utf8_decode_loongsonasx( //
     *bytes_consumed = (sz_size_t)(sz_utf8_decode_loongsonasx_(text, length, runes, runes_capacity, runes_count) - text);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_RUNES
 
 /*  Multistep newline / whitespace iteration (LoongArch LASX).
  *
@@ -613,12 +615,14 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_count_loongsonasx_(sz_cptr_t text, sz_size_
     return char_count;
 }
 
+#if STRINGZILLA_FAMILY_UTF8_RUNES
 STRINGZILLA_API sz_status_t sz_utf8_count_loongsonasx(sz_cptr_t text, sz_size_t length, sz_size_t *count,
                                                       sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     *count = sz_utf8_count_loongsonasx_(text, length);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_RUNES
 
 /** Same block logic as @c sz_utf8_count_loongsonasx_, but locating the Nth start byte. LASX has no
  *  @c PDEP, so @c sz_u32_nth_set_bit finds the Nth set bit of the start-byte bitmask. */
@@ -654,12 +658,14 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_seek_loongsonasx_(sz_cptr_t text, sz_size_t
     return sz_utf8_seek_serial_((sz_cptr_t)text_u8, length, n);
 }
 
+#if STRINGZILLA_FAMILY_UTF8_RUNES
 STRINGZILLA_API sz_status_t sz_utf8_seek_loongsonasx(sz_cptr_t text, sz_size_t length, sz_size_t n, sz_cptr_t *position,
                                                      sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     *position = sz_utf8_seek_loongsonasx_(text, length, n);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_RUNES
 
 /*  The 64-byte windowed substrate the UAX-29 Word_Break kernel builds on (see
  *  @ref utf8_wordbreaks/loongsonasx.h). LASX is 256-bit, so a 64-byte window lives as two

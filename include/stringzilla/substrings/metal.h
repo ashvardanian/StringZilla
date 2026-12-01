@@ -37,6 +37,7 @@ extern "C" {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wc23-extensions"
 
+#if STRINGZILLA_FAMILY_SUBSTRINGS
 /** The MSL source of the substrings kernels, compiled once per device behind the shared prelude. */
 static char const sz_substrings_source_metal_[] = {
 #embed "stringzilla/utf8_uncased_fold/tables.h"
@@ -45,6 +46,7 @@ static char const sz_substrings_source_metal_[] = {
     ,
 #embed "stringzilla/substrings/metal.metal"
     , 0};
+#endif // STRINGZILLA_FAMILY_SUBSTRINGS
 #pragma clang diagnostic pop
 
 /** Threads every threadgroup runs, as in the kernels. */
@@ -187,6 +189,7 @@ STRINGZILLA_INLINE sz_metal_size_t sz_substrings_groups_metal_(sz_size_t items) 
     return grid;
 }
 
+#if STRINGZILLA_FAMILY_SUBSTRINGS
 /** Encodes kernel @p name over @p groups of the tier's width, with the round's @p buffers. */
 STRINGZILLA_INLINE sz_status_t sz_substrings_encode_metal_(sz_metal_call_t *call, sz_metal_bound_t const *buffers,
                                                            char const *name,
@@ -241,6 +244,7 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_scan_metal_(sz_metal_call_t *call, 
                                              tile_groups);
     return status;
 }
+#endif // STRINGZILLA_FAMILY_SUBSTRINGS
 
 /** Binds what every verb reads, the engine's two blocks and the haystacks' tape, the first thing
  *  every verb checks. */
@@ -276,6 +280,7 @@ STRINGZILLA_INLINE void sz_substrings_arguments_metal_(sz_substrings_engine_t co
     arguments->haystacks_count = haystacks->count, arguments->haystacks_layout = (sz_u64_t)haystacks->layout;
 }
 
+#if STRINGZILLA_FAMILY_SUBSTRINGS
 /**
  *  @brief Walks every chunk once and settles the cover, leaving @p arguments holding what the
  *      verbs' own dispatches read, all in the open @p call. @p arguments comes from
@@ -624,6 +629,7 @@ STRINGZILLA_API sz_status_t sz_substrings_bm25_scores_metal(sz_substrings_engine
         status = sz_substrings_encode_metal_(&call, buffers, "sz_substrings_bm25_metal_kernel_", &arguments, groups);
     return sz_metal_commit_(&call, status);
 }
+#endif // STRINGZILLA_FAMILY_SUBSTRINGS
 
 #pragma endregion Metal
 

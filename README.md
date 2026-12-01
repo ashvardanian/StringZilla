@@ -747,6 +747,9 @@ A monoversioned build names one machine: one CPU and at most one GPU architectur
 It compiles the best capability for that machine and folds every dispatch row to it, so link-time optimization drops every other kernel.
 On any other machine a call answers `sz_missing_kernel_k`, never a crash and never a slower kernel in silence.
 Sibling GPU capabilities form no chain, so with `STRINGZILLA_MULTIVERSIONED=OFF` a configure listing two CUDA or two ROCm architectures fails.
+`STRINGZILLA_FAMILIES` lists the kernel families to compile, every one by default, and the `features_empty`, `features_minimal` and `features_full` presets name common lists.
+A dispatch point or finder of a left-out family answers `sz_unsupported_k`, -23, and Cargo builds compile every family.
+The Rust SDK needs every family, a prebuilt archive passed through `STRINGZILLA_LIBRARY_DIR` included.
 
 ## Contributing
 

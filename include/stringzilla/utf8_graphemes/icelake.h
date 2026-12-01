@@ -498,6 +498,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_graphemes_icelake_( //
 }
 
 #if STRINGZILLA_TARGET_ICELAKE
+#if STRINGZILLA_FAMILY_UTF8_GRAPHEMES
 
 STRINGZILLA_API sz_status_t sz_utf8_graphemes_icelake(sz_cptr_t text, sz_size_t length, sz_size_t *lengths,
                                                       sz_size_t capacity, sz_size_t *count, sz_stream_t stream) {
@@ -508,6 +509,7 @@ STRINGZILLA_API sz_status_t sz_utf8_graphemes_icelake(sz_cptr_t text, sz_size_t 
 }
 
 #pragma endregion Grapheme forward driver
+#endif // STRINGZILLA_FAMILY_UTF8_GRAPHEMES
 
 #endif // STRINGZILLA_TARGET_ICELAKE
 

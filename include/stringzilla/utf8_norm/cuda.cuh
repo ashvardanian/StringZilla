@@ -28,6 +28,7 @@ extern "C" {
  *  itself and refilled by every call before its kernel runs. */
 #pragma region Device Tables
 
+#if STRINGZILLA_FAMILY_UTF8_NORM
 static __device__ sz_u16_t sz_utf8_norm_stage1_cuda_[sizeof(sz_utf8_norm_stage1_) / sizeof(sz_u16_t)];
 static __device__ sz_u16_t sz_utf8_norm_stage2_cuda_[sizeof(sz_utf8_norm_stage2_) / sizeof(sz_u16_t)];
 static __device__ sz_u16_t sz_utf8_norm_stage3_cuda_[sizeof(sz_utf8_norm_stage3_) / sizeof(sz_u16_t)];
@@ -50,12 +51,14 @@ static __device__ sz_utf8_norm_tables_simt_t const sz_utf8_norm_tables_cuda_ = {
     sz_utf8_norm_pool_astral_cuda_,   sz_utf8_norm_compose_starters_cuda_, sz_utf8_norm_compose_partner_cuda_,
     sz_utf8_norm_compose_value_cuda_,
 };
+#endif // STRINGZILLA_FAMILY_UTF8_NORM
 
 #pragma endregion Device Tables
 
 /** Bytes one thread normalizes at the least, which keeps a short text to few tiles. */
 enum { sz_utf8_norm_thread_bytes_cuda_k = 64 };
 
+#if STRINGZILLA_FAMILY_UTF8_NORM
 /** @ref sz_utf8_norm_tile_simt_ over CUDA's warps. */
 static __global__ void __launch_bounds__(sz_utf8_norm_threads_simt_k)
     sz_utf8_norm_cuda_kernel_(sz_u8_t const *text, sz_size_t length, sz_normal_form_t form, sz_size_t tile_bytes,
@@ -151,6 +154,7 @@ STRINGZILLA_API sz_status_t sz_utf8_norm_cuda(sz_cptr_t source, sz_size_t source
                                               sz_ptr_t target, sz_size_t *target_length, sz_stream_t stream) {
     return sz_utf8_norm_scoped_cuda_(source, source_length, form, target, target_length, stream);
 }
+#endif // STRINGZILLA_FAMILY_UTF8_NORM
 
 #endif // STRINGZILLA_TARGET_CUDA
 

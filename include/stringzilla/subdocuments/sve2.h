@@ -88,6 +88,7 @@ STRINGZILLA_INLINE sz_subdocuments_block_t sz_subdocuments_classify_sve2_(sz_u8_
 }
 
 #if STRINGZILLA_TARGET_SVE2
+#if STRINGZILLA_FAMILY_SUBDOCUMENTS
 
 STRINGZILLA_API sz_status_t sz_subdocuments_engine_init_sve2(
     sz_subdocuments_engine_t *engine, sz_strings_view_t const *paths, sz_subdocuments_format_t format,
@@ -122,6 +123,7 @@ STRINGZILLA_API sz_status_t sz_subdocuments_find_sve2(sz_subdocuments_engine_t *
                                       &sz_find_byte_sve_, documents, matches, matches_capacity, matches_offsets,
                                       malformed_index);
 }
+#endif // STRINGZILLA_FAMILY_SUBDOCUMENTS
 
 #endif // STRINGZILLA_TARGET_SVE2
 

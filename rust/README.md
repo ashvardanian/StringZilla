@@ -26,6 +26,7 @@ stringzilla = "6.0.0-rc.1"
 
 The crate ships the C sources, and its `build.rs` builds them into `stringzilla_static` through CMake, so no system StringZilla install is required, but CMake and a C and C++ compiler are.
 `STRINGZILLA_LIBRARY_DIR` names a directory holding a `stringzilla_static` CMake already built, like a parent project's build tree, and skips that build.
+That build must keep every family, as the SDK reads a left-out family's empty output as no match.
 
 ### Feature Flags
 

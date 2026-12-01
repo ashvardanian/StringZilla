@@ -27,6 +27,7 @@ extern "C" {
 #endif
 
 #if STRINGZILLA_TARGET_CDNA4
+#if STRINGZILLA_FAMILY_SUBDOCUMENTS
 
 /*  The shared passes, each over its body in <tt>subdocuments/kernels.cuh</tt>. */
 #pragma region Entry Points
@@ -253,6 +254,7 @@ STRINGZILLA_API sz_status_t sz_subdocuments_find_cdna4(sz_subdocuments_engine_t 
     sz_device_leave_rocm_(caller);
     return status;
 }
+#endif // STRINGZILLA_FAMILY_SUBDOCUMENTS
 
 #endif // STRINGZILLA_TARGET_CDNA4
 

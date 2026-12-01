@@ -21,6 +21,7 @@ extern "C" {
 #endif
 
 #if STRINGZILLA_TARGET_POWERVSX // Kernels only: an empty pragma region would fail under -Werror
+#if STRINGZILLA_FAMILY_UTF8_UNCASED
 /*  This ISA has no dedicated uncased UTF-8 kernels yet; it delegates to the serial
  *  scaffolding so the per-backend symbol set stays uniform across all targets. */
 #if defined(__clang__)
@@ -59,6 +60,7 @@ STRINGZILLA_API sz_status_t sz_utf8_uncased_order_powervsx(sz_cptr_t a, sz_size_
 #elif defined(__GNUC__)
 #pragma GCC pop_options
 #endif
+#endif // STRINGZILLA_FAMILY_UTF8_UNCASED
 #endif // STRINGZILLA_TARGET_POWERVSX
 
 #if defined(__cplusplus)

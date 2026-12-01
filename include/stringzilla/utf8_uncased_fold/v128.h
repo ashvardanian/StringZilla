@@ -539,6 +539,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_uncased_fold_v128_(sz_cptr_t source, sz_siz
 }
 
 #if STRINGZILLA_TARGET_V128
+#if STRINGZILLA_FAMILY_UTF8_UNCASED_FOLD
 
 STRINGZILLA_API sz_status_t sz_utf8_uncased_fold_v128(sz_cptr_t source, sz_size_t source_length, sz_ptr_t target,
                                                       sz_size_t *target_length, sz_stream_t stream) {
@@ -546,6 +547,7 @@ STRINGZILLA_API sz_status_t sz_utf8_uncased_fold_v128(sz_cptr_t source, sz_size_
     *target_length = sz_utf8_uncased_fold_v128_(source, source_length, target);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_UNCASED_FOLD
 
 #endif // STRINGZILLA_TARGET_V128
 

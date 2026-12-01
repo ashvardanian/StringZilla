@@ -89,6 +89,7 @@ STRINGZILLA_INLINE sz_u64_t sz_hash_upto16_sve2aes_(sz_cptr_t text, sz_size_t le
  *  SVE2 comes with optional AES extensions, but they yield no performance improvement at all, even
  *  for wider registers, because of the added cost and complexity of dealing with predicates. */
 #if STRINGZILLA_TARGET_SVE2AES
+#if STRINGZILLA_FAMILY_HASH
 
 STRINGZILLA_API sz_status_t sz_hash_state_init_sve2aes(sz_hash_state_t *state, sz_u64_t seed, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
@@ -123,6 +124,7 @@ STRINGZILLA_API sz_status_t sz_fill_random_sve2aes(sz_ptr_t target, sz_size_t le
     sz_fill_random_neonaes_(target, length, nonce);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 #endif // STRINGZILLA_TARGET_SVE2AES
 

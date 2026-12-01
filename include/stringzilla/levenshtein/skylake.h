@@ -607,6 +607,7 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_distances_skylake_(sz_levenshtein_
 }
 
 #if STRINGZILLA_TARGET_SKYLAKE
+#if STRINGZILLA_FAMILY_LEVENSHTEIN
 
 STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_skylake(sz_levenshtein_engine_t *engine,
                                                                sz_strings_view_t const *queries,
@@ -624,6 +625,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_distances_skylake(sz_levenshtein_engi
     return sz_levenshtein_distances_skylake_(engine, candidates, symbol_counts, order, bound, distances,
                                              distances_stride, sz_utf8_decode_haswell_);
 }
+#endif // STRINGZILLA_FAMILY_LEVENSHTEIN
 
 #endif // STRINGZILLA_TARGET_SKYLAKE
 

@@ -118,6 +118,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_newlines_icelake_( //
 
 #if STRINGZILLA_TARGET_ICELAKE
 
+#if STRINGZILLA_FAMILY_UTF8_TOKENS
 STRINGZILLA_API sz_status_t sz_utf8_newlines_icelake(                               //
     sz_cptr_t text, sz_size_t length,                                               //
     sz_size_t *match_offsets, sz_size_t *match_lengths, sz_size_t matches_capacity, //
@@ -127,6 +128,7 @@ STRINGZILLA_API sz_status_t sz_utf8_newlines_icelake(                           
                                                bytes_consumed);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_TOKENS
 
 STRINGZILLA_INLINE sz_size_t sz_utf8_whitespaces_icelake_( //
     sz_cptr_t text, sz_size_t length,                      //
@@ -219,6 +221,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_whitespaces_icelake_( //
     return count;
 }
 
+#if STRINGZILLA_FAMILY_UTF8_TOKENS
 STRINGZILLA_API sz_status_t sz_utf8_whitespaces_icelake(                            //
     sz_cptr_t text, sz_size_t length,                                               //
     sz_size_t *match_offsets, sz_size_t *match_lengths, sz_size_t matches_capacity, //
@@ -228,6 +231,7 @@ STRINGZILLA_API sz_status_t sz_utf8_whitespaces_icelake(                        
                                                   bytes_consumed);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_TOKENS
 
 #pragma region Membership
 
@@ -498,6 +502,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_icelake_( //
     return count;
 }
 
+#if STRINGZILLA_FAMILY_UTF8_TOKENS
 STRINGZILLA_API sz_status_t sz_utf8_delimiters_icelake(                             //
     sz_cptr_t text, sz_size_t length,                                               //
     sz_size_t *match_offsets, sz_size_t *match_lengths, sz_size_t matches_capacity, //
@@ -509,6 +514,7 @@ STRINGZILLA_API sz_status_t sz_utf8_delimiters_icelake(                         
                                          bytes_consumed ? *bytes_consumed : length, match_offsets, match_lengths));
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_TOKENS
 
 #pragma endregion Forward driver
 

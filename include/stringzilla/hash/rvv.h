@@ -474,6 +474,7 @@ STRINGZILLA_INLINE sz_u64_t sz_hash_state_digest_rvv_(sz_hash_state_t const *pac
 #pragma endregion RVV Hash Drivers
 
 #if STRINGZILLA_TARGET_RVV
+#if STRINGZILLA_FAMILY_HASH
 
 STRINGZILLA_API sz_status_t sz_bytesum_rvv(sz_cptr_t text, sz_size_t length, sz_u64_t *checksum, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
@@ -584,6 +585,7 @@ STRINGZILLA_API sz_status_t sz_sha256_state_digest_rvv(sz_sha256_state_t const *
     sz_sha256_state_digest_serial_(state_ptr, digest);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 #endif // STRINGZILLA_TARGET_RVV
 

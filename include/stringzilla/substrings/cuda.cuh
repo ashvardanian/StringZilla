@@ -1156,6 +1156,7 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_bm25_scores_scoped_cuda_(
 #pragma endregion Backends
 
 #if STRINGZILLA_TARGET_CUDA
+#if STRINGZILLA_FAMILY_SUBSTRINGS
 
 /** Scans values in place, as @ref sz_substrings_scan_tile_simt_ does, over CUDA's warps. */
 static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
@@ -1465,6 +1466,7 @@ STRINGZILLA_API sz_status_t sz_substrings_bm25_scores_cuda(sz_substrings_engine_
                                                   scores, scores_stride, STRINGZILLA_NULL,
                                                   &sz_substrings_entry_points_cuda_, stream);
 }
+#endif // STRINGZILLA_FAMILY_SUBSTRINGS
 
 #endif // STRINGZILLA_TARGET_CUDA
 

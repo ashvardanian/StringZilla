@@ -17,7 +17,8 @@ static sz_capability_kernels_t const *sz_utf8_count_capabilities(void) {
                    sz_cap_v128_k * STRINGZILLA_TARGET_V128 | sz_cap_v128relaxed_k * STRINGZILLA_TARGET_V128RELAXED |
                    sz_cap_loongsonasx_k * STRINGZILLA_TARGET_LOONGSONASX |
                    sz_cap_powervsx_k * STRINGZILLA_TARGET_POWERVSX) *
-                  !STRINGZILLA_MULTIVERSIONED
+                      !STRINGZILLA_MULTIVERSIONED |
+                  sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_UTF8_RUNES
     };
     static sz_kernel_punned_t const cpu[] = {
         STRINGZILLA_NULL,
@@ -61,14 +62,15 @@ static sz_capability_kernels_t const *sz_utf8_count_capabilities(void) {
         {0, sz_no_kernels_},
         {0, sz_no_kernels_},
     };
-    return lists;
+    return STRINGZILLA_FAMILY_UTF8_RUNES ? lists : sz_left_out_kernels_;
 }
 
 static sz_capability_kernels_t const *sz_utf8_count_strings_capabilities(void) {
     enum {
         above_k = (sz_cap_serial_k | sz_cap_haswell_k * STRINGZILLA_TARGET_HASWELL |
                    sz_cap_icelake_k * STRINGZILLA_TARGET_ICELAKE | sz_cap_neon_k * STRINGZILLA_TARGET_NEON) *
-        !STRINGZILLA_MULTIVERSIONED
+                      !STRINGZILLA_MULTIVERSIONED |
+                  sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_UTF8_RUNES
     };
     static sz_kernel_punned_t const cpu[] = {
         STRINGZILLA_NULL,
@@ -91,7 +93,7 @@ static sz_capability_kernels_t const *sz_utf8_count_strings_capabilities(void) {
         {0, sz_no_kernels_},
         {0, sz_no_kernels_},
     };
-    return lists;
+    return STRINGZILLA_FAMILY_UTF8_RUNES ? lists : sz_left_out_kernels_;
 }
 
 static sz_capability_kernels_t const *sz_utf8_seek_capabilities(void) {
@@ -102,7 +104,8 @@ static sz_capability_kernels_t const *sz_utf8_seek_capabilities(void) {
                    sz_cap_v128_k * STRINGZILLA_TARGET_V128 | sz_cap_v128relaxed_k * STRINGZILLA_TARGET_V128RELAXED |
                    sz_cap_loongsonasx_k * STRINGZILLA_TARGET_LOONGSONASX |
                    sz_cap_powervsx_k * STRINGZILLA_TARGET_POWERVSX) *
-                  !STRINGZILLA_MULTIVERSIONED
+                      !STRINGZILLA_MULTIVERSIONED |
+                  sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_UTF8_RUNES
     };
     static sz_kernel_punned_t const cpu[] = {
         STRINGZILLA_NULL,
@@ -146,7 +149,7 @@ static sz_capability_kernels_t const *sz_utf8_seek_capabilities(void) {
         {0, sz_no_kernels_},
         {0, sz_no_kernels_},
     };
-    return lists;
+    return STRINGZILLA_FAMILY_UTF8_RUNES ? lists : sz_left_out_kernels_;
 }
 
 static sz_capability_kernels_t const *sz_utf8_decode_capabilities(void) {
@@ -156,7 +159,8 @@ static sz_capability_kernels_t const *sz_utf8_decode_capabilities(void) {
                    sz_cap_sve2_k * STRINGZILLA_TARGET_SVE2 | sz_cap_rvv_k * STRINGZILLA_TARGET_RVV |
                    sz_cap_v128_k * STRINGZILLA_TARGET_V128 | sz_cap_loongsonasx_k * STRINGZILLA_TARGET_LOONGSONASX |
                    sz_cap_powervsx_k * STRINGZILLA_TARGET_POWERVSX) *
-                  !STRINGZILLA_MULTIVERSIONED
+                      !STRINGZILLA_MULTIVERSIONED |
+                  sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_UTF8_RUNES
     };
     static sz_kernel_punned_t const cpu[] = {
         STRINGZILLA_NULL,
@@ -197,29 +201,29 @@ static sz_capability_kernels_t const *sz_utf8_decode_capabilities(void) {
         {0, sz_no_kernels_},
         {0, sz_no_kernels_},
     };
-    return lists;
+    return STRINGZILLA_FAMILY_UTF8_RUNES ? lists : sz_left_out_kernels_;
 }
 
 STRINGZILLA_API sz_status_t sz_utf8_count_best(sz_cptr_t text, sz_size_t length, sz_size_t *count,
                                                sz_capability_t capabilities, sz_stream_t stream) {
-    sz_kernel_utf8_count_t const kernel = (sz_kernel_utf8_count_t)sz_kernel_pick_(capabilities,
-                                                                                  sz_utf8_count_capabilities());
-    return kernel ? kernel(text, length, count, stream) : sz_missing_kernel_k;
+    sz_capability_kernels_t const *lists = sz_utf8_count_capabilities();
+    sz_kernel_utf8_count_t const kernel = (sz_kernel_utf8_count_t)sz_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(text, length, count, stream) : sz_kernel_miss_(lists);
 }
 
 STRINGZILLA_API sz_status_t sz_utf8_count_strings_best(sz_strings_view_t const *strings, sz_size_t const *order,
                                                        sz_size_t count, sz_size_t *runes, sz_size_t *malformed_index,
                                                        sz_capability_t capabilities, sz_stream_t stream) {
-    sz_kernel_utf8_count_strings_t const kernel = (sz_kernel_utf8_count_strings_t)sz_kernel_pick_(
-        capabilities, sz_utf8_count_strings_capabilities());
-    return kernel ? kernel(strings, order, count, runes, malformed_index, stream) : sz_missing_kernel_k;
+    sz_capability_kernels_t const *lists = sz_utf8_count_strings_capabilities();
+    sz_kernel_utf8_count_strings_t const kernel = (sz_kernel_utf8_count_strings_t)sz_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(strings, order, count, runes, malformed_index, stream) : sz_kernel_miss_(lists);
 }
 
 STRINGZILLA_API sz_status_t sz_utf8_seek_best(sz_cptr_t text, sz_size_t length, sz_size_t n, sz_cptr_t *position,
                                               sz_capability_t capabilities, sz_stream_t stream) {
-    sz_kernel_utf8_seek_t const kernel = (sz_kernel_utf8_seek_t)sz_kernel_pick_(capabilities,
-                                                                                sz_utf8_seek_capabilities());
-    return kernel ? kernel(text, length, n, position, stream) : sz_missing_kernel_k;
+    sz_capability_kernels_t const *lists = sz_utf8_seek_capabilities();
+    sz_kernel_utf8_seek_t const kernel = (sz_kernel_utf8_seek_t)sz_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(text, length, n, position, stream) : sz_kernel_miss_(lists);
 }
 
 STRINGZILLA_API sz_status_t sz_utf8_decode_best(       //
@@ -227,10 +231,10 @@ STRINGZILLA_API sz_status_t sz_utf8_decode_best(       //
     sz_rune_t *runes, sz_size_t runes_capacity,        //
     sz_size_t *runes_count, sz_size_t *bytes_consumed, //
     sz_capability_t capabilities, sz_stream_t stream) {
-    sz_kernel_utf8_decode_t const kernel = (sz_kernel_utf8_decode_t)sz_kernel_pick_(capabilities,
-                                                                                    sz_utf8_decode_capabilities());
+    sz_capability_kernels_t const *lists = sz_utf8_decode_capabilities();
+    sz_kernel_utf8_decode_t const kernel = (sz_kernel_utf8_decode_t)sz_kernel_pick_(capabilities, lists);
     return kernel ? kernel(text, length, runes, runes_capacity, runes_count, bytes_consumed, stream)
-                  : sz_missing_kernel_k;
+                  : sz_kernel_miss_(lists);
 }
 
 STRINGZILLA_API sz_status_t sz_utf8_runes_find_kernel(sz_kernel_kind_t kind, sz_capability_t capabilities,
@@ -245,5 +249,5 @@ STRINGZILLA_API sz_status_t sz_utf8_runes_find_kernel(sz_kernel_kind_t kind, sz_
     }
     *kernel = lists ? sz_kernel_pick_(capabilities, lists) : (sz_kernel_punned_t)STRINGZILLA_NULL;
     *capability = *kernel ? sz_capability_pick_(capabilities, lists) : 0;
-    return *kernel ? sz_success_k : sz_missing_kernel_k;
+    return *kernel ? sz_success_k : lists ? sz_kernel_miss_(lists) : sz_missing_kernel_k;
 }

@@ -68,6 +68,7 @@ STRINGZILLA_INLINE int sz_u64x4_contains_collisions_haswell_(__m256i values_u64x
 }
 
 #if STRINGZILLA_TARGET_ICELAKE
+#if STRINGZILLA_FAMILY_INTERSECT
 
 STRINGZILLA_API sz_status_t sz_intersect_icelake(                                    //
     sz_strings_view_t const *first_strings, sz_strings_view_t const *second_strings, //
@@ -460,6 +461,7 @@ STRINGZILLA_API sz_status_t sz_intersect_icelake(                               
     *intersection_count_ptr = intersection_count;
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_INTERSECT
 
 #endif // STRINGZILLA_TARGET_ICELAKE
 

@@ -523,6 +523,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_wordbreaks_v128_( //
 #pragma endregion UAX 29 Word Boundaries forward kernel
 
 #if STRINGZILLA_TARGET_V128
+#if STRINGZILLA_FAMILY_UTF8_WORDBREAKS
 
 STRINGZILLA_API sz_status_t sz_utf8_wordbreaks_v128(sz_cptr_t text, sz_size_t length, sz_size_t *lengths,
                                                     sz_size_t capacity, sz_size_t *count, sz_stream_t stream) {
@@ -531,6 +532,7 @@ STRINGZILLA_API sz_status_t sz_utf8_wordbreaks_v128(sz_cptr_t text, sz_size_t le
     sz_assert_(sz_utf8_segments_consistent_(length, capacity, *count, lengths));
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_WORDBREAKS
 
 #endif // STRINGZILLA_TARGET_V128
 

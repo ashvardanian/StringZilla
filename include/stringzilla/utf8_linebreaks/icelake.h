@@ -684,6 +684,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_linebreaks_icelake_( //
 }
 
 #if STRINGZILLA_TARGET_ICELAKE
+#if STRINGZILLA_FAMILY_UTF8_LINEBREAKS
 
 /**
  *  @brief Forward UAX-14 line-break-opportunity kernel for Ice Lake AVX-512.
@@ -705,6 +706,7 @@ STRINGZILLA_API sz_status_t sz_utf8_linebreaks_icelake(sz_cptr_t text, sz_size_t
 #pragma endregion Forward driver
 
 #pragma endregion UAX 14 Line Boundaries forward kernel
+#endif // STRINGZILLA_FAMILY_UTF8_LINEBREAKS
 
 #endif // STRINGZILLA_TARGET_ICELAKE
 

@@ -204,6 +204,7 @@ STRINGZILLA_INLINE void sz_sha256_process_block_goldmont_(
 
 #if STRINGZILLA_TARGET_GOLDMONT
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_sha256_state_init_goldmont(sz_sha256_state_t *state_ptr, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     // Vectorize the load/store of 8x u32s using 2x 128-bit SSE loads
@@ -213,6 +214,7 @@ STRINGZILLA_API sz_status_t sz_sha256_state_init_goldmont(sz_sha256_state_t *sta
     state_ptr->block_length = 0, state_ptr->total_length = 0;
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 STRINGZILLA_INLINE void sz_sha256_state_update_goldmont_(sz_sha256_state_t *state_ptr, sz_cptr_t data,
                                                          sz_size_t length) {
@@ -265,12 +267,14 @@ STRINGZILLA_INLINE void sz_sha256_state_update_goldmont_(sz_sha256_state_t *stat
     _mm_storeu_si128((__m128i *)&state_ptr->hash[4], _mm_load_si128((__m128i const *)&hash[4]));
 }
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_sha256_state_update_goldmont(sz_sha256_state_t *state_ptr, sz_cptr_t text,
                                                             sz_size_t length, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     sz_sha256_state_update_goldmont_(state_ptr, text, length);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 STRINGZILLA_INLINE void sz_sha256_state_digest_goldmont_(
     sz_sha256_state_t const *state_ptr, sz_u8_t digest[sz_at_least_(STRINGZILLA_SHA256_DIGEST_LENGTH)]) {
@@ -325,6 +329,7 @@ STRINGZILLA_INLINE void sz_sha256_state_digest_goldmont_(
     }
 }
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_sha256_state_digest_goldmont(
     sz_sha256_state_t const *state_ptr, sz_u8_t digest[sz_at_least_(STRINGZILLA_SHA256_DIGEST_LENGTH)],
     sz_stream_t stream) {
@@ -359,6 +364,7 @@ STRINGZILLA_API sz_status_t sz_sha256_multistate_digest_goldmont(sz_sha256_state
         sz_sha256_state_digest_goldmont_(&states[lane_index], &digests[lane_index * STRINGZILLA_SHA256_DIGEST_LENGTH]);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 #endif // STRINGZILLA_TARGET_GOLDMONT
 

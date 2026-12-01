@@ -34,6 +34,7 @@ extern "C" {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wc23-extensions"
 
+#if STRINGZILLA_FAMILY_STRINGS
 /** The MSL source of the strings kernels, compiled once per device behind the shared prelude and
  *  the normalization tables and engine its normalizing kernels call. */
 static char const sz_strings_source_metal_[] = {
@@ -43,6 +44,7 @@ static char const sz_strings_source_metal_[] = {
     ,
 #embed "stringzilla/strings/metal.metal"
     , 0};
+#endif // STRINGZILLA_FAMILY_STRINGS
 #pragma clang diagnostic pop
 
 /** The launch shape every strings kernel shares, and the buffers a dispatch binds, in the order the
@@ -80,6 +82,7 @@ enum {
     sz_strings_buffers_metal_k = 6,
 };
 
+#if STRINGZILLA_FAMILY_STRINGS
 /** The launch record, laid out as the kernels' record of the same name. */
 typedef struct sz_strings_arguments_metal_t {
 
@@ -141,6 +144,7 @@ STRINGZILLA_INLINE sz_status_t sz_strings_encode_metal_(sz_metal_call_t *call, c
     sz_metal_enqueue_(call->encoder, pipeline, buffers, buffers_count, arguments, arguments_bytes, grid, threads);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_STRINGS
 
 /**
  *  @brief Binds the tape @p strings views, its payload at @p first bytes in, and the @p count
@@ -193,6 +197,7 @@ STRINGZILLA_INLINE sz_status_t sz_strings_check_metal_(sz_strings_view_t const *
                : sz_device_memory_mismatch_k;
 }
 
+#if STRINGZILLA_FAMILY_STRINGS
 /** Encodes the three scans turning the @p count lengths at the front of @p scratch into offsets. */
 STRINGZILLA_INLINE sz_status_t sz_strings_scan_metal_(sz_metal_call_t *call, void *scratch, sz_size_t count) {
     sz_size_t const tiles = sz_size_divide_round_up(count, (sz_size_t)sz_strings_threads_metal_k);
@@ -355,6 +360,7 @@ STRINGZILLA_INLINE sz_status_t sz_strings_map_metal_(sz_strings_view_t const *st
     if (scratch) sz_metal_do_(scratch, "release");
     return status;
 }
+#endif // STRINGZILLA_FAMILY_STRINGS
 
 /** Reads offsets <tt>[0]</tt> and <tt>[count]</tt> of the tape @p strings views, once @p stream drains. */
 STRINGZILLA_INLINE sz_status_t sz_strings_bounds_metal_(sz_strings_view_t const *strings, sz_size_t count,
@@ -368,6 +374,7 @@ STRINGZILLA_INLINE sz_status_t sz_strings_bounds_metal_(sz_strings_view_t const 
     return status;
 }
 
+#if STRINGZILLA_FAMILY_STRINGS
 STRINGZILLA_API sz_status_t sz_strings_to_tape_metal(sz_strings_view_t const *strings, sz_size_t const *order,
                                                      sz_size_t count, sz_allocator_t *allocator,
                                                      sz_strings_span_t *tape, sz_stream_t stream) {
@@ -472,6 +479,7 @@ STRINGZILLA_API sz_status_t sz_strings_normalize_metal(sz_strings_view_t const *
     return sz_strings_rewrite_metal_("sz_strings_normalize_lengths_metal_kernel_", "sz_strings_normalize_metal_kernel_",
                                      strings, order, count, form, allocator, tape, &malformed_index, stream);
 }
+#endif // STRINGZILLA_FAMILY_STRINGS
 
 #endif // STRINGZILLA_TARGET_METAL
 

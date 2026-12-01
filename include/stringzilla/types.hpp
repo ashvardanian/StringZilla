@@ -140,6 +140,9 @@ enum class [[nodiscard]] status_t : int {
     /** A pattern, path or document breaking its grammar, or using a construct no automaton runs. */
     invalid_syntax_k = sz_invalid_syntax_k,
 
+    /** The build leaves out the kernel's family, through @c STRINGZILLA_FAMILIES. */
+    unsupported_k = sz_unsupported_k,
+
     /** A failure no other status describes. */
     unknown_k = sz_status_unknown_k,
 };

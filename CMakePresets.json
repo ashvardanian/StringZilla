@@ -20,6 +20,38 @@
       }
     },
     {
+      "name": "features_empty",
+      "hidden": true,
+      "description": "An empty list: the library keeps its entry points, and every dispatch point answers `sz_unsupported_k`.",
+      "cacheVariables": {
+        "STRINGZILLA_FAMILIES": ""
+      }
+    },
+    {
+      "name": "features_minimal",
+      "hidden": true,
+      "description": "Search, comparison, hashing and rune decoding, the smallest build serving byte strings.",
+      "cacheVariables": {
+        "STRINGZILLA_FAMILIES": "find;compare;hash;utf8_runes"
+      }
+    },
+    {
+      "name": "features_default",
+      "hidden": true,
+      "description": "The list every package ships, the option's own default: every family.",
+      "cacheVariables": {
+        "STRINGZILLA_FAMILIES": "find;compare;hash;cipher;intersect;levenshtein;ngrams;regex;sort;strings;subdocuments;substrings;utf8_graphemes;utf8_linebreaks;utf8_norm;utf8_runes;utf8_sentences;utf8_tokens;utf8_uncased;utf8_uncased_fold;utf8_wordbreaks"
+      }
+    },
+    {
+      "name": "features_full",
+      "hidden": true,
+      "description": "Every family, for the development, sanitizer and benchmark trees.",
+      "cacheVariables": {
+        "STRINGZILLA_FAMILIES": "find;compare;hash;cipher;intersect;levenshtein;ngrams;regex;sort;strings;subdocuments;substrings;utf8_graphemes;utf8_linebreaks;utf8_norm;utf8_runes;utf8_sentences;utf8_tokens;utf8_uncased;utf8_uncased_fold;utf8_wordbreaks"
+      }
+    },
+    {
       "name": "darwin",
       "hidden": true,
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" }

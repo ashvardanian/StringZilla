@@ -149,6 +149,7 @@ STRINGZILLA_INLINE sz_bool_t sz_equal_v128_(sz_cptr_t a, sz_cptr_t b, sz_size_t 
 }
 
 #if STRINGZILLA_TARGET_V128
+#if STRINGZILLA_FAMILY_COMPARE
 
 STRINGZILLA_API sz_status_t sz_order_v128(sz_cptr_t a, sz_size_t a_length, sz_cptr_t b, sz_size_t b_length,
                                           sz_ordering_t *ordering, sz_stream_t stream) {
@@ -163,6 +164,7 @@ STRINGZILLA_API sz_status_t sz_equal_v128(sz_cptr_t a, sz_cptr_t b, sz_size_t le
     *equal = sz_equal_v128_(a, b, length);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_COMPARE
 
 #endif // STRINGZILLA_TARGET_V128
 

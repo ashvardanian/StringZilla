@@ -181,6 +181,7 @@ STRINGZILLA_CONSTEXPR sz_size_t sz_utf8_delimiters_serial_( //
 #pragma endregion Serial
 
 #if STRINGZILLA_TARGET_SERIAL
+#if STRINGZILLA_FAMILY_UTF8_TOKENS
 
 STRINGZILLA_API sz_status_t sz_utf8_newlines_serial(                                //
     sz_cptr_t text, sz_size_t length,                                               //
@@ -217,6 +218,7 @@ STRINGZILLA_API sz_status_t sz_utf8_delimiters_serial(                          
                                          bytes_consumed ? *bytes_consumed : length, match_offsets, match_lengths));
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_TOKENS
 
 #endif // STRINGZILLA_TARGET_SERIAL
 

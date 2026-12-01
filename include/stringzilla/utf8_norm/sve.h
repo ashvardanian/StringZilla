@@ -129,6 +129,7 @@ STRINGZILLA_OUTLINED sz_cptr_t sz_utf8_norm_classify_sve_(sz_cptr_t text, sz_siz
 }
 
 #if STRINGZILLA_TARGET_SVE
+#if STRINGZILLA_FAMILY_UTF8_NORM
 
 STRINGZILLA_API sz_status_t sz_utf8_norm_sve(sz_cptr_t source, sz_size_t source_length, sz_normal_form_t form,
                                              sz_ptr_t target, sz_size_t *target_length, sz_stream_t stream) {
@@ -145,6 +146,7 @@ STRINGZILLA_API sz_status_t sz_utf8_find_denormalized_sve(sz_cptr_t source, sz_s
                                                &sz_utf8_uncased_fold_neon_);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_NORM
 
 #endif // STRINGZILLA_TARGET_SVE
 

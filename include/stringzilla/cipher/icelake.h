@@ -124,12 +124,14 @@ STRINGZILLA_INLINE void sz_aes256_key_init_icelake_(sz_aes256_key_t *key, sz_u8_
 
 #if STRINGZILLA_TARGET_ICELAKE
 
+#if STRINGZILLA_FAMILY_CIPHER
 STRINGZILLA_API sz_status_t sz_aes256_key_init_icelake(sz_aes256_key_t *key, sz_u8_t const secret[sz_at_least_(32)],
                                                        sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     sz_aes256_key_init_icelake_(key, secret);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_CIPHER
 
 #pragma endregion Key Schedule
 
@@ -322,6 +324,7 @@ STRINGZILLA_INLINE __m512i sz_aes256_ctr_stride_icelake_(__m512i counters_u8x64,
     return counters_u8x64;
 }
 
+#if STRINGZILLA_FAMILY_CIPHER
 STRINGZILLA_API sz_status_t sz_aes256_ctr_xor_icelake(sz_aes256_key_t const *key, sz_u8_t const nonce[sz_at_least_(12)],
                                                       sz_u64_t byte_offset, sz_cptr_t text, sz_size_t length,
                                                       sz_ptr_t target, sz_stream_t stream) {
@@ -361,6 +364,7 @@ STRINGZILLA_API sz_status_t sz_aes256_ctr_xor_icelake(sz_aes256_key_t const *key
     }
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_CIPHER
 
 #pragma endregion Counter Mode
 
@@ -420,6 +424,7 @@ STRINGZILLA_INLINE __m128i sz_ghash_multiply_icelake_(__m128i first_operand_u8x1
     return sz_ghash_reduce_icelake_(product_low_u8x16, product_middle_u8x16, product_high_u8x16);
 }
 
+#if STRINGZILLA_FAMILY_CIPHER
 STRINGZILLA_API sz_status_t sz_aes256_gcm_key_init_icelake(sz_aes256_gcm_key_t *key,
                                                            sz_u8_t const secret[sz_at_least_(32)], sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
@@ -437,6 +442,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_key_init_icelake(sz_aes256_gcm_key_t *
     }
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_CIPHER
 
 /** Exclusive-ors the four 128-bit lanes of a register into one, which the reduction then closes. */
 STRINGZILLA_INLINE __m128i sz_ghash_fold_lanes_icelake_(__m512i value_u8x64) {
@@ -909,6 +915,7 @@ STRINGZILLA_INLINE void sz_aes256_gcm_digest_icelake_(sz_aes256_gcm_state_t cons
                                        _mm_maskz_loadu_epi8((__mmask16)0xFFFFu, state->tag_mask)));
 }
 
+#if STRINGZILLA_FAMILY_CIPHER
 STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_init_icelake(sz_aes256_gcm_encryptor_t *encryptor,
                                                                  sz_aes256_gcm_key_t const *key,
                                                                  sz_u8_t const nonce[sz_at_least_(12)],
@@ -965,6 +972,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_decryptor_update_unverified_icelake(sz
     sz_aes256_gcm_transform_icelake_(&decryptor->state, text, length, target, sz_aes256_gcm_decrypting_k);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_CIPHER
 
 STRINGZILLA_INLINE sz_status_t sz_aes256_gcm_decryptor_verify_icelake_(sz_aes256_gcm_decryptor_t const *decryptor,
                                                                        sz_u8_t const tag[sz_at_least_(16)]) {
@@ -973,17 +981,20 @@ STRINGZILLA_INLINE sz_status_t sz_aes256_gcm_decryptor_verify_icelake_(sz_aes256
     return sz_aes256_tag_equal_icelake_(expected, tag) == sz_true_k ? sz_success_k : sz_authentication_failed_k;
 }
 
+#if STRINGZILLA_FAMILY_CIPHER
 STRINGZILLA_API sz_status_t sz_aes256_gcm_decryptor_verify_icelake(sz_aes256_gcm_decryptor_t const *decryptor,
                                                                    sz_u8_t const tag[sz_at_least_(16)],
                                                                    sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     return sz_aes256_gcm_decryptor_verify_icelake_(decryptor, tag);
 }
+#endif // STRINGZILLA_FAMILY_CIPHER
 
 #pragma endregion Streaming Interface
 
 #pragma region One Shot Interface
 
+#if STRINGZILLA_FAMILY_CIPHER
 STRINGZILLA_API sz_status_t sz_aes256_gcm_encrypt_icelake(sz_aes256_gcm_key_t const *key,
                                                           sz_u8_t const nonce[sz_at_least_(12)], sz_cptr_t associated,
                                                           sz_size_t associated_length, sz_cptr_t text, sz_size_t length,
@@ -1015,6 +1026,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_decrypt_icelake(sz_aes256_gcm_key_t co
 
     return sz_aes256_gcm_decrypt_finish_(verdict, target, length);
 }
+#endif // STRINGZILLA_FAMILY_CIPHER
 
 #pragma endregion One Shot Interface
 

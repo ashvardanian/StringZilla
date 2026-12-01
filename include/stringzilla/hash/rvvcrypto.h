@@ -257,6 +257,7 @@ STRINGZILLA_INLINE STRINGZILLA_NO_STACK_PROTECTOR_ sz_u64_t sz_hash_rvvcrypto_(s
 
 #if STRINGZILLA_TARGET_RVVCRYPTO
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API STRINGZILLA_NO_STACK_PROTECTOR_ sz_status_t sz_hash_rvvcrypto(sz_cptr_t start, sz_size_t length,
                                                                               sz_u64_t seed, sz_u64_t *hash,
                                                                               sz_stream_t stream) {
@@ -279,6 +280,7 @@ STRINGZILLA_API sz_status_t sz_hash_strings_rvvcrypto(sz_strings_view_t const *s
     }
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 /**
  *  @brief Replays prepared text-lanes through the minimal AES state of every seed at once.
@@ -364,6 +366,7 @@ STRINGZILLA_INLINE void sz_hash_multiseed_replay_rvvcrypto_(sz_u512_vec_t const 
     }
 }
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_hash_multiseed_rvvcrypto(sz_cptr_t text, sz_size_t length,             //
                                                         sz_u64_t const *seeds, sz_size_t seeds_count, //
                                                         sz_u64_t *hashes, sz_stream_t stream) {
@@ -413,6 +416,7 @@ STRINGZILLA_API sz_status_t sz_hash_state_update_rvvcrypto(sz_hash_state_t *pack
     sz_hash_state_store_rvvcrypto_(packed, &state);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 STRINGZILLA_INLINE sz_u64_t sz_hash_state_digest_rvvcrypto_(sz_hash_state_t const *packed) {
     sz_hash_state_aligned_t state = sz_hash_state_load_rvvcrypto_(packed);
@@ -451,6 +455,7 @@ STRINGZILLA_INLINE sz_u64_t sz_hash_state_digest_rvvcrypto_(sz_hash_state_t cons
     }
 }
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_hash_state_digest_rvvcrypto(sz_hash_state_t const *packed, sz_u64_t *hash,
                                                            sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
@@ -477,6 +482,7 @@ STRINGZILLA_API sz_status_t sz_fill_random_rvvcrypto(sz_ptr_t target, sz_size_t 
     }
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 #pragma endregion RVV Crypto Hash Drivers
 
@@ -567,6 +573,7 @@ STRINGZILLA_INLINE void sz_sha256_process_block_rvvcrypto_(
     hash[7] = cdgh_out[0], hash[6] = cdgh_out[1], hash[3] = cdgh_out[2], hash[2] = cdgh_out[3];
 }
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_sha256_state_init_rvvcrypto(sz_sha256_state_t *state_ptr, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     sz_u32_t const *initial_hash = sz_sha256_initial_hash_();
@@ -578,6 +585,7 @@ STRINGZILLA_API sz_status_t sz_sha256_state_init_rvvcrypto(sz_sha256_state_t *st
     state_ptr->block_length = 0, state_ptr->total_length = 0;
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 STRINGZILLA_INLINE void sz_sha256_state_update_rvvcrypto_(sz_sha256_state_t *state_ptr, sz_cptr_t text,
                                                           sz_size_t length) {
@@ -633,12 +641,14 @@ STRINGZILLA_INLINE void sz_sha256_state_update_rvvcrypto_(sz_sha256_state_t *sta
     state_ptr->hash[7] = hash[7];
 }
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_sha256_state_update_rvvcrypto(sz_sha256_state_t *state_ptr, sz_cptr_t text,
                                                              sz_size_t length, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     sz_sha256_state_update_rvvcrypto_(state_ptr, text, length);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 STRINGZILLA_INLINE void sz_sha256_state_digest_rvvcrypto_(
     sz_sha256_state_t const *state_ptr, sz_u8_t digest[sz_at_least_(STRINGZILLA_SHA256_DIGEST_LENGTH)]) {
@@ -686,6 +696,7 @@ STRINGZILLA_INLINE void sz_sha256_state_digest_rvvcrypto_(
     }
 }
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_sha256_state_digest_rvvcrypto(
     sz_sha256_state_t const *state_ptr, sz_u8_t digest[sz_at_least_(STRINGZILLA_SHA256_DIGEST_LENGTH)],
     sz_stream_t stream) {
@@ -693,6 +704,7 @@ STRINGZILLA_API sz_status_t sz_sha256_state_digest_rvvcrypto(
     sz_sha256_state_digest_rvvcrypto_(state_ptr, digest);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 /**
  *  @brief Replicates the 64 round constants across 16 lanes, one quad-round per 64 words, so the
@@ -829,6 +841,7 @@ STRINGZILLA_INLINE vbool16_t sz_sha256_multistate_lanes_above_rvvcrypto_(sz_u32_
                                        vector_length);
 }
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_sha256_multistate_update_rvvcrypto(sz_sha256_state_t *states,
                                                                   sz_strings_view_t const *texts, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
@@ -1014,6 +1027,7 @@ STRINGZILLA_API sz_status_t sz_sha256_multistate_digest_rvvcrypto(sz_sha256_stat
     }
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 #pragma endregion RVV Crypto SHA 256 via Zvknhb
 

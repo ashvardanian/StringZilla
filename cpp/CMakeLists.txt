@@ -12,7 +12,7 @@ target_link_libraries(stringzilla_cpp INTERFACE stringzilla::types stringzilla::
 
 # The smoke test of the SDK, against the compiled kernels a `stringzilla::cpp` consumer links, never the header-only
 # engine.
-if (STRINGZILLA_BUILD_TEST)
+if (STRINGZILLA_BUILD_TEST AND NOT stringzilla_FAMILIES_left_out_)
     add_executable(stringzilla_test_cpp test.cpp)
     stringzilla_set_compiler_flags(stringzilla_test_cpp 23)
     target_link_libraries(stringzilla_test_cpp PRIVATE stringzilla::cpp stringzilla_warnings)

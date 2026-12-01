@@ -146,6 +146,7 @@ STRINGZILLA_OUTLINED void sz_regex_fill_looks_icelake_(sz_cptr_t text, sz_size_t
 }
 
 #if STRINGZILLA_TARGET_ICELAKE
+#if STRINGZILLA_FAMILY_REGEX
 
 STRINGZILLA_API sz_status_t sz_regex_engine_init_icelake(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
                                                          sz_case_sensitivity_t case_sensitivity,
@@ -201,6 +202,7 @@ STRINGZILLA_API sz_status_t sz_regex_extract_icelake(sz_regex_engine_t *engine, 
 }
 
 #pragma endregion Ice Lake
+#endif // STRINGZILLA_FAMILY_REGEX
 
 #endif // STRINGZILLA_TARGET_ICELAKE
 

@@ -20,5 +20,11 @@
 #include "stringzilla/substrings/cdna4.cuh"
 #include "stringzilla/subdocuments/cdna4.cuh"
 
+/** The width of this unit's empty probe kernel, which the runtime loads but never launches. */
+enum { sz_probe_threads_cdna4_k = 1 };
+
+/** An empty kernel, kept whatever families the build leaves out. */
+static __global__ void __launch_bounds__(sz_probe_threads_cdna4_k) sz_probe_cdna4_kernel_(void) {}
+
 /** The kernel @c sz_capabilities_compiled_rocm asks the runtime to load. */
-extern "C" void const *sz_probe_cdna4_(void) { return (void const *)&sz_subdocuments_scan_cdna4_kernel_; }
+extern "C" void const *sz_probe_cdna4_(void) { return (void const *)&sz_probe_cdna4_kernel_; }

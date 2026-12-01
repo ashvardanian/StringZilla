@@ -20,5 +20,11 @@
 #include "stringzilla/substrings/cdna3.cuh"
 #include "stringzilla/subdocuments/cdna3.cuh"
 
+/** The width of this unit's empty probe kernel, which the runtime loads but never launches. */
+enum { sz_probe_threads_cdna3_k = 1 };
+
+/** An empty kernel, kept whatever families the build leaves out. */
+static __global__ void __launch_bounds__(sz_probe_threads_cdna3_k) sz_probe_cdna3_kernel_(void) {}
+
 /** The kernel @c sz_capabilities_compiled_rocm asks the runtime to load. */
-extern "C" void const *sz_probe_cdna3_(void) { return (void const *)&sz_ngrams_overlaps_cdna3_kernel_; }
+extern "C" void const *sz_probe_cdna3_(void) { return (void const *)&sz_probe_cdna3_kernel_; }

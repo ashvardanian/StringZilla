@@ -228,12 +228,14 @@ STRINGZILLA_INLINE void sz_aes256_key_init_powervsx_(sz_aes256_key_t *key, sz_u8
 
 #if STRINGZILLA_TARGET_POWERVSX
 
+#if STRINGZILLA_FAMILY_CIPHER
 STRINGZILLA_API sz_status_t sz_aes256_key_init_powervsx(sz_aes256_key_t *key, sz_u8_t const secret[sz_at_least_(32)],
                                                         sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     sz_aes256_key_init_powervsx_(key, secret);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_CIPHER
 
 #pragma endregion Key Schedule
 
@@ -378,6 +380,7 @@ STRINGZILLA_INLINE void sz_aes256_ctr_lane_powervsx_(sz_u8_t const *input, sz_u8
     sz_aes256_block_store_powervsx_(vec_xor(sz_aes256_block_load_powervsx_(input), keystream_u8x16), output);
 }
 
+#if STRINGZILLA_FAMILY_CIPHER
 STRINGZILLA_API sz_status_t sz_aes256_ctr_xor_powervsx(sz_aes256_key_t const *key,
                                                        sz_u8_t const nonce[sz_at_least_(12)], sz_u64_t byte_offset,
                                                        sz_cptr_t text, sz_size_t length, sz_ptr_t target,
@@ -449,6 +452,7 @@ STRINGZILLA_API sz_status_t sz_aes256_ctr_xor_powervsx(sz_aes256_key_t const *ke
     }
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_CIPHER
 
 #pragma endregion Counter Mode
 
@@ -551,6 +555,7 @@ STRINGZILLA_INLINE __vector unsigned char sz_ghash_multiply_powervsx_(__vector u
     return sz_ghash_reduce_powervsx_(low_u8x16, middle_u8x16, high_u8x16);
 }
 
+#if STRINGZILLA_FAMILY_CIPHER
 STRINGZILLA_API sz_status_t sz_aes256_gcm_key_init_powervsx(sz_aes256_gcm_key_t *key,
                                                             sz_u8_t const secret[sz_at_least_(32)],
                                                             sz_stream_t stream) {
@@ -568,6 +573,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_key_init_powervsx(sz_aes256_gcm_key_t 
     }
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_CIPHER
 
 /** Compares two tags in constant time; @c sz_true_k when all sixteen bytes match. */
 STRINGZILLA_INLINE sz_bool_t sz_aes256_tag_equal_powervsx_(sz_u8_t const *first, sz_u8_t const *second) {
@@ -1000,6 +1006,7 @@ STRINGZILLA_INLINE void sz_aes256_gcm_digest_powervsx_(sz_aes256_gcm_state_t con
     sz_aes256_block_store_powervsx_(vec_xor(accumulator_u8x16, sz_aes256_block_load_powervsx_(state->tag_mask)), tag);
 }
 
+#if STRINGZILLA_FAMILY_CIPHER
 STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_init_powervsx(sz_aes256_gcm_encryptor_t *encryptor,
                                                                   sz_aes256_gcm_key_t const *key,
                                                                   sz_u8_t const nonce[sz_at_least_(12)],
@@ -1056,6 +1063,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_decryptor_update_unverified_powervsx(s
     sz_aes256_gcm_transform_powervsx_(&decryptor->state, text, length, target, sz_aes256_gcm_decrypting_k);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_CIPHER
 
 STRINGZILLA_INLINE sz_status_t sz_aes256_gcm_decryptor_verify_powervsx_(sz_aes256_gcm_decryptor_t const *decryptor,
                                                                         sz_u8_t const tag[sz_at_least_(16)]) {
@@ -1065,17 +1073,20 @@ STRINGZILLA_INLINE sz_status_t sz_aes256_gcm_decryptor_verify_powervsx_(sz_aes25
                                                                              : sz_authentication_failed_k;
 }
 
+#if STRINGZILLA_FAMILY_CIPHER
 STRINGZILLA_API sz_status_t sz_aes256_gcm_decryptor_verify_powervsx(sz_aes256_gcm_decryptor_t const *decryptor,
                                                                     sz_u8_t const tag[sz_at_least_(16)],
                                                                     sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     return sz_aes256_gcm_decryptor_verify_powervsx_(decryptor, tag);
 }
+#endif // STRINGZILLA_FAMILY_CIPHER
 
 #pragma endregion Streaming Interface
 
 #pragma region One Shot Interface
 
+#if STRINGZILLA_FAMILY_CIPHER
 STRINGZILLA_API sz_status_t sz_aes256_gcm_encrypt_powervsx(sz_aes256_gcm_key_t const *key,
                                                            sz_u8_t const nonce[sz_at_least_(12)], sz_cptr_t associated,
                                                            sz_size_t associated_length, sz_cptr_t text,
@@ -1107,6 +1118,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_decrypt_powervsx(sz_aes256_gcm_key_t c
 
     return sz_aes256_gcm_decrypt_finish_(verdict, target, length);
 }
+#endif // STRINGZILLA_FAMILY_CIPHER
 
 #pragma endregion One Shot Interface
 

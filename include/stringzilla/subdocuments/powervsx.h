@@ -88,6 +88,7 @@ STRINGZILLA_INLINE sz_subdocuments_block_t sz_subdocuments_classify_powervsx_(sz
 }
 
 #if STRINGZILLA_TARGET_POWERVSX
+#if STRINGZILLA_FAMILY_SUBDOCUMENTS
 
 STRINGZILLA_API sz_status_t sz_subdocuments_engine_init_powervsx(
     sz_subdocuments_engine_t *engine, sz_strings_view_t const *paths, sz_subdocuments_format_t format,
@@ -126,6 +127,7 @@ STRINGZILLA_API sz_status_t sz_subdocuments_find_powervsx(sz_subdocuments_engine
 }
 
 #pragma endregion VSX
+#endif // STRINGZILLA_FAMILY_SUBDOCUMENTS
 
 #endif // STRINGZILLA_TARGET_POWERVSX
 

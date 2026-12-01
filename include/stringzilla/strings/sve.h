@@ -115,6 +115,7 @@ STRINGZILLA_INLINE sz_strings_walks_t sz_strings_walks_sve_(void) {
 }
 
 #if STRINGZILLA_TARGET_SVE
+#if STRINGZILLA_FAMILY_STRINGS
 
 STRINGZILLA_API sz_status_t sz_strings_to_tape_sve(sz_strings_view_t const *strings, sz_size_t const *order,
                                                    sz_size_t count, sz_allocator_t *allocator, sz_strings_span_t *tape,
@@ -160,6 +161,7 @@ STRINGZILLA_API sz_status_t sz_strings_normalize_sve(sz_strings_view_t const *st
     sz_assert_(stream == STRINGZILLA_NULL);
     return sz_strings_normalize_with_(strings, order, count, form, allocator, tape, &sz_utf8_norm_sve);
 }
+#endif // STRINGZILLA_FAMILY_STRINGS
 
 #endif // STRINGZILLA_TARGET_SVE
 

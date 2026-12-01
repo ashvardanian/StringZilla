@@ -1112,6 +1112,7 @@ STRINGZILLA_INLINE sz_status_t sz_strings_join_rows_serial_(sz_strings_view_t co
 
 #if STRINGZILLA_TARGET_SERIAL
 
+#if STRINGZILLA_FAMILY_STRINGS
 STRINGZILLA_API sz_status_t sz_strings_to_tape_serial(sz_strings_view_t const *strings, sz_size_t const *order,
                                                       sz_size_t count, sz_allocator_t *allocator,
                                                       sz_strings_span_t *tape, sz_stream_t stream) {
@@ -1229,6 +1230,7 @@ STRINGZILLA_API sz_status_t sz_strings_join_serial(sz_strings_view_t const *colu
     if (!output) return sz_strings_join_measure_(columns, columns_count, rows, frames, between, length);
     return sz_strings_join_rows_serial_(columns, columns_count, rows, frames, between, output);
 }
+#endif // STRINGZILLA_FAMILY_STRINGS
 
 STRINGZILLA_API sz_status_t sz_allocator_init_unified_serial(sz_allocator_t *allocator) {
     return sz_allocator_init_heap(allocator);

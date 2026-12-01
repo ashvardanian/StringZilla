@@ -88,6 +88,9 @@ pub enum Status {
     /// `sz_invalid_syntax_k`: a pattern, path or document that breaks its grammar, or needs a
     /// construct no automaton runs.
     InvalidSyntax = -22,
+    /// `sz_unsupported_k`: the build leaves out the kernel's family, through
+    /// `STRINGZILLA_FAMILIES`.
+    Unsupported = -23,
     /// `sz_status_unknown_k`: a failure the C core has no specific code for.
     Unknown = -1,
     /// A code outside this list, which only a library built from another header returns.
@@ -96,7 +99,7 @@ pub enum Status {
 
 impl Status {
     /// Every variant C defines, which a raw code is matched against.
-    const LISTED: [Status; 13] = [
+    const LISTED: [Status; 14] = [
         Status::BadAlloc,
         Status::InvalidUtf8,
         Status::ContainsDuplicates,
@@ -109,6 +112,7 @@ impl Status {
         Status::MissingKernel,
         Status::MissingLibrary,
         Status::InvalidSyntax,
+        Status::Unsupported,
         Status::Unknown,
     ];
 
@@ -1307,8 +1311,9 @@ mod tests {
         assert_eq!(success.check(), Ok(()));
         assert_eq!(missing_kernel.check(), Err(Status::MissingKernel));
         assert_eq!(Status::MissingKernel.to_string(), "no kernel for these capabilities");
+        assert_eq!((-23 as sz_status_t).check(), Err(Status::Unsupported));
         // A code the header does not list, like a positive caveat, is a failure named as such.
-        let unlisted: [sz_status_t; 3] = [1, -11, -23];
+        let unlisted: [sz_status_t; 2] = [1, -11];
         for code in unlisted {
             assert_eq!(code.check(), Err(Status::Unrecognized));
         }

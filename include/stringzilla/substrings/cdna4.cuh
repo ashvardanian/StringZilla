@@ -26,6 +26,7 @@ extern "C" {
 #endif
 
 #if STRINGZILLA_TARGET_CDNA4
+#if STRINGZILLA_FAMILY_SUBSTRINGS
 
 #pragma region Entry Points
 
@@ -333,6 +334,7 @@ STRINGZILLA_API sz_status_t sz_substrings_bm25_scores_cdna4(sz_substrings_engine
     return sz_substrings_bm25_scores_scoped_rocm_(engine, haystacks, document_lengths, parameters, needle_weights,
                                                   scores, scores_stride, &sz_substrings_entry_points_cdna4_, stream);
 }
+#endif // STRINGZILLA_FAMILY_SUBSTRINGS
 
 #endif // STRINGZILLA_TARGET_CDNA4
 

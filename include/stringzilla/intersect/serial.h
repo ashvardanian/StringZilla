@@ -144,6 +144,7 @@ STRINGZILLA_INLINE sz_status_t sz_intersect_serial_(                            
 }
 
 #if STRINGZILLA_TARGET_SERIAL
+#if STRINGZILLA_FAMILY_INTERSECT
 
 STRINGZILLA_API sz_status_t sz_intersect_serial(                                     //
     sz_strings_view_t const *first_strings, sz_strings_view_t const *second_strings, //
@@ -153,6 +154,7 @@ STRINGZILLA_API sz_status_t sz_intersect_serial(                                
     return sz_intersect_serial_(first_strings, second_strings, allocator, seed, intersection_count_ptr, first_positions,
                                 second_positions, sz_hash_serial_);
 }
+#endif // STRINGZILLA_FAMILY_INTERSECT
 
 #endif // STRINGZILLA_TARGET_SERIAL
 

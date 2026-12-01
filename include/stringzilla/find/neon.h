@@ -318,6 +318,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_rfind_byteset_neon_(sz_cptr_t haystack, sz_size_
 }
 
 #if STRINGZILLA_TARGET_NEON
+#if STRINGZILLA_FAMILY_FIND
 
 STRINGZILLA_API sz_status_t sz_find_byte_neon(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
                                               sz_cptr_t *match, sz_stream_t stream) {
@@ -414,6 +415,7 @@ STRINGZILLA_API sz_status_t sz_rfind_byteset_neon(sz_cptr_t haystack, sz_size_t 
     *match = sz_rfind_byteset_neon_(haystack, haystack_length, set);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_FIND
 
 #endif // STRINGZILLA_TARGET_NEON
 

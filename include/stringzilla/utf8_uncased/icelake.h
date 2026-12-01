@@ -2487,12 +2487,14 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_find_cased_icelake_(sz_cptr_t str, sz_size_
 
 #if STRINGZILLA_TARGET_ICELAKE
 
+#if STRINGZILLA_FAMILY_UTF8_UNCASED
 STRINGZILLA_API sz_status_t sz_utf8_find_cased_icelake(sz_cptr_t text, sz_size_t length, sz_cptr_t *match,
                                                        sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     *match = sz_utf8_find_cased_icelake_(text, length);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_UNCASED
 
 STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_icelake_( //
     sz_cptr_t haystack, sz_size_t haystack_length,            //
@@ -2556,6 +2558,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_icelake_( //
                                           match_length);
 }
 
+#if STRINGZILLA_FAMILY_UTF8_UNCASED
 STRINGZILLA_API sz_status_t sz_utf8_uncased_search_icelake(                                //
     sz_cptr_t haystack, sz_size_t haystack_length, sz_utf8_uncased_needle_t const *needle, //
     sz_cptr_t *match, sz_size_t *match_length, sz_stream_t stream) {
@@ -2572,6 +2575,7 @@ STRINGZILLA_API sz_status_t sz_utf8_uncased_order_icelake(sz_cptr_t a, sz_size_t
     *ordering = sz_utf8_uncased_order_serial_(a, a_length, b, b_length);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_UNCASED
 
 #endif // STRINGZILLA_TARGET_ICELAKE
 

@@ -22,6 +22,7 @@ extern "C" {
 #endif
 
 #if STRINGZILLA_TARGET_ROCM
+#if STRINGZILLA_FAMILY_HASH
 
 /** @ref sz_sha256_multistate_update_simt_ as a ROCM kernel. */
 static __global__ void __launch_bounds__(sz_sha256_threads_per_block_simt_k)
@@ -76,6 +77,7 @@ STRINGZILLA_API sz_status_t sz_sha256_multistate_digest_rocm(sz_sha256_state_t c
     sz_device_leave_rocm_(caller);
     return status;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 #endif // STRINGZILLA_TARGET_ROCM
 

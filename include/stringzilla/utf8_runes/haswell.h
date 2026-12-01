@@ -1053,6 +1053,7 @@ STRINGZILLA_INLINE sz_status_t sz_utf8_count_run_haswell_(sz_strings_view_t cons
  *  non-ASCII, or window-edge position defers to @c sz_utf8_is_word_boundary_serial, keeping the
  *  output byte-exact versus serial. */
 #if STRINGZILLA_TARGET_HASWELL
+#if STRINGZILLA_FAMILY_UTF8_RUNES
 
 STRINGZILLA_API sz_status_t sz_utf8_count_haswell(sz_cptr_t text, sz_size_t length, sz_size_t *count,
                                                   sz_stream_t stream) {
@@ -1100,6 +1101,7 @@ STRINGZILLA_API sz_status_t sz_utf8_decode_haswell( //
     *bytes_consumed = (sz_size_t)(sz_utf8_decode_haswell_(text, length, runes, runes_capacity, runes_count) - text);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_RUNES
 
 #endif // STRINGZILLA_TARGET_HASWELL
 

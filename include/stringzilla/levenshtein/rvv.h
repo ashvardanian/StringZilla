@@ -313,12 +313,14 @@ STRINGZILLA_INLINE void sz_levenshtein_u64m2_distances_rvv_(
 
 #if STRINGZILLA_TARGET_RVV
 
+#if STRINGZILLA_FAMILY_LEVENSHTEIN
 STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_rvv(sz_levenshtein_engine_t *engine,
                                                            sz_strings_view_t const *queries,
                                                            sz_levenshtein_symbol_t symbol, sz_allocator_t *allocator,
                                                            sz_stream_t stream) {
     return sz_levenshtein_engine_init_cpu_(engine, queries, symbol, sz_cap_rvv_k, allocator, stream);
 }
+#endif // STRINGZILLA_FAMILY_LEVENSHTEIN
 
 /** Scores every candidate of a round against @p engine 's query @p index on RVV. */
 STRINGZILLA_INLINE void sz_levenshtein_run_rvv_(sz_levenshtein_engine_t const *engine, sz_size_t index,
@@ -342,6 +344,7 @@ STRINGZILLA_INLINE void sz_levenshtein_run_rvv_(sz_levenshtein_engine_t const *e
                                             distances);
 }
 
+#if STRINGZILLA_FAMILY_LEVENSHTEIN
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_rvv(sz_levenshtein_engine_t *engine,
                                                          sz_strings_view_t const *candidates,
                                                          sz_size_t const *symbol_counts, sz_size_t const *order,
@@ -372,6 +375,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_distances_rvv(sz_levenshtein_engine_t
                                 transpose_classes, distances + index * distances_stride_entries);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_LEVENSHTEIN
 
 #endif // STRINGZILLA_TARGET_RVV
 

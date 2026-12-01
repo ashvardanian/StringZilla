@@ -837,6 +837,7 @@ STRINGZILLA_CONSTEXPR void sz_sort_pgrams_union_serial_(                        
 }
 
 #if STRINGZILLA_TARGET_SERIAL
+#if STRINGZILLA_FAMILY_SORT
 
 STRINGZILLA_API sz_status_t sz_sort_order_serial(sz_strings_view_t const *strings, sz_size_t top_count,
                                                  sz_bool_t reverse, sz_allocator_t *allocator, sz_size_t *order,
@@ -916,6 +917,7 @@ STRINGZILLA_API sz_status_t sz_sort_uncased_order_serial(sz_strings_view_t const
     allocator->free(pgrams, memory_usage, allocator->handle, STRINGZILLA_NULL);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_SORT
 
 #endif // STRINGZILLA_TARGET_SERIAL
 

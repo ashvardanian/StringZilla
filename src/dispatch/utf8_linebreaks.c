@@ -13,7 +13,8 @@ static sz_capability_kernels_t const *sz_utf8_linebreaks_capabilities(void) {
         above_k = (sz_cap_serial_k | sz_cap_haswell_k * STRINGZILLA_TARGET_HASWELL |
                    sz_cap_icelake_k * STRINGZILLA_TARGET_ICELAKE | sz_cap_neon_k * STRINGZILLA_TARGET_NEON |
                    sz_cap_sve2_k * STRINGZILLA_TARGET_SVE2) *
-                  !STRINGZILLA_MULTIVERSIONED
+                      !STRINGZILLA_MULTIVERSIONED |
+                  sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_UTF8_LINEBREAKS
     };
     static sz_kernel_punned_t const cpu[] = {
         STRINGZILLA_NULL,
@@ -40,15 +41,15 @@ static sz_capability_kernels_t const *sz_utf8_linebreaks_capabilities(void) {
         {0, sz_no_kernels_},
         {0, sz_no_kernels_},
     };
-    return lists;
+    return STRINGZILLA_FAMILY_UTF8_LINEBREAKS ? lists : sz_left_out_kernels_;
 }
 
 STRINGZILLA_API sz_status_t sz_utf8_linebreaks_best(sz_cptr_t text, sz_size_t length, sz_size_t *lengths,
                                                     sz_size_t capacity, sz_size_t *count, sz_capability_t capabilities,
                                                     sz_stream_t stream) {
-    sz_kernel_utf8_segmenter_t const kernel = (sz_kernel_utf8_segmenter_t)sz_kernel_pick_(
-        capabilities, sz_utf8_linebreaks_capabilities());
-    return kernel ? kernel(text, length, lengths, capacity, count, stream) : sz_missing_kernel_k;
+    sz_capability_kernels_t const *lists = sz_utf8_linebreaks_capabilities();
+    sz_kernel_utf8_segmenter_t const kernel = (sz_kernel_utf8_segmenter_t)sz_kernel_pick_(capabilities, lists);
+    return kernel ? kernel(text, length, lengths, capacity, count, stream) : sz_kernel_miss_(lists);
 }
 
 STRINGZILLA_API sz_status_t sz_utf8_linebreaks_find_kernel(sz_kernel_kind_t kind, sz_capability_t capabilities,
@@ -60,5 +61,5 @@ STRINGZILLA_API sz_status_t sz_utf8_linebreaks_find_kernel(sz_kernel_kind_t kind
     }
     *kernel = lists ? sz_kernel_pick_(capabilities, lists) : (sz_kernel_punned_t)STRINGZILLA_NULL;
     *capability = *kernel ? sz_capability_pick_(capabilities, lists) : 0;
-    return *kernel ? sz_success_k : sz_missing_kernel_k;
+    return *kernel ? sz_success_k : lists ? sz_kernel_miss_(lists) : sz_missing_kernel_k;
 }

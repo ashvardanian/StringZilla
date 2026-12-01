@@ -1609,6 +1609,7 @@ STRINGZILLA_OUTLINED sz_size_t sz_utf8_uncased_fold_icelake_(sz_cptr_t source, s
 }
 
 #if STRINGZILLA_TARGET_ICELAKE
+#if STRINGZILLA_FAMILY_UTF8_UNCASED_FOLD
 
 STRINGZILLA_API sz_status_t sz_utf8_uncased_fold_icelake(sz_cptr_t source, sz_size_t source_length, sz_ptr_t target,
                                                          sz_size_t *target_length, sz_stream_t stream) {
@@ -1622,6 +1623,7 @@ STRINGZILLA_API sz_status_t sz_utf8_uncased_fold_icelake(sz_cptr_t source, sz_si
 #undef sz_fold_ascii_icelake_
 #undef sz_fold_ascii_in_prefix_icelake_
 #undef sz_transform_georgian_icelake_
+#endif // STRINGZILLA_FAMILY_UTF8_UNCASED_FOLD
 
 #endif // STRINGZILLA_TARGET_ICELAKE
 

@@ -3154,6 +3154,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_find_with_(
 #pragma region Serial Backends
 
 #if STRINGZILLA_TARGET_SERIAL
+#if STRINGZILLA_FAMILY_SUBDOCUMENTS
 
 STRINGZILLA_API sz_status_t sz_subdocuments_engine_init_serial(
     sz_subdocuments_engine_t *engine, sz_strings_view_t const *paths, sz_subdocuments_format_t format,
@@ -3188,6 +3189,7 @@ STRINGZILLA_API sz_status_t sz_subdocuments_find_serial(sz_subdocuments_engine_t
                                       &sz_find_byte_serial_, documents, matches, matches_capacity, matches_offsets,
                                       malformed_index);
 }
+#endif // STRINGZILLA_FAMILY_SUBDOCUMENTS
 
 #endif // STRINGZILLA_TARGET_SERIAL
 

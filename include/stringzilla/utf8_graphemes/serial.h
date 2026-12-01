@@ -644,6 +644,7 @@ STRINGZILLA_INLINE sz_u64_t sz_grapheme_window_boundaries_(sz_grapheme_window_ma
 #pragma endregion Portable grapheme boundary algebra
 
 #if STRINGZILLA_TARGET_SERIAL
+#if STRINGZILLA_FAMILY_UTF8_GRAPHEMES
 
 STRINGZILLA_API sz_status_t sz_utf8_graphemes_serial(sz_cptr_t text, sz_size_t length, sz_size_t *lengths,
                                                      sz_size_t capacity, sz_size_t *count, sz_stream_t stream) {
@@ -652,6 +653,7 @@ STRINGZILLA_API sz_status_t sz_utf8_graphemes_serial(sz_cptr_t text, sz_size_t l
     sz_assert_(sz_utf8_segments_consistent_(length, capacity, *count, lengths));
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_GRAPHEMES
 
 #endif // STRINGZILLA_TARGET_SERIAL
 

@@ -28,6 +28,7 @@ extern "C" {
 #endif
 
 #if STRINGZILLA_TARGET_AMPERE
+#if STRINGZILLA_FAMILY_NGRAMS
 
 static __global__ __launch_bounds__(
     sz_ngrams_candidates_per_block_cuda_k,
@@ -81,6 +82,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_sketches_ampere(sz_ngrams_engine_t *engine
     return sz_ngrams_sketches_scoped_cuda_(engine, texts, slots, sketches, sketches_stride,
                                            (void const *)sz_ngrams_sketches_ampere_kernel_, stream);
 }
+#endif // STRINGZILLA_FAMILY_NGRAMS
 
 #endif // STRINGZILLA_TARGET_AMPERE
 

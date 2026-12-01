@@ -809,6 +809,7 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_overlap_counts_serial_(sz_ngrams_engine
 }
 
 #if STRINGZILLA_TARGET_SERIAL
+#if STRINGZILLA_FAMILY_NGRAMS
 
 STRINGZILLA_API void sz_ngrams_residues_serial(sz_cptr_t text, sz_size_t length, sz_size_t const *widths,
                                                sz_size_t widths_count, sz_f64_t *prefixes, sz_u32_t *residues) {
@@ -906,6 +907,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_sketches_serial(sz_ngrams_engine_t *engine
     }
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_NGRAMS
 
 #endif // STRINGZILLA_TARGET_SERIAL
 

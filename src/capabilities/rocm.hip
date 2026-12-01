@@ -114,5 +114,11 @@ STRINGZILLA_API sz_status_t sz_stream_synchronize_rocm(sz_stream_t stream) {
     return sz_stream_synchronize_rocm_(stream);
 }
 
+/** The width of this unit's empty probe kernel, which the runtime loads but never launches. */
+enum { sz_probe_threads_rocm_k = 1 };
+
+/** An empty kernel, kept whatever families the build leaves out. */
+static __global__ void __launch_bounds__(sz_probe_threads_rocm_k) sz_probe_rocm_kernel_(void) {}
+
 /** The kernel @c sz_capabilities_compiled_rocm asks the runtime to load. */
-static void const *sz_probe_rocm_(void) { return (void const *)&sz_strings_scan_local_rocm_kernel_; }
+static void const *sz_probe_rocm_(void) { return (void const *)&sz_probe_rocm_kernel_; }

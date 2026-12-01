@@ -914,6 +914,7 @@ STRINGZILLA_INLINE sz_u64_t sz_find_candidates_swar_serial_(sz_u8_t const *text,
 }
 
 #if STRINGZILLA_TARGET_SERIAL
+#if STRINGZILLA_FAMILY_FIND
 
 STRINGZILLA_API sz_status_t sz_find_byteset_serial(sz_cptr_t haystack, sz_size_t haystack_length,
                                                    sz_byteset_t const *set, sz_cptr_t *match, sz_stream_t stream) {
@@ -1010,6 +1011,7 @@ STRINGZILLA_API sz_status_t sz_rfind_serial(sz_cptr_t haystack, sz_size_t haysta
     *match = sz_rfind_serial_(haystack, haystack_length, needle, needle_length);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_FIND
 
 #endif // STRINGZILLA_TARGET_SERIAL
 

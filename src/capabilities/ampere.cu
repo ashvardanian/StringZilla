@@ -22,5 +22,11 @@
 #include "stringzilla/regex/ampere.cuh"
 #include "stringzilla/subdocuments/ampere.cuh"
 
+/** The width of this unit's empty probe kernel, which the runtime loads but never launches. */
+enum { sz_probe_threads_ampere_k = 1 };
+
+/** An empty kernel, kept whatever families the build leaves out. */
+static __global__ void __launch_bounds__(sz_probe_threads_ampere_k) sz_probe_ampere_kernel_(void) {}
+
 /** The kernel @c sz_capabilities_compiled_cuda asks the runtime to load. */
-extern "C" void const *sz_probe_ampere_(void) { return (void const *)&sz_ngrams_overlaps_ampere_kernel_; }
+extern "C" void const *sz_probe_ampere_(void) { return (void const *)&sz_probe_ampere_kernel_; }

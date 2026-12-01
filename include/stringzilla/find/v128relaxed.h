@@ -41,48 +41,56 @@ STRINGZILLA_INLINE sz_cptr_t sz_find_byte_v128relaxed_(sz_cptr_t haystack, sz_si
 
 #if STRINGZILLA_TARGET_V128RELAXED
 
+#if STRINGZILLA_FAMILY_FIND
 STRINGZILLA_API sz_status_t sz_find_byte_v128relaxed(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
                                                      sz_cptr_t *match, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     *match = sz_find_byte_v128relaxed_(haystack, haystack_length, needle);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_FIND
 
 STRINGZILLA_INLINE sz_cptr_t sz_rfind_byte_v128relaxed_(sz_cptr_t haystack, sz_size_t haystack_length,
                                                         sz_cptr_t needle) {
     return sz_rfind_byte_v128_(haystack, haystack_length, needle);
 }
 
+#if STRINGZILLA_FAMILY_FIND
 STRINGZILLA_API sz_status_t sz_rfind_byte_v128relaxed(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
                                                       sz_cptr_t *match, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     *match = sz_rfind_byte_v128relaxed_(haystack, haystack_length, needle);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_FIND
 
 STRINGZILLA_INLINE sz_cptr_t sz_find_v128relaxed_(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
                                                   sz_size_t needle_length) {
     return sz_find_v128_(haystack, haystack_length, needle, needle_length);
 }
 
+#if STRINGZILLA_FAMILY_FIND
 STRINGZILLA_API sz_status_t sz_find_v128relaxed(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
                                                 sz_size_t needle_length, sz_cptr_t *match, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     *match = sz_find_v128relaxed_(haystack, haystack_length, needle, needle_length);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_FIND
 
 STRINGZILLA_INLINE sz_cptr_t sz_rfind_v128relaxed_(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
                                                    sz_size_t needle_length) {
     return sz_rfind_v128_(haystack, haystack_length, needle, needle_length);
 }
 
+#if STRINGZILLA_FAMILY_FIND
 STRINGZILLA_API sz_status_t sz_rfind_v128relaxed(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
                                                  sz_size_t needle_length, sz_cptr_t *match, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     *match = sz_rfind_v128relaxed_(haystack, haystack_length, needle, needle_length);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_FIND
 
 /*  Relaxed byteset probe: the per-byte bit mask `1 << (c & 7)` is fetched with the cheaper
  *  @c wasm_i8x16_relaxed_swizzle, whose index `c & 7` is always in [0, 7], so it can never hit the
@@ -151,12 +159,14 @@ STRINGZILLA_INLINE sz_cptr_t sz_find_byteset_v128relaxed_(sz_cptr_t haystack, sz
     return sz_find_byteset_serial_(haystack, haystack_length, set);
 }
 
+#if STRINGZILLA_FAMILY_FIND
 STRINGZILLA_API sz_status_t sz_find_byteset_v128relaxed(sz_cptr_t haystack, sz_size_t haystack_length,
                                                         sz_byteset_t const *set, sz_cptr_t *match, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     *match = sz_find_byteset_v128relaxed_(haystack, haystack_length, set);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_FIND
 
 STRINGZILLA_INLINE sz_cptr_t sz_rfind_byteset_v128relaxed_(sz_cptr_t haystack, sz_size_t haystack_length,
                                                            sz_byteset_t const *set) {
@@ -196,6 +206,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_rfind_byteset_v128relaxed_(sz_cptr_t haystack, s
     return sz_rfind_byteset_serial_(haystack, haystack_length, set);
 }
 
+#if STRINGZILLA_FAMILY_FIND
 STRINGZILLA_API sz_status_t sz_rfind_byteset_v128relaxed(sz_cptr_t haystack, sz_size_t haystack_length,
                                                          sz_byteset_t const *set, sz_cptr_t *match,
                                                          sz_stream_t stream) {
@@ -203,6 +214,7 @@ STRINGZILLA_API sz_status_t sz_rfind_byteset_v128relaxed(sz_cptr_t haystack, sz_
     *match = sz_rfind_byteset_v128relaxed_(haystack, haystack_length, set);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_FIND
 
 #endif // STRINGZILLA_TARGET_V128RELAXED
 

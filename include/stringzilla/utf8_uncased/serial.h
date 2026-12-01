@@ -2519,6 +2519,7 @@ STRINGZILLA_OUTLINED void sz_utf8_uncased_needle_init_serial_(sz_cptr_t needle, 
 #pragma endregion Character Safety Profiles
 
 #if STRINGZILLA_TARGET_SERIAL
+#if STRINGZILLA_FAMILY_UTF8_UNCASED
 
 STRINGZILLA_API sz_status_t sz_utf8_uncased_needle_init_serial(sz_cptr_t needle, sz_size_t needle_length,
                                                                sz_utf8_uncased_needle_t *prepared, sz_stream_t stream) {
@@ -2550,6 +2551,7 @@ STRINGZILLA_API sz_status_t sz_utf8_find_cased_serial(sz_cptr_t text, sz_size_t 
     *match = sz_utf8_find_cased_serial_(text, length);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_UNCASED
 
 #endif // STRINGZILLA_TARGET_SERIAL
 

@@ -773,6 +773,7 @@ STRINGZILLA_INLINE void sz_sha256_multistate_digest_lanes_skylake_(sz_sha256_sta
 }
 
 #if STRINGZILLA_TARGET_SKYLAKE
+#if STRINGZILLA_FAMILY_HASH
 
 STRINGZILLA_API sz_status_t sz_bytesum_skylake(sz_cptr_t text, sz_size_t length, sz_u64_t *checksum,
                                                sz_stream_t stream) {
@@ -930,6 +931,7 @@ STRINGZILLA_API sz_status_t sz_sha256_multistate_digest_skylake(sz_sha256_state_
     }
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 #endif // STRINGZILLA_TARGET_SKYLAKE
 

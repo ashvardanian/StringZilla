@@ -172,6 +172,7 @@ STRINGZILLA_INLINE sz_strings_walks_t sz_strings_walks_haswell_(void) {
 }
 
 #if STRINGZILLA_TARGET_HASWELL
+#if STRINGZILLA_FAMILY_STRINGS
 
 STRINGZILLA_API sz_status_t sz_strings_to_tape_haswell(sz_strings_view_t const *strings, sz_size_t const *order,
                                                        sz_size_t count, sz_allocator_t *allocator,
@@ -220,6 +221,7 @@ STRINGZILLA_API sz_status_t sz_strings_normalize_haswell(sz_strings_view_t const
     sz_assert_(stream == STRINGZILLA_NULL);
     return sz_strings_normalize_with_(strings, order, count, form, allocator, tape, &sz_utf8_norm_haswell);
 }
+#endif // STRINGZILLA_FAMILY_STRINGS
 
 #endif // STRINGZILLA_TARGET_HASWELL
 

@@ -332,6 +332,7 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_sketches_scoped_cuda_(sz_ngrams_engine_
 }
 
 #if STRINGZILLA_TARGET_CUDA
+#if STRINGZILLA_FAMILY_NGRAMS
 
 static __global__ __launch_bounds__(sz_ngrams_candidates_per_block_cuda_k,
                                     sz_ngrams_blocks_per_multiprocessor_cuda_k) void sz_ngrams_overlaps_cuda_kernel_( //
@@ -383,6 +384,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_sketches_cuda(sz_ngrams_engine_t *engine, 
     return sz_ngrams_sketches_scoped_cuda_(engine, texts, slots, sketches, sketches_stride,
                                            (void const *)sz_ngrams_sketches_cuda_kernel_, stream);
 }
+#endif // STRINGZILLA_FAMILY_NGRAMS
 
 #endif // STRINGZILLA_TARGET_CUDA
 

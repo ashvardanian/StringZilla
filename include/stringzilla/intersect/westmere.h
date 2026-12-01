@@ -22,6 +22,7 @@ extern "C" {
 #endif
 
 #if STRINGZILLA_TARGET_WESTMERE // Kernels only: an empty pragma region would fail under -Werror
+#if STRINGZILLA_FAMILY_INTERSECT
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((target("sse4.2,aes"))), apply_to = function)
 #elif defined(__GNUC__)
@@ -43,6 +44,7 @@ STRINGZILLA_API sz_status_t sz_intersect_westmere(                              
 #elif defined(__GNUC__)
 #pragma GCC pop_options
 #endif
+#endif // STRINGZILLA_FAMILY_INTERSECT
 #endif // STRINGZILLA_TARGET_WESTMERE
 
 #if defined(__cplusplus)

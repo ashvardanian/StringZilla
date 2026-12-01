@@ -652,6 +652,7 @@ STRINGZILLA_INLINE sz_status_t sz_aes256_gcm_decryptor_verify_westmere_(sz_aes25
 #pragma endregion Streaming Interface
 
 #if STRINGZILLA_TARGET_WESTMERE
+#if STRINGZILLA_FAMILY_CIPHER
 
 STRINGZILLA_API sz_status_t sz_aes256_key_init_westmere(sz_aes256_key_t *key, sz_u8_t const secret[sz_at_least_(32)],
                                                         sz_stream_t stream) {
@@ -831,6 +832,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_decrypt_westmere(sz_aes256_gcm_key_t c
 
     return sz_aes256_gcm_decrypt_finish_(verdict, target, length);
 }
+#endif // STRINGZILLA_FAMILY_CIPHER
 
 #endif // STRINGZILLA_TARGET_WESTMERE
 

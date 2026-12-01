@@ -41,10 +41,12 @@ extern "C" {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wc23-extensions"
 
+#if STRINGZILLA_FAMILY_NGRAMS
 /** The MSL source of the N-grams steps and kernels, compiled once per device behind the prelude. */
 static char const sz_ngrams_source_metal[] = {
 #embed "stringzilla/ngrams/metal.metal"
     , 0};
+#endif // STRINGZILLA_FAMILY_NGRAMS
 #pragma clang diagnostic pop
 
 /** Candidates one threadgroup's tile holds, a simdgroup scoring one at a time, and the threads of
@@ -108,6 +110,7 @@ STRINGZILLA_INLINE sz_size_t sz_ngrams_threadgroup_bytes_metal_(sz_size_t staged
     return bytes ? sz_size_divide_round_up(bytes, 16) * 16 : 16;
 }
 
+#if STRINGZILLA_FAMILY_NGRAMS
 STRINGZILLA_API sz_status_t sz_ngrams_engine_init_metal(sz_ngrams_engine_t *engine, sz_strings_view_t const *queries,
                                                         sz_size_t const *window_widths, sz_size_t window_widths_count,
                                                         sz_size_t candidates_budget, sz_allocator_t *allocator,
@@ -288,6 +291,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_sketches_metal(sz_ngrams_engine_t *engine,
     sz_metal_enqueue_(call.encoder, pipeline, buffers, 3, &arguments, sizeof(arguments), grid, threads);
     return sz_metal_commit_(&call, sz_success_k);
 }
+#endif // STRINGZILLA_FAMILY_NGRAMS
 
 #pragma endregion Metal
 

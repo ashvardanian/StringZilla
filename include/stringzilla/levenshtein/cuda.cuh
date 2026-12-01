@@ -781,6 +781,7 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_distances_scoped_cuda_(
 #pragma endregion Myers Engine
 
 #if STRINGZILLA_TARGET_CUDA
+#if STRINGZILLA_FAMILY_LEVENSHTEIN
 
 /*  Threaded byte rung: one entry point per word count, each passing its own literal, so every query
  *  length gets its own register budget - thirty-eight registers at one word against ninety-six at
@@ -1341,6 +1342,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_distances_cuda(sz_levenshtein_engine_
     return sz_levenshtein_distances_scoped_cuda_(engine, candidates, distances, distances_stride, bound,
                                                  &sz_levenshtein_entry_points_cuda_, stream);
 }
+#endif // STRINGZILLA_FAMILY_LEVENSHTEIN
 
 #endif // STRINGZILLA_TARGET_CUDA
 

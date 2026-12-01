@@ -569,6 +569,7 @@ STRINGZILLA_INLINE sz_status_t sz_utf8_count_rows_serial_(sz_strings_view_t cons
 }
 
 #if STRINGZILLA_TARGET_SERIAL
+#if STRINGZILLA_FAMILY_UTF8_RUNES
 
 STRINGZILLA_API sz_status_t sz_utf8_count_serial(sz_cptr_t text, sz_size_t length, sz_size_t *count,
                                                  sz_stream_t stream) {
@@ -612,6 +613,7 @@ STRINGZILLA_API sz_status_t sz_utf8_decode_serial( //
     *bytes_consumed = (sz_size_t)(sz_utf8_decode_serial_(text, length, runes, runes_capacity, runes_count) - text);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_RUNES
 
 #endif // STRINGZILLA_TARGET_SERIAL
 

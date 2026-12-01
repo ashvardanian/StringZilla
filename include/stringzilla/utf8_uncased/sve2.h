@@ -746,6 +746,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_sve2_( //
 }
 
 #if STRINGZILLA_TARGET_SVE2
+#if STRINGZILLA_FAMILY_UTF8_UNCASED
 
 STRINGZILLA_API sz_status_t sz_utf8_uncased_search_sve2(                                   //
     sz_cptr_t haystack, sz_size_t haystack_length, sz_utf8_uncased_needle_t const *needle, //
@@ -770,6 +771,7 @@ STRINGZILLA_API sz_status_t sz_utf8_find_cased_sve2(sz_cptr_t text, sz_size_t le
     *match = svcntb() <= 16 ? sz_utf8_find_cased_neon_(text, length) : sz_utf8_find_cased_sve2_(text, length);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_UNCASED
 
 #endif // STRINGZILLA_TARGET_SVE2
 

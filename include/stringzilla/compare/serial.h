@@ -52,6 +52,7 @@ STRINGZILLA_INLINE sz_ordering_t sz_order_serial_(sz_cptr_t a, sz_size_t a_lengt
 }
 
 #if STRINGZILLA_TARGET_SERIAL
+#if STRINGZILLA_FAMILY_COMPARE
 
 STRINGZILLA_API sz_status_t sz_equal_serial(sz_cptr_t a, sz_cptr_t b, sz_size_t length, sz_bool_t *equal,
                                             sz_stream_t stream) {
@@ -66,6 +67,7 @@ STRINGZILLA_API sz_status_t sz_order_serial(sz_cptr_t a, sz_size_t a_length, sz_
     *ordering = sz_order_serial_(a, a_length, b, b_length);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_COMPARE
 
 #endif // STRINGZILLA_TARGET_SERIAL
 

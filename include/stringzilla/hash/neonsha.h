@@ -204,6 +204,7 @@ STRINGZILLA_INLINE void sz_sha256_process_block_neon_(
 
 #if STRINGZILLA_TARGET_NEONSHA
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_sha256_state_init_neonsha(sz_sha256_state_t *state, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     // Vectorize the load/store of 8x u32s using 2x 128-bit NEON loads
@@ -267,6 +268,7 @@ STRINGZILLA_API sz_status_t sz_sha256_state_update_neonsha(sz_sha256_state_t *st
     vst1q_u32(&state->hash[4], vld1q_u32(&hash[4]));
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 STRINGZILLA_INLINE void sz_sha256_state_digest_neonsha_(
     sz_sha256_state_t const *state, sz_u8_t digest[sz_at_least_(STRINGZILLA_SHA256_DIGEST_LENGTH)]) {
@@ -323,6 +325,7 @@ STRINGZILLA_INLINE void sz_sha256_state_digest_neonsha_(
     }
 }
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_sha256_state_digest_neonsha(
     sz_sha256_state_t const *state, sz_u8_t digest[sz_at_least_(STRINGZILLA_SHA256_DIGEST_LENGTH)],
     sz_stream_t stream) {
@@ -330,6 +333,7 @@ STRINGZILLA_API sz_status_t sz_sha256_state_digest_neonsha(
     sz_sha256_state_digest_neonsha_(state, digest);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 /** Runs four SHA-256 rounds of one lane over the next four schedule words. */
 STRINGZILLA_INLINE void sz_sha256_quad_round_neonsha_(uint32x4_t *abcd_u32x4, uint32x4_t *efgh_u32x4,
@@ -513,6 +517,7 @@ STRINGZILLA_INLINE void sz_sha256_multistate_blocks_neonsha_(sz_sha256_state_t *
     }
 }
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_sha256_multistate_update_neonsha(sz_sha256_state_t *states,
                                                                 sz_strings_view_t const *texts, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
@@ -572,6 +577,7 @@ STRINGZILLA_API sz_status_t sz_sha256_multistate_digest_neonsha(sz_sha256_state_
         sz_sha256_state_digest_neonsha_(&states[lane_index], &digests[lane_index * STRINGZILLA_SHA256_DIGEST_LENGTH]);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 #endif // STRINGZILLA_TARGET_NEONSHA
 

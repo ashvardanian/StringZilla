@@ -52,6 +52,7 @@ STRINGZILLA_DEVICE sz_u32_t sz_shuffle_up_cdna3_(sz_u32_t value, unsigned delta)
 #pragma endregion Lane Shifts
 
 #if STRINGZILLA_TARGET_CDNA3
+#if STRINGZILLA_FAMILY_LEVENSHTEIN
 
 #pragma region Entry Points
 
@@ -614,6 +615,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_distances_cdna3(sz_levenshtein_engine
     return sz_levenshtein_distances_scoped_rocm_(engine, candidates, distances, distances_stride, bound,
                                                  &sz_levenshtein_entry_points_cdna3_, stream);
 }
+#endif // STRINGZILLA_FAMILY_LEVENSHTEIN
 
 #endif // STRINGZILLA_TARGET_CDNA3
 

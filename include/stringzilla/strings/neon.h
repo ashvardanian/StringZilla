@@ -494,6 +494,7 @@ STRINGZILLA_INLINE sz_status_t sz_strings_unescape_neon_(sz_strings_view_t const
 }
 
 #if STRINGZILLA_TARGET_NEON
+#if STRINGZILLA_FAMILY_STRINGS
 
 STRINGZILLA_API sz_status_t sz_strings_to_tape_neon(sz_strings_view_t const *strings, sz_size_t const *order,
                                                     sz_size_t count, sz_allocator_t *allocator, sz_strings_span_t *tape,
@@ -678,6 +679,7 @@ STRINGZILLA_API sz_status_t sz_strings_join_neon(sz_strings_view_t const *column
     }
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_STRINGS
 
 #endif // STRINGZILLA_TARGET_NEON
 

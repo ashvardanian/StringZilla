@@ -1276,6 +1276,7 @@ public sealed class StatusException : InvalidOperationException {
             -19 => "sz_authentication_failed_k",
             -20 => "sz_missing_kernel_k",
             -21 => "sz_missing_library_k",
+            -23 => "sz_unsupported_k",
             _ => "sz_status_unknown_k",
         };
 }

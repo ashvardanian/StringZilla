@@ -365,6 +365,7 @@ STRINGZILLA_OUTLINED void sz_sort_casefold_windows_haswell_(
 }
 
 #if STRINGZILLA_TARGET_HASWELL
+#if STRINGZILLA_FAMILY_SORT
 
 STRINGZILLA_API sz_status_t sz_sort_order_haswell(sz_strings_view_t const *strings, sz_size_t top_count,
                                                   sz_bool_t reverse, sz_allocator_t *allocator, sz_size_t *order,
@@ -442,6 +443,7 @@ STRINGZILLA_API sz_status_t sz_sort_uncased_order_haswell(                    //
     allocator->free(global_pgrams, memory_usage, allocator->handle, STRINGZILLA_NULL);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_SORT
 
 #endif // STRINGZILLA_TARGET_HASWELL
 

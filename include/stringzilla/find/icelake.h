@@ -161,12 +161,14 @@ STRINGZILLA_OUTLINED sz_cptr_t sz_find_byteset_icelake_(sz_cptr_t haystack, sz_s
 
 #if STRINGZILLA_TARGET_ICELAKE
 
+#if STRINGZILLA_FAMILY_FIND
 STRINGZILLA_API sz_status_t sz_find_byteset_icelake(sz_cptr_t haystack, sz_size_t haystack_length,
                                                     sz_byteset_t const *filter, sz_cptr_t *match, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     *match = sz_find_byteset_icelake_(haystack, haystack_length, filter);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_FIND
 
 STRINGZILLA_OUTLINED sz_cptr_t sz_rfind_byteset_icelake_(sz_cptr_t haystack, sz_size_t haystack_length,
                                                          sz_byteset_t const *filter) {
@@ -217,12 +219,14 @@ STRINGZILLA_OUTLINED sz_cptr_t sz_rfind_byteset_icelake_(sz_cptr_t haystack, sz_
     return STRINGZILLA_NULL_CHAR;
 }
 
+#if STRINGZILLA_FAMILY_FIND
 STRINGZILLA_API sz_status_t sz_rfind_byteset_icelake(sz_cptr_t haystack, sz_size_t haystack_length,
                                                      sz_byteset_t const *filter, sz_cptr_t *match, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     *match = sz_rfind_byteset_icelake_(haystack, haystack_length, filter);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_FIND
 
 #endif // STRINGZILLA_TARGET_ICELAKE
 

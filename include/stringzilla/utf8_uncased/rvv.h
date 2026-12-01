@@ -1011,6 +1011,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_rvv_( //
 #pragma endregion Substring Search
 
 #if STRINGZILLA_TARGET_RVV
+#if STRINGZILLA_FAMILY_UTF8_UNCASED
 
 STRINGZILLA_API sz_status_t sz_utf8_uncased_search_rvv(                                    //
     sz_cptr_t haystack, sz_size_t haystack_length, sz_utf8_uncased_needle_t const *needle, //
@@ -1034,6 +1035,7 @@ STRINGZILLA_API sz_status_t sz_utf8_find_cased_rvv(sz_cptr_t text, sz_size_t len
     *match = sz_utf8_find_cased_rvv_(text, length);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_UNCASED
 
 #endif // STRINGZILLA_TARGET_RVV
 

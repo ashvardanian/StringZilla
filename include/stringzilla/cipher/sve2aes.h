@@ -67,12 +67,14 @@ STRINGZILLA_INLINE void sz_aes256_key_init_sve2aes_(sz_aes256_key_t *key, sz_u8_
 
 #if STRINGZILLA_TARGET_SVE2AES
 
+#if STRINGZILLA_FAMILY_CIPHER
 STRINGZILLA_API sz_status_t sz_aes256_key_init_sve2aes(sz_aes256_key_t *key, sz_u8_t const secret[sz_at_least_(32)],
                                                        sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     sz_aes256_key_init_sve2aes_(key, secret);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_CIPHER
 
 #pragma endregion Key Schedule
 
@@ -185,6 +187,7 @@ STRINGZILLA_INLINE svuint8_t sz_aes256_counter_advance_sve2aes_(svuint8_t counte
     return svreinterpret_u8_u32(svrevb_u32_x(all_b32x, svadd_u32_x(all_b32x, native_u32x, increment_u32x)));
 }
 
+#if STRINGZILLA_FAMILY_CIPHER
 STRINGZILLA_API sz_status_t sz_aes256_ctr_xor_sve2aes(sz_aes256_key_t const *key, sz_u8_t const nonce[sz_at_least_(12)],
                                                       sz_u64_t byte_offset, sz_cptr_t text, sz_size_t length,
                                                       sz_ptr_t target, sz_stream_t stream) {
@@ -230,6 +233,7 @@ STRINGZILLA_API sz_status_t sz_aes256_ctr_xor_sve2aes(sz_aes256_key_t const *key
     }
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_CIPHER
 
 #pragma endregion Counter Mode
 
@@ -387,6 +391,7 @@ STRINGZILLA_INLINE svuint8_t sz_ghash_absorb_sve2aes_(svuint8_t accumulator_u8x,
     return sz_ghash_multiply_sve2aes_(sveor_u8_x(svptrue_b8(), accumulator_u8x, block_u8x), subkey_u8x);
 }
 
+#if STRINGZILLA_FAMILY_CIPHER
 STRINGZILLA_API sz_status_t sz_aes256_gcm_key_init_sve2aes(sz_aes256_gcm_key_t *key,
                                                            sz_u8_t const secret[sz_at_least_(32)], sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
@@ -407,6 +412,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_key_init_sve2aes(sz_aes256_gcm_key_t *
     }
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_CIPHER
 
 /*  A hash group spans one block per segment, so a wider vector retires more blocks between
  *  reductions. Eight is the ceiling whatever the width, because the key carries only H¹ through H⁸
@@ -749,6 +755,7 @@ STRINGZILLA_INLINE void sz_aes256_gcm_digest_sve2aes_(sz_aes256_gcm_state_t cons
              sveor_u8_x(all_b8x, sz_ghash_reflect_sve2aes_(accumulator_u8x), svld1_u8(first_b8x, state->tag_mask)));
 }
 
+#if STRINGZILLA_FAMILY_CIPHER
 STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_init_sve2aes(sz_aes256_gcm_encryptor_t *encryptor,
                                                                  sz_aes256_gcm_key_t const *key,
                                                                  sz_u8_t const nonce[sz_at_least_(12)],
@@ -805,6 +812,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_decryptor_update_unverified_sve2aes(sz
     sz_aes256_gcm_transform_sve2aes_(&decryptor->state, text, length, target, sz_aes256_gcm_decrypting_k);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_CIPHER
 
 STRINGZILLA_INLINE sz_status_t sz_aes256_gcm_decryptor_verify_sve2aes_(sz_aes256_gcm_decryptor_t const *decryptor,
                                                                        sz_u8_t const tag[sz_at_least_(16)]) {
@@ -814,17 +822,20 @@ STRINGZILLA_INLINE sz_status_t sz_aes256_gcm_decryptor_verify_sve2aes_(sz_aes256
                                                                                 : sz_authentication_failed_k;
 }
 
+#if STRINGZILLA_FAMILY_CIPHER
 STRINGZILLA_API sz_status_t sz_aes256_gcm_decryptor_verify_sve2aes(sz_aes256_gcm_decryptor_t const *decryptor,
                                                                    sz_u8_t const tag[sz_at_least_(16)],
                                                                    sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     return sz_aes256_gcm_decryptor_verify_sve2aes_(decryptor, tag);
 }
+#endif // STRINGZILLA_FAMILY_CIPHER
 
 #pragma endregion Streaming Interface
 
 #pragma region One Shot Interface
 
+#if STRINGZILLA_FAMILY_CIPHER
 STRINGZILLA_API sz_status_t sz_aes256_gcm_encrypt_sve2aes(sz_aes256_gcm_key_t const *key,
                                                           sz_u8_t const nonce[sz_at_least_(12)], sz_cptr_t associated,
                                                           sz_size_t associated_length, sz_cptr_t text, sz_size_t length,
@@ -856,6 +867,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_decrypt_sve2aes(sz_aes256_gcm_key_t co
 
     return sz_aes256_gcm_decrypt_finish_(verdict, target, length);
 }
+#endif // STRINGZILLA_FAMILY_CIPHER
 
 #pragma endregion One Shot Interface
 

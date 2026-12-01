@@ -36,6 +36,15 @@ typedef enum sz_capability_group_t {
     sz_capability_groups_k,
 } sz_capability_group_t;
 
+/** The groups of a dispatch point this build leaves out: every one has only the null slot 0. */
+static sz_capability_kernels_t const sz_left_out_kernels_[sz_capability_groups_k] = {
+    {0, sz_no_kernels_}, {0, sz_no_kernels_}, {0, sz_no_kernels_}, {0, sz_no_kernels_}};
+
+/** @c sz_unsupported_k for a dispatch point the build leaves out, else @c sz_missing_kernel_k. */
+STRINGZILLA_INLINE sz_status_t sz_kernel_miss_(sz_capability_kernels_t const groups[sz_capability_groups_k]) {
+    return groups == sz_left_out_kernels_ ? sz_unsupported_k : sz_missing_kernel_k;
+}
+
 /** Every bit of @p x at or below its highest set one, or zero. */
 STRINGZILLA_CONSTEXPR sz_u64_t sz_u64_smear_down_(sz_u64_t x) {
     x |= x >> 1, x |= x >> 2, x |= x >> 4, x |= x >> 8, x |= x >> 16, x |= x >> 32;

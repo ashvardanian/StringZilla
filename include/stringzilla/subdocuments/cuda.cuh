@@ -595,6 +595,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_find_scoped_cuda_(
 
 /*  The shared passes, each over its body in <tt>subdocuments/kernels.cuh</tt>. */
 #if STRINGZILLA_TARGET_CUDA
+#if STRINGZILLA_FAMILY_SUBDOCUMENTS
 
 static __global__ void __launch_bounds__(sz_subdocuments_threads_per_block_simt_k)
     sz_subdocuments_walk_cuda_kernel_(sz_subdocuments_engine_t engine, sz_strings_view_t documents,
@@ -812,6 +813,7 @@ STRINGZILLA_API sz_status_t sz_subdocuments_find_cuda(sz_subdocuments_engine_t *
     sz_device_leave_cuda_(caller);
     return status;
 }
+#endif // STRINGZILLA_FAMILY_SUBDOCUMENTS
 
 #endif // STRINGZILLA_TARGET_CUDA
 

@@ -505,6 +505,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_sve2_(  //
 }
 
 #if STRINGZILLA_TARGET_SVE2
+#if STRINGZILLA_FAMILY_UTF8_TOKENS
 
 STRINGZILLA_API sz_status_t sz_utf8_newlines_sve2(                                  //
     sz_cptr_t text, sz_size_t length,                                               //
@@ -535,6 +536,7 @@ STRINGZILLA_API sz_status_t sz_utf8_delimiters_sve2(                            
                                               bytes_consumed);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_TOKENS
 
 #endif // STRINGZILLA_TARGET_SVE2
 

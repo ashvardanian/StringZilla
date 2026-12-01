@@ -72,12 +72,14 @@ STRINGZILLA_INLINE sz_u64_t sz_bytesum_loongsonasx_(sz_cptr_t text, sz_size_t le
 
 #if STRINGZILLA_TARGET_LOONGSONASX
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_bytesum_loongsonasx(sz_cptr_t text, sz_size_t length, sz_u64_t *checksum,
                                                    sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     *checksum = sz_bytesum_loongsonasx_(text, length);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 /*  Vector-permute, tower-field AES round for the LASX backend.
  *
@@ -501,6 +503,7 @@ STRINGZILLA_INLINE STRINGZILLA_NO_STACK_PROTECTOR_ sz_u64_t sz_hash_loongsonasx_
     }
 }
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API STRINGZILLA_NO_STACK_PROTECTOR_ sz_status_t sz_hash_loongsonasx(sz_cptr_t start, sz_size_t length,
                                                                                 sz_u64_t seed, sz_u64_t *hash,
                                                                                 sz_stream_t stream) {
@@ -529,6 +532,7 @@ STRINGZILLA_API sz_status_t sz_hash_state_init_loongsonasx(sz_hash_state_t *stat
     sz_hash_state_init_serial_(state, seed);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 /** Loads the packed public state into the aligned internal twin (LASX: 2x @c __lasx_xvld
  *  per 64-byte field). */
@@ -619,6 +623,7 @@ STRINGZILLA_INLINE sz_u64_t sz_hash_state_finalize_loongsonasx_(sz_hash_state_al
     return result_vec.u64s[0];
 }
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_hash_state_update_loongsonasx(sz_hash_state_t *packed, sz_cptr_t text, sz_size_t length,
                                                              sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
@@ -646,6 +651,7 @@ STRINGZILLA_API sz_status_t sz_hash_state_update_loongsonasx(sz_hash_state_t *pa
     sz_hash_state_store_loongsonasx_(packed, &state);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 STRINGZILLA_INLINE sz_u64_t sz_hash_state_digest_loongsonasx_(sz_hash_state_t const *packed) {
     sz_hash_state_aligned_t state = sz_hash_state_load_loongsonasx_(packed);
@@ -684,6 +690,7 @@ STRINGZILLA_INLINE sz_u64_t sz_hash_state_digest_loongsonasx_(sz_hash_state_t co
     }
 }
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_hash_state_digest_loongsonasx(sz_hash_state_t const *packed, sz_u64_t *hash,
                                                              sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
@@ -709,6 +716,7 @@ STRINGZILLA_API sz_status_t sz_fill_random_loongsonasx(sz_ptr_t target, sz_size_
     }
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 /*  SHA-256 with a SIMD-vectorized message schedule.
  *
@@ -786,6 +794,7 @@ STRINGZILLA_INLINE void sz_sha256_process_block_loongsonasx_(
     hash[4] += e, hash[5] += f, hash[6] += g, hash[7] += h;
 }
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_sha256_state_init_loongsonasx(sz_sha256_state_t *state, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     sz_sha256_state_init_serial_(state);
@@ -878,6 +887,7 @@ STRINGZILLA_API sz_status_t sz_sha256_state_digest_loongsonasx(
     }
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 #endif // STRINGZILLA_TARGET_LOONGSONASX
 

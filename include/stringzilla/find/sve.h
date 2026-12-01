@@ -208,6 +208,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_rfind_sve_(sz_cptr_t haystack, sz_size_t haystac
 }
 
 #if STRINGZILLA_TARGET_SVE
+#if STRINGZILLA_FAMILY_FIND
 
 STRINGZILLA_API sz_status_t sz_find_byte_sve(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
                                              sz_cptr_t *match, sz_stream_t stream) {
@@ -240,6 +241,7 @@ STRINGZILLA_API sz_status_t sz_rfind_sve(sz_cptr_t haystack, sz_size_t haystack_
                             : sz_rfind_sve_(haystack, haystack_length, needle, needle_length);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_FIND
 
 #endif // STRINGZILLA_TARGET_SVE
 

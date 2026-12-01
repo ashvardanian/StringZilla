@@ -634,6 +634,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_wordbreaks_loongsonasx_( //
 }
 
 #if STRINGZILLA_TARGET_LOONGSONASX
+#if STRINGZILLA_FAMILY_UTF8_WORDBREAKS
 
 STRINGZILLA_API sz_status_t sz_utf8_wordbreaks_loongsonasx(sz_cptr_t text, sz_size_t length, sz_size_t *lengths,
                                                            sz_size_t capacity, sz_size_t *count, sz_stream_t stream) {
@@ -646,6 +647,7 @@ STRINGZILLA_API sz_status_t sz_utf8_wordbreaks_loongsonasx(sz_cptr_t text, sz_si
 #pragma endregion Forward driver
 
 #pragma endregion UAX 29 Word Boundaries forward kernel
+#endif // STRINGZILLA_FAMILY_UTF8_WORDBREAKS
 
 #endif // STRINGZILLA_TARGET_LOONGSONASX
 

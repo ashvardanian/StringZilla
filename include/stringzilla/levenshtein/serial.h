@@ -1323,12 +1323,14 @@ STRINGZILLA_INLINE void sz_levenshtein_u64x1_distances_serial_(sz_levenshtein_qu
 
 #if STRINGZILLA_TARGET_SERIAL
 
+#if STRINGZILLA_FAMILY_LEVENSHTEIN
 STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_serial(sz_levenshtein_engine_t *engine,
                                                               sz_strings_view_t const *queries,
                                                               sz_levenshtein_symbol_t symbol, sz_allocator_t *allocator,
                                                               sz_stream_t stream) {
     return sz_levenshtein_engine_init_cpu_(engine, queries, symbol, sz_cap_serial_k, allocator, stream);
 }
+#endif // STRINGZILLA_FAMILY_LEVENSHTEIN
 
 /** Scores every candidate of a round against @p engine 's query @p index on the serial tier, an
  *  empty query reading every candidate's own length. */
@@ -1349,6 +1351,7 @@ STRINGZILLA_INLINE void sz_levenshtein_run_serial_(sz_levenshtein_engine_t const
                                            distances);
 }
 
+#if STRINGZILLA_FAMILY_LEVENSHTEIN
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_serial(sz_levenshtein_engine_t *engine,
                                                             sz_strings_view_t const *candidates,
                                                             sz_size_t const *symbol_counts, sz_size_t const *order,
@@ -1376,6 +1379,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_distances_serial(sz_levenshtein_engin
                                    distances + index * distances_stride_entries);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_LEVENSHTEIN
 
 #endif // STRINGZILLA_TARGET_SERIAL
 

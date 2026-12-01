@@ -40,15 +40,18 @@ extern "C" {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wc23-extensions"
 
+#if STRINGZILLA_FAMILY_LEVENSHTEIN
 /** Levenshtein MSL source, compiled once per device. */
 static char const sz_levenshtein_source_metal_[] = {
 #embed "stringzilla/levenshtein/metal.metal"
     , 0};
+#endif // STRINGZILLA_FAMILY_LEVENSHTEIN
 #pragma clang diagnostic pop
 
 /** Threads a threadgroup runs at most, so a group schedules as finely as the CUDA tier's blocks. */
 enum { sz_levenshtein_threads_per_group_max_metal_k = 256 };
 
+#if STRINGZILLA_FAMILY_LEVENSHTEIN
 /** Entry points by word count and words per lane, over bytes and runes, as <tt>metal.metal</tt> names. */
 static char const *const sz_levenshtein_threaded_names_metal_[2][sz_levenshtein_gpu_warp_words_min_k - 1] = {
     {"sz_levenshtein_distances_w1_metal_kernel_", "sz_levenshtein_distances_w2_metal_kernel_",
@@ -496,6 +499,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_distances_metal(sz_levenshtein_engine
     sz_metal_do_(candidate_order, "release");
     return sz_metal_commit_(&call, status);
 }
+#endif // STRINGZILLA_FAMILY_LEVENSHTEIN
 
 #pragma endregion Metal
 

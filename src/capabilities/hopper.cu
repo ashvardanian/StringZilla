@@ -18,5 +18,11 @@
 #include "stringzilla/regex/hopper.cuh"
 #include "stringzilla/subdocuments/hopper.cuh"
 
+/** The width of this unit's empty probe kernel, which the runtime loads but never launches. */
+enum { sz_probe_threads_hopper_k = 1 };
+
+/** An empty kernel, kept whatever families the build leaves out. */
+static __global__ void __launch_bounds__(sz_probe_threads_hopper_k) sz_probe_hopper_kernel_(void) {}
+
 /** The kernel @c sz_capabilities_compiled_cuda asks the runtime to load. */
-extern "C" void const *sz_probe_hopper_(void) { return (void const *)&sz_substrings_scan_hopper_kernel_; }
+extern "C" void const *sz_probe_hopper_(void) { return (void const *)&sz_probe_hopper_kernel_; }

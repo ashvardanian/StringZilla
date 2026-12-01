@@ -85,12 +85,14 @@ STRINGZILLA_INLINE sz_u64_t sz_bytesum_v128relaxed_(sz_cptr_t text, sz_size_t le
 
 #if STRINGZILLA_TARGET_V128RELAXED
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_bytesum_v128relaxed(sz_cptr_t text, sz_size_t length, sz_u64_t *checksum,
                                                    sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     *checksum = sz_bytesum_v128relaxed_(text, length);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 /*  The vpaes tower-field AES emulation is dominated by byte-table lookups, and every index it feeds
  *  to @c wasm_i8x16_swizzle is a nibble or otherwise in [0, 15], across the change-of-basis,
@@ -378,6 +380,7 @@ STRINGZILLA_INLINE STRINGZILLA_NO_STACK_PROTECTOR_ sz_u64_t sz_hash_v128relaxed_
     }
 }
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API STRINGZILLA_NO_STACK_PROTECTOR_ sz_status_t sz_hash_v128relaxed(sz_cptr_t start, sz_size_t length,
                                                                                 sz_u64_t seed, sz_u64_t *hash,
                                                                                 sz_stream_t stream) {
@@ -436,6 +439,7 @@ STRINGZILLA_API sz_status_t sz_hash_state_update_v128relaxed(sz_hash_state_t *pa
     sz_hash_state_store_v128relaxed_(packed, &state);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 STRINGZILLA_INLINE sz_u64_t sz_hash_state_digest_v128relaxed_(sz_hash_state_t const *packed) {
     sz_hash_state_aligned_t state = sz_hash_state_load_v128relaxed_(packed);
@@ -473,6 +477,7 @@ STRINGZILLA_INLINE sz_u64_t sz_hash_state_digest_v128relaxed_(sz_hash_state_t co
     }
 }
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_hash_state_digest_v128relaxed(sz_hash_state_t const *packed, sz_u64_t *hash,
                                                              sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
@@ -495,6 +500,7 @@ STRINGZILLA_API sz_status_t sz_fill_random_v128relaxed(sz_ptr_t target, sz_size_
     }
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 /**
  *  @brief Replays prepared text-lanes through the relaxed-SIMD minimal AES state for a single seed.
@@ -511,6 +517,7 @@ STRINGZILLA_INLINE sz_u64_t sz_hash_multiseed_replay_v128relaxed_(sz_u512_vec_t 
     return sz_hash_state_short_finalize_v128relaxed_(&state, length);
 }
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_hash_multiseed_v128relaxed(sz_cptr_t text, sz_size_t length,             //
                                                           sz_u64_t const *seeds, sz_size_t seeds_count, //
                                                           sz_u64_t *hashes, sz_stream_t stream) {
@@ -533,6 +540,7 @@ STRINGZILLA_API sz_status_t sz_hash_multiseed_v128relaxed(sz_cptr_t text, sz_siz
     }
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 #pragma endregion Hash with relaxed SIMD AES
 

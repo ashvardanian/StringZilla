@@ -1117,6 +1117,7 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_bm25_scores_scoped_rocm_(
 #pragma endregion Backends
 
 #if STRINGZILLA_TARGET_ROCM
+#if STRINGZILLA_FAMILY_SUBSTRINGS
 
 /** Scans values in place, as @ref sz_substrings_scan_tile_simt_ does, over ROCm's 32-lane
  *  halves of wavefronts. */
@@ -1425,6 +1426,7 @@ STRINGZILLA_API sz_status_t sz_substrings_bm25_scores_rocm(sz_substrings_engine_
     return sz_substrings_bm25_scores_scoped_rocm_(engine, haystacks, document_lengths, parameters, needle_weights,
                                                   scores, scores_stride, &sz_substrings_entry_points_rocm_, stream);
 }
+#endif // STRINGZILLA_FAMILY_SUBSTRINGS
 
 #endif // STRINGZILLA_TARGET_ROCM
 

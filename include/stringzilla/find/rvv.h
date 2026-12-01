@@ -225,6 +225,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_rfind_rvv_(sz_cptr_t haystack, sz_size_t haystac
 }
 
 #if STRINGZILLA_TARGET_RVV
+#if STRINGZILLA_FAMILY_FIND
 
 STRINGZILLA_API sz_status_t sz_find_byte_rvv(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
                                              sz_cptr_t *match, sz_stream_t stream) {
@@ -267,6 +268,7 @@ STRINGZILLA_API sz_status_t sz_rfind_rvv(sz_cptr_t haystack, sz_size_t haystack_
     *match = sz_rfind_rvv_(haystack, haystack_length, needle, needle_length);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_FIND
 
 #endif // STRINGZILLA_TARGET_RVV
 

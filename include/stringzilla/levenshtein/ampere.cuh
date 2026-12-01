@@ -29,6 +29,7 @@ extern "C" {
 #endif
 
 #if STRINGZILLA_TARGET_AMPERE
+#if STRINGZILLA_FAMILY_LEVENSHTEIN
 
 #pragma region Entry Points
 
@@ -600,6 +601,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_distances_ampere(sz_levenshtein_engin
     return sz_levenshtein_distances_scoped_cuda_(engine, candidates, distances, distances_stride, bound,
                                                  &sz_levenshtein_entry_points_ampere_, stream);
 }
+#endif // STRINGZILLA_FAMILY_LEVENSHTEIN
 
 #endif // STRINGZILLA_TARGET_AMPERE
 

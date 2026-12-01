@@ -58,12 +58,14 @@ STRINGZILLA_INLINE sz_u64_t sz_bytesum_powervsx_(sz_cptr_t text, sz_size_t lengt
 
 #if STRINGZILLA_TARGET_POWERVSX
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_bytesum_powervsx(sz_cptr_t text, sz_size_t length, sz_u64_t *checksum,
                                                 sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     *checksum = sz_bytesum_powervsx_(text, length);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 /*  StringZilla guarantees that every backend produces @b bit-identical hashes for a given input and
  *  seed. The reference is @c sz_hash_serial, built around two primitives:
@@ -177,11 +179,13 @@ STRINGZILLA_INLINE void sz_hash_state_init_powervsx_(sz_hash_state_t *state, sz_
     state->ins_length = 0;
 }
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_hash_state_init_powervsx(sz_hash_state_t *state, sz_u64_t seed, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     sz_hash_state_init_powervsx_(state, seed);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 /** Loads the packed public state into the aligned internal twin (4x @c vec_xl
  *  per 64-byte field). */
@@ -353,6 +357,7 @@ STRINGZILLA_NO_STACK_PROTECTOR_ sz_u64_t sz_hash_powervsx_(sz_cptr_t start, sz_s
     }
 }
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API STRINGZILLA_NO_STACK_PROTECTOR_ sz_status_t sz_hash_powervsx(sz_cptr_t start, sz_size_t length,
                                                                              sz_u64_t seed, sz_u64_t *hash,
                                                                              sz_stream_t stream) {
@@ -529,6 +534,7 @@ STRINGZILLA_API sz_status_t sz_hash_state_update_powervsx(sz_hash_state_t *packe
     sz_hash_state_store_powervsx_(packed, &state);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 STRINGZILLA_INLINE sz_u64_t sz_hash_state_digest_powervsx_(sz_hash_state_t const *packed) {
     sz_hash_state_aligned_t state = sz_hash_state_load_powervsx_(packed);
@@ -566,6 +572,7 @@ STRINGZILLA_INLINE sz_u64_t sz_hash_state_digest_powervsx_(sz_hash_state_t const
     }
 }
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_hash_state_digest_powervsx(sz_hash_state_t const *packed, sz_u64_t *hash,
                                                           sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
@@ -589,12 +596,14 @@ STRINGZILLA_API sz_status_t sz_fill_random_powervsx(sz_ptr_t target, sz_size_t l
     }
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 #else // STRINGZILLA_ARCH_BIG_ENDIAN_
 
 /*  On big-endian Power, the hardware AES byte mapping and the @c vec_perm shuffle indexing both
  *  diverge from the x86 layout of the serial reference, so we delegate to keep hashes bit-exact. */
 
+#if STRINGZILLA_FAMILY_HASH
 /** Big-endian Power stub: delegates to @c sz_hash_serial to preserve bit-exact digests. */
 STRINGZILLA_API sz_status_t sz_hash_powervsx(sz_cptr_t start, sz_size_t length, sz_u64_t seed, sz_u64_t *hash,
                                              sz_stream_t stream) {
@@ -647,6 +656,7 @@ STRINGZILLA_API sz_status_t sz_fill_random_powervsx(sz_ptr_t target, sz_size_t l
     sz_fill_random_serial_(target, length, nonce);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 #endif // STRINGZILLA_ARCH_BIG_ENDIAN_
 
@@ -780,6 +790,7 @@ STRINGZILLA_INLINE void sz_sha256_process_block_powervsx_(
     vec_xst(vec_add(efgh_u32x4, efgh_saved_u32x4), 0, &hash[4]);
 }
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_sha256_state_init_powervsx(sz_sha256_state_t *state, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     sz_u32_t const *initial_hash = sz_sha256_initial_hash_();
@@ -788,6 +799,7 @@ STRINGZILLA_API sz_status_t sz_sha256_state_init_powervsx(sz_sha256_state_t *sta
     state->block_length = 0, state->total_length = 0;
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 STRINGZILLA_INLINE void sz_sha256_state_update_powervsx_(sz_sha256_state_t *state, sz_cptr_t data, sz_size_t length) {
     sz_u8_t const *input = (sz_u8_t const *)data;
@@ -838,12 +850,14 @@ STRINGZILLA_INLINE void sz_sha256_state_update_powervsx_(sz_sha256_state_t *stat
     vec_xst(vec_xl(0, &hash[4]), 0, &state->hash[4]);
 }
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_sha256_state_update_powervsx(sz_sha256_state_t *state, sz_cptr_t text, sz_size_t length,
                                                             sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     sz_sha256_state_update_powervsx_(state, text, length);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 STRINGZILLA_INLINE void sz_sha256_state_digest_powervsx_(
     sz_sha256_state_t const *state_ptr, sz_u8_t digest[sz_at_least_(STRINGZILLA_SHA256_DIGEST_LENGTH)]) {
@@ -898,6 +912,7 @@ STRINGZILLA_INLINE void sz_sha256_state_digest_powervsx_(
     }
 }
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_sha256_state_digest_powervsx(
     sz_sha256_state_t const *state, sz_u8_t digest[sz_at_least_(STRINGZILLA_SHA256_DIGEST_LENGTH)],
     sz_stream_t stream) {
@@ -930,6 +945,7 @@ STRINGZILLA_API sz_status_t sz_sha256_multistate_digest_powervsx(sz_sha256_state
         sz_sha256_state_digest_powervsx_(&states[lane_index], &digests[lane_index * STRINGZILLA_SHA256_DIGEST_LENGTH]);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 #pragma endregion SHA256
 

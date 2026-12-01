@@ -43,6 +43,7 @@ STRINGZILLA_DEVICE void sz_subdocuments_large_drop_ampere_(sz_subdocuments_round
 
 /*  The shared passes, each over its body in <tt>subdocuments/kernels.cuh</tt>. */
 #if STRINGZILLA_TARGET_AMPERE
+#if STRINGZILLA_FAMILY_SUBDOCUMENTS
 
 static __global__ void __launch_bounds__(sz_subdocuments_threads_per_block_simt_k)
     sz_subdocuments_walk_ampere_kernel_(sz_subdocuments_engine_t engine, sz_strings_view_t documents,
@@ -260,6 +261,7 @@ STRINGZILLA_API sz_status_t sz_subdocuments_find_ampere(sz_subdocuments_engine_t
     sz_device_leave_cuda_(caller);
     return status;
 }
+#endif // STRINGZILLA_FAMILY_SUBDOCUMENTS
 
 #endif // STRINGZILLA_TARGET_AMPERE
 

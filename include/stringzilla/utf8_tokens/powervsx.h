@@ -166,6 +166,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_newlines_powervsx_( //
 
 #if STRINGZILLA_TARGET_POWERVSX
 
+#if STRINGZILLA_FAMILY_UTF8_TOKENS
 STRINGZILLA_API sz_status_t sz_utf8_newlines_powervsx(                              //
     sz_cptr_t text, sz_size_t length,                                               //
     sz_size_t *match_offsets, sz_size_t *match_lengths, sz_size_t matches_capacity, //
@@ -175,6 +176,7 @@ STRINGZILLA_API sz_status_t sz_utf8_newlines_powervsx(                          
                                                 bytes_consumed);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_TOKENS
 
 STRINGZILLA_INLINE sz_size_t sz_utf8_whitespaces_powervsx_( //
     sz_cptr_t text, sz_size_t length,                       //
@@ -279,6 +281,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_whitespaces_powervsx_( //
     return count;
 }
 
+#if STRINGZILLA_FAMILY_UTF8_TOKENS
 STRINGZILLA_API sz_status_t sz_utf8_whitespaces_powervsx(                           //
     sz_cptr_t text, sz_size_t length,                                               //
     sz_size_t *match_offsets, sz_size_t *match_lengths, sz_size_t matches_capacity, //
@@ -288,6 +291,7 @@ STRINGZILLA_API sz_status_t sz_utf8_whitespaces_powervsx(                       
                                                    bytes_consumed);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_TOKENS
 
 #pragma endregion Multistep newline and whitespace iteration
 
@@ -582,6 +586,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_powervsx_( //
 
 #pragma endregion Forward driver
 
+#if STRINGZILLA_FAMILY_UTF8_TOKENS
 STRINGZILLA_API sz_status_t sz_utf8_delimiters_powervsx(                            //
     sz_cptr_t text, sz_size_t length,                                               //
     sz_size_t *match_offsets, sz_size_t *match_lengths, sz_size_t matches_capacity, //
@@ -593,9 +598,11 @@ STRINGZILLA_API sz_status_t sz_utf8_delimiters_powervsx(                        
                                          bytes_consumed ? *bytes_consumed : length, match_offsets, match_lengths));
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_TOKENS
 
 #else // STRINGZILLA_ARCH_BIG_ENDIAN_
 
+#if STRINGZILLA_FAMILY_UTF8_TOKENS
 STRINGZILLA_API sz_status_t sz_utf8_delimiters_powervsx(                            //
     sz_cptr_t text, sz_size_t length,                                               //
     sz_size_t *match_offsets, sz_size_t *match_lengths, sz_size_t matches_capacity, //
@@ -603,6 +610,7 @@ STRINGZILLA_API sz_status_t sz_utf8_delimiters_powervsx(                        
     return sz_utf8_delimiters_serial(text, length, match_offsets, match_lengths, matches_capacity, matches_count,
                                      bytes_consumed, stream);
 }
+#endif // STRINGZILLA_FAMILY_UTF8_TOKENS
 
 #endif // !STRINGZILLA_ARCH_BIG_ENDIAN_
 

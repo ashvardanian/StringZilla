@@ -115,5 +115,11 @@ STRINGZILLA_API sz_status_t sz_stream_synchronize_cuda(sz_stream_t stream) {
     return sz_stream_synchronize_cuda_(stream);
 }
 
+/** The width of this unit's empty probe kernel, which the runtime loads but never launches. */
+enum { sz_probe_threads_cuda_k = 1 };
+
+/** An empty kernel, kept whatever families the build leaves out. */
+static __global__ void __launch_bounds__(sz_probe_threads_cuda_k) sz_probe_cuda_kernel_(void) {}
+
 /** The kernel @c sz_capabilities_compiled_cuda asks the runtime to load. */
-static void const *sz_probe_cuda_(void) { return (void const *)&sz_strings_scan_local_cuda_kernel_; }
+static void const *sz_probe_cuda_(void) { return (void const *)&sz_probe_cuda_kernel_; }

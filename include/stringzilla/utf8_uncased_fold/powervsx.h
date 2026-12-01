@@ -21,6 +21,7 @@ extern "C" {
 #endif
 
 #if STRINGZILLA_TARGET_POWERVSX // Kernels only: an empty pragma region would fail under -Werror
+#if STRINGZILLA_FAMILY_UTF8_UNCASED_FOLD
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((target("power9-vector"))), apply_to = function)
 #elif defined(__GNUC__)
@@ -40,6 +41,7 @@ STRINGZILLA_API sz_status_t sz_utf8_uncased_fold_powervsx(sz_cptr_t source, sz_s
 #elif defined(__GNUC__)
 #pragma GCC pop_options
 #endif
+#endif // STRINGZILLA_FAMILY_UTF8_UNCASED_FOLD
 #endif // STRINGZILLA_TARGET_POWERVSX
 
 #if defined(__cplusplus)

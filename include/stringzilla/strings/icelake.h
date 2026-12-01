@@ -445,6 +445,7 @@ STRINGZILLA_INLINE sz_status_t sz_strings_unescape_url_run_icelake_(sz_strings_v
 }
 
 #if STRINGZILLA_TARGET_ICELAKE
+#if STRINGZILLA_FAMILY_STRINGS
 
 STRINGZILLA_API sz_status_t sz_strings_to_tape_icelake(sz_strings_view_t const *strings, sz_size_t const *order,
                                                        sz_size_t count, sz_allocator_t *allocator,
@@ -626,6 +627,7 @@ STRINGZILLA_API sz_status_t sz_strings_join_icelake(sz_strings_view_t const *col
     }
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_STRINGS
 
 #endif // STRINGZILLA_TARGET_ICELAKE
 

@@ -1384,6 +1384,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_extract_scoped_cuda_(sz_regex_engine_t *
 
 /*  Each export makes the stream's device current around its helper, and restores the caller's. */
 #if STRINGZILLA_TARGET_CUDA
+#if STRINGZILLA_FAMILY_REGEX
 
 /** @ref sz_regex_scan_tile_simt_ over CUDA's warps in 32 bits, for the starts per chunk,
  *  of which a step of a tile holds at most 64 per value. */
@@ -1885,6 +1886,7 @@ STRINGZILLA_API sz_status_t sz_regex_extract_cuda(sz_regex_engine_t *engine, sz_
     sz_device_leave_cuda_(caller);
     return status;
 }
+#endif // STRINGZILLA_FAMILY_REGEX
 
 #endif // STRINGZILLA_TARGET_CUDA
 

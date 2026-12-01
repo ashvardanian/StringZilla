@@ -825,6 +825,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_rune_drain_forward_rvv_( //
 #pragma endregion Shared SIMD leaf substrate
 
 #if STRINGZILLA_TARGET_RVV
+#if STRINGZILLA_FAMILY_UTF8_RUNES
 
 STRINGZILLA_API sz_status_t sz_utf8_count_rvv(sz_cptr_t text, sz_size_t length, sz_size_t *count, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
@@ -847,6 +848,7 @@ STRINGZILLA_API sz_status_t sz_utf8_decode_rvv( //
     *bytes_consumed = (sz_size_t)(sz_utf8_decode_rvv_(text, length, runes, runes_capacity, runes_count) - text);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_RUNES
 
 #endif // STRINGZILLA_TARGET_RVV
 

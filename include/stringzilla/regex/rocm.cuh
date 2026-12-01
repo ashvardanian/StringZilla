@@ -43,6 +43,7 @@ extern "C" {
 /** Blocks per compute unit a grid-strided launch covers the device with. */
 enum { sz_regex_blocks_per_multiprocessor_rocm_k = 8 };
 
+#if STRINGZILLA_FAMILY_REGEX
 /** @ref sz_regex_scan_tile_simt_ over ROCm's 32-lane halves of wavefronts in 32 bits, for the
  *  starts per chunk, of which a step of a tile holds at most 64 per value. */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
@@ -411,6 +412,7 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_mark_rocm_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks, sz_regex_round_simt_t round) {
     sz_regex_mark_simt_(engine, haystacks, round);
 }
+#endif // STRINGZILLA_FAMILY_REGEX
 
 /** The segment geometry of an engine's round block, and the byte offsets of everything in it. */
 typedef struct sz_regex_arena_rocm_t {
@@ -582,6 +584,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_scan_rocm_(sz_regex_round_simt_t *round,
     return sz_regex_launch_rocm_(kernel, (unsigned)tiles, arguments, 0, stream);
 }
 
+#if STRINGZILLA_FAMILY_REGEX
 /** Reads into @p slots_count the slots a tape of haystacks spans, one per byte and one per
  *  haystack, from its first and last offsets copied back on @p stream and joined: the tape may
  *  live where only the device reads it. Into @p longest it reads the longest haystack, raised in
@@ -614,6 +617,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_slots_count_rocm_(sz_strings_view_t cons
     *slots_count = (sz_size_t)(wide ? ends.u64s[1] - ends.u64s[0] : ends.u32s[1] - ends.u32s[0]) + haystacks->count;
     return status;
 }
+#endif // STRINGZILLA_FAMILY_REGEX
 
 /** Points @p round at segment @p segment of its corpus, cut into segments of @p slots slots. */
 STRINGZILLA_INLINE void sz_regex_segment_rocm_(sz_regex_round_simt_t *round, sz_size_t segment, sz_size_t slots) {
@@ -623,6 +627,7 @@ STRINGZILLA_INLINE void sz_regex_segment_rocm_(sz_regex_round_simt_t *round, sz_
                                                   sz_regex_chunk_slots_simt_k);
 }
 
+#if STRINGZILLA_FAMILY_REGEX
 /**
  *  @brief Launches one flow of sets over the segment @p round points at.
  *
@@ -783,6 +788,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_prime_segment_rocm_(sz_regex_engine_t co
     }
     return status;
 }
+#endif // STRINGZILLA_FAMILY_REGEX
 
 /** Reads the round's counters back into @p counters, joining @p stream, and fails the call
  *  when a walk refused. */
@@ -795,6 +801,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_counters_rocm_(sz_regex_round_simt_t con
     return status;
 }
 
+#if STRINGZILLA_FAMILY_REGEX
 /**
  *  @brief Reads back whether the end walks of the segment @p round points at paused at the end of
  *      the lookaround table's window or refused, and walks the paused ones on to their ends.
@@ -1365,6 +1372,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_rocm_(sz_regex_engine_t const *en
     }
     return status;
 }
+#endif // STRINGZILLA_FAMILY_REGEX
 
 /** Whether every argument the device verbs read or write is one a kernel can address. */
 STRINGZILLA_INLINE sz_bool_t sz_regex_resident_rocm_(sz_regex_engine_t const *engine,
@@ -1412,6 +1420,7 @@ STRINGZILLA_INLINE void sz_regex_round_init_rocm_(sz_regex_round_simt_t *round) 
     round->pattern_index = STRINGZILLA_SIZE_MAX;
 }
 
+#if STRINGZILLA_FAMILY_REGEX
 STRINGZILLA_INLINE sz_status_t sz_regex_contains_scoped_rocm_(sz_regex_engine_t *engine,
                                                               sz_strings_view_t const *haystacks, sz_u1x8_t *contained,
                                                               sz_stream_t stream) {
@@ -1510,11 +1519,13 @@ STRINGZILLA_INLINE sz_status_t sz_regex_extract_scoped_rocm_(sz_regex_engine_t *
     round.rows_offsets = groups_offsets;
     return sz_regex_rounds_rocm_(engine, haystacks, &round, stream);
 }
+#endif // STRINGZILLA_FAMILY_REGEX
 
 #pragma endregion Verbs
 
 /*  Each export makes the stream's device current around its helper, and restores the caller's. */
 
+#if STRINGZILLA_FAMILY_REGEX
 STRINGZILLA_API sz_status_t sz_regex_engine_init_rocm(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
                                                       sz_case_sensitivity_t case_sensitivity,
                                                       sz_size_t *malformed_index, sz_allocator_t *allocator,
@@ -1581,6 +1592,7 @@ STRINGZILLA_API sz_status_t sz_regex_extract_rocm(sz_regex_engine_t *engine, sz_
     sz_device_leave_rocm_(caller);
     return status;
 }
+#endif // STRINGZILLA_FAMILY_REGEX
 
 #endif // STRINGZILLA_TARGET_ROCM
 

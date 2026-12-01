@@ -72,6 +72,7 @@ STRINGZILLA_INLINE sz_substrings_walks_t sz_substrings_walks_neon_(void) {
 }
 
 #if STRINGZILLA_TARGET_NEON
+#if STRINGZILLA_FAMILY_SUBSTRINGS
 
 STRINGZILLA_API sz_status_t sz_substrings_engine_init_neon(
     sz_substrings_engine_t *engine, sz_strings_view_t const *needles, sz_case_sensitivity_t case_sensitivity,
@@ -127,6 +128,7 @@ STRINGZILLA_API sz_status_t sz_substrings_bm25_scores_neon(sz_substrings_engine_
     return sz_substrings_bm25_scores_with_(engine, &walks, haystacks, document_lengths, parameters, needle_weights,
                                            scores, scores_stride);
 }
+#endif // STRINGZILLA_FAMILY_SUBSTRINGS
 
 #endif // STRINGZILLA_TARGET_NEON
 

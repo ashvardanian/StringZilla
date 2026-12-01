@@ -20,6 +20,7 @@ extern "C" {
 #endif
 
 #if STRINGZILLA_TARGET_V128RELAXED // Kernels only: an empty pragma region would fail under -Werror
+#if STRINGZILLA_FAMILY_UTF8_RUNES
 /*  Relaxed-SIMD offers no win for the count / find-nth kernels (they use @c wasm_i8x16_eq, range
  *  compares, compile-time-constant @c wasm_i8x16_shuffle rotations, and @c wasm_i8x16_bitmask -
  *  none of which map onto a relaxed op), so they delegate to the baseline SIMD128. The decoder and
@@ -46,6 +47,7 @@ STRINGZILLA_API sz_status_t sz_utf8_seek_v128relaxed(sz_cptr_t text, sz_size_t l
 #if defined(__clang__)
 #pragma clang attribute pop
 #endif
+#endif // STRINGZILLA_FAMILY_UTF8_RUNES
 #endif // STRINGZILLA_TARGET_V128RELAXED
 
 #if defined(__cplusplus)

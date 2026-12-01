@@ -446,6 +446,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_sentences_icelake_( //
 }
 
 #if STRINGZILLA_TARGET_ICELAKE
+#if STRINGZILLA_FAMILY_UTF8_SENTENCES
 
 STRINGZILLA_API sz_status_t sz_utf8_sentences_icelake(sz_cptr_t text, sz_size_t length, sz_size_t *lengths,
                                                       sz_size_t capacity, sz_size_t *count, sz_stream_t stream) {
@@ -456,6 +457,7 @@ STRINGZILLA_API sz_status_t sz_utf8_sentences_icelake(sz_cptr_t text, sz_size_t 
 }
 
 #pragma endregion Sentence_Break forward driver
+#endif // STRINGZILLA_FAMILY_UTF8_SENTENCES
 
 #endif // STRINGZILLA_TARGET_ICELAKE
 

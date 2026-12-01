@@ -165,12 +165,14 @@ STRINGZILLA_INLINE sz_u64_t sz_bytesum_icelake_(sz_cptr_t text, sz_size_t length
 
 #if STRINGZILLA_TARGET_ICELAKE
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_bytesum_icelake(sz_cptr_t text, sz_size_t length, sz_u64_t *checksum,
                                                sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     *checksum = sz_bytesum_icelake_(text, length);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 STRINGZILLA_INLINE STRINGZILLA_NO_STACK_PROTECTOR_ sz_u64_t sz_hash_icelake_(sz_cptr_t start, sz_size_t length,
                                                                              sz_u64_t seed) {
@@ -267,6 +269,7 @@ STRINGZILLA_INLINE STRINGZILLA_NO_STACK_PROTECTOR_ sz_u64_t sz_hash_icelake_(sz_
     }
 }
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API STRINGZILLA_NO_STACK_PROTECTOR_ sz_status_t sz_hash_icelake(sz_cptr_t start, sz_size_t length,
                                                                             sz_u64_t seed, sz_u64_t *hash,
                                                                             sz_stream_t stream) {
@@ -280,6 +283,7 @@ STRINGZILLA_API sz_status_t sz_hash_state_init_icelake(sz_hash_state_t *state, s
     sz_hash_state_init_skylake_(state, seed);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 /** Loads the packed public state into the aligned twin (one @c _mm512_loadu_si512
  *  per 64-byte field). */
@@ -311,6 +315,7 @@ STRINGZILLA_INLINE void sz_hash_state_absorb_icelake_(sz_hash_state_aligned_t *s
     state->sum.zmm = _mm512_add_epi64(_mm512_shuffle_epi8(state->sum.zmm, order_u8x64), state->ins.zmm);
 }
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_hash_state_update_icelake(sz_hash_state_t *state_ptr, sz_cptr_t text, sz_size_t length,
                                                          sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
@@ -418,6 +423,7 @@ STRINGZILLA_API sz_status_t sz_fill_random_icelake(sz_ptr_t target, sz_size_t le
     }
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 /** A wider parallel analog of @c sz_hash_state_aligned_for_short_t, which is not used for computing
  *  individual hashes, but for parallel hashing of @b short 4x separate strings under 16 bytes long.
@@ -592,6 +598,7 @@ STRINGZILLA_INLINE __m256i sz_hash_window_keys_icelake_(sz_strings_view_t const 
     return _mm512_castsi512_si256(_mm512_permutexvar_epi64(_mm512_set_epi64(0, 0, 0, 0, 6, 4, 2, 0), final_u8x64));
 }
 
+#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_hash_strings_icelake(sz_strings_view_t const *strings, sz_size_t const *order,
                                                     sz_size_t count, sz_u64_t seed, sz_u64_t *hashes,
                                                     sz_stream_t stream) {
@@ -735,6 +742,7 @@ STRINGZILLA_API sz_status_t sz_hash_multiseed_icelake(sz_cptr_t text, sz_size_t 
     }
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 #endif // STRINGZILLA_TARGET_ICELAKE
 

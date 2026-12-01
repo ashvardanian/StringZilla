@@ -128,6 +128,7 @@ STRINGZILLA_INLINE void sz_regex_fill_looks_neon_(sz_cptr_t text, sz_size_t leng
 }
 
 #if STRINGZILLA_TARGET_NEON
+#if STRINGZILLA_FAMILY_REGEX
 
 STRINGZILLA_API sz_status_t sz_regex_engine_init_neon(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
                                                       sz_case_sensitivity_t case_sensitivity,
@@ -178,6 +179,7 @@ STRINGZILLA_API sz_status_t sz_regex_extract_neon(sz_regex_engine_t *engine, sz_
                                   &sz_rfind_byteset_neon_, &sz_find_byteset_neon_, &sz_regex_find_prefixes_neon_,
                                   &sz_regex_fill_looks_neon_);
 }
+#endif // STRINGZILLA_FAMILY_REGEX
 
 #endif // STRINGZILLA_TARGET_NEON
 

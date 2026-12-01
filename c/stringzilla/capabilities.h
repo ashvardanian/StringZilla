@@ -85,6 +85,9 @@ extern "C" {
 /** IBM Power Vector-Scalar eXtension at the POWER9 level, ISA 3.0. */
 #define sz_cap_powervsx_k ((sz_capability_t)1 << 17)
 
+/** The bit above every CPU capability, below which left-out tables fold every slot. */
+#define sz_cap_cpus_end_k ((sz_capability_t)1 << 18)
+
 /*  GPU capabilities, as each vendor's <tt>sz_&lt;vendor&gt;_capabilities_*</tt> functions report them for one
  *  device, grouped by vendor above bit 47 to leave room for more CPU capabilities and more per
  *  vendor. Each vendor's baseline runs on all its devices, as @c serial runs on every CPU, and each

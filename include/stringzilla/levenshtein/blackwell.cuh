@@ -131,6 +131,7 @@ STRINGZILLA_DEVICE int sz_tile_queue_draw_blackwell_(sz_tile_queue_t *queue, sz_
 #pragma endregion Tile Queue
 
 #if STRINGZILLA_TARGET_BLACKWELL
+#if STRINGZILLA_FAMILY_LEVENSHTEIN
 
 #pragma region Entry Points
 
@@ -711,6 +712,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_distances_blackwell(sz_levenshtein_en
     return sz_levenshtein_distances_scoped_cuda_(engine, candidates, distances, distances_stride, bound,
                                                  &sz_levenshtein_entry_points_blackwell_, stream);
 }
+#endif // STRINGZILLA_FAMILY_LEVENSHTEIN
 
 #endif // STRINGZILLA_TARGET_BLACKWELL
 

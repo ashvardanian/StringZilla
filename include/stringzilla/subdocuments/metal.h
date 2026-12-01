@@ -38,10 +38,12 @@ extern "C" {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wc23-extensions"
 
+#if STRINGZILLA_FAMILY_SUBDOCUMENTS
 /** The MSL source of the walks, compiled once per device behind the shared prelude. */
 static char const sz_subdocuments_source_metal_[] = {
 #embed "stringzilla/subdocuments/metal.metal"
     , 0};
+#endif // STRINGZILLA_FAMILY_SUBDOCUMENTS
 #pragma clang diagnostic pop
 
 /** Threads every threadgroup runs. */
@@ -220,6 +222,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_open_metal_(sz_subdocuments_engin
     return status;
 }
 
+#if STRINGZILLA_FAMILY_SUBDOCUMENTS
 /** Encodes kernel @p name over @p groups threadgroups with @p arguments into @p call. */
 STRINGZILLA_INLINE sz_status_t sz_subdocuments_dispatch_metal_(sz_metal_call_t *call, sz_metal_bound_t const *buffers,
                                                                char const *name,
@@ -229,6 +232,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_dispatch_metal_(sz_metal_call_t *
     return sz_metal_encode_(call, sz_subdocuments_source_metal_, name, buffers, sz_subdocuments_buffers_metal_k,
                             arguments, sizeof(*arguments), grid, threads);
 }
+#endif // STRINGZILLA_FAMILY_SUBDOCUMENTS
 
 /** Whether a SIMD group walks each JSON document the first walk takes: filters and relative paths
  *  keep a frame per structural byte, past what a group's stack holds, and XML walks each document
@@ -239,6 +243,7 @@ STRINGZILLA_INLINE sz_bool_t sz_subdocuments_grouped_metal_(sz_subdocuments_engi
     return (sz_bool_t)(engine->format == sz_subdocuments_json_k && !engine->filters_count && !relative);
 }
 
+#if STRINGZILLA_FAMILY_SUBDOCUMENTS
 /** Encodes one walk dispatch per record of @p arguments into one call, then the cooperative walk of
  *  the first when it stores, and commits it. */
 STRINGZILLA_INLINE sz_status_t sz_subdocuments_call_metal_(sz_subdocuments_engine_t const *engine,
@@ -268,6 +273,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_call_metal_(sz_subdocuments_engin
             (sz_size_t)sz_subdocuments_threads_metal_k / sz_subdocuments_threads_per_group_metal_k);
     return sz_metal_commit_(&call, status);
 }
+#endif // STRINGZILLA_FAMILY_SUBDOCUMENTS
 
 /** Moves every address of @p arguments inside the round block along with it, which growing
  *  it may have moved. */
@@ -352,6 +358,7 @@ STRINGZILLA_INLINE sz_size_t sz_subdocuments_longest_path_metal_(sz_subdocuments
     return longest;
 }
 
+#if STRINGZILLA_FAMILY_SUBDOCUMENTS
 /** Encodes an exclusive scan of the @p count values at host address @p values in three dispatches:
  *  summing them, or composing the chunks' effects on the carries when @p compose is set. */
 STRINGZILLA_INLINE sz_status_t sz_subdocuments_large_scan_metal_(sz_metal_call_t *call, sz_metal_bound_t const *buffers,
@@ -780,6 +787,7 @@ STRINGZILLA_API sz_status_t sz_subdocuments_find_metal(sz_subdocuments_engine_t 
     return sz_subdocuments_walks_metal_(engine, documents, STRINGZILLA_NULL, STRINGZILLA_NULL, 0, matches,
                                         matches_capacity, matches_offsets, malformed_index, stream);
 }
+#endif // STRINGZILLA_FAMILY_SUBDOCUMENTS
 
 #pragma endregion Metal
 

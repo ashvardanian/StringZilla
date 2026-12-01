@@ -720,12 +720,14 @@ STRINGZILLA_CONSTEXPR sz_levenshtein_lanes_icelake_t sz_levenshtein_lanes_icelak
 
 #if STRINGZILLA_TARGET_ICELAKE
 
+#if STRINGZILLA_FAMILY_LEVENSHTEIN
 STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_icelake(sz_levenshtein_engine_t *engine,
                                                                sz_strings_view_t const *queries,
                                                                sz_levenshtein_symbol_t symbol,
                                                                sz_allocator_t *allocator, sz_stream_t stream) {
     return sz_levenshtein_engine_init_cpu_(engine, queries, symbol, sz_cap_icelake_k, allocator, stream);
 }
+#endif // STRINGZILLA_FAMILY_LEVENSHTEIN
 
 /** Scores every candidate of a round against @p engine 's byte query @p index in the narrowest
  *  lanes its length fits. */
@@ -746,6 +748,7 @@ STRINGZILLA_INLINE void sz_levenshtein_run_icelake_(sz_levenshtein_engine_t cons
     else sz_levenshtein_u16x32_recycled_icelake_(&query, scored, order, bound, distances);
 }
 
+#if STRINGZILLA_FAMILY_LEVENSHTEIN
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_icelake(sz_levenshtein_engine_t *engine,
                                                              sz_strings_view_t const *candidates,
                                                              sz_size_t const *symbol_counts, sz_size_t const *order,
@@ -777,6 +780,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_distances_icelake(sz_levenshtein_engi
                                     distances + index * distances_stride_entries);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_LEVENSHTEIN
 
 #endif // STRINGZILLA_TARGET_ICELAKE
 

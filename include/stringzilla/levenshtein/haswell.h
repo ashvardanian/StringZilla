@@ -429,12 +429,14 @@ STRINGZILLA_INLINE void sz_levenshtein_u64x4_distances_haswell_(
 
 #if STRINGZILLA_TARGET_HASWELL
 
+#if STRINGZILLA_FAMILY_LEVENSHTEIN
 STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_haswell(sz_levenshtein_engine_t *engine,
                                                                sz_strings_view_t const *queries,
                                                                sz_levenshtein_symbol_t symbol,
                                                                sz_allocator_t *allocator, sz_stream_t stream) {
     return sz_levenshtein_engine_init_cpu_(engine, queries, symbol, sz_cap_haswell_k, allocator, stream);
 }
+#endif // STRINGZILLA_FAMILY_LEVENSHTEIN
 
 /** The lanes of four candidates whose floor, their running score less the symbols left before
  *  their @p ends_vec, has passed @p radius at @p position. */
@@ -602,6 +604,7 @@ STRINGZILLA_INLINE void sz_levenshtein_run_haswell_(sz_levenshtein_engine_t cons
                                                 sz_levenshtein_classes_u32_k, bound, verticals, distances);
 }
 
+#if STRINGZILLA_FAMILY_LEVENSHTEIN
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_haswell(sz_levenshtein_engine_t *engine,
                                                              sz_strings_view_t const *candidates,
                                                              sz_size_t const *symbol_counts, sz_size_t const *order,
@@ -629,6 +632,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_distances_haswell(sz_levenshtein_engi
                                     distances + index * distances_stride_entries);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_LEVENSHTEIN
 
 #endif // STRINGZILLA_TARGET_HASWELL
 

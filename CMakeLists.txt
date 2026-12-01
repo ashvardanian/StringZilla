@@ -141,6 +141,13 @@ option(STRINGZILLA_MULTIVERSIONED
        "Keep every capability above the floor, or only the best one STRINGZILLA_MARCH implies" ON
 )
 
+# The kernel families the libraries compile, every one by default; a left-out family answers `sz_unsupported_k`.
+include(cmake/stringzilla_features.cmake)
+stringzilla_members_option(FAMILIES "${stringzilla_FAMILIES_members_}" "Kernel families to compile, such as find;hash")
+foreach (family_ IN LISTS stringzilla_FAMILIES_left_out_)
+    list(APPEND stringzilla_selection_definitions_ ${stringzilla_FAMILIES_${family_}_switch_}=0)
+endforeach ()
+
 include(cmake/stringzilla_platform.cmake)
 
 # One compile probe per capability under `probes/`, defining `STRINGZILLA_TARGET_<CAPABILITY>` as the toolchain
@@ -398,6 +405,7 @@ endif ()
 
 foreach (library_ IN LISTS stringzilla_libraries_)
     target_compile_definitions(${library_} PRIVATE "STRINGZILLA_WITH_LIBC=${stringzilla_with_libc_}")
+    target_compile_definitions(${library_} PRIVATE ${stringzilla_selection_definitions_})
     target_link_libraries(${library_} PUBLIC stringzilla_abi)
     target_include_directories(
         ${library_} PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
@@ -468,6 +476,7 @@ function (stringzilla_add_gpu_unit source_ codes_ capabilities_)
     )
     stringzilla_set_compiler_flags(stringzilla_${unit_}_ "")
     target_compile_definitions(stringzilla_${unit_}_ PRIVATE "STRINGZILLA_WITH_LIBC=1")
+    target_compile_definitions(stringzilla_${unit_}_ PRIVATE ${stringzilla_selection_definitions_})
     # A monoversioned build links the host side as bitcode too, but only bitcode the C units' compiler can read back.
     if (NOT STRINGZILLA_MULTIVERSIONED
         AND stringzilla_ipo_supported_
@@ -724,7 +733,9 @@ if (STRINGZILLA_BUILD_BENCH)
         bench/utf8_uncased.cpp
         ${stringzilla_cross_bench_sources_}
     )
-    stringzilla_add_cpu_launcher(stringzilla_bench stringzilla_cpp COMPILE ${stringzilla_cpu_bench_sources_})
+    if (NOT stringzilla_FAMILIES_left_out_)
+        stringzilla_add_cpu_launcher(stringzilla_bench stringzilla_cpp COMPILE ${stringzilla_cpu_bench_sources_})
+    endif ()
     # Header-only builds have no dispatch points to time, but their kernels compile inline, which also reaches the
     # private helpers the library keeps to itself, like the SIMD sorts of pgrams.
     stringzilla_add_cpu_launcher(
@@ -733,7 +744,12 @@ if (STRINGZILLA_BUILD_BENCH)
 
 endif ()
 
-if (STRINGZILLA_BUILD_TEST)
+if (STRINGZILLA_BUILD_TEST AND stringzilla_FAMILIES_left_out_)
+    # A build leaving families out runs only the public-ABI check, as the suites call left-out tier kernels.
+    stringzilla_add_cpu_launcher(stringzilla_family_test stringzilla_static SERIAL test/family_selection.cpp)
+    target_compile_definitions(stringzilla_family_test PRIVATE ${stringzilla_selection_definitions_})
+    add_test(NAME stringzilla_family_test COMMAND stringzilla_family_test)
+elseif (STRINGZILLA_BUILD_TEST)
     # The family files test the dispatch points and `stringzilla.hpp`, and each `cross_<arch>.cpp` holds its
     # architecture's kernels to the serial ones, a section per capability, skipping those this CPU lacks.
     set(stringzilla_cross_test_sources_

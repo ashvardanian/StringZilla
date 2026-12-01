@@ -939,6 +939,7 @@ STRINGZILLA_INLINE void sz_fill_random_serial_(sz_ptr_t text, sz_size_t length, 
 }
 
 #if STRINGZILLA_TARGET_SERIAL
+#if STRINGZILLA_FAMILY_HASH
 
 STRINGZILLA_API sz_status_t sz_bytesum_serial(sz_cptr_t text, sz_size_t length, sz_u64_t *checksum,
                                               sz_stream_t stream) {
@@ -1063,6 +1064,7 @@ STRINGZILLA_API sz_status_t sz_fill_random_serial(sz_ptr_t target, sz_size_t len
     sz_fill_random_serial_(target, length, nonce);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 #endif // STRINGZILLA_TARGET_SERIAL
 

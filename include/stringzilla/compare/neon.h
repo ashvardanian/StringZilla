@@ -90,6 +90,7 @@ STRINGZILLA_INLINE sz_bool_t sz_equal_neon_(sz_cptr_t a, sz_cptr_t b, sz_size_t 
 }
 
 #if STRINGZILLA_TARGET_NEON
+#if STRINGZILLA_FAMILY_COMPARE
 
 STRINGZILLA_API sz_status_t sz_order_neon(sz_cptr_t a, sz_size_t a_length, sz_cptr_t b, sz_size_t b_length,
                                           sz_ordering_t *ordering, sz_stream_t stream) {
@@ -104,6 +105,7 @@ STRINGZILLA_API sz_status_t sz_equal_neon(sz_cptr_t a, sz_cptr_t b, sz_size_t le
     *equal = sz_equal_neon_(a, b, length);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_COMPARE
 
 #endif // STRINGZILLA_TARGET_NEON
 

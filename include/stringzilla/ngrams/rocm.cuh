@@ -322,6 +322,7 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_sketches_scoped_rocm_(sz_ngrams_engine_
 }
 
 #if STRINGZILLA_TARGET_ROCM
+#if STRINGZILLA_FAMILY_NGRAMS
 
 static __global__ void __launch_bounds__(sz_ngrams_candidates_per_block_rocm_k)
     sz_ngrams_overlaps_rocm_kernel_(sz_ngrams_engine_t engine, sz_strings_view_t candidates, sz_f32_t *shares,
@@ -372,6 +373,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_sketches_rocm(sz_ngrams_engine_t *engine, 
     return sz_ngrams_sketches_scoped_rocm_(engine, texts, slots, sketches, sketches_stride,
                                            (void const *)sz_ngrams_sketches_rocm_kernel_, stream);
 }
+#endif // STRINGZILLA_FAMILY_NGRAMS
 
 #endif // STRINGZILLA_TARGET_ROCM
 

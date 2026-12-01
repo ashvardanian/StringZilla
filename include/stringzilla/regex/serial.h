@@ -5416,6 +5416,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_extract_with_(
 #pragma region Serial Backends
 
 #if STRINGZILLA_TARGET_SERIAL
+#if STRINGZILLA_FAMILY_REGEX
 
 STRINGZILLA_API sz_status_t sz_regex_engine_init_serial(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
                                                         sz_case_sensitivity_t case_sensitivity,
@@ -5466,6 +5467,7 @@ STRINGZILLA_API sz_status_t sz_regex_extract_serial(sz_regex_engine_t *engine, s
                                   &sz_rfind_byteset_serial_, STRINGZILLA_NULL, &sz_regex_find_prefixes_serial_,
                                   &sz_regex_fill_looks_serial_);
 }
+#endif // STRINGZILLA_FAMILY_REGEX
 
 #endif // STRINGZILLA_TARGET_SERIAL
 

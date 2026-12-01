@@ -609,6 +609,9 @@ void sz_py_raise_status(sz_status_t status, char const *context) {
         break;
     case sz_missing_kernel_k: PyErr_Format(PyExc_LookupError, "%s: no kernel for these capabilities", context); break;
     case sz_missing_library_k: PyErr_Format(PyExc_RuntimeError, "%s: no StringZilla library is linked", context); break;
+    case sz_unsupported_k:
+        PyErr_Format(PyExc_NotImplementedError, "%s: the build leaves out this kernel's family", context);
+        break;
     default: PyErr_Format(PyExc_RuntimeError, "%s: failed with status %d", context, (int)status); break;
     }
 }

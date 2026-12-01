@@ -459,6 +459,7 @@ STRINGZILLA_INLINE void sz_fill_random_westmere_(sz_ptr_t text, sz_size_t length
 }
 
 #if STRINGZILLA_TARGET_WESTMERE
+#if STRINGZILLA_FAMILY_HASH
 
 STRINGZILLA_API sz_status_t sz_hash_state_init_westmere(sz_hash_state_t *state, sz_u64_t seed, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
@@ -577,6 +578,7 @@ STRINGZILLA_API sz_status_t sz_fill_random_westmere(sz_ptr_t target, sz_size_t l
     sz_fill_random_westmere_(target, length, nonce);
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_HASH
 
 #endif // STRINGZILLA_TARGET_WESTMERE
 

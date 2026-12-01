@@ -110,6 +110,15 @@ fn build_library(manifest: &Path, enabled: impl Fn(&str) -> bool) -> PathBuf {
 
     let mut library = cmake::Config::new(manifest);
     library.profile("Release").define("STRINGZILLA_BUILD_LIBRARIES", "OFF").build_target("stringzilla_static");
+    // Narrow builds are a CMake and C feature, as the SDK reads a left-out kernel as a miss.
+    let features =
+        std::fs::read_to_string(manifest.join("cmake/stringzilla_features.cmake")).unwrap().replace('(', "( ");
+    let tokens: Vec<&str> = features.split_whitespace().collect();
+    for selection in ["FAMILIES"] {
+        let every: Vec<&str> =
+            tokens.windows(3).filter(|w| w[0] == "stringzilla_member(" && w[1] == selection).map(|w| w[2]).collect();
+        library.define(format!("STRINGZILLA_{selection}"), every.join(";"));
+    }
     for (feature, variable) in FEATURE_OPTIONS {
         println!("cargo:rerun-if-env-changed={variable}");
         let codes = match enabled(feature) {

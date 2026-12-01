@@ -131,6 +131,7 @@ STRINGZILLA_DEVICE void sz_regex_mark_ampere_(sz_regex_engine_t engine, sz_strin
 }
 
 #if STRINGZILLA_TARGET_AMPERE
+#if STRINGZILLA_FAMILY_REGEX
 
 /** @ref sz_regex_scan_tile_simt_ over CUDA's warps in 32 bits, for the starts per chunk,
  *  of which a step of a tile holds at most 64 per value. */
@@ -637,6 +638,7 @@ STRINGZILLA_API sz_status_t sz_regex_extract_ampere(sz_regex_engine_t *engine, s
     sz_device_leave_cuda_(caller);
     return status;
 }
+#endif // STRINGZILLA_FAMILY_REGEX
 
 #endif // STRINGZILLA_TARGET_AMPERE
 

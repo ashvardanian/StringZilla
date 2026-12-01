@@ -1548,6 +1548,7 @@ STRINGZILLA_INLINE sz_line_break_window_t sz_line_break_decide_window_(
 #pragma endregion UAX 14 Line Boundaries window engine
 
 #if STRINGZILLA_TARGET_SERIAL
+#if STRINGZILLA_FAMILY_UTF8_LINEBREAKS
 
 STRINGZILLA_API sz_status_t sz_utf8_linebreaks_serial(sz_cptr_t text, sz_size_t length, sz_size_t *lengths,
                                                       sz_size_t capacity, sz_size_t *count, sz_stream_t stream) {
@@ -1556,6 +1557,7 @@ STRINGZILLA_API sz_status_t sz_utf8_linebreaks_serial(sz_cptr_t text, sz_size_t 
     sz_assert_(sz_utf8_segments_consistent_(length, capacity, *count, lengths));
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_UTF8_LINEBREAKS
 
 #endif // STRINGZILLA_TARGET_SERIAL
 
