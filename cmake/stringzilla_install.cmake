@@ -70,13 +70,17 @@ endif ()
 
 if (STRINGZILLA_INSTALL)
     include(CMakePackageConfigHelpers)
+    option(STRINGZILLA_INSTALL_HEADER "Install include/stringzilla/<family>/ and export stringzilla::header" OFF)
 
     # Every installed library belongs to an `EXPORT` set - a `.so` with no imported target leaves consumers
     # hand-rolling `find_library`.
     # Destinations come from the `GNUInstallDirs` defaults, so each call names only its target and export set.
     # Without `STRINGZILLA_BUILD_LIBRARIES`, the install carries the header targets alone; the SDK links the archive, so
     # it installs only beside the libraries.
-    install(TARGETS stringzilla_abi stringzilla_types stringzilla_header EXPORT stringzillaTargets)
+    install(TARGETS stringzilla_abi stringzilla_types EXPORT stringzillaTargets)
+    if (STRINGZILLA_INSTALL_HEADER)
+        install(TARGETS stringzilla_header EXPORT stringzillaTargets)
+    endif ()
     if (STRINGZILLA_BUILD_LIBRARIES)
         install(TARGETS stringzilla_cpp ${stringzilla_libraries_} EXPORT stringzillaTargets)
     endif ()
@@ -102,10 +106,14 @@ if (STRINGZILLA_INSTALL)
             DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/stringzilla
     )
 
-    # The C headers, the kernels and the SDK merge into one `stringzilla/` folder. `c/module.modulemap` stays out: SwiftPM
-    # reads it from the artifact `stringzilla_swift` packs, and at an installed include root Clang treats it as
-    # authoritative for the whole prefix.
-    install(DIRECTORY c/stringzilla include/stringzilla DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+    # The C headers, the containers and the SDK merge into one `stringzilla/` folder, and the kernel tree joins them only
+    # on request. `c/module.modulemap` stays out: SwiftPM reads it from the artifact `stringzilla_swift` packs, and at an
+    # installed include root Clang treats it as authoritative for the whole prefix.
+    install(DIRECTORY c/stringzilla DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+    install(FILES ${stringzilla_types_sources_} DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/stringzilla)
+    if (STRINGZILLA_INSTALL_HEADER)
+        install(DIRECTORY include/stringzilla DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+    endif ()
     if (STRINGZILLA_BUILD_LIBRARIES)
         install(DIRECTORY cpp/stringzilla DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
     endif ()

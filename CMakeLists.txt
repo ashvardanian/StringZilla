@@ -250,12 +250,8 @@ set_target_properties(stringzilla_abi PROPERTIES EXPORT_NAME abi)
 target_compile_options(
     stringzilla_abi INTERFACE "$<$<OR:$<COMPILE_LANG_AND_ID:C,MSVC>,$<COMPILE_LANG_AND_ID:CXX,MSVC>>:/utf-8>"
 )
-# The C headers include the serial kernels' state types and `stringzilla/metal.h` from `include/` whatever the flavor,
-# so the build tree's path names both roots, as the install prefix merges them into one.
 target_include_directories(
-    stringzilla_abi
-    INTERFACE $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/c> $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
-              $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+    stringzilla_abi INTERFACE $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/c> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 
 # The containers, which need no define and link nothing beyond `stringzilla::abi`, as `cmake/stringzilla_types.cmake`
@@ -407,10 +403,7 @@ foreach (library_ IN LISTS stringzilla_libraries_)
     target_compile_definitions(${library_} PRIVATE "STRINGZILLA_WITH_LIBC=${stringzilla_with_libc_}")
     target_compile_definitions(${library_} PRIVATE ${stringzilla_selection_definitions_})
     target_link_libraries(${library_} PUBLIC stringzilla_abi)
-    target_include_directories(
-        ${library_} PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
-                           $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
-    )
+    target_include_directories(${library_} PRIVATE ${PROJECT_SOURCE_DIR}/include)
 
     # Force aggressive inlining for SHA-256 functions to avoid stack overflow in Go CGO (-mno-red-zone) The SHA-256
     # block processor has ~200-350 instructions and must be inlined to avoid nested stack frames
@@ -794,6 +787,7 @@ elseif (STRINGZILLA_BUILD_TEST)
         stringzilla_add_cpu_launcher(stringzilla_shared_test stringzilla_shared SERIAL ${stringzilla_cpu_test_sources_})
         # The SDK's verbs reach the shared library, which `stringzilla::cpp` would swap for the archive.
         target_include_directories(stringzilla_shared_test PRIVATE ${PROJECT_SOURCE_DIR}/cpp)
+        target_link_libraries(stringzilla_shared_test PRIVATE stringzilla_types)
         add_test(NAME stringzilla_shared_test COMMAND stringzilla_shared_test)
     endif ()
     # The family files drive `stringzilla.hpp`, which always goes through the library, so the header-only test keeps
