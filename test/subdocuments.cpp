@@ -157,6 +157,17 @@ void test_subdocuments_safety() {
                                      sz_subdocuments_json_k, malformed_index),
         sz_invalid_syntax_k);
     expect_equal(malformed_index, 2);
+
+    // An arena past 4 GiB never comes back short: a 32-bit build refuses it before allocating, and
+    // a 64-bit one asks the allocator for all of it, here one that refuses everything.
+    std::string deep_path = "$";
+    for (std::size_t step = 0; step != 64; ++step) deep_path += ".a";
+    sized_heap_t refusing;
+    refusing.growths_left = 0;
+    sz_subdocuments_engine_t engine;
+    expect_equal(subdocuments_compile_(subdocuments_dispatched, &engine, std::vector<std::string>(10000, deep_path),
+                                       sz_subdocuments_json_k, &malformed_index, &refusing.allocator),
+                 sizeof(sz_size_t) < sizeof(sz_u64_t) ? sz_overflow_risk_k : sz_bad_alloc_k);
 }
 
 /** Random paths over random documents through the dispatched verbs, against the serial ones. */

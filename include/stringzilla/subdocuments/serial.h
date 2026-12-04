@@ -1223,7 +1223,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_compile_patterns_(sz_regex_engine
                                                                  sz_size_t patterns_count, sz_capability_t capabilities,
                                                                  sz_allocator_t *allocator, sz_stream_t stream,
                                                                  sz_size_t *malformed_pattern) {
-    sz_size_t bytes = (patterns_count + 1) * sizeof(sz_u32_t), written = 0, index;
+    sz_size_t bytes = sz_size_saturating_mul(patterns_count + 1, sizeof(sz_u32_t)), written = 0, index;
     sz_strings_view_t view;
     sz_u32_t *offsets;
     sz_ptr_t data;
@@ -1231,8 +1231,9 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_compile_patterns_(sz_regex_engine
     for (index = 0; index != instructions_count; ++index)
         if (instructions[index].operation == sz_subdocuments_operation_match_k ||
             instructions[index].operation == sz_subdocuments_operation_search_k)
-            bytes += 7 * instructions[index].string_length + 48;
-    if (bytes > 0xFFFFFFFFull) return sz_overflow_risk_k;
+            bytes = sz_size_saturating_add(bytes, sz_size_saturating_mul(instructions[index].string_length, 7)),
+            bytes = sz_size_saturating_add(bytes, 48);
+    if (bytes >= 0xFFFFFFFFull) return sz_overflow_risk_k;
     offsets = (sz_u32_t *)allocator->allocate(bytes, allocator->handle, stream);
     if (!offsets) return sz_bad_alloc_k;
     data = (sz_ptr_t)(offsets + patterns_count + 1);
@@ -1292,7 +1293,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_engine_compile_(
     sz_allocator_t allocator;
     sz_string_view_t views[64];
     sz_size_t path_index, names_bound, steps_bound, slices_bound, filters_bound, instructions_bound, bitset_words;
-    sz_size_t total_bytes, page_bytes, index, filter;
+    sz_size_t total_bytes, offset_entries, page_bytes, index, filter;
     sz_regex_engine_t regex;
     sz_status_t status;
     sz_u8_t *block;
@@ -1330,23 +1331,39 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_engine_compile_(
             return status;
         }
     }
+#if STRINGZILLA_ARCH_64BIT_
     if (builder.steps_count > 0xFFFFFFFFull || builder.slices_count > 0xFFFFFFFFull ||
         builder.names_bytes > 0xFFFFFFFFull || builder.instructions_count > 0xFFFFFFFFull ||
-        builder.strings_bytes > 0xFFFFFFFFull)
+        builder.strings_bytes > 0xFFFFFFFFull || builder.name_selectors_count > 0xFFFFFFFFull ||
+        builder.filters_count > 0xFFFFFFFFull)
         return sz_overflow_risk_k;
+#endif
 
     names_bound = builder.name_selectors_count, steps_bound = builder.steps_count, slices_bound = builder.slices_count;
     filters_bound = builder.filters_count, instructions_bound = builder.instructions_count;
+    if (names_bound > (STRINGZILLA_SIZE_MAX >> 2)) return sz_overflow_risk_k;
     builder.words_count = sz_size_divide_round_up(steps_bound, 64);
     builder.names_slots_count = names_bound ? sz_size_bit_ceil(names_bound * 2) : 0;
-    bitset_words = (names_bound + 9 + filters_bound) * builder.words_count;
-    total_bytes = bitset_words * sizeof(sz_u64_t) + slices_bound * sizeof(sz_subdocuments_slice_t) +
-                  instructions_bound * sizeof(sz_subdocuments_instruction_t) +
-                  (2 * steps_bound + 1 + names_bound + 1 + builder.names_slots_count) * sizeof(sz_u32_t) +
-                  filters_bound * sizeof(sz_subdocuments_filter_t) + builder.names_bytes + builder.strings_bytes +
-                  sizeof(sz_u64_t); // A name's last word is read whole
     page_bytes = sz_subdocuments_page_bytes_k;
-    total_bytes = (sz_size_divide_round_up(total_bytes, page_bytes) + 1) * page_bytes;
+    // Each term saturates, so an arena too large for `size_t` ends at its maximum, never wrapping.
+    bitset_words = sz_size_saturating_add(names_bound, sz_size_saturating_add(filters_bound, 9));
+    bitset_words = sz_size_saturating_mul(bitset_words, builder.words_count);
+    offset_entries = sz_size_saturating_add(sz_size_saturating_mul(steps_bound, 2), names_bound);
+    offset_entries = sz_size_saturating_add(offset_entries, sz_size_saturating_add(builder.names_slots_count, 2));
+    total_bytes = sz_size_saturating_mul(bitset_words, sizeof(sz_u64_t));
+    total_bytes = sz_size_saturating_add(total_bytes, sz_size_saturating_mul(offset_entries, sizeof(sz_u32_t)));
+    total_bytes = sz_size_saturating_add(total_bytes,
+                                         sz_size_saturating_mul(slices_bound, sizeof(sz_subdocuments_slice_t)));
+    total_bytes = sz_size_saturating_add(
+        total_bytes, sz_size_saturating_mul(instructions_bound, sizeof(sz_subdocuments_instruction_t)));
+    total_bytes = sz_size_saturating_add(total_bytes,
+                                         sz_size_saturating_mul(filters_bound, sizeof(sz_subdocuments_filter_t)));
+    total_bytes = sz_size_saturating_add(total_bytes,
+                                         sz_size_saturating_add(builder.names_bytes, builder.strings_bytes));
+    // A name's last word is read whole, and the block is rounded up to whole pages plus one.
+    total_bytes = sz_size_saturating_add(total_bytes, sizeof(sz_u64_t) + 2 * page_bytes - 1);
+    if (total_bytes == STRINGZILLA_SIZE_MAX) return sz_overflow_risk_k;
+    total_bytes = total_bytes / page_bytes * page_bytes;
     block = (sz_u8_t *)allocator.allocate(total_bytes, allocator.handle, stream);
     if (!block) return sz_bad_alloc_k;
 
