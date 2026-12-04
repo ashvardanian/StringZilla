@@ -36,7 +36,7 @@
 #include <new>              // Placement construction
 #include <span>             // `std::span`
 #include <type_traits>      // `std::is_const_v`, `std::is_arithmetic_v`, `std::is_trivially_destructible`
-#include <utility>          // `std::move`
+#include <utility>          // `std::move`, `std::in_range`
 
 namespace ashvardanian {
 namespace stringzilla {

@@ -287,7 +287,7 @@ inline status_t lookup(string_view_t source, look_up_table_t const &table, char 
     sz_strings_view_t strings;
     sz_strings_span_t tape;
     strings.count = tape.count = 1;
-    if (length <= 0xFFFFFFFFull) {
+    if (std::in_range<sz_u32_t>(length)) {
         strings.layout = tape.layout = sz_strings_u32_tape_k;
         strings.data.u32_tape.data = source.data(), strings.data.u32_tape.offsets = narrow_source;
         tape.data.u32_tape.data = target, tape.data.u32_tape.offsets = in_place ? narrow_source : narrow_target;

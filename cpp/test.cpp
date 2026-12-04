@@ -148,9 +148,10 @@ static void test_string_hash() noexcept {
     auto [text, status] = sz::string_t::make(view);
     if (!expect_true(sz::succeeded(status))) return;
 
-    expect_true(sz::hash(text) == sz::hash(view) && sz::hash_t::operator()(view) == sz::hash(view) &&
-                std::hash<sz::string_view_t>::operator()(view) == sz::hash(view) &&
-                std::hash<sz::string_t>::operator()(text) == sz::hash(view));
+    std::size_t const expected_size_hash = static_cast<std::size_t>(sz::hash(view));
+    expect_true(sz::hash(text) == sz::hash(view) && sz::hash_t::operator()(view) == expected_size_hash &&
+                std::hash<sz::string_view_t>::operator()(view) == expected_size_hash &&
+                std::hash<sz::string_t>::operator()(text) == expected_size_hash);
     expect_true(sz::hash(view, 0) != sz::hash(view, 42));
 
     std::uint64_t const seeds[2] {0, 42};

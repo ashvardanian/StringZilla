@@ -457,7 +457,7 @@ class string_slice {
         for (size_type position = 0; order == 0 && position != common; ++position)
             order = static_cast<unsigned char>(start_[position]) - static_cast<unsigned char>(other[position]);
 #else
-        int const order = common ? __builtin_memcmp(start_, other.data(), common) : 0;
+        int const order = std::char_traits<char>::compare(start_, other.data(), common);
 #endif
         if (order != 0) return order < 0 ? -1 : 1;
         return length_ == other.size() ? 0 : (length_ < other.size() ? -1 : 1);
