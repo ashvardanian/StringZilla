@@ -3934,6 +3934,18 @@ STRINGZILLA_CONSTEXPR sz_size_t sz_size_divide_round_up(sz_size_t x, sz_size_t d
     return (x + divisor - 1) / divisor;
 }
 
+/** Adds @p a and @p b, saturating at @c STRINGZILLA_SIZE_MAX, so a chain of sizes that would wrap
+ *  ends at the maximum instead. */
+STRINGZILLA_CONSTEXPR sz_size_t sz_size_saturating_add(sz_size_t a, sz_size_t b) {
+    return a > STRINGZILLA_SIZE_MAX - b ? STRINGZILLA_SIZE_MAX : a + b;
+}
+
+/** Multiplies @p a and @p b, saturating at @c STRINGZILLA_SIZE_MAX as @ref sz_size_saturating_add
+ *  does. */
+STRINGZILLA_CONSTEXPR sz_size_t sz_size_saturating_mul(sz_size_t a, sz_size_t b) {
+    return b && a > STRINGZILLA_SIZE_MAX / b ? STRINGZILLA_SIZE_MAX : a * b;
+}
+
 /** Divides rounding up in 32 bits, for device code where the @c sz_size_t form costs registers. */
 STRINGZILLA_CONSTEXPR sz_u32_t sz_u32_divide_round_up(sz_u32_t x, sz_u32_t divisor) {
     return (x + divisor - 1) / divisor;

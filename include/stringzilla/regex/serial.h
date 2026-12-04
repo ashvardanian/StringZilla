@@ -663,7 +663,8 @@ STRINGZILLA_INLINE void *sz_regex_grow_(sz_regex_builder_t const *builder, void 
     sz_size_t grown_capacity = *capacity ? *capacity : 64;
     void *grown;
     if (needed <= *capacity) return data;
-    while (grown_capacity < needed) grown_capacity *= 2;
+    while (grown_capacity < needed) grown_capacity = sz_size_saturating_mul(grown_capacity, 2);
+    if (sz_size_saturating_mul(grown_capacity, element_bytes) == STRINGZILLA_SIZE_MAX) return STRINGZILLA_NULL;
     grown = allocator->allocate(grown_capacity * element_bytes, allocator->handle, builder->stream);
     if (!grown) return STRINGZILLA_NULL;
     if (data) {
@@ -2072,8 +2073,9 @@ STRINGZILLA_INLINE sz_status_t sz_regex_dfa_intern_(sz_regex_builder_t *builder,
         }
         slot = (slot + 1) & mask;
     }
-    // Every id must stay a 32-bit row offset, the published automaton's one ceiling.
-    if (dfa->states_count == dfa->states_budget || (dfa->states_count + 1) * stride > 0xFFFFFFFFull)
+    // Every ID must stay a 32-bit row offset, the published automaton's one ceiling.
+    if (dfa->states_count == dfa->states_budget ||
+        sz_size_saturating_mul(dfa->states_count + 1, stride) >= 0xFFFFFFFFull)
         return sz_overflow_risk_k;
     {
         sz_u32_t *const keys = (sz_u32_t *)sz_regex_grow_(builder, dfa->keys, &dfa->keys_capacity,
