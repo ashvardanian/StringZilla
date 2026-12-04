@@ -1048,6 +1048,103 @@ def test_file_reinit_rebinds():
         os.remove(temp_filename)
 
 
+def _write_sparse_tail(path: str, offset: int, tail: bytes) -> None:
+    """Writes `tail` at `offset` into the empty file at `path`, marked sparse on NTFS so no zeros reach the disk."""
+    with open(path, "r+b") as handle:
+        if os.name == "nt":
+            import msvcrt
+            from ctypes import wintypes
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            fsctl_set_sparse = 0x000900C4  # Needs no administrator rights on NTFS
+            returned = wintypes.DWORD(0)
+            marked = kernel32.DeviceIoControl(
+                wintypes.HANDLE(msvcrt.get_osfhandle(handle.fileno())),
+                fsctl_set_sparse,
+                None,
+                0,
+                None,
+                0,
+                ctypes.byref(returned),
+                None,
+            )
+            assert marked, f"FSCTL_SET_SPARSE failed with WinError {ctypes.get_last_error()}"
+        handle.seek(offset)
+        handle.write(tail)
+
+
+@pytest.mark.skipif(not file_mapping_available, reason="Platform maps no files")
+def test_file_empty():
+    """`sz.File` maps an empty file as an empty view, though `mmap` and `CreateFileMapping` refuse length 0."""
+    import gc
+
+    with tempfile.NamedTemporaryFile(delete=False) as tmpfile:
+        temp_filename = tmpfile.name
+    try:
+        assert bytes(sz.String(sz.File(temp_filename))) == b""
+    finally:
+        gc.collect()
+        os.remove(temp_filename)
+
+
+@pytest.mark.skipif(not file_mapping_available, reason="Platform maps no files")
+def test_file_past_4gib():
+    """A sparse file past 4 GiB maps whole on 64-bit hosts and raises `OverflowError` past `sys.maxsize`."""
+    import gc
+
+    offset, tail = 1 << 32, b"0123456789abcdef"
+    with tempfile.NamedTemporaryFile(delete=False) as tmpfile:
+        temp_filename = tmpfile.name
+    try:
+        _write_sparse_tail(temp_filename, offset, tail)
+        if sys.maxsize < offset:
+            with pytest.raises(OverflowError):
+                sz.File(temp_filename)
+        else:
+            view = sz.String(sz.File(temp_filename))
+            assert len(view) == offset + len(tail)
+            assert bytes(view[offset:]) == tail
+            del view
+    finally:
+        gc.collect()
+        os.remove(temp_filename)
+
+
+@pytest.mark.skipif(not file_mapping_available or os.name != "posix", reason="POSIX file descriptors only")
+def test_file_releases_descriptor_zero():
+    """A `sz.File` that lands on descriptor 0 closes it, so 0 is never mistaken for a closed file."""
+    import subprocess
+    import textwrap
+
+    script = textwrap.dedent(
+        """
+        import errno, gc, os, stringzilla as sz, sys
+        os.close(0)
+        file = sz.File(sys.argv[1])
+        assert os.fstat(0).st_size == len(b"descriptor zero"), "the File did not land on descriptor 0"
+        assert bytes(sz.String(file)) == b"descriptor zero"
+        del file
+        gc.collect()
+        try:
+            os.fstat(0)
+        except OSError as error:
+            assert error.errno == errno.EBADF, error
+        else:
+            raise AssertionError("descriptor 0 leaked after the File was freed")
+        """
+    )
+    with tempfile.NamedTemporaryFile(delete=False) as tmpfile:
+        tmpfile.write(b"descriptor zero")
+        temp_filename = tmpfile.name
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", script, temp_filename], capture_output=True, text=True, check=False
+        )
+        assert result.returncode == 0, result.stderr
+    finally:
+        os.remove(temp_filename)
+
+
 @pytest.mark.parametrize(
     ("byte_string", "encoding"),
     [

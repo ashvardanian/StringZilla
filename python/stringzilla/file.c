@@ -14,6 +14,7 @@ static void File_release_(File *self) {
     if (self->memory.start) {
         UnmapViewOfFile(self->memory.start);
         self->memory.start = NULL;
+        self->memory.length = 0;
     }
     if (self->mapping_handle) {
         CloseHandle(self->mapping_handle);
@@ -29,9 +30,9 @@ static void File_release_(File *self) {
         self->memory.start = NULL;
         self->memory.length = 0;
     }
-    if (self->file_descriptor != 0) {
+    if (self->file_descriptor != -1) {
         close(self->file_descriptor);
-        self->file_descriptor = 0;
+        self->file_descriptor = -1;
     }
 #endif
 }
@@ -53,7 +54,7 @@ static PyObject *File_new(PyTypeObject *type, PyObject *positional_args, PyObjec
     self->file_handle = NULL;
     self->mapping_handle = NULL;
 #else
-    self->file_descriptor = 0;
+    self->file_descriptor = -1;
 #endif
     self->memory.start = NULL;
     self->memory.length = 0;
@@ -93,29 +94,46 @@ static int File_init(File *self, PyObject *positional_args, PyObject *named_args
     }
     self->file_handle = CreateFile(path, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
     if (self->file_handle == INVALID_HANDLE_VALUE) {
+        self->file_handle = NULL;
         PyErr_SetString(PyExc_OSError, "Couldn't map the file!");
         return -1;
+    }
+
+    LARGE_INTEGER file_size_raw;
+    if (!GetFileSizeEx(self->file_handle, &file_size_raw)) {
+        PyErr_SetString(PyExc_OSError, "Couldn't retrieve file size!");
+        File_release_(self);
+        return -1;
+    }
+    Py_ssize_t const file_length = (Py_ssize_t)file_size_raw.QuadPart;
+    if (file_length < 0 || file_length != file_size_raw.QuadPart) {
+        PyErr_SetString(PyExc_OverflowError, "File size exceeds the Python string limit");
+        File_release_(self);
+        return -1;
+    }
+    sz_size_t const file_size = (sz_size_t)file_length;
+    if (file_size == 0) {
+        // `CreateFileMapping` refuses empty files with `ERROR_FILE_INVALID`; expose an empty view.
+        self->memory.start = NULL;
+        self->memory.length = 0;
+        return 0;
     }
 
     self->mapping_handle = CreateFileMapping(self->file_handle, 0, PAGE_READONLY, 0, 0, 0);
-    if (self->mapping_handle == 0) {
-        CloseHandle(self->file_handle);
-        self->file_handle = NULL;
+    if (self->mapping_handle == NULL) {
         PyErr_SetString(PyExc_OSError, "Couldn't map the file!");
+        File_release_(self);
         return -1;
     }
 
-    sz_ptr_t file = (sz_ptr_t)MapViewOfFile(self->mapping_handle, FILE_MAP_READ, 0, 0, 0);
-    if (file == 0) {
-        CloseHandle(self->mapping_handle);
-        self->mapping_handle = NULL;
-        CloseHandle(self->file_handle);
-        self->file_handle = NULL;
+    sz_ptr_t file = (sz_ptr_t)MapViewOfFile(self->mapping_handle, FILE_MAP_READ, 0, 0, file_size);
+    if (file == NULL) {
         PyErr_SetString(PyExc_OSError, "Couldn't map the file!");
+        File_release_(self);
         return -1;
     }
     self->memory.start = file;
-    self->memory.length = GetFileSize(self->file_handle, 0);
+    self->memory.length = file_size;
 #else
     self->file_descriptor = open(path, O_RDONLY);
     if (self->file_descriptor == -1) {
@@ -126,30 +144,33 @@ static int File_init(File *self, PyObject *positional_args, PyObject *named_args
     // https://linux.die.net/man/2/fstat
     struct stat sb;
     if (fstat(self->file_descriptor, &sb) != 0) {
-        close(self->file_descriptor);
-        self->file_descriptor = 0;
         PyErr_Format(PyExc_OSError, "Can't retrieve file size at '%s': %s", path, strerror(errno));
+        File_release_(self);
         return -1;
     }
     // Check if it's a regular file
     if (!S_ISREG(sb.st_mode)) {
-        close(self->file_descriptor);
-        self->file_descriptor = 0;
         PyErr_Format(PyExc_ValueError, "The provided path is not a normal file at '%s'", path);
+        File_release_(self);
         return -1;
     }
-    sz_size_t file_size = sb.st_size;
+    Py_ssize_t const file_length = (Py_ssize_t)sb.st_size;
+    if (file_length < 0 || file_length != sb.st_size) {
+        PyErr_SetString(PyExc_OverflowError, "File size exceeds the Python string limit");
+        File_release_(self);
+        return -1;
+    }
+    sz_size_t const file_size = (sz_size_t)file_length;
     if (file_size == 0) {
         // mmap rejects zero-length mappings (EINVAL); expose an empty file as an empty view
         self->memory.start = NULL;
         self->memory.length = 0;
         return 0;
     }
-    void *map = mmap(NULL, sb.st_size, PROT_READ, MAP_SHARED, self->file_descriptor, 0);
+    void *map = mmap(NULL, file_size, PROT_READ, MAP_SHARED, self->file_descriptor, 0);
     if (map == MAP_FAILED) {
-        close(self->file_descriptor);
-        self->file_descriptor = 0;
         PyErr_Format(PyExc_OSError, "Couldn't map the file at '%s': %s", path, strerror(errno));
+        File_release_(self);
         return -1;
     }
     self->memory.start = map;

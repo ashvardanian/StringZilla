@@ -251,7 +251,8 @@ target_compile_options(
     stringzilla_abi INTERFACE "$<$<OR:$<COMPILE_LANG_AND_ID:C,MSVC>,$<COMPILE_LANG_AND_ID:CXX,MSVC>>:/utf-8>"
 )
 target_include_directories(
-    stringzilla_abi INTERFACE $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/c> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+    stringzilla_abi INTERFACE $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/c>
+                              $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 
 # The containers, which need no define and link nothing beyond `stringzilla::abi`, as `cmake/stringzilla_types.cmake`
@@ -633,8 +634,12 @@ if (STRINGZILLA_BUILD_PYTHON)
     )
     set_target_properties(stringzilla_python PROPERTIES OUTPUT_NAME stringzilla)
     target_compile_features(stringzilla_python PRIVATE c_std_11)
-    # Strict C11 hides `mmap` from glibc and musl headers included ahead of <Python.h>.
+    # Strict C11 hides `mmap` from glibc and musl headers included ahead of <Python.h>; 32-bit glibc also needs 64-bit
+    # `off_t` ahead of <sys/stat.h> so `fstat` reports large file sizes instead of failing with `EOVERFLOW`.
     target_compile_definitions(stringzilla_python PRIVATE $<$<PLATFORM_ID:Linux>:_GNU_SOURCE>)
+    if (CMAKE_SIZEOF_VOID_P EQUAL 4 AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Android)$")
+        target_compile_definitions(stringzilla_python PRIVATE _FILE_OFFSET_BITS=64)
+    endif ()
     # The object types fill CPython's slots and pass through its `PyObject *` parameters uncast, which GCC 14 and Clang
     # 16 reject by default.
     target_compile_options(
@@ -649,7 +654,7 @@ if (STRINGZILLA_BUILD_PYTHON)
     set_target_properties(stringzilla_python PROPERTIES C_VISIBILITY_PRESET hidden)
     if (APPLE)
         target_link_options(stringzilla_python PRIVATE "LINKER:-exported_symbol,_PyInit_stringzilla")
-    elseif (NOT MSVC)
+    elseif (NOT WIN32) # ? PE exports only what `dllexport` marks, and MinGW `lld` rejects the flag
         target_link_options(stringzilla_python PRIVATE "LINKER:--exclude-libs,ALL")
     endif ()
     install(
