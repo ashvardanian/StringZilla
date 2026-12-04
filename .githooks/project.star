@@ -27,7 +27,7 @@ settings(
     std_collections_baseline_paths = [],
     # Uppercase non-cache CMake names this project publishes, and the third-party and toolchain inputs it sets.
     cmake_published_variables = [],
-    cmake_third_party_variables = ["WASI_SDK_PREFIX", "BUILD_TYPE"],
+    cmake_third_party_variables = ["WASI_SDK_PREFIX", "BUILD_TYPE", "ARMV7_TOOLCHAIN_PATH", "ARMV7_TRIPLE", "ARMV7_COMPILER_SUFFIX", "ARMV7_SYSROOT", "ARMV7_QEMU_LD_PREFIX", "ARMV7_QEMU_CPU", "LOONGARCH_TOOLCHAIN_PATH", "LOONGARCH_TRIPLE", "LOONGARCH_COMPILER_SUFFIX", "LOONGARCH_SYSROOT", "LOONGARCH_QEMU_LD_PREFIX", "LOONGARCH_QEMU_CPU", "PPC_TOOLCHAIN_PATH", "PPC_TRIPLE", "PPC_COMPILER_SUFFIX", "PPC_SYSROOT", "PPC_QEMU_LD_PREFIX", "PPC_QEMU_CPU"],
     codegen_macro_prefix = "",
     # Its macro prefix, the headers that alone read the operating-system predefines, and the predefines beyond
     # the operating systems that its identity also answers.

@@ -171,6 +171,12 @@
       "toolchainFile": "${sourceDir}/cmake/toolchain-ppc64le-gnu.cmake"
     },
     {
+      "name": "linux_armv7",
+      "inherits": "cross",
+      "displayName": "Linux ARMv7",
+      "toolchainFile": "${sourceDir}/cmake/toolchain-armv7-gnu.cmake"
+    },
+    {
       "name": "wasm32_wasi",
       "inherits": "cross",
       "toolchainFile": "${sourceDir}/cmake/toolchain-wasm32-wasi.cmake",
@@ -221,6 +227,12 @@
         "STRINGZILLA_BUILD_BENCH": "OFF",
         "STRINGZILLA_BUILD_LIBRARIES": "ON"
       }
+    },
+    {
+      "name": "android_armv7",
+      "inherits": "android_arm64",
+      "displayName": "Android ARMv7 - compile only",
+      "cacheVariables": { "ANDROID_ABI": "armeabi-v7a" }
     },
     {
       "name": "msvc2026_x64",
@@ -352,11 +364,13 @@
     { "name": "linux_x86_64", "configurePreset": "linux_x86_64" },
     { "name": "linux_loongarch64", "configurePreset": "linux_loongarch64" },
     { "name": "linux_ppc64le", "configurePreset": "linux_ppc64le" },
+    { "name": "linux_armv7", "configurePreset": "linux_armv7" },
     { "name": "wasm32_wasi", "configurePreset": "wasm32_wasi", "targets": ["stringzilla_test"] },
     { "name": "wasm32_wasi_threads", "configurePreset": "wasm32_wasi_threads", "targets": ["stringzilla_test"] },
     { "name": "wasm32_emscripten", "configurePreset": "wasm32_emscripten" },
     { "name": "wasm64_emscripten", "configurePreset": "wasm64_emscripten" },
     { "name": "android_arm64", "configurePreset": "android_arm64" },
+    { "name": "android_armv7", "configurePreset": "android_armv7" },
     { "name": "msvc2026_x64", "configurePreset": "msvc2026_x64", "configuration": "Release" },
     { "name": "msvc_cuda", "configurePreset": "msvc_cuda" },
     { "name": "msvc2026_arm64", "configurePreset": "msvc2026_arm64", "configuration": "Release" },
@@ -401,6 +415,7 @@
     { "name": "linux_x86_64", "inherits": "emulated", "configurePreset": "linux_x86_64" },
     { "name": "linux_loongarch64", "inherits": "emulated", "configurePreset": "linux_loongarch64" },
     { "name": "linux_ppc64le", "inherits": "emulated", "configurePreset": "linux_ppc64le" },
+    { "name": "linux_armv7", "inherits": "emulated", "configurePreset": "linux_armv7" },
     {
       "name": "wasm32_wasi",
       "inherits": "emulated",
