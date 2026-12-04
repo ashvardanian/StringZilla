@@ -67,7 +67,6 @@
 #pragma once
 #include <cctype>  // `std::tolower`
 #include <cmath>   // `std::isfinite`, `std::llround`
-#include <csignal> // `std::signal`, `std::raise`, `SIGSEGV`, `SIGABRT`, `SIGTRAP`
 #include <cstddef> // `std::ptrdiff_t`
 #include <cstdint> // `std::uintptr_t` for cache-line alignment, `std::uint_least32_t`
 #include <cstdio>  // `std::FILE`, `std::setvbuf`, `stderr`
@@ -103,6 +102,9 @@
 #include "stringzilla/metal.h"     // The Metal layer the Metal suites drive
 #include "stringzilla/strings.hpp" // `strings`, `strings_view_t`, `unified_alloc`
 
+#if STRINGZILLA_OS_POSIX_ || STRINGZILLA_OS_WINDOWS_
+#include <csignal> // `std::signal`, `std::raise`, `SIGSEGV`, `SIGABRT`, `SIGTRAP`
+#endif
 #if STRINGZILLA_OS_WINDOWS_
 #include <io.h> // `_write`
 #else
@@ -122,8 +124,10 @@ namespace ashvardanian::stringzilla::test {
 inline void trap_into_debugger() noexcept {
 #if STRINGZILLA_OS_WINDOWS_
     __debugbreak();
-#else
+#elif STRINGZILLA_OS_POSIX_
     std::raise(SIGTRAP);
+#elif STRINGZILLA_ARCH_WASM_
+    __builtin_trap(); // ? A WebAssembly sandbox has no signals to raise
 #endif
 }
 
@@ -608,6 +612,8 @@ inline test_settings_t read_test_settings(int argc, char **argv) noexcept {
 
 #pragma region Crash Localization
 
+#if STRINGZILLA_OS_POSIX_ || STRINGZILLA_OS_WINDOWS_
+
 /**
  *  @brief Names the signal and the case in progress, prints a backtrace, then re-raises the signal,
  *      so a crashing or aborting kernel self-localizes instead of dying silently under CI's output
@@ -652,6 +658,10 @@ inline void install_test_signal_handlers() noexcept {
     std::signal(SIGBUS, test_fatal_signal_handler);
 #endif
 }
+
+#else
+inline void install_test_signal_handlers() noexcept {}
+#endif
 
 #pragma endregion Crash Localization
 
@@ -786,6 +796,7 @@ bool expect_near(actual_type_ const &actual, wanted_type_ const &wanted, toleran
     return false;
 }
 
+#if defined(__cpp_exceptions) && __cpp_exceptions
 /** Holds when @p callable throws @p exception_type_ , the one check whose subject is the failure,
  *  so a call that returns, or throws something else, is the defect it counts. */
 template <typename exception_type_, typename callable_type_>
@@ -802,6 +813,14 @@ bool expect_throws(callable_type_ &&callable, std::source_location where = std::
     fmt::println(stderr, "    expected {} to be thrown", typeid(exception_type_).name());
     return false;
 }
+#else
+
+/** Without exceptions nothing throws, so the check holds without running @p callable. */
+template <typename exception_type_, typename callable_type_>
+bool expect_throws(callable_type_ &&, std::source_location = std::source_location::current()) {
+    return true;
+}
+#endif
 
 #pragma endregion Assertion Helpers
 

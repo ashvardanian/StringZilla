@@ -108,6 +108,7 @@ struct accounting_allocator_t {
     bool operator==(accounting_allocator_t const &) const noexcept = default;
 };
 
+#if defined(__cpp_exceptions) && __cpp_exceptions
 /** Allocator that throws on every request, as @c std::allocator does once memory runs out. */
 struct throwing_allocator_t {
     using value_type = char;
@@ -115,6 +116,7 @@ struct throwing_allocator_t {
     void deallocate(char *, std::size_t) noexcept {}
     bool operator==(throwing_allocator_t const &) const noexcept = default;
 };
+#endif
 
 /** Runs @p callback and asserts that it leaves @p live_bytes unchanged. */
 template <typename callback_type_>
@@ -1572,11 +1574,13 @@ void test_extensions_updates_unit() {
         expect_true(sz::succeeded(s.assign("hello"_sv | "world")) && s == "helloworld");
     }
 
+#if defined(__cpp_exceptions) && __cpp_exceptions
     // A throwing allocator must surface as `bad_alloc_k` from the `noexcept` verbs.
     {
         sz::string<throwing_allocator_t> s;
         expect_true(s.reserve(1000) == sz::status_t::bad_alloc_k && s.empty());
     }
+#endif
 
     // Self-referencing methods.
     {
