@@ -20,7 +20,13 @@ void test_cross_metal(std::size_t ordinal) {
         sz_size_t devices = 0;
         sz_capability_t reported = 0;
         expect_true(sz_count_devices_metal(&devices) == sz_success_k && devices != 0);
-        expect_true(sz_capabilities_detected_metal(ordinal, &reported) == sz_success_k && reported == sz_cap_metal_k);
+        void *const device = sz_metal_device_(ordinal);
+        sz_size_t const apple7 = 1007; // `MTLGPUFamilyApple7`
+        bool const runs_apple7 = ((signed char (*)(void *, SEL, sz_size_t))objc_msgSend)(
+            device, sel_registerName("supportsFamily:"), apple7);
+        sz_metal_do_(device, "release");
+        sz_capability_t const tiers = runs_apple7 ? sz_cap_metal_k : 0;
+        expect_true(sz_capabilities_detected_metal(ordinal, &reported) == sz_success_k && reported == tiers);
         expect_equal(sz_capabilities_detected_metal(devices, &reported), sz_missing_gpu_k);
     });
     device_selection_t const selected {sz::device_kind_t::metal_k, ordinal};
@@ -30,6 +36,10 @@ void test_cross_metal(std::size_t ordinal) {
     runtime.selected = selected;
     runtime.stream = stream.handle;
     if (!expect_equal(sz_capabilities_detected_metal(ordinal, &runtime.capabilities), sz_success_k)) return;
+    if (!(runtime.capabilities & sz_cap_metal_k)) {
+        run_test_case("test_cross_metal", [] { return case_result_t::skipped("the device is below Apple7"); });
+        return;
+    }
     if (!expect_equal(sz_allocator_init_unified_metal(&runtime.pinned), sz_success_k)) return;
     runtime.device = runtime.pinned;
     // Every device tape a case gathers is carved from one block, which the case rewinds when done.

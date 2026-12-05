@@ -56,7 +56,7 @@ static void sz_tile_queue_drain_(sz_tile_queue_t *queue) {
     for (;;) {
 #if defined(_MSC_VER)
         if (queue->failure != sz_success_k) return;
-        sz_size_t const tile_index = (sz_size_t)_InterlockedExchangeAdd64(&queue->next_tile, 1);
+        sz_size_t const tile_index = (sz_size_t)InterlockedExchangeAdd64(&queue->next_tile, 1);
 #else
         if (__atomic_load_n(&queue->failure, __ATOMIC_RELAXED) != sz_success_k) return;
         sz_size_t const tile_index = __atomic_fetch_add(&queue->next_tile, 1, __ATOMIC_RELAXED);
