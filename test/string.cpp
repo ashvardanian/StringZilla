@@ -193,15 +193,12 @@ void test_arithmetic_unit() {
     expect_equal(sz_size_bit_ceil(1000000000ull), 1ull << 30);
     expect_equal(sz_size_bit_ceil(2000000000ull), 1ull << 31);
 
-#if STRINGZILLA_ARCH_64BIT_
-    expect_equal(sz_size_bit_ceil(4000000000ull), 1ull << 32);
-    expect_equal(sz_size_bit_ceil(8000000000ull), 1ull << 33);
-    expect_equal(sz_size_bit_ceil(16000000000ull), 1ull << 34);
-
-    expect_equal(sz_size_bit_ceil((1ull << 62)), 1ull << 62);
-    expect_equal(sz_size_bit_ceil((1ull << 62) + 1), 1ull << 63);
-    expect_equal(sz_size_bit_ceil((1ull << 63)), 1ull << 63);
-#endif
+    for (int bit = 1; bit != std::numeric_limits<sz_size_t>::digits; ++bit) {
+        sz_size_t const power = sz_size_t {1} << bit;
+        expect_equal(sz_size_bit_ceil(power), power);
+        expect_equal(sz_size_bit_ceil(power / 2 + 1), power);
+    }
+    expect_equal(sz_size_bit_ceil((std::numeric_limits<sz_size_t>::max)()), sz_size_t {0});
 }
 
 #pragma endregion Arithmetic
@@ -1532,11 +1529,10 @@ void test_extensions_updates_unit() {
         expect_true(s.append(s.max_size() + 1, 'a') == sz::status_t::overflow_risk_k && s.empty());
     }
 
-    // On 32-bit systems the base capacity can be larger than our `z::string::min_capacity`.
-    // It's true for MSVC: https://github.com/ashvardanian/StringZilla/issues/168
-    if (STRINGZILLA_ARCH_64BIT_) {
+    // A short string shrinks back to the capacity an empty one starts with, whatever the width.
+    {
         str s = owned_("hello");
-        expect_true(sz::succeeded(s.shrink_to_fit()) && s.capacity() <= sz::string_t::min_capacity);
+        expect_true(sz::succeeded(s.shrink_to_fit()) && s.capacity() <= str().capacity());
     }
 
     // Resizing hands the callback the grown buffer and keeps only the length it reports.

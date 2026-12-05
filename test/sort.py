@@ -126,14 +126,16 @@ def test_strings_argsort_writes_into_out():
     strings = String("banana\napple\ncherry\nApple\nBANANA").splitlines()
     n = len(strings)
 
-    # `out` must match `sz_size_t` exactly: one pointer-width unsigned integer per index.
-    index_code = next(code for code in "LQ" if array.array(code).itemsize == struct.calcsize("P"))
-    buf = array.array(index_code, [0] * n)
+    # `out` must match `sz_size_t` exactly: one native `size_t` per index, as the `"N"` format.
+    def indices(count: int, value: int) -> memoryview:
+        return memoryview(bytearray(struct.pack(f"{count}N", *[value] * count))).cast("N")
+
+    buf = indices(n, 0)
     assert strings.argsort(uncased=True, out=buf) is buf
     assert tuple(buf) == strings.argsort(uncased=True)
 
     # Top-K writes exactly `top` indices and leaves the rest of a wider buffer untouched.
-    wide = array.array(index_code, [12345] * n)
+    wide = indices(n, 12345)
     strings.argsort(top=2, out=wide)
     assert tuple(wide[:2]) == strings.argsort(top=2)
     assert all(x == 12345 for x in wide[2:]), "argsort(out=...) clobbered past `top`"
@@ -143,7 +145,7 @@ def test_strings_argsort_writes_into_out():
     with pytest.raises(TypeError):
         strings.argsort(out=array.array("H", [0] * n))
     with pytest.raises(ValueError, match="out holds 4 entries"):
-        strings.argsort(out=array.array(index_code, [0] * (n - 1)))
+        strings.argsort(out=indices(n - 1, 0))
     with pytest.raises((TypeError, BufferError)):
         strings.argsort(out=bytes(8 * n))
     with pytest.raises(TypeError):

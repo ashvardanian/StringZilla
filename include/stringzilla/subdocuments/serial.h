@@ -1331,13 +1331,15 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_engine_compile_(
             return status;
         }
     }
-#if STRINGZILLA_ARCH_64BIT_
-    if (builder.steps_count > 0xFFFFFFFFull || builder.slices_count > 0xFFFFFFFFull ||
-        builder.names_bytes > 0xFFFFFFFFull || builder.instructions_count > 0xFFFFFFFFull ||
-        builder.strings_bytes > 0xFFFFFFFFull || builder.name_selectors_count > 0xFFFFFFFFull ||
-        builder.filters_count > 0xFFFFFFFFull)
+    // The compiled tables index with 32-bit offsets, so every count must survive the narrowing.
+    if ((sz_u32_t)builder.steps_count != builder.steps_count ||
+        (sz_u32_t)builder.slices_count != builder.slices_count ||
+        (sz_u32_t)builder.names_bytes != builder.names_bytes ||
+        (sz_u32_t)builder.instructions_count != builder.instructions_count ||
+        (sz_u32_t)builder.strings_bytes != builder.strings_bytes ||
+        (sz_u32_t)builder.name_selectors_count != builder.name_selectors_count ||
+        (sz_u32_t)builder.filters_count != builder.filters_count)
         return sz_overflow_risk_k;
-#endif
 
     names_bound = builder.name_selectors_count, steps_bound = builder.steps_count, slices_bound = builder.slices_count;
     filters_bound = builder.filters_count, instructions_bound = builder.instructions_count;

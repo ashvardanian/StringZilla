@@ -326,32 +326,30 @@ STRINGZILLA_CONSTEXPR void sz_sort_export_byte_window_serial_(            //
             // Fill with zeros, export a slice, and mark the exported length.
             sz_pgram_t *target_pgram = &global_pgrams[strings_index];
             sz_ptr_t target_str = (sz_ptr_t)target_pgram;
-#if !STRINGZILLA_ARCH_BIG_ENDIAN_ && STRINGZILLA_ARCH_64BIT_
-            // Fast path: with a full machine word left, the slice fills the pgram to capacity. One
+#if !STRINGZILLA_ARCH_BIG_ENDIAN_
+            // Fast path: with eight bytes left, the slice fills the pgram to capacity. One
             // unaligned load plus a byte-reversal builds the big-endian key directly: the reversed
             // word holds `src[0]` in the most significant byte down to `src[7]` in the least, so
-            // masking off that lowest byte and OR-ing in the length byte reproduces the scalar
-            // `[src[0..6], len]`-then-bswap result exactly.
-            if (remaining_length >= sizeof(sz_pgram_t)) {
+            // its top pgram bytes with the lowest one masked off and the length byte OR-ed in
+            // reproduce the scalar `[src[0..capacity), len]`-then-bswap result exactly.
+            sz_size_t const pgram_key_shift = 64 - 8 * sizeof(sz_pgram_t);
+            if (remaining_length >= sizeof(sz_u64_t)) {
                 sz_u64_t const loaded = sz_u64_load(source_str + start_character).u64;
-                *target_pgram = (sz_pgram_t)((sz_u64_bytes_reverse(loaded) & ~(sz_u64_t)0xFF) |
-                                             (sz_u64_t)pgram_capacity);
+                sz_pgram_t const leading = (sz_pgram_t)(sz_u64_bytes_reverse(loaded) >> pgram_key_shift);
+                *target_pgram = (leading & ~(sz_pgram_t)0xFF) | (sz_pgram_t)pgram_capacity;
             }
             else {
                 *target_pgram = 0;
                 for (sz_size_t character_index = 0; character_index < exported_length; ++character_index)
                     target_str[character_index] = source_str[character_index + start_character];
                 target_str[pgram_capacity] = (char)exported_length;
-                *target_pgram = sz_u64_bytes_reverse(*target_pgram);
+                *target_pgram = (sz_pgram_t)(sz_u64_bytes_reverse(*target_pgram) >> pgram_key_shift);
             }
 #else
             *target_pgram = 0;
             for (sz_size_t character_index = 0; character_index < exported_length; ++character_index)
                 target_str[character_index] = source_str[character_index + start_character];
             target_str[pgram_capacity] = (char)exported_length;
-#if !STRINGZILLA_ARCH_BIG_ENDIAN_
-            *target_pgram = sz_u32_bytes_reverse(*target_pgram);
-#endif
 #endif
             sz_assert_(                                                //
                 (length <= start_character) == (*target_pgram == 0) && //

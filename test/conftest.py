@@ -19,6 +19,7 @@ import enum
 import platform
 import random
 import sys
+import sysconfig
 
 import pytest
 from base import (
@@ -119,22 +120,24 @@ def unraisable(monkeypatch: pytest.MonkeyPatch) -> list[object]:
 # endregion Shared Pytest
 
 
-BASELINE_BY_MACHINE = {
-    ("x86_64", "amd64", "x64"): sz.Capability.HASWELL,
+BASELINE_BY_TARGET = {
+    ("x86_64", "amd64"): sz.Capability.HASWELL,
     ("arm64", "aarch64"): sz.Capability.NEON,
 }
-"""The capability every supported toolchain emits for a given 64-bit architecture. A machine that
-detects one of these but did not compile it in has a broken probe, not a slow CPU.
+"""The capability every supported toolchain emits for a given build target. A machine that detects
+one of these but did not compile it in has a broken probe, not a slow CPU. The 32-bit targets,
+such as `win32`, `i686` and `armv7l`, have no guaranteed baseline and find none here.
 """
 
 
 def baseline_for_this_machine():
-    """The capability this machine is expected to carry, or None where none is guaranteed."""
-    if not sys.maxsize > 2**32:
-        return None  # 32-bit targets (i686, armv7) have no guaranteed baseline
-    machine = platform.machine().lower()
-    for names, baseline in BASELINE_BY_MACHINE.items():
-        if machine in names:
+    """The capability this build is expected to carry, or None where none is guaranteed."""
+    _, _, target = sysconfig.get_platform().rpartition("-")
+    # A universal interpreter runs the native slice, which `platform.machine()` names.
+    if target == "universal2":
+        target = platform.machine()
+    for names, baseline in BASELINE_BY_TARGET.items():
+        if target.lower() in names:
             return baseline
     return None
 

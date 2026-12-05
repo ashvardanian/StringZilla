@@ -3964,18 +3964,15 @@ STRINGZILLA_CONSTEXPR sz_status_t sz_stride_entries_(sz_size_t stride_bytes, sz_
 /**
  *  @brief Compute the smallest power of two greater than or equal to @p x.
  *  @note Uses LZCNT/CLZ for efficient computation on modern CPUs. Edge cases: bit_ceil(0) = 0,
- *      bit_ceil(1) = 1.
+ *      bit_ceil(1) = 1, and 0 past the largest power of two.
  *  @see Rounding up to a power of two: https://stackoverflow.com/a/10143264
  */
 STRINGZILLA_INLINE sz_size_t sz_size_bit_ceil(sz_size_t x) {
 #if defined(__LZCNT__) || defined(__BMI__)
     // Edge cases: 0 and 1 return themselves, avoids undefined clz(0).
     if (x <= 1) return x;
-#if STRINGZILLA_ARCH_64BIT_
-    return (sz_size_t)1 << (64 - sz_u64_clz(x - 1));
-#else
-    return (sz_size_t)1 << (32 - sz_u32_clz((sz_u32_t)(x - 1)));
-#endif
+    // Shifting 2 keeps every shift below the width, so a ceiling past the type wraps to 0 as below.
+    return (sz_size_t)2 << (63 - sz_u64_clz(x - 1));
 #else
     // The following trick is valid for 0 input as well.
     x--;
@@ -3984,9 +3981,7 @@ STRINGZILLA_INLINE sz_size_t sz_size_bit_ceil(sz_size_t x) {
     x |= x >> 4;
     x |= x >> 8;
     x |= x >> 16;
-#if STRINGZILLA_ARCH_64BIT_
-    x |= x >> 32;
-#endif
+    x |= x >> (sizeof(sz_size_t) * 4); // 32 on 64-bit, a harmless repeat of 16 on 32-bit
     x++;
     return x;
 #endif
