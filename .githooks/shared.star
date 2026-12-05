@@ -1255,6 +1255,47 @@ def _no_cast_indexing(c):
 
 check("no_cast_indexing", _no_cast_indexing, paths = C_SOURCES, view = "code", patterns = {"cast": r"\(\("})
 
+def _function_pointers_skip_uintptr(c):
+    lines = c.lines(view = "code")
+    pointer_types = {}
+    for line in lines:
+        match = re.search(r"\(\s*\*\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)\s*\(", line)
+        if match and re.search(r"(^|[^A-Za-z0-9_])typedef([^A-Za-z0-9_]|$)", line):
+            pointer_types[match.group(1)] = True
+    trips = []
+    for number in c.hit_lines(["trip"]):
+        if not c.is_added(number):
+            continue
+        line = lines[number - 1]
+        slot = re.search(r"(^|[^A-Za-z0-9_])Py_[a-z]+_[a-z_]+\s*,", line) or re.search(r"PyType_GetSlot\s*\(", line)
+        for match in re.finditer(r"\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\**\s*\)\s*\(\s*uintptr_t\s*\)", line):
+            if slot or match.group(1) in pointer_types:
+                trips.append("line %d: %s" % (number, line.strip()))
+                break
+    if not trips:
+        return []
+    return [c.deny(trips, "%s routes a function pointer through `uintptr_t`, which only hides the cast;\n" % c.path() +
+                          "            cast directly, as CPython and NumPy do: `(void *)function` in a slot table, `(type)table[index]`:")]
+
+check("function_pointers_skip_uintptr", _function_pointers_skip_uintptr, paths = C_SOURCES, view = "code",
+      patterns = {"trip": r"\(\s*uintptr_t\s*\)"})
+example(rejects = "function_pointers_skip_uintptr", path = "python/probe.c", text = source_file("python/probe.c", r"""static PyType_Slot probe_slots[] = {
+    {Py_tp_init, (void *)(uintptr_t)probe_initialize},
+    {0, NULL},
+};
+"""))
+example(rejects = "function_pointers_skip_uintptr", path = "python/probe.c", text = source_file("python/probe.c", r"""typedef PyObject *(*probe_lookup_t)(int kind);
+static PyObject *probe_find(void **table, int kind) { return ((probe_lookup_t)(uintptr_t)table[3])(kind); }
+"""))
+example(accepts = "function_pointers_skip_uintptr", path = "python/probe.c", text = source_file("python/probe.c", r"""static PyType_Slot probe_slots[] = {
+    {Py_tp_init, (void *)probe_initialize},
+    {0, NULL},
+};
+"""))
+example(accepts = "function_pointers_skip_uintptr", path = "c/probe.c", text = source_file("c/probe.c", r"""static void *const probe_stand_ins[2] = {(void *)(uintptr_t)0x1000, (void *)(uintptr_t)0x2000};
+static int probe_flagged(unsigned flags, void *closure) { return (flags & (unsigned)(uintptr_t)closure) != 0; }
+"""))
+
 TEX_COMMAND = (r"\\(cdot|times|frac|sum|prod|sqrt|log|ln|exp|text|mathrm|mathbf|left|right|leq?|geq?|neq?|approx|infty|" +
                r"varepsilon|epsilon|alpha|beta|gamma|delta|sigma|lambda|theta|top|circ|bar|hat|ldots|cdots|lfloor|rfloor|" +
                r"lceil|rceil)([^A-Za-z]|$)")
@@ -2456,7 +2497,7 @@ check("include_comment_above", _include_comment_above, paths = C_COMMENTED, view
 C_LIBRARY_HEADERS = ["cassert", "cctype", "cerrno", "cfenv", "cfloat", "cinttypes", "climits", "clocale", "cmath", "csetjmp",
                      "csignal", "cstdarg", "cstddef", "cstdint", "cstdio", "cstdlib", "cstring", "ctime", "cuchar", "cwchar", "cwctype"]
 PLATFORM_HEADERS = ["dirent.h", "dlfcn.h", "errno.h", "fcntl.h", "ftw.h", "poll.h", "pthread.h", "sched.h", "signal.h", "stdio.h",
-                    "stdlib.h", "string.h", "time.h", "unistd.h", "io.h", "windows.h", "bcrypt.h", "malloc.h"]
+                    "stdlib.h", "string.h", "math.h", "time.h", "unistd.h", "io.h", "windows.h", "bcrypt.h", "malloc.h"]
 INCLUDE_GROUP_LABELS = ["", "C-library", "platform", "C++-standard", "external", "sibling", "own"]
 INCLUDE_LINE = "^\\s*#\\s*include\\s*[<\"]"
 
@@ -2505,6 +2546,12 @@ def _include_groups(c):
             depth -= counted.get(level, 0)
             level -= 1
         if not c.has("include", number):
+            continue
+        # CPython requires `Python.h` before any standard header, so it leads the file as a group of its own.
+        if re.search(r"[<\"]Python\.h[>\"]", line):
+            following = lines[number] if number < len(lines) else ""
+            if (c.is_added(number) or c.is_added(number + 1)) and re.search(INCLUDE_LINE, following):
+                reports.append("line %d: <Python.h> shares its group; follow it with a blank line" % (number + 1))
             continue
         quoted = re.search("include\\s*\"", line) != None
         header = re.sub("[>\"].*$", "", re.sub("^[^<\"]*[<\"]", "", line, 1), 1)
@@ -2560,7 +2607,7 @@ def _include_groups(c):
             block = rank
     if not reports:
         return []
-    return [c.deny(reports, ("%s misgroups its includes - C library, platform, C++ standard, external, <sibling/...>,\n" +
+    return [c.deny(reports, ("%s misgroups its includes - <Python.h> alone, C library, platform, C++ standard, external, <sibling/...>,\n" +
                              "            then \"%s/...\", each group separated by a blank line:") % (path, project))]
 
 check("include_groups", _include_groups, paths = C_COMMENTED, view = "raw",
@@ -2568,6 +2615,15 @@ check("include_groups", _include_groups, paths = C_COMMENTED, view = "raw",
                   "blank": r"^\s*$"})
 example(rejects = "include_groups", path = "include/@project_include_prefix@/probe.h", text = source_file("include/@project_include_prefix@/probe.h", r"""#include <cstdint>
 #include <span>
+"""))
+example(accepts = "include_groups", path = "python/probe.h", text = source_file("python/probe.h", r"""#define PY_SSIZE_T_CLEAN
+#include <Python.h>
+
+#include <math.h>
+#include <string.h>
+"""))
+example(rejects = "include_groups", path = "python/probe.h", text = source_file("python/probe.h", r"""#include <Python.h>
+#include <string.h>
 """))
 example(accepts = "include_groups", path = "include/@project_include_prefix@/probe.h", text = source_file("include/@project_include_prefix@/probe.h", r"""#include <cstdint>
 

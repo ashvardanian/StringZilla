@@ -9,7 +9,7 @@
 PyObject *Utf8Boundaries_make_(PyTypeObject *type, char const *name, sz_py_segmenter_t segmenter, PyObject *self,
                                PyObject *const *args, Py_ssize_t positional_args_count, PyObject *args_names_tuple) {
 
-    int const is_member = self != NULL && PyObject_TypeCheck(self, &StringType);
+    int const is_member = self != NULL && PyObject_TypeCheck(self, StringType);
     if (positional_args_count != !is_member) {
         PyErr_Format(
             PyExc_TypeError,
@@ -19,9 +19,9 @@ PyObject *Utf8Boundaries_make_(PyTypeObject *type, char const *name, sz_py_segme
     }
     PyObject *const text_obj = is_member ? self : args[0];
     PyObject *capabilities_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, keyword_index);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         if (PyUnicode_CompareWithASCIIString(key, "capabilities") != 0) {
             PyErr_Format(PyExc_TypeError, "%s() got an unexpected keyword argument '%U'", name, key);
             return NULL;
@@ -32,7 +32,7 @@ PyObject *Utf8Boundaries_make_(PyTypeObject *type, char const *name, sz_py_segme
     if (sz_py_export_capabilities(capabilities_object, &capabilities) != 0) return NULL;
 
     sz_string_view_t text_view;
-    if (PyObject_TypeCheck(text_obj, &StringType)) {
+    if (PyObject_TypeCheck(text_obj, StringType)) {
         String *str_obj = (String *)text_obj;
         text_view = str_obj->memory;
     }
@@ -43,8 +43,8 @@ PyObject *Utf8Boundaries_make_(PyTypeObject *type, char const *name, sz_py_segme
         text_view.length = (sz_size_t)signed_length;
     }
     else if (PyBytes_Check(text_obj)) {
-        text_view.start = PyBytes_AS_STRING(text_obj);
-        text_view.length = (sz_size_t)PyBytes_GET_SIZE(text_obj);
+        text_view.start = PyBytes_AsString(text_obj);
+        text_view.length = (sz_size_t)PyBytes_Size(text_obj);
     }
     else {
         PyErr_SetString(PyExc_TypeError, "Expected str, bytes, or String");
@@ -97,7 +97,7 @@ PyObject *Utf8Boundaries_next_(Utf8Boundaries *self) {
 
 void Utf8Boundaries_dealloc_(Utf8Boundaries *self) {
     Py_XDECREF(self->text_obj);
-    Py_TYPE(self)->tp_free((PyObject *)self);
+    sz_py_free_(self);
 }
 
 PyObject *Utf8Boundaries_iter_(PyObject *self) {

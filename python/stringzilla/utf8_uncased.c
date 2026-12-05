@@ -57,7 +57,7 @@ char const doc_utf8_uncased_search[] =                                          
 
 PyObject *String_like_utf8_uncased_search(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                           PyObject *args_names_tuple) {
-    int const is_member = self != NULL && PyObject_TypeCheck(self, &StringType);
+    int const is_member = self != NULL && PyObject_TypeCheck(self, StringType);
 
     // Argument objects
     PyObject *haystack_obj = NULL;
@@ -68,7 +68,7 @@ PyObject *String_like_utf8_uncased_search(PyObject *self, PyObject *const *args,
     int validate = 0;
 
     // Argument count validation
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     Py_ssize_t const total_args = positional_args_count + args_names_count;
     Py_ssize_t const expected_min = is_member ? 1 : 2; // needle required
     Py_ssize_t const expected_max = expected_min + 4;  // + start + end + validate + capabilities
@@ -94,7 +94,7 @@ PyObject *String_like_utf8_uncased_search(PyObject *self, PyObject *const *args,
 
     // Parse keyword arguments
     for (Py_ssize_t i = 0; i < args_names_count; ++i) {
-        PyObject *key = PyTuple_GET_ITEM(args_names_tuple, i);
+        PyObject *key = PyTuple_GetItem(args_names_tuple, i);
         PyObject *val = args[positional_args_count + i];
 
         if (PyUnicode_CompareWithASCIIString(key, "start") == 0) {
@@ -282,7 +282,7 @@ char const doc_utf8_uncased_order[] =                                           
 
 PyObject *String_like_utf8_uncased_order(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                          PyObject *args_names_tuple) {
-    int is_member = self != NULL && PyObject_TypeCheck(self, &StringType);
+    int is_member = self != NULL && PyObject_TypeCheck(self, StringType);
     Py_ssize_t nargs_expected = is_member ? 1 : 2; // b if method, a+b if function
     int validate = 0;                              // Default: no validation
     PyObject *capabilities_object = NULL;
@@ -294,9 +294,9 @@ PyObject *String_like_utf8_uncased_order(PyObject *self, PyObject *const *args, 
 
     // Parse optional 'validate' keyword argument
     if (args_names_tuple) {
-        Py_ssize_t nkwargs = PyTuple_GET_SIZE(args_names_tuple);
+        Py_ssize_t nkwargs = PyTuple_Size(args_names_tuple);
         for (Py_ssize_t i = 0; i < nkwargs; ++i) {
-            PyObject *key = PyTuple_GET_ITEM(args_names_tuple, i);
+            PyObject *key = PyTuple_GetItem(args_names_tuple, i);
             if (PyUnicode_CompareWithASCIIString(key, "validate") == 0) {
                 PyObject *val = args[positional_args_count + i];
                 validate = PyObject_IsTrue(val);
@@ -377,7 +377,7 @@ char const doc_utf8_uncased_matches[] =                                         
 PyObject *String_like_utf8_uncased_matches(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                            PyObject *kwnames) {
     // Check if called as member or module function
-    int is_member = self != NULL && PyObject_TypeCheck(self, &StringType);
+    int is_member = self != NULL && PyObject_TypeCheck(self, StringType);
     int min_args = is_member ? 1 : 2;
     int max_args = is_member ? 2 : 3;
 
@@ -394,9 +394,9 @@ PyObject *String_like_utf8_uncased_matches(PyObject *self, PyObject *const *args
 
     // Parse keyword arguments
     if (kwnames) {
-        Py_ssize_t n_kwnames = PyTuple_GET_SIZE(kwnames);
+        Py_ssize_t n_kwnames = PyTuple_Size(kwnames);
         for (Py_ssize_t i = 0; i < n_kwnames; ++i) {
-            PyObject *key = PyTuple_GET_ITEM(kwnames, i);
+            PyObject *key = PyTuple_GetItem(kwnames, i);
             PyObject *value = args[positional_args_count + i];
             if (PyUnicode_CompareWithASCIIString(key, "include_overlapping") == 0) { overlapping_object = value; }
             else if (PyUnicode_CompareWithASCIIString(key, "capabilities") == 0) { capabilities_object = value; }
@@ -426,7 +426,7 @@ PyObject *String_like_utf8_uncased_matches(PyObject *self, PyObject *const *args
         return NULL;
     }
 
-    Utf8UncasedMatches *iter = PyObject_New(Utf8UncasedMatches, &Utf8UncasedMatchesType);
+    Utf8UncasedMatches *iter = PyObject_New(Utf8UncasedMatches, Utf8UncasedMatchesType);
     if (!iter) return PyErr_NoMemory();
 
     iter->haystack_obj = haystack_obj;
@@ -481,7 +481,7 @@ static PyObject *Utf8UncasedMatchesType_next(Utf8UncasedMatches *self) {
 static void Utf8UncasedMatchesType_dealloc(Utf8UncasedMatches *self) {
     Py_XDECREF(self->haystack_obj);
     Py_XDECREF(self->needle_obj);
-    Py_TYPE(self)->tp_free((PyObject *)self);
+    sz_py_free_(self);
 }
 
 static PyObject *Utf8UncasedMatchesType_iter(PyObject *self) {
@@ -507,13 +507,19 @@ static char const doc_Utf8UncasedMatches[] =                                    
     "  >>> len(list(sz.utf8_uncased_matches('aAaA', 'a')))\n"                      //
     "  4";
 
-PyTypeObject Utf8UncasedMatchesType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "stringzilla.Utf8UncasedMatches",
-    .tp_basicsize = sizeof(Utf8UncasedMatches),
-    .tp_itemsize = 0,
-    .tp_dealloc = (destructor)Utf8UncasedMatchesType_dealloc,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_doc = doc_Utf8UncasedMatches,
-    .tp_iter = Utf8UncasedMatchesType_iter,
-    .tp_iternext = (iternextfunc)Utf8UncasedMatchesType_next,
+PyTypeObject *Utf8UncasedMatchesType;
+
+static PyType_Slot Utf8UncasedMatchesType_slots[] = {
+    {Py_tp_dealloc, (void *)Utf8UncasedMatchesType_dealloc},
+    {Py_tp_doc, (void *)doc_Utf8UncasedMatches},
+    {Py_tp_iter, (void *)Utf8UncasedMatchesType_iter},
+    {Py_tp_iternext, (void *)Utf8UncasedMatchesType_next},
+    {0, NULL},
+};
+
+PyType_Spec Utf8UncasedMatchesType_spec = {
+    .name = "stringzilla.Utf8UncasedMatches",
+    .basicsize = sizeof(Utf8UncasedMatches),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
+    .slots = Utf8UncasedMatchesType_slots,
 };

@@ -28,7 +28,7 @@ char const doc_utf8_uncased_fold[] =                                            
 
 PyObject *String_like_utf8_uncased_fold(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                         PyObject *args_names_tuple) {
-    int is_member = self != NULL && PyObject_TypeCheck(self, &StringType);
+    int is_member = self != NULL && PyObject_TypeCheck(self, StringType);
     Py_ssize_t nargs_expected = !is_member; // 0 if method, 1 if module function
     int validate = 0;                       // Default: no validation
     PyObject *capabilities_object = NULL;
@@ -40,9 +40,9 @@ PyObject *String_like_utf8_uncased_fold(PyObject *self, PyObject *const *args, P
 
     // Parse optional 'validate' keyword argument
     if (args_names_tuple) {
-        Py_ssize_t nkwargs = PyTuple_GET_SIZE(args_names_tuple);
+        Py_ssize_t nkwargs = PyTuple_Size(args_names_tuple);
         for (Py_ssize_t i = 0; i < nkwargs; ++i) {
-            PyObject *key = PyTuple_GET_ITEM(args_names_tuple, i);
+            PyObject *key = PyTuple_GetItem(args_names_tuple, i);
             if (PyUnicode_CompareWithASCIIString(key, "validate") == 0) {
                 PyObject *val = args[positional_args_count + i];
                 validate = PyObject_IsTrue(val);
@@ -81,7 +81,7 @@ PyObject *String_like_utf8_uncased_fold(PyObject *self, PyObject *const *args, P
     PyObject *result_bytes = PyBytes_FromStringAndSize(NULL, max_result_length);
     if (!result_bytes) return NULL;
 
-    sz_ptr_t destination = (sz_ptr_t)PyBytes_AS_STRING(result_bytes);
+    sz_ptr_t destination = (sz_ptr_t)PyBytes_AsString(result_bytes);
     sz_size_t actual_length = 0;
     sz_status_t const status = sz_utf8_uncased_fold_best(str.start, str.length, destination, &actual_length,
                                                          capabilities, NULL);
@@ -91,12 +91,11 @@ PyObject *String_like_utf8_uncased_fold(PyObject *self, PyObject *const *args, P
         return NULL;
     }
 
-    // Resize to actual length if smaller than allocated
+    // Copy down to the actual length, as the limited API cannot shrink a bytes object
     if (actual_length < max_result_length) {
-        if (_PyBytes_Resize(&result_bytes, actual_length) < 0) {
-            Py_XDECREF(result_bytes);
-            return NULL;
-        }
+        PyObject *exact_bytes = PyBytes_FromStringAndSize(destination, (Py_ssize_t)actual_length);
+        Py_DECREF(result_bytes);
+        result_bytes = exact_bytes;
     }
 
     return result_bytes;

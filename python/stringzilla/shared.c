@@ -21,14 +21,14 @@ String *String_alloc_(void) {
         state->string_freelist_head = (String *)self->parent; // Unlink (the dead `parent` held `next`).
         state->string_freelist_count--;
         sz_freelist_unlock_(state);
-        _Py_NewReference((PyObject *)self); // Refcount back to 1; non-GC type, so no retracking.
+        PyObject_Init((PyObject *)self, StringType); // Refcount back to 1 and the type reference retaken.
         self->parent = NULL;
         self->memory.start = NULL;
         self->memory.length = 0;
         return self;
     }
     if (state) sz_freelist_unlock_(state);
-    return (String *)StringType.tp_alloc(&StringType, 0); // Fresh header (zero-initialized); NULL propagates on OOM.
+    return (String *)PyType_GenericAlloc(StringType, 0); // Fresh header (zero-initialized); NULL propagates on OOM.
 }
 
 /** Allocate a blank @c Strings header, reusing a cached one from the free-list when available. */
@@ -40,14 +40,14 @@ Strings *Strings_alloc_(void) {
         state->strings_freelist_head = (Strings *)self->parent; // Unlink (the dead `parent` held `next`).
         state->strings_freelist_count--;
         sz_freelist_unlock_(state);
-        _Py_NewReference((PyObject *)self); // Refcount back to 1; non-GC type, so no retracking.
+        PyObject_Init((PyObject *)self, StringsType); // Refcount back to 1 and the type reference retaken.
         // Restore `tp_alloc`'s zero-init, so an early error path deallocs a tape holding no blocks
         self->tape = (sz_strings_span_t) {0};
         self->parent = NULL;
         return self;
     }
     if (state) sz_freelist_unlock_(state);
-    return (Strings *)StringsType.tp_alloc(&StringsType, 0); // Fresh header (zero-initialized); NULL on OOM.
+    return (Strings *)PyType_GenericAlloc(StringsType, 0); // Fresh header (zero-initialized); NULL on OOM.
 }
 
 /** Checks if a Python object represents a mutable buffer. Returns @c sz_true_k if the object can
@@ -62,8 +62,11 @@ sz_bool_t sz_py_is_mutable(PyObject *object) {
         return sz_false_k;
     }
     else if (PyMemoryView_Check(object)) {
-        Py_buffer *view = PyMemoryView_GET_BUFFER(object);
-        if (view->readonly) {
+        Py_buffer view;
+        if (PyObject_GetBuffer(object, &view, PyBUF_FULL_RO) != 0) return sz_false_k;
+        int const readonly = view.readonly;
+        PyBuffer_Release(&view);
+        if (readonly) {
             PyErr_SetString(PyExc_TypeError, "memoryview is read-only");
             return sz_false_k;
         }
@@ -134,17 +137,17 @@ sz_bool_t sz_py_export_string_like(PyObject *object, sz_cptr_t *start, sz_size_t
     else if (PyByteArray_Check(object)) {
         // Handle Python mutable `bytearray` object
         // https://docs.python.org/3/c-api/bytearray.html
-        *start = PyByteArray_AS_STRING(object);
-        *length = PyByteArray_GET_SIZE(object);
+        *start = PyByteArray_AsString(object);
+        *length = PyByteArray_Size(object);
         return 1;
     }
-    else if (PyObject_TypeCheck(object, &StringType)) {
+    else if (PyObject_TypeCheck(object, StringType)) {
         String *string = (String *)object;
         *start = string->memory.start;
         *length = string->memory.length;
         return 1;
     }
-    else if (PyObject_TypeCheck(object, &FileType)) {
+    else if (PyObject_TypeCheck(object, FileType)) {
         File *file = (File *)object;
         *start = file->memory.start;
         *length = file->memory.length;
@@ -154,9 +157,11 @@ sz_bool_t sz_py_export_string_like(PyObject *object, sz_cptr_t *start, sz_size_t
         // Handle Python `memoryview` object
         // https://docs.python.org/3/c-api/memoryview.html
         // https://docs.python.org/3/c-api/buffer.html#c.Py_buffer
-        Py_buffer *view = PyMemoryView_GET_BUFFER(object);
+        Py_buffer view;
+        if (PyObject_GetBuffer(object, &view, PyBUF_FULL_RO) != 0) return 0;
         // Make sure we are dealing with single-byte integral representations
-        if (view->itemsize != 1) {
+        if (view.itemsize != 1) {
+            PyBuffer_Release(&view);
             PyErr_SetString(PyExc_ValueError, "Only single-byte integral types are supported");
             return 0;
         }
@@ -166,13 +171,16 @@ sz_bool_t sz_py_export_string_like(PyObject *object, sz_cptr_t *start, sz_size_t
         // The flag 'F' stands for Fortran-style-contiguous, which means that the first dimension is contiguous.
         // The flag 'A' stands for any-contiguous, which only means there are no gaps between elements.
         // For byte-level processing that's all we need.
-        if (!PyBuffer_IsContiguous(view, 'A')) {
+        if (!PyBuffer_IsContiguous(&view, 'A')) {
+            PyBuffer_Release(&view);
             PyErr_SetString(PyExc_ValueError, "The array must be contiguous");
             return 0;
         }
 
-        *start = (sz_cptr_t)view->buf;
-        *length = (sz_size_t)view->len;
+        // The memoryview's own export keeps `buf` valid past this release, while the view lives
+        *start = (sz_cptr_t)view.buf;
+        *length = (sz_size_t)view.len;
+        PyBuffer_Release(&view);
         return 1;
     }
     else {

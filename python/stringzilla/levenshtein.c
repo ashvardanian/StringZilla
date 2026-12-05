@@ -44,18 +44,18 @@ static int parse_levenshtein_symbol_(PyObject *symbol_obj, sz_levenshtein_symbol
 static void LevenshteinEngine_dealloc(LevenshteinEngine *self) {
     sz_levenshtein_engine_free(&self->engine, STRINGZILLA_NULL);
     sz_py_mutex_close_(&self->mutex);
-    Py_TYPE(self)->tp_free((PyObject *)self);
+    sz_py_free_(self);
 }
 
 static int LevenshteinEngine_init(LevenshteinEngine *self, PyObject *args, PyObject *kwargs) {
-    Py_ssize_t const positional_count = args ? PyTuple_GET_SIZE(args) : 0;
+    Py_ssize_t const positional_count = args ? PyTuple_Size(args) : 0;
     if (positional_count < 1 || positional_count > 2) {
         PyErr_Format(PyExc_TypeError, "LevenshteinEngine() takes 1 to 2 positional arguments, got %zd",
                      positional_count);
         return -1;
     }
-    PyObject *const queries_obj = PyTuple_GET_ITEM(args, 0);
-    PyObject *symbol_obj = positional_count > 1 ? PyTuple_GET_ITEM(args, 1) : NULL;
+    PyObject *const queries_obj = PyTuple_GetItem(args, 0);
+    PyObject *symbol_obj = positional_count > 1 ? PyTuple_GetItem(args, 1) : NULL;
     PyObject *capabilities_object = NULL, *stream_object = NULL;
     if (kwargs) {
         Py_ssize_t keyword_cursor = 0;
@@ -135,9 +135,9 @@ static PyObject *LevenshteinEngine_distances(LevenshteinEngine *self, PyObject *
     PyObject *out_obj = positional_args_count > 1 ? args[1] : NULL;
     PyObject *bound_object = NULL;
     PyObject *stream_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, keyword_index);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         PyObject *const value = args[positional_args_count + keyword_index];
         if (PyUnicode_CompareWithASCIIString(key, "out") == 0) {
             if (out_obj) {
@@ -232,16 +232,19 @@ static PyMethodDef LevenshteinEngine_methods[] = {
     {NULL, NULL, 0, NULL},
 };
 
-PyTypeObject LevenshteinEngineType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "stringzilla.LevenshteinEngine",
-    .tp_doc = doc_LevenshteinEngine,
-    .tp_basicsize = sizeof(LevenshteinEngine),
-    .tp_itemsize = 0,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_new = PyType_GenericNew,
-    .tp_init = (initproc)LevenshteinEngine_init,
-    .tp_dealloc = (destructor)LevenshteinEngine_dealloc,
-    .tp_methods = LevenshteinEngine_methods,
+PyTypeObject *LevenshteinEngineType;
+
+static PyType_Slot LevenshteinEngineType_slots[] = {
+    {Py_tp_doc, (void *)doc_LevenshteinEngine},         {Py_tp_new, (void *)PyType_GenericNew},
+    {Py_tp_init, (void *)LevenshteinEngine_init},       {Py_tp_dealloc, (void *)LevenshteinEngine_dealloc},
+    {Py_tp_methods, (void *)LevenshteinEngine_methods}, {0, NULL},
+};
+
+PyType_Spec LevenshteinEngineType_spec = {
+    .name = "stringzilla.LevenshteinEngine",
+    .basicsize = sizeof(LevenshteinEngine),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE,
+    .slots = LevenshteinEngineType_slots,
 };
 
 #pragma endregion Type Registration

@@ -597,13 +597,18 @@ endif ()
 # The `stringzilla` extension module, which scikit-build-core builds and packages from `pyproject.toml`, installed at the
 # wheel's root, where `import stringzilla` finds it.
 if (STRINGZILLA_BUILD_PYTHON)
-    find_package(Python 3.12 REQUIRED COMPONENTS Interpreter Development.Module)
+    # scikit-build-core names the stable-ABI component for GIL interpreters and leaves it empty for free-threaded ones.
+    find_package(Python 3.12 REQUIRED COMPONENTS Interpreter Development.Module ${SKBUILD_SABI_COMPONENT})
+    if (SKBUILD_SABI_VERSION)
+        set(stringzilla_python_sabi_ USE_SABI ${SKBUILD_SABI_VERSION})
+    endif ()
     find_package(OpenMP COMPONENTS C)
     find_package(Threads REQUIRED)
     python_add_library(
         stringzilla_python
         MODULE
         WITH_SOABI
+        ${stringzilla_python_sabi_}
         python/stringzilla/stringzilla.c
         python/stringzilla/shared.c
         python/stringzilla/file.c

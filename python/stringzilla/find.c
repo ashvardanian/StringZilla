@@ -220,7 +220,7 @@ static int String_find_implementation_( //
     PyObject *end_obj = NULL;
     PyObject *capabilities_object = NULL;
 
-    int const is_member = self != NULL && PyObject_TypeCheck(self, &StringType);
+    int const is_member = self != NULL && PyObject_TypeCheck(self, StringType);
 
     // Fast argument validation
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
@@ -419,9 +419,9 @@ PyObject *Strings_find(Strings *self, PyObject *const *args, Py_ssize_t position
         return PyErr_Format(PyExc_TypeError, "find() takes at most 1 positional argument, got %zd",
                             positional_args_count);
     PyObject *needle_obj = positional_args_count ? args[0] : NULL, *out_object = NULL, *capabilities_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, keyword_index);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         PyObject **slot = PyUnicode_CompareWithASCIIString(key, "needle") == 0         ? &needle_obj
                           : PyUnicode_CompareWithASCIIString(key, "out") == 0          ? &out_object
                           : PyUnicode_CompareWithASCIIString(key, "capabilities") == 0 ? &capabilities_object
@@ -466,7 +466,7 @@ PyObject *Strings_find(Strings *self, PyObject *const *args, Py_ssize_t position
     for (sz_size_t i = 0; result && i != count; ++i) {
         // A string without a match holds `SIZE_MAX`, which reads back as -1
         PyObject *const position = PyLong_FromSsize_t((Py_ssize_t)positions[i]);
-        if (position) PyTuple_SET_ITEM(result, (Py_ssize_t)i, position);
+        if (position) PyTuple_SetItem(result, (Py_ssize_t)i, position);
         else Py_CLEAR(result);
     }
     PyMem_Free(positions);
@@ -586,12 +586,12 @@ static PyObject *String_partition_implementation_(PyObject *self, PyObject *cons
     }
 
     // Module-level functions receive the module as `self`, so parts reference the text argument.
-    PyObject *owner = self != NULL && PyObject_TypeCheck(self, &StringType) ? self : args[0];
+    PyObject *owner = self != NULL && PyObject_TypeCheck(self, StringType) ? self : args[0];
 
     // Put the unmatched text first for partition and last for rpartition.
     if (separator_index == -1) {
-        PyObject *empty_str1 = String_new(&StringType, Py_None, Py_None);
-        PyObject *empty_str2 = String_new(&StringType, Py_None, Py_None);
+        PyObject *empty_str1 = String_new(StringType, Py_None, Py_None);
+        PyObject *empty_str2 = String_new(StringType, Py_None, Py_None);
         if (!empty_str1 || !empty_str2) {
             Py_XDECREF(empty_str1);
             Py_XDECREF(empty_str2);
@@ -605,16 +605,16 @@ static PyObject *String_partition_implementation_(PyObject *self, PyObject *cons
             return NULL;
         }
         Py_INCREF(owner);
-        PyTuple_SET_ITEM(result_tuple, is_reverse ? 2 : 0, owner);
-        PyTuple_SET_ITEM(result_tuple, 1, empty_str1);
-        PyTuple_SET_ITEM(result_tuple, is_reverse ? 0 : 2, empty_str2);
+        PyTuple_SetItem(result_tuple, is_reverse ? 2 : 0, owner);
+        PyTuple_SetItem(result_tuple, 1, empty_str1);
+        PyTuple_SetItem(result_tuple, is_reverse ? 0 : 2, empty_str2);
         return result_tuple;
     }
 
     // Create the three parts manually
-    String *before = String_new(&StringType, NULL, NULL);
-    String *middle = String_new(&StringType, NULL, NULL);
-    String *after = String_new(&StringType, NULL, NULL);
+    String *before = String_new(StringType, NULL, NULL);
+    String *middle = String_new(StringType, NULL, NULL);
+    String *after = String_new(StringType, NULL, NULL);
     if (!before || !middle || !after) {
         Py_XDECREF(before);
         Py_XDECREF(middle);
@@ -641,9 +641,9 @@ static PyObject *String_partition_implementation_(PyObject *self, PyObject *cons
         Py_DECREF(after);
         return NULL;
     }
-    PyTuple_SET_ITEM(result_tuple, 0, before);
-    PyTuple_SET_ITEM(result_tuple, 1, middle);
-    PyTuple_SET_ITEM(result_tuple, 2, after);
+    PyTuple_SetItem(result_tuple, 0, before);
+    PyTuple_SetItem(result_tuple, 1, middle);
+    PyTuple_SetItem(result_tuple, 2, after);
 
     return result_tuple;
 }
@@ -715,7 +715,7 @@ PyObject *String_like_count(PyObject *self, PyObject *const *args, Py_ssize_t po
     PyObject *allowoverlap_obj = NULL;
     PyObject *capabilities_object = NULL;
 
-    int const is_member = self != NULL && PyObject_TypeCheck(self, &StringType);
+    int const is_member = self != NULL && PyObject_TypeCheck(self, StringType);
 
     // Fast argument validation
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
@@ -878,7 +878,7 @@ PyObject *String_like_startswith(PyObject *self, PyObject *const *args, Py_ssize
     PyObject *end_obj = NULL;
     PyObject *capabilities_object = NULL;
 
-    int const is_member = self != NULL && PyObject_TypeCheck(self, &StringType);
+    int const is_member = self != NULL && PyObject_TypeCheck(self, StringType);
 
     // Fast argument validation
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
@@ -1002,7 +1002,7 @@ PyObject *String_like_endswith(PyObject *self, PyObject *const *args, Py_ssize_t
     PyObject *end_obj = NULL;
     PyObject *capabilities_object = NULL;
 
-    int const is_member = self != NULL && PyObject_TypeCheck(self, &StringType);
+    int const is_member = self != NULL && PyObject_TypeCheck(self, StringType);
 
     // Fast argument validation
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
@@ -1235,7 +1235,7 @@ PyObject *String_like_count_byteset(PyObject *self, PyObject *const *args, Py_ss
     PyObject *end_obj = NULL;
     PyObject *capabilities_object = NULL;
 
-    int const is_member = self != NULL && PyObject_TypeCheck(self, &StringType);
+    int const is_member = self != NULL && PyObject_TypeCheck(self, StringType);
 
     // Fast argument validation
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
@@ -1436,7 +1436,7 @@ static PyObject *String_split_with_known_callback(PyObject *self, PyObject *cons
                                                   sz_py_split_finder_t finder, sz_bool_t is_byteset, //
                                                   sz_bool_t is_reverse, sz_bool_t is_lazy_iterator) {
     // Check minimum arguments
-    int is_member = self != NULL && PyObject_TypeCheck(self, &StringType);
+    int is_member = self != NULL && PyObject_TypeCheck(self, StringType);
     Py_ssize_t expected_min_args = !is_member;
     Py_ssize_t expected_max_args = !is_member + 4;
     if (positional_args_count < expected_min_args || positional_args_count > expected_max_args) {
@@ -1452,9 +1452,9 @@ static PyObject *String_split_with_known_callback(PyObject *self, PyObject *cons
     PyObject *capabilities_object = NULL;
 
     if (args_names_tuple) {
-        Py_ssize_t args_names_count = PyTuple_GET_SIZE(args_names_tuple);
+        Py_ssize_t args_names_count = PyTuple_Size(args_names_tuple);
         for (Py_ssize_t i = 0; i < args_names_count; ++i) {
-            PyObject *key = PyTuple_GET_ITEM(args_names_tuple, i);
+            PyObject *key = PyTuple_GetItem(args_names_tuple, i);
             PyObject *value = args[positional_args_count + i];
             if (PyUnicode_CompareWithASCIIString(key, "separator") == 0 && !separator_obj) { separator_obj = value; }
             else if (PyUnicode_CompareWithASCIIString(key, "maxsplit") == 0 && !maxsplit_obj) { maxsplit_obj = value; }
@@ -1553,7 +1553,7 @@ static PyObject *String_split_with_known_callback(PyObject *self, PyObject *cons
         return sz_py_split_gather_(parts, count);
     }
 
-    FindSplits *iterator = (FindSplits *)FindSplitsType.tp_alloc(&FindSplitsType, 0);
+    FindSplits *iterator = (FindSplits *)PyType_GenericAlloc(FindSplitsType, 0);
     if (!iterator) return NULL;
     iterator->text_obj = text_obj;
     Py_INCREF(text_obj);
@@ -1769,7 +1769,7 @@ char const doc_splitlines[] =                                                   
 PyObject *String_like_splitlines(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                  PyObject *args_names_tuple) {
     // Check minimum arguments
-    int is_member = self != NULL && PyObject_TypeCheck(self, &StringType);
+    int is_member = self != NULL && PyObject_TypeCheck(self, StringType);
     if (positional_args_count < !is_member || positional_args_count > !is_member + 2) {
         PyErr_SetString(PyExc_TypeError, "splitlines() requires at least 1 argument");
         return NULL;
@@ -1781,9 +1781,9 @@ PyObject *String_like_splitlines(PyObject *self, PyObject *const *args, Py_ssize
     PyObject *capabilities_object = NULL;
 
     if (args_names_tuple) {
-        Py_ssize_t args_names_count = PyTuple_GET_SIZE(args_names_tuple);
+        Py_ssize_t args_names_count = PyTuple_Size(args_names_tuple);
         for (Py_ssize_t i = 0; i < args_names_count; ++i) {
-            PyObject *key = PyTuple_GET_ITEM(args_names_tuple, i);
+            PyObject *key = PyTuple_GetItem(args_names_tuple, i);
             PyObject *value = args[positional_args_count + i];
             if (PyUnicode_CompareWithASCIIString(key, "keeplinebreaks") == 0 && !keeplinebreaks_obj) {
                 keeplinebreaks_obj = value;
@@ -1875,7 +1875,7 @@ char const doc_lstrip[] =                                                       
 PyObject *String_like_lstrip(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                              PyObject *args_names_tuple) {
     // Check arguments
-    int is_member = self != NULL && PyObject_TypeCheck(self, &StringType);
+    int is_member = self != NULL && PyObject_TypeCheck(self, StringType);
     Py_ssize_t expected_min_args = !is_member;
     Py_ssize_t expected_max_args = !is_member + 1;
     if (positional_args_count < expected_min_args || positional_args_count > expected_max_args) {
@@ -1888,9 +1888,9 @@ PyObject *String_like_lstrip(PyObject *self, PyObject *const *args, Py_ssize_t p
     PyObject *capabilities_object = NULL;
 
     if (args_names_tuple) {
-        Py_ssize_t args_names_count = PyTuple_GET_SIZE(args_names_tuple);
+        Py_ssize_t args_names_count = PyTuple_Size(args_names_tuple);
         for (Py_ssize_t i = 0; i < args_names_count; ++i) {
-            PyObject *key = PyTuple_GET_ITEM(args_names_tuple, i);
+            PyObject *key = PyTuple_GetItem(args_names_tuple, i);
             PyObject *value = args[positional_args_count + i];
             if (PyUnicode_CompareWithASCIIString(key, "chars") == 0 && !chars_obj) { chars_obj = value; }
             else if (PyUnicode_CompareWithASCIIString(key, "capabilities") == 0 && !capabilities_object) {
@@ -1978,7 +1978,7 @@ char const doc_rstrip[] =                                                       
 PyObject *String_like_rstrip(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                              PyObject *args_names_tuple) {
     // Check arguments
-    int is_member = self != NULL && PyObject_TypeCheck(self, &StringType);
+    int is_member = self != NULL && PyObject_TypeCheck(self, StringType);
     Py_ssize_t expected_min_args = !is_member;
     Py_ssize_t expected_max_args = !is_member + 1;
     if (positional_args_count < expected_min_args || positional_args_count > expected_max_args) {
@@ -1991,9 +1991,9 @@ PyObject *String_like_rstrip(PyObject *self, PyObject *const *args, Py_ssize_t p
     PyObject *capabilities_object = NULL;
 
     if (args_names_tuple) {
-        Py_ssize_t args_names_count = PyTuple_GET_SIZE(args_names_tuple);
+        Py_ssize_t args_names_count = PyTuple_Size(args_names_tuple);
         for (Py_ssize_t i = 0; i < args_names_count; ++i) {
-            PyObject *key = PyTuple_GET_ITEM(args_names_tuple, i);
+            PyObject *key = PyTuple_GetItem(args_names_tuple, i);
             PyObject *value = args[positional_args_count + i];
             if (PyUnicode_CompareWithASCIIString(key, "chars") == 0 && !chars_obj) { chars_obj = value; }
             else if (PyUnicode_CompareWithASCIIString(key, "capabilities") == 0 && !capabilities_object) {
@@ -2081,7 +2081,7 @@ char const doc_strip[] =                                                        
 PyObject *String_like_strip(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                             PyObject *args_names_tuple) {
     // Check arguments
-    int is_member = self != NULL && PyObject_TypeCheck(self, &StringType);
+    int is_member = self != NULL && PyObject_TypeCheck(self, StringType);
     Py_ssize_t expected_min_args = !is_member;
     Py_ssize_t expected_max_args = !is_member + 1;
     if (positional_args_count < expected_min_args || positional_args_count > expected_max_args) {
@@ -2094,9 +2094,9 @@ PyObject *String_like_strip(PyObject *self, PyObject *const *args, Py_ssize_t po
     PyObject *capabilities_object = NULL;
 
     if (args_names_tuple) {
-        Py_ssize_t args_names_count = PyTuple_GET_SIZE(args_names_tuple);
+        Py_ssize_t args_names_count = PyTuple_Size(args_names_tuple);
         for (Py_ssize_t i = 0; i < args_names_count; ++i) {
-            PyObject *key = PyTuple_GET_ITEM(args_names_tuple, i);
+            PyObject *key = PyTuple_GetItem(args_names_tuple, i);
             PyObject *value = args[positional_args_count + i];
             if (PyUnicode_CompareWithASCIIString(key, "chars") == 0 && !chars_obj) { chars_obj = value; }
             else if (PyUnicode_CompareWithASCIIString(key, "capabilities") == 0 && !capabilities_object) {
@@ -2205,7 +2205,7 @@ static PyObject *FindSplitsType_next(FindSplits *self) {
 static void FindSplitsType_dealloc(FindSplits *self) {
     Py_XDECREF(self->text_obj);
     Py_XDECREF(self->separator_obj);
-    Py_TYPE(self)->tp_free((PyObject *)self);
+    sz_py_free_(self);
 }
 
 static PyObject *FindSplitsType_iter(PyObject *self) {
@@ -2238,13 +2238,19 @@ static char const doc_FindSplits[] =                                            
     "  01\n"                                                                              //
     "  15";
 
-PyTypeObject FindSplitsType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "stringzilla.FindSplits",
-    .tp_basicsize = sizeof(FindSplits),
-    .tp_itemsize = 0,
-    .tp_dealloc = (destructor)FindSplitsType_dealloc,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_doc = doc_FindSplits,
-    .tp_iter = FindSplitsType_iter,
-    .tp_iternext = (iternextfunc)FindSplitsType_next,
+PyTypeObject *FindSplitsType;
+
+static PyType_Slot FindSplitsType_slots[] = {
+    {Py_tp_dealloc, (void *)FindSplitsType_dealloc},
+    {Py_tp_doc, (void *)doc_FindSplits},
+    {Py_tp_iter, (void *)FindSplitsType_iter},
+    {Py_tp_iternext, (void *)FindSplitsType_next},
+    {0, NULL},
+};
+
+PyType_Spec FindSplitsType_spec = {
+    .name = "stringzilla.FindSplits",
+    .basicsize = sizeof(FindSplits),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
+    .slots = FindSplitsType_slots,
 };

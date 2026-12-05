@@ -27,7 +27,7 @@ char const doc_utf8_linebreaks[] =                                              
 
 PyObject *String_like_utf8_linebreaks(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                       PyObject *kwnames) {
-    return Utf8Boundaries_make_(&Utf8LinebreaksType, "utf8_linebreaks", sz_utf8_linebreaks_best, self, args,
+    return Utf8Boundaries_make_(Utf8LinebreaksType, "utf8_linebreaks", sz_utf8_linebreaks_best, self, args,
                                 positional_args_count, kwnames);
 }
 
@@ -52,13 +52,19 @@ static char const doc_Utf8Linebreaks[] =                                        
     "  >>> len(list(sz.utf8_linebreaks('a\\nb'))) >= 2\n"                         //
     "  True";
 
-PyTypeObject Utf8LinebreaksType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "stringzilla.Utf8Linebreaks",
-    .tp_basicsize = sizeof(Utf8Boundaries),
-    .tp_itemsize = 0,
-    .tp_dealloc = (destructor)Utf8Boundaries_dealloc_,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_doc = doc_Utf8Linebreaks,
-    .tp_iter = Utf8Boundaries_iter_,
-    .tp_iternext = (iternextfunc)Utf8Boundaries_next_,
+PyTypeObject *Utf8LinebreaksType;
+
+static PyType_Slot Utf8LinebreaksType_slots[] = {
+    {Py_tp_dealloc, (void *)Utf8Boundaries_dealloc_},
+    {Py_tp_doc, (void *)doc_Utf8Linebreaks},
+    {Py_tp_iter, (void *)Utf8Boundaries_iter_},
+    {Py_tp_iternext, (void *)Utf8Boundaries_next_},
+    {0, NULL},
+};
+
+PyType_Spec Utf8LinebreaksType_spec = {
+    .name = "stringzilla.Utf8Linebreaks",
+    .basicsize = sizeof(Utf8Boundaries),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
+    .slots = Utf8LinebreaksType_slots,
 };

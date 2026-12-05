@@ -54,7 +54,7 @@ static PyObject *Utf8Split_make_(PyTypeObject *type, PyObject *text_obj, sz_stri
 static PyObject *String_like_utf8_split_(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                          PyObject *args_names_tuple, PyTypeObject *type, sz_py_tokenizer_t tokenizer,
                                          int base_parts, int allow_with_separators) {
-    int is_member = self != NULL && PyObject_TypeCheck(self, &StringType);
+    int is_member = self != NULL && PyObject_TypeCheck(self, StringType);
     Py_ssize_t min_args = !is_member;
     Py_ssize_t max_args = !is_member + (allow_with_separators ? 2 : 1);
     if (positional_args_count < min_args || positional_args_count > max_args) {
@@ -70,9 +70,9 @@ static PyObject *String_like_utf8_split_(PyObject *self, PyObject *const *args, 
     PyObject *capabilities_object = NULL;
 
     if (args_names_tuple) {
-        Py_ssize_t args_names_count = PyTuple_GET_SIZE(args_names_tuple);
+        Py_ssize_t args_names_count = PyTuple_Size(args_names_tuple);
         for (Py_ssize_t i = 0; i < args_names_count; ++i) {
-            PyObject *key = PyTuple_GET_ITEM(args_names_tuple, i);
+            PyObject *key = PyTuple_GetItem(args_names_tuple, i);
             PyObject *value = args[positional_args_count + i];
             if (PyUnicode_CompareWithASCIIString(key, "skip_empty") == 0 && !skip_empty_obj) { skip_empty_obj = value; }
             else if (allow_with_separators && PyUnicode_CompareWithASCIIString(key, "with_separators") == 0 &&
@@ -138,7 +138,7 @@ char const doc_utf8_split_newlines[] =                                          
     "  2";
 PyObject *String_like_utf8_split_newlines(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                           PyObject *args_names_tuple) {
-    return String_like_utf8_split_(self, args, positional_args_count, args_names_tuple, &Utf8SplitNewlinesType,
+    return String_like_utf8_split_(self, args, positional_args_count, args_names_tuple, Utf8SplitNewlinesType,
                                    sz_utf8_newlines_best, 0, 1);
 }
 
@@ -164,7 +164,7 @@ char const doc_utf8_newlines[] =                                                
     "  1";
 PyObject *String_like_utf8_newlines(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                     PyObject *args_names_tuple) {
-    return String_like_utf8_split_(self, args, positional_args_count, args_names_tuple, &Utf8NewlinesType,
+    return String_like_utf8_split_(self, args, positional_args_count, args_names_tuple, Utf8NewlinesType,
                                    sz_utf8_newlines_best, 1, 0);
 }
 
@@ -193,7 +193,7 @@ char const doc_utf8_split_whitespaces[] =                                       
     "  3";
 PyObject *String_like_utf8_split_whitespaces(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                              PyObject *args_names_tuple) {
-    return String_like_utf8_split_(self, args, positional_args_count, args_names_tuple, &Utf8SplitWhitespacesType,
+    return String_like_utf8_split_(self, args, positional_args_count, args_names_tuple, Utf8SplitWhitespacesType,
                                    sz_utf8_whitespaces_best, 0, 1);
 }
 
@@ -221,7 +221,7 @@ char const doc_utf8_whitespaces[] =                                             
     "  1";
 PyObject *String_like_utf8_whitespaces(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                        PyObject *args_names_tuple) {
-    return String_like_utf8_split_(self, args, positional_args_count, args_names_tuple, &Utf8WhitespacesType,
+    return String_like_utf8_split_(self, args, positional_args_count, args_names_tuple, Utf8WhitespacesType,
                                    sz_utf8_whitespaces_best, 1, 0);
 }
 
@@ -245,7 +245,7 @@ char const doc_utf8_split_delimiters[] =                                        
     "  ['Hi', 'world']";
 PyObject *String_like_utf8_split_delimiters(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                             PyObject *args_names_tuple) {
-    return String_like_utf8_split_(self, args, positional_args_count, args_names_tuple, &Utf8SplitDelimitersType,
+    return String_like_utf8_split_(self, args, positional_args_count, args_names_tuple, Utf8SplitDelimitersType,
                                    sz_utf8_delimiters_best, 0, 1);
 }
 
@@ -268,7 +268,7 @@ char const doc_utf8_delimiters[] =                                              
     "  ['.']";
 PyObject *String_like_utf8_delimiters(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                       PyObject *args_names_tuple) {
-    return String_like_utf8_split_(self, args, positional_args_count, args_names_tuple, &Utf8DelimitersType,
+    return String_like_utf8_split_(self, args, positional_args_count, args_names_tuple, Utf8DelimitersType,
                                    sz_utf8_delimiters_best, 1, 0);
 }
 
@@ -328,7 +328,7 @@ static PyObject *Utf8SplitType_next(Utf8Split *self) {
 
 static void Utf8SplitType_dealloc(Utf8Split *self) {
     Py_XDECREF(self->text_obj);
-    Py_TYPE(self)->tp_free((PyObject *)self);
+    sz_py_free_(self);
 }
 
 static PyObject *Utf8SplitType_iter(PyObject *self) {
@@ -340,7 +340,7 @@ static PyObject *Utf8SplitType_iter(PyObject *self) {
  *  for the spans @p parts selects. */
 static PyObject *Utf8Split_make_(PyTypeObject *type, PyObject *text_obj, sz_string_view_t text,
                                  sz_py_tokenizer_t tokenizer, sz_capability_t capabilities, int parts, int skip_empty) {
-    Utf8Split *result_obj = (Utf8Split *)type->tp_alloc(type, 0);
+    Utf8Split *result_obj = (Utf8Split *)PyType_GenericAlloc(type, 0);
     if (result_obj == NULL) return NULL;
     result_obj->text_obj = text_obj;
     Py_INCREF(text_obj);
@@ -359,51 +359,58 @@ static PyObject *Utf8Split_make_(PyTypeObject *type, PyObject *text_obj, sz_stri
     return (PyObject *)result_obj;
 }
 
-PyTypeObject Utf8SplitNewlinesType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "stringzilla.Utf8SplitNewlines",
-    .tp_basicsize = sizeof(Utf8Split),
-    .tp_dealloc = (destructor)Utf8SplitType_dealloc,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_iter = Utf8SplitType_iter,
-    .tp_iternext = (iternextfunc)Utf8SplitType_next,
+PyTypeObject *Utf8SplitNewlinesType;
+PyTypeObject *Utf8NewlinesType;
+PyTypeObject *Utf8SplitWhitespacesType;
+PyTypeObject *Utf8WhitespacesType;
+PyTypeObject *Utf8SplitDelimitersType;
+PyTypeObject *Utf8DelimitersType;
+
+static PyType_Slot Utf8SplitType_slots[] = {
+    {Py_tp_dealloc, (void *)Utf8SplitType_dealloc},
+    {Py_tp_iter, (void *)Utf8SplitType_iter},
+    {Py_tp_iternext, (void *)Utf8SplitType_next},
+    {0, NULL},
 };
-PyTypeObject Utf8NewlinesType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "stringzilla.Utf8Newlines",
-    .tp_basicsize = sizeof(Utf8Split),
-    .tp_dealloc = (destructor)Utf8SplitType_dealloc,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_iter = Utf8SplitType_iter,
-    .tp_iternext = (iternextfunc)Utf8SplitType_next,
+
+PyType_Spec Utf8SplitNewlinesType_spec = {
+    .name = "stringzilla.Utf8SplitNewlines",
+    .basicsize = sizeof(Utf8Split),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
+    .slots = Utf8SplitType_slots,
 };
-PyTypeObject Utf8SplitWhitespacesType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "stringzilla.Utf8SplitWhitespaces",
-    .tp_basicsize = sizeof(Utf8Split),
-    .tp_dealloc = (destructor)Utf8SplitType_dealloc,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_iter = Utf8SplitType_iter,
-    .tp_iternext = (iternextfunc)Utf8SplitType_next,
+
+PyType_Spec Utf8NewlinesType_spec = {
+    .name = "stringzilla.Utf8Newlines",
+    .basicsize = sizeof(Utf8Split),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
+    .slots = Utf8SplitType_slots,
 };
-PyTypeObject Utf8WhitespacesType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "stringzilla.Utf8Whitespaces",
-    .tp_basicsize = sizeof(Utf8Split),
-    .tp_dealloc = (destructor)Utf8SplitType_dealloc,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_iter = Utf8SplitType_iter,
-    .tp_iternext = (iternextfunc)Utf8SplitType_next,
+
+PyType_Spec Utf8SplitWhitespacesType_spec = {
+    .name = "stringzilla.Utf8SplitWhitespaces",
+    .basicsize = sizeof(Utf8Split),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
+    .slots = Utf8SplitType_slots,
 };
-PyTypeObject Utf8SplitDelimitersType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "stringzilla.Utf8SplitDelimiters",
-    .tp_basicsize = sizeof(Utf8Split),
-    .tp_dealloc = (destructor)Utf8SplitType_dealloc,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_iter = Utf8SplitType_iter,
-    .tp_iternext = (iternextfunc)Utf8SplitType_next,
+
+PyType_Spec Utf8WhitespacesType_spec = {
+    .name = "stringzilla.Utf8Whitespaces",
+    .basicsize = sizeof(Utf8Split),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
+    .slots = Utf8SplitType_slots,
 };
-PyTypeObject Utf8DelimitersType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "stringzilla.Utf8Delimiters",
-    .tp_basicsize = sizeof(Utf8Split),
-    .tp_dealloc = (destructor)Utf8SplitType_dealloc,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_iter = Utf8SplitType_iter,
-    .tp_iternext = (iternextfunc)Utf8SplitType_next,
+
+PyType_Spec Utf8SplitDelimitersType_spec = {
+    .name = "stringzilla.Utf8SplitDelimiters",
+    .basicsize = sizeof(Utf8Split),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
+    .slots = Utf8SplitType_slots,
+};
+
+PyType_Spec Utf8DelimitersType_spec = {
+    .name = "stringzilla.Utf8Delimiters",
+    .basicsize = sizeof(Utf8Split),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
+    .slots = Utf8SplitType_slots,
 };

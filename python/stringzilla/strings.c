@@ -44,14 +44,14 @@ struct arrow_array_t {
 };
 
 sz_bool_t sz_py_export_strings_as_view(PyObject *object, sz_strings_view_t *strings) {
-    if (!strings || !PyObject_TypeCheck(object, &StringsType)) return sz_false_k;
+    if (!strings || !PyObject_TypeCheck(object, StringsType)) return sz_false_k;
     sz_strings_from_span(&((Strings *)object)->tape, strings);
     return sz_true_k;
 }
 
 sz_bool_t sz_py_export_strings_as_u32tape(PyObject *object, sz_cptr_t *data, sz_u32_t const **offsets,
                                           sz_size_t *count) {
-    if (!data || !offsets || !count || !PyObject_TypeCheck(object, &StringsType)) return sz_false_k;
+    if (!data || !offsets || !count || !PyObject_TypeCheck(object, StringsType)) return sz_false_k;
     sz_strings_span_t const *tape = &((Strings *)object)->tape;
     if (tape->layout != sz_strings_u32_tape_k) return sz_false_k;
     *data = tape->data.u32_tape.data, *offsets = tape->data.u32_tape.offsets, *count = tape->count;
@@ -60,7 +60,7 @@ sz_bool_t sz_py_export_strings_as_u32tape(PyObject *object, sz_cptr_t *data, sz_
 
 sz_bool_t sz_py_export_strings_as_u64tape(PyObject *object, sz_cptr_t *data, sz_u64_t const **offsets,
                                           sz_size_t *count) {
-    if (!data || !offsets || !count || !PyObject_TypeCheck(object, &StringsType)) return sz_false_k;
+    if (!data || !offsets || !count || !PyObject_TypeCheck(object, StringsType)) return sz_false_k;
     sz_strings_span_t const *tape = &((Strings *)object)->tape;
     if (tape->layout != sz_strings_u64_tape_k) return sz_false_k;
     *data = tape->data.u64_tape.data, *offsets = tape->data.u64_tape.offsets, *count = tape->count;
@@ -78,7 +78,7 @@ static void Strings_release_(Strings *strings) {
 static PyObject *Strings_owner_(Strings *strings) { return strings->parent ? strings->parent : (PyObject *)strings; }
 
 sz_bool_t sz_py_replace_strings_allocator(PyObject *object, sz_allocator_t *allocator) {
-    if (!allocator || !PyObject_TypeCheck(object, &StringsType)) return sz_false_k;
+    if (!allocator || !PyObject_TypeCheck(object, StringsType)) return sz_false_k;
     Strings *strings = (Strings *)object;
     if (!strings->parent && sz_allocator_equal(&strings->allocator, allocator)) return sz_true_k;
     sz_strings_view_t view;
@@ -234,7 +234,7 @@ static PyObject *Strings_richcompare(PyObject *self, PyObject *other, int op) {
 
     // If the other object is also a Strings, we can compare them much faster,
     // avoiding the CPython API entirely
-    if (PyObject_TypeCheck(other, &StringsType)) {
+    if (PyObject_TypeCheck(other, StringsType)) {
         Strings *b = (Strings *)other;
 
         // Check if lengths are equal
@@ -401,9 +401,9 @@ static PyObject *Strings_shuffled(Strings *self, PyObject *const *args, Py_ssize
 
     // Check for keyword arguments
     if (args_names_tuple) {
-        Py_ssize_t args_names_count = PyTuple_GET_SIZE(args_names_tuple);
+        Py_ssize_t args_names_count = PyTuple_Size(args_names_tuple);
         for (Py_ssize_t i = 0; i < args_names_count; ++i) {
-            PyObject *key = PyTuple_GET_ITEM(args_names_tuple, i);
+            PyObject *key = PyTuple_GetItem(args_names_tuple, i);
             PyObject *value = args[positional_args_count + i];
             if (PyUnicode_CompareWithASCIIString(key, "seed") == 0 && !seed_object) { seed_object = value; }
             else {
@@ -472,9 +472,9 @@ static PyObject *Strings_sorted(Strings *self, PyObject *const *args, Py_ssize_t
     }
 
     PyObject *reverse_object = NULL, *uncased_object = NULL, *top_object = NULL, *capabilities_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t i = 0; i < args_names_count; ++i) {
-        PyObject *key = PyTuple_GET_ITEM(args_names_tuple, i);
+        PyObject *key = PyTuple_GetItem(args_names_tuple, i);
         PyObject *value = args[positional_args_count + i];
         if (PyUnicode_CompareWithASCIIString(key, "reverse") == 0) { reverse_object = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "uncased") == 0) { uncased_object = value; }
@@ -550,9 +550,9 @@ static PyObject *Strings_sample(Strings *self, PyObject *const *args, Py_ssize_t
 
     // Parse keyword arguments
     if (args_names_tuple) {
-        Py_ssize_t args_names_count = PyTuple_GET_SIZE(args_names_tuple);
+        Py_ssize_t args_names_count = PyTuple_Size(args_names_tuple);
         for (Py_ssize_t i = 0; i < args_names_count; ++i) {
-            PyObject *key = PyTuple_GET_ITEM(args_names_tuple, i);
+            PyObject *key = PyTuple_GetItem(args_names_tuple, i);
             PyObject *value = args[positional_args_count + i];
             if (PyUnicode_CompareWithASCIIString(key, "seed") == 0 && !seed_object) { seed_object = value; }
             else {
@@ -601,7 +601,7 @@ static PyObject *Strings_sample(Strings *self, PyObject *const *args, Py_ssize_t
 
 static PyObject *Strings_matched(Strings *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                  PyObject *args_names_tuple) {
-    if (positional_args_count != 1 || (args_names_tuple && PyTuple_GET_SIZE(args_names_tuple))) {
+    if (positional_args_count != 1 || (args_names_tuple && PyTuple_Size(args_names_tuple))) {
         PyErr_SetString(PyExc_TypeError, "matched() takes exactly one positional argument");
         return NULL;
     }
@@ -655,9 +655,9 @@ static PyObject *Strings_matched(Strings *self, PyObject *const *args, Py_ssize_
  *      not valid UTF-8.
  *  @return Pointer to the end of the written data in the buffer, or to the position of the error.
  */
-static sz_cptr_t export_escaped_unquoted_to_utf8_buffer(sz_cptr_t cstr, sz_size_t cstr_length,    //
-                                                        sz_ptr_t buffer, sz_size_t buffer_length, //
-                                                        int *did_fit) {
+static sz_ptr_t export_escaped_unquoted_to_utf8_buffer(sz_cptr_t cstr, sz_size_t cstr_length,    //
+                                                       sz_ptr_t buffer, sz_size_t buffer_length, //
+                                                       int *did_fit) {
     sz_cptr_t const cstr_end = cstr + cstr_length;
     sz_ptr_t buffer_ptr = buffer;
     *did_fit = 1;
@@ -717,9 +717,9 @@ static sz_cptr_t export_escaped_unquoted_to_utf8_buffer(sz_cptr_t cstr, sz_size_
  *  @param[out] did_fit Populated with 1 if the data is fully exported, 0 if it didn't fit.
  *  @return Pointer to the end of the written data in the buffer.
  */
-static sz_cptr_t export_escaped_unquoted_to_binary_buffer(sz_cptr_t data, sz_size_t data_length,    //
-                                                          sz_ptr_t buffer, sz_size_t buffer_length, //
-                                                          int *did_fit) {
+static sz_ptr_t export_escaped_unquoted_to_binary_buffer(sz_cptr_t data, sz_size_t data_length,    //
+                                                         sz_ptr_t buffer, sz_size_t buffer_length, //
+                                                         int *did_fit) {
     sz_ptr_t buffer_ptr = buffer;
     *did_fit = 1;
 
@@ -877,17 +877,6 @@ static PyObject *Strings_to_unicode(Strings *self) {
     return result;
 }
 
-static PySequenceMethods Strings_as_sequence = {
-    .sq_length = Strings_length, //
-    .sq_item = Strings_getitem,  //
-    .sq_contains = Strings_in,   //
-};
-
-static PyMappingMethods Strings_as_mapping = {
-    .mp_length = Strings_length,       //
-    .mp_subscript = Strings_subscript, // Is used to implement slices in Python
-};
-
 static char const doc_Strings_tape_address[] = //
     "Memory address of the first byte of the tape, which the offsets count from, as an integer.";
 
@@ -917,15 +906,15 @@ static PyGetSetDef Strings_getsetters[] = {
 static int Strings_init_from_arrow_(Strings *self, PyObject *arrow_method) {
     PyObject *const capsules = PyObject_CallNoArgs(arrow_method);
     if (!capsules) return -1;
-    if (!PyTuple_Check(capsules) || PyTuple_GET_SIZE(capsules) != 2 ||
-        !PyCapsule_CheckExact(PyTuple_GET_ITEM(capsules, 0)) || !PyCapsule_CheckExact(PyTuple_GET_ITEM(capsules, 1))) {
+    if (!PyTuple_Check(capsules) || PyTuple_Size(capsules) != 2 ||
+        !PyCapsule_CheckExact(PyTuple_GetItem(capsules, 0)) || !PyCapsule_CheckExact(PyTuple_GetItem(capsules, 1))) {
         Py_DECREF(capsules);
         PyErr_SetString(PyExc_ValueError, "__arrow_c_array__ must return a tuple of 2 capsules");
         return -1;
     }
 
-    PyObject *const array_capsule = PyTuple_GET_ITEM(capsules, 1);
-    struct arrow_schema_t const *schema = PyCapsule_GetPointer(PyTuple_GET_ITEM(capsules, 0), "arrow_schema");
+    PyObject *const array_capsule = PyTuple_GetItem(capsules, 1);
+    struct arrow_schema_t const *schema = PyCapsule_GetPointer(PyTuple_GetItem(capsules, 0), "arrow_schema");
     struct arrow_array_t const *array = schema ? PyCapsule_GetPointer(array_capsule, "arrow_array") : NULL;
     if (!array) {
         Py_DECREF(capsules);
@@ -963,7 +952,7 @@ int sz_py_export_strings_like(PyObject *sequence, char const *context, sz_string
     if (sz_py_export_strings_as_view(sequence, strings)) return 0;
     *snapshot = PySequence_Tuple(sequence);
     if (!*snapshot) return -1;
-    sz_size_t const count = (sz_size_t)PyTuple_GET_SIZE(*snapshot);
+    sz_size_t const count = (sz_size_t)PyTuple_Size(*snapshot);
     *views = PyMem_New(sz_string_view_t, count);
     if (!*views) {
         Py_CLEAR(*snapshot);
@@ -971,12 +960,15 @@ int sz_py_export_strings_like(PyObject *sequence, char const *context, sz_string
         return -1;
     }
     for (sz_size_t index = 0; index != count; ++index) {
-        PyObject *const item = PyTuple_GET_ITEM(*snapshot, (Py_ssize_t)index);
+        PyObject *const item = PyTuple_GetItem(*snapshot, (Py_ssize_t)index);
         sz_string_view_t *const view = *views + index;
         if (sz_py_export_string_like(item, &view->start, &view->length)) continue;
         // A `str` that cannot be UTF-8 keeps its `UnicodeEncodeError`
-        if (!PyUnicode_Check(item))
-            PyErr_Format(PyExc_TypeError, "%s item %zu is a %s, not a string", context, index, Py_TYPE(item)->tp_name);
+        if (!PyUnicode_Check(item)) {
+            PyObject *type_name = sz_py_type_name_(Py_TYPE(item));
+            PyErr_Format(PyExc_TypeError, "%s item %zu is a %V, not a string", context, index, type_name, "?");
+            Py_XDECREF(type_name);
+        }
         PyMem_Free(*views), *views = NULL;
         Py_CLEAR(*snapshot);
         return -1;
@@ -1003,12 +995,12 @@ static int Strings_init_from_iterable_(Strings *self, PyObject *iterable) {
 }
 
 static int Strings_init(Strings *self, PyObject *args, PyObject *kwargs) {
-    Py_ssize_t const positional_args_count = PyTuple_GET_SIZE(args);
+    Py_ssize_t const positional_args_count = PyTuple_Size(args);
     if (positional_args_count > 1) {
         PyErr_SetString(PyExc_TypeError, "Strings() takes at most 1 argument: a sequence of strings");
         return -1;
     }
-    PyObject *sequence_object = positional_args_count ? PyTuple_GET_ITEM(args, 0) : NULL;
+    PyObject *sequence_object = positional_args_count ? PyTuple_GetItem(args, 0) : NULL;
     if (kwargs) {
         Py_ssize_t position = 0;
         PyObject *key, *value;
@@ -1090,9 +1082,9 @@ static PyObject *Strings_copy(Strings *self, PyObject *const *args, Py_ssize_t p
     }
     PyObject *capabilities_object = positional_args_count > 0 ? args[0] : NULL;
     PyObject *stream_object = positional_args_count > 1 ? args[1] : NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, keyword_index);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         PyObject **slot = PyUnicode_CompareWithASCIIString(key, "capabilities") == 0 ? &capabilities_object
                           : PyUnicode_CompareWithASCIIString(key, "stream") == 0     ? &stream_object
                                                                                      : NULL;
@@ -1135,6 +1127,7 @@ static void Strings_dealloc(Strings *self) {
     stringzilla_state_t *state = stringzilla_state_();
     if (state) sz_freelist_lock_(state);
     if (state && state->strings_freelist_count < sz_freelist_capacity_k) {
+        Py_DECREF(Py_TYPE(self)); // `Strings_alloc_` retakes it with `PyObject_Init`
         self->parent = (PyObject *)state->strings_freelist_head;
         state->strings_freelist_head = self;
         state->strings_freelist_count++;
@@ -1142,7 +1135,7 @@ static void Strings_dealloc(Strings *self) {
         return;
     }
     if (state) sz_freelist_unlock_(state);
-    Py_TYPE(self)->tp_free((PyObject *)self);
+    sz_py_free_(self);
 }
 
 static char const doc_Strings_shuffled[] =                                                         //
@@ -1238,22 +1231,31 @@ static char const doc_Strings[] =                                               
     "  >>> [str(x) for x in names.sorted(top=2)]  # partial top-k is cheaper than a full sort\n"     //
     "  ['apple', 'banana']";
 
-PyTypeObject StringsType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "stringzilla.Strings",
-    .tp_doc = doc_Strings,
-    .tp_basicsize = sizeof(Strings),
-    .tp_itemsize = 0,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_new = PyType_GenericNew,
-    .tp_init = (initproc)Strings_init,
-    .tp_dealloc = (destructor)Strings_dealloc,
-    .tp_methods = Strings_methods,
-    .tp_as_sequence = &Strings_as_sequence,
-    .tp_as_mapping = &Strings_as_mapping,
-    .tp_getset = Strings_getsetters,
-    .tp_richcompare = Strings_richcompare,
-    .tp_repr = (reprfunc)Strings_repr,
-    .tp_str = (reprfunc)Strings_to_unicode,
+PyTypeObject *StringsType;
+
+static PyType_Slot StringsType_slots[] = {
+    {Py_tp_doc, (void *)doc_Strings},
+    {Py_tp_new, (void *)PyType_GenericNew},
+    {Py_tp_init, (void *)Strings_init},
+    {Py_tp_dealloc, (void *)Strings_dealloc},
+    {Py_tp_methods, (void *)Strings_methods},
+    {Py_sq_length, (void *)Strings_length},
+    {Py_sq_item, (void *)Strings_getitem},
+    {Py_sq_contains, (void *)Strings_in},
+    {Py_mp_length, (void *)Strings_length},
+    {Py_mp_subscript, (void *)Strings_subscript},
+    {Py_tp_getset, (void *)Strings_getsetters},
+    {Py_tp_richcompare, (void *)Strings_richcompare},
+    {Py_tp_repr, (void *)Strings_repr},
+    {Py_tp_str, (void *)Strings_to_unicode},
+    {0, NULL},
+};
+
+PyType_Spec StringsType_spec = {
+    .name = "stringzilla.Strings",
+    .basicsize = sizeof(Strings),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE,
+    .slots = StringsType_slots,
 };
 
 sz_status_t sz_py_lookup(sz_ptr_t target, sz_cptr_t source, sz_size_t length, char const *lut,
@@ -1293,7 +1295,7 @@ static int sz_py_export_lookup_table_(PyObject *table_object, char *lut) {
                 PyErr_SetString(PyExc_TypeError, "Keys and values must be single characters");
                 return -1;
             }
-            Py_UCS4 const key_char = PyUnicode_READ_CHAR(key, 0), value_char = PyUnicode_READ_CHAR(value, 0);
+            Py_UCS4 const key_char = PyUnicode_ReadChar(key, 0), value_char = PyUnicode_ReadChar(value, 0);
             if (key_char > 255 || value_char > 255) {
                 PyErr_SetString(PyExc_ValueError, "Keys and values must be characters below U+0100, naming one byte");
                 return -1;
@@ -1380,7 +1382,7 @@ static PyObject *String_translate_into_(PyObject *text_object, PyObject *out_obj
 
     // That code may have released a memoryview or resized the buffer a `String` points into.
     PyObject *owner = text_object;
-    while (PyObject_TypeCheck(owner, &StringType) && ((String *)owner)->parent) owner = ((String *)owner)->parent;
+    while (PyObject_TypeCheck(owner, StringType) && ((String *)owner)->parent) owner = ((String *)owner)->parent;
     if (PyMemoryView_Check(owner)) {
         Py_buffer owner_view;
         if (PyObject_GetBuffer(owner, &owner_view, PyBUF_FULL_RO) != 0) goto cleanup;
@@ -1505,7 +1507,7 @@ static PyObject *String_translate_memoryviews_(PyObject *source_object, PyObject
 
 PyObject *String_like_translate(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                 PyObject *args_names_tuple) {
-    int is_member = self != NULL && PyObject_TypeCheck(self, &StringType);
+    int is_member = self != NULL && PyObject_TypeCheck(self, StringType);
     if (positional_args_count < !is_member + 1 || positional_args_count > !is_member + 4) {
         PyErr_Format(PyExc_TypeError, "Invalid number of arguments");
         return NULL;
@@ -1521,9 +1523,9 @@ PyObject *String_like_translate(PyObject *self, PyObject *const *args, Py_ssize_
 
     // Optional keyword arguments
     if (args_names_tuple) {
-        Py_ssize_t args_names_count = PyTuple_GET_SIZE(args_names_tuple);
+        Py_ssize_t args_names_count = PyTuple_Size(args_names_tuple);
         for (Py_ssize_t i = 0; i < args_names_count; ++i) {
-            PyObject *key = PyTuple_GET_ITEM(args_names_tuple, i);
+            PyObject *key = PyTuple_GetItem(args_names_tuple, i);
             PyObject *value = args[positional_args_count + i];
             if (PyUnicode_CompareWithASCIIString(key, "inplace") == 0 && !inplace_object) { inplace_object = value; }
             else if (PyUnicode_CompareWithASCIIString(key, "start") == 0 && !start_object) { start_object = value; }
@@ -1608,7 +1610,7 @@ PyObject *String_like_translate(PyObject *self, PyObject *const *args, Py_ssize_
     }
     PyObject *translated_bytes = PyBytes_FromStringAndSize(NULL, text.length);
     if (!translated_bytes) return NULL;
-    sz_status_t const status = sz_py_lookup(PyBytes_AS_STRING(translated_bytes), text.start, text.length, look_up_table,
+    sz_status_t const status = sz_py_lookup(PyBytes_AsString(translated_bytes), text.start, text.length, look_up_table,
                                             capabilities);
     if (status != sz_success_k) {
         Py_DECREF(translated_bytes);
@@ -1640,9 +1642,9 @@ PyObject *Strings_translate(Strings *self, PyObject *const *args, Py_ssize_t pos
         return PyErr_Format(PyExc_TypeError, "translate() takes at most 1 positional argument, got %zd",
                             positional_args_count);
     PyObject *table_object = positional_args_count ? args[0] : NULL, *capabilities_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, keyword_index);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         PyObject **slot = PyUnicode_CompareWithASCIIString(key, "table") == 0          ? &table_object
                           : PyUnicode_CompareWithASCIIString(key, "capabilities") == 0 ? &capabilities_object
                                                                                        : NULL;
@@ -1731,9 +1733,9 @@ PyObject *Strings_escape(Strings *self, PyObject *const *args, Py_ssize_t positi
         return PyErr_Format(PyExc_TypeError, "escape() takes at most 1 positional argument, got %zd",
                             positional_args_count);
     PyObject *kind_object = positional_args_count ? args[0] : NULL, *capabilities_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, keyword_index);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         PyObject **slot = PyUnicode_CompareWithASCIIString(key, "kind") == 0           ? &kind_object
                           : PyUnicode_CompareWithASCIIString(key, "capabilities") == 0 ? &capabilities_object
                                                                                        : NULL;
@@ -1781,9 +1783,9 @@ PyObject *Strings_unescape(Strings *self, PyObject *const *args, Py_ssize_t posi
         return PyErr_Format(PyExc_TypeError, "unescape() takes at most 1 positional argument, got %zd",
                             positional_args_count);
     PyObject *kind_object = positional_args_count ? args[0] : NULL, *capabilities_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, keyword_index);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         PyObject **slot = PyUnicode_CompareWithASCIIString(key, "kind") == 0           ? &kind_object
                           : PyUnicode_CompareWithASCIIString(key, "capabilities") == 0 ? &capabilities_object
                                                                                        : NULL;
@@ -1837,9 +1839,9 @@ PyObject *Strings_normalize(Strings *self, PyObject *const *args, Py_ssize_t pos
         return PyErr_Format(PyExc_TypeError, "normalize() takes at most 1 positional argument, got %zd",
                             positional_args_count);
     PyObject *form_object = positional_args_count ? args[0] : NULL, *capabilities_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, keyword_index);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         PyObject **slot = PyUnicode_CompareWithASCIIString(key, "form") == 0           ? &form_object
                           : PyUnicode_CompareWithASCIIString(key, "capabilities") == 0 ? &capabilities_object
                                                                                        : NULL;
@@ -1885,7 +1887,7 @@ static PyObject *sz_py_join_bytes_(sz_strings_view_t const *columns, sz_size_t c
     }
     PyObject *result = PyBytes_FromStringAndSize(NULL, (Py_ssize_t)(opening.length + length + closing.length));
     if (!result) return NULL;
-    sz_ptr_t const target = sz_py_append_(PyBytes_AS_STRING(result), opening);
+    sz_ptr_t const target = sz_py_append_(PyBytes_AsString(result), opening);
     sz_py_append_(target + length, closing);
     // Only measuring can fail, so writing the measured bytes succeeds
     sz_strings_join_best(columns, columns_count, rows, frames, between, target, &length, capabilities, NULL);
@@ -1913,9 +1915,9 @@ PyObject *Strings_to_json(Strings *self, PyObject *const *args, Py_ssize_t posit
         return PyErr_Format(PyExc_TypeError, "to_json() takes at most 1 positional argument, got %zd",
                             positional_args_count);
     PyObject *ascii_object = positional_args_count ? args[0] : NULL, *capabilities_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, keyword_index);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         PyObject **slot = PyUnicode_CompareWithASCIIString(key, "ensure_ascii") == 0   ? &ascii_object
                           : PyUnicode_CompareWithASCIIString(key, "capabilities") == 0 ? &capabilities_object
                                                                                        : NULL;
@@ -1985,7 +1987,7 @@ static Py_ssize_t sz_py_escape_columns_(PyObject *columns, char const *context, 
                                         sz_strings_span_t **tapes) {
     PyObject *const names = PyMapping_Keys(columns);
     if (!names) return -1;
-    Py_ssize_t const columns_count = PyList_GET_SIZE(names);
+    Py_ssize_t const columns_count = PyList_Size(names);
     // Zeroed tapes hold no blocks, so a failure frees all of them, escaped or not
     sz_strings_span_t *const escaped = (sz_strings_span_t *)PyMem_Calloc((size_t)columns_count + 1,
                                                                          sizeof(sz_strings_span_t));
@@ -1996,7 +1998,7 @@ static Py_ssize_t sz_py_escape_columns_(PyObject *columns, char const *context, 
     }
     int failed = sz_py_escape_column_(names, context, kind, allocator, &escaped[0], capabilities);
     for (Py_ssize_t column_index = 1; !failed && column_index <= columns_count; ++column_index) {
-        PyObject *const name = PyList_GET_ITEM(names, column_index - 1);
+        PyObject *const name = PyList_GetItem(names, column_index - 1);
         PyObject *const column = PyObject_GetItem(columns, name);
         failed = !column ||
                  sz_py_escape_column_(column, context, kind, allocator, &escaped[column_index], capabilities);
@@ -2043,9 +2045,9 @@ PyObject *module_to_json(PyObject *self, PyObject *const *args, Py_ssize_t posit
                             positional_args_count);
     PyObject *columns = positional_args_count > 0 ? args[0] : NULL;
     PyObject *ascii_object = positional_args_count > 1 ? args[1] : NULL, *capabilities_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, keyword_index);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         PyObject **slot = PyUnicode_CompareWithASCIIString(key, "columns") == 0        ? &columns
                           : PyUnicode_CompareWithASCIIString(key, "ensure_ascii") == 0 ? &ascii_object
                           : PyUnicode_CompareWithASCIIString(key, "capabilities") == 0 ? &capabilities_object
@@ -2150,9 +2152,9 @@ PyObject *module_to_csv(PyObject *self, PyObject *const *args, Py_ssize_t positi
                             positional_args_count);
     PyObject *columns = positional_args_count > 0 ? args[0] : NULL;
     PyObject *terminator_object = positional_args_count > 1 ? args[1] : NULL, *capabilities_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, keyword_index);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         PyObject **slot = PyUnicode_CompareWithASCIIString(key, "columns") == 0          ? &columns
                           : PyUnicode_CompareWithASCIIString(key, "lineterminator") == 0 ? &terminator_object
                           : PyUnicode_CompareWithASCIIString(key, "capabilities") == 0   ? &capabilities_object
@@ -2234,9 +2236,9 @@ PyObject *String_join(String *self, PyObject *const *args, Py_ssize_t positional
         return PyErr_Format(PyExc_TypeError, "join() takes exactly 1 positional argument, got %zd",
                             positional_args_count);
     PyObject *capabilities_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, keyword_index);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         if (PyUnicode_CompareWithASCIIString(key, "capabilities") != 0)
             return PyErr_Format(PyExc_TypeError, "join() got an unexpected keyword argument '%U'", key);
         capabilities_object = args[positional_args_count + keyword_index];
@@ -2258,8 +2260,8 @@ PyObject *String_join(String *self, PyObject *const *args, Py_ssize_t positional
         Py_XDECREF(joined);
         return NULL;
     }
-    result->parent = joined, result->memory.start = PyBytes_AS_STRING(joined);
-    result->memory.length = (sz_size_t)PyBytes_GET_SIZE(joined);
+    result->parent = joined, result->memory.start = PyBytes_AsString(joined);
+    result->memory.length = (sz_size_t)PyBytes_Size(joined);
     return (PyObject *)result;
 }
 

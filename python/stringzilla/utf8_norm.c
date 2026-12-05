@@ -57,7 +57,7 @@ char const doc_utf8_norm[] =                                                    
 
 PyObject *String_like_utf8_norm(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                 PyObject *args_names_tuple) {
-    int is_member = self != NULL && PyObject_TypeCheck(self, &StringType);
+    int is_member = self != NULL && PyObject_TypeCheck(self, StringType);
     Py_ssize_t nargs_expected = !is_member + 1; // +1 for the `form` argument
     int validate = 0;                           // Default: no validation
     PyObject *form_obj = NULL, *capabilities_object = NULL;
@@ -75,9 +75,9 @@ PyObject *String_like_utf8_norm(PyObject *self, PyObject *const *args, Py_ssize_
 
     // Parse keyword arguments: 'form' and 'validate'
     if (args_names_tuple) {
-        Py_ssize_t nkwargs = PyTuple_GET_SIZE(args_names_tuple);
+        Py_ssize_t nkwargs = PyTuple_Size(args_names_tuple);
         for (Py_ssize_t i = 0; i < nkwargs; ++i) {
-            PyObject *key = PyTuple_GET_ITEM(args_names_tuple, i);
+            PyObject *key = PyTuple_GetItem(args_names_tuple, i);
             if (PyUnicode_CompareWithASCIIString(key, "form") == 0) {
                 if (form_obj != NULL) {
                     PyErr_SetString(PyExc_TypeError, "utf8_norm() got multiple values for argument 'form'");
@@ -131,7 +131,7 @@ PyObject *String_like_utf8_norm(PyObject *self, PyObject *const *args, Py_ssize_
     PyObject *result_bytes = PyBytes_FromStringAndSize(NULL, (Py_ssize_t)max_result_length);
     if (!result_bytes) return NULL;
 
-    sz_ptr_t destination = (sz_ptr_t)PyBytes_AS_STRING(result_bytes);
+    sz_ptr_t destination = (sz_ptr_t)PyBytes_AsString(result_bytes);
     sz_size_t actual_length = 0;
     sz_status_t const status = sz_utf8_norm_best(str.start, str.length, form, destination, &actual_length, capabilities,
                                                  NULL);
@@ -141,12 +141,11 @@ PyObject *String_like_utf8_norm(PyObject *self, PyObject *const *args, Py_ssize_
         return NULL;
     }
 
-    // Resize down to the actual output length
+    // Copy down to the actual output length, as the limited API cannot shrink a bytes object
     if (actual_length < max_result_length) {
-        if (_PyBytes_Resize(&result_bytes, (Py_ssize_t)actual_length) < 0) {
-            Py_XDECREF(result_bytes);
-            return NULL;
-        }
+        PyObject *exact_bytes = PyBytes_FromStringAndSize(destination, (Py_ssize_t)actual_length);
+        Py_DECREF(result_bytes);
+        result_bytes = exact_bytes;
     }
 
     return result_bytes;
@@ -176,7 +175,7 @@ char const doc_utf8_find_denormalized[] =                                       
 
 PyObject *String_like_utf8_find_denormalized(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                              PyObject *args_names_tuple) {
-    int is_member = self != NULL && PyObject_TypeCheck(self, &StringType);
+    int is_member = self != NULL && PyObject_TypeCheck(self, StringType);
     Py_ssize_t nargs_expected = !is_member + 1; // +1 for `form`
     PyObject *form_obj = NULL, *capabilities_object = NULL;
 
@@ -190,9 +189,9 @@ PyObject *String_like_utf8_find_denormalized(PyObject *self, PyObject *const *ar
 
     // Parse keyword arguments
     if (args_names_tuple) {
-        Py_ssize_t nkwargs = PyTuple_GET_SIZE(args_names_tuple);
+        Py_ssize_t nkwargs = PyTuple_Size(args_names_tuple);
         for (Py_ssize_t i = 0; i < nkwargs; ++i) {
-            PyObject *key = PyTuple_GET_ITEM(args_names_tuple, i);
+            PyObject *key = PyTuple_GetItem(args_names_tuple, i);
             if (PyUnicode_CompareWithASCIIString(key, "form") == 0) {
                 if (form_obj != NULL) {
                     PyErr_SetString(PyExc_TypeError,

@@ -51,7 +51,7 @@ char const doc_utf8_count[] =                                                   
 PyObject *String_like_utf8_count(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                  PyObject *args_names_tuple) {
     // Check minimum arguments
-    int is_member = self != NULL && PyObject_TypeCheck(self, &StringType);
+    int is_member = self != NULL && PyObject_TypeCheck(self, StringType);
     Py_ssize_t min_args = !is_member;
     Py_ssize_t max_args = !is_member;
     if (positional_args_count < min_args || positional_args_count > max_args) {
@@ -60,9 +60,9 @@ PyObject *String_like_utf8_count(PyObject *self, PyObject *const *args, Py_ssize
     }
 
     PyObject *capabilities_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t i = 0; i < args_names_count; ++i) {
-        PyObject *key = PyTuple_GET_ITEM(args_names_tuple, i);
+        PyObject *key = PyTuple_GetItem(args_names_tuple, i);
         if (PyUnicode_CompareWithASCIIString(key, "capabilities") != 0) {
             PyErr_Format(PyExc_TypeError, "utf8_count() got an unexpected keyword argument '%U'", key);
             return NULL;
@@ -114,9 +114,9 @@ PyObject *Strings_utf8_count(Strings *self, PyObject *const *args, Py_ssize_t po
         return PyErr_Format(PyExc_TypeError, "utf8_count() takes no positional arguments, got %zd",
                             positional_args_count);
     PyObject *out_object = NULL, *capabilities_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, keyword_index);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         PyObject **slot = PyUnicode_CompareWithASCIIString(key, "out") == 0            ? &out_object
                           : PyUnicode_CompareWithASCIIString(key, "capabilities") == 0 ? &capabilities_object
                                                                                        : NULL;
@@ -149,7 +149,7 @@ PyObject *Strings_utf8_count(Strings *self, PyObject *const *args, Py_ssize_t po
     else result = PyTuple_New((Py_ssize_t)count);
     for (sz_size_t index = 0; result && !out_object && index != count; ++index) {
         PyObject *const runes_count = PyLong_FromSize_t(runes[index]);
-        if (runes_count) PyTuple_SET_ITEM(result, (Py_ssize_t)index, runes_count);
+        if (runes_count) PyTuple_SetItem(result, (Py_ssize_t)index, runes_count);
         else Py_CLEAR(result);
     }
     if (out_object) PyBuffer_Release(&out_view);
@@ -182,9 +182,9 @@ PyObject *String_like_utf8_codepoints(PyObject *self, PyObject *const *args, Py_
         return NULL;
     }
     PyObject *capabilities_object = NULL;
-    Py_ssize_t const kwnames_count = kwnames ? PyTuple_GET_SIZE(kwnames) : 0;
+    Py_ssize_t const kwnames_count = kwnames ? PyTuple_Size(kwnames) : 0;
     for (Py_ssize_t i = 0; i < kwnames_count; ++i) {
-        PyObject *key = PyTuple_GET_ITEM(kwnames, i);
+        PyObject *key = PyTuple_GetItem(kwnames, i);
         if (PyUnicode_CompareWithASCIIString(key, "capabilities") != 0) {
             PyErr_Format(PyExc_TypeError, "utf8_codepoints() got an unexpected keyword argument '%U'", key);
             return NULL;
@@ -196,7 +196,7 @@ PyObject *String_like_utf8_codepoints(PyObject *self, PyObject *const *args, Py_
 
     PyObject *text_obj = args[0];
     sz_string_view_t text_view;
-    if (PyObject_TypeCheck(text_obj, &StringType)) {
+    if (PyObject_TypeCheck(text_obj, StringType)) {
         String *str_obj = (String *)text_obj;
         text_view = str_obj->memory;
     }
@@ -207,15 +207,15 @@ PyObject *String_like_utf8_codepoints(PyObject *self, PyObject *const *args, Py_
         text_view.length = (sz_size_t)signed_length;
     }
     else if (PyBytes_Check(text_obj)) {
-        text_view.start = PyBytes_AS_STRING(text_obj);
-        text_view.length = (sz_size_t)PyBytes_GET_SIZE(text_obj);
+        text_view.start = PyBytes_AsString(text_obj);
+        text_view.length = (sz_size_t)PyBytes_Size(text_obj);
     }
     else {
         PyErr_SetString(PyExc_TypeError, "Expected str, bytes, or String");
         return NULL;
     }
 
-    Utf8Codepoints *iter = PyObject_New(Utf8Codepoints, &Utf8CodepointsType);
+    Utf8Codepoints *iter = PyObject_New(Utf8Codepoints, Utf8CodepointsType);
     if (!iter) return PyErr_NoMemory();
 
     iter->text_obj = text_obj;
@@ -252,7 +252,7 @@ static PyObject *Utf8CodepointsType_next(Utf8Codepoints *self) {
 
 static void Utf8CodepointsType_dealloc(Utf8Codepoints *self) {
     Py_XDECREF(self->text_obj);
-    Py_TYPE(self)->tp_free((PyObject *)self);
+    sz_py_free_(self);
 }
 
 static PyObject *Utf8CodepointsType_iter(PyObject *self) {
@@ -274,13 +274,19 @@ static char const doc_Utf8Codepoints[] =                                       /
     "  >>> list(sz.utf8_codepoints('AB'))\n"                                   //
     "  [65, 66]";
 
-PyTypeObject Utf8CodepointsType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "stringzilla.Utf8Codepoints",
-    .tp_basicsize = sizeof(Utf8Codepoints),
-    .tp_itemsize = 0,
-    .tp_dealloc = (destructor)Utf8CodepointsType_dealloc,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_doc = doc_Utf8Codepoints,
-    .tp_iter = Utf8CodepointsType_iter,
-    .tp_iternext = (iternextfunc)Utf8CodepointsType_next,
+PyTypeObject *Utf8CodepointsType;
+
+static PyType_Slot Utf8CodepointsType_slots[] = {
+    {Py_tp_dealloc, (void *)Utf8CodepointsType_dealloc},
+    {Py_tp_doc, (void *)doc_Utf8Codepoints},
+    {Py_tp_iter, (void *)Utf8CodepointsType_iter},
+    {Py_tp_iternext, (void *)Utf8CodepointsType_next},
+    {0, NULL},
+};
+
+PyType_Spec Utf8CodepointsType_spec = {
+    .name = "stringzilla.Utf8Codepoints",
+    .basicsize = sizeof(Utf8Codepoints),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
+    .slots = Utf8CodepointsType_slots,
 };

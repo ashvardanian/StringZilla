@@ -14,9 +14,9 @@ static int String_init(String *self, PyObject *args, PyObject *kwargs) {
         PyErr_SetString(PyExc_TypeError, "Invalid number of arguments");
         return -1;
     }
-    PyObject *parent_obj = nargs >= 1 ? PyTuple_GET_ITEM(args, 0) : NULL;
-    PyObject *from_obj = nargs >= 2 ? PyTuple_GET_ITEM(args, 1) : NULL;
-    PyObject *to_obj = nargs >= 3 ? PyTuple_GET_ITEM(args, 2) : NULL;
+    PyObject *parent_obj = nargs >= 1 ? PyTuple_GetItem(args, 0) : NULL;
+    PyObject *from_obj = nargs >= 2 ? PyTuple_GetItem(args, 1) : NULL;
+    PyObject *to_obj = nargs >= 3 ? PyTuple_GetItem(args, 2) : NULL;
 
     // Parse keyword arguments, if provided, and ensure no duplicates
     if (kwargs) {
@@ -79,7 +79,7 @@ static int String_init(String *self, PyObject *args, PyObject *kwargs) {
 }
 
 PyObject *String_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
-    String *self = String_alloc_(); // `String` is not a base type, so `type` is always `&StringType`.
+    String *self = String_alloc_(); // `String` is not a base type, so `type` is always `StringType`.
     if (!self) {
         PyErr_SetString(PyExc_RuntimeError, "Couldn't allocate a String handle!");
         return NULL;
@@ -89,13 +89,14 @@ PyObject *String_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
 
 static void String_dealloc(String *self) {
     if (self->parent) { Py_XDECREF(self->parent); }
-    else if (self->memory.start) { free(self->memory.start); }
+    else if (self->memory.start) { free((void *)self->memory.start); }
 
     // Park the dead header on the free-list instead of freeing it, threading the `next` link through
     // the now-unused `parent` field; fall through to a real free when the cache is full or absent.
     stringzilla_state_t *state = stringzilla_state_();
     if (state) sz_freelist_lock_(state);
     if (state && state->string_freelist_count < sz_freelist_capacity_k) {
+        Py_DECREF(Py_TYPE(self)); // `String_alloc_` retakes it with `PyObject_Init`
         self->parent = (PyObject *)state->string_freelist_head;
         state->string_freelist_head = self;
         state->string_freelist_count++;
@@ -104,7 +105,7 @@ static void String_dealloc(String *self) {
     }
     if (state) sz_freelist_unlock_(state);
     self->parent = NULL;
-    Py_TYPE(self)->tp_free((PyObject *)self);
+    sz_py_free_(self);
 }
 
 static PyObject *String_to_unicode(String *self) {
@@ -187,7 +188,7 @@ static int String_getbuffer(String *self, Py_buffer *view, int flags) {
 
     static Py_ssize_t itemsize[1] = {1};
     view->obj = (PyObject *)self;
-    view->buf = self->memory.start;
+    view->buf = (void *)self->memory.start;
     view->len = self->memory.length;
     view->readonly = 1;
     view->itemsize = sizeof(char);
@@ -228,7 +229,7 @@ char const doc_decode[] =                                                       
 
 PyObject *String_like_decode(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                              PyObject *args_names_tuple) {
-    int is_member = self != NULL && PyObject_TypeCheck(self, &StringType);
+    int is_member = self != NULL && PyObject_TypeCheck(self, StringType);
     if (positional_args_count < !is_member || positional_args_count > !is_member + 2) {
         PyErr_Format(PyExc_TypeError, "Invalid number of arguments");
         return NULL;
@@ -239,9 +240,9 @@ PyObject *String_like_decode(PyObject *self, PyObject *const *args, Py_ssize_t p
     PyObject *errors_obj = positional_args_count > !is_member + 1 ? args[!is_member + 1] : NULL;
 
     if (args_names_tuple) {
-        Py_ssize_t args_names_count = PyTuple_GET_SIZE(args_names_tuple);
+        Py_ssize_t args_names_count = PyTuple_Size(args_names_tuple);
         for (Py_ssize_t i = 0; i < args_names_count; ++i) {
-            PyObject *key = PyTuple_GET_ITEM(args_names_tuple, i);
+            PyObject *key = PyTuple_GetItem(args_names_tuple, i);
             PyObject *value = args[positional_args_count + i];
             if (PyUnicode_CompareWithASCIIString(key, "encoding") == 0 && !encoding_obj) { encoding_obj = value; }
             else if (PyUnicode_CompareWithASCIIString(key, "errors") == 0 && !errors_obj) { errors_obj = value; }
@@ -289,7 +290,7 @@ char const doc_write_to[] =                                             //
 PyObject *String_write_to(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                           PyObject *args_names_tuple) {
 
-    int is_member = self != NULL && PyObject_TypeCheck(self, &StringType);
+    int is_member = self != NULL && PyObject_TypeCheck(self, StringType);
     if (positional_args_count != !is_member + 1) {
         PyErr_SetString(PyExc_TypeError, "Invalid number of arguments");
         return NULL;
@@ -384,7 +385,7 @@ char const doc_offset_within[] =                                                
 PyObject *String_offset_within(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                PyObject *args_names_tuple) {
 
-    int is_member = self != NULL && PyObject_TypeCheck(self, &StringType);
+    int is_member = self != NULL && PyObject_TypeCheck(self, StringType);
     if (positional_args_count != !is_member + 1) {
         PyErr_SetString(PyExc_TypeError, "Invalid number of arguments");
         return NULL;
@@ -449,26 +450,6 @@ static PyObject *String_concat(PyObject *self, PyObject *other) {
     memcpy(target + self_str.length, other_str.start, other_str.length);
     return (PyObject *)result_str;
 }
-
-static PySequenceMethods String_as_sequence = {
-    .sq_length = String_length, //
-    .sq_item = String_getitem,  //
-    .sq_contains = String_in,   //
-};
-
-static PyMappingMethods String_as_mapping = {
-    .mp_length = String_length,       //
-    .mp_subscript = String_subscript, // Is used to implement slices in Python
-};
-
-static PyBufferProcs String_as_buffer = {
-    .bf_getbuffer = String_getbuffer,
-    .bf_releasebuffer = String_releasebuffer,
-};
-
-static PyNumberMethods String_as_number = {
-    .nb_add = String_concat,
-};
 
 static char const doc_String_address[] =                               //
     "Memory address of the first byte of the string, as an integer.\n" //
@@ -597,23 +578,33 @@ static char const doc_String[] =                                                
     "  >>> str(text[10:15])          # slicing returns a zero-copy view, not a new buffer\n" //
     "  'brown'";
 
-PyTypeObject StringType = {
-    PyVarObject_HEAD_INIT(NULL, 0) //
-        .tp_name = "stringzilla.String",
-    .tp_doc = doc_String,
-    .tp_basicsize = sizeof(String),
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_new = String_new,
-    .tp_init = String_init,
-    .tp_dealloc = String_dealloc,
-    .tp_hash = String_hash,
-    .tp_richcompare = String_richcompare,
-    .tp_repr = (reprfunc)String_repr,
-    .tp_str = String_to_unicode,
-    .tp_methods = String_methods,
-    .tp_as_sequence = &String_as_sequence,
-    .tp_as_mapping = &String_as_mapping,
-    .tp_as_buffer = &String_as_buffer,
-    .tp_as_number = &String_as_number,
-    .tp_getset = String_getsetters,
+PyTypeObject *StringType;
+
+static PyType_Slot StringType_slots[] = {
+    {Py_tp_doc, (void *)doc_String},
+    {Py_tp_new, (void *)String_new},
+    {Py_tp_init, (void *)String_init},
+    {Py_tp_dealloc, (void *)String_dealloc},
+    {Py_tp_hash, (void *)String_hash},
+    {Py_tp_richcompare, (void *)String_richcompare},
+    {Py_tp_repr, (void *)String_repr},
+    {Py_tp_str, (void *)String_to_unicode},
+    {Py_tp_methods, (void *)String_methods},
+    {Py_sq_length, (void *)String_length},
+    {Py_sq_item, (void *)String_getitem},
+    {Py_sq_contains, (void *)String_in},
+    {Py_mp_length, (void *)String_length},
+    {Py_mp_subscript, (void *)String_subscript},
+    {Py_bf_getbuffer, (void *)String_getbuffer},
+    {Py_bf_releasebuffer, (void *)String_releasebuffer},
+    {Py_nb_add, (void *)String_concat},
+    {Py_tp_getset, (void *)String_getsetters},
+    {0, NULL},
+};
+
+PyType_Spec StringType_spec = {
+    .name = "stringzilla.String",
+    .basicsize = sizeof(String),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE,
+    .slots = StringType_slots,
 };

@@ -26,7 +26,7 @@ static void File_release_(File *self) {
     }
 #else
     if (self->memory.start) {
-        munmap(self->memory.start, self->memory.length);
+        munmap((void *)self->memory.start, self->memory.length);
         self->memory.start = NULL;
         self->memory.length = 0;
     }
@@ -39,12 +39,12 @@ static void File_release_(File *self) {
 
 static void File_dealloc(File *self) {
     File_release_(self);
-    Py_TYPE(self)->tp_free((PyObject *)self);
+    sz_py_free_(self);
 }
 
 static PyObject *File_new(PyTypeObject *type, PyObject *positional_args, PyObject *named_args) {
     File *self;
-    self = (File *)type->tp_alloc(type, 0);
+    self = (File *)PyType_GenericAlloc(type, 0);
     if (self == NULL) {
         PyErr_SetString(PyExc_RuntimeError, "Couldn't allocate the file handle!");
         return NULL;
@@ -62,13 +62,15 @@ static PyObject *File_new(PyTypeObject *type, PyObject *positional_args, PyObjec
 }
 
 static int File_init(File *self, PyObject *positional_args, PyObject *named_args) {
-    if (PyTuple_GET_SIZE(positional_args) != 1 || (named_args && PyDict_GET_SIZE(named_args))) {
+    if (PyTuple_Size(positional_args) != 1 || (named_args && PyDict_Size(named_args))) {
         PyErr_SetString(PyExc_TypeError, "File() takes exactly one positional argument: the path");
         return -1;
     }
-    PyObject *const path_object = PyTuple_GET_ITEM(positional_args, 0);
+    PyObject *const path_object = PyTuple_GetItem(positional_args, 0);
     if (!PyUnicode_Check(path_object)) {
-        PyErr_Format(PyExc_TypeError, "File() path must be a str, got %s", Py_TYPE(path_object)->tp_name);
+        PyObject *type_name = sz_py_type_name_(Py_TYPE(path_object));
+        PyErr_Format(PyExc_TypeError, "File() path must be a str, got %V", type_name, "?");
+        Py_XDECREF(type_name);
         return -1;
     }
     Py_ssize_t path_length = 0;
@@ -200,14 +202,16 @@ static char const doc_File[] =                                                  
     "  >>> sz.String(sz.File(path)).count('error')\n"                                        //
     "  2";
 
-PyTypeObject FileType = {
-    PyVarObject_HEAD_INIT(NULL, 0) //
-        .tp_name = "stringzilla.File",
-    .tp_doc = doc_File,
-    .tp_basicsize = sizeof(File),
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_methods = File_methods,
-    .tp_new = (newfunc)File_new,
-    .tp_init = (initproc)File_init,
-    .tp_dealloc = (destructor)File_dealloc,
+PyTypeObject *FileType;
+
+static PyType_Slot FileType_slots[] = {
+    {Py_tp_doc, (void *)doc_File},   {Py_tp_methods, (void *)File_methods}, {Py_tp_new, (void *)File_new},
+    {Py_tp_init, (void *)File_init}, {Py_tp_dealloc, (void *)File_dealloc}, {0, NULL},
+};
+
+PyType_Spec FileType_spec = {
+    .name = "stringzilla.File",
+    .basicsize = sizeof(File),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE,
+    .slots = FileType_slots,
 };

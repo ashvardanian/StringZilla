@@ -47,16 +47,22 @@ typedef SSIZE_T ssize_t;
 #define SSIZE_MAX (SIZE_MAX / 2)
 #endif
 
-/* Undefine @c _POSIX_C_SOURCE to avoid a redefinition warning with Python headers. */
+/* Undefine the feature macros newer C libraries raise, which Python's headers would redefine. */
 #ifdef _POSIX_C_SOURCE
 #undef _POSIX_C_SOURCE
+#endif
+#ifdef _XOPEN_SOURCE
+#undef _XOPEN_SOURCE
 #endif
 #include <Python.h> // Core CPython interfaces
 
 #include <errno.h>  // `errno`
 #include <stdio.h>  // `fopen`
 #include <stdlib.h> // `rand`, `srand`
+#include <string.h> // `memcpy`
 #include <time.h>   // `time`
+
+#include <ctype.h> // `toupper`
 
 #include <stringzilla/stringzilla.h>
 
@@ -111,34 +117,93 @@ extern int sz_py_export_optional_index(PyObject *index_obj, Py_ssize_t default_i
 extern int sz_py_export_optional_size(PyObject *size_object, char const *name, sz_size_t default_size,
                                       sz_size_t *result_out);
 
-extern PyTypeObject FileType;
-extern PyTypeObject StringType;
-extern PyTypeObject StringsType;
-extern PyTypeObject FindSplitsType;
-extern PyTypeObject Utf8SplitNewlinesType;
-extern PyTypeObject Utf8NewlinesType;
-extern PyTypeObject Utf8SplitWhitespacesType;
-extern PyTypeObject Utf8WhitespacesType;
-extern PyTypeObject Utf8SplitDelimitersType;
-extern PyTypeObject Utf8DelimitersType;
-extern PyTypeObject Utf8WordbreaksType;
-extern PyTypeObject Utf8GraphemesType;
-extern PyTypeObject Utf8SentencesType;
-extern PyTypeObject Utf8LinebreaksType;
-extern PyTypeObject Utf8CodepointsType;
-extern PyTypeObject Utf8UncasedMatchesType;
-extern PyTypeObject HasherType;
-extern PyTypeObject Sha256Type;
-extern PyTypeObject Sha256sType;
-extern PyTypeObject Aes256CtrKeyType;
-extern PyTypeObject Aes256GcmKeyType;
-extern PyTypeObject Aes256GcmEncryptorType;
-extern PyTypeObject Aes256GcmDecryptorType;
-extern PyTypeObject LevenshteinEngineType;
-extern PyTypeObject NgramsEngineType;
-extern PyTypeObject SubstringsEngineType;
-extern PyTypeObject RegexEngineType;
-extern PyTypeObject SubdocumentsEngineType;
+/* Heap types `PyInit_stringzilla` creates from these specs; the limited API has no static types. */
+extern PyTypeObject *FileType;
+extern PyType_Spec FileType_spec;
+extern PyTypeObject *StringType;
+extern PyType_Spec StringType_spec;
+extern PyTypeObject *StringsType;
+extern PyType_Spec StringsType_spec;
+extern PyTypeObject *FindSplitsType;
+extern PyType_Spec FindSplitsType_spec;
+extern PyTypeObject *Utf8SplitNewlinesType;
+extern PyType_Spec Utf8SplitNewlinesType_spec;
+extern PyTypeObject *Utf8NewlinesType;
+extern PyType_Spec Utf8NewlinesType_spec;
+extern PyTypeObject *Utf8SplitWhitespacesType;
+extern PyType_Spec Utf8SplitWhitespacesType_spec;
+extern PyTypeObject *Utf8WhitespacesType;
+extern PyType_Spec Utf8WhitespacesType_spec;
+extern PyTypeObject *Utf8SplitDelimitersType;
+extern PyType_Spec Utf8SplitDelimitersType_spec;
+extern PyTypeObject *Utf8DelimitersType;
+extern PyType_Spec Utf8DelimitersType_spec;
+extern PyTypeObject *Utf8WordbreaksType;
+extern PyType_Spec Utf8WordbreaksType_spec;
+extern PyTypeObject *Utf8GraphemesType;
+extern PyType_Spec Utf8GraphemesType_spec;
+extern PyTypeObject *Utf8SentencesType;
+extern PyType_Spec Utf8SentencesType_spec;
+extern PyTypeObject *Utf8LinebreaksType;
+extern PyType_Spec Utf8LinebreaksType_spec;
+extern PyTypeObject *Utf8CodepointsType;
+extern PyType_Spec Utf8CodepointsType_spec;
+extern PyTypeObject *Utf8UncasedMatchesType;
+extern PyType_Spec Utf8UncasedMatchesType_spec;
+extern PyTypeObject *HasherMetaType;
+extern PyType_Spec HasherMetaType_spec;
+extern PyTypeObject *HasherType;
+extern PyType_Spec HasherType_spec;
+extern PyTypeObject *Sha256Type;
+extern PyType_Spec Sha256Type_spec;
+extern PyTypeObject *Sha256sType;
+extern PyType_Spec Sha256sType_spec;
+extern PyTypeObject *Aes256CtrKeyType;
+extern PyType_Spec Aes256CtrKeyType_spec;
+extern PyTypeObject *Aes256GcmKeyType;
+extern PyType_Spec Aes256GcmKeyType_spec;
+extern PyTypeObject *Aes256GcmEncryptorType;
+extern PyType_Spec Aes256GcmEncryptorType_spec;
+extern PyTypeObject *Aes256GcmDecryptorType;
+extern PyType_Spec Aes256GcmDecryptorType_spec;
+extern PyTypeObject *LevenshteinEngineType;
+extern PyType_Spec LevenshteinEngineType_spec;
+extern PyTypeObject *NgramsEngineType;
+extern PyType_Spec NgramsEngineType_spec;
+extern PyTypeObject *SubstringsEngineType;
+extern PyType_Spec SubstringsEngineType_spec;
+extern PyTypeObject *RegexEngineType;
+extern PyType_Spec RegexEngineType_spec;
+extern PyTypeObject *SubdocumentsEngineType;
+extern PyType_Spec SubdocumentsEngineType_spec;
+
+/** Frees @p self with its heap type's @c tp_free, then drops the reference each instance holds. */
+static inline void sz_py_free_(void *self) {
+    PyTypeObject *type = Py_TYPE((PyObject *)self);
+    ((freefunc)PyType_GetSlot(type, Py_tp_free))(self);
+    Py_DECREF(type);
+}
+
+/**
+ *  @brief A type's fully qualified name, as Python 3.13's <tt>%T</tt> format prints it.
+ *
+ *  That is <tt>module.qualname</tt>, or the bare @c __qualname__ for @c builtins and @c __main__.
+ */
+static inline PyObject *sz_py_type_name_(PyTypeObject *type) {
+    PyObject *qualname = PyType_GetQualName(type);
+    if (!qualname) return NULL;
+    PyObject *module = PyObject_GetAttrString((PyObject *)type, "__module__");
+    if (!module) PyErr_Clear();
+    if (!module || !PyUnicode_Check(module) || PyUnicode_CompareWithASCIIString(module, "builtins") == 0 ||
+        PyUnicode_CompareWithASCIIString(module, "__main__") == 0) {
+        Py_XDECREF(module);
+        return qualname;
+    }
+    PyObject *name = PyUnicode_FromFormat("%U.%U", module, qualname);
+    Py_DECREF(module);
+    Py_DECREF(qualname);
+    return name;
+}
 
 extern struct PyModuleDef stringzilla_module;
 
@@ -248,8 +313,9 @@ static inline sz_size_t sz_py_tape_payload_(sz_strings_span_t const *tape) {
 
 /* A lock some threads take with the GIL released, so a waiter never blocks a holder that needs the
  * GIL. @c PyMutex is zero-initialized by @c tp_alloc and never torn down; before 3.13 it is a
- * @c PyThread_type_lock that its owner opens before first use and closes when it dies. */
-#if PY_VERSION_HEX >= 0x030D0000
+ * @c PyThread_type_lock, as under the limited API, that its owner opens before first use and closes
+ * when it dies. */
+#if PY_VERSION_HEX >= 0x030D0000 && !defined(Py_LIMITED_API)
 
 typedef PyMutex sz_py_mutex_t;
 

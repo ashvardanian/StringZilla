@@ -52,6 +52,7 @@ build-dir = "build_python/{wheel_tag}"
 install.components = ["stringzilla_python"]
 sdist.exclude = ["bench", "build*", "node_modules", "target", "test"]
 wheel.packages = []
+wheel.py-api = "cp312"
 
 [tool.scikit-build.cmake.define]
 STRINGZILLA_BUILD_PYTHON = "ON"
@@ -97,6 +98,8 @@ test-oracles = ["pycryptodome", "pyahocorasick", "pyarrow"]
 test-cuda = ["cupy-cuda13x"]
 
 [tool.cibuildwheel]
+# One stable-ABI wheel serves every GIL interpreter; free-threaded ones keep their own.
+build = ["cp312-*", "cp314t-*", "cp315t-*"]
 build-verbosity = 0
 test-command = "python -X faulthandler -m pytest -x {project}/test"
 test-groups = ["test"]

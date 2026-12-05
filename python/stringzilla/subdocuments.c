@@ -55,18 +55,18 @@ static int parse_format_(PyObject *format_object, sz_subdocuments_format_t *resu
 static void SubdocumentsEngine_dealloc(SubdocumentsEngine *self) {
     sz_subdocuments_engine_free(&self->engine, STRINGZILLA_NULL);
     sz_py_mutex_close_(&self->mutex);
-    Py_TYPE(self)->tp_free((PyObject *)self);
+    sz_py_free_(self);
 }
 
 static int SubdocumentsEngine_init(SubdocumentsEngine *self, PyObject *args, PyObject *kwargs) {
-    Py_ssize_t const positional_count = args ? PyTuple_GET_SIZE(args) : 0;
+    Py_ssize_t const positional_count = args ? PyTuple_Size(args) : 0;
     if (positional_count < 1 || positional_count > 2) {
         PyErr_Format(PyExc_TypeError, "SubdocumentsEngine() takes 1 to 2 positional arguments, got %zd",
                      positional_count);
         return -1;
     }
-    PyObject *const paths_object = PyTuple_GET_ITEM(args, 0);
-    PyObject *format_object = positional_count > 1 ? PyTuple_GET_ITEM(args, 1) : NULL;
+    PyObject *const paths_object = PyTuple_GetItem(args, 0);
+    PyObject *format_object = positional_count > 1 ? PyTuple_GetItem(args, 1) : NULL;
     PyObject *capabilities_object = NULL, *stream_object = NULL;
     if (kwargs) {
         Py_ssize_t keyword_cursor = 0;
@@ -153,9 +153,9 @@ static PyObject *SubdocumentsEngine_counts(SubdocumentsEngine *self, PyObject *c
     PyObject *const documents_object = args[0];
     PyObject *out_object = positional_args_count > 1 ? args[1] : NULL;
     PyObject *stream_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, keyword_index);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         PyObject *const value = args[positional_args_count + keyword_index];
         if (PyUnicode_CompareWithASCIIString(key, "out") == 0) {
             if (out_object) {
@@ -247,9 +247,9 @@ static PyObject *SubdocumentsEngine_find(SubdocumentsEngine *self, PyObject *con
     PyObject *matches_object = positional_args_count > 1 ? args[1] : NULL;
     PyObject *offsets_object = positional_args_count > 2 ? args[2] : NULL;
     PyObject *stream_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, keyword_index);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         PyObject *const value = args[positional_args_count + keyword_index];
         if (PyUnicode_CompareWithASCIIString(key, "matches") == 0) {
             if (matches_object) {
@@ -377,16 +377,19 @@ static PyMethodDef SubdocumentsEngine_methods[] = {
     {NULL, NULL, 0, NULL},
 };
 
-PyTypeObject SubdocumentsEngineType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "stringzilla.SubdocumentsEngine",
-    .tp_doc = doc_SubdocumentsEngine,
-    .tp_basicsize = sizeof(SubdocumentsEngine),
-    .tp_itemsize = 0,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_new = PyType_GenericNew,
-    .tp_init = (initproc)SubdocumentsEngine_init,
-    .tp_dealloc = (destructor)SubdocumentsEngine_dealloc,
-    .tp_methods = SubdocumentsEngine_methods,
+PyTypeObject *SubdocumentsEngineType;
+
+static PyType_Slot SubdocumentsEngineType_slots[] = {
+    {Py_tp_doc, (void *)doc_SubdocumentsEngine},         {Py_tp_new, (void *)PyType_GenericNew},
+    {Py_tp_init, (void *)SubdocumentsEngine_init},       {Py_tp_dealloc, (void *)SubdocumentsEngine_dealloc},
+    {Py_tp_methods, (void *)SubdocumentsEngine_methods}, {0, NULL},
+};
+
+PyType_Spec SubdocumentsEngineType_spec = {
+    .name = "stringzilla.SubdocumentsEngine",
+    .basicsize = sizeof(SubdocumentsEngine),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE,
+    .slots = SubdocumentsEngineType_slots,
 };
 
 #pragma endregion Type Registration

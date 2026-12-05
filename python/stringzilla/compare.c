@@ -28,7 +28,7 @@ char const doc_like_equal[] =                                                   
 PyObject *String_like_equal(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                             PyObject *args_names_tuple) {
     // Check minimum arguments
-    int is_member = self != NULL && PyObject_TypeCheck(self, &StringType);
+    int is_member = self != NULL && PyObject_TypeCheck(self, StringType);
     if (positional_args_count < !is_member + 1 || positional_args_count > !is_member + 1) {
         PyErr_SetString(PyExc_TypeError, "equal() expects exactly two positional arguments");
         return NULL;
@@ -37,9 +37,9 @@ PyObject *String_like_equal(PyObject *self, PyObject *const *args, Py_ssize_t po
     PyObject *text_obj = is_member ? self : args[0];
     PyObject *other_obj = args[!is_member]; // Second operand: args[0] as a method, args[1] as a function
     PyObject *capabilities_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t i = 0; i < args_names_count; ++i) {
-        PyObject *key = PyTuple_GET_ITEM(args_names_tuple, i);
+        PyObject *key = PyTuple_GetItem(args_names_tuple, i);
         if (PyUnicode_CompareWithASCIIString(key, "capabilities") == 0 && !capabilities_object)
             capabilities_object = args[positional_args_count + i];
         else {

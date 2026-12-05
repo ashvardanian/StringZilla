@@ -86,21 +86,21 @@ static int parse_optional_size_(PyObject *size_obj, char const *name, sz_size_t 
 static void SubstringsEngine_dealloc(SubstringsEngine *self) {
     sz_substrings_engine_free(&self->engine, STRINGZILLA_NULL);
     sz_py_mutex_close_(&self->mutex);
-    Py_TYPE(self)->tp_free((PyObject *)self);
+    sz_py_free_(self);
 }
 
 static int SubstringsEngine_init(SubstringsEngine *self, PyObject *args, PyObject *kwargs) {
-    Py_ssize_t const positional_count = args ? PyTuple_GET_SIZE(args) : 0;
+    Py_ssize_t const positional_count = args ? PyTuple_Size(args) : 0;
     if (positional_count < 1 || positional_count > 5) {
         PyErr_Format(PyExc_TypeError, "SubstringsEngine() takes 1 to 5 positional arguments, got %zd",
                      positional_count);
         return -1;
     }
-    PyObject *const needles_obj = PyTuple_GET_ITEM(args, 0);
-    PyObject *case_sensitivity_obj = positional_count > 1 ? PyTuple_GET_ITEM(args, 1) : NULL;
-    PyObject *overlap_policy_obj = positional_count > 2 ? PyTuple_GET_ITEM(args, 2) : NULL;
-    PyObject *hot_states_obj = positional_count > 3 ? PyTuple_GET_ITEM(args, 3) : NULL;
-    PyObject *matches_budget_obj = positional_count > 4 ? PyTuple_GET_ITEM(args, 4) : NULL;
+    PyObject *const needles_obj = PyTuple_GetItem(args, 0);
+    PyObject *case_sensitivity_obj = positional_count > 1 ? PyTuple_GetItem(args, 1) : NULL;
+    PyObject *overlap_policy_obj = positional_count > 2 ? PyTuple_GetItem(args, 2) : NULL;
+    PyObject *hot_states_obj = positional_count > 3 ? PyTuple_GetItem(args, 3) : NULL;
+    PyObject *matches_budget_obj = positional_count > 4 ? PyTuple_GetItem(args, 4) : NULL;
     PyObject *haystacks_budget_object = NULL, *capabilities_object = NULL, *stream_object = NULL;
     if (kwargs) {
         Py_ssize_t keyword_cursor = 0;
@@ -219,9 +219,9 @@ static PyObject *SubstringsEngine_counts(SubstringsEngine *self, PyObject *const
     PyObject *const haystacks_obj = args[0];
     PyObject *out_obj = positional_args_count > 1 ? args[1] : NULL;
     PyObject *stream_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, keyword_index);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         PyObject *const value = args[positional_args_count + keyword_index];
         if (PyUnicode_CompareWithASCIIString(key, "out") == 0) {
             if (out_obj) {
@@ -308,9 +308,9 @@ static PyObject *SubstringsEngine_find(SubstringsEngine *self, PyObject *const *
     PyObject *matches_obj = positional_args_count > 1 ? args[1] : NULL;
     PyObject *offsets_obj = positional_args_count > 2 ? args[2] : NULL;
     PyObject *stream_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, keyword_index);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         PyObject *const value = args[positional_args_count + keyword_index];
         if (PyUnicode_CompareWithASCIIString(key, "matches") == 0) {
             if (matches_obj) {
@@ -436,9 +436,9 @@ static PyObject *SubstringsEngine_replace(SubstringsEngine *self, PyObject *cons
     PyObject *target_object = positional_args_count > 2 ? args[2] : NULL;
     PyObject *offsets_obj = positional_args_count > 3 ? args[3] : NULL;
     PyObject *stream_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, keyword_index);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         PyObject *const value = args[positional_args_count + keyword_index];
         if (PyUnicode_CompareWithASCIIString(key, "target") == 0) {
             if (target_object) {
@@ -573,9 +573,9 @@ static PyObject *SubstringsEngine_bm25_scores(SubstringsEngine *self, PyObject *
     PyObject *out_obj = positional_args_count > 2 ? args[2] : NULL;
     PyObject *lengths_obj = NULL, *saturation_obj = NULL, *normalization_obj = NULL, *average_obj = NULL;
     PyObject *stream_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, keyword_index);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         PyObject *const value = args[positional_args_count + keyword_index];
         if (PyUnicode_CompareWithASCIIString(key, "out") == 0) {
             if (out_obj) {
@@ -771,17 +771,23 @@ static PyGetSetDef SubstringsEngine_getsetters[] = {
     {NULL},
 };
 
-PyTypeObject SubstringsEngineType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "stringzilla.SubstringsEngine",
-    .tp_doc = doc_SubstringsEngine,
-    .tp_basicsize = sizeof(SubstringsEngine),
-    .tp_itemsize = 0,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_new = PyType_GenericNew,
-    .tp_init = (initproc)SubstringsEngine_init,
-    .tp_dealloc = (destructor)SubstringsEngine_dealloc,
-    .tp_methods = SubstringsEngine_methods,
-    .tp_getset = SubstringsEngine_getsetters,
+PyTypeObject *SubstringsEngineType;
+
+static PyType_Slot SubstringsEngineType_slots[] = {
+    {Py_tp_doc, (void *)doc_SubstringsEngine},
+    {Py_tp_new, (void *)PyType_GenericNew},
+    {Py_tp_init, (void *)SubstringsEngine_init},
+    {Py_tp_dealloc, (void *)SubstringsEngine_dealloc},
+    {Py_tp_methods, (void *)SubstringsEngine_methods},
+    {Py_tp_getset, (void *)SubstringsEngine_getsetters},
+    {0, NULL},
+};
+
+PyType_Spec SubstringsEngineType_spec = {
+    .name = "stringzilla.SubstringsEngine",
+    .basicsize = sizeof(SubstringsEngine),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE,
+    .slots = SubstringsEngineType_slots,
 };
 
 #pragma endregion Type Registration

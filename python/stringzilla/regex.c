@@ -44,17 +44,17 @@ static int parse_case_sensitivity_(PyObject *sensitivity_obj, sz_case_sensitivit
 static void RegexEngine_dealloc(RegexEngine *self) {
     sz_regex_engine_free(&self->engine, STRINGZILLA_NULL);
     sz_py_mutex_close_(&self->mutex);
-    Py_TYPE(self)->tp_free((PyObject *)self);
+    sz_py_free_(self);
 }
 
 static int RegexEngine_init(RegexEngine *self, PyObject *args, PyObject *kwargs) {
-    Py_ssize_t const positional_count = args ? PyTuple_GET_SIZE(args) : 0;
+    Py_ssize_t const positional_count = args ? PyTuple_Size(args) : 0;
     if (positional_count < 1 || positional_count > 2) {
         PyErr_Format(PyExc_TypeError, "RegexEngine() takes 1 to 2 positional arguments, got %zd", positional_count);
         return -1;
     }
-    PyObject *const patterns_object = PyTuple_GET_ITEM(args, 0);
-    PyObject *case_sensitivity_obj = positional_count > 1 ? PyTuple_GET_ITEM(args, 1) : NULL;
+    PyObject *const patterns_object = PyTuple_GetItem(args, 0);
+    PyObject *case_sensitivity_obj = positional_count > 1 ? PyTuple_GetItem(args, 1) : NULL;
     PyObject *capabilities_object = NULL, *stream_object = NULL;
     if (kwargs) {
         Py_ssize_t keyword_cursor = 0;
@@ -143,9 +143,9 @@ static PyObject *RegexEngine_counts(RegexEngine *self, PyObject *const *args, Py
     PyObject *const haystacks_obj = args[0];
     PyObject *out_obj = positional_args_count > 1 ? args[1] : NULL;
     PyObject *stream_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, keyword_index);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         PyObject *const value = args[positional_args_count + keyword_index];
         if (PyUnicode_CompareWithASCIIString(key, "out") == 0) {
             if (out_obj) {
@@ -229,9 +229,9 @@ static PyObject *RegexEngine_find(RegexEngine *self, PyObject *const *args, Py_s
     PyObject *matches_obj = positional_args_count > 1 ? args[1] : NULL;
     PyObject *offsets_obj = positional_args_count > 2 ? args[2] : NULL;
     PyObject *stream_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, keyword_index);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         PyObject *const value = args[positional_args_count + keyword_index];
         if (PyUnicode_CompareWithASCIIString(key, "matches") == 0) {
             if (matches_obj) {
@@ -352,9 +352,9 @@ static PyObject *RegexEngine_replace(RegexEngine *self, PyObject *const *args, P
     PyObject *const replacements_obj = args[1];
     PyObject *target_object = positional_args_count > 2 ? args[2] : NULL;
     PyObject *offsets_obj = positional_args_count > 3 ? args[3] : NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, keyword_index);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         PyObject *const value = args[positional_args_count + keyword_index];
         if (PyUnicode_CompareWithASCIIString(key, "target") == 0) {
             if (target_object) {
@@ -475,9 +475,9 @@ static PyObject *RegexEngine_extract(RegexEngine *self, PyObject *const *args, P
     PyObject *groups_object = positional_args_count > 2 ? args[2] : NULL;
     PyObject *offsets_obj = positional_args_count > 3 ? args[3] : NULL;
     PyObject *stream_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, keyword_index);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         PyObject *const value = args[positional_args_count + keyword_index];
         if (PyUnicode_CompareWithASCIIString(key, "groups") == 0) {
             if (groups_object) {
@@ -607,16 +607,19 @@ static PyMethodDef RegexEngine_methods[] = {
     {NULL, NULL, 0, NULL},
 };
 
-PyTypeObject RegexEngineType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "stringzilla.RegexEngine",
-    .tp_doc = doc_RegexEngine,
-    .tp_basicsize = sizeof(RegexEngine),
-    .tp_itemsize = 0,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_new = PyType_GenericNew,
-    .tp_init = (initproc)RegexEngine_init,
-    .tp_dealloc = (destructor)RegexEngine_dealloc,
-    .tp_methods = RegexEngine_methods,
+PyTypeObject *RegexEngineType;
+
+static PyType_Slot RegexEngineType_slots[] = {
+    {Py_tp_doc, (void *)doc_RegexEngine},         {Py_tp_new, (void *)PyType_GenericNew},
+    {Py_tp_init, (void *)RegexEngine_init},       {Py_tp_dealloc, (void *)RegexEngine_dealloc},
+    {Py_tp_methods, (void *)RegexEngine_methods}, {0, NULL},
+};
+
+PyType_Spec RegexEngineType_spec = {
+    .name = "stringzilla.RegexEngine",
+    .basicsize = sizeof(RegexEngine),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE,
+    .slots = RegexEngineType_slots,
 };
 
 #pragma endregion Type Registration

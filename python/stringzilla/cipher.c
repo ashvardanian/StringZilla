@@ -69,7 +69,7 @@ static PyObject *sz_py_export_secret_argument(PyObject *args, PyObject *kwargs, 
         PyErr_Format(PyExc_TypeError, "%s() takes at most 1 positional argument", type_name);
         return NULL;
     }
-    PyObject *secret_obj = positional_args_count == 1 ? PyTuple_GET_ITEM(args, 0) : NULL;
+    PyObject *secret_obj = positional_args_count == 1 ? PyTuple_GetItem(args, 0) : NULL;
     PyObject *capabilities_object = NULL;
     if (kwargs) {
         Py_ssize_t position = 0;
@@ -97,13 +97,13 @@ static PyObject *sz_py_export_secret_argument(PyObject *args, PyObject *kwargs, 
 
 static void Aes256CtrKey_dealloc(Aes256CtrKey *self) {
     sz_py_wipe_bytes(&self->key, sizeof(self->key));
-    Py_TYPE(self)->tp_free((PyObject *)self);
+    sz_py_free_(self);
 }
 
 static PyObject *Aes256CtrKey_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
     sz_unused_(args);
     sz_unused_(kwds);
-    Aes256CtrKey *self = (Aes256CtrKey *)type->tp_alloc(type, 0);
+    Aes256CtrKey *self = (Aes256CtrKey *)PyType_GenericAlloc(type, 0);
     if (!self) return NULL;
     sz_u8_t const placeholder_secret[STRINGZILLA_AES256_KEY_LENGTH] = {0};
     self->capabilities = sz_cap_cpus_k;
@@ -212,7 +212,7 @@ static PyObject *Aes256CtrKey_xor(PyObject *self_obj, PyObject *const *args, Py_
     PyObject *output_obj = PyBytes_FromStringAndSize(NULL, (Py_ssize_t)text.length);
     if (!output_obj) return NULL;
     sz_status_t const status = sz_aes256_ctr_xor_best(&self->key, (sz_u8_t const *)nonce, byte_offset, text.start,
-                                                      text.length, (sz_ptr_t)PyBytes_AS_STRING(output_obj),
+                                                      text.length, (sz_ptr_t)PyBytes_AsString(output_obj),
                                                       self->capabilities, NULL);
     if (status != sz_success_k) {
         Py_DECREF(output_obj);
@@ -224,13 +224,13 @@ static PyObject *Aes256CtrKey_xor(PyObject *self_obj, PyObject *const *args, Py_
 
 static void Aes256GcmKey_dealloc(Aes256GcmKey *self) {
     sz_py_wipe_bytes(&self->key, sizeof(self->key));
-    Py_TYPE(self)->tp_free((PyObject *)self);
+    sz_py_free_(self);
 }
 
 static PyObject *Aes256GcmKey_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
     sz_unused_(args);
     sz_unused_(kwds);
-    Aes256GcmKey *self = (Aes256GcmKey *)type->tp_alloc(type, 0);
+    Aes256GcmKey *self = (Aes256GcmKey *)PyType_GenericAlloc(type, 0);
     if (!self) return NULL;
     sz_u8_t const placeholder_secret[STRINGZILLA_AES256_KEY_LENGTH] = {0};
     self->capabilities = sz_cap_cpus_k;
@@ -340,7 +340,7 @@ static PyObject *Aes256GcmKey_encrypt(PyObject *self_obj, PyObject *const *args,
     sz_u8_t tag[STRINGZILLA_AES256_TAG_LENGTH];
     sz_status_t const status = sz_aes256_gcm_encrypt_best(
         &self->key, (sz_u8_t const *)nonce, associated.start, associated.length, text.start, text.length,
-        (sz_ptr_t)PyBytes_AS_STRING(output_obj), tag, self->capabilities, NULL);
+        (sz_ptr_t)PyBytes_AsString(output_obj), tag, self->capabilities, NULL);
     if (status != sz_success_k) {
         Py_DECREF(output_obj);
         sz_py_raise_status(status, "encrypt()");
@@ -358,8 +358,8 @@ static PyObject *Aes256GcmKey_encrypt(PyObject *self_obj, PyObject *const *args,
         Py_DECREF(output_obj);
         return NULL;
     }
-    PyTuple_SET_ITEM(pair_obj, 0, output_obj);
-    PyTuple_SET_ITEM(pair_obj, 1, tag_obj);
+    PyTuple_SetItem(pair_obj, 0, output_obj);
+    PyTuple_SetItem(pair_obj, 1, tag_obj);
     return pair_obj;
 }
 
@@ -455,7 +455,7 @@ static PyObject *Aes256GcmKey_decrypt(PyObject *self_obj, PyObject *const *args,
     if (!output_obj) return NULL;
     sz_status_t const status = sz_aes256_gcm_decrypt_best(
         &self->key, (sz_u8_t const *)nonce, associated.start, associated.length, text.start, text.length,
-        (sz_ptr_t)PyBytes_AS_STRING(output_obj), (sz_u8_t const *)tag, self->capabilities, NULL);
+        (sz_ptr_t)PyBytes_AsString(output_obj), (sz_u8_t const *)tag, self->capabilities, NULL);
     if (status != sz_success_k) {
         Py_DECREF(output_obj);
         if (status == sz_authentication_failed_k)
@@ -477,8 +477,8 @@ static int sz_py_export_key_and_nonce_arguments(PyObject *args, PyObject *kwargs
         PyErr_Format(PyExc_TypeError, "%s() takes at most 2 positional arguments", type_name);
         return 0;
     }
-    PyObject *key_obj = positional_args_count >= 1 ? PyTuple_GET_ITEM(args, 0) : NULL;
-    PyObject *nonce_obj = positional_args_count >= 2 ? PyTuple_GET_ITEM(args, 1) : NULL;
+    PyObject *key_obj = positional_args_count >= 1 ? PyTuple_GetItem(args, 0) : NULL;
+    PyObject *nonce_obj = positional_args_count >= 2 ? PyTuple_GetItem(args, 1) : NULL;
     PyObject *capabilities_object = NULL;
 
     if (kwargs) {
@@ -512,7 +512,7 @@ static int sz_py_export_key_and_nonce_arguments(PyObject *args, PyObject *kwargs
         PyErr_Format(PyExc_TypeError, "%s() missing the required `key` and `nonce` arguments", type_name);
         return 0;
     }
-    if (!PyObject_TypeCheck(key_obj, &Aes256GcmKeyType)) {
+    if (!PyObject_TypeCheck(key_obj, Aes256GcmKeyType)) {
         PyErr_SetString(PyExc_TypeError, "key must be an Aes256GcmKey object");
         return 0;
     }
@@ -523,13 +523,13 @@ static int sz_py_export_key_and_nonce_arguments(PyObject *args, PyObject *kwargs
 
 static void Aes256GcmEncryptor_dealloc(Aes256GcmEncryptor *self) {
     sz_py_wipe_bytes(&self->encryptor, sizeof(self->encryptor));
-    Py_TYPE(self)->tp_free((PyObject *)self);
+    sz_py_free_(self);
 }
 
 static PyObject *Aes256GcmEncryptor_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
     sz_unused_(args);
     sz_unused_(kwds);
-    Aes256GcmEncryptor *self = (Aes256GcmEncryptor *)type->tp_alloc(type, 0);
+    Aes256GcmEncryptor *self = (Aes256GcmEncryptor *)PyType_GenericAlloc(type, 0);
     if (!self) return NULL;
     sz_u8_t const placeholder_secret[STRINGZILLA_AES256_KEY_LENGTH] = {0};
     sz_u8_t const placeholder_nonce[STRINGZILLA_AES256_NONCE_LENGTH] = {0};
@@ -589,7 +589,7 @@ static PyObject *Aes256GcmEncryptor_encrypt(PyObject *self_obj, PyObject *arg) {
     PyObject *output_obj = PyBytes_FromStringAndSize(NULL, (Py_ssize_t)text.length);
     if (!output_obj) return NULL;
     sz_status_t const status = sz_aes256_gcm_encryptor_update_best(
-        &self->encryptor, text.start, text.length, (sz_ptr_t)PyBytes_AS_STRING(output_obj), self->capabilities, NULL);
+        &self->encryptor, text.start, text.length, (sz_ptr_t)PyBytes_AsString(output_obj), self->capabilities, NULL);
     if (status != sz_success_k) {
         Py_DECREF(output_obj);
         sz_py_raise_status(status, "encrypt()");
@@ -612,13 +612,13 @@ static PyObject *Aes256GcmEncryptor_digest(PyObject *self_obj, PyObject *noargs)
 
 static void Aes256GcmDecryptor_dealloc(Aes256GcmDecryptor *self) {
     sz_py_wipe_bytes(&self->decryptor, sizeof(self->decryptor));
-    Py_TYPE(self)->tp_free((PyObject *)self);
+    sz_py_free_(self);
 }
 
 static PyObject *Aes256GcmDecryptor_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
     sz_unused_(args);
     sz_unused_(kwds);
-    Aes256GcmDecryptor *self = (Aes256GcmDecryptor *)type->tp_alloc(type, 0);
+    Aes256GcmDecryptor *self = (Aes256GcmDecryptor *)PyType_GenericAlloc(type, 0);
     if (!self) return NULL;
     sz_u8_t const placeholder_secret[STRINGZILLA_AES256_KEY_LENGTH] = {0};
     sz_u8_t const placeholder_nonce[STRINGZILLA_AES256_NONCE_LENGTH] = {0};
@@ -678,7 +678,7 @@ static PyObject *Aes256GcmDecryptor_decrypt_unverified(PyObject *self_obj, PyObj
     PyObject *output_obj = PyBytes_FromStringAndSize(NULL, (Py_ssize_t)text.length);
     if (!output_obj) return NULL;
     sz_status_t const status = sz_aes256_gcm_decryptor_update_unverified_best(
-        &self->decryptor, text.start, text.length, (sz_ptr_t)PyBytes_AS_STRING(output_obj), self->capabilities, NULL);
+        &self->decryptor, text.start, text.length, (sz_ptr_t)PyBytes_AsString(output_obj), self->capabilities, NULL);
     if (status != sz_success_k) {
         Py_DECREF(output_obj);
         sz_py_raise_status(status, "decrypt_unverified()");
@@ -961,16 +961,19 @@ static PyMethodDef Aes256CtrKey_methods[] = {
     {NULL, NULL, 0, NULL},
 };
 
-PyTypeObject Aes256CtrKeyType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "stringzilla.Aes256CtrKey",
-    .tp_doc = doc_Aes256CtrKey,
-    .tp_basicsize = sizeof(Aes256CtrKey),
-    .tp_itemsize = 0,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_new = Aes256CtrKey_new,
-    .tp_init = (initproc)Aes256CtrKey_init,
-    .tp_dealloc = (destructor)Aes256CtrKey_dealloc,
-    .tp_methods = Aes256CtrKey_methods,
+PyTypeObject *Aes256CtrKeyType;
+
+static PyType_Slot Aes256CtrKeyType_slots[] = {
+    {Py_tp_doc, (void *)doc_Aes256CtrKey},         {Py_tp_new, (void *)Aes256CtrKey_new},
+    {Py_tp_init, (void *)Aes256CtrKey_init},       {Py_tp_dealloc, (void *)Aes256CtrKey_dealloc},
+    {Py_tp_methods, (void *)Aes256CtrKey_methods}, {0, NULL},
+};
+
+PyType_Spec Aes256CtrKeyType_spec = {
+    .name = "stringzilla.Aes256CtrKey",
+    .basicsize = sizeof(Aes256CtrKey),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE,
+    .slots = Aes256CtrKeyType_slots,
 };
 
 static PyMethodDef Aes256GcmKey_methods[] = {
@@ -979,16 +982,19 @@ static PyMethodDef Aes256GcmKey_methods[] = {
     {NULL, NULL, 0, NULL},
 };
 
-PyTypeObject Aes256GcmKeyType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "stringzilla.Aes256GcmKey",
-    .tp_doc = doc_Aes256GcmKey,
-    .tp_basicsize = sizeof(Aes256GcmKey),
-    .tp_itemsize = 0,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_new = Aes256GcmKey_new,
-    .tp_init = (initproc)Aes256GcmKey_init,
-    .tp_dealloc = (destructor)Aes256GcmKey_dealloc,
-    .tp_methods = Aes256GcmKey_methods,
+PyTypeObject *Aes256GcmKeyType;
+
+static PyType_Slot Aes256GcmKeyType_slots[] = {
+    {Py_tp_doc, (void *)doc_Aes256GcmKey},         {Py_tp_new, (void *)Aes256GcmKey_new},
+    {Py_tp_init, (void *)Aes256GcmKey_init},       {Py_tp_dealloc, (void *)Aes256GcmKey_dealloc},
+    {Py_tp_methods, (void *)Aes256GcmKey_methods}, {0, NULL},
+};
+
+PyType_Spec Aes256GcmKeyType_spec = {
+    .name = "stringzilla.Aes256GcmKey",
+    .basicsize = sizeof(Aes256GcmKey),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE,
+    .slots = Aes256GcmKeyType_slots,
 };
 
 static PyMethodDef Aes256GcmEncryptor_methods[] = {
@@ -998,16 +1004,19 @@ static PyMethodDef Aes256GcmEncryptor_methods[] = {
     {NULL, NULL, 0, NULL},
 };
 
-PyTypeObject Aes256GcmEncryptorType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "stringzilla.Aes256GcmEncryptor",
-    .tp_doc = doc_Aes256GcmEncryptor,
-    .tp_basicsize = sizeof(Aes256GcmEncryptor),
-    .tp_itemsize = 0,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_new = Aes256GcmEncryptor_new,
-    .tp_init = (initproc)Aes256GcmEncryptor_init,
-    .tp_dealloc = (destructor)Aes256GcmEncryptor_dealloc,
-    .tp_methods = Aes256GcmEncryptor_methods,
+PyTypeObject *Aes256GcmEncryptorType;
+
+static PyType_Slot Aes256GcmEncryptorType_slots[] = {
+    {Py_tp_doc, (void *)doc_Aes256GcmEncryptor},         {Py_tp_new, (void *)Aes256GcmEncryptor_new},
+    {Py_tp_init, (void *)Aes256GcmEncryptor_init},       {Py_tp_dealloc, (void *)Aes256GcmEncryptor_dealloc},
+    {Py_tp_methods, (void *)Aes256GcmEncryptor_methods}, {0, NULL},
+};
+
+PyType_Spec Aes256GcmEncryptorType_spec = {
+    .name = "stringzilla.Aes256GcmEncryptor",
+    .basicsize = sizeof(Aes256GcmEncryptor),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE,
+    .slots = Aes256GcmEncryptorType_slots,
 };
 
 static PyMethodDef Aes256GcmDecryptor_methods[] = {
@@ -1018,14 +1027,17 @@ static PyMethodDef Aes256GcmDecryptor_methods[] = {
     {NULL, NULL, 0, NULL},
 };
 
-PyTypeObject Aes256GcmDecryptorType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "stringzilla.Aes256GcmDecryptor",
-    .tp_doc = doc_Aes256GcmDecryptor,
-    .tp_basicsize = sizeof(Aes256GcmDecryptor),
-    .tp_itemsize = 0,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_new = Aes256GcmDecryptor_new,
-    .tp_init = (initproc)Aes256GcmDecryptor_init,
-    .tp_dealloc = (destructor)Aes256GcmDecryptor_dealloc,
-    .tp_methods = Aes256GcmDecryptor_methods,
+PyTypeObject *Aes256GcmDecryptorType;
+
+static PyType_Slot Aes256GcmDecryptorType_slots[] = {
+    {Py_tp_doc, (void *)doc_Aes256GcmDecryptor},         {Py_tp_new, (void *)Aes256GcmDecryptor_new},
+    {Py_tp_init, (void *)Aes256GcmDecryptor_init},       {Py_tp_dealloc, (void *)Aes256GcmDecryptor_dealloc},
+    {Py_tp_methods, (void *)Aes256GcmDecryptor_methods}, {0, NULL},
+};
+
+PyType_Spec Aes256GcmDecryptorType_spec = {
+    .name = "stringzilla.Aes256GcmDecryptor",
+    .basicsize = sizeof(Aes256GcmDecryptor),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE,
+    .slots = Aes256GcmDecryptorType_slots,
 };

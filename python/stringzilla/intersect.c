@@ -34,7 +34,7 @@ PyObject *Strings_intersect(Strings *self, PyObject *const *args, Py_ssize_t pos
         return NULL;
     }
     PyObject *other_obj = args[0];
-    if (!PyObject_TypeCheck(other_obj, &StringsType)) {
+    if (!PyObject_TypeCheck(other_obj, StringsType)) {
         PyErr_SetString(PyExc_TypeError, "intersect(): the other collection must be a Strings");
         return NULL;
     }
@@ -42,9 +42,9 @@ PyObject *Strings_intersect(Strings *self, PyObject *const *args, Py_ssize_t pos
 
     sz_u64_t seed = 0;
     PyObject *seed_obj = NULL, *capabilities_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t i = 0; i < args_names_count; ++i) {
-        PyObject *key = PyTuple_GET_ITEM(args_names_tuple, i);
+        PyObject *key = PyTuple_GetItem(args_names_tuple, i);
         PyObject *value = args[positional_args_count + i];
         if (PyUnicode_CompareWithASCIIString(key, "seed") == 0) { seed_obj = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "capabilities") == 0) { capabilities_object = value; }
@@ -110,8 +110,8 @@ PyObject *Strings_intersect(Strings *self, PyObject *const *args, Py_ssize_t pos
             Py_DECREF(second_tuple);
             return NULL;
         }
-        PyTuple_SET_ITEM(first_tuple, i, first_index);
-        PyTuple_SET_ITEM(second_tuple, i, second_index);
+        PyTuple_SetItem(first_tuple, i, first_index);
+        PyTuple_SetItem(second_tuple, i, second_index);
     }
     free(positions);
 

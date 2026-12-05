@@ -47,9 +47,9 @@ PyObject *Strings_argsort(Strings *self, PyObject *const *args, Py_ssize_t posit
     }
 
     PyObject *reverse_obj = NULL, *uncased_obj = NULL, *top_obj = NULL, *capabilities_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t i = 0; i < args_names_count; ++i) {
-        PyObject *key = PyTuple_GET_ITEM(args_names_tuple, i);
+        PyObject *key = PyTuple_GetItem(args_names_tuple, i);
         PyObject *value = args[positional_args_count + i];
         if (PyUnicode_CompareWithASCIIString(key, "reverse") == 0) { reverse_obj = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "uncased") == 0) { uncased_obj = value; }
@@ -153,7 +153,7 @@ PyObject *Strings_argsort(Strings *self, PyObject *const *args, Py_ssize_t posit
             Py_DECREF(tuple);
             return NULL;
         }
-        PyTuple_SET_ITEM(tuple, i, index);
+        PyTuple_SetItem(tuple, i, index);
     }
     free(order);
     return tuple;

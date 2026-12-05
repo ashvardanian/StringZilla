@@ -35,7 +35,7 @@ static PyObject *Sha256_bind_texts_(PyObject *texts, sz_strings_view_t *strings,
         return NULL;
     }
 
-    sz_size_t const count = (sz_size_t)PyTuple_GET_SIZE(snapshot);
+    sz_size_t const count = (sz_size_t)PyTuple_Size(snapshot);
     if (count > scratch_capacity) {
         Py_DECREF(snapshot);
         PyErr_Format(PyExc_ValueError, "Expected exactly one chunk per lane, got %zu for %zu lanes", count,
@@ -43,7 +43,7 @@ static PyObject *Sha256_bind_texts_(PyObject *texts, sz_strings_view_t *strings,
         return NULL;
     }
     for (sz_size_t index = 0; index != count; ++index)
-        if (!sz_py_export_string_like(PyTuple_GET_ITEM(snapshot, (Py_ssize_t)index), &scratch[index].start,
+        if (!sz_py_export_string_like(PyTuple_GetItem(snapshot, (Py_ssize_t)index), &scratch[index].start,
                                       &scratch[index].length)) {
             Py_DECREF(snapshot);
             wrap_current_exception("Every chunk must be string-like");
@@ -86,7 +86,7 @@ static PyObject *Sha256_digests_to_list_(sz_u8_t const *digests, sz_size_t diges
             Py_DECREF(result);
             return NULL;
         }
-        PyList_SET_ITEM(result, (Py_ssize_t)index, digest);
+        PyList_SetItem(result, (Py_ssize_t)index, digest);
     }
     return result;
 }
@@ -128,7 +128,7 @@ PyObject *String_like_hash(PyObject *self, PyObject *const *args, Py_ssize_t pos
     sz_u64_t seed = 0;
 
     // Check if this is a method call on a String instance
-    int const is_member = self != NULL && PyObject_TypeCheck(self, &StringType);
+    int const is_member = self != NULL && PyObject_TypeCheck(self, StringType);
 
     // Fast argument validation
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
@@ -229,9 +229,9 @@ PyObject *Strings_hashes(Strings *self, PyObject *const *args, Py_ssize_t positi
         return PyErr_Format(PyExc_TypeError, "hashes() takes at most 1 positional argument, got %zd",
                             positional_args_count);
     PyObject *seed_obj = positional_args_count ? args[0] : NULL, *out_obj = NULL, *capabilities_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, keyword_index);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         PyObject **slot = PyUnicode_CompareWithASCIIString(key, "seed") == 0           ? &seed_obj
                           : PyUnicode_CompareWithASCIIString(key, "out") == 0          ? &out_obj
                           : PyUnicode_CompareWithASCIIString(key, "capabilities") == 0 ? &capabilities_object
@@ -274,7 +274,7 @@ PyObject *Strings_hashes(Strings *self, PyObject *const *args, Py_ssize_t positi
     if (status != sz_success_k) sz_py_raise_status(status, "hashes()");
     for (sz_size_t i = 0; result && i != count; ++i) {
         PyObject *const hash = PyLong_FromUnsignedLongLong((unsigned long long)hashes[i]);
-        if (hash) PyTuple_SET_ITEM(result, (Py_ssize_t)i, hash);
+        if (hash) PyTuple_SetItem(result, (Py_ssize_t)i, hash);
         else Py_CLEAR(result);
     }
     PyMem_Free(hashes);
@@ -303,7 +303,7 @@ char const doc_hash_multiseed[] =                                               
 
 PyObject *String_like_hash_multiseed(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                      PyObject *args_names_tuple) {
-    int const is_member = self != NULL && PyObject_TypeCheck(self, &StringType);
+    int const is_member = self != NULL && PyObject_TypeCheck(self, StringType);
     PyObject *text_obj = is_member ? self : NULL;
     PyObject *seeds_obj = NULL;
     PyObject *out_obj = NULL;
@@ -316,9 +316,9 @@ PyObject *String_like_hash_multiseed(PyObject *self, PyObject *const *args, Py_s
     if (positional_args_count > seeds_slot + 1) out_obj = args[seeds_slot + 1];
 
     // Keyword arguments: `seeds`, `out`
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t i = 0; i < args_names_count; ++i) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, i);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, i);
         PyObject *const value = args[positional_args_count + i];
         if (PyUnicode_CompareWithASCIIString(key, "seeds") == 0 && !seeds_obj) seeds_obj = value;
         else if (PyUnicode_CompareWithASCIIString(key, "out") == 0 && !out_obj) out_obj = value;
@@ -405,7 +405,7 @@ PyObject *String_like_hash_multiseed(PyObject *self, PyObject *const *args, Py_s
                 PyBuffer_Release(&seeds_view);
                 return NULL;
             }
-            PyTuple_SET_ITEM(result, (Py_ssize_t)(offset + i), item);
+            PyTuple_SetItem(result, (Py_ssize_t)(offset + i), item);
         }
     }
     PyBuffer_Release(&seeds_view);
@@ -433,7 +433,7 @@ char const doc_fill_random[] =                                                  
 
 PyObject *String_like_fill_random(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                   PyObject *args_names_tuple) {
-    int is_member = self != NULL && PyObject_TypeCheck(self, &StringType);
+    int is_member = self != NULL && PyObject_TypeCheck(self, StringType);
     if (positional_args_count < !is_member || positional_args_count > !is_member + 3) {
         PyErr_SetString(PyExc_TypeError, "fill_random() expects 1 to 4 positional arguments");
         return NULL;
@@ -447,9 +447,9 @@ PyObject *String_like_fill_random(PyObject *self, PyObject *const *args, Py_ssiz
 
     // Optional keyword arguments
     if (args_names_tuple) {
-        Py_ssize_t kw_count = PyTuple_GET_SIZE(args_names_tuple);
+        Py_ssize_t kw_count = PyTuple_Size(args_names_tuple);
         for (Py_ssize_t i = 0; i < kw_count; ++i) {
-            PyObject *key = PyTuple_GET_ITEM(args_names_tuple, i);
+            PyObject *key = PyTuple_GetItem(args_names_tuple, i);
             PyObject *value = args[positional_args_count + i];
             if (PyUnicode_CompareWithASCIIString(key, "nonce") == 0 && !nonce_obj) nonce_obj = value;
             else if (PyUnicode_CompareWithASCIIString(key, "alphabet") == 0 && !alphabet_obj) alphabet_obj = value;
@@ -560,9 +560,9 @@ PyObject *module_random(PyObject *self, PyObject *const *args, Py_ssize_t positi
     PyObject *alphabet_obj = NULL, *capabilities_object = NULL;
 
     if (args_names_tuple) {
-        Py_ssize_t kw_count = PyTuple_GET_SIZE(args_names_tuple);
+        Py_ssize_t kw_count = PyTuple_Size(args_names_tuple);
         for (Py_ssize_t i = 0; i < kw_count; ++i) {
-            PyObject *key = PyTuple_GET_ITEM(args_names_tuple, i);
+            PyObject *key = PyTuple_GetItem(args_names_tuple, i);
             PyObject *value = args[positional_args_count + i];
             if (PyUnicode_CompareWithASCIIString(key, "nonce") == 0 && !nonce_obj) nonce_obj = value;
             else if (PyUnicode_CompareWithASCIIString(key, "alphabet") == 0 && !alphabet_obj) alphabet_obj = value;
@@ -604,7 +604,7 @@ PyObject *module_random(PyObject *self, PyObject *const *args, Py_ssize_t positi
         return NULL;
     }
     if (length > 0) {
-        sz_ptr_t buffer = (sz_ptr_t)PyBytes_AS_STRING(bytes_obj);
+        sz_ptr_t buffer = (sz_ptr_t)PyBytes_AsString(bytes_obj);
         sz_status_t const status = sz_fill_random_best(buffer, length, nonce, capabilities, NULL);
         if (status != sz_success_k) {
             Py_DECREF(bytes_obj);
@@ -629,7 +629,7 @@ PyObject *module_random(PyObject *self, PyObject *const *args, Py_ssize_t positi
 
     sz_align_(64) char look_up_table[256];
     for (int i = 0; i < 256; ++i) look_up_table[i] = alphabet.start[i % alphabet.length];
-    sz_ptr_t buf_ptr = (sz_ptr_t)PyBytes_AS_STRING(bytes_obj);
+    sz_ptr_t buf_ptr = (sz_ptr_t)PyBytes_AsString(bytes_obj);
     sz_status_t const status = sz_py_lookup(buf_ptr, buf_ptr, length, look_up_table, capabilities);
     if (status != sz_success_k) {
         Py_DECREF(bytes_obj);
@@ -658,15 +658,15 @@ char const doc_like_bytesum[] =                                                 
 PyObject *String_like_bytesum(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                               PyObject *args_names_tuple) {
     // Check minimum arguments
-    int is_member = self != NULL && PyObject_TypeCheck(self, &StringType);
+    int is_member = self != NULL && PyObject_TypeCheck(self, StringType);
     if (positional_args_count < !is_member || positional_args_count > !is_member + 1) {
         PyErr_SetString(PyExc_TypeError, "bytesum() expects exactly one positional argument");
         return NULL;
     }
     PyObject *capabilities_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t i = 0; i < args_names_count; ++i) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, i);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, i);
         if (PyUnicode_CompareWithASCIIString(key, "capabilities") != 0) {
             PyErr_Format(PyExc_TypeError, "unexpected keyword argument: %S", key);
             return NULL;
@@ -714,15 +714,15 @@ char const doc_like_sha256[] =                                                  
 PyObject *String_like_sha256(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                              PyObject *args_names_tuple) {
     // Check minimum arguments
-    int is_member = self != NULL && PyObject_TypeCheck(self, &StringType);
+    int is_member = self != NULL && PyObject_TypeCheck(self, StringType);
     if (positional_args_count < !is_member || positional_args_count > !is_member + 1) {
         PyErr_SetString(PyExc_TypeError, "sha256() expects exactly one positional argument");
         return NULL;
     }
     PyObject *capabilities_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t i = 0; i < args_names_count; ++i) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, i);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, i);
         if (PyUnicode_CompareWithASCIIString(key, "capabilities") != 0) {
             PyErr_Format(PyExc_TypeError, "unexpected keyword argument: %S", key);
             return NULL;
@@ -885,9 +885,9 @@ PyObject *hmac_sha256(PyObject *self, PyObject *const *args, Py_ssize_t position
     if (positional_args_count >= 2) message_obj = args[1];
     if (positional_args_count == 3) out_obj = args[2];
 
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t i = 0; i < args_names_count; ++i) {
-        PyObject *const name = PyTuple_GET_ITEM(args_names_tuple, i);
+        PyObject *const name = PyTuple_GetItem(args_names_tuple, i);
         PyObject *const value = args[positional_args_count + i];
         // Letting a duplicate silently win would pick a key the caller did not intend, so reject it.
         if (PyUnicode_CompareWithASCIIString(name, "key") == 0) {
@@ -1043,12 +1043,12 @@ typedef struct {
     sz_capability_t capabilities;
 } Hasher;
 
-static void Hasher_dealloc(Hasher *self) { Py_TYPE(self)->tp_free((PyObject *)self); }
+static void Hasher_dealloc(Hasher *self) { sz_py_free_(self); }
 
 static PyObject *Hasher_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
     sz_unused_(args);
     sz_unused_(kwds);
-    Hasher *self = (Hasher *)type->tp_alloc(type, 0);
+    Hasher *self = (Hasher *)PyType_GenericAlloc(type, 0);
     if (!self) return NULL;
     self->seed = 0;
     self->capabilities = sz_cap_cpus_k;
@@ -1068,7 +1068,7 @@ static int Hasher_init(Hasher *self, PyObject *args, PyObject *kwargs) {
         PyErr_SetString(PyExc_TypeError, "Hasher() takes at most 1 positional argument");
         return -1;
     }
-    PyObject *seed_obj = nargs == 1 ? PyTuple_GET_ITEM(args, 0) : NULL;
+    PyObject *seed_obj = nargs == 1 ? PyTuple_GetItem(args, 0) : NULL;
     PyObject *capabilities_object = NULL;
     // Keyword seed
     if (kwargs) {
@@ -1237,16 +1237,18 @@ static PyMethodDef Hasher_methods[] = {
     {NULL, NULL, 0, NULL},
 };
 
-PyTypeObject HasherType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "stringzilla.Hasher",
-    .tp_doc = doc_Hasher,
-    .tp_basicsize = sizeof(Hasher),
-    .tp_itemsize = 0,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_new = Hasher_new,
-    .tp_init = (initproc)Hasher_init,
-    .tp_dealloc = (destructor)Hasher_dealloc,
-    .tp_methods = Hasher_methods,
+PyTypeObject *HasherType;
+
+static PyType_Slot HasherType_slots[] = {
+    {Py_tp_doc, (void *)doc_Hasher},         {Py_tp_new, (void *)Hasher_new},         {Py_tp_init, (void *)Hasher_init},
+    {Py_tp_dealloc, (void *)Hasher_dealloc}, {Py_tp_methods, (void *)Hasher_methods}, {0, NULL},
+};
+
+PyType_Spec HasherType_spec = {
+    .name = "stringzilla.Hasher",
+    .basicsize = sizeof(Hasher),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE,
+    .slots = HasherType_slots,
 };
 
 typedef struct {
@@ -1255,11 +1257,11 @@ typedef struct {
     sz_capability_t capabilities;
 } Sha256;
 
-static void Sha256_dealloc(Sha256 *self) { Py_TYPE(self)->tp_free((PyObject *)self); }
+static void Sha256_dealloc(Sha256 *self) { sz_py_free_(self); }
 
 static PyObject *Sha256_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
     sz_unused_(args), sz_unused_(kwds);
-    Sha256 *self = (Sha256 *)type->tp_alloc(type, 0);
+    Sha256 *self = (Sha256 *)PyType_GenericAlloc(type, 0);
     if (!self) return NULL;
     self->capabilities = sz_cap_cpus_k;
     sz_status_t const status = sz_sha256_state_init_best(&self->state, self->capabilities, NULL);
@@ -1356,7 +1358,7 @@ static PyObject *Sha256_reset(PyObject *self_obj, PyObject *noargs) {
 static PyObject *Sha256_copy(PyObject *self_obj, PyObject *noargs) {
     sz_unused_(noargs);
     Sha256 *self = (Sha256 *)self_obj;
-    Sha256 *copy = (Sha256 *)Sha256_new(&Sha256Type, NULL, NULL);
+    Sha256 *copy = (Sha256 *)Sha256_new(Sha256Type, NULL, NULL);
     if (!copy) return NULL;
     copy->state = self->state;
     copy->capabilities = self->capabilities;
@@ -1445,16 +1447,48 @@ static PyMethodDef Sha256_methods[] = {
     {NULL, NULL, 0, NULL},
 };
 
-PyTypeObject Sha256Type = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "stringzilla.Sha256",
-    .tp_doc = doc_Sha256,
-    .tp_basicsize = sizeof(Sha256),
-    .tp_itemsize = 0,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_new = Sha256_new,
-    .tp_init = (initproc)Sha256_init,
-    .tp_dealloc = (destructor)Sha256_dealloc,
-    .tp_methods = Sha256_methods,
+PyTypeObject *Sha256Type;
+
+static PyObject *Sha256_digest_length(PyObject *self_or_type, void *closure) {
+    sz_unused_(self_or_type), sz_unused_(closure);
+    return PyLong_FromSize_t(STRINGZILLA_SHA256_DIGEST_LENGTH);
+}
+
+/** The digest width, on a hasher and on its class, so callers size an output matrix by it. */
+static PyGetSetDef Sha256_getset[] = {
+    {"digest_length", Sha256_digest_length, NULL, "Bytes in one SHA-256 digest.", NULL},
+    {NULL, NULL, NULL, NULL, NULL},
+};
+
+static PyType_Slot HasherMetaType_slots[] = {
+    {Py_tp_base, (void *)&PyType_Type},
+    {Py_tp_getset, (void *)Sha256_getset},
+    {0, NULL},
+};
+
+/** Holds the hashers' class attributes, as an immutable type takes none after creation. */
+PyTypeObject *HasherMetaType;
+PyType_Spec HasherMetaType_spec = {
+    .name = "stringzilla._HasherType",
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE,
+    .slots = HasherMetaType_slots,
+};
+
+static PyType_Slot Sha256Type_slots[] = {
+    {Py_tp_doc, (void *)doc_Sha256},
+    {Py_tp_new, (void *)Sha256_new},
+    {Py_tp_init, (void *)Sha256_init},
+    {Py_tp_dealloc, (void *)Sha256_dealloc},
+    {Py_tp_methods, (void *)Sha256_methods},
+    {Py_tp_getset, (void *)Sha256_getset},
+    {0, NULL},
+};
+
+PyType_Spec Sha256Type_spec = {
+    .name = "stringzilla.Sha256",
+    .basicsize = sizeof(Sha256),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE,
+    .slots = Sha256Type_slots,
 };
 
 typedef struct {
@@ -1479,12 +1513,12 @@ static sz_status_t Sha256s_restart_lanes_(Sha256s *self) {
 static void Sha256s_dealloc(Sha256s *self) {
     if (self->states) free(self->states);
     if (self->chunks) free(self->chunks);
-    Py_TYPE(self)->tp_free((PyObject *)self);
+    sz_py_free_(self);
 }
 
 static PyObject *Sha256s_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
     sz_unused_(args), sz_unused_(kwds);
-    Sha256s *self = (Sha256s *)type->tp_alloc(type, 0);
+    Sha256s *self = (Sha256s *)PyType_GenericAlloc(type, 0);
     if (!self) return NULL;
     self->states = NULL, self->chunks = NULL, self->lanes_count = 0;
     self->capabilities = sz_cap_cpus_k;
@@ -1509,7 +1543,7 @@ static int Sha256s_init(Sha256s *self, PyObject *args, PyObject *kwargs) {
             capabilities_object = value;
         }
     }
-    Py_ssize_t const lanes_count = PyNumber_AsSsize_t(PyTuple_GET_ITEM(args, 0), PyExc_OverflowError);
+    Py_ssize_t const lanes_count = PyNumber_AsSsize_t(PyTuple_GetItem(args, 0), PyExc_OverflowError);
     if (lanes_count == -1 && PyErr_Occurred()) return -1;
     if (lanes_count < 0) {
         PyErr_SetString(PyExc_ValueError, "The lane count must not be negative");
@@ -1575,9 +1609,9 @@ static PyObject *Sha256s_digest(PyObject *self_obj, PyObject *const *args, Py_ss
     }
     if (positional_args_count == 1) out_obj = args[0];
 
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t i = 0; i < args_names_count; ++i) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, i);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, i);
         PyObject *const value = args[positional_args_count + i];
         if (PyUnicode_CompareWithASCIIString(key, "out") == 0 && !out_obj) { out_obj = value; }
         else {
@@ -1656,7 +1690,7 @@ static PyObject *Sha256s_hexdigest(PyObject *self_obj, PyObject *noargs) {
             Py_DECREF(result);
             return NULL;
         }
-        PyList_SET_ITEM(result, (Py_ssize_t)lane_index, hex);
+        PyList_SetItem(result, (Py_ssize_t)lane_index, hex);
     }
     free(digests);
     return result;
@@ -1677,7 +1711,7 @@ static PyObject *Sha256s_reset(PyObject *self_obj, PyObject *noargs) {
 static PyObject *Sha256s_copy(PyObject *self_obj, PyObject *noargs) {
     sz_unused_(noargs);
     Sha256s *self = (Sha256s *)self_obj;
-    Sha256s *copy = (Sha256s *)Sha256s_new(&Sha256sType, NULL, NULL);
+    Sha256s *copy = (Sha256s *)Sha256s_new(Sha256sType, NULL, NULL);
     if (!copy) return NULL;
     copy->lanes_count = self->lanes_count;
     copy->capabilities = self->capabilities;
@@ -1702,7 +1736,7 @@ static PyObject *Sha256s_lane(PyObject *self_obj, Py_ssize_t lane_index) {
         PyErr_SetString(PyExc_IndexError, "Lane index out of range");
         return NULL;
     }
-    Sha256 *lane = (Sha256 *)Sha256_new(&Sha256Type, NULL, NULL);
+    Sha256 *lane = (Sha256 *)Sha256_new(Sha256Type, NULL, NULL);
     if (!lane) return NULL;
     lane->state = self->states[lane_index];
     lane->capabilities = self->capabilities;
@@ -1721,8 +1755,10 @@ static int Sha256s_set_lane(PyObject *self_obj, Py_ssize_t lane_index, PyObject 
         PyErr_SetString(PyExc_TypeError, "Lanes cannot be deleted, only replaced");
         return -1;
     }
-    if (!PyObject_TypeCheck(lane_obj, &Sha256Type)) {
-        PyErr_Format(PyExc_TypeError, "Expected a Sha256, got %s", Py_TYPE(lane_obj)->tp_name);
+    if (!PyObject_TypeCheck(lane_obj, Sha256Type)) {
+        PyObject *type_name = sz_py_type_name_(Py_TYPE(lane_obj));
+        PyErr_Format(PyExc_TypeError, "Expected a Sha256, got %V", type_name, "?");
+        Py_XDECREF(type_name);
         return -1;
     }
 
@@ -1817,21 +1853,19 @@ static PyMethodDef Sha256s_methods[] = {
     {NULL, NULL, 0, NULL},
 };
 
-static PySequenceMethods Sha256s_as_sequence = {
-    .sq_length = Sha256s_length,
-    .sq_item = Sha256s_lane,
-    .sq_ass_item = Sha256s_set_lane,
+PyTypeObject *Sha256sType;
+
+static PyType_Slot Sha256sType_slots[] = {
+    {Py_tp_doc, (void *)doc_Sha256s},           {Py_tp_new, (void *)Sha256s_new},
+    {Py_tp_init, (void *)Sha256s_init},         {Py_tp_dealloc, (void *)Sha256s_dealloc},
+    {Py_tp_methods, (void *)Sha256s_methods},   {Py_tp_getset, (void *)Sha256_getset},
+    {Py_sq_length, (void *)Sha256s_length},     {Py_sq_item, (void *)Sha256s_lane},
+    {Py_sq_ass_item, (void *)Sha256s_set_lane}, {0, NULL},
 };
 
-PyTypeObject Sha256sType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "stringzilla.Sha256s",
-    .tp_doc = doc_Sha256s,
-    .tp_basicsize = sizeof(Sha256s),
-    .tp_itemsize = 0,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_new = Sha256s_new,
-    .tp_init = (initproc)Sha256s_init,
-    .tp_dealloc = (destructor)Sha256s_dealloc,
-    .tp_methods = Sha256s_methods,
-    .tp_as_sequence = &Sha256s_as_sequence,
+PyType_Spec Sha256sType_spec = {
+    .name = "stringzilla.Sha256s",
+    .basicsize = sizeof(Sha256s),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE,
+    .slots = Sha256sType_slots,
 };

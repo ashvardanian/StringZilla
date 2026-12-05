@@ -73,7 +73,7 @@ int sz_py_export_capabilities(PyObject *capabilities_object, sz_capability_t *ca
 static PyObject *capability_from_mask_(sz_capability_t capabilities) {
     PyObject *bits = PyLong_FromUnsignedLongLong((unsigned long long)capabilities);
     if (!bits) return NULL;
-    PyObject *capability = PyObject_CallOneArg(capability_type, bits);
+    PyObject *capability = PyObject_CallFunctionObjArgs(capability_type, bits, NULL);
     Py_DECREF(bits);
     return capability;
 }
@@ -386,9 +386,9 @@ static PyObject *module_synchronize(PyObject *unused_module, PyObject *const *ar
     }
     PyObject *capabilities_object = positional_args_count > 0 ? args[0] : NULL;
     PyObject *stream_object = positional_args_count > 1 ? args[1] : NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, keyword_index);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         PyObject **slot = PyUnicode_CompareWithASCIIString(key, "capabilities") == 0 ? &capabilities_object
                           : PyUnicode_CompareWithASCIIString(key, "stream") == 0     ? &stream_object
                                                                                      : NULL;
@@ -428,16 +428,12 @@ typedef struct {
 static void UnifiedBuffer_dealloc(UnifiedBuffer *self) {
     // A null stream, as `Strings` frees its copies, since the block's own stream may be gone.
     if (self->data) self->allocator.free(self->data, self->length, self->allocator.handle, NULL);
-    Py_TYPE(self)->tp_free((PyObject *)self);
+    sz_py_free_(self);
 }
 
 static int UnifiedBuffer_getbuffer(UnifiedBuffer *self, Py_buffer *view, int flags) {
     return PyBuffer_FillInfo(view, (PyObject *)self, self->data, (Py_ssize_t)self->length, 0, flags);
 }
-
-static PyBufferProcs UnifiedBuffer_as_buffer = {
-    .bf_getbuffer = (getbufferproc)UnifiedBuffer_getbuffer,
-};
 
 static char const doc_UnifiedBuffer[] =                                                             //
     "Writable bytes in the unified memory of one capability group, which only `copy` makes.\n\n"    //
@@ -448,14 +444,20 @@ static char const doc_UnifiedBuffer[] =                                         
     "    >>> memoryview(distances).cast('Q', (1, 2)).tolist()\n"                                    //
     "    [[0, 0]]";
 
-static PyTypeObject UnifiedBufferType = {
-    PyVarObject_HEAD_INIT(NULL, 0) //
-        .tp_name = "stringzilla.UnifiedBuffer",
-    .tp_doc = doc_UnifiedBuffer,
-    .tp_basicsize = sizeof(UnifiedBuffer),
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_dealloc = (destructor)UnifiedBuffer_dealloc,
-    .tp_as_buffer = &UnifiedBuffer_as_buffer,
+static PyTypeObject *UnifiedBufferType;
+
+static PyType_Slot UnifiedBufferType_slots[] = {
+    {Py_tp_doc, (void *)doc_UnifiedBuffer},
+    {Py_tp_dealloc, (void *)UnifiedBuffer_dealloc},
+    {Py_bf_getbuffer, (void *)UnifiedBuffer_getbuffer},
+    {0, NULL},
+};
+
+static PyType_Spec UnifiedBufferType_spec = {
+    .name = "stringzilla.UnifiedBuffer",
+    .basicsize = sizeof(UnifiedBuffer),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
+    .slots = UnifiedBufferType_slots,
 };
 
 static char const doc_copy[] =                                                                         //
@@ -488,9 +490,9 @@ static PyObject *module_copy(PyObject *unused_module, PyObject *const *args, Py_
     PyObject *buffer_object = positional_args_count > 0 ? args[0] : NULL;
     PyObject *capabilities_object = positional_args_count > 1 ? args[1] : NULL;
     PyObject *stream_object = positional_args_count > 2 ? args[2] : NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, keyword_index);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         PyObject **slot = PyUnicode_CompareWithASCIIString(key, "buffer") == 0         ? &buffer_object
                           : PyUnicode_CompareWithASCIIString(key, "capabilities") == 0 ? &capabilities_object
                           : PyUnicode_CompareWithASCIIString(key, "stream") == 0       ? &stream_object
@@ -511,7 +513,7 @@ static PyObject *module_copy(PyObject *unused_module, PyObject *const *args, Py_
 
     Py_buffer source;
     if (PyObject_GetBuffer(buffer_object, &source, PyBUF_FULL_RO) != 0) return NULL;
-    UnifiedBuffer *result = PyObject_New(UnifiedBuffer, &UnifiedBufferType);
+    UnifiedBuffer *result = PyObject_New(UnifiedBuffer, UnifiedBufferType);
     if (!result) {
         PyBuffer_Release(&source);
         return NULL;
@@ -544,7 +546,7 @@ static PyObject *capability_type_new_(void) {
         sz_capability_t const flag = (sz_capability_t)1 << bit;
         char name[STRINGZILLA_CAPABILITIES_NAME_CAPACITY];
         if ((flag & sz_cap_gpus_k) || !sz_capabilities_name(flag, name, sizeof(name))) continue;
-        for (char *letter = name; *letter; ++letter) *letter = (char)Py_TOUPPER(*letter);
+        for (char *letter = name; *letter; ++letter) *letter = (char)toupper((unsigned char)*letter);
         PyObject *value = PyLong_FromUnsignedLongLong(flag);
         if (!value || PyDict_SetItemString(members, name, value) < 0) Py_CLEAR(members);
         Py_XDECREF(value);
@@ -618,7 +620,9 @@ void sz_py_raise_status(sz_status_t status, char const *context) {
 
 int sz_py_export_strings(PyObject *object, char const *name, sz_strings_view_t *strings) {
     if (sz_py_export_strings_as_view(object, strings)) return 0;
-    PyErr_Format(PyExc_TypeError, "%s must be a stringzilla.Strings, got %s", name, Py_TYPE(object)->tp_name);
+    PyObject *type_name = sz_py_type_name_(Py_TYPE(object));
+    PyErr_Format(PyExc_TypeError, "%s must be a stringzilla.Strings, got %V", name, type_name, "?");
+    Py_XDECREF(type_name);
     return -1;
 }
 
@@ -816,52 +820,62 @@ PyModuleDef stringzilla_module = {
 };
 
 /**
- *  @brief Every type the module readies, and the name it is exported under.
+ *  @brief Every type the module creates, its spec, its metatype if any, and its exported name.
  *
- *  A @c NULL name means the type is readied but not exported: the UTF-8 iterators are returned by
- *  methods and never constructed by name, so they need @c tp_dict filled but no module attribute.
+ *  A @c NULL name means the type is created but not exported: the UTF-8 iterators are returned by
+ *  methods and never constructed by name, so they need a type but no module attribute.
  */
 static struct {
     char const *name;
-    PyTypeObject *type;
+    PyTypeObject **type;
+    PyType_Spec *spec;
+    PyTypeObject **metatype;
 } const stringzilla_types[] = {
-    {"String", &StringType},
-    {"File", &FileType},
-    {"Strings", &StringsType},
-    {"UnifiedBuffer", &UnifiedBufferType},
-    {"FindSplits", &FindSplitsType},
-    {"Utf8SplitNewlines", &Utf8SplitNewlinesType},
-    {"Utf8Newlines", &Utf8NewlinesType},
-    {"Utf8SplitWhitespaces", &Utf8SplitWhitespacesType},
-    {"Utf8Whitespaces", &Utf8WhitespacesType},
-    {"Utf8SplitDelimiters", &Utf8SplitDelimitersType},
-    {"Utf8Delimiters", &Utf8DelimitersType},
-    {"Utf8Wordbreaks", &Utf8WordbreaksType},
-    {NULL, &Utf8CodepointsType},
-    {NULL, &Utf8GraphemesType},
-    {NULL, &Utf8SentencesType},
-    {NULL, &Utf8LinebreaksType},
-    {NULL, &Utf8UncasedMatchesType},
-    {"Hasher", &HasherType},
-    {"Sha256", &Sha256Type},
-    {"Sha256s", &Sha256sType},
-    {"Aes256CtrKey", &Aes256CtrKeyType},
-    {"Aes256GcmKey", &Aes256GcmKeyType},
-    {"Aes256GcmEncryptor", &Aes256GcmEncryptorType},
-    {"Aes256GcmDecryptor", &Aes256GcmDecryptorType},
-    {"LevenshteinEngine", &LevenshteinEngineType},
-    {"NgramsEngine", &NgramsEngineType},
-    {"SubstringsEngine", &SubstringsEngineType},
-    {"RegexEngine", &RegexEngineType},
-    {"SubdocumentsEngine", &SubdocumentsEngineType},
+    {NULL, &HasherMetaType, &HasherMetaType_spec},
+    {"String", &StringType, &StringType_spec},
+    {"File", &FileType, &FileType_spec},
+    {"Strings", &StringsType, &StringsType_spec},
+    {"UnifiedBuffer", &UnifiedBufferType, &UnifiedBufferType_spec},
+    {"FindSplits", &FindSplitsType, &FindSplitsType_spec},
+    {"Utf8SplitNewlines", &Utf8SplitNewlinesType, &Utf8SplitNewlinesType_spec},
+    {"Utf8Newlines", &Utf8NewlinesType, &Utf8NewlinesType_spec},
+    {"Utf8SplitWhitespaces", &Utf8SplitWhitespacesType, &Utf8SplitWhitespacesType_spec},
+    {"Utf8Whitespaces", &Utf8WhitespacesType, &Utf8WhitespacesType_spec},
+    {"Utf8SplitDelimiters", &Utf8SplitDelimitersType, &Utf8SplitDelimitersType_spec},
+    {"Utf8Delimiters", &Utf8DelimitersType, &Utf8DelimitersType_spec},
+    {"Utf8Wordbreaks", &Utf8WordbreaksType, &Utf8WordbreaksType_spec},
+    {NULL, &Utf8CodepointsType, &Utf8CodepointsType_spec},
+    {NULL, &Utf8GraphemesType, &Utf8GraphemesType_spec},
+    {NULL, &Utf8SentencesType, &Utf8SentencesType_spec},
+    {NULL, &Utf8LinebreaksType, &Utf8LinebreaksType_spec},
+    {NULL, &Utf8UncasedMatchesType, &Utf8UncasedMatchesType_spec},
+    {"Hasher", &HasherType, &HasherType_spec},
+    {"Sha256", &Sha256Type, &Sha256Type_spec, &HasherMetaType},
+    {"Sha256s", &Sha256sType, &Sha256sType_spec, &HasherMetaType},
+    {"Aes256CtrKey", &Aes256CtrKeyType, &Aes256CtrKeyType_spec},
+    {"Aes256GcmKey", &Aes256GcmKeyType, &Aes256GcmKeyType_spec},
+    {"Aes256GcmEncryptor", &Aes256GcmEncryptorType, &Aes256GcmEncryptorType_spec},
+    {"Aes256GcmDecryptor", &Aes256GcmDecryptorType, &Aes256GcmDecryptorType_spec},
+    {"LevenshteinEngine", &LevenshteinEngineType, &LevenshteinEngineType_spec},
+    {"NgramsEngine", &NgramsEngineType, &NgramsEngineType_spec},
+    {"SubstringsEngine", &SubstringsEngineType, &SubstringsEngineType_spec},
+    {"RegexEngine", &RegexEngineType, &RegexEngineType_spec},
+    {"SubdocumentsEngine", &SubdocumentsEngineType, &SubdocumentsEngineType_spec},
 };
 
 PyMODINIT_FUNC PyInit_stringzilla(void) {
     PyObject *m;
     sz_size_t const types_count = sizeof(stringzilla_types) / sizeof(stringzilla_types[0]);
 
-    for (sz_size_t type_index = 0; type_index != types_count; ++type_index)
-        if (PyType_Ready(stringzilla_types[type_index].type) < 0) return NULL;
+    // Created once per process, so instances made before a re-import still pass its type checks
+    for (sz_size_t type_index = 0; type_index != types_count; ++type_index) {
+        PyTypeObject **const type = stringzilla_types[type_index].type;
+        PyTypeObject **const metatype = stringzilla_types[type_index].metatype;
+        if (!*type)
+            *type = (PyTypeObject *)PyType_FromMetaclass(metatype ? *metatype : NULL, NULL,
+                                                         stringzilla_types[type_index].spec, NULL);
+        if (!*type) return NULL;
+    }
 
     m = PyModule_Create(&stringzilla_module);
     if (m == NULL) return NULL;
@@ -878,17 +892,6 @@ PyMODINIT_FUNC PyInit_stringzilla(void) {
         PyModule_AddStringConstant(m, "__version__", version_str);
     }
 
-    // Publish the digest width on both hasher types, so callers can size an output matrix without
-    // hardcoding it. A class attribute rather than a property, as it describes the algorithm.
-    {
-        PyObject *digest_length = PyLong_FromSize_t(STRINGZILLA_SHA256_DIGEST_LENGTH);
-        if (!digest_length) goto failed;
-        int const published = PyDict_SetItemString(Sha256Type.tp_dict, "digest_length", digest_length) |
-                              PyDict_SetItemString(Sha256sType.tp_dict, "digest_length", digest_length);
-        Py_DECREF(digest_length);
-        if (published < 0) goto failed;
-    }
-
     capability_type = capability_type_new_();
     if (!capability_type) goto failed;
     Py_INCREF(capability_type);
@@ -900,7 +903,7 @@ PyMODINIT_FUNC PyInit_stringzilla(void) {
     for (sz_size_t type_index = 0; type_index != types_count; ++type_index) {
         char const *const name = stringzilla_types[type_index].name;
         if (!name) continue;
-        PyTypeObject *const type = stringzilla_types[type_index].type;
+        PyTypeObject *const type = *stringzilla_types[type_index].type;
         Py_INCREF(type);
         // Only a successful `PyModule_AddObject` steals the reference, so undo just this one and let the
         // dying module release the types it already owns.

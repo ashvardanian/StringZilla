@@ -31,7 +31,7 @@ static sz_size_t *parse_window_widths_(PyObject *widths_object, sz_size_t *count
         PyErr_SetString(PyExc_TypeError, "widths must be a sequence of integers");
         return NULL;
     }
-    Py_ssize_t const widths_count = PyTuple_GET_SIZE(widths_tuple);
+    Py_ssize_t const widths_count = PyTuple_Size(widths_tuple);
     sz_size_t *const widths = (sz_size_t *)malloc((widths_count ? (sz_size_t)widths_count : 1) * sizeof(sz_size_t));
     if (!widths) {
         Py_DECREF(widths_tuple);
@@ -39,7 +39,7 @@ static sz_size_t *parse_window_widths_(PyObject *widths_object, sz_size_t *count
         return NULL;
     }
     for (Py_ssize_t width_index = 0; width_index < widths_count; ++width_index) {
-        PyObject *const item = PyTuple_GET_ITEM(widths_tuple, width_index);
+        PyObject *const item = PyTuple_GetItem(widths_tuple, width_index);
         if (!PyLong_Check(item)) {
             Py_DECREF(widths_tuple);
             free(widths);
@@ -61,17 +61,17 @@ static sz_size_t *parse_window_widths_(PyObject *widths_object, sz_size_t *count
 static void NgramsEngine_dealloc(NgramsEngine *self) {
     sz_ngrams_engine_free(&self->engine, STRINGZILLA_NULL);
     sz_py_mutex_close_(&self->mutex);
-    Py_TYPE(self)->tp_free((PyObject *)self);
+    sz_py_free_(self);
 }
 
 static int NgramsEngine_init(NgramsEngine *self, PyObject *args, PyObject *kwargs) {
-    Py_ssize_t const positional_count = args ? PyTuple_GET_SIZE(args) : 0;
+    Py_ssize_t const positional_count = args ? PyTuple_Size(args) : 0;
     if (positional_count < 1 || positional_count > 2) {
         PyErr_Format(PyExc_TypeError, "NgramsEngine() takes 1 to 2 positional arguments, got %zd", positional_count);
         return -1;
     }
-    PyObject *const queries_object = PyTuple_GET_ITEM(args, 0);
-    PyObject *widths_object = positional_count > 1 ? PyTuple_GET_ITEM(args, 1) : NULL;
+    PyObject *const queries_object = PyTuple_GetItem(args, 0);
+    PyObject *widths_object = positional_count > 1 ? PyTuple_GetItem(args, 1) : NULL;
     PyObject *candidates_budget_object = NULL, *capabilities_object = NULL, *stream_object = NULL;
     if (kwargs) {
         Py_ssize_t keyword_cursor = 0;
@@ -173,9 +173,9 @@ static PyObject *NgramsEngine_overlaps(NgramsEngine *self, PyObject *const *args
     PyObject *out_object = positional_args_count > 1 ? args[1] : NULL;
     PyObject *radius_object = NULL;
     PyObject *stream_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, keyword_index);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         PyObject *const value = args[positional_args_count + keyword_index];
         if (PyUnicode_CompareWithASCIIString(key, "out") == 0) {
             if (out_object) {
@@ -285,9 +285,9 @@ static PyObject *NgramsEngine_sketches(NgramsEngine *self, PyObject *const *args
     PyObject *const texts_object = args[0];
     PyObject *out_object = positional_args_count > 1 ? args[1] : NULL;
     PyObject *stream_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_GET_SIZE(args_names_tuple) : 0;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
-        PyObject *const key = PyTuple_GET_ITEM(args_names_tuple, keyword_index);
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         PyObject *const value = args[positional_args_count + keyword_index];
         if (PyUnicode_CompareWithASCIIString(key, "out") == 0) {
             if (out_object) {
@@ -386,16 +386,19 @@ static PyMethodDef NgramsEngine_methods[] = {
     {NULL, NULL, 0, NULL},
 };
 
-PyTypeObject NgramsEngineType = {
-    PyVarObject_HEAD_INIT(NULL, 0).tp_name = "stringzilla.NgramsEngine",
-    .tp_doc = doc_NgramsEngine,
-    .tp_basicsize = sizeof(NgramsEngine),
-    .tp_itemsize = 0,
-    .tp_flags = Py_TPFLAGS_DEFAULT,
-    .tp_new = PyType_GenericNew,
-    .tp_init = (initproc)NgramsEngine_init,
-    .tp_dealloc = (destructor)NgramsEngine_dealloc,
-    .tp_methods = NgramsEngine_methods,
+PyTypeObject *NgramsEngineType;
+
+static PyType_Slot NgramsEngineType_slots[] = {
+    {Py_tp_doc, (void *)doc_NgramsEngine},         {Py_tp_new, (void *)PyType_GenericNew},
+    {Py_tp_init, (void *)NgramsEngine_init},       {Py_tp_dealloc, (void *)NgramsEngine_dealloc},
+    {Py_tp_methods, (void *)NgramsEngine_methods}, {0, NULL},
+};
+
+PyType_Spec NgramsEngineType_spec = {
+    .name = "stringzilla.NgramsEngine",
+    .basicsize = sizeof(NgramsEngine),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE,
+    .slots = NgramsEngineType_slots,
 };
 
 #pragma endregion Type Registration
