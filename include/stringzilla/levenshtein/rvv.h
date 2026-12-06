@@ -320,9 +320,10 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_rvv(sz_levenshtein_engine
                                                            sz_stream_t stream) {
     return sz_levenshtein_engine_init_cpu_(engine, queries, symbol, sz_cap_rvv_k, allocator, stream);
 }
-#endif // STRINGZILLA_FAMILY_LEVENSHTEIN
 
-/** Scores every candidate of a round against @p engine 's query @p index on RVV. */
+/** Scores the round against @p engine 's query @p index on RVV.
+ *  The query's alphabet selects the transpose and class width before
+ *  the sweep compares it with the candidates. */
 STRINGZILLA_INLINE void sz_levenshtein_run_rvv_(sz_levenshtein_engine_t const *engine, sz_size_t index,
                                                 sz_strings_view_t const *scored, sz_size_t const *symbol_counts,
                                                 sz_size_t const *order, sz_size_t bound, sz_size_t lanes,
@@ -344,7 +345,6 @@ STRINGZILLA_INLINE void sz_levenshtein_run_rvv_(sz_levenshtein_engine_t const *e
                                             distances);
 }
 
-#if STRINGZILLA_FAMILY_LEVENSHTEIN
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_rvv(sz_levenshtein_engine_t *engine,
                                                          sz_strings_view_t const *candidates,
                                                          sz_size_t const *symbol_counts, sz_size_t const *order,

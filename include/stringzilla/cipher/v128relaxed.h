@@ -237,8 +237,10 @@ STRINGZILLA_API sz_status_t sz_aes256_ctr_xor_v128relaxed(sz_aes256_key_t const 
     // A start that is not block aligned generates its first block whole and discards the leading bytes.
     if (within_block != 0 && length != 0) {
         sz_u128_vec_t keystream_vec;
+
         keystream_vec.v128 = sz_aes256_block_encrypt_v128relaxed_(
             key, sz_aes256_counter_block_v128_(counter_base_u8x16, block_index));
+
         for (; within_block != STRINGZILLA_AES_BLOCK_LENGTH && produced != length; ++within_block, ++produced)
             output_bytes[produced] = (sz_u8_t)(input_bytes[produced] ^ keystream_vec.u8s[within_block]);
         ++block_index;
@@ -260,13 +262,11 @@ STRINGZILLA_API sz_status_t sz_aes256_ctr_xor_v128relaxed(sz_aes256_key_t const 
     }
     return sz_success_k;
 }
-#endif // STRINGZILLA_FAMILY_CIPHER
 
 #pragma endregion Counter Mode
 
 #pragma region Galois Hashing
 
-#if STRINGZILLA_FAMILY_CIPHER
 STRINGZILLA_API sz_status_t sz_aes256_gcm_key_init_v128relaxed(sz_aes256_gcm_key_t *key,
                                                                sz_u8_t const secret[sz_at_least_(32)],
                                                                sz_stream_t stream) {

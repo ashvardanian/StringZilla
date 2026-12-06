@@ -264,9 +264,10 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_neon(sz_ngrams_engine_t *engin
     engine->capability = sz_cap_neon_k;
     return sz_success_k;
 }
-#endif // STRINGZILLA_FAMILY_NGRAMS
 
-/** Hashes the candidates of @p round, four chains at a time, and scores each as @p round says. */
+/** Hashes the candidates of @p round four at a time.
+ *  The prepared round selects the N-gram widths and which overlap counts
+ *  to accumulate from each candidate's hashes. */
 STRINGZILLA_INLINE void sz_ngrams_round_neon_(sz_ngrams_engine_t *engine, sz_strings_view_t const *candidates,
                                               sz_size_t longest_candidate, sz_ngrams_round_t const *round) {
     sz_size_t const step = sz_ngrams_f64x2_positions_per_step_neon_k;
@@ -320,7 +321,6 @@ STRINGZILLA_INLINE void sz_ngrams_round_neon_(sz_ngrams_engine_t *engine, sz_str
     }
 }
 
-#if STRINGZILLA_FAMILY_NGRAMS
 STRINGZILLA_API sz_status_t sz_ngrams_overlaps_neon(sz_ngrams_engine_t *engine, sz_strings_view_t const *candidates,
                                                     sz_f32_t radius, sz_f32_t *shares, sz_size_t shares_query_stride,
                                                     sz_size_t shares_candidate_stride, sz_stream_t stream) {
@@ -334,10 +334,11 @@ STRINGZILLA_API sz_status_t sz_ngrams_overlaps_neon(sz_ngrams_engine_t *engine, 
     sz_ngrams_round_neon_(engine, candidates, longest_candidate, &round);
     return sz_success_k;
 }
-#endif // STRINGZILLA_FAMILY_NGRAMS
 
-/** Counts what @ref sz_ngrams_overlaps_neon shares: each query's distinct N-grams each candidate
- *  holds, at every width, @p counts_query_stride and @p counts_candidate_stride bytes apart. */
+/** Counts the overlaps that @ref sz_ngrams_overlaps_neon shares.
+ *  Each pair counts distinct N-grams independently at every width.
+ *  The query stride @p counts_query_stride is measured in bytes.
+ *  The candidate stride @p counts_candidate_stride is also measured in bytes. */
 STRINGZILLA_INLINE sz_status_t sz_ngrams_overlap_counts_neon_(sz_ngrams_engine_t *engine,
                                                               sz_strings_view_t const *candidates, sz_f32_t radius,
                                                               sz_u32_t *counts, sz_size_t counts_query_stride,
@@ -352,7 +353,6 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_overlap_counts_neon_(sz_ngrams_engine_t
     return sz_success_k;
 }
 
-#if STRINGZILLA_FAMILY_NGRAMS
 STRINGZILLA_API sz_status_t sz_ngrams_sketch_neon(sz_cptr_t text, sz_size_t length, sz_size_t const *widths,
                                                   sz_size_t widths_count, sz_u32_t *ranks, sz_size_t slots,
                                                   sz_u8_t *sketch) {

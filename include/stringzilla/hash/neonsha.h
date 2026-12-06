@@ -268,7 +268,6 @@ STRINGZILLA_API sz_status_t sz_sha256_state_update_neonsha(sz_sha256_state_t *st
     vst1q_u32(&state->hash[4], vld1q_u32(&hash[4]));
     return sz_success_k;
 }
-#endif // STRINGZILLA_FAMILY_HASH
 
 STRINGZILLA_INLINE void sz_sha256_state_digest_neonsha_(
     sz_sha256_state_t const *state, sz_u8_t digest[sz_at_least_(STRINGZILLA_SHA256_DIGEST_LENGTH)]) {
@@ -296,8 +295,10 @@ STRINGZILLA_INLINE void sz_sha256_state_digest_neonsha_(
     sz_size_t remaining = 56 - local_state.block_length;
     sz_size_t vec_bytes = (remaining / 16) * 16;
     uint8x16_t zeros_u8x16 = vdupq_n_u8(0);
+
     for (sz_size_t byte_index = 0; byte_index < vec_bytes; byte_index += 16)
         vst1q_u8(&local_state.block[local_state.block_length + byte_index], zeros_u8x16);
+
     for (sz_size_t byte_index = vec_bytes; byte_index < remaining; ++byte_index)
         local_state.block[local_state.block_length + byte_index] = 0;
     local_state.block_length = 56;
@@ -325,15 +326,14 @@ STRINGZILLA_INLINE void sz_sha256_state_digest_neonsha_(
     }
 }
 
-#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_sha256_state_digest_neonsha(
     sz_sha256_state_t const *state, sz_u8_t digest[sz_at_least_(STRINGZILLA_SHA256_DIGEST_LENGTH)],
     sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     sz_sha256_state_digest_neonsha_(state, digest);
+
     return sz_success_k;
 }
-#endif // STRINGZILLA_FAMILY_HASH
 
 /** Runs four SHA-256 rounds of one lane over the next four schedule words. */
 STRINGZILLA_INLINE void sz_sha256_quad_round_neonsha_(uint32x4_t *abcd_u32x4, uint32x4_t *efgh_u32x4,
@@ -496,6 +496,7 @@ STRINGZILLA_INLINE void sz_sha256_multistate_blocks_neonsha_(sz_sha256_state_t *
     if (buffered_bitmask == 0 && largest_blocks_count == 0) return;
 
     if (buffered_bitmask) sz_sha256_compress_x4_neonsha_(hashes_u32x4, sources, buffered_bitmask);
+
     for (sz_size_t lane_index = 0; lane_index != 4; ++lane_index)
         if (blocks_left[lane_index] != 0) sources[lane_index] = cursors[lane_index];
 
@@ -517,7 +518,6 @@ STRINGZILLA_INLINE void sz_sha256_multistate_blocks_neonsha_(sz_sha256_state_t *
     }
 }
 
-#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_sha256_multistate_update_neonsha(sz_sha256_state_t *states,
                                                                 sz_strings_view_t const *texts, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);

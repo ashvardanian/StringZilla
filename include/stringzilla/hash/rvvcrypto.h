@@ -646,9 +646,9 @@ STRINGZILLA_API sz_status_t sz_sha256_state_update_rvvcrypto(sz_sha256_state_t *
                                                              sz_size_t length, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     sz_sha256_state_update_rvvcrypto_(state_ptr, text, length);
+
     return sz_success_k;
 }
-#endif // STRINGZILLA_FAMILY_HASH
 
 STRINGZILLA_INLINE void sz_sha256_state_digest_rvvcrypto_(
     sz_sha256_state_t const *state_ptr, sz_u8_t digest[sz_at_least_(STRINGZILLA_SHA256_DIGEST_LENGTH)]) {
@@ -669,6 +669,7 @@ STRINGZILLA_INLINE void sz_sha256_state_digest_rvvcrypto_(
 
     // Pad with zeros until we have 56 bytes
     sz_size_t remaining = 56 - state.block_length;
+
     for (sz_size_t byte_index = 0; byte_index < remaining; ++byte_index)
         state.block[state.block_length + byte_index] = 0;
     state.block_length = 56;
@@ -696,7 +697,6 @@ STRINGZILLA_INLINE void sz_sha256_state_digest_rvvcrypto_(
     }
 }
 
-#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_sha256_state_digest_rvvcrypto(
     sz_sha256_state_t const *state_ptr, sz_u8_t digest[sz_at_least_(STRINGZILLA_SHA256_DIGEST_LENGTH)],
     sz_stream_t stream) {

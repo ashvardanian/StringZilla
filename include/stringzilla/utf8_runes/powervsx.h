@@ -62,17 +62,6 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_count_powervsx_(sz_cptr_t text, sz_size_t l
     return char_count;
 }
 
-#if STRINGZILLA_TARGET_POWERVSX
-
-#if STRINGZILLA_FAMILY_UTF8_RUNES
-STRINGZILLA_API sz_status_t sz_utf8_count_powervsx(sz_cptr_t text, sz_size_t length, sz_size_t *count,
-                                                   sz_stream_t stream) {
-    sz_assert_(stream == STRINGZILLA_NULL);
-    *count = sz_utf8_count_powervsx_(text, length);
-    return sz_success_k;
-}
-#endif // STRINGZILLA_FAMILY_UTF8_RUNES
-
 /*  The VSX equivalent of the x86 @c movemask: gathers the MSB of each of the 16 bytes into bit @c i
  *  (lowest-addressed byte → bit 0) via @c vec_vbpermq, identical to @c sz_utf8_movemask_powervsx_
  *  below but reachable before its first user (namely @c sz_utf8_seek_powervsx_ and the multistep
@@ -116,15 +105,6 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_seek_powervsx_(sz_cptr_t text, sz_size_t le
 
     return sz_utf8_seek_serial_((sz_cptr_t)text_u8, length, n);
 }
-
-#if STRINGZILLA_FAMILY_UTF8_RUNES
-STRINGZILLA_API sz_status_t sz_utf8_seek_powervsx(sz_cptr_t text, sz_size_t length, sz_size_t n, sz_cptr_t *position,
-                                                  sz_stream_t stream) {
-    sz_assert_(stream == STRINGZILLA_NULL);
-    *position = sz_utf8_seek_powervsx_(text, length, n);
-    return sz_success_k;
-}
-#endif // STRINGZILLA_FAMILY_UTF8_RUNES
 
 /*  Total in-vector UTF-8 decode for the little-endian POWER VSX backend, the algorithmic twin of
  *  @ref sz_utf8_decode_once_icelake_. Only the SIMD primitives differ: @c __mmask64 lane masks
@@ -941,7 +921,27 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_decode_powervsx_( //
 #endif
 }
 
+#pragma region Multistep newline and whitespace iteration
+
+#pragma endregion Multistep newline and whitespace iteration
+
+#if STRINGZILLA_TARGET_POWERVSX
 #if STRINGZILLA_FAMILY_UTF8_RUNES
+
+STRINGZILLA_API sz_status_t sz_utf8_count_powervsx(sz_cptr_t text, sz_size_t length, sz_size_t *count,
+                                                   sz_stream_t stream) {
+    sz_assert_(stream == STRINGZILLA_NULL);
+    *count = sz_utf8_count_powervsx_(text, length);
+    return sz_success_k;
+}
+
+STRINGZILLA_API sz_status_t sz_utf8_seek_powervsx(sz_cptr_t text, sz_size_t length, sz_size_t n, sz_cptr_t *position,
+                                                  sz_stream_t stream) {
+    sz_assert_(stream == STRINGZILLA_NULL);
+    *position = sz_utf8_seek_powervsx_(text, length, n);
+    return sz_success_k;
+}
+
 STRINGZILLA_API sz_status_t sz_utf8_decode_powervsx( //
     sz_cptr_t text, sz_size_t length,                //
     sz_rune_t *runes, sz_size_t runes_capacity,      //
@@ -950,11 +950,8 @@ STRINGZILLA_API sz_status_t sz_utf8_decode_powervsx( //
     *bytes_consumed = (sz_size_t)(sz_utf8_decode_powervsx_(text, length, runes, runes_capacity, runes_count) - text);
     return sz_success_k;
 }
+
 #endif // STRINGZILLA_FAMILY_UTF8_RUNES
-
-#pragma region Multistep newline and whitespace iteration
-
-#pragma endregion Multistep newline and whitespace iteration
 
 #endif // STRINGZILLA_TARGET_POWERVSX
 

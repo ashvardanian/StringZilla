@@ -500,7 +500,6 @@ STRINGZILLA_API sz_status_t sz_fill_random_v128relaxed(sz_ptr_t target, sz_size_
     }
     return sz_success_k;
 }
-#endif // STRINGZILLA_FAMILY_HASH
 
 /**
  *  @brief Replays prepared text-lanes through the relaxed-SIMD minimal AES state for a single seed.
@@ -512,12 +511,13 @@ STRINGZILLA_INLINE sz_u64_t sz_hash_multiseed_replay_v128relaxed_(sz_u512_vec_t 
                                                                   sz_u64_t seed) {
     sz_align_(16) sz_hash_state_aligned_for_short_t state;
     sz_hash_state_short_init_serial_(&state, seed);
+
     for (sz_size_t lane_index = 0; lane_index < text_lanes_count; ++lane_index)
         sz_hash_state_short_update_v128relaxed_(&state, text_lanes_vec->u128s[lane_index]);
+
     return sz_hash_state_short_finalize_v128relaxed_(&state, length);
 }
 
-#if STRINGZILLA_FAMILY_HASH
 STRINGZILLA_API sz_status_t sz_hash_multiseed_v128relaxed(sz_cptr_t text, sz_size_t length,             //
                                                           sz_u64_t const *seeds, sz_size_t seeds_count, //
                                                           sz_u64_t *hashes, sz_stream_t stream) {

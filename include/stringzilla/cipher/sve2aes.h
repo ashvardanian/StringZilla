@@ -829,16 +829,16 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_decryptor_verify_sve2aes(sz_aes256_gcm
     sz_assert_(stream == STRINGZILLA_NULL);
     return sz_aes256_gcm_decryptor_verify_sve2aes_(decryptor, tag);
 }
-#endif // STRINGZILLA_FAMILY_CIPHER
 
 #pragma endregion Streaming Interface
 
 #pragma region One Shot Interface
 
-#if STRINGZILLA_FAMILY_CIPHER
-STRINGZILLA_API sz_status_t sz_aes256_gcm_encrypt_sve2aes(sz_aes256_gcm_key_t const *key,
-                                                          sz_u8_t const nonce[sz_at_least_(12)], sz_cptr_t associated,
-                                                          sz_size_t associated_length, sz_cptr_t text, sz_size_t length,
+STRINGZILLA_API sz_status_t sz_aes256_gcm_encrypt_sve2aes(sz_aes256_gcm_key_t const *key, //
+                                                          sz_u8_t const nonce[sz_at_least_(12)],
+                                                          sz_cptr_t associated, //
+                                                          sz_size_t associated_length, sz_cptr_t text,
+                                                          sz_size_t length, //
                                                           sz_ptr_t target, sz_u8_t tag[sz_at_least_(16)],
                                                           sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);

@@ -366,7 +366,9 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_key_init_rvvcrypto(sz_aes256_gcm_key_t
                                                              sz_u8_t const secret[sz_at_least_(32)],
                                                              sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+
     sz_size_t const vector_length = 4;
+
     sz_size_t power_index;
     vuint32m1_t subkey_u32m1, power_u32m1;
 
@@ -381,13 +383,11 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_key_init_rvvcrypto(sz_aes256_gcm_key_t
     }
     return sz_success_k;
 }
-#endif // STRINGZILLA_FAMILY_CIPHER
 
 #pragma endregion Galois Hashing
 
 #pragma region Counter Mode
 
-#if STRINGZILLA_FAMILY_CIPHER
 STRINGZILLA_API sz_status_t sz_aes256_ctr_xor_rvvcrypto(sz_aes256_key_t const *key,
                                                         sz_u8_t const nonce[sz_at_least_(12)], sz_u64_t byte_offset,
                                                         sz_cptr_t text, sz_size_t length, sz_ptr_t target,

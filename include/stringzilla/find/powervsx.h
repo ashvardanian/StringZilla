@@ -64,17 +64,6 @@ STRINGZILLA_INLINE sz_cptr_t sz_find_byte_powervsx_(sz_cptr_t haystack, sz_size_
     return match_index < haystack_length ? haystack + match_index : STRINGZILLA_NULL_CHAR;
 }
 
-#if STRINGZILLA_TARGET_POWERVSX
-
-#if STRINGZILLA_FAMILY_FIND
-STRINGZILLA_API sz_status_t sz_find_byte_powervsx(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
-                                                  sz_cptr_t *match, sz_stream_t stream) {
-    sz_assert_(stream == STRINGZILLA_NULL);
-    *match = sz_find_byte_powervsx_(haystack, haystack_length, needle);
-    return sz_success_k;
-}
-#endif // STRINGZILLA_FAMILY_FIND
-
 STRINGZILLA_INLINE sz_cptr_t sz_rfind_byte_powervsx_(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle) {
     __vector unsigned char needle_u8x16 = vec_splats(*(unsigned char const *)needle);
     while (haystack_length >= 16) {
@@ -89,15 +78,6 @@ STRINGZILLA_INLINE sz_cptr_t sz_rfind_byte_powervsx_(sz_cptr_t haystack, sz_size
                        sz_u64_mask_until_serial_(haystack_length);
     return matches ? haystack + (63 - sz_u64_clz(matches)) : STRINGZILLA_NULL_CHAR;
 }
-
-#if STRINGZILLA_FAMILY_FIND
-STRINGZILLA_API sz_status_t sz_rfind_byte_powervsx(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
-                                                   sz_cptr_t *match, sz_stream_t stream) {
-    sz_assert_(stream == STRINGZILLA_NULL);
-    *match = sz_rfind_byte_powervsx_(haystack, haystack_length, needle);
-    return sz_success_k;
-}
-#endif // STRINGZILLA_FAMILY_FIND
 
 STRINGZILLA_INLINE sz_cptr_t sz_find_powervsx_(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
                                                sz_size_t needle_length) {
@@ -188,15 +168,6 @@ STRINGZILLA_INLINE sz_cptr_t sz_find_powervsx_(sz_cptr_t haystack, sz_size_t hay
     }
     return STRINGZILLA_NULL_CHAR;
 }
-
-#if STRINGZILLA_FAMILY_FIND
-STRINGZILLA_API sz_status_t sz_find_powervsx(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
-                                             sz_size_t needle_length, sz_cptr_t *match, sz_stream_t stream) {
-    sz_assert_(stream == STRINGZILLA_NULL);
-    *match = sz_find_powervsx_(haystack, haystack_length, needle, needle_length);
-    return sz_success_k;
-}
-#endif // STRINGZILLA_FAMILY_FIND
 
 STRINGZILLA_INLINE sz_cptr_t sz_rfind_powervsx_(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
                                                 sz_size_t needle_length) {
@@ -294,15 +265,6 @@ STRINGZILLA_INLINE sz_cptr_t sz_rfind_powervsx_(sz_cptr_t haystack, sz_size_t ha
     return STRINGZILLA_NULL_CHAR;
 }
 
-#if STRINGZILLA_FAMILY_FIND
-STRINGZILLA_API sz_status_t sz_rfind_powervsx(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
-                                              sz_size_t needle_length, sz_cptr_t *match, sz_stream_t stream) {
-    sz_assert_(stream == STRINGZILLA_NULL);
-    *match = sz_rfind_powervsx_(haystack, haystack_length, needle, needle_length);
-    return sz_success_k;
-}
-#endif // STRINGZILLA_FAMILY_FIND
-
 /**
  *  @brief Loads one 16-byte half of a @c sz_byteset_t for its one-bit-per-byte-value lookup.
  *
@@ -353,15 +315,6 @@ STRINGZILLA_INLINE sz_cptr_t sz_find_byteset_powervsx_(sz_cptr_t haystack, sz_si
     return match_index < haystack_length ? haystack + match_index : STRINGZILLA_NULL_CHAR;
 }
 
-#if STRINGZILLA_FAMILY_FIND
-STRINGZILLA_API sz_status_t sz_find_byteset_powervsx(sz_cptr_t haystack, sz_size_t haystack_length,
-                                                     sz_byteset_t const *set, sz_cptr_t *match, sz_stream_t stream) {
-    sz_assert_(stream == STRINGZILLA_NULL);
-    *match = sz_find_byteset_powervsx_(haystack, haystack_length, set);
-    return sz_success_k;
-}
-#endif // STRINGZILLA_FAMILY_FIND
-
 STRINGZILLA_INLINE sz_cptr_t sz_rfind_byteset_powervsx_(sz_cptr_t haystack, sz_size_t haystack_length,
                                                         sz_byteset_t const *set) {
     __vector unsigned char set_low_u8x16 = sz_byteset_load_powervsx_(&set->_u8s[0]);
@@ -384,13 +337,51 @@ STRINGZILLA_INLINE sz_cptr_t sz_rfind_byteset_powervsx_(sz_cptr_t haystack, sz_s
     return matches ? haystack + (63 - sz_u64_clz(matches)) : STRINGZILLA_NULL_CHAR;
 }
 
+#if STRINGZILLA_TARGET_POWERVSX
 #if STRINGZILLA_FAMILY_FIND
+
+STRINGZILLA_API sz_status_t sz_find_byte_powervsx(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
+                                                  sz_cptr_t *match, sz_stream_t stream) {
+    sz_assert_(stream == STRINGZILLA_NULL);
+    *match = sz_find_byte_powervsx_(haystack, haystack_length, needle);
+    return sz_success_k;
+}
+
+STRINGZILLA_API sz_status_t sz_rfind_byte_powervsx(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
+                                                   sz_cptr_t *match, sz_stream_t stream) {
+    sz_assert_(stream == STRINGZILLA_NULL);
+    *match = sz_rfind_byte_powervsx_(haystack, haystack_length, needle);
+    return sz_success_k;
+}
+
+STRINGZILLA_API sz_status_t sz_find_powervsx(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
+                                             sz_size_t needle_length, sz_cptr_t *match, sz_stream_t stream) {
+    sz_assert_(stream == STRINGZILLA_NULL);
+    *match = sz_find_powervsx_(haystack, haystack_length, needle, needle_length);
+    return sz_success_k;
+}
+
+STRINGZILLA_API sz_status_t sz_rfind_powervsx(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,
+                                              sz_size_t needle_length, sz_cptr_t *match, sz_stream_t stream) {
+    sz_assert_(stream == STRINGZILLA_NULL);
+    *match = sz_rfind_powervsx_(haystack, haystack_length, needle, needle_length);
+    return sz_success_k;
+}
+
+STRINGZILLA_API sz_status_t sz_find_byteset_powervsx(sz_cptr_t haystack, sz_size_t haystack_length,
+                                                     sz_byteset_t const *set, sz_cptr_t *match, sz_stream_t stream) {
+    sz_assert_(stream == STRINGZILLA_NULL);
+    *match = sz_find_byteset_powervsx_(haystack, haystack_length, set);
+    return sz_success_k;
+}
+
 STRINGZILLA_API sz_status_t sz_rfind_byteset_powervsx(sz_cptr_t haystack, sz_size_t haystack_length,
                                                       sz_byteset_t const *set, sz_cptr_t *match, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     *match = sz_rfind_byteset_powervsx_(haystack, haystack_length, set);
     return sz_success_k;
 }
+
 #endif // STRINGZILLA_FAMILY_FIND
 
 #endif // STRINGZILLA_TARGET_POWERVSX

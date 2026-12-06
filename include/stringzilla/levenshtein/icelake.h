@@ -727,10 +727,11 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_icelake(sz_levenshtein_en
                                                                sz_allocator_t *allocator, sz_stream_t stream) {
     return sz_levenshtein_engine_init_cpu_(engine, queries, symbol, sz_cap_icelake_k, allocator, stream);
 }
-#endif // STRINGZILLA_FAMILY_LEVENSHTEIN
 
-/** Scores every candidate of a round against @p engine 's byte query @p index in the narrowest
- *  lanes its length fits. */
+/** Scores the round against @p engine 's byte query @p index.
+ *  Picks the narrowest lanes that fit the query. Empty queries and those
+ *  requiring 64-bit lanes share a single routine with the earlier
+ *  Skylake scoring implementation. */
 STRINGZILLA_INLINE void sz_levenshtein_run_icelake_(sz_levenshtein_engine_t const *engine, sz_size_t index,
                                                     sz_strings_view_t const *scored, sz_size_t const *symbol_counts,
                                                     sz_size_t const *order, sz_size_t bound,
@@ -748,7 +749,6 @@ STRINGZILLA_INLINE void sz_levenshtein_run_icelake_(sz_levenshtein_engine_t cons
     else sz_levenshtein_u16x32_recycled_icelake_(&query, scored, order, bound, distances);
 }
 
-#if STRINGZILLA_FAMILY_LEVENSHTEIN
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_icelake(sz_levenshtein_engine_t *engine,
                                                              sz_strings_view_t const *candidates,
                                                              sz_size_t const *symbol_counts, sz_size_t const *order,

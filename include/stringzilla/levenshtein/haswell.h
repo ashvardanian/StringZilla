@@ -436,10 +436,11 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_haswell(sz_levenshtein_en
                                                                sz_allocator_t *allocator, sz_stream_t stream) {
     return sz_levenshtein_engine_init_cpu_(engine, queries, symbol, sz_cap_haswell_k, allocator, stream);
 }
-#endif // STRINGZILLA_FAMILY_LEVENSHTEIN
 
-/** The lanes of four candidates whose floor, their running score less the symbols left before
- *  their @p ends_vec, has passed @p radius at @p position. */
+/** Finds lanes whose lower bound already exceeds @p radius.
+ *  Subtracts the symbols left before each lane's end in @p ends_vec from
+ *  its running score at @p position, so the lane can be skipped even if
+ *  every remaining symbol matches. */
 STRINGZILLA_INLINE sz_u64_t sz_levenshtein_u64x4_frozen_haswell_(sz_levenshtein_u64x4_state_haswell_t const *state,
                                                                  sz_u256_vec_t ends_vec, sz_size_t position,
                                                                  sz_ssize_t radius) {
@@ -604,7 +605,6 @@ STRINGZILLA_INLINE void sz_levenshtein_run_haswell_(sz_levenshtein_engine_t cons
                                                 sz_levenshtein_classes_u32_k, bound, verticals, distances);
 }
 
-#if STRINGZILLA_FAMILY_LEVENSHTEIN
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_haswell(sz_levenshtein_engine_t *engine,
                                                              sz_strings_view_t const *candidates,
                                                              sz_size_t const *symbol_counts, sz_size_t const *order,
