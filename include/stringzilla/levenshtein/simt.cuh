@@ -169,6 +169,12 @@ typedef enum sz_levenshtein_group_lanes_t {
     sz_levenshtein_group_warp_k = sz_levenshtein_gpu_warp_lanes_k,
 } sz_levenshtein_group_lanes_t;
 
+/** Whether a group step moves the running score, which only a radius test reads. */
+typedef enum sz_levenshtein_tracking_simt_t {
+    sz_levenshtein_untracked_simt_k = 0,
+    sz_levenshtein_tracked_simt_k = 1,
+} sz_levenshtein_tracking_simt_t;
+
 /** Steps between a group's radius tests: a test costs a broadcast across the group, and a candidate
  *  past the radius still stops within a few symbols. */
 enum { sz_levenshtein_group_test_steps_simt_k = 8 };
@@ -184,14 +190,15 @@ sz_static_assert_((sz_size_t)sz_levenshtein_thread_words_max_simt_k >=
  *  @param[in] masks The symbol's class row, from the lane's first word.
  *  @param[in] score_word The lane's word holding the query's last symbol, out of range on every
  *      other lane, so the score moves only on the lane that owns it.
- *  @param[in] tracking Whether to move @p score at all; a literal false costs nothing per step.
+ *  @param[in] tracking Whether to move @p score at all; a literal untracked costs nothing per step.
  *  @param[in,out] positive_carry The positive delta entering the lane's first word, and on return
  *      the one leaving its last.
  *  @param[in,out] negative_carry The negative delta, entering and leaving the same way.
  */
 STRINGZILLA_DEVICE void sz_levenshtein_group_step_simt_(sz_u64_t *positive, sz_u64_t *negative, sz_u64_t const *masks,
                                                         sz_size_t words_per_lane, sz_size_t score_word,
-                                                        sz_u64_t last_symbol_bit, sz_bool_t tracking,
+                                                        sz_u64_t last_symbol_bit,
+                                                        sz_levenshtein_tracking_simt_t tracking,
                                                         sz_u64_t *positive_carry, sz_u64_t *negative_carry,
                                                         sz_size_t *score) {
     sz_u64_t rose = 0, fell = 0;
@@ -204,7 +211,8 @@ STRINGZILLA_DEVICE void sz_levenshtein_group_step_simt_(sz_u64_t *positive, sz_u
         sz_u64_t const diagonal = (((matched & positive[word]) + positive[word]) ^ positive[word]) | matched;
         sz_u64_t horizontal_positive = negative[word] | ~(diagonal | positive[word]);
         sz_u64_t horizontal_negative = positive[word] & diagonal;
-        if (tracking && word == score_word) rose = horizontal_positive, fell = horizontal_negative;
+        if (tracking == sz_levenshtein_tracked_simt_k && word == score_word)
+            rose = horizontal_positive, fell = horizontal_negative;
         sz_u64_t const next_positive_carry = horizontal_positive >> 63;
         sz_u64_t const next_negative_carry = horizontal_negative >> 63;
         horizontal_positive = (horizontal_positive << 1) | *positive_carry;
@@ -213,7 +221,7 @@ STRINGZILLA_DEVICE void sz_levenshtein_group_step_simt_(sz_u64_t *positive, sz_u
         positive[word] = horizontal_negative | ~(vertical_carry | horizontal_positive);
         negative[word] = horizontal_positive & vertical_carry;
     }
-    if (!tracking) return;
+    if (tracking == sz_levenshtein_untracked_simt_k) return;
     *score += (rose & last_symbol_bit) != 0;
     *score -= (fell & last_symbol_bit) != 0;
 }
@@ -307,7 +315,8 @@ STRINGZILLA_DEVICE sz_ssize_t sz_levenshtein_group_score_simt_(
     sz_size_t const words = sz_levenshtein_query_words(query.length);
     sz_size_t const first_word = (sz_size_t)lane * words_per_lane;
     sz_size_t const score_lane = (words - 1) / words_per_lane;
-    sz_bool_t const tracking = radius != STRINGZILLA_SSIZE_MAX ? sz_true_k : sz_false_k;
+    sz_levenshtein_tracking_simt_t const tracking = radius != STRINGZILLA_SSIZE_MAX ? sz_levenshtein_tracked_simt_k
+                                                                                    : sz_levenshtein_untracked_simt_k;
     // A lone thread's word count is exact, so its score word is a literal too.
     sz_size_t const score_word = lanes == sz_levenshtein_group_thread_k ? words_per_lane - 1 : words - 1 - first_word;
     sz_u64_t const last_symbol_bit = sz_levenshtein_last_symbol_bit_(query.length);
@@ -388,7 +397,8 @@ STRINGZILLA_DEVICE sz_ssize_t sz_levenshtein_group_score_utf8_simt_(
     sz_size_t const words = sz_levenshtein_query_words(query.length);
     sz_size_t const first_word = (sz_size_t)lane * words_per_lane;
     sz_size_t const score_lane = (words - 1) / words_per_lane;
-    sz_bool_t const tracking = radius != STRINGZILLA_SSIZE_MAX ? sz_true_k : sz_false_k;
+    sz_levenshtein_tracking_simt_t const tracking = radius != STRINGZILLA_SSIZE_MAX ? sz_levenshtein_tracked_simt_k
+                                                                                    : sz_levenshtein_untracked_simt_k;
     sz_size_t const score_word = lanes == sz_levenshtein_group_thread_k ? words_per_lane - 1 : words - 1 - first_word;
     sz_u64_t const last_symbol_bit = sz_levenshtein_last_symbol_bit_(query.length);
     sz_u64_t const *const lane_masks = query.masks + first_word;

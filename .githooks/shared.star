@@ -4239,9 +4239,10 @@ example(accepts = "abbreviations_spelled_out", path = "include/@project_include_
         text = source_file("include/@project_include_prefix@/probe/serial.h",
                            "/** Reads the first value. */\nstatic inline int probe_serial(probe_buf_t values) { return values[0]; }\n"))
 
-def _template_parameter_names(c):
+def _template_parameters(c):
+    """Lists `[line, words]` per template parameter an added line touches, its default and any `...` dropped."""
     lines = c.lines(view = "code")
-    names = []
+    parameters = []
     depth = 0
     parameter = ""
     changed = False
@@ -4279,10 +4280,8 @@ def _template_parameter_names(c):
                     closed = depth == 0
                 if closed:
                     declaration = re.sub("=.*", "", parameter, 1).replace("...", " ").strip()
-                    words = re.split(r"\s+", declaration) if declaration else []
-                    name = words[-1] if words else ""
-                    if changed and len(words) > 1 and re.fullmatch(IDENTIFIER, name) and not name.endswith("_"):
-                        names.append("line %d: %s" % (number, declaration))
+                    if changed and declaration:
+                        parameters.append([number, re.split(r"\s+", declaration)])
                     parameter = ""
                     changed = False
                     continue
@@ -4290,6 +4289,11 @@ def _template_parameter_names(c):
             if not depth:
                 break
             parameter += " "
+    return parameters
+
+def _template_parameter_names(c):
+    names = ["line %d: %s" % (number, " ".join(words)) for number, words in _template_parameters(c)
+             if len(words) > 1 and re.fullmatch(IDENTIFIER, words[-1]) and not words[-1].endswith("_")]
     if not names:
         return []
     return [c.deny(names, "%s exposes a template parameter name; append an underscore and define public aliases inside:" % c.path())]
@@ -4343,6 +4347,25 @@ check("boolean_parameters", paths = C_SOURCES, view = "raw",
       unless = ["named", "fallback", "explicit"],
       message = "{path} takes a bool parameter that selects behaviour - name the states in an enum:")
 example(rejects = "boolean_parameters", path = "include/@project_include_prefix@/probe.h", text = source_file("include/@project_include_prefix@/probe.h", r"""int probe(int key, bool reverse);
+"""))
+
+# An unnamed `bool`, as in `bool = trait_v<type_>`, only selects a partial specialization, and no call site spells it.
+def _boolean_template_parameters(c):
+    flags = ["line %d: %s" % (number, " ".join(words)) for number, words in _template_parameters(c) if len(words) > 1 and "bool" in words[:-1]]
+    if not flags:
+        return []
+    return [c.deny(flags, "%s takes a bool template parameter, which call sites spell as a bare true or false;\n" % c.path() +
+                          "            name the states in an enum class, or pass the type the flag picks:")]
+
+check("boolean_template_parameters", _boolean_template_parameters, paths = C_SOURCES, view = "code", when = "always",
+      patterns = {"template": r"(^|[^A-Za-z0-9_])template\s*<"})
+example(rejects = "boolean_template_parameters", path = "include/@project_include_prefix@/probe.hpp", text = source_file("include/@project_include_prefix@/probe.hpp", r"""template <typename value_type_,
+          bool unsafe_ = false>
+struct probe {};
+"""))
+example(accepts = "boolean_template_parameters", path = "include/@project_include_prefix@/probe.hpp", text = source_file("include/@project_include_prefix@/probe.hpp", r"""enum class probe_bounds_t { checked_k, unchecked_k };
+template <typename value_type_, probe_bounds_t bounds_ = probe_bounds_t::checked_k, bool = std::is_integral_v<value_type_>>
+struct probe {};
 """))
 
 # The void-cast check as data, for a project to register over narrower paths.
