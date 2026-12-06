@@ -746,7 +746,7 @@ STRINGZILLA_DEVICE sz_size_t sz_substrings_walk_chunk_cased_simt_(sz_substrings_
     }
     for (; delta + 4 <= walk_span; delta += 4) {
         sz_u32_t const quad = sz_substrings_load_quad_simt_(walk_base + delta);
-#pragma unroll
+#pragma unroll 4
         for (lane = 0; lane != 4; ++lane) {
             state = sz_substrings_step_simt_(engine, staged, state, (sz_u8_t)(quad >> (lane * 8)));
             sz_substrings_emit_simt_(engine, staged, state, walk_begin, delta + lane, pass, sink, &found, &last);
@@ -912,7 +912,7 @@ STRINGZILLA_DEVICE sz_bool_t sz_substrings_first_chunk_simt_(sz_substrings_engin
     }
     for (; position + 4 <= end; position += 4) {
         sz_u32_t const quad = sz_substrings_load_quad_simt_(bytes + position);
-#pragma unroll
+#pragma unroll 4
         for (lane = 0; lane != 4; ++lane) {
             state = sz_substrings_step_simt_(engine, staged, state, (sz_u8_t)(quad >> (lane * 8)));
             if (sz_substrings_accepts_simt_(staged, state)) {

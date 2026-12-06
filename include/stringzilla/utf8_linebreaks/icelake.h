@@ -568,12 +568,8 @@ STRINGZILLA_INLINE sz_line_break_frame_t sz_line_break_build_frame_icelake_(sz_l
     //  Full unroll is load-bearing: with a runtime loop index the compiler keeps `effective_class` stack-resident, so
     //  every per-class read in the rule engine becomes a load (~7% slower). Unrolled, SROA promotes the array to
     //  registers and drops the `vpcmpeqb` for classes the engine never reads.
-#if defined(__clang__)
-#pragma clang loop unroll(full)
-#elif defined(__GNUC__)
-#pragma GCC unroll 64
-#endif
-    for (sz_size_t cls = 0; cls < sz_line_break_class_count_k; ++cls)
+#pragma GCC unroll sz_line_break_class_count_k
+    for (sz_size_t cls = 0; cls != sz_line_break_class_count_k; ++cls)
         frame.effective_class[cls] = sz_line_break_class_mask_icelake_(classes_u8x64, (sz_u8_t)cls);
     frame.raw_zwj = sz_line_break_class_mask_icelake_(classified.classes_u8x64, sz_line_break_zwj_k);
     frame.side_pi = sz_line_break_side_mask_icelake_(side_u8x64, sz_line_break_side_pi_k);

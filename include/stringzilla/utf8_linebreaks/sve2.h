@@ -445,12 +445,8 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_linebreaks_sve2_( //
         frame.replacement = replacement;
         //  Full unroll is load-bearing (mirrors the other fronts): the per-class combos are pure scalar algebra,
         //  so the ones the engine never reads fold away.
-#if defined(__clang__)
-#pragma clang loop unroll(full)
-#elif defined(__GNUC__)
-#pragma GCC unroll 64
-#endif
-        for (sz_size_t cls = 0; cls < sz_line_break_class_count_k; ++cls)
+#pragma GCC unroll sz_line_break_class_count_k
+        for (sz_size_t cls = 0; cls != sz_line_break_class_count_k; ++cls)
             frame.effective_class[cls] = sz_line_break_plane_class_sve2_(class_planes, (sz_u8_t)cls) & loaded_mask;
         frame.effective_class[sz_line_break_cm_k] &= ~lone_mark;
         frame.effective_class[sz_line_break_zwj_k] &= ~lone_mark;

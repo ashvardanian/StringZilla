@@ -135,7 +135,8 @@ STRINGZILLA_DEVICE void sz_levenshtein_sweep_simt_(
         word = following, ++cursor;
         // A whole octet steps unguarded; only the last one of a text tests its slots.
         if (left >= 8) {
-#pragma unroll
+            // Each slot steps the state the last one left, so copies only crowd the registers.
+#pragma unroll 1
             for (sz_size_t slot = 0; slot != 8; ++slot)
                 sz_levenshtein_u64x1_step_masks_serial_(
                     &state, verticals, words, &query,
@@ -194,8 +195,9 @@ STRINGZILLA_DEVICE void sz_levenshtein_group_step_simt_(sz_u64_t *positive, sz_u
                                                         sz_u64_t *positive_carry, sz_u64_t *negative_carry,
                                                         sz_size_t *score) {
     sz_u64_t rose = 0, fell = 0;
-#pragma unroll
-    for (sz_size_t word = 0; word != words_per_lane; ++word) {
+#pragma unroll sz_levenshtein_thread_words_max_simt_k
+    for (sz_size_t word = 0; word != sz_levenshtein_thread_words_max_simt_k; ++word) {
+        if (word >= words_per_lane) continue;
         sz_u64_t const equality = masks[word];
         sz_u64_t const vertical_carry = equality | negative[word];
         sz_u64_t const matched = equality | *negative_carry;
@@ -243,8 +245,9 @@ STRINGZILLA_DEVICE sz_ssize_t sz_levenshtein_group_distance_simt_(
     }
     sz_u64_t const last_word_live = last_symbol_bit | (last_symbol_bit - 1);
     int deltas = 0;
-#pragma unroll
-    for (sz_size_t word = 0; word != words_per_lane; ++word) {
+#pragma unroll sz_levenshtein_thread_words_max_simt_k
+    for (sz_size_t word = 0; word != sz_levenshtein_thread_words_max_simt_k; ++word) {
+        if (word >= words_per_lane) continue;
         sz_size_t const index = first_word + word;
         sz_u64_t const live = index + 1 < words ? ~(sz_u64_t)0 : index + 1 == words ? last_word_live : 0;
         deltas += sz_u64_popcount_simt_(positive[word] & live) - sz_u64_popcount_simt_(negative[word] & live);
@@ -286,7 +289,7 @@ STRINGZILLA_DEVICE sz_ssize_t sz_levenshtein_group_distance_simt_(
  *  @param[in] query_pointer A non-empty query, its masks readable by every lane of the group.
  *  @param[in] words_per_lane For a lone thread, exactly the query's words; for a group, at least
  *      @c ceil(words/lanes) and at most @c sz_levenshtein_thread_words_max_simt_k. A literal, which
- *      keeps the verticals in registers.
+ *      folds the guards on the verticals' capacity.
  *  @param[in] lanes The group's width, a literal; a group is aligned within its warp, and all of
  *      its lanes call together with the same candidate.
  *  @param[in] lane This lane's index within its group.
@@ -312,8 +315,9 @@ STRINGZILLA_DEVICE sz_ssize_t sz_levenshtein_group_score_simt_(
 
     sz_u64_t positive[sz_levenshtein_thread_words_max_simt_k];
     sz_u64_t negative[sz_levenshtein_thread_words_max_simt_k];
-#pragma unroll
-    for (sz_size_t word = 0; word != words_per_lane; ++word) positive[word] = ~(sz_u64_t)0, negative[word] = 0;
+#pragma unroll sz_levenshtein_thread_words_max_simt_k
+    for (sz_size_t word = 0; word != sz_levenshtein_thread_words_max_simt_k; ++word)
+        if (word < words_per_lane) positive[word] = ~(sz_u64_t)0, negative[word] = 0;
 
     // What a lane hands the lane above: Myers' horizontal positive in bit zero, horizontal negative in bit one.
     // The addition's sixty-fifth bit needs no room of its own, being the horizontal negative wherever the
@@ -391,8 +395,9 @@ STRINGZILLA_DEVICE sz_ssize_t sz_levenshtein_group_score_utf8_simt_(
 
     sz_u64_t positive[sz_levenshtein_thread_words_max_simt_k];
     sz_u64_t negative[sz_levenshtein_thread_words_max_simt_k];
-#pragma unroll
-    for (sz_size_t word = 0; word != words_per_lane; ++word) positive[word] = ~(sz_u64_t)0, negative[word] = 0;
+#pragma unroll sz_levenshtein_thread_words_max_simt_k
+    for (sz_size_t word = 0; word != sz_levenshtein_thread_words_max_simt_k; ++word)
+        if (word < words_per_lane) positive[word] = ~(sz_u64_t)0, negative[word] = 0;
 
     // Two values walk one lane per step: the carry the byte scorer packs, and the class of the rune
     // being stepped. Only lane zero's cursor and rune count are read, it being the decoding lane.
@@ -474,11 +479,11 @@ STRINGZILLA_DEVICE int sz_levenshtein_warp_first_simt_(
 /**
  *  @brief One block's tile of candidates, a warp to each, a warp done with one taking the next.
  *
- *  Each vendor's kernels pass @p words_per_lane as a literal, one entry point per count, for the
- *  reason the threaded rung states: a count the compiler cannot see spills the verticals to local
- *  memory. @c K rounds up by one word rather than to the next power of two, since the remainder
- *  costs only idle lanes - linear leaves worst-case lane utilization at seven eighths where
- *  doubling drops it to just over half above each boundary.
+ *  Each vendor's kernels pass @p words_per_lane as a literal, one entry point per count, so the
+ *  guards on the verticals' capacity fold: a count the compiler cannot see tests every word up to
+ *  @c sz_levenshtein_thread_words_max_simt_k. @c K rounds up by one word rather than to the next
+ *  power of two, since the remainder costs only idle lanes - linear leaves worst-case lane
+ *  utilization at seven eighths where doubling drops it to just over half above each boundary.
  *
  *  @param[in] bound The largest distance stored exactly and the group's radius, at which a
  *      candidate past it stops.
@@ -555,6 +560,19 @@ STRINGZILLA_DEVICE void sz_levenshtein_lanes_step_simt_(sz_u32_t *positive, sz_u
     *negative = shifted_positive & vertical_carry;
 }
 
+/** The class bits of every lane's byte in @p slot, each shifted to its lane's place. */
+STRINGZILLA_DEVICE sz_u32_t sz_levenshtein_lanes_equality_simt_(sz_u64_t const *octets, sz_u32_t const *byte_to_mask,
+                                                                sz_size_t slot, sz_size_t lanes, sz_size_t lane_bits) {
+    sz_u32_t equality = 0;
+#pragma unroll sz_levenshtein_lanes_per_thread_max_simt_k
+    for (sz_size_t lane = 0; lane != sz_levenshtein_lanes_per_thread_max_simt_k; ++lane) {
+        if (lane >= lanes) continue;
+        sz_u32_t const byte = (sz_u32_t)(octets[lane] >> (slot * 8)) & 0xFF;
+        equality |= byte_to_mask[byte] << (lane * lane_bits);
+    }
+    return equality;
+}
+
 /** One lane's distance, read off the verticals at the position that lane's text ends: the row
  *  above the query costs one edit per candidate symbol and the query column's own deltas
  *  carry the rest. */
@@ -582,8 +600,8 @@ STRINGZILLA_DEVICE sz_size_t sz_levenshtein_lane_distance_simt_(sz_u32_t positiv
  *  @param[in] bound The largest distance stored exactly.
  *  @param[in] lane_bits Bits one lane spans: 8 or 16, and a literal, which is what folds
  *      the lane masks.
- *  @param[in] lanes Lanes the register carries - a literal too, which is what keeps the lane
- *      arrays in registers.
+ *  @param[in] lanes Lanes the register carries - a literal too, which is what folds the guards on
+ *      the lane arrays' capacity.
  */
 STRINGZILLA_DEVICE void sz_levenshtein_lanes_sweep_simt_(sz_levenshtein_engine_t engine, sz_u32_t const *order,
                                                          sz_strings_view_t candidates, sz_size_t *distances,
@@ -619,15 +637,15 @@ STRINGZILLA_DEVICE void sz_levenshtein_lanes_sweep_simt_(sz_levenshtein_engine_t
     sz_u32_t const lane_low_bits = lane_bits == 8 ? 0x01010101u : 0x00010001u;
     sz_u32_t const lane_high_bits = lane_bits == 8 ? 0x80808080u : 0x80008000u;
     sz_u32_t positive = ~(sz_u32_t)0, negative = 0, unread = 0, refill = ((sz_u32_t)1 << lanes) - 1;
-#pragma unroll
-    for (sz_size_t lane = 0; lane != lanes; ++lane)
-        lefts[lane] = 0, shifts[lane] = 0, words[lane] = 0, octets[lane] = 0;
+#pragma unroll sz_levenshtein_lanes_per_thread_max_simt_k
+    for (sz_size_t lane = 0; lane != sz_levenshtein_lanes_per_thread_max_simt_k; ++lane)
+        if (lane < lanes) lefts[lane] = 0, shifts[lane] = 0, words[lane] = 0, octets[lane] = 0;
 
     for (;;) {
         if (refill) {
-#pragma unroll
-            for (sz_size_t lane = 0; lane != lanes; ++lane) {
-                if ((refill & ((sz_u32_t)1 << lane)) == 0) continue;
+#pragma unroll sz_levenshtein_lanes_per_thread_max_simt_k
+            for (sz_size_t lane = 0; lane != sz_levenshtein_lanes_per_thread_max_simt_k; ++lane) {
+                if (lane >= lanes || (refill & ((sz_u32_t)1 << lane)) == 0) continue;
                 // An empty candidate's distance is the query's length, and it takes no lane at all.
                 for (;;) {
                     sz_size_t const candidate = tile_first + atomicAdd(&taken, 1u);
@@ -654,8 +672,8 @@ STRINGZILLA_DEVICE void sz_levenshtein_lanes_sweep_simt_(sz_levenshtein_engine_t
         // of the text: an aligned word that holds one lies in a page the device may read all eight bytes of.
         // A lane holding no text steps whatever its last octet was, which no distance reads.
         sz_u32_t ending = 0;
-#pragma unroll
-        for (sz_size_t lane = 0; lane != lanes; ++lane) {
+#pragma unroll sz_levenshtein_lanes_per_thread_max_simt_k
+        for (sz_size_t lane = 0; lane != sz_levenshtein_lanes_per_thread_max_simt_k; ++lane) {
             if ((unread & ((sz_u32_t)1 << lane)) == 0) continue;
             sz_u64_t const following = lefts[lane] + shifts[lane] / 8 > sz_levenshtein_bytes_per_refill_simt_k
                                            ? cursors[lane][1]
@@ -665,18 +683,13 @@ STRINGZILLA_DEVICE void sz_levenshtein_lanes_sweep_simt_(sz_levenshtein_engine_t
             words[lane] = following, ++cursors[lane];
             if (lefts[lane] <= sz_levenshtein_bytes_per_refill_simt_k) ending |= (sz_u32_t)1 << (lefts[lane] - 1);
         }
-#pragma unroll
+#pragma unroll sz_levenshtein_bytes_per_refill_simt_k
         for (sz_size_t slot = 0; slot != sz_levenshtein_bytes_per_refill_simt_k; ++slot) {
-            sz_u32_t equality = 0;
-#pragma unroll
-            for (sz_size_t lane = 0; lane != lanes; ++lane) {
-                sz_u32_t const byte = (sz_u32_t)(octets[lane] >> (slot * 8)) & 0xFF;
-                equality |= byte_to_mask[byte] << (lane * lane_bits);
-            }
+            sz_u32_t const equality = sz_levenshtein_lanes_equality_simt_(octets, byte_to_mask, slot, lanes, lane_bits);
             sz_levenshtein_lanes_step_simt_(&positive, &negative, equality, lane_low_bits, lane_high_bits);
             if ((ending & ((sz_u32_t)1 << slot)) == 0) continue;
-#pragma unroll
-            for (sz_size_t lane = 0; lane != lanes; ++lane) {
+#pragma unroll sz_levenshtein_lanes_per_thread_max_simt_k
+            for (sz_size_t lane = 0; lane != sz_levenshtein_lanes_per_thread_max_simt_k; ++lane) {
                 if ((unread & ((sz_u32_t)1 << lane)) == 0 || lefts[lane] != slot + 1) continue;
                 sz_size_t const candidate = tile_first + held[lane];
                 row[candidate] = sz_levenshtein_bounded_(
@@ -686,8 +699,9 @@ STRINGZILLA_DEVICE void sz_levenshtein_lanes_sweep_simt_(sz_levenshtein_engine_t
                 unread &= ~((sz_u32_t)1 << lane), refill |= (sz_u32_t)1 << lane;
             }
         }
-#pragma unroll
-        for (sz_size_t lane = 0; lane != lanes; ++lane) lefts[lane] -= sz_min_of_two(lefts[lane], (sz_size_t)8);
+#pragma unroll sz_levenshtein_lanes_per_thread_max_simt_k
+        for (sz_size_t lane = 0; lane != sz_levenshtein_lanes_per_thread_max_simt_k; ++lane)
+            if (lane < lanes) lefts[lane] -= sz_min_of_two(lefts[lane], (sz_size_t)8);
     }
 }
 
@@ -1057,8 +1071,8 @@ STRINGZILLA_DEVICE void sz_levenshtein_march_tile_simt_(                        
     sz_u32_t previous_right_edge[sz_levenshtein_micro_side_simt_k];
     sz_u32_t previous_topright = 0;
     unsigned const wavefront_steps = sz_levenshtein_micro_rows_simt_k + sz_levenshtein_lanes_simt_k - 1;
-    unsigned element, wavefront_step, micro_row_cell, micro_column_cell;
-#pragma unroll
+    unsigned element, wavefront_step, micro_row_index, micro_column_index;
+#pragma unroll sz_levenshtein_micro_side_simt_k
     for (element = 0; element != sz_levenshtein_micro_side_simt_k; ++element) previous_right_edge[element] = 0;
 
     for (wavefront_step = 0; wavefront_step != wavefront_steps; ++wavefront_step) {
@@ -1066,7 +1080,7 @@ STRINGZILLA_DEVICE void sz_levenshtein_march_tile_simt_(                        
         unsigned const micro_row = wavefront_step - lane_index;
         sz_u32_t shuffled_right_edge[sz_levenshtein_micro_side_simt_k];
         sz_u32_t shuffled_topright;
-#pragma unroll
+#pragma unroll sz_levenshtein_micro_side_simt_k
         for (element = 0; element != sz_levenshtein_micro_side_simt_k; ++element)
             shuffled_right_edge[element] = shuffle_up(previous_right_edge[element], 1);
         shuffled_topright = shuffle_up(previous_topright, 1);
@@ -1075,14 +1089,14 @@ STRINGZILLA_DEVICE void sz_levenshtein_march_tile_simt_(                        
         sz_u32_t const micro_first_row = tile_first_row + micro_row * sz_levenshtein_micro_side_simt_k;
         sz_u32_t left_column[sz_levenshtein_micro_side_simt_k], diagonal_corner;
         if (lane_index == 0) {
-#pragma unroll
+#pragma unroll sz_levenshtein_micro_side_simt_k
             for (element = 0; element != sz_levenshtein_micro_side_simt_k; ++element)
                 left_column[element] = shared_left[micro_row * sz_levenshtein_micro_side_simt_k + element];
             diagonal_corner = micro_row == 0 ? tile_corner
                                              : shared_left[micro_row * sz_levenshtein_micro_side_simt_k - 1];
         }
         else {
-#pragma unroll
+#pragma unroll sz_levenshtein_micro_side_simt_k
             for (element = 0; element != sz_levenshtein_micro_side_simt_k; ++element)
                 left_column[element] = shuffled_right_edge[element];
             diagonal_corner = shuffled_topright;
@@ -1094,17 +1108,19 @@ STRINGZILLA_DEVICE void sz_levenshtein_march_tile_simt_(                        
         sz_u32_t above_row[sz_levenshtein_micro_side_simt_k + 1];
         sz_u32_t right_edge[sz_levenshtein_micro_side_simt_k];
         above_row[0] = diagonal_corner;
-#pragma unroll
+#pragma unroll sz_levenshtein_micro_side_simt_k
         for (element = 0; element != sz_levenshtein_micro_side_simt_k; ++element)
             above_row[element + 1] = carry_top[element];
 
-#pragma unroll
-        for (micro_row_cell = 1; micro_row_cell <= sz_levenshtein_micro_side_simt_k; ++micro_row_cell) {
+#pragma unroll sz_levenshtein_micro_side_simt_k
+        for (micro_row_index = 0; micro_row_index != sz_levenshtein_micro_side_simt_k; ++micro_row_index) {
+            unsigned const micro_row_cell = micro_row_index + 1;
             sz_u32_t current_row[sz_levenshtein_micro_side_simt_k + 1];
             char const query_char = shared_query[micro_row * sz_levenshtein_micro_side_simt_k + micro_row_cell - 1];
             current_row[0] = left_column[micro_row_cell - 1];
-#pragma unroll
-            for (micro_column_cell = 1; micro_column_cell <= sz_levenshtein_micro_side_simt_k; ++micro_column_cell) {
+#pragma unroll sz_levenshtein_micro_side_simt_k
+            for (micro_column_index = 0; micro_column_index != sz_levenshtein_micro_side_simt_k; ++micro_column_index) {
+                unsigned const micro_column_cell = micro_column_index + 1;
                 sz_u32_t const substitution = query_char == target_chars[micro_column_cell - 1] ? 0u : 1u;
                 sz_u32_t const cell = sz_levenshtein_min3_simt_(above_row[micro_column_cell - 1] + substitution,
                                                                 above_row[micro_column_cell] + 1u,
@@ -1119,18 +1135,18 @@ STRINGZILLA_DEVICE void sz_levenshtein_march_tile_simt_(                        
                 }
             }
             right_edge[micro_row_cell - 1] = current_row[sz_levenshtein_micro_side_simt_k];
-#pragma unroll
-            for (element = 0; element <= sz_levenshtein_micro_side_simt_k; ++element)
+#pragma unroll sz_levenshtein_micro_side_simt_k + 1
+            for (element = 0; element != sz_levenshtein_micro_side_simt_k + 1; ++element)
                 above_row[element] = current_row[element];
         }
 
-#pragma unroll
+#pragma unroll sz_levenshtein_micro_side_simt_k
         for (element = 0; element != sz_levenshtein_micro_side_simt_k; ++element)
             carry_top[element] = above_row[element + 1], previous_right_edge[element] = right_edge[element];
         previous_topright = topright_for_next_lane;
         // The rightmost micro-column is the tile's right column, which is the next tile-column's left one.
         if (lane_index == sz_levenshtein_lanes_simt_k - 1)
-#pragma unroll
+#pragma unroll sz_levenshtein_micro_side_simt_k
             for (element = 0; element != sz_levenshtein_micro_side_simt_k; ++element)
                 row_frontier[micro_first_row + element + 1] = right_edge[element];
     }
@@ -1193,7 +1209,7 @@ STRINGZILLA_DEVICE void sz_levenshtein_tiled_simt_(sz_cptr_t shorter_text, sz_u3
         sz_u32_t carry_top[sz_levenshtein_micro_side_simt_k];
         // The row above the whole matrix costs one deletion per column, and this lane's target characters
         // never change down the column.
-#pragma unroll
+#pragma unroll sz_levenshtein_micro_side_simt_k
         for (element = 0; element != sz_levenshtein_micro_side_simt_k; ++element) {
             sz_u32_t const target_index = tile_first_column + lane_index * sz_levenshtein_micro_side_simt_k + element;
             target_chars[element] = target_index < longer_length ? longer_text[target_index]

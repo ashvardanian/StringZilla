@@ -488,12 +488,12 @@ inline uint sz_regex_run_metal_(thread sz_regex_table_metal_t const &table, thre
                                 device uchar const *text, ulong slot, uint count, uint accepts, thread uint &last,
                                 thread uint &last_offset) {
     uint columns[sz_regex_run_bytes_metal_k];
-#pragma unroll
+#pragma unroll sz_regex_run_bytes_metal_k
     for (uint index = 0; index != sz_regex_run_bytes_metal_k; ++index)
         columns[index] = index < count ? table.classes[text[index]] + sz_regex_block_at_metal_(table, slot + index) : 0;
-#pragma unroll
+#pragma unroll sz_regex_run_bytes_metal_k
     for (uint index = 0; index != sz_regex_run_bytes_metal_k; ++index) {
-        if (index == count) break;
+        if (index >= count) continue;
         state = sz_regex_move_metal_(table, state, columns[index]);
         if (state >= accepts) last = state, last_offset = index;
         if (state == 0) return index + 1;
@@ -510,14 +510,14 @@ inline uint sz_regex_run_back_metal_(thread sz_regex_table_metal_t const &table,
                                      device uchar const *text_end, ulong slot, uint count, uint accepts) {
     uint columns[sz_regex_run_bytes_metal_k];
     uint mask = 0;
-#pragma unroll
+#pragma unroll sz_regex_run_bytes_metal_k
     for (uint index = 0; index != sz_regex_run_bytes_metal_k; ++index)
         columns[index] = index < count
                              ? table.classes[text_end[-1 - int(index)]] + sz_regex_block_at_metal_(table, slot - index)
                              : 0;
-#pragma unroll
+#pragma unroll sz_regex_run_bytes_metal_k
     for (uint index = 0; index != sz_regex_run_bytes_metal_k; ++index) {
-        if (index == count) break;
+        if (index >= count) continue;
         state = sz_regex_move_metal_(table, state, columns[index]);
         if (state >= accepts) mask |= 1u << (count - 1 - index);
     }
@@ -1734,12 +1734,12 @@ inline void sz_regex_compose_exits_metal_(thread sz_regex_exits_metal_t &left,
                                           thread sz_regex_exits_metal_t const &right) {
     sz_regex_exits_metal_t composed;
     composed.count = right.count, composed.founds = 0;
-#pragma unroll
+#pragma unroll sz_regex_priming_states_metal_k
     for (uint index = 0; index != sz_regex_priming_states_metal_k; ++index) {
         uint const middle = right.exits[index];
         uint exit = left.exits[0], found = left.founds & 1u;
         if (left.count) exit = 0, found = 0;
-#pragma unroll
+#pragma unroll sz_regex_priming_states_metal_k
         for (uint known = 0; known != sz_regex_priming_states_metal_k; ++known)
             if (known < left.count && left.entries[known] == middle)
                 exit = left.exits[known], found = (left.founds >> known) & 1u;
@@ -1822,7 +1822,7 @@ inline bool sz_regex_first_group_metal_(thread sz_regex_table_metal_t const &tab
     if (group.any(!primed && !count)) return sz_regex_first_thread_metal_(table, arguments, text, length);
     if (primed) set[0] = primed, count = 1;
     exits.count = primed ? 0 : count, exits.founds = 0;
-#pragma unroll
+#pragma unroll sz_regex_priming_states_metal_k
     for (uint index = 0; index != sz_regex_priming_states_metal_k; ++index) {
         uint carried = set[index];
         if (index >= count) continue;
@@ -1836,7 +1836,7 @@ inline bool sz_regex_first_group_metal_(thread sz_regex_table_metal_t const &tab
         uint const source = group.lane + distance;
         sz_regex_exits_metal_t right;
         right.count = group.shuffle(exits.count, source), right.founds = group.shuffle(exits.founds, source);
-#pragma unroll
+#pragma unroll sz_regex_priming_states_metal_k
         for (uint index = 0; index != sz_regex_priming_states_metal_k; ++index)
             right.entries[index] = group.shuffle(exits.entries[index], source),
             right.exits[index] = group.shuffle(exits.exits[index], source);
@@ -2325,7 +2325,7 @@ kernel void sz_regex_prime_metal_kernel_(device uchar *engine [[buffer(0)]], dev
             for (ulong at = edge; at != low - haystack.first - 1; --at) {
                 uint const column = sz_regex_block_at_metal_(table, haystack.first + at) +
                                     table.classes[haystack.text[at - 1]];
-#pragma unroll
+#pragma unroll sz_regex_priming_states_metal_k
                 for (uint index = 0; index != sz_regex_priming_states_metal_k; ++index)
                     if (index < count && set[index]) set[index] = sz_regex_move_metal_(table, set[index], column);
             }
@@ -3173,7 +3173,7 @@ inline void sz_regex_piece_domain_metal_(thread sz_regex_table_metal_t const &ta
                                  table.classes[sz_regex_image_byte_metal_(image, uint(byte))];
         uint const ended = uint((byte ? unit_end : unit) - piece);
         bool alive = false;
-#pragma unroll
+#pragma unroll sz_regex_priming_states_metal_k
         for (uint index = 0; index != sz_regex_priming_states_metal_k; ++index) {
             if (index >= count || !set[index]) continue;
             set[index] = sz_regex_move_metal_(table, set[index], byte_column);
@@ -3192,7 +3192,7 @@ inline void sz_regex_piece_exit_metal_(thread sz_regex_table_metal_t const &tabl
                                        thread uint const *lasts_offsets, thread uint &exit, thread uint &turn_last,
                                        thread uint &turn_offset) {
     uint const entered = sz_regex_move_metal_(table, state, column);
-#pragma unroll
+#pragma unroll sz_regex_priming_states_metal_k
     for (uint index = 0; index != sz_regex_priming_states_metal_k; ++index)
         if (index < count && entered && domain[index] == entered)
             exit = set[index], turn_last = lasts[index], turn_offset = lasts_offsets[index];
@@ -3267,7 +3267,7 @@ inline bool sz_regex_piece_walk_metal_(thread sz_regex_table_metal_t const &tabl
         // last accepting step, the folds after a unit's first ending a match at the unit's end.
         uint set[sz_regex_priming_states_metal_k], lasts[sz_regex_priming_states_metal_k];
         uint lasts_offsets[sz_regex_priming_states_metal_k];
-#pragma unroll
+#pragma unroll sz_regex_priming_states_metal_k
         for (uint index = 0; index != sz_regex_priming_states_metal_k; ++index) {
             set[index] = index < count ? domain[index] : 0, lasts_offsets[index] = 0;
             lasts[index] = set[index] >= accepts ? set[index] : 0;

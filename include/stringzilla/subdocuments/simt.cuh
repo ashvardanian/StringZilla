@@ -390,7 +390,7 @@ STRINGZILLA_DEVICE sz_subdocuments_classes_simt_t sz_subdocuments_classify_simt_
     sz_u32_t previous = available ? sz_u32_load_bounded_simt_(aligned, text + length) : 0;
     classes.quotes = 0, classes.backslashes = 0, classes.opens = 0, classes.closes = 0, classes.separators = 0;
     classes.blanks = 0, classes.slashes = 0;
-#pragma unroll
+#pragma unroll 8
     for (unsigned index = 0; index != 8; ++index) {
         sz_u32_t const next = 4 * index + 4 < misalignment + available
                                   ? sz_u32_load_bounded_simt_(aligned + index + 1, text + length)

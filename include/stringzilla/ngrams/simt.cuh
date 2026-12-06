@@ -197,7 +197,7 @@ STRINGZILLA_DEVICE sz_u32_t sz_ngrams_candidate_matches_simt(sz_ngrams_query_t c
             if (!width || width > query_length) continue;
             sz_u32_t const width_base = base;
             base += (sz_u32_t)(query_length - width + 1);
-#pragma unroll
+#pragma unroll 4
             for (unsigned byte = 0; byte != 4; ++byte)
                 held += sz_ngrams_window_hit_simt_(
                     slots, filter, mask, sz_ngrams_leading_simt_(first, second, third, byte), words, 4 * word + byte,
@@ -416,7 +416,7 @@ STRINGZILLA_DEVICE sz_u32_t sz_ngrams_query_prepare_simt(sz_cptr_t text, sz_size
         for (index = 0; index != widths_count; ++index) {
             sz_size_t const width = widths[index];
             if (!width) continue;
-#pragma unroll
+#pragma unroll 4
             for (unsigned byte = 0; byte != 4; ++byte)
                 distinct += sz_ngrams_window_file_simt_(slots, filter, mask,
                                                         sz_ngrams_leading_simt_(first, second, third, byte), words,
@@ -495,7 +495,7 @@ STRINGZILLA_DEVICE void sz_ngrams_sketch_simt(sz_cptr_t text, sz_size_t length, 
         for (sz_size_t index = 0; index != widths_count; ++index) {
             sz_size_t const width = widths[index];
             if (!width || width > length) continue;
-#pragma unroll
+#pragma unroll 4
             for (unsigned byte = 0; byte != 4; ++byte)
                 sz_ngrams_window_rank_simt_(ranks, slots, sz_ngrams_leading_simt_(first, second, third, byte), words,
                                             4 * word + byte, skew, length, width);

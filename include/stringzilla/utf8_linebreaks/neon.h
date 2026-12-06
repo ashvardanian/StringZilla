@@ -538,12 +538,8 @@ STRINGZILLA_INLINE sz_line_break_frame_t sz_line_break_build_frame_neon_(sz_line
     frame.replacement = classified.replacement;
     //  Full unroll is load-bearing (mirrors icelake/haswell): SROA promotes the per-class array to registers and
     //  drops the `vceqq_u8` quads for classes the engine never reads; a runtime index keeps it stack-resident.
-#if defined(__clang__)
-#pragma clang loop unroll(full)
-#elif defined(__GNUC__)
-#pragma GCC unroll 64
-#endif
-    for (sz_size_t cls = 0; cls < sz_line_break_class_count_k; ++cls)
+#pragma GCC unroll sz_line_break_class_count_k
+    for (sz_size_t cls = 0; cls != sz_line_break_class_count_k; ++cls)
         frame.effective_class[cls] = sz_line_break_class_mask_neon_(classes_u8x16, (sz_u8_t)cls);
     frame.raw_zwj = sz_line_break_class_mask_neon_(classified.classes_u8x16s, sz_line_break_zwj_k);
     frame.side_pi = sz_line_break_side_mask_neon_(side_u8x16, sz_line_break_side_pi_k);

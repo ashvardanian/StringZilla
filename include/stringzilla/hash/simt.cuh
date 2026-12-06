@@ -47,7 +47,7 @@ STRINGZILLA_DEVICE void sz_sha256_compress_simt_(sz_u32_t hash[8], sz_u32_t mess
         0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u,
     };
     sz_u32_t a = hash[0], b = hash[1], c = hash[2], d = hash[3], e = hash[4], f = hash[5], g = hash[6], h = hash[7];
-#pragma unroll
+#pragma unroll 64
     for (int round = 0; round != 64; ++round) {
         if (round >= 16) {
             sz_u32_t const older = message[(round - 15) & 15], newer = message[(round - 2) & 15];
@@ -72,7 +72,7 @@ STRINGZILLA_DEVICE void sz_sha256_load_block_simt_(sz_u8_t const *bytes, sz_u32_
     unsigned const misalignment = (unsigned)((sz_size_t)bytes & 3);
     sz_u32_t const *words = (sz_u32_t const *)(bytes - misalignment);
     sz_u32_t previous = __ldg(words);
-#pragma unroll
+#pragma unroll 16
     for (int index = 0; index != 16; ++index) {
         sz_u32_t const next = index != 15 || misalignment ? __ldg(words + index + 1) : 0;
         message[index] = __byte_perm(__funnelshift_r(previous, next, misalignment * 8), 0, 0x0123);
@@ -102,7 +102,7 @@ STRINGZILLA_DEVICE void sz_sha256_multistate_update_simt_(sz_sha256_state_t *sta
     }
 
     sz_u32_t hash[8], message[16];
-#pragma unroll
+#pragma unroll 8
     for (int index = 0; index != 8; ++index) hash[index] = state->hash[index];
     if (buffered) {
         sz_size_t const head = STRINGZILLA_SHA256_BLOCK_LENGTH - buffered;
@@ -116,7 +116,7 @@ STRINGZILLA_DEVICE void sz_sha256_multistate_update_simt_(sz_sha256_state_t *sta
         sz_sha256_load_block_simt_(text, message), sz_sha256_compress_simt_(hash, message);
     for (sz_size_t index = 0; index != length; ++index) state->block[index] = text[index];
     state->block_length = (sz_u8_t)length;
-#pragma unroll
+#pragma unroll 8
     for (int index = 0; index != 8; ++index) state->hash[index] = hash[index];
 }
 
@@ -126,19 +126,19 @@ STRINGZILLA_DEVICE void sz_sha256_multistate_digest_simt_(sz_sha256_state_t cons
     if (lane >= count) return;
     sz_sha256_state_t const *state = states + lane;
     sz_u32_t hash[8], message[16];
-#pragma unroll
+#pragma unroll 8
     for (int index = 0; index != 8; ++index) hash[index] = state->hash[index];
 
     // Padding is assembled in big-endian words, so the buffered bytes never move through memory.
     sz_size_t const buffered = state->block_length;
-#pragma unroll
+#pragma unroll 16
     for (int index = 0; index != 16; ++index) message[index] = 0;
     for (sz_size_t index = 0; index != buffered; ++index)
         message[index / 4] |= (sz_u32_t)state->block[index] << (24 - 8 * (index % 4));
     message[buffered / 4] |= 0x80u << (24 - 8 * (buffered % 4));
     if (buffered >= 56) {
         sz_sha256_compress_simt_(hash, message);
-#pragma unroll
+#pragma unroll 16
         for (int index = 0; index != 16; ++index) message[index] = 0;
     }
     sz_u64_t const bits = state->total_length * 8;
@@ -146,7 +146,7 @@ STRINGZILLA_DEVICE void sz_sha256_multistate_digest_simt_(sz_sha256_state_t cons
     sz_sha256_compress_simt_(hash, message);
 
     sz_u32_t *digest = (sz_u32_t *)(digests + lane * STRINGZILLA_SHA256_DIGEST_LENGTH);
-#pragma unroll
+#pragma unroll 8
     for (int index = 0; index != 8; ++index) digest[index] = __byte_perm(hash[index], 0, 0x0123);
 }
 

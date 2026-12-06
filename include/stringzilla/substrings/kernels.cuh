@@ -421,10 +421,10 @@ STRINGZILLA_DEVICE void sz_substrings_bm25_pairs_simt_(sz_substrings_pairs_simt_
     for (first = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x; first < pairs.capacity;
          first += sz_substrings_pairs_unroll_simt_k * stride) {
         sz_u64_t keys[sz_substrings_pairs_unroll_simt_k];
-#pragma unroll
+#pragma unroll sz_substrings_pairs_unroll_simt_k
         for (lane = 0; lane != sz_substrings_pairs_unroll_simt_k; ++lane)
             keys[lane] = first + lane * stride < pairs.capacity ? pairs.keys[first + lane * stride] : 0;
-#pragma unroll
+#pragma unroll sz_substrings_pairs_unroll_simt_k
         for (lane = 0; lane != sz_substrings_pairs_unroll_simt_k; ++lane)
             if (keys[lane])
                 sz_substrings_bm25_pair_term_simt_(&pairs, first + lane * stride, keys[lane], haystacks,

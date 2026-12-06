@@ -623,12 +623,8 @@ STRINGZILLA_INLINE sz_line_break_frame_t sz_line_break_build_frame_haswell_(
     frame.replacement = classified.replacement;
     //  Full unroll is load-bearing (mirrors icelake): SROA promotes the per-class array to registers and drops the
     //  `vpcmpeqb` pairs for classes the engine never reads; a runtime index keeps it stack-resident (~7% slower).
-#if defined(__clang__)
-#pragma clang loop unroll(full)
-#elif defined(__GNUC__)
-#pragma GCC unroll 64
-#endif
-    for (sz_size_t cls = 0; cls < sz_line_break_class_count_k; ++cls)
+#pragma GCC unroll sz_line_break_class_count_k
+    for (sz_size_t cls = 0; cls != sz_line_break_class_count_k; ++cls)
         frame.effective_class[cls] = sz_line_break_class_mask_haswell_(classes_lo_u8x32, classes_hi_u8x32,
                                                                        (sz_u8_t)cls);
     frame.raw_zwj = sz_line_break_class_mask_haswell_(classified.classes_low_u8x32, classified.classes_high_u8x32,

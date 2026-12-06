@@ -387,9 +387,9 @@ inline void sz_ngrams_roll_walk_metal_(device uchar const *walk, ulong walk_byte
                                        thread uint *residues, thread uint *counts) {
     for (ulong ending = 1; ending <= walk_bytes; ++ending) {
         uint const incoming = walk[ending - 1];
-#pragma unroll
+#pragma unroll sz_ngrams_widths_per_walk_metal_k
         for (uint index = 0; index != sz_ngrams_widths_per_walk_metal_k; ++index) {
-            if (index >= widths_count) break;
+            if (index >= widths_count) continue;
             ulong const width = widths[index];
             if (!width) continue;
             uint const outgoing = ending > width ? walk[ending - width - 1] : 0u;
@@ -413,14 +413,13 @@ inline uint sz_ngrams_candidate_share_metal_(thread sz_ngrams_query_metal_t cons
                                              device uchar const *text, ulong length, hit_words_type_ hit_words,
                                              uint lane, uint lanes, device uint const *distinct_counts,
                                              device float *shares) {
-    uint const per_walk = sz_ngrams_widths_per_walk_metal_k;
     ulong const run = sz_size_divide_round_up_metal_<ulong>(length, (ulong)lanes);
     ulong const run_begin = min((ulong)lane * run, length);
     ulong const run_end = min(run_begin + run, length);
     uint held = 0, base = 0;
-    for (uint first_width = 0; first_width < query.widths_count; first_width += per_walk) {
+    for (uint first_width = 0; first_width < query.widths_count; first_width += sz_ngrams_widths_per_walk_metal_k) {
         device ulong const *const group_widths = query.widths + first_width;
-        uint const group_count = min((uint)query.widths_count - first_width, per_walk);
+        uint const group_count = min((uint)query.widths_count - first_width, sz_ngrams_widths_per_walk_metal_k);
         ulong warm_up = 0;
         for (uint index = 0; index != group_count; ++index) warm_up = max(warm_up, (ulong)group_widths[index]);
         warm_up = warm_up ? warm_up - 1 : 0;
@@ -431,8 +430,8 @@ inline uint sz_ngrams_candidate_share_metal_(thread sz_ngrams_query_metal_t cons
         uint live_widths[sz_ngrams_widths_per_walk_metal_k], lifted_powers[sz_ngrams_widths_per_walk_metal_k];
         uint bases[sz_ngrams_widths_per_walk_metal_k];
         uint residues[sz_ngrams_widths_per_walk_metal_k], found[sz_ngrams_widths_per_walk_metal_k];
-#pragma unroll
-        for (uint index = 0; index != per_walk; ++index) {
+#pragma unroll sz_ngrams_widths_per_walk_metal_k
+        for (uint index = 0; index != sz_ngrams_widths_per_walk_metal_k; ++index) {
             bool const live = index < group_count && group_widths[index] && group_widths[index] <= query.length;
             live_widths[index] = live ? (uint)group_widths[index] : 0u;
             lifted_powers[index] = live ? sz_ngrams_lift_metal_(query.powers[first_width + index]) : 0u;
@@ -443,9 +442,9 @@ inline uint sz_ngrams_candidate_share_metal_(thread sz_ngrams_query_metal_t cons
         sz_ngrams_roll_walk_metal_(text + walk_begin, walk_bytes, run_begin - walk_begin, slots, query.filter,
                                    (uint)query.slots_count, first_width, live_widths, lifted_powers, bases, group_count,
                                    hit_words, residues, found);
-#pragma unroll
-        for (uint index = 0; index != per_walk; ++index) {
-            if (index >= group_count) break;
+#pragma unroll sz_ngrams_widths_per_walk_metal_k
+        for (uint index = 0; index != sz_ngrams_widths_per_walk_metal_k; ++index) {
+            if (index >= group_count) continue;
             held += found[index];
             if (!shares) continue;
             uint const total = sz_ngrams_lanes_sum_metal_(found[index], lanes);

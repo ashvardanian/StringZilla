@@ -429,7 +429,7 @@ STRINGZILLA_DEVICE void sz_regex_piece_domain_simt_(sz_regex_table_simt_t const 
         }
         byte_column = (byte ? 0 : sz_regex_block_at_simt_(table, haystack->first + position)) +
                       table->classes[sz_regex_image_byte_simt_(image, byte)];
-#pragma unroll
+#pragma unroll sz_regex_priming_states_simt_k
         for (index = 0; index != sz_regex_priming_states_simt_k; ++index) {
             if (index >= count || !set[index]) continue;
             set[index] = sz_regex_move_simt_(table, set[index], byte_column);
@@ -450,7 +450,7 @@ STRINGZILLA_DEVICE void sz_regex_piece_exit_simt_(sz_regex_table_simt_t const *t
                                                   sz_u32_t *turn_last, sz_u32_t *turn_offset) {
     sz_u32_t const entered = sz_regex_move_simt_(table, state, column);
     sz_u32_t index;
-#pragma unroll
+#pragma unroll sz_regex_priming_states_simt_k
     for (index = 0; index != sz_regex_priming_states_simt_k; ++index)
         if (index < count && entered && domain[index] == entered)
             *exit = set[index], *turn_last = lasts[index], *turn_offset = lasts_offsets[index];
@@ -525,7 +525,7 @@ STRINGZILLA_DEVICE sz_bool_t sz_regex_piece_walk_simt_(
 
         // Every state of the domain walks the piece on its own, remembering its last accepting
         // step, the first folded byte already stepped into the domain.
-#pragma unroll
+#pragma unroll sz_regex_priming_states_simt_k
         for (index = 0; index != sz_regex_priming_states_simt_k; ++index) {
             set[index] = index < domain_count ? domain[index] : 0, lasts_offsets[index] = 0;
             lasts[index] = set[index] >= accepts ? set[index] : 0;
@@ -741,7 +741,7 @@ STRINGZILLA_DEVICE void sz_regex_prime_chunks_simt_(sz_regex_engine_t engine, sz
             for (at = edge; at != low - haystack.first - 1; --at) {
                 sz_u32_t const column = sz_regex_block_at_simt_(&table, haystack.first + at) +
                                         table.classes[haystack.text[at - 1]];
-#pragma unroll
+#pragma unroll sz_regex_priming_states_simt_k
                 for (index = 0; index != sz_regex_priming_states_simt_k; ++index)
                     if (index < count && set[index]) set[index] = sz_regex_move_simt_(&table, set[index], column);
             }

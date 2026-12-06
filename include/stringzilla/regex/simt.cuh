@@ -614,12 +614,12 @@ STRINGZILLA_DEVICE sz_u32_t sz_regex_run_simt_(sz_regex_table_simt_t const *tabl
                                                sz_u32_t *last_offset) {
     sz_u32_t columns[sz_regex_run_bytes_simt_k];
     sz_u32_t index;
-#pragma unroll
+#pragma unroll sz_regex_run_bytes_simt_k
     for (index = 0; index != sz_regex_run_bytes_simt_k; ++index)
         columns[index] = index < count ? table->classes[text[index]] + sz_regex_block_at_simt_(table, slot + index) : 0;
-#pragma unroll
+#pragma unroll sz_regex_run_bytes_simt_k
     for (index = 0; index != sz_regex_run_bytes_simt_k; ++index) {
-        if (index == count) break;
+        if (index >= count) continue;
         *state = sz_regex_move_simt_(table, *state, columns[index]);
         if (*state >= accepts) *last = *state, *last_offset = index;
         if (*state == 0) return index + 1;
@@ -634,11 +634,10 @@ STRINGZILLA_DEVICE sz_u32_t sz_regex_run_simt_(sz_regex_table_simt_t const *tabl
 STRINGZILLA_DEVICE sz_u32_t sz_regex_steps_back_simt_(sz_regex_table_simt_t const *table, sz_u32_t *state,
                                                       sz_u32_t const *columns, sz_u32_t count, sz_u32_t accepts) {
     sz_u32_t mask = 0, index;
-#pragma unroll
+#pragma unroll sz_regex_run_bytes_simt_k
     for (index = 0; index != sz_regex_run_bytes_simt_k; ++index) {
-        if (index == count) break;
-        *state = sz_regex_move_simt_(table, *state, columns[index]);
-        if (*state >= accepts) mask |= 1u << (count - 1 - index);
+        sz_u32_t const stepped = sz_regex_move_simt_(table, *state, columns[index]);
+        if (index < count) *state = stepped, mask |= (sz_u32_t)(stepped >= accepts) << (count - 1 - index);
     }
     return mask;
 }
@@ -653,7 +652,7 @@ STRINGZILLA_DEVICE sz_u32_t sz_regex_run_back_simt_(sz_regex_table_simt_t const 
                                                     sz_u32_t accepts) {
     sz_u32_t columns[sz_regex_run_bytes_simt_k];
     sz_u32_t index;
-#pragma unroll
+#pragma unroll sz_regex_run_bytes_simt_k
     for (index = 0; index != sz_regex_run_bytes_simt_k; ++index)
         columns[index] = index < count
                              ? table->classes[text_end[-1 - (int)index]] + sz_regex_block_at_simt_(table, slot - index)
@@ -697,7 +696,7 @@ STRINGZILLA_DEVICE sz_u32_t sz_regex_run_back_staged_simt_(sz_regex_table_simt_t
                                                            sz_u32_t count, sz_u32_t accepts) {
     sz_u32_t columns[sz_regex_run_bytes_simt_k];
     sz_u32_t index;
-#pragma unroll
+#pragma unroll sz_regex_run_bytes_simt_k
     for (index = 0; index != sz_regex_run_bytes_simt_k; ++index)
         columns[index] = index < count ? table->classes[sz_regex_staged_byte_simt_(staged, end - 1 - index)] +
                                              sz_regex_block_at_simt_(table, slot - index)
@@ -1751,14 +1750,14 @@ STRINGZILLA_DEVICE sz_bool_t sz_regex_body_step_simt_(sz_regex_table_simt_t cons
                                                       sz_u32_t column) {
     sz_u32_t accepted = 0, word, other;
     sz_u64_t bits;
-#pragma unroll
+#pragma unroll sz_regex_body_states_simt_k / 64
     for (word = 0; word != sz_regex_body_states_simt_k / 64; ++word) next[word] = 0;
-#pragma unroll
+#pragma unroll sz_regex_body_states_simt_k / 64
     for (word = 0; word != sz_regex_body_states_simt_k / 64; ++word)
         for (bits = held[word]; bits; bits &= bits - 1) {
             sz_u32_t const target = sz_regex_move_simt_(table, (word * 64 + sz_u64_ctz_simt_(bits)) * columns, column);
             sz_u32_t const index = target / columns;
-#pragma unroll
+#pragma unroll sz_regex_body_states_simt_k / 64
             for (other = 0; other != sz_regex_body_states_simt_k / 64; ++other)
                 next[other] |= index / 64 == other ? (sz_u64_t)1 << (index % 64) : 0;
             accepted |= target >= accepts;
@@ -1791,7 +1790,7 @@ STRINGZILLA_DEVICE sz_u64_t *sz_regex_body_walk_simt_(sz_regex_engine_t const *e
     sz_u64_t held[sz_regex_body_states_simt_k / 64], next[sz_regex_body_states_simt_k / 64], any = 0;
     sz_u32_t word;
     sz_size_t position = from;
-#pragma unroll
+#pragma unroll sz_regex_body_states_simt_k / 64
     for (word = 0; word != sz_regex_body_states_simt_k / 64; ++word)
         held[word] = word < words ? state[word] : 0, any |= held[word];
     // A walk holding no state stays empty, and only one that records reads anything on the way.
@@ -1806,13 +1805,13 @@ STRINGZILLA_DEVICE sz_u64_t *sz_regex_body_walk_simt_(sz_regex_engine_t const *e
                                        : (position ? classes[text[position - 1]] : columns - 1);
         sz_bool_t const accepted = sz_regex_body_step_simt_(table, accepts, columns, held, next, column);
         if (recording) sz_regex_looks_record_simt_(round, haystack->first + position, accepted ? round->members : 0);
-#pragma unroll
+#pragma unroll sz_regex_body_states_simt_k / 64
         for (word = 0; word != sz_regex_body_states_simt_k / 64; ++word) held[word] = next[word];
         if (behind) ++position;
         else if (position) --position;
         else break;
     }
-#pragma unroll
+#pragma unroll sz_regex_body_states_simt_k / 64
     for (word = 0; word != sz_regex_body_states_simt_k / 64; ++word)
         if (word < words) state[word] = held[word];
     return state;
@@ -2129,12 +2128,12 @@ STRINGZILLA_DEVICE void sz_regex_compose_exits_simt_(sz_regex_exits_simt_t *left
     sz_regex_exits_simt_t composed;
     sz_u32_t index, known;
     composed.count = right->count, composed.founds = 0;
-#pragma unroll
+#pragma unroll sz_regex_priming_states_simt_k
     for (index = 0; index != sz_regex_priming_states_simt_k; ++index) {
         sz_u32_t const middle = right->exits[index];
         sz_u32_t exit = left->exits[0], found = left->founds & 1u;
         if (left->count) exit = 0, found = 0;
-#pragma unroll
+#pragma unroll sz_regex_priming_states_simt_k
         for (known = 0; known != sz_regex_priming_states_simt_k; ++known)
             if (known < left->count && left->entries[known] == middle)
                 exit = left->exits[known], found = (left->founds >> known) & 1u;
@@ -2223,7 +2222,7 @@ STRINGZILLA_DEVICE sz_bool_t sz_regex_first_group_simt_(sz_regex_engine_t const 
     if (group->any(!primed && !count)) return sz_regex_first_thread_simt_(engine, table, text, length);
     if (primed) set[0] = primed, count = 1;
     exits.count = primed ? 0 : count, exits.founds = 0;
-#pragma unroll
+#pragma unroll sz_regex_priming_states_simt_k
     for (index = 0; index != sz_regex_priming_states_simt_k; ++index) {
         sz_u32_t carried = set[index];
         if (index >= count) continue;
@@ -2238,7 +2237,7 @@ STRINGZILLA_DEVICE sz_bool_t sz_regex_first_group_simt_(sz_regex_engine_t const 
         sz_u32_t const source = group->lane + distance;
         sz_regex_exits_simt_t right;
         right.count = group->shuffle(exits.count, source), right.founds = group->shuffle(exits.founds, source);
-#pragma unroll
+#pragma unroll sz_regex_priming_states_simt_k
         for (index = 0; index != sz_regex_priming_states_simt_k; ++index)
             right.entries[index] = group->shuffle(exits.entries[index], source),
             right.exits[index] = group->shuffle(exits.exits[index], source);

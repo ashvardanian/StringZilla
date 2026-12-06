@@ -126,7 +126,7 @@ inline void sz_levenshtein_group_step_metal_(thread ulong *positive, thread ulon
                                              ulong score_word, ulong last_symbol_bit, thread ulong &positive_carry,
                                              thread ulong &negative_carry, thread ulong &score) {
     ulong rose = 0, fell = 0;
-#pragma unroll
+#pragma unroll words_per_lane_
     for (uint word = 0; word != words_per_lane_; ++word) {
         ulong const equality = masks[word];
         ulong const vertical_carry = equality | negative[word];
@@ -333,7 +333,7 @@ inline long sz_levenshtein_group_score_metal_(thread sz_levenshtein_query_metal_
     device ulong const *const lane_masks = query.masks + first_word;
 
     ulong positive[words_per_lane_], negative[words_per_lane_];
-#pragma unroll
+#pragma unroll words_per_lane_
     for (uint word = 0; word != words_per_lane_; ++word) positive[word] = ~0ul, negative[word] = 0;
 
     // What a lane hands the lane above: the horizontal positive in bit zero, the negative in bit
@@ -393,7 +393,7 @@ inline long sz_levenshtein_group_score_metal_(thread sz_levenshtein_query_metal_
     }
     ulong const last_word_live = last_symbol_bit | (last_symbol_bit - 1);
     int deltas = 0;
-#pragma unroll
+#pragma unroll words_per_lane_
     for (uint word = 0; word != words_per_lane_; ++word) {
         ulong const index = first_word + word;
         ulong const live = index + 1 < words ? ~0ul : index + 1 == words ? last_word_live : 0;
@@ -826,7 +826,7 @@ kernel void sz_levenshtein_tiled_metal_kernel_(
     uint4 carry = tile_row ? sz_levenshtein_edge_load_metal_(incoming, lane)
                            : uint4(first_column + lane * 4) + uint4(1, 2, 3, 4);
     uchar target[4];
-#pragma unroll
+#pragma unroll 4
     for (uint element = 0; element != 4; ++element) {
         uint const row = first_row + lane * 4 + element, column = first_column + lane * 4 + element;
         query[lane * 4 + element] = row < arguments.shorter_length ? shorter[row] : 0xFE;
@@ -844,7 +844,7 @@ kernel void sz_levenshtein_tiled_metal_kernel_(
     for (uint step = 0; step != 63; ++step) {
         uint const micro_row = step - lane;
         uint4 shuffled_right;
-#pragma unroll
+#pragma unroll 4
         for (uint element = 0; element != 4; ++element)
             shuffled_right[element] = simd_shuffle_up(previous_right[element], 1);
         uint const shuffled_topright = simd_shuffle_up(previous_topright, 1);
@@ -856,11 +856,11 @@ kernel void sz_levenshtein_tiled_metal_kernel_(
         uint const topright = carry.w;
         uint above[5] = {corner, carry.x, carry.y, carry.z, carry.w};
         uint4 right_column;
-#pragma unroll
+#pragma unroll 4
         for (uint row = 0; row != 4; ++row) {
             uint current[5];
             current[0] = left_column[row];
-#pragma unroll
+#pragma unroll 4
             for (uint column = 0; column != 4; ++column) {
                 uint const cell = min(above[column] + uint(query[micro_row * 4 + row] != target[column]),
                                       min(above[column + 1], current[column]) + 1);
@@ -870,14 +870,14 @@ kernel void sz_levenshtein_tiled_metal_kernel_(
                     *distance = sz_levenshtein_bounded_metal_(cell, batch.common.bound);
             }
             right_column[row] = current[4];
-#pragma unroll
+#pragma unroll 5
             for (uint column = 0; column != 5; ++column) above[column] = current[column];
         }
         carry = uint4(above[1], above[2], above[3], above[4]);
         previous_right = right_column;
         previous_topright = topright;
         if (lane == 31)
-#pragma unroll
+#pragma unroll 4
             for (uint element = 0; element != 4; ++element)
                 outgoing[micro_row * 4 + element + 1] = right_column[element];
     }
@@ -886,7 +886,7 @@ kernel void sz_levenshtein_tiled_metal_kernel_(
     uint const previous_bottom = lane ? shuffled_bottom : left[128];
     device char *const right_deltas = (device char *)(right + 4);
     device char *const bottom_deltas = (device char *)(bottom + 4);
-#pragma unroll
+#pragma unroll 4
     for (uint element = 0; element != 4; ++element) {
         uint const index = lane * 4 + element;
         right_deltas[index] = char(outgoing[index + 1] - outgoing[index]);
