@@ -180,7 +180,6 @@ class byteset_t {
 
     template <std::size_t count_characters_>
     explicit constexpr byteset_t(std::array<char_type, count_characters_> const &chars) noexcept : byteset_t() {
-        static_assert(count_characters_ > 0, "Character array cannot be empty");
         for (std::size_t i = 0; i < count_characters_; ++i) sz_byteset_add_u8(&bitset_, sz_bitcast_(sz_u8_t, chars[i]));
     }
 

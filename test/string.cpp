@@ -945,7 +945,8 @@ void test_stl_updates_unit() {
 
     using str = sz::string_t;
     auto const ok = [](sz::status_t status) noexcept { return sz::succeeded(status); };
-    static_assert(!std::is_copy_constructible_v<str> && !std::is_copy_assignable_v<str>);
+    static_assert(!std::is_copy_constructible_v<str> && !std::is_copy_assignable_v<str>,
+                  "A copy may fail to allocate, so strings copy only through calls that report a status");
 
     // Construction goes through the factories, which report a failed allocation.
     expect_true(str().empty() && str().size() == 0);
@@ -1431,8 +1432,10 @@ void test_extensions_reads_unit() {
     expect_true(hello_text[-(std::int64_t {1} << 32), std::int8_t {-128}] == "");
     // Checked at compile time too, as 32-bit builds whose runs skip this test still widen
     static constexpr sz::string_view_t compile_time_hello = "hello";
-    static_assert(compile_time_hello[std::uint64_t {1} << 32, sz::string_view_t::npos].empty());
-    static_assert(compile_time_hello.sub(-(std::int64_t {1} << 32)) == "hello");
+    static_assert(compile_time_hello[std::uint64_t {1} << 32, sz::string_view_t::npos].empty(),
+                  "Unsigned offsets past 32 bits clamp to the end, never wrapping on 32-bit builds");
+    static_assert(compile_time_hello.sub(-(std::int64_t {1} << 32)) == "hello",
+                  "Negative offsets past 32 bits clamp to the start, never wrapping on 32-bit builds");
 
     // Checksums
     auto accumulate_bytes = [](str const &s) -> std::size_t {
@@ -2050,8 +2053,10 @@ void test_memory_stability_equivalence(std::size_t length) {
         void deallocate(char *block, std::size_t count);
         bool operator==(pinned_allocator_t const &) const noexcept = default;
     };
-    static_assert(!std::is_move_assignable_v<sz::string<pinned_allocator_t>>);
-    static_assert(std::is_nothrow_move_assignable_v<accounting_string_t>);
+    static_assert(!std::is_move_assignable_v<sz::string<pinned_allocator_t>>,
+                  "A pinned allocator could only move by copying, which might fail, so its strings refuse to move");
+    static_assert(std::is_nothrow_move_assignable_v<accounting_string_t>,
+                  "An allocator that propagates on move lets strings hand over their block, so moving cannot fail");
 
     std::size_t const iterations = scaled_iterations(100);
     std::size_t live_bytes = 0, foreign_bytes = 0;

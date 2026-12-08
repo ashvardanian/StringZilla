@@ -8131,6 +8131,74 @@ def _static_objects_absent(c):
                             "            queue set, stream or handle exists, so whoever needs one creates and frees it:")]
 
 check("static_objects_absent", _static_objects_absent, paths = LIBRARY_SOURCES, patterns = {"static": r"static\s"})
+
+def _static_asserts_state_reasons(c):
+    lines = c.lines(view = "raw")
+    bare = []
+    for number in added_hit_lines(c, ["assert"]):
+        start = lines[number - 1].find("static_assert")
+        if start < 0:
+            start = lines[number - 1].find("_Static_assert")
+        if start < 0:
+            continue
+        text = lines[number - 1][start:]
+        depth = text.count("(") - text.count(")")
+        for following in range(number, min(len(lines), number + 8)):
+            if depth <= 0:
+                break
+            text += " " + lines[following].strip()
+            depth += lines[following].count("(") - lines[following].count(")")
+        # The message is the assertion's own second argument, never a string inside a nested call
+        arguments = text[text.find("(") + 1:]
+        depth = 0
+        quoted = False
+        split = -1
+        for position in range(len(arguments)):
+            character = arguments[position]
+            if quoted:
+                quoted = character != "\"" or arguments[position - 1] == "\\"
+            elif character == "\"":
+                quoted = True
+            elif character in "([{":
+                depth += 1
+            elif character in ")]}":
+                depth -= 1
+                if depth < 0:
+                    break
+            elif character == "," and depth == 0:
+                split = position
+        message = re.match(r"\s*\"((\\.|[^\"\\])*)\"\s*\)", arguments[split + 1:]) if split >= 0 else None
+        words = re.findall(r"[A-Za-z]{2,}", message.group(1)) if message else []
+        if len([word for word in words if word.lower() not in ("must", "be", "is", "bytes", "byte", "size", "sizeof", "equal", "to", "the")]) < 3:
+            bare.append("    " + lines[number - 1].strip())
+    if not bare:
+        return []
+    return [c.deny(bare, "%s adds a static_assert without its reason; state the logic the condition protects,\n" % c.path() +
+                         "            such as \"An operation record fits one cache line, so each completion touches one line\", never a restated number:")]
+
+check("static_asserts_state_reasons", _static_asserts_state_reasons, paths = C_SOURCES, view = "raw", patterns = {"assert": r"(static_assert|_Static_assert)\s*\("})
+example(rejects = "static_asserts_state_reasons", path = "src/probe.hpp", text = source_file("src/probe.hpp", r"""struct probe_t {
+    void* first;
+    void* second;
+};
+static_assert(sizeof(probe_t) == 2 * sizeof(void*));
+"""))
+example(rejects = "static_asserts_state_reasons", path = "src/probe.hpp", text = source_file("src/probe.hpp", r"""struct probe_t {
+    void* first;
+    void* second;
+};
+static_assert(sizeof(probe_t) == 16, "probe_t must be 16 bytes");
+"""))
+example(rejects = "static_asserts_state_reasons", path = "src/probe.hpp", text = source_file("src/probe.hpp", r"""inline constexpr bool probe_even(unsigned long size) noexcept { return size % 2 == 0; }
+static_assert(probe_even(sizeof("probe the length of this phrase")));
+"""))
+example(accepts = "static_asserts_state_reasons", path = "src/probe.hpp", text = source_file("src/probe.hpp", r"""struct probe_t {
+    void* first;
+    void* second;
+};
+static_assert(sizeof(probe_t) <= 64,
+              "A probe record fits one cache line, so each completion touches one line");
+"""))
 example(accepts = "static_objects_absent", path = "src/probe.cuh", text = source_file("src/probe.cuh", r"""static __device__ __forceinline__ float probe_bound(int, float const&,
                                                     float const& target) noexcept {
     return target;
@@ -8788,7 +8856,7 @@ inline void test_probe(int value) { assert(value > 0); }
 """))
 example(accepts = "test_oracle_never_compiled_out", path = "test/probe/probe.hpp", text = source_file("test/probe/probe.hpp", r"""namespace @project_namespace@::test::probe {
 inline void test_probe(int value) {
-    static_assert(sizeof(int) >= 4);
+    static_assert(sizeof(int) >= 4, "The probe counts past 65535, which a 16-bit int would not hold");
     expect_true(value > 0);
 }
 } // namespace @project_namespace@::test::probe

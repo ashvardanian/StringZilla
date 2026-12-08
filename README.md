@@ -34,6 +34,7 @@ Reach for it from your language of choice:
 - 💜 __[C#](#c):__ Zero-copy over `ReadOnlySpan<byte>`, NativeAOT-friendly
 - ☕ __[Java](#java):__ Pure FFM API over `MemorySegment`, no JNI
 - 🐚 __[Shell][faq-shell]__: Accelerate common CLI tools with `sz-` prefix
+- 📖 Prefer a website? Browse the [documentation](https://www.unum.cloud/docs/stringzilla)
 - 📚 Researcher? Jump to [Algorithms & Design Decisions](#algorithms--design-decisions)
 - 💡 Thinking to contribute? Look for ["good first issues"][first-issues]
 - 🤝 And check the [guide](https://github.com/ashvardanian/StringZilla/blob/main/CONTRIBUTING.md) to set up the environment

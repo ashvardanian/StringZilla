@@ -126,11 +126,10 @@ expected<intersect_result<allocator_type_>> intersect(first_type_ const &first, 
                                                       sz_stream_t stream = nullptr) noexcept {
     using first_string_type = typename first_type_::value_type;
     using second_string_type = typename second_type_::value_type;
-    static_assert( //
-        std::is_convertible<first_string_type, string_view_t>::value, "The type must be convertible to string_view_t.");
-    static_assert( //
-        std::is_convertible<second_string_type, string_view_t>::value,
-        "The type must be convertible to string_view_t.");
+    static_assert(std::is_convertible<first_string_type, string_view_t>::value,
+                  "Each element is hashed through a string_view_t, so it must convert to one");
+    static_assert(std::is_convertible<second_string_type, string_view_t>::value,
+                  "Each element is hashed through a string_view_t, so it must convert to one");
     return intersect(
         first, [](first_string_type const &s) -> string_view_t { return s; },   //
         second, [](second_string_type const &s) -> string_view_t { return s; }, //

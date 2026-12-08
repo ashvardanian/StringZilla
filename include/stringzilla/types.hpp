@@ -449,7 +449,8 @@ constexpr scalar_type_ round_up_to_multiple(scalar_type_ x, scalar_type_ divisor
 /** Analog to @c std::swap from <tt>&lt;utility&gt;</tt>, but also generates device code, unlike STL. */
 template <typename value_type_>
 constexpr void trivial_swap(value_type_ &x, value_type_ &y) noexcept {
-    static_assert(std::is_trivially_copyable<value_type_>::value, "Value type must be trivially copyable");
+    static_assert(std::is_trivially_copyable<value_type_>::value,
+                  "The swap is noexcept, and only trivially-copyable values copy without a chance to throw");
     value_type_ temp = x;
     x = y;
     y = temp;
@@ -470,7 +471,7 @@ template <std::size_t elements_per_page_, typename element_type_>
 constexpr head_body_tail_t head_body_tail(element_type_ *first_address, std::size_t total_length) noexcept {
     constexpr std::size_t bytes_per_element = sizeof(element_type_);
     constexpr std::size_t bytes_per_page = elements_per_page_ * bytes_per_element;
-    static_assert(bytes_per_page > 0, "Slice size must be positive");
+    static_assert(bytes_per_page > 0, "The split divides addresses by the page size, which must not be zero");
 
     // To split into head, body, and tail, we need the `first_address` to be
     // a multiple of `bytes_per_element`, otherwise the `body` will always be a zero!
@@ -504,7 +505,7 @@ class vector {
     using allocator_traits = std::allocator_traits<allocator_type>;
     using allocated_type = typename allocator_traits::value_type;
     static_assert(sizeof(value_type) == sizeof(allocated_type),
-                  "Allocator value type must be the same size as the vector value type");
+                  "Capacities count allocator units as elements, so both types must share one size");
     static_assert(allocator_traits::propagate_on_container_move_assignment::value,
                   "Allocator must propagate on move assignment, otherwise the move assignment won't be `noexcept`.");
 
@@ -516,7 +517,8 @@ class vector {
                       noexcept(std::declval<allocator_type &>().allocate(size_type {})) &&
                       noexcept(std::declval<allocator_type &>().deallocate(nullptr, size_type {})),
                   "Vector allocators must return nullptr on failure and never throw");
-    static_assert(std::is_nothrow_destructible<value_type>::value, "Vector element destruction must be noexcept");
+    static_assert(std::is_nothrow_destructible<value_type>::value,
+                  "Clearing and destroying run in noexcept code, so elements must destroy without throwing");
 
   private:
     value_type *data_;
@@ -586,8 +588,9 @@ class vector {
     }
 
     status_t assign(std::span<value_type const> const other) noexcept {
-        static_assert(std::is_nothrow_copy_constructible<value_type>::value &&
-                      std::is_nothrow_copy_assignable<value_type>::value);
+        static_assert(
+            std::is_nothrow_copy_constructible<value_type>::value && std::is_nothrow_copy_assignable<value_type>::value,
+            "Assigning copies every element and reports failure by status, so copies must not throw");
         reset();
 
         if (other.size() == 0) return status_t::success_k; // Nothing to do :)
@@ -614,7 +617,8 @@ class vector {
     }
 
     status_t reserve(size_type new_cap) noexcept {
-        static_assert(std::is_nothrow_move_constructible<value_type>::value);
+        static_assert(std::is_nothrow_move_constructible<value_type>::value,
+                      "Growing moves live elements and reports failure by status, so moves must not throw");
         static_assert(allocator_reachable_from_host_(),
                       "Growing host-moves live elements, so device-only storage must use `resize_uninitialized`");
         if (new_cap <= capacity_) return status_t::success_k;
@@ -631,7 +635,8 @@ class vector {
     }
 
     status_t resize(size_type new_size) noexcept {
-        static_assert(std::is_nothrow_default_constructible<value_type>::value);
+        static_assert(std::is_nothrow_default_constructible<value_type>::value,
+                      "Growing default-constructs new elements and reports failure by status, so that must not throw");
         if (new_size > capacity_ && reserve(new_size) != status_t::success_k) return status_t::bad_alloc_k;
 
         if (new_size > size_) {
@@ -657,7 +662,7 @@ class vector {
      */
     status_t resize_uninitialized(size_type new_size) noexcept {
         static_assert(std::is_trivially_destructible<value_type>::value,
-                      "resize_uninitialized requires a trivially-destructible value type");
+                      "Shrinking drops elements without destroying them, so they must need no destructor");
         if (new_size > capacity_) {
             value_type *new_data = (value_type *)alloc_.allocate(new_size);
             if (!new_data) return status_t::bad_alloc_k;
@@ -670,7 +675,8 @@ class vector {
     }
 
     status_t push_back(value_type const &value) noexcept {
-        static_assert(std::is_nothrow_copy_constructible<value_type>::value);
+        static_assert(std::is_nothrow_copy_constructible<value_type>::value,
+                      "Pushing copies the value in and reports failure by status, so copies must not throw");
         if (size_ == capacity_) {
             size_type new_cap = capacity_ ? capacity_ * 2 : 1;
             if (reserve(new_cap) != status_t::success_k) return status_t::bad_alloc_k;
@@ -681,7 +687,8 @@ class vector {
     }
 
     status_t push_back(value_type &&value) noexcept {
-        static_assert(std::is_nothrow_move_constructible<value_type>::value);
+        static_assert(std::is_nothrow_move_constructible<value_type>::value,
+                      "Pushing moves the value in and reports failure by status, so moves must not throw");
         if (size_ == capacity_) {
             size_type new_cap = capacity_ ? capacity_ * 2 : 1;
             if (reserve(new_cap) != status_t::success_k) return status_t::bad_alloc_k;
@@ -692,7 +699,8 @@ class vector {
     }
 
     status_t append(std::span<value_type const> source) noexcept {
-        static_assert(std::is_nothrow_copy_constructible<value_type>::value);
+        static_assert(std::is_nothrow_copy_constructible<value_type>::value,
+                      "Appending copies every source element and reports failure by status, so copies must not throw");
         size_type needed = size_ + source.size();
         if (needed > capacity_) {
             size_type new_cap = capacity_ ? capacity_ : 1;

@@ -1648,7 +1648,8 @@ class string {
 
 using string_t = string<>;
 
-static_assert(sizeof(string_t) == 4 * sizeof(void *), "String size must be 4 pointers.");
+static_assert(sizeof(string_t) == sizeof(sz_string_t),
+              "The default allocator is stateless, so a string costs exactly its small-string union");
 
 namespace literals {
 constexpr string_view_t operator""_sv(char const *str, std::size_t length) noexcept { return {str, length}; }

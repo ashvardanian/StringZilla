@@ -61,9 +61,12 @@ inline void run_test_case(char const *label, void (*case_function)() noexcept) n
 template <typename string_type_>
 concept a_string_with_member_find = requires(string_type_ const &text) { text.find("x"); };
 
-static_assert(a_string_with_member_find<std::string_view>);
-static_assert(!a_string_with_member_find<sz::string_view_t>);
-static_assert(!a_string_with_member_find<sz::string_t>);
+static_assert(a_string_with_member_find<std::string_view>,
+              "STL views answer a member find, so the probe tells the two kinds of string apart");
+static_assert(!a_string_with_member_find<sz::string_view_t>,
+              "StringZilla views refuse a member find, so callers reach for sz::find");
+static_assert(!a_string_with_member_find<sz::string_t>,
+              "StringZilla strings refuse a member find, so callers reach for sz::find");
 
 /** Whether a lazy split accepts @p haystack_type_ as its argument's type, which an owning temporary
  *  fails, as it would die before the range is walked. */
@@ -72,12 +75,16 @@ concept a_splittable_haystack = requires(haystack_type_ &&haystack) {
     sz::split(static_cast<haystack_type_ &&>(haystack), " ");
 };
 
-static_assert(a_splittable_haystack<sz::string_view_t>);
-static_assert(a_splittable_haystack<std::string_view>);
-static_assert(a_splittable_haystack<sz::string_t &>);
-static_assert(a_splittable_haystack<std::string &>);
-static_assert(!a_splittable_haystack<std::string>);
-static_assert(!a_splittable_haystack<sz::string_t>);
+static_assert(a_splittable_haystack<sz::string_view_t>, "A lazy split walks a borrowed view in place");
+static_assert(a_splittable_haystack<std::string_view>, "A lazy split walks an STL view in place");
+static_assert(a_splittable_haystack<sz::string_t &>,
+              "A lazy split walks a referenced string, which outlives the range");
+static_assert(a_splittable_haystack<std::string &>,
+              "A lazy split walks a referenced STL string, which outlives the range");
+static_assert(!a_splittable_haystack<std::string>,
+              "A lazy split refuses an STL temporary, which would die before the walk");
+static_assert(!a_splittable_haystack<sz::string_t>,
+              "A lazy split refuses a string temporary, which would die before the walk");
 
 #pragma endregion Compile Time Refusals
 
@@ -91,12 +98,15 @@ consteval bool a_view_reads_at_compile_time() {
            *hello.rbegin() == 'o';
 }
 
-static_assert(a_view_reads_at_compile_time());
-static_assert(sz::string_view_t::npos == std::string::npos && sz::string_t::npos == std::string::npos);
+static_assert(a_view_reads_at_compile_time(), "Views size, index, slice and walk backwards in constant expressions");
+static_assert(sz::string_view_t::npos == std::string::npos && sz::string_t::npos == std::string::npos,
+              "Both StringZilla types share the STL npos, so not-found checks port from STL code unchanged");
 static_assert(sz::string_view_t("ab") < "abc" && sz::string_view_t("abc") < "abd" && sz::string_view_t("\xFF") > "a" &&
-              sz::string_view_t {} == "" && sz::string_view_t {} < "a");
+                  sz::string_view_t {} == "" && sz::string_view_t {} < "a",
+              "Views order as unsigned bytes in constant expressions, matching the std::string order");
 static_assert(sz::less_t::operator()("abc", "abd") && sz::equal_to_t::operator()("abc", "abc") &&
-              !sz::equal_to_t::operator()("abc", "ab"));
+                  !sz::equal_to_t::operator()("abc", "ab"),
+              "The functors order and match in constant expressions, so compile-time tables can use them");
 
 /** Whether an Apache Arrow column built at compile time reads its strings in place. */
 consteval bool a_tape_indexes_at_compile_time() {
@@ -106,7 +116,7 @@ consteval bool a_tape_indexes_at_compile_time() {
     return column.size() == 2 && *column.begin() == "ab" && column[1] == "cde";
 }
 
-static_assert(a_tape_indexes_at_compile_time());
+static_assert(a_tape_indexes_at_compile_time(), "An Arrow column reads its strings in place in constant expressions");
 
 #pragma endregion Compile Time Views
 
