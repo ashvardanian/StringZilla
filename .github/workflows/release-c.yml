@@ -7,9 +7,6 @@ on:
 permissions:
   contents: read
 
-env:
-  WASI_SDK_VERSION: "34"
-
 jobs:
   hooks:
     name: Check Release Commit
@@ -21,39 +18,39 @@ jobs:
       - name: Check the Release Commit
         run: .github/scripts/check-release.sh "$GITHUB_REF_NAME"
 
-  create_linux_deb_package:
-    name: Create Debian Package for ${{ matrix.arch }} ${{ matrix.target }}
+  build_core:
+    name: Build Portable Core
     needs: hooks
+    uses: ./.github/workflows/build-core.yml
+
+  create_linux_deb_package:
+    name: Create Debian Package for ${{ matrix.arch }} ${{ matrix.machine }}
+    needs: build_core
     permissions:
       contents: write
     runs-on: ubuntu-26.04
     timeout-minutes: 20
-    container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
     strategy:
       fail-fast: false
       matrix:
         include:
           - arch: amd64
-            target: x86_64-linux-gnu
+            machine: x86_64
           - arch: arm64
-            target: aarch64-linux-gnu
+            machine: aarch64
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
       - name: Get Version
         id: set_version
         run: echo "version=$(cat VERSION)" >> $GITHUB_OUTPUT
-      - name: Build Shared Library
-        run: |
-          cmake --preset release_shared \
-            -D CMAKE_C_COMPILER_TARGET=${{ matrix.target }} \
-            -D CMAKE_CXX_COMPILER_TARGET=${{ matrix.target }} \
-            -D CMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld" \
-            -D CMAKE_SYSTEM_NAME=Linux \
-            -D CMAKE_SYSTEM_PROCESSOR=${{ matrix.arch }}
-          cmake --build --preset release_shared
-          cp build_release_shared/libstringzilla_shared.so \
-            "stringzilla_linux_${{ matrix.arch }}_${{ steps.set_version.outputs.version }}.so"
+      - name: Download Core
+        uses: actions/download-artifact@v8
+        with:
+          name: core-linux-${{ matrix.machine }}
+          path: core
+      - name: Stage Shared Library
+        run: cp -L core/lib/libstringzilla_shared.so "stringzilla_linux_${{ matrix.arch }}_${{ steps.set_version.outputs.version }}.so"
       - name: Package Debian Archive
         run: |
           DEB_DIR="stringzilla_linux_${{ matrix.arch }}_${{ steps.set_version.outputs.version }}"
@@ -61,7 +58,7 @@ jobs:
           mkdir -p "${DEB_DIR}/usr/local/lib"
           mkdir -p "${DEB_DIR}/usr/local/include/stringzilla"
           mkdir -p "${DEB_DIR}/usr/local/share/doc/stringzilla"
-          cp build_release_shared/libstringzilla_shared.so build_release_shared/libstringzilla_static.a "${DEB_DIR}/usr/local/lib/"
+          cp -L core/lib/libstringzilla_shared.so core/lib/libstringzilla_static.a "${DEB_DIR}/usr/local/lib/"
           cp -r c/stringzilla/* include/stringzilla/* cpp/stringzilla/* "${DEB_DIR}/usr/local/include/stringzilla/"
           cp LICENSE "${DEB_DIR}/usr/local/share/doc/stringzilla/"
           cat > "${DEB_DIR}/DEBIAN/control" <<CTRL
@@ -76,9 +73,7 @@ jobs:
       - name: Upload to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          apt-get update && apt-get install -y --no-install-recommends gh
-          gh release upload ${{ github.event.release.tag_name }} *.so *.deb --clobber
+        run: gh release upload ${{ github.event.release.tag_name }} *.so *.deb --clobber
 
   create_windows_dll_library:
     name: Create Library for Windows ${{ matrix.arch }} with ${{ matrix.preset }}
@@ -163,6 +158,7 @@ jobs:
       contents: write
     runs-on: ubuntu-26.04
     timeout-minutes: 15
+    container: ghcr.io/ashvardanian/fatwheels:sdk-android@sha256:6bc194f0d4fc0d4cb5ec274ad01b8125dce91c290086f8794b039e27c954779b
     strategy:
       fail-fast: false
       matrix:
@@ -177,7 +173,6 @@ jobs:
         run: echo "version=$(cat VERSION)" >> $GITHUB_OUTPUT
       - name: Build Shared Library
         run: |
-          export ANDROID_NDK_ROOT="${ANDROID_NDK_LATEST_HOME}"
           cmake --preset ${{ matrix.preset }}
           cmake --build --preset ${{ matrix.preset }}
       - name: Package Archive
@@ -187,7 +182,9 @@ jobs:
       - name: Upload to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload ${{ github.event.release.tag_name }} *.zip --clobber
+        run: |
+          apt-get update && apt-get install -y --no-install-recommends gh
+          gh release upload ${{ github.event.release.tag_name }} *.zip --clobber
 
   # The static archive and headers for C and Rust callers that link their own WASI module.
   create_wasi_library:
@@ -197,6 +194,7 @@ jobs:
       contents: write
     runs-on: ubuntu-26.04
     timeout-minutes: 30
+    container: ghcr.io/ashvardanian/fatwheels:sdk-wasm@sha256:1cc2261b3d63f3a16beb3d569e8ed7e96eaeef5ec0e262aaaf0606d77285d721
     strategy:
       fail-fast: false
       matrix:
@@ -216,14 +214,9 @@ jobs:
       - name: Get Version
         id: set_version
         run: echo "version=$(cat VERSION)" >> $GITHUB_OUTPUT
-      - name: Install WASI SDK
-        run: |
-          curl -sSL "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-${WASI_SDK_VERSION}/wasi-sdk-${WASI_SDK_VERSION}.0-x86_64-linux.tar.gz" \
-            | tar xz -C "$HOME"
-          echo "WASI_SDK_PATH=$HOME/wasi-sdk-${WASI_SDK_VERSION}.0-x86_64-linux" >> "$GITHUB_ENV"
       - name: Build Static Library
         run: |
-          cmake --preset ${{ matrix.preset }} -D WASI_SDK_PREFIX="${WASI_SDK_PATH}" -D STRINGZILLA_MARCH=${{ matrix.simd }}
+          cmake --preset ${{ matrix.preset }} -D STRINGZILLA_MARCH=${{ matrix.simd }}
           cmake --build build_${{ matrix.preset }} --target stringzilla_static
       - name: Package Archive
         run: |
@@ -232,4 +225,6 @@ jobs:
       - name: Upload to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload ${{ github.event.release.tag_name }} *.zip --clobber
+        run: |
+          apt-get update && apt-get install -y --no-install-recommends gh
+          gh release upload ${{ github.event.release.tag_name }} *.zip --clobber

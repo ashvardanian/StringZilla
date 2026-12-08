@@ -111,7 +111,7 @@ jobs:
     if: ${{ !failure() && !cancelled() }}
     runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     timeout-minutes: 10
-    container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
+    container: ghcr.io/ashvardanian/fatwheels:core-cpu@sha256:93472cd443a241391adf8e56c2c4b29ffd7535931eed38ede2018ccccf0e0295
     strategy:
       fail-fast: false
       matrix:
@@ -205,6 +205,7 @@ jobs:
     if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
+    container: ghcr.io/ashvardanian/fatwheels:sdk-android@sha256:6bc194f0d4fc0d4cb5ec274ad01b8125dce91c290086f8794b039e27c954779b
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
@@ -214,10 +215,6 @@ jobs:
         with:
           name: swift-version
           path: .
-      - name: Download Android NDK r29
-        run: |
-          wget -q https://dl.google.com/android/repository/android-ndk-r29-linux.zip
-          unzip -q android-ndk-r29-linux.zip -d ~/
       - name: Build Artifact Bundle
         run: |
           set -euo pipefail
@@ -225,7 +222,7 @@ jobs:
             local abi=$1 arch=$2
             shift 2
             cmake -S . -B "build_$abi" --preset swift -D STRINGZILLA_SWIFT_DIRECTORY="$PWD/build_swift" \
-              -D CMAKE_TOOLCHAIN_FILE="$HOME/android-ndk-r29/build/cmake/android.toolchain.cmake" \
+              -D CMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" \
               -D ANDROID_ABI=$abi -D ANDROID_PLATFORM=android-28 \
               -D STRINGZILLA_SWIFT_TRIPLES="$(seq -f "$arch-unknown-linux-android%g" -s ';' 28 36)" "$@"
             cmake --build "build_$abi"
@@ -247,8 +244,7 @@ jobs:
     if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
-    env:
-      WASI_SDK_VERSION: "34"
+    container: ghcr.io/ashvardanian/fatwheels:sdk-wasm@sha256:1cc2261b3d63f3a16beb3d569e8ed7e96eaeef5ec0e262aaaf0606d77285d721
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
@@ -258,16 +254,12 @@ jobs:
         with:
           name: swift-version
           path: .
-      - name: Install WASI SDK
-        run: |
-          wget -q https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-${WASI_SDK_VERSION}/wasi-sdk-${WASI_SDK_VERSION}.0-x86_64-linux.tar.gz
-          tar xzf wasi-sdk-${WASI_SDK_VERSION}.0-x86_64-linux.tar.gz -C ~
-          mv ~/wasi-sdk-* ~/wasi-sdk
       - name: Build Artifact Bundle
         run: |
-          export WASI_SDK_PATH=~/wasi-sdk
           # Strict SIMD128, which every SIMD engine validates, as one archive serves every Swift WASI module.
-          cmake --preset swift -D CMAKE_TOOLCHAIN_FILE=cmake/toolchain-wasm32-wasi.cmake -D STRINGZILLA_MARCH=v128
+          cmake --preset swift -D CMAKE_TOOLCHAIN_FILE=cmake/toolchain-wasm32-wasi.cmake -D STRINGZILLA_MARCH=v128 \
+            -D "CMAKE_C_FLAGS=-D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_MMAN -D_WASI_EMULATED_PROCESS_CLOCKS" \
+            -D "CMAKE_CXX_FLAGS=-D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_MMAN -D_WASI_EMULATED_PROCESS_CLOCKS -fwasm-exceptions --start-no-unused-arguments -mllvm -wasm-use-legacy-eh=false --end-no-unused-arguments"
           cmake --build --preset swift
       - name: Upload Artifact Bundle
         uses: actions/upload-artifact@v7

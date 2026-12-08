@@ -20,6 +20,7 @@
   ],
   "main": "stringzilla.node",
   "files": [
-    "stringzilla.node"
+    "stringzilla.node",
+    "libomp.so"
   ]
 }

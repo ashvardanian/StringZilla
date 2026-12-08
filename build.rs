@@ -160,7 +160,6 @@ fn build_library(manifest: &Path, enabled: impl Fn(&str) -> bool) -> PathBuf {
         library.define("STRINGZILLA_MARCH", kit);
         // The checked-in toolchains name the SDK and its sysroot, which `cmake-rs` cannot.
         println!("cargo:rerun-if-env-changed=WASI_SDK_PATH");
-        println!("cargo:rerun-if-env-changed=WASI_SDK_PREFIX");
         let target = env::var("TARGET").unwrap();
         match os.as_str() {
             "wasi" if target.ends_with("-threads") => {

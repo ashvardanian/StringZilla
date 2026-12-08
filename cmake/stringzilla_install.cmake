@@ -1,5 +1,8 @@
 # Install rules, the CMake package files, and the Swift artifact.
 
+# The rules naming no component form `sdk`, the install tree a release's Build Core job hands every binding.
+set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME sdk)
+
 # The static library as SwiftPM links it, beside the headers and their module map: an XCFramework on Apple platforms,
 # and elsewhere an SE-0482 artifact bundle. Each build adds its target to the one in STRINGZILLA_SWIFT_DIRECTORY, so a
 # release fills one artifact from a build per target.

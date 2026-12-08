@@ -36,6 +36,11 @@ jobs:
     needs: hooks
     uses: ./.github/workflows/test-python.yml
 
+  test_portable:
+    name: Test Portable Core
+    needs: hooks
+    uses: ./.github/workflows/test-portable.yml
+
   test_rust:
     name: Test Rust
     needs: hooks

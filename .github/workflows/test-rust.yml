@@ -9,9 +9,6 @@ permissions:
 env:
   PYTHONUTF8: 1
   PYTHONFAULTHANDLER: 1
-  WASI_SDK_VERSION: "34"
-  # Pinned so the wasm rows run a reproducible engine that speaks exnref exception handling.
-  WASMTIME_VERSION: v50.0.1
 
 jobs:
   # Only the GPU features change the C library, so both test runs link one CMake build of it.
@@ -19,6 +16,7 @@ jobs:
     name: Test Rust on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    container: ${{ startsWith(matrix.os, 'ubuntu') && 'ghcr.io/ashvardanian/fatwheels:sdk-rust@sha256:b0bb377ffe2c47734ea83ef39e732080c26396249ccafe398ec6908ecfd733b9' || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -27,6 +25,7 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v7
       - name: Install Rust Toolchain
+        if: runner.os == 'macOS'
         uses: dtolnay/rust-toolchain@v1
         with:
           toolchain: "1.100"
@@ -117,6 +116,7 @@ jobs:
     name: Test Rust on WebAssembly wasm32-wasip1 ${{ matrix.tier }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
+    container: ghcr.io/ashvardanian/fatwheels:sdk-wasm@sha256:1cc2261b3d63f3a16beb3d569e8ed7e96eaeef5ec0e262aaaf0606d77285d721
     strategy:
       fail-fast: false
       matrix:
@@ -133,21 +133,6 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
-      - name: Install WASI SDK
-        run: |
-          curl -sSL "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-${WASI_SDK_VERSION}/wasi-sdk-${WASI_SDK_VERSION}.0-x86_64-linux.tar.gz" \
-            | tar xz -C "$HOME"
-          echo "WASI_SDK_PATH=$HOME/wasi-sdk-${WASI_SDK_VERSION}.0-x86_64-linux" >> "$GITHUB_ENV"
-      - name: Install Wasmtime
-        run: |
-          curl https://wasmtime.dev/install.sh -sSf | bash -s -- --version "$WASMTIME_VERSION"
-          "$HOME/.wasmtime/bin/wasmtime" --version
-          echo "$HOME/.wasmtime/bin" >> "$GITHUB_PATH"
-      - name: Install Rust Toolchain
-        uses: dtolnay/rust-toolchain@v1
-        with:
-          toolchain: "1.100"
-          targets: wasm32-wasip1
       - name: Test under Wasmtime
         env:
           RUSTFLAGS: -C target-feature=${{ matrix.target_features }}
@@ -161,7 +146,7 @@ jobs:
     name: Build Rust with CUDA
     runs-on: ubuntu-26.04
     timeout-minutes: 30
-    container: ghcr.io/ashvardanian/fatwheels:gpu@sha256:ff4feb361f90aeb7cd19a2718e4788bb2cbbf73764e10d2072b1fd784aa350dd
+    container: ghcr.io/ashvardanian/fatwheels:core-gpu@sha256:e2dba98e1e3c733aa05add16103ba9cc8ae97b63991d502bc4b87cff9232d693
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
@@ -176,7 +161,7 @@ jobs:
     name: Build Rust with ROCm
     runs-on: ubuntu-26.04
     timeout-minutes: 20
-    container: ghcr.io/ashvardanian/fatwheels:gpu@sha256:ff4feb361f90aeb7cd19a2718e4788bb2cbbf73764e10d2072b1fd784aa350dd
+    container: ghcr.io/ashvardanian/fatwheels:core-gpu@sha256:e2dba98e1e3c733aa05add16103ba9cc8ae97b63991d502bc4b87cff9232d693
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7

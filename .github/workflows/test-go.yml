@@ -20,7 +20,7 @@ jobs:
           - { os: ubuntu-26.04-arm, cc: gcc-15, cxx: g++-15, tags: no_sha256 }
           - { os: ubuntu-26.04, cc: clang-22, cxx: clang++-22, tags: "" }
           - { os: ubuntu-26.04-arm, cc: clang-22, cxx: clang++-22, tags: "" }
-    container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
+    container: ghcr.io/ashvardanian/fatwheels:core-cpu@sha256:93472cd443a241391adf8e56c2c4b29ffd7535931eed38ede2018ccccf0e0295
     env:
       CC: ${{ matrix.cc }}
       CXX: ${{ matrix.cxx }}
@@ -46,7 +46,7 @@ jobs:
     name: Test Go Debug Build on Ubuntu
     runs-on: ubuntu-26.04
     timeout-minutes: 30
-    container: ghcr.io/ashvardanian/fatwheels:cpu@sha256:245a516be5150bd61545eacb259c0478b3a55dcd10235c0ecc230e1eba162635
+    container: ghcr.io/ashvardanian/fatwheels:core-cpu@sha256:93472cd443a241391adf8e56c2c4b29ffd7535931eed38ede2018ccccf0e0295
     env:
       CC: gcc-16.2
       CXX: g++-16.2

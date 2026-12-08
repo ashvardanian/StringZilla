@@ -65,7 +65,7 @@
     {
       "name": "cross",
       "hidden": true,
-      "description": "Static binaries run under the toolchain file's QEMU emulator; the benchmarks stay host-only.",
+      "description": "Tests run under the toolchain file's emulator; the benchmarks stay host-only.",
       "inherits": "base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
@@ -88,9 +88,7 @@
       "inherits": "base",
       "displayName": "Clang with warnings as errors, no CUDA",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
-        "CMAKE_C_FLAGS_RELWITHDEBINFO": "-O0 -g0 -DNDEBUG",
-        "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O0 -g0 -DNDEBUG"
+        "CMAKE_BUILD_TYPE": "Check"
       }
     },
     {
@@ -153,7 +151,8 @@
     {
       "name": "linux_riscv64",
       "inherits": "cross",
-      "toolchainFile": "${sourceDir}/cmake/toolchain-riscv64-llvm.cmake"
+      "toolchainFile": "${sourceDir}/cmake/toolchain-riscv64-llvm.cmake",
+      "cacheVariables": { "RISCV_QEMU_CPU": "max,zicbom=false" }
     },
     {
       "name": "linux_x86_64",
@@ -180,22 +179,31 @@
       "name": "wasm32_wasi",
       "inherits": "cross",
       "toolchainFile": "${sourceDir}/cmake/toolchain-wasm32-wasi.cmake",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "STRINGZILLA_BUILD_LIBRARIES": "OFF" }
+      "description": "The C++ API throws, so the tests take Wasm exceptions, and their harness takes WASI's emulated libc parts.",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "STRINGZILLA_BUILD_LIBRARIES": "OFF",
+        "STRINGZILLA_MARCH": "v128relaxed"
+      }
     },
     {
       "name": "wasm32_wasi_threads",
       "inherits": "cross",
       "toolchainFile": "${sourceDir}/cmake/toolchain-wasm32-wasi-threads.cmake",
-      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "STRINGZILLA_BUILD_LIBRARIES": "OFF" }
+      "description": "The C++ API throws, so the tests take Wasm exceptions, and their harness takes WASI's emulated libc parts.",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "STRINGZILLA_BUILD_LIBRARIES": "OFF",
+        "STRINGZILLA_MARCH": "v128relaxed"
+      }
     },
     {
       "name": "wasm32_emscripten",
       "inherits": "base",
       "displayName": "WebAssembly 32-bit under Emscripten - compile only",
-      "description": "The minimal module: one thread, SIMD128. Emscripten's own toolchain reads the processor from EMSCRIPTEN_SYSTEM_PROCESSOR.",
-      "toolchainFile": "$env{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
+      "description": "The minimal module: one thread, SIMD128.",
+      "toolchainFile": "${sourceDir}/cmake/toolchain-wasm32-emscripten.cmake",
       "cacheVariables": {
-        "EMSCRIPTEN_SYSTEM_PROCESSOR": "wasm32",
         "STRINGZILLA_MARCH": "v128",
         "STRINGZILLA_BUILD_TEST": "OFF",
         "STRINGZILLA_BUILD_BENCH": "OFF",
@@ -206,13 +214,9 @@
       "name": "wasm64_emscripten",
       "inherits": "wasm32_emscripten",
       "displayName": "WebAssembly 64-bit under Emscripten - compile only",
-      "description": "The extended module: Memory64, threads and Relaxed SIMD, the flags Emscripten's toolchain reads as it loads.",
-      "cacheVariables": {
-        "EMSCRIPTEN_SYSTEM_PROCESSOR": "wasm64",
-        "STRINGZILLA_MARCH": "v128relaxed",
-        "CMAKE_C_FLAGS": "--target=wasm64 -pthread",
-        "CMAKE_CXX_FLAGS": "--target=wasm64 -pthread"
-      }
+      "description": "The extended module: Memory64, threads and Relaxed SIMD.",
+      "toolchainFile": "${sourceDir}/cmake/toolchain-wasm64-emscripten.cmake",
+      "cacheVariables": { "STRINGZILLA_MARCH": "v128relaxed" }
     },
     {
       "name": "android_arm64",

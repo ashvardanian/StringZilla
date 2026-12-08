@@ -10,5 +10,5 @@
   "os": ["linux"],
   "cpu": ["arm64"],
   "main": "stringzilla.node",
-  "files": ["stringzilla.node"]
+  "files": ["stringzilla.node", "libomp.so"]
 }

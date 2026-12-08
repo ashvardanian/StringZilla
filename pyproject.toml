@@ -127,7 +127,7 @@ CMAKE_BUILD_PARALLEL_LEVEL = "2"
 [tool.cibuildwheel.linux]
 before-build = ["rm -rf {project}/build_python"]
 # The jobs set `CIBW_ENVIRONMENT_LINUX`, so the allocator checks are forwarded into the containers by name.
-environment-pass = ["PYTHONMALLOC"]
+environment-pass = ["PYTHONMALLOC", "STRINGZILLA_LIBRARY_DIR"]
 repair-wheel-command = "auditwheel repair --lib-sdir . -w {dest_dir} {wheel}"
 
 # Use more recent images for the most popular SIMD-capable CPU architectures, to have access to newer compilers.
@@ -135,10 +135,10 @@ repair-wheel-command = "auditwheel repair --lib-sdir . -w {dest_dir} {wheel}"
 # You can keep track of the most recent images on Quay:
 # - for `manylinux`: https://quay.io/search?q=manylinux
 # - for `musllinux`: https://quay.io/search?q=musllinux
-manylinux-aarch64-image = "manylinux_2_28"
+manylinux-aarch64-image = "ghcr.io/ashvardanian/fatwheels:sdk-python@sha256:4fbf4a19dc07a18553d82740c6e31152d0a6807604c82bca8cfb5e57bc696001"
 manylinux-ppc64le-image = "manylinux_2_28"
 manylinux-s390x-image = "manylinux_2_28"
-manylinux-x86_64-image = "manylinux_2_28"
+manylinux-x86_64-image = "ghcr.io/ashvardanian/fatwheels:sdk-python@sha256:4fbf4a19dc07a18553d82740c6e31152d0a6807604c82bca8cfb5e57bc696001"
 musllinux-aarch64-image = "musllinux_1_2"
 musllinux-i686-image = "musllinux_1_2"
 musllinux-ppc64le-image = "musllinux_1_2"
@@ -157,6 +157,11 @@ before-all = ["""
     (dnf update -y && dnf install -y glibc-devel wget python3-devel) || \
     (apt-get update && apt-get install -y libc6-dev wget python3-dev)
     """]
+
+# `sdk-python` already holds the portable compiler and every interpreter.
+[[tool.cibuildwheel.overrides]]
+before-all = ""
+select = "*-manylinux*_x86_64 *-manylinux*_aarch64"
 
 # With `musl` builds, we obviously don't need the `glibc` and can't use `yum`.
 # This may also be handy for using custom dependencies for different Python versions:

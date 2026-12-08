@@ -47,6 +47,23 @@ project(
     HOMEPAGE_URL "https://github.com/ashvardanian/StringZilla"
 )
 
+# The floors are the newest GCC and Clang an Ubuntu LTS packages; the Android NDK pins a Clang of its own.
+foreach (language_ C CXX)
+    set(compiler_ "${CMAKE_${language_}_COMPILER_ID}")
+    set(version_ "${CMAKE_${language_}_COMPILER_VERSION}")
+    if (compiler_ STREQUAL "GNU" AND version_ VERSION_LESS 15)
+        message(FATAL_ERROR "${language_} needs GCC 15 or newer, not ${version_}")
+    elseif (
+        compiler_ STREQUAL "Clang"
+        AND NOT ANDROID
+        AND version_ VERSION_LESS 22
+    )
+        message(FATAL_ERROR "${language_} needs Clang 22 or newer, not ${version_}")
+    elseif (compiler_ STREQUAL "MSVC" AND MSVC_VERSION VERSION_LESS 1950)
+        message(FATAL_ERROR "${language_} needs Visual Studio 2026 or newer, not MSVC ${version_}")
+    endif ()
+endforeach ()
+
 # Standards are floors each target declares, so a parent project's units and the fetched dependencies build at the
 # standard they pick for themselves.
 set(CMAKE_C_EXTENSIONS OFF)
@@ -244,7 +261,6 @@ endfunction ()
 # the long names, since a bare `header` would be a poor global one, and `EXPORT_NAME` advertises the short spellings to
 # installed consumers.
 add_library(stringzilla_abi INTERFACE)
-add_library(${PROJECT_NAME}::abi ALIAS stringzilla_abi)
 set_target_properties(stringzilla_abi PROPERTIES EXPORT_NAME abi)
 # MSVC reads BOM-less UTF-8 in the system code page, so consumers of these Unicode-commented headers need `/utf-8`.
 target_compile_options(
@@ -259,7 +275,6 @@ target_include_directories(
 # checks. The roots are listed here, not only inherited from `stringzilla::abi`, as
 # `$<TARGET_PROPERTY:...,INTERFACE_INCLUDE_DIRECTORIES>` does not follow links.
 add_library(stringzilla_types INTERFACE)
-add_library(${PROJECT_NAME}::types ALIAS stringzilla_types)
 set_target_properties(stringzilla_types PROPERTIES EXPORT_NAME types)
 file(GLOB stringzilla_types_sources_ include/stringzilla/*.hpp include/stringzilla/small_string.h)
 target_sources(stringzilla_types INTERFACE "$<BUILD_INTERFACE:${stringzilla_types_sources_}>")
@@ -275,7 +290,6 @@ target_compile_features(stringzilla_types INTERFACE cxx_std_23)
 # `cpp/` links the library, so it stays out. The roots are listed here, not only inherited, as
 # `$<TARGET_PROPERTY:...,INTERFACE_INCLUDE_DIRECTORIES>` does not follow links.
 add_library(stringzilla_header INTERFACE)
-add_library(${PROJECT_NAME}::header ALIAS stringzilla_header)
 set_target_properties(stringzilla_header PROPERTIES EXPORT_NAME header)
 target_include_directories(
     stringzilla_header
@@ -353,8 +367,6 @@ function (stringzilla_add_library target_ public_name_ library_type_)
                    WINDOWS_EXPORT_ALL_SYMBOLS ON
     )
 
-    # `stringzilla_shared` is published as `stringzilla::shared`, in-tree and installed alike.
-    add_library(${PROJECT_NAME}::${public_name_} ALIAS ${target_})
     set_target_properties(${target_} PROPERTIES EXPORT_NAME ${public_name_})
     target_compile_options(
         ${target_} INTERFACE "$<$<OR:$<COMPILE_LANG_AND_ID:C,MSVC>,$<COMPILE_LANG_AND_ID:CXX,MSVC>>:/utf-8>"
@@ -376,9 +388,8 @@ function (stringzilla_add_library target_ public_name_ library_type_)
 
 endfunction ()
 
-# The dispatch core as an archive, which the tests, the benchmarks, and the Go and Python bindings link - the
-# cross-compiled test runs are `-static` executables, which cannot take a `.so` at all - and as a shared library, which
-# WASI, without a dynamic loader, skips. Without `STRINGZILLA_BUILD_LIBRARIES`, they build only for the targets that
+# The dispatch core as an archive, which the tests, the benchmarks, and the Go and Python bindings link, and as a
+# shared library, which WASI, without a dynamic loader, skips. Without `STRINGZILLA_BUILD_LIBRARIES`, they build only for the targets that
 # link them.
 if (NOT STRINGZILLA_BUILD_LIBRARIES)
     set(stringzilla_library_exclusion_ EXCLUDE_FROM_ALL)
@@ -424,6 +435,25 @@ foreach (library_ IN LISTS stringzilla_libraries_)
 endforeach ()
 
 add_subdirectory(cpp)
+
+# The export set's names, which an installed core defines instead of this tree, so the bindings wrap it unchanged.
+# Seeded from the environment at the first configure, as `build.rs` reads it, so `cmake-js` and wheels honour it.
+set(STRINGZILLA_LIBRARY_DIR
+    "$ENV{STRINGZILLA_LIBRARY_DIR}"
+    CACHE PATH "The lib/ of an installed portable core, which bindings wrap instead of a build"
+)
+if (STRINGZILLA_LIBRARY_DIR)
+    find_package(stringzilla CONFIG REQUIRED PATHS "${STRINGZILLA_LIBRARY_DIR}/cmake/stringzilla" NO_DEFAULT_PATH)
+else ()
+    add_library(stringzilla::abi ALIAS stringzilla_abi)
+    add_library(stringzilla::types ALIAS stringzilla_types)
+    add_library(stringzilla::header ALIAS stringzilla_header)
+    add_library(stringzilla::cpp ALIAS stringzilla_cpp)
+    add_library(stringzilla::static ALIAS stringzilla_static)
+    if (TARGET stringzilla_shared)
+        add_library(stringzilla::shared ALIAS stringzilla_shared)
+    endif ()
+endif ()
 
 # A monoversioned build folds each dispatch table to the kernel of the best enabled capability implementing its
 # operation. Its static archive links as bitcode, so the folded tables leave the kernels they skip out of the products'
@@ -652,7 +682,7 @@ if (STRINGZILLA_BUILD_PYTHON)
                                    $<$<C_COMPILER_ID:Clang,AppleClang>:-Wno-incompatible-function-pointer-types>
     )
     target_link_libraries(
-        stringzilla_python PRIVATE stringzilla_static Threads::Threads
+        stringzilla_python PRIVATE stringzilla::static Threads::Threads
                                    $<$<AND:$<BOOL:${OpenMP_C_FOUND}>,$<PLATFORM_ID:Linux,FreeBSD>>:OpenMP::OpenMP_C>
     )
     # The module's one export is its init function; the static library's kernels stay inside it.
@@ -698,7 +728,7 @@ if (STRINGZILLA_BUILD_NODE)
     # The BigInt conversions need Node-API 6.
     target_compile_definitions(stringzilla_node PRIVATE NAPI_VERSION=8)
     target_link_libraries(
-        stringzilla_node PRIVATE stringzilla_static ${CMAKE_JS_LIB} Threads::Threads
+        stringzilla_node PRIVATE stringzilla::static ${CMAKE_JS_LIB} Threads::Threads
                                  $<$<AND:$<BOOL:${OpenMP_C_FOUND}>,$<PLATFORM_ID:Linux,FreeBSD>>:OpenMP::OpenMP_C>
     )
 endif ()
@@ -789,11 +819,7 @@ elseif (STRINGZILLA_BUILD_TEST)
 
     stringzilla_add_cpu_launcher(stringzilla_test stringzilla_cpp COMPILE ${stringzilla_cpu_test_sources_})
     add_test(NAME stringzilla_test COMMAND stringzilla_test)
-    # Cross builds link their executables statically, to run them under an emulator without the target's loader.
-    if (STRINGZILLA_BUILD_LIBRARIES
-        AND TARGET stringzilla_shared
-        AND NOT CMAKE_CROSSCOMPILING
-    )
+    if (STRINGZILLA_BUILD_LIBRARIES AND TARGET stringzilla_shared)
         stringzilla_add_cpu_launcher(stringzilla_shared_test stringzilla_shared SERIAL ${stringzilla_cpu_test_sources_})
         # The SDK's verbs reach the shared library, which `stringzilla::cpp` would swap for the archive.
         target_include_directories(stringzilla_shared_test PRIVATE ${PROJECT_SOURCE_DIR}/cpp)

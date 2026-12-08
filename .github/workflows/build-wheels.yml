@@ -17,6 +17,54 @@ env:
   PYTHONMALLOC: debug
 
 jobs:
+  build_core:
+    name: Build Portable Core
+    uses: ./.github/workflows/build-core.yml
+
+  build_wheels_linux:
+    name: Build Python Wheels for Linux ${{ matrix.machine }}
+    needs: build_core
+    runs-on: ${{ matrix.machine == 'aarch64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [x86_64, aarch64]
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+      - name: Set Up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: 3.x
+      - name: Install cibuildwheel and abi3audit
+        run: python -m pip install cibuildwheel==4.3.5 abi3audit
+      - name: Download Core
+        uses: actions/download-artifact@v8
+        with:
+          name: core-linux-${{ matrix.machine }}
+          path: core
+      - name: Build manylinux Wheels over the Core
+        run: cibuildwheel --output-dir wheelhouse
+        env:
+          CIBW_BUILD: ${{ inputs.smoke && 'cp312-manylinux_*' || 'cp312-manylinux_* cp314t-manylinux_* cp315t-manylinux_*' }}
+          CIBW_ARCHS: ${{ matrix.machine }}
+          STRINGZILLA_LIBRARY_DIR: /project/core/lib
+      - name: Build musllinux Wheels
+        if: ${{ !inputs.smoke }}
+        run: cibuildwheel --output-dir wheelhouse
+        env:
+          CIBW_BUILD: cp312-musllinux_* cp314t-musllinux_* cp315t-musllinux_*
+          CIBW_ARCHS: ${{ matrix.machine }}
+      - name: Audit the Stable ABI
+        run: abi3audit --strict --report wheelhouse/*abi3*.whl
+      - name: Upload Wheels
+        uses: actions/upload-artifact@v7
+        with:
+          name: cibw-wheels-linux-${{ matrix.machine }}
+          path: wheelhouse/*.whl
+          overwrite: true
+
   build_wheels_native:
     name: Build Python Wheels for ${{ matrix.platform }} cp${{ matrix.python-version }}
     runs-on: ${{ matrix.os }}
@@ -24,11 +72,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ${{ fromJSON(inputs.smoke && '["312", "315t"]' || '["312", "313", "314", "314t", "315", "315t"]') }}
-        platform: [Linux x86, Linux ARM, macOS, Windows x86, Windows ARM]
+        python-version: ${{ fromJSON(inputs.smoke && '["312", "315t"]' || '["312", "314t", "315t"]') }}
+        platform: [macOS, Windows x86, Windows ARM]
         include:
-          - { platform: Linux x86, os: ubuntu-26.04, archs: x86_64, slug: linux-x86_64 }
-          - { platform: Linux ARM, os: ubuntu-26.04-arm, archs: aarch64, slug: linux-aarch64 }
           - { platform: macOS, os: macos-26, archs: auto, slug: macos }
           # Native AMD64 and 32-bit x86 on an Intel runner.
           - { platform: Windows x86, os: windows-2025-vs2026, archs: AMD64 x86, slug: windows-x86 }
@@ -60,6 +106,7 @@ jobs:
   build_wheels_emulated:
     name: Build Python Wheels for Linux ${{ matrix.arch }}
     if: ${{ !inputs.smoke }}
+    needs: build_core
     runs-on: ubuntu-26.04
     timeout-minutes: 360
     strategy:
@@ -75,14 +122,29 @@ jobs:
           python-version: 3.x
       - name: Set Up QEMU
         uses: docker/setup-qemu-action@v4
-      - name: Install cibuildwheel
-        run: python -m pip install cibuildwheel==4.3.5
-      - name: Build Wheels
+      - name: Install cibuildwheel and abi3audit
+        run: python -m pip install cibuildwheel==4.3.5 abi3audit
+      - name: Download Core
+        if: matrix.arch != 'i686' && matrix.arch != 'armv7l'
+        uses: actions/download-artifact@v8
+        with:
+          name: core-linux-${{ matrix.arch }}
+          path: core
+      - name: Build manylinux Wheels
         run: cibuildwheel --output-dir wheelhouse
         env:
-          CIBW_BUILD: "cp312-* cp313-* cp314-* cp314t-* cp315-* cp315t-*"
+          CIBW_BUILD: cp312-manylinux_* cp314t-manylinux_* cp315t-manylinux_*
           CIBW_ARCHS_LINUX: ${{ matrix.arch }}
           CIBW_ENVIRONMENT_LINUX: STRINGZILLA_IN_QEMU=1 STRINGZILLA_SCALE=0.05 CMAKE_BUILD_PARALLEL_LEVEL=2
+          STRINGZILLA_LIBRARY_DIR: ${{ (matrix.arch != 'i686' && matrix.arch != 'armv7l') && '/project/core/lib' || '' }}
+      - name: Build musllinux Wheels
+        run: cibuildwheel --output-dir wheelhouse
+        env:
+          CIBW_BUILD: cp312-musllinux_* cp314t-musllinux_* cp315t-musllinux_*
+          CIBW_ARCHS_LINUX: ${{ matrix.arch }}
+          CIBW_ENVIRONMENT_LINUX: STRINGZILLA_IN_QEMU=1 STRINGZILLA_SCALE=0.05 CMAKE_BUILD_PARALLEL_LEVEL=2
+      - name: Audit the Stable ABI
+        run: abi3audit --strict --report wheelhouse/*abi3*.whl
       - name: Upload Wheels
         uses: actions/upload-artifact@v7
         with:

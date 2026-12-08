@@ -1,79 +1,47 @@
-# LoongArch 64 Linux, cross-compiled with GCC 15 or newer, and run under QEMU.
+# LoongArch 64 Linux with glibc, compiled by GCC, run under QEMU.
 #
 # ~~~
-#   sudo apt install g++-15-loongarch64-linux-gnu qemu-user
-#   cmake -B build_loongarch64_gnu -D CMAKE_TOOLCHAIN_FILE=cmake/toolchain-loongarch64-gnu.cmake
-#   cmake --build build_loongarch64_gnu
+#   sudo apt install g++-loongarch64-linux-gnu qemu-user
+#   cmake --preset linux_loongarch64
+#   cmake --build --preset linux_loongarch64
+#   ctest --preset linux_loongarch64
 # ~~~
 #
-# Inputs, also read from the environment so try-compiles and `check_ipo_supported()` see them:
-#   -D LOONGARCH_TOOLCHAIN_PATH=/opt/loongarch a self-contained toolchain with its own rootfs
-#   -D LOONGARCH_TRIPLE=loongarch64-linux-gnu  the compiler prefix and multiarch directory
-#   -D LOONGARCH_COMPILER_SUFFIX=-15           the default, picking `<triple>-gcc-15`
-#   -D LOONGARCH_SYSROOT=...                   that rootfs, by default `<toolchain>/sysroot`
-#   -D LOONGARCH_QEMU_LD_PREFIX=...            guest libraries, `/usr/<triple>` or the sysroot
-#   -D LOONGARCH_QEMU_CPU=la464                the emulated CPU
+# Inputs:
+#   -D CMAKE_SYSROOT=...        a target root in place of the Debian layout under `/usr/<triple>`
+#   QEMU_LD_PREFIX=...          the guest libraries, from the environment, by default that root
+#   -D LOONGARCH_QEMU_CPU=la464 the emulated CPU
 #
-# GCC 15 is the floor: its `#pragma GCC target("lasx")` is the first to open `lasxintrin.h` inside
-# a kernel's region, so the suffix defaults to `-15`. QEMU emulates `la464` by default, which runs
-# LSX and LASX; `-D LOONGARCH_QEMU_CPU=la464,lsx=off,lasx=off` runs the floor.
+# QEMU emulates `la464` by default, which runs LSX and LASX; `-D LOONGARCH_QEMU_CPU=la464,lsx=off,lasx=off` runs the
+# floor.
 set(CMAKE_SYSTEM_NAME Linux)
 set(CMAKE_SYSTEM_PROCESSOR loongarch64)
-
-set(cross_inputs_ LOONGARCH_TOOLCHAIN_PATH LOONGARCH_TRIPLE LOONGARCH_COMPILER_SUFFIX LOONGARCH_SYSROOT
-                  LOONGARCH_QEMU_LD_PREFIX LOONGARCH_QEMU_CPU
-)
-foreach (input_ IN LISTS cross_inputs_)
-    if (NOT DEFINED ${input_} AND NOT "$ENV{${input_}}" STREQUAL "")
-        set(${input_} "$ENV{${input_}}")
-    endif ()
-endforeach ()
-if (NOT DEFINED LOONGARCH_TRIPLE)
-    set(LOONGARCH_TRIPLE loongarch64-linux-gnu)
+# Debian and Fedora name a cross GCC `<triple>-gcc`, Ubuntu only `<triple>-gcc-<major>`, whose newest sorts last.
+file(GLOB cross_gcc_ "/usr/bin/loongarch64-linux-gnu-gcc-[1-9][0-9]")
+file(GLOB cross_gxx_ "/usr/bin/loongarch64-linux-gnu-g++-[1-9][0-9]")
+if (cross_gcc_ AND cross_gxx_)
+    list(GET cross_gcc_ -1 newest_gcc_)
+    list(GET cross_gxx_ -1 newest_gxx_)
 endif ()
-if (NOT DEFINED LOONGARCH_COMPILER_SUFFIX)
-    set(LOONGARCH_COMPILER_SUFFIX -15)
-endif ()
-if (NOT DEFINED LOONGARCH_SYSROOT AND DEFINED LOONGARCH_TOOLCHAIN_PATH)
-    set(LOONGARCH_SYSROOT "${LOONGARCH_TOOLCHAIN_PATH}/sysroot")
-endif ()
-if (NOT DEFINED LOONGARCH_QEMU_LD_PREFIX AND DEFINED ENV{QEMU_LD_PREFIX})
-    set(LOONGARCH_QEMU_LD_PREFIX "$ENV{QEMU_LD_PREFIX}")
-elseif (NOT DEFINED LOONGARCH_QEMU_LD_PREFIX AND DEFINED LOONGARCH_SYSROOT)
-    set(LOONGARCH_QEMU_LD_PREFIX "${LOONGARCH_SYSROOT}")
-elseif (NOT DEFINED LOONGARCH_QEMU_LD_PREFIX)
-    set(LOONGARCH_QEMU_LD_PREFIX "/usr/${LOONGARCH_TRIPLE}")
-endif ()
-if (NOT DEFINED LOONGARCH_QEMU_CPU)
-    set(LOONGARCH_QEMU_CPU la464)
-endif ()
-set(ENV{LOONGARCH_TOOLCHAIN_PATH} "${LOONGARCH_TOOLCHAIN_PATH}")
-set(ENV{LOONGARCH_TRIPLE} "${LOONGARCH_TRIPLE}")
-set(ENV{LOONGARCH_COMPILER_SUFFIX} "${LOONGARCH_COMPILER_SUFFIX}")
-set(ENV{LOONGARCH_SYSROOT} "${LOONGARCH_SYSROOT}")
-set(ENV{LOONGARCH_QEMU_LD_PREFIX} "${LOONGARCH_QEMU_LD_PREFIX}")
-set(ENV{LOONGARCH_QEMU_CPU} "${LOONGARCH_QEMU_CPU}")
-set(CMAKE_TRY_COMPILE_PLATFORM_VARIABLES ${cross_inputs_})
-set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
-
-if (DEFINED LOONGARCH_TOOLCHAIN_PATH)
-    set(cross_prefix_ "${LOONGARCH_TOOLCHAIN_PATH}/bin/${LOONGARCH_TRIPLE}-")
-else ()
-    set(cross_prefix_ "${LOONGARCH_TRIPLE}-")
-endif ()
-set(CMAKE_C_COMPILER "${cross_prefix_}gcc${LOONGARCH_COMPILER_SUFFIX}")
-set(CMAKE_CXX_COMPILER "${cross_prefix_}g++${LOONGARCH_COMPILER_SUFFIX}")
-if (DEFINED LOONGARCH_SYSROOT)
-    set(CMAKE_SYSROOT "${LOONGARCH_SYSROOT}")
-    set(CMAKE_FIND_ROOT_PATH "${LOONGARCH_SYSROOT}")
-endif ()
-
-find_program(cross_qemu_ qemu-loongarch64)
-if (cross_qemu_)
-    set(CMAKE_CROSSCOMPILING_EMULATOR "${cross_qemu_};-L;${LOONGARCH_QEMU_LD_PREFIX};-cpu;${LOONGARCH_QEMU_CPU}")
-endif ()
-
+find_program(CMAKE_C_COMPILER NAMES loongarch64-linux-gnu-gcc ${newest_gcc_} REQUIRED)
+find_program(CMAKE_CXX_COMPILER NAMES loongarch64-linux-gnu-g++ ${newest_gxx_} REQUIRED)
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+# QEMU's loader prefix follows CMAKE_SYSROOT, but not the host's `/` that holds no target loader, else Debian's layout.
+if (DEFINED ENV{QEMU_LD_PREFIX})
+    set(cross_loader_ "$ENV{QEMU_LD_PREFIX}")
+elseif (CMAKE_SYSROOT AND NOT CMAKE_SYSROOT STREQUAL "/")
+    set(cross_loader_ "${CMAKE_SYSROOT}")
+else ()
+    set(cross_loader_ "/usr/loongarch64-linux-gnu")
+endif ()
+set(LOONGARCH_QEMU_CPU
+    "la464"
+    CACHE STRING "The CPU `qemu-loongarch64` emulates"
+)
+find_program(cross_runner_ qemu-loongarch64)
+if (cross_runner_)
+    set(CMAKE_CROSSCOMPILING_EMULATOR "${cross_runner_};-L;${cross_loader_};-cpu;${LOONGARCH_QEMU_CPU}")
+endif ()

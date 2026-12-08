@@ -125,11 +125,13 @@ function (stringzilla_set_optimization_flags target_ target_type_)
     endif ()
     # `RelWithDebInfo` matched both lists and asked `ptxas` for `-G` beside `-O2`, which it refuses.
     # `-G` stays with `Debug`; `-lineinfo` carries the same source correlation through optimized code.
+    # `Check`, `Profile` and `Develop` stand in for `RelWithDebInfo` in the presets that name them, here and in parents.
     target_compile_options(
         ${target_}
-        PRIVATE "$<$<AND:${stringzilla_nvcc_},$<CONFIG:Debug>>:${nvcc_debug_}>"
-                "$<$<AND:${stringzilla_nvcc_},$<CONFIG:RelWithDebInfo>>:${nvcc_lineinfo_}>"
-                "$<$<AND:${stringzilla_nvcc_},$<CONFIG:Release,RelWithDebInfo>>:${nvcc_release_}>"
+        PRIVATE
+            "$<$<AND:${stringzilla_nvcc_},$<CONFIG:Debug>>:${nvcc_debug_}>"
+            "$<$<AND:${stringzilla_nvcc_},$<CONFIG:RelWithDebInfo,Check,Profile,Develop,Trace,Sanitize>>:${nvcc_lineinfo_}>"
+            "$<$<AND:${stringzilla_nvcc_},$<CONFIG:Release,RelWithDebInfo,Check,Profile,Develop,Trace,Sanitize>>:${nvcc_release_}>"
     )
 endfunction ()
 
@@ -226,3 +228,28 @@ function (stringzilla_set_compiler_flags target_ cpp_standard_)
         )
     endif ()
 endfunction ()
+
+# The C++ API throws through Wasm exceptions, and the suites need WASI's emulated libc; a parent picks its own.
+if (CMAKE_SYSTEM_NAME STREQUAL "WASI" AND PROJECT_IS_TOP_LEVEL)
+    add_compile_definitions(_WASI_EMULATED_SIGNAL _WASI_EMULATED_MMAN _WASI_EMULATED_PROCESS_CLOCKS)
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-fwasm-exceptions;SHELL:-mllvm -wasm-use-legacy-eh=false>")
+    add_link_options(
+        -fwasm-exceptions -lunwind -lwasi-emulated-signal -lwasi-emulated-mman -lwasi-emulated-process-clocks
+    )
+endif ()
+
+# Release builds name no build paths, in fetched dependencies too, and NVCC hands the map to its host compiler.
+set(stringzilla_path_map_ "$<IF:$<CXX_COMPILER_ID:MSVC>,/pathmap:,-ffile-prefix-map=>${PROJECT_SOURCE_DIR}=.")
+add_compile_options(
+    "$<$<CONFIG:Release,MinSizeRel>:$<$<COMPILE_LANGUAGE:C,CXX>:${stringzilla_path_map_}>>"
+    "$<$<CONFIG:Release,MinSizeRel>:$<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=${stringzilla_path_map_}>>"
+)
+
+# The build type of the `check` preset, which fetched dependencies take too.
+set(CMAKE_C_FLAGS_CHECK "-O0 -g0 -DNDEBUG")
+set(CMAKE_CXX_FLAGS_CHECK "-O0 -g0 -DNDEBUG")
+if (MSVC AND CMAKE_BUILD_TYPE STREQUAL "Check")
+    message(FATAL_ERROR "MSVC rejects the Clang levels of the Check build type; name Debug, Release, RelWithDebInfo "
+                        "or MinSizeRel"
+    )
+endif ()

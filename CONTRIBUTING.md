@@ -278,6 +278,7 @@ ctest --preset release
 ```
 
 `cmake --list-presets` shows the rest - `debug`, `cuda`, `rocm`, `metal`, `swift`, the `linux_<arch>` cross builds, and WASI.
+The cross-compiling presets build through `cmake/toolchain-<target>.cmake`, each opening with the commands that install or locate its compiler, SDK and runner.
 Machine-specific settings, like a CUDA host compiler, belong in an untracked `CMakeUserPresets.json`.
 Without a preset, a configure builds the libraries alone, as every binding's build does: `-D STRINGZILLA_BUILD_TEST=1` and `-D STRINGZILLA_BUILD_BENCH=1` add the suites, and `-D STRINGZILLA_CUDA_ARCH=all`, `STRINGZILLA_ROCM_ARCH` or `STRINGZILLA_METAL_ARCH` the GPUs.
 
@@ -1057,6 +1058,8 @@ npm run prebuild
 npm test
 ```
 
+On Linux the addon links OpenMP, so staging copies the runtime beside it and `patchelf` points its run path at `$ORIGIN`, as no base system carries one.
+
 Log capabilities:
 
 ```bash
@@ -1219,6 +1222,11 @@ Publishing starts every `release-<binding>.yml` at once, and each runs `check-re
 
 CI rows run inside the FatWheels images, pinned by digest, which carry every toolchain: see FatWheels' Scope for the vocabulary.
 A row chooses its compiler once, through the image default or `CC` and `CXX`, and never installs a compiler, edits `PATH` or `LD_LIBRARY_PATH` for one, or repeats it as `-D CMAKE_*_COMPILER`.
+CMake stops below GCC 15, Clang 22 or Visual Studio 2026, so no build file names a compiler version.
+A toolchain file states one target for any project: target facts, inputs through standard names such as `CC`, `CXX`, `CMAKE_SYSROOT` and one SDK root variable, limits and a runner.
+Presets set this project's options and cache knobs, never raw compiler or linker flags, and `cmake/stringzilla_compiler_flags.cmake` turns those options into target flags.
+It also defines the `Check` build type that the `check` preset names, and keeps build paths out of every Release build.
+The hooks refuse a compiler version in a build file, raw flags in a preset, and a toolchain file that lacks its usage block or names a `STRINGZILLA_` option.
 This project's own dependencies, such as the bindings' packages, install in its CI or vendor in its build, never in an image.
 
 ## General Recommendations

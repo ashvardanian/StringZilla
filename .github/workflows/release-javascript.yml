@@ -18,18 +18,31 @@ jobs:
       - name: Check the Release Commit
         run: .github/scripts/check-release.sh "$GITHUB_REF_NAME"
 
+  build_core:
+    name: Build Portable Core
+    needs: hooks
+    uses: ./.github/workflows/build-core.yml
+
   build_native:
     name: Build Native Package for ${{ matrix.platform }}
-    needs: hooks
+    needs: build_core
     strategy:
       fail-fast: false
       matrix:
         include:
           - platform: linux-x64
+            machine: x86_64
             os: ubuntu-26.04
+            container: ghcr.io/ashvardanian/fatwheels:core-cpu@sha256:93472cd443a241391adf8e56c2c4b29ffd7535931eed38ede2018ccccf0e0295
+            cc: x86_64-portable-linux-gnu-clang
+            cxx: x86_64-portable-linux-gnu-clang++
             script: prebuild
           - platform: linux-arm64
+            machine: aarch64
             os: ubuntu-26.04-arm
+            container: ghcr.io/ashvardanian/fatwheels:core-cpu@sha256:93472cd443a241391adf8e56c2c4b29ffd7535931eed38ede2018ccccf0e0295
+            cc: aarch64-portable-linux-gnu-clang
+            cxx: aarch64-portable-linux-gnu-clang++
             script: prebuild
           - platform: darwin-arm64
             os: macos-26
@@ -44,7 +57,11 @@ jobs:
             os: windows-2025-vs2026
             script: prebuild-arm64
     runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
     timeout-minutes: 15
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
@@ -69,6 +86,16 @@ jobs:
           }
       - name: Install Dependencies
         run: npm install --ignore-scripts
+      - name: Download Core
+        if: runner.os == 'Linux'
+        uses: actions/download-artifact@v8
+        with:
+          name: core-linux-${{ matrix.machine }}
+          path: core
+      # CMake reads it from the environment, so the addon links the portable core instead of compiling one.
+      - name: Wrap the Core
+        if: runner.os == 'Linux'
+        run: echo "STRINGZILLA_LIBRARY_DIR=$GITHUB_WORKSPACE/core/lib" >> "$GITHUB_ENV"
       # Stages the addon into its `javascript/@stringzilla-<platform>` package.
       - name: Build Native Module
         run: npm run ${{ matrix.script }}
