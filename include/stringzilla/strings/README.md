@@ -34,11 +34,13 @@ A `↑` cell reuses the tier above, and a `…` cell is not measured yet.
 
 | Backend                   |     JSON |      CSV |     HTML |       URL |
 | :------------------------ | -------: | -------: | -------: | --------: |
-| Loop @ 1× Apple M5 Pro    | 0.5 GB/s | 0.6 GB/s |        … |         … |
+| Loop @ 1× Apple M5 Pro    | 0.5 GB/s | 0.6 GB/s |        … | 0.35 GB/s |
 | Serial @ 1× Apple M5 Pro  | 1.2 GB/s | 1.2 GB/s | 1.2 GB/s | 0.66 GB/s |
 | NEON @ 1× Apple M5 Pro    | 3.4 GB/s | 2.8 GB/s | 3.0 GB/s | 0.63 GB/s |
 | Haswell @ 1× Intel Xeon6  |        … |        … |        … |         … |
 | Ice Lake @ 1× Intel Xeon6 |        … |        … |        … |         … |
+
+> December 11, 2026
 
 ## Unescaping
 

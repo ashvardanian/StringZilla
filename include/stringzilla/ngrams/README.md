@@ -93,7 +93,7 @@ That slice averages 8.55 bytes per word and 4,976.32 bytes per line, with scored
 | Haswell @ 1× Intel Xeon6      |         … |         … |           … |
 | Skylake @ 1× Intel Xeon6      |         … |         … |           … |
 | Serial @ 1× Apple M5 Pro      |         … |         … |           … |
-| NEON @ 1× Apple M5 Pro        |         … |         … |           … |
+| NEON @ 1× Apple M5 Pro        |    61,890 |    59,610 |      51,280 |
 | Metal @ Apple M5 Pro          |         … |         … |           … |
 | Serial @ 1× IBM POWER9        |         … |         … |           … |
 | Power VSX @ 1× IBM POWER9     |         … |         … |           … |
@@ -106,6 +106,8 @@ That slice averages 8.55 bytes per word and 4,976.32 bytes per line, with scored
 | CDNA4 @ AMD gfx950            |         … |         … |           … |
 | ROCm @ AMD gfx1250            |         … |         … |           … |
 | CDNA5 @ AMD gfx1250           |         … |         … |           … |
+
+> December 11, 2026
 
 ## Window Hashes
 
