@@ -3,6 +3,7 @@
 This directory holds the kernels behind `sz_utf8_uncased_search_best`, which locates a needle inside a haystack while ignoring case differences.
 The match is done without pre-folding the haystack: each candidate position is compared under Unicode case folding on the fly, so the original bytes are never rewritten.
 Every operation has a serial baseline plus per-ISA SIMD backends, and `sz_utf8_uncased_search_best` runs the best kernel among the capabilities its caller passes.
+
 The needle is analysed once, by the serial `sz_utf8_uncased_needle_init_best`, and every search backend only reads that analysis.
 
 ## Methodology
@@ -15,26 +16,26 @@ A `↑` cell means there is no dedicated `sz_utf8_uncased_search_<isa>` kernel a
 
 ## Short Words
 
-| Backend                   | `sz_utf8_uncased_search_best` |
-| :------------------------ | ----------------------------: |
-| Serial @ 1× Intel Xeon6   |                     0.20 GB/s |
-| Haswell @ 1× Intel Xeon6  |                     2.35 GB/s |
-| Ice Lake @ 1× Intel Xeon6 |                     3.76 GB/s |
-| Serial @ 1× Apple M5 Pro  |                     0.45 GB/s |
-| NEON @ 1× Apple M5 Pro    |                     2.47 GB/s |
-| NEON @ 1× AWS Graviton4   |                             … |
-| SVE2 @ 1× AWS Graviton4   |                             … |
-| SVE @ 1× AWS Graviton3    |                             … |
+| Backend                   | `utf8_uncased_search` |
+| :------------------------ | --------------------: |
+| Serial @ 1× Intel Xeon6   |             0.20 GB/s |
+| Haswell @ 1× Intel Xeon6  |             2.35 GB/s |
+| Ice Lake @ 1× Intel Xeon6 |             3.76 GB/s |
+| Serial @ 1× Apple M5 Pro  |             0.45 GB/s |
+| NEON @ 1× Apple M5 Pro    |             2.47 GB/s |
+| NEON @ 1× AWS Graviton4   |                     … |
+| SVE2 @ 1× AWS Graviton4   |                     … |
+| SVE @ 1× AWS Graviton3    |                     … |
 
 ## Long Lines
 
-| Backend                   | `sz_utf8_uncased_search_best` |
-| :------------------------ | ----------------------------: |
-| Serial @ 1× Intel Xeon6   |                     0.20 GB/s |
-| Haswell @ 1× Intel Xeon6  |                     3.21 GB/s |
-| Ice Lake @ 1× Intel Xeon6 |                     7.09 GB/s |
-| Serial @ 1× Apple M5 Pro  |                     0.46 GB/s |
-| NEON @ 1× Apple M5 Pro    |                     4.06 GB/s |
-| NEON @ 1× AWS Graviton4   |                             … |
-| SVE2 @ 1× AWS Graviton4   |                             … |
-| SVE @ 1× AWS Graviton3    |                             … |
+| Backend                   | `utf8_uncased_search` |
+| :------------------------ | --------------------: |
+| Serial @ 1× Intel Xeon6   |             0.20 GB/s |
+| Haswell @ 1× Intel Xeon6  |             3.21 GB/s |
+| Ice Lake @ 1× Intel Xeon6 |             7.09 GB/s |
+| Serial @ 1× Apple M5 Pro  |             0.46 GB/s |
+| NEON @ 1× Apple M5 Pro    |             4.06 GB/s |
+| NEON @ 1× AWS Graviton4   |                     … |
+| SVE2 @ 1× AWS Graviton4   |                     … |
+| SVE @ 1× AWS Graviton3    |                     … |

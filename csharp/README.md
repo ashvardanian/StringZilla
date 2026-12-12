@@ -42,7 +42,7 @@ long anyVowel = Sz.IndexOfAny(haystack, ref vowels); // first byte in the set (c
 Compare two byte spans for equality or for their lexicographic order:
 
 ```csharp
-bool same = Sz.Equal(left, right);    // cf. ReadOnlySpan<byte>.SequenceEqual
+bool same = Sz.Equal(left, right);      // cf. ReadOnlySpan<byte>.SequenceEqual
 int ordering = Sz.Compare(left, right); // -1 / 0 / 1 (cf. SequenceCompareTo)
 ```
 
@@ -67,7 +67,7 @@ The segmentation primitive is allocation-free: it fills the caller's span with s
 Segments tile the text, so each starts where the previous one ended.
 
 ```csharp
-long runeCount = Sz.CountRunes(text);    // cf. counting System.Text.Rune
+long runeCount = Sz.CountRunes(text);      // cf. counting System.Text.Rune
 int decoded = Sz.Decode(text, codepoints); // fill a Span<int>; ill-formed or truncated -> U+FFFD
 
 Span<long> lengths = stackalloc long[64];
@@ -101,12 +101,12 @@ Policies are fluent methods on the returned value.
 foreach (Rune rune in Sz.EnumerateRunes(text)) Use(rune);   // cf. string.EnumerateRunes
 foreach (var word in Sz.EnumerateWords(text)) Use(word);    // also Graphemes/Sentences/LineBreaks
 
-foreach (var field in Sz.Split(line, ","u8)) Use(field); // cf. string.Split, but zero-copy
+foreach (var field in Sz.Split(line, ","u8)) Use(field);                // cf. string.Split, but zero-copy
 foreach (var part in Sz.RSplit(path, "/"u8).WithMaxSplit(1)) Use(part); // from the end, at most one split
-foreach (var token in Sz.SplitAny(text, separators)) Use(token); // split on any byte in a Byteset
-foreach (var line in Sz.SplitWhitespaces(text).SkipEmpty()) Use(line); // collapse whitespace runs
+foreach (var token in Sz.SplitAny(text, separators)) Use(token);        // split on any byte in a Byteset
+foreach (var line in Sz.SplitWhitespaces(text).SkipEmpty()) Use(line);  // collapse whitespace runs
 
-foreach (long at in Sz.EnumerateMatches(haystack, "ab"u8)) Use(at); // every offset; .Overlapping() for overlaps
+foreach (long at in Sz.EnumerateMatches(haystack, "ab"u8)) Use(at);    // every offset; .Overlapping() for overlaps
 foreach (var m in Sz.EnumerateUncasedMatches(haystack, "ß"u8)) Use(m); // caseless; m.Offset, m.Length
 
 var (before, separator, after) = Sz.Partition(text, "="u8); // split at the first "="
@@ -120,17 +120,17 @@ An empty separator yields the whole text, a trailing separator leaves a final em
 Case folding fills a gap: .NET has no public Unicode case-folding API.
 
 ```csharp
-byte[] folded = Sz.CaseFold("Straße"u8);              // -> "strasse"
+byte[] folded = Sz.CaseFold("Straße"u8);                                  // -> "strasse"
 long position = Sz.UncasedIndexOf(haystack, "WÖRLD"u8, out long matched); // caseless search
 
 using UncasedNeedle needle = new("fox"u8); // prepared once, reusable across haystacks and threads
 needle.IndexIn(document, out long matchedLength);
 
-byte[] composed = Sz.Normalize(text, Sz.NormalForm.Nfc); // cf. string.Normalize
+byte[] composed = Sz.Normalize(text, Sz.NormalForm.Nfc);          // cf. string.Normalize
 int written = Sz.Normalize(text, Sz.NormalForm.Nfc, destination); // allocation-free variant
 
-Sz.Normalize("é"u8, Sz.NormalForm.Nfc);  // "e" + U+0301 -> precomposed "é"
-Sz.Normalize("ﬁ"u8, Sz.NormalForm.Nfkc);       // ligature "ﬁ" -> "fi"
+Sz.Normalize("é"u8, Sz.NormalForm.Nfc);               // "e" + U+0301 -> precomposed "é"
+Sz.Normalize("ﬁ"u8, Sz.NormalForm.Nfkc);              // ligature "ﬁ" -> "fi"
 Sz.Normalize("Straße"u8, Sz.NormalForm.NfkcCasefold); // NFKC with case folding -> "strasse", for caseless keys
 ```
 

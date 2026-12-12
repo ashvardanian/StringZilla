@@ -197,8 +197,8 @@ assert_eq!(sz::find_nth_utf8("Hello", 5), None);
 
 ```rust
 pub fn order<A: AsRef<[u8]>, B: AsRef<[u8]>>(a: A, b: B) -> core::cmp::Ordering; // SIMD sz_order_best
-pub fn equal<A: AsRef<[u8]>, B: AsRef<[u8]>>(a: A, b: B) -> bool;               // SIMD sz_equal_best
-pub fn utf8_uncased_order<A, B>(a: A, b: B) -> core::cmp::Ordering;             // Unicode case-folded
+pub fn equal<A: AsRef<[u8]>, B: AsRef<[u8]>>(a: A, b: B) -> bool;                // SIMD sz_equal_best
+pub fn utf8_uncased_order<A, B>(a: A, b: B) -> core::cmp::Ordering;              // Unicode case-folded
 ```
 
 Case folding makes `"Hello"` and `"HELLO"` equal, which the byte order would not:

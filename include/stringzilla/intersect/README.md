@@ -13,18 +13,18 @@ An empty cell or `…` is not measured yet.
 
 ## Short Words
 
-| Backend                     | `sz_intersect_best` |
-| :-------------------------- | ------------------: |
-| Standard @ 1× Intel Xeon6   |            9 Mcmp/s |
-| Serial @ 1× Intel Xeon6     |            7 Mcmp/s |
-| Ice Lake @ 1× Intel Xeon6   |           18 Mcmp/s |
-| NEON AES @ 1× AWS Graviton4 |                   … |
+| Backend                     | `intersect` |
+| :-------------------------- | ----------: |
+| Standard @ 1× Intel Xeon6   |    9 Mcmp/s |
+| Serial @ 1× Intel Xeon6     |    7 Mcmp/s |
+| Ice Lake @ 1× Intel Xeon6   |   18 Mcmp/s |
+| NEON AES @ 1× AWS Graviton4 |           … |
 
 ## Long Lines
 
-| Backend                     | `sz_intersect_best` |
-| :-------------------------- | ------------------: |
-| Standard @ 1× Intel Xeon6   |            6 Mcmp/s |
-| Serial @ 1× Intel Xeon6     |            2 Mcmp/s |
-| Ice Lake @ 1× Intel Xeon6   |           13 Mcmp/s |
-| NEON AES @ 1× AWS Graviton4 |                   … |
+| Backend                     | `intersect` |
+| :-------------------------- | ----------: |
+| Standard @ 1× Intel Xeon6   |    6 Mcmp/s |
+| Serial @ 1× Intel Xeon6     |    2 Mcmp/s |
+| Ice Lake @ 1× Intel Xeon6   |   13 Mcmp/s |
+| NEON AES @ 1× AWS Graviton4 |           … |

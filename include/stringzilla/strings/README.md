@@ -3,6 +3,7 @@
 This directory holds the collection kernels behind `sz_strings_to_tape_best`, `sz_strings_to_rows_best`, `sz_strings_escape_best`, `sz_strings_unescape_best`, `sz_strings_lookup_best`, `sz_strings_normalize_best`, `sz_strings_split_best`, `sz_strings_split_lines_best` and `sz_strings_join_best`.
 Every one reads a `sz_strings_view_t` in any layout, optionally reordered through indices, or one text, and writes a tape, NUL-padded rows, or one buffer.
 Every one that writes a tape is atomic: it succeeds and leaves the tape holding the whole result, or fails and leaves the tape, its blocks and their bytes exactly as they were.
+
 Calls measure first and finish every fallible step, like a refused allocation or a malformed string, before the first write into a block the tape holds, and the allocator's `reallocate` is an optional fast path.
 Each operation has a serial baseline plus per-ISA backends, like `haswell` and `icelake` on x86.
 The backends share one set of drivers and differ only in their byte-set search, which skips the bytes needing no escaping, their lookup-table kernel, and their normalization kernels, while NEON and Ice Lake split a text and join tape columns in loops of their own.
@@ -18,17 +19,17 @@ A `↑` cell reuses the tier above, and a `…` cell is not measured yet.
 
 ## Lookups
 
-| Backend                    | `sz_strings_lookup_best` |
-| :------------------------- | -----------------------: |
-| Standard @ 1× Intel Xeon6  |                 2.6 GB/s |
-| Serial @ 1× Intel Xeon6    |                 2.5 GB/s |
-| Haswell @ 1× Intel Xeon6   |                 2.3 GB/s |
-| Skylake @ 1× Intel Xeon6   |                        ↑ |
-| Ice Lake @ 1× Intel Xeon6  |                 4.1 GB/s |
-| Standard @ 1× Apple M5 Pro |                 3.4 GB/s |
-| Serial @ 1× Apple M5 Pro   |                 4.1 GB/s |
-| NEON @ 1× Apple M5 Pro     |                 7.5 GB/s |
-| SVE @ 1× AWS Graviton3     |                        … |
+| Backend                    | `strings_lookup` |
+| :------------------------- | ---------------: |
+| Standard @ 1× Intel Xeon6  |         2.6 GB/s |
+| Serial @ 1× Intel Xeon6    |         2.5 GB/s |
+| Haswell @ 1× Intel Xeon6   |         2.3 GB/s |
+| Skylake @ 1× Intel Xeon6   |                ↑ |
+| Ice Lake @ 1× Intel Xeon6  |         4.1 GB/s |
+| Standard @ 1× Apple M5 Pro |         3.4 GB/s |
+| Serial @ 1× Apple M5 Pro   |         4.1 GB/s |
+| NEON @ 1× Apple M5 Pro     |         7.5 GB/s |
+| SVE @ 1× AWS Graviton3     |                … |
 
 ## Escaping
 
@@ -53,10 +54,10 @@ A `↑` cell reuses the tier above, and a `…` cell is not measured yet.
 
 ## Tapes
 
-| Backend                  | `sz_strings_to_tape_best` |
-| :----------------------- | ------------------------: |
-| Serial @ 1× Apple M5 Pro |                 14.6 GB/s |
-| NEON @ 1× Apple M5 Pro   |                 14.8 GB/s |
+| Backend                  | `strings_to_tape` |
+| :----------------------- | ----------------: |
+| Serial @ 1× Apple M5 Pro |         14.6 GB/s |
+| NEON @ 1× Apple M5 Pro   |         14.8 GB/s |
 
 ## Normalization
 

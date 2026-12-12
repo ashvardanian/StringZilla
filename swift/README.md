@@ -78,7 +78,7 @@ Comparisons are SIMD-accelerated and return a `StringZillaOrdering` of `.ascendi
 
 ```swift
 assert("apple".compare("banana") == .ascending)  // byte-order lexicographic
-assert("abc".equals("abc"))                       // byte-level equality
+assert("abc".equals("abc"))                      // byte-level equality
 ```
 
 `utf8UncasedOrder(_:)` performs the same ordering but with full Unicode case folding, so `"STRASSE"` and `"straße"` compare as equal.

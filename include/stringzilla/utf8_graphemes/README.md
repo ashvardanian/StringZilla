@@ -13,24 +13,24 @@ A `↑` cell means there is no dedicated kernel at that backend, so the dispatch
 
 ## Short Words
 
-| Backend                   | `sz_utf8_graphemes_best` |
-| :------------------------ | -----------------------: |
-| Serial @ 1× Intel Xeon6   |               120.4 MB/s |
-| Haswell @ 1× Intel Xeon6  |                71.0 MB/s |
-| Ice Lake @ 1× Intel Xeon6 |                78.9 MB/s |
-| Serial @ 1× Apple M5 Pro  |               244.2 MB/s |
-| NEON @ 1× Apple M5 Pro    |               257.4 MB/s |
-| SVE2 @ 1× AWS Graviton4   |                        … |
-| SVE @ 1× AWS Graviton3    |                        … |
+| Backend                   | `utf8_graphemes` |
+| :------------------------ | ---------------: |
+| Serial @ 1× Intel Xeon6   |       120.4 MB/s |
+| Haswell @ 1× Intel Xeon6  |        71.0 MB/s |
+| Ice Lake @ 1× Intel Xeon6 |        78.9 MB/s |
+| Serial @ 1× Apple M5 Pro  |       244.2 MB/s |
+| NEON @ 1× Apple M5 Pro    |       257.4 MB/s |
+| SVE2 @ 1× AWS Graviton4   |                … |
+| SVE @ 1× AWS Graviton3    |                … |
 
 ## Long Lines
 
-| Backend                   | `sz_utf8_graphemes_best` |
-| :------------------------ | -----------------------: |
-| Serial @ 1× Intel Xeon6   |               118.2 MB/s |
-| Haswell @ 1× Intel Xeon6  |               176.2 MB/s |
-| Ice Lake @ 1× Intel Xeon6 |               174.7 MB/s |
-| Serial @ 1× Apple M5 Pro  |               244.9 MB/s |
-| NEON @ 1× Apple M5 Pro    |               270.3 MB/s |
-| SVE2 @ 1× AWS Graviton4   |                        … |
-| SVE @ 1× AWS Graviton3    |                        … |
+| Backend                   | `utf8_graphemes` |
+| :------------------------ | ---------------: |
+| Serial @ 1× Intel Xeon6   |       118.2 MB/s |
+| Haswell @ 1× Intel Xeon6  |       176.2 MB/s |
+| Ice Lake @ 1× Intel Xeon6 |       174.7 MB/s |
+| Serial @ 1× Apple M5 Pro  |       244.9 MB/s |
+| NEON @ 1× Apple M5 Pro    |       270.3 MB/s |
+| SVE2 @ 1× AWS Graviton4   |                … |
+| SVE @ 1× AWS Graviton3    |                … |

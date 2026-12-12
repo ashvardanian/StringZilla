@@ -145,7 +145,7 @@ Both `update` and `reset` return the hasher, so calls can be chained.
 const h = new sz.Hasher(42n);
 h.update(Buffer.from("hel")).update(Buffer.from("lo"));
 assert.strictEqual(h.digest(), sz.hash(Buffer.from("hello"), 42n)); // 64-bit BigInt
-h.reset(); // back to the seed state
+h.reset();                                                          // back to the seed state
 ```
 
 `sha256` computes the SHA-256 digest of a buffer in one call, returning a 32-byte `Buffer`.

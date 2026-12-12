@@ -125,7 +125,7 @@ int main(void) {
     char const haystack[] = "the quick brown fox";
     sz_cptr_t match = NULL;
     sz_status_t status = sz_find_best(haystack, sizeof(haystack) - 1, "brown", 5, &match, capabilities, NULL);
-    if (status != sz_success_k || !match) return 1; // a pointer to the match, or NULL
+    if (status != sz_success_k || !match) return 1;   // a pointer to the match, or NULL
     printf("found at %d\n", (int)(match - haystack)); // 10
     return 0;
 }
@@ -674,14 +674,14 @@ Libraries compile every capability the toolchain builds and leave the rest to th
 `-D STRINGZILLA_TARGET_<CAPABILITY>=0` drops a capability from the libraries, and `=1` keeps one only where its probe compiles.
 Six words name a capability's states, from configure to dispatch:
 
-| Word         | Question                                                         | When       | Scope                  |
-| :----------- | :--------------------------------------------------------------- | :--------- | :--------------------- |
-| __probe__    | Can the toolchain build this capability?                         | Configure¹ | build                  |
-| __target__   | Is this capability's unit in the build?                          | Compile²   | build                  |
-| __implied__  | What do the baseline flags already guarantee?                    | Compile³   | build                  |
-| __compiled__ | Does the binary carry this capability's code for this processor? | Runtime⁴   | build, or each GPU     |
-| __detected__ | Does this processor offer the capability?                        | Runtime⁵   | processor              |
-| __enabled__  | What may dispatch pick?                                          | Runtime⁶   | processor              |
+| Word         | Question                                                         | When        | Scope              |
+| :----------- | :--------------------------------------------------------------- | :---------- | :----------------- |
+| __probe__    | Can the toolchain build this capability?                         | Configure ¹ | build              |
+| __target__   | Is this capability's unit in the build?                          | Compile ²   | build              |
+| __implied__  | What do the baseline flags already guarantee?                    | Compile ³   | build              |
+| __compiled__ | Does the binary carry this capability's code for this processor? | Runtime ⁴   | build, or each GPU |
+| __detected__ | Does this processor offer the capability?                        | Runtime ⁵   | processor          |
+| __enabled__  | What may dispatch pick?                                          | Runtime ⁶   | processor          |
 
 > ¹ `try_compile` of `probes/<capability>.c`.
 > ² `STRINGZILLA_TARGET_<CAPABILITY>`.

@@ -3,6 +3,7 @@
 This directory holds the kernels behind `sz_regex_engine_init`, `sz_regex_counts`, `sz_regex_find`, `sz_regex_replace` and `sz_regex_extract`.
 One engine owns a compiled vocabulary of RE2-syntax patterns, and every haystack then streams through it whatever the pattern count.
 Matches are leftmost-first across the union of patterns, ties going to the lower pattern index, which is what Rust's `regex`, RE2, Python's `re` and Arrow report.
+
 On valid UTF-8 the serial backend reproduces `regex-automata`'s `find_iter` exactly, and its tests check that against the crate itself.
 
 ## The Automata

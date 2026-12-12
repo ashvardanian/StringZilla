@@ -3,6 +3,7 @@
 This directory holds the kernels behind `sz_subdocuments_engine_init`, `sz_subdocuments_counts` and `sz_subdocuments_find`.
 One engine owns a compiled vocabulary of paths and the depth stack its walks grow, and pulls every value those paths select out of a batch of documents in one pass per document, whatever the path count.
 A match is the subdocument's exact bytes inside its document: in JSON a string with its quotes, a number or literal without the blank space around it, or an object or array through its closing bracket; in XML an element, an attribute's value or a text node, as [XML and XPath](#xml-and-xpath) defines them.
+
 Nothing is copied or decoded, so a caller reads a match in place, hands it to another parser, or unescapes a string body with `sz_strings_unescape_best` and `sz_escape_json_k`.
 JSON documents follow RFC 8259 and paths follow RFC 9535: the root `$`, child and descendant segments, names, wildcards, indices and slices, negative ones counting from the array's end, filters, and unions of them in brackets.
 XML documents follow XML 1.0 and paths XPath 1.0 along forward axes.

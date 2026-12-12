@@ -80,9 +80,10 @@ Split lines separated by \n or \r  (GB/s)
 
 > Treat these as a first impression, not a benchmark suite.
 > The Unicode numbers were obtained on a 128 MB slice of multilingual XLSum.
-> `Xeon4` is an Intel Sapphire Rapids with GCC and `glibc`, and `M5 Pro` an 18-core Apple Silicon with Apple clang and `libc++`.
-> The two CPUs therefore differ in standard library as much as in ISA, which is most of the gap in the `strstr`, `strcspn`, and `std::string::find_first_of` rows; the StringZilla rows build from the same source on both.
-> These will not reproduce exactly; the links below carry the methodology and the per-library breakdowns.
+
+`Xeon4` is an Intel Sapphire Rapids with GCC and `glibc`, and `M5 Pro` an 18-core Apple Silicon with Apple clang and `libc++`.
+The two CPUs therefore differ in standard library as much as in ISA, which is most of the gap in the `strstr`, `strcspn`, and `std::string::find_first_of` rows; the StringZilla rows build from the same source on both.
+These will not reproduce exactly; the links below carry the methodology and the per-library breakdowns.
 
 The batch engines are timed per family and per backend, CPU beside GPU, in [`levenshtein/README.md`](https://github.com/ashvardanian/StringZilla/blob/main/include/stringzilla/levenshtein/README.md), [`ngrams/README.md`](https://github.com/ashvardanian/StringZilla/blob/main/include/stringzilla/ngrams/README.md), and [`substrings/README.md`](https://github.com/ashvardanian/StringZilla/blob/main/include/stringzilla/substrings/README.md).
 
@@ -154,7 +155,7 @@ Add the Swift Package Manager dependency &centerdot; guide: [`swift/README.md`](
 import StringZilla
 
 let i = "the quick brown fox".findFirst(substring: "brown") // Index of "brown"
-let h = "hello".hash()                                       // fast 64-bit hash
+let h = "hello".hash()                                      // fast 64-bit hash
 ```
 
 The Foundation-free package extends `String` with SIMD search, comparison, hashing, Unicode case-folding, normalization, and word and line segmentation, on Linux and embedded targets as well as Apple platforms.
@@ -240,49 +241,50 @@ An engine is prepared by `sz_<engine>_engine_init(engine, …, capabilities, all
 Each round is a single verb, like `sz_levenshtein_distances`, taking a trailing stream: null on the CPU, and on a GPU the stream it enqueues on before returning for the caller to join.
 Both shapes are designed to be extremely portable:
 
-- [x] across both little-endian and big-endian architectures.
-- [x] across 32-bit and 64-bit hardware architectures.
-- [x] across operating systems and compilers.
-- [x] across ASCII and UTF-8 encoded inputs.
+- ✔ across both little-endian and big-endian architectures.
+- ✔ across 32-bit and 64-bit hardware architectures.
+- ✔ across operating systems and compilers.
+- ✔ across ASCII and UTF-8 encoded inputs.
 
 Not all features are available across all bindings.
 Consider contributing if you need a feature that's not yet implemented.
 
 |                                | Maturity |  C  | C++ | Python | Rust | JS  | Swift | Go  | C#  | Java |
 | :----------------------------- | :------: | :-: | :-: | :----: | :--: | :-: | :---: | :-: | :-: | :--: |
-| Substring Search               |    🌳    | ✅  | ✅  |   ✅   |  ✅  | ✅  |  ✅   | ✅  | ✅  |  ✅  |
-| Character Set Search           |    🌳    | ✅  | ✅  |   ✅   |  ✅  | ✅  |  ✅   | ✅  | ✅  |  ✅  |
-| Sorting & Sequence Operations  |    🌳    | ✅  | ✅  |   ✅   |  ✅  | ⚪  |  ⚪   | ⚪  | ✅  |  ✅  |
-| Set Intersection & Joins       |    🧐    | ✅  | ✅  |   ✅   |  ✅  | ⚪  |  ⚪   | ⚪  | ✅  |  ✅  |
-| Lazy Ranges, Compressed Arrays |    🌳    | ❌  | ✅  |   ✅   |  ✅  | ❌  |  ⚪   | ⚪  | ✅  |  ✅  |
-| One-Shot & Streaming Hashes    |    🌳    | ✅  | ✅  |   ✅   |  ✅  | ✅  |  ✅   | ✅  | ✅  |  ✅  |
-| Cryptographic Hashes           |    🌳    | ✅  | ⚪  |   ✅   |  ✅  | ✅  |  ✅   | ✅  | ✅  |  ✅  |
-| AES-256 Encryption             |    🚧    | ✅  | ⚪  |   ✅   |  ✅  | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |
-| Small String Class             |    🧐    | ✅  | ✅  |   ❌   |  ⚪  | ❌  |  ❌   | ❌  | ❌  |  ❌  |
-| Random String Generation       |    🌳    | ✅  | ✅  |   ✅   |  ✅  | ⚪  |  ⚪   | ⚪  | ✅  |  ✅  |
+| Substring Search               |    🌳    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |   ✔   |  ✔  |  ✔  |  ✔   |
+| Character Set Search           |    🌳    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |   ✔   |  ✔  |  ✔  |  ✔   |
+| Sorting & Sequence Operations  |    🌳    |  ✔  |  ✔  |   ✔    |  ✔   | ⚪  |  ⚪   | ⚪  |  ✔  |  ✔   |
+| Set Intersection & Joins       |    🧐    |  ✔  |  ✔  |   ✔    |  ✔   | ⚪  |  ⚪   | ⚪  |  ✔  |  ✔   |
+| Lazy Ranges, Compressed Arrays |    🌳    |  ·  |  ✔  |   ✔    |  ✔   |  ·  |  ⚪   | ⚪  |  ✔  |  ✔   |
+| One-Shot & Streaming Hashes    |    🌳    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |   ✔   |  ✔  |  ✔  |  ✔   |
+| Cryptographic Hashes           |    🌳    |  ✔  | ⚪  |   ✔    |  ✔   |  ✔  |   ✔   |  ✔  |  ✔  |  ✔   |
+| AES-256 Encryption             |    🚧    |  ✔  | ⚪  |   ✔    |  ✔   | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |
+| Small String Class             |    🧐    |  ✔  |  ✔  |   ·    |  ⚪  |  ·  |   ·   |  ·  |  ·  |  ·   |
+| Random String Generation       |    🌳    |  ✔  |  ✔  |   ✔    |  ✔   | ⚪  |  ⚪   | ⚪  |  ✔  |  ✔   |
 |                                |          |     |     |        |      |     |       |     |     |      |
-| Unicode Case Folding           |    🧐    | ✅  | ✅  |   ✅   |  ✅  | ✅  |  ✅   | ✅  | ✅  |  ✅  |
-| Uncased UTF-8 Search           |    🚧    | ✅  | ✅  |   ✅   |  ✅  | ✅  |  ✅   | ✅  | ✅  |  ✅  |
-| UTF-8 Delimiter Tokenization   |    🧐    | ✅  | ✅  |   ✅   |  ✅  | ⚪  |  ✅   | ⚪  | ✅  |  ✅  |
-| TR29 Word Boundary Detection   |    🚧    | ✅  | ✅  |   ✅   |  ✅  | ✅  |  ✅   | ⚪  | ✅  |  ✅  |
-| TR29 Grapheme Segmentation     |    🚧    | ✅  | ✅  |   ✅   |  ✅  | ✅  |  ⚪   | ⚪  | ✅  |  ✅  |
-| TR29 Sentence Segmentation     |    🚧    | ✅  | ✅  |   ✅   |  ✅  | ✅  |  ⚪   | ⚪  | ✅  |  ✅  |
-| UAX14 Line-Break Detection     |    🚧    | ✅  | ✅  |   ✅   |  ✅  | ✅  |  ⚪   | ⚪  | ✅  |  ✅  |
-| Unicode Normalization          |    🚧    | ✅  | ✅  |   ✅   |  ✅  | ✅  |  ✅   | ✅  | ✅  |  ✅  |
-| Codepoint Counting & Indexing  |    🌳    | ✅  | ✅  |   ✅   |  ✅  | ✅  |  ✅   | ✅  | ✅  |  ✅  |
+| Unicode Case Folding           |    🧐    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |   ✔   |  ✔  |  ✔  |  ✔   |
+| Uncased UTF-8 Search           |    🚧    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |   ✔   |  ✔  |  ✔  |  ✔   |
+| UTF-8 Delimiter Tokenization   |    🧐    |  ✔  |  ✔  |   ✔    |  ✔   | ⚪  |   ✔   | ⚪  |  ✔  |  ✔   |
+| TR29 Word Boundary Detection   |    🚧    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |   ✔   | ⚪  |  ✔  |  ✔   |
+| TR29 Grapheme Segmentation     |    🚧    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |  ⚪   | ⚪  |  ✔  |  ✔   |
+| TR29 Sentence Segmentation     |    🚧    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |  ⚪   | ⚪  |  ✔  |  ✔   |
+| UAX14 Line-Break Detection     |    🚧    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |  ⚪   | ⚪  |  ✔  |  ✔   |
+| Unicode Normalization          |    🚧    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |   ✔   |  ✔  |  ✔  |  ✔   |
+| Codepoint Counting & Indexing  |    🌳    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |   ✔   |  ✔  |  ✔  |  ✔   |
 |                                |          |     |     |        |      |     |       |     |     |      |
-| Batch Edit Distances           |    🌳    | ✅  | ✅  |   ✅   |  ✅  | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |
-| Batch N-grams & Sketches       |    🚧    | ✅  | ✅  |   ✅   |  ✅  | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |
-| Batch Multi-Pattern Search     |    🚧    | ✅  | ✅  |   ✅   |  ✅  | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |
-| Batch Regular Expressions      |    🚧    | ✅  | ✅  |   ✅   |  ✅  | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |
-| Batch JSONPath & XPath Queries |    🚧    | ✅  | ✅  |   ✅   |  ✅  | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |
+| Batch Edit Distances           |    🌳    |  ✔  |  ✔  |   ✔    |  ✔   | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |
+| Batch N-grams & Sketches       |    🚧    |  ✔  |  ✔  |   ✔    |  ✔   | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |
+| Batch Multi-Pattern Search     |    🚧    |  ✔  |  ✔  |   ✔    |  ✔   | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |
+| Batch Regular Expressions      |    🚧    |  ✔  |  ✔  |   ✔    |  ✔   | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |
+| Batch JSONPath & XPath Queries |    🚧    |  ✔  |  ✔  |   ✔    |  ✔   | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |
 
 > 🌳 parts are used in production.
 > 🧐 parts are in beta.
-> 🚧 parts are under active development, and are likely to break in subsequent releases.
-> ✅ are implemented.
-> ⚪ are considered.
-> ❌ are not intended.
+
+🚧 parts are under active development, and are likely to break in subsequent releases.
+✔ are implemented.
+⚪ are considered.
+· are not intended.
 
 ## Algorithms & Design Decisions
 
@@ -353,7 +355,8 @@ Other algorithms previously considered and deprecated:
 
 > § Reading materials.
 > [Exact String Matching Algorithms in Java](https://www-igm.univ-mlv.fr/~lecroq/string).
-> [SIMD-friendly algorithms for substring searching](http://0x80.pl/articles/simd-strfind.html).
+
+[SIMD-friendly algorithms for substring searching](http://0x80.pl/articles/simd-strfind.html).
 
 ### Exact Multiple Substring Search
 
@@ -555,7 +558,7 @@ Galois/counter mode adds a tag over the ciphertext and any associated data, and 
 Which trade a format wants is the format's decision, so both are exposed rather than one being wrapped in the other.
 
 The two share a key schedule but not a key struct.
-`sz_aes256_key_t` is the bare round-key schedule that counter mode needs, while `sz_aes256_gcm_key_t` adds the hash subkey powers H¹ through H⁸, so bulk encryption never carries a hundred and twenty-eight bytes it will not read.
+`sz_aes256_key_t` is the bare round-key schedule that counter mode needs, while `sz_aes256_gcm_key_t` adds the hash subkey powers H ¹ through H⁸, so bulk encryption never carries a hundred and twenty-eight bytes it will not read.
 Both one-shot and streaming forms exist, and the streaming state carries __two__ sixteen-byte rhythms across chunk boundaries — one for the keystream block and one for the hash block — so a five-byte chunk followed by an eleven-byte chunk produces the same bytes and the same tag as one sixteen-byte chunk.
 
 Streaming splits by __type__ rather than by a flag: `sz_aes256_gcm_encryptor_t` seals and `sz_aes256_gcm_decryptor_t` opens.
@@ -729,14 +732,14 @@ sz.find("haystack", "st", capabilities=sz.Capability.SERIAL) # one call on the s
 
 Six words name a capability's states, from configure to dispatch:
 
-| Word         | Question                                                         | When       | Scope                  |
-| :----------- | :--------------------------------------------------------------- | :--------- | :--------------------- |
-| __probe__    | Can the toolchain build this capability?                         | Configure¹ | build                  |
-| __target__   | Is this capability's unit in the build?                          | Compile²   | build                  |
-| __implied__  | What do the baseline flags already guarantee?                    | Compile³   | build                  |
-| __compiled__ | Does the binary carry this capability's code for this processor? | Runtime⁴   | build, or each GPU     |
-| __detected__ | Does this processor offer the capability?                        | Runtime⁵   | processor              |
-| __enabled__  | What may dispatch pick?                                          | Runtime⁶   | processor              |
+| Word         | Question                                                         | When        | Scope              |
+| :----------- | :--------------------------------------------------------------- | :---------- | :----------------- |
+| __probe__    | Can the toolchain build this capability?                         | Configure ¹ | build              |
+| __target__   | Is this capability's unit in the build?                          | Compile ²   | build              |
+| __implied__  | What do the baseline flags already guarantee?                    | Compile ³   | build              |
+| __compiled__ | Does the binary carry this capability's code for this processor? | Runtime ⁴   | build, or each GPU |
+| __detected__ | Does this processor offer the capability?                        | Runtime ⁵   | processor          |
+| __enabled__  | What may dispatch pick?                                          | Runtime ⁶   | processor          |
 
 > ¹ `try_compile` of `probes/<capability>.c`.
 > ² `STRINGZILLA_TARGET_<CAPABILITY>`.

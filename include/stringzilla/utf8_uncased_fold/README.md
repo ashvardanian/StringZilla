@@ -15,42 +15,42 @@ A `↑` cell means there is no dedicated `sz_utf8_uncased_fold_<isa>` kernel at 
 
 ## Short Words
 
-| Backend                   | `sz_utf8_uncased_fold_best` |
-| :------------------------ | --------------------------: |
-| Serial @ 1× Intel Xeon6   |                  182.3 MB/s |
-| Haswell @ 1× Intel Xeon6  |                  197.5 MB/s |
-| Ice Lake @ 1× Intel Xeon6 |                  350.0 MB/s |
-| Serial @ 1× Apple M5 Pro  |                  392.5 MB/s |
-| NEON @ 1× Apple M5 Pro    |                  394.3 MB/s |
-| NEON @ 1× AWS Graviton4   |                           … |
-| SVE2 @ 1× AWS Graviton4   |                           … |
-| SVE @ 1× AWS Graviton3    |                           … |
+| Backend                   | `utf8_uncased_fold` |
+| :------------------------ | ------------------: |
+| Serial @ 1× Intel Xeon6   |          182.3 MB/s |
+| Haswell @ 1× Intel Xeon6  |          197.5 MB/s |
+| Ice Lake @ 1× Intel Xeon6 |          350.0 MB/s |
+| Serial @ 1× Apple M5 Pro  |          392.5 MB/s |
+| NEON @ 1× Apple M5 Pro    |          394.3 MB/s |
+| NEON @ 1× AWS Graviton4   |                   … |
+| SVE2 @ 1× AWS Graviton4   |                   … |
+| SVE @ 1× AWS Graviton3    |                   … |
 
 ## Long Lines
 
-| Backend                   | `sz_utf8_uncased_fold_best` |
-| :------------------------ | --------------------------: |
-| Serial @ 1× Intel Xeon6   |                  257.0 MB/s |
-| Haswell @ 1× Intel Xeon6  |                1,193.0 MB/s |
-| Ice Lake @ 1× Intel Xeon6 |                1,382.4 MB/s |
-| Serial @ 1× Apple M5 Pro  |                  550.8 MB/s |
-| NEON @ 1× Apple M5 Pro    |                1,233.6 MB/s |
-| Metal @ Apple M5 Pro      |                   53.5 MB/s |
-| NEON @ 1× AWS Graviton4   |                           … |
-| SVE2 @ 1× AWS Graviton4   |                           … |
-| SVE @ 1× AWS Graviton3    |                           … |
+| Backend                   | `utf8_uncased_fold` |
+| :------------------------ | ------------------: |
+| Serial @ 1× Intel Xeon6   |          257.0 MB/s |
+| Haswell @ 1× Intel Xeon6  |        1,193.0 MB/s |
+| Ice Lake @ 1× Intel Xeon6 |        1,382.4 MB/s |
+| Serial @ 1× Apple M5 Pro  |          550.8 MB/s |
+| NEON @ 1× Apple M5 Pro    |        1,233.6 MB/s |
+| Metal @ Apple M5 Pro      |           53.5 MB/s |
+| NEON @ 1× AWS Graviton4   |                   … |
+| SVE2 @ 1× AWS Graviton4   |                   … |
+| SVE @ 1× AWS Graviton3    |                   … |
 
 ## Whole File
 
-| Backend                   | `sz_utf8_uncased_fold_best` |
-| :------------------------ | --------------------------: |
-| Serial @ 1× Intel Xeon6   |                  273.7 MB/s |
-| Haswell @ 1× Intel Xeon6  |                1,224.7 MB/s |
-| Ice Lake @ 1× Intel Xeon6 |                1,388.5 MB/s |
-| Serial @ 1× Apple M5 Pro  |                  551.5 MB/s |
-| NEON @ 1× Apple M5 Pro    |                1,218.7 MB/s |
-| Metal @ Apple M5 Pro      |               16,810.0 MB/s |
-| CUDA @ 18× Nvidia SM103   |                4,384.8 MB/s |
-| NEON @ 1× AWS Graviton4   |                           … |
-| SVE2 @ 1× AWS Graviton4   |                           … |
-| SVE @ 1× AWS Graviton3    |                           … |
+| Backend                   | `utf8_uncased_fold` |
+| :------------------------ | ------------------: |
+| Serial @ 1× Intel Xeon6   |          273.7 MB/s |
+| Haswell @ 1× Intel Xeon6  |        1,224.7 MB/s |
+| Ice Lake @ 1× Intel Xeon6 |        1,388.5 MB/s |
+| Serial @ 1× Apple M5 Pro  |          551.5 MB/s |
+| NEON @ 1× Apple M5 Pro    |        1,218.7 MB/s |
+| Metal @ Apple M5 Pro      |       16,810.0 MB/s |
+| CUDA @ 18× Nvidia SM103   |        4,384.8 MB/s |
+| NEON @ 1× AWS Graviton4   |                   … |
+| SVE2 @ 1× AWS Graviton4   |                   … |
+| SVE @ 1× AWS Graviton3    |                   … |

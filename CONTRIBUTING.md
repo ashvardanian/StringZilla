@@ -202,13 +202,13 @@ Each of these words has one meaning across the library:
 
 | Word                                   | Meaning                                                            | Appears as                                                             |
 | :------------------------------------- | :----------------------------------------------------------------- | :--------------------------------------------------------------------- |
-| `cpu`, `cuda`, `rocm`, `metal`         | A capability group and its baseline bit                            | Suffixes¹, `src/capabilities/<group>.*`                                |
+| `cpu`, `cuda`, `rocm`, `metal`         | A capability group and its baseline bit                            | Suffixes ¹, `src/capabilities/<group>.*`                               |
 | `simt`                                 | The single C source CUDA and HIP both compile                      | `<family>/simt.cuh`, suffixes like `_simt_`                            |
 | `metal`, as a layer                    | What every Metal tier shares                                       | `<family>/metal.h`, `<family>/metal.metal`, the suffix `_metal_`       |
 | `gpu`                                  | Adjective for every GPU group                                      | `sz_cap_gpus_k`, `sz_missing_gpu_k`, `sz_levenshtein_gpu_warp_lanes_k` |
 | `device`                               | A processor kernels run on, which a stream belongs to              | `sz_count_devices_cuda`, `sz_device_enter_simt_`                       |
 | `ordinal`                              | A device's index within its group, as its runtime numbers it       | Producer parameters only                                               |
-| `stream`                               | A vendor queue², which names its device                            | The trailing `void *stream` of every consumer                          |
+| `stream`                               | A vendor queue ², which names its device                           | The trailing `void *stream` of every consumer                          |
 | `queue`                                | A tile work queue, never a stream                                  | `sz_tile_queue_t`                                                      |
 | `unified`                              | Memory both the host and the stream's device address               | `sz_allocator_init_unified_best`                                       |
 | `tape`                                 | Strings' bytes back to back, and the `count + 1` offsets into them | What `sz_strings_to_tape_best` writes                                  |
@@ -299,14 +299,14 @@ Each capability's flags for a unit compiled whole for it are cached as `stringzi
 
 Six words name a capability's states, from configure to dispatch:
 
-| Word         | Question                                                         | When                     | Scope              |
-| :----------- | :--------------------------------------------------------------- | :----------------------- | :----------------- |
-| __probe__    | Can the toolchain build this capability?                         | Configure, then compile¹ | build              |
-| __target__   | Is this capability's unit in the build?                          | Compile²                 | build              |
-| __implied__  | What do the baseline flags already guarantee?                    | Compile³                 | build              |
-| __compiled__ | Does the binary carry this capability's code for this processor? | Runtime⁴                 | build, or each GPU |
-| __detected__ | Does this processor offer the capability?                        | Runtime⁵                 | processor          |
-| __enabled__  | What may dispatch pick?                                          | Runtime⁶                 | processor          |
+| Word         | Question                                                         | When                      | Scope              |
+| :----------- | :--------------------------------------------------------------- | :------------------------ | :----------------- |
+| __probe__    | Can the toolchain build this capability?                         | Configure, then compile ¹ | build              |
+| __target__   | Is this capability's unit in the build?                          | Compile ²                 | build              |
+| __implied__  | What do the baseline flags already guarantee?                    | Compile ³                 | build              |
+| __compiled__ | Does the binary carry this capability's code for this processor? | Runtime ⁴                 | build, or each GPU |
+| __detected__ | Does this processor offer the capability?                        | Runtime ⁵                 | processor          |
+| __enabled__  | What may dispatch pick?                                          | Runtime ⁶                 | processor          |
 
 > ¹ `try_compile` of `probes/<capability>.c`, then `STRINGZILLA_ARCH_<ARCH>_<CAPABILITY>_`.
 > ² `STRINGZILLA_TARGET_<CAPABILITY>`.
@@ -364,7 +364,7 @@ For benchmarks, you can use the following commands:
 ```bash
 cmake -D STRINGZILLA_BUILD_BENCH=1 -B build_release
 cmake --build build_release --config Release --parallel # Produces the following targets:
-build_release/stringzilla_bench                     # - every family's dispatch points, then every capability's kernels
+build_release/stringzilla_bench                         # - every family's dispatch points, then every capability's kernels
 build_release/stringzilla_cpu_header_bench              # - the kernels header-only, with the helpers the library keeps private
 ```
 
@@ -400,17 +400,17 @@ The benchmark harness reads these environment variables, and a flag overrides ea
 | `STRINGWARS_DEVICES`            | `--devices`           | unset       | Comma-separated `backend:ordinal` devices, like `cuda:0,rocm:1`              |
 | `STRINGWARS_DATASET`            | `--dataset`           | per corpus  | Corpus file, instead of `leipzig1M.txt` or `xlsum.csv`                       |
 | `STRINGWARS_TOKENS`             | `--tokens`            | per corpus  | `file`, `lines`, `words`, or an N-gram length like `64`                      |
-| `STRINGWARS_BYTES`              | `--bytes`             | whole file  | Bytes read from the corpus, like `4096`, `64KB` or `1GB`¹                    |
+| `STRINGWARS_BYTES`              | `--bytes`             | whole file  | Bytes read from the corpus, like `4096`, `64KB` or `1GB` ¹                   |
 | `STRINGWARS_UNIQUE`             | `--unique`            | `0`         | Sorts the tokens and drops duplicates first                                  |
 | `STRINGWARS_FILTER`             | `--filter`            | unset       | ECMAScript regex over benchmark names                                        |
 | `STRINGWARS_SEED`               | `--seed`              | `42`        | Seed for every random generator, or `random` to draw one, which a run prints |
 | `STRINGWARS_WARMUP`             | `--warmup`            | `1s`        | Untimed run before each benchmark, like `200ms` or `1s`                      |
-| `STRINGWARS_TIME_LIMIT`         | `--time-limit`        | `10s`       | Timed run of each benchmark, like `200ms` or `10s`²                          |
-| `STRINGWARS_BATCH_PER_CORE`     | `--batch-per-core`    | per backend | Candidates per call per core³                                                |
+| `STRINGWARS_TIME_LIMIT`         | `--time-limit`        | `10s`       | Timed run of each benchmark, like `200ms` or `10s` ²                         |
+| `STRINGWARS_BATCH_PER_CORE`     | `--batch-per-core`    | per backend | Candidates per call per core ³                                               |
 | `STRINGZILLA_STRESS`            | `--stress`            | `1`         | Checks each backend against its baseline before timing                       |
 | `STRINGZILLA_STRESS_TIME_LIMIT` | `--stress-time-limit` | time limit  | Time of each stress check, like `200ms` or `10s`                             |
 | `STRINGZILLA_STRESS_DIR`        | `--stress-dir`        | `.tmp`      | Directory for stress-check failure logs                                      |
-| `STRINGZILLA_STRESS_LIMIT`      | `--stress-limit`      | `2`         | The stress-check failure that stops the run⁴                                 |
+| `STRINGZILLA_STRESS_LIMIT`      | `--stress-limit`      | `2`         | The stress-check failure that stops the run ⁴                                |
 
 > ¹ UTF-8 families read `64MB` by default.
 > ² Debug builds default to `1s`.
@@ -585,7 +585,7 @@ export AR="llvm-ar"
 export NM="llvm-nm"
 export RANLIB="llvm-ranlib"
 export TARGET_ARCH="aarch64-linux-gnu" # Or "x86_64-linux-gnu"
-export BUILD_ARCH="arm64" # Or "amd64"
+export BUILD_ARCH="arm64"              # Or "amd64"
 
 cmake -D CMAKE_BUILD_TYPE=Release \
     -D CMAKE_C_COMPILER_TARGET=${TARGET_ARCH} \
@@ -724,7 +724,7 @@ The Python suite runs as the CI runs it, after installing the `test` group, and 
 NumPy is not a required dependency, since StringZilla covers more platforms than NumPy does, so the tests that use it skip without it, as do the suites cross-checking against an oracle that is absent:
 
 ```bash
-uv pip install --group test --group test-oracles                 # the suite, NumPy and the oracles
+uv pip install --group test --group test-oracles                  # the suite, NumPy and the oracles
 uv pip install uniseg grapheme pysbd pyicu                        # more oracles for the UTF-8 suites
 uv run --no-project python -X faulthandler -m pytest -x           # how the CI runs it
 uv run --no-project python -m pytest test/doctests.py             # the docstring examples alone
@@ -743,8 +743,8 @@ Each setting is an environment variable, and in the C++ runners a `--name` flag 
 | `STRINGZILLA_SCALE`           | `--scale`           | `1`     | Multiplier for every baseline iteration count, like `0.1` or `10`               |
 | `STRINGZILLA_FILTER`          | `--filter`          | unset   | Regex searched in C++ case labels                                               |
 | `STRINGZILLA_DEVICES`         | `--devices`         | unset   | C++ only: comma-separated `backend:ordinal` devices, like `cuda:0,rocm:1`       |
-| `STRINGZILLA_TRAP_ON_FAILURE` | `--trap-on-failure` | `0`     | C++ only: raises `SIGTRAP` at the first failed check¹                           |
-| `STRINGZILLA_NO_SKIPS`        | `--no-skips`        | `0`     | C++ only: exits with 3 when any case skipped²                                   |
+| `STRINGZILLA_TRAP_ON_FAILURE` | `--trap-on-failure` | `0`     | C++ only: raises `SIGTRAP` at the first failed check ¹                          |
+| `STRINGZILLA_NO_SKIPS`        | `--no-skips`        | `0`     | C++ only: exits with 3 when any case skipped ²                                  |
 | `STRINGZILLA_IN_QEMU`         | -                   | `0`     | Python only: marks the run as emulated in the pytest header                     |
 | `STRINGZILLA_EXPECT_SIMD`     | -                   | `1`     | Python only: `0` skips the check that a SIMD machine's baseline was compiled in |
 
@@ -764,7 +764,7 @@ Sizing is relative rather than absolute: each family gets a comparable share of 
 
 ```bash
 STRINGZILLA_SEED=random build_debug/stringzilla_test                                     # A fresh seed, which the run prints
-STRINGZILLA_FILTER='^test_utf8_' STRINGZILLA_SCALE=0.1 build_debug/stringzilla_test           # Fast inner loop over the UTF-8 cases
+STRINGZILLA_FILTER='^test_utf8_' STRINGZILLA_SCALE=0.1 build_debug/stringzilla_test      # Fast inner loop over the UTF-8 cases
 STRINGZILLA_SEED=12345 STRINGZILLA_SCALE=10 build_debug/stringzilla_test                 # A nightly stress run
 STRINGZILLA_FILTER=utf8 uv run --no-project python -X faulthandler -m pytest -x          # A filter over pytest node ids
 ```
@@ -789,13 +789,13 @@ A wait polls through `spin_until(predicate)`, which gives up after `wait_limit_k
 
 Every kernel family names its drivers with a fixed set of tiers, and there are no others - fold a new case into whichever tier already owns that kind of assertion:
 
-| Tier          | Asserts against                                                                         | Scales |
-| :------------ | :-------------------------------------------------------------------------------------- | :----- |
-| `unit`        | hand-written known answers only, never another backend's                                | no     |
-| `rules`       | one motif per rule of a published spec, UAX-29 or UAX-14, plus a coverage gate          | no     |
-| `equivalence` | a reference against a candidate over generated corpora                                  | yes    |
-| `safety`      | survival only - in bounds, stated refusals, no crash on malformed input                 | yes    |
-| `all`         | nothing of its own: it drives the tiers above over the family's dispatch points         | yes    |
+| Tier          | Asserts against                                                                 | Scales |
+| :------------ | :------------------------------------------------------------------------------ | :----- |
+| `unit`        | hand-written known answers only, never another backend's                        | no     |
+| `rules`       | one motif per rule of a published spec, UAX-29 or UAX-14, plus a coverage gate  | no     |
+| `equivalence` | a reference against a candidate over generated corpora                          | yes    |
+| `safety`      | survival only - in bounds, stated refusals, no crash on malformed input         | yes    |
+| `all`         | nothing of its own: it drives the tiers above over the family's dispatch points | yes    |
 
 The load-bearing rule is that `unit` may never derive its expectations by calling another backend: if the reference is wrong, a derived expectation is wrong with it, and the test passes anyway.
 Likewise `safety` never asserts content correctness - only that the kernel stayed inside its buffer and returned.
@@ -897,7 +897,7 @@ __Partial depths are named constants.__
 The doc comment names the hardware property the depth trades.
 
 ```c
-#pragma unroll 16                    // Before
+#pragma unroll 16                     // Before
 #pragma unroll band_loads_in_flight_k // After, documented as the loads kept ahead of the ordered sum
 ```
 

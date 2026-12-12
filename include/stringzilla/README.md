@@ -3,6 +3,7 @@
 This directory holds the kernels behind the [C](../../c/README.md) and [C++](../../cpp/README.md) interfaces, and the containers of `stringzilla::types`, all documented by those interfaces.
 Per-family hubs `find.h`, `hash.h`, `cipher.h`, `sort.h`, `compare.h`, `intersect.h`, `strings.h`, `levenshtein.h`, `ngrams.h`, `substrings.h`, `regex.h`, `subdocuments.h`, and the `utf8_*.h` headers declare the family's dispatch points and its kernels, each capability's under its `STRINGZILLA_TARGET_*` macro, from the `c/` header root.
 The `small_string.h` SSO container lives here, beside the kernels, and so do the C++ containers: `string.hpp` with its views and SSO `string`, `strings.hpp` with its string columns, `sets.hpp` with byte sets, and the shared `types.hpp`.
+
 The kernels are defined under the matching subdirectories of the `include/` root — `find/haswell.h`, `hash/icelake.h`, `strings/neon.h`, and so on — and the C++ SDK headers, the verbs and engines, live in the `cpp/` root, which only `stringzilla::cpp` adds, installed as `include/stringzilla-cpp/`.
 The library compiles the kernels once, one capability per unit in `src/capabilities/`, and header-only builds include them into every translation unit.
 
@@ -58,33 +59,38 @@ __`STRINGZILLA_DEBUG`__:
 
 > For maximal performance, the C library does not perform any bounds checking in Release builds.
 > In C++, bounds checking happens only in places where the STL `std::string` would do it.
-> If you want to enable more aggressive bounds-checking, define `STRINGZILLA_DEBUG` before including the header.
-> If not explicitly set, it will be inferred from the build type.
+
+If you want to enable more aggressive bounds-checking, define `STRINGZILLA_DEBUG` before including the header.
+If not explicitly set, it will be inferred from the build type.
 
 __`STRINGZILLA_TARGET_GOLDMONT`, `STRINGZILLA_TARGET_WESTMERE`, `STRINGZILLA_TARGET_HASWELL`, `STRINGZILLA_TARGET_SKYLAKE`, `STRINGZILLA_TARGET_ICELAKE`, `STRINGZILLA_TARGET_NEON`, `STRINGZILLA_TARGET_NEONAES`, `STRINGZILLA_TARGET_NEONSHA`, `STRINGZILLA_TARGET_SVE`, `STRINGZILLA_TARGET_SVE2`, `STRINGZILLA_TARGET_SVE2AES`, `STRINGZILLA_TARGET_V128`, `STRINGZILLA_TARGET_V128RELAXED`, `STRINGZILLA_TARGET_RVV`, `STRINGZILLA_TARGET_LOONGSONASX`, `STRINGZILLA_TARGET_POWERVSX`__:
 
 > Each says whether a unit has one SIMD family's kernels; set one to 0 to drop a family for compatibility or benchmarking purposes.
-> In header-only use the defaults are inferred from the compiler's predefined macros under your own `-march` flags; LASX and POWER9 need your `-mlasx` and `-mcpu=power9`, as their intrinsics headers hide without them.
-> Setting one to 1 without those flags declares the family's kernels without defining them, which links only against the library that holds them.
-> The CMake build, which every binding goes through, resolves them from the `probes/` sources instead — compiling each capability's probe, which calls one of its kernels, to learn whether the toolchain builds them — so the libraries carry every compilable capability.
-> The same names work as CMake cache options (`-D STRINGZILLA_TARGET_SVE2=0`) and as Cargo environment variables (`STRINGZILLA_TARGET_SVE2=0 cargo build`); an explicit `1` keeps a capability only where its probe compiles.
+
+In header-only use the defaults are inferred from the compiler's predefined macros under your own `-march` flags; LASX and POWER9 need your `-mlasx` and `-mcpu=power9`, as their intrinsics headers hide without them.
+Setting one to 1 without those flags declares the family's kernels without defining them, which links only against the library that holds them.
+The CMake build, which every binding goes through, resolves them from the `probes/` sources instead — compiling each capability's probe, which calls one of its kernels, to learn whether the toolchain builds them — so the libraries carry every compilable capability.
+The same names work as CMake cache options (`-D STRINGZILLA_TARGET_SVE2=0`) and as Cargo environment variables (`STRINGZILLA_TARGET_SVE2=0 cargo build`); an explicit `1` keeps a capability only where its probe compiles.
 
 __`STRINGZILLA_TARGET_CUDA`, `STRINGZILLA_TARGET_ROCM`, `STRINGZILLA_TARGET_METAL`__:
 
 > Compile the GPU kernels of one vendor: CUDA wherever the unit is compiled as CUDA, by nvcc or by Clang, ROCm wherever it is compiled as HIP, and Metal wherever the build links Metal and Foundation, as `STRINGZILLA_METAL_ARCH` does.
 > The Metal kernels travel as embedded source and compile on the device at first use.
-> Each defaults to 1 wherever its vendor is present, and setting it to 0 keeps the host API while dropping that vendor's kernels.
+
+Each defaults to 1 wherever its vendor is present, and setting it to 0 keeps the host API while dropping that vendor's kernels.
 
 __`STRINGZILLA_HEADER_ONLY`__:
 
 > By default, the headers declare the StringZilla library, which compiles every capability once and dispatches among them at runtime, as the shared library and every binding do.
-> Set it to 1 to inline the kernels your compiler flags enable instead, calling them by name; the dispatch points and finders then report `sz_missing_library_k`.
+
+Set it to 1 to inline the kernels your compiler flags enable instead, calling them by name; the dispatch points and finders then report `sz_missing_library_k`.
 
 __`STRINGZILLA_ALLOW_MISALIGNED_LOADS`__:
 
 > Default is platform-dependent: enabled on x86 (where unaligned accesses are fast), disabled on others by default.
 > When enabled, many byte-level operations use word-sized loads, which can significantly accelerate the serial (SWAR) backend.
-> Consider enabling it explicitly if you are targeting platforms that support fast unaligned loads.
+
+Consider enabling it explicitly if you are targeting platforms that support fast unaligned loads.
 
 __`STRINGZILLA_WITH_LIBC`__:
 
@@ -95,4 +101,5 @@ __`STRINGZILLA_BUILD_LIBRARIES`, `STRINGZILLA_BUILD_TEST`, `STRINGZILLA_BUILD_BE
 
 > When compiling the tests and benchmarks, you can explicitly set the target hardware architecture.
 > It's synonymous to GCC's `-march` flag and is used to enable/disable the appropriate instruction sets.
-> You can also disable the shared library build, if you don't need it.
+
+You can also disable the shared library build, if you don't need it.

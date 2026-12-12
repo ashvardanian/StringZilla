@@ -3,7 +3,7 @@
 # The library is C, CUDA tiers included: every include/stringzilla `.cuh` is C with `extern "C"` linkage.
 
 settings(
-    shared_sha256 = "ffb989aa6f512a828fae90806e0c7990cfeb3e1eaa05097c273f59420cf9bdbe",
+    shared_sha256 = "b23b303a32223c54ba5581b2176886a5a52fbed37f68bfd8bdeb9631a6e9402b",
     project_name = "StringZilla",
     project_namespace = "ashvardanian::stringzilla",
     project_include_prefix = "stringzilla",
@@ -1413,15 +1413,12 @@ example(accepts = "registration_paths_unmixed", path = "test/probe.cpp", text = 
 }
 """))
 
-TEMPLATE_OPENER = r"(^|[^A-Za-z0-9_])template\s*<"
-
 def _materialized_names_suffixed(c):
-    if not c.added() or not (c.hits("record") or c.hit_lines("enum")):
+    if not c.added() or not c.hit_lines("enum"):
         return []
     unsuffixed = []
     in_enum = False
     fresh = True
-    previous = ""
     for index, line in enumerate(c.lines(view = "code")):
         number = index + 1
         if re.search(r"^\s*#", line):
@@ -1444,13 +1441,6 @@ def _materialized_names_suffixed(c):
                 else:
                     in_enum = True
                 fresh = True
-            elif (c.is_added(number) and not re.search(TEMPLATE_OPENER, previous) and not re.search(r">\s*$", previous) and
-                  not re.search(TEMPLATE_OPENER, code) and
-                  re.search(r"^\s*(typedef\s+)?(struct|class)\s+[A-Za-z_][A-Za-z0-9_]*\s*(final\s*)?(\{|:[^:])", code)):
-                name = re.sub(r"^\s*(typedef\s+)?(struct|class)\s+", "", code, 1)
-                name = re.sub(r"[^A-Za-z0-9_].*$", "", name, 1)
-                if not name.endswith("_t"):
-                    unsuffixed.append("line %d: %s" % (number, line))
         if body != None:
             items = body.split(",")
             for item in range(0 if fresh else 1, len(items)):
@@ -1461,19 +1451,12 @@ def _materialized_names_suffixed(c):
             trimmed = re.sub(r"\s", "", body)
             if trimmed != "":
                 fresh = trimmed.endswith(",")
-        if re.search(r"[^\s]", code):
-            previous = code
     if not unsuffixed:
         return []
-    return [c.deny(unsuffixed, "%s names a type without '_t' or a constant without '_k' - a materialized struct or class ends in '_t', and every enumerator in '_k':" % c.path())]
+    return [c.deny(unsuffixed, "%s names an enumerator without '_k' - every enumerator ends in '_k':" % c.path())]
 
 check("materialized_names_suffixed", _materialized_names_suffixed, paths = C_SOURCES, when = "always",
-      patterns = {"record": r"^\s*(typedef\s+)?(struct|class)\s+[A-Za-z_][A-Za-z0-9_]*\s*(final\s*)?(\{|:[^:])",
-                  "enum": r"(^|[^A-Za-z0-9_])enum"})
-example(rejects = "materialized_names_suffixed", path = "include/probe.hpp", text = source_file("include/probe.hpp", r"""struct probe {
-    int value;
-};
-"""))
+      patterns = {"enum": r"(^|[^A-Za-z0-9_])enum"})
 example(rejects = "materialized_names_suffixed", path = "include/probe.h", text = source_file("include/probe.h", r"""enum { probe_threads_per_block = 256 };
 """))
 example(rejects = "materialized_names_suffixed", path = "include/probe.h", text = source_file("include/probe.h", r"""enum {

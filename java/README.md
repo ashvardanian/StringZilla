@@ -94,7 +94,7 @@ StringZilla.countRunes("你好世界".getBytes(UTF_8)); // 4 codepoints
 StringZilla.countRunes("Hello🌍".getBytes(UTF_8));  // 6 — the astral emoji is one scalar
 
 for (MemorySegment cluster : StringZilla.graphemes("👍🏽🇺🇸".getBytes(UTF_8))) use(cluster);   // 👍🏽 (emoji + skin tone), 🇺🇸 (flag)
-for (MemorySegment word : StringZilla.words("Hello, 世界".getBytes(UTF_8))) use(word);      // Latin run, then CJK run
+for (MemorySegment word : StringZilla.words("Hello, 世界".getBytes(UTF_8))) use(word);        // Latin run, then CJK run
 ```
 
 ## Splitting and Partitioning
@@ -108,12 +108,12 @@ The `Iterable`/`Stream` adapters are the ergonomic path; a `cursor()` (a `boolea
 StringZilla.runes(text).forEach(this::use);                       // IntStream of codepoints
 for (MemorySegment word : StringZilla.words(text)) use(word);     // also graphemes/sentences/lineBreaks
 
-for (MemorySegment field : StringZilla.split(line, comma)) use(field);          // cf. String.split, zero-copy
+for (MemorySegment field : StringZilla.split(line, comma)) use(field);                // cf. String.split, zero-copy
 for (MemorySegment part : StringZilla.rsplit(path, slash).withMaxSplit(1)) use(part); // from the end
-for (MemorySegment token : StringZilla.splitAny(text, separators)) use(token);  // any byte in a Byteset
-for (MemorySegment line : StringZilla.splitWhitespaces(text).skipEmpty()) use(line); // collapse runs
+for (MemorySegment token : StringZilla.splitAny(text, separators)) use(token);        // any byte in a Byteset
+for (MemorySegment line : StringZilla.splitWhitespaces(text).skipEmpty()) use(line);  // collapse runs
 
-long[] offsets = StringZilla.matches(haystack, needle).toArray(); // every offset; .overlapping() for overlaps
+long[] offsets = StringZilla.matches(haystack, needle).toArray();         // every offset; .overlapping() for overlaps
 StringZilla.uncasedMatches(haystack, needle).stream().forEach(this::use); // caseless; Match.offset/matchedLength
 
 StringZilla.Partition parts = StringZilla.partition(text, equals); // (before, separator, after)
@@ -193,7 +193,7 @@ This is ideal in custom codecs, comparators, or analysis components.
 import org.apache.lucene.util.BytesRef;
 import java.lang.foreign.MemorySegment;
 
-BytesRef term = termsEnum.term(); // {bytes, offset, length}
+BytesRef term = termsEnum.term();                                                         // {bytes, offset, length}
 MemorySegment view = MemorySegment.ofArray(term.bytes).asSlice(term.offset, term.length); // zero-copy view
 long termHash = StringZilla.hash(view, 0);
 long position = StringZilla.indexOf(view, "prefix".getBytes(UTF_8));

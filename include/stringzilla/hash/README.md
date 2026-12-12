@@ -3,6 +3,7 @@
 This directory holds the digest kernels behind `sz_bytesum_best`, `sz_hash_best`, the multi-seed `sz_hash_multiseed_best` fan-out, the streaming `sz_sha256_state_init_best` / `sz_sha256_state_update_best` / `sz_sha256_state_digest_best` trio, the batched `sz_sha256_multistate_update_best` / `sz_sha256_multistate_digest_best` pair, and the column hash `sz_hash_strings_best`, which hashes every string of a collection under one seed in one call.
 Each operation has a serial baseline plus per-ISA SIMD backends — `westmere`, `haswell`, `skylake`, `icelake` on x86, with a dedicated `goldmont` SHA-NI path for SHA-256.
 SHA-256 has no Ice Lake form: SHA-NI is 128-bit only and has no VEX or EVEX encoding, so `goldmont` is the widest single-message kernel there will be.
+
 On Power, `powervsx` compresses with POWER8's `vshasigmaw`, which computes the SHA-256 sigma functions of every lane but no round, so each working variable sits splatted across its own register.
 Each `_best` dispatch point runs the best kernel among the capabilities its caller passes.
 
@@ -70,7 +71,7 @@ An empty cell is genuinely-missing data.
 
 `sz_hash_strings_best` hashes a batch of English lines under one seed per call.
 
-| Backend                    | `sz_hash_strings_best` |
+| Backend                    |         `hash_strings` |
 | :------------------------- | ---------------------: |
 | Serial @ 1× Intel Xeon6    |                      … |
 | Ice Lake @ 1× Intel Xeon6  |                      … |

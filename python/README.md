@@ -647,12 +647,12 @@ assert sketches.tolist()[0] == sketches.tolist()[1]
 The policy belongs to the engine rather than to a call, because the round's arena is sized for one cover and holds no other.
 Four verbs share the compiled automaton:
 
-| Call                                                | Writes                                                  |
-| :-------------------------------------------------- | :------------------------------------------------------ |
-| `counts(haystacks, out)`                            | One pointer-width count per haystack                    |
-| `find(haystacks, matches, offsets)`                 | One `(haystack, needle, offset, length)` row per match¹ |
-| `replace(haystacks, replacements, target, offsets)` | The rewritten haystacks, in one target buffer¹          |
-| `bm25_scores(haystacks, needle_weights, out, ...)`  | One 32-bit score per haystack²                          |
+| Call                                                | Writes                                                   |
+| :-------------------------------------------------- | :------------------------------------------------------- |
+| `counts(haystacks, out)`                            | One pointer-width count per haystack                     |
+| `find(haystacks, matches, offsets)`                 | One `(haystack, needle, offset, length)` row per match ¹ |
+| `replace(haystacks, replacements, target, offsets)` | The rewritten haystacks, in one target buffer ¹          |
+| `bm25_scores(haystacks, needle_weights, out, ...)`  | One 32-bit score per haystack ²                          |
 
 > ¹ Plus one boundary per haystack, in `offsets`.
 > ² The vocabulary is the query.
@@ -744,19 +744,19 @@ So a block from a NumKong copy is unreachable for a StringZilla Metal engine, an
 `String`, along with the matching module-level functions, exposes lazy iterators over Unicode boundaries.
 Each yields `String` views into the original buffer, so segmentation stays allocation-free, except `utf8_codepoints`, which yields `int` code points.
 
-| Method / function¹       | Standard                         | Yields                               |
-| :----------------------- | :------------------------------- | :----------------------------------- |
-| `utf8_codepoints`        | scalar values                    | `int` code points²                   |
-| `utf8_graphemes`         | UAX-29 grapheme clusters         | user-perceived characters³           |
-| `utf8_wordbreaks`        | UAX-29 word boundaries           | all UAX-29 word segments⁴            |
-| `utf8_sentences`         | UAX-29 sentence boundaries       | sentences                            |
-| `utf8_linebreaks`        | UAX-14 line-break opportunities  | soft-wrap segments                   |
-| `utf8_split_newlines`    | 7 Unicode newlines + CRLF        | content __between__ hard newlines⁵   |
-| `utf8_newlines`          | 7 Unicode newlines + CRLF        | the newline runs themselves          |
-| `utf8_split_whitespaces` | 25 Unicode `"White_Space"`       | content __between__ whitespace runs⁶ |
-| `utf8_whitespaces`       | 25 Unicode `"White_Space"` chars | the whitespace runs themselves       |
-| `utf8_split_delimiters`  | punctuation/symbol/separator     | content __between__ delimiters⁷      |
-| `utf8_delimiters`        | punctuation/symbol/separator     | the delimiter runs themselves        |
+| Method / function ¹      | Standard                         | Yields                                |
+| :----------------------- | :------------------------------- | :------------------------------------ |
+| `utf8_codepoints`        | scalar values                    | `int` code points ²                   |
+| `utf8_graphemes`         | UAX-29 grapheme clusters         | user-perceived characters ³           |
+| `utf8_wordbreaks`        | UAX-29 word boundaries           | all UAX-29 word segments ⁴            |
+| `utf8_sentences`         | UAX-29 sentence boundaries       | sentences                             |
+| `utf8_linebreaks`        | UAX-14 line-break opportunities  | soft-wrap segments                    |
+| `utf8_split_newlines`    | 7 Unicode newlines + CRLF        | content __between__ hard newlines ⁵   |
+| `utf8_newlines`          | 7 Unicode newlines + CRLF        | the newline runs themselves           |
+| `utf8_split_whitespaces` | 25 Unicode `"White_Space"`       | content __between__ whitespace runs ⁶ |
+| `utf8_whitespaces`       | 25 Unicode `"White_Space"` chars | the whitespace runs themselves        |
+| `utf8_split_delimiters`  | punctuation/symbol/separator     | content __between__ delimiters ⁷      |
+| `utf8_delimiters`        | punctuation/symbol/separator     | the delimiter runs themselves         |
 
 > ¹ Each takes `string`, the newline, whitespace and delimiter ones also `skip_empty=False`, and their `split_*` forms `with_separators=False`.
 > ² Ill-formed bytes decode to `U+FFFD`, so iteration never raises.
@@ -825,9 +825,9 @@ These mirror `unicodedata.normalize` but operate on raw UTF-8 bytes.
 ```python
 import stringzilla as sz
 
-assert sz.utf8_norm("café", "NFD") == b"cafe\xcc\x81"   # decomposed
-assert sz.utf8_norm("ﬁ", "NFKD") == b"fi"   # ligature expanded
-assert sz.utf8_find_denormalized("café", "NFC") is None   # already NFC
+assert sz.utf8_norm("café", "NFD") == b"cafe\xcc\x81"          # decomposed
+assert sz.utf8_norm("ﬁ", "NFKD") == b"fi"                      # ligature expanded
+assert sz.utf8_find_denormalized("café", "NFC") is None        # already NFC
 assert sz.utf8_norm("Straße­", "NFKC_Casefold") == b"strasse"   # folded, soft hyphen dropped
 ```
 

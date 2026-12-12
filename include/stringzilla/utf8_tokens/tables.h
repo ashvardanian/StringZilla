@@ -46,7 +46,7 @@
  *      return idx, bms
  *  bmp_idx, bmp_bms = build_blocks(0x0, 256)        # -> sz_utf8_delimiter_bmp_block_ / _bmp_bitmaps_
  *  ablk_idx, abms   = build_blocks(0x10000, 4096)   # astral 256-cp blocks
- *  l1=[]; l2=[]; gseen={}                            # fold the 4096 astral blocks to L1[16] -> L2[group*256]
+ *  l1=[]; l2=[]; gseen={}                           # fold the 4096 astral blocks to L1[16] -> L2[group*256]
  *  for s in range(16):
  *      grp=tuple(ablk_idx[s*256:(s+1)*256])
  *      if grp not in gseen: gseen[grp]=len(l2)//256; l2.extend(grp)

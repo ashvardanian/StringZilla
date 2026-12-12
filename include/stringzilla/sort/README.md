@@ -14,22 +14,22 @@ A `↑` cell means there is no dedicated kernel at that ISA level, so the dispat
 
 ## Short Words
 
-| Backend                   | `sz_sort_order_best` | `sz_sort_uncased_order_best` |
-| :------------------------ | -------------------: | ---------------------------: |
-| Standard @ 1× Intel Xeon6 |            63 Mcmp/s |                    29 Mcmp/s |
-| Serial @ 1× Intel Xeon6   |           172 Mcmp/s |                   104 Mcmp/s |
-| Haswell @ 1× Intel Xeon6  |           230 Mcmp/s |                   125 Mcmp/s |
-| Skylake @ 1× Intel Xeon6  |           238 Mcmp/s |                   130 Mcmp/s |
-| NEON @ 1× AWS Graviton4   |                    … |                            … |
-| SVE @ 1× AWS Graviton3    |                    … |                            … |
+| Backend                   | `sort_order` | `sort_uncased_order` |
+| :------------------------ | -----------: | -------------------: |
+| Standard @ 1× Intel Xeon6 |    63 Mcmp/s |            29 Mcmp/s |
+| Serial @ 1× Intel Xeon6   |   172 Mcmp/s |           104 Mcmp/s |
+| Haswell @ 1× Intel Xeon6  |   230 Mcmp/s |           125 Mcmp/s |
+| Skylake @ 1× Intel Xeon6  |   238 Mcmp/s |           130 Mcmp/s |
+| NEON @ 1× AWS Graviton4   |            … |                    … |
+| SVE @ 1× AWS Graviton3    |            … |                    … |
 
 ## Long Lines
 
-| Backend                   | `sz_sort_order_best` | `sz_sort_uncased_order_best` |
-| :------------------------ | -------------------: | ---------------------------: |
-| Standard @ 1× Intel Xeon6 |            53 Mcmp/s |                    16 Mcmp/s |
-| Serial @ 1× Intel Xeon6   |           136 Mcmp/s |                    55 Mcmp/s |
-| Haswell @ 1× Intel Xeon6  |           181 Mcmp/s |                    60 Mcmp/s |
-| Skylake @ 1× Intel Xeon6  |           200 Mcmp/s |                    62 Mcmp/s |
-| NEON @ 1× AWS Graviton4   |                    … |                            … |
-| SVE @ 1× AWS Graviton3    |                    … |                            … |
+| Backend                   | `sort_order` | `sort_uncased_order` |
+| :------------------------ | -----------: | -------------------: |
+| Standard @ 1× Intel Xeon6 |    53 Mcmp/s |            16 Mcmp/s |
+| Serial @ 1× Intel Xeon6   |   136 Mcmp/s |            55 Mcmp/s |
+| Haswell @ 1× Intel Xeon6  |   181 Mcmp/s |            60 Mcmp/s |
+| Skylake @ 1× Intel Xeon6  |   200 Mcmp/s |            62 Mcmp/s |
+| NEON @ 1× AWS Graviton4   |            … |                    … |
+| SVE @ 1× AWS Graviton3    |            … |                    … |

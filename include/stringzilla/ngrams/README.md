@@ -3,6 +3,7 @@
 This directory holds the kernels behind the `ngrams` family: one engine prepares a batch of queries once, scores candidate strings against it, and sketches any texts over the same N-grams.
 An overlap is the share of the query's distinct N-grams the candidate holds, each counted once, and a sketch turns a text into as many one-byte slots as the caller asks, so that the share of slots two texts agree at estimates the share of N-grams they have in common.
 Each operation has a serial baseline plus `haswell` and `skylake` SIMD backends on x86, `neon` on Arm and `powervsx` on Power, and `cuda`, `rocm` and `metal` backends on the device.
+
 The CUDA and ROCm kernels share `simt.cuh`, each vendor launches them from its own host code in `cuda.cuh` and `rocm.cuh`, which `src/capabilities/cuda.cu` and `src/capabilities/rocm.hip` compile into the library, and the Metal ones live in `metal.h` with the `metal.metal` shaders, which `src/capabilities/metal.c` compiles.
 The `ampere` and `blackwell` tiers over CUDA and the `cdna3`, `cdna4` and `cdna5` tiers over ROCm compile the same walks into kernels of their own, in `ampere.cuh`, `blackwell.cuh`, `cdna3.cuh`, `cdna4.cuh` and `cdna5.cuh`, each built by the unit of the same name in `src/capabilities/`.
 On `ampere` a bounded walk sums its lanes' counts with `redux.sync` rather than ten shuffles.
@@ -14,7 +15,7 @@ Two verbs serve callers, and two lower levels serve those driving their own loop
 The N-gram residues of one text at every width come from one call per CPU capability, a sketch of one text from another that takes its slot state from the caller, and the device walks are public too, so a kernel of another library can roll, probe and sketch inside its own launch.
 A device step that counts returns the calling lane's share, on CUDA, ROCm and Metal alike, and the caller sums the shares with its own vendor's lane step.
 
-> `sz_ngrams_overlaps`, `sz_ngrams_sketches`, `sz_ngrams_residues_haswell`, `sz_ngrams_sketch_haswell`, `sz_ngrams_roll_simt`, `sz_ngrams_query_prepare_simt`, `sz_ngrams_candidate_matches_simt`, `sz_ngrams_candidate_clear_simt`, `sz_ngrams_sketch_simt`, `sz_ngrams_roll_metal`, `sz_ngrams_query_prepare_metal`, `sz_ngrams_candidate_matches_metal`, `sz_ngrams_candidate_clear_metal`, `sz_ngrams_sketch_metal`
+`sz_ngrams_overlaps`, `sz_ngrams_sketches`, `sz_ngrams_residues_haswell`, `sz_ngrams_sketch_haswell`, `sz_ngrams_roll_simt`, `sz_ngrams_query_prepare_simt`, `sz_ngrams_candidate_matches_simt`, `sz_ngrams_candidate_clear_simt`, `sz_ngrams_sketch_simt`, `sz_ngrams_roll_metal`, `sz_ngrams_query_prepare_metal`, `sz_ngrams_candidate_matches_metal`, `sz_ngrams_candidate_clear_metal`, `sz_ngrams_sketch_metal`
 
 ## Methodology
 
@@ -27,85 +28,85 @@ That slice averages 8.55 bytes per word and 4,976.32 bytes per line, with scored
 
 ## Short Words
 
-| Backend                       | `sz_ngrams_overlaps` |
-| :---------------------------- | --------------------: |
-| Serial @ 1× Intel Xeon6       |                  61.9 |
-| Haswell @ 1× Intel Xeon6      |                  73.1 |
-| Skylake @ 1× Intel Xeon6      |                  71.5 |
-| Serial @ 1× Intel Xeon5       |                  75.5 |
-| Haswell @ 1× Intel Xeon5      |                  96.5 |
-| Skylake @ 1× Intel Xeon5      |                 103.3 |
-| Ice Lake @ 1× Intel Xeon5     |                     ↑ |
-| Serial @ 1× Apple M5 Pro      |                 180.8 |
-| NEON @ 1× Apple M5 Pro        |                 201.7 |
-| Metal @ Apple M5 Pro          |                 1,051 |
-| Serial @ 1× IBM POWER9        |                     … |
-| Power VSX @ 1× IBM POWER9     |                     … |
-| CUDA @ Nvidia SM90            |                     … |
-| CUDA @ 148× Nvidia SM100      |                 3,064 |
-| Hopper @ 148× Nvidia SM100    |                     ↑ |
-| Blackwell @ 148× Nvidia SM100 |                 3,076 |
-| CUDA @ 18× Nvidia SM103       |                 1,163 |
-| Blackwell @ 18× Nvidia SM103  |                     … |
-| CUDA @ Nvidia SM120           |                     … |
-| ROCm @ AMD gfx942             |                     … |
-| CDNA3 @ AMD gfx942            |                     … |
-| ROCm @ AMD gfx950             |                     … |
-| CDNA4 @ AMD gfx950            |                     … |
-| ROCm @ AMD gfx1250            |                     … |
-| CDNA5 @ AMD gfx1250           |                     … |
+| Backend                       | `ngrams_overlaps` |
+| :---------------------------- | ----------------: |
+| Serial @ 1× Intel Xeon6       |              61.9 |
+| Haswell @ 1× Intel Xeon6      |              73.1 |
+| Skylake @ 1× Intel Xeon6      |              71.5 |
+| Serial @ 1× Intel Xeon5       |              75.5 |
+| Haswell @ 1× Intel Xeon5      |              96.5 |
+| Skylake @ 1× Intel Xeon5      |             103.3 |
+| Ice Lake @ 1× Intel Xeon5     |                 ↑ |
+| Serial @ 1× Apple M5 Pro      |             180.8 |
+| NEON @ 1× Apple M5 Pro        |             201.7 |
+| Metal @ Apple M5 Pro          |             1,051 |
+| Serial @ 1× IBM POWER9        |                 … |
+| Power VSX @ 1× IBM POWER9     |                 … |
+| CUDA @ Nvidia SM90            |                 … |
+| CUDA @ 148× Nvidia SM100      |             3,064 |
+| Hopper @ 148× Nvidia SM100    |                 ↑ |
+| Blackwell @ 148× Nvidia SM100 |             3,076 |
+| CUDA @ 18× Nvidia SM103       |             1,163 |
+| Blackwell @ 18× Nvidia SM103  |                 … |
+| CUDA @ Nvidia SM120           |                 … |
+| ROCm @ AMD gfx942             |                 … |
+| CDNA3 @ AMD gfx942            |                 … |
+| ROCm @ AMD gfx950             |                 … |
+| CDNA4 @ AMD gfx950            |                 … |
+| ROCm @ AMD gfx1250            |                 … |
+| CDNA5 @ AMD gfx1250           |                 … |
 
 ## Long Lines
 
-| Backend                       | `sz_ngrams_overlaps` |
-| :---------------------------- | --------------------: |
-| Serial @ 1× Intel Xeon6       |                  57.8 |
-| Haswell @ 1× Intel Xeon6      |                 118.2 |
-| Skylake @ 1× Intel Xeon6      |                 191.7 |
-| Serial @ 1× Intel Xeon5       |                  69.8 |
-| Haswell @ 1× Intel Xeon5      |                 140.7 |
-| Skylake @ 1× Intel Xeon5      |                 254.1 |
-| Ice Lake @ 1× Intel Xeon5     |                     ↑ |
-| Serial @ 1× Apple M5 Pro      |                 133.1 |
-| NEON @ 1× Apple M5 Pro        |                 201.7 |
-| Metal @ Apple M5 Pro          |                25,020 |
-| Serial @ 1× IBM POWER9        |                     … |
-| Power VSX @ 1× IBM POWER9     |                     … |
-| CUDA @ Nvidia SM90            |                     … |
-| CUDA @ 148× Nvidia SM100      |                22,190 |
-| Hopper @ 148× Nvidia SM100    |                     ↑ |
-| Blackwell @ 148× Nvidia SM100 |                22,810 |
-| CUDA @ 18× Nvidia SM103       |                 8,696 |
-| Blackwell @ 18× Nvidia SM103  |                10,700 |
-| CUDA @ Nvidia SM120           |                     … |
-| ROCm @ AMD gfx942             |                     … |
-| CDNA3 @ AMD gfx942            |                     … |
-| ROCm @ AMD gfx950             |                     … |
-| CDNA4 @ AMD gfx950            |                     … |
-| ROCm @ AMD gfx1250            |                     … |
-| CDNA5 @ AMD gfx1250           |                     … |
+| Backend                       | `ngrams_overlaps` |
+| :---------------------------- | ----------------: |
+| Serial @ 1× Intel Xeon6       |              57.8 |
+| Haswell @ 1× Intel Xeon6      |             118.2 |
+| Skylake @ 1× Intel Xeon6      |             191.7 |
+| Serial @ 1× Intel Xeon5       |              69.8 |
+| Haswell @ 1× Intel Xeon5      |             140.7 |
+| Skylake @ 1× Intel Xeon5      |             254.1 |
+| Ice Lake @ 1× Intel Xeon5     |                 ↑ |
+| Serial @ 1× Apple M5 Pro      |             133.1 |
+| NEON @ 1× Apple M5 Pro        |             201.7 |
+| Metal @ Apple M5 Pro          |            25,020 |
+| Serial @ 1× IBM POWER9        |                 … |
+| Power VSX @ 1× IBM POWER9     |                 … |
+| CUDA @ Nvidia SM90            |                 … |
+| CUDA @ 148× Nvidia SM100      |            22,190 |
+| Hopper @ 148× Nvidia SM100    |                 ↑ |
+| Blackwell @ 148× Nvidia SM100 |            22,810 |
+| CUDA @ 18× Nvidia SM103       |             8,696 |
+| Blackwell @ 18× Nvidia SM103  |            10,700 |
+| CUDA @ Nvidia SM120           |                 … |
+| ROCm @ AMD gfx942             |                 … |
+| CDNA3 @ AMD gfx942            |                 … |
+| ROCm @ AMD gfx950             |                 … |
+| CDNA4 @ AMD gfx950            |                 … |
+| ROCm @ AMD gfx1250            |                 … |
+| CDNA5 @ AMD gfx1250           |                 … |
 
 ## Sketches of Lines
 
-| Backend                       | 128 slots | 512 slots | 2,048 slots |
-| :---------------------------- | --------: | --------: | ----------: |
-| Serial @ 1× Intel Xeon6       |         … |         … |           … |
-| Haswell @ 1× Intel Xeon6      |         … |         … |           … |
-| Skylake @ 1× Intel Xeon6      |         … |         … |           … |
-| Serial @ 1× Apple M5 Pro      |         … |         … |           … |
-| NEON @ 1× Apple M5 Pro        |    61,890 |    59,610 |      51,280 |
-| Metal @ Apple M5 Pro          |         … |         … |           … |
-| Serial @ 1× IBM POWER9        |         … |         … |           … |
-| Power VSX @ 1× IBM POWER9     |         … |         … |           … |
-| CUDA @ Nvidia SM120           |         … |         … |           … |
-| Ampere @ Nvidia SM120         |         … |         … |           … |
-| Blackwell @ Nvidia SM120      |         … |         … |           … |
-| ROCm @ AMD gfx942             |         … |         … |           … |
-| CDNA3 @ AMD gfx942            |         … |         … |           … |
-| ROCm @ AMD gfx950             |         … |         … |           … |
-| CDNA4 @ AMD gfx950            |         … |         … |           … |
-| ROCm @ AMD gfx1250            |         … |         … |           … |
-| CDNA5 @ AMD gfx1250           |         … |         … |           … |
+| Backend                   | 128 slots | 512 slots | 2,048 slots |
+| :------------------------ | --------: | --------: | ----------: |
+| Serial @ 1× Intel Xeon6   |         … |         … |           … |
+| Haswell @ 1× Intel Xeon6  |         … |         … |           … |
+| Skylake @ 1× Intel Xeon6  |         … |         … |           … |
+| Serial @ 1× Apple M5 Pro  |         … |         … |           … |
+| NEON @ 1× Apple M5 Pro    |    61,890 |    59,610 |      51,280 |
+| Metal @ Apple M5 Pro      |         … |         … |           … |
+| Serial @ 1× IBM POWER9    |         … |         … |           … |
+| Power VSX @ 1× IBM POWER9 |         … |         … |           … |
+| CUDA @ Nvidia SM120       |         … |         … |           … |
+| Ampere @ Nvidia SM120     |         … |         … |           … |
+| Blackwell @ Nvidia SM120  |         … |         … |           … |
+| ROCm @ AMD gfx942         |         … |         … |           … |
+| CDNA3 @ AMD gfx942        |         … |         … |           … |
+| ROCm @ AMD gfx950         |         … |         … |           … |
+| CDNA4 @ AMD gfx950        |         … |         … |           … |
+| ROCm @ AMD gfx1250        |         … |         … |           … |
+| CDNA5 @ AMD gfx1250       |         … |         … |           … |
 
 > December 11, 2026
 

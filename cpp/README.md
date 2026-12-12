@@ -3,6 +3,7 @@
 The C++ SDK rebuilds the STL `<string>` and `<string_view>` surface on top of the [C library](../c/README.md), adding an owning Small-String-Optimized container, __lazy, range-compatible__ splitting and partitioning views, and free functions for search, hashing, sorting, and translation, over an all-`noexcept` surface.
 The containers live in `include/stringzilla/` and call no kernel, so any code may use them header-only.
 The verbs live in `cpp/stringzilla/`, one header per C family, and link the library.
+
 `<stringzilla/stringzilla.hpp>` includes them all, and everything lives in `namespace ashvardanian::stringzilla`, conventionally aliased as `sz`.
 Every fallible call returns an `sz::status_t` or an `sz::expected`, and never throws.
 Batch calls and engine verbs forward to their C twins, and the references that check the kernels live in [`test/`](../test/README.md), never here.
@@ -142,7 +143,7 @@ int main() {
 
     std::size_t fields = 0;
     for (sz::string_view_t field : sz::split(csv, ",")) // "alice", "30", "engineer"
-        ++fields;                                     // no string is allocated per field
+        ++fields;                                       // no string is allocated per field
     assert(fields == 3);
 
     sz::string_view_t doc = "line one\nline two\nline three";
@@ -177,8 +178,8 @@ int main() {
     for (sz::string_view_t g : sz::utf8_graphemes(family)) (void)g, ++graphemes;
 
     assert(family.size() == 25); // 25 bytes on the wire
-    assert(codepoints == 7); // four people joined by three zero-width joiners
-    assert(graphemes == 1); // one grapheme cluster
+    assert(codepoints == 7);     // four people joined by three zero-width joiners
+    assert(graphemes == 1);      // one grapheme cluster
     return 0;
 }
 ```
@@ -540,14 +541,14 @@ It supports signed arguments, and doesn't have more than 3 arguments per functio
 ```cpp
 using str = sz::string_view_t;
 
-str("a:b").front(1) == "a"; // no checks, unlike `substr`
-str("a:b").front(2) == "a:"; // take first 2 characters
-str("a:b").back(-1) == "b"; // accepting negative indices
-str("a:b").back(-2) == ":b"; // similar to Python's `"a:b"[-2:]`
-str("a:b").sub(1, -1) == ":"; // similar to Python's `"a:b"[1:-1]`
+str("a:b").front(1) == "a";    // no checks, unlike `substr`
+str("a:b").front(2) == "a:";   // take first 2 characters
+str("a:b").back(-1) == "b";    // accepting negative indices
+str("a:b").back(-2) == ":b";   // similar to Python's `"a:b"[-2:]`
+str("a:b").sub(1, -1) == ":";  // similar to Python's `"a:b"[1:-1]`
 str("a:b").sub(-2, -1) == ":"; // similar to Python's `"a:b"[-2:-1]`
-str("a:b").sub(-2, 1) == ""; // similar to Python's `"a:b"[-2:1]`
-"a:b"_sv[-2, -1] == ":"; // works on views and overloads `operator[]`
+str("a:b").sub(-2, 1) == "";   // similar to Python's `"a:b"[-2:1]`
+"a:b"_sv[-2, -1] == ":";       // works on views and overloads `operator[]`
 ```
 
 The containers are headers alone, so you can use them in some translation units and gradually transition to the safer restricted API in others.
@@ -572,10 +573,10 @@ This results in a lot of pointer arithmetic and is error-prone.
 StringZilla provides a convenient `sz::partition` function, which returns a tuple of three string views, making the code cleaner.
 
 ```cpp
-auto parts = sz::partition(haystack, ':'); // Matching a character
-auto [before, match, after] = sz::partition(haystack, ':'); // Structure unpacking
+auto parts = sz::partition(haystack, ':');                                     // Matching a character
+auto [before, match, after] = sz::partition(haystack, ':');                    // Structure unpacking
 auto [before, match, after] = sz::partition(haystack, sz::byteset_t(":;", 2)); // Character-set argument
-auto [before, match, after] = sz::partition(haystack, " : "); // String argument
+auto [before, match, after] = sz::partition(haystack, " : ");                  // String argument
 auto [before, match, after] = sz::rpartition(haystack, sz::whitespaces_set()); // Split around the last whitespace
 ```
 
