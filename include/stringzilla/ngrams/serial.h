@@ -794,10 +794,10 @@ STRINGZILLA_INLINE void sz_ngrams_round_serial_(sz_ngrams_engine_t *engine, sz_s
 
 /** Counts what @ref sz_ngrams_overlaps_serial shares: each query's distinct N-grams each candidate
  *  holds, at every width, @p counts_query_stride and @p counts_candidate_stride bytes apart. */
-STRINGZILLA_INLINE sz_status_t sz_ngrams_overlap_counts_serial_(sz_ngrams_engine_t *engine,
-                                                                sz_strings_view_t const *candidates, sz_f32_t radius,
-                                                                sz_u32_t *counts, sz_size_t counts_query_stride,
-                                                                sz_size_t counts_candidate_stride) {
+STRINGZILLA_OUTLINED sz_status_t sz_ngrams_overlap_counts_serial_(sz_ngrams_engine_t *engine,
+                                                                  sz_strings_view_t const *candidates, sz_f32_t radius,
+                                                                  sz_u32_t *counts, sz_size_t counts_query_stride,
+                                                                  sz_size_t counts_candidate_stride) {
     sz_ngrams_round_t round;
     sz_size_t longest_candidate = 0;
     sz_status_t const prepared = sz_ngrams_overlaps_round_(

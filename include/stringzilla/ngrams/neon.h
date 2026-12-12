@@ -339,10 +339,10 @@ STRINGZILLA_API sz_status_t sz_ngrams_overlaps_neon(sz_ngrams_engine_t *engine, 
  *  Each pair counts distinct N-grams independently at every width.
  *  The query stride @p counts_query_stride is measured in bytes.
  *  The candidate stride @p counts_candidate_stride is also measured in bytes. */
-STRINGZILLA_INLINE sz_status_t sz_ngrams_overlap_counts_neon_(sz_ngrams_engine_t *engine,
-                                                              sz_strings_view_t const *candidates, sz_f32_t radius,
-                                                              sz_u32_t *counts, sz_size_t counts_query_stride,
-                                                              sz_size_t counts_candidate_stride) {
+STRINGZILLA_OUTLINED sz_status_t sz_ngrams_overlap_counts_neon_(sz_ngrams_engine_t *engine,
+                                                                sz_strings_view_t const *candidates, sz_f32_t radius,
+                                                                sz_u32_t *counts, sz_size_t counts_query_stride,
+                                                                sz_size_t counts_candidate_stride) {
     sz_ngrams_round_t round;
     sz_size_t longest_candidate = 0;
     sz_status_t const prepared = sz_ngrams_overlaps_round_(
