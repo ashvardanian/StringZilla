@@ -41,6 +41,7 @@
 
 #include "stringzilla/compare/serial.h"           // `sz_equal_serial_`
 #include "stringzilla/find/serial.h"              // `sz_rfind_byteset_serial_`
+#include "stringzilla/regex/tables.h"             // `sz_regex_general_categories_`, `sz_regex_white_space_`
 #include "stringzilla/utf8_runes/serial.h"        // `sz_rune_decode`, `sz_rune_encode`
 #include "stringzilla/utf8_uncased_fold/serial.h" // `sz_unicode_fold_codepoint_`, the folded iterators
 
@@ -70,6 +71,11 @@ enum { sz_regex_reverse_budget_k = 16384 };
 /** End-finding DFA states past which end walks run a PikeVM over the forward NFA instead, holding
  *  compilation near 50 ms where a gap under an unbounded repetition would take seconds. */
 enum { sz_regex_forward_budget_k = 16384 };
+
+/** NFA states and links a subset construction may walk before it gives way as past its state
+ *  budget: about what a start-finding construction of ASCII classes walks to its full budget, which
+ *  wide Unicode classes reach in a few hundred states. */
+enum { sz_regex_construction_budget_k = 1 << 25 };
 
 /** Printable ASCII bytes an end-finding state may leave on and still be searched through
  *  rather than stepped. */
@@ -151,6 +157,9 @@ typedef enum sz_regex_flags_t {
 
     /** <tt>(?U)</tt>: quantifiers are lazy unless marked with <tt>?</tt>. */
     sz_regex_flag_swap_greed_k = 4,
+
+    /** <tt>(?i)</tt>: a codepoint also matches every codepoint folding as it does. */
+    sz_regex_flag_uncased_k = 8,
 } sz_regex_flags_t;
 
 /** How wide the matches of a subexpression can be, which decides how a repetition
@@ -365,6 +374,10 @@ typedef struct sz_regex_dfa_t {
 
     /** States past which the construction gives up with @c sz_overflow_risk_k. */
     sz_size_t states_budget;
+
+    /** NFA states and links the construction's steps walked so far, which
+     *  @c sz_regex_construction_budget_k bounds. */
+    sz_size_t walked;
 } sz_regex_dfa_t;
 
 /** Words of a DFA key before its NFA states. */
@@ -704,6 +717,21 @@ STRINGZILLA_INLINE sz_status_t sz_regex_add_expansion_(sz_regex_builder_t *build
     return sz_success_k;
 }
 
+/** The last codepoint whose UTF-8 starts with the lead byte of @p codepoint's. */
+STRINGZILLA_CONSTEXPR sz_u32_t sz_regex_lead_last_(sz_u32_t codepoint) {
+    return codepoint | (codepoint < 0x80 ? 0u : codepoint < 0x800 ? 0x3Fu : codepoint < 0x10000 ? 0xFFFu : 0x3FFFFu);
+}
+
+/** The first codepoint from @p codepoint on whose lead byte may fold, or one past U+10FFFF. */
+STRINGZILLA_INLINE sz_u32_t sz_regex_next_folding_(sz_u32_t codepoint) {
+    for (; codepoint <= 0x10FFFF; codepoint = sz_regex_lead_last_(codepoint) + 1) {
+        sz_u8_t lead[4] = {0};
+        sz_rune_encode(codepoint, lead);
+        if (sz_utf8_lead_may_fold_(lead[0])) return codepoint;
+    }
+    return codepoint;
+}
+
 /**
  *  @brief Appends the codepoints <tt>[first, last]</tt> a pattern spells to the class whose ranges start
  *      at @p begin: as written when cased, else their case folds, a fold to several codepoints
@@ -724,7 +752,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_add_members_(sz_regex_builder_t *builder
         sz_rune_encode(codepoint, lead);
         folds[0] = codepoint;
         if (!sz_utf8_lead_may_fold_(lead[0])) {
-            run_last |= codepoint < 0x80 ? 0u : codepoint < 0x800 ? 0x3Fu : codepoint < 0x10000 ? 0xFFFu : 0x3FFFFu;
+            run_last = sz_regex_lead_last_(codepoint);
             if (run_last > last) run_last = last;
         }
         else folds_count = sz_unicode_fold_codepoint_(codepoint, folds);
@@ -736,6 +764,21 @@ STRINGZILLA_INLINE sz_status_t sz_regex_add_members_(sz_regex_builder_t *builder
         codepoint = run_last;
     }
     return status;
+}
+
+/** Appends the codepoints of the runs of a @c regex/tables.h table whose value is a bit of @p
+ *  values. */
+STRINGZILLA_INLINE sz_status_t sz_regex_add_runs_(sz_regex_builder_t *builder, sz_size_t begin, sz_u32_t const *runs,
+                                                  sz_u32_t values) {
+    sz_u32_t const value_mask = (1u << sz_regex_run_value_bits_k) - 1;
+    for (; (runs[0] >> sz_regex_run_value_bits_k) <= 0x10FFFF; ++runs) {
+        sz_status_t status;
+        if (!((values >> (runs[0] & value_mask)) & 1u)) continue;
+        status = sz_regex_add_members_(builder, begin, runs[0] >> sz_regex_run_value_bits_k,
+                                       (runs[1] >> sz_regex_run_value_bits_k) - 1);
+        if (status != sz_success_k) return status;
+    }
+    return sz_success_k;
 }
 
 /** Appends the members a table spells as pairs of bytes, like "09AZ" for digits and capitals. */
@@ -770,11 +813,81 @@ STRINGZILLA_INLINE void sz_regex_normalize_ranges_(sz_regex_builder_t *builder, 
     builder->ranges_count = merged;
 }
 
-/** Replaces the normalized ranges from @p begin with their complement within the codepoints. */
-STRINGZILLA_INLINE sz_status_t sz_regex_negate_ranges_(sz_regex_builder_t *builder, sz_size_t begin) {
-    sz_size_t const end = builder->ranges_count;
+/** Whether the normalized ranges from @p begin to @p end hold @p codepoint. */
+STRINGZILLA_INLINE sz_bool_t sz_regex_ranges_contain_(sz_regex_range_t const *ranges, sz_size_t begin, sz_size_t end,
+                                                      sz_u32_t codepoint) {
+    while (begin != end) {
+        sz_size_t const middle = begin + (end - begin) / 2;
+        if (ranges[middle].last < codepoint) begin = middle + 1;
+        else if (ranges[middle].first > codepoint) end = middle;
+        else return sz_true_k;
+    }
+    return sz_false_k;
+}
+
+/** Appends every codepoint folding to the same several codepoints as @p codepoint. */
+STRINGZILLA_INLINE sz_status_t sz_regex_add_fold_twins_(sz_regex_builder_t *builder, sz_u32_t codepoint) {
+    sz_size_t const count = sizeof(sz_regex_fold_twins_) / sizeof(sz_u32_t);
+    sz_size_t twin = 0;
+    sz_status_t status = sz_success_k;
+    while (twin != count && (sz_regex_fold_twins_[twin] >> 8) != codepoint) ++twin;
+    if (twin == count) return sz_success_k;
+    for (sz_size_t other = 0; other != count && status == sz_success_k; ++other)
+        if ((sz_regex_fold_twins_[other] & 0xFFu) == (sz_regex_fold_twins_[twin] & 0xFFu))
+            status = sz_regex_add_range_(builder, sz_regex_fold_twins_[other] >> 8, sz_regex_fold_twins_[other] >> 8);
+    return status;
+}
+
+/**
+ *  @brief Closes the class from @p begin under <tt>(?i)</tt> in a cased engine, appending every codepoint
+ *      that folds as one of its members does, so @c s brings both @c S and the long @c ſ.
+ *
+ *  The single-codepoint folds of the members join first, then every codepoint folding into the
+ *  class; a member folding to several codepoints brings its twins from @c sz_regex_fold_twins_. An
+ *  uncased engine's members are folds already, as is every haystack it walks.
+ */
+STRINGZILLA_OUTLINED sz_status_t sz_regex_add_fold_variants_(sz_regex_builder_t *builder, sz_size_t begin) {
+    sz_status_t status = sz_success_k;
+    sz_size_t members_end;
+    if (builder->case_sensitivity != sz_cased_k) return sz_success_k;
+    sz_regex_normalize_ranges_(builder, begin);
+    members_end = builder->ranges_count;
+    for (sz_u32_t codepoint = sz_regex_next_folding_(0); codepoint <= 0x10FFFF && status == sz_success_k;
+         codepoint = sz_regex_next_folding_(codepoint + 1)) {
+        sz_rune_t folds[3];
+        sz_size_t const folds_count = sz_unicode_fold_codepoint_(codepoint, folds);
+        if ((folds_count == 1 && folds[0] == codepoint) ||
+            !sz_regex_ranges_contain_(builder->ranges, begin, members_end, codepoint))
+            continue;
+        if (folds_count == 1) {
+            status = sz_regex_add_range_(builder, folds[0], folds[0]);
+            continue;
+        }
+        status = sz_regex_add_fold_twins_(builder, codepoint);
+    }
+    if (status != sz_success_k) return status;
+    sz_regex_normalize_ranges_(builder, begin);
+    members_end = builder->ranges_count;
+    for (sz_u32_t codepoint = sz_regex_next_folding_(0); codepoint <= 0x10FFFF && status == sz_success_k;
+         codepoint = sz_regex_next_folding_(codepoint + 1)) {
+        sz_rune_t folds[3];
+        if (sz_unicode_fold_codepoint_(codepoint, folds) == 1 && folds[0] != codepoint &&
+            sz_regex_ranges_contain_(builder->ranges, begin, members_end, folds[0]))
+            status = sz_regex_add_range_(builder, codepoint, codepoint);
+    }
+    if (status == sz_success_k) sz_regex_normalize_ranges_(builder, begin);
+    return status;
+}
+
+/** Replaces the normalized ranges from @p begin with their complement within the codepoints, folded
+ *  first under <tt>(?i)</tt>, so that <tt>(?i)[^k]</tt> matches neither @c k, @c K nor the Kelvin sign. */
+STRINGZILLA_INLINE sz_status_t sz_regex_negate_ranges_(sz_regex_builder_t *builder, sz_size_t begin, sz_u32_t flags) {
+    sz_size_t end;
     sz_u32_t next = 0;
     sz_status_t status;
+    if ((flags & sz_regex_flag_uncased_k) && (status = sz_regex_add_fold_variants_(builder, begin)) != sz_success_k)
+        return status;
+    end = builder->ranges_count;
     for (sz_size_t index = begin; index < end; ++index) {
         sz_regex_range_t const range = builder->ranges[index];
         if (range.first > next && (status = sz_regex_add_range_(builder, next, range.first - 1)) != sz_success_k)
@@ -864,10 +977,14 @@ STRINGZILLA_INLINE sz_status_t sz_regex_add_sequence_(sz_regex_builder_t *builde
  *  The folds of an uncased class that span several codepoints follow it as alternatives, each a
  *  sequence of single codepoints, so <tt>[sß]</tt> tries @c s before @c ss; a class left with no ranges is
  *  dropped from the alternation. Out of line, as it recurses for those folds and has six callers.
+ *  Under <tt>(?i)</tt> in a cased engine, the class first gains the codepoints folding as its members do.
  */
-STRINGZILLA_OUTLINED sz_status_t sz_regex_add_class_(sz_regex_builder_t *builder, sz_size_t begin, sz_u32_t *index) {
+STRINGZILLA_OUTLINED sz_status_t sz_regex_add_class_(sz_regex_builder_t *builder, sz_size_t begin, sz_u32_t flags,
+                                                     sz_u32_t *index) {
     sz_size_t const base = builder->pending_count, expansions_count = builder->expansions_count;
     sz_status_t status;
+    if ((flags & sz_regex_flag_uncased_k) && (status = sz_regex_add_fold_variants_(builder, begin)) != sz_success_k)
+        return status;
     sz_regex_normalize_ranges_(builder, begin);
     builder->expansions_count = 0;
     if (builder->ranges_count != begin || !expansions_count) {
@@ -885,7 +1002,7 @@ STRINGZILLA_OUTLINED sz_status_t sz_regex_add_class_(sz_regex_builder_t *builder
             sz_size_t const rune_begin = builder->ranges_count;
             sz_u32_t const codepoint = builder->expansions[expansion + 1 + rune];
             if ((status = sz_regex_add_range_(builder, codepoint, codepoint)) != sz_success_k ||
-                (status = sz_regex_add_class_(builder, rune_begin, &node)) != sz_success_k ||
+                (status = sz_regex_add_class_(builder, rune_begin, flags, &node)) != sz_success_k ||
                 (status = sz_regex_push_pending_(builder, node)) != sz_success_k)
                 return status;
         }
@@ -952,17 +1069,98 @@ STRINGZILLA_INLINE sz_u32_t sz_regex_next_rune_(sz_regex_parser_t *parser) {
     return rune;
 }
 
-/** Appends the ranges of a Perl class letter, @c d, @c w or @c s in either case,
- *  as RE2's ASCII sets. */
-STRINGZILLA_INLINE sz_status_t sz_regex_add_perl_(sz_regex_builder_t *builder, sz_u8_t letter) {
+/** Appends the ranges of a Perl class letter, @c d, @c w or @c s in either case: @c d and @c w as
+ *  RE2's ASCII sets, and @c s as Unicode's White_Space, which holds <tt>\\v</tt> and U+00A0. */
+STRINGZILLA_INLINE sz_status_t sz_regex_add_perl_(sz_regex_builder_t *builder, sz_u8_t letter, sz_u32_t flags) {
     sz_size_t const begin = builder->ranges_count;
     sz_u8_t const lower = (sz_u8_t)(letter | 0x20);
     sz_status_t status = lower == 'd'   ? sz_regex_add_pairs_(builder, begin, "09", 2)
                          : lower == 'w' ? sz_regex_add_pairs_(builder, begin, "09AZ__az", 8)
-                                        : sz_regex_add_pairs_(builder, begin, "\t\n\f\r  ", 6);
+                                        : sz_regex_add_runs_(builder, begin, sz_regex_white_space_, 1u << 1);
     if (status != sz_success_k || letter == lower) return status;
     sz_regex_normalize_ranges_(builder, begin);
-    return sz_regex_negate_ranges_(builder, begin);
+    return sz_regex_negate_ranges_(builder, begin, flags);
+}
+
+/** Appends the members of the Unicode property after a @c p or @c P @p letter, named in braces or
+ *  by one letter as in <tt>\\pL</tt>: a general category, major or minor, @c White_Space, or one of the
+ *  scripts @c Han, @c Hiragana, @c Katakana and @c Hangul, as Unicode 17.0.0 assigns them. */
+STRINGZILLA_INLINE sz_status_t sz_regex_parse_property_(sz_regex_builder_t *builder, sz_regex_parser_t *parser,
+                                                        sz_u8_t letter, sz_u32_t flags) {
+    typedef struct property_t {
+        char const *name;
+        sz_u32_t const *runs;
+        sz_u32_t values;
+    } property_t;
+    // A general category's bit is its index in the categories `regex/tables.h` is generated from.
+    static property_t const properties[] = {{"L", sz_regex_general_categories_, 0x1Fu << 1},
+                                            {"LC", sz_regex_general_categories_, 0x7u << 1},
+                                            {"Lu", sz_regex_general_categories_, 1u << 1},
+                                            {"Ll", sz_regex_general_categories_, 1u << 2},
+                                            {"Lt", sz_regex_general_categories_, 1u << 3},
+                                            {"Lm", sz_regex_general_categories_, 1u << 4},
+                                            {"Lo", sz_regex_general_categories_, 1u << 5},
+                                            {"M", sz_regex_general_categories_, 0x7u << 6},
+                                            {"Mn", sz_regex_general_categories_, 1u << 6},
+                                            {"Mc", sz_regex_general_categories_, 1u << 7},
+                                            {"Me", sz_regex_general_categories_, 1u << 8},
+                                            {"N", sz_regex_general_categories_, 0x7u << 9},
+                                            {"Nd", sz_regex_general_categories_, 1u << 9},
+                                            {"Nl", sz_regex_general_categories_, 1u << 10},
+                                            {"No", sz_regex_general_categories_, 1u << 11},
+                                            {"P", sz_regex_general_categories_, 0x7Fu << 12},
+                                            {"Pc", sz_regex_general_categories_, 1u << 12},
+                                            {"Pd", sz_regex_general_categories_, 1u << 13},
+                                            {"Ps", sz_regex_general_categories_, 1u << 14},
+                                            {"Pe", sz_regex_general_categories_, 1u << 15},
+                                            {"Pi", sz_regex_general_categories_, 1u << 16},
+                                            {"Pf", sz_regex_general_categories_, 1u << 17},
+                                            {"Po", sz_regex_general_categories_, 1u << 18},
+                                            {"S", sz_regex_general_categories_, 0xFu << 19},
+                                            {"Sm", sz_regex_general_categories_, 1u << 19},
+                                            {"Sc", sz_regex_general_categories_, 1u << 20},
+                                            {"Sk", sz_regex_general_categories_, 1u << 21},
+                                            {"So", sz_regex_general_categories_, 1u << 22},
+                                            {"Z", sz_regex_general_categories_, 0x7u << 23},
+                                            {"Zs", sz_regex_general_categories_, 1u << 23},
+                                            {"Zl", sz_regex_general_categories_, 1u << 24},
+                                            {"Zp", sz_regex_general_categories_, 1u << 25},
+                                            {"C", sz_regex_general_categories_, 0xFu << 26 | 1u},
+                                            {"Cc", sz_regex_general_categories_, 1u << 26},
+                                            {"Cf", sz_regex_general_categories_, 1u << 27},
+                                            {"Cs", sz_regex_general_categories_, 1u << 28},
+                                            {"Co", sz_regex_general_categories_, 1u << 29},
+                                            {"Cn", sz_regex_general_categories_, 1u},
+                                            {"White_Space", sz_regex_white_space_, 1u << 1},
+                                            {"Han", sz_regex_scripts_, 1u << 1},
+                                            {"Hiragana", sz_regex_scripts_, 1u << 2},
+                                            {"Katakana", sz_regex_scripts_, 1u << 3},
+                                            {"Hangul", sz_regex_scripts_, 1u << 4}};
+    sz_u8_t const *const text = parser->text;
+    sz_size_t const begin = builder->ranges_count, expansions_begin = builder->expansions_count;
+    sz_size_t name_begin = parser->position, name_length = 1;
+    if (parser->position == parser->length) return sz_invalid_syntax_k;
+    if (text[parser->position] == '{') {
+        name_begin = ++parser->position;
+        while (parser->position < parser->length && text[parser->position] != '}') ++parser->position;
+        if (parser->position == parser->length) return sz_invalid_syntax_k;
+        name_length = parser->position - name_begin;
+    }
+    ++parser->position;
+    for (sz_size_t index = 0; index != sizeof(properties) / sizeof(properties[0]); ++index) {
+        sz_size_t length = 0;
+        sz_status_t status;
+        while (properties[index].name[length]) ++length;
+        if (length != name_length || !sz_equal_serial_(properties[index].name, (sz_cptr_t)(text + name_begin), length))
+            continue;
+        status = sz_regex_add_runs_(builder, begin, properties[index].runs, properties[index].values);
+        if (status != sz_success_k || letter == 'p') return status;
+        // A negated property complements single-codepoint folds only, as a negated class does.
+        builder->expansions_count = expansions_begin;
+        sz_regex_normalize_ranges_(builder, begin);
+        return sz_regex_negate_ranges_(builder, begin, flags);
+    }
+    return sz_invalid_syntax_k;
 }
 
 /**
@@ -1020,7 +1218,8 @@ STRINGZILLA_INLINE sz_status_t sz_regex_parse_character_escape_(sz_regex_parser_
 }
 
 /** Appends the ranges of a POSIX class at <tt>[:</tt>, which <tt>[[:alpha:]]</tt> and <tt>[[:^alpha:]]</tt> spell. */
-STRINGZILLA_INLINE sz_status_t sz_regex_parse_posix_(sz_regex_builder_t *builder, sz_regex_parser_t *parser) {
+STRINGZILLA_INLINE sz_status_t sz_regex_parse_posix_(sz_regex_builder_t *builder, sz_regex_parser_t *parser,
+                                                     sz_u32_t flags) {
     static char const *const names[14] = {"alnum", "alpha", "ascii", "blank", "cntrl", "digit", "graph",
                                           "lower", "print", "punct", "space", "upper", "word",  "xdigit"};
     static char const *const pairs[14] = {"09AZaz", "AZaz", "\x00\x7F", "\t\t  ", "\x00\x1F\x7F\x7F",
@@ -1052,20 +1251,21 @@ STRINGZILLA_INLINE sz_status_t sz_regex_parse_posix_(sz_regex_builder_t *builder
         status = sz_regex_add_pairs_(builder, begin, pairs[index], pairs_lengths[index]);
         if (status != sz_success_k || !negated) return status;
         sz_regex_normalize_ranges_(builder, begin);
-        return sz_regex_negate_ranges_(builder, begin);
+        return sz_regex_negate_ranges_(builder, begin, flags);
     }
     return sz_invalid_syntax_k;
 }
 
 /**
  *  @brief Reads one class item that must name a single codepoint: a literal or a character escape.
- *  @return @c sz_success_k, or @c sz_status_unknown_k for a Perl class, which only the
- *      caller can take.
+ *  @return @c sz_success_k, or @c sz_status_unknown_k for a Perl class or a Unicode property, which
+ *      only the caller can take.
  */
 STRINGZILLA_INLINE sz_status_t sz_regex_parse_class_rune_(sz_regex_parser_t *parser, sz_u32_t *rune) {
     sz_status_t status;
     if (parser->text[parser->position] != '\\') {
-        // Nested classes and `&&`, `--`, `~~` set operators mean something else to `regex-syntax`.
+        // A nested class and `&&` are the bracket's to take, while the `--` and `~~` set operators
+        // stay refused here.
         sz_u8_t const byte = parser->text[parser->position];
         sz_bool_t const doubled = (sz_bool_t)(parser->position + 1 < parser->length &&
                                               parser->text[parser->position + 1] == byte &&
@@ -1084,38 +1284,100 @@ STRINGZILLA_INLINE sz_status_t sz_regex_parse_class_rune_(sz_regex_parser_t *par
     case 'w':
     case 'W':
     case 's':
-    case 'S': return sz_status_unknown_k;
+    case 'S':
+    case 'p':
+    case 'P': return sz_status_unknown_k;
     default: return sz_invalid_syntax_k;
     }
 }
 
-/** Parses a bracketed class from its <tt>[</tt> into one class node. */
-STRINGZILLA_INLINE sz_status_t sz_regex_parse_bracket_(sz_regex_builder_t *builder, sz_regex_parser_t *parser,
-                                                       sz_u32_t *index) {
-    sz_size_t const begin = builder->ranges_count;
-    sz_bool_t negated, first = sz_true_k;
+/** Replaces the normalized ranges from @p begin to @p middle and from @p middle on with their
+ *  intersection. */
+STRINGZILLA_INLINE sz_status_t sz_regex_intersect_ranges_(sz_regex_builder_t *builder, sz_size_t begin,
+                                                          sz_size_t middle) {
+    sz_size_t const end = builder->ranges_count;
+    sz_size_t left = begin, right = middle;
+    while (left != middle && right != end) {
+        sz_regex_range_t const left_range = builder->ranges[left], right_range = builder->ranges[right];
+        sz_u32_t const low = left_range.first > right_range.first ? left_range.first : right_range.first;
+        sz_u32_t const high = left_range.last < right_range.last ? left_range.last : right_range.last;
+        sz_status_t status;
+        if (low <= high && (status = sz_regex_add_range_(builder, low, high)) != sz_success_k) return status;
+        if (left_range.last < right_range.last) ++left;
+        else ++right;
+    }
+    memmove(builder->ranges + begin, builder->ranges + end, (builder->ranges_count - end) * sizeof(sz_regex_range_t));
+    builder->ranges_count = begin + (builder->ranges_count - end);
+    return sz_success_k;
+}
+
+/**
+ *  @brief Appends the ranges of a bracketed class from its <tt>[</tt>: items, nested classes and the
+ *      intersections <tt>&&</tt> takes between them, as @c regex-syntax reads them, then the negation.
+ *
+ *  Under <tt>(?i)</tt> each operand of an intersection folds first, as a negated class does. A negation or
+ *  an intersection keeps only the single-codepoint folds of an uncased engine.
+ */
+STRINGZILLA_OUTLINED sz_status_t sz_regex_parse_bracket_(sz_regex_builder_t *builder, sz_regex_parser_t *parser,
+                                                         sz_u32_t flags, sz_u32_t depth) {
+    sz_size_t const begin = builder->ranges_count, expansions_begin = builder->expansions_count;
+    sz_size_t operand = begin, operand_position = 0;
+    sz_bool_t negated, first = sz_true_k, intersected = sz_false_k;
     sz_status_t status;
+    if (depth + 1 > sz_regex_depth_limit_k) return sz_invalid_syntax_k;
     ++parser->position;
     negated = (sz_bool_t)(parser->position < parser->length && parser->text[parser->position] == '^');
     parser->position += negated;
     for (;;) {
         sz_u32_t low, high;
         if (parser->position == parser->length) return sz_invalid_syntax_k;
+        // An operand after `&&` holds at least one item, a lone `&` among them, and a `]` there
+        // closes the class.
+        if (intersected && parser->position == operand_position &&
+            (parser->text[parser->position] == ']' ||
+             (parser->text[parser->position] == '&' && parser->position + 1 < parser->length &&
+              parser->text[parser->position + 1] == '&')))
+            return sz_invalid_syntax_k;
         if (parser->text[parser->position] == ']' && !first) {
             ++parser->position;
             break;
         }
+        if (parser->text[parser->position] == '&' && parser->position + 1 < parser->length &&
+            parser->text[parser->position + 1] == '&') {
+            // An operand closes: it intersects the one before it, under `(?i)` once both are
+            // folded; an empty intersection leaves no ranges, so whether a left operand exists is
+            // tracked apart from them.
+            if (first) return sz_invalid_syntax_k;
+            if ((flags & sz_regex_flag_uncased_k) &&
+                (status = sz_regex_add_fold_variants_(builder, operand)) != sz_success_k)
+                return status;
+            sz_regex_normalize_ranges_(builder, operand);
+            if (intersected && (status = sz_regex_intersect_ranges_(builder, begin, operand)) != sz_success_k)
+                return status;
+            parser->position += 2, intersected = sz_true_k, operand_position = parser->position;
+            operand = builder->ranges_count;
+            continue;
+        }
         first = sz_false_k;
         if (parser->text[parser->position] == '[' && parser->position + 1 < parser->length &&
             parser->text[parser->position + 1] == ':') {
-            status = sz_regex_parse_posix_(builder, parser);
+            status = sz_regex_parse_posix_(builder, parser, flags);
             if (status != sz_success_k) return status;
+            continue;
+        }
+        if (parser->text[parser->position] == '[') {
+            status = sz_regex_parse_bracket_(builder, parser, flags, depth + 1);
+            if (status != sz_success_k) return status;
+            if (parser->position + 1 < parser->length && parser->text[parser->position] == '-' &&
+                parser->text[parser->position + 1] != ']')
+                return sz_invalid_syntax_k;
             continue;
         }
         status = sz_regex_parse_class_rune_(parser, &low);
         if (status == sz_status_unknown_k) {
-            status = sz_regex_add_perl_(builder, parser->text[parser->position]);
-            ++parser->position;
+            sz_u8_t const letter = parser->text[parser->position++];
+            status = (letter | 0x20) == 'p' ? sz_regex_parse_property_(builder, parser, letter, flags)
+                                            : sz_regex_add_perl_(builder, letter, flags);
             if (status != sz_success_k) return status;
             if (parser->position + 1 < parser->length && parser->text[parser->position] == '-' &&
                 parser->text[parser->position + 1] != ']')
@@ -1133,15 +1395,21 @@ STRINGZILLA_INLINE sz_status_t sz_regex_parse_bracket_(sz_regex_builder_t *build
                 parser->text[parser->position + 1] != ']')
                 return sz_invalid_syntax_k;
         }
-        status = sz_regex_add_members_(builder, begin, low, high);
+        status = sz_regex_add_members_(builder, operand, low, high);
         if (status != sz_success_k) return status;
     }
-    sz_regex_normalize_ranges_(builder, begin);
-    if (negated) {
-        builder->expansions_count = 0;
-        if ((status = sz_regex_negate_ranges_(builder, begin)) != sz_success_k) return status;
+    if (intersected) {
+        builder->expansions_count = expansions_begin;
+        if ((flags & sz_regex_flag_uncased_k) &&
+            (status = sz_regex_add_fold_variants_(builder, operand)) != sz_success_k)
+            return status;
+        sz_regex_normalize_ranges_(builder, operand);
+        if ((status = sz_regex_intersect_ranges_(builder, begin, operand)) != sz_success_k) return status;
     }
-    return sz_regex_add_class_(builder, begin, index);
+    sz_regex_normalize_ranges_(builder, begin);
+    if (!negated) return sz_success_k;
+    builder->expansions_count = expansions_begin;
+    return sz_regex_negate_ranges_(builder, begin, flags);
 }
 
 /** Parses a decimal repetition count, refusing anything past RE2's largest. */
@@ -1196,6 +1464,40 @@ STRINGZILLA_OUTLINED sz_status_t sz_regex_parse_lookaround_(sz_regex_builder_t *
     return status;
 }
 
+/** Reads the letters of a flag group from after its <tt>(?</tt> up to the <tt>:</tt> or <tt>)</tt> that ends them,
+ *  setting @c i, @c s, @c m and @c U in @p scoped, or clearing them after a <tt>-</tt>. */
+STRINGZILLA_INLINE sz_status_t sz_regex_parse_flags_(sz_regex_builder_t const *builder, sz_regex_parser_t *parser,
+                                                     sz_u32_t *scoped) {
+    sz_u32_t seen = 0;
+    sz_bool_t negating = sz_false_k, after_negation = sz_false_k;
+    for (;; ++parser->position) {
+        sz_u32_t flag;
+        if (parser->position == parser->length) return sz_invalid_syntax_k;
+        switch (parser->text[parser->position]) {
+        case 's': flag = sz_regex_flag_dot_all_k; break;
+        case 'm': flag = sz_regex_flag_multi_line_k; break;
+        case 'U': flag = sz_regex_flag_swap_greed_k; break;
+        case 'i': flag = sz_regex_flag_uncased_k; break;
+        case '-':
+            if (negating) return sz_invalid_syntax_k;
+            negating = sz_true_k;
+            continue;
+        case ':':
+        case ')': flag = 0; break;
+        default: return sz_invalid_syntax_k;
+        }
+        if (!flag) break;
+        if (seen & flag) return sz_invalid_syntax_k;
+        seen |= flag, after_negation = negating;
+        *scoped = negating ? *scoped & ~flag : *scoped | flag;
+    }
+    // An uncased engine folds every haystack, so no scope of it can match case.
+    if (!seen || (negating && !after_negation) ||
+        (builder->case_sensitivity == sz_uncased_k && !(*scoped & sz_regex_flag_uncased_k)))
+        return sz_invalid_syntax_k;
+    return sz_success_k;
+}
+
 /**
  *  @brief Parses a group from its <tt>(</tt>: capturing, non-capturing, named, a flag group,
  *      or a lookaround.
@@ -1243,29 +1545,7 @@ STRINGZILLA_OUTLINED sz_status_t sz_regex_parse_group_(sz_regex_builder_t *build
             group = sz_regex_none_k;
         }
         else {
-            sz_u32_t seen = 0;
-            sz_bool_t negating = sz_false_k, after_negation = sz_false_k;
-            for (;; ++parser->position) {
-                sz_u32_t flag;
-                if (parser->position == parser->length) return sz_invalid_syntax_k;
-                switch (text[parser->position]) {
-                case 's': flag = sz_regex_flag_dot_all_k; break;
-                case 'm': flag = sz_regex_flag_multi_line_k; break;
-                case 'U': flag = sz_regex_flag_swap_greed_k; break;
-                case '-':
-                    if (negating) return sz_invalid_syntax_k;
-                    negating = sz_true_k;
-                    continue;
-                case ':':
-                case ')': flag = 0; break;
-                default: return sz_invalid_syntax_k;
-                }
-                if (!flag) break;
-                if (seen & flag) return sz_invalid_syntax_k;
-                seen |= flag, after_negation = negating;
-                scoped = negating ? scoped & ~flag : scoped | flag;
-            }
-            if (!seen || (negating && !after_negation)) return sz_invalid_syntax_k;
+            if ((status = sz_regex_parse_flags_(builder, parser, &scoped)) != sz_success_k) return status;
             if (text[parser->position++] == ')') {
                 *flags = scoped;
                 return sz_success_k;
@@ -1298,10 +1578,10 @@ STRINGZILLA_OUTLINED sz_status_t sz_regex_parse_group_(sz_regex_builder_t *build
     return sz_success_k;
 }
 
-/** Parses an escape outside a class from its backslash: a codepoint, a Perl class,
- *  or an assertion. */
+/** Parses an escape outside a class from its backslash: a codepoint, a Perl class, a Unicode
+ *  property, or an assertion. */
 STRINGZILLA_INLINE sz_status_t sz_regex_parse_escape_(sz_regex_builder_t *builder, sz_regex_parser_t *parser,
-                                                      sz_u32_t *index) {
+                                                      sz_u32_t flags, sz_u32_t *index) {
     sz_size_t const begin = builder->ranges_count;
     sz_u32_t rune, look = 0;
     sz_status_t status;
@@ -1310,7 +1590,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_parse_escape_(sz_regex_builder_t *builde
     status = sz_regex_parse_character_escape_(parser, &rune);
     if (status == sz_success_k) {
         status = sz_regex_add_members_(builder, begin, rune, rune);
-        return status == sz_success_k ? sz_regex_add_class_(builder, begin, index) : status;
+        return status == sz_success_k ? sz_regex_add_class_(builder, begin, flags, index) : status;
     }
     if (status != sz_status_unknown_k) return status;
     switch (parser->text[parser->position]) {
@@ -1320,8 +1600,15 @@ STRINGZILLA_INLINE sz_status_t sz_regex_parse_escape_(sz_regex_builder_t *builde
     case 'W':
     case 's':
     case 'S':
-        status = sz_regex_add_perl_(builder, parser->text[parser->position++]);
-        return status == sz_success_k ? sz_regex_add_class_(builder, begin, index) : status;
+    case 'p':
+    case 'P': {
+        // An upper-case letter negates, and a negated class folded before it complemented.
+        sz_u8_t const letter = parser->text[parser->position++];
+        sz_u32_t const class_flags = (letter & 0x20) ? flags : flags & ~sz_regex_flag_uncased_k;
+        status = (letter | 0x20) == 'p' ? sz_regex_parse_property_(builder, parser, letter, flags)
+                                        : sz_regex_add_perl_(builder, letter, flags);
+        return status == sz_success_k ? sz_regex_add_class_(builder, begin, class_flags, index) : status;
+    }
     case 'b': look = sz_regex_look_word_boundary_k; break;
     case 'B': look = sz_regex_look_word_inside_k; break;
     case 'A': look = sz_regex_look_text_start_k; break;
@@ -1394,8 +1681,17 @@ STRINGZILLA_OUTLINED sz_status_t sz_regex_parse_concat_(sz_regex_builder_t *buil
         sz_u32_t item = sz_regex_none_k, rune;
         switch (text[parser->position]) {
         case '(': status = sz_regex_parse_group_(builder, parser, flags, depth, &item); break;
-        case '[': status = sz_regex_parse_bracket_(builder, parser, &item); break;
-        case '\\': status = sz_regex_parse_escape_(builder, parser, &item); break;
+        case '[': {
+            // A negated class folded before it complemented, so it holds its folds already.
+            sz_bool_t const negated = (sz_bool_t)(parser->position + 1 < parser->length &&
+                                                  text[parser->position + 1] == '^');
+            status = sz_regex_parse_bracket_(builder, parser, *flags, depth);
+            if (status == sz_success_k)
+                status = sz_regex_add_class_(builder, begin, negated ? *flags & ~sz_regex_flag_uncased_k : *flags,
+                                             &item);
+            break;
+        }
+        case '\\': status = sz_regex_parse_escape_(builder, parser, *flags, &item); break;
         case '*':
         case '+':
         case '?':
@@ -1406,7 +1702,9 @@ STRINGZILLA_OUTLINED sz_status_t sz_regex_parse_concat_(sz_regex_builder_t *buil
                                                         : sz_regex_add_range_(builder, 0, 0x09);
             if (status == sz_success_k && !(*flags & sz_regex_flag_dot_all_k))
                 status = sz_regex_add_range_(builder, 0x0B, 0x10FFFF);
-            if (status == sz_success_k) status = sz_regex_add_class_(builder, begin, &item);
+            // No codepoint folds to or from a line feed, so the dot holds its folds already.
+            if (status == sz_success_k)
+                status = sz_regex_add_class_(builder, begin, *flags & ~sz_regex_flag_uncased_k, &item);
             break;
         case '^':
         case '$': {
@@ -1422,7 +1720,7 @@ STRINGZILLA_OUTLINED sz_status_t sz_regex_parse_concat_(sz_regex_builder_t *buil
         default:
             rune = sz_regex_next_rune_(parser);
             status = sz_regex_add_members_(builder, begin, rune, rune);
-            if (status == sz_success_k) status = sz_regex_add_class_(builder, begin, &item);
+            if (status == sz_success_k) status = sz_regex_add_class_(builder, begin, *flags, &item);
             break;
         }
         if (status != sz_success_k) return status;
@@ -1456,7 +1754,7 @@ STRINGZILLA_OUTLINED sz_status_t sz_regex_parse_alternation_(sz_regex_builder_t 
 STRINGZILLA_INLINE sz_status_t sz_regex_parse_pattern_(sz_regex_builder_t *builder, sz_cptr_t pattern, sz_size_t length,
                                                        sz_u32_t *root) {
     sz_regex_parser_t parser;
-    sz_u32_t flags = 0;
+    sz_u32_t flags = builder->case_sensitivity == sz_uncased_k ? sz_regex_flag_uncased_k : 0;
     sz_status_t status;
     for (sz_size_t position = 0; position < length;) {
         sz_rune_t rune;
@@ -2111,8 +2409,8 @@ STRINGZILLA_INLINE sz_status_t sz_regex_dfa_intern_(sz_regex_builder_t *builder,
  *  leftmost-first, the states after the first match are dropped.
  */
 STRINGZILLA_INLINE sz_size_t sz_regex_dfa_step_(sz_regex_builder_t *builder, sz_regex_nfa_t const *nfa,
-                                                sz_regex_dfa_t const *dfa, sz_size_t index, sz_u32_t unit,
-                                                sz_u32_t looks, sz_regex_match_kind_t match_kind) {
+                                                sz_regex_dfa_t *dfa, sz_size_t index, sz_u32_t unit, sz_u32_t looks,
+                                                sz_regex_match_kind_t match_kind) {
     sz_u32_t const *const state_key = dfa->keys + dfa->offsets[index];
     sz_u32_t const flags = state_key[0], have_before = (flags >> 8) & 0xFF, need = flags >> 16;
     sz_u32_t const unit_is_word = unit != sz_regex_end_of_input_k && sz_regex_is_word_(unit);
@@ -2146,10 +2444,11 @@ STRINGZILLA_INLINE sz_size_t sz_regex_dfa_step_(sz_regex_builder_t *builder, sz_
             continue;
         }
         if (node->kind != sz_regex_nfa_ranges_k || unit == sz_regex_end_of_input_k) continue;
-        for (sz_u32_t link = node->first_link; link != sz_regex_none_k; link = nfa->links[link].next)
+        for (sz_u32_t link = node->first_link; link != sz_regex_none_k; link = nfa->links[link].next, ++dfa->walked)
             if (nfa->links[link].low <= unit && unit <= nfa->links[link].high)
                 sz_regex_closure_(nfa, nfa->links[link].target, have_after, following, builder->stack);
     }
+    dfa->walked += current->count + following->count;
     return sz_regex_dfa_key_(nfa, following, matched,
                              following->count && unit_is_word &&
                                  (nfa->looks & (sz_regex_look_word_boundary_k | sz_regex_look_word_inside_k)),
@@ -2199,6 +2498,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_determinize_(sz_regex_builder_t *builder
                 continue;
             }
             length = sz_regex_dfa_step_(builder, nfa, dfa, index, unit, looks, match_kind);
+            if (dfa->walked > sz_regex_construction_budget_k) return sz_overflow_risk_k;
             if ((status = sz_regex_dfa_intern_(builder, dfa, key, length, &state)) != sz_success_k) return status;
             dfa->rows[index * stride + column] = state;
         }

@@ -150,11 +150,15 @@ A start inside the folds of one codepoint marks the codepoint's own start, and t
 A match ending inside the folds of a codepoint snaps outward to its end, and the search resumes there, so `s` over `ß` reports the whole codepoint once.
 An empty match is never reported inside the folds of a codepoint, as it is never reported before a continuation byte.
 
+A cased engine reads `(?i)` at compile time only: every class it scopes gains the codepoints folding as its members do, so `(?i)k` also matches the Kelvin sign and `(?i)ß` matches `ẞ` but not `ss`, as `regex-syntax`'s simple folding has it, while haystacks walk unfolded.
+A negated class gains them before it complements, so `(?i)[^k]` matches none of the three.
+
 ## Limits
 
 Each automaton gives way to its fallback past its budget or past 32-bit state ids, so only an NFA past 32-bit state ids is refused with `sz_overflow_risk_k`, the same and only ceiling `substrings` has.
 The end-finding automaton is anchored, so it grows linearly with a bounded gap, but not with a gap under an unbounded repetition: `(?:[a-c ]{1,14}.{0,13}\s)*a` would take 1.3 million end-finding states and 4.7 s to compile.
 So its subset construction also stops at 16,384 states, and end walks then run a PikeVM over the forward Thompson NFA, with threads in leftmost-first priority over the candidate's span only; that vocabulary compiles in about 45 ms.
+Either construction also gives way once its steps have walked 2^25 NFA states and links, about what the start-finding one walks to its full budget over ASCII classes, as wide Unicode classes like `\p{L}` reach that within a few hundred states.
 No vocabulary is refused for size below the 32-bit ceiling, and device backends run the same fallbacks.
 
 ## Methodology

@@ -5165,6 +5165,66 @@ inline void check_regex_unit_(regex_tier_t const &tier, regex_rewriting_t const 
         tier, {{"\\x{1F600}"}, {"a\xF0\x9F\x98\x80" "b"}, cases_t {{0, 0, 1, 4}}}); // "\x80b" would be one escape
     check_regex_known_(tier, {{"\\W"}, {"a\xE2\x82\xAC_"}, cases_t {{0, 0, 1, 3}}});
 
+    // Unicode properties: general categories by one letter or in braces, under counted repetitions,
+    // negated, inside classes, and scripts, where the prolonged sound mark U+30FC is Common.
+    check_regex_known_(tier, {{"\\p{Lu}\\p{Ll}+"},
+                              {"Hello W\xC3\xB6rld \xC3\x89T\xC3\x89 \xC7\x84" // "\x84e" would be one escape
+                               "emal \xC7\x85"                                 // "\x85e" would be one escape
+                               "emal \xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82"},
+                              cases_t {{0, 0, 0, 5}, {0, 0, 6, 6}, {0, 0, 19, 6}, {0, 0, 33, 12}}});
+    check_regex_known_(tier, {{"\\pN{1,3}"},
+                              {"12345 \xD9\xA3\xD9\xA4\xD9\xA5 \xE2\x85\xAB\xC2\xBD"},
+                              cases_t {{0, 0, 0, 3}, {0, 0, 3, 2}, {0, 0, 6, 6}, {0, 0, 13, 5}}});
+    check_regex_known_(tier, {{"\\P{N}+"}, {"ab12 cd\xC2\xBD"}, cases_t {{0, 0, 0, 2}, {0, 0, 4, 3}}});
+    check_regex_known_(tier, {{"[\\p{Lu}\\d]+"}, {"aB3c\xC3\x89"}, cases_t {{0, 0, 1, 2}, {0, 0, 4, 2}}});
+    check_regex_known_(
+        tier, {{"[\\p{Han}\\p{Hiragana}\\p{Katakana}]+|\\p{Hangul}+"},
+               {"\xE6\x9D\xB1\xE4\xBA\xAC\xE3\x82\xBF\xE3\x83\xAF\xE3\x83\xBC\xE3\x81\xB8 " // Han, Katakana, Hiragana
+                "\xED\x95\x9C\xEA\xB5\xAD\xEC\x96\xB4 abc"},
+               cases_t {{0, 0, 0, 12}, {0, 0, 15, 3}, {0, 0, 19, 9}}});
+
+    // Nested classes and `&&` intersections, a negation applying to the whole intersection.
+    check_regex_known_(tier, {{"[\\p{L}&&[^\\p{Han}]]+"},
+                              {"abc\xE6\xBC\xA2\xE5\xAD\x97" "def"}, // "\x97d" would be one escape
+                              cases_t {{0, 0, 0, 3}, {0, 0, 9, 3}}});
+    check_regex_known_(tier, {{"[a-z&&[^aeiou]]+"}, {"strength"}, cases_t {{0, 0, 0, 3}, {0, 0, 4, 4}}});
+    check_regex_known_(tier, {{"[^a-z&&[^b]]"}, {"abc1"}, cases_t {{0, 0, 1, 1}, {0, 0, 3, 1}}});
+    check_regex_known_(tier, {{"[[ab][cd]]+"}, {"abcde"}, cases_t {{0, 0, 0, 4}}});
+    check_regex_known_(tier, {{"[a&&b&&c&&c]"}, {"abc"}, cases_t {}});
+    check_regex_known_(tier, {{"[a-c&&b-d&&c-e]"}, {"abcde"}, cases_t {{0, 0, 2, 1}}});
+    check_regex_known_(tier, {{"[&a&&&]"}, {"a&b"}, cases_t {{0, 0, 1, 1}}});
+    check_regex_known_(tier, {{"[a&b&&&]"}, {"a&b"}, cases_t {{0, 0, 1, 1}}});
+
+    // Unicode whitespace: `\s`, `[^\s…]` and `\p{Zs}` take the no-break space, `\v` and U+3000.
+    check_regex_known_(
+        tier, {{"\\s+"},
+               {"a\xC2\xA0\x0B" "b\xE3\x80\x80" "c\xC2\x85" "d"}, // "\x0Bb", "\x80c", "\x85d" would be one escape
+               cases_t {{0, 0, 1, 3}, {0, 0, 5, 3}, {0, 0, 9, 2}}});
+    check_regex_known_(tier, {{"[^\\s\\p{N}]+"},
+                              {"a1 b\xC2\xA0" "c\xD9\xA3" "d"}, // "\xA0c" and "\xA3d" would be one escape
+                              cases_t {{0, 0, 0, 1}, {0, 0, 3, 1}, {0, 0, 6, 1}, {0, 0, 9, 1}}});
+    check_regex_known_(tier, {{"\\s+(?!\\S)|\\s+"},
+                              {"a \xC2\xA0 b\xE2\x80\x83\xE2\x80\x83" "c "}, // "\x83c" would be one escape
+                              cases_t {{0, 0, 1, 3}, {0, 0, 4, 1}, {0, 0, 6, 3}, {0, 0, 9, 3}, {0, 0, 13, 1}}});
+    check_regex_known_(tier, {{"\\p{Zs}+"},
+                              {"a\xC2\xA0\xE2\x80\x83" "b c"}, // "\x83b" would be one escape
+                              cases_t {{0, 0, 1, 5}, {0, 0, 7, 1}}});
+
+    // Scoped and inline `(?i)` in a cased engine: a codepoint matches whatever folds as it does,
+    // the long `s` and the Kelvin sign among them, and a negated class folds before it complements.
+    check_regex_known_(tier, {{"(?i:'s|'t|'re)"},
+                              {"IT'S it'\xC5\xBF we'RE 'T 'x"},
+                              cases_t {{0, 0, 2, 2}, {0, 0, 7, 3}, {0, 0, 13, 3}, {0, 0, 17, 2}}});
+    check_regex_known_(tier, {{"(?i)k"}, {"kK\xE2\x84\xAAx"}, cases_t {{0, 0, 0, 1}, {0, 0, 1, 1}, {0, 0, 2, 3}}});
+    check_regex_known_(tier, {{"(?i)[^k]"}, {"kK\xE2\x84\xAAx"}, cases_t {{0, 0, 5, 1}}});
+    check_regex_known_(tier, {{"(?i)[k&&K]"}, {"kK\xE2\x84\xAAx"}, cases_t {{0, 0, 0, 1}, {0, 0, 1, 1}, {0, 0, 2, 3}}});
+    check_regex_known_(tier, {{"(?i)\xC3\x9F"}, {"\xC3\x9F \xE1\xBA\x9E ss"}, cases_t {{0, 0, 0, 2}, {0, 0, 3, 3}}});
+    check_regex_known_(tier, {{"a(?i)b"}, {"aB AB ab"}, cases_t {{0, 0, 0, 2}, {0, 0, 6, 2}}});
+    check_regex_known_(tier, {{"(?i)."}, {"\xE2\x84\xAA\xC3\x9F\n"}, cases_t {{0, 0, 0, 3}, {0, 0, 3, 2}}});
+    check_regex_known_(tier, {{"(?i)[^a]"}, {"aAb\xE1\xBA\x9E"}, cases_t {{0, 0, 2, 1}, {0, 0, 3, 3}}});
+    check_regex_known_(tier, {{"\\p{Lu}+"}, {"Ab"}, cases_t {{0, 0, 0, 2}}}, uncased);
+    check_regex_known_(tier, {{"\\P{Lu}"}, {"\xE1\xBA\x9E", "ss"}, cases_t {}}, uncased);
+
     // Empty matches: never where the previous match ended, nor before a continuation byte.
     check_regex_known_(tier, {{""}, {"ab"}, cases_t {{0, 0, 0, 0}, {0, 0, 1, 0}, {0, 0, 2, 0}}});
     check_regex_known_(tier, {{"a*"}, {"baaa"}, cases_t {{0, 0, 0, 0}, {0, 0, 1, 3}}});
@@ -5328,14 +5388,20 @@ inline void check_regex_unit_(regex_tier_t const &tier, regex_rewriting_t const 
         for (std::size_t index = 0; index <= sz_regex_lookarounds_limit_k; ++index) many_lookaheads += "(?=a)";
         for (refusal_t const &refusal : std::vector<refusal_t> {{{}, 0},
                                                                 {{"a", "(b"}, 1},
-                                                                {{"a", "b", "(?i)a"}, 2},
+                                                                {{"a", "b", "(?x)a"}, 2},
                                                                 {{"(a)\\1"}, 0},
                                                                 {{"(?=(a))"}, 0},
                                                                 {{"a", many_lookaheads}, 1},
-                                                                {{"\\pL"}, 0},
+                                                                {{"\\p{Greek}"}, 0},
+                                                                {{"\\p{L"}, 0},
+                                                                {{"[\\p{L}-z]"}, 0},
                                                                 {{"a**"}, 0},
                                                                 {{"\xFF"}, 0},
-                                                                {{"[a&&b]"}, 0},
+                                                                {{"[a--b]"}, 0},
+                                                                {{"[&&a]"}, 0},
+                                                                {{"[a&&]b]"}, 0},
+                                                                {{"[a&&b&&]"}, 0},
+                                                                {{"[a&&&&b]"}, 0},
                                                                 {{"(?P<n>a)(?P<n>b)"}, 0},
                                                                 {{"(?:a{100}){100}"}, 0}}) {
             std::vector<sz_string_view_t> views;
@@ -5346,6 +5412,12 @@ inline void check_regex_unit_(regex_tier_t const &tier, regex_rewriting_t const 
                          sz_invalid_syntax_k);
             expect_equal(malformed, refusal.index);
         }
+        // An uncased engine folds every haystack, so no scope of it matches case.
+        std::vector<std::string> const cased_scope {"(?-i:a)"};
+        std::vector<sz_string_view_t> views;
+        sz_strings_view_t const patterns = strings_over_(cased_scope, views);
+        sz_regex_engine_t engine;
+        expect_equal(tier.init(&engine, &patterns, uncased, nullptr, &heap.allocator, nullptr), sz_invalid_syntax_k);
         expect_equal(heap.live_allocations, 0);
     }
 
@@ -5450,7 +5522,11 @@ inline std::string random_regex_(split_mix_generator_t &generator, std::size_t d
                                         "[\\x{80}-\\x{10FFFF}]",
                                         "S",
                                         "\xC3\x9F",
-                                        "[s\xC3\x9F]"};
+                                        "[s\xC3\x9F]",
+                                        "\\p{Lu}",
+                                        "\\P{Nd}",
+                                        "[^\\s\\p{Lt}]",
+                                        "(?i:s)"};
     static char const *const quantifiers[] = {"*", "+", "?", "{2}", "{0,2}", "{1,3}", "*?", "+?", "??", "{1,2}?"};
     static char const *const anchors[] = {"^", "$", "\\b", "\\B", "\\A", "\\z", "(?m:^)", "(?m:$)"};
     std::uniform_int_distribution<std::size_t> roll(0, 99);
@@ -5461,7 +5537,7 @@ inline std::string random_regex_(split_mix_generator_t &generator, std::size_t d
         else if (kind < 22 && depth < 2)
             pattern += "(" + random_regex_(generator, depth + 1) + ")" + (kind % 2 ? quantifiers[kind % 3] : "");
         else {
-            pattern += atoms[kind % 24];
+            pattern += atoms[kind % 28];
             if (kind % 3 == 0) pattern += quantifiers[kind / 3 % 10];
         }
     }

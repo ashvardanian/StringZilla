@@ -1913,6 +1913,13 @@ inline void check_regex_device_unit_(auto const &backend) {
                                            "\xC3\x9F\xC3\x9F ss SS", "", "\xD0\x96\xD0\xB6 \xC3\x89\xC3\xA9 \x80"};
     check_regex_against_serial_(backend, folded, {"stra(ss|\xC3\x9F)e", "\\bk([a-z]+)", "(s)+"}, sz_uncased_k);
 
+    // Unicode properties, Unicode whitespace and scoped case folding, as pre-tokenizers spell them.
+    check_regex_against_serial_(
+        backend,
+        {"IT'S it'\xC5\xBF Hello W\xC3\xB6rld", "a\xC2\xA0 b\xE3\x80\x80\xE6\x9D\xB1 42 \xD9\xA3",
+         "\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82, \xEC\x96\xB4!\n\n", ""},
+        {"(?i:'s|'t|'re)", "\\p{Lu}\\p{Ll}+", "[^\\s\\p{N}]+", "\\s+(?!\\S)|\\s+"});
+
     // Vocabularies past both state budgets walk position sets for starts and a PikeVM for ends.
     std::string const gaps = "ab cab a\nb ca " + std::string(300, 'c') + " a" + std::string(40, ' ') + "a";
     for (sz_case_sensitivity_t const sensitivity : {sz_cased_k, sz_uncased_k})

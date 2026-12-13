@@ -31,11 +31,20 @@
  *
  *  Patterns are RE2's: UTF-8 literals, escaped metacharacters, <tt>\\n \\t \\r \\f \\v \\a</tt>, <tt>\\xHH</tt> and
  *  <tt>\\x{H…}</tt> naming codepoints, <tt>.</tt> for any codepoint but a line feed, bracketed classes with
- *  ranges, negation and ASCII POSIX names, the ASCII Perl classes <tt>\\d \\D \\w \\W \\s \\S</tt>, the anchors
- *  <tt>^ $ \\A \\z</tt>, the ASCII word boundaries <tt>\\b \\B</tt>, plain, non-capturing and named groups, <tt>|</tt>,
- *  greedy and lazy <tt>* + ? {n} {n,} {n,m}</tt>, and the flags <tt>(?s)</tt>, <tt>(?m)</tt> and <tt>(?U)</tt>, set for the
- *  rest of a group or scoped as <tt>(?s:…)</tt>. Plain and named groups capture, numbered from one per
- *  pattern by their opening parenthesis, as @ref sz_regex_engine_t::patterns_groups records.
+ *  ranges, negation and ASCII POSIX names, the ASCII Perl classes <tt>\\d \\D \\w \\W</tt>, the Unicode
+ *  White_Space classes <tt>\\s \\S</tt>, the anchors <tt>^ $ \\A \\z</tt>, the ASCII word boundaries <tt>\\b \\B</tt>,
+ *  plain, non-capturing and named groups, <tt>|</tt>, greedy and lazy <tt>* + ? {n} {n,} {n,m}</tt>, and the
+ *  flags <tt>(?i)</tt>, <tt>(?s)</tt>, <tt>(?m)</tt> and <tt>(?U)</tt>, set for the rest of a group or scoped as <tt>(?i:…)</tt>.
+ *  Plain and named groups capture, numbered from one per pattern by their opening parenthesis, as
+ *  @ref sz_regex_engine_t::patterns_groups records.
+ *
+ *  Unicode properties, as Unicode 17.0.0 assigns them, are <tt>\\p{…}</tt> and <tt>\\P{…}</tt> outside and inside
+ *  classes, or <tt>\\pL</tt> by one letter: every general category by its short name, major like @c L or
+ *  minor like @c Lu, @c LC, @c White_Space, and the scripts @c Han, @c Hiragana, @c Katakana and
+ *  @c Hangul. Classes nest, and <tt>&&</tt> intersects the items around it as @c regex-syntax reads it, so
+ *  <tt>[\\p{L}&&[^\\p{Han}]]</tt> holds the letters outside the Han script. Under <tt>(?i)</tt>, a cased engine
+ *  matches every codepoint folding as a pattern's does, the long @c s for @c s and the Kelvin sign
+ *  for @c k, and folds a negated class before it complements and an operand before it intersects.
  *
  *  Beyond RE2, the lookaheads <tt>(?=…)</tt> and <tt>(?!…)</tt> and the lookbehinds <tt>(?&lt;=…)</tt> and <tt>(?&lt;!…)</tt> test
  *  whether their body matches from or up to a position, whatever its width, and nest freely; a body
@@ -43,11 +52,11 @@
  *  included, become columns of both DFAs; a vocabulary of more walks slower automata instead.
  *
  *  Refused with @c sz_invalid_syntax_k: backreferences, a capturing group inside a lookaround or
- *  more lookarounds than that, inline <tt>(?i)</tt>, <tt>\\p</tt> and <tt>\\P</tt>, possessive and atomic forms, <tt>\\Z</tt>,
- *  <tt>\\G</tt>, <tt>\\C</tt>, <tt>\\Q</tt>, malformed UTF-8, unbalanced groups, more than a thousand nested counted
- *  repetitions, and the forms RE2 and @c regex-syntax read apart: a brace that opens no counted
- *  repetition, a quantifier on a quantifier, and a class holding a nested class or the <tt>&&</tt>, @c --
- *  and <tt>~~</tt> operators.
+ *  more lookarounds than that, other property names, <tt>(?-i)</tt> in an @c sz_uncased_k engine,
+ *  possessive and atomic forms, <tt>\\Z</tt>, <tt>\\G</tt>, <tt>\\C</tt>, <tt>\\Q</tt>, malformed UTF-8, unbalanced groups, more
+ *  than a thousand nested counted repetitions, and the forms RE2 and @c regex-syntax read apart: a
+ *  brace that opens no counted repetition, a quantifier on a quantifier, an empty operand of <tt>&&</tt>,
+ *  and the @c -- and <tt>~~</tt> operators.
  *
  *  @section regex_uncased Case Folding
  *
