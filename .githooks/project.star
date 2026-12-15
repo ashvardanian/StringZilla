@@ -403,19 +403,26 @@ __launch_bounds__(sz_probe_threads_simt_k,
 """))
 
 def _vendor_tested_only_in_kernels(c):
+    towers = []
+    if c.path().endswith("/simt.cuh"):
+        towers = ["%d:%s" % (number, text) for number, text in _hit_texts(c, "tower", "added").items()]
+    denials = []
+    if towers:
+        denials = [c.deny(towers, "%s includes a vendor's header; share code through a generator each vendor expands:" % c.path())]
     tests = ["%d:%s" % (number, text) for number, text in _hit_texts(c, "vendor", "added").items()]
     if not tests:
-        return []
+        return denials
     if c.path().startswith("test/") or c.path().startswith("bench/"):
-        return [c.deny(tests, "%s tests the GPU compiler in harness code; use STRINGZILLA_ARCH_CUDA_ or STRINGZILLA_ARCH_ROCM_:" % c.path())]
-    return [c.deny(tests, "%s tests the GPU compiler; open with STRINGZILLA_ARCH_CUDA_ or STRINGZILLA_ARCH_ROCM_:" % c.path())]
+        return denials + [c.deny(tests, "%s tests the GPU compiler in harness code; use STRINGZILLA_ARCH_CUDA_ or STRINGZILLA_ARCH_ROCM_:" % c.path())]
+    return denials + [c.deny(tests, "%s tests the GPU compiler; open with STRINGZILLA_ARCH_CUDA_ or STRINGZILLA_ARCH_ROCM_:" % c.path())]
 
 check("vendor_tested_only_in_kernels", _vendor_tested_only_in_kernels,
       paths = ["c/stringzilla/*.h", "include/stringzilla/*.h", "include/stringzilla/*/*.h", "include/stringzilla/*.cuh",
                "include/stringzilla/*/*.cuh", "src/*.c", "src/*.h", "src/*.cu", "src/*.hip",
                "test/*.h", "test/*.hpp", "test/*.cpp", "test/*.cu", "test/*.cuh", "test/*.hip",
                "bench/*.h", "bench/*.hpp", "bench/*.cpp", "bench/*.cu", "bench/*.cuh", "bench/*.hip"],
-      exclude = ["c/stringzilla/types.h"], patterns = {"vendor": "__CUDACC__|__HIPCC__|__HIP__|__HIP_DEVICE_COMPILE__"})
+      exclude = ["c/stringzilla/types.h"], patterns = {"vendor": "__CUDACC__|__HIPCC__|__HIP__|__HIP_DEVICE_COMPILE__",
+                                                 "tower": r"^\s*#\s*include\s*\"stringzilla/([a-z0-9_]+/)?(cuda|rocm)\.cuh\""})
 example(rejects = "vendor_tested_only_in_kernels", path = "include/stringzilla/probe/cuda.cuh", text = source_file("include/stringzilla/probe/cuda.cuh", r"""#if STRINGZILLA_ARCH_CUDA_
 #if defined(__HIP__)
 void probe(void) { hipFree(0); }
@@ -431,6 +438,8 @@ void probe(void) { hipFree(0); }
 example(rejects = "vendor_tested_only_in_kernels", path = "include/stringzilla/probe/simt.cuh", text = source_file("include/stringzilla/probe/simt.cuh", r"""#if defined(__HIP__)
 void probe(void) { __builtin_amdgcn_s_barrier(); }
 #endif
+"""))
+example(rejects = "vendor_tested_only_in_kernels", path = "include/stringzilla/probe/simt.cuh", text = source_file("include/stringzilla/probe/simt.cuh", r"""#include "stringzilla/probe/rocm.cuh"
 """))
 example(accepts = "vendor_tested_only_in_kernels", path = "include/stringzilla/probe/blackwell.cuh", text = source_file("include/stringzilla/probe/blackwell.cuh", r"""#if STRINGZILLA_ARCH_CUDA_
 #if STRINGZILLA_ARCH_CUDA_BLACKWELL_
