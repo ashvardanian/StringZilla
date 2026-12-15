@@ -479,7 +479,6 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_engine_init_scoped_rocm_(
     sz_subdocuments_engine_t *engine, sz_strings_view_t const *paths, sz_subdocuments_format_t format,
     sz_subdocuments_options_t options, sz_size_t *malformed_index,
     sz_subdocuments_entry_points_rocm_t const *entry_points, sz_allocator_t *allocator, sz_stream_t stream) {
-    hipPointerAttribute_t attributes;
     sz_allocator_t unified;
     sz_status_t status;
     if (!sz_device_multiprocessors_rocm_()) return sz_missing_gpu_k;
@@ -497,9 +496,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_engine_init_scoped_rocm_(
     }
     // Every call reads the engine on the host too, which would pull a managed engine's pages off
     // the device for the next kernel to fault back; read-mostly pages keep a copy on each side.
-    if (hipPointerGetAttributes(&attributes, engine->memory) == hipSuccess && attributes.type == hipMemoryTypeManaged)
-        sz_unused_(hipMemAdvise((void *)engine->names_steps, engine->memory_bytes - sz_subdocuments_page_bytes_k,
-                                hipMemAdviseSetReadMostly, attributes.device));
+    sz_read_mostly_rocm_(engine->names_steps, engine->memory_bytes - sz_engine_page_bytes_k);
     return sz_success_k;
 }
 

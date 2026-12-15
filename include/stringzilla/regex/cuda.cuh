@@ -1259,6 +1259,8 @@ STRINGZILLA_INLINE sz_status_t sz_regex_engine_init_scoped_cuda_(sz_regex_engine
         sz_regex_engine_free_(engine, stream);
         return sz_device_memory_mismatch_k;
     }
+    // The host reads the tables every call, so read-mostly pages keep a copy on each side.
+    sz_read_mostly_cuda_(sz_engine_page_start_(engine->memory), engine->memory_bytes - sz_engine_page_bytes_k);
     status = sz_regex_arena_reserve_cuda_(engine, stream);
     if (status != sz_success_k) sz_regex_engine_free_(engine, stream);
     return status;

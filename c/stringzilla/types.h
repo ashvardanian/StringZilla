@@ -3934,6 +3934,17 @@ STRINGZILLA_CONSTEXPR sz_size_t sz_size_divide_round_up(sz_size_t x, sz_size_t d
     return (x + divisor - 1) / divisor;
 }
 
+/** Bytes an engine block the host reads every call is aligned and padded to, so no page of its
+ *  tables also holds a buffer a device writes. */
+enum { sz_engine_page_bytes_k = 1 << 16 };
+
+/** The first @c sz_engine_page_bytes_k boundary at or past @p block, where an engine block padded
+ *  to whole pages plus one lays out its tables. */
+STRINGZILLA_INLINE sz_u8_t *sz_engine_page_start_(void *block) {
+    return (sz_u8_t *)block +
+           (sz_engine_page_bytes_k - (sz_size_t)block % sz_engine_page_bytes_k) % sz_engine_page_bytes_k;
+}
+
 /** Adds @p a and @p b, saturating at @c STRINGZILLA_SIZE_MAX, so a chain of sizes that would wrap
  *  ends at the maximum instead. */
 STRINGZILLA_CONSTEXPR sz_size_t sz_size_saturating_add(sz_size_t a, sz_size_t b) {

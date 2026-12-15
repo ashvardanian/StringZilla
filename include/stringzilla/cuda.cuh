@@ -347,6 +347,18 @@ STRINGZILLA_INLINE void sz_prefetch_cuda_(void const *pointer, sz_size_t bytes, 
     sz_unused_(cudaMemPrefetchAsync(pointer, bytes, where, 0, (cudaStream_t)stream));
 }
 
+/** Marks the page-aligned range at managed @p pointer read-mostly on the device that owns it, so
+ *  tables the host reads every call keep a copy on each side rather than migrating per call.
+ *  Memory the driver does not manage is left as it is. */
+STRINGZILLA_INLINE void sz_read_mostly_cuda_(void const *pointer, sz_size_t bytes) {
+    cudaPointerAttributes attributes;
+    cudaMemLocation where;
+    if (cudaPointerGetAttributes(&attributes, pointer) != cudaSuccess || attributes.type != cudaMemoryTypeManaged)
+        return;
+    where.type = cudaMemLocationTypeDevice, where.id = attributes.device;
+    sz_unused_(cudaMemAdvise(pointer, bytes, cudaMemAdviseSetReadMostly, where));
+}
+
 #pragma endregion Launches
 
 #pragma region Devices

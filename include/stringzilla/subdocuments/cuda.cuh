@@ -521,7 +521,6 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_engine_init_scoped_cuda_(
     sz_subdocuments_engine_t *engine, sz_strings_view_t const *paths, sz_subdocuments_format_t format,
     sz_subdocuments_options_t options, sz_size_t *malformed_index,
     sz_subdocuments_entry_points_cuda_t const *entry_points, sz_allocator_t *allocator, sz_stream_t stream) {
-    cudaPointerAttributes attributes;
     sz_allocator_t unified;
     sz_status_t status;
     if (!sz_device_multiprocessors_cuda_()) return sz_missing_gpu_k;
@@ -539,13 +538,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_engine_init_scoped_cuda_(
     }
     // Every call reads the engine on the host too, which would pull a managed engine's pages off
     // the device for the next kernel to fault back; read-mostly pages keep a copy on each side.
-    if (cudaPointerGetAttributes(&attributes, engine->memory) == cudaSuccess &&
-        attributes.type == cudaMemoryTypeManaged) {
-        cudaMemLocation where;
-        where.type = cudaMemLocationTypeDevice, where.id = attributes.device;
-        sz_unused_(cudaMemAdvise((void *)engine->names_steps, engine->memory_bytes - sz_subdocuments_page_bytes_k,
-                                 cudaMemAdviseSetReadMostly, where));
-    }
+    sz_read_mostly_cuda_(engine->names_steps, engine->memory_bytes - sz_engine_page_bytes_k);
     return sz_success_k;
 }
 

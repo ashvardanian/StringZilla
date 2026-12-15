@@ -294,6 +294,15 @@ STRINGZILLA_INLINE void sz_prefetch_rocm_(void const *pointer, sz_size_t bytes, 
     sz_unused_(hipMemPrefetchAsync(pointer, bytes, device, (hipStream_t)stream));
 }
 
+/** Marks the page-aligned range at managed @p pointer read-mostly on the device that owns it, so
+ *  tables the host reads every call keep a copy on each side rather than migrating per call.
+ *  Memory the driver does not manage is left as it is. */
+STRINGZILLA_INLINE void sz_read_mostly_rocm_(void const *pointer, sz_size_t bytes) {
+    hipPointerAttribute_t attributes;
+    if (hipPointerGetAttributes(&attributes, pointer) != hipSuccess || attributes.type != hipMemoryTypeManaged) return;
+    sz_unused_(hipMemAdvise(pointer, bytes, hipMemAdviseSetReadMostly, attributes.device));
+}
+
 #pragma endregion Launches
 
 #pragma region Devices

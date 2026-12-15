@@ -3307,7 +3307,8 @@ STRINGZILLA_INLINE sz_bool_t sz_regex_prefixes_derive_(sz_regex_engine_t const *
 /** Publishes both automata into the engine's one block: the start pass's records when it runs on
  *  positions, forward rows unless a PikeVM replaces them, reverse rows when it does not, forward
  *  patterns, codepoint classes, the forward NFA with its lookarounds and every pattern's entry and
- *  groups, the byte-to-class map, then the group names. */
+ *  groups, the byte-to-class map, then the group names, over whole pages of
+ *  @c sz_engine_page_bytes_k from the block's first page boundary on. */
 STRINGZILLA_INLINE sz_status_t sz_regex_builder_publish_(sz_regex_builder_t *builder, sz_regex_engine_t *engine) {
     sz_allocator_t *const allocator = builder->allocator;
     sz_size_t const unit_columns = builder->classes_count + 1, words = builder->words;
@@ -3322,6 +3323,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_builder_publish_(sz_regex_builder_t *bui
     sz_size_t const lookarounds_count = builder->lookarounds_count;
     sz_size_t forward_accepting = 0, reverse_accepting = 0, total;
     sz_regex_lookaround_t *lookarounds;
+    sz_u8_t *memory;
     sz_u64_t *program;
     sz_u32_t *forward_rows, *reverse_rows, *forward_patterns, *ascii, *patterns_starts, *patterns_groups, *groups_ends;
     sz_regex_nfa_state_t *states;
@@ -3345,8 +3347,10 @@ STRINGZILLA_INLINE sz_status_t sz_regex_builder_publish_(sz_regex_builder_t *bui
             nfa_states * sizeof(sz_regex_nfa_state_t) + nfa_links * sizeof(sz_regex_nfa_link_t) +
             lookarounds_count * sizeof(sz_regex_lookaround_t) +
             (2 * patterns_count + groups_count + 2) * sizeof(sz_u32_t) + 256 + builder->groups_names_count;
-    program = (sz_u64_t *)allocator->allocate(total, allocator->handle, builder->stream);
-    if (!program) return sz_bad_alloc_k;
+    total = sz_size_divide_round_up(total + sz_engine_page_bytes_k, sz_engine_page_bytes_k) * sz_engine_page_bytes_k;
+    memory = (sz_u8_t *)allocator->allocate(total, allocator->handle, builder->stream);
+    if (!memory) return sz_bad_alloc_k;
+    program = (sz_u64_t *)sz_engine_page_start_(memory);
     escapes = (sz_byteset_t *)(program + program_words);
     bodies = (sz_regex_body_t *)(escapes + builder->forward_dfa.states_count);
     prefixes = (sz_regex_prefixes_t *)(bodies + lookarounds_count);
@@ -3439,7 +3443,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_builder_publish_(sz_regex_builder_t *bui
     engine->positions_initial = words ? engine->positions_all + words : STRINGZILLA_NULL;
     engine->positions_ascii = words ? ascii : STRINGZILLA_NULL;
     engine->positions_ranges = words ? ascii + ascii_count : STRINGZILLA_NULL;
-    engine->memory = program, engine->memory_bytes = total;
+    engine->memory = memory, engine->memory_bytes = total;
     engine->prefixes = forward_cells && builder->case_sensitivity == sz_cased_k &&
                                sz_regex_prefixes_derive_(engine, prefixes)
                            ? prefixes
