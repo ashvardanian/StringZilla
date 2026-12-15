@@ -746,6 +746,7 @@ STRINGZILLA_API sz_status_t sz_subdocuments_engine_init_metal(
 STRINGZILLA_API sz_status_t sz_subdocuments_contains_metal(sz_subdocuments_engine_t *engine,
                                                            sz_strings_view_t const *documents, sz_u1x8_t *contained,
                                                            sz_size_t *malformed_index, sz_stream_t stream) {
+    if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     sz_metal_context_t *context;
     sz_metal_bound_t bound;
     if (!engine->steps_count) return sz_missing_kernel_k;
@@ -764,6 +765,7 @@ STRINGZILLA_API sz_status_t sz_subdocuments_counts_metal(sz_subdocuments_engine_
                                                          sz_strings_view_t const *documents, sz_size_t *counts,
                                                          sz_size_t counts_stride, sz_size_t *malformed_index,
                                                          sz_stream_t stream) {
+    if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     if (!engine->steps_count) return sz_missing_kernel_k;
     sz_size_t counts_stride_entries;
     sz_status_t const strided = sz_stride_entries_(counts_stride, sizeof(sz_size_t), 1, &counts_stride_entries);
@@ -778,6 +780,7 @@ STRINGZILLA_API sz_status_t sz_subdocuments_find_metal(sz_subdocuments_engine_t 
                                                        sz_strings_view_t const *documents, sz_match_t *matches,
                                                        sz_size_t matches_capacity, sz_size_t *matches_offsets,
                                                        sz_size_t *malformed_index, sz_stream_t stream) {
+    if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     if (!engine->steps_count) return sz_missing_kernel_k;
     if (documents->layout == sz_strings_accessor_k) return sz_device_memory_mismatch_k;
     if (!documents->count) {

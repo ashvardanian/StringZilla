@@ -1393,6 +1393,7 @@ STRINGZILLA_API sz_status_t sz_regex_engine_init_metal(sz_regex_engine_t *engine
 
 STRINGZILLA_API sz_status_t sz_regex_contains_metal(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
                                                     sz_u1x8_t *contained, sz_stream_t stream) {
+    if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     sz_metal_bound_t buffers[sz_regex_buffers_metal_k] = {{STRINGZILLA_NULL, 0}};
     sz_size_t const bytes = sz_size_divide_round_up(haystacks->count, 8);
     sz_regex_arguments_metal_t arguments;
@@ -1427,6 +1428,7 @@ STRINGZILLA_API sz_status_t sz_regex_contains_metal(sz_regex_engine_t *engine, s
 
 STRINGZILLA_API sz_status_t sz_regex_counts_metal(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
                                                   sz_size_t *counts, sz_size_t counts_stride, sz_stream_t stream) {
+    if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     sz_metal_bound_t buffers[sz_regex_buffers_metal_k] = {{STRINGZILLA_NULL, 0}};
     sz_regex_arguments_metal_t arguments;
     sz_metal_call_t call;
@@ -1462,6 +1464,7 @@ STRINGZILLA_API sz_status_t sz_regex_counts_metal(sz_regex_engine_t *engine, sz_
 STRINGZILLA_API sz_status_t sz_regex_find_metal(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
                                                 sz_match_t *matches, sz_size_t matches_capacity,
                                                 sz_size_t *matches_offsets, sz_stream_t stream) {
+    if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     sz_metal_bound_t buffers[sz_regex_buffers_metal_k] = {{STRINGZILLA_NULL, 0}};
     sz_regex_arguments_metal_t arguments;
     sz_metal_call_t call;
@@ -1489,6 +1492,7 @@ STRINGZILLA_API sz_status_t sz_regex_find_metal(sz_regex_engine_t *engine, sz_st
 STRINGZILLA_API sz_status_t sz_regex_replace_metal(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
                                                    sz_strings_view_t const *replacements, sz_ptr_t target,
                                                    sz_size_t target_capacity, sz_size_t *offsets, sz_stream_t stream) {
+    if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     sz_metal_bound_t buffers[sz_regex_buffers_metal_k] = {{STRINGZILLA_NULL, 0}};
     sz_regex_arguments_metal_t arguments;
     sz_metal_call_t call;
@@ -1522,6 +1526,7 @@ STRINGZILLA_API sz_status_t sz_regex_extract_metal(sz_regex_engine_t *engine, sz
                                                    sz_size_t pattern_index, sz_match_t *groups,
                                                    sz_size_t groups_capacity, sz_size_t *groups_offsets,
                                                    sz_stream_t stream) {
+    if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     sz_metal_bound_t buffers[sz_regex_buffers_metal_k] = {{STRINGZILLA_NULL, 0}};
     sz_regex_arguments_metal_t arguments;
     sz_metal_call_t call;

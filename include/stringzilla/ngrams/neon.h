@@ -324,7 +324,8 @@ STRINGZILLA_INLINE void sz_ngrams_round_neon_(sz_ngrams_engine_t *engine, sz_str
 STRINGZILLA_API sz_status_t sz_ngrams_overlaps_neon(sz_ngrams_engine_t *engine, sz_strings_view_t const *candidates,
                                                     sz_f32_t radius, sz_f32_t *shares, sz_size_t shares_query_stride,
                                                     sz_size_t shares_candidate_stride, sz_stream_t stream) {
-    sz_assert_(stream == STRINGZILLA_NULL);
+    if (stream) return sz_device_memory_mismatch_k;
+    if (engine->capability != sz_cap_neon_k) return sz_device_code_mismatch_k;
     sz_ngrams_round_t round;
     sz_size_t longest_candidate = 0;
     sz_status_t const prepared = sz_ngrams_overlaps_round_(
@@ -398,8 +399,8 @@ STRINGZILLA_API sz_status_t sz_ngrams_sketch_neon(sz_cptr_t text, sz_size_t leng
 STRINGZILLA_API sz_status_t sz_ngrams_sketches_neon(sz_ngrams_engine_t *engine, sz_strings_view_t const *texts,
                                                     sz_size_t slots, sz_u8_t *sketches, sz_size_t sketches_stride,
                                                     sz_stream_t stream) {
-    sz_assert_(stream == STRINGZILLA_NULL);
-    sz_unused_(stream);
+    if (stream) return sz_device_memory_mismatch_k;
+    if (engine->capability != sz_cap_neon_k) return sz_device_code_mismatch_k;
     sz_u32_t *ranks;
     sz_status_t const prepared = sz_ngrams_sketches_scratch_(engine, slots, sketches_stride, &ranks);
     if (prepared != sz_success_k) return prepared;

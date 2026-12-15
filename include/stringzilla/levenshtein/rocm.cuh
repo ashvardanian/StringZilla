@@ -1307,6 +1307,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_distances_rocm(sz_levenshtein_engine_
                                                           sz_size_t const *symbol_counts, sz_size_t const *order,
                                                           sz_size_t bound, sz_size_t *distances,
                                                           sz_size_t distances_stride, sz_stream_t stream) {
+    if (engine->capability != sz_cap_rocm_k) return sz_device_code_mismatch_k;
     sz_unused_(symbol_counts), sz_unused_(order);
     return sz_levenshtein_distances_scoped_rocm_(engine, candidates, distances, distances_stride, bound,
                                                  &sz_levenshtein_entry_points_rocm_, stream);

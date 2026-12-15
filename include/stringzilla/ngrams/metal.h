@@ -195,6 +195,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_metal(sz_ngrams_engine_t *engi
 STRINGZILLA_API sz_status_t sz_ngrams_overlaps_metal(sz_ngrams_engine_t *engine, sz_strings_view_t const *candidates,
                                                      sz_f32_t radius, sz_f32_t *shares, sz_size_t shares_query_stride,
                                                      sz_size_t shares_candidate_stride, sz_stream_t stream) {
+    if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     sz_size_t query_stride_entries, candidate_stride_entries;
     sz_status_t status = sz_ngrams_engine_strides_(engine, candidates->count, shares_query_stride,
                                                    shares_candidate_stride, &query_stride_entries,
@@ -250,6 +251,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_overlaps_metal(sz_ngrams_engine_t *engine,
 STRINGZILLA_API sz_status_t sz_ngrams_sketches_metal(sz_ngrams_engine_t *engine, sz_strings_view_t const *texts,
                                                      sz_size_t slots, sz_u8_t *sketches, sz_size_t sketches_stride,
                                                      sz_stream_t stream) {
+    if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     sz_status_t status = sz_ngrams_sketch_dimensions_(engine->widths, engine->widths_count, slots);
     if (status != sz_success_k) return status;
     if (sketches_stride < slots) return sz_unexpected_dimensions_k;

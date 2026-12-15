@@ -3776,7 +3776,8 @@ inline void check_levenshtein_equivalence_(split_mix_generator_t &generator, lev
         check_levenshtein_case_(backend, queries, candidates);
     }
 
-    // The engine is the candidate's, and serial scores the same batch.
+    // Each tier scores the same batch with the engine it built itself.
+    levenshtein_backend_t const serial {"serial", sz_levenshtein_engine_init_serial, sz_levenshtein_distances_serial};
     std::vector<sz_size_t> from_reference, from_candidate;
     auto const check_against_serial = [&](std::vector<std::string> const &queries,
                                           std::vector<std::string> const &candidates) {
@@ -3786,17 +3787,17 @@ inline void check_levenshtein_equivalence_(split_mix_generator_t &generator, lev
         for (sz_levenshtein_symbol_t const symbol : {sz_levenshtein_bytes_k, sz_levenshtein_runes_k}) {
             handle_checked_heap_t heap;
             levenshtein_prepared_t prepared = levenshtein_prepare_(backend, heap, query_strings, symbol);
+            levenshtein_prepared_t reference = levenshtein_prepare_(serial, heap, query_strings, symbol);
             from_reference.assign(cells, STRINGZILLA_SIZE_MAX), from_candidate.assign(cells, STRINGZILLA_SIZE_MAX);
-            expect_equal(sz_levenshtein_distances_serial(&prepared.raw, &candidate_strings, nullptr, nullptr,
-                                                         STRINGZILLA_SIZE_MAX, from_reference.data(),
-                                                         candidates.size() * sizeof(sz_size_t), nullptr),
+            expect_equal(serial.distances(&reference.raw, &candidate_strings, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
+                                          from_reference.data(), candidates.size() * sizeof(sz_size_t), nullptr),
                          sz_success_k);
             if (backend.distances(&prepared.raw, &candidate_strings, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
                                   from_candidate.data(), candidates.size() * sizeof(sz_size_t),
                                   nullptr) != sz_success_k)
                 fail_backend_(backend.name, "a batch serial accepted was refused");
             if (from_reference != from_candidate) fail_backend_(backend.name, "distances disagreed with serial");
-            prepared = {};
+            prepared = {}, reference = {};
             expect_equal(heap.live_allocations, 0);
         }
     };
@@ -5488,6 +5489,25 @@ inline void check_regex_unit_(regex_tier_t const &tier, regex_rewriting_t const 
             tier, rewriting.extract, {"(?P<k>K)(\\w)"}, 0,
             {"\xE2\x84\xAA" "a", "ka", "x"}, // "\xAAa" would be one escape
             cases_t {{0, 0, 0, 4}, {0, 1, 0, 3}, {0, 2, 3, 1}, {1, 0, 0, 2}, {1, 1, 0, 1}, {1, 2, 1, 1}}, uncased);
+    }
+
+    // A CPU tier refuses any stream, and the serial tier an engine another tier built.
+    {
+        handle_checked_heap_t heap;
+        std::vector<std::string> const patterns {"ab"}, haystacks {"abab"};
+        std::vector<sz_string_view_t> pattern_views, haystack_views;
+        sz_strings_view_t const pattern_strings = strings_over_(patterns, pattern_views);
+        sz_strings_view_t const haystack_strings = strings_over_(haystacks, haystack_views);
+        sz_regex_engine_t engine;
+        expect_equal(tier.init(&engine, &pattern_strings, sz_cased_k, nullptr, &heap.allocator, nullptr),
+                     sz_success_k);
+        sz_size_t count = 0;
+        expect_equal(tier.counts(&engine, &haystack_strings, &count, sizeof(count), &count),
+                     sz_device_memory_mismatch_k);
+        expect_equal(regex_serial_.counts(&engine, &haystack_strings, &count, sizeof(count), nullptr),
+                     engine.capability == sz_cap_serial_k ? sz_success_k : sz_device_code_mismatch_k);
+        sz_regex_engine_free(&engine, nullptr);
+        expect_equal(heap.live_allocations, 0);
     }
 }
 

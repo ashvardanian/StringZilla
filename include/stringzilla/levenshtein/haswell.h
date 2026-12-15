@@ -610,9 +610,8 @@ STRINGZILLA_API sz_status_t sz_levenshtein_distances_haswell(sz_levenshtein_engi
                                                              sz_size_t const *symbol_counts, sz_size_t const *order,
                                                              sz_size_t bound, sz_size_t *distances,
                                                              sz_size_t distances_stride, sz_stream_t stream) {
-    sz_assert_(stream == STRINGZILLA_NULL);
-    sz_assert_((engine->capability & sz_cap_cpus_k) != 0 &&
-               "A host tier never scores a device-prepared engine, whose head only its GPU tier reads");
+    if (stream) return sz_device_memory_mismatch_k;
+    if (engine->capability != sz_cap_haswell_k) return sz_device_code_mismatch_k;
     enum { registers_k = sz_levenshtein_u64x4_registers_per_position_haswell_k };
     sz_size_t distances_stride_entries;
     sz_status_t const strided = sz_stride_entries_(distances_stride, sizeof(sz_size_t), candidates->count,

@@ -216,6 +216,7 @@ STRINGZILLA_API sz_status_t sz_subdocuments_engine_init_hopper(
 STRINGZILLA_API sz_status_t sz_subdocuments_contains_hopper(sz_subdocuments_engine_t *engine,
                                                             sz_strings_view_t const *documents, sz_u1x8_t *contained,
                                                             sz_size_t *malformed_index, sz_stream_t stream) {
+    if (engine->capability != sz_cap_hopper_k) return sz_device_code_mismatch_k;
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
@@ -229,6 +230,7 @@ STRINGZILLA_API sz_status_t sz_subdocuments_counts_hopper(sz_subdocuments_engine
                                                           sz_strings_view_t const *documents, sz_size_t *counts,
                                                           sz_size_t counts_stride, sz_size_t *malformed_index,
                                                           sz_stream_t stream) {
+    if (engine->capability != sz_cap_hopper_k) return sz_device_code_mismatch_k;
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
@@ -242,6 +244,7 @@ STRINGZILLA_API sz_status_t sz_subdocuments_find_hopper(sz_subdocuments_engine_t
                                                         sz_strings_view_t const *documents, sz_match_t *matches,
                                                         sz_size_t matches_capacity, sz_size_t *matches_offsets,
                                                         sz_size_t *malformed_index, sz_stream_t stream) {
+    if (engine->capability != sz_cap_hopper_k) return sz_device_code_mismatch_k;
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;

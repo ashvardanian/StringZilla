@@ -71,6 +71,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_ampere(sz_ngrams_engine_t *eng
 STRINGZILLA_API sz_status_t sz_ngrams_overlaps_ampere(sz_ngrams_engine_t *engine, sz_strings_view_t const *candidates,
                                                       sz_f32_t radius, sz_f32_t *shares, sz_size_t shares_query_stride,
                                                       sz_size_t shares_candidate_stride, sz_stream_t stream) {
+    if (engine->capability != sz_cap_ampere_k) return sz_device_code_mismatch_k;
     return sz_ngrams_overlaps_scoped_cuda_(engine, candidates, radius, shares, shares_query_stride,
                                            shares_candidate_stride, (void const *)sz_ngrams_overlaps_ampere_kernel_,
                                            stream);
@@ -79,6 +80,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_overlaps_ampere(sz_ngrams_engine_t *engine
 STRINGZILLA_API sz_status_t sz_ngrams_sketches_ampere(sz_ngrams_engine_t *engine, sz_strings_view_t const *texts,
                                                       sz_size_t slots, sz_u8_t *sketches, sz_size_t sketches_stride,
                                                       sz_stream_t stream) {
+    if (engine->capability != sz_cap_ampere_k) return sz_device_code_mismatch_k;
     return sz_ngrams_sketches_scoped_cuda_(engine, texts, slots, sketches, sketches_stride,
                                            (void const *)sz_ngrams_sketches_ampere_kernel_, stream);
 }

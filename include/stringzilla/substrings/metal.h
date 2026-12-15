@@ -430,6 +430,7 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_metal(
 STRINGZILLA_API sz_status_t sz_substrings_contains_metal(sz_substrings_engine_t *engine,
                                                          sz_strings_view_t const *haystacks, sz_u1x8_t *contained,
                                                          sz_stream_t stream) {
+    if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     sz_metal_bound_t buffers[sz_substrings_buffers_metal_k] = {{STRINGZILLA_NULL, 0}};
     sz_substrings_arguments_metal_t arguments;
     sz_metal_call_t call;
@@ -454,6 +455,7 @@ STRINGZILLA_API sz_status_t sz_substrings_contains_metal(sz_substrings_engine_t 
 STRINGZILLA_API sz_status_t sz_substrings_counts_metal(sz_substrings_engine_t *engine,
                                                        sz_strings_view_t const *haystacks, sz_size_t *counts,
                                                        sz_size_t counts_stride, sz_stream_t stream) {
+    if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     sz_metal_bound_t buffers[sz_substrings_buffers_metal_k] = {{STRINGZILLA_NULL, 0}};
     sz_substrings_arguments_metal_t arguments;
     sz_metal_call_t call;
@@ -481,6 +483,7 @@ STRINGZILLA_API sz_status_t sz_substrings_counts_metal(sz_substrings_engine_t *e
 STRINGZILLA_API sz_status_t sz_substrings_find_metal(sz_substrings_engine_t *engine, sz_strings_view_t const *haystacks,
                                                      sz_match_t *matches, sz_size_t matches_capacity,
                                                      sz_size_t *matches_offsets, sz_stream_t stream) {
+    if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     sz_metal_bound_t buffers[sz_substrings_buffers_metal_k] = {{STRINGZILLA_NULL, 0}};
     sz_substrings_arguments_metal_t arguments;
     sz_metal_bound_t bound;
@@ -518,6 +521,7 @@ STRINGZILLA_API sz_status_t sz_substrings_replace_metal(sz_substrings_engine_t *
                                                         sz_strings_view_t const *replacements, sz_ptr_t target,
                                                         sz_size_t target_capacity, sz_size_t *offsets,
                                                         sz_stream_t stream) {
+    if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     sz_metal_bound_t buffers[sz_substrings_buffers_metal_k] = {{STRINGZILLA_NULL, 0}};
     sz_size_t const boundaries = haystacks->count + 1;
     sz_substrings_arguments_metal_t arguments;
@@ -576,6 +580,7 @@ STRINGZILLA_API sz_status_t sz_substrings_bm25_scores_metal(sz_substrings_engine
                                                             sz_substrings_bm25_t const *parameters,
                                                             sz_f32_t const *needle_weights, sz_f32_t *scores,
                                                             sz_size_t scores_stride, sz_stream_t stream) {
+    if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     sz_metal_bound_t buffers[sz_substrings_buffers_metal_k] = {{STRINGZILLA_NULL, 0}};
     sz_substrings_arena_metal_t const arena = sz_substrings_arena_metal_(engine, haystacks->count);
     sz_substrings_arena_metal_t const full_arena = sz_substrings_arena_metal_(engine, engine->haystacks_budget);

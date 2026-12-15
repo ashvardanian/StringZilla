@@ -160,6 +160,7 @@ STRINGZILLA_API sz_status_t sz_regex_engine_init_icelake(sz_regex_engine_t *engi
 STRINGZILLA_API sz_status_t sz_regex_contains_icelake(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
                                                       sz_u1x8_t *contained, sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
+    if (engine->capability != sz_cap_icelake_k) return sz_device_code_mismatch_k;
     return sz_regex_contains_with_(engine, haystacks, contained, &sz_rfind_byteset_icelake_, &sz_find_byteset_icelake_,
                                    &sz_regex_find_prefixes_icelake_, &sz_regex_fill_looks_icelake_);
 }
@@ -167,6 +168,7 @@ STRINGZILLA_API sz_status_t sz_regex_contains_icelake(sz_regex_engine_t *engine,
 STRINGZILLA_API sz_status_t sz_regex_counts_icelake(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
                                                     sz_size_t *counts, sz_size_t counts_stride, sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
+    if (engine->capability != sz_cap_icelake_k) return sz_device_code_mismatch_k;
     return sz_regex_counts_with_(engine, haystacks, counts, counts_stride, &sz_rfind_byteset_icelake_,
                                  &sz_find_byteset_icelake_, &sz_regex_find_prefixes_icelake_,
                                  &sz_regex_fill_looks_icelake_);
@@ -176,6 +178,7 @@ STRINGZILLA_API sz_status_t sz_regex_find_icelake(sz_regex_engine_t *engine, sz_
                                                   sz_match_t *matches, sz_size_t matches_capacity,
                                                   sz_size_t *matches_offsets, sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
+    if (engine->capability != sz_cap_icelake_k) return sz_device_code_mismatch_k;
     return sz_regex_find_with_(engine, haystacks, matches, matches_capacity, matches_offsets,
                                &sz_rfind_byteset_icelake_, &sz_find_byteset_icelake_, &sz_regex_find_prefixes_icelake_,
                                &sz_regex_fill_looks_icelake_);
@@ -186,6 +189,7 @@ STRINGZILLA_API sz_status_t sz_regex_replace_icelake(sz_regex_engine_t *engine, 
                                                      sz_size_t target_capacity, sz_size_t *offsets,
                                                      sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
+    if (engine->capability != sz_cap_icelake_k) return sz_device_code_mismatch_k;
     return sz_regex_replace_with_(engine, haystacks, replacements, target, target_capacity, offsets,
                                   &sz_rfind_byteset_icelake_, &sz_find_byteset_icelake_,
                                   &sz_regex_find_prefixes_icelake_, &sz_regex_fill_looks_icelake_);
@@ -196,6 +200,7 @@ STRINGZILLA_API sz_status_t sz_regex_extract_icelake(sz_regex_engine_t *engine, 
                                                      sz_size_t groups_capacity, sz_size_t *groups_offsets,
                                                      sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
+    if (engine->capability != sz_cap_icelake_k) return sz_device_code_mismatch_k;
     return sz_regex_extract_with_(engine, haystacks, pattern_index, groups, groups_capacity, groups_offsets,
                                   &sz_rfind_byteset_icelake_, &sz_find_byteset_icelake_,
                                   &sz_regex_find_prefixes_icelake_, &sz_regex_fill_looks_icelake_);

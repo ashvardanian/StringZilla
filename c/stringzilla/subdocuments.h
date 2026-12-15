@@ -117,6 +117,7 @@ STRINGZILLA_API void sz_subdocuments_engine_free(sz_subdocuments_engine_t *engin
  *  - @c sz_invalid_syntax_k A malformed document, as @ref sz_subdocuments_counts defines it,
  *    leaving @p contained unspecified.
  *  - @c sz_missing_kernel_k An empty engine.
+ *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  */
 STRINGZILLA_API sz_status_t sz_subdocuments_contains(sz_subdocuments_engine_t *engine,
                                                      sz_strings_view_t const *documents, sz_u1x8_t *contained,
@@ -146,6 +147,7 @@ STRINGZILLA_API sz_status_t sz_subdocuments_contains(sz_subdocuments_engine_t *e
  *  @par Statuses:
  *  - @c sz_unexpected_dimensions_k @p counts_stride is zero or not a whole number of entries.
  *  - @c sz_missing_kernel_k An empty engine.
+ *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_invalid_syntax_k A malformed document.
  */
 STRINGZILLA_API sz_status_t sz_subdocuments_counts(sz_subdocuments_engine_t *engine, sz_strings_view_t const *documents,
@@ -176,6 +178,7 @@ STRINGZILLA_API sz_status_t sz_subdocuments_counts(sz_subdocuments_engine_t *eng
  *  - @c sz_invalid_syntax_k A malformed document, as @ref sz_subdocuments_counts defines it,
  *    leaving the outputs unspecified.
  *  - @c sz_missing_kernel_k An empty engine.
+ *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  */
 STRINGZILLA_API sz_status_t sz_subdocuments_find(sz_subdocuments_engine_t *engine, sz_strings_view_t const *documents,
                                                  sz_match_t *matches, sz_size_t matches_capacity,

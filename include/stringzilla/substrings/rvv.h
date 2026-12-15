@@ -86,14 +86,16 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_rvv(
 STRINGZILLA_API sz_status_t sz_substrings_contains_rvv(sz_substrings_engine_t *engine,
                                                        sz_strings_view_t const *haystacks, sz_u1x8_t *contained,
                                                        sz_stream_t stream) {
-    sz_assert_(stream == STRINGZILLA_NULL);
+    if (stream) return sz_device_memory_mismatch_k;
+    if (engine->capability != sz_cap_rvv_k) return sz_device_code_mismatch_k;
     sz_substrings_walks_t const walks = sz_substrings_walks_rvv_();
     return sz_substrings_contains_with_(engine, &walks, haystacks, contained);
 }
 
 STRINGZILLA_API sz_status_t sz_substrings_counts_rvv(sz_substrings_engine_t *engine, sz_strings_view_t const *haystacks,
                                                      sz_size_t *counts, sz_size_t counts_stride, sz_stream_t stream) {
-    sz_assert_(stream == STRINGZILLA_NULL);
+    if (stream) return sz_device_memory_mismatch_k;
+    if (engine->capability != sz_cap_rvv_k) return sz_device_code_mismatch_k;
     sz_substrings_walks_t const walks = sz_substrings_walks_rvv_();
     return sz_substrings_counts_with_(engine, &walks, haystacks, counts, counts_stride);
 }
@@ -101,7 +103,8 @@ STRINGZILLA_API sz_status_t sz_substrings_counts_rvv(sz_substrings_engine_t *eng
 STRINGZILLA_API sz_status_t sz_substrings_find_rvv(sz_substrings_engine_t *engine, sz_strings_view_t const *haystacks,
                                                    sz_match_t *matches, sz_size_t matches_capacity,
                                                    sz_size_t *matches_offsets, sz_stream_t stream) {
-    sz_assert_(stream == STRINGZILLA_NULL);
+    if (stream) return sz_device_memory_mismatch_k;
+    if (engine->capability != sz_cap_rvv_k) return sz_device_code_mismatch_k;
     sz_substrings_walks_t const walks = sz_substrings_walks_rvv_();
     return sz_substrings_find_with_(engine, &walks, haystacks, matches, matches_capacity, matches_offsets);
 }
@@ -111,7 +114,8 @@ STRINGZILLA_API sz_status_t sz_substrings_replace_rvv(sz_substrings_engine_t *en
                                                       sz_strings_view_t const *replacements, sz_ptr_t target,
                                                       sz_size_t target_capacity, sz_size_t *offsets,
                                                       sz_stream_t stream) {
-    sz_assert_(stream == STRINGZILLA_NULL);
+    if (stream) return sz_device_memory_mismatch_k;
+    if (engine->capability != sz_cap_rvv_k) return sz_device_code_mismatch_k;
     sz_substrings_walks_t const walks = sz_substrings_walks_rvv_();
     return sz_substrings_replace_with_(engine, &walks, haystacks, replacements, target, target_capacity, offsets);
 }
@@ -122,7 +126,8 @@ STRINGZILLA_API sz_status_t sz_substrings_bm25_scores_rvv(sz_substrings_engine_t
                                                           sz_substrings_bm25_t const *parameters,
                                                           sz_f32_t const *needle_weights, sz_f32_t *scores,
                                                           sz_size_t scores_stride, sz_stream_t stream) {
-    sz_assert_(stream == STRINGZILLA_NULL);
+    if (stream) return sz_device_memory_mismatch_k;
+    if (engine->capability != sz_cap_rvv_k) return sz_device_code_mismatch_k;
     sz_substrings_walks_t const walks = sz_substrings_walks_rvv_();
     return sz_substrings_bm25_scores_with_(engine, &walks, haystacks, document_lengths, parameters, needle_weights,
                                            scores, scores_stride);

@@ -139,6 +139,7 @@ STRINGZILLA_API void sz_ngrams_engine_free(sz_ngrams_engine_t *engine, sz_stream
  *  - @c sz_unexpected_dimensions_k Either stride is not a whole number of entries, or under the
  *    axis it spans.
  *  - @c sz_missing_kernel_k An empty engine.
+ *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k On a device, an engine, an output, an accessor, a tape or a
  *    stream the device of @p stream cannot use.
  */
@@ -168,6 +169,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_overlaps(sz_ngrams_engine_t *engine, sz_st
  *  @par Statuses:
  *  - @c sz_unexpected_dimensions_k No slots, too many, or a stride under them.
  *  - @c sz_missing_kernel_k An empty engine.
+ *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k On a device, an output, a tape or a stream the device of
  *    @p stream cannot use.
  */

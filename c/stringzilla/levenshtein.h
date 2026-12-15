@@ -106,6 +106,7 @@ STRINGZILLA_API void sz_levenshtein_engine_free(sz_levenshtein_engine_t *engine,
  *  - @c sz_unexpected_dimensions_k @p distances_stride is not a whole number of entries, or under
  *    the candidates' bytes.
  *  - @c sz_missing_kernel_k An empty engine.
+ *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k On a device, an engine, an output, an accessor, a tape or a
  *    stream the device of @p stream cannot use.
  */

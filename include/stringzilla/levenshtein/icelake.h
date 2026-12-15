@@ -754,9 +754,8 @@ STRINGZILLA_API sz_status_t sz_levenshtein_distances_icelake(sz_levenshtein_engi
                                                              sz_size_t const *symbol_counts, sz_size_t const *order,
                                                              sz_size_t bound, sz_size_t *distances,
                                                              sz_size_t distances_stride, sz_stream_t stream) {
-    sz_assert_(stream == STRINGZILLA_NULL);
-    sz_assert_((engine->capability & sz_cap_cpus_k) != 0 &&
-               "A host tier never scores a device-prepared engine, whose head only its GPU tier reads");
+    if (stream) return sz_device_memory_mismatch_k;
+    if (engine->capability != sz_cap_icelake_k) return sz_device_code_mismatch_k;
     // The narrow lanes read one word of one class row, so a rune batch is Skylake's whole and not
     // one query at a time.
     if (engine->symbol != sz_levenshtein_bytes_k)

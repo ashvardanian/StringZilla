@@ -1542,6 +1542,7 @@ STRINGZILLA_API sz_status_t sz_regex_engine_init_rocm(sz_regex_engine_t *engine,
 
 STRINGZILLA_API sz_status_t sz_regex_contains_rocm(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
                                                    sz_u1x8_t *contained, sz_stream_t stream) {
+    if (engine->capability != sz_cap_rocm_k) return sz_device_code_mismatch_k;
     int caller = 0;
     sz_status_t status = sz_device_enter_rocm_(stream, &caller);
     if (status != sz_success_k) return status;
@@ -1552,6 +1553,7 @@ STRINGZILLA_API sz_status_t sz_regex_contains_rocm(sz_regex_engine_t *engine, sz
 
 STRINGZILLA_API sz_status_t sz_regex_counts_rocm(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
                                                  sz_size_t *counts, sz_size_t counts_stride, sz_stream_t stream) {
+    if (engine->capability != sz_cap_rocm_k) return sz_device_code_mismatch_k;
     int caller = 0;
     sz_status_t status = sz_device_enter_rocm_(stream, &caller);
     if (status != sz_success_k) return status;
@@ -1563,6 +1565,7 @@ STRINGZILLA_API sz_status_t sz_regex_counts_rocm(sz_regex_engine_t *engine, sz_s
 STRINGZILLA_API sz_status_t sz_regex_find_rocm(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
                                                sz_match_t *matches, sz_size_t matches_capacity,
                                                sz_size_t *matches_offsets, sz_stream_t stream) {
+    if (engine->capability != sz_cap_rocm_k) return sz_device_code_mismatch_k;
     int caller = 0;
     sz_status_t status = sz_device_enter_rocm_(stream, &caller);
     if (status != sz_success_k) return status;
@@ -1574,6 +1577,7 @@ STRINGZILLA_API sz_status_t sz_regex_find_rocm(sz_regex_engine_t *engine, sz_str
 STRINGZILLA_API sz_status_t sz_regex_replace_rocm(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
                                                   sz_strings_view_t const *replacements, sz_ptr_t target,
                                                   sz_size_t target_capacity, sz_size_t *offsets, sz_stream_t stream) {
+    if (engine->capability != sz_cap_rocm_k) return sz_device_code_mismatch_k;
     int caller = 0;
     sz_status_t status = sz_device_enter_rocm_(stream, &caller);
     if (status != sz_success_k) return status;
@@ -1586,6 +1590,7 @@ STRINGZILLA_API sz_status_t sz_regex_extract_rocm(sz_regex_engine_t *engine, sz_
                                                   sz_size_t pattern_index, sz_match_t *groups,
                                                   sz_size_t groups_capacity, sz_size_t *groups_offsets,
                                                   sz_stream_t stream) {
+    if (engine->capability != sz_cap_rocm_k) return sz_device_code_mismatch_k;
     int caller = 0;
     sz_status_t status = sz_device_enter_rocm_(stream, &caller);
     if (status != sz_success_k) return status;

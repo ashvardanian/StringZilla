@@ -66,6 +66,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_cdna3(sz_ngrams_engine_t *engi
 STRINGZILLA_API sz_status_t sz_ngrams_overlaps_cdna3(sz_ngrams_engine_t *engine, sz_strings_view_t const *candidates,
                                                      sz_f32_t radius, sz_f32_t *shares, sz_size_t shares_query_stride,
                                                      sz_size_t shares_candidate_stride, sz_stream_t stream) {
+    if (engine->capability != sz_cap_cdna3_k) return sz_device_code_mismatch_k;
     return sz_ngrams_overlaps_scoped_rocm_(engine, candidates, radius, shares, shares_query_stride,
                                            shares_candidate_stride, (void const *)sz_ngrams_overlaps_cdna3_kernel_,
                                            stream);
@@ -74,6 +75,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_overlaps_cdna3(sz_ngrams_engine_t *engine,
 STRINGZILLA_API sz_status_t sz_ngrams_sketches_cdna3(sz_ngrams_engine_t *engine, sz_strings_view_t const *texts,
                                                      sz_size_t slots, sz_u8_t *sketches, sz_size_t sketches_stride,
                                                      sz_stream_t stream) {
+    if (engine->capability != sz_cap_cdna3_k) return sz_device_code_mismatch_k;
     return sz_ngrams_sketches_scoped_rocm_(engine, texts, slots, sketches, sketches_stride,
                                            (void const *)sz_ngrams_sketches_cdna3_kernel_, stream);
 }

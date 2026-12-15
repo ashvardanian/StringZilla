@@ -133,6 +133,7 @@ STRINGZILLA_API void sz_regex_engine_free(sz_regex_engine_t *engine, sz_stream_t
  *
  *  @par Statuses:
  *  - @c sz_missing_kernel_k An empty engine.
+ *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k A @p stream the engine's capability cannot use.
  */
 STRINGZILLA_API sz_status_t sz_regex_contains(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
@@ -154,6 +155,7 @@ STRINGZILLA_API sz_status_t sz_regex_contains(sz_regex_engine_t *engine, sz_stri
  *  @par Statuses:
  *  - @c sz_unexpected_dimensions_k @p counts_stride is zero or not a whole number of entries.
  *  - @c sz_missing_kernel_k An empty engine.
+ *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k A @p stream the engine's capability cannot use.
  */
 STRINGZILLA_API sz_status_t sz_regex_counts(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
@@ -177,6 +179,7 @@ STRINGZILLA_API sz_status_t sz_regex_counts(sz_regex_engine_t *engine, sz_string
  *
  *  @par Statuses:
  *  - @c sz_missing_kernel_k An empty engine.
+ *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k A @p stream the engine's capability cannot use.
  */
 STRINGZILLA_API sz_status_t sz_regex_find(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
@@ -206,6 +209,7 @@ STRINGZILLA_API sz_status_t sz_regex_find(sz_regex_engine_t *engine, sz_strings_
  *  @par Statuses:
  *  - @c sz_unexpected_dimensions_k @p replacements lacks one entry per pattern.
  *  - @c sz_missing_kernel_k An empty engine.
+ *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k A @p stream the engine's capability cannot use.
  */
 STRINGZILLA_API sz_status_t sz_regex_replace(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
@@ -234,6 +238,7 @@ STRINGZILLA_API sz_status_t sz_regex_replace(sz_regex_engine_t *engine, sz_strin
  *  @par Statuses:
  *  - @c sz_unexpected_dimensions_k @p pattern_index is past the vocabulary.
  *  - @c sz_missing_kernel_k An empty engine.
+ *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k A @p stream the engine's capability cannot use.
  */
 STRINGZILLA_API sz_status_t sz_regex_extract(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,

@@ -100,7 +100,8 @@ STRINGZILLA_API sz_status_t sz_subdocuments_engine_init_powervsx(
 STRINGZILLA_API sz_status_t sz_subdocuments_contains_powervsx(sz_subdocuments_engine_t *engine,
                                                               sz_strings_view_t const *documents, sz_u1x8_t *contained,
                                                               sz_size_t *malformed_index, sz_stream_t stream) {
-    sz_unused_(stream);
+    if (stream) return sz_device_memory_mismatch_k;
+    if (engine->capability != sz_cap_powervsx_k) return sz_device_code_mismatch_k;
     return sz_subdocuments_contains_with_(engine, &sz_subdocuments_classify_powervsx_,
                                           &sz_subdocuments_classify_powervsx_, &sz_find_byte_powervsx_, documents,
                                           contained, malformed_index);
@@ -110,7 +111,8 @@ STRINGZILLA_API sz_status_t sz_subdocuments_counts_powervsx(sz_subdocuments_engi
                                                             sz_strings_view_t const *documents, sz_size_t *counts,
                                                             sz_size_t counts_stride, sz_size_t *malformed_index,
                                                             sz_stream_t stream) {
-    sz_unused_(stream);
+    if (stream) return sz_device_memory_mismatch_k;
+    if (engine->capability != sz_cap_powervsx_k) return sz_device_code_mismatch_k;
     return sz_subdocuments_counts_with_(engine, &sz_subdocuments_classify_powervsx_,
                                         &sz_subdocuments_classify_powervsx_, &sz_find_byte_powervsx_, documents, counts,
                                         counts_stride, malformed_index);
@@ -120,7 +122,8 @@ STRINGZILLA_API sz_status_t sz_subdocuments_find_powervsx(sz_subdocuments_engine
                                                           sz_strings_view_t const *documents, sz_match_t *matches,
                                                           sz_size_t matches_capacity, sz_size_t *matches_offsets,
                                                           sz_size_t *malformed_index, sz_stream_t stream) {
-    sz_unused_(stream);
+    if (stream) return sz_device_memory_mismatch_k;
+    if (engine->capability != sz_cap_powervsx_k) return sz_device_code_mismatch_k;
     return sz_subdocuments_find_with_(engine, &sz_subdocuments_classify_powervsx_, &sz_subdocuments_classify_powervsx_,
                                       &sz_find_byte_powervsx_, documents, matches, matches_capacity, matches_offsets,
                                       malformed_index);
