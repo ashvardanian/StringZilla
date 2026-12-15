@@ -149,14 +149,6 @@ def test_utf8_count_agrees_across_backends(backend_results, text):
     assert_backends_agree(results, oracle=len(text), format_inputs=lambda: repr(text))
 
 
-@pytest.mark.parametrize("text", UTF8_CODEPOINTS_BACKEND_DIFFERENTIAL_TEXTS)
-def test_utf8_codepoints_agree_across_backends(backend_results, text):
-    """utf8_codepoints agrees across every capability_sweep() backend on the same curated text as the
-    utf8_count sweep; a divergence is a kernel bug, not a binding bug."""
-    results = backend_results(lambda capabilities: list(sz.utf8_codepoints(text, capabilities=capabilities)))
-    assert_backends_agree(results, oracle=[ord(c) for c in text], format_inputs=lambda: repr(text))
-
-
 @pytest.mark.parametrize("raw", malformed_utf8_corpus())
 def test_utf8_count_agrees_across_backends_on_malformed_text(backend_results, raw):
     """utf8_count agrees across every capability_sweep() backend on the malformed-byte corpus and never
@@ -164,18 +156,6 @@ def test_utf8_count_agrees_across_backends_on_malformed_text(backend_results, ra
     results = backend_results(lambda capabilities: sz.utf8_count(raw, capabilities=capabilities))
     assert_backends_agree(results, format_inputs=lambda: raw.hex())
     assert 0 <= next(iter(results.values())) <= len(raw)
-
-
-@pytest.mark.parametrize("raw", malformed_utf8_corpus())
-def test_utf8_codepoints_agree_across_backends_on_malformed_text(backend_results, raw):
-    """utf8_codepoints agrees across every capability_sweep() backend on the malformed-byte corpus, never
-    crashes, and only emits valid, non-surrogate Unicode scalar values; a divergence is a kernel bug, not
-    a binding bug."""
-    results = backend_results(lambda capabilities: list(sz.utf8_codepoints(raw, capabilities=capabilities)))
-    assert_backends_agree(results, format_inputs=lambda: raw.hex())
-    for codepoint in next(iter(results.values())):
-        assert 0 <= codepoint <= 0x10FFFF
-        assert not (0xD800 <= codepoint <= 0xDFFF)
 
 
 def test_utf8_count_agrees_across_backends_on_random_text(backend_results, rng: Random):

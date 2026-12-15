@@ -4,10 +4,8 @@ separator/whitespace codepoint, a superset of the utf8_tokens whitespace splitte
 Mirrors the C++ test/utf8_tokens.cpp delimiter coverage.
 
 Covers: the delimiter-splitting iterator and its skip_empty flag, module function and String.utf8_split_delimiters
-method parity, adversarial-byte safety against malformed UTF-8, and cross-backend agreement on realistic,
-malformed, and lane-straddling inputs.
-Baselines: cross-backend self-consistency across every capability_sweep() backend; utf8_split_delimiters
-has no external oracle.
+method parity, and adversarial-byte safety against malformed UTF-8.
+Baselines: utf8_split_delimiters has no external oracle.
 
 Run:
     uv pip install numpy pyarrow pytest pytest-repeat
@@ -22,12 +20,6 @@ Date: June 26, 2026
 
 from random import Random
 
-import pytest
-from base import (
-    assert_backends_agree,
-    malformed_utf8_corpus,
-    vector_width_bracketing_strings,
-)
 from utf8_helpers import adversarial_utf8_inputs
 
 import stringzilla as sz
@@ -85,28 +77,3 @@ def test_utf8_delimiters_safety(rng: Random):
 
 
 # endregion Corner cases
-
-# region Backend differential
-
-DELIMITER_REALISTIC_TEXTS = [
-    "Hi, world",
-    "a.b,c",
-    "日本。語",
-    "a—b",
-    "abc123",
-]
-
-
-@pytest.mark.parametrize(
-    "text", DELIMITER_REALISTIC_TEXTS + list(malformed_utf8_corpus()) + vector_width_bracketing_strings()
-)
-def test_utf8_delimiters_agree_across_backends(backend_results, text):
-    """utf8_split_delimiters must split identically across every SIMD backend on realistic, malformed, and
-    lane-straddling inputs, compared as raw segment bytes so malformed UTF-8 sweeps without raising."""
-    results = backend_results(
-        lambda capabilities: [bytes(segment) for segment in sz.utf8_split_delimiters(text, capabilities=capabilities)]
-    )
-    assert_backends_agree(results, format_inputs=lambda: f"text={text!r}")
-
-
-# endregion Backend differential

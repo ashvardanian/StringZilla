@@ -155,7 +155,7 @@ static char const doc_NgramsEngine_overlaps[] =                                 
     "    a distance being the misses over the query's distinct N-grams, summed over every width.\n"  //
     "    A pair past it scores 0.0 at every width, and None or 1.0 keep every score exact.\n"        //
     "  stream (int, optional): A stream of the engine's device as an integer, or None for the\n"     //
-    "    default. A device engine joins it before returning; a host engine ignores it.\n"            //
+    "    default. A device engine joins it before returning; a host engine raises BufferError.\n"    //
     "Example:\n"                                                                                     //
     "  >>> engine = sz.NgramsEngine(sz.Strings(['abcdef']), [3])\n"                                  //
     "  >>> out = memoryview(bytearray(4)).cast('f', (1, 1, 1))\n"                                    //
@@ -214,7 +214,6 @@ static PyObject *NgramsEngine_overlaps(NgramsEngine *self, PyObject *const *args
         radius = (sz_f32_t)share;
     }
     if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
-    if (!(capability & sz_cap_gpus_k)) stream = NULL;
     if (sz_py_export_strings(candidates_object, "candidates", &candidates) != 0) return NULL;
 
     sz_size_t const extents[3] = {self->engine.count, candidates.count, self->engine.widths_count};
@@ -232,9 +231,10 @@ static PyObject *NgramsEngine_overlaps(NgramsEngine *self, PyObject *const *args
     sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
     sz_py_mutex_lock_(&self->mutex);
-    // Another thread may have rebuilt the engine since the arguments were bound to its shape.
-    if (self->engine.capability != capability || self->engine.count != extents[0] ||
-        self->engine.widths_count != extents[2])
+    // Another thread may have rebuilt the engine for another vendor or shape meanwhile.
+    if (stream && sz_py_vendor_(self->engine.capability) != sz_py_vendor_(capability))
+        status = sz_device_code_mismatch_k;
+    else if (self->engine.count != extents[0] || self->engine.widths_count != extents[2])
         status = sz_unexpected_dimensions_k;
     else {
         status = sz_ngrams_overlaps(&self->engine, &candidates, radius, (sz_f32_t *)out_view.buf, strides[0],
@@ -267,7 +267,7 @@ static char const doc_NgramsEngine_sketches[] =                                 
     "  out (buffer): Writable 2-D buffer of unsigned bytes, at least len(texts) rows, contiguous\n" //
     "    along its column axis; its column count is the number of slots, at least 1.\n"             //
     "  stream (int, optional): A stream of the engine's device as an integer, or None for the\n"    //
-    "    default. A device engine joins it before returning; a host engine ignores it.\n"           //
+    "    default. A device engine joins it before returning; a host engine raises BufferError.\n"   //
     "Example:\n"                                                                                    //
     "  >>> engine = sz.NgramsEngine(sz.Strings([]), [4])\n"                                         //
     "  >>> out = memoryview(bytearray(2 * 512)).cast('B', (2, 512))\n"                              //
@@ -315,7 +315,6 @@ static PyObject *NgramsEngine_sketches(NgramsEngine *self, PyObject *const *args
     sz_strings_view_t texts;
     sz_stream_t stream = NULL;
     if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
-    if (!(capability & sz_cap_gpus_k)) stream = NULL;
     if (sz_py_export_strings(texts_object, "texts", &texts) != 0) return NULL;
 
     sz_size_t const extents[2] = {texts.count, 1};
@@ -333,7 +332,9 @@ static PyObject *NgramsEngine_sketches(NgramsEngine *self, PyObject *const *args
     sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
     sz_py_mutex_lock_(&self->mutex);
-    if (self->engine.capability != capability) status = sz_unexpected_dimensions_k;
+    // Another thread may have rebuilt the engine for another vendor since this call began.
+    if (stream && sz_py_vendor_(self->engine.capability) != sz_py_vendor_(capability))
+        status = sz_device_code_mismatch_k;
     else {
         status = sz_ngrams_sketches(&self->engine, &texts, slots, (sz_u8_t *)out_view.buf, strides[0], stream);
         if (status == sz_success_k && (capability & sz_cap_gpus_k))

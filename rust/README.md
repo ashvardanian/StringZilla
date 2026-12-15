@@ -1065,7 +1065,7 @@ The capabilities name the vendor and the stream names the device: `Stream::defau
 
 Every verb only queues its round on the stream of the `Scope` it takes, which `Stream::scope` hands its body and joins once the body returns, even when it fails.
 The verb borrows the engine, its inputs and its outputs for the whole scope, so none of them can be read or dropped before the device is done with them, and an engine runs one verb per scope.
-A stream of another group than the engine's is refused with `Status::DeviceMemoryMismatch`.
+A stream of another group than the engine's is refused with `Status::DeviceCodeMismatch`.
 
 A device engine reads its rounds where they lie, so its candidates and its outputs have to sit in memory the device reaches.
 `UnifiedAllocator::new(&stream)` is that memory on the stream's device, behind the standard `Allocator` trait, so `Vec::new_in`, `Strings` and any other allocator-aware collection lays its contents out there.

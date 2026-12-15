@@ -117,7 +117,7 @@ static char const doc_LevenshteinEngine_distances[] =                           
     "    exactly bound + 1, and None keeps every distance exact.\n"                                 //
     "  stream (int, optional): A stream of the engine's device as an integer, or None for the\n"    //
     "    default. A device engine enqueues there and returns, so `out` must be device-reachable\n"  //
-    "    and read only after the caller joins the stream; a host engine ignores it.\n"              //
+    "    and read only after the caller joins the stream; a host engine raises BufferError.\n"      //
     "Example:\n"                                                                                    //
     "  >>> engine = sz.LevenshteinEngine(sz.Strings(['hello', 'world']))\n"                         //
     "  >>> out = memoryview(bytearray(32)).cast('Q', (2, 2))\n"                                     //
@@ -168,7 +168,6 @@ static PyObject *LevenshteinEngine_distances(LevenshteinEngine *self, PyObject *
     sz_size_t bound = STRINGZILLA_SIZE_MAX;
     if (!sz_py_export_optional_size(bound_object, "bound", STRINGZILLA_SIZE_MAX, &bound)) return NULL;
     if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
-    if (!(capability & sz_cap_gpus_k)) stream = NULL;
     if (sz_py_export_strings(candidates_obj, "candidates", &candidates) != 0) return NULL;
 
     sz_size_t const extents[2] = {self->engine.count, candidates.count};
@@ -186,8 +185,10 @@ static PyObject *LevenshteinEngine_distances(LevenshteinEngine *self, PyObject *
     sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
     sz_py_mutex_lock_(&self->mutex);
-    // Another thread may have rebuilt the engine since the arguments were bound to its shape.
-    if (self->engine.capability != capability || self->engine.count != extents[0]) status = sz_unexpected_dimensions_k;
+    // Another thread may have rebuilt the engine for another vendor or shape meanwhile.
+    if (stream && sz_py_vendor_(self->engine.capability) != sz_py_vendor_(capability))
+        status = sz_device_code_mismatch_k;
+    else if (self->engine.count != extents[0]) status = sz_unexpected_dimensions_k;
     else
         status = sz_levenshtein_distances(&self->engine, &candidates, STRINGZILLA_NULL, STRINGZILLA_NULL, bound,
                                           distances, strides[0], stream);

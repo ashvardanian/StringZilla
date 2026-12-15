@@ -507,14 +507,18 @@ def test_every_backend_reaches_the_known_answers(capabilities, vector):
     associated, plaintext = bytes.fromhex(associated_hex), bytes.fromhex(plaintext_hex)
     expected_ciphertext, expected_tag = bytes.fromhex(ciphertext_hex), bytes.fromhex(tag_hex)
 
-    # The schedule is expanded when the key is built, so the key carries the mask.
+    # A key keeps no mask, so the expansion and every call take it.
     key = sz.Aes256GcmKey(secret, capabilities=capabilities)
-    assert key.encrypt(plaintext, nonce, associated) == (expected_ciphertext, expected_tag)
-    assert key.decrypt(expected_ciphertext, nonce, expected_tag, associated) == plaintext
+    sealed = key.encrypt(plaintext, nonce, associated, capabilities=capabilities)
+    assert sealed == (expected_ciphertext, expected_tag)
+    opened = key.decrypt(expected_ciphertext, nonce, expected_tag, associated, capabilities=capabilities)
+    assert opened == plaintext
 
     counter_key = sz.Aes256CtrKey(COUNTER_VECTOR_SECRET, capabilities=capabilities)
     offset = COUNTER_VECTOR_BLOCK_INDEX * 16
-    transformed = counter_key.xor(COUNTER_VECTOR_PLAINTEXT, COUNTER_VECTOR_NONCE, offset=offset)
+    transformed = counter_key.xor(
+        COUNTER_VECTOR_PLAINTEXT, COUNTER_VECTOR_NONCE, offset=offset, capabilities=capabilities
+    )
     assert transformed == COUNTER_VECTOR_CIPHERTEXT
 
 
@@ -528,7 +532,7 @@ def test_ctr_agrees_across_backends(backend_results, length: int, rng: Random):
 
             def transform(capabilities, payload=payload, offset=offset):
                 key = sz.Aes256CtrKey(COUNTER_SECRET, capabilities=capabilities)
-                return key.xor(payload, COUNTER_NONCE, offset=offset)
+                return key.xor(payload, COUNTER_NONCE, offset=offset, capabilities=capabilities)
 
             assert_backends_agree(
                 backend_results(transform),
@@ -547,7 +551,7 @@ def test_gcm_agrees_across_backends(backend_results, length: int, rng: Random):
 
             def encrypt(capabilities=None, payload=payload, associated=associated):
                 key = sz.Aes256GcmKey(AUTHENTICATED_SECRET, capabilities=capabilities)
-                return key.encrypt(payload, AUTHENTICATED_NONCE, associated)
+                return key.encrypt(payload, AUTHENTICATED_NONCE, associated, capabilities=capabilities)
 
             assert_backends_agree(
                 backend_results(encrypt),
@@ -560,7 +564,7 @@ def test_gcm_agrees_across_backends(backend_results, length: int, rng: Random):
 
             def decrypt(capabilities, ciphertext=ciphertext, tag=tag, associated=associated):
                 key = sz.Aes256GcmKey(AUTHENTICATED_SECRET, capabilities=capabilities)
-                return key.decrypt(ciphertext, AUTHENTICATED_NONCE, tag, associated)
+                return key.decrypt(ciphertext, AUTHENTICATED_NONCE, tag, associated, capabilities=capabilities)
 
             assert_backends_agree(backend_results(decrypt), oracle=payload)
 
@@ -575,10 +579,13 @@ def test_gcm_streaming_agrees_across_backends(backend_results, chunk_size: int, 
 
     def streamed(capabilities, body=body, associated=associated):
         key = sz.Aes256GcmKey(AUTHENTICATED_SECRET, capabilities=capabilities)
-        encryptor = sz.Aes256GcmEncryptor(key, AUTHENTICATED_NONCE)
-        encryptor.associate(associated)
-        pieces = [encryptor.encrypt(body[start : start + chunk_size]) for start in range(0, span, chunk_size)]
-        return b"".join(pieces), encryptor.digest()
+        encryptor = sz.Aes256GcmEncryptor(key, AUTHENTICATED_NONCE, capabilities=capabilities)
+        encryptor.associate(associated, capabilities=capabilities)
+        pieces = [
+            encryptor.encrypt(body[start : start + chunk_size], capabilities=capabilities)
+            for start in range(0, span, chunk_size)
+        ]
+        return b"".join(pieces), encryptor.digest(capabilities=capabilities)
 
     def one_shot(body=body, associated=associated):
         return sz.Aes256GcmKey(AUTHENTICATED_SECRET).encrypt(body, AUTHENTICATED_NONCE, associated)
@@ -592,9 +599,9 @@ def test_ctr_seek_holds_on_every_backend(capabilities, rng: Random):
     body = random_bytes(rng, span)
 
     key = sz.Aes256CtrKey(COUNTER_SECRET, capabilities=capabilities)
-    whole = key.xor(body, COUNTER_NONCE)
+    whole = key.xor(body, COUNTER_NONCE, capabilities=capabilities)
     for offset in range(130):
-        assert key.xor(body[offset:], COUNTER_NONCE, offset=offset) == whole[offset:]
+        assert key.xor(body[offset:], COUNTER_NONCE, offset=offset, capabilities=capabilities) == whole[offset:]
 
 
 # endregion Backend differential

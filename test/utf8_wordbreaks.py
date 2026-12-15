@@ -5,10 +5,9 @@ Mirrors the C++ test/utf8_wordbreaks.cpp translation unit.
 Covers: basic word iteration and the skip_empty flag, TR29 contraction/number/apostrophe handling,
 multi-script and emoji text, the String method surface, adversarial-byte and window-seam safety sweeps,
 exact conformance against the official WordBreakTest.txt, class-adjacency pairs and triples built from
-the Word_Break property table, randomized differential fuzzing, realistic multi-script prose, and
-cross-backend agreement on realistic, malformed, and lane-straddling inputs.
+the Word_Break property table, randomized differential fuzzing, and realistic multi-script prose.
 Baselines: the official Unicode WordBreakTest.txt and the uniseg library, both bit-exact UAX-29
-oracles, and cross-backend self-consistency across every capability_sweep() backend. It deliberately
+oracles. It deliberately
 does not compare against ICU's word iterator, which is editor-tailored and diverges from raw UAX-29 by
 roughly 17-20%.
 
@@ -28,11 +27,8 @@ from random import Random
 
 import pytest
 from base import (
-    assert_backends_agree,
-    malformed_utf8_corpus,
     representatives_by_class,
     scaled_iterations,
-    vector_width_bracketing_strings,
 )
 from utf8_helpers import (
     adversarial_utf8_inputs,
@@ -196,17 +192,16 @@ def test_utf8_word_seam(rng: Random):
 # region Conformance
 
 
-def test_utf8_word_boundary_official_conformance(word_break_cases, capabilities):
+def test_utf8_word_boundary_official_conformance(word_break_cases):
     """Full UAX-29 conformance: exact boundary match against every case in the official Unicode
-    WordBreakTest.txt, under the serial capability, each SIMD one and the dispatched default. This is the
-    authoritative gate, and the C++ suite keeps no rule transcription of its own to hold the kernels to."""
+    WordBreakTest.txt, under the dispatched default, which the C++ cross suites hold every other tier to."""
     test_cases = word_break_cases
 
     failures = []
     for test_str, expected_boundaries in test_cases:
         # The StringZilla iterator yields words back-to-back; their cumulative byte lengths are the boundaries.
         sz_boundaries = [0]
-        for word in sz.utf8_wordbreaks(test_str, capabilities=capabilities):
+        for word in sz.utf8_wordbreaks(test_str):
             sz_boundaries.append(sz_boundaries[-1] + len(str(word).encode("utf-8")))
 
         # `get_word_break_test_cases` already returns BYTE boundaries (including 0 and len), matching `sz_boundaries`.
@@ -390,32 +385,3 @@ def test_utf8_prose_wordbreak_counts():
 
 
 # endregion Oracles
-
-
-# region Backend differential
-
-
-WORDBREAK_REALISTIC_TEXTS = [
-    "hello world",
-    "don't stop",
-    "Größe café",
-    "привет мир",
-    "你好 世界",
-    "test123 3.14",
-    "hello 👋 world",
-]
-
-
-@pytest.mark.parametrize(
-    "text", WORDBREAK_REALISTIC_TEXTS + list(malformed_utf8_corpus()) + vector_width_bracketing_strings()
-)
-def test_utf8_wordbreaks_agree_across_backends(backend_results, text):
-    """utf8_wordbreaks must segment identically across every SIMD backend on realistic, malformed, and
-    lane-straddling inputs, compared as raw segment bytes so malformed UTF-8 sweeps without raising."""
-    results = backend_results(
-        lambda capabilities: [bytes(segment) for segment in sz.utf8_wordbreaks(text, capabilities=capabilities)]
-    )
-    assert_backends_agree(results, format_inputs=lambda: f"text={text!r}")
-
-
-# endregion Backend differential

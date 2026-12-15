@@ -70,6 +70,27 @@ int sz_py_export_capabilities(PyObject *capabilities_object, sz_capability_t *ca
     return 0;
 }
 
+int sz_py_export_method_capabilities(PyObject *const *args, Py_ssize_t positional_args_count,
+                                     PyObject *args_names_tuple, Py_ssize_t positional_expected, char const *name,
+                                     sz_capability_t *capabilities) {
+    if (positional_args_count != positional_expected) {
+        PyErr_Format(PyExc_TypeError, "%s() takes %zd positional arguments, got %zd", name, positional_expected,
+                     positional_args_count);
+        return -1;
+    }
+    PyObject *capabilities_object = NULL;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
+    for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
+        if (PyUnicode_CompareWithASCIIString(key, "capabilities") != 0) {
+            PyErr_Format(PyExc_TypeError, "%s() got an unexpected keyword argument '%U'", name, key);
+            return -1;
+        }
+        capabilities_object = args[positional_args_count + keyword_index];
+    }
+    return sz_py_export_capabilities(capabilities_object, capabilities);
+}
+
 static PyObject *capability_from_mask_(sz_capability_t capabilities) {
     PyObject *bits = PyLong_FromUnsignedLongLong((unsigned long long)capabilities);
     if (!bits) return NULL;

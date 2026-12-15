@@ -184,7 +184,7 @@ impl RegexEngine {
     ///
     /// `contained` holds `haystacks.len().div_ceil(8)` bytes, refused with
     /// [`Status::UnexpectedDimensions`] otherwise. A stream of another group than the engine's is
-    /// refused with [`Status::DeviceMemoryMismatch`], here and by every verb below.
+    /// refused with [`Status::DeviceCodeMismatch`], here and by every verb below.
     pub fn contains<'scope>(
         &'scope mut self,
         scope: &'scope Scope<'scope, '_>,

@@ -244,7 +244,6 @@ static PyObject *SubstringsEngine_contains(SubstringsEngine *self, PyObject *con
     sz_strings_view_t haystacks;
     sz_stream_t stream = NULL;
     if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
-    if (!(capability & sz_cap_gpus_k)) stream = NULL;
     if (sz_py_export_strings(haystacks_obj, "haystacks", &haystacks) != 0) return NULL;
 
     Py_buffer out_view;
@@ -255,8 +254,9 @@ static PyObject *SubstringsEngine_contains(SubstringsEngine *self, PyObject *con
     sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
     sz_py_mutex_lock_(&self->mutex);
-    // Another thread may have rebuilt the engine since the arguments were bound to its placement.
-    if (self->engine.capability != capability) status = sz_unexpected_dimensions_k;
+    // Another thread may have rebuilt the engine for another vendor since this call began.
+    if (stream && sz_py_vendor_(self->engine.capability) != sz_py_vendor_(capability))
+        status = sz_device_code_mismatch_k;
     else status = sz_substrings_contains(&self->engine, &haystacks, (sz_u1x8_t *)out_view.buf, stream);
     sz_py_mutex_unlock_(&self->mutex);
     Py_END_ALLOW_THREADS;
@@ -278,7 +278,7 @@ static char const doc_SubstringsEngine_counts[] =                               
     "  out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per haystack.\n" //
     "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"         //
     "    A device engine enqueues there and returns, so `out` must be device-reachable\n"         //
-    "    and read only after the caller joins the stream; a host engine ignores it.\n"            //
+    "    and read only after the caller joins the stream; a host engine raises BufferError.\n"    //
     "Example:\n"                                                                                  //
     "  >>> engine = sz.SubstringsEngine(sz.Strings(['he', 'she']))\n"                             //
     "  >>> out = memoryview(bytearray(8)).cast('Q')\n"                                            //
@@ -322,7 +322,6 @@ static PyObject *SubstringsEngine_counts(SubstringsEngine *self, PyObject *const
     sz_strings_view_t haystacks;
     sz_stream_t stream = NULL;
     if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
-    if (!(capability & sz_cap_gpus_k)) stream = NULL;
     if (sz_py_export_strings(haystacks_obj, "haystacks", &haystacks) != 0) return NULL;
 
     sz_size_t const extents[1] = {haystacks.count};
@@ -335,8 +334,9 @@ static PyObject *SubstringsEngine_counts(SubstringsEngine *self, PyObject *const
     sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
     sz_py_mutex_lock_(&self->mutex);
-    // Another thread may have rebuilt the engine since the arguments were bound to its placement.
-    if (self->engine.capability != capability) status = sz_unexpected_dimensions_k;
+    // Another thread may have rebuilt the engine for another vendor since this call began.
+    if (stream && sz_py_vendor_(self->engine.capability) != sz_py_vendor_(capability))
+        status = sz_device_code_mismatch_k;
     else status = sz_substrings_counts(&self->engine, &haystacks, counts, strides[0], stream);
     sz_py_mutex_unlock_(&self->mutex);
     Py_END_ALLOW_THREADS;
@@ -365,7 +365,7 @@ static char const doc_SubstringsEngine_find[] =                                 
     "    len(haystacks) + 1 boundaries into `matches`, the last being the total.\n"                    //
     "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"              //
     "    A device engine enqueues there and returns, so both buffers must be device-reachable\n"       //
-    "    and read only after the caller joins the stream; a host engine ignores it.\n"                 //
+    "    and read only after the caller joins the stream; a host engine raises BufferError.\n"         //
     "Example:\n"                                                                                       //
     "  >>> engine = sz.SubstringsEngine(sz.Strings(['he', 'she']))\n"                                  //
     "  >>> matches = memoryview(bytearray(3 * 4 * 8)).cast('Q', (3, 4))\n"                             //
@@ -418,7 +418,6 @@ static PyObject *SubstringsEngine_find(SubstringsEngine *self, PyObject *const *
     sz_strings_view_t haystacks;
     sz_stream_t stream = NULL;
     if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
-    if (!(capability & sz_cap_gpus_k)) stream = NULL;
     if (sz_py_export_strings(haystacks_obj, "haystacks", &haystacks) != 0) return NULL;
 
     // One match is four pointer-width fields back to back, so the rows have to be packed as well as the columns.
@@ -461,8 +460,9 @@ static PyObject *SubstringsEngine_find(SubstringsEngine *self, PyObject *const *
     sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
     sz_py_mutex_lock_(&self->mutex);
-    // Another thread may have rebuilt the engine since the arguments were bound to its placement.
-    if (self->engine.capability != capability) status = sz_unexpected_dimensions_k;
+    // Another thread may have rebuilt the engine for another vendor since this call began.
+    if (stream && sz_py_vendor_(self->engine.capability) != sz_py_vendor_(capability))
+        status = sz_device_code_mismatch_k;
     else status = sz_substrings_find(&self->engine, &haystacks, matches, matches_capacity, offsets, stream);
     sz_py_mutex_unlock_(&self->mutex);
     Py_END_ALLOW_THREADS;
@@ -492,7 +492,7 @@ static char const doc_SubstringsEngine_replace[] =                              
     "    len(haystacks) + 1 rewritten boundaries, the last being the total.\n"                           //
     "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"                //
     "    A device engine enqueues there and returns, so both buffers must be device-reachable\n"         //
-    "    and read only after the caller joins the stream; a host engine ignores it.\n"                   //
+    "    and read only after the caller joins the stream; a host engine raises BufferError.\n"           //
     "Example:\n"                                                                                         //
     "  >>> engine = sz.SubstringsEngine(sz.Strings(['he', 'she']), overlap_policy='leftmost-longest')\n" //
     "  >>> target = memoryview(bytearray(16))\n"                                                         //
@@ -546,7 +546,6 @@ static PyObject *SubstringsEngine_replace(SubstringsEngine *self, PyObject *cons
     sz_strings_view_t haystacks, replacements;
     sz_stream_t stream = NULL;
     if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
-    if (!(capability & sz_cap_gpus_k)) stream = NULL;
     if (sz_py_export_strings(haystacks_obj, "haystacks", &haystacks) != 0) return NULL;
     if (sz_py_export_strings(replacements_obj, "replacements", &replacements) != 0) return NULL;
 
@@ -589,8 +588,9 @@ static PyObject *SubstringsEngine_replace(SubstringsEngine *self, PyObject *cons
     sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
     sz_py_mutex_lock_(&self->mutex);
-    // Another thread may have rebuilt the engine since the arguments were bound to its placement.
-    if (self->engine.capability != capability) status = sz_unexpected_dimensions_k;
+    // Another thread may have rebuilt the engine for another vendor since this call began.
+    if (stream && sz_py_vendor_(self->engine.capability) != sz_py_vendor_(capability))
+        status = sz_device_code_mismatch_k;
     else
         status = sz_substrings_replace(&self->engine, &haystacks, &replacements, target, target_capacity, offsets,
                                        stream);
@@ -626,7 +626,7 @@ static char const doc_SubstringsEngine_bm25_scores[] =                          
     "    whenever length_normalization is positive.\n"                                                  //
     "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"               //
     "    A device engine enqueues there and returns, so `out` must be device-reachable\n"               //
-    "    and read only after the caller joins the stream; a host engine ignores it.\n"                  //
+    "    and read only after the caller joins the stream; a host engine raises BufferError.\n"          //
     "Example:\n"                                                                                        //
     "  >>> engine = sz.SubstringsEngine(sz.Strings(['cat', 'dog']))\n"                                  //
     "  >>> weights = memoryview(bytearray(2 * 4)).cast('f')\n"                                          //
@@ -701,7 +701,6 @@ static PyObject *SubstringsEngine_bm25_scores(SubstringsEngine *self, PyObject *
     sz_strings_view_t haystacks;
     sz_stream_t stream = NULL;
     if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
-    if (!(capability & sz_cap_gpus_k)) stream = NULL;
     if (sz_py_export_strings(haystacks_obj, "haystacks", &haystacks) != 0) return NULL;
 
     Py_buffer weights_view;
@@ -736,9 +735,10 @@ static PyObject *SubstringsEngine_bm25_scores(SubstringsEngine *self, PyObject *
     sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
     sz_py_mutex_lock_(&self->mutex);
-    // Another thread may have rebuilt the engine since the arguments were bound to its shape.
-    if (self->engine.capability != capability || self->engine.needles_count != needles_count)
-        status = sz_unexpected_dimensions_k;
+    // Another thread may have rebuilt the engine for another vendor or shape meanwhile.
+    if (stream && sz_py_vendor_(self->engine.capability) != sz_py_vendor_(capability))
+        status = sz_device_code_mismatch_k;
+    else if (self->engine.needles_count != needles_count) status = sz_unexpected_dimensions_k;
     else
         status = sz_substrings_bm25_scores(&self->engine, &haystacks, lengths, &parameters, weights, scores, strides[0],
                                            stream);

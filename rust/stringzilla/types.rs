@@ -798,10 +798,10 @@ pub struct Scope<'scope, 'env: 'scope> {
 
 impl Scope<'_, '_> {
     /// The stream an engine of `capability` queues on, refusing one of another group, whose handle
-    /// that engine's runtime cannot read, with [`Status::DeviceMemoryMismatch`].
+    /// that engine's runtime cannot read, with [`Status::DeviceCodeMismatch`].
     pub(crate) fn stream_for(&self, capability: Capabilities) -> Result<&Stream, Status> {
         if capability.vendor() != self.stream.capabilities.vendor() {
-            return Err(Status::DeviceMemoryMismatch);
+            return Err(Status::DeviceCodeMismatch);
         }
         Ok(self.stream)
     }
@@ -1440,7 +1440,7 @@ mod tests {
         let gpu = Stream::default(Capability::Metal.into());
         let candidates = sz::StringsView::from_slices(&["sitting"]);
         let refused = gpu.scope(|scope| engine.distances(scope, candidates, None, &mut distances));
-        assert_eq!(refused, Err(Status::DeviceMemoryMismatch));
+        assert_eq!(refused, Err(Status::DeviceCodeMismatch));
     }
 
     /// A stream moved into a spawned thread runs a verb there and is freed there.

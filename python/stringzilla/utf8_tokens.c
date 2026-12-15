@@ -26,7 +26,6 @@ typedef struct {
 
     PyObject *text_obj;
     sz_py_tokenizer_t tokenizer;
-    sz_capability_t capabilities;
 
     /** 0 for the parts between separators, 1 for the separators, 2 for both interleaved. */
     int parts;
@@ -46,11 +45,11 @@ typedef struct {
 
 /** Allocates a @c Utf8Split and fills its first batch. */
 static PyObject *Utf8Split_make_(PyTypeObject *type, PyObject *text_obj, sz_string_view_t text,
-                                 sz_py_tokenizer_t tokenizer, sz_capability_t capabilities, int parts, int skip_empty);
+                                 sz_py_tokenizer_t tokenizer, int parts, int skip_empty);
 
 /** Shared body for the six `utf8_split_*` and bare-separator factories. Parses @c skip_empty, plus
- *  @c with_separators for the `split_*` variants, and @c capabilities, and allocates a @c Utf8Split
- *  of @p type that runs @p tokenizer over @p base_parts. */
+ *  @c with_separators for the <tt>split_*</tt> variants, and allocates a @c Utf8Split of @p type that
+ *  runs @p tokenizer over @p base_parts. */
 static PyObject *String_like_utf8_split_(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                          PyObject *args_names_tuple, PyTypeObject *type, sz_py_tokenizer_t tokenizer,
                                          int base_parts, int allow_with_separators) {
@@ -67,8 +66,6 @@ static PyObject *String_like_utf8_split_(PyObject *self, PyObject *const *args, 
     PyObject *with_separators_obj = (allow_with_separators && positional_args_count > !is_member + 1)
                                         ? args[!is_member + 1]
                                         : NULL;
-    PyObject *capabilities_object = NULL;
-
     if (args_names_tuple) {
         Py_ssize_t args_names_count = PyTuple_Size(args_names_tuple);
         for (Py_ssize_t i = 0; i < args_names_count; ++i) {
@@ -79,16 +76,12 @@ static PyObject *String_like_utf8_split_(PyObject *self, PyObject *const *args, 
                      !with_separators_obj) {
                 with_separators_obj = value;
             }
-            else if (PyUnicode_CompareWithASCIIString(key, "capabilities") == 0) { capabilities_object = value; }
             else {
                 PyErr_Format(PyExc_TypeError, "Got an unexpected keyword argument '%U'", key);
                 return NULL;
             }
         }
     }
-    sz_capability_t capabilities;
-    if (sz_py_export_capabilities(capabilities_object, &capabilities) != 0) return NULL;
-
     sz_string_view_t text;
     if (!sz_py_export_string_like(text_obj, &text.start, &text.length)) {
         wrap_current_exception("The text argument must be string-like");
@@ -112,29 +105,28 @@ static PyObject *String_like_utf8_split_(PyObject *self, PyObject *const *args, 
     }
 
     int parts = with_separators ? 2 : base_parts;
-    return Utf8Split_make_(type, text_obj, text, tokenizer, capabilities, parts, skip_empty);
+    return Utf8Split_make_(type, text_obj, text, tokenizer, parts, skip_empty);
 }
 
-char const doc_utf8_split_newlines[] =                                                                    //
-    "Create an iterator over the lines, the content between Unicode newlines.\n"                          //
-    "\n"                                                                                                  //
-    "Uses SIMD-accelerated detection of all 7 Unicode newline characters plus CRLF.\n"                    //
-    "Unlike splitlines(), this returns an iterator for memory-efficient processing.\n"                    //
-    "\n"                                                                                                  //
-    "Args:\n"                                                                                             //
-    "  text (String or str or bytes): The string object.\n"                                               //
-    "  skip_empty (bool, optional): Skip empty lines, defaulting to False.\n"                             //
-    "  with_separators (bool, optional): Interleave the separators losslessly, defaulting to False.\n"    //
-    "  capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.\n" //
-    "Returns:\n"                                                                                          //
-    "  iterator: An iterator yielding the lines as String objects.\n"                                     //
-    "\n"                                                                                                  //
-    "Recognized newlines:\n"                                                                              //
-    "  LF (\\n), VT (\\v), FF (\\f), CR (\\r), NEL (U+0085),\n"                                           //
-    "  LINE SEPARATOR (U+2028), PARAGRAPH SEPARATOR (U+2029), CRLF (\\r\\n)\n"                            //
-    "\n"                                                                                                  //
-    "Example:\n"                                                                                          //
-    "  >>> sum(1 for _ in sz.String('a\\nb').utf8_split_newlines())\n"                                    //
+char const doc_utf8_split_newlines[] =                                                                 //
+    "Create an iterator over the lines, the content between Unicode newlines.\n"                       //
+    "\n"                                                                                               //
+    "Uses SIMD-accelerated detection of all 7 Unicode newline characters plus CRLF.\n"                 //
+    "Unlike splitlines(), this returns an iterator for memory-efficient processing.\n"                 //
+    "\n"                                                                                               //
+    "Args:\n"                                                                                          //
+    "  text (String or str or bytes): The string object.\n"                                            //
+    "  skip_empty (bool, optional): Skip empty lines, defaulting to False.\n"                          //
+    "  with_separators (bool, optional): Interleave the separators losslessly, defaulting to False.\n" //
+    "Returns:\n"                                                                                       //
+    "  iterator: An iterator yielding the lines as String objects.\n"                                  //
+    "\n"                                                                                               //
+    "Recognized newlines:\n"                                                                           //
+    "  LF (\\n), VT (\\v), FF (\\f), CR (\\r), NEL (U+0085),\n"                                        //
+    "  LINE SEPARATOR (U+2028), PARAGRAPH SEPARATOR (U+2029), CRLF (\\r\\n)\n"                         //
+    "\n"                                                                                               //
+    "Example:\n"                                                                                       //
+    "  >>> sum(1 for _ in sz.String('a\\nb').utf8_split_newlines())\n"                                 //
     "  2";
 PyObject *String_like_utf8_split_newlines(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                           PyObject *args_names_tuple) {
@@ -142,25 +134,24 @@ PyObject *String_like_utf8_split_newlines(PyObject *self, PyObject *const *args,
                                    sz_utf8_newlines_best, 0, 1);
 }
 
-char const doc_utf8_newlines[] =                                                                          //
-    "Create an iterator over the Unicode newline separators, one per codepoint, CR+LF kept together.\n"   //
-    "\n"                                                                                                  //
-    "Uses SIMD-accelerated detection of all 7 Unicode newline characters plus CRLF.\n"                    //
-    "Yields each newline separator; utf8_split_newlines() yields the lines between them.\n"               //
-    "\n"                                                                                                  //
-    "Args:\n"                                                                                             //
-    "  text (String or str or bytes): The string object.\n"                                               //
-    "  skip_empty (bool, optional): Skip empty segments, defaulting to False.\n"                          //
-    "  capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.\n" //
-    "Returns:\n"                                                                                          //
-    "  iterator: An iterator yielding the newline separators as String objects.\n"                        //
-    "\n"                                                                                                  //
-    "Recognized newlines:\n"                                                                              //
-    "  LF (\\n), VT (\\v), FF (\\f), CR (\\r), NEL (U+0085),\n"                                           //
-    "  LINE SEPARATOR (U+2028), PARAGRAPH SEPARATOR (U+2029), CRLF (\\r\\n)\n"                            //
-    "\n"                                                                                                  //
-    "Example:\n"                                                                                          //
-    "  >>> sum(1 for _ in sz.String('a\\nb').utf8_newlines())\n"                                          //
+char const doc_utf8_newlines[] =                                                                        //
+    "Create an iterator over the Unicode newline separators, one per codepoint, CR+LF kept together.\n" //
+    "\n"                                                                                                //
+    "Uses SIMD-accelerated detection of all 7 Unicode newline characters plus CRLF.\n"                  //
+    "Yields each newline separator; utf8_split_newlines() yields the lines between them.\n"             //
+    "\n"                                                                                                //
+    "Args:\n"                                                                                           //
+    "  text (String or str or bytes): The string object.\n"                                             //
+    "  skip_empty (bool, optional): Skip empty segments, defaulting to False.\n"                        //
+    "Returns:\n"                                                                                        //
+    "  iterator: An iterator yielding the newline separators as String objects.\n"                      //
+    "\n"                                                                                                //
+    "Recognized newlines:\n"                                                                            //
+    "  LF (\\n), VT (\\v), FF (\\f), CR (\\r), NEL (U+0085),\n"                                         //
+    "  LINE SEPARATOR (U+2028), PARAGRAPH SEPARATOR (U+2029), CRLF (\\r\\n)\n"                          //
+    "\n"                                                                                                //
+    "Example:\n"                                                                                        //
+    "  >>> sum(1 for _ in sz.String('a\\nb').utf8_newlines())\n"                                        //
     "  1";
 PyObject *String_like_utf8_newlines(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                     PyObject *args_names_tuple) {
@@ -168,28 +159,27 @@ PyObject *String_like_utf8_newlines(PyObject *self, PyObject *const *args, Py_ss
                                    sz_utf8_newlines_best, 1, 0);
 }
 
-char const doc_utf8_split_whitespaces[] =                                                                 //
-    "Create an iterator over the tokens, the content between Unicode whitespace.\n"                       //
-    "\n"                                                                                                  //
-    "Uses SIMD-accelerated detection of all 25 Unicode White_Space characters.\n"                         //
-    "Splits on each whitespace codepoint; pass skip_empty=True for str.split()-style tokens.\n"           //
-    "\n"                                                                                                  //
-    "Args:\n"                                                                                             //
-    "  text (String or str or bytes): The string object.\n"                                               //
-    "  skip_empty (bool, optional): Skip empty segments, defaulting to False.\n"                          //
-    "  with_separators (bool, optional): Interleave the separators losslessly, defaulting to False.\n"    //
-    "  capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.\n" //
-    "Returns:\n"                                                                                          //
-    "  iterator: An iterator yielding the non-whitespace tokens as String objects.\n"                     //
-    "\n"                                                                                                  //
-    "Recognized whitespace:\n"                                                                            //
-    "  ASCII: TAB, LF, VT, FF, CR, SPACE\n"                                                               //
-    "  Latin-1: NEXT LINE, NO-BREAK SPACE\n"                                                              //
-    "  General Punctuation: EN/EM QUAD/SPACE, THIN SPACE, etc.\n"                                         //
-    "  CJK: IDEOGRAPHIC SPACE (U+3000)\n"                                                                 //
-    "\n"                                                                                                  //
-    "Example:\n"                                                                                          //
-    "  >>> sum(1 for _ in sz.String('foo bar baz').utf8_split_whitespaces())\n"                           //
+char const doc_utf8_split_whitespaces[] =                                                              //
+    "Create an iterator over the tokens, the content between Unicode whitespace.\n"                    //
+    "\n"                                                                                               //
+    "Uses SIMD-accelerated detection of all 25 Unicode White_Space characters.\n"                      //
+    "Splits on each whitespace codepoint; pass skip_empty=True for str.split()-style tokens.\n"        //
+    "\n"                                                                                               //
+    "Args:\n"                                                                                          //
+    "  text (String or str or bytes): The string object.\n"                                            //
+    "  skip_empty (bool, optional): Skip empty segments, defaulting to False.\n"                       //
+    "  with_separators (bool, optional): Interleave the separators losslessly, defaulting to False.\n" //
+    "Returns:\n"                                                                                       //
+    "  iterator: An iterator yielding the non-whitespace tokens as String objects.\n"                  //
+    "\n"                                                                                               //
+    "Recognized whitespace:\n"                                                                         //
+    "  ASCII: TAB, LF, VT, FF, CR, SPACE\n"                                                            //
+    "  Latin-1: NEXT LINE, NO-BREAK SPACE\n"                                                           //
+    "  General Punctuation: EN/EM QUAD/SPACE, THIN SPACE, etc.\n"                                      //
+    "  CJK: IDEOGRAPHIC SPACE (U+3000)\n"                                                              //
+    "\n"                                                                                               //
+    "Example:\n"                                                                                       //
+    "  >>> sum(1 for _ in sz.String('foo bar baz').utf8_split_whitespaces())\n"                        //
     "  3";
 PyObject *String_like_utf8_split_whitespaces(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                              PyObject *args_names_tuple) {
@@ -197,27 +187,26 @@ PyObject *String_like_utf8_split_whitespaces(PyObject *self, PyObject *const *ar
                                    sz_utf8_whitespaces_best, 0, 1);
 }
 
-char const doc_utf8_whitespaces[] =                                                                       //
-    "Create an iterator over Unicode whitespace separators, one per codepoint, CR+LF kept together.\n"    //
-    "\n"                                                                                                  //
-    "Uses SIMD-accelerated detection of all 25 Unicode White_Space characters.\n"                         //
-    "Yields each whitespace codepoint; utf8_split_whitespaces() yields the tokens between them.\n"        //
-    "\n"                                                                                                  //
-    "Args:\n"                                                                                             //
-    "  text (String or str or bytes): The string object.\n"                                               //
-    "  skip_empty (bool, optional): Skip empty segments, defaulting to False.\n"                          //
-    "  capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.\n" //
-    "Returns:\n"                                                                                          //
-    "  iterator: An iterator yielding the whitespace separators as String objects.\n"                     //
-    "\n"                                                                                                  //
-    "Recognized whitespace:\n"                                                                            //
-    "  ASCII: TAB, LF, VT, FF, CR, SPACE\n"                                                               //
-    "  Latin-1: NEXT LINE, NO-BREAK SPACE\n"                                                              //
-    "  General Punctuation: EN/EM QUAD/SPACE, THIN SPACE, etc.\n"                                         //
-    "  CJK: IDEOGRAPHIC SPACE (U+3000)\n"                                                                 //
-    "\n"                                                                                                  //
-    "Example:\n"                                                                                          //
-    "  >>> sum(1 for _ in sz.String('foo bar').utf8_whitespaces())\n"                                     //
+char const doc_utf8_whitespaces[] =                                                                    //
+    "Create an iterator over Unicode whitespace separators, one per codepoint, CR+LF kept together.\n" //
+    "\n"                                                                                               //
+    "Uses SIMD-accelerated detection of all 25 Unicode White_Space characters.\n"                      //
+    "Yields each whitespace codepoint; utf8_split_whitespaces() yields the tokens between them.\n"     //
+    "\n"                                                                                               //
+    "Args:\n"                                                                                          //
+    "  text (String or str or bytes): The string object.\n"                                            //
+    "  skip_empty (bool, optional): Skip empty segments, defaulting to False.\n"                       //
+    "Returns:\n"                                                                                       //
+    "  iterator: An iterator yielding the whitespace separators as String objects.\n"                  //
+    "\n"                                                                                               //
+    "Recognized whitespace:\n"                                                                         //
+    "  ASCII: TAB, LF, VT, FF, CR, SPACE\n"                                                            //
+    "  Latin-1: NEXT LINE, NO-BREAK SPACE\n"                                                           //
+    "  General Punctuation: EN/EM QUAD/SPACE, THIN SPACE, etc.\n"                                      //
+    "  CJK: IDEOGRAPHIC SPACE (U+3000)\n"                                                              //
+    "\n"                                                                                               //
+    "Example:\n"                                                                                       //
+    "  >>> sum(1 for _ in sz.String('foo bar').utf8_whitespaces())\n"                                  //
     "  1";
 PyObject *String_like_utf8_whitespaces(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                        PyObject *args_names_tuple) {
@@ -225,23 +214,22 @@ PyObject *String_like_utf8_whitespaces(PyObject *self, PyObject *const *args, Py
                                    sz_utf8_whitespaces_best, 1, 0);
 }
 
-char const doc_utf8_split_delimiters[] =                                                                  //
-    "Create an iterator over the fields, the content between Unicode delimiters.\n"                       //
-    "\n"                                                                                                  //
-    "Uses SIMD-accelerated detection of every punctuation (P*), symbol (S*), and\n"                       //
-    "separator/whitespace (Z*) codepoint - the superset of utf8_split_whitespaces().\n"                   //
-    "Splits on delimiters, one separator per codepoint, and yields the segments between them.\n"          //
-    "\n"                                                                                                  //
-    "Args:\n"                                                                                             //
-    "  text (String or str or bytes): The string object.\n"                                               //
-    "  skip_empty (bool, optional): Skip empty segments, defaulting to False.\n"                          //
-    "  with_separators (bool, optional): Interleave the separators losslessly, defaulting to False.\n"    //
-    "  capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.\n" //
-    "Returns:\n"                                                                                          //
-    "  iterator: An iterator yielding the non-delimiter segments as String objects.\n"                    //
-    "\n"                                                                                                  //
-    "Example:\n"                                                                                          //
-    "  >>> list(str(t) for t in sz.String('Hi, world').utf8_split_delimiters(skip_empty=True))\n"         //
+char const doc_utf8_split_delimiters[] =                                                               //
+    "Create an iterator over the fields, the content between Unicode delimiters.\n"                    //
+    "\n"                                                                                               //
+    "Uses SIMD-accelerated detection of every punctuation (P*), symbol (S*), and\n"                    //
+    "separator/whitespace (Z*) codepoint - the superset of utf8_split_whitespaces().\n"                //
+    "Splits on delimiters, one separator per codepoint, and yields the segments between them.\n"       //
+    "\n"                                                                                               //
+    "Args:\n"                                                                                          //
+    "  text (String or str or bytes): The string object.\n"                                            //
+    "  skip_empty (bool, optional): Skip empty segments, defaulting to False.\n"                       //
+    "  with_separators (bool, optional): Interleave the separators losslessly, defaulting to False.\n" //
+    "Returns:\n"                                                                                       //
+    "  iterator: An iterator yielding the non-delimiter segments as String objects.\n"                 //
+    "\n"                                                                                               //
+    "Example:\n"                                                                                       //
+    "  >>> list(str(t) for t in sz.String('Hi, world').utf8_split_delimiters(skip_empty=True))\n"      //
     "  ['Hi', 'world']";
 PyObject *String_like_utf8_split_delimiters(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                             PyObject *args_names_tuple) {
@@ -249,22 +237,21 @@ PyObject *String_like_utf8_split_delimiters(PyObject *self, PyObject *const *arg
                                    sz_utf8_delimiters_best, 0, 1);
 }
 
-char const doc_utf8_delimiters[] =                                                                        //
-    "Create an iterator over Unicode delimiter separators, one per codepoint, CR+LF kept together.\n"     //
-    "\n"                                                                                                  //
-    "Uses SIMD-accelerated detection of every punctuation (P*), symbol (S*), and\n"                       //
-    "separator/whitespace (Z*) codepoint. Yields each delimiter codepoint;\n"                             //
-    "utf8_split_delimiters() yields the fields between them.\n"                                           //
-    "\n"                                                                                                  //
-    "Args:\n"                                                                                             //
-    "  text (String or str or bytes): The string object.\n"                                               //
-    "  skip_empty (bool, optional): Skip empty segments, defaulting to False.\n"                          //
-    "  capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.\n" //
-    "Returns:\n"                                                                                          //
-    "  iterator: An iterator yielding the delimiter separators as String objects.\n"                      //
-    "\n"                                                                                                  //
-    "Example:\n"                                                                                          //
-    "  >>> list(str(d) for d in sz.String('a.b').utf8_delimiters())\n"                                    //
+char const doc_utf8_delimiters[] =                                                                    //
+    "Create an iterator over Unicode delimiter separators, one per codepoint, CR+LF kept together.\n" //
+    "\n"                                                                                              //
+    "Uses SIMD-accelerated detection of every punctuation (P*), symbol (S*), and\n"                   //
+    "separator/whitespace (Z*) codepoint. Yields each delimiter codepoint;\n"                         //
+    "utf8_split_delimiters() yields the fields between them.\n"                                       //
+    "\n"                                                                                              //
+    "Args:\n"                                                                                         //
+    "  text (String or str or bytes): The string object.\n"                                           //
+    "  skip_empty (bool, optional): Skip empty segments, defaulting to False.\n"                      //
+    "Returns:\n"                                                                                      //
+    "  iterator: An iterator yielding the delimiter separators as String objects.\n"                  //
+    "\n"                                                                                              //
+    "Example:\n"                                                                                      //
+    "  >>> list(str(d) for d in sz.String('a.b').utf8_delimiters())\n"                                //
     "  ['.']";
 PyObject *String_like_utf8_delimiters(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                       PyObject *args_names_tuple) {
@@ -280,7 +267,7 @@ static sz_status_t Utf8Split_refill_(Utf8Split *self) {
     sz_size_t lengths[sz_iterators_default_steps_k];
     sz_size_t consumed = 0, separators = 0;
     sz_status_t const status = self->tokenizer(self->suffix, region, offsets, lengths, sz_iterators_default_steps_k,
-                                               &separators, &consumed, self->capabilities, NULL);
+                                               &separators, &consumed, sz_cap_cpus_k, NULL);
     if (status != sz_success_k) return status;
     self->bounds[0] = self->suffix;
     for (sz_size_t separator = 0; separator < separators; ++separator) {
@@ -339,13 +326,12 @@ static PyObject *Utf8SplitType_iter(PyObject *self) {
 /** Allocates a @c Utf8Split of @p type over @p text and fills its first batch, running @p tokenizer
  *  for the spans @p parts selects. */
 static PyObject *Utf8Split_make_(PyTypeObject *type, PyObject *text_obj, sz_string_view_t text,
-                                 sz_py_tokenizer_t tokenizer, sz_capability_t capabilities, int parts, int skip_empty) {
+                                 sz_py_tokenizer_t tokenizer, int parts, int skip_empty) {
     Utf8Split *result_obj = (Utf8Split *)PyType_GenericAlloc(type, 0);
     if (result_obj == NULL) return NULL;
     result_obj->text_obj = text_obj;
     Py_INCREF(text_obj);
     result_obj->tokenizer = tokenizer;
-    result_obj->capabilities = capabilities;
     result_obj->parts = parts;
     result_obj->skip_empty = skip_empty ? sz_true_k : sz_false_k;
     result_obj->suffix = text.start;

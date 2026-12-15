@@ -260,7 +260,6 @@ typedef struct {
     sz_cptr_t end;
 
     sz_py_segmenter_t segmenter;
-    sz_capability_t capabilities;
 
     sz_size_t batch_lengths[sz_iterators_default_steps_k];
     sz_size_t batch_count;
@@ -309,6 +308,11 @@ static inline sz_size_t sz_py_tape_payload_(sz_strings_span_t const *tape) {
     if (tape->layout == sz_strings_u64_tape_k)
         return tape->data.u64_tape.offsets ? (sz_size_t)tape->data.u64_tape.offsets[tape->count] : 0;
     return tape->data.u32_tape.offsets ? tape->data.u32_tape.offsets[tape->count] : 0;
+}
+
+/** The vendor of @p capability, 0 for the CPU, as the Rust @c Capabilities::vendor tells. */
+static inline int sz_py_vendor_(sz_capability_t capability) {
+    return (capability >= sz_cap_cuda_k) + (capability >= sz_cap_rocm_k) + (capability >= sz_cap_metal_k);
 }
 
 /* A lock some threads take with the GIL released, so a waiter never blocks a holder that needs the
@@ -649,6 +653,15 @@ extern PyObject *String_like_utf8_find_denormalized(PyObject *self, PyObject *co
  *  @return 0 on success, or -1 with a Python exception set.
  */
 extern int sz_py_export_capabilities(PyObject *capabilities_object, sz_capability_t *capabilities);
+
+/**
+ *  @brief Reads the arguments of a stateful object's method, which takes @p positional_expected
+ *      positional arguments and only <tt>capabilities=</tt> by keyword, as the object keeps no mask.
+ *  @return 0 on success, or -1 with a Python exception set, naming the method @p name.
+ */
+extern int sz_py_export_method_capabilities(PyObject *const *args, Py_ssize_t positional_args_count,
+                                            PyObject *args_names_tuple, Py_ssize_t positional_expected,
+                                            char const *name, sz_capability_t *capabilities);
 
 /** Raises the Python exception @p status names, blaming @p context; never called on success. */
 extern void sz_py_raise_status(sz_status_t status, char const *context);

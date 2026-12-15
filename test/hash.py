@@ -217,8 +217,8 @@ def test_sha256_lanes_strings(lanes_count: int, rng: Random):
         expected = [hashlib.sha256(str(text).encode()).digest() for text in texts]
         assert sz.Sha256s(lanes_count).update(texts).digest() == expected
     for gpu in enabled_gpus.values():
-        lanes = sz.Sha256s(lanes_count, capabilities=gpu).update(sz.Strings(messages).copy(gpu))
-        assert lanes.hexdigest() == [digest.hex() for digest in expected]
+        lanes = sz.Sha256s(lanes_count, capabilities=gpu).update(sz.Strings(messages).copy(gpu), capabilities=gpu)
+        assert lanes.hexdigest(capabilities=gpu) == [digest.hex() for digest in expected]
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
@@ -439,9 +439,9 @@ def test_sha256_matches_hashlib_on_every_backend(capabilities, length: int, rng:
     assert String(text).sha256() == expected_digest
 
     incremental = sz.Sha256(capabilities=capabilities)
-    incremental.update(text)
-    assert incremental.digest() == expected_digest
-    assert incremental.hexdigest() == expected_hex
+    incremental.update(text, capabilities=capabilities)
+    assert incremental.digest(capabilities=capabilities) == expected_digest
+    assert incremental.hexdigest(capabilities=capabilities) == expected_hex
 
 
 @pytest.mark.parametrize("length", [0, 1, 31, 32, 33, 64, 65, 128, 257, 1024])
@@ -455,20 +455,21 @@ def test_chunked_sha256_matches_hashlib_on_every_backend(capabilities, length: i
 
     chunked = sz.Sha256(capabilities=capabilities)
     for chunk_start in range(0, length, chunk_size):
-        chunked.update(text[chunk_start : chunk_start + chunk_size])
-    assert chunked.digest() == expected_digest
+        chunked.update(text[chunk_start : chunk_start + chunk_size], capabilities=capabilities)
+    assert chunked.digest(capabilities=capabilities) == expected_digest
 
     # Reset and re-run on the same instance must reach the same digest.
-    chunked.reset().update(text)
-    assert chunked.digest() == expected_digest
+    chunked.reset(capabilities=capabilities).update(text, capabilities=capabilities)
+    assert chunked.digest(capabilities=capabilities) == expected_digest
 
     # A `.copy()` taken mid-stream must independently reach the same digest as the original.
     midpoint = length // 2
-    first_half = sz.Sha256(capabilities=capabilities).update(text[:midpoint])
+    first_half = sz.Sha256(capabilities=capabilities).update(text[:midpoint], capabilities=capabilities)
     second_half = first_half.copy()
-    first_half.update(text[midpoint:])
-    second_half.update(text[midpoint:])
-    assert first_half.digest() == second_half.digest() == expected_digest
+    first_half.update(text[midpoint:], capabilities=capabilities)
+    second_half.update(text[midpoint:], capabilities=capabilities)
+    assert first_half.digest(capabilities=capabilities) == second_half.digest(capabilities=capabilities)
+    assert first_half.digest(capabilities=capabilities) == expected_digest
 
 
 # endregion Backend differential

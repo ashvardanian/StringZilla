@@ -61,8 +61,8 @@ class Aes256CtrKey:
 
     Args:
       secret (str | bytes): Exactly 32 secret bytes.
-      capabilities (Capability, optional): Capabilities this key and its calls run,
-        defaulting to the CPU's enabled ones.
+      capabilities (Capability, optional): Capabilities to set it up with, defaulting to the
+        CPU's enabled ones; every method takes its own, as it keeps none.
     Raises:
       ValueError: If the secret is not exactly 32 bytes long.
     Note:
@@ -75,8 +75,10 @@ class Aes256CtrKey:
     """
 
     def __init__(self, secret: str | bytes, *, capabilities: Capability | None = None) -> None: ...
-    def xor(self, text: str | bytes, nonce: str | bytes, offset: int = 0) -> bytes:
-        """xor(text, nonce, offset=0) -> bytes
+    def xor(
+        self, text: str | bytes, nonce: str | bytes, offset: int = 0, *, capabilities: Capability | None = None
+    ) -> bytes:
+        """xor(text, nonce, offset=0, *, capabilities=None) -> bytes
 
         Exclusive-or `text` against the keystream, encrypting or decrypting with the same call.
 
@@ -84,6 +86,7 @@ class Aes256CtrKey:
           text (str | bytes): The bytes to transform.
           nonce (str | bytes): Exactly 12 nonce bytes, never repeated under one secret.
           offset (int, optional): Absolute byte position of `text` in the stream. Defaults to 0.
+          capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
         Returns:
           bytes: As many bytes as `text` holds.
         Raises:
@@ -106,8 +109,8 @@ class Aes256GcmKey:
 
     Args:
       secret (str | bytes): Exactly 32 secret bytes.
-      capabilities (Capability, optional): Capabilities this key and its calls run,
-        defaulting to the CPU's enabled ones.
+      capabilities (Capability, optional): Capabilities to set it up with, defaulting to the
+        CPU's enabled ones; every method takes its own, as it keeps none.
     Raises:
       ValueError: If the secret is not exactly 32 bytes long.
     Note:
@@ -122,9 +125,14 @@ class Aes256GcmKey:
 
     def __init__(self, secret: str | bytes, *, capabilities: Capability | None = None) -> None: ...
     def encrypt(
-        self, text: str | bytes, nonce: str | bytes, associated: str | bytes | None = None
+        self,
+        text: str | bytes,
+        nonce: str | bytes,
+        associated: str | bytes | None = None,
+        *,
+        capabilities: Capability | None = None,
     ) -> tuple[bytes, bytes]:
-        """encrypt(text, nonce, associated=None) -> (bytes, bytes)
+        """encrypt(text, nonce, associated=None, *, capabilities=None) -> (bytes, bytes)
 
         Encrypt `text` and authenticate both it and `associated`, returning ciphertext and tag.
 
@@ -132,6 +140,7 @@ class Aes256GcmKey:
           text (str | bytes): The plaintext.
           nonce (str | bytes): Exactly 12 nonce bytes, never repeated under one secret.
           associated (str | bytes, optional): Bytes authenticated but not encrypted.
+          capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
         Returns:
           tuple: The ciphertext, as long as `text`, and the 16-byte tag.
         Raises:
@@ -143,9 +152,15 @@ class Aes256GcmKey:
           (2, 16)
         """
     def decrypt(
-        self, text: str | bytes, nonce: str | bytes, tag: str | bytes, associated: str | bytes | None = None
+        self,
+        text: str | bytes,
+        nonce: str | bytes,
+        tag: str | bytes,
+        associated: str | bytes | None = None,
+        *,
+        capabilities: Capability | None = None,
     ) -> bytes:
-        """decrypt(text, nonce, tag, associated=None) -> bytes
+        """decrypt(text, nonce, tag, associated=None, *, capabilities=None) -> bytes
 
         Check `tag` against the ciphertext and associated data, then return the plaintext.
 
@@ -154,6 +169,7 @@ class Aes256GcmKey:
           nonce (str | bytes): The 12 nonce bytes used to encrypt.
           tag (str | bytes): The 16-byte tag to check.
           associated (str | bytes, optional): The same bytes passed to `encrypt`.
+          capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
         Returns:
           bytes: The plaintext, as long as `text`.
         Raises:
@@ -178,8 +194,8 @@ class Aes256GcmEncryptor:
     Args:
       key (Aes256GcmKey): The expanded key, copied into the encryptor.
       nonce (str | bytes): Exactly 12 nonce bytes, never repeated under one secret.
-      capabilities (Capability, optional): Capabilities this encryptor and its calls run,
-        defaulting to the CPU's enabled ones.
+      capabilities (Capability, optional): Capabilities to set it up with, defaulting to the
+        CPU's enabled ones; every method takes its own, as it keeps none.
 
     Example:
       >>> key, nonce = sz.Aes256GcmKey(bytes(32)), bytes(12)
@@ -190,14 +206,15 @@ class Aes256GcmEncryptor:
     """
 
     def __init__(self, key: Aes256GcmKey, nonce: str | bytes, *, capabilities: Capability | None = None) -> None: ...
-    def associate(self, data: str | bytes, /) -> Aes256GcmEncryptor:
-        """associate(data) -> Aes256GcmEncryptor
+    def associate(self, data: str | bytes, /, *, capabilities: Capability | None = None) -> Aes256GcmEncryptor:
+        """associate(data, *, capabilities=None) -> Aes256GcmEncryptor
 
         Absorb bytes that are authenticated but not encrypted, and return self for chaining.
         All associated data must be absorbed before the first message chunk.
 
         Args:
           data (str | bytes): Associated bytes, such as a routing header.
+          capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
         Returns:
           Aes256GcmEncryptor: The same object, enabling `sealed.associate(a).associate(b)`.
         Example:
@@ -207,13 +224,14 @@ class Aes256GcmEncryptor:
           >>> sealed.encrypt(b'body') == ciphertext
           True
         """
-    def encrypt(self, data: str | bytes, /) -> bytes:
-        """encrypt(data) -> bytes
+    def encrypt(self, data: str | bytes, /, *, capabilities: Capability | None = None) -> bytes:
+        """encrypt(data, *, capabilities=None) -> bytes
 
         Encrypt one chunk and absorb its ciphertext into the running tag.
 
         Args:
           data (str | bytes): The plaintext chunk.
+          capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
         Returns:
           bytes: The ciphertext chunk, as long as `data`.
         Example:
@@ -221,8 +239,8 @@ class Aes256GcmEncryptor:
           >>> len(sealed.encrypt(b'chunk'))
           5
         """
-    def digest(self) -> bytes:
-        """digest() -> bytes
+    def digest(self, *, capabilities: Capability | None = None) -> bytes:
+        """digest(*, capabilities=None) -> bytes
 
         Return the 16-byte tag over everything absorbed so far, leaving the seal appendable.
 
@@ -248,8 +266,8 @@ class Aes256GcmDecryptor:
     Args:
       key (Aes256GcmKey): The expanded key, copied into the decryptor.
       nonce (str | bytes): The 12 nonce bytes the message was sealed under.
-      capabilities (Capability, optional): Capabilities this decryptor and its calls run,
-        defaulting to the CPU's enabled ones.
+      capabilities (Capability, optional): Capabilities to set it up with, defaulting to the
+        CPU's enabled ones; every method takes its own, as it keeps none.
 
     Example:
       >>> key, nonce = sz.Aes256GcmKey(bytes(32)), bytes(12)
@@ -259,14 +277,15 @@ class Aes256GcmDecryptor:
     """
 
     def __init__(self, key: Aes256GcmKey, nonce: str | bytes, *, capabilities: Capability | None = None) -> None: ...
-    def associate(self, data: str | bytes, /) -> Aes256GcmDecryptor:
-        """associate(data) -> Aes256GcmDecryptor
+    def associate(self, data: str | bytes, /, *, capabilities: Capability | None = None) -> Aes256GcmDecryptor:
+        """associate(data, *, capabilities=None) -> Aes256GcmDecryptor
 
         Absorb bytes that are authenticated but not encrypted, and return self for chaining.
         All associated data must be absorbed before the first message chunk.
 
         Args:
           data (str | bytes): The same associated bytes the sender authenticated.
+          capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
         Returns:
           Aes256GcmDecryptor: The same object, enabling `opened.associate(a).associate(b)`.
         Example:
@@ -276,8 +295,8 @@ class Aes256GcmDecryptor:
           >>> opened.decrypt_unverified(ciphertext)
           b'body'
         """
-    def decrypt_unverified(self, data: str | bytes, /) -> bytes:
-        """decrypt_unverified(data) -> bytes
+    def decrypt_unverified(self, data: str | bytes, /, *, capabilities: Capability | None = None) -> bytes:
+        """decrypt_unverified(data, *, capabilities=None) -> bytes
 
         Decrypt one chunk and absorb its ciphertext into the running tag. The bytes returned are
         not yet authenticated: nothing has checked that this ciphertext is genuine, so buffer them
@@ -285,6 +304,7 @@ class Aes256GcmDecryptor:
 
         Args:
           data (str | bytes): The ciphertext chunk.
+          capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
         Returns:
           bytes: The unverified plaintext chunk, as long as `data`.
         Example:
@@ -294,13 +314,14 @@ class Aes256GcmDecryptor:
           >>> opened.decrypt_unverified(ciphertext)
           b'hello'
         """
-    def verify(self, tag: str | bytes, /) -> None:
-        """verify(tag) -> None
+    def verify(self, tag: str | bytes, /, *, capabilities: Capability | None = None) -> None:
+        """verify(tag, *, capabilities=None) -> None
 
         Check `tag` against everything absorbed so far, in time independent of where it differs.
 
         Args:
           tag (str | bytes): The 16-byte tag to check.
+          capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
         Raises:
           AuthenticationError: If the tag does not match.
           ValueError: If the tag is not exactly 16 bytes long.
@@ -1662,12 +1683,7 @@ def utf8_count(text: _StringLike, /, *, capabilities: Capability | None = None) 
     """
 
 def utf8_split_newlines(
-    text: _StringLike,
-    /,
-    skip_empty: bool = False,
-    with_separators: bool = False,
-    *,
-    capabilities: Capability | None = None,
+    text: _StringLike, /, skip_empty: bool = False, with_separators: bool = False
 ) -> Utf8SplitNewlines:
     r"""Create an iterator over the lines, the content between Unicode newlines.
 
@@ -1678,7 +1694,6 @@ def utf8_split_newlines(
       text (String or str or bytes): The string object.
       skip_empty (bool, optional): Skip empty lines, defaulting to False.
       with_separators (bool, optional): Interleave the separators losslessly, defaulting to False.
-      capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
     Returns:
       iterator: An iterator yielding the lines as String objects.
 
@@ -1691,9 +1706,7 @@ def utf8_split_newlines(
       2
     """
 
-def utf8_newlines(
-    text: _StringLike, /, skip_empty: bool = False, *, capabilities: Capability | None = None
-) -> Utf8Newlines:
+def utf8_newlines(text: _StringLike, /, skip_empty: bool = False) -> Utf8Newlines:
     r"""Create an iterator over the Unicode newline separators, one per codepoint, CR+LF kept together.
 
     Uses SIMD-accelerated detection of all 7 Unicode newline characters plus CRLF.
@@ -1702,7 +1715,6 @@ def utf8_newlines(
     Args:
       text (String or str or bytes): The string object.
       skip_empty (bool, optional): Skip empty segments, defaulting to False.
-      capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
     Returns:
       iterator: An iterator yielding the newline separators as String objects.
 
@@ -1716,12 +1728,7 @@ def utf8_newlines(
     """
 
 def utf8_split_whitespaces(
-    text: _StringLike,
-    /,
-    skip_empty: bool = False,
-    with_separators: bool = False,
-    *,
-    capabilities: Capability | None = None,
+    text: _StringLike, /, skip_empty: bool = False, with_separators: bool = False
 ) -> Utf8SplitWhitespaces:
     """Create an iterator over the tokens, the content between Unicode whitespace.
 
@@ -1732,7 +1739,6 @@ def utf8_split_whitespaces(
       text (String or str or bytes): The string object.
       skip_empty (bool, optional): Skip empty segments, defaulting to False.
       with_separators (bool, optional): Interleave the separators losslessly, defaulting to False.
-      capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
     Returns:
       iterator: An iterator yielding the non-whitespace tokens as String objects.
 
@@ -1747,9 +1753,7 @@ def utf8_split_whitespaces(
       3
     """
 
-def utf8_whitespaces(
-    text: _StringLike, /, skip_empty: bool = False, *, capabilities: Capability | None = None
-) -> Utf8Whitespaces:
+def utf8_whitespaces(text: _StringLike, /, skip_empty: bool = False) -> Utf8Whitespaces:
     """Create an iterator over Unicode whitespace separators, one per codepoint, CR+LF kept together.
 
     Uses SIMD-accelerated detection of all 25 Unicode White_Space characters.
@@ -1758,7 +1762,6 @@ def utf8_whitespaces(
     Args:
       text (String or str or bytes): The string object.
       skip_empty (bool, optional): Skip empty segments, defaulting to False.
-      capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
     Returns:
       iterator: An iterator yielding the whitespace separators as String objects.
 
@@ -1774,12 +1777,7 @@ def utf8_whitespaces(
     """
 
 def utf8_split_delimiters(
-    text: _StringLike,
-    /,
-    skip_empty: bool = False,
-    with_separators: bool = False,
-    *,
-    capabilities: Capability | None = None,
+    text: _StringLike, /, skip_empty: bool = False, with_separators: bool = False
 ) -> Utf8SplitDelimiters:
     """Create an iterator over the fields, the content between Unicode delimiters.
 
@@ -1791,7 +1789,6 @@ def utf8_split_delimiters(
       text (String or str or bytes): The string object.
       skip_empty (bool, optional): Skip empty segments, defaulting to False.
       with_separators (bool, optional): Interleave the separators losslessly, defaulting to False.
-      capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
     Returns:
       iterator: An iterator yielding the non-delimiter segments as String objects.
 
@@ -1800,9 +1797,7 @@ def utf8_split_delimiters(
       ['Hi', 'world']
     """
 
-def utf8_delimiters(
-    text: _StringLike, /, skip_empty: bool = False, *, capabilities: Capability | None = None
-) -> Utf8Delimiters:
+def utf8_delimiters(text: _StringLike, /, skip_empty: bool = False) -> Utf8Delimiters:
     """Create an iterator over Unicode delimiter separators, one per codepoint, CR+LF kept together.
 
     Uses SIMD-accelerated detection of every punctuation (P*), symbol (S*), and
@@ -1812,7 +1807,6 @@ def utf8_delimiters(
     Args:
       text (String or str or bytes): The string object.
       skip_empty (bool, optional): Skip empty segments, defaulting to False.
-      capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
     Returns:
       iterator: An iterator yielding the delimiter separators as String objects.
 
@@ -1821,15 +1815,14 @@ def utf8_delimiters(
       ['.']
     """
 
-def utf8_wordbreaks(string: _StringLike, /, *, capabilities: Capability | None = None) -> Utf8Wordbreaks:
-    """utf8_wordbreaks(string, /, *, capabilities=None)
+def utf8_wordbreaks(string: _StringLike, /) -> Utf8Wordbreaks:
+    """utf8_wordbreaks(string, /)
 
     Return an iterator yielding words per Unicode UAX-29 word boundary rules.
     Unlike str.split(), this is UAX-29 compliant and supports all Unicode scripts.
 
     Args:
         string: The input UTF-8 string to split into words.
-        capabilities (Capability, optional): Capabilities to run, by default the CPU's enabled ones.
 
     Returns:
         Iterator yielding String objects for each word.
@@ -1841,8 +1834,8 @@ def utf8_wordbreaks(string: _StringLike, /, *, capabilities: Capability | None =
       True
     """
 
-def utf8_codepoints(string: _StringLike, /, *, capabilities: Capability | None = None) -> Utf8Codepoints:
-    """utf8_codepoints(string, /, *, capabilities=None)
+def utf8_codepoints(string: _StringLike, /) -> Utf8Codepoints:
+    """utf8_codepoints(string, /)
 
     Return an iterator yielding Unicode code points as int, decoded from UTF-8.
     Ill-formed bytes decode to U+FFFD, the replacement character, so iteration is
@@ -1850,7 +1843,6 @@ def utf8_codepoints(string: _StringLike, /, *, capabilities: Capability | None =
 
     Args:
         string: The input UTF-8 string to decode into code points.
-        capabilities (Capability, optional): Capabilities to run, by default the CPU's enabled ones.
 
     Returns:
         Iterator yielding int code points, one per Unicode scalar value.
@@ -1861,8 +1853,8 @@ def utf8_codepoints(string: _StringLike, /, *, capabilities: Capability | None =
       [65, 66]
     """
 
-def utf8_graphemes(string: _StringLike, /, *, capabilities: Capability | None = None) -> Utf8Graphemes:
-    """utf8_graphemes(string, /, *, capabilities=None)
+def utf8_graphemes(string: _StringLike, /) -> Utf8Graphemes:
+    """utf8_graphemes(string, /)
 
     Return an iterator yielding grapheme clusters per Unicode UAX-29 rules.
     A grapheme cluster is a user-perceived character (e.g. a base plus combining
@@ -1870,7 +1862,6 @@ def utf8_graphemes(string: _StringLike, /, *, capabilities: Capability | None = 
 
     Args:
         string: The input UTF-8 string to split into grapheme clusters.
-        capabilities (Capability, optional): Capabilities to run, by default the CPU's enabled ones.
 
     Returns:
         Iterator yielding String objects for each grapheme cluster.
@@ -1882,15 +1873,14 @@ def utf8_graphemes(string: _StringLike, /, *, capabilities: Capability | None = 
       ['a', 'b', 'c']
     """
 
-def utf8_sentences(string: _StringLike, /, *, capabilities: Capability | None = None) -> Utf8Sentences:
-    """utf8_sentences(string, /, *, capabilities=None)
+def utf8_sentences(string: _StringLike, /) -> Utf8Sentences:
+    """utf8_sentences(string, /)
 
     Return an iterator yielding sentences per Unicode UAX-29 sentence boundary rules.
     UAX-29 compliant and Unicode-script aware, unlike naive period splitting.
 
     Args:
         string: The input UTF-8 string to split into sentences.
-        capabilities (Capability, optional): Capabilities to run, by default the CPU's enabled ones.
 
     Returns:
         Iterator yielding String objects for each sentence.
@@ -1902,8 +1892,8 @@ def utf8_sentences(string: _StringLike, /, *, capabilities: Capability | None = 
       True
     """
 
-def utf8_linebreaks(string: _StringLike, /, *, capabilities: Capability | None = None) -> Utf8Linebreaks:
-    r"""utf8_linebreaks(string, /, *, capabilities=None)
+def utf8_linebreaks(string: _StringLike, /) -> Utf8Linebreaks:
+    r"""utf8_linebreaks(string, /)
 
     Return an iterator yielding segments at line-break opportunities per UAX-14.
     Each segment ends at a line-break opportunity, a soft wrap point.
@@ -1911,7 +1901,6 @@ def utf8_linebreaks(string: _StringLike, /, *, capabilities: Capability | None =
 
     Args:
         string: The input UTF-8 string to split at line-break opportunities.
-        capabilities (Capability, optional): Capabilities to run, by default the CPU's enabled ones.
 
     Returns:
         Iterator yielding String objects for each line-break-opportunity segment.
@@ -2164,8 +2153,8 @@ class Hasher:
 
     Args:
       seed (int, optional): 64-bit seed mixed into the initial state. Defaults to 0.
-      capabilities (Capability, optional): Capabilities this hasher and its calls run,
-        defaulting to the CPU's enabled ones.
+      capabilities (Capability, optional): Capabilities to seed the state with, defaulting to
+        the CPU's enabled ones; every method takes its own, as the hasher keeps none.
     Example:
       >>> h = sz.Hasher()
       >>> _ = h.update(b'hello').update(b' world')
@@ -2174,8 +2163,8 @@ class Hasher:
     """
 
     def __init__(self, seed: int = 0, *, capabilities: Capability | None = None) -> None: ...
-    def update(self, data: str | bytes, /) -> Hasher:
-        """update(data) -> Hasher
+    def update(self, data: str | bytes, /, *, capabilities: Capability | None = None) -> Hasher:
+        """update(data, *, capabilities=None) -> Hasher
 
         Absorb more bytes into the running hash and return self for chaining.
 
@@ -2187,8 +2176,8 @@ class Hasher:
           >>> sz.Hasher().update(b'ab').update(b'c').digest() == sz.hash(b'abc')
           True
         """
-    def digest(self) -> int:
-        """digest() -> int
+    def digest(self, *, capabilities: Capability | None = None) -> int:
+        """digest(*, capabilities=None) -> int
 
         Return the current hash as an unsigned 64-bit integer without consuming state.
 
@@ -2198,8 +2187,8 @@ class Hasher:
           >>> isinstance(sz.Hasher().update(b'x').digest(), int)
           True
         """
-    def hexdigest(self) -> str:
-        """hexdigest() -> str
+    def hexdigest(self, *, capabilities: Capability | None = None) -> str:
+        """hexdigest(*, capabilities=None) -> str
 
         Return the current hash as a 16-character lowercase hex string.
 
@@ -2209,8 +2198,8 @@ class Hasher:
           >>> len(sz.Hasher().hexdigest())
           16
         """
-    def reset(self) -> Hasher:
-        """reset() -> Hasher
+    def reset(self, *, capabilities: Capability | None = None) -> Hasher:
+        """reset(*, capabilities=None) -> Hasher
 
         Reset the state to the initial seed and return self.
 
@@ -2228,7 +2217,7 @@ class Sha256:
 
     Incremental SHA-256 hasher with a hashlib-compatible interface, hardware-accelerated
     where available. Feed data with `update()`, then read `digest()` or `hexdigest()`.
-    The capabilities it and its calls run default to the CPU's enabled ones.
+    Its `capabilities=` and every method's default to the CPU's enabled ones.
 
     Example:
       >>> import hashlib
@@ -2238,8 +2227,8 @@ class Sha256:
 
     digest_length: int
     def __init__(self, *, capabilities: Capability | None = None) -> None: ...
-    def update(self, data: str | bytes, /) -> Sha256:
-        """update(data) -> Sha256
+    def update(self, data: str | bytes, /, *, capabilities: Capability | None = None) -> Sha256:
+        """update(data, *, capabilities=None) -> Sha256
 
         Absorb more bytes into the running SHA-256 state and return self for chaining.
 
@@ -2252,8 +2241,8 @@ class Sha256:
           >>> hexdigest[:8]
           'ba7816bf'
         """
-    def digest(self) -> bytes:
-        """digest() -> bytes
+    def digest(self, *, capabilities: Capability | None = None) -> bytes:
+        """digest(*, capabilities=None) -> bytes
 
         Return the current 32-byte SHA-256 digest without consuming state.
 
@@ -2263,8 +2252,8 @@ class Sha256:
           >>> len(sz.Sha256().update(b'abc').digest())
           32
         """
-    def hexdigest(self) -> str:
-        """hexdigest() -> str
+    def hexdigest(self, *, capabilities: Capability | None = None) -> str:
+        """hexdigest(*, capabilities=None) -> str
 
         Return the current SHA-256 digest as a 64-character lowercase hex string.
 
@@ -2275,8 +2264,8 @@ class Sha256:
           >>> sz.Sha256().update(b'abc').hexdigest() == hashlib.sha256(b'abc').hexdigest()
           True
         """
-    def reset(self) -> Sha256:
-        """reset() -> Sha256
+    def reset(self, *, capabilities: Capability | None = None) -> Sha256:
+        """reset(*, capabilities=None) -> Sha256
 
         Reset the state to the initial SHA-256 constants and return self.
 
@@ -2317,10 +2306,9 @@ class Sha256s:
     Args:
       lanes (int): How many independent messages to advance together.
       capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
-        defaulting to capabilities_enabled_cpu(); a GPU's lanes live in its unified memory and
-        read chunks from `Strings.copy`.
+        defaulting to capabilities_enabled_cpu(); a GPU's lanes live in its unified memory.
       stream (int, optional): A stream of that vendor as an integer, naming the device, or None
-        for the default; every call joins it before returning.
+        for the default. `update` and `digest` take their own capabilities and stream.
     Example:
       >>> lanes = sz.Sha256s(2)
       >>> _ = lanes.update([b'Hello, ', b'Goodbye, '])
@@ -2335,19 +2323,31 @@ class Sha256s:
     def __len__(self) -> int: ...
     def __getitem__(self, index: int, /) -> Sha256: ...
     def __setitem__(self, index: int, lane: Sha256, /) -> None: ...
-    def update(self, chunks: Strings | Sequence[str | bytes], /) -> Sha256s:
-        """update(chunks) -> Sha256s
+    def update(
+        self,
+        chunks: Strings | Sequence[str | bytes],
+        /,
+        *,
+        capabilities: Capability | None = None,
+        stream: int | None = None,
+    ) -> Sha256s:
+        """update(chunks, *, capabilities=None, stream=None) -> Sha256s
 
         Append the next chunk of every lane's message.
 
         Args:
           chunks (Strings | sequence): Exactly one string-like chunk per lane; may be empty. A Strings
                is read in place, whatever its layout, so a tape never leaves its buffer.
+          capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled
+               ones; a GPU mask reads chunks from `Strings.copy`.
+          stream (int, optional): A stream of that vendor as an integer, joined before returning.
         Returns:
           Sha256s: The same object, to allow chaining.
         """
-    def digest(self, out: _Buffer | None = None) -> list[bytes] | _Buffer:
-        """digest(out=None) -> list[bytes] | buffer
+    def digest(
+        self, out: _Buffer | None = None, *, capabilities: Capability | None = None, stream: int | None = None
+    ) -> list[bytes] | _Buffer:
+        """digest(out=None, *, capabilities=None, stream=None) -> list[bytes] | buffer
 
         Return each lane's 32-byte digest, leaving every lane able to accept more data.
 
@@ -2355,6 +2355,8 @@ class Sha256s:
           out (buffer, optional): Writable, C-contiguous buffer of bytes holding at least
                `len(lanes) * 32` of them - a `(len(lanes), 32)` numpy.uint8 matrix receives one
                digest per row with zero allocation. Defaults to None.
+          capabilities (Capability, optional): Capabilities to run, as for `update`.
+          stream (int, optional): A stream of that vendor as an integer, joined before returning.
         Returns:
           list[bytes]: One digest per lane in lane order, or `out` itself when a buffer is given.
         Example:
@@ -2364,8 +2366,8 @@ class Sha256s:
           >>> bytes(digests[:sz.Sha256.digest_length]) == sz.Sha256().update(b'abc').digest()
           True
         """
-    def hexdigest(self) -> list[str]:
-        """hexdigest() -> list[str]
+    def hexdigest(self, *, capabilities: Capability | None = None, stream: int | None = None) -> list[str]:
+        """hexdigest(*, capabilities=None, stream=None) -> list[str]
 
         Return each lane's digest as a 64-character lowercase hex string, in lane order.
 
@@ -2447,7 +2449,7 @@ class LevenshteinEngine:
             exactly bound + 1, and None keeps every distance exact.
           stream (int, optional): A stream of the engine's device as an integer, or None for the
             default. A device engine enqueues there and returns, so `out` must be device-reachable
-            and read only after the caller joins the stream; a host engine ignores it.
+            and read only after the caller joins the stream; a host engine raises BufferError.
         Example:
           >>> engine = sz.LevenshteinEngine(sz.Strings(['hello', 'world']))
           >>> out = memoryview(bytearray(32)).cast('Q', (2, 2))
@@ -2514,7 +2516,7 @@ class NgramsEngine:
             a distance being the misses over the query's distinct N-grams, summed over every width.
             A pair past it scores 0.0 at every width, and None or 1.0 keep every score exact.
           stream (int, optional): A stream of the engine's device as an integer, or None for the
-            default. A device engine joins it before returning; a host engine ignores it.
+            default. A device engine joins it before returning; a host engine raises BufferError.
         Example:
           >>> engine = sz.NgramsEngine(sz.Strings(['abcdef']), [3])
           >>> out = memoryview(bytearray(4)).cast('f', (1, 1, 1))
@@ -2537,7 +2539,7 @@ class NgramsEngine:
           out (buffer): Writable 2-D buffer of unsigned bytes, at least len(texts) rows, contiguous
             along its column axis; its column count is the number of slots, at least 1.
           stream (int, optional): A stream of the engine's device as an integer, or None for the
-            default. A device engine joins it before returning; a host engine ignores it.
+            default. A device engine joins it before returning; a host engine raises BufferError.
         Example:
           >>> engine = sz.NgramsEngine(sz.Strings([]), [4])
           >>> out = memoryview(bytearray(2 * 512)).cast('B', (2, 512))
@@ -2960,7 +2962,7 @@ class SubdocumentsEngine:
           out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per document.
           stream (int, optional): A stream of the engine's device as an integer, or None.
             A device engine enqueues there and returns, so `out` must be device-reachable
-            and read only after the caller joins the stream; a host engine ignores it.
+            and read only after the caller joins the stream; a host engine raises BufferError.
         Raises:
           ValueError: Naming the first malformed document.
         Example:
@@ -2996,7 +2998,7 @@ class SubdocumentsEngine:
             len(documents) + 1 boundaries into `matches`, the last being the total.
           stream (int, optional): A stream of the engine's device as an integer, or None.
             A device engine enqueues there and returns, so both buffers must be device-reachable
-            and read only after the caller joins the stream; a host engine ignores it.
+            and read only after the caller joins the stream; a host engine raises BufferError.
         Raises:
           ValueError: Naming the first malformed document.
         Example:
@@ -3091,7 +3093,7 @@ class SubstringsEngine:
           out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per haystack.
           stream (int, optional): A stream of the engine's device as an integer, or None.
             A device engine enqueues there and returns, so `out` must be device-reachable
-            and read only after the caller joins the stream; a host engine ignores it.
+            and read only after the caller joins the stream; a host engine raises BufferError.
         Example:
           >>> engine = sz.SubstringsEngine(sz.Strings(['he', 'she']))
           >>> out = memoryview(bytearray(8)).cast('Q')
@@ -3124,7 +3126,7 @@ class SubstringsEngine:
             len(haystacks) + 1 boundaries into `matches`, the last being the total.
           stream (int, optional): A stream of the engine's device as an integer, or None.
             A device engine enqueues there and returns, so both buffers must be device-reachable
-            and read only after the caller joins the stream; a host engine ignores it.
+            and read only after the caller joins the stream; a host engine raises BufferError.
         Example:
           >>> engine = sz.SubstringsEngine(sz.Strings(['he', 'she']))
           >>> matches = memoryview(bytearray(3 * 4 * 8)).cast('Q', (3, 4))
@@ -3159,7 +3161,7 @@ class SubstringsEngine:
             len(haystacks) + 1 rewritten boundaries, the last being the total.
           stream (int, optional): A stream of the engine's device as an integer, or None.
             A device engine enqueues there and returns, so both buffers must be device-reachable
-            and read only after the caller joins the stream; a host engine ignores it.
+            and read only after the caller joins the stream; a host engine raises BufferError.
         Example:
           >>> engine = sz.SubstringsEngine(sz.Strings(['he', 'she']), overlap_policy='leftmost-longest')
           >>> target = memoryview(bytearray(16))
@@ -3201,7 +3203,7 @@ class SubstringsEngine:
             whenever length_normalization is positive.
           stream (int, optional): A stream of the engine's device as an integer, or None.
             A device engine enqueues there and returns, so `out` must be device-reachable
-            and read only after the caller joins the stream; a host engine ignores it.
+            and read only after the caller joins the stream; a host engine raises BufferError.
         Example:
           >>> engine = sz.SubstringsEngine(sz.Strings(['cat', 'dog']))
           >>> weights = memoryview(bytearray(2 * 4)).cast('f')
@@ -4304,9 +4306,7 @@ class String:
           >>> sz.utf8_count('\xc3\xa9')  # 1 e-acute char = 1
           1
         """
-    def utf8_split_newlines(
-        self, skip_empty: bool = False, with_separators: bool = False, *, capabilities: Capability | None = None
-    ) -> Utf8SplitNewlines:
+    def utf8_split_newlines(self, skip_empty: bool = False, with_separators: bool = False) -> Utf8SplitNewlines:
         r"""Create an iterator over the lines, the content between Unicode newlines.
 
         Uses SIMD-accelerated detection of all 7 Unicode newline characters plus CRLF.
@@ -4315,7 +4315,6 @@ class String:
         Args:
           skip_empty (bool, optional): Skip empty lines, defaulting to False.
           with_separators (bool, optional): Interleave the separators losslessly, defaulting to False.
-          capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
         Returns:
           iterator: An iterator yielding the lines as String objects.
 
@@ -4327,9 +4326,7 @@ class String:
           >>> sum(1 for _ in sz.String('a\nb').utf8_split_newlines())
           2
         """
-    def utf8_newlines(
-        self, skip_empty: bool = False, *, capabilities: Capability | None = None
-    ) -> Utf8Newlines:
+    def utf8_newlines(self, skip_empty: bool = False) -> Utf8Newlines:
         r"""Create an iterator over the Unicode newline separators, one per codepoint, CR+LF kept together.
 
         Uses SIMD-accelerated detection of all 7 Unicode newline characters plus CRLF.
@@ -4337,7 +4334,6 @@ class String:
 
         Args:
           skip_empty (bool, optional): Skip empty segments, defaulting to False.
-          capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
         Returns:
           iterator: An iterator yielding the newline separators as String objects.
 
@@ -4349,9 +4345,7 @@ class String:
           >>> sum(1 for _ in sz.String('a\nb').utf8_newlines())
           1
         """
-    def utf8_split_whitespaces(
-        self, skip_empty: bool = False, with_separators: bool = False, *, capabilities: Capability | None = None
-    ) -> Utf8SplitWhitespaces:
+    def utf8_split_whitespaces(self, skip_empty: bool = False, with_separators: bool = False) -> Utf8SplitWhitespaces:
         """Create an iterator over the tokens, the content between Unicode whitespace.
 
         Uses SIMD-accelerated detection of all 25 Unicode White_Space characters.
@@ -4360,7 +4354,6 @@ class String:
         Args:
           skip_empty (bool, optional): Skip empty segments, defaulting to False.
           with_separators (bool, optional): Interleave the separators losslessly, defaulting to False.
-          capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
         Returns:
           iterator: An iterator yielding the non-whitespace tokens as String objects.
 
@@ -4374,9 +4367,7 @@ class String:
           >>> sum(1 for _ in sz.String('foo bar baz').utf8_split_whitespaces())
           3
         """
-    def utf8_whitespaces(
-        self, skip_empty: bool = False, *, capabilities: Capability | None = None
-    ) -> Utf8Whitespaces:
+    def utf8_whitespaces(self, skip_empty: bool = False) -> Utf8Whitespaces:
         """Create an iterator over Unicode whitespace separators, one per codepoint, CR+LF kept together.
 
         Uses SIMD-accelerated detection of all 25 Unicode White_Space characters.
@@ -4384,7 +4375,6 @@ class String:
 
         Args:
           skip_empty (bool, optional): Skip empty segments, defaulting to False.
-          capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
         Returns:
           iterator: An iterator yielding the whitespace separators as String objects.
 
@@ -4398,9 +4388,7 @@ class String:
           >>> sum(1 for _ in sz.String('foo bar').utf8_whitespaces())
           1
         """
-    def utf8_split_delimiters(
-        self, skip_empty: bool = False, with_separators: bool = False, *, capabilities: Capability | None = None
-    ) -> Utf8SplitDelimiters:
+    def utf8_split_delimiters(self, skip_empty: bool = False, with_separators: bool = False) -> Utf8SplitDelimiters:
         """Create an iterator over the fields, the content between Unicode delimiters.
 
         Uses SIMD-accelerated detection of every punctuation (P*), symbol (S*), and
@@ -4410,7 +4398,6 @@ class String:
         Args:
           skip_empty (bool, optional): Skip empty segments, defaulting to False.
           with_separators (bool, optional): Interleave the separators losslessly, defaulting to False.
-          capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
         Returns:
           iterator: An iterator yielding the non-delimiter segments as String objects.
 
@@ -4418,9 +4405,7 @@ class String:
           >>> list(str(t) for t in sz.String('Hi, world').utf8_split_delimiters(skip_empty=True))
           ['Hi', 'world']
         """
-    def utf8_delimiters(
-        self, skip_empty: bool = False, *, capabilities: Capability | None = None
-    ) -> Utf8Delimiters:
+    def utf8_delimiters(self, skip_empty: bool = False) -> Utf8Delimiters:
         """Create an iterator over Unicode delimiter separators, one per codepoint, CR+LF kept together.
 
         Uses SIMD-accelerated detection of every punctuation (P*), symbol (S*), and
@@ -4429,7 +4414,6 @@ class String:
 
         Args:
           skip_empty (bool, optional): Skip empty segments, defaulting to False.
-          capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
         Returns:
           iterator: An iterator yielding the delimiter separators as String objects.
 
@@ -4437,14 +4421,13 @@ class String:
           >>> list(str(d) for d in sz.String('a.b').utf8_delimiters())
           ['.']
         """
-    def utf8_wordbreaks(self, /, *, capabilities: Capability | None = None) -> Utf8Wordbreaks:
-        """utf8_wordbreaks(string, /, *, capabilities=None)
+    def utf8_wordbreaks(self, /) -> Utf8Wordbreaks:
+        """utf8_wordbreaks(string, /)
 
         Return an iterator yielding words per Unicode UAX-29 word boundary rules.
         Unlike str.split(), this is UAX-29 compliant and supports all Unicode scripts.
 
         Args:
-            capabilities (Capability, optional): Capabilities to run, by default the CPU's enabled ones.
 
         Returns:
             Iterator yielding String objects for each word.
@@ -4455,15 +4438,14 @@ class String:
           >>> 'world' in (str(w) for w in sz.utf8_wordbreaks('Hi, world'))
           True
         """
-    def utf8_codepoints(self, /, *, capabilities: Capability | None = None) -> Utf8Codepoints:
-        """utf8_codepoints(string, /, *, capabilities=None)
+    def utf8_codepoints(self, /) -> Utf8Codepoints:
+        """utf8_codepoints(string, /)
 
         Return an iterator yielding Unicode code points as int, decoded from UTF-8.
         Ill-formed bytes decode to U+FFFD, the replacement character, so iteration is
         total and never raises on malformed input.
 
         Args:
-            capabilities (Capability, optional): Capabilities to run, by default the CPU's enabled ones.
 
         Returns:
             Iterator yielding int code points, one per Unicode scalar value.
@@ -4473,15 +4455,14 @@ class String:
           >>> list(sz.utf8_codepoints('AB'))
           [65, 66]
         """
-    def utf8_graphemes(self, /, *, capabilities: Capability | None = None) -> Utf8Graphemes:
-        """utf8_graphemes(string, /, *, capabilities=None)
+    def utf8_graphemes(self, /) -> Utf8Graphemes:
+        """utf8_graphemes(string, /)
 
         Return an iterator yielding grapheme clusters per Unicode UAX-29 rules.
         A grapheme cluster is a user-perceived character (e.g. a base plus combining
         marks, or an emoji ZWJ sequence) and may span several code points.
 
         Args:
-            capabilities (Capability, optional): Capabilities to run, by default the CPU's enabled ones.
 
         Returns:
             Iterator yielding String objects for each grapheme cluster.
@@ -4492,14 +4473,13 @@ class String:
           >>> [str(g) for g in sz.utf8_graphemes('abc')]
           ['a', 'b', 'c']
         """
-    def utf8_sentences(self, /, *, capabilities: Capability | None = None) -> Utf8Sentences:
-        """utf8_sentences(string, /, *, capabilities=None)
+    def utf8_sentences(self, /) -> Utf8Sentences:
+        """utf8_sentences(string, /)
 
         Return an iterator yielding sentences per Unicode UAX-29 sentence boundary rules.
         UAX-29 compliant and Unicode-script aware, unlike naive period splitting.
 
         Args:
-            capabilities (Capability, optional): Capabilities to run, by default the CPU's enabled ones.
 
         Returns:
             Iterator yielding String objects for each sentence.
@@ -4510,15 +4490,14 @@ class String:
           >>> len(list(sz.utf8_sentences('Hi. Bye.'))) >= 2
           True
         """
-    def utf8_linebreaks(self, /, *, capabilities: Capability | None = None) -> Utf8Linebreaks:
-        r"""utf8_linebreaks(string, /, *, capabilities=None)
+    def utf8_linebreaks(self, /) -> Utf8Linebreaks:
+        r"""utf8_linebreaks(string, /)
 
         Return an iterator yielding segments at line-break opportunities per UAX-14.
         Each segment ends at a line-break opportunity, a soft wrap point.
         For hard-line splitting (str.splitlines()), use utf8_split_newlines().
 
         Args:
-            capabilities (Capability, optional): Capabilities to run, by default the CPU's enabled ones.
 
         Returns:
             Iterator yielding String objects for each line-break-opportunity segment.

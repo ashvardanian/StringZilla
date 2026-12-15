@@ -18,18 +18,11 @@ PyObject *Utf8Boundaries_make_(PyTypeObject *type, char const *name, sz_py_segme
         return NULL;
     }
     PyObject *const text_obj = is_member ? self : args[0];
-    PyObject *capabilities_object = NULL;
-    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
-    for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
-        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
-        if (PyUnicode_CompareWithASCIIString(key, "capabilities") != 0) {
-            PyErr_Format(PyExc_TypeError, "%s() got an unexpected keyword argument '%U'", name, key);
-            return NULL;
-        }
-        capabilities_object = args[positional_args_count + keyword_index];
+    if (args_names_tuple && PyTuple_Size(args_names_tuple)) {
+        PyErr_Format(PyExc_TypeError, "%s() got an unexpected keyword argument '%U'", name,
+                     PyTuple_GetItem(args_names_tuple, 0));
+        return NULL;
     }
-    sz_capability_t capabilities;
-    if (sz_py_export_capabilities(capabilities_object, &capabilities) != 0) return NULL;
 
     sz_string_view_t text_view;
     if (PyObject_TypeCheck(text_obj, StringType)) {
@@ -59,7 +52,6 @@ PyObject *Utf8Boundaries_make_(PyTypeObject *type, char const *name, sz_py_segme
     iter->start = text_view.start;
     iter->end = text_view.start + text_view.length;
     iter->segmenter = segmenter;
-    iter->capabilities = capabilities;
     iter->batch_count = 0;
     iter->batch_index = 0;
 
@@ -71,7 +63,7 @@ PyObject *Utf8Boundaries_next_(Utf8Boundaries *self) {
         if (self->start == self->end) return NULL;
         sz_status_t const status = self->segmenter(self->start, (sz_size_t)(self->end - self->start),
                                                    self->batch_lengths, sz_iterators_default_steps_k,
-                                                   &self->batch_count, self->capabilities, NULL);
+                                                   &self->batch_count, sz_cap_cpus_k, NULL);
         self->batch_index = 0;
         if (status != sz_success_k) {
             self->batch_count = 0;

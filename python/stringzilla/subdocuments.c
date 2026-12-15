@@ -179,7 +179,6 @@ static PyObject *SubdocumentsEngine_contains(SubdocumentsEngine *self, PyObject 
     sz_strings_view_t documents;
     sz_stream_t stream = NULL;
     if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
-    if (!(capability & sz_cap_gpus_k)) stream = NULL;
     if (sz_py_export_strings(documents_object, "documents", &documents) != 0) return NULL;
 
     Py_buffer out_view;
@@ -191,8 +190,9 @@ static PyObject *SubdocumentsEngine_contains(SubdocumentsEngine *self, PyObject 
     sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
     sz_py_mutex_lock_(&self->mutex);
-    // Another thread may have rebuilt the engine since the arguments were bound to its placement.
-    if (self->engine.capability != capability) status = sz_unexpected_dimensions_k;
+    // Another thread may have rebuilt the engine for another vendor since this call began.
+    if (stream && sz_py_vendor_(self->engine.capability) != sz_py_vendor_(capability))
+        status = sz_device_code_mismatch_k;
     else
         status = sz_subdocuments_contains(&self->engine, &documents, (sz_u1x8_t *)out_view.buf, &malformed_index,
                                           stream);
@@ -216,7 +216,7 @@ static char const doc_SubdocumentsEngine_counts[] =                             
     "  out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per document.\n" //
     "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"         //
     "    A device engine enqueues there and returns, so `out` must be device-reachable\n"         //
-    "    and read only after the caller joins the stream; a host engine ignores it.\n"            //
+    "    and read only after the caller joins the stream; a host engine raises BufferError.\n"    //
     "Raises:\n"                                                                                   //
     "  ValueError: Naming the first malformed document.\n"                                        //
     "Example:\n"                                                                                  //
@@ -262,7 +262,6 @@ static PyObject *SubdocumentsEngine_counts(SubdocumentsEngine *self, PyObject *c
     sz_strings_view_t documents;
     sz_stream_t stream = NULL;
     if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
-    if (!(capability & sz_cap_gpus_k)) stream = NULL;
     if (sz_py_export_strings(documents_object, "documents", &documents) != 0) return NULL;
 
     sz_size_t const extents[1] = {documents.count};
@@ -277,8 +276,9 @@ static PyObject *SubdocumentsEngine_counts(SubdocumentsEngine *self, PyObject *c
     sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
     sz_py_mutex_lock_(&self->mutex);
-    // Another thread may have rebuilt the engine since the arguments were bound to its placement.
-    if (self->engine.capability != capability) status = sz_unexpected_dimensions_k;
+    // Another thread may have rebuilt the engine for another vendor since this call began.
+    if (stream && sz_py_vendor_(self->engine.capability) != sz_py_vendor_(capability))
+        status = sz_device_code_mismatch_k;
     else status = sz_subdocuments_counts(&self->engine, &documents, counts, strides[0], &malformed_index, stream);
     sz_py_mutex_unlock_(&self->mutex);
     Py_END_ALLOW_THREADS;
@@ -308,7 +308,7 @@ static char const doc_SubdocumentsEngine_find[] =                               
     "    len(documents) + 1 boundaries into `matches`, the last being the total.\n"                        //
     "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"                  //
     "    A device engine enqueues there and returns, so both buffers must be device-reachable\n"           //
-    "    and read only after the caller joins the stream; a host engine ignores it.\n"                     //
+    "    and read only after the caller joins the stream; a host engine raises BufferError.\n"             //
     "Raises:\n"                                                                                            //
     "  ValueError: Naming the first malformed document.\n"                                                 //
     "Example:\n"                                                                                           //
@@ -363,7 +363,6 @@ static PyObject *SubdocumentsEngine_find(SubdocumentsEngine *self, PyObject *con
     sz_strings_view_t documents;
     sz_stream_t stream = NULL;
     if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
-    if (!(capability & sz_cap_gpus_k)) stream = NULL;
     if (sz_py_export_strings(documents_object, "documents", &documents) != 0) return NULL;
 
     // One match is four pointer-width fields back to back, so rows must be packed like the columns.
@@ -407,8 +406,9 @@ static PyObject *SubdocumentsEngine_find(SubdocumentsEngine *self, PyObject *con
     sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
     sz_py_mutex_lock_(&self->mutex);
-    // Another thread may have rebuilt the engine since the arguments were bound to its placement.
-    if (self->engine.capability != capability) status = sz_unexpected_dimensions_k;
+    // Another thread may have rebuilt the engine for another vendor since this call began.
+    if (stream && sz_py_vendor_(self->engine.capability) != sz_py_vendor_(capability))
+        status = sz_device_code_mismatch_k;
     else
         status = sz_subdocuments_find(&self->engine, &documents, matches, matches_capacity, offsets, &malformed_index,
                                       stream);

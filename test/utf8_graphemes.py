@@ -4,10 +4,10 @@ Mirrors the C++ test/utf8_graphemes.cpp translation unit.
 
 Covers: ASCII, combining-mark, ZWJ-emoji-family, regional-indicator-flag, and skin-tone-modifier
 cluster iteration and the String method surface, malformed-byte and SIMD window-seam safety sweeps,
-class-adjacency pairs and triples, fuzz against the pure-Python UAX-29 baseline and multi-script
-prose paragraphs, and cross-backend agreement on regular and malformed inputs.
+class-adjacency pairs and triples, and fuzz against the pure-Python UAX-29 baseline and multi-script
+prose paragraphs.
 Baselines: the official UCD GraphemeBreakTest, ICU's createCharacterInstance segmenter,
-the grapheme and uniseg libraries, and cross-backend self-consistency.
+and the grapheme and uniseg libraries.
 
 Run:
     uv pip install numpy pyarrow pytest pytest-repeat PyICU grapheme uniseg
@@ -24,13 +24,9 @@ from random import Random
 
 import pytest
 from base import (
-    assert_backends_agree,
     baseline_grapheme_boundaries,
-    get_random_string,
-    malformed_utf8_corpus,
     representatives_by_class,
     scaled_iterations,
-    vector_width_bracketing_strings,
 )
 from utf8_helpers import (
     SEGMENTATION_PALETTE,
@@ -147,15 +143,14 @@ def test_utf8_grapheme_seam(rng: Random):
 # region Conformance
 
 
-def test_utf8_grapheme_boundary_official_conformance(grapheme_break_cases, capabilities):
-    """Full UAX-29 conformance against every case in the official GraphemeBreakTest.txt, under the serial
-    capability, each SIMD one and the dispatched default. The C++ suite keeps no rule transcription of its
-    own, so this is the gate the kernels are held to."""
+def test_utf8_grapheme_boundary_official_conformance(grapheme_break_cases):
+    """Full UAX-29 conformance against every case in the official GraphemeBreakTest.txt, under the
+    dispatched default, which the C++ cross suites hold every other tier to."""
     test_cases = grapheme_break_cases
 
     failures = []
     for test_str, expected_byte_boundaries in test_cases:
-        sz_boundaries = _byte_boundaries(sz.utf8_graphemes(test_str, capabilities=capabilities))
+        sz_boundaries = _byte_boundaries(sz.utf8_graphemes(test_str))
         if sz_boundaries != expected_byte_boundaries:
             cps = " ".join(f"{ord(c):04X}" for c in test_str)
             failures.append(f"  {cps}: expected {expected_byte_boundaries}, got {sz_boundaries}")
@@ -317,56 +312,3 @@ def test_utf8_prose_grapheme_counts():
 
 
 # endregion Oracles
-
-# region Backend differential
-
-
-def _grapheme_segment_bytes(text_or_bytes, capabilities=None) -> list:
-    """Per-cluster raw bytes of a grapheme iteration, safe for malformed UTF-8 where `str(segment)`
-    (as used by `byte_boundaries`) would raise, unlike `bytes(segment)`."""
-    return [bytes(segment) for segment in sz.utf8_graphemes(text_or_bytes, capabilities=capabilities)]
-
-
-GRAPHEME_BACKEND_DIFFERENTIAL_TEXTS = [
-    "hello",
-    "héllo",
-    "\U0001f468‍\U0001f469‍\U0001f467",  # man-ZWJ-woman-ZWJ-girl family
-    "\U0001f1e6\U0001f1fa",  # regional-indicator flag pair
-    "\U0001f44b\U0001f3fb",  # emoji + skin-tone modifier
-    "é",  # e + combining acute accent (decomposed e)
-    "\r\n",
-    "a\r\nb\r\n",
-    "café\r\ncafé",  # precomposed accents around CRLF
-] + vector_width_bracketing_strings()
-
-
-@pytest.mark.parametrize("text", GRAPHEME_BACKEND_DIFFERENTIAL_TEXTS)
-def test_utf8_graphemes_agree_across_backends(backend_results, text):
-    """utf8_graphemes must segment identically across every SIMD backend, covering emoji ZWJ sequences,
-    combining marks, CRLF, and inputs straddling the 16/32/64-byte SIMD lanes."""
-    results = backend_results(lambda capabilities: _grapheme_segment_bytes(text, capabilities))
-    assert_backends_agree(results, format_inputs=lambda: repr(text))
-
-
-@pytest.mark.parametrize("raw", malformed_utf8_corpus())
-def test_utf8_graphemes_agree_across_backends_on_malformed_text(backend_results, raw):
-    """Malformed UTF-8 must segment identically and never crash across every SIMD backend, and every
-    backend's output must still tile the raw input bytes exactly."""
-
-    def segment_and_check(capabilities):
-        segments = _grapheme_segment_bytes(raw, capabilities)
-        assert_segments_tile(segments, raw)
-        return segments
-
-    results = backend_results(segment_and_check)
-    assert_backends_agree(results, format_inputs=lambda: raw.hex())
-
-
-def test_utf8_graphemes_agree_across_backends_on_random_text(backend_results, rng: Random):
-    """Random ASCII corpora, one cluster per byte, must segment identically across every SIMD backend."""
-    text = get_random_string(rng)
-    results = backend_results(lambda capabilities: _grapheme_segment_bytes(text, capabilities))
-    assert_backends_agree(results, format_inputs=lambda: repr(text))
-
-
-# endregion Backend differential

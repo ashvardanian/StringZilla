@@ -7,8 +7,7 @@ Covers: the separator-versus-split accessor pairing for whitespace, newlines, an
 with_separators round-trip reconstruction for delimiters and newlines, String method parity against the free
 functions, full UAX-29 tiling by utf8_wordbreaks, empty-input and skip_empty behavior, and the regression
 distinguishing zero-width format characters from hair-space whitespace.
-Baselines: round-trip self-consistency, concatenated segments reproduce the input, and cross-backend
-self-consistency across every capability_sweep() backend.
+Baselines: round-trip self-consistency, concatenated segments reproduce the input.
 
 Run:
     uv pip install numpy pyarrow pytest pytest-repeat
@@ -22,11 +21,6 @@ Date: June 29, 2026
 """
 
 import pytest
-from base import (
-    assert_backends_agree,
-    malformed_utf8_corpus,
-    vector_width_bracketing_strings,
-)
 
 import stringzilla as sz
 from stringzilla import String
@@ -106,30 +100,3 @@ def test_zero_width_format_chars_are_not_whitespace():
 
 
 # endregion Corner cases
-
-
-# region Backend differential
-
-
-SPLIT_MODE_REALISTIC_TEXTS = [
-    "a b  c",
-    "  x  ",
-    "one two  three",
-    "日本 語",
-    "привет мир",
-]
-
-
-@pytest.mark.parametrize(
-    "text", SPLIT_MODE_REALISTIC_TEXTS + list(malformed_utf8_corpus()) + vector_width_bracketing_strings()
-)
-def test_utf8_split_modes_agree_across_backends(backend_results, text):
-    """utf8_split_whitespaces must split identically across every SIMD backend on realistic, malformed, and
-    lane-straddling inputs, compared as raw segment bytes so malformed UTF-8 sweeps without raising."""
-    results = backend_results(
-        lambda capabilities: [bytes(segment) for segment in sz.utf8_split_whitespaces(text, capabilities=capabilities)]
-    )
-    assert_backends_agree(results, format_inputs=lambda: f"text={text!r}")
-
-
-# endregion Backend differential

@@ -120,7 +120,7 @@ impl LevenshteinEngine {
     /// distance exact.
     ///
     /// A stream of another group than the engine's is refused with
-    /// [`Status::DeviceMemoryMismatch`].
+    /// [`Status::DeviceCodeMismatch`].
     pub fn distances<'scope>(
         &'scope mut self,
         scope: &'scope Scope<'scope, '_>,

@@ -170,7 +170,6 @@ static PyObject *RegexEngine_contains(RegexEngine *self, PyObject *const *args, 
     sz_strings_view_t haystacks;
     sz_stream_t stream = NULL;
     if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
-    if (!(capability & sz_cap_gpus_k)) stream = NULL;
     if (sz_py_export_strings(haystacks_obj, "haystacks", &haystacks) != 0) return NULL;
 
     Py_buffer out_view;
@@ -181,8 +180,9 @@ static PyObject *RegexEngine_contains(RegexEngine *self, PyObject *const *args, 
     sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
     sz_py_mutex_lock_(&self->mutex);
-    // Another thread may have rebuilt the engine since the arguments were bound to its placement.
-    if (self->engine.capability != capability) status = sz_unexpected_dimensions_k;
+    // Another thread may have rebuilt the engine for another vendor since this call began.
+    if (stream && sz_py_vendor_(self->engine.capability) != sz_py_vendor_(capability))
+        status = sz_device_code_mismatch_k;
     else status = sz_regex_contains(&self->engine, &haystacks, (sz_u1x8_t *)out_view.buf, stream);
     sz_py_mutex_unlock_(&self->mutex);
     Py_END_ALLOW_THREADS;
@@ -246,7 +246,6 @@ static PyObject *RegexEngine_counts(RegexEngine *self, PyObject *const *args, Py
     sz_strings_view_t haystacks;
     sz_stream_t stream = NULL;
     if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
-    if (!(capability & sz_cap_gpus_k)) stream = NULL;
     if (sz_py_export_strings(haystacks_obj, "haystacks", &haystacks) != 0) return NULL;
 
     sz_size_t const extents[1] = {haystacks.count};
@@ -259,8 +258,9 @@ static PyObject *RegexEngine_counts(RegexEngine *self, PyObject *const *args, Py
     sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
     sz_py_mutex_lock_(&self->mutex);
-    // Another thread may have rebuilt the engine since the arguments were bound to its placement.
-    if (self->engine.capability != capability) status = sz_unexpected_dimensions_k;
+    // Another thread may have rebuilt the engine for another vendor since this call began.
+    if (stream && sz_py_vendor_(self->engine.capability) != sz_py_vendor_(capability))
+        status = sz_device_code_mismatch_k;
     else status = sz_regex_counts(&self->engine, &haystacks, counts, strides[0], stream);
     sz_py_mutex_unlock_(&self->mutex);
     Py_END_ALLOW_THREADS;
@@ -339,7 +339,6 @@ static PyObject *RegexEngine_find(RegexEngine *self, PyObject *const *args, Py_s
     sz_strings_view_t haystacks;
     sz_stream_t stream = NULL;
     if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
-    if (!(capability & sz_cap_gpus_k)) stream = NULL;
     if (sz_py_export_strings(haystacks_obj, "haystacks", &haystacks) != 0) return NULL;
 
     // One match is four adjacent pointer-width fields, so rows must be packed as well as columns.
@@ -382,8 +381,9 @@ static PyObject *RegexEngine_find(RegexEngine *self, PyObject *const *args, Py_s
     sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
     sz_py_mutex_lock_(&self->mutex);
-    // Another thread may have rebuilt the engine since the arguments were bound to its placement.
-    if (self->engine.capability != capability) status = sz_unexpected_dimensions_k;
+    // Another thread may have rebuilt the engine for another vendor since this call began.
+    if (stream && sz_py_vendor_(self->engine.capability) != sz_py_vendor_(capability))
+        status = sz_device_code_mismatch_k;
     else status = sz_regex_find(&self->engine, &haystacks, matches, matches_capacity, offsets, stream);
     sz_py_mutex_unlock_(&self->mutex);
     Py_END_ALLOW_THREADS;
@@ -463,7 +463,6 @@ static PyObject *RegexEngine_replace(RegexEngine *self, PyObject *const *args, P
     sz_capability_t const capability = self->engine.capability;
     sz_stream_t stream = NULL;
     if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
-    if (!(capability & sz_cap_gpus_k)) stream = NULL;
     sz_strings_view_t haystacks, replacements;
     if (sz_py_export_strings(haystacks_obj, "haystacks", &haystacks) != 0) return NULL;
     if (sz_py_export_strings(replacements_obj, "replacements", &replacements) != 0) return NULL;
@@ -507,8 +506,9 @@ static PyObject *RegexEngine_replace(RegexEngine *self, PyObject *const *args, P
     sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
     sz_py_mutex_lock_(&self->mutex);
-    // Another thread may have rebuilt the engine since the arguments were bound to its placement.
-    if (self->engine.capability != capability) status = sz_unexpected_dimensions_k;
+    // Another thread may have rebuilt the engine for another vendor since this call began.
+    if (stream && sz_py_vendor_(self->engine.capability) != sz_py_vendor_(capability))
+        status = sz_device_code_mismatch_k;
     else status = sz_regex_replace(&self->engine, &haystacks, &replacements, target, target_capacity, offsets, stream);
     sz_py_mutex_unlock_(&self->mutex);
     Py_END_ALLOW_THREADS;
@@ -599,7 +599,6 @@ static PyObject *RegexEngine_extract(RegexEngine *self, PyObject *const *args, P
     sz_strings_view_t haystacks;
     sz_stream_t stream = NULL;
     if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
-    if (!(capability & sz_cap_gpus_k)) stream = NULL;
     if (sz_py_export_strings(haystacks_obj, "haystacks", &haystacks) != 0) return NULL;
 
     // One row is four adjacent pointer-width fields, so rows must be packed as well as columns.
@@ -642,8 +641,9 @@ static PyObject *RegexEngine_extract(RegexEngine *self, PyObject *const *args, P
     sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
     sz_py_mutex_lock_(&self->mutex);
-    // Another thread may have rebuilt the engine since the arguments were bound to its placement.
-    if (self->engine.capability != capability) status = sz_unexpected_dimensions_k;
+    // Another thread may have rebuilt the engine for another vendor since this call began.
+    if (stream && sz_py_vendor_(self->engine.capability) != sz_py_vendor_(capability))
+        status = sz_device_code_mismatch_k;
     else
         status = sz_regex_extract(&self->engine, &haystacks, (sz_size_t)pattern_index, groups, groups_capacity, offsets,
                                   stream);

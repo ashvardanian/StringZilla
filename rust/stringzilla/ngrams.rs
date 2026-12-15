@@ -124,7 +124,7 @@ impl NgramsEngine {
     /// more, keeps every score exact.
     ///
     /// A stream of another group than the engine's is refused with
-    /// [`Status::DeviceMemoryMismatch`].
+    /// [`Status::DeviceCodeMismatch`].
     pub fn overlaps<'scope>(
         &'scope mut self,
         scope: &'scope Scope<'scope, '_>,

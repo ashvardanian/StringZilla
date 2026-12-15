@@ -8,8 +8,7 @@ and paragraph separator, plus vertical tab and form feed; utf8_split_whitespaces
 Unicode whitespace code points NBSP, ideographic space, and en/em space; the with_separators lossless
 reconstruction and skip_empty pruning on both splitters; the String method forms; and malformed-byte
 safety across both splitters.
-Baselines: CPython str.splitlines() and str.split() under skip_empty, and cross-backend
-self-consistency across every capability_sweep() backend.
+Baselines: CPython str.splitlines() and str.split() under skip_empty.
 
 Run:
     uv pip install numpy pyarrow pytest pytest-repeat
@@ -25,11 +24,6 @@ Date: November 24, 2025
 from random import Random
 
 import pytest
-from base import (
-    assert_backends_agree,
-    malformed_utf8_corpus,
-    vector_width_bracketing_strings,
-)
 from utf8_helpers import adversarial_utf8_inputs
 
 import stringzilla as sz
@@ -213,30 +207,3 @@ def test_utf8_tokens_matches_python(text):
 
 
 # endregion Conformance
-
-
-# region Backend differential
-
-
-TOKEN_REALISTIC_TEXTS = [
-    "hello world",
-    "a\tb\nc",
-    "日本 語",
-    "  hello  ",
-    "привет мир",
-]
-
-
-@pytest.mark.parametrize(
-    "text", TOKEN_REALISTIC_TEXTS + list(malformed_utf8_corpus()) + vector_width_bracketing_strings()
-)
-def test_utf8_tokens_agree_across_backends(backend_results, text):
-    """utf8_split_whitespaces must split identically across every SIMD backend on realistic, malformed, and
-    lane-straddling inputs, compared as raw segment bytes so malformed UTF-8 sweeps without raising."""
-    results = backend_results(
-        lambda capabilities: [bytes(segment) for segment in sz.utf8_split_whitespaces(text, capabilities=capabilities)]
-    )
-    assert_backends_agree(results, format_inputs=lambda: f"text={text!r}")
-
-
-# endregion Backend differential

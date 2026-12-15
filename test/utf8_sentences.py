@@ -5,11 +5,9 @@ Mirrors the C++ test/utf8_sentences.cpp translation unit.
 Covers: sentence iteration and the String method mirror across ASCII, Cyrillic, and ideographic
 terminators, malformed-byte and window-seam tiling safety, full UAX-29 SentenceBreakTest.txt
 conformance and Sentence_Break class-adjacency pairs, differential fuzzing against ICU or pysbd
-and against a pure-Python UAX-29 baseline arbitrated by ICU, realistic multi-script prose, and
-cross-backend agreement on realistic, malformed, and lane-straddling inputs.
+and against a pure-Python UAX-29 baseline arbitrated by ICU, and realistic multi-script prose.
 Baselines: the official UCD SentenceBreakTest.txt, ICU BreakIterator sentence segmentation
-with pysbd as a fallback oracle, a pure-Python UAX-29 baseline, and cross-backend self-consistency
-via capability_sweep.
+with pysbd as a fallback oracle, and a pure-Python UAX-29 baseline.
 
 Run:
     uv pip install numpy pyarrow pytest pytest-repeat PyICU pysbd
@@ -26,12 +24,9 @@ from random import Random
 
 import pytest
 from base import (
-    assert_backends_agree,
     baseline_sentence_boundaries,
-    malformed_utf8_corpus,
     representatives_by_class,
     scaled_iterations,
-    vector_width_bracketing_strings,
 )
 from utf8_helpers import (
     SEGMENTATION_PALETTE,
@@ -282,30 +277,3 @@ def test_utf8_prose_sentence_counts():
 
 
 # endregion Oracles
-
-
-# region Backend differential
-
-
-SENTENCE_REALISTIC_TEXTS = [
-    "Hello. World!",
-    "no terminator here",
-    "Привет. Мир.",
-    "你好。世界。",
-    "Dr. Smith went home. He slept.",
-]
-
-
-@pytest.mark.parametrize(
-    "text", SENTENCE_REALISTIC_TEXTS + list(malformed_utf8_corpus()) + vector_width_bracketing_strings()
-)
-def test_utf8_sentences_agree_across_backends(backend_results, text):
-    """utf8_sentences must segment identically across every SIMD backend on realistic, malformed, and
-    lane-straddling inputs, compared as raw segment bytes so malformed UTF-8 sweeps without raising."""
-    results = backend_results(
-        lambda capabilities: [bytes(segment) for segment in sz.utf8_sentences(text, capabilities=capabilities)]
-    )
-    assert_backends_agree(results, format_inputs=lambda: f"text={text!r}")
-
-
-# endregion Backend differential

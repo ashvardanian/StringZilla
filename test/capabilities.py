@@ -109,7 +109,7 @@ def test_capabilities_keyword_narrows_one_call():
 
 
 def test_engine_capabilities_narrow_the_cpu():
-    """A CPU engine's `capabilities=` is clamped to what this CPU runs, and it takes no stream."""
+    """A CPU engine's `capabilities=` is clamped to what this CPU runs, and neither it nor its verbs take a stream."""
     queries = sz.Strings(["kitten", "saturday"])
     everything = sz.capabilities_detected_cpu() | sz.capabilities_compiled_cpu()
     for capabilities in (sz.Capability.SERIAL, everything):
@@ -121,6 +121,8 @@ def test_engine_capabilities_narrow_the_cpu():
         sz.LevenshteinEngine(queries, device=0)
     with pytest.raises(ValueError, match="takes no stream"):
         sz.LevenshteinEngine(queries, stream=1)
+    with pytest.raises(BufferError):
+        sz.RegexEngine(sz.Strings(["kit"])).contains(queries, bytearray(1), stream=1)
     with pytest.raises(LookupError):
         sz.LevenshteinEngine(queries, capabilities=sz.Capability(0))
 

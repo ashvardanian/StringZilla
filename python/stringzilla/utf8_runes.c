@@ -22,7 +22,6 @@ typedef struct {
 
     sz_cptr_t cursor;
     sz_cptr_t end;
-    sz_capability_t capabilities;
 
     sz_rune_t batch_runes[sz_iterators_default_steps_k];
     sz_size_t batch_count;
@@ -157,22 +156,21 @@ PyObject *Strings_utf8_count(Strings *self, PyObject *const *args, Py_ssize_t po
     return result;
 }
 
-char const doc_utf8_codepoints[] =                                                                       //
-    "utf8_codepoints(string, /, *, capabilities=None)\n"                                                 //
-    "\n"                                                                                                 //
-    "Return an iterator yielding Unicode code points as int, decoded from UTF-8.\n"                      //
-    "Ill-formed bytes decode to U+FFFD, the replacement character, so iteration is\n"                    //
-    "total and never raises on malformed input.\n"                                                       //
-    "\n"                                                                                                 //
-    "Args:\n"                                                                                            //
-    "    string: The input UTF-8 string to decode into code points.\n"                                   //
-    "    capabilities (Capability, optional): Capabilities to run, by default the CPU's enabled ones.\n" //
-    "\n"                                                                                                 //
-    "Returns:\n"                                                                                         //
-    "    Iterator yielding int code points, one per Unicode scalar value.\n\n"                           //
-    "\n"                                                                                                 //
-    "Example:\n"                                                                                         //
-    "  >>> list(sz.utf8_codepoints('AB'))\n"                                                             //
+char const doc_utf8_codepoints[] =                                                    //
+    "utf8_codepoints(string, /)\n"                                                    //
+    "\n"                                                                              //
+    "Return an iterator yielding Unicode code points as int, decoded from UTF-8.\n"   //
+    "Ill-formed bytes decode to U+FFFD, the replacement character, so iteration is\n" //
+    "total and never raises on malformed input.\n"                                    //
+    "\n"                                                                              //
+    "Args:\n"                                                                         //
+    "    string: The input UTF-8 string to decode into code points.\n"                //
+    "\n"                                                                              //
+    "Returns:\n"                                                                      //
+    "    Iterator yielding int code points, one per Unicode scalar value.\n\n"        //
+    "\n"                                                                              //
+    "Example:\n"                                                                      //
+    "  >>> list(sz.utf8_codepoints('AB'))\n"                                          //
     "  [65, 66]";
 
 PyObject *String_like_utf8_codepoints(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
@@ -181,18 +179,11 @@ PyObject *String_like_utf8_codepoints(PyObject *self, PyObject *const *args, Py_
         PyErr_SetString(PyExc_TypeError, "utf8_codepoints() requires exactly one positional argument");
         return NULL;
     }
-    PyObject *capabilities_object = NULL;
-    Py_ssize_t const kwnames_count = kwnames ? PyTuple_Size(kwnames) : 0;
-    for (Py_ssize_t i = 0; i < kwnames_count; ++i) {
-        PyObject *key = PyTuple_GetItem(kwnames, i);
-        if (PyUnicode_CompareWithASCIIString(key, "capabilities") != 0) {
-            PyErr_Format(PyExc_TypeError, "utf8_codepoints() got an unexpected keyword argument '%U'", key);
-            return NULL;
-        }
-        capabilities_object = args[positional_args_count + i];
+    if (kwnames && PyTuple_Size(kwnames)) {
+        PyErr_Format(PyExc_TypeError, "utf8_codepoints() got an unexpected keyword argument '%U'",
+                     PyTuple_GetItem(kwnames, 0));
+        return NULL;
     }
-    sz_capability_t capabilities;
-    if (sz_py_export_capabilities(capabilities_object, &capabilities) != 0) return NULL;
 
     PyObject *text_obj = args[0];
     sz_string_view_t text_view;
@@ -222,7 +213,6 @@ PyObject *String_like_utf8_codepoints(PyObject *self, PyObject *const *args, Py_
     Py_INCREF(text_obj);
     iter->cursor = text_view.start;
     iter->end = text_view.start + text_view.length;
-    iter->capabilities = capabilities;
     iter->batch_count = 0;
     iter->batch_index = 0;
 
@@ -236,7 +226,7 @@ static PyObject *Utf8CodepointsType_next(Utf8Codepoints *self) {
         sz_size_t unpacked = 0, bytes_consumed = 0;
         sz_status_t const status = sz_utf8_decode_best(self->cursor, (sz_size_t)(self->end - self->cursor),
                                                        self->batch_runes, sz_iterators_default_steps_k, &unpacked,
-                                                       &bytes_consumed, self->capabilities, NULL);
+                                                       &bytes_consumed, sz_cap_cpus_k, NULL);
         if (status != sz_success_k) {
             sz_py_raise_status(status, "__next__()");
             return NULL;

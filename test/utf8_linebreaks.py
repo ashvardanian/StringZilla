@@ -6,10 +6,9 @@ Covers: basic and Unicode line iteration including CRLF as a single break opport
 invariant across empty, single-line, and blank-line inputs, and String-method parity with the module
 function; adversarial malformed UTF-8 safety and SIMD window-seam and byte-offset phase sweeps;
 bit-exact conformance against every case in the official LineBreakTest, Line_Break class-adjacency
-pairs, differential fuzzing, and realistic multi-script prose; and cross-backend agreement on
-realistic, malformed, and lane-straddling inputs.
-Baselines: the official UCD LineBreakTest, the uniseg library with broad-agreement tolerance
-for its default UAX-14 tailorings, and cross-backend self-consistency.
+pairs, differential fuzzing, and realistic multi-script prose.
+Baselines: the official UCD LineBreakTest, and the uniseg library with broad-agreement tolerance
+for its default UAX-14 tailorings.
 
 Run:
     uv pip install numpy pyarrow pytest pytest-repeat uniseg
@@ -26,11 +25,8 @@ from random import Random
 
 import pytest
 from base import (
-    assert_backends_agree,
-    malformed_utf8_corpus,
     representatives_by_class,
     scaled_iterations,
-    vector_width_bracketing_strings,
 )
 from utf8_helpers import (
     SEGMENTATION_PALETTE,
@@ -240,31 +236,3 @@ def test_utf8_prose_linebreak_counts():
 
 
 # endregion Oracles
-
-
-# region Backend differential
-
-
-LINEBREAK_REALISTIC_TEXTS = [
-    "first\nsecond",
-    "just one line",
-    "Größe\u2028привет",
-    "a\r\nb",
-    "alpha\nbeta\ngamma",
-]
-
-
-@pytest.mark.parametrize(
-    "text", LINEBREAK_REALISTIC_TEXTS + list(malformed_utf8_corpus()) + vector_width_bracketing_strings()
-)
-def test_utf8_linebreaks_agree_across_backends(backend_results, text):
-    """`utf8_linebreaks` agrees across every `capability_sweep()` backend on realistic, malformed, and
-    lane-straddling inputs, compared as raw segment bytes so malformed UTF-8 sweeps safely; a divergence
-    is a kernel bug, not a binding bug."""
-    results = backend_results(
-        lambda capabilities: [bytes(segment) for segment in sz.utf8_linebreaks(text, capabilities=capabilities)]
-    )
-    assert_backends_agree(results, format_inputs=lambda: f"text={text!r}")
-
-
-# endregion Backend differential

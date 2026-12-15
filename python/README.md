@@ -383,7 +383,8 @@ assert a.copy().update(b"c").hexdigest() == sz.Sha256().update(b"abc").hexdigest
 
 Digesting one message is a serial dependency chain, but independent messages compress in parallel lanes — sixteen at a time on AVX-512, eight on AVX2.
 `Sha256s(lanes)` holds one hasher per lane, with `update(chunks)` taking exactly one chunk per lane and `digest(out=None)`, `hexdigest()`, `reset()`, `copy()` and `len()` behaving as on `Sha256`.
-`Sha256s(lanes, capabilities=gpu, stream=None)` keeps its lanes in that GPU's unified memory, reads chunks from `Strings.copy(gpu)`, and joins the stream in every call.
+`Sha256s(lanes, capabilities=gpu, stream=None)` keeps its lanes in that GPU's unified memory.
+`update` and `digest` run on the GPU when given `capabilities=gpu` and `stream=` in that call, read chunks from `Strings.copy(gpu)`, and join the stream before returning.
 Lanes are workers rather than messages: `lanes[i]` reads one as a `Sha256`, and `lanes[i] = sz.Sha256()` retires a finished lane while the others keep streaming.
 
 `sz.hmac_sha256(key, message, out=None)` takes either one message or a collection, authenticating a batch of tokens sharing a secret through the same kernels.
@@ -734,7 +735,7 @@ sz.stream_free_cuda(stream)
 A device round enqueues and returns, so its `out` buffer has to be memory the device reaches, has to outlive the launch, and must not be read before the caller joins the stream.
 A plain NumPy array is host memory and is refused; a NumPy array over a `cudaMallocManaged` allocation works.
 `SubstringsEngine.report` is written by the device too, so it obeys the same rule.
-A host engine ignores `stream`, imposes no such requirement, and has always finished writing by the time it answers.
+A host engine given a `stream` raises `BufferError`, and otherwise has always finished writing by the time it answers.
 
 ### Unified Memory
 
@@ -774,6 +775,7 @@ Each yields `String` views into the original buffer, so segmentation stays alloc
 
 Naming follows one rule: the bare name (`newlines`/`whitespaces`/`delimiters`) yields the __separators__, while `split_*` yields the content __between__ them.
 `skip_empty` drops empty segments, and `with_separators=True` interleaves both losslessly, so concatenating the result reproduces the input.
+The iterators take no `capabilities=`, since a refill has no call to take it from, and run on the CPU's enabled capabilities.
 
 ```python
 import stringzilla as sz
@@ -867,4 +869,5 @@ sz.configure_thread_cpu(sz.capabilities_enabled_cpu())        # on a thread that
 [sz.capabilities_enabled_cuda(ordinal) for ordinal in range(sz.count_devices_cuda())]  # raises without CUDA
 ```
 
-Engines and the stateful objects, like `Hasher`, `Sha256` and the AES keys, dispatch every call with the capabilities they were constructed with.
+Engines dispatch every call with the capabilities they were constructed with.
+The stateful objects, like `Hasher`, `Sha256` and the AES keys, keep no capabilities, so each of their methods takes its own `capabilities=`.

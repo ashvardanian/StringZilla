@@ -6,22 +6,21 @@
  */
 #include "stringzilla.h"
 
-char const doc_utf8_sentences[] =                                                                        //
-    "utf8_sentences(string, /, *, capabilities=None)\n"                                                  //
-    "\n"                                                                                                 //
-    "Return an iterator yielding sentences per Unicode UAX-29 sentence boundary rules.\n"                //
-    "UAX-29 compliant and Unicode-script aware, unlike naive period splitting.\n"                        //
-    "\n"                                                                                                 //
-    "Args:\n"                                                                                            //
-    "    string: The input UTF-8 string to split into sentences.\n"                                      //
-    "    capabilities (Capability, optional): Capabilities to run, by default the CPU's enabled ones.\n" //
-    "\n"                                                                                                 //
-    "Returns:\n"                                                                                         //
-    "    Iterator yielding String objects for each sentence.\n\n"                                        //
-    "\n"                                                                                                 //
-    "Example:\n"                                                                                         //
-    "  >>> # Stream UAX-29 sentences lazily:\n"                                                          //
-    "  >>> len(list(sz.utf8_sentences('Hi. Bye.'))) >= 2\n"                                              //
+char const doc_utf8_sentences[] =                                                         //
+    "utf8_sentences(string, /)\n"                                                         //
+    "\n"                                                                                  //
+    "Return an iterator yielding sentences per Unicode UAX-29 sentence boundary rules.\n" //
+    "UAX-29 compliant and Unicode-script aware, unlike naive period splitting.\n"         //
+    "\n"                                                                                  //
+    "Args:\n"                                                                             //
+    "    string: The input UTF-8 string to split into sentences.\n"                       //
+    "\n"                                                                                  //
+    "Returns:\n"                                                                          //
+    "    Iterator yielding String objects for each sentence.\n\n"                         //
+    "\n"                                                                                  //
+    "Example:\n"                                                                          //
+    "  >>> # Stream UAX-29 sentences lazily:\n"                                           //
+    "  >>> len(list(sz.utf8_sentences('Hi. Bye.'))) >= 2\n"                               //
     "  True";
 
 PyObject *String_like_utf8_sentences(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
