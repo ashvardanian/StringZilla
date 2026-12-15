@@ -356,10 +356,13 @@ assert_eq!(spaced, b"abc");
 pub fn utf8_uncased_fold<S: AsRef<[u8]>, T: AsMut<[u8]>>(source: S, target: &mut T) -> Result<usize, Status>;
 pub fn utf8_norm<S: AsRef<[u8]>, T: AsMut<[u8]>>(source: S, form: NormalForm, target: &mut T) -> Result<usize, Status>;
 pub fn utf8_find_denormalized<T: AsRef<[u8]>>(source: T, form: NormalForm) -> Option<usize>;
+pub fn utf8_uncased_fold_in(source: &[u8], target: &mut [u8], stream: &Stream) -> Result<usize, Status>;
+pub fn utf8_norm_in(source: &[u8], form: NormalForm, target: &mut [u8], stream: &Stream) -> Result<usize, Status>;
 ```
 
 `utf8_uncased_fold` applies Unicode case folding, for example `ß` → `ss`, returning the number of bytes written.
 `utf8_norm` normalizes to one of the five `NormalForm` variants: `Nfd`, `Nfc`, `Nfkd`, `Nfkc`, and `NfkcCasefold`, the Unicode `toNFKC_Casefold` that caseless search keys match on.
+The `_in` twins run on the device of `stream` and join it before returning, reading and writing slices that device reaches, like a `Vec` of a `UnifiedAllocator`.
 `utf8_find_denormalized` is a fast check returning the byte offset of the first non-conforming byte, or `None` if already normalized:
 
 ```rust
@@ -591,6 +594,7 @@ assert_eq!(mac.len(), 32);
 Digesting one message is a serial dependency chain, but independent messages compress in parallel lanes — sixteen at a time on AVX-512, eight on AVX2.
 `sha256_multistate_update` advances one hasher per message, taking anything that dereferences to bytes, so a `Vec<String>` needs no intermediate slice of slices.
 Use `sha256_multistate_update_by(&mut states, &records, |record| record.payload.as_bytes())` when each message is a field of a larger element.
+`sha256_multistate_update_in(&mut states, texts, &stream)` and `sha256_multistate_digest_in(&states, &mut digests, &stream)` run on the device of `stream` and join it, with the states, texts and digests in memory that device reaches.
 
 Lanes advance in lockstep within a group, so a group costs as much as its longest message.
 Every length is handled correctly, but throughput is best when messages of similar length share a group, which `argsort` arranges.
@@ -811,6 +815,8 @@ fn new<N: AsRef<[u8]>>(needles: &[N], case_sensitivity: CaseSensitivity,
     overlap_policy: SubstringsOverlapPolicy, hot_states: usize, matches_budget: usize,
     haystacks_budget: usize, stream: &Stream) -> Result<SubstringsEngine, Status>;
 
+fn contains<'scope>(&'scope mut self, scope: &'scope Scope<'scope, '_>,
+    haystacks: StringsView<'scope>, contained: &'scope mut [u8]) -> Result<(), Status>;
 fn counts<'scope>(&'scope mut self, scope: &'scope Scope<'scope, '_>,
     haystacks: StringsView<'scope>, counts: &'scope mut VectorSpan<'_, usize>) -> Result<(), Status>;
 fn find<'scope>(&'scope mut self, scope: &'scope Scope<'scope, '_>,
@@ -826,6 +832,7 @@ fn bm25_scores<'scope>(&'scope mut self, scope: &'scope Scope<'scope, '_>,
 fn report(&self) -> SubstringsReport;
 ```
 
+`contains` writes one bit per haystack, eight to a byte and the lowest first, set when the haystack holds any needle, and `RegexEngine` and `SubdocumentsEngine` take the same verb.
 `hot_states` sizes the automaton's dense tier, or takes `SUBSTRINGS_HOT_STATES_AUTO` to fill a fixed byte budget instead, which holds more states the fewer byte classes the vocabulary spells.
 `matches_budget` bounds what one round may emit and `haystacks_budget` how many haystacks it may carry, and both are read by a device tier alone, so a host engine takes `SUBSTRINGS_MATCHES_BUDGET_AUTO` and zero and walks straight into the caller's output.
 

@@ -28,6 +28,7 @@ from base import (
     VECTOR_WIDTH_LENGTHS,
     assert_backends_agree,
     differential_bodies,
+    enabled_gpus,
     get_random_string,
     numpy_available,
 )
@@ -207,13 +208,17 @@ def test_sha256_lanes(lanes_count: int, rng: Random):
 
 @pytest.mark.parametrize("lanes_count", [0, 1, 8, 17])
 def test_sha256_lanes_strings(lanes_count: int, rng: Random):
-    """`sz.Sha256s.update` reads a `Strings` in place, whether it owns its tape or borrows a slice of one."""
+    """`sz.Sha256s.update` reads a `Strings` in place, whether it owns its tape or borrows a slice of one, and a
+    GPU's lanes read one from `Strings.copy`."""
 
     messages = [get_random_string(rng, length=(index * 137) % 4096) for index in range(lanes_count)]
 
     for texts in (sz.Strings(messages), sz.Strings([""] + messages)[1:]):
         expected = [hashlib.sha256(str(text).encode()).digest() for text in texts]
         assert sz.Sha256s(lanes_count).update(texts).digest() == expected
+    for gpu in enabled_gpus.values():
+        lanes = sz.Sha256s(lanes_count, capabilities=gpu).update(sz.Strings(messages).copy(gpu))
+        assert lanes.hexdigest() == [digest.hex() for digest in expected]
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")

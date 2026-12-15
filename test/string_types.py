@@ -43,6 +43,7 @@ from base import (
     VECTOR_WIDTH_LENGTHS,
     assert_backends_agree,
     differential_bodies,
+    enabled_gpus,
     get_random_string,
     numpy_available,
     pyarrow_available,
@@ -1791,13 +1792,18 @@ def test_dumps_refuse_malformed_columns():
 
 def test_strings_translate_matches_bytes_translate():
     """`Strings.translate` maps every string as `bytes.translate` does, over a tape and a slice of one,
-    and takes the same dict tables as `String.translate`."""
+    and takes the same dict tables as `String.translate`; a GPU maps a copy and refuses host strings."""
     table = bytes(range(256)).translate(bytes.maketrans(b"abc", b"ABC"))
     texts = ["cabbage", "", "abc" * 50, "été"]
     expected = [text.encode().translate(table) for text in texts]
     for strings in (Strings(texts), Strings(["skipped"] + texts)[1:]):
         assert [bytes(text) for text in strings.translate(table)] == expected
     assert [str(text) for text in Strings(texts).translate({"a": "A"})] == [text.replace("a", "A") for text in texts]
+    for gpu in enabled_gpus.values():
+        # The second copy gathers on the device, from the tape the first placed in its memory.
+        assert [bytes(text) for text in Strings(texts).copy(gpu).copy(gpu).translate(table, capabilities=gpu)] == expected
+        with pytest.raises(BufferError):
+            Strings(texts).translate(table, capabilities=gpu)
 
 
 COLUMN_TEXTS = ["hello", "", "help yourself", "élan", "yellow", "el", "ab", "cd", "x" * 300 + "el"] + [
@@ -2168,8 +2174,9 @@ def test_translate_agrees_across_backends_on_unaligned_views(backend_results, of
 
 @pytest.mark.parametrize("kind", ESCAPE_KINDS)
 def test_escape_and_unescape_agree_across_backends(backend_results, kind: str):
-    """`Strings.escape` and `Strings.unescape` must agree across every backend, whose byte-set searches skip the bytes
-    needing no escape, with a special byte at either end and in the middle of every SIMD-relevant length."""
+    """`Strings.escape` and `Strings.unescape` must agree across every backend and GPU, whose byte-set searches skip
+    the bytes needing no escape, with a special byte at either end and in the middle of every SIMD-relevant length,
+    while a GPU refuses strings in host memory."""
     texts = []
     for length in VECTOR_WIDTH_LENGTHS:
         body = "a" * length
@@ -2178,13 +2185,17 @@ def test_escape_and_unescape_agree_across_backends(backend_results, kind: str):
     strings = Strings(texts)
 
     def escape_and_back(capabilities):
-        escaped = strings.escape(kind, capabilities=capabilities)
+        escaped = strings.copy(capabilities).escape(kind, capabilities=capabilities)
         unescaped = escaped.unescape(kind, capabilities=capabilities)
         return [bytes(text) for text in escaped], [str(text) for text in unescaped]
 
     results = backend_results(escape_and_back)
+    results.update((gpu, escape_and_back(gpu)) for gpu in enabled_gpus.values())
     assert_backends_agree(results)
     assert next(iter(results.values()))[1] == texts
+    for gpu in enabled_gpus.values():
+        with pytest.raises(BufferError):
+            strings.escape(kind, capabilities=gpu)
 
 
 @pytest.mark.parametrize("length", VECTOR_WIDTH_LENGTHS)

@@ -31,28 +31,33 @@ int sz_py_export_normal_form(PyObject *form_object, char const *context, sz_norm
     return -1;
 }
 
-char const doc_utf8_norm[] =                                                                             //
-    "Normalize a UTF-8 string to a Unicode normalization form.\n"                                        //
-    "\n"                                                                                                 //
-    "Transforms the input into NFD, NFC, NFKD, or NFKC, mirroring `unicodedata.normalize` but\n"         //
-    "returning raw UTF-8 bytes, or into NFKC_Casefold, the Unicode toNFKC_Casefold: NFKC with full\n"    //
-    "case folding and no default-ignorable codepoints.\n"                                                //
-    "\n"                                                                                                 //
-    "Args:\n"                                                                                            //
-    "    text (String or str or bytes): The input UTF-8 string.\n"                                       //
-    "    form (str): One of 'NFC', 'NFD', 'NFKC', 'NFKD', 'NFKC_Casefold'.\n"                            //
-    "    validate (bool): If True, validate UTF-8 before processing. Default: False.\n"                  //
-    "    capabilities (Capability, optional): Capabilities to run, by default the CPU's enabled ones.\n" //
-    "\n"                                                                                                 //
-    "Returns:\n"                                                                                         //
-    "    bytes: The normalized UTF-8 string.\n"                                                          //
-    "\n"                                                                                                 //
-    "Example:\n"                                                                                         //
-    "    >>> sz.utf8_norm('caf\\u00e9', 'NFD')  # decompose\n"                                           //
-    "    b'cafe\\xcc\\x81'\n"                                                                            //
-    "    >>> sz.utf8_norm('\\ufb01', 'NFKD')  # fi ligature\n"                                           //
-    "    b'fi'\n"                                                                                        //
-    "    >>> sz.utf8_norm('Stra\\u00dfe\\u00ad', 'NFKC_Casefold')  # folded, soft hyphen dropped\n"      //
+char const doc_utf8_norm[] =                                                                           //
+    "Normalize a UTF-8 string to a Unicode normalization form.\n"                                      //
+    "\n"                                                                                               //
+    "Transforms the input into NFD, NFC, NFKD, or NFKC, mirroring `unicodedata.normalize` but\n"       //
+    "returning raw UTF-8 bytes, or into NFKC_Casefold, the Unicode toNFKC_Casefold: NFKC with full\n"  //
+    "case folding and no default-ignorable codepoints.\n"                                              //
+    "\n"                                                                                               //
+    "Args:\n"                                                                                          //
+    "    text (String or str or bytes): The input UTF-8 string.\n"                                     //
+    "    form (str): One of 'NFC', 'NFD', 'NFKC', 'NFKD', 'NFKC_Casefold'.\n"                          //
+    "    validate (bool): If True, validate UTF-8 before processing. Default: False.\n"                //
+    "    capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
+    "        by default capabilities_enabled_cpu(); a GPU's reads `text` as a\n"                       //
+    "        memoryview of `sz.copy`.\n"                                                               //
+    "    out (buffer, optional): Writable bytes, 18 times as long as `text`, from `sz.copy` on a\n"    //
+    "        GPU; the call writes into it and returns the written length.\n"                           //
+    "    stream (int, optional): A stream of that vendor as an integer, naming the device, or None.\n" //
+    "\n"                                                                                               //
+    "Returns:\n"                                                                                       //
+    "    bytes | int: The normalized UTF-8 string, or its length when written into `out`.\n"           //
+    "\n"                                                                                               //
+    "Example:\n"                                                                                       //
+    "    >>> sz.utf8_norm('caf\\u00e9', 'NFD')  # decompose\n"                                         //
+    "    b'cafe\\xcc\\x81'\n"                                                                          //
+    "    >>> sz.utf8_norm('\\ufb01', 'NFKD')  # fi ligature\n"                                         //
+    "    b'fi'\n"                                                                                      //
+    "    >>> sz.utf8_norm('Stra\\u00dfe\\u00ad', 'NFKC_Casefold')  # folded, soft hyphen dropped\n"    //
     "    b'strasse'";
 
 PyObject *String_like_utf8_norm(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
@@ -60,7 +65,7 @@ PyObject *String_like_utf8_norm(PyObject *self, PyObject *const *args, Py_ssize_
     int is_member = self != NULL && PyObject_TypeCheck(self, StringType);
     Py_ssize_t nargs_expected = !is_member + 1; // +1 for the `form` argument
     int validate = 0;                           // Default: no validation
-    PyObject *form_obj = NULL, *capabilities_object = NULL;
+    PyObject *form_obj = NULL, *capabilities_object = NULL, *out_object = NULL, *stream_object = NULL;
 
     if (positional_args_count < nargs_expected - 1 || positional_args_count > nargs_expected) {
         PyErr_Format(PyExc_TypeError, "utf8_norm() takes %zd positional argument(s) (%zd given)", nargs_expected,
@@ -93,6 +98,12 @@ PyObject *String_like_utf8_norm(PyObject *self, PyObject *const *args, Py_ssize_
             else if (PyUnicode_CompareWithASCIIString(key, "capabilities") == 0) {
                 capabilities_object = args[positional_args_count + i];
             }
+            else if (PyUnicode_CompareWithASCIIString(key, "out") == 0) {
+                out_object = args[positional_args_count + i];
+            }
+            else if (PyUnicode_CompareWithASCIIString(key, "stream") == 0) {
+                stream_object = args[positional_args_count + i];
+            }
             else {
                 PyErr_Format(PyExc_TypeError, "utf8_norm() got unexpected keyword argument '%U'", key);
                 return NULL;
@@ -105,7 +116,8 @@ PyObject *String_like_utf8_norm(PyObject *self, PyObject *const *args, Py_ssize_
         return NULL;
     }
     sz_capability_t capabilities;
-    if (sz_py_export_capabilities(capabilities_object, &capabilities) != 0) return NULL;
+    sz_stream_t stream;
+    if (sz_py_export_engine_placement(capabilities_object, stream_object, &capabilities, &stream) != 0) return NULL;
 
     sz_normal_form_t form;
     if (sz_py_export_normal_form(form_obj, "utf8_norm()", &form) != 0) return NULL;
@@ -126,6 +138,35 @@ PyObject *String_like_utf8_norm(PyObject *self, PyObject *const *args, Py_ssize_
 
     // Worst-case: each byte can expand by 18x (compatibility decomposition of single codepoints)
     sz_size_t max_result_length = str.length * 18;
+    if (out_object) {
+        Py_buffer out_view;
+        if (sz_py_export_contiguous_buffer(out_object, "out", PyBUF_CONTIG, 1, max_result_length, &out_view) != 0)
+            return NULL;
+        sz_allocator_t allocator;
+        sz_size_t *written = NULL, written_length = 0;
+        sz_status_t status, joined;
+        Py_BEGIN_ALLOW_THREADS;
+        // A device writes the length too, so it lands in memory that device reaches.
+        status = sz_allocator_init_unified_best(&allocator, capabilities);
+        if (status == sz_success_k) {
+            written = (sz_size_t *)allocator.allocate(sizeof(sz_size_t), allocator.handle, stream);
+            if (!written) status = sz_bad_alloc_k;
+        }
+        if (status == sz_success_k)
+            status = sz_utf8_norm_best(str.start, str.length, form, (sz_ptr_t)out_view.buf, written, capabilities,
+                                       stream);
+        joined = sz_stream_synchronize_best(capabilities, stream);
+        if (status == sz_success_k) status = joined;
+        if (status == sz_success_k) written_length = *written;
+        if (written) allocator.free(written, sizeof(sz_size_t), allocator.handle, stream);
+        Py_END_ALLOW_THREADS;
+        PyBuffer_Release(&out_view);
+        if (status != sz_success_k) {
+            sz_py_raise_status(status, "utf8_norm()");
+            return NULL;
+        }
+        return PyLong_FromSize_t(written_length);
+    }
     if (max_result_length == 0) { return PyBytes_FromStringAndSize("", 0); }
 
     PyObject *result_bytes = PyBytes_FromStringAndSize(NULL, (Py_ssize_t)max_result_length);

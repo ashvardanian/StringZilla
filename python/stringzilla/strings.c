@@ -1061,7 +1061,8 @@ static char const doc_Strings_copy[] =                                          
     "copy(capabilities, stream=None) -> Strings\n"                                                     //
     "\n"                                                                                               //
     "Copy the strings into a tape in the unified memory of `capabilities`, which engines of those\n"   //
-    "capabilities read in place and the host reads as a normal read-only Strings.\n"                   //
+    "capabilities read in place and the host reads as a normal read-only Strings. A tape an\n"         //
+    "earlier copy placed in that vendor's memory is gathered on the device, any other on the host.\n"  //
     "\n"                                                                                               //
     "Args:\n"                                                                                          //
     "  capabilities (int): A producer's mask, like sz.capabilities_enabled_cuda(0).\n"                 //
@@ -1109,14 +1110,105 @@ static PyObject *Strings_copy(Strings *self, PyObject *const *args, Py_ssize_t p
     sz_strings_view_t source;
     sz_strings_from_span(&self->tape, &source);
     sz_strings_span_t tape = {0};
-    sz_status_t status;
+    sz_capability_t gatherer = sz_cap_cpus_k;
+    sz_status_t status, joined;
     Py_BEGIN_ALLOW_THREADS;
     status = sz_allocator_init_unified_best(&placement.unified, (sz_capability_t)bits);
-    // The host gathers, as the strings sit in host memory, which a device does not read.
+    // A device gathers a tape an earlier copy placed in its vendor's memory, and the host the rest.
+    if (status == sz_success_k && (bits & sz_cap_gpus_k) && !self->parent &&
+        self->allocator.free == placement.unified.free)
+        gatherer = (sz_capability_t)bits;
     if (status == sz_success_k)
-        status = sz_strings_to_tape_best(&source, NULL, source.count, &placed, &tape, sz_cap_cpus_k, NULL);
+        status = sz_strings_to_tape_best(&source, NULL, source.count, &placed, &tape, gatherer,
+                                         gatherer == sz_cap_cpus_k ? NULL : stream);
+    joined = sz_stream_synchronize_best(gatherer, gatherer == sz_cap_cpus_k ? NULL : stream);
     Py_END_ALLOW_THREADS;
-    return Strings_from_tape_(status, &tape, &placement.unified, "copy()");
+    return Strings_from_tape_(status == sz_success_k ? joined : status, &tape, &placement.unified, "copy()");
+}
+
+static char const doc_Strings_to_rows[] =                                                            //
+    "to_rows(out, *, capabilities=None, stream=None) -> int\n"                                       //
+    "\n"                                                                                             //
+    "Write every string into its own NUL-padded row of `out`, truncating longer ones, as a NumPy\n"  //
+    "bytes array holds them, and return the longest length, to retry with wider rows.\n"             //
+    "\n"                                                                                             //
+    "Args:\n"                                                                                        //
+    "  out (buffer): Writable 2-D buffer of bytes, at least len(self) rows, contiguous along its\n"  //
+    "    column axis; its column count is the row width.\n"                                          //
+    "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
+    "    defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy` and\n"  //
+    "    writes into an `out` from `sz.copy`.\n"                                                     //
+    "  stream (int, optional): A stream of that vendor as an integer, naming the device, or None\n"  //
+    "    for the default.\n"                                                                         //
+    "Returns:\n"                                                                                     //
+    "  int: The length of the longest string.\n"                                                     //
+    "Example:\n"                                                                                     //
+    "  >>> out = memoryview(bytearray(2 * 4)).cast('B', (2, 4))\n"                                   //
+    "  >>> sz.Strings(['ab', 'hello']).to_rows(out)\n"                                               //
+    "  5\n"                                                                                          //
+    "  >>> bytes(out)\n"                                                                             //
+    "  b'ab\\x00\\x00hell'";
+
+static PyObject *Strings_to_rows(Strings *self, PyObject *const *args, Py_ssize_t positional_args_count,
+                                 PyObject *args_names_tuple) {
+    if (positional_args_count > 1)
+        return PyErr_Format(PyExc_TypeError, "to_rows() takes at most 1 positional argument, got %zd",
+                            positional_args_count);
+    PyObject *out_object = positional_args_count ? args[0] : NULL, *capabilities_object = NULL, *stream_object = NULL;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
+    for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
+        PyObject **slot = PyUnicode_CompareWithASCIIString(key, "out") == 0            ? &out_object
+                          : PyUnicode_CompareWithASCIIString(key, "capabilities") == 0 ? &capabilities_object
+                          : PyUnicode_CompareWithASCIIString(key, "stream") == 0       ? &stream_object
+                                                                                       : NULL;
+        if (!slot) return PyErr_Format(PyExc_TypeError, "to_rows() got an unexpected keyword argument '%U'", key);
+        if (*slot) return PyErr_Format(PyExc_TypeError, "to_rows() got multiple values for argument '%U'", key);
+        *slot = args[positional_args_count + keyword_index];
+    }
+    if (!out_object) {
+        PyErr_SetString(PyExc_TypeError, "to_rows() missing required argument 'out'");
+        return NULL;
+    }
+    sz_capability_t capabilities;
+    sz_stream_t stream;
+    if (sz_py_export_engine_placement(capabilities_object, stream_object, &capabilities, &stream) != 0) return NULL;
+
+    sz_strings_view_t strings;
+    sz_strings_from_span(&self->tape, &strings);
+    sz_size_t const extents[2] = {strings.count, 0};
+    sz_size_t strides[2];
+    Py_buffer out_view;
+    if (sz_py_export_output_buffer(out_object, "out", 1, 2, extents, &out_view, strides) != 0) return NULL;
+    if (strides[1] != 1) {
+        PyErr_SetString(PyExc_ValueError, "out must be contiguous along its column axis");
+        PyBuffer_Release(&out_view);
+        return NULL;
+    }
+    sz_strings_rows_t const rows = {(sz_ptr_t)out_view.buf, strides[0], (sz_size_t)out_view.shape[1]};
+    sz_allocator_t allocator;
+    sz_size_t *longest = NULL, longest_length = 0;
+    sz_status_t status, joined;
+    Py_BEGIN_ALLOW_THREADS;
+    // A device writes the longest length too, so it lands in memory that device reaches.
+    status = sz_allocator_init_unified_best(&allocator, capabilities);
+    if (status == sz_success_k) {
+        longest = (sz_size_t *)allocator.allocate(sizeof(sz_size_t), allocator.handle, stream);
+        if (!longest) status = sz_bad_alloc_k;
+    }
+    if (status == sz_success_k)
+        status = sz_strings_to_rows_best(&strings, NULL, strings.count, &rows, longest, capabilities, stream);
+    joined = sz_stream_synchronize_best(capabilities, stream);
+    if (status == sz_success_k) status = joined;
+    if (status == sz_success_k) longest_length = *longest;
+    if (longest) allocator.free(longest, sizeof(sz_size_t), allocator.handle, stream);
+    Py_END_ALLOW_THREADS;
+    PyBuffer_Release(&out_view);
+    if (status != sz_success_k) {
+        sz_py_raise_status(status, "to_rows()");
+        return NULL;
+    }
+    return PyLong_FromSize_t(longest_length);
 }
 
 static void Strings_dealloc(Strings *self) {
@@ -1200,6 +1292,7 @@ static PyMethodDef Strings_methods[] = {
     {"matched", Strings_matched, STRINGZILLA_METHOD_FLAGS, doc_Strings_matched},       //
     {"intersect", Strings_intersect, STRINGZILLA_METHOD_FLAGS, doc_Strings_intersect}, //
     {"copy", Strings_copy, STRINGZILLA_METHOD_FLAGS, doc_Strings_copy},                //
+    {"to_rows", Strings_to_rows, STRINGZILLA_METHOD_FLAGS, doc_Strings_to_rows},       //
     {"translate", Strings_translate, STRINGZILLA_METHOD_FLAGS, doc_Strings_translate}, //
     {"escape", Strings_escape, STRINGZILLA_METHOD_FLAGS, doc_Strings_escape},          //
     {"unescape", Strings_unescape, STRINGZILLA_METHOD_FLAGS, doc_Strings_unescape},    //
@@ -1620,20 +1713,23 @@ PyObject *String_like_translate(PyObject *self, PyObject *const *args, Py_ssize_
     return translated_bytes;
 }
 
-char const doc_Strings_translate[] =                                                                      //
-    "translate(table, *, capabilities=None) -> Strings\n"                                                 //
-    "\n"                                                                                                  //
-    "Map every byte of every string through a look-up table, like `bytes.translate` over each.\n"         //
-    "\n"                                                                                                  //
-    "Args:\n"                                                                                             //
-    "  table (str or bytes or dict): A 256-byte table, or a dict mapping characters below U+0100.\n"      //
-    "  capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.\n" //
-    "Returns:\n"                                                                                          //
-    "  Strings: A new collection, each string as long as its source.\n"                                   //
-    "Raises:\n"                                                                                           //
-    "  ValueError: If the table is not 256 bytes long, or a dict names a character above U+00FF.\n"       //
-    "Example:\n"                                                                                          //
-    "  >>> [str(text) for text in sz.Strings(['cab', 'bee']).translate({'a': 'A', 'b': 'B'})]\n"          //
+char const doc_Strings_translate[] =                                                                 //
+    "translate(table, *, capabilities=None, stream=None) -> Strings\n"                               //
+    "\n"                                                                                             //
+    "Map every byte of every string through a look-up table, like `bytes.translate` over each.\n"    //
+    "\n"                                                                                             //
+    "Args:\n"                                                                                        //
+    "  table (str or bytes or dict): A 256-byte table, or a dict mapping characters below U+0100.\n" //
+    "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
+    "    defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy`.\n"     //
+    "  stream (int, optional): A stream of that vendor as an integer, naming the device, or None\n"  //
+    "    for the default.\n"                                                                         //
+    "Returns:\n"                                                                                     //
+    "  Strings: A new collection, each string as long as its source.\n"                              //
+    "Raises:\n"                                                                                      //
+    "  ValueError: If the table is not 256 bytes long, or a dict names a character above U+00FF.\n"  //
+    "Example:\n"                                                                                     //
+    "  >>> [str(text) for text in sz.Strings(['cab', 'bee']).translate({'a': 'A', 'b': 'B'})]\n"     //
     "  ['cAB', 'Bee']";
 
 PyObject *Strings_translate(Strings *self, PyObject *const *args, Py_ssize_t positional_args_count,
@@ -1641,12 +1737,13 @@ PyObject *Strings_translate(Strings *self, PyObject *const *args, Py_ssize_t pos
     if (positional_args_count > 1)
         return PyErr_Format(PyExc_TypeError, "translate() takes at most 1 positional argument, got %zd",
                             positional_args_count);
-    PyObject *table_object = positional_args_count ? args[0] : NULL, *capabilities_object = NULL;
+    PyObject *table_object = positional_args_count ? args[0] : NULL, *capabilities_object = NULL, *stream_object = NULL;
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
         PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         PyObject **slot = PyUnicode_CompareWithASCIIString(key, "table") == 0          ? &table_object
                           : PyUnicode_CompareWithASCIIString(key, "capabilities") == 0 ? &capabilities_object
+                          : PyUnicode_CompareWithASCIIString(key, "stream") == 0       ? &stream_object
                                                                                        : NULL;
         if (!slot) return PyErr_Format(PyExc_TypeError, "translate() got an unexpected keyword argument '%U'", key);
         if (*slot) return PyErr_Format(PyExc_TypeError, "translate() got multiple values for argument '%U'", key);
@@ -1657,7 +1754,8 @@ PyObject *Strings_translate(Strings *self, PyObject *const *args, Py_ssize_t pos
         return NULL;
     }
     sz_capability_t capabilities;
-    if (sz_py_export_capabilities(capabilities_object, &capabilities) != 0) return NULL;
+    sz_stream_t stream;
+    if (sz_py_export_engine_placement(capabilities_object, stream_object, &capabilities, &stream) != 0) return NULL;
     sz_align_(64) char look_up_table[256];
     if (sz_py_export_lookup_table_(table_object, look_up_table) != 0) return NULL;
 
@@ -1665,11 +1763,15 @@ PyObject *Strings_translate(Strings *self, PyObject *const *args, Py_ssize_t pos
     sz_strings_from_span(&self->tape, &strings);
     sz_allocator_t allocator;
     sz_strings_span_t tape = {0};
-    sz_status_t status = sz_allocator_init_heap(&allocator);
+    sz_status_t status, joined;
+    Py_BEGIN_ALLOW_THREADS;
+    status = sz_allocator_init_unified_best(&allocator, capabilities);
     if (status == sz_success_k)
         status = sz_strings_lookup_best(&strings, NULL, strings.count, look_up_table, &allocator, &tape, capabilities,
-                                        NULL);
-    return Strings_from_tape_(status, &tape, &allocator, "translate()");
+                                        stream);
+    joined = sz_stream_synchronize_best(capabilities, stream);
+    Py_END_ALLOW_THREADS;
+    return Strings_from_tape_(status == sz_success_k ? joined : status, &tape, &allocator, "translate()");
 }
 
 #pragma endregion Translation
@@ -1705,7 +1807,7 @@ static int sz_py_export_escape_kind_(PyObject *kind_object, char const *context,
 }
 
 char const doc_Strings_escape[] =                                                                         //
-    "escape(kind='json', *, capabilities=None) -> Strings\n"                                              //
+    "escape(kind='json', *, capabilities=None, stream=None) -> Strings\n"                                 //
     "\n"                                                                                                  //
     "Escape every string for a text format, in one pass over the whole collection.\n"                     //
     "\n"                                                                                                  //
@@ -1720,7 +1822,10 @@ char const doc_Strings_escape[] =                                               
     "\n"                                                                                                  //
     "Args:\n"                                                                                             //
     "  kind (str, optional): One of the kinds above, defaulting to 'json'.\n"                             //
-    "  capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.\n" //
+    "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n"      //
+    "    defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy`.\n"          //
+    "  stream (int, optional): A stream of that vendor as an integer, naming the device, or None\n"       //
+    "    for the default.\n"                                                                              //
     "Returns:\n"                                                                                          //
     "  Strings: A new collection of the escaped strings.\n"                                               //
     "Example:\n"                                                                                          //
@@ -1732,12 +1837,13 @@ PyObject *Strings_escape(Strings *self, PyObject *const *args, Py_ssize_t positi
     if (positional_args_count > 1)
         return PyErr_Format(PyExc_TypeError, "escape() takes at most 1 positional argument, got %zd",
                             positional_args_count);
-    PyObject *kind_object = positional_args_count ? args[0] : NULL, *capabilities_object = NULL;
+    PyObject *kind_object = positional_args_count ? args[0] : NULL, *capabilities_object = NULL, *stream_object = NULL;
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
         PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         PyObject **slot = PyUnicode_CompareWithASCIIString(key, "kind") == 0           ? &kind_object
                           : PyUnicode_CompareWithASCIIString(key, "capabilities") == 0 ? &capabilities_object
+                          : PyUnicode_CompareWithASCIIString(key, "stream") == 0       ? &stream_object
                                                                                        : NULL;
         if (!slot) return PyErr_Format(PyExc_TypeError, "escape() got an unexpected keyword argument '%U'", key);
         if (*slot) return PyErr_Format(PyExc_TypeError, "escape() got multiple values for argument '%U'", key);
@@ -1745,36 +1851,44 @@ PyObject *Strings_escape(Strings *self, PyObject *const *args, Py_ssize_t positi
     }
     sz_escape_kind_t kind;
     sz_capability_t capabilities;
+    sz_stream_t stream;
     if (sz_py_export_escape_kind_(kind_object, "escape()", &kind) != 0) return NULL;
-    if (sz_py_export_capabilities(capabilities_object, &capabilities) != 0) return NULL;
+    if (sz_py_export_engine_placement(capabilities_object, stream_object, &capabilities, &stream) != 0) return NULL;
 
     sz_strings_view_t strings;
     sz_strings_from_span(&self->tape, &strings);
     sz_allocator_t allocator;
     sz_strings_span_t tape = {0};
-    sz_status_t status = sz_allocator_init_heap(&allocator);
+    sz_status_t status, joined;
+    Py_BEGIN_ALLOW_THREADS;
+    status = sz_allocator_init_unified_best(&allocator, capabilities);
     if (status == sz_success_k)
-        status = sz_strings_escape_best(&strings, NULL, strings.count, kind, &allocator, &tape, capabilities, NULL);
-    return Strings_from_tape_(status, &tape, &allocator, "escape()");
+        status = sz_strings_escape_best(&strings, NULL, strings.count, kind, &allocator, &tape, capabilities, stream);
+    joined = sz_stream_synchronize_best(capabilities, stream);
+    Py_END_ALLOW_THREADS;
+    return Strings_from_tape_(status == sz_success_k ? joined : status, &tape, &allocator, "escape()");
 }
 
-char const doc_Strings_unescape[] =                                                                       //
-    "unescape(kind='json', *, capabilities=None) -> Strings\n"                                            //
-    "\n"                                                                                                  //
-    "Reverse `escape` for every string, in one pass over the whole collection. The json kinds\n"          //
-    "decode what `json.loads` decodes in a string body, html what `html.unescape` decodes of the\n"       //
-    "five XML entities and numeric references, url what `urllib.parse.unquote_to_bytes` decodes,\n"       //
-    "and csv one field as `csv.reader` reads it.\n"                                                       //
-    "\n"                                                                                                  //
-    "Args:\n"                                                                                             //
-    "  kind (str, optional): One of the kinds `escape` takes, defaulting to 'json'.\n"                    //
-    "  capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.\n" //
-    "Returns:\n"                                                                                          //
-    "  Strings: A new collection of the unescaped strings.\n"                                             //
-    "Raises:\n"                                                                                           //
-    "  ValueError: Naming the index of the first string holding a malformed escape.\n"                    //
-    "Example:\n"                                                                                          //
-    "  >>> [str(text) for text in sz.Strings(['a%20b', '100%25']).unescape('url')]\n"                     //
+char const doc_Strings_unescape[] =                                                                  //
+    "unescape(kind='json', *, capabilities=None, stream=None) -> Strings\n"                          //
+    "\n"                                                                                             //
+    "Reverse `escape` for every string, in one pass over the whole collection. The json kinds\n"     //
+    "decode what `json.loads` decodes in a string body, html what `html.unescape` decodes of the\n"  //
+    "five XML entities and numeric references, url what `urllib.parse.unquote_to_bytes` decodes,\n"  //
+    "and csv one field as `csv.reader` reads it.\n"                                                  //
+    "\n"                                                                                             //
+    "Args:\n"                                                                                        //
+    "  kind (str, optional): One of the kinds `escape` takes, defaulting to 'json'.\n"               //
+    "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
+    "    defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy`.\n"     //
+    "  stream (int, optional): A stream of that vendor as an integer, naming the device, or None\n"  //
+    "    for the default.\n"                                                                         //
+    "Returns:\n"                                                                                     //
+    "  Strings: A new collection of the unescaped strings.\n"                                        //
+    "Raises:\n"                                                                                      //
+    "  ValueError: Naming the index of the first string holding a malformed escape.\n"               //
+    "Example:\n"                                                                                     //
+    "  >>> [str(text) for text in sz.Strings(['a%20b', '100%25']).unescape('url')]\n"                //
     "  ['a b', '100%']";
 
 PyObject *Strings_unescape(Strings *self, PyObject *const *args, Py_ssize_t positional_args_count,
@@ -1782,12 +1896,13 @@ PyObject *Strings_unescape(Strings *self, PyObject *const *args, Py_ssize_t posi
     if (positional_args_count > 1)
         return PyErr_Format(PyExc_TypeError, "unescape() takes at most 1 positional argument, got %zd",
                             positional_args_count);
-    PyObject *kind_object = positional_args_count ? args[0] : NULL, *capabilities_object = NULL;
+    PyObject *kind_object = positional_args_count ? args[0] : NULL, *capabilities_object = NULL, *stream_object = NULL;
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
         PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         PyObject **slot = PyUnicode_CompareWithASCIIString(key, "kind") == 0           ? &kind_object
                           : PyUnicode_CompareWithASCIIString(key, "capabilities") == 0 ? &capabilities_object
+                          : PyUnicode_CompareWithASCIIString(key, "stream") == 0       ? &stream_object
                                                                                        : NULL;
         if (!slot) return PyErr_Format(PyExc_TypeError, "unescape() got an unexpected keyword argument '%U'", key);
         if (*slot) return PyErr_Format(PyExc_TypeError, "unescape() got multiple values for argument '%U'", key);
@@ -1795,18 +1910,24 @@ PyObject *Strings_unescape(Strings *self, PyObject *const *args, Py_ssize_t posi
     }
     sz_escape_kind_t kind;
     sz_capability_t capabilities;
+    sz_stream_t stream;
     if (sz_py_export_escape_kind_(kind_object, "unescape()", &kind) != 0) return NULL;
-    if (sz_py_export_capabilities(capabilities_object, &capabilities) != 0) return NULL;
+    if (sz_py_export_engine_placement(capabilities_object, stream_object, &capabilities, &stream) != 0) return NULL;
 
     sz_strings_view_t strings;
     sz_strings_from_span(&self->tape, &strings);
     sz_allocator_t allocator;
     sz_strings_span_t tape = {0};
     sz_size_t malformed_index = 0;
-    sz_status_t status = sz_allocator_init_heap(&allocator);
+    sz_status_t status, joined;
+    Py_BEGIN_ALLOW_THREADS;
+    status = sz_allocator_init_unified_best(&allocator, capabilities);
     if (status == sz_success_k)
         status = sz_strings_unescape_best(&strings, NULL, strings.count, kind, &allocator, &tape, &malformed_index,
-                                          capabilities, NULL);
+                                          capabilities, stream);
+    joined = sz_stream_synchronize_best(capabilities, stream);
+    Py_END_ALLOW_THREADS;
+    if (status == sz_success_k) status = joined;
     if (status != sz_invalid_utf8_k) return Strings_from_tape_(status, &tape, &allocator, "unescape()");
     sz_strings_span_free(&tape, &allocator, NULL);
     PyErr_Format(PyExc_ValueError, "unescape(): the string at index %zu holds a malformed escape", malformed_index);
@@ -1817,20 +1938,23 @@ PyObject *Strings_unescape(Strings *self, PyObject *const *args, Py_ssize_t posi
 
 #pragma region Normalization
 
-char const doc_Strings_normalize[] =                                                                      //
-    "normalize(form='NFC', *, capabilities=None) -> Strings\n"                                            //
-    "\n"                                                                                                  //
-    "Bring every string into a Unicode normalization form, in one pass over the whole collection,\n"      //
-    "like `unicodedata.normalize` over each. 'NFKC_Casefold' is the Unicode toNFKC_Casefold, the\n"       //
-    "keys search engines match on: NFKC with full case folding and no default-ignorable codepoints.\n"    //
-    "\n"                                                                                                  //
-    "Args:\n"                                                                                             //
-    "  form (str, optional): 'NFC', 'NFD', 'NFKC', 'NFKD' or 'NFKC_Casefold', defaulting to 'NFC'.\n"     //
-    "  capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.\n" //
-    "Returns:\n"                                                                                          //
-    "  Strings: A new collection of the normalized strings.\n"                                            //
-    "Example:\n"                                                                                          //
-    "  >>> [str(text) for text in sz.Strings(['\\ufb01', 'Stra\\u00dfe']).normalize('NFKC_Casefold')]\n"  //
+char const doc_Strings_normalize[] =                                                                     //
+    "normalize(form='NFC', *, capabilities=None, stream=None) -> Strings\n"                              //
+    "\n"                                                                                                 //
+    "Bring every string into a Unicode normalization form, in one pass over the whole collection,\n"     //
+    "like `unicodedata.normalize` over each. 'NFKC_Casefold' is the Unicode toNFKC_Casefold, the\n"      //
+    "keys search engines match on: NFKC with full case folding and no default-ignorable codepoints.\n"   //
+    "\n"                                                                                                 //
+    "Args:\n"                                                                                            //
+    "  form (str, optional): 'NFC', 'NFD', 'NFKC', 'NFKD' or 'NFKC_Casefold', defaulting to 'NFC'.\n"    //
+    "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n"     //
+    "    defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy`.\n"         //
+    "  stream (int, optional): A stream of that vendor as an integer, naming the device, or None\n"      //
+    "    for the default.\n"                                                                             //
+    "Returns:\n"                                                                                         //
+    "  Strings: A new collection of the normalized strings.\n"                                           //
+    "Example:\n"                                                                                         //
+    "  >>> [str(text) for text in sz.Strings(['\\ufb01', 'Stra\\u00dfe']).normalize('NFKC_Casefold')]\n" //
     "  ['fi', 'strasse']";
 
 PyObject *Strings_normalize(Strings *self, PyObject *const *args, Py_ssize_t positional_args_count,
@@ -1838,12 +1962,13 @@ PyObject *Strings_normalize(Strings *self, PyObject *const *args, Py_ssize_t pos
     if (positional_args_count > 1)
         return PyErr_Format(PyExc_TypeError, "normalize() takes at most 1 positional argument, got %zd",
                             positional_args_count);
-    PyObject *form_object = positional_args_count ? args[0] : NULL, *capabilities_object = NULL;
+    PyObject *form_object = positional_args_count ? args[0] : NULL, *capabilities_object = NULL, *stream_object = NULL;
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
         PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         PyObject **slot = PyUnicode_CompareWithASCIIString(key, "form") == 0           ? &form_object
                           : PyUnicode_CompareWithASCIIString(key, "capabilities") == 0 ? &capabilities_object
+                          : PyUnicode_CompareWithASCIIString(key, "stream") == 0       ? &stream_object
                                                                                        : NULL;
         if (!slot) return PyErr_Format(PyExc_TypeError, "normalize() got an unexpected keyword argument '%U'", key);
         if (*slot) return PyErr_Format(PyExc_TypeError, "normalize() got multiple values for argument '%U'", key);
@@ -1851,17 +1976,23 @@ PyObject *Strings_normalize(Strings *self, PyObject *const *args, Py_ssize_t pos
     }
     sz_normal_form_t form = sz_normal_form_nfc_k;
     sz_capability_t capabilities;
+    sz_stream_t stream;
     if (form_object && sz_py_export_normal_form(form_object, "normalize()", &form) != 0) return NULL;
-    if (sz_py_export_capabilities(capabilities_object, &capabilities) != 0) return NULL;
+    if (sz_py_export_engine_placement(capabilities_object, stream_object, &capabilities, &stream) != 0) return NULL;
 
     sz_strings_view_t strings;
     sz_strings_from_span(&self->tape, &strings);
     sz_allocator_t allocator;
     sz_strings_span_t tape = {0};
-    sz_status_t status = sz_allocator_init_heap(&allocator);
+    sz_status_t status, joined;
+    Py_BEGIN_ALLOW_THREADS;
+    status = sz_allocator_init_unified_best(&allocator, capabilities);
     if (status == sz_success_k)
-        status = sz_strings_normalize_best(&strings, NULL, strings.count, form, &allocator, &tape, capabilities, NULL);
-    return Strings_from_tape_(status, &tape, &allocator, "normalize()");
+        status = sz_strings_normalize_best(&strings, NULL, strings.count, form, &allocator, &tape, capabilities,
+                                           stream);
+    joined = sz_stream_synchronize_best(capabilities, stream);
+    Py_END_ALLOW_THREADS;
+    return Strings_from_tape_(status == sz_success_k ? joined : status, &tape, &allocator, "normalize()");
 }
 
 #pragma endregion Normalization

@@ -4,6 +4,7 @@
 //! Author: Ash Vardanian
 //! Date: August 7, 2026
 
+use core::alloc::{Allocator, Layout};
 use core::ffi::c_void;
 
 use super::*;
@@ -62,6 +63,34 @@ where
     }
     .check()?;
     Ok(written)
+}
+
+/// [`utf8_uncased_fold`] on the device of `stream`, joining the stream before returning.
+///
+/// On a GPU, `source` and `target` lie in memory the device reaches, like a `Vec` of a
+/// [`UnifiedAllocator`], or [`Status::DeviceMemoryMismatch`] is returned.
+pub fn utf8_uncased_fold_in(source: &[u8], target: &mut [u8], stream: &Stream) -> Result<usize, Status> {
+    if target.len() < source.len().checked_mul(3).ok_or(Status::OverflowRisk)? {
+        return Err(Status::UnexpectedDimensions);
+    }
+    // A device writes the length too, so it lands in memory that device reaches.
+    let unified = UnifiedAllocator::new(stream);
+    let layout = Layout::new::<usize>();
+    let written = unified.allocate(layout).map_err(|_| Status::BadAlloc)?.cast::<usize>();
+    let status = unsafe {
+        sz_utf8_uncased_fold_best(
+            source.as_ptr() as *const c_void,
+            source.len(),
+            target.as_mut_ptr() as *mut c_void,
+            written.as_ptr(),
+            stream.capabilities().bits(),
+            stream.as_raw(),
+        )
+    };
+    let joined = stream.synchronize();
+    let result = status.check().and(joined).map(|()| unsafe { written.read() });
+    unsafe { unified.deallocate(written.cast(), layout) };
+    result
 }
 
 #[cfg(test)]

@@ -124,6 +124,88 @@ static int SubdocumentsEngine_ready_(SubdocumentsEngine *self) {
     return -1;
 }
 
+static char const doc_SubdocumentsEngine_contains[] =                                              //
+    "contains(documents, out, *, stream=None) -> None\n"                                           //
+    "\n"                                                                                           //
+    "Mark which documents hold a node some path selects, one bit per document, eight to a byte,\n" //
+    "the lowest first.\n"                                                                          //
+    "\n"                                                                                           //
+    "Args:\n"                                                                                      //
+    "  documents (Strings): Documents to walk, from `Strings.copy` on a GPU.\n"                    //
+    "  out (buffer): Writable 1-D buffer of (len(documents) + 7) // 8 bytes.\n"                    //
+    "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"          //
+    "Raises:\n"                                                                                    //
+    "  ValueError: Naming the first malformed document.\n"                                         //
+    "Example:\n"                                                                                   //
+    "  >>> engine = sz.SubdocumentsEngine(sz.Strings(['$..name']))\n"                              //
+    "  >>> out = bytearray(1)\n"                                                                   //
+    "  >>> engine.contains(sz.Strings(['{\"id\": 1}', '{\"b\": {\"name\": \"c\"}}']), out)\n"      //
+    "  >>> out[0]\n"                                                                               //
+    "  2";
+
+static PyObject *SubdocumentsEngine_contains(SubdocumentsEngine *self, PyObject *const *args,
+                                             Py_ssize_t positional_args_count, PyObject *args_names_tuple) {
+    if (positional_args_count < 1 || positional_args_count > 2) {
+        PyErr_Format(PyExc_TypeError, "contains() takes 1 to 2 positional arguments, got %zd", positional_args_count);
+        return NULL;
+    }
+    PyObject *const documents_object = args[0];
+    PyObject *out_object = positional_args_count > 1 ? args[1] : NULL;
+    PyObject *stream_object = NULL;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
+    for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
+        PyObject *const value = args[positional_args_count + keyword_index];
+        if (PyUnicode_CompareWithASCIIString(key, "out") == 0) {
+            if (out_object) {
+                PyErr_SetString(PyExc_TypeError, "contains() got multiple values for argument 'out'");
+                return NULL;
+            }
+            out_object = value;
+        }
+        else if (PyUnicode_CompareWithASCIIString(key, "stream") == 0) { stream_object = value; }
+        else {
+            PyErr_Format(PyExc_TypeError, "contains() got an unexpected keyword argument '%U'", key);
+            return NULL;
+        }
+    }
+    if (!out_object) {
+        PyErr_SetString(PyExc_TypeError, "contains() needs an `out` buffer to write into");
+        return NULL;
+    }
+    if (SubdocumentsEngine_ready_(self) != 0) return NULL;
+
+    sz_capability_t const capability = self->engine.capability;
+    sz_strings_view_t documents;
+    sz_stream_t stream = NULL;
+    if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
+    if (!(capability & sz_cap_gpus_k)) stream = NULL;
+    if (sz_py_export_strings(documents_object, "documents", &documents) != 0) return NULL;
+
+    Py_buffer out_view;
+    if (sz_py_export_contiguous_buffer(out_object, "out", PyBUF_CONTIG, 1, sz_size_divide_round_up(documents.count, 8),
+                                       &out_view) != 0)
+        return NULL;
+
+    sz_size_t malformed_index = 0;
+    sz_status_t status;
+    Py_BEGIN_ALLOW_THREADS;
+    sz_py_mutex_lock_(&self->mutex);
+    // Another thread may have rebuilt the engine since the arguments were bound to its placement.
+    if (self->engine.capability != capability) status = sz_unexpected_dimensions_k;
+    else
+        status = sz_subdocuments_contains(&self->engine, &documents, (sz_u1x8_t *)out_view.buf, &malformed_index,
+                                          stream);
+    sz_py_mutex_unlock_(&self->mutex);
+    Py_END_ALLOW_THREADS;
+    PyBuffer_Release(&out_view);
+    if (status != sz_success_k) {
+        SubdocumentsEngine_raise_(status, "contains()", "document", malformed_index);
+        return NULL;
+    }
+    Py_RETURN_NONE;
+}
+
 static char const doc_SubdocumentsEngine_counts[] =                                               //
     "counts(documents, out, *, stream=None) -> None\n"                                            //
     "\n"                                                                                          //
@@ -372,6 +454,7 @@ static char const doc_SubdocumentsEngine[] =                                    
     "  2";
 
 static PyMethodDef SubdocumentsEngine_methods[] = {
+    {"contains", (PyCFunction)SubdocumentsEngine_contains, STRINGZILLA_METHOD_FLAGS, doc_SubdocumentsEngine_contains},
     {"counts", (PyCFunction)SubdocumentsEngine_counts, STRINGZILLA_METHOD_FLAGS, doc_SubdocumentsEngine_counts},
     {"find", (PyCFunction)SubdocumentsEngine_find, STRINGZILLA_METHOD_FLAGS, doc_SubdocumentsEngine_find},
     {NULL, NULL, 0, NULL},

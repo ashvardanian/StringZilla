@@ -1552,15 +1552,16 @@ mod tests {
 
     // endregion
 
-    // region: Metal
+    // region: GPU
 
-    /// A column in Metal memory converts on the GPU into what the host writes, and a Metal engine
-    /// reads it in place, while blocks or views the GPU cannot reach are refused.
-    #[cfg(feature = "metal")]
+    /// A column in GPU memory converts on the GPU into what the host writes, and GPU engines read
+    /// it in place, while blocks or views the GPU cannot reach are refused.
     #[test]
-    fn metal_columns_convert_like_host_ones() {
-        let Ok(capabilities) = sz::Capabilities::enabled_metal(0) else {
-            return crate::testing::skipped("no Metal device");
+    fn gpu_columns_convert_like_host_ones() {
+        let gpus =
+            [sz::Capabilities::enabled_cuda(0), sz::Capabilities::enabled_rocm(0), sz::Capabilities::enabled_metal(0)];
+        let Some(capabilities) = gpus.into_iter().find_map(Result::ok) else {
+            return crate::testing::skipped("no GPU");
         };
         let gpu = sz::Stream::new(capabilities, 0).unwrap();
         let cpu = cpu();
@@ -1573,7 +1574,10 @@ mod tests {
         let (device_view, host_view) = (device.view(), host.view());
         assert!(Strings::copy_in(device_view, unified, &gpu).unwrap().view().iter().eq(slices.iter()));
         assert_eq!(slices.escape_in(EscapeKind::Json, unified, &gpu).err(), Some(Status::DeviceMemoryMismatch));
-        assert_eq!(device_view.escape_in(EscapeKind::Json, Global, &gpu).err(), Some(Status::DeviceMemoryMismatch));
+        // Only Metal refuses host blocks; CUDA and ROCm never check what an allocator lends.
+        if capabilities.contains(sz::Capability::Metal) {
+            assert_eq!(device_view.escape_in(EscapeKind::Json, Global, &gpu).err(), Some(Status::DeviceMemoryMismatch));
+        }
 
         for kind in [EscapeKind::Json, EscapeKind::Csv, EscapeKind::Url] {
             let device_escaped = device_view.escape_in(kind, unified, &gpu).unwrap();
@@ -1603,6 +1607,35 @@ mod tests {
         let mut distances = sz::MatrixSpan::from_slice(&mut storage, [1, words.len()]).unwrap();
         gpu.scope(|scope| engine.distances(scope, device_view, None, &mut distances)).unwrap();
         assert_eq!(storage[4], 0);
+
+        let patterns = ["(\\w)(\\w+)"];
+        let replacements = Strings::copy_in(StringsView::from_slices(&["$2$1"]), unified, &cpu).unwrap();
+        let mut host_regex = sz::RegexEngine::new(&patterns, sz::CaseSensitivity::Cased, &cpu).unwrap();
+        let mut device_regex = sz::RegexEngine::new(&patterns, sz::CaseSensitivity::Cased, &gpu).unwrap();
+        let (mut host_target, mut host_offsets, mut host_marks) = (vec![0u8; 64], [0usize; 6], [0xFFu8]);
+        let mut device_target = Vec::new_in(unified);
+        device_target.resize(64, 0u8);
+        let mut device_offsets = Vec::new_in(unified);
+        device_offsets.resize(6, 0usize);
+        let mut device_marks = Vec::new_in(unified);
+        device_marks.resize(1, 0xFFu8);
+        let replaced = replacements.view();
+        cpu.scope(|scope| host_regex.replace(scope, host_view, replaced, &mut host_target, &mut host_offsets)).unwrap();
+        cpu.scope(|scope| host_regex.contains(scope, host_view, &mut host_marks)).unwrap();
+        gpu.scope(|scope| device_regex.replace(scope, device_view, replaced, &mut device_target, &mut device_offsets))
+            .unwrap();
+        gpu.scope(|scope| device_regex.contains(scope, device_view, &mut device_marks)).unwrap();
+        assert_eq!((&device_offsets[..], &device_marks[..]), (&host_offsets[..], &host_marks[..]));
+        assert_eq!(device_target[..host_offsets[5]], host_target[..host_offsets[5]]);
+
+        let mut source = Vec::new_in(unified);
+        source.extend_from_slice("Stra\u{df}e".as_bytes());
+        let mut target = Vec::new_in(unified);
+        target.resize(source.len() * 18, 0u8);
+        let folded = sz::utf8_uncased_fold_in(&source, &mut target, &gpu).unwrap();
+        assert_eq!(&target[..folded], b"strasse");
+        let normalized = sz::utf8_norm_in(&source, form, &mut target, &gpu).unwrap();
+        assert_eq!(&target[..normalized], b"strasse");
     }
 
     // endregion

@@ -1924,8 +1924,14 @@ def utf8_linebreaks(string: _StringLike, /, *, capabilities: Capability | None =
     """
 
 def utf8_uncased_fold(
-    text: _StringLike, /, validate: bool = False, *, capabilities: Capability | None = None
-) -> bytes:
+    text: _StringLike,
+    /,
+    validate: bool = False,
+    *,
+    capabilities: Capability | None = None,
+    out: _Buffer | None = None,
+    stream: int | None = None,
+) -> bytes | int:
     r"""Apply Unicode case folding to a UTF-8 string.
 
     Case folding normalizes text for uncased comparisons,
@@ -1934,10 +1940,15 @@ def utf8_uncased_fold(
     Args:
         text (String or str or bytes): The input UTF-8 string.
         validate (bool): If True, validate UTF-8 before processing. Default: False.
-        capabilities (Capability, optional): Capabilities to run, by default the CPU's enabled ones.
+        capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
+            by default capabilities_enabled_cpu(); a GPU's reads `text` as a
+            memoryview of `sz.copy`.
+        out (buffer, optional): Writable bytes, 3 times as long as `text`, from `sz.copy` on a
+            GPU; the call writes into it and returns the written length.
+        stream (int, optional): A stream of that vendor as an integer, naming the device, or None.
 
     Returns:
-        bytes: The case-folded UTF-8 string.
+        bytes | int: The case-folded UTF-8 string, or its length when written into `out`.
 
     Example:
         >>> sz.utf8_uncased_fold('HELLO')
@@ -1947,8 +1958,15 @@ def utf8_uncased_fold(
     """
 
 def utf8_norm(
-    text: _StringLike, /, form: str, validate: bool = False, *, capabilities: Capability | None = None
-) -> bytes:
+    text: _StringLike,
+    /,
+    form: str,
+    validate: bool = False,
+    *,
+    capabilities: Capability | None = None,
+    out: _Buffer | None = None,
+    stream: int | None = None,
+) -> bytes | int:
     r"""Normalize a UTF-8 string to a Unicode normalization form.
 
     Transforms the input into NFD, NFC, NFKD, or NFKC, mirroring `unicodedata.normalize` but
@@ -1959,10 +1977,15 @@ def utf8_norm(
         text (String or str or bytes): The input UTF-8 string.
         form (str): One of 'NFC', 'NFD', 'NFKC', 'NFKD', 'NFKC_Casefold'.
         validate (bool): If True, validate UTF-8 before processing. Default: False.
-        capabilities (Capability, optional): Capabilities to run, by default the CPU's enabled ones.
+        capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
+            by default capabilities_enabled_cpu(); a GPU's reads `text` as a
+            memoryview of `sz.copy`.
+        out (buffer, optional): Writable bytes, 18 times as long as `text`, from `sz.copy` on a
+            GPU; the call writes into it and returns the written length.
+        stream (int, optional): A stream of that vendor as an integer, naming the device, or None.
 
     Returns:
-        bytes: The normalized UTF-8 string.
+        bytes | int: The normalized UTF-8 string, or its length when written into `out`.
 
     Example:
         >>> sz.utf8_norm('caf\u00e9', 'NFD')  # decompose
@@ -2279,7 +2302,7 @@ class Sha256:
 
 @final
 class Sha256s:
-    """Sha256s(lanes, *, capabilities=None)
+    """Sha256s(lanes, *, capabilities=None, stream=None)
 
     Incremental SHA-256 over many independent messages at once, one message per lane.
 
@@ -2293,8 +2316,11 @@ class Sha256s:
 
     Args:
       lanes (int): How many independent messages to advance together.
-      capabilities (Capability, optional): Capabilities these lanes and their calls run,
-        defaulting to the CPU's enabled ones.
+      capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
+        defaulting to capabilities_enabled_cpu(); a GPU's lanes live in its unified memory and
+        read chunks from `Strings.copy`.
+      stream (int, optional): A stream of that vendor as an integer, naming the device, or None
+        for the default; every call joins it before returning.
     Example:
       >>> lanes = sz.Sha256s(2)
       >>> _ = lanes.update([b'Hello, ', b'Goodbye, '])
@@ -2305,7 +2331,7 @@ class Sha256s:
     """
 
     digest_length: int
-    def __init__(self, lanes: int, /, *, capabilities: Capability | None = None) -> None: ...
+    def __init__(self, lanes: int, /, *, capabilities: Capability | None = None, stream: int | None = None) -> None: ...
     def __len__(self) -> int: ...
     def __getitem__(self, index: int, /) -> Sha256: ...
     def __setitem__(self, index: int, lane: Sha256, /) -> None: ...
@@ -2735,6 +2761,22 @@ class RegexEngine:
         capabilities: Capability | None = None,
         stream: int | None = None,
     ) -> None: ...
+    def contains(self, haystacks: Strings, /, out: _Buffer, *, stream: int | None = None) -> None:
+        """contains(haystacks, out, *, stream=None) -> None
+
+        Mark which haystacks hold a match, one bit per haystack, eight to a byte, the lowest first.
+
+        Args:
+          haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.
+          out (buffer): Writable 1-D buffer of (len(haystacks) + 7) // 8 bytes.
+          stream (int, optional): A stream of the engine's device as an integer, or None.
+        Example:
+          >>> engine = sz.RegexEngine(sz.Strings(['[0-9]+']))
+          >>> out = bytearray(1)
+          >>> engine.contains(sz.Strings(['abc', 'a1', '7']), out)
+          >>> out[0]
+          6
+        """
     def counts(self, haystacks: Strings, /, out: _Buffer, *, stream: int | None = None) -> None:
         """counts(haystacks, out, *, stream=None) -> None
 
@@ -2782,13 +2824,22 @@ class RegexEngine:
           >>> matches[1, 2], matches[1, 3]
           (7, 3)
         """
-    def replace(self, haystacks: Strings, replacements: Strings, /, target: _Buffer | None, offsets: _Buffer) -> None:
-        r"""replace(haystacks, replacements, target, offsets) -> None
+    def replace(
+        self,
+        haystacks: Strings,
+        replacements: Strings,
+        /,
+        target: _Buffer | None,
+        offsets: _Buffer,
+        *,
+        stream: int | None = None,
+    ) -> None:
+        r"""replace(haystacks, replacements, target, offsets, *, stream=None) -> None
 
         Rewrite every haystack into one target buffer, one replacement per pattern.
 
         A replacement names groups as `$1`, `${1}` or `${name}`, `$0` being the whole match and `$$`
-        one dollar. A target too small is not an error: `offsets` is filled either way. CPU only.
+        one dollar. A target too small is not an error: `offsets` is filled either way.
 
         Args:
           haystacks (Strings): Texts to rewrite.
@@ -2796,6 +2847,7 @@ class RegexEngine:
           target (buffer or None): Writable, contiguous byte buffer; None makes the call a size query.
           offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding
             len(haystacks) + 1 rewritten boundaries, the last being the total.
+          stream (int, optional): A stream of the engine's device as an integer, or None.
         Example:
           >>> engine = sz.RegexEngine(sz.Strings(['(\\w+)@(\\w+)']))
           >>> target = memoryview(bytearray(16))
@@ -2879,6 +2931,25 @@ class SubdocumentsEngine:
         capabilities: Capability | None = None,
         stream: int | None = None,
     ) -> None: ...
+    def contains(self, documents: Strings, /, out: _Buffer, *, stream: int | None = None) -> None:
+        """contains(documents, out, *, stream=None) -> None
+
+        Mark which documents hold a node some path selects, one bit per document, eight to a byte,
+        the lowest first.
+
+        Args:
+          documents (Strings): Documents to walk, from `Strings.copy` on a GPU.
+          out (buffer): Writable 1-D buffer of (len(documents) + 7) // 8 bytes.
+          stream (int, optional): A stream of the engine's device as an integer, or None.
+        Raises:
+          ValueError: Naming the first malformed document.
+        Example:
+          >>> engine = sz.SubdocumentsEngine(sz.Strings(['$..name']))
+          >>> out = bytearray(1)
+          >>> engine.contains(sz.Strings(['{"id": 1}', '{"b": {"name": "c"}}']), out)
+          >>> out[0]
+          2
+        """
     def counts(self, documents: Strings, /, out: _Buffer, *, stream: int | None = None) -> None:
         """counts(documents, out, *, stream=None) -> None
 
@@ -2993,6 +3064,22 @@ class SubstringsEngine:
           >>> engine.counts(sz.Strings(['hershey']), out)
           >>> engine.report['matches_emitted']
           3
+        """
+    def contains(self, haystacks: Strings, /, out: _Buffer, *, stream: int | None = None) -> None:
+        """contains(haystacks, out, *, stream=None) -> None
+
+        Mark which haystacks hold a needle, one bit per haystack, eight to a byte, the lowest first.
+
+        Args:
+          haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.
+          out (buffer): Writable 1-D buffer of (len(haystacks) + 7) // 8 bytes.
+          stream (int, optional): A stream of the engine's device as an integer, or None.
+        Example:
+          >>> engine = sz.SubstringsEngine(sz.Strings(['he', 'she']))
+          >>> out = bytearray(1)
+          >>> engine.contains(sz.Strings(['hershey', 'sky', 'she']), out)
+          >>> out[0]
+          5
         """
     def counts(self, haystacks: Strings, /, out: _Buffer, *, stream: int | None = None) -> None:
         """counts(haystacks, out, *, stream=None) -> None
@@ -3363,7 +3450,8 @@ class Strings:
         """copy(capabilities, stream=None) -> Strings
 
         Copy the strings into a tape in the unified memory of `capabilities`, which engines of those
-        capabilities read in place and the host reads as a normal read-only Strings.
+        capabilities read in place and the host reads as a normal read-only Strings. A tape an
+        earlier copy placed in that vendor's memory is gathered on the device, any other on the host.
 
         Args:
           capabilities (int): A producer's mask, like sz.capabilities_enabled_cuda(0).
@@ -3376,16 +3464,46 @@ class Strings:
           >>> [str(text) for text in tape]
           ['kitten', 'sitting']
         """
+    def to_rows(self, out: _Buffer, *, capabilities: Capability | None = None, stream: int | None = None) -> int:
+        r"""to_rows(out, *, capabilities=None, stream=None) -> int
+
+        Write every string into its own NUL-padded row of `out`, truncating longer ones, as a NumPy
+        bytes array holds them, and return the longest length, to retry with wider rows.
+
+        Args:
+          out (buffer): Writable 2-D buffer of bytes, at least len(self) rows, contiguous along its
+            column axis; its column count is the row width.
+          capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
+            defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy` and
+            writes into an `out` from `sz.copy`.
+          stream (int, optional): A stream of that vendor as an integer, naming the device, or None
+            for the default.
+        Returns:
+          int: The length of the longest string.
+        Example:
+          >>> out = memoryview(bytearray(2 * 4)).cast('B', (2, 4))
+          >>> sz.Strings(['ab', 'hello']).to_rows(out)
+          5
+          >>> bytes(out)
+          b'ab\x00\x00hell'
+        """
     def translate(
-        self, table: str | bytes | dict[str, str], *, capabilities: Capability | None = None
+        self,
+        table: str | bytes | dict[str, str],
+        *,
+        capabilities: Capability | None = None,
+        stream: int | None = None,
     ) -> Strings:
-        """translate(table, *, capabilities=None) -> Strings
+        """translate(table, *, capabilities=None, stream=None) -> Strings
 
         Map every byte of every string through a look-up table, like `bytes.translate` over each.
 
         Args:
           table (str or bytes or dict): A 256-byte table, or a dict mapping characters below U+0100.
-          capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
+          capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
+            defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy`.
+          stream (int, optional): A stream of that vendor as an integer, naming the device, or None
+            for the default.
         Returns:
           Strings: A new collection, each string as long as its source.
         Raises:
@@ -3394,8 +3512,10 @@ class Strings:
           >>> [str(text) for text in sz.Strings(['cab', 'bee']).translate({'a': 'A', 'b': 'B'})]
           ['cAB', 'Bee']
         """
-    def escape(self, kind: str = "json", *, capabilities: Capability | None = None) -> Strings:
-        r"""escape(kind='json', *, capabilities=None) -> Strings
+    def escape(
+        self, kind: str = "json", *, capabilities: Capability | None = None, stream: int | None = None
+    ) -> Strings:
+        r"""escape(kind='json', *, capabilities=None, stream=None) -> Strings
 
         Escape every string for a text format, in one pass over the whole collection.
 
@@ -3410,15 +3530,20 @@ class Strings:
 
         Args:
           kind (str, optional): One of the kinds above, defaulting to 'json'.
-          capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
+          capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
+            defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy`.
+          stream (int, optional): A stream of that vendor as an integer, naming the device, or None
+            for the default.
         Returns:
           Strings: A new collection of the escaped strings.
         Example:
           >>> [str(text) for text in sz.Strings(['<b>', 'Tom & Jerry']).escape('html')]
           ['&lt;b&gt;', 'Tom &amp; Jerry']
         """
-    def unescape(self, kind: str = "json", *, capabilities: Capability | None = None) -> Strings:
-        """unescape(kind='json', *, capabilities=None) -> Strings
+    def unescape(
+        self, kind: str = "json", *, capabilities: Capability | None = None, stream: int | None = None
+    ) -> Strings:
+        """unescape(kind='json', *, capabilities=None, stream=None) -> Strings
 
         Reverse `escape` for every string, in one pass over the whole collection. The json kinds
         decode what `json.loads` decodes in a string body, html what `html.unescape` decodes of the
@@ -3427,7 +3552,10 @@ class Strings:
 
         Args:
           kind (str, optional): One of the kinds `escape` takes, defaulting to 'json'.
-          capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
+          capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
+            defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy`.
+          stream (int, optional): A stream of that vendor as an integer, naming the device, or None
+            for the default.
         Returns:
           Strings: A new collection of the unescaped strings.
         Raises:
@@ -3436,8 +3564,10 @@ class Strings:
           >>> [str(text) for text in sz.Strings(['a%20b', '100%25']).unescape('url')]
           ['a b', '100%']
         """
-    def normalize(self, form: str = "NFC", *, capabilities: Capability | None = None) -> Strings:
-        r"""normalize(form='NFC', *, capabilities=None) -> Strings
+    def normalize(
+        self, form: str = "NFC", *, capabilities: Capability | None = None, stream: int | None = None
+    ) -> Strings:
+        r"""normalize(form='NFC', *, capabilities=None, stream=None) -> Strings
 
         Bring every string into a Unicode normalization form, in one pass over the whole collection,
         like `unicodedata.normalize` over each. 'NFKC_Casefold' is the Unicode toNFKC_Casefold, the
@@ -3445,7 +3575,10 @@ class Strings:
 
         Args:
           form (str, optional): 'NFC', 'NFD', 'NFKC', 'NFKD' or 'NFKC_Casefold', defaulting to 'NFC'.
-          capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
+          capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
+            defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy`.
+          stream (int, optional): A stream of that vendor as an integer, naming the device, or None
+            for the default.
         Returns:
           Strings: A new collection of the normalized strings.
         Example:
@@ -4396,7 +4529,14 @@ class String:
           >>> len(list(sz.utf8_linebreaks('a\nb'))) >= 2
           True
         """
-    def utf8_uncased_fold(self, validate: bool = False, *, capabilities: Capability | None = None) -> bytes:
+    def utf8_uncased_fold(
+        self,
+        validate: bool = False,
+        *,
+        capabilities: Capability | None = None,
+        out: _Buffer | None = None,
+        stream: int | None = None,
+    ) -> bytes | int:
         r"""Apply Unicode case folding to a UTF-8 string.
 
         Case folding normalizes text for uncased comparisons,
@@ -4404,10 +4544,15 @@ class String:
 
         Args:
             validate (bool): If True, validate UTF-8 before processing. Default: False.
-            capabilities (Capability, optional): Capabilities to run, by default the CPU's enabled ones.
+            capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
+                by default capabilities_enabled_cpu(); a GPU's reads a string over a
+                memoryview of `sz.copy`.
+            out (buffer, optional): Writable bytes, 3 times as long as the string, from `sz.copy` on a
+                GPU; the call writes into it and returns the written length.
+            stream (int, optional): A stream of that vendor as an integer, naming the device, or None.
 
         Returns:
-            bytes: The case-folded UTF-8 string.
+            bytes | int: The case-folded UTF-8 string, or its length when written into `out`.
 
         Example:
             >>> sz.utf8_uncased_fold('HELLO')
@@ -4415,7 +4560,15 @@ class String:
             >>> sz.utf8_uncased_fold('Stra\u00dfe')  # German sharp S
             b'strasse'
         """
-    def utf8_norm(self, form: str, validate: bool = False, *, capabilities: Capability | None = None) -> bytes:
+    def utf8_norm(
+        self,
+        form: str,
+        validate: bool = False,
+        *,
+        capabilities: Capability | None = None,
+        out: _Buffer | None = None,
+        stream: int | None = None,
+    ) -> bytes | int:
         r"""Normalize a UTF-8 string to a Unicode normalization form.
 
         Transforms the input into NFD, NFC, NFKD, or NFKC, mirroring `unicodedata.normalize` but
@@ -4425,10 +4578,15 @@ class String:
         Args:
             form (str): One of 'NFC', 'NFD', 'NFKC', 'NFKD', 'NFKC_Casefold'.
             validate (bool): If True, validate UTF-8 before processing. Default: False.
-            capabilities (Capability, optional): Capabilities to run, by default the CPU's enabled ones.
+            capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
+                by default capabilities_enabled_cpu(); a GPU's reads a string over a
+                memoryview of `sz.copy`.
+            out (buffer, optional): Writable bytes, 18 times as long as the string, from `sz.copy` on a
+                GPU; the call writes into it and returns the written length.
+            stream (int, optional): A stream of that vendor as an integer, naming the device, or None.
 
         Returns:
-            bytes: The normalized UTF-8 string.
+            bytes | int: The normalized UTF-8 string, or its length when written into `out`.
 
         Example:
             >>> sz.utf8_norm('caf\u00e9', 'NFD')  # decompose

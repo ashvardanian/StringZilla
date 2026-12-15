@@ -26,7 +26,7 @@ import time
 import weakref
 
 import pytest
-from base import SETTINGS, get_random_string, numpy_available, requires_cuda, scaled_iterations
+from base import SETTINGS, enabled_gpus, get_random_string, numpy_available, requires_cuda, scaled_iterations
 
 import stringzilla as sz
 
@@ -392,3 +392,30 @@ def test_gpu_engine_reads_gpu_tapes(cudart: ctypes.CDLL):
     assert distances.tolist() == expected.tolist()
     with pytest.raises(BufferError):
         engine.distances(sz.Strings(texts), distances)
+
+
+@pytest.mark.parametrize("vendor", enabled_gpus)
+def test_gpu_engines_mark_and_rewrite_on_a_stream(vendor: str):
+    """GPU engines queue `contains` and regex `replace` on a stream of their own, into `sz.copy` buffers,
+    and agree with the CPU engines once it is synchronized."""
+    gpu, stream = enabled_gpus[vendor], getattr(sz, f"stream_init_{vendor}")(0)
+    texts, documents = ["bob@host", "nobody", "ann@desk"], ['{"name": "bob"}', '{"id": 1}', "[]"]
+    for engine_type, needles, haystacks in (
+        (sz.RegexEngine, ["(\\w+)@(\\w+)"], texts),
+        (sz.SubstringsEngine, ["@"], texts),
+        (sz.SubdocumentsEngine, ["$.name"], documents),
+    ):
+        expected, marked = bytearray(1), sz.copy(bytearray(1), gpu)
+        engine_type(sz.Strings(needles)).contains(sz.Strings(haystacks), expected)
+        engine = engine_type(sz.Strings(needles), capabilities=gpu, stream=stream)
+        engine.contains(sz.Strings(haystacks).copy(gpu, stream), marked, stream=stream)
+        sz.synchronize(gpu, stream)
+        assert bytes(marked) == bytes(expected) == bytes([0b101 if haystacks is texts else 0b001])
+
+    regex = sz.RegexEngine(sz.Strings(["(\\w+)@(\\w+)"]), capabilities=gpu, stream=stream)
+    target, offsets = sz.copy(bytearray(32), gpu), memoryview(sz.copy(bytearray(4 * 8), gpu)).cast("Q")
+    haystacks, replacements = sz.Strings(texts).copy(gpu, stream), sz.Strings(["$2/$1"]).copy(gpu, stream)
+    regex.replace(haystacks, replacements, target, offsets, stream=stream)
+    sz.synchronize(gpu, stream)
+    assert bytes(target)[: offsets[3]] == b"host/bobnobodydesk/ann"
+    getattr(sz, f"stream_free_{vendor}")(stream)

@@ -1493,6 +1493,8 @@ PyType_Spec Sha256Type_spec = {
 
 typedef struct {
     PyObject ob_base;
+
+    /** In the unified memory of @c capabilities, which the host and that device both reach. */
     sz_sha256_state_t *states;
 
     /** Reused across @c update calls, so streaming never allocates. */
@@ -1500,18 +1502,27 @@ typedef struct {
 
     sz_size_t lanes_count;
     sz_capability_t capabilities;
+    sz_stream_t stream;
+    sz_allocator_t allocator;
 } Sha256s;
 
-/** Starts every lane of @p self over, on the mask it dispatches with. */
+/** Starts every lane of @p self over, on the host, which alone has single-state kernels. */
 static sz_status_t Sha256s_restart_lanes_(Sha256s *self) {
     sz_status_t status = sz_success_k;
     for (sz_size_t lane_index = 0; lane_index != self->lanes_count && status == sz_success_k; ++lane_index)
-        status = sz_sha256_state_init_best(&self->states[lane_index], self->capabilities, NULL);
+        status = sz_sha256_state_init_best(&self->states[lane_index], sz_cap_cpus_k, NULL);
     return status;
 }
 
+static void Sha256s_free_states_(Sha256s *self) {
+    // A null stream, as `Strings` frees its copies, since the lanes' own stream may be gone.
+    if (self->states)
+        self->allocator.free(self->states, self->lanes_count * sizeof(sz_sha256_state_t), self->allocator.handle, NULL);
+    self->states = NULL;
+}
+
 static void Sha256s_dealloc(Sha256s *self) {
-    if (self->states) free(self->states);
+    Sha256s_free_states_(self);
     if (self->chunks) free(self->chunks);
     sz_py_free_(self);
 }
@@ -1521,7 +1532,8 @@ static PyObject *Sha256s_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
     Sha256s *self = (Sha256s *)PyType_GenericAlloc(type, 0);
     if (!self) return NULL;
     self->states = NULL, self->chunks = NULL, self->lanes_count = 0;
-    self->capabilities = sz_cap_cpus_k;
+    self->capabilities = sz_cap_cpus_k, self->stream = NULL;
+    sz_allocator_init_heap(&self->allocator);
     return (PyObject *)self;
 }
 
@@ -1531,16 +1543,17 @@ static int Sha256s_init(Sha256s *self, PyObject *args, PyObject *kwargs) {
         PyErr_SetString(PyExc_TypeError, "Sha256s() takes exactly one positional argument: the lane count");
         return -1;
     }
-    PyObject *capabilities_object = NULL;
+    PyObject *capabilities_object = NULL, *stream_object = NULL;
     if (kwargs) {
         Py_ssize_t pos = 0;
         PyObject *key, *value;
         while (PyDict_Next(kwargs, &pos, &key, &value)) {
-            if (PyUnicode_CompareWithASCIIString(key, "capabilities") != 0) {
+            if (PyUnicode_CompareWithASCIIString(key, "capabilities") == 0) capabilities_object = value;
+            else if (PyUnicode_CompareWithASCIIString(key, "stream") == 0) stream_object = value;
+            else {
                 PyErr_Format(PyExc_TypeError, "unexpected keyword argument: %S", key);
                 return -1;
             }
-            capabilities_object = value;
         }
     }
     Py_ssize_t const lanes_count = PyNumber_AsSsize_t(PyTuple_GetItem(args, 0), PyExc_OverflowError);
@@ -1549,20 +1562,30 @@ static int Sha256s_init(Sha256s *self, PyObject *args, PyObject *kwargs) {
         PyErr_SetString(PyExc_ValueError, "The lane count must not be negative");
         return -1;
     }
-    if (sz_py_export_capabilities(capabilities_object, &self->capabilities) != 0) return -1;
+    sz_capability_t capabilities;
+    sz_stream_t stream;
+    sz_allocator_t allocator;
+    if (sz_py_export_engine_placement(capabilities_object, stream_object, &capabilities, &stream) != 0) return -1;
+    sz_status_t status = sz_allocator_init_unified_best(&allocator, capabilities);
+    if (status != sz_success_k) {
+        sz_py_raise_status(status, "Sha256s()");
+        return -1;
+    }
 
-    if (self->states) free(self->states);
+    Sha256s_free_states_(self);
     if (self->chunks) free(self->chunks);
-    self->states = NULL, self->chunks = NULL, self->lanes_count = (sz_size_t)lanes_count;
+    self->capabilities = capabilities, self->stream = stream, self->allocator = allocator;
+    self->chunks = NULL, self->lanes_count = (sz_size_t)lanes_count;
     if (lanes_count) {
-        self->states = (sz_sha256_state_t *)malloc((size_t)lanes_count * sizeof(sz_sha256_state_t));
+        self->states = (sz_sha256_state_t *)allocator.allocate((sz_size_t)lanes_count * sizeof(sz_sha256_state_t),
+                                                               allocator.handle, stream);
         self->chunks = (sz_string_view_t *)malloc((size_t)lanes_count * sizeof(sz_string_view_t));
         if (!self->states || !self->chunks) {
             PyErr_NoMemory();
             return -1;
         }
     }
-    sz_status_t const status = Sha256s_restart_lanes_(self);
+    status = Sha256s_restart_lanes_(self);
     if (status != sz_success_k) {
         sz_py_raise_status(status, "Sha256s()");
         return -1;
@@ -1586,7 +1609,9 @@ static PyObject *Sha256s_update(PyObject *self_obj, PyObject *arg) {
     sz_status_t status = sz_success_k;
     if (texts.count) {
         Py_BEGIN_ALLOW_THREADS;
-        status = sz_sha256_multistate_update_best(self->states, &texts, self->capabilities, NULL);
+        status = sz_sha256_multistate_update_best(self->states, &texts, self->capabilities, self->stream);
+        sz_status_t const joined = sz_stream_synchronize_best(self->capabilities, self->stream);
+        if (status == sz_success_k) status = joined;
         Py_END_ALLOW_THREADS;
     }
 
@@ -1629,7 +1654,9 @@ static PyObject *Sha256s_digest(PyObject *self_obj, PyObject *const *args, Py_ss
         if (self->lanes_count) {
             Py_BEGIN_ALLOW_THREADS;
             status = sz_sha256_multistate_digest_best(self->states, self->lanes_count, (sz_u8_t *)out_view.buf,
-                                                      self->capabilities, NULL);
+                                                      self->capabilities, self->stream);
+            sz_status_t const joined = sz_stream_synchronize_best(self->capabilities, self->stream);
+            if (status == sz_success_k) status = joined;
             Py_END_ALLOW_THREADS;
         }
         PyBuffer_Release(&out_view);
@@ -1642,57 +1669,35 @@ static PyObject *Sha256s_digest(PyObject *self_obj, PyObject *const *args, Py_ss
     }
 
     if (!self->lanes_count) return PyList_New(0);
-    sz_u8_t *digests = (sz_u8_t *)malloc((size_t)self->lanes_count * STRINGZILLA_SHA256_DIGEST_LENGTH);
+    // The device writes the digests, so they land in the lanes' own memory.
+    sz_size_t const digests_bytes = self->lanes_count * STRINGZILLA_SHA256_DIGEST_LENGTH;
+    sz_u8_t *digests = (sz_u8_t *)self->allocator.allocate(digests_bytes, self->allocator.handle, self->stream);
     if (!digests) return PyErr_NoMemory();
     Py_BEGIN_ALLOW_THREADS;
-    status = sz_sha256_multistate_digest_best(self->states, self->lanes_count, digests, self->capabilities, NULL);
+    status = sz_sha256_multistate_digest_best(self->states, self->lanes_count, digests, self->capabilities,
+                                              self->stream);
+    sz_status_t const joined = sz_stream_synchronize_best(self->capabilities, self->stream);
+    if (status == sz_success_k) status = joined;
     Py_END_ALLOW_THREADS;
-    if (status != sz_success_k) {
-        free(digests);
-        sz_py_raise_status(status, "digest()");
-        return NULL;
-    }
-    PyObject *result = Sha256_digests_to_list_(digests, self->lanes_count);
-    free(digests);
+    PyObject *result = NULL;
+    if (status != sz_success_k) sz_py_raise_status(status, "digest()");
+    else result = Sha256_digests_to_list_(digests, self->lanes_count);
+    self->allocator.free(digests, digests_bytes, self->allocator.handle, self->stream);
     return result;
 }
 
 static PyObject *Sha256s_hexdigest(PyObject *self_obj, PyObject *noargs) {
     sz_unused_(noargs);
-    Sha256s *self = (Sha256s *)self_obj;
-    if (!self->lanes_count) return PyList_New(0);
-
-    sz_u8_t *digests = (sz_u8_t *)malloc((size_t)self->lanes_count * STRINGZILLA_SHA256_DIGEST_LENGTH);
-    if (!digests) return PyErr_NoMemory();
-    sz_status_t status;
-    Py_BEGIN_ALLOW_THREADS;
-    status = sz_sha256_multistate_digest_best(self->states, self->lanes_count, digests, self->capabilities, NULL);
-    Py_END_ALLOW_THREADS;
-    if (status != sz_success_k) {
-        free(digests);
-        sz_py_raise_status(status, "hexdigest()");
-        return NULL;
-    }
-
-    PyObject *result = PyList_New((Py_ssize_t)self->lanes_count);
-    if (!result) {
-        free(digests);
-        return NULL;
-    }
-    for (sz_size_t lane_index = 0; lane_index != self->lanes_count; ++lane_index) {
+    PyObject *result = Sha256s_digest(self_obj, NULL, 0, NULL);
+    for (Py_ssize_t lane_index = 0; result && lane_index != PyList_Size(result); ++lane_index) {
+        sz_u8_t const *digest = (sz_u8_t const *)PyBytes_AsString(PyList_GetItem(result, lane_index));
         char text[STRINGZILLA_SHA256_DIGEST_LENGTH * 2 + 1];
-        sz_u8_t const *digest = &digests[lane_index * STRINGZILLA_SHA256_DIGEST_LENGTH];
         for (int byte_index = 0; byte_index < STRINGZILLA_SHA256_DIGEST_LENGTH; ++byte_index)
             snprintf(text + byte_index * 2, 3, "%02x", digest[byte_index]);
         PyObject *hex = PyUnicode_FromString(text);
-        if (!hex) {
-            free(digests);
-            Py_DECREF(result);
-            return NULL;
-        }
-        PyList_SetItem(result, (Py_ssize_t)lane_index, hex);
+        if (hex) PyList_SetItem(result, lane_index, hex);
+        else Py_CLEAR(result);
     }
-    free(digests);
     return result;
 }
 
@@ -1714,10 +1719,11 @@ static PyObject *Sha256s_copy(PyObject *self_obj, PyObject *noargs) {
     Sha256s *copy = (Sha256s *)Sha256s_new(Sha256sType, NULL, NULL);
     if (!copy) return NULL;
     copy->lanes_count = self->lanes_count;
-    copy->capabilities = self->capabilities;
+    copy->capabilities = self->capabilities, copy->stream = self->stream, copy->allocator = self->allocator;
     if (self->lanes_count) {
         sz_size_t const states_bytes = self->lanes_count * sizeof(sz_sha256_state_t);
-        copy->states = (sz_sha256_state_t *)malloc((size_t)states_bytes);
+        copy->states = (sz_sha256_state_t *)copy->allocator.allocate(states_bytes, copy->allocator.handle,
+                                                                     copy->stream);
         copy->chunks = (sz_string_view_t *)malloc((size_t)self->lanes_count * sizeof(sz_string_view_t));
         if (!copy->states || !copy->chunks) {
             Py_DECREF(copy);
@@ -1739,7 +1745,8 @@ static PyObject *Sha256s_lane(PyObject *self_obj, Py_ssize_t lane_index) {
     Sha256 *lane = (Sha256 *)Sha256_new(Sha256Type, NULL, NULL);
     if (!lane) return NULL;
     lane->state = self->states[lane_index];
-    lane->capabilities = self->capabilities;
+    // A lane taken out hashes on the host, which alone has single-state kernels.
+    lane->capabilities = self->capabilities < sz_cap_cuda_k ? self->capabilities : sz_cap_cpus_k;
     return (PyObject *)lane;
 }
 
@@ -1766,29 +1773,32 @@ static int Sha256s_set_lane(PyObject *self_obj, Py_ssize_t lane_index, PyObject 
     return 0;
 }
 
-static char const doc_Sha256s[] =                                                            //
-    "Sha256s(lanes, *, capabilities=None)\n"                                                 //
-    "\n"                                                                                     //
-    "Incremental SHA-256 over many independent messages at once, one message per lane.\n"    //
-    "\n"                                                                                     //
-    "Hashing a single message is a serial dependency chain no instruction set can speed\n"   //
-    "up, but independent messages compress in parallel lanes: sixteen at a time on\n"        //
-    "AVX-512, eight on AVX2. Feed at least a few kilobytes per lane per call, as shorter\n"  //
-    "chunks never reach the lane-parallel path.\n"                                           //
-    "\n"                                                                                     //
-    "Lanes are workers rather than messages: assigning `lanes[i] = sz.Sha256()` retires a\n" //
-    "finished lane and starts the next message in it, leaving every other lane streaming.\n" //
-    "\n"                                                                                     //
-    "Args:\n"                                                                                //
-    "  lanes (int): How many independent messages to advance together.\n"                    //
-    "  capabilities (Capability, optional): Capabilities these lanes and their calls run,\n" //
-    "    defaulting to the CPU's enabled ones.\n"                                            //
-    "Example:\n"                                                                             //
-    "  >>> lanes = sz.Sha256s(2)\n"                                                          //
-    "  >>> _ = lanes.update([b'Hello, ', b'Goodbye, '])\n"                                   //
-    "  >>> _ = lanes.update([b'world!', b'world!'])\n"                                       //
-    "  >>> hello, goodbye = lanes.digest()\n"                                                //
-    "  >>> hello == sz.Sha256().update(b'Hello, world!').digest()\n"                         //
+static char const doc_Sha256s[] =                                                                    //
+    "Sha256s(lanes, *, capabilities=None, stream=None)\n"                                            //
+    "\n"                                                                                             //
+    "Incremental SHA-256 over many independent messages at once, one message per lane.\n"            //
+    "\n"                                                                                             //
+    "Hashing a single message is a serial dependency chain no instruction set can speed\n"           //
+    "up, but independent messages compress in parallel lanes: sixteen at a time on\n"                //
+    "AVX-512, eight on AVX2. Feed at least a few kilobytes per lane per call, as shorter\n"          //
+    "chunks never reach the lane-parallel path.\n"                                                   //
+    "\n"                                                                                             //
+    "Lanes are workers rather than messages: assigning `lanes[i] = sz.Sha256()` retires a\n"         //
+    "finished lane and starts the next message in it, leaving every other lane streaming.\n"         //
+    "\n"                                                                                             //
+    "Args:\n"                                                                                        //
+    "  lanes (int): How many independent messages to advance together.\n"                            //
+    "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
+    "    defaulting to capabilities_enabled_cpu(); a GPU's lanes live in its unified memory and\n"   //
+    "    read chunks from `Strings.copy`.\n"                                                         //
+    "  stream (int, optional): A stream of that vendor as an integer, naming the device, or None\n"  //
+    "    for the default; every call joins it before returning.\n"                                   //
+    "Example:\n"                                                                                     //
+    "  >>> lanes = sz.Sha256s(2)\n"                                                                  //
+    "  >>> _ = lanes.update([b'Hello, ', b'Goodbye, '])\n"                                           //
+    "  >>> _ = lanes.update([b'world!', b'world!'])\n"                                               //
+    "  >>> hello, goodbye = lanes.digest()\n"                                                        //
+    "  >>> hello == sz.Sha256().update(b'Hello, world!').digest()\n"                                 //
     "  True";
 
 static char const doc_Sha256s_update[] =                                                               //

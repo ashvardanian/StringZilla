@@ -688,8 +688,12 @@ pub struct Stream {
     owned: bool,
 }
 
+// C calls enter the device the handle names, or the caller's for null (`sz_device_enter_cuda_`).
+unsafe impl Send for Stream {}
+
 impl Stream {
-    /// The default stream of the default device of the group `capabilities` name.
+    /// The default stream of the default device of the group `capabilities` name, which on CUDA and
+    /// ROCm is the device current on the thread that queues on it.
     pub fn default(capabilities: Capabilities) -> Self {
         Stream { capabilities, handle: core::ptr::null_mut(), owned: false }
     }
@@ -1439,6 +1443,29 @@ mod tests {
         assert_eq!(refused, Err(Status::DeviceMemoryMismatch));
     }
 
+    /// A stream moved into a spawned thread runs a verb there and is freed there.
+    #[test]
+    fn streams_run_verbs_on_the_thread_they_move_to() {
+        extern crate std;
+        use alloc::vec::Vec;
+
+        let capabilities = Capabilities::enabled_cuda(0).unwrap_or(Capabilities::enabled_cpu());
+        let stream = Stream::new(capabilities, 0).unwrap();
+        let worker = std::thread::spawn(move || {
+            let cpu = Stream::default(Capabilities::enabled_cpu());
+            let unified = UnifiedAllocator::new(&stream);
+            let words = sz::StringsView::from_slices(&["sitting", "kitten"]);
+            let candidates = sz::Strings::copy_in(words, unified, &cpu)?;
+            let mut storage = Vec::new_in(unified);
+            storage.resize(2, usize::MAX);
+            let mut engine = sz::LevenshteinEngine::new(&["kitten"], sz::LevenshteinSymbol::Bytes, &stream)?;
+            let mut distances = MatrixSpan::from_slice(&mut storage, [1, 2])?;
+            stream.scope(|scope| engine.distances(scope, candidates.view(), None, &mut distances))?;
+            Ok::<[usize; 2], Status>([storage[0], storage[1]])
+        });
+        assert_eq!(worker.join().unwrap(), Ok([3, 0]));
+    }
+
     /// A CUDA engine reads a column in unified memory and agrees with the host engine, which reads
     /// the same column, while host-resident strings are refused rather than read.
     #[cfg(feature = "cuda")]
@@ -1478,5 +1505,13 @@ mod tests {
             gpu.scope(|scope| device.distances(scope, words, None, &mut distances)),
             Err(Status::DeviceMemoryMismatch)
         );
+
+        let mut states = Vec::new_in(unified);
+        states.resize(words.len(), sz::Sha256::new());
+        let mut digests = Vec::new_in(unified);
+        digests.resize(words.len(), [0u8; 32]);
+        sz::sha256_multistate_update_in(&mut states, candidates.view(), &gpu).unwrap();
+        sz::sha256_multistate_digest_in(&states, &mut digests, &gpu).unwrap();
+        assert!(words.iter().zip(digests.iter()).all(|(word, digest)| *digest == sz::Sha256::hash(word)));
     }
 }

@@ -30,6 +30,7 @@ from random import Random
 import pytest
 from base import (
     assert_backends_agree,
+    enabled_gpus,
     get_random_string,
     malformed_utf8_corpus,
     scaled_iterations,
@@ -384,6 +385,10 @@ def test_utf8_norm_agrees_across_backends(backend_results, text, form):
     straddling the 16/32/64-byte SIMD lanes."""
     expected = unicodedata.normalize(form, text).encode("utf-8")
     results = backend_results(lambda capabilities: sz.utf8_norm(text, form, capabilities=capabilities))
+    for gpu in enabled_gpus.values():
+        source, out = memoryview(sz.copy(text.encode(), gpu)), sz.copy(bytearray(len(text.encode()) * 18), gpu)
+        length = sz.utf8_norm(source, form, capabilities=gpu, out=out)
+        results[gpu] = bytes(out)[:length]
     assert_backends_agree(results, oracle=expected, format_inputs=lambda: f"{text!r} form={form}")
 
 
@@ -405,21 +410,24 @@ def test_utf8_norm_agrees_across_backends_on_random_text(backend_results, rng: R
 
 @pytest.mark.parametrize("form", NORMALIZATION_FORMS + ("NFKC_Casefold",))
 def test_strings_normalize_agrees_across_backends(backend_results, form: str):
-    """`Strings.normalize` brings a whole collection into `form` in one call, agreeing across every backend with
-    `unicodedata.normalize`, or the rebuild of toNFKC_Casefold, over a tape and a slice whose offsets start
-    past zero."""
+    """`Strings.normalize` brings a whole collection into `form` in one call, agreeing across every backend and
+    GPU with `unicodedata.normalize`, or the rebuild of toNFKC_Casefold, over a tape and a slice whose offsets
+    start past zero, while a GPU refuses strings in host memory."""
     texts = UTF8_NORM_BACKEND_DIFFERENTIAL_TEXTS + NFKC_CASEFOLD_TEXTS
     reference = nfkc_casefold_reference if form == "NFKC_Casefold" else lambda text: unicodedata.normalize(form, text)
     expected = [reference(text) for text in texts]
 
     def normalize(capabilities):
-        whole = [str(text) for text in sz.Strings(texts).normalize(form, capabilities=capabilities)]
-        borrowed = [
-            str(text) for text in sz.Strings(["skipped"] + texts)[1:].normalize(form, capabilities=capabilities)
-        ]
-        return whole, borrowed
+        whole = sz.Strings(texts).copy(capabilities).normalize(form, capabilities=capabilities)
+        borrowed = sz.Strings(["skipped"] + texts).copy(capabilities)[1:].normalize(form, capabilities=capabilities)
+        return [str(text) for text in whole], [str(text) for text in borrowed]
 
-    assert_backends_agree(backend_results(normalize), oracle=(expected, expected))
+    results = backend_results(normalize)
+    results.update((gpu, normalize(gpu)) for gpu in enabled_gpus.values())
+    assert_backends_agree(results, oracle=(expected, expected))
+    for gpu in enabled_gpus.values():
+        with pytest.raises(BufferError):
+            sz.Strings(texts).normalize(form, capabilities=gpu)
 
 
 # endregion Backend differential

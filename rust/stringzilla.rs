@@ -698,6 +698,12 @@ unsafe extern "C" {
         stream: sz_stream_t,
     ) -> sz_status_t;
     pub(crate) fn sz_substrings_engine_free(engine: *mut SubstringsEngine, stream: sz_stream_t);
+    pub(crate) fn sz_substrings_contains(
+        engine: *mut SubstringsEngine,
+        haystacks: *const sz_strings_view_t,
+        contained: *mut u8,
+        stream: sz_stream_t,
+    ) -> sz_status_t;
     pub(crate) fn sz_substrings_counts(
         engine: *mut SubstringsEngine,
         haystacks: *const sz_strings_view_t,

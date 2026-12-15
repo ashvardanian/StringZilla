@@ -70,6 +70,8 @@ assert isinstance(text.address, int)
 A `pyarrow.Array` of strings or binaries is borrowed in place, while a `list`, `tuple`, generator, or any other iterable of `str` and bytes-like objects is copied once.
 The eager splits return one too, with the parts copied onto a tape of their own.
 `strings.copy(capabilities, stream=None)` copies the strings into one tape in the unified memory of `capabilities`, as [Engines on a GPU](#engines-on-a-gpu) describes; the host reads it as a normal read-only `Strings`.
+A tape an earlier copy placed in that vendor's memory is gathered on the device, and any other on the host.
+`strings.to_rows(out, *, capabilities=None, stream=None)` writes every string into its own NUL-padded row of a 2-D byte buffer, truncating longer ones, and returns the longest length.
 
 Indexing yields `String` views into the tape, and slicing with a step of one borrows it, so neither copies any bytes.
 Any other step, `sorted`, `shuffled`, and `sample` gather into a new tape, while `argsort` and `intersect` return indices and copy nothing.
@@ -381,6 +383,7 @@ assert a.copy().update(b"c").hexdigest() == sz.Sha256().update(b"abc").hexdigest
 
 Digesting one message is a serial dependency chain, but independent messages compress in parallel lanes — sixteen at a time on AVX-512, eight on AVX2.
 `Sha256s(lanes)` holds one hasher per lane, with `update(chunks)` taking exactly one chunk per lane and `digest(out=None)`, `hexdigest()`, `reset()`, `copy()` and `len()` behaving as on `Sha256`.
+`Sha256s(lanes, capabilities=gpu, stream=None)` keeps its lanes in that GPU's unified memory, reads chunks from `Strings.copy(gpu)`, and joins the stream in every call.
 Lanes are workers rather than messages: `lanes[i]` reads one as a `Sha256`, and `lanes[i] = sz.Sha256()` retires a finished lane while the others keep streaming.
 
 `sz.hmac_sha256(key, message, out=None)` takes either one message or a collection, authenticating a batch of tokens sharing a secret through the same kernels.
@@ -499,6 +502,7 @@ Every verb below is one native call over the whole collection and returns a new 
 - `escape(kind='json')`: escapes every string for a text format.
 - `unescape(kind='json')`: reverses `escape`, raising `ValueError` that names the index of the first string holding a malformed escape.
 - `normalize(form='NFC')`: brings every string into a Unicode form, as `unicodedata.normalize` does, taking the forms `utf8_norm` takes.
+- All four also take `capabilities=` and `stream=`: a GPU mask reads strings from `Strings.copy(gpu)`, refuses host-resident ones with `BufferError`, and joins the stream before returning.
 
 The escape kinds follow the standard library's own writers and readers:
 
@@ -566,15 +570,15 @@ Times are the best of 5 runs, each producing the whole `bytes` object:
 Five engines prepare one set of queries once and score it against as many collections of candidates as a caller has.
 Preparation fixes the alphabet or the vocabulary, resolves the SIMD tier, and takes the memory the rounds reuse; every later call only streams candidates past what is already there.
 Each engine writes into writable buffers the caller supplies, so nothing is allocated per round and a round can fill one slice of a larger matrix.
-Scores, counts and sketches land in `out`, while `find` and `extract` write `matches` or `groups` rows with their `offsets`, and `replace` writes a `target` with its `offsets`.
+Scores, counts, sketches and the `contains` bits, one per haystack and eight to a byte, land in `out`, while `find` and `extract` write `matches` or `groups` rows with their `offsets`, and `replace` writes a `target` with its `offsets`.
 
 | Engine               | Constructed from                               | Scores with                                             |
 | :------------------- | :--------------------------------------------- | :------------------------------------------------------ |
 | `LevenshteinEngine`  | a batch of query strings and a symbol alphabet | `distances(candidates, out, bound=None)`                |
 | `NgramsEngine`       | a batch of query strings and window widths     | `overlaps(candidates, out, radius=None)` and `sketches` |
-| `SubstringsEngine`   | a vocabulary of needles and an overlap policy  | `counts`, `find`, `replace` and `bm25_scores`           |
-| `RegexEngine`        | a vocabulary of RE2-syntax patterns            | `counts`, `find`, `replace` and `extract`               |
-| `SubdocumentsEngine` | JSONPath or XPath queries and a format         | `counts` and `find` over JSON or XML documents          |
+| `SubstringsEngine`   | a needle vocabulary and an overlap policy      | `contains`, `counts`, `find`, `replace`, `bm25_scores`  |
+| `RegexEngine`        | a vocabulary of RE2-syntax patterns            | `contains`, `counts`, `find`, `replace` and `extract`   |
+| `SubdocumentsEngine` | JSONPath or XPath queries and a format         | `contains`, `counts` and `find` over JSON or XML        |
 
 Queries, candidates, and haystacks all arrive as `sz.Strings`, and every output buffer is any writable object supporting the buffer protocol — a NumPy array, an `array.array`, or a plain `memoryview`.
 Engine calls release the GIL, and calls into one engine take turns on its lock, so build one engine per thread to score in parallel.
@@ -645,10 +649,11 @@ assert sketches.tolist()[0] == sketches.tolist()[1]
 | `matches_budget`   | `0`             | Matches one round may emit, read by a device tier only; `0` takes its default.        |
 
 The policy belongs to the engine rather than to a call, because the round's arena is sized for one cover and holds no other.
-Four verbs share the compiled automaton:
+Five verbs share the compiled automaton:
 
 | Call                                                | Writes                                                   |
 | :-------------------------------------------------- | :------------------------------------------------------- |
+| `contains(haystacks, out)`                          | One bit per haystack, eight to a byte, the lowest first  |
 | `counts(haystacks, out)`                            | One pointer-width count per haystack                     |
 | `find(haystacks, matches, offsets)`                 | One `(haystack, needle, offset, length)` row per match ¹ |
 | `replace(haystacks, replacements, target, offsets)` | The rewritten haystacks, in one target buffer ¹          |
@@ -733,7 +738,8 @@ A host engine ignores `stream`, imposes no such requirement, and has always fini
 
 ### Unified Memory
 
-No verb allocates, so unified memory comes only from an explicit copy.
+On a GPU mask, `Strings.translate`, `escape`, `unescape` and `normalize` allocate their output tape in that vendor's unified memory, and `Sha256s` keeps its lanes there.
+Otherwise unified memory comes only from an explicit copy.
 `sz.copy(buffer, capabilities, stream=None)` copies any buffer into a new block of that memory and returns a writable `sz.UnifiedBuffer`, freed with it.
 For CPU capabilities the block sits on the host heap, so a host engine reads it like any other buffer.
 Metal memory never crosses libraries, as NumKong and StringZilla each keep their own registry of unified blocks.
@@ -803,6 +809,7 @@ These apply Unicode case folding, correctly handling one-to-many expansions such
 - `utf8_uncased_matches(haystack, needle, include_overlapping=False)` — iterate over all uncased matches, yielding each matched region as a `String` view whose length may differ from `needle` due to folding expansions; an empty `needle` matches at every codepoint boundary, the end included.
 
 Pass `validate=True` to validate UTF-8 before processing.
+`utf8_uncased_fold` and `utf8_norm` also take `out=`, `capabilities=` and `stream=`: they write into `out` and return the written length, and a GPU mask reads a memoryview of `sz.copy` and writes into an `out` from it.
 
 ```python
 import stringzilla as sz

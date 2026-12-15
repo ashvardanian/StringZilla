@@ -54,6 +54,14 @@ except RuntimeError:
 
 requires_cuda = pytest.mark.skipif(not cuda_available, reason="no CUDA device")
 
+enabled_gpus = {}
+"""The first device of each GPU vendor this build and machine both have, by the producer name."""
+for vendor in ("cuda", "rocm", "metal"):
+    try:
+        enabled_gpus[vendor] = getattr(sz, f"capabilities_enabled_{vendor}")(0)
+    except RuntimeError:
+        pass
+
 
 @contextlib.contextmanager
 def skip_when_memory_refused(reason: str):

@@ -260,13 +260,31 @@ impl SubstringsEngine {
         unsafe { *self.report }
     }
 
+    /// Queues on the stream of `scope` one bit per haystack, eight to a byte and lowest first, set
+    /// when that haystack holds some needle.
+    ///
+    /// `contained` holds `haystacks.len().div_ceil(8)` bytes, refused with
+    /// [`Status::UnexpectedDimensions`] otherwise. A stream of another group than the engine's is
+    /// refused with [`Status::DeviceMemoryMismatch`], here and by every verb below.
+    pub fn contains<'scope>(
+        &'scope mut self,
+        scope: &'scope Scope<'scope, '_>,
+        haystacks: StringsView<'scope>,
+        contained: &'scope mut [u8],
+    ) -> Result<(), Status> {
+        let stream = scope.stream_for(self.capability)?;
+        if contained.len() != haystacks.len().div_ceil(8) {
+            return Err(Status::UnexpectedDimensions);
+        }
+        unsafe { sz_substrings_contains(self, &haystacks.view, contained.as_mut_ptr(), stream.as_raw()) }.check()
+    }
+
     /// Queues on the stream of `scope` the count of every needle's matches in every haystack, one
     /// count per haystack.
     ///
     /// `counts` holds one entry per haystack, refused with [`Status::UnexpectedDimensions`]
     /// otherwise, so a strided span writes one column of a `[haystacks, vocabularies]` feature
-    /// matrix. A stream of another group than the engine's is refused with
-    /// [`Status::DeviceMemoryMismatch`], here and by every verb below.
+    /// matrix.
     pub fn counts<'scope>(
         &'scope mut self,
         scope: &'scope Scope<'scope, '_>,

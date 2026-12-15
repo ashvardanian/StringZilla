@@ -297,6 +297,55 @@ pub fn sha256_multistate_digest(states: &[Sha256], digests: &mut [Sha256Digest])
     .check()
 }
 
+/// [`sha256_multistate_update`] on the device of `stream`, one string of `texts` per lane, joining
+/// the stream before returning.
+///
+/// On a GPU, `states` and `texts` lie in memory the device reaches, like a `Vec` of a
+/// [`UnifiedAllocator`] and a [`Strings::copy_in`] column, or [`Status::DeviceMemoryMismatch`] is
+/// returned.
+pub fn sha256_multistate_update_in(
+    states: &mut [Sha256],
+    texts: StringsView<'_>,
+    stream: &Stream,
+) -> Result<(), Status> {
+    if texts.len() != states.len() {
+        return Err(Status::UnexpectedDimensions);
+    }
+    let status = unsafe {
+        sz_sha256_multistate_update_best(
+            states.as_mut_ptr() as *mut c_void,
+            &texts.view,
+            stream.capabilities().bits(),
+            stream.as_raw(),
+        )
+    };
+    let joined = stream.synchronize();
+    status.check().and(joined)
+}
+
+/// [`sha256_multistate_digest`] on the device of `stream`, into `digests` that device reaches,
+/// joining the stream before returning.
+pub fn sha256_multistate_digest_in(
+    states: &[Sha256],
+    digests: &mut [Sha256Digest],
+    stream: &Stream,
+) -> Result<(), Status> {
+    if digests.len() != states.len() {
+        return Err(Status::UnexpectedDimensions);
+    }
+    let status = unsafe {
+        sz_sha256_multistate_digest_best(
+            states.as_ptr() as *const c_void,
+            states.len(),
+            digests.as_mut_ptr() as *mut u8,
+            stream.capabilities().bits(),
+            stream.as_raw(),
+        )
+    };
+    let joined = stream.synchronize();
+    status.check().and(joined)
+}
+
 /// Computes HMAC-SHA256, the Hash-based Message Authentication Code, for the given key and message.
 ///
 /// # Arguments

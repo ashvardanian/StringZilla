@@ -23,6 +23,13 @@ unsafe extern "C" {
         stream: sz_stream_t,
     ) -> sz_status_t;
     fn sz_subdocuments_engine_free(engine: *mut SubdocumentsEngine, stream: sz_stream_t);
+    fn sz_subdocuments_contains(
+        engine: *mut SubdocumentsEngine,
+        documents: *const sz_strings_view_t,
+        contained: *mut u8,
+        malformed_index: *mut sz_size_t,
+        stream: sz_stream_t,
+    ) -> sz_status_t;
     fn sz_subdocuments_counts(
         engine: *mut SubdocumentsEngine,
         documents: *const sz_strings_view_t,
@@ -170,6 +177,27 @@ impl SubdocumentsEngine {
     /// The grammar every document of every verb follows.
     pub fn format(&self) -> SubdocumentsFormat {
         self.format
+    }
+
+    /// Queues on the stream of `scope` one bit per document, eight to a byte and lowest first, set
+    /// when some path selects a node of that document.
+    ///
+    /// `contained` holds `documents.len().div_ceil(8)` bytes, refused with
+    /// [`Status::UnexpectedDimensions`] otherwise. A malformed document fails the call, and
+    /// `malformed_index` then names the first one once the scope joins.
+    pub fn contains<'scope>(
+        &'scope mut self,
+        scope: &'scope Scope<'scope, '_>,
+        documents: StringsView<'scope>,
+        contained: &'scope mut [u8],
+        malformed_index: &'scope mut usize,
+    ) -> Result<(), Status> {
+        let stream = scope.stream_for(self.capability)?;
+        if contained.len() != documents.len().div_ceil(8) {
+            return Err(Status::UnexpectedDimensions);
+        }
+        let output = contained.as_mut_ptr();
+        unsafe { sz_subdocuments_contains(self, &documents.view, output, malformed_index, stream.as_raw()) }.check()
     }
 
     /// Queues on the stream of `scope` the count of every document's nodes that some path selects,

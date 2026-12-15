@@ -20,6 +20,12 @@ unsafe extern "C" {
         stream: sz_stream_t,
     ) -> sz_status_t;
     fn sz_regex_engine_free(engine: *mut RegexEngine, stream: sz_stream_t);
+    fn sz_regex_contains(
+        engine: *mut RegexEngine,
+        haystacks: *const sz_strings_view_t,
+        contained: *mut u8,
+        stream: sz_stream_t,
+    ) -> sz_status_t;
     fn sz_regex_counts(
         engine: *mut RegexEngine,
         haystacks: *const sz_strings_view_t,
@@ -173,12 +179,30 @@ impl RegexEngine {
         self.patterns_count as usize
     }
 
+    /// Queues on the stream of `scope` one bit per haystack, eight to a byte and lowest first, set
+    /// when that haystack holds a match, stopping each walk at its first match.
+    ///
+    /// `contained` holds `haystacks.len().div_ceil(8)` bytes, refused with
+    /// [`Status::UnexpectedDimensions`] otherwise. A stream of another group than the engine's is
+    /// refused with [`Status::DeviceMemoryMismatch`], here and by every verb below.
+    pub fn contains<'scope>(
+        &'scope mut self,
+        scope: &'scope Scope<'scope, '_>,
+        haystacks: StringsView<'scope>,
+        contained: &'scope mut [u8],
+    ) -> Result<(), Status> {
+        let stream = scope.stream_for(self.capability)?;
+        if contained.len() != haystacks.len().div_ceil(8) {
+            return Err(Status::UnexpectedDimensions);
+        }
+        unsafe { sz_regex_contains(self, &haystacks.view, contained.as_mut_ptr(), stream.as_raw()) }.check()
+    }
+
     /// Queues on the stream of `scope` the count of every haystack's leftmost-first matches, one
     /// count per haystack.
     ///
     /// `counts` holds one entry per haystack, refused with [`Status::UnexpectedDimensions`]
-    /// otherwise. A stream of another group than the engine's is refused with
-    /// [`Status::DeviceMemoryMismatch`], here and by every verb below.
+    /// otherwise.
     pub fn counts<'scope>(
         &'scope mut self,
         scope: &'scope Scope<'scope, '_>,
@@ -215,8 +239,8 @@ impl RegexEngine {
         unsafe { sz_regex_find(self, &haystacks.view, output, capacity, offsets, stream.as_raw()) }.check()
     }
 
-    /// Rewrites every haystack into one `target` buffer, substituting each match with its
-    /// pattern's replacement, on the CPU only.
+    /// Queues on the stream of `scope` a rewrite of every haystack into one `target` buffer,
+    /// substituting each match with its pattern's replacement.
     ///
     /// `replacements` is indexed by pattern, so it holds exactly [`RegexEngine::patterns_count`]
     /// entries; a replacement names groups as `$1`, `${1}` or `${name}`, `$0` being the whole match
