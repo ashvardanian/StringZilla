@@ -254,6 +254,7 @@ STRINGZILLA_INLINE sz_status_t sz_strings_rewrite_cuda_(void const *measure, voi
     if (status == sz_success_k) status = sz_strings_measured_cuda_(scratch, count, &valid, &payload, stream);
     if (status == sz_success_k && valid != count) *malformed_index = valid, status = sz_invalid_utf8_k;
     if (status == sz_success_k) status = sz_strings_acquire_(strings, tape, count, payload, allocator, &output, stream);
+    if (status == sz_success_k) status = sz_strings_check_cuda_(strings, STRINGZILLA_NULL, 0, &output);
     if (status == sz_success_k) status = sz_strings_open_cuda_(&output, stream);
     if (status == sz_success_k && count)
         status = sz_strings_launch_cuda_(write, count, sz_strings_threads_simt_k, write_arguments, stream);
@@ -294,7 +295,8 @@ STRINGZILLA_INLINE sz_status_t sz_strings_map_cuda_(sz_strings_view_t const *str
     if (status == sz_success_k) status = sz_strings_acquire_(strings, tape, count, payload, allocator, &output, stream);
     if (status == sz_success_k) {
         target = (sz_u8_t *)sz_strings_payload_(&output);
-        status = sz_strings_open_cuda_(&output, stream);
+        status = sz_strings_check_cuda_(strings, STRINGZILLA_NULL, 0, &output);
+        if (status == sz_success_k) status = sz_strings_open_cuda_(&output, stream);
         if (status == sz_success_k && order && count)
             status = sz_strings_launch_cuda_((void const *)&sz_strings_gather_cuda_kernel_, count,
                                              sz_strings_threads_simt_k / sz_strings_lanes_simt_k, gather_arguments,

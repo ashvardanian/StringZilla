@@ -1574,10 +1574,7 @@ mod tests {
         let (device_view, host_view) = (device.view(), host.view());
         assert!(Strings::copy_in(device_view, unified, &gpu).unwrap().view().iter().eq(slices.iter()));
         assert_eq!(slices.escape_in(EscapeKind::Json, unified, &gpu).err(), Some(Status::DeviceMemoryMismatch));
-        // Only Metal refuses host blocks; CUDA and ROCm never check what an allocator lends.
-        if capabilities.contains(sz::Capability::Metal) {
-            assert_eq!(device_view.escape_in(EscapeKind::Json, Global, &gpu).err(), Some(Status::DeviceMemoryMismatch));
-        }
+        assert_eq!(device_view.escape_in(EscapeKind::Json, Global, &gpu).err(), Some(Status::DeviceMemoryMismatch));
 
         for kind in [EscapeKind::Json, EscapeKind::Csv, EscapeKind::Url] {
             let device_escaped = device_view.escape_in(kind, unified, &gpu).unwrap();

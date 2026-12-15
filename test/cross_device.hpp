@@ -2922,18 +2922,25 @@ inline void check_strings_device_equivalence_(split_mix_generator_t &generator, 
     expect_true(heap.mismatches == 0 && heap.blocks.empty());
 }
 
-/** Every device verb refuses an accessor, host code even over bytes the device reaches, and an
- *  output span whose blocks the device cannot reach, leaving that span as it was. */
+/** Every device verb refuses an accessor, host code even over bytes the device reaches, an
+ *  allocator lending blocks the device cannot reach, and an output span whose blocks the device
+ *  cannot reach, leaving that span as it was. */
 inline void check_strings_device_safety_(device_backend_t const &runtime, strings_backend_t const &kernels) {
-    std::vector<std::string> const strings {"kitten", "", "sitting"};
+    std::vector<std::string> const strings {"facade", "", "decade"}; // Hex too, so every verb reaches its output
     strings_device_tapes_t const tapes(runtime, strings);
     sz_strings_view_t const accessor = strings_from_(strings);
     sz_allocator_t pinned = runtime.pinned;
+    sized_heap_t heap;
     for (strings_verb_t const verb : strings_verbs_()) {
         sz_strings_span_t untouched {};
         expect_equal(
             strings_outcome_(kernels, verb, accessor, nullptr, strings.size(), &pinned, untouched, &runtime).status,
             sz_device_memory_mismatch_k);
+        for (named_strings_t const &layout : tapes.all())
+            expect_equal(strings_outcome_(kernels, verb, layout.view, nullptr, strings.size(), &heap.allocator,
+                                          untouched, &runtime)
+                             .status,
+                         sz_device_memory_mismatch_k);
         expect_equal(untouched.count, 0);
     }
     pinned_vector<char> rows_data(3 * 8, '#', pinned_alloc_<char>(runtime));
@@ -2942,7 +2949,6 @@ inline void check_strings_device_safety_(device_backend_t const &runtime, string
     expect_equal(kernels.to_rows(&accessor, nullptr, strings.size(), &rows, longest.data(), runtime.stream),
                  sz_device_memory_mismatch_k);
 
-    sized_heap_t heap;
     std::vector<std::string> const reused {"a reused span", "", "of other sizes"};
     sz_strings_span_t host_span = span_from_(reused, sz_strings_u32_tape_k, heap.allocator);
     for (named_strings_t const &layout : tapes.all())
