@@ -707,44 +707,64 @@ unsafe extern "C" {
         stream: sz_stream_t,
     ) -> sz_status_t;
     pub(crate) fn sz_substrings_engine_free(engine: *mut SubstringsEngine, stream: sz_stream_t);
+    pub(crate) fn sz_substrings_workspace(
+        engine: *const SubstringsEngine,
+        haystacks_count: sz_size_t,
+        haystacks_bytes: sz_size_t,
+        workspace_bytes: *mut sz_size_t,
+        stream: sz_stream_t,
+    ) -> sz_status_t;
     pub(crate) fn sz_substrings_contains(
-        engine: *mut SubstringsEngine,
+        engine: *const SubstringsEngine,
         haystacks: *const sz_strings_view_t,
         contained: *mut u8,
+        workspace: *mut c_void,
+        workspace_bytes: sz_size_t,
         stream: sz_stream_t,
     ) -> sz_status_t;
     pub(crate) fn sz_substrings_counts(
-        engine: *mut SubstringsEngine,
+        engine: *const SubstringsEngine,
         haystacks: *const sz_strings_view_t,
         counts: *mut sz_size_t,
         counts_stride: sz_size_t,
+        overflow: *mut sz_size_t,
+        workspace: *mut c_void,
+        workspace_bytes: sz_size_t,
         stream: sz_stream_t,
     ) -> sz_status_t;
     pub(crate) fn sz_substrings_find(
-        engine: *mut SubstringsEngine,
+        engine: *const SubstringsEngine,
         haystacks: *const sz_strings_view_t,
         matches: *mut Match,
         matches_capacity: sz_size_t,
         matches_offsets: *mut sz_size_t,
+        overflow: *mut sz_size_t,
+        workspace: *mut c_void,
+        workspace_bytes: sz_size_t,
         stream: sz_stream_t,
     ) -> sz_status_t;
     pub(crate) fn sz_substrings_replace(
-        engine: *mut SubstringsEngine,
+        engine: *const SubstringsEngine,
         haystacks: *const sz_strings_view_t,
         replacements: *const sz_strings_view_t,
         target: *mut u8,
         target_capacity: sz_size_t,
         offsets: *mut sz_size_t,
+        overflow: *mut sz_size_t,
+        workspace: *mut c_void,
+        workspace_bytes: sz_size_t,
         stream: sz_stream_t,
     ) -> sz_status_t;
     pub(crate) fn sz_substrings_bm25_scores(
-        engine: *mut SubstringsEngine,
+        engine: *const SubstringsEngine,
         haystacks: *const sz_strings_view_t,
         document_lengths: *const f32,
         parameters: *const Bm25Params,
         needle_weights: *const f32,
         scores: *mut f32,
         scores_stride: sz_size_t,
+        workspace: *mut c_void,
+        workspace_bytes: sz_size_t,
         stream: sz_stream_t,
     ) -> sz_status_t;
 

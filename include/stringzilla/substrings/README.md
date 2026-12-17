@@ -1,7 +1,7 @@
 # Substrings: Multi-Pattern Search Over One Automaton
 
-This directory holds the kernels behind `sz_substrings_engine_init`, `sz_substrings_counts`, `sz_substrings_find`, `sz_substrings_replace` and `sz_substrings_bm25_scores`, on the host and on the device alike.
-One engine owns the compiled vocabulary, the overlap policy it was sized for, the round's arena and the report every verb writes, so a compute verb joins nothing, and only BM25 scoring grows that arena, on its first call.
+This directory holds the kernels behind `sz_substrings_engine_init`, `sz_substrings_workspace`, `sz_substrings_counts`, `sz_substrings_find`, `sz_substrings_replace` and `sz_substrings_bm25_scores`, on the host and on the device alike.
+One engine owns the compiled vocabulary and the overlap policy a workspace is sized for, while every round runs in a workspace the caller owns, so no compute verb writes the engine, joins or allocates.
 A vocabulary of needles compiles once into a byte-level Aho-Corasick automaton, and every haystack then streams through it in one pass whatever the needle count, since the alternative is one search per needle per haystack.
 
 Nothing here assumes what the bytes mean: the same automaton serves nucleotides, binary records and multilingual UTF-8, and adapts to each through the classes its own vocabulary spells.
@@ -48,12 +48,15 @@ A leftmost cover is settled after the walk instead, since inside it would cost e
 On CUDA and ROCm each block stages the class map and as much of the hot tier as fits beside its own scratch into shared memory.
 Their walk that counts a chunk's matches also keeps them, the first four beside the chunk's count and the rest in a pool the round shares, so once the counts are scanned a gather copies them to their offsets instead of a second walk.
 A thread there walks one chain rather than eight: the resident warps already hide the transition's latency, and more chains per thread cost the registers those warps need.
-BM25 on CUDA and ROCm runs a round like a count's over the same chunks, every match counted into a hashed table of `(haystack, needle)` pairs the arena holds, two slots per budgeted match, so a short haystack keeps as many threads walking as a long one.
-A second kernel adds each pair's term to its haystack's sum, in fixed point so the order of additions cannot move a score, and leaves the table clear for the next round.
+BM25 on CUDA and ROCm runs a round like a count's over the same chunks, every match counted into a hashed table of `(haystack, needle)` pairs the workspace holds, two slots per budgeted match, so a short haystack keeps as many threads walking as a long one.
+A second kernel adds each pair's term to its haystack's sum, in fixed point so the order of additions cannot move a score; each scoring round zeroes the table first, as a workspace holds whatever the caller's last round left.
 A haystack one of whose pairs found no slot is scored again by a block with a shared-memory tally sized by the vocabulary, hashing a wider one and spilling past it, or on Hopper, when the batch holds fewer haystacks than the device holds blocks, by a whole cluster whose tally is sharded across its blocks by needle through distributed shared memory, each block then summing the terms of its own shard.
-A device engine's arena is sized once, by `sz_substrings_engine_init` from `matches_budget` and `haystacks_budget`, so a round carrying more haystacks is refused with `sz_unexpected_dimensions_k` and matches past the budget surface as the report's `shortfall`.
-Every round of one engine shares that arena and its report, so the caller orders them, on one stream or with events between two, and reads the report only after joining the round that wrote it.
-A device round over no haystacks returns at once and leaves the report as the round before it wrote it.
+A device workspace is sized by `sz_substrings_workspace` from the engine's `matches_budget` and the round's haystack count, which may not exceed `haystacks_budget`, so a round carrying more haystacks is refused with `sz_unexpected_dimensions_k`.
+The sizing walk's scan publishes from its last tile how many matches the walk found and how many outran the budget, into the workspace for the later launches and into the caller's overflow word.
+Every launch after it retires at its first instruction when the budget was outrun, so the boundaries and outputs are then undefined rather than truncated.
+The boundaries end in the total after the cover, which the store reads to clip matches at the caller's capacity and the copy reads to clip a rewrite at the target's, so no launch exists only to publish a count.
+Rounds of one engine in separate workspaces may run on separate streams at once.
+A device round over no haystacks writes a zero overflow word and, for find and replace, a zero boundary.
 On Metal a round is one command buffer on the device's queue, nothing is staged in threadgroup memory, and BM25 runs on 64 threadgroups whose tallies hold 2048 needles before hashing, its terms computed in `f32`, as Apple GPUs have no `f64`.
 Case-insensitive Metal walks reuse the folding tables shared with CUDA and ROCm and report matches in the haystack's original byte offsets.
 

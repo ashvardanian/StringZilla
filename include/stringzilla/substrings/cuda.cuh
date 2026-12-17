@@ -2,16 +2,16 @@
  *  @file include/stringzilla/substrings/cuda.cuh
  *  @author Ash Vardanian
  *  @date October 3, 2026
- *  @brief CUDA host side of multi-pattern search: the arena a round runs out of, the launches that
- *      walk, cover, rewrite and score, and the @c _cuda exports, over the kernels of
+ *  @brief CUDA host side of multi-pattern search: the workspace a round runs out of, the launches
+ *      that walk, cover, rewrite and score, and the @c _cuda exports, over the kernels of
  *      <tt>substrings/simt.cuh</tt>.
  *
- *  No compute verb joins the stream. Every size a launch needs is either fixed when the engine is
- *  built - the chunk and match budgets - or derived on the device from one the host never sees, and
- *  what a round discovered reaches the caller through @c sz_substrings_report_t after the caller's
- *  own join. When a round outruns its match budget the gather, the cover, the compaction and the
- *  boundaries kernel each retire at their first instruction, so an output is left untouched and
- *  never holds a truncated answer.
+ *  No compute verb joins the stream or allocates. Every size a launch needs is either fixed when
+ *  the engine is built - the chunk and match budgets - or derived on the device from one the host
+ *  never sees, and what a round discovered reaches the caller through the boundaries it writes and
+ *  one overflow word, read after the caller's own join. When a round outruns its match budget the
+ *  gather, the cover, the compaction and the boundaries kernel each retire at their first
+ *  instruction, so an output never holds a truncated answer.
  *
  *  Everything but the exports serves the Hopper tier too, whose BM25 scoring walks each haystack
  *  the round's pairs table missed with a whole cluster of blocks where the batch holds fewer
@@ -129,15 +129,9 @@ typedef struct sz_substrings_entry_points_cuda_t {
      *  @ref sz_substrings_store_matches_cuda_kernel_ does. */
     void const *store_matches;
 
-    /** Publishes what the store kept, as @ref sz_substrings_stored_cuda_kernel_ does. */
-    void const *stored;
-
     /** Copies the rewritten target, one output tile per block, as
      *  @ref sz_substrings_rewrite_copy_cuda_kernel_ does. */
     void const *rewrite_copy;
-
-    /** Publishes the bytes the rewrite needs, as @ref sz_substrings_target_cuda_kernel_ does. */
-    void const *target;
 
     /** Marks whether each haystack's boundaries enclose a match, as
      *  @ref sz_substrings_contains_cuda_kernel_ does. */
@@ -320,7 +314,7 @@ STRINGZILLA_INLINE sz_u32_t sz_substrings_walk_rows_cuda_(sz_substrings_engine_t
  *  @brief Global tally rows a hashed BM25 launch may spill into, which is zero for a direct one.
  *
  *  Occupancy is measured without the shared memory the launch will actually reserve, so the
- *  count is an upper bound on the blocks any later round can run - the one property an arena
+ *  count is an upper bound on the blocks any later round can run - the one property a workspace
  *  sized once needs.
  */
 STRINGZILLA_INLINE sz_size_t sz_substrings_bm25_rows_cuda_(sz_substrings_engine_t const *engine,
@@ -330,17 +324,18 @@ STRINGZILLA_INLINE sz_size_t sz_substrings_bm25_rows_cuda_(sz_substrings_engine_
 }
 
 /**
- *  @brief Byte offsets of the one arena every device round runs out of.
+ *  @brief Byte offsets of the workspace every device round runs out of.
  *
  *  Everything past the boundaries is sized by the engine's budgets rather than by what a round
- *  discovers, so no launch waits on a count to reach the host first. Those two budget-sized
- *  halves are the whole reason the three readbacks that used to feed host allocations and grid
- *  dimensions are gone.
+ *  discovers, so no launch waits on a count to reach the host first.
  */
 typedef struct sz_substrings_arena_cuda_t {
 
-    /** Offset of the round's report, which is the only thing a caller reads after its own join. */
-    sz_size_t report;
+    /** Offset of the matches the sizing walk found, before any cover. */
+    sz_size_t found;
+
+    /** Offset of the matches past the budget, on which every later launch retires. */
+    sz_size_t exhausted;
 
     /** Offset of the @b [haystacks + 1] exclusive chunk boundaries, per haystack. */
     sz_size_t chunk_offsets;
@@ -386,7 +381,7 @@ typedef struct sz_substrings_arena_cuda_t {
     sz_size_t jumps, doubled;
 
     /** Offset of the scoring rounds' pairs table, @b [pairs_capacity] keys then as many counts,
-     *  zeroed once and cleared again by each round's scoring. */
+     *  zeroed by each scoring round. */
     sz_size_t pairs;
 
     /** Slots in the pairs table, a few per budgeted match. */
@@ -403,11 +398,11 @@ typedef struct sz_substrings_arena_cuda_t {
     /** Rows at @c overflow_rows, which caps how many blocks a hashed BM25 launch may run. */
     sz_size_t overflow_count;
 
-    /** Bytes the whole arena takes. */
+    /** Bytes the whole workspace takes. */
     sz_size_t total;
 } sz_substrings_arena_cuda_t;
 
-/** Lays the device arena out for one round over @p haystacks_count texts. */
+/** Lays the device workspace out for one round over @p haystacks_count texts. */
 STRINGZILLA_INLINE sz_substrings_arena_cuda_t sz_substrings_arena_cuda_(
     sz_substrings_engine_t const *engine, sz_size_t haystacks_count,
     sz_substrings_entry_points_cuda_t const *entry_points) {
@@ -422,8 +417,9 @@ STRINGZILLA_INLINE sz_substrings_arena_cuda_t sz_substrings_arena_cuda_(
     // The chunk counts scan in 32 bits, which the round's chunks bound.
     sz_assert_(arena.slots_count <= 0x7FFFFFFFull);
     arena.overflow_count = sz_substrings_bm25_rows_cuda_(engine, entry_points);
-    arena.report = 0;
-    arena.chunk_offsets = arena.report + sizeof(sz_substrings_report_t);
+    arena.found = 0;
+    arena.exhausted = arena.found + sizeof(sz_size_t);
+    arena.chunk_offsets = arena.exhausted + sizeof(sz_size_t);
     arena.haystack_offsets = arena.chunk_offsets + boundaries * sizeof(sz_size_t);
     arena.chunk_slots = arena.haystack_offsets + boundaries * sizeof(sz_size_t);
     arena.scan_chain = arena.chunk_slots + arena.slots_count * sizeof(sz_size_t);
@@ -444,8 +440,11 @@ STRINGZILLA_INLINE sz_substrings_arena_cuda_t sz_substrings_arena_cuda_(
     return arena;
 }
 
-/** What one round's launches read out of the arena, every pointer of it device-resident. */
+/** What one round's launches read out of the workspace, every pointer of it device-resident. */
 typedef struct sz_substrings_round_cuda_t {
+
+    /** The matches the sizing walk found, and how many of them the budget could not hold. */
+    sz_size_t *found, *exhausted;
 
     /** The @b [haystacks + 1] exclusive chunk boundaries. */
     sz_size_t *chunk_offsets;
@@ -493,14 +492,16 @@ typedef struct sz_substrings_round_cuda_t {
     sz_size_t slots_count;
 } sz_substrings_round_cuda_t;
 
-/** Binds one round's pointers onto the engine's arena, which a compute verb does
+/** Binds one round's pointers onto the caller's @p workspace, which a compute verb does
  *  before it launches. */
-STRINGZILLA_INLINE void sz_substrings_round_bind_cuda_(sz_substrings_engine_t const *engine, sz_size_t haystacks_count,
-                                                       sz_substrings_round_cuda_t *round,
+STRINGZILLA_INLINE void sz_substrings_round_bind_cuda_(sz_substrings_engine_t const *engine, void *workspace,
+                                                       sz_size_t haystacks_count, sz_substrings_round_cuda_t *round,
                                                        sz_substrings_entry_points_cuda_t const *entry_points) {
     sz_substrings_arena_cuda_t const arena = sz_substrings_arena_cuda_(engine, haystacks_count, entry_points);
     sz_bool_t const covering = (sz_bool_t)(engine->overlap_policy != sz_substrings_overlapping_k);
-    sz_ptr_t const block = (sz_ptr_t)engine->scratch;
+    sz_ptr_t const block = (sz_ptr_t)workspace;
+    round->found = (sz_size_t *)(block + arena.found);
+    round->exhausted = (sz_size_t *)(block + arena.exhausted);
     round->chunk_offsets = (sz_size_t *)(block + arena.chunk_offsets);
     round->haystack_offsets = (sz_size_t *)(block + arena.haystack_offsets);
     round->chunk_slots = (sz_size_t *)(block + arena.chunk_slots);
@@ -548,71 +549,59 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_scan_cuda_(sz_size_t *values, sz_si
 }
 
 /** Scans the sizing walk's @p chunk_slots as @ref sz_substrings_scan_cuda_ does, as far as the
- *  round's @p chunks_count, its last tile then publishing into @p report what the walk found and
- *  whether it fit @p matches_budget. */
+ *  round's @p chunks_count, its last tile then publishing what the walk found, whether it fit
+ *  @p matches_budget, and into @p overflow, when given, by how much it did not. */
 STRINGZILLA_INLINE sz_status_t sz_substrings_scan_sized_cuda_(
     sz_size_t *chunk_slots, sz_size_t count, sz_size_t const *chunks_count, sz_substrings_round_cuda_t *round,
-    sz_size_t matches_budget, sz_bool_t emitting, sz_substrings_report_t *report,
+    sz_size_t matches_budget, sz_bool_t emitting, sz_size_t *overflow,
     sz_substrings_entry_points_cuda_t const *entry_points, sz_stream_t stream) {
     sz_size_t const tiles = sz_min_of_two(sz_substrings_tiles_cuda_(count), (sz_size_t)sz_chain_tiles_max_k);
     sz_u64_t *states = round->scan_states + (round->scans & 1) * sz_chain_tiles_max_k;
     sz_u64_t *stale = round->scan_states + (~round->scans & 1) * sz_chain_tiles_max_k;
     sz_size_t elements_per_tile = sz_size_divide_round_up(count, tiles);
-    void *arguments[] = {&chunk_slots, &count, &chunks_count,   &elements_per_tile, &round->scan_chain,
-                         &states,      &stale, &matches_budget, &emitting,          &report};
+    void *arguments[] = {&chunk_slots,      &count,   &chunks_count,   &elements_per_tile, &round->scan_chain,
+                         &states,           &stale,   &matches_budget, &emitting,          &round->found,
+                         &round->exhausted, &overflow};
     ++round->scans;
     return sz_substrings_launch_scan_cuda_(entry_points->scan_sized, tiles, entry_points->cluster_blocks, arguments,
                                            stream);
 }
 
-/** Takes the walk arena every non-scoring round of this engine runs out of, sized for its haystacks
- *  budget; the BM25 pairs table and overflow rows are reserved lazily on the first scoring call. */
-STRINGZILLA_INLINE sz_status_t sz_substrings_arena_reserve_cuda_(sz_substrings_engine_t *engine,
-                                                                 sz_substrings_entry_points_cuda_t const *entry_points,
-                                                                 sz_stream_t stream) {
-    sz_substrings_arena_cuda_t const arena = sz_substrings_arena_cuda_(engine, engine->haystacks_budget, entry_points);
-    sz_allocator_t *const allocator = &engine->allocator;
-    void *const block = allocator->allocate(arena.pairs, allocator->handle, stream);
-    if (!block) return sz_bad_alloc_k;
-    if (!sz_memory_accessible_cuda_(block)) {
-        allocator->free(block, arena.pairs, allocator->handle, stream);
-        return sz_device_memory_mismatch_k;
-    }
-    engine->scratch = block, engine->scratch_bytes = arena.pairs;
-    engine->report = (sz_substrings_report_t *)((sz_ptr_t)block + arena.report);
+/** Bytes of the workspace a round over @p haystacks_count texts takes, refusing more haystacks
+ *  than the engine's budget. */
+STRINGZILLA_INLINE sz_status_t sz_substrings_workspace_cuda_(sz_substrings_engine_t const *engine,
+                                                             sz_size_t haystacks_count, sz_size_t *workspace_bytes,
+                                                             sz_substrings_entry_points_cuda_t const *entry_points) {
+    if (haystacks_count > engine->haystacks_budget) return sz_unexpected_dimensions_k;
+    *workspace_bytes = sz_substrings_arena_cuda_(engine, haystacks_count, entry_points).total;
     return sz_success_k;
 }
 
-/** Grows the arena to include the BM25 pairs table and overflow rows on the first scoring round. */
-STRINGZILLA_INLINE sz_status_t sz_substrings_bm25_reserve_cuda_(sz_substrings_engine_t *engine,
-                                                                sz_substrings_entry_points_cuda_t const *entry_points,
-                                                                sz_stream_t stream) {
-    sz_substrings_arena_cuda_t const arena = sz_substrings_arena_cuda_(engine, engine->haystacks_budget, entry_points);
-    if (engine->scratch_bytes >= arena.total) return sz_success_k;
-    sz_allocator_t *const allocator = &engine->allocator;
-    void *const block = allocator->allocate(arena.total, allocator->handle, stream);
-    if (!block) return sz_bad_alloc_k;
-    if (!sz_memory_accessible_cuda_(block)) {
-        allocator->free(block, arena.total, allocator->handle, stream);
+/** Refuses a round over @p haystacks_count texts a @p workspace cannot hold, or the device cannot
+ *  reach, before any launch. */
+STRINGZILLA_INLINE sz_status_t sz_substrings_workspace_check_cuda_(
+    sz_substrings_engine_t const *engine, sz_size_t haystacks_count, void *workspace, sz_size_t workspace_bytes,
+    sz_substrings_entry_points_cuda_t const *entry_points) {
+    sz_size_t required_bytes;
+    sz_status_t const status = sz_substrings_workspace_cuda_(engine, haystacks_count, &required_bytes, entry_points);
+    if (status != sz_success_k) return status;
+    if (!workspace || (sz_size_t)workspace % sizeof(sz_size_t) || workspace_bytes < required_bytes)
+        return sz_unexpected_dimensions_k;
+    if (!sz_memory_accessible_cuda_(workspace) ||
+        !sz_memory_accessible_cuda_((sz_cptr_t)workspace + workspace_bytes - 1))
         return sz_device_memory_mismatch_k;
-    }
-    if (engine->scratch) allocator->free(engine->scratch, engine->scratch_bytes, allocator->handle, stream);
-    engine->scratch = block, engine->scratch_bytes = arena.total;
-    engine->report = (sz_substrings_report_t *)((sz_ptr_t)block + arena.report);
-    // A scoring round leaves the pairs table as clear as it found it, so only here is it zeroed.
-    return sz_fill_cuda_((sz_ptr_t)block + arena.pairs, arena.overflow_rows - arena.pairs, 0, stream);
+    return sz_success_k;
 }
 
-/** Zeroes everything a round reads before it writes: the report, the counters
+/** Zeroes everything a round reads before it writes: the found and exhausted words, the counters
  *  and the boundaries. */
-STRINGZILLA_INLINE sz_status_t sz_substrings_arena_clear_cuda_(sz_substrings_engine_t const *engine,
+STRINGZILLA_INLINE sz_status_t sz_substrings_arena_clear_cuda_(sz_substrings_engine_t const *engine, void *workspace,
                                                                sz_size_t haystacks_count,
                                                                sz_substrings_entry_points_cuda_t const *entry_points,
                                                                sz_stream_t stream) {
     sz_substrings_arena_cuda_t const arena = sz_substrings_arena_cuda_(engine, haystacks_count, entry_points);
-    sz_ptr_t const block = (sz_ptr_t)engine->scratch;
-    // The head of the arena only, so no round pays a memset proportional to a budget it did not spend.
-    return sz_fill_cuda_(block + arena.report, arena.kept - arena.report, 0, stream);
+    // The head only, so no round pays a memset proportional to a budget it did not spend.
+    return sz_fill_cuda_((sz_ptr_t)workspace + arena.found, arena.kept - arena.found, 0, stream);
 }
 
 /**
@@ -621,20 +610,19 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_arena_clear_cuda_(sz_substrings_eng
  *  Every size this needs is either fixed at construction or derived on the device from one the host
  *  never sees, so the whole pass enqueues without a single join: the corpus total feeds a chunk
  *  width the device computes, the chunk count is bounded by the engine's own budget, and the
- *  emitted count reaches the later launches through @c engine->report, not through a copy back.
+ *  emitted count reaches the later launches through the workspace, not through a copy back.
  *
  *  @param[in] wanted Whether the caller reads the matches, since an overlapping count answers from
- *      the boundaries its sizing walk already scanned and never touches the match arena at all,
+ *      the boundaries its sizing walk already scanned and never touches the match buffers at all,
  *      nor does marking, under any policy.
  *  @param[out] haystack_offsets Where the per-haystack boundaries land, or @c STRINGZILLA_NULL to
- *      leave them in the arena, as every verb but @ref sz_substrings_find_scoped_cuda_ does.
+ *      leave them in the workspace, as every verb but @ref sz_substrings_find_scoped_cuda_ does.
+ *  @param[out] overflow The caller's overflow word, or @c STRINGZILLA_NULL for a verb with none.
  */
-STRINGZILLA_INLINE sz_status_t sz_substrings_walk_cuda_(sz_substrings_engine_t *engine,
-                                                        sz_strings_view_t const *haystacks,
-                                                        sz_substrings_matches_cuda_t wanted,
-                                                        sz_size_t *haystack_offsets, sz_substrings_round_cuda_t *round,
-                                                        sz_substrings_entry_points_cuda_t const *entry_points,
-                                                        sz_stream_t stream) {
+STRINGZILLA_INLINE sz_status_t sz_substrings_walk_cuda_(
+    sz_substrings_engine_t const *engine, sz_strings_view_t const *haystacks, sz_substrings_matches_cuda_t wanted,
+    sz_size_t *haystack_offsets, sz_size_t *overflow, void *workspace, sz_substrings_round_cuda_t *round,
+    sz_substrings_entry_points_cuda_t const *entry_points, sz_stream_t stream) {
     sz_u32_t staged_rows = sz_substrings_walk_rows_cuda_(engine, entry_points);
     sz_size_t const staged_bytes = (sz_size_t)staged_rows * engine->classes_count * sizeof(sz_u32_t);
     sz_size_t boundaries = haystacks->count + 1;
@@ -648,16 +636,13 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_walk_cuda_(sz_substrings_engine_t *
     sz_size_t matches_budget = engine->matches_budget;
     sz_size_t longest = engine->max_source_match_bytes;
     sz_substrings_overlap_policy_t overlap_policy = engine->overlap_policy;
-    sz_substrings_report_t *report;
     sz_strings_view_t launched_haystacks = *haystacks;
-    sz_substrings_engine_t launched_engine;
+    sz_substrings_engine_t launched_engine = *engine;
     void *arguments[10];
     sz_status_t status;
-    if (haystacks->count > engine->haystacks_budget) return sz_unexpected_dimensions_k;
-    sz_substrings_round_bind_cuda_(engine, haystacks->count, round, entry_points);
+    sz_substrings_round_bind_cuda_(engine, workspace, haystacks->count, round, entry_points);
     if (haystack_offsets) round->haystack_offsets = haystack_offsets;
-    report = engine->report, launched_engine = *engine;
-    status = sz_substrings_arena_clear_cuda_(engine, haystacks->count, entry_points, stream);
+    status = sz_substrings_arena_clear_cuda_(engine, workspace, haystacks->count, entry_points, stream);
 
     // Round one: how many chunks each haystack owns, scanned into the range that haystack's chunks take.
     if (status == sz_success_k) {
@@ -681,13 +666,13 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_walk_cuda_(sz_substrings_engine_t *
     if (status == sz_success_k)
         status = sz_substrings_scan_sized_cuda_(round->chunk_slots, round->slots_count,
                                                 round->chunk_offsets + haystacks->count, round, matches_budget,
-                                                emitting, report, entry_points, stream);
+                                                emitting, overflow, entry_points, stream);
 
     // Round three: the gather of the kept matches, the cover over them, and the per-haystack
     // boundaries both feed. Each retires at its first instruction when the walk outran the budget.
     if (status == sz_success_k && emitting) {
         arguments[0] = &launched_engine, arguments[1] = &launched_haystacks, arguments[2] = &round->chunk_offsets;
-        arguments[3] = &report, arguments[4] = &round->chunk_slots, arguments[5] = &round->slots_count;
+        arguments[3] = &round->exhausted, arguments[4] = &round->chunk_slots, arguments[5] = &round->slots_count;
         arguments[6] = &round->kept, arguments[7] = &round->spills, arguments[8] = &round->spilled;
         arguments[9] = &round->emitted;
         status = sz_substrings_launch_cuda_(entry_points->gather, sz_substrings_grid_cuda_(round->slots_count),
@@ -699,26 +684,27 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_walk_cuda_(sz_substrings_engine_t *
         // and the doubling only what the chain reaches.
         status = sz_fill_cuda_(round->keep_offsets, (matches_budget + 1) * sizeof(sz_size_t), 0, stream);
         if (status == sz_success_k) {
-            arguments[0] = &round->emitted, arguments[1] = &report, arguments[2] = &longest;
-            arguments[3] = &overlap_policy, arguments[4] = &jumps, arguments[5] = &round->keep_offsets;
+            arguments[0] = &round->emitted, arguments[1] = &round->found, arguments[2] = &round->exhausted;
+            arguments[3] = &longest, arguments[4] = &overlap_policy, arguments[5] = &jumps;
+            arguments[6] = &round->keep_offsets;
             status = sz_substrings_launch_cuda_(entry_points->link, sz_substrings_grid_cuda_(matches_budget), arguments,
                                                 0, stream);
         }
         // A chain holds at most the budget's matches; each round multiplies how far a mark reaches.
         for (reach = 1; status == sz_success_k && reach < matches_budget; reach *= sz_substrings_round_hops_simt_k) {
             sz_size_t *const swapped = jumps;
-            arguments[0] = &report, arguments[1] = &jumps, arguments[2] = &doubled;
-            arguments[3] = &round->keep_offsets;
+            arguments[0] = &round->found, arguments[1] = &round->exhausted, arguments[2] = &jumps;
+            arguments[3] = &doubled, arguments[4] = &round->keep_offsets;
             status = sz_substrings_launch_cuda_(entry_points->jumps_double, sz_substrings_grid_cuda_(matches_budget),
                                                 arguments, 0, stream);
             jumps = doubled, doubled = swapped;
         }
         if (status == sz_success_k)
-            status = sz_substrings_scan_cuda_(round->keep_offsets, matches_budget + 1, &report->matches_emitted,
+            status = sz_substrings_scan_cuda_(round->keep_offsets, matches_budget + 1, round->found,
                                               entry_points->scan_bounded, entry_points->cluster_blocks, round, stream);
         if (status == sz_success_k) {
-            arguments[0] = &round->emitted, arguments[1] = &report;
-            arguments[2] = &round->keep_offsets, arguments[3] = &round->reported;
+            arguments[0] = &round->emitted, arguments[1] = &round->found, arguments[2] = &round->exhausted;
+            arguments[3] = &round->keep_offsets, arguments[4] = &round->reported;
             status = sz_substrings_launch_cuda_(entry_points->compact, sz_substrings_grid_cuda_(matches_budget),
                                                 arguments, 0, stream);
         }
@@ -726,7 +712,7 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_walk_cuda_(sz_substrings_engine_t *
     if (status == sz_success_k) {
         sz_size_t *keep_offsets = covering ? round->keep_offsets : (sz_size_t *)STRINGZILLA_NULL;
         arguments[0] = &round->chunk_offsets, arguments[1] = &round->chunk_slots, arguments[2] = &keep_offsets;
-        arguments[3] = &report, arguments[4] = &round->haystack_offsets, arguments[5] = &boundaries;
+        arguments[3] = &round->exhausted, arguments[4] = &round->haystack_offsets, arguments[5] = &boundaries;
         status = sz_substrings_launch_cuda_(entry_points->haystack_offsets, sz_substrings_grid_cuda_(boundaries),
                                             arguments, 0, stream);
     }
@@ -778,9 +764,7 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_engine_init_cuda_(
                                sz_substrings_walk_kernel_cuda_(engine, sz_false_k, entry_points), staged_bytes) *
                            sz_substrings_chunks_per_thread_simt_k;
     engine->haystacks_budget = haystacks_budget;
-    status = sz_substrings_arena_reserve_cuda_(engine, entry_points, stream);
-    if (status != sz_success_k) sz_substrings_engine_free_(engine, stream);
-    return status;
+    return sz_success_k;
 }
 
 STRINGZILLA_INLINE sz_status_t sz_substrings_engine_init_scoped_cuda_(
@@ -801,8 +785,16 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_engine_init_scoped_cuda_(
 
 #pragma region Backends
 
-STRINGZILLA_INLINE sz_status_t sz_substrings_contains_cuda_(sz_substrings_engine_t *engine,
+/** Writes what a verb over no haystacks owes the caller: a zero @p overflow, and the one
+ *  boundary of @p offsets when given. */
+STRINGZILLA_INLINE sz_status_t sz_substrings_empty_cuda_(sz_size_t *offsets, sz_size_t *overflow, sz_stream_t stream) {
+    sz_status_t const status = offsets ? sz_fill_cuda_(offsets, sizeof(sz_size_t), 0, stream) : sz_success_k;
+    return status == sz_success_k ? sz_fill_cuda_(overflow, sizeof(sz_size_t), 0, stream) : status;
+}
+
+STRINGZILLA_INLINE sz_status_t sz_substrings_contains_cuda_(sz_substrings_engine_t const *engine,
                                                             sz_strings_view_t const *haystacks, sz_u1x8_t *contained,
+                                                            void *workspace, sz_size_t workspace_bytes,
                                                             sz_substrings_entry_points_cuda_t const *entry_points,
                                                             sz_stream_t stream) {
     sz_substrings_round_cuda_t round;
@@ -812,9 +804,11 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_contains_cuda_(sz_substrings_engine
     if (!haystacks->count) return sz_success_k;
     if (!sz_substrings_resident_cuda_(engine, haystacks)) return sz_device_memory_mismatch_k;
     if (!sz_memory_accessible_cuda_(contained)) return sz_device_memory_mismatch_k;
+    status = sz_substrings_workspace_check_cuda_(engine, haystacks->count, workspace, workspace_bytes, entry_points);
+    if (status != sz_success_k) return status;
 
-    status = sz_substrings_walk_cuda_(engine, haystacks, sz_substrings_matches_first_cuda_k, STRINGZILLA_NULL, &round,
-                                      entry_points, stream);
+    status = sz_substrings_walk_cuda_(engine, haystacks, sz_substrings_matches_first_cuda_k, STRINGZILLA_NULL,
+                                      STRINGZILLA_NULL, workspace, &round, entry_points, stream);
     if (status != sz_success_k) return status;
 
     arguments[0] = &round.haystack_offsets, arguments[1] = &contained, arguments[2] = &haystacks_count;
@@ -822,9 +816,10 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_contains_cuda_(sz_substrings_engine
                                       stream);
 }
 
-STRINGZILLA_INLINE sz_status_t sz_substrings_counts_cuda_(sz_substrings_engine_t *engine,
+STRINGZILLA_INLINE sz_status_t sz_substrings_counts_cuda_(sz_substrings_engine_t const *engine,
                                                           sz_strings_view_t const *haystacks, sz_size_t *counts,
-                                                          sz_size_t counts_stride,
+                                                          sz_size_t counts_stride, sz_size_t *overflow, void *workspace,
+                                                          sz_size_t workspace_bytes,
                                                           sz_substrings_entry_points_cuda_t const *entry_points,
                                                           sz_stream_t stream) {
     sz_substrings_round_cuda_t round;
@@ -834,12 +829,16 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_counts_cuda_(sz_substrings_engine_t
     sz_size_t counts_stride_entries;
     sz_status_t const strided = sz_substrings_stride_check_(counts_stride, sizeof(sz_size_t), &counts_stride_entries);
     if (strided != sz_success_k) return strided;
-    if (!haystacks->count) return sz_success_k;
+    if (!overflow) return sz_unexpected_dimensions_k;
+    if (!sz_memory_accessible_cuda_(overflow)) return sz_device_memory_mismatch_k;
+    if (!haystacks->count) return sz_substrings_empty_cuda_(STRINGZILLA_NULL, overflow, stream);
     if (!sz_substrings_resident_cuda_(engine, haystacks)) return sz_device_memory_mismatch_k;
     if (!sz_memory_accessible_cuda_(counts)) return sz_device_memory_mismatch_k;
+    status = sz_substrings_workspace_check_cuda_(engine, haystacks->count, workspace, workspace_bytes, entry_points);
+    if (status != sz_success_k) return status;
 
     status = sz_substrings_walk_cuda_(engine, haystacks, sz_substrings_matches_unneeded_cuda_k, STRINGZILLA_NULL,
-                                      &round, entry_points, stream);
+                                      overflow, workspace, &round, entry_points, stream);
     if (status != sz_success_k) return status;
 
     arguments[0] = &round.haystack_offsets, arguments[1] = &counts, arguments[2] = &counts_stride_entries;
@@ -848,78 +847,67 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_counts_cuda_(sz_substrings_engine_t
                                       stream);
 }
 
-STRINGZILLA_INLINE sz_status_t sz_substrings_find_cuda_(sz_substrings_engine_t *engine,
+STRINGZILLA_INLINE sz_status_t sz_substrings_find_cuda_(sz_substrings_engine_t const *engine,
                                                         sz_strings_view_t const *haystacks, sz_match_t *matches,
                                                         sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                        sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
                                                         sz_substrings_entry_points_cuda_t const *entry_points,
                                                         sz_stream_t stream) {
     sz_substrings_round_cuda_t round;
-    sz_substrings_report_t *report;
-    void *arguments[4];
+    sz_size_t haystacks_count = haystacks->count;
+    void *arguments[6];
     sz_status_t status;
-    if (!haystacks->count) return sz_success_k;
-    if (!sz_substrings_resident_cuda_(engine, haystacks)) return sz_device_memory_mismatch_k;
+    if (!overflow) return sz_unexpected_dimensions_k;
+    if (!sz_memory_accessible_cuda_(overflow)) return sz_device_memory_mismatch_k;
     if (!sz_memory_accessible_cuda_(matches_offsets)) return sz_device_memory_mismatch_k;
+    if (!haystacks->count) return sz_substrings_empty_cuda_(matches_offsets, overflow, stream);
+    if (!sz_substrings_resident_cuda_(engine, haystacks)) return sz_device_memory_mismatch_k;
     if (matches_capacity && !sz_memory_accessible_cuda_(matches)) return sz_device_memory_mismatch_k;
-    if (haystacks->count > engine->haystacks_budget) return sz_unexpected_dimensions_k;
-    // The offsets kernel retires when the matches did not fit, so the caller's array is zeroed rather than
-    // left holding whatever it held before.
-    status = sz_fill_cuda_(matches_offsets, (haystacks->count + 1) * sizeof(sz_size_t), 0, stream);
+    status = sz_substrings_workspace_check_cuda_(engine, haystacks->count, workspace, workspace_bytes, entry_points);
     if (status != sz_success_k) return status;
 
     // The boundaries land straight in the caller's array, which is the same shape a rewrite already takes.
-    status = sz_substrings_walk_cuda_(engine, haystacks, sz_substrings_matches_needed_cuda_k, matches_offsets, &round,
-                                      entry_points, stream);
+    status = sz_substrings_walk_cuda_(engine, haystacks, sz_substrings_matches_needed_cuda_k, matches_offsets, overflow,
+                                      workspace, &round, entry_points, stream);
     if (status != sz_success_k) return status;
 
     // The survivor count lives on the device, so the clip at the capacity is a kernel rather than a copy.
-    report = engine->report;
-    arguments[0] = &round.reported, arguments[1] = &report, arguments[2] = &matches, arguments[3] = &matches_capacity;
-    status = sz_substrings_launch_cuda_(entry_points->store_matches, sz_substrings_grid_cuda_(matches_capacity),
-                                        arguments, 0, stream);
-    if (status != sz_success_k) return status;
-    arguments[0] = &report, arguments[1] = &matches_capacity;
-    return sz_substrings_launch_cuda_(entry_points->stored, 1, arguments, 0, stream);
+    arguments[0] = &round.reported, arguments[1] = &round.exhausted, arguments[2] = &matches_offsets;
+    arguments[3] = &haystacks_count, arguments[4] = &matches, arguments[5] = &matches_capacity;
+    return sz_substrings_launch_cuda_(entry_points->store_matches, sz_substrings_grid_cuda_(matches_capacity),
+                                      arguments, 0, stream);
 }
 
-STRINGZILLA_INLINE sz_status_t sz_substrings_replace_cuda_(sz_substrings_engine_t *engine,
-                                                           sz_strings_view_t const *haystacks,
-                                                           sz_strings_view_t const *replacements, sz_ptr_t target,
-                                                           sz_size_t target_capacity, sz_size_t *offsets,
-                                                           sz_substrings_entry_points_cuda_t const *entry_points,
-                                                           sz_stream_t stream) {
+STRINGZILLA_INLINE sz_status_t sz_substrings_replace_cuda_(
+    sz_substrings_engine_t const *engine, sz_strings_view_t const *haystacks, sz_strings_view_t const *replacements,
+    sz_ptr_t target, sz_size_t target_capacity, sz_size_t *offsets, sz_size_t *overflow, void *workspace,
+    sz_size_t workspace_bytes, sz_substrings_entry_points_cuda_t const *entry_points, sz_stream_t stream) {
     sz_substrings_round_cuda_t round;
-    sz_substrings_report_t *report;
     sz_strings_view_t launched_haystacks, launched_replacements;
     sz_size_t boundaries = haystacks->count + 1;
-    sz_size_t target_ceiling = target_capacity;
-    sz_size_t *rewritten_at;
-    void *arguments[8];
+    void *arguments[9];
     sz_status_t status;
     // A substitution over matches that share bytes is not a function, so there is no cover to apply.
     if (engine->overlap_policy == sz_substrings_overlapping_k) return sz_status_unknown_k;
     if (replacements->count != engine->needles_count) return sz_unexpected_dimensions_k;
-    if (!haystacks->count) return sz_success_k;
+    if (!overflow) return sz_unexpected_dimensions_k;
+    if (!sz_memory_accessible_cuda_(overflow)) return sz_device_memory_mismatch_k;
+    if (!sz_memory_accessible_cuda_(offsets)) return sz_device_memory_mismatch_k;
+    if (!haystacks->count) return sz_substrings_empty_cuda_(offsets, overflow, stream);
     if (!sz_substrings_resident_cuda_(engine, haystacks)) return sz_device_memory_mismatch_k;
     if (!sz_strings_accessible_cuda_(replacements)) return sz_device_memory_mismatch_k;
-    if (!sz_memory_accessible_cuda_(offsets)) return sz_device_memory_mismatch_k;
     if (target_capacity && !sz_memory_accessible_cuda_(target)) return sz_device_memory_mismatch_k;
-
-    status = sz_substrings_walk_cuda_(engine, haystacks, sz_substrings_matches_needed_cuda_k, STRINGZILLA_NULL, &round,
-                                      entry_points, stream);
-    if (status != sz_success_k) return status;
-    // The offsets kernel retires when the matches did not fit, so the caller's array is zeroed rather than
-    // left holding whatever it held before.
-    status = sz_fill_cuda_(offsets, boundaries * sizeof(sz_size_t), 0, stream);
+    status = sz_substrings_workspace_check_cuda_(engine, haystacks->count, workspace, workspace_bytes, entry_points);
     if (status != sz_success_k) return status;
 
-    report = engine->report;
-    rewritten_at = offsets + haystacks->count;
+    status = sz_substrings_walk_cuda_(engine, haystacks, sz_substrings_matches_needed_cuda_k, STRINGZILLA_NULL,
+                                      overflow, workspace, &round, entry_points, stream);
+    if (status != sz_success_k) return status;
     launched_haystacks = *haystacks, launched_replacements = *replacements;
 
     // One block per haystack, so the drift scan a rewrite needs stays inside one block's carry.
     arguments[0] = &launched_haystacks, arguments[1] = &launched_replacements;
-    arguments[2] = &round.haystack_offsets, arguments[3] = &round.reported, arguments[4] = &report;
+    arguments[2] = &round.haystack_offsets, arguments[3] = &round.reported, arguments[4] = &round.exhausted;
     arguments[5] = &round.gap_offsets, arguments[6] = &offsets;
     status = sz_substrings_launch_cuda_(
         entry_points->rewrite_offsets,
@@ -927,31 +915,28 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_replace_cuda_(sz_substrings_engine_
     if (status == sz_success_k)
         status = sz_substrings_scan_cuda_(offsets, boundaries, STRINGZILLA_NULL, entry_points->scan,
                                           entry_points->cluster_blocks, &round, stream);
-    if (status == sz_success_k) {
-        arguments[0] = &rewritten_at, arguments[1] = &target_ceiling, arguments[2] = &report;
-        status = sz_substrings_launch_cuda_(entry_points->target, 1, arguments, 0, stream);
-    }
     // The copy's grid comes from the caller's own capacity, which is the last host number a rewrite needs.
     if (status == sz_success_k) {
         arguments[0] = &launched_haystacks, arguments[1] = &launched_replacements;
         arguments[2] = &round.haystack_offsets, arguments[3] = &round.reported, arguments[4] = &round.gap_offsets;
-        arguments[5] = &offsets, arguments[6] = &report, arguments[7] = &target;
-        status = sz_substrings_launch_cuda_(entry_points->rewrite_copy, sz_substrings_grid_cuda_(target_ceiling),
+        arguments[5] = &offsets, arguments[6] = &round.exhausted, arguments[7] = &target;
+        arguments[8] = &target_capacity;
+        status = sz_substrings_launch_cuda_(entry_points->rewrite_copy, sz_substrings_grid_cuda_(target_capacity),
                                             arguments, 0, stream);
     }
     return status;
 }
 
 /**
- *  @brief Counts every needle of every haystack into the arena's pairs table, walking the chunks a
- *      counting round walks, then adds each pair's term into its haystack's fixed-point sum.
+ *  @brief Counts every needle of every haystack into the workspace's pairs table, walking the
+ *      chunks a counting round walks, then adds each pair's term into its haystack's sum.
  *  @param[out] sums Each haystack's sum, in the round's chunk slots, which scoring leaves unused.
  *  @param[out] overflowed Each haystack's flag, set where the table missed one of its pairs, in the
  *      round's match boundaries, which scoring leaves unused as well.
  */
 STRINGZILLA_INLINE sz_status_t sz_substrings_bm25_pairs_cuda_(
-    sz_substrings_engine_t *engine, sz_strings_view_t const *haystacks, sz_f32_t const *document_lengths,
-    sz_substrings_bm25_t const *parameters, sz_f32_t const *needle_weights, unsigned long long **sums,
+    sz_substrings_engine_t const *engine, sz_strings_view_t const *haystacks, sz_f32_t const *document_lengths,
+    sz_substrings_bm25_t const *parameters, sz_f32_t const *needle_weights, void *workspace, unsigned long long **sums,
     sz_size_t **overflowed, sz_substrings_entry_points_cuda_t const *entry_points, sz_stream_t stream) {
     sz_substrings_arena_cuda_t const arena = sz_substrings_arena_cuda_(engine, haystacks->count, entry_points);
     void const *const walk = sz_substrings_pairs_kernel_cuda_(engine, entry_points);
@@ -965,14 +950,14 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_bm25_pairs_cuda_(
     sz_substrings_pairs_simt_t pairs;
     void *arguments[6];
     sz_status_t status;
-    sz_substrings_round_bind_cuda_(engine, haystacks->count, &round, entry_points);
-    pairs.keys = (sz_u64_t *)((sz_ptr_t)engine->scratch + arena.pairs);
+    sz_substrings_round_bind_cuda_(engine, workspace, haystacks->count, &round, entry_points);
+    pairs.keys = (sz_u64_t *)((sz_ptr_t)workspace + arena.pairs);
     pairs.counts = (sz_u32_t *)(pairs.keys + arena.pairs_capacity);
     pairs.capacity = arena.pairs_capacity, pairs.needles_count = engine->needles_count;
     pairs.overflowed = round.haystack_offsets;
     *sums = (unsigned long long *)round.chunk_slots, *overflowed = round.haystack_offsets;
-    // Zeroes the report, the flags and the sums with the rest of the round's head.
-    status = sz_substrings_arena_clear_cuda_(engine, haystacks->count, entry_points, stream);
+    // Zeroes the flags and the sums with the rest of the round's head.
+    status = sz_substrings_arena_clear_cuda_(engine, workspace, haystacks->count, entry_points, stream);
     if (status == sz_success_k) {
         arguments[0] = &launched_engine, arguments[1] = &launched_haystacks, arguments[2] = &round.chunk_offsets;
         status = sz_substrings_launch_cuda_(entry_points->chunk_counts, sz_substrings_grid_cuda_(haystacks->count),
@@ -1004,9 +989,10 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_bm25_pairs_cuda_(
  *      or @c STRINGZILLA_NULL.
  */
 STRINGZILLA_INLINE sz_status_t sz_substrings_bm25_scores_cuda_(
-    sz_substrings_engine_t *engine, sz_strings_view_t const *haystacks, sz_f32_t const *document_lengths,
+    sz_substrings_engine_t const *engine, sz_strings_view_t const *haystacks, sz_f32_t const *document_lengths,
     sz_substrings_bm25_t const *parameters, sz_f32_t const *needle_weights, sz_f32_t *scores, sz_size_t scores_stride,
-    void const *clustered, sz_substrings_entry_points_cuda_t const *entry_points, sz_stream_t stream) {
+    void *workspace, sz_size_t workspace_bytes, void const *clustered,
+    sz_substrings_entry_points_cuda_t const *entry_points, sz_stream_t stream) {
     void const *kernel = entry_points->bm25;
     sz_substrings_arena_cuda_t const arena = sz_substrings_arena_cuda_(engine, haystacks->count, entry_points);
     sz_size_t const needles_count = engine->needles_count;
@@ -1037,8 +1023,7 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_bm25_scores_cuda_(
     if (!sz_memory_accessible_cuda_(scores)) return sz_device_memory_mismatch_k;
     if (needles_count && !sz_memory_accessible_cuda_(needle_weights)) return sz_device_memory_mismatch_k;
     if (document_lengths && !sz_memory_accessible_cuda_(document_lengths)) return sz_device_memory_mismatch_k;
-    if (haystacks->count > engine->haystacks_budget) return sz_unexpected_dimensions_k;
-    status = sz_substrings_bm25_reserve_cuda_(engine, entry_points, stream);
+    status = sz_substrings_workspace_check_cuda_(engine, haystacks->count, workspace, workspace_bytes, entry_points);
     if (status != sz_success_k) return status;
     engine_copy = *engine;
 
@@ -1064,17 +1049,17 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_bm25_scores_cuda_(
         blocks = sz_min_of_two(haystacks->count, clusters) * cluster_blocks;
     }
 
-    // A hashed tally spills into one arena row per block, so the block count is capped by the rows the
-    // arena was sized for rather than by what the device happens to have free at this moment.
+    // A hashed tally spills into one workspace row per block, so the block count is capped by the
+    // rows the workspace was sized for rather than by what the device has free at this moment.
     if (layout == sz_substrings_tally_hashed_simt_k) {
-        sz_size_t const overflow_bytes = arena.overflow_count * needles_count * sizeof(sz_u32_t);
         if (cluster_blocks == 1) blocks = sz_max_of_two(sz_min_of_two(blocks, arena.overflow_count), (sz_size_t)1);
-        overflow_rows = (sz_u32_t *)((sz_ptr_t)engine->scratch + arena.overflow_rows);
-        status = sz_fill_cuda_(overflow_rows, overflow_bytes, 0, stream);
-        if (status != sz_success_k) return status;
+        overflow_rows = (sz_u32_t *)((sz_ptr_t)workspace + arena.overflow_rows);
     }
-    status = sz_substrings_bm25_pairs_cuda_(engine, haystacks, document_lengths, parameters, needle_weights, &sums,
-                                            &overflowed, entry_points, stream);
+    // Whatever the workspace held, the pairs table and the spill rows are read before written.
+    status = sz_fill_cuda_((sz_ptr_t)workspace + arena.pairs, arena.total - arena.pairs, 0, stream);
+    if (status != sz_success_k) return status;
+    status = sz_substrings_bm25_pairs_cuda_(engine, haystacks, document_lengths, parameters, needle_weights, workspace,
+                                            &sums, &overflowed, entry_points, stream);
     if (status != sz_success_k) return status;
 
     parameters_copy = *parameters;
@@ -1089,66 +1074,83 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_bm25_scores_cuda_(
 
 /*  Each launcher makes the engine's device current around its helper, and restores the caller's. */
 
-STRINGZILLA_INLINE sz_status_t sz_substrings_contains_scoped_cuda_(
-    sz_substrings_engine_t *engine, sz_strings_view_t const *haystacks, sz_u1x8_t *contained,
+STRINGZILLA_INLINE sz_status_t sz_substrings_workspace_scoped_cuda_(
+    sz_substrings_engine_t const *engine, sz_size_t haystacks_count, sz_size_t *workspace_bytes,
     sz_substrings_entry_points_cuda_t const *entry_points, sz_stream_t stream) {
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_substrings_contains_cuda_(engine, haystacks, contained, entry_points, stream);
+    status = sz_memory_accessible_cuda_(engine->base)
+                 ? sz_substrings_workspace_cuda_(engine, haystacks_count, workspace_bytes, entry_points)
+                 : sz_device_memory_mismatch_k;
     sz_device_leave_cuda_(caller);
     return status;
 }
 
-STRINGZILLA_INLINE sz_status_t sz_substrings_counts_scoped_cuda_(sz_substrings_engine_t *engine,
+STRINGZILLA_INLINE sz_status_t sz_substrings_contains_scoped_cuda_(
+    sz_substrings_engine_t const *engine, sz_strings_view_t const *haystacks, sz_u1x8_t *contained, void *workspace,
+    sz_size_t workspace_bytes, sz_substrings_entry_points_cuda_t const *entry_points, sz_stream_t stream) {
+    int caller = 0;
+    sz_status_t status = sz_device_enter_cuda_(stream, &caller);
+    if (status != sz_success_k) return status;
+    status = sz_substrings_contains_cuda_(engine, haystacks, contained, workspace, workspace_bytes, entry_points,
+                                          stream);
+    sz_device_leave_cuda_(caller);
+    return status;
+}
+
+STRINGZILLA_INLINE sz_status_t sz_substrings_counts_scoped_cuda_(sz_substrings_engine_t const *engine,
                                                                  sz_strings_view_t const *haystacks, sz_size_t *counts,
-                                                                 sz_size_t counts_stride,
+                                                                 sz_size_t counts_stride, sz_size_t *overflow,
+                                                                 void *workspace, sz_size_t workspace_bytes,
                                                                  sz_substrings_entry_points_cuda_t const *entry_points,
                                                                  sz_stream_t stream) {
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_substrings_counts_cuda_(engine, haystacks, counts, counts_stride, entry_points, stream);
+    status = sz_substrings_counts_cuda_(engine, haystacks, counts, counts_stride, overflow, workspace, workspace_bytes,
+                                        entry_points, stream);
     sz_device_leave_cuda_(caller);
     return status;
 }
 
-STRINGZILLA_INLINE sz_status_t sz_substrings_find_scoped_cuda_(sz_substrings_engine_t *engine,
-                                                               sz_strings_view_t const *haystacks, sz_match_t *matches,
-                                                               sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                               sz_substrings_entry_points_cuda_t const *entry_points,
-                                                               sz_stream_t stream) {
+STRINGZILLA_INLINE sz_status_t sz_substrings_find_scoped_cuda_(
+    sz_substrings_engine_t const *engine, sz_strings_view_t const *haystacks, sz_match_t *matches,
+    sz_size_t matches_capacity, sz_size_t *matches_offsets, sz_size_t *overflow, void *workspace,
+    sz_size_t workspace_bytes, sz_substrings_entry_points_cuda_t const *entry_points, sz_stream_t stream) {
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_substrings_find_cuda_(engine, haystacks, matches, matches_capacity, matches_offsets, entry_points,
-                                      stream);
+    status = sz_substrings_find_cuda_(engine, haystacks, matches, matches_capacity, matches_offsets, overflow,
+                                      workspace, workspace_bytes, entry_points, stream);
     sz_device_leave_cuda_(caller);
     return status;
 }
 
 STRINGZILLA_INLINE sz_status_t sz_substrings_replace_scoped_cuda_(
-    sz_substrings_engine_t *engine, sz_strings_view_t const *haystacks, sz_strings_view_t const *replacements,
-    sz_ptr_t target, sz_size_t target_capacity, sz_size_t *offsets,
-    sz_substrings_entry_points_cuda_t const *entry_points, sz_stream_t stream) {
+    sz_substrings_engine_t const *engine, sz_strings_view_t const *haystacks, sz_strings_view_t const *replacements,
+    sz_ptr_t target, sz_size_t target_capacity, sz_size_t *offsets, sz_size_t *overflow, void *workspace,
+    sz_size_t workspace_bytes, sz_substrings_entry_points_cuda_t const *entry_points, sz_stream_t stream) {
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_substrings_replace_cuda_(engine, haystacks, replacements, target, target_capacity, offsets,
-                                         entry_points, stream);
+    status = sz_substrings_replace_cuda_(engine, haystacks, replacements, target, target_capacity, offsets, overflow,
+                                         workspace, workspace_bytes, entry_points, stream);
     sz_device_leave_cuda_(caller);
     return status;
 }
 
 STRINGZILLA_INLINE sz_status_t sz_substrings_bm25_scores_scoped_cuda_(
-    sz_substrings_engine_t *engine, sz_strings_view_t const *haystacks, sz_f32_t const *document_lengths,
+    sz_substrings_engine_t const *engine, sz_strings_view_t const *haystacks, sz_f32_t const *document_lengths,
     sz_substrings_bm25_t const *parameters, sz_f32_t const *needle_weights, sz_f32_t *scores, sz_size_t scores_stride,
-    void const *clustered, sz_substrings_entry_points_cuda_t const *entry_points, sz_stream_t stream) {
+    void *workspace, sz_size_t workspace_bytes, void const *clustered,
+    sz_substrings_entry_points_cuda_t const *entry_points, sz_stream_t stream) {
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
     status = sz_substrings_bm25_scores_cuda_(engine, haystacks, document_lengths, parameters, needle_weights, scores,
-                                             scores_stride, clustered, entry_points, stream);
+                                             scores_stride, workspace, workspace_bytes, clustered, entry_points,
+                                             stream);
     sz_device_leave_cuda_(caller);
     return status;
 }
@@ -1182,10 +1184,10 @@ static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
     sz_substrings_scan_sized_cuda_kernel_(sz_size_t *chunk_slots, sz_size_t count, sz_size_t const *chunks_count,
                                           sz_size_t elements_per_tile, sz_size_t *chain, sz_u64_t *states,
                                           sz_u64_t *stale, sz_size_t matches_budget, sz_bool_t emitting,
-                                          sz_substrings_report_t *report) {
+                                          sz_size_t *found, sz_size_t *exhausted, sz_size_t *overflow) {
     sz_substrings_scan_sized_simt_(chunk_slots, count, chunks_count, elements_per_tile, chain, states, stale,
-                                   matches_budget, emitting, report, sz_block_scan_cuda_, sz_block_sum_cuda_,
-                                   sz_chain_tile_simt_, sz_chain_look_back_cuda_);
+                                   matches_budget, emitting, found, exhausted, overflow, sz_block_scan_cuda_,
+                                   sz_block_sum_cuda_, sz_chain_tile_simt_, sz_chain_look_back_cuda_);
 }
 
 /** @ref sz_substrings_chunk_counts_simt_ . */
@@ -1256,11 +1258,11 @@ static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
 /** @ref sz_substrings_gather_simt_ . */
 static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
     sz_substrings_gather_cuda_kernel_(sz_substrings_engine_t engine, sz_strings_view_t haystacks,
-                                      sz_size_t const *chunk_offsets, sz_substrings_report_t const *report,
+                                      sz_size_t const *chunk_offsets, sz_size_t const *exhausted,
                                       sz_size_t const *chunk_slots, sz_size_t slots_count, sz_u32_t const *kept,
                                       sz_substrings_spill_simt_t const *spills, sz_size_t const *spilled,
                                       sz_match_t *matches) {
-    sz_substrings_gather_simt_(engine, haystacks, chunk_offsets, report, chunk_slots, slots_count, kept, spills,
+    sz_substrings_gather_simt_(engine, haystacks, chunk_offsets, exhausted, chunk_slots, slots_count, kept, spills,
                                spilled, matches);
 }
 
@@ -1274,31 +1276,32 @@ static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
 
 /** @ref sz_substrings_link_simt_ . */
 static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
-    sz_substrings_link_cuda_kernel_(sz_match_t const *matches, sz_substrings_report_t const *report, sz_size_t longest,
-                                    sz_substrings_overlap_policy_t policy, sz_size_t *jumps, sz_size_t *keep) {
-    sz_substrings_link_simt_(matches, report, longest, policy, jumps, keep);
+    sz_substrings_link_cuda_kernel_(sz_match_t const *matches, sz_size_t const *found, sz_size_t const *exhausted,
+                                    sz_size_t longest, sz_substrings_overlap_policy_t policy, sz_size_t *jumps,
+                                    sz_size_t *keep) {
+    sz_substrings_link_simt_(matches, found, exhausted, longest, policy, jumps, keep);
 }
 
 /** @ref sz_substrings_double_simt_ . */
 static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
-    sz_substrings_double_cuda_kernel_(sz_substrings_report_t const *report, sz_size_t const *jumps, sz_size_t *doubled,
-                                      sz_size_t *keep) {
-    sz_substrings_double_simt_(report, jumps, doubled, keep);
+    sz_substrings_double_cuda_kernel_(sz_size_t const *found, sz_size_t const *exhausted, sz_size_t const *jumps,
+                                      sz_size_t *doubled, sz_size_t *keep) {
+    sz_substrings_double_simt_(found, exhausted, jumps, doubled, keep);
 }
 
 /** @ref sz_substrings_compact_simt_ . */
 static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
-    sz_substrings_compact_cuda_kernel_(sz_match_t const *matches, sz_substrings_report_t *report,
+    sz_substrings_compact_cuda_kernel_(sz_match_t const *matches, sz_size_t const *found, sz_size_t const *exhausted,
                                        sz_size_t const *keep_offsets, sz_match_t *survivors) {
-    sz_substrings_compact_simt_(matches, report, keep_offsets, survivors);
+    sz_substrings_compact_simt_(matches, found, exhausted, keep_offsets, survivors);
 }
 
 /** @ref sz_substrings_haystack_offsets_simt_ . */
 static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
     sz_substrings_haystack_offsets_cuda_kernel_(sz_size_t const *chunk_offsets, sz_size_t const *chunk_slots,
-                                                sz_size_t const *keep_offsets, sz_substrings_report_t const *report,
+                                                sz_size_t const *keep_offsets, sz_size_t const *exhausted,
                                                 sz_size_t *haystack_offsets, sz_size_t count) {
-    sz_substrings_haystack_offsets_simt_(chunk_offsets, chunk_slots, keep_offsets, report, haystack_offsets, count);
+    sz_substrings_haystack_offsets_simt_(chunk_offsets, chunk_slots, keep_offsets, exhausted, haystack_offsets, count);
 }
 
 /** @ref sz_substrings_counts_simt_ . */
@@ -1310,15 +1313,10 @@ static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
 
 /** @ref sz_substrings_store_matches_simt_ . */
 static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
-    sz_substrings_store_matches_cuda_kernel_(sz_match_t const *reported, sz_substrings_report_t const *report,
+    sz_substrings_store_matches_cuda_kernel_(sz_match_t const *reported, sz_size_t const *exhausted,
+                                             sz_size_t const *matches_offsets, sz_size_t haystacks_count,
                                              sz_match_t *matches, sz_size_t matches_capacity) {
-    sz_substrings_store_matches_simt_(reported, report, matches, matches_capacity);
-}
-
-/** @ref sz_substrings_stored_simt_ . */
-static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
-    sz_substrings_stored_cuda_kernel_(sz_substrings_report_t *report, sz_size_t matches_capacity) {
-    sz_substrings_stored_simt_(report, matches_capacity);
+    sz_substrings_store_matches_simt_(reported, exhausted, matches_offsets, haystacks_count, matches, matches_capacity);
 }
 
 /** @ref sz_substrings_rewrite_copy_simt_ . */
@@ -1326,16 +1324,9 @@ static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
     sz_substrings_rewrite_copy_cuda_kernel_(sz_strings_view_t haystacks, sz_strings_view_t replacements,
                                             sz_size_t const *haystack_offsets, sz_match_t const *matches,
                                             sz_size_t const *gap_offsets, sz_size_t const *output_offsets,
-                                            sz_substrings_report_t const *report, sz_ptr_t output) {
+                                            sz_size_t const *exhausted, sz_ptr_t output, sz_size_t output_capacity) {
     sz_substrings_rewrite_copy_simt_(haystacks, replacements, haystack_offsets, matches, gap_offsets, output_offsets,
-                                     report, output);
-}
-
-/** @ref sz_substrings_target_simt_ . */
-static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
-    sz_substrings_target_cuda_kernel_(sz_size_t const *rewritten_at, sz_size_t target_ceiling,
-                                      sz_substrings_report_t *report) {
-    sz_substrings_target_simt_(rewritten_at, target_ceiling, report);
+                                     exhausted, output, output_capacity);
 }
 
 /** One lane per haystack marks whether its boundaries enclose a match, with CUDA's ballot. */
@@ -1380,9 +1371,9 @@ static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
 static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
     sz_substrings_rewrite_offsets_cuda_kernel_(sz_strings_view_t haystacks, sz_strings_view_t replacements,
                                                sz_size_t const *haystack_offsets, sz_match_t const *matches,
-                                               sz_substrings_report_t const *report, sz_size_t *gap_offsets,
+                                               sz_size_t const *exhausted, sz_size_t *gap_offsets,
                                                sz_size_t *output_sizes) {
-    sz_substrings_rewrite_offsets_simt_(haystacks, replacements, haystack_offsets, matches, report, gap_offsets,
+    sz_substrings_rewrite_offsets_simt_(haystacks, replacements, haystack_offsets, matches, exhausted, gap_offsets,
                                         output_sizes, sz_block_scan_cuda_);
 }
 
@@ -1406,9 +1397,7 @@ static sz_substrings_entry_points_cuda_t const sz_substrings_entry_points_cuda_ 
     (void const *)sz_substrings_haystack_offsets_cuda_kernel_,
     (void const *)sz_substrings_counts_cuda_kernel_,
     (void const *)sz_substrings_store_matches_cuda_kernel_,
-    (void const *)sz_substrings_stored_cuda_kernel_,
     (void const *)sz_substrings_rewrite_copy_cuda_kernel_,
-    (void const *)sz_substrings_target_cuda_kernel_,
     (void const *)sz_substrings_contains_cuda_kernel_,
     (void const *)sz_substrings_pairs_cased_cuda_kernel_,
     (void const *)sz_substrings_pairs_uncased_cuda_kernel_,
@@ -1427,48 +1416,62 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_cuda(
                                                   allocator, stream);
 }
 
-STRINGZILLA_API sz_status_t sz_substrings_contains_cuda(sz_substrings_engine_t *engine,
+STRINGZILLA_API sz_status_t sz_substrings_workspace_cuda(sz_substrings_engine_t const *engine,
+                                                         sz_size_t haystacks_count, sz_size_t haystacks_bytes,
+                                                         sz_size_t *workspace_bytes, sz_stream_t stream) {
+    if (engine->capability != sz_cap_cuda_k) return sz_device_code_mismatch_k;
+    sz_unused_(haystacks_bytes);
+    return sz_substrings_workspace_scoped_cuda_(engine, haystacks_count, workspace_bytes,
+                                                &sz_substrings_entry_points_cuda_, stream);
+}
+
+STRINGZILLA_API sz_status_t sz_substrings_contains_cuda(sz_substrings_engine_t const *engine,
                                                         sz_strings_view_t const *haystacks, sz_u1x8_t *contained,
+                                                        void *workspace, sz_size_t workspace_bytes,
                                                         sz_stream_t stream) {
     if (engine->capability != sz_cap_cuda_k) return sz_device_code_mismatch_k;
-    return sz_substrings_contains_scoped_cuda_(engine, haystacks, contained, &sz_substrings_entry_points_cuda_, stream);
+    return sz_substrings_contains_scoped_cuda_(engine, haystacks, contained, workspace, workspace_bytes,
+                                               &sz_substrings_entry_points_cuda_, stream);
 }
 
-STRINGZILLA_API sz_status_t sz_substrings_counts_cuda(sz_substrings_engine_t *engine,
+STRINGZILLA_API sz_status_t sz_substrings_counts_cuda(sz_substrings_engine_t const *engine,
                                                       sz_strings_view_t const *haystacks, sz_size_t *counts,
-                                                      sz_size_t counts_stride, sz_stream_t stream) {
+                                                      sz_size_t counts_stride, sz_size_t *overflow, void *workspace,
+                                                      sz_size_t workspace_bytes, sz_stream_t stream) {
     if (engine->capability != sz_cap_cuda_k) return sz_device_code_mismatch_k;
-    return sz_substrings_counts_scoped_cuda_(engine, haystacks, counts, counts_stride,
-                                             &sz_substrings_entry_points_cuda_, stream);
+    return sz_substrings_counts_scoped_cuda_(engine, haystacks, counts, counts_stride, overflow, workspace,
+                                             workspace_bytes, &sz_substrings_entry_points_cuda_, stream);
 }
 
-STRINGZILLA_API sz_status_t sz_substrings_find_cuda(sz_substrings_engine_t *engine, sz_strings_view_t const *haystacks,
-                                                    sz_match_t *matches, sz_size_t matches_capacity,
-                                                    sz_size_t *matches_offsets, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_substrings_find_cuda(sz_substrings_engine_t const *engine,
+                                                    sz_strings_view_t const *haystacks, sz_match_t *matches,
+                                                    sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                    sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
+                                                    sz_stream_t stream) {
     if (engine->capability != sz_cap_cuda_k) return sz_device_code_mismatch_k;
-    return sz_substrings_find_scoped_cuda_(engine, haystacks, matches, matches_capacity, matches_offsets,
-                                           &sz_substrings_entry_points_cuda_, stream);
+    return sz_substrings_find_scoped_cuda_(engine, haystacks, matches, matches_capacity, matches_offsets, overflow,
+                                           workspace, workspace_bytes, &sz_substrings_entry_points_cuda_, stream);
 }
 
-STRINGZILLA_API sz_status_t sz_substrings_replace_cuda(sz_substrings_engine_t *engine,
+STRINGZILLA_API sz_status_t sz_substrings_replace_cuda(sz_substrings_engine_t const *engine,
                                                        sz_strings_view_t const *haystacks,
                                                        sz_strings_view_t const *replacements, sz_ptr_t target,
                                                        sz_size_t target_capacity, sz_size_t *offsets,
+                                                       sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
                                                        sz_stream_t stream) {
     if (engine->capability != sz_cap_cuda_k) return sz_device_code_mismatch_k;
     return sz_substrings_replace_scoped_cuda_(engine, haystacks, replacements, target, target_capacity, offsets,
-                                              &sz_substrings_entry_points_cuda_, stream);
+                                              overflow, workspace, workspace_bytes, &sz_substrings_entry_points_cuda_,
+                                              stream);
 }
 
-STRINGZILLA_API sz_status_t sz_substrings_bm25_scores_cuda(sz_substrings_engine_t *engine,
-                                                           sz_strings_view_t const *haystacks,
-                                                           sz_f32_t const *document_lengths,
-                                                           sz_substrings_bm25_t const *parameters,
-                                                           sz_f32_t const *needle_weights, sz_f32_t *scores,
-                                                           sz_size_t scores_stride, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_substrings_bm25_scores_cuda(
+    sz_substrings_engine_t const *engine, sz_strings_view_t const *haystacks, sz_f32_t const *document_lengths,
+    sz_substrings_bm25_t const *parameters, sz_f32_t const *needle_weights, sz_f32_t *scores, sz_size_t scores_stride,
+    void *workspace, sz_size_t workspace_bytes, sz_stream_t stream) {
     if (engine->capability != sz_cap_cuda_k) return sz_device_code_mismatch_k;
     return sz_substrings_bm25_scores_scoped_cuda_(engine, haystacks, document_lengths, parameters, needle_weights,
-                                                  scores, scores_stride, STRINGZILLA_NULL,
+                                                  scores, scores_stride, workspace, workspace_bytes, STRINGZILLA_NULL,
                                                   &sz_substrings_entry_points_cuda_, stream);
 }
 #endif // STRINGZILLA_FAMILY_SUBSTRINGS

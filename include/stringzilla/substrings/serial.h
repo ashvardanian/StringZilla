@@ -1350,9 +1350,7 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_publish_hot_rows_(sz_substrings_bui
 STRINGZILLA_INLINE void sz_substrings_engine_free_(sz_substrings_engine_t *engine, sz_stream_t stream) {
     sz_allocator_t *const allocator = &engine->allocator;
     if (engine->memory) allocator->free(engine->memory, engine->memory_bytes, allocator->handle, stream);
-    if (engine->scratch) allocator->free(engine->scratch, engine->scratch_bytes, allocator->handle, stream);
     engine->memory = STRINGZILLA_NULL, engine->memory_bytes = 0;
-    engine->scratch = STRINGZILLA_NULL, engine->scratch_bytes = 0;
     engine->hot_rows = STRINGZILLA_NULL, engine->base = STRINGZILLA_NULL, engine->check = STRINGZILLA_NULL,
     engine->fail = STRINGZILLA_NULL;
     engine->byte_to_class = STRINGZILLA_NULL, engine->classes_count = 0;
@@ -1362,7 +1360,7 @@ STRINGZILLA_INLINE void sz_substrings_engine_free_(sz_substrings_engine_t *engin
     engine->hot_count = 0, engine->state_count = 0, engine->root = 0, engine->needles_count = 0;
     engine->max_source_match_bytes = 0, engine->min_source_match_bytes = 0, engine->max_outputs_per_state = 0;
     engine->matches_budget = 0, engine->chunk_budget = 0, engine->haystacks_budget = 0;
-    engine->report = STRINGZILLA_NULL, engine->capability = sz_cap_serial_k;
+    engine->capability = sz_cap_serial_k;
 }
 
 /**
@@ -1547,13 +1545,10 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_engine_compile_(sz_strings_view_t c
     engine->overlap_policy = overlap_policy;
     engine->matches_budget = matches_budget;
     engine->chunk_budget = 0, engine->haystacks_budget = 0;
-    engine->report = STRINGZILLA_NULL;
     engine->capability = capability;
     engine->allocator = resolved;
     engine->memory = block;
     engine->memory_bytes = layout.total;
-    engine->scratch = STRINGZILLA_NULL;
-    engine->scratch_bytes = 0;
     sz_assert_(engine->root == 0 && "The root is the unique shallowest state, so it always sorts first");
     {
         sz_size_t byte;
@@ -2204,7 +2199,7 @@ typedef struct sz_substrings_rewriter_t {
     /** Source bytes consumed, which is where the next gap begins. */
     sz_size_t cursor;
 
-    /** Output bytes written. */
+    /** Output bytes written, at most @c output_capacity. */
     sz_size_t written;
 
     /** Source bytes the accepted matches cover. */
@@ -2214,13 +2209,13 @@ typedef struct sz_substrings_rewriter_t {
     sz_size_t added;
 } sz_substrings_rewriter_t;
 
-/** Copies one stretch when the output still has room for all of it, and skips it whole when
- *  it does not. */
+/** Appends one stretch, as much of it as the output still has room for, so the output always holds
+ *  a prefix of the rewrite. */
 STRINGZILLA_INLINE void sz_substrings_rewriter_emit_(sz_substrings_rewriter_t *rewriter, sz_cptr_t source,
                                                      sz_size_t bytes) {
-    if (bytes == 0 || rewriter->written + bytes > rewriter->output_capacity) return;
-    memcpy(rewriter->output + rewriter->written, source, bytes);
-    rewriter->written += bytes;
+    sz_size_t const fitting = sz_min_of_two(bytes, rewriter->output_capacity - rewriter->written);
+    if (fitting) memcpy(rewriter->output + rewriter->written, source, fitting);
+    rewriter->written += fitting;
 }
 
 STRINGZILLA_OUTLINED sz_substrings_walk_t sz_substrings_rewrite_report_(void *context, sz_size_t needle_index,
@@ -2265,15 +2260,12 @@ STRINGZILLA_CONSTEXPR sz_size_t sz_substrings_ring_bytes_(sz_size_t width) {
 }
 
 /**
- *  @brief Byte offsets of the one arena every host tier's round runs out of.
+ *  @brief Byte offsets of the workspace every host tier's round runs out of.
  *
  *  Everything a round needs is a function of the vocabulary and the policy, both settled at
- *  construction, so the arena is sized once and no compute verb ever reaches for an allocator.
+ *  construction, so no compute verb ever reaches for an allocator.
  */
 typedef struct sz_substrings_host_arena_t {
-
-    /** Offset of the round's report, which is the first thing every verb writes. */
-    sz_size_t report;
 
     /** Offset of the leftmost ring's starts, equal to @c bm25_counts when the policy
      *  claims no ring. */
@@ -2283,11 +2275,11 @@ typedef struct sz_substrings_host_arena_t {
      *  the touched list. */
     sz_size_t bm25_counts;
 
-    /** Bytes the whole arena takes. */
+    /** Bytes the whole workspace takes. */
     sz_size_t total;
 } sz_substrings_host_arena_t;
 
-/** Lays the host arena out for one vocabulary under one policy. */
+/** Lays the host workspace out for one vocabulary under one policy. */
 STRINGZILLA_INLINE sz_substrings_host_arena_t sz_substrings_host_arena_(sz_size_t needles_count,
                                                                         sz_size_t max_source_match_bytes,
                                                                         sz_substrings_overlap_policy_t overlap_policy) {
@@ -2295,66 +2287,59 @@ STRINGZILLA_INLINE sz_substrings_host_arena_t sz_substrings_host_arena_(sz_size_
     sz_size_t const ring_bytes = overlap_policy == sz_substrings_overlapping_k ? 0
                                                                                : sz_substrings_ring_bytes_(ring_width);
     sz_substrings_host_arena_t arena;
-    arena.report = 0;
-    arena.ring = sizeof(sz_substrings_report_t);
+    arena.ring = 0;
     arena.bm25_counts = arena.ring + ring_bytes;
     arena.total = arena.bm25_counts + 2 * needles_count * sizeof(sz_u32_t);
     return arena;
 }
 
-/** Binds the leftmost ring onto the engine's arena, empty, or leaves it unbound under
- *  an overlapping policy. */
-STRINGZILLA_INLINE void sz_substrings_ring_bind_(sz_substrings_engine_t const *engine, sz_substrings_ring_t *ring) {
+/** Binds the leftmost ring onto @p workspace, empty, or leaves it unbound under an overlapping
+ *  policy. */
+STRINGZILLA_INLINE void sz_substrings_ring_bind_(sz_substrings_engine_t const *engine, void *workspace,
+                                                 sz_substrings_ring_t *ring) {
     sz_substrings_host_arena_t const arena = sz_substrings_host_arena_(
         engine->needles_count, engine->max_source_match_bytes, engine->overlap_policy);
     ring->starts = STRINGZILLA_NULL, ring->claimed = STRINGZILLA_NULL, ring->width = 0;
     if (engine->overlap_policy == sz_substrings_overlapping_k) return;
     ring->width = sz_substrings_pending_starts_width(engine->max_source_match_bytes);
-    ring->starts = (sz_substrings_pending_start_t *)((sz_u8_t *)engine->scratch + arena.ring);
+    ring->starts = (sz_substrings_pending_start_t *)((sz_u8_t *)workspace + arena.ring);
     ring->claimed = (sz_u64_t *)((sz_u8_t *)ring->starts + ring->width * sizeof(sz_substrings_pending_start_t));
+    memset(ring->starts, 0, sz_substrings_ring_bytes_(ring->width));
 }
 
-/** The round's report, which each tier's own arena places and @c _init_* binds. */
-STRINGZILLA_CONSTEXPR sz_substrings_report_t *sz_substrings_report_(sz_substrings_engine_t const *engine) {
-    return engine->report;
+/** Bytes of the workspace every CPU tier's verbs take, which no haystack size changes. */
+STRINGZILLA_INLINE sz_status_t sz_substrings_workspace_cpu_(sz_substrings_engine_t const *engine,
+                                                            sz_capability_t capability, sz_size_t *workspace_bytes,
+                                                            sz_stream_t stream) {
+    if (stream) return sz_device_memory_mismatch_k;
+    if (engine->capability != capability) return sz_device_code_mismatch_k;
+    *workspace_bytes =
+        sz_substrings_host_arena_(engine->needles_count, engine->max_source_match_bytes, engine->overlap_policy).total;
+    return sz_success_k;
 }
 
-/** Leaves the report empty, which is what every verb starts its round from. */
-STRINGZILLA_INLINE void sz_substrings_report_clear_(sz_substrings_report_t *report) {
-    report->matches_emitted = 0, report->matches_stored = 0, report->target_length = 0, report->shortfall = 0;
-}
-
-/** Allocates and zeroes the host arena, which is the second and last block an engine owns. */
-STRINGZILLA_INLINE sz_status_t sz_substrings_engine_arena_host_(sz_substrings_engine_t *engine, sz_stream_t stream) {
+/** Refuses a null, misaligned or short @p workspace for @p engine, before any walk. */
+STRINGZILLA_INLINE sz_status_t sz_substrings_workspace_check_(sz_substrings_engine_t const *engine, void *workspace,
+                                                              sz_size_t workspace_bytes) {
     sz_substrings_host_arena_t const arena = sz_substrings_host_arena_(
         engine->needles_count, engine->max_source_match_bytes, engine->overlap_policy);
-    sz_allocator_t *const allocator = &engine->allocator;
-    sz_u8_t *block = (sz_u8_t *)allocator->allocate(arena.total, allocator->handle, stream);
-    sz_size_t index;
-    if (!block) return sz_bad_alloc_k;
-    for (index = 0; index != arena.total; ++index) block[index] = 0;
-    engine->scratch = block, engine->scratch_bytes = arena.total;
-    engine->report = (sz_substrings_report_t *)block;
+    if (!workspace || (sz_size_t)workspace % sizeof(sz_size_t) || workspace_bytes < arena.total)
+        return sz_unexpected_dimensions_k;
     return sz_success_k;
 }
 
 /**
- *  @brief Compiles @p needles for @p capability and sizes the host arena beside it, which is every
- *      CPU init kernel.
+ *  @brief Compiles @p needles for @p capability, which is every CPU init kernel.
  *
- *  Split from the compilation only so a device tier can reuse it without the host arena.
+ *  Split from the compilation only so a device tier can reuse it with its own budgets.
  */
 STRINGZILLA_INLINE sz_status_t sz_substrings_engine_init_cpu_(
     sz_substrings_engine_t *engine, sz_strings_view_t const *needles, sz_case_sensitivity_t case_sensitivity,
     sz_substrings_overlap_policy_t overlap_policy, sz_size_t hot_states, sz_size_t matches_budget,
     sz_capability_t capability, sz_allocator_t *allocator, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
-    sz_status_t status = sz_substrings_engine_compile_(needles, case_sensitivity, overlap_policy, hot_states,
-                                                       matches_budget, capability, allocator, stream, engine);
-    if (status != sz_success_k) return status;
-    status = sz_substrings_engine_arena_host_(engine, stream);
-    if (status != sz_success_k) sz_substrings_engine_free_(engine, stream);
-    return status;
+    return sz_substrings_engine_compile_(needles, case_sensitivity, overlap_policy, hot_states, matches_budget,
+                                         capability, allocator, stream, engine);
 }
 
 /** Turns an output byte stride into entries, refusing one that cannot address one entry per
@@ -2365,11 +2350,13 @@ STRINGZILLA_CONSTEXPR sz_status_t sz_substrings_stride_check_(sz_size_t stride, 
 }
 
 /** Per-haystack containment through @p walks, which is every CPU tier's containment verb. */
-STRINGZILLA_INLINE sz_status_t sz_substrings_contains_with_(sz_substrings_engine_t *engine,
+STRINGZILLA_INLINE sz_status_t sz_substrings_contains_with_(sz_substrings_engine_t const *engine,
                                                             sz_substrings_walks_t const *walks,
-                                                            sz_strings_view_t const *haystacks, sz_u1x8_t *contained) {
+                                                            sz_strings_view_t const *haystacks, sz_u1x8_t *contained,
+                                                            void *workspace, sz_size_t workspace_bytes) {
     sz_size_t haystack_index;
-    sz_substrings_report_clear_(sz_substrings_report_(engine));
+    sz_status_t const checked = sz_substrings_workspace_check_(engine, workspace, workspace_bytes);
+    if (checked != sz_success_k) return checked;
 
     sz_string_view_t views[64];
     for (haystack_index = 0; haystack_index != haystacks->count; ++haystack_index) {
@@ -2385,19 +2372,21 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_contains_with_(sz_substrings_engine
 }
 
 /** Per-haystack counts through @p walks, which is every CPU tier's counting verb. */
-STRINGZILLA_INLINE sz_status_t sz_substrings_counts_with_(sz_substrings_engine_t *engine,
+STRINGZILLA_INLINE sz_status_t sz_substrings_counts_with_(sz_substrings_engine_t const *engine,
                                                           sz_substrings_walks_t const *walks,
                                                           sz_strings_view_t const *haystacks, sz_size_t *counts,
-                                                          sz_size_t counts_stride) {
+                                                          sz_size_t counts_stride, sz_size_t *overflow, void *workspace,
+                                                          sz_size_t workspace_bytes) {
     sz_substrings_overlap_policy_t const overlap_policy = engine->overlap_policy;
-    sz_substrings_report_t *const report = sz_substrings_report_(engine);
     sz_substrings_ring_t ring;
-    sz_size_t haystack_index, total = 0;
+    sz_size_t haystack_index;
     sz_size_t counts_stride_entries;
-    sz_status_t const checked = sz_substrings_stride_check_(counts_stride, sizeof(sz_size_t), &counts_stride_entries);
+    sz_status_t checked = sz_substrings_stride_check_(counts_stride, sizeof(sz_size_t), &counts_stride_entries);
+    if (checked == sz_success_k) checked = sz_substrings_workspace_check_(engine, workspace, workspace_bytes);
+    if (checked == sz_success_k && !overflow) checked = sz_unexpected_dimensions_k;
     if (checked != sz_success_k) return checked;
-    sz_substrings_ring_bind_(engine, &ring);
-    sz_substrings_report_clear_(report);
+    sz_substrings_ring_bind_(engine, workspace, &ring);
+    *overflow = 0;
 
     sz_string_view_t views[64];
     for (haystack_index = 0; haystack_index != haystacks->count; ++haystack_index) {
@@ -2417,23 +2406,25 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_counts_with_(sz_substrings_engine_t
             counted = tally.count;
         }
         counts[haystack_index * counts_stride_entries] = counted;
-        total += counted;
     }
-    report->matches_emitted = total, report->matches_stored = total;
     return sz_success_k;
 }
 
 /** Every match through @p walks, which is every CPU tier's locating verb. */
-STRINGZILLA_INLINE sz_status_t sz_substrings_find_with_(sz_substrings_engine_t *engine,
+STRINGZILLA_INLINE sz_status_t sz_substrings_find_with_(sz_substrings_engine_t const *engine,
                                                         sz_substrings_walks_t const *walks,
                                                         sz_strings_view_t const *haystacks, sz_match_t *matches,
-                                                        sz_size_t matches_capacity, sz_size_t *matches_offsets) {
-    sz_substrings_report_t *const report = sz_substrings_report_(engine);
+                                                        sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                        sz_size_t *overflow, void *workspace,
+                                                        sz_size_t workspace_bytes) {
     sz_substrings_collector_t collector;
     sz_substrings_ring_t ring;
     sz_size_t haystack_index;
-    sz_substrings_ring_bind_(engine, &ring);
-    sz_substrings_report_clear_(report);
+    sz_status_t const checked = sz_substrings_workspace_check_(engine, workspace, workspace_bytes);
+    if (checked != sz_success_k) return checked;
+    if (!overflow) return sz_unexpected_dimensions_k;
+    sz_substrings_ring_bind_(engine, workspace, &ring);
+    *overflow = 0;
 
     collector.matches = matches, collector.capacity = matches_capacity;
     collector.count = 0, collector.haystack_index = 0;
@@ -2448,26 +2439,25 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_find_with_(sz_substrings_engine_t *
                              &sz_substrings_collect_report_, &collector);
     }
     matches_offsets[haystacks->count] = collector.count;
-    report->matches_emitted = collector.count;
-    report->matches_stored = sz_min_of_two(collector.count, matches_capacity);
-    report->shortfall = collector.count - report->matches_stored;
     return sz_success_k;
 }
 
 /** The rewrite through @p walks, which is every CPU tier's rewriting verb. */
-STRINGZILLA_INLINE sz_status_t sz_substrings_replace_with_(sz_substrings_engine_t *engine,
-                                                           sz_substrings_walks_t const *walks,
-                                                           sz_strings_view_t const *haystacks,
-                                                           sz_strings_view_t const *replacements, sz_ptr_t target,
-                                                           sz_size_t target_capacity, sz_size_t *offsets) {
-    sz_substrings_report_t *const report = sz_substrings_report_(engine);
+STRINGZILLA_INLINE sz_status_t sz_substrings_replace_with_(
+    sz_substrings_engine_t const *engine, sz_substrings_walks_t const *walks, sz_strings_view_t const *haystacks,
+    sz_strings_view_t const *replacements, sz_ptr_t target, sz_size_t target_capacity, sz_size_t *offsets,
+    sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes) {
     sz_substrings_ring_t ring;
     sz_size_t haystack_index, running = 0;
+    sz_status_t checked;
     // A substitution over matches that share bytes is not a function, so there is no cover to apply.
     if (engine->overlap_policy == sz_substrings_overlapping_k) return sz_status_unknown_k;
     if (replacements->count != engine->needles_count) return sz_unexpected_dimensions_k;
-    sz_substrings_ring_bind_(engine, &ring);
-    sz_substrings_report_clear_(report);
+    checked = sz_substrings_workspace_check_(engine, workspace, workspace_bytes);
+    if (checked != sz_success_k) return checked;
+    if (!overflow) return sz_unexpected_dimensions_k;
+    sz_substrings_ring_bind_(engine, workspace, &ring);
+    *overflow = 0;
 
     // One walk per haystack, splicing into the target at the offset the walk before it settled.
     // The rewrite reports the bytes it produces whether or not they fit, so a second sizing pass would
@@ -2483,8 +2473,6 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_replace_with_(sz_substrings_engine_
                                           room ? target + running : STRINGZILLA_NULL, room);
     }
     offsets[haystacks->count] = running;
-    report->target_length = running;
-    report->shortfall = running > target_capacity ? running - target_capacity : 0;
     return sz_success_k;
 }
 
@@ -2620,20 +2608,20 @@ STRINGZILLA_INLINE sz_f64_t sz_substrings_bm25_total_(sz_substrings_bm25_t const
 
 /** BM25 scores through @p walks, which is every CPU tier's scoring verb. */
 STRINGZILLA_INLINE sz_status_t sz_substrings_bm25_scores_with_(
-    sz_substrings_engine_t *engine, sz_substrings_walks_t const *walks, sz_strings_view_t const *haystacks,
+    sz_substrings_engine_t const *engine, sz_substrings_walks_t const *walks, sz_strings_view_t const *haystacks,
     sz_f32_t const *document_lengths, sz_substrings_bm25_t const *parameters, sz_f32_t const *needle_weights,
-    sz_f32_t *scores, sz_size_t scores_stride) {
+    sz_f32_t *scores, sz_size_t scores_stride, void *workspace, sz_size_t workspace_bytes) {
     sz_substrings_host_arena_t const arena = sz_substrings_host_arena_(
         engine->needles_count, engine->max_source_match_bytes, engine->overlap_policy);
     sz_size_t const needles_count = engine->needles_count;
-    sz_u32_t *const counters = (sz_u32_t *)((sz_u8_t *)engine->scratch + arena.bm25_counts);
+    sz_u32_t *const counters = (sz_u32_t *)((sz_u8_t *)workspace + arena.bm25_counts);
     sz_substrings_frequencies_t frequencies;
     sz_size_t haystack_index, needle_index, scores_stride_entries;
     sz_status_t checked = sz_substrings_bm25_check(parameters, needle_weights);
     if (checked == sz_success_k)
         checked = sz_substrings_stride_check_(scores_stride, sizeof(sz_f32_t), &scores_stride_entries);
+    if (checked == sz_success_k) checked = sz_substrings_workspace_check_(engine, workspace, workspace_bytes);
     if (checked != sz_success_k) return checked;
-    sz_substrings_report_clear_(sz_substrings_report_(engine));
     if (needles_count == 0) {
         for (haystack_index = 0; haystack_index != haystacks->count; ++haystack_index)
             scores[haystack_index * scores_stride_entries] = 0;
@@ -2669,56 +2657,68 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_serial(
                                           sz_cap_serial_k, allocator, stream);
 }
 
-STRINGZILLA_API sz_status_t sz_substrings_contains_serial(sz_substrings_engine_t *engine,
+STRINGZILLA_API sz_status_t sz_substrings_workspace_serial(sz_substrings_engine_t const *engine,
+                                                           sz_size_t haystacks_count, sz_size_t haystacks_bytes,
+                                                           sz_size_t *workspace_bytes, sz_stream_t stream) {
+    sz_unused_(haystacks_count), sz_unused_(haystacks_bytes);
+    return sz_substrings_workspace_cpu_(engine, sz_cap_serial_k, workspace_bytes, stream);
+}
+
+STRINGZILLA_API sz_status_t sz_substrings_contains_serial(sz_substrings_engine_t const *engine,
                                                           sz_strings_view_t const *haystacks, sz_u1x8_t *contained,
+                                                          void *workspace, sz_size_t workspace_bytes,
                                                           sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
     sz_substrings_walks_t const walks = sz_substrings_walks_serial_();
-    return sz_substrings_contains_with_(engine, &walks, haystacks, contained);
+    return sz_substrings_contains_with_(engine, &walks, haystacks, contained, workspace, workspace_bytes);
 }
 
-STRINGZILLA_API sz_status_t sz_substrings_counts_serial(sz_substrings_engine_t *engine,
+STRINGZILLA_API sz_status_t sz_substrings_counts_serial(sz_substrings_engine_t const *engine,
                                                         sz_strings_view_t const *haystacks, sz_size_t *counts,
-                                                        sz_size_t counts_stride, sz_stream_t stream) {
+                                                        sz_size_t counts_stride, sz_size_t *overflow, void *workspace,
+                                                        sz_size_t workspace_bytes, sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
     sz_substrings_walks_t const walks = sz_substrings_walks_serial_();
-    return sz_substrings_counts_with_(engine, &walks, haystacks, counts, counts_stride);
+    return sz_substrings_counts_with_(engine, &walks, haystacks, counts, counts_stride, overflow, workspace,
+                                      workspace_bytes);
 }
 
-STRINGZILLA_API sz_status_t sz_substrings_find_serial(sz_substrings_engine_t *engine,
+STRINGZILLA_API sz_status_t sz_substrings_find_serial(sz_substrings_engine_t const *engine,
                                                       sz_strings_view_t const *haystacks, sz_match_t *matches,
                                                       sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                      sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
                                                       sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
     sz_substrings_walks_t const walks = sz_substrings_walks_serial_();
-    return sz_substrings_find_with_(engine, &walks, haystacks, matches, matches_capacity, matches_offsets);
+    return sz_substrings_find_with_(engine, &walks, haystacks, matches, matches_capacity, matches_offsets, overflow,
+                                    workspace, workspace_bytes);
 }
 
-STRINGZILLA_API sz_status_t sz_substrings_replace_serial(sz_substrings_engine_t *engine,
+STRINGZILLA_API sz_status_t sz_substrings_replace_serial(sz_substrings_engine_t const *engine,
                                                          sz_strings_view_t const *haystacks,
                                                          sz_strings_view_t const *replacements, sz_ptr_t target,
                                                          sz_size_t target_capacity, sz_size_t *offsets,
-                                                         sz_stream_t stream) {
+                                                         sz_size_t *overflow, void *workspace,
+                                                         sz_size_t workspace_bytes, sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
     sz_substrings_walks_t const walks = sz_substrings_walks_serial_();
-    return sz_substrings_replace_with_(engine, &walks, haystacks, replacements, target, target_capacity, offsets);
+    return sz_substrings_replace_with_(engine, &walks, haystacks, replacements, target, target_capacity, offsets,
+                                       overflow, workspace, workspace_bytes);
 }
 
-STRINGZILLA_API sz_status_t sz_substrings_bm25_scores_serial(sz_substrings_engine_t *engine,
-                                                             sz_strings_view_t const *haystacks,
-                                                             sz_f32_t const *document_lengths,
-                                                             sz_substrings_bm25_t const *parameters,
-                                                             sz_f32_t const *needle_weights, sz_f32_t *scores,
-                                                             sz_size_t scores_stride, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_substrings_bm25_scores_serial(
+    sz_substrings_engine_t const *engine, sz_strings_view_t const *haystacks, sz_f32_t const *document_lengths,
+    sz_substrings_bm25_t const *parameters, sz_f32_t const *needle_weights, sz_f32_t *scores, sz_size_t scores_stride,
+    void *workspace, sz_size_t workspace_bytes, sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
     sz_substrings_walks_t const walks = sz_substrings_walks_serial_();
     return sz_substrings_bm25_scores_with_(engine, &walks, haystacks, document_lengths, parameters, needle_weights,
-                                           scores, scores_stride);
+                                           scores, scores_stride, workspace, workspace_bytes);
 }
 #endif // STRINGZILLA_FAMILY_SUBSTRINGS
 

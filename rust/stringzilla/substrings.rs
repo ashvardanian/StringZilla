@@ -30,8 +30,8 @@ pub enum CaseSensitivity {
 
 /// How matches that share bytes resolve: reported in full, or thinned to a leftmost run.
 ///
-/// The policy sizes the engine's arena, so it is fixed at construction rather than travelling per
-/// call, and one engine runs exactly one of the three.
+/// The policy sizes the round's workspace, so it is fixed at construction rather than travelling
+/// per call, and one engine runs exactly one of the three.
 ///
 /// Corresponds to `sz_substrings_overlap_policy_t` in the C API.
 #[repr(C)]
@@ -62,26 +62,6 @@ pub struct Match {
     pub byte_offset: usize,
     /// Haystack bytes the match spans, which folding can make differ from the needle's own length.
     pub byte_length: usize,
-}
-
-/// What a round found, which is how a capacity shortfall is reported rather than as an error.
-///
-/// The sizing walk always runs, so `matches_emitted` is the truth whatever the caller's
-/// output could hold, and a nonzero `shortfall` is the one signal that an output is
-/// incomplete rather than wrong.
-///
-/// Corresponds to `sz_substrings_report_t` in the C API.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct SubstringsReport {
-    /// Matches the sizing walk found, which is the truth whatever the output held.
-    pub matches_emitted: usize,
-    /// Matches written out, which is `matches_emitted` clipped at the capacity.
-    pub matches_stored: usize,
-    /// Bytes a rewrite needs, which is the truth whatever the target held.
-    pub target_length: usize,
-    /// Matches or bytes the round could not hold, zero when everything fit.
-    pub shortfall: usize,
 }
 
 /// BM25's continuous parameters.
@@ -127,10 +107,9 @@ impl Bm25Params {
 /// pass over a haystack rather than thousands.
 ///
 /// The fields mirror `sz_substrings_engine_t` one for one and only `needles_count`,
-/// `overlap_policy` and `report` are read from Rust, so the layout is load-bearing and the engine
-/// travels to C by pointer. Owning raw pointers makes it neither `Send` nor `Sync`, which is what
-/// the C contract wants: a compute verb writes the engine's round arena, so it mutates, and every
-/// verb below takes `&mut self` for that reason.
+/// `overlap_policy` and `capability` are read from Rust, so the layout is load-bearing and the
+/// engine travels to C by pointer. No round writes the engine, so every verb below takes `&self`,
+/// and threads may share it, each walking with a workspace of its own.
 ///
 /// # Examples
 ///
@@ -141,7 +120,7 @@ impl Bm25Params {
 /// };
 ///
 /// let cpu = Stream::default(Capabilities::enabled_cpu());
-/// let mut engine = SubstringsEngine::new(
+/// let engine = SubstringsEngine::new(
 ///     &["cat", "catalog"],
 ///     CaseSensitivity::Cased,
 ///     SubstringsOverlapPolicy::Overlapping,
@@ -153,10 +132,13 @@ impl Bm25Params {
 /// .unwrap();
 ///
 /// let documents = StringsView::from_slices(&["a catalog of cats", "nothing here"]);
+/// let mut workspace = vec![0u8; engine.workspace_bytes(documents.len(), 29, &cpu).unwrap()];
 /// let mut storage = [0usize; 2];
+/// let mut overflow = 0usize;
 /// let mut counts = VectorSpan::from_slice(&mut storage).unwrap();
-/// cpu.scope(|scope| engine.counts(scope, documents, &mut counts)).unwrap();
+/// cpu.scope(|scope| engine.counts(scope, documents, &mut counts, &mut overflow, &mut workspace)).unwrap();
 /// assert_eq!(storage, [3, 0]); // "catalog", the "cat" inside it, and the "cat" of "cats"
+/// assert_eq!(overflow, 0);
 /// ```
 #[repr(C)]
 #[allow(dead_code)] // Every member is the C side's to write; the layout is what Rust keeps.
@@ -186,14 +168,16 @@ pub struct SubstringsEngine {
     matches_budget: usize,
     chunk_budget: usize,
     haystacks_budget: usize,
-    report: *mut SubstringsReport,
     capability: Capabilities,
     allocator: sz_allocator_t,
     memory: *mut c_void,
     memory_bytes: usize,
-    scratch: *mut c_void,
-    scratch_bytes: usize,
 }
+
+// No round writes the engine, so threads may walk it at once, each with its own workspace, and its
+// block goes back to the allocator that built it from whichever thread drops it.
+unsafe impl Send for SubstringsEngine {}
+unsafe impl Sync for SubstringsEngine {}
 
 impl SubstringsEngine {
     /// Compiles `needles` into an automaton the matching verbs read, with the capabilities of
@@ -207,10 +191,11 @@ impl SubstringsEngine {
     ///
     /// The budgets are read by a device kernel alone, so a host engine takes
     /// [`SUBSTRINGS_MATCHES_BUDGET_AUTO`] and zero and walks straight into the caller's output.
-    /// `matches_budget` is what a device round may emit before every later kernel retires, and
-    /// `haystacks_budget` how many haystacks it may carry; the round's arena is sized for both
-    /// here, zero asking for a default, so no verb allocates, a round carrying more haystacks is
-    /// refused, and matches past the budget surface as the report's `shortfall`.
+    /// `matches_budget` is what a device round may emit before any cover and before every later
+    /// kernel retires, and `haystacks_budget` how many haystacks it may carry, zero asking for a
+    /// default; [`SubstringsEngine::workspace_bytes`] sizes the workspace for both, a round
+    /// carrying more haystacks is refused, and matches past the budget surface as a nonzero
+    /// `overflow`.
     pub fn new<Needle>(
         needles: &[Needle],
         case_sensitivity: CaseSensitivity,
@@ -247,17 +232,24 @@ impl SubstringsEngine {
         self.needles_count as usize
     }
 
-    /// The cover every round runs, fixed when the arena was sized.
+    /// The cover every round runs, fixed at construction.
     pub fn overlap_policy(&self) -> SubstringsOverlapPolicy {
         self.overlap_policy
     }
 
-    /// What the last round found, which is how a capacity shortfall surfaces instead of
-    /// as an error.
-    ///
-    /// A verb borrows the engine until its scope joins, so the record a device wrote is complete.
-    pub fn report(&self) -> SubstringsReport {
-        unsafe { *self.report }
+    /// Bytes of the workspace every verb below takes for up to `haystacks_count` haystacks of
+    /// `haystacks_bytes` bytes together, from those sizes alone, on the device of `stream`, which
+    /// is never joined. One size serves every verb, so one workspace runs any sequence of rounds.
+    pub fn workspace_bytes(
+        &self,
+        haystacks_count: usize,
+        haystacks_bytes: usize,
+        stream: &Stream,
+    ) -> Result<usize, Status> {
+        let mut bytes = 0;
+        unsafe { sz_substrings_workspace(self, haystacks_count, haystacks_bytes, &mut bytes, stream.as_raw()) }
+            .check()?;
+        Ok(bytes)
     }
 
     /// Queues on the stream of `scope` one bit per haystack, eight to a byte and lowest first, set
@@ -266,17 +258,33 @@ impl SubstringsEngine {
     /// `contained` holds `haystacks.len().div_ceil(8)` bytes, refused with
     /// [`Status::UnexpectedDimensions`] otherwise. A stream of another group than the engine's is
     /// refused with [`Status::DeviceCodeMismatch`], here and by every verb below.
+    ///
+    /// `workspace` holds at least [`SubstringsEngine::workspace_bytes`] for these haystacks, in
+    /// memory the engine's device reaches, like a `Vec` in a [`UnifiedAllocator`], and a shorter
+    /// one is refused with [`Status::UnexpectedDimensions`] before anything is queued, here and by
+    /// every verb below.
     pub fn contains<'scope>(
-        &'scope mut self,
+        &'scope self,
         scope: &'scope Scope<'scope, '_>,
         haystacks: StringsView<'scope>,
         contained: &'scope mut [u8],
+        workspace: &'scope mut [u8],
     ) -> Result<(), Status> {
         let stream = scope.stream_for(self.capability)?;
         if contained.len() != haystacks.len().div_ceil(8) {
             return Err(Status::UnexpectedDimensions);
         }
-        unsafe { sz_substrings_contains(self, &haystacks.view, contained.as_mut_ptr(), stream.as_raw()) }.check()
+        unsafe {
+            sz_substrings_contains(
+                self,
+                &haystacks.view,
+                contained.as_mut_ptr(),
+                workspace.as_mut_ptr().cast(),
+                workspace.len(),
+                stream.as_raw(),
+            )
+        }
+        .check()
     }
 
     /// Queues on the stream of `scope` the count of every needle's matches in every haystack, one
@@ -285,42 +293,75 @@ impl SubstringsEngine {
     /// `counts` holds one entry per haystack, refused with [`Status::UnexpectedDimensions`]
     /// otherwise, so a strided span writes one column of a `[haystacks, vocabularies]` feature
     /// matrix.
+    ///
+    /// Once the scope joins, `overflow` holds the matches a device round found past the engine's
+    /// `matches_budget`, before any cover, and zero when every match fit; a nonzero one leaves
+    /// `counts` undefined, here and in the offsets of [`SubstringsEngine::find`] and
+    /// [`SubstringsEngine::replace`]. A host round has no budget and always writes zero. On a
+    /// device it is memory the device reaches, like `workspace`.
     pub fn counts<'scope>(
-        &'scope mut self,
+        &'scope self,
         scope: &'scope Scope<'scope, '_>,
         haystacks: StringsView<'scope>,
         counts: &'scope mut VectorSpan<'_, usize>,
+        overflow: &'scope mut usize,
+        workspace: &'scope mut [u8],
     ) -> Result<(), Status> {
         let stream = scope.stream_for(self.capability)?;
         if counts.dims() != haystacks.len() {
             return Err(Status::UnexpectedDimensions);
         }
-        let stride = counts.stride_bytes() as usize;
-        unsafe { sz_substrings_counts(self, &haystacks.view, counts.as_mut_ptr(), stride, stream.as_raw()) }.check()
+        unsafe {
+            sz_substrings_counts(
+                self,
+                &haystacks.view,
+                counts.as_mut_ptr(),
+                counts.stride_bytes() as usize,
+                overflow,
+                workspace.as_mut_ptr().cast(),
+                workspace.len(),
+                stream.as_raw(),
+            )
+        }
+        .check()
     }
 
     /// Queues on the stream of `scope` a report of every match of every needle in every haystack,
     /// ascending by haystack.
     ///
-    /// `matches_offsets` holds one boundary per haystack plus a final total, and is filled whether
-    /// or not the matches fit, which is what sizes the next call. A capacity too small is not an
-    /// error: [`SubstringsEngine::report`] names the true total and what did not fit, so a sizing
-    /// call with an empty `matches` followed by one filling call needs no walk in between.
+    /// `matches_offsets` holds one boundary per haystack plus a final total after the cover, filled
+    /// whether or not the matches fit, which is what sizes the next call, and undefined when
+    /// `overflow` is not zero, as [`SubstringsEngine::counts`] writes it. A capacity too small is
+    /// not an error: the first `matches.len()` matches are written, so a sizing call with an empty
+    /// `matches` followed by one filling call needs no walk in between.
     pub fn find<'scope>(
-        &'scope mut self,
+        &'scope self,
         scope: &'scope Scope<'scope, '_>,
         haystacks: StringsView<'scope>,
         matches: &'scope mut [Match],
         matches_offsets: &'scope mut [usize],
+        overflow: &'scope mut usize,
+        workspace: &'scope mut [u8],
     ) -> Result<(), Status> {
         let stream = scope.stream_for(self.capability)?;
         if matches_offsets.len() < haystacks.len() + 1 {
             return Err(Status::UnexpectedDimensions);
         }
         let capacity = matches.len();
-        let output = optional_mut_ptr(matches);
-        let offsets = matches_offsets.as_mut_ptr();
-        unsafe { sz_substrings_find(self, &haystacks.view, output, capacity, offsets, stream.as_raw()) }.check()
+        unsafe {
+            sz_substrings_find(
+                self,
+                &haystacks.view,
+                optional_mut_ptr(matches),
+                capacity,
+                matches_offsets.as_mut_ptr(),
+                overflow,
+                workspace.as_mut_ptr().cast(),
+                workspace.len(),
+                stream.as_raw(),
+            )
+        }
+        .check()
     }
 
     /// Queues on the stream of `scope` a rewrite of every haystack into one `target` buffer,
@@ -329,18 +370,22 @@ impl SubstringsEngine {
     /// `replacements` is indexed by needle and an empty one deletes the match, so it holds exactly
     /// [`SubstringsEngine::needles_count`] entries. `offsets` holds one boundary per haystack plus
     /// a final total and is filled whether or not `target` held the result, which is what sizes the
-    /// next call; a `target` too small leaves its contents unspecified rather than failing, and
-    /// [`SubstringsEngine::report`] names the bytes the rewrite needed.
+    /// next call; a `target` too small receives the rewrite's first `target.len()` bytes rather
+    /// than failing. `offsets` is undefined when `overflow` is not zero, as
+    /// [`SubstringsEngine::counts`] writes it.
     ///
     /// The engine's policy must be a cover, since a substitution over matches that share bytes is
     /// not a function.
+    #[allow(clippy::too_many_arguments)] // One argument per buffer the C verb reads or writes.
     pub fn replace<'scope>(
-        &'scope mut self,
+        &'scope self,
         scope: &'scope Scope<'scope, '_>,
         haystacks: StringsView<'scope>,
         replacements: StringsView<'scope>,
         target: &'scope mut [u8],
         offsets: &'scope mut [usize],
+        overflow: &'scope mut usize,
+        workspace: &'scope mut [u8],
     ) -> Result<(), Status> {
         let stream = scope.stream_for(self.capability)?;
         if replacements.len() != self.needles_count() || offsets.len() < haystacks.len() + 1 {
@@ -356,6 +401,9 @@ impl SubstringsEngine {
                 output,
                 capacity,
                 offsets.as_mut_ptr(),
+                overflow,
+                workspace.as_mut_ptr().cast(),
+                workspace.len(),
                 stream.as_raw(),
             )
         }
@@ -373,14 +421,16 @@ impl SubstringsEngine {
     ///
     /// `scores` holds one entry per haystack, on the same convention as
     /// [`SubstringsEngine::counts`].
+    #[allow(clippy::too_many_arguments)] // One argument per buffer the C verb reads or writes.
     pub fn bm25_scores<'scope>(
-        &'scope mut self,
+        &'scope self,
         scope: &'scope Scope<'scope, '_>,
         haystacks: StringsView<'scope>,
         document_lengths: Option<&'scope [f32]>,
         parameters: &'scope Bm25Params,
         needle_weights: &'scope [f32],
         scores: &'scope mut VectorSpan<'_, f32>,
+        workspace: &'scope mut [u8],
     ) -> Result<(), Status> {
         if needle_weights.len() < self.needles_count() {
             return Err(Status::UnexpectedDimensions);
@@ -403,6 +453,8 @@ impl SubstringsEngine {
                 needle_weights.as_ptr(),
                 scores.as_mut_ptr(),
                 scores.stride_bytes() as usize,
+                workspace.as_mut_ptr().cast(),
+                workspace.len(),
                 stream.as_raw(),
             )
         }
@@ -430,7 +482,7 @@ mod tests {
     #[test]
     fn counts_fill_a_strided_column() {
         let cpu = Stream::default(Capabilities::enabled_cpu());
-        let mut engine = SubstringsEngine::new(
+        let engine = SubstringsEngine::new(
             &["cat"],
             CaseSensitivity::Cased,
             SubstringsOverlapPolicy::Overlapping,
@@ -441,11 +493,54 @@ mod tests {
         )
         .unwrap();
         let haystacks = StringsView::from_slices(&["cat cat", "dog", "cat"]);
+        let mut workspace = vec![0u8; engine.workspace_bytes(haystacks.len(), 13, &cpu).unwrap()];
+        let mut overflow = usize::MAX;
         let mut storage = [usize::MAX; 5];
         let mut counts = VectorSpan::from_slice_strided(&mut storage, 3, 2 * size_of::<usize>() as isize).unwrap();
-        cpu.scope(|scope| engine.counts(scope, haystacks, &mut counts)).unwrap();
+        cpu.scope(|scope| engine.counts(scope, haystacks, &mut counts, &mut overflow, &mut workspace)).unwrap();
         assert_eq!(storage, [2, usize::MAX, 0, usize::MAX, 1]);
+        assert_eq!(overflow, 0);
         let mut counts = VectorSpan::from_slice(&mut storage[..2]).unwrap();
-        assert_eq!(cpu.scope(|scope| engine.counts(scope, haystacks, &mut counts)), Err(Status::UnexpectedDimensions));
+        assert_eq!(
+            cpu.scope(|scope| engine.counts(scope, haystacks, &mut counts, &mut overflow, &mut workspace)),
+            Err(Status::UnexpectedDimensions)
+        );
+    }
+
+    /// A target shorter than the rewrite receives its leading bytes, while the offsets still name
+    /// the whole, and a workspace shorter than the sizing verb's answer is refused.
+    #[test]
+    fn replace_writes_the_fitting_prefix() {
+        let cpu = Stream::default(Capabilities::enabled_cpu());
+        let engine = SubstringsEngine::new(
+            &["cat"],
+            CaseSensitivity::Cased,
+            SubstringsOverlapPolicy::LeftmostLongest,
+            SUBSTRINGS_HOT_STATES_AUTO,
+            SUBSTRINGS_MATCHES_BUDGET_AUTO,
+            0,
+            &cpu,
+        )
+        .unwrap();
+        let haystacks = StringsView::from_slices(&["a cat", "cat!"]);
+        let replacements = StringsView::from_slices(&["tiger"]);
+        let bytes = engine.workspace_bytes(haystacks.len(), 9, &cpu).unwrap();
+        let mut workspace = vec![0u8; bytes];
+        let mut overflow = usize::MAX;
+        let mut offsets = [0usize; 3];
+        let mut target = [0u8; 9];
+        cpu.scope(|scope| {
+            engine.replace(scope, haystacks, replacements, &mut target, &mut offsets, &mut overflow, &mut workspace)
+        })
+        .unwrap();
+        assert_eq!((offsets, overflow), ([0, 7, 13], 0));
+        assert_eq!(&target, b"a tigerti");
+        let mut short = vec![0u8; bytes - 1];
+        assert_eq!(
+            cpu.scope(|scope| {
+                engine.replace(scope, haystacks, replacements, &mut target, &mut offsets, &mut overflow, &mut short)
+            }),
+            Err(Status::UnexpectedDimensions)
+        );
     }
 }

@@ -3049,7 +3049,8 @@ class SubstringsEngine:
       case_sensitivity (str, optional): 'cased' matches bytes, 'uncased' folds both sides.
       overlap_policy (str, optional): 'overlapping', 'leftmost-longest', or 'leftmost-first'.
       hot_states (int, optional): States kept in the dense hot rows; None sizes them automatically.
-      matches_budget (int, optional): Matches one round may emit, read by a device tier only.
+      matches_budget (int, optional): Matches one round may emit before any cover, read by a
+        device tier only, which raises or reports in `overflow` the matches past it.
       haystacks_budget (int, optional): Haystacks one round may carry, read by a device tier only.
       capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
         defaulting to capabilities_enabled_cpu().
@@ -3076,23 +3077,34 @@ class SubstringsEngine:
         capabilities: Capability | None = None,
         stream: int | None = None,
     ) -> None: ...
-    @property
-    def report(self) -> dict[str, int]:
-        """What the last round found, as a dict of four counts.
+    def workspace_bytes(
+        self,
+        haystacks_count: int,
+        haystacks_bytes: int = 0,
+        /,
+        *,
+        stream: int | None = None,
+    ) -> int:
+        """workspace_bytes(haystacks_count, haystacks_bytes=0, *, stream=None) -> int
 
-        `matches_emitted` is the truth whatever the outputs could hold, `matches_stored` what was
-        written, `target_length` what a rewrite needs, and `shortfall` what did not fit. On a device
-        engine these are written by the device, so join the stream before reading them.
+        Bytes of the `workspace=` that every verb takes for up to that many haystacks of that many
+        bytes together, from those sizes alone. One size serves every verb, and no call joins.
 
         Example:
           >>> engine = sz.SubstringsEngine(sz.Strings(['he', 'she']))
-          >>> out = memoryview(bytearray(8)).cast('Q')
-          >>> engine.counts(sz.Strings(['hershey']), out)
-          >>> engine.report['matches_emitted']
-          3
+          >>> engine.workspace_bytes(2, 9) > 0
+          True
         """
-    def contains(self, haystacks: Strings, /, out: _Buffer, *, stream: int | None = None) -> None:
-        """contains(haystacks, out, *, stream=None) -> None
+    def contains(
+        self,
+        haystacks: Strings,
+        /,
+        out: _Buffer,
+        *,
+        stream: int | None = None,
+        workspace: _Buffer | None = None,
+    ) -> None:
+        """contains(haystacks, out, *, stream=None, workspace=None) -> None
 
         Mark which haystacks hold a needle, one bit per haystack, eight to a byte, the lowest first.
 
@@ -3100,6 +3112,10 @@ class SubstringsEngine:
           haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.
           out (buffer): Writable 1-D buffer of (len(haystacks) + 7) // 8 bytes.
           stream (int, optional): A stream of the engine's device as an integer, or None.
+          workspace (buffer, optional): Writable contiguous scratch of at least `workspace_bytes`
+            for these haystacks, device-reachable on a device, untouched until the call is done.
+            With it a device call enqueues and returns without allocating; without it every call
+            allocates its own, and a device call returns only once the device is done with it.
         Example:
           >>> engine = sz.SubstringsEngine(sz.Strings(['he', 'she']))
           >>> out = bytearray(1)
@@ -3107,8 +3123,17 @@ class SubstringsEngine:
           >>> out[0]
           5
         """
-    def counts(self, haystacks: Strings, /, out: _Buffer, *, stream: int | None = None) -> None:
-        """counts(haystacks, out, *, stream=None) -> None
+    def counts(
+        self,
+        haystacks: Strings,
+        /,
+        out: _Buffer,
+        *,
+        stream: int | None = None,
+        workspace: _Buffer | None = None,
+        overflow: _Buffer | None = None,
+    ) -> None:
+        """counts(haystacks, out, *, stream=None, workspace=None, overflow=None) -> None
 
         Count the matches of every needle in every haystack, into `out`.
 
@@ -3116,12 +3141,21 @@ class SubstringsEngine:
           haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.
           out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per haystack.
           stream (int, optional): A stream of the engine's device as an integer, or None.
-            A device engine enqueues there and returns, so `out` must be device-reachable
-            and read only after the caller joins the stream; a host engine raises BufferError.
+            A device engine enqueues there, so `out` must be device-reachable; a host engine
+            raises BufferError.
+          workspace (buffer, optional): Writable contiguous scratch of at least `workspace_bytes`
+            for these haystacks, device-reachable on a device, untouched until the call is done.
+            With it a device call enqueues and returns without allocating; without it every call
+            allocates its own, and a device call returns only once the device is done with it.
+          overflow (buffer, optional): Writable 1-D buffer of one pointer-width unsigned integer,
+            device-reachable on a device, receiving the matches a device round found past the
+            engine's matches_budget, zero when all fit, which leave the outputs undefined. Without
+            it such a round raises RuntimeError, and a device call given a `workspace` needs it.
         Example:
           >>> engine = sz.SubstringsEngine(sz.Strings(['he', 'she']))
           >>> out = memoryview(bytearray(8)).cast('Q')
-          >>> engine.counts(sz.Strings(['hershey']), out)
+          >>> workspace = bytearray(engine.workspace_bytes(1, 7))
+          >>> engine.counts(sz.Strings(['hershey']), out, workspace=workspace)
           >>> out[0]
           3
         """
@@ -3133,13 +3167,15 @@ class SubstringsEngine:
         offsets: _Buffer,
         *,
         stream: int | None = None,
+        workspace: _Buffer | None = None,
+        overflow: _Buffer | None = None,
     ) -> None:
-        """find(haystacks, matches, offsets, *, stream=None) -> None
+        """find(haystacks, matches, offsets, *, stream=None, workspace=None, overflow=None) -> None
 
         Locate every match, writing one row per match and one boundary per haystack.
 
-        A capacity too small is not an error: `offsets` and `report` are filled either way, which is
-        what sizes the next call.
+        A capacity too small is not an error: the leading matches are written and `offsets` is filled
+        either way, which is what sizes the next call.
 
         Args:
           haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.
@@ -3147,10 +3183,18 @@ class SubstringsEngine:
             integers, shaped `(capacity, 4)` - haystack index, needle index, byte offset, byte length.
             None makes the call a pure size query.
           offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding
-            len(haystacks) + 1 boundaries into `matches`, the last being the total.
+            len(haystacks) + 1 boundaries into `matches`, the last being the total after the cover.
           stream (int, optional): A stream of the engine's device as an integer, or None.
-            A device engine enqueues there and returns, so both buffers must be device-reachable
-            and read only after the caller joins the stream; a host engine raises BufferError.
+            A device engine enqueues there, so both buffers must be device-reachable; a host engine
+            raises BufferError.
+          workspace (buffer, optional): Writable contiguous scratch of at least `workspace_bytes`
+            for these haystacks, device-reachable on a device, untouched until the call is done.
+            With it a device call enqueues and returns without allocating; without it every call
+            allocates its own, and a device call returns only once the device is done with it.
+          overflow (buffer, optional): Writable 1-D buffer of one pointer-width unsigned integer,
+            device-reachable on a device, receiving the matches a device round found past the
+            engine's matches_budget, zero when all fit, which leave the outputs undefined. Without
+            it such a round raises RuntimeError, and a device call given a `workspace` needs it.
         Example:
           >>> engine = sz.SubstringsEngine(sz.Strings(['he', 'she']))
           >>> matches = memoryview(bytearray(3 * 4 * 8)).cast('Q', (3, 4))
@@ -3168,13 +3212,16 @@ class SubstringsEngine:
         offsets: _Buffer,
         *,
         stream: int | None = None,
+        workspace: _Buffer | None = None,
+        overflow: _Buffer | None = None,
     ) -> None:
-        """replace(haystacks, replacements, target, offsets, *, stream=None) -> None
+        """replace(haystacks, replacements, target, offsets, *, stream=None, workspace=None, overflow=None)
 
         Rewrite every haystack into one target buffer, one replacement per needle.
 
         Needs a leftmost policy, since a substitution over matches that share bytes is not a function.
-        A target too small is not an error: `offsets` and `report` are filled either way.
+        A target too small is not an error: it receives the rewrite's leading bytes, and `offsets` is
+        filled either way, which is what sizes the next call.
 
         Args:
           haystacks (Strings): Texts to rewrite, from `Strings.copy` on a GPU.
@@ -3184,8 +3231,16 @@ class SubstringsEngine:
           offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding
             len(haystacks) + 1 rewritten boundaries, the last being the total.
           stream (int, optional): A stream of the engine's device as an integer, or None.
-            A device engine enqueues there and returns, so both buffers must be device-reachable
-            and read only after the caller joins the stream; a host engine raises BufferError.
+            A device engine enqueues there, so both buffers must be device-reachable; a host engine
+            raises BufferError.
+          workspace (buffer, optional): Writable contiguous scratch of at least `workspace_bytes`
+            for these haystacks, device-reachable on a device, untouched until the call is done.
+            With it a device call enqueues and returns without allocating; without it every call
+            allocates its own, and a device call returns only once the device is done with it.
+          overflow (buffer, optional): Writable 1-D buffer of one pointer-width unsigned integer,
+            device-reachable on a device, receiving the matches a device round found past the
+            engine's matches_budget, zero when all fit, which leave the outputs undefined. Without
+            it such a round raises RuntimeError, and a device call given a `workspace` needs it.
         Example:
           >>> engine = sz.SubstringsEngine(sz.Strings(['he', 'she']), overlap_policy='leftmost-longest')
           >>> target = memoryview(bytearray(16))
@@ -3206,10 +3261,11 @@ class SubstringsEngine:
         length_normalization: float = 0.75,
         average_document_length: float = 0.0,
         stream: int | None = None,
+        workspace: _Buffer | None = None,
     ) -> None:
         """bm25_scores(haystacks, needle_weights, out, *, document_lengths=None,
                     term_frequency_saturation=1.2, length_normalization=0.75,
-                    average_document_length=0.0, stream=None) -> None
+                    average_document_length=0.0, stream=None, workspace=None) -> None
 
         Score every haystack against the vocabulary, which is the query, into `out`.
 
@@ -3226,8 +3282,12 @@ class SubstringsEngine:
           average_document_length (float, optional): Corpus-wide mean of the lengths above; required
             whenever length_normalization is positive.
           stream (int, optional): A stream of the engine's device as an integer, or None.
-            A device engine enqueues there and returns, so `out` must be device-reachable
-            and read only after the caller joins the stream; a host engine raises BufferError.
+            A device engine enqueues there, so `out` must be device-reachable; a host engine
+            raises BufferError.
+          workspace (buffer, optional): Writable contiguous scratch of at least `workspace_bytes`
+            for these haystacks, device-reachable on a device, untouched until the call is done.
+            With it a device call enqueues and returns without allocating; without it every call
+            allocates its own, and a device call returns only once the device is done with it.
         Example:
           >>> engine = sz.SubstringsEngine(sz.Strings(['cat', 'dog']))
           >>> weights = memoryview(bytearray(2 * 4)).cast('f')

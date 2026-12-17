@@ -10,11 +10,11 @@
  *  @sa include/stringzilla/substrings/simt.cuh, the CUDA sibling
  *
  *  The verbs keep the CUDA tier's shape, with an @c id<MTLCommandQueue> as the stream. Every block
- *  the kernels read must come from @c sz_allocator_init_unified_metal on that stream's device, and
- *  haystacks and replacements must be tapes, as @ref sz_strings_to_tape_best writes them with that
- *  allocator, since the kernels read the tapes themselves. A round's dispatches run in order
- *  inside one command buffer, so each sees what the one before it wrote, and nothing is read back
- *  until the caller synchronizes.
+ *  the kernels read, the caller's workspace and overflow word included, must come from the
+ *  @c sz_allocator_init_unified_metal of that stream's device, and the haystacks and replacements
+ *  must be tapes, as @ref sz_strings_to_tape_best writes them with that allocator, since the
+ *  kernels read the tapes themselves. A round's dispatches run in order inside one command buffer,
+ *  so each sees what the one before it wrote, and nothing is read back until the caller joins it.
  */
 #ifndef STRINGZILLA_SUBSTRINGS_METAL_H_
 #define STRINGZILLA_SUBSTRINGS_METAL_H_
@@ -94,6 +94,7 @@ enum {
     sz_substrings_scores_buffer_metal_k,
     sz_substrings_haystacks_offsets_buffer_metal_k,
     sz_substrings_replacements_offsets_buffer_metal_k,
+    sz_substrings_overflow_buffer_metal_k,
     sz_substrings_buffers_metal_k,
 };
 
@@ -113,17 +114,24 @@ typedef struct sz_substrings_spill_metal_t {
 
 /** Every kernel of <tt>metal.metal</tt>, built at init so no round compiles one. */
 static char const *const sz_substrings_kernels_metal_[] = {
-    "sz_substrings_clear_metal_kernel_",        "sz_substrings_scan_reduce_metal_kernel_",
-    "sz_substrings_scan_carry_metal_kernel_",   "sz_substrings_scan_apply_metal_kernel_",
-    "sz_substrings_chunk_bytes_metal_kernel_",  "sz_substrings_chunk_counts_metal_kernel_",
-    "sz_substrings_walk_metal_kernel_",         "sz_substrings_sized_metal_kernel_",
-    "sz_substrings_gather_metal_kernel_",       "sz_substrings_link_metal_kernel_",
-    "sz_substrings_double_metal_kernel_",       "sz_substrings_compact_metal_kernel_",
-    "sz_substrings_covered_metal_kernel_",      "sz_substrings_haystack_offsets_metal_kernel_",
-    "sz_substrings_counts_metal_kernel_",       "sz_substrings_store_matches_metal_kernel_",
-    "sz_substrings_stored_metal_kernel_",       "sz_substrings_rewrite_offsets_metal_kernel_",
-    "sz_substrings_rewrite_copy_metal_kernel_", "sz_substrings_target_metal_kernel_",
-    "sz_substrings_bm25_metal_kernel_",         "sz_substrings_contains_metal_kernel_",
+    "sz_substrings_clear_metal_kernel_",
+    "sz_substrings_scan_reduce_metal_kernel_",
+    "sz_substrings_scan_carry_metal_kernel_",
+    "sz_substrings_scan_apply_metal_kernel_",
+    "sz_substrings_chunk_bytes_metal_kernel_",
+    "sz_substrings_chunk_counts_metal_kernel_",
+    "sz_substrings_walk_metal_kernel_",
+    "sz_substrings_gather_metal_kernel_",
+    "sz_substrings_link_metal_kernel_",
+    "sz_substrings_double_metal_kernel_",
+    "sz_substrings_compact_metal_kernel_",
+    "sz_substrings_haystack_offsets_metal_kernel_",
+    "sz_substrings_counts_metal_kernel_",
+    "sz_substrings_store_matches_metal_kernel_",
+    "sz_substrings_rewrite_offsets_metal_kernel_",
+    "sz_substrings_rewrite_copy_metal_kernel_",
+    "sz_substrings_bm25_metal_kernel_",
+    "sz_substrings_contains_metal_kernel_",
 };
 
 /** The launch record, laid out as the kernels' record of the same name. */
@@ -131,22 +139,23 @@ typedef struct {
     sz_u64_t engine_host, scratch_host;
     sz_u64_t hot_rows, byte_to_class, base, check, fail, accepts_words, outputs, outputs_counts, outputs_offsets;
     sz_u64_t hot_count, classes_count, root, needles_count, max_source_match_bytes, overlap_policy, case_sensitivity;
-    sz_u64_t report, chunk_bytes, spilled, chunk_offsets, chunk_slots, tile_sums, kept, spills;
+    sz_u64_t found, exhausted, chunk_bytes, spilled, chunk_offsets, chunk_slots, tile_sums, kept, spills;
     sz_u64_t emitted, reported, keep_offsets, gap_offsets, jumps, doubled, overflow_rows;
     sz_u64_t slots_count, chunk_budget, chunk_floor, matches_budget, emitting;
     sz_u64_t haystacks_count, haystacks_layout, replacements_layout, counts_stride, matches_capacity, target_ceiling;
     sz_u64_t document_lengths, scores_stride, tally_hashed;
     sz_f32_t saturation, normalization, average_length, unused;
-    sz_u64_t pass, scan_count, scan_elements_per_tile, scan_tiles, clear_words;
+    sz_u64_t pass, scan_count, scan_elements_per_tile, scan_tiles, scan_publishes, clear_words;
 } sz_substrings_arguments_metal_t;
 
-/** Byte offsets of the round block every round runs out of, as the CUDA tier lays it out. */
+/** Byte offsets of the workspace every round runs out of, as the CUDA tier lays it out. */
 typedef struct sz_substrings_arena_metal_t {
-    sz_size_t report, chunk_bytes, spilled, chunk_offsets, haystack_offsets, chunk_slots, tile_sums, kept, spills;
+    sz_size_t found, exhausted, chunk_bytes, spilled, chunk_offsets, haystack_offsets, chunk_slots, tile_sums, kept,
+        spills;
     sz_size_t emitted, reported, keep_offsets, gap_offsets, jumps, doubled, overflow_rows, slots_count, total;
 } sz_substrings_arena_metal_t;
 
-/** Lays the round block out for one round over @p haystacks_count texts. */
+/** Lays the workspace out for one round over @p haystacks_count texts. */
 STRINGZILLA_INLINE sz_substrings_arena_metal_t sz_substrings_arena_metal_(sz_substrings_engine_t const *engine,
                                                                           sz_size_t haystacks_count) {
     sz_size_t const boundaries = haystacks_count + 1, matches = engine->matches_budget;
@@ -161,8 +170,9 @@ STRINGZILLA_INLINE sz_substrings_arena_metal_t sz_substrings_arena_metal_(sz_sub
     arena.slots_count = engine->chunk_budget + haystacks_count + 1;
     sz_size_t const kept_bytes =
         ((sz_substrings_kept_matches_metal_k * 3 * arena.slots_count * sizeof(sz_u32_t)) + 7u) & ~(sz_size_t)7u;
-    arena.report = 0;
-    arena.chunk_bytes = arena.report + sizeof(sz_substrings_report_t);
+    arena.found = 0;
+    arena.exhausted = arena.found + sizeof(sz_size_t);
+    arena.chunk_bytes = arena.exhausted + sizeof(sz_size_t);
     arena.spilled = arena.chunk_bytes + sizeof(sz_size_t);
     arena.chunk_offsets = arena.spilled + sizeof(sz_size_t);
     arena.haystack_offsets = arena.chunk_offsets + boundaries * sizeof(sz_size_t);
@@ -200,15 +210,6 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_encode_metal_(sz_metal_call_t *call
                             sizeof(*arguments), groups, threads);
 }
 
-/** Encodes a single-thread kernel, the shape every report publication takes. */
-STRINGZILLA_INLINE sz_status_t sz_substrings_encode_one_metal_(sz_metal_call_t *call, sz_metal_bound_t const *buffers,
-                                                               char const *name,
-                                                               sz_substrings_arguments_metal_t const *arguments) {
-    sz_metal_size_t const one = {1, 1, 1};
-    return sz_metal_encode_(call, sz_substrings_source_metal_, name, buffers, sz_substrings_buffers_metal_k, arguments,
-                            sizeof(*arguments), one, one);
-}
-
 /** Zeroes @p bytes, a whole number of words, from @p begin. */
 STRINGZILLA_INLINE sz_status_t sz_substrings_clear_metal_(sz_metal_call_t *call, sz_metal_bound_t *buffers,
                                                           sz_substrings_arguments_metal_t *arguments, void const *begin,
@@ -221,10 +222,11 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_clear_metal_(sz_metal_call_t *call,
 }
 
 /** Turns @p count entries at @p values into their own exclusive prefix sum, in three dispatches:
- *  each tile reduced, the tile totals carried on one threadgroup, each tile's base added back. */
+ *  each tile reduced, the tile totals carried on one threadgroup, each tile's base added back.
+ *  Given @p publishes, the carry also publishes the total as the sizing walk's found matches. */
 STRINGZILLA_INLINE sz_status_t sz_substrings_scan_metal_(sz_metal_call_t *call, sz_metal_bound_t *buffers,
                                                          sz_substrings_arguments_metal_t *arguments, void const *values,
-                                                         sz_size_t count) {
+                                                         sz_size_t count, sz_bool_t publishes) {
     sz_size_t const tiles = sz_min_of_two(sz_size_divide_round_up(count, sz_substrings_threads_per_group_metal_k),
                                           (sz_size_t)sz_substrings_gpu_scan_tiles_max_k);
     sz_metal_size_t const tile_groups = {tiles, 1, 1}, one = {1, 1, 1};
@@ -233,7 +235,7 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_scan_metal_(sz_metal_call_t *call, 
     if (!sz_metal_resolve_call_(call, values, count * sizeof(sz_size_t),
                                 buffers + sz_substrings_scanned_buffer_metal_k))
         return sz_device_memory_mismatch_k;
-    arguments->scan_count = count, arguments->scan_tiles = tiles;
+    arguments->scan_count = count, arguments->scan_tiles = tiles, arguments->scan_publishes = publishes;
     arguments->scan_elements_per_tile = sz_size_divide_round_up(count, tiles);
     status = sz_substrings_encode_metal_(call, buffers, "sz_substrings_scan_reduce_metal_kernel_", arguments,
                                          tile_groups);
@@ -246,15 +248,29 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_scan_metal_(sz_metal_call_t *call, 
 }
 #endif // STRINGZILLA_FAMILY_SUBSTRINGS
 
-/** Binds what every verb reads, the engine's two blocks and the haystacks' tape, the first thing
- *  every verb checks. */
+/** Bytes of the workspace a round over @p haystacks_count texts takes, refusing more haystacks
+ *  than the engine's budget. */
+STRINGZILLA_INLINE sz_status_t sz_substrings_workspace_metal_(sz_substrings_engine_t const *engine,
+                                                              sz_size_t haystacks_count, sz_size_t *workspace_bytes) {
+    if (haystacks_count > engine->haystacks_budget) return sz_unexpected_dimensions_k;
+    *workspace_bytes = sz_substrings_arena_metal_(engine, haystacks_count).total;
+    return sz_success_k;
+}
+
+/** Binds what every verb reads, the engine's block, the caller's @p workspace and the haystacks'
+ *  tape, refusing a workspace too short for them, the first thing every verb checks. */
 STRINGZILLA_INLINE sz_status_t sz_substrings_resident_metal_(sz_substrings_engine_t const *engine,
                                                              sz_metal_call_t *call, sz_strings_view_t const *haystacks,
+                                                             void *workspace, sz_size_t workspace_bytes,
                                                              sz_metal_bound_t *buffers) {
+    sz_size_t required_bytes;
+    sz_status_t const status = sz_substrings_workspace_metal_(engine, haystacks->count, &required_bytes);
+    if (status != sz_success_k) return status;
+    if (!workspace || (sz_size_t)workspace % sizeof(sz_size_t) || workspace_bytes < required_bytes)
+        return sz_unexpected_dimensions_k;
     if (!sz_metal_resolve_call_(call, engine->memory, engine->memory_bytes,
                                 buffers + sz_substrings_memory_buffer_metal_k) ||
-        !sz_metal_resolve_call_(call, engine->scratch, engine->scratch_bytes,
-                                buffers + sz_substrings_scratch_buffer_metal_k))
+        !sz_metal_resolve_call_(call, workspace, workspace_bytes, buffers + sz_substrings_scratch_buffer_metal_k))
         return sz_device_memory_mismatch_k;
     return sz_metal_tape_call_(call, haystacks, buffers + sz_substrings_haystacks_buffer_metal_k,
                                buffers + sz_substrings_haystacks_offsets_buffer_metal_k);
@@ -263,10 +279,10 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_resident_metal_(sz_substrings_engin
 /** Zeroes @p arguments and fills what every dispatch of a round reads: the blocks' host addresses
  *  and the automaton. */
 STRINGZILLA_INLINE void sz_substrings_arguments_metal_(sz_substrings_engine_t const *engine,
-                                                       sz_strings_view_t const *haystacks,
+                                                       sz_strings_view_t const *haystacks, void *workspace,
                                                        sz_substrings_arguments_metal_t *arguments) {
     memset(arguments, 0, sizeof(*arguments));
-    arguments->engine_host = (sz_u64_t)engine->memory, arguments->scratch_host = (sz_u64_t)engine->scratch;
+    arguments->engine_host = (sz_u64_t)engine->memory, arguments->scratch_host = (sz_u64_t)workspace;
     arguments->hot_rows = (sz_u64_t)engine->hot_rows, arguments->byte_to_class = (sz_u64_t)engine->byte_to_class;
     arguments->base = (sz_u64_t)engine->base, arguments->check = (sz_u64_t)engine->check;
     arguments->fail = (sz_u64_t)engine->fail, arguments->accepts_words = (sz_u64_t)engine->accepts_words;
@@ -289,26 +305,28 @@ STRINGZILLA_INLINE void sz_substrings_arguments_metal_(sz_substrings_engine_t co
  *  @param[in] emitting Whether the caller reads the matches, since an overlapping count answers
  *      from the boundaries its sizing walk already scanned. A cover always emits.
  *  @param[out] haystack_offsets Where the per-haystack boundaries land, or @c STRINGZILLA_NULL to
- *      leave them in the round block.
+ *      leave them in the workspace.
+ *
+ *  The caller binds the overflow slot of @p buffers, where the chunk slots' scan publishes.
  */
 STRINGZILLA_INLINE sz_status_t sz_substrings_walk_metal_(sz_substrings_engine_t const *engine, sz_metal_call_t *call,
                                                          sz_metal_bound_t *buffers, sz_strings_view_t const *haystacks,
                                                          sz_bool_t emitting, sz_size_t *haystack_offsets,
-                                                         sz_substrings_arguments_metal_t *arguments) {
+                                                         void *workspace, sz_substrings_arguments_metal_t *arguments) {
     sz_substrings_arena_metal_t const arena = sz_substrings_arena_metal_(engine, haystacks->count);
-    char *const block = (char *)engine->scratch;
+    char *const block = (char *)workspace;
     sz_bool_t const covering = (sz_bool_t)(engine->overlap_policy != sz_substrings_overlapping_k);
     sz_size_t const boundaries = haystacks->count + 1;
     sz_metal_size_t const one_group = {1, 1, 1};
     sz_status_t status;
-    if (haystacks->count > engine->haystacks_budget) return sz_unexpected_dimensions_k;
     void const *const boundaries_start = haystack_offsets ? (void const *)haystack_offsets
                                                           : (void const *)(block + arena.haystack_offsets);
     if (!sz_metal_resolve_call_(call, boundaries_start, boundaries * sizeof(sz_size_t),
                                 buffers + sz_substrings_boundaries_buffer_metal_k))
         return sz_device_memory_mismatch_k;
 
-    arguments->report = (sz_u64_t)(block + arena.report);
+    arguments->found = (sz_u64_t)(block + arena.found);
+    arguments->exhausted = (sz_u64_t)(block + arena.exhausted);
     arguments->chunk_bytes = (sz_u64_t)(block + arena.chunk_bytes);
     arguments->spilled = (sz_u64_t)(block + arena.spilled);
     arguments->chunk_offsets = (sz_u64_t)(block + arena.chunk_offsets);
@@ -328,10 +346,10 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_walk_metal_(sz_substrings_engine_t 
     arguments->matches_budget = engine->matches_budget;
     arguments->emitting = covering || emitting;
 
-    // The head of the round block, and under a cover every keep flag: the link marks only each
+    // The head of the workspace, and under a cover every keep flag: the link marks only each
     // haystack's first kept match, the doubling only what the chain reaches, and the scan
     // reads them all.
-    status = sz_substrings_clear_metal_(call, buffers, arguments, block + arena.report, arena.tile_sums - arena.report);
+    status = sz_substrings_clear_metal_(call, buffers, arguments, block + arena.found, arena.tile_sums - arena.found);
     if (status == sz_success_k && covering)
         status = sz_substrings_clear_metal_(call, buffers, arguments, block + arena.keep_offsets,
                                             (engine->matches_budget + 1) * sizeof(sz_size_t));
@@ -345,18 +363,19 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_walk_metal_(sz_substrings_engine_t 
         status = sz_substrings_encode_metal_(call, buffers, "sz_substrings_chunk_counts_metal_kernel_", arguments,
                                              sz_substrings_groups_metal_(haystacks->count));
     if (status == sz_success_k)
-        status = sz_substrings_scan_metal_(call, buffers, arguments, block + arena.chunk_offsets, boundaries);
+        status = sz_substrings_scan_metal_(call, buffers, arguments, block + arena.chunk_offsets, boundaries,
+                                           sz_false_k);
 
     // Single walk over the chunk budget: keeps inline matches and spills the rest when `emitting`,
-    // then scans the chunk slots and gathers the matches into `emitted` without a second walk.
+    // then scans the chunk slots, publishing what fit, and gathers the matches into `emitted`
+    // without a second walk.
     arguments->pass = sz_substrings_gpu_sizing_k;
     if (status == sz_success_k)
         status = sz_substrings_encode_metal_(call, buffers, "sz_substrings_walk_metal_kernel_", arguments,
                                              sz_substrings_groups_metal_(arena.slots_count));
     if (status == sz_success_k)
-        status = sz_substrings_scan_metal_(call, buffers, arguments, block + arena.chunk_slots, arena.slots_count);
-    if (status == sz_success_k)
-        status = sz_substrings_encode_one_metal_(call, buffers, "sz_substrings_sized_metal_kernel_", arguments);
+        status = sz_substrings_scan_metal_(call, buffers, arguments, block + arena.chunk_slots, arena.slots_count,
+                                           sz_true_k);
     if (status == sz_success_k && arguments->emitting)
         status = sz_substrings_encode_metal_(call, buffers, "sz_substrings_gather_metal_kernel_", arguments,
                                              sz_substrings_groups_metal_(arena.slots_count));
@@ -373,17 +392,30 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_walk_metal_(sz_substrings_engine_t 
         }
         if (status == sz_success_k)
             status = sz_substrings_scan_metal_(call, buffers, arguments, block + arena.keep_offsets,
-                                               engine->matches_budget + 1);
+                                               engine->matches_budget + 1, sz_false_k);
         if (status == sz_success_k)
             status = sz_substrings_encode_metal_(call, buffers, "sz_substrings_compact_metal_kernel_", arguments,
                                                  sz_substrings_groups_metal_(engine->matches_budget));
-        if (status == sz_success_k)
-            status = sz_substrings_encode_one_metal_(call, buffers, "sz_substrings_covered_metal_kernel_", arguments);
     }
     if (status == sz_success_k)
         status = sz_substrings_encode_metal_(call, buffers, "sz_substrings_haystack_offsets_metal_kernel_", arguments,
                                              sz_substrings_groups_metal_(boundaries));
     return status;
+}
+
+/** Writes what a verb over no haystacks owes the caller, a zero @p overflow and the one boundary of
+ *  @p offsets when given, in stream order. */
+STRINGZILLA_INLINE sz_status_t sz_substrings_empty_metal_(sz_size_t *offsets, sz_size_t *overflow, sz_stream_t stream) {
+    sz_metal_bound_t buffers[sz_substrings_buffers_metal_k] = {{STRINGZILLA_NULL, 0}};
+    sz_substrings_arguments_metal_t arguments;
+    sz_metal_call_t call;
+    sz_status_t status = sz_device_enter_metal_(stream, &call);
+    memset(&arguments, 0, sizeof(arguments));
+    if (status == sz_success_k && offsets)
+        status = sz_substrings_clear_metal_(&call, buffers, &arguments, offsets, sizeof(sz_size_t));
+    if (status == sz_success_k)
+        status = sz_substrings_clear_metal_(&call, buffers, &arguments, overflow, sizeof(sz_size_t));
+    return sz_metal_commit_(&call, status);
 }
 
 STRINGZILLA_API sz_status_t sz_substrings_engine_init_metal(
@@ -406,12 +438,7 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_metal(
     engine->chunk_budget = sz_substrings_chunk_budget_metal_k;
     engine->haystacks_budget = haystacks_budget;
 
-    sz_size_t const scratch_bytes = sz_substrings_arena_metal_(engine, haystacks_budget).overflow_rows;
-    engine->scratch = unified.allocate(scratch_bytes, unified.handle, stream);
-    engine->scratch_bytes = engine->scratch ? scratch_bytes : 0;
-    if (!engine->scratch) status = sz_bad_alloc_k;
-    else if (!sz_metal_resolve_call_(&call, engine->memory, engine->memory_bytes, &bound) ||
-             !sz_metal_resolve_call_(&call, engine->scratch, engine->scratch_bytes, &bound))
+    if (!sz_metal_resolve_call_(&call, engine->memory, engine->memory_bytes, &bound))
         status = sz_device_memory_mismatch_k;
     // Building every pipeline here keeps the compiles out of the rounds.
     for (sz_size_t index = 0; status == sz_success_k &&
@@ -423,12 +450,20 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_metal(
         sz_substrings_engine_free_(engine, stream);
         return sz_metal_commit_(&call, status);
     }
-    engine->report = (sz_substrings_report_t *)engine->scratch;
     return sz_metal_commit_(&call, sz_success_k);
 }
 
-STRINGZILLA_API sz_status_t sz_substrings_contains_metal(sz_substrings_engine_t *engine,
+STRINGZILLA_API sz_status_t sz_substrings_workspace_metal(sz_substrings_engine_t const *engine,
+                                                          sz_size_t haystacks_count, sz_size_t haystacks_bytes,
+                                                          sz_size_t *workspace_bytes, sz_stream_t stream) {
+    if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
+    sz_unused_(haystacks_bytes), sz_unused_(stream);
+    return sz_substrings_workspace_metal_(engine, haystacks_count, workspace_bytes);
+}
+
+STRINGZILLA_API sz_status_t sz_substrings_contains_metal(sz_substrings_engine_t const *engine,
                                                          sz_strings_view_t const *haystacks, sz_u1x8_t *contained,
+                                                         void *workspace, sz_size_t workspace_bytes,
                                                          sz_stream_t stream) {
     if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     sz_metal_bound_t buffers[sz_substrings_buffers_metal_k] = {{STRINGZILLA_NULL, 0}};
@@ -437,24 +472,30 @@ STRINGZILLA_API sz_status_t sz_substrings_contains_metal(sz_substrings_engine_t 
     sz_status_t status;
     if (!haystacks->count) return sz_success_k;
     status = sz_device_enter_metal_(stream, &call);
-    if (status == sz_success_k) status = sz_substrings_resident_metal_(engine, &call, haystacks, buffers);
+    if (status == sz_success_k)
+        status = sz_substrings_resident_metal_(engine, &call, haystacks, workspace, workspace_bytes, buffers);
     if (status != sz_success_k) return sz_metal_commit_(&call, status);
-    // The bitmap takes the counts' slot, the per-haystack output this verb writes in their place.
+    // The bitmap takes the counts' slot, the per-haystack output this verb writes in their place;
+    // with no overflow word of its own, the scan publishes into the exhausted word twice.
     if (!sz_metal_resolve_call_(&call, contained, sz_size_divide_round_up(haystacks->count, 8),
-                                buffers + sz_substrings_counts_buffer_metal_k))
+                                buffers + sz_substrings_counts_buffer_metal_k) ||
+        !sz_metal_resolve_call_(&call, (char *)workspace + sz_substrings_arena_metal_(engine, 0).exhausted,
+                                sizeof(sz_size_t), buffers + sz_substrings_overflow_buffer_metal_k))
         return sz_metal_commit_(&call, sz_device_memory_mismatch_k);
 
-    sz_substrings_arguments_metal_(engine, haystacks, &arguments);
-    status = sz_substrings_walk_metal_(engine, &call, buffers, haystacks, sz_false_k, STRINGZILLA_NULL, &arguments);
+    sz_substrings_arguments_metal_(engine, haystacks, workspace, &arguments);
+    status = sz_substrings_walk_metal_(engine, &call, buffers, haystacks, sz_false_k, STRINGZILLA_NULL, workspace,
+                                       &arguments);
     if (status == sz_success_k)
         status = sz_substrings_encode_metal_(&call, buffers, "sz_substrings_contains_metal_kernel_", &arguments,
                                              sz_substrings_groups_metal_(haystacks->count));
     return sz_metal_commit_(&call, status);
 }
 
-STRINGZILLA_API sz_status_t sz_substrings_counts_metal(sz_substrings_engine_t *engine,
+STRINGZILLA_API sz_status_t sz_substrings_counts_metal(sz_substrings_engine_t const *engine,
                                                        sz_strings_view_t const *haystacks, sz_size_t *counts,
-                                                       sz_size_t counts_stride, sz_stream_t stream) {
+                                                       sz_size_t counts_stride, sz_size_t *overflow, void *workspace,
+                                                       sz_size_t workspace_bytes, sz_stream_t stream) {
     if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     sz_metal_bound_t buffers[sz_substrings_buffers_metal_k] = {{STRINGZILLA_NULL, 0}};
     sz_substrings_arguments_metal_t arguments;
@@ -463,16 +504,20 @@ STRINGZILLA_API sz_status_t sz_substrings_counts_metal(sz_substrings_engine_t *e
     sz_size_t counts_stride_entries;
     sz_status_t const strided = sz_substrings_stride_check_(counts_stride, sizeof(sz_size_t), &counts_stride_entries);
     if (strided != sz_success_k) return strided;
-    if (!haystacks->count) return sz_success_k;
+    if (!overflow) return sz_unexpected_dimensions_k;
+    if (!haystacks->count) return sz_substrings_empty_metal_(STRINGZILLA_NULL, overflow, stream);
     status = sz_device_enter_metal_(stream, &call);
-    if (status == sz_success_k) status = sz_substrings_resident_metal_(engine, &call, haystacks, buffers);
+    if (status == sz_success_k)
+        status = sz_substrings_resident_metal_(engine, &call, haystacks, workspace, workspace_bytes, buffers);
     if (status != sz_success_k) return sz_metal_commit_(&call, status);
     if (!sz_metal_resolve_call_(&call, counts, ((haystacks->count - 1) * counts_stride_entries + 1) * sizeof(sz_size_t),
-                                buffers + sz_substrings_counts_buffer_metal_k))
+                                buffers + sz_substrings_counts_buffer_metal_k) ||
+        !sz_metal_resolve_call_(&call, overflow, sizeof(sz_size_t), buffers + sz_substrings_overflow_buffer_metal_k))
         return sz_metal_commit_(&call, sz_device_memory_mismatch_k);
 
-    sz_substrings_arguments_metal_(engine, haystacks, &arguments);
-    status = sz_substrings_walk_metal_(engine, &call, buffers, haystacks, sz_false_k, STRINGZILLA_NULL, &arguments);
+    sz_substrings_arguments_metal_(engine, haystacks, workspace, &arguments);
+    status = sz_substrings_walk_metal_(engine, &call, buffers, haystacks, sz_false_k, STRINGZILLA_NULL, workspace,
+                                       &arguments);
     arguments.counts_stride = counts_stride_entries;
     if (status == sz_success_k)
         status = sz_substrings_encode_metal_(&call, buffers, "sz_substrings_counts_metal_kernel_", &arguments,
@@ -480,46 +525,44 @@ STRINGZILLA_API sz_status_t sz_substrings_counts_metal(sz_substrings_engine_t *e
     return sz_metal_commit_(&call, status);
 }
 
-STRINGZILLA_API sz_status_t sz_substrings_find_metal(sz_substrings_engine_t *engine, sz_strings_view_t const *haystacks,
-                                                     sz_match_t *matches, sz_size_t matches_capacity,
-                                                     sz_size_t *matches_offsets, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_substrings_find_metal(sz_substrings_engine_t const *engine,
+                                                     sz_strings_view_t const *haystacks, sz_match_t *matches,
+                                                     sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                     sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
+                                                     sz_stream_t stream) {
     if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     sz_metal_bound_t buffers[sz_substrings_buffers_metal_k] = {{STRINGZILLA_NULL, 0}};
     sz_substrings_arguments_metal_t arguments;
-    sz_metal_bound_t bound;
     sz_metal_call_t call;
     sz_status_t status;
-    if (!haystacks->count) return sz_success_k;
+    if (!overflow) return sz_unexpected_dimensions_k;
+    if (!haystacks->count) return sz_substrings_empty_metal_(matches_offsets, overflow, stream);
     status = sz_device_enter_metal_(stream, &call);
-    if (status == sz_success_k) status = sz_substrings_resident_metal_(engine, &call, haystacks, buffers);
+    if (status == sz_success_k)
+        status = sz_substrings_resident_metal_(engine, &call, haystacks, workspace, workspace_bytes, buffers);
     if (status != sz_success_k) return sz_metal_commit_(&call, status);
-    if (!sz_metal_resolve_call_(&call, matches_offsets, (haystacks->count + 1) * sizeof(sz_size_t), &bound))
+    if (!sz_metal_resolve_call_(&call, overflow, sizeof(sz_size_t), buffers + sz_substrings_overflow_buffer_metal_k))
         return sz_metal_commit_(&call, sz_device_memory_mismatch_k);
     if (matches_capacity && !sz_metal_resolve_call_(&call, matches, matches_capacity * sizeof(sz_match_t),
                                                     buffers + sz_substrings_matches_buffer_metal_k))
         return sz_metal_commit_(&call, sz_device_memory_mismatch_k);
-    if (haystacks->count > engine->haystacks_budget) return sz_metal_commit_(&call, sz_unexpected_dimensions_k);
 
-    // The boundaries kernel retires when the matches did not fit, so the caller's array
-    // is zeroed first.
-    sz_substrings_arguments_metal_(engine, haystacks, &arguments);
-    status = sz_substrings_clear_metal_(&call, buffers, &arguments, matches_offsets,
-                                        (haystacks->count + 1) * sizeof(sz_size_t));
-    if (status == sz_success_k)
-        status = sz_substrings_walk_metal_(engine, &call, buffers, haystacks, sz_true_k, matches_offsets, &arguments);
+    // The boundaries land straight in the caller's array, whose total the store then reads.
+    sz_substrings_arguments_metal_(engine, haystacks, workspace, &arguments);
+    status = sz_substrings_walk_metal_(engine, &call, buffers, haystacks, sz_true_k, matches_offsets, workspace,
+                                       &arguments);
     arguments.matches_capacity = matches_capacity;
     if (status == sz_success_k)
         status = sz_substrings_encode_metal_(&call, buffers, "sz_substrings_store_matches_metal_kernel_", &arguments,
                                              sz_substrings_groups_metal_(matches_capacity));
-    if (status == sz_success_k)
-        status = sz_substrings_encode_one_metal_(&call, buffers, "sz_substrings_stored_metal_kernel_", &arguments);
     return sz_metal_commit_(&call, status);
 }
 
-STRINGZILLA_API sz_status_t sz_substrings_replace_metal(sz_substrings_engine_t *engine,
+STRINGZILLA_API sz_status_t sz_substrings_replace_metal(sz_substrings_engine_t const *engine,
                                                         sz_strings_view_t const *haystacks,
                                                         sz_strings_view_t const *replacements, sz_ptr_t target,
                                                         sz_size_t target_capacity, sz_size_t *offsets,
+                                                        sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
                                                         sz_stream_t stream) {
     if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     sz_metal_bound_t buffers[sz_substrings_buffers_metal_k] = {{STRINGZILLA_NULL, 0}};
@@ -532,27 +575,27 @@ STRINGZILLA_API sz_status_t sz_substrings_replace_metal(sz_substrings_engine_t *
     // cover to apply.
     if (engine->overlap_policy == sz_substrings_overlapping_k) return sz_status_unknown_k;
     if (replacements->count != engine->needles_count) return sz_unexpected_dimensions_k;
-    if (!haystacks->count) return sz_success_k;
+    if (!overflow) return sz_unexpected_dimensions_k;
+    if (!haystacks->count) return sz_substrings_empty_metal_(offsets, overflow, stream);
     status = sz_device_enter_metal_(stream, &call);
-    if (status == sz_success_k) status = sz_substrings_resident_metal_(engine, &call, haystacks, buffers);
+    if (status == sz_success_k)
+        status = sz_substrings_resident_metal_(engine, &call, haystacks, workspace, workspace_bytes, buffers);
     if (status == sz_success_k)
         status = sz_metal_tape_call_(&call, replacements, buffers + sz_substrings_replacements_buffer_metal_k,
                                      buffers + sz_substrings_replacements_offsets_buffer_metal_k);
     if (status != sz_success_k) return sz_metal_commit_(&call, status);
     if (!sz_metal_resolve_call_(&call, offsets, boundaries * sizeof(sz_size_t),
-                                buffers + sz_substrings_offsets_buffer_metal_k))
+                                buffers + sz_substrings_offsets_buffer_metal_k) ||
+        !sz_metal_resolve_call_(&call, overflow, sizeof(sz_size_t), buffers + sz_substrings_overflow_buffer_metal_k))
         return sz_metal_commit_(&call, sz_device_memory_mismatch_k);
     if (target_capacity &&
         !sz_metal_resolve_call_(&call, target, target_capacity, buffers + sz_substrings_target_buffer_metal_k))
         return sz_metal_commit_(&call, sz_device_memory_mismatch_k);
 
-    sz_substrings_arguments_metal_(engine, haystacks, &arguments);
-    status = sz_substrings_walk_metal_(engine, &call, buffers, haystacks, sz_true_k, STRINGZILLA_NULL, &arguments);
+    sz_substrings_arguments_metal_(engine, haystacks, workspace, &arguments);
+    status = sz_substrings_walk_metal_(engine, &call, buffers, haystacks, sz_true_k, STRINGZILLA_NULL, workspace,
+                                       &arguments);
     arguments.target_ceiling = target_capacity, arguments.replacements_layout = (sz_u64_t)replacements->layout;
-    // The offsets kernels retire when the matches did not fit, so the caller's array
-    // is zeroed first.
-    if (status == sz_success_k)
-        status = sz_substrings_clear_metal_(&call, buffers, &arguments, offsets, boundaries * sizeof(sz_size_t));
     // One threadgroup per haystack, so the drift scan a rewrite needs stays inside
     // one threadgroup's carry.
     if (status == sz_success_k) {
@@ -561,9 +604,8 @@ STRINGZILLA_API sz_status_t sz_substrings_replace_metal(sz_substrings_engine_t *
         status = sz_substrings_encode_metal_(&call, buffers, "sz_substrings_rewrite_offsets_metal_kernel_", &arguments,
                                              haystack_groups);
     }
-    if (status == sz_success_k) status = sz_substrings_scan_metal_(&call, buffers, &arguments, offsets, boundaries);
     if (status == sz_success_k)
-        status = sz_substrings_encode_one_metal_(&call, buffers, "sz_substrings_target_metal_kernel_", &arguments);
+        status = sz_substrings_scan_metal_(&call, buffers, &arguments, offsets, boundaries, sz_false_k);
     // The copy's grid comes from the caller's own capacity, the last host number a rewrite needs.
     copy_groups.width = sz_min_of_two(
         sz_max_of_two(sz_size_divide_round_up(target_capacity, sz_substrings_gpu_rewrite_tile_bytes_k), (sz_size_t)1),
@@ -574,16 +616,13 @@ STRINGZILLA_API sz_status_t sz_substrings_replace_metal(sz_substrings_engine_t *
     return sz_metal_commit_(&call, status);
 }
 
-STRINGZILLA_API sz_status_t sz_substrings_bm25_scores_metal(sz_substrings_engine_t *engine,
-                                                            sz_strings_view_t const *haystacks,
-                                                            sz_f32_t const *document_lengths,
-                                                            sz_substrings_bm25_t const *parameters,
-                                                            sz_f32_t const *needle_weights, sz_f32_t *scores,
-                                                            sz_size_t scores_stride, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_substrings_bm25_scores_metal(
+    sz_substrings_engine_t const *engine, sz_strings_view_t const *haystacks, sz_f32_t const *document_lengths,
+    sz_substrings_bm25_t const *parameters, sz_f32_t const *needle_weights, sz_f32_t *scores, sz_size_t scores_stride,
+    void *workspace, sz_size_t workspace_bytes, sz_stream_t stream) {
     if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     sz_metal_bound_t buffers[sz_substrings_buffers_metal_k] = {{STRINGZILLA_NULL, 0}};
     sz_substrings_arena_metal_t const arena = sz_substrings_arena_metal_(engine, haystacks->count);
-    sz_substrings_arena_metal_t const full_arena = sz_substrings_arena_metal_(engine, engine->haystacks_budget);
     sz_bool_t const hashed = (sz_bool_t)(engine->needles_count > sz_substrings_tally_slots_metal_k);
     sz_substrings_arguments_metal_t arguments;
     sz_metal_size_t groups = {1, 1, 1};
@@ -594,16 +633,9 @@ STRINGZILLA_API sz_status_t sz_substrings_bm25_scores_metal(sz_substrings_engine
     sz_status_t const strided = sz_substrings_stride_check_(scores_stride, sizeof(sz_f32_t), &scores_stride_entries);
     if (strided != sz_success_k) return strided;
     if (!haystacks->count) return sz_success_k;
-    if (engine->scratch_bytes < full_arena.total) {
-        void *const scratch = engine->allocator.allocate(full_arena.total, engine->allocator.handle, stream);
-        if (!scratch) return sz_bad_alloc_k;
-        if (engine->scratch)
-            engine->allocator.free(engine->scratch, engine->scratch_bytes, engine->allocator.handle, stream);
-        engine->scratch = scratch, engine->scratch_bytes = full_arena.total;
-        engine->report = (sz_substrings_report_t *)scratch;
-    }
     status = sz_device_enter_metal_(stream, &call);
-    if (status == sz_success_k) status = sz_substrings_resident_metal_(engine, &call, haystacks, buffers);
+    if (status == sz_success_k)
+        status = sz_substrings_resident_metal_(engine, &call, haystacks, workspace, workspace_bytes, buffers);
     if (status != sz_success_k) return sz_metal_commit_(&call, status);
     if (!sz_metal_resolve_call_(&call, scores, ((haystacks->count - 1) * scores_stride_entries + 1) * sizeof(sz_f32_t),
                                 buffers + sz_substrings_scores_buffer_metal_k))
@@ -614,20 +646,18 @@ STRINGZILLA_API sz_status_t sz_substrings_bm25_scores_metal(sz_substrings_engine
     if (document_lengths && !sz_metal_resolve_call_(&call, document_lengths, haystacks->count * sizeof(sz_f32_t),
                                                     buffers + sz_substrings_lengths_buffer_metal_k))
         return sz_metal_commit_(&call, sz_device_memory_mismatch_k);
-    if (haystacks->count > engine->haystacks_budget) return sz_metal_commit_(&call, sz_unexpected_dimensions_k);
 
-    sz_substrings_arguments_metal_(engine, haystacks, &arguments);
-    arguments.overflow_rows = (sz_u64_t)((char *)engine->scratch + arena.overflow_rows);
+    sz_substrings_arguments_metal_(engine, haystacks, workspace, &arguments);
+    arguments.overflow_rows = (sz_u64_t)((char *)workspace + arena.overflow_rows);
     arguments.document_lengths = (sz_u64_t)document_lengths;
     arguments.scores_stride = scores_stride_entries, arguments.tally_hashed = hashed;
     arguments.saturation = parameters->term_frequency_saturation;
     arguments.normalization = parameters->length_normalization;
     arguments.average_length = parameters->average_document_length;
 
-    // A hashed tally spills into one row per threadgroup, in the block the first scoring call grew.
-    status = sz_substrings_clear_metal_(&call, buffers, &arguments, engine->report, sizeof(sz_substrings_report_t));
-    if (status == sz_success_k && hashed)
-        status = sz_substrings_clear_metal_(&call, buffers, &arguments, (char *)engine->scratch + arena.overflow_rows,
+    // A hashed tally spills into one row per threadgroup, which it reads before it writes.
+    if (hashed)
+        status = sz_substrings_clear_metal_(&call, buffers, &arguments, (char *)workspace + arena.overflow_rows,
                                             arena.total - arena.overflow_rows);
     groups.width = sz_min_of_two(haystacks->count, (sz_size_t)sz_substrings_bm25_groups_metal_k);
     if (status == sz_success_k)

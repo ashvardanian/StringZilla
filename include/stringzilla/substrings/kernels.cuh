@@ -78,24 +78,26 @@ STRINGZILLA_DEVICE sz_bool_t sz_substrings_scan_tile_simt_(
  *      slot after them receiving the total.
  *  @param[in] emitting Whether the round reads the matches themselves, since a count that never
  *      does cannot overrun a match budget however many matches the corpus holds.
+ *  @param[out] found The matches the walk found, which the cover's launches span.
+ *  @param[out] exhausted The matches past @p matches_budget, which every later launch retires on.
+ *  @param[out] overflow The caller's copy of @p exhausted, or @c STRINGZILLA_NULL without one.
  */
 STRINGZILLA_DEVICE void sz_substrings_scan_sized_simt_(
     sz_size_t *chunk_slots, sz_size_t count, sz_size_t const *chunks_count, sz_size_t elements_per_tile,
-    sz_size_t *chain, sz_u64_t *states, sz_u64_t *stale, sz_size_t matches_budget, sz_bool_t emitting,
-    sz_substrings_report_t *report, sz_size_t (*block_scan)(sz_size_t, sz_size_t *, sz_size_t *, unsigned),
+    sz_size_t *chain, sz_u64_t *states, sz_u64_t *stale, sz_size_t matches_budget, sz_bool_t emitting, sz_size_t *found,
+    sz_size_t *exhausted, sz_size_t *overflow, sz_size_t (*block_scan)(sz_size_t, sz_size_t *, sz_size_t *, unsigned),
     sz_size_t (*block_sum)(sz_size_t, sz_size_t *, unsigned), sz_size_t (*ticket)(sz_size_t *, sz_size_t),
     sz_size_t (*look_back)(sz_u64_t *, sz_size_t, sz_size_t)) {
-    sz_size_t emitted;
+    sz_size_t emitted, shortfall;
     if (!sz_substrings_scan_tile_simt_(chunk_slots, count, chunks_count, elements_per_tile, chain, states, stale,
                                        block_scan, block_sum, ticket, look_back))
         return;
     __syncthreads(); // ! The total's slot is the last write of whichever thread scanned it.
     if (threadIdx.x != 0) return;
     emitted = chunk_slots[*chunks_count];
-    report->matches_emitted = emitted;
-    report->matches_stored = emitted;
-    report->target_length = 0;
-    report->shortfall = emitting && emitted > matches_budget ? emitted - matches_budget : 0;
+    shortfall = emitting && emitted > matches_budget ? emitted - matches_budget : 0;
+    *found = emitted, *exhausted = shortfall;
+    if (overflow) *overflow = shortfall;
 }
 
 /**
@@ -314,12 +316,12 @@ STRINGZILLA_DEVICE void sz_substrings_contains_simt_(sz_size_t const *haystack_o
  */
 STRINGZILLA_DEVICE void sz_substrings_rewrite_offsets_simt_(
     sz_strings_view_t haystacks, sz_strings_view_t replacements, sz_size_t const *haystack_offsets,
-    sz_match_t const *matches, sz_substrings_report_t const *report, sz_size_t *gap_offsets, sz_size_t *output_sizes,
+    sz_match_t const *matches, sz_size_t const *exhausted, sz_size_t *gap_offsets, sz_size_t *output_sizes,
     sz_size_t (*block_scan)(sz_size_t, sz_size_t *, sz_size_t *, unsigned)) {
     __shared__ sz_size_t shared[sz_substrings_threads_per_block_simt_k];
     sz_size_t haystack_index;
     // The cover never ran, so there are no boundaries to tile the rewrite against.
-    if (report->shortfall) return;
+    if (*exhausted) return;
     for (haystack_index = blockIdx.x; haystack_index < haystacks.count; haystack_index += gridDim.x) {
         sz_size_t const first = haystack_offsets[haystack_index], last = haystack_offsets[haystack_index + 1];
         // Every thread learns each tile's drift from the scan, so each keeps the carry itself.
@@ -366,7 +368,7 @@ STRINGZILLA_DEVICE void sz_substrings_chunk_counts_simt_(sz_substrings_engine_t 
  *  Every chunk owns a private, non-overlapping output range, so a write needs no atomic.
  */
 STRINGZILLA_DEVICE void sz_substrings_gather_simt_(sz_substrings_engine_t engine, sz_strings_view_t haystacks,
-                                                   sz_size_t const *chunk_offsets, sz_substrings_report_t const *report,
+                                                   sz_size_t const *chunk_offsets, sz_size_t const *exhausted,
                                                    sz_size_t const *chunk_slots, sz_size_t slots_count,
                                                    sz_u32_t const *kept, sz_substrings_spill_simt_t const *spills,
                                                    sz_size_t const *spilled, sz_match_t *matches) {
@@ -376,7 +378,7 @@ STRINGZILLA_DEVICE void sz_substrings_gather_simt_(sz_substrings_engine_t engine
     sz_size_t const first = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x;
     sz_size_t index, slot;
     // The walk outran the budget, so there is nowhere to write.
-    if (report->shortfall) return;
+    if (*exhausted) return;
     for (index = first; index < chunk_count; index += stride) {
         sz_size_t const offset = chunk_slots[index];
         sz_size_t const found = sz_min_of_two(chunk_slots[index + 1] - offset,
@@ -396,7 +398,7 @@ STRINGZILLA_DEVICE void sz_substrings_gather_simt_(sz_substrings_engine_t engine
             matches[offset + slot] = match;
         }
     }
-    // With no shortfall every spill fit, as spills never outnumber the budget the pool is sized by.
+    // Within the budget every spill fit, as spills never outnumber the budget the pool is sized by.
     for (index = first; index < *spilled; index += stride) {
         sz_substrings_spill_simt_t const spill = spills[index];
         sz_match_t match;
@@ -439,14 +441,15 @@ STRINGZILLA_DEVICE void sz_substrings_bm25_pairs_simt_(sz_substrings_pairs_simt_
  *  @p longest bytes before its end, so a successor's search window is bounded by the vocabulary,
  *  never by the text.
  */
-STRINGZILLA_DEVICE void sz_substrings_link_simt_(sz_match_t const *matches, sz_substrings_report_t const *report,
-                                                 sz_size_t longest, sz_substrings_overlap_policy_t policy,
-                                                 sz_size_t *jumps, sz_size_t *keep) {
-    sz_size_t const count = report->matches_emitted;
+STRINGZILLA_DEVICE void sz_substrings_link_simt_(sz_match_t const *matches, sz_size_t const *found,
+                                                 sz_size_t const *exhausted, sz_size_t longest,
+                                                 sz_substrings_overlap_policy_t policy, sz_size_t *jumps,
+                                                 sz_size_t *keep) {
+    sz_size_t const count = *found;
     sz_size_t const stride = (sz_size_t)gridDim.x * blockDim.x;
     sz_size_t index = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x;
-    // Nothing was written, so there is nothing to cover; the report already names what did not fit.
-    if (report->shortfall) return;
+    // Nothing was written, so there is nothing to cover.
+    if (*exhausted) return;
     for (; index < count; index += stride) {
         sz_match_t const *match = &matches[index];
         jumps[index] = index + 1 < count && matches[index + 1].haystack_index == match->haystack_index
@@ -460,12 +463,12 @@ STRINGZILLA_DEVICE void sz_substrings_link_simt_(sz_match_t const *matches, sz_s
 
 /** One doubling round: every marked match marks the matches its first hops reach, and jumps as far
  *  as all of them next round. */
-STRINGZILLA_DEVICE void sz_substrings_double_simt_(sz_substrings_report_t const *report, sz_size_t const *jumps,
-                                                   sz_size_t *doubled, sz_size_t *keep) {
-    sz_size_t const count = report->matches_emitted;
+STRINGZILLA_DEVICE void sz_substrings_double_simt_(sz_size_t const *found, sz_size_t const *exhausted,
+                                                   sz_size_t const *jumps, sz_size_t *doubled, sz_size_t *keep) {
+    sz_size_t const count = *found;
     sz_size_t const stride = (sz_size_t)gridDim.x * blockDim.x;
     sz_size_t index = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x;
-    if (report->shortfall) return;
+    if (*exhausted) return;
     for (; index < count; index += stride) {
         sz_size_t jump = jumps[index];
         // A mark set in this round only reaches matches that are on the chain anyway.
@@ -479,21 +482,20 @@ STRINGZILLA_DEVICE void sz_substrings_double_simt_(sz_substrings_report_t const 
 }
 
 /**
- *  @brief Gathers the surviving matches into their scanned slots, order preserved, and publishes
- *      how many survived, which is what every later boundary is read against.
- *  @param[in] keep_offsets The scanned keep flags, one longer than @p count so the last
+ *  @brief Gathers the surviving matches into their scanned slots, order preserved.
+ *  @param[in] keep_offsets The scanned keep flags, one longer than the @p found count so the last
  *      has a successor.
  *
  *  The scan overwrote the flags it summed, so survival is read back out of it: a match was kept
  *  exactly when the scan steps across it.
  */
-STRINGZILLA_DEVICE void sz_substrings_compact_simt_(sz_match_t const *matches, sz_substrings_report_t *report,
-                                                    sz_size_t const *keep_offsets, sz_match_t *survivors) {
-    sz_size_t const count = report->matches_emitted;
+STRINGZILLA_DEVICE void sz_substrings_compact_simt_(sz_match_t const *matches, sz_size_t const *found,
+                                                    sz_size_t const *exhausted, sz_size_t const *keep_offsets,
+                                                    sz_match_t *survivors) {
+    sz_size_t const count = *found;
     sz_size_t const stride = (sz_size_t)gridDim.x * blockDim.x;
     sz_size_t index = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x;
-    if (report->shortfall) return;
-    if (index == 0) report->matches_stored = keep_offsets[count];
+    if (*exhausted) return;
     for (; index < count; index += stride)
         if (keep_offsets[index + 1] > keep_offsets[index]) survivors[keep_offsets[index]] = matches[index];
 }
@@ -501,12 +503,11 @@ STRINGZILLA_DEVICE void sz_substrings_compact_simt_(sz_match_t const *matches, s
 /** Maps each haystack's match range onto the boundaries its reported matches occupy. */
 STRINGZILLA_DEVICE void sz_substrings_haystack_offsets_simt_(sz_size_t const *chunk_offsets,
                                                              sz_size_t const *chunk_slots,
-                                                             sz_size_t const *keep_offsets,
-                                                             sz_substrings_report_t const *report,
+                                                             sz_size_t const *keep_offsets, sz_size_t const *exhausted,
                                                              sz_size_t *haystack_offsets, sz_size_t count) {
     sz_size_t const stride = (sz_size_t)gridDim.x * blockDim.x;
     sz_size_t index = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x;
-    if (report->shortfall) return;
+    if (*exhausted) return;
     for (; index < count; index += stride) {
         sz_size_t const emitted_before = chunk_slots[chunk_offsets[index]];
         haystack_offsets[index] = keep_offsets ? keep_offsets[emitted_before] : emitted_before;
@@ -527,27 +528,17 @@ STRINGZILLA_DEVICE void sz_substrings_counts_simt_(sz_size_t const *haystack_off
  *      only it knows.
  *
  *  The survivor count lives on the device, so a host-issued @c cudaMemcpyAsync cannot express the
- *  clip; one grid-strided kernel can, and @ref sz_substrings_stored_simt_ publishes what it
- *  stored once no block is left reading the report.
+ *  clip; one grid-strided kernel can, reading the total the boundaries already end in, which no
+ *  block of it changes.
  */
-STRINGZILLA_DEVICE void sz_substrings_store_matches_simt_(sz_match_t const *reported,
-                                                          sz_substrings_report_t const *report, sz_match_t *matches,
-                                                          sz_size_t matches_capacity) {
-    sz_size_t const kept = report->shortfall ? 0 : report->matches_stored;
+STRINGZILLA_DEVICE void sz_substrings_store_matches_simt_(sz_match_t const *reported, sz_size_t const *exhausted,
+                                                          sz_size_t const *matches_offsets, sz_size_t haystacks_count,
+                                                          sz_match_t *matches, sz_size_t matches_capacity) {
+    sz_size_t const kept = *exhausted ? 0 : matches_offsets[haystacks_count];
     sz_size_t const fitting = sz_min_of_two(kept, matches_capacity);
     sz_size_t const stride = (sz_size_t)gridDim.x * blockDim.x;
     sz_size_t index = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x;
     for (; index < fitting; index += stride) matches[index] = reported[index];
-}
-
-/** Publishes what the store kept, a launch of its own, since a block of the store still reading the
- *  report would otherwise see its shortfall change and copy nothing. */
-STRINGZILLA_DEVICE void sz_substrings_stored_simt_(sz_substrings_report_t *report, sz_size_t matches_capacity) {
-    sz_size_t kept;
-    if (blockIdx.x || threadIdx.x) return;
-    kept = report->shortfall ? 0 : report->matches_stored;
-    report->matches_stored = sz_min_of_two(kept, matches_capacity);
-    if (kept > matches_capacity) report->shortfall = kept - matches_capacity;
 }
 
 /**
@@ -558,18 +549,18 @@ STRINGZILLA_DEVICE void sz_substrings_stored_simt_(sz_substrings_report_t *repor
  *  one huge document with a single match and a corpus of a million tiny ones give every block
  *  the same slice. Within a block the warps take stretches in parallel, because a rewrite over
  *  prose has stretches of tens of bytes and striding a whole block across one of them would
- *  leave most lanes idle.
+ *  leave most lanes idle. A target shorter than the rewrite receives its leading bytes.
  */
 STRINGZILLA_DEVICE void sz_substrings_rewrite_copy_simt_(sz_strings_view_t haystacks, sz_strings_view_t replacements,
                                                          sz_size_t const *haystack_offsets, sz_match_t const *matches,
                                                          sz_size_t const *gap_offsets, sz_size_t const *output_offsets,
-                                                         sz_substrings_report_t const *report, sz_ptr_t output) {
-    sz_size_t const output_bytes_total = output_offsets[haystacks.count];
+                                                         sz_size_t const *exhausted, sz_ptr_t output,
+                                                         sz_size_t output_capacity) {
+    sz_size_t const output_bytes_total = sz_min_of_two(output_offsets[haystacks.count], output_capacity);
     sz_size_t const tile_count = sz_size_divide_round_up(output_bytes_total, sz_substrings_gpu_rewrite_tile_bytes_k);
     unsigned const warp_index = threadIdx.x / 32u, warps_per_block = blockDim.x / 32u, lane = threadIdx.x % 32u;
     sz_size_t tile_index;
-    // A target too small for the whole rewrite stays untouched rather than holding a valid prefix.
-    if (report->shortfall) return;
+    if (*exhausted) return;
 
     for (tile_index = blockIdx.x; tile_index < tile_count; tile_index += gridDim.x) {
         sz_size_t const tile_begin = tile_index * sz_substrings_gpu_rewrite_tile_bytes_k;
@@ -613,18 +604,6 @@ STRINGZILLA_DEVICE void sz_substrings_rewrite_copy_simt_(sz_strings_view_t hayst
             }
         }
     }
-}
-
-/**
- *  @brief Publishes the bytes the rewrite needs, and whether the target could hold them.
- *  @param[in] target_ceiling Bytes the caller's target holds.
- */
-STRINGZILLA_DEVICE void sz_substrings_target_simt_(sz_size_t const *rewritten_at, sz_size_t target_ceiling,
-                                                   sz_substrings_report_t *report) {
-    sz_size_t const rewritten = *rewritten_at;
-    if (blockIdx.x || threadIdx.x) return;
-    report->target_length = rewritten;
-    if (!report->shortfall && rewritten > target_ceiling) report->shortfall = rewritten - target_ceiling;
 }
 
 #pragma endregion Kernels

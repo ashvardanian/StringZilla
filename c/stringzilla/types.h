@@ -2821,34 +2821,7 @@ typedef struct sz_substrings_output_t {
 } sz_substrings_output_t;
 
 /**
- *  @brief What a round found, written by the device and read after the caller's own join.
- *
- *  A device verb enqueues and returns, so nothing it discovers can reach the caller through a
- *  status code. The sizing walk always runs, so @c matches_emitted is the truth whatever the
- *  caller's output could hold, and a nonzero @c shortfall is the one signal that the output is
- *  incomplete rather than wrong. Under a leftmost policy a cover thins the matches after that walk,
- *  so for a round that stayed inside its budget the matches a caller could have read are
- *  @c matches_stored plus @c shortfall, which is also what the last boundary of a
- *  @ref sz_substrings_find names; a round that outran its budget ran no cover at all, and its
- *  @c shortfall counts the matches the budget could not hold.
- */
-typedef struct sz_substrings_report_t {
-
-    /** Matches the sizing walk found, which is the truth whatever the output held. */
-    sz_size_t matches_emitted;
-
-    /** Matches written out, which is @c matches_emitted clipped at the capacity. */
-    sz_size_t matches_stored;
-
-    /** Bytes a rewrite needs, which is the truth whatever the target held. */
-    sz_size_t target_length;
-
-    /** Matches or bytes the round could not hold, zero when everything fit. */
-    sz_size_t shortfall;
-} sz_substrings_report_t;
-
-/**
- *  @brief The compiled vocabulary, its sizing policy, and the round's arena, in one lifetime.
+ *  @brief The compiled vocabulary and the budgets a round's workspace is sized by.
  *
  *  Transitions are split into two tiers by how often a state is visited. Text keeps resetting the
  *  walk toward the root, so a small set of states absorbs most byte steps whatever the dictionary
@@ -2863,8 +2836,9 @@ typedef struct sz_substrings_report_t {
  *  that goto completion would otherwise have folded away. States are numbered so the hot ones come
  *  first, which makes the tier test state < hot_count with no lookup.
  *
- *  Both blocks are built by an init kernel and live until @ref sz_substrings_engine_free, so no
- *  compute verb rebuilds them and a device backend has no host clone to stage.
+ *  Both tiers live in one block an init kernel builds, which lives until
+ *  @ref sz_substrings_engine_free; no round writes it, so a device backend has no host clone to
+ *  stage and any number of threads or streams may run rounds at once, each in its own workspace.
  */
 typedef struct sz_substrings_engine_t {
 
@@ -2932,25 +2906,22 @@ typedef struct sz_substrings_engine_t {
     /** Bytes that move a walk off the root, which a byte search can skip to while it sits there. */
     sz_byteset_t root_live;
 
-    /** The policy the arena was sized for, and the only one it runs. */
+    /** The policy the workspace is sized for, and the only one a round runs. */
     sz_substrings_overlap_policy_t overlap_policy;
 
-    /** Matches one round may emit; past it every later kernel retires. */
+    /** Matches one device round may emit before any cover; past it every later kernel retires. */
     sz_size_t matches_budget;
 
     /** Chunks one round may cut the haystacks into, fixed here, not discovered. */
     sz_size_t chunk_budget;
 
-    /** Haystacks one round may carry, read by a device tier only; its arena is sized for them. */
+    /** Haystacks one round may carry, read by a device tier only. */
     sz_size_t haystacks_budget;
-
-    /** Device-resident counts every verb writes and no verb joins to read. */
-    sz_substrings_report_t *report;
 
     /** The capability that compiled the vocabulary, whose kernels every round then runs. */
     sz_capability_t capability;
 
-    /** What built both blocks below. */
+    /** What built the block below. */
     sz_allocator_t allocator;
 
     /** The automaton's block, fixed for the engine's life. */
@@ -2958,12 +2929,6 @@ typedef struct sz_substrings_engine_t {
 
     /** Bytes of that block. */
     sz_size_t memory_bytes;
-
-    /** The round's arena: ring, chunks, emitted, keep, scan scratch. */
-    void *scratch;
-
-    /** Bytes of that block. */
-    sz_size_t scratch_bytes;
 } sz_substrings_engine_t;
 
 /** BM25's continuous parameters. */

@@ -65,10 +65,10 @@ static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
     sz_substrings_scan_sized_hopper_kernel_(sz_size_t *chunk_slots, sz_size_t count, sz_size_t const *chunks_count,
                                             sz_size_t elements_per_tile, sz_size_t *chain, sz_u64_t *states,
                                             sz_u64_t *stale, sz_size_t matches_budget, sz_bool_t emitting,
-                                            sz_substrings_report_t *report) {
+                                            sz_size_t *found, sz_size_t *exhausted, sz_size_t *overflow) {
     sz_substrings_scan_sized_simt_(chunk_slots, count, chunks_count, elements_per_tile, chain, states, stale,
-                                   matches_budget, emitting, report, sz_block_scan_cuda_, sz_block_sum_ampere_,
-                                   sz_chain_tile_hopper_, sz_chain_look_back_hopper_);
+                                   matches_budget, emitting, found, exhausted, overflow, sz_block_scan_cuda_,
+                                   sz_block_sum_ampere_, sz_chain_tile_hopper_, sz_chain_look_back_hopper_);
 }
 
 #pragma endregion Scanning Kernels
@@ -239,11 +239,11 @@ static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
 /** @ref sz_substrings_gather_simt_ . */
 static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
     sz_substrings_gather_hopper_kernel_(sz_substrings_engine_t engine, sz_strings_view_t haystacks,
-                                        sz_size_t const *chunk_offsets, sz_substrings_report_t const *report,
+                                        sz_size_t const *chunk_offsets, sz_size_t const *exhausted,
                                         sz_size_t const *chunk_slots, sz_size_t slots_count, sz_u32_t const *kept,
                                         sz_substrings_spill_simt_t const *spills, sz_size_t const *spilled,
                                         sz_match_t *matches) {
-    sz_substrings_gather_simt_(engine, haystacks, chunk_offsets, report, chunk_slots, slots_count, kept, spills,
+    sz_substrings_gather_simt_(engine, haystacks, chunk_offsets, exhausted, chunk_slots, slots_count, kept, spills,
                                spilled, matches);
 }
 
@@ -257,32 +257,32 @@ static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
 
 /** @ref sz_substrings_link_simt_ . */
 static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
-    sz_substrings_link_hopper_kernel_(sz_match_t const *matches, sz_substrings_report_t const *report,
+    sz_substrings_link_hopper_kernel_(sz_match_t const *matches, sz_size_t const *found, sz_size_t const *exhausted,
                                       sz_size_t longest, sz_substrings_overlap_policy_t policy, sz_size_t *jumps,
                                       sz_size_t *keep) {
-    sz_substrings_link_simt_(matches, report, longest, policy, jumps, keep);
+    sz_substrings_link_simt_(matches, found, exhausted, longest, policy, jumps, keep);
 }
 
 /** @ref sz_substrings_double_simt_ . */
 static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
-    sz_substrings_double_hopper_kernel_(sz_substrings_report_t const *report, sz_size_t const *jumps,
+    sz_substrings_double_hopper_kernel_(sz_size_t const *found, sz_size_t const *exhausted, sz_size_t const *jumps,
                                         sz_size_t *doubled, sz_size_t *keep) {
-    sz_substrings_double_simt_(report, jumps, doubled, keep);
+    sz_substrings_double_simt_(found, exhausted, jumps, doubled, keep);
 }
 
 /** @ref sz_substrings_compact_simt_ . */
 static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
-    sz_substrings_compact_hopper_kernel_(sz_match_t const *matches, sz_substrings_report_t *report,
+    sz_substrings_compact_hopper_kernel_(sz_match_t const *matches, sz_size_t const *found, sz_size_t const *exhausted,
                                          sz_size_t const *keep_offsets, sz_match_t *survivors) {
-    sz_substrings_compact_simt_(matches, report, keep_offsets, survivors);
+    sz_substrings_compact_simt_(matches, found, exhausted, keep_offsets, survivors);
 }
 
 /** @ref sz_substrings_haystack_offsets_simt_ . */
 static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
     sz_substrings_haystack_offsets_hopper_kernel_(sz_size_t const *chunk_offsets, sz_size_t const *chunk_slots,
-                                                  sz_size_t const *keep_offsets, sz_substrings_report_t const *report,
+                                                  sz_size_t const *keep_offsets, sz_size_t const *exhausted,
                                                   sz_size_t *haystack_offsets, sz_size_t count) {
-    sz_substrings_haystack_offsets_simt_(chunk_offsets, chunk_slots, keep_offsets, report, haystack_offsets, count);
+    sz_substrings_haystack_offsets_simt_(chunk_offsets, chunk_slots, keep_offsets, exhausted, haystack_offsets, count);
 }
 
 /** @ref sz_substrings_counts_simt_ . */
@@ -294,15 +294,10 @@ static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
 
 /** @ref sz_substrings_store_matches_simt_ . */
 static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
-    sz_substrings_store_matches_hopper_kernel_(sz_match_t const *reported, sz_substrings_report_t const *report,
+    sz_substrings_store_matches_hopper_kernel_(sz_match_t const *reported, sz_size_t const *exhausted,
+                                               sz_size_t const *matches_offsets, sz_size_t haystacks_count,
                                                sz_match_t *matches, sz_size_t matches_capacity) {
-    sz_substrings_store_matches_simt_(reported, report, matches, matches_capacity);
-}
-
-/** @ref sz_substrings_stored_simt_ . */
-static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
-    sz_substrings_stored_hopper_kernel_(sz_substrings_report_t *report, sz_size_t matches_capacity) {
-    sz_substrings_stored_simt_(report, matches_capacity);
+    sz_substrings_store_matches_simt_(reported, exhausted, matches_offsets, haystacks_count, matches, matches_capacity);
 }
 
 /** @ref sz_substrings_rewrite_copy_simt_ . */
@@ -310,16 +305,9 @@ static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
     sz_substrings_rewrite_copy_hopper_kernel_(sz_strings_view_t haystacks, sz_strings_view_t replacements,
                                               sz_size_t const *haystack_offsets, sz_match_t const *matches,
                                               sz_size_t const *gap_offsets, sz_size_t const *output_offsets,
-                                              sz_substrings_report_t const *report, sz_ptr_t output) {
+                                              sz_size_t const *exhausted, sz_ptr_t output, sz_size_t output_capacity) {
     sz_substrings_rewrite_copy_simt_(haystacks, replacements, haystack_offsets, matches, gap_offsets, output_offsets,
-                                     report, output);
-}
-
-/** @ref sz_substrings_target_simt_ . */
-static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
-    sz_substrings_target_hopper_kernel_(sz_size_t const *rewritten_at, sz_size_t target_ceiling,
-                                        sz_substrings_report_t *report) {
-    sz_substrings_target_simt_(rewritten_at, target_ceiling, report);
+                                     exhausted, output, output_capacity);
 }
 
 /** One lane per haystack marks whether its boundaries enclose a match, with CUDA's ballot. */
@@ -364,9 +352,9 @@ static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
 static __global__ void __launch_bounds__(sz_substrings_threads_per_block_simt_k)
     sz_substrings_rewrite_offsets_hopper_kernel_(sz_strings_view_t haystacks, sz_strings_view_t replacements,
                                                  sz_size_t const *haystack_offsets, sz_match_t const *matches,
-                                                 sz_substrings_report_t const *report, sz_size_t *gap_offsets,
+                                                 sz_size_t const *exhausted, sz_size_t *gap_offsets,
                                                  sz_size_t *output_sizes) {
-    sz_substrings_rewrite_offsets_simt_(haystacks, replacements, haystack_offsets, matches, report, gap_offsets,
+    sz_substrings_rewrite_offsets_simt_(haystacks, replacements, haystack_offsets, matches, exhausted, gap_offsets,
                                         output_sizes, sz_block_scan_cuda_);
 }
 
@@ -390,9 +378,7 @@ static sz_substrings_entry_points_cuda_t const sz_substrings_entry_points_hopper
     (void const *)sz_substrings_haystack_offsets_hopper_kernel_,
     (void const *)sz_substrings_counts_hopper_kernel_,
     (void const *)sz_substrings_store_matches_hopper_kernel_,
-    (void const *)sz_substrings_stored_hopper_kernel_,
     (void const *)sz_substrings_rewrite_copy_hopper_kernel_,
-    (void const *)sz_substrings_target_hopper_kernel_,
     (void const *)sz_substrings_contains_hopper_kernel_,
     (void const *)sz_substrings_pairs_cased_hopper_kernel_,
     (void const *)sz_substrings_pairs_uncased_hopper_kernel_,
@@ -411,51 +397,64 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_hopper(
                                                   allocator, stream);
 }
 
-STRINGZILLA_API sz_status_t sz_substrings_contains_hopper(sz_substrings_engine_t *engine,
+STRINGZILLA_API sz_status_t sz_substrings_workspace_hopper(sz_substrings_engine_t const *engine,
+                                                           sz_size_t haystacks_count, sz_size_t haystacks_bytes,
+                                                           sz_size_t *workspace_bytes, sz_stream_t stream) {
+    if (engine->capability != sz_cap_hopper_k) return sz_device_code_mismatch_k;
+    sz_unused_(haystacks_bytes);
+    return sz_substrings_workspace_scoped_cuda_(engine, haystacks_count, workspace_bytes,
+                                                &sz_substrings_entry_points_hopper_, stream);
+}
+
+STRINGZILLA_API sz_status_t sz_substrings_contains_hopper(sz_substrings_engine_t const *engine,
                                                           sz_strings_view_t const *haystacks, sz_u1x8_t *contained,
+                                                          void *workspace, sz_size_t workspace_bytes,
                                                           sz_stream_t stream) {
     if (engine->capability != sz_cap_hopper_k) return sz_device_code_mismatch_k;
-    return sz_substrings_contains_scoped_cuda_(engine, haystacks, contained, &sz_substrings_entry_points_hopper_,
-                                               stream);
+    return sz_substrings_contains_scoped_cuda_(engine, haystacks, contained, workspace, workspace_bytes,
+                                               &sz_substrings_entry_points_hopper_, stream);
 }
 
-STRINGZILLA_API sz_status_t sz_substrings_counts_hopper(sz_substrings_engine_t *engine,
+STRINGZILLA_API sz_status_t sz_substrings_counts_hopper(sz_substrings_engine_t const *engine,
                                                         sz_strings_view_t const *haystacks, sz_size_t *counts,
-                                                        sz_size_t counts_stride, sz_stream_t stream) {
+                                                        sz_size_t counts_stride, sz_size_t *overflow, void *workspace,
+                                                        sz_size_t workspace_bytes, sz_stream_t stream) {
     if (engine->capability != sz_cap_hopper_k) return sz_device_code_mismatch_k;
-    return sz_substrings_counts_scoped_cuda_(engine, haystacks, counts, counts_stride,
-                                             &sz_substrings_entry_points_hopper_, stream);
+    return sz_substrings_counts_scoped_cuda_(engine, haystacks, counts, counts_stride, overflow, workspace,
+                                             workspace_bytes, &sz_substrings_entry_points_hopper_, stream);
 }
 
-STRINGZILLA_API sz_status_t sz_substrings_find_hopper(sz_substrings_engine_t *engine,
+STRINGZILLA_API sz_status_t sz_substrings_find_hopper(sz_substrings_engine_t const *engine,
                                                       sz_strings_view_t const *haystacks, sz_match_t *matches,
                                                       sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                      sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
                                                       sz_stream_t stream) {
     if (engine->capability != sz_cap_hopper_k) return sz_device_code_mismatch_k;
-    return sz_substrings_find_scoped_cuda_(engine, haystacks, matches, matches_capacity, matches_offsets,
-                                           &sz_substrings_entry_points_hopper_, stream);
+    return sz_substrings_find_scoped_cuda_(engine, haystacks, matches, matches_capacity, matches_offsets, overflow,
+                                           workspace, workspace_bytes, &sz_substrings_entry_points_hopper_, stream);
 }
 
-STRINGZILLA_API sz_status_t sz_substrings_replace_hopper(sz_substrings_engine_t *engine,
+STRINGZILLA_API sz_status_t sz_substrings_replace_hopper(sz_substrings_engine_t const *engine,
                                                          sz_strings_view_t const *haystacks,
                                                          sz_strings_view_t const *replacements, sz_ptr_t target,
                                                          sz_size_t target_capacity, sz_size_t *offsets,
-                                                         sz_stream_t stream) {
+                                                         sz_size_t *overflow, void *workspace,
+                                                         sz_size_t workspace_bytes, sz_stream_t stream) {
     if (engine->capability != sz_cap_hopper_k) return sz_device_code_mismatch_k;
     return sz_substrings_replace_scoped_cuda_(engine, haystacks, replacements, target, target_capacity, offsets,
-                                              &sz_substrings_entry_points_hopper_, stream);
+                                              overflow, workspace, workspace_bytes, &sz_substrings_entry_points_hopper_,
+                                              stream);
 }
 
-STRINGZILLA_API sz_status_t sz_substrings_bm25_scores_hopper(sz_substrings_engine_t *engine,
-                                                             sz_strings_view_t const *haystacks,
-                                                             sz_f32_t const *document_lengths,
-                                                             sz_substrings_bm25_t const *parameters,
-                                                             sz_f32_t const *needle_weights, sz_f32_t *scores,
-                                                             sz_size_t scores_stride, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_substrings_bm25_scores_hopper(
+    sz_substrings_engine_t const *engine, sz_strings_view_t const *haystacks, sz_f32_t const *document_lengths,
+    sz_substrings_bm25_t const *parameters, sz_f32_t const *needle_weights, sz_f32_t *scores, sz_size_t scores_stride,
+    void *workspace, sz_size_t workspace_bytes, sz_stream_t stream) {
     if (engine->capability != sz_cap_hopper_k) return sz_device_code_mismatch_k;
-    return sz_substrings_bm25_scores_scoped_cuda_(
-        engine, haystacks, document_lengths, parameters, needle_weights, scores, scores_stride,
-        (void const *)sz_substrings_bm25_clustered_hopper_kernel_, &sz_substrings_entry_points_hopper_, stream);
+    return sz_substrings_bm25_scores_scoped_cuda_(engine, haystacks, document_lengths, parameters, needle_weights,
+                                                  scores, scores_stride, workspace, workspace_bytes,
+                                                  (void const *)sz_substrings_bm25_clustered_hopper_kernel_,
+                                                  &sz_substrings_entry_points_hopper_, stream);
 }
 #endif // STRINGZILLA_FAMILY_SUBSTRINGS
 

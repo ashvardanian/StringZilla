@@ -99,7 +99,8 @@ STRINGZILLA_API sz_status_t sz_find_kernel_punned(sz_kernel_kind_t kind, sz_capa
     case sz_kernel_substrings_counts_k:
     case sz_kernel_substrings_find_k:
     case sz_kernel_substrings_replace_k:
-    case sz_kernel_substrings_bm25_scores_k: return sz_substrings_find_kernel(kind, capabilities, kernel, capability);
+    case sz_kernel_substrings_bm25_scores_k:
+    case sz_kernel_substrings_workspace_k: return sz_substrings_find_kernel(kind, capabilities, kernel, capability);
     case sz_kernel_regex_engine_init_k:
     case sz_kernel_regex_contains_k:
     case sz_kernel_regex_counts_k:

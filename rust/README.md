@@ -819,39 +819,47 @@ fn new<N: AsRef<[u8]>>(needles: &[N], case_sensitivity: CaseSensitivity,
     overlap_policy: SubstringsOverlapPolicy, hot_states: usize, matches_budget: usize,
     haystacks_budget: usize, stream: &Stream) -> Result<SubstringsEngine, Status>;
 
-fn contains<'scope>(&'scope mut self, scope: &'scope Scope<'scope, '_>,
-    haystacks: StringsView<'scope>, contained: &'scope mut [u8]) -> Result<(), Status>;
-fn counts<'scope>(&'scope mut self, scope: &'scope Scope<'scope, '_>,
-    haystacks: StringsView<'scope>, counts: &'scope mut VectorSpan<'_, usize>) -> Result<(), Status>;
-fn find<'scope>(&'scope mut self, scope: &'scope Scope<'scope, '_>,
-    haystacks: StringsView<'scope>, matches: &'scope mut [Match],
-    matches_offsets: &'scope mut [usize]) -> Result<(), Status>;
-fn replace<'scope>(&'scope mut self, scope: &'scope Scope<'scope, '_>,
-    haystacks: StringsView<'scope>, replacements: StringsView<'scope>,
-    target: &'scope mut [u8], offsets: &'scope mut [usize]) -> Result<(), Status>;
-fn bm25_scores<'scope>(&'scope mut self, scope: &'scope Scope<'scope, '_>,
-    haystacks: StringsView<'scope>, document_lengths: Option<&'scope [f32]>, parameters: &'scope Bm25Params,
-    needle_weights: &'scope [f32], scores: &'scope mut VectorSpan<'_, f32>) -> Result<(), Status>;
+fn workspace_bytes(&self, haystacks_count: usize, haystacks_bytes: usize, stream: &Stream) -> Result<usize, Status>;
 
-fn report(&self) -> SubstringsReport;
+fn contains<'scope>(&'scope self, scope: &'scope Scope<'scope, '_>,
+    haystacks: StringsView<'scope>, contained: &'scope mut [u8],
+    workspace: &'scope mut [u8]) -> Result<(), Status>;
+fn counts<'scope>(&'scope self, scope: &'scope Scope<'scope, '_>,
+    haystacks: StringsView<'scope>, counts: &'scope mut VectorSpan<'_, usize>,
+    overflow: &'scope mut usize, workspace: &'scope mut [u8]) -> Result<(), Status>;
+fn find<'scope>(&'scope self, scope: &'scope Scope<'scope, '_>,
+    haystacks: StringsView<'scope>, matches: &'scope mut [Match], matches_offsets: &'scope mut [usize],
+    overflow: &'scope mut usize, workspace: &'scope mut [u8]) -> Result<(), Status>;
+fn replace<'scope>(&'scope self, scope: &'scope Scope<'scope, '_>,
+    haystacks: StringsView<'scope>, replacements: StringsView<'scope>,
+    target: &'scope mut [u8], offsets: &'scope mut [usize],
+    overflow: &'scope mut usize, workspace: &'scope mut [u8]) -> Result<(), Status>;
+fn bm25_scores<'scope>(&'scope self, scope: &'scope Scope<'scope, '_>,
+    haystacks: StringsView<'scope>, document_lengths: Option<&'scope [f32]>, parameters: &'scope Bm25Params,
+    needle_weights: &'scope [f32], scores: &'scope mut VectorSpan<'_, f32>,
+    workspace: &'scope mut [u8]) -> Result<(), Status>;
 ```
 
 `contains` writes one bit per haystack, eight to a byte and the lowest first, set when the haystack holds any needle, and `RegexEngine` and `SubdocumentsEngine` take the same verb.
 `hot_states` sizes the automaton's dense tier, or takes `SUBSTRINGS_HOT_STATES_AUTO` to fill a fixed byte budget instead, which holds more states the fewer byte classes the vocabulary spells.
-`matches_budget` bounds what one round may emit and `haystacks_budget` how many haystacks it may carry, and both are read by a device tier alone, so a host engine takes `SUBSTRINGS_MATCHES_BUDGET_AUTO` and zero and walks straight into the caller's output.
+`matches_budget` bounds what one round may emit before any cover and `haystacks_budget` how many haystacks it may carry, and both are read by a device tier alone, so a host engine takes `SUBSTRINGS_MATCHES_BUDGET_AUTO` and zero and walks straight into the caller's output.
+No verb writes the engine, so it is `Send` and `Sync`, and every verb takes `&self` and a `workspace` of at least `workspace_bytes` for its haystacks, which one size serves for every verb.
+Threads and streams may walk one engine at once, each with a workspace of its own.
 
 `CaseSensitivity::Cased` matches bytes exactly and accepts arbitrary needles, while `CaseSensitivity::Uncased` folds both sides under full Unicode case folding and requires valid UTF-8.
 Folding is not a byte-length-preserving operation, so a 1-byte needle can match a 3-byte span — the Kelvin sign `U+212A` folds to `k` — which is why every `Match` carries its own `byte_length` rather than borrowing the needle's.
 
-`SubstringsOverlapPolicy` decides what a walk reports, and it sizes the engine's arena, so it is fixed at construction and one engine runs exactly one of the three:
+`SubstringsOverlapPolicy` decides what a walk reports, and it sizes the workspace, so it is fixed at construction and one engine runs exactly one of the three:
 
 - `Overlapping` — every match of every needle, nested and overlapping ones included.
 - `LeftmostLongest` — a cover taking the widest match at the earliest start.
 - `LeftmostFirst` — a cover taking the lowest needle index at the earliest start.
 
 A capacity shortfall is not an error.
-The sizing walk always runs, so `report()` names `matches_emitted`, the true total; `matches_stored`, what was written; `target_length`, what a rewrite needs; and `shortfall`, what did not fit.
+The last of the `offsets` is the true total after the cover, whatever the output held, and only the leading matches or bytes that fit are written.
 That is what lets one call with an empty output size the next one, with no walk in between.
+`counts`, `find` and `replace` also write `overflow`: the matches a device round found past `matches_budget`, before any cover, and zero when every match fit.
+A nonzero `overflow` leaves the counts and offsets undefined, and a host round, which has no budget, always writes zero.
 
 ```rust
 use stringzilla::{
@@ -860,7 +868,7 @@ use stringzilla::{
 };
 
 let cpu = Stream::default(Capabilities::enabled_cpu());
-let mut engine = SubstringsEngine::new(
+let engine = SubstringsEngine::new(
     &["cat", "catalog"],
     CaseSensitivity::Cased,
     SubstringsOverlapPolicy::Overlapping,
@@ -872,18 +880,19 @@ let mut engine = SubstringsEngine::new(
 .unwrap();
 
 let documents = StringsView::from_slices(&["a catalog of cats", "nothing here"]);
+let mut workspace = vec![0u8; engine.workspace_bytes(documents.len(), 29, &cpu).unwrap()];
+let mut overflow = 0usize;
 let mut storage = [0usize; 2];
 let mut counts = VectorSpan::from_slice(&mut storage).unwrap();
-cpu.scope(|scope| engine.counts(scope, documents, &mut counts)).unwrap();
+cpu.scope(|scope| engine.counts(scope, documents, &mut counts, &mut overflow, &mut workspace)).unwrap();
 assert_eq!(storage, [3, 0]); // "catalog", the "cat" inside it, and the "cat" of "cats"
 
 // `find` fills one boundary per haystack plus a final total, whether or not the matches fit.
 let mut matches = [Match::default(); 3];
 let mut offsets = [0usize; 3];
-cpu.scope(|scope| engine.find(scope, documents, &mut matches, &mut offsets)).unwrap();
+cpu.scope(|scope| engine.find(scope, documents, &mut matches, &mut offsets, &mut overflow, &mut workspace)).unwrap();
 assert_eq!(offsets, [0, 3, 3]);
-assert_eq!(engine.report().matches_emitted, 3);
-assert_eq!(engine.report().shortfall, 0);
+assert_eq!(overflow, 0);
 ```
 
 ### Scoring and Rewriting
@@ -897,14 +906,14 @@ Its two constructors name the two configurations that exist: `Bm25Params::normal
 
 `replace` takes one replacement per needle, inserted verbatim, an empty one deleting its match, and writes every rewritten haystack into one `target` buffer beside their boundaries.
 Rewriting is defined only under a cover, so an engine built with `SubstringsOverlapPolicy::Overlapping` is refused there — an overlapping rewrite is not a function.
-A `target` too small is not an error either: `report().target_length` names the bytes the rewrite needed and the buffer's contents are then unspecified, so an empty `target` is how the next call is sized.
+A `target` too small is not an error either: it receives the rewrite's leading bytes and the last of the `offsets` names the bytes the whole rewrite needs, so an empty `target` is how the next call is sized.
 
 ```rust
 use stringzilla::{Bm25Params, Capabilities, CaseSensitivity, Stream, StringsView, SubstringsEngine,
                       SubstringsOverlapPolicy, VectorSpan, SUBSTRINGS_HOT_STATES_AUTO, SUBSTRINGS_MATCHES_BUDGET_AUTO};
 
 let cpu = Stream::default(Capabilities::enabled_cpu());
-let mut engine = SubstringsEngine::new(
+let engine = SubstringsEngine::new(
     &["cat", "dog"],
     CaseSensitivity::Cased,
     SubstringsOverlapPolicy::LeftmostLongest,
@@ -916,18 +925,25 @@ let mut engine = SubstringsEngine::new(
 .unwrap();
 
 let documents = StringsView::from_slices(&["cat and dog", "nothing here"]);
+let mut workspace = vec![0u8; engine.workspace_bytes(documents.len(), 23, &cpu).unwrap()];
 let mut storage = [0.0f32; 2];
 let mut scores = VectorSpan::from_slice(&mut storage).unwrap();
 let parameters = Bm25Params::normalized(10.0);
-cpu.scope(|scope| engine.bm25_scores(scope, documents, None, &parameters, &[1.0, 1.0], &mut scores)).unwrap();
+cpu.scope(|scope| engine.bm25_scores(scope, documents, None, &parameters, &[1.0, 1.0], &mut scores, &mut workspace))
+    .unwrap();
 assert_eq!(storage[1], 0.0);
 
 // One replacement per needle: an empty target sizes the rewrite, a second scope performs it.
 let replacements = StringsView::from_slices(&["feline", "canine"]);
 let mut offsets = [0usize; 3];
-cpu.scope(|scope| engine.replace(scope, documents, replacements, &mut [], &mut offsets)).unwrap();
-let mut target = vec![0u8; engine.report().target_length];
-cpu.scope(|scope| engine.replace(scope, documents, replacements, &mut target, &mut offsets)).unwrap();
+let mut overflow = 0usize;
+cpu.scope(|scope| engine.replace(scope, documents, replacements, &mut [], &mut offsets, &mut overflow, &mut workspace))
+    .unwrap();
+let mut target = vec![0u8; offsets[2]];
+cpu.scope(|scope| {
+    engine.replace(scope, documents, replacements, &mut target, &mut offsets, &mut overflow, &mut workspace)
+})
+.unwrap();
 assert_eq!(&target[offsets[0]..offsets[1]], b"feline and canine");
 ```
 
@@ -1063,7 +1079,7 @@ The function is idempotent and cheap to call more than once on the same thread.
 
 ### Engines on a GPU
 
-Every engine constructor takes a `Stream`, whose capabilities it is built with, and a GPU stream builds it on that GPU, fixing the launch geometry once and sizing a round's device memory from `candidates_budget` for `NgramsEngine` and `haystacks_budget` for `SubstringsEngine`.
+Every engine constructor takes a `Stream`, whose capabilities it is built with, and a GPU stream builds it on that GPU, fixing the launch geometry once and sizing a round's device memory from `candidates_budget` for `NgramsEngine`, while `SubstringsEngine` sizes the caller's workspace from `matches_budget` and the haystacks of a round.
 The capabilities name the vendor and the stream names the device: `Stream::default(capabilities)` is the default stream of the default device, while `Stream::new(capabilities, ordinal)` makes one on any device by its ordinal and frees it on drop.
 `Stream::from_raw` borrows a `cudaStream_t`, a `hipStream_t` or an `id<MTLCommandQueue>` the caller made, and is `unsafe` because no type system checks that the handle is live and belongs to the vendor.
 

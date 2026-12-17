@@ -461,11 +461,14 @@ sz::string_view_t const needles[] {"he", "she"}, haystacks[] {"ushers", "none"};
 auto [engine, status] = sz::substrings_engine_t::make(sz::strings_view_t(needles), sz_cased_k,
                                                       sz_substrings_overlapping_k,
                                                       STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO, 0, 0);
-std::size_t counts[2];
-status = engine.counts(sz::strings_view_t(haystacks), counts, sizeof(std::size_t)); // {2, 0}
+// One workspace serves every verb for up to 2 haystacks of 10 bytes together.
+auto [workspace_bytes, sized] = engine.workspace_bytes(2, 10);
+std::vector<sz::byte_t> workspace(workspace_bytes);
+std::size_t counts[2], overflow; // matches past a device's budget, zero when every one fit
+status = engine.counts(sz::strings_view_t(haystacks), counts, sizeof(std::size_t), overflow, workspace); // {2, 0}
 sz_match_t matches[2];
 std::size_t offsets[3]; // one boundary per haystack, plus the total
-status = engine.find(sz::strings_view_t(haystacks), matches, offsets);
+status = engine.find(sz::strings_view_t(haystacks), matches, offsets, overflow, workspace);
 ```
 
 JSON or XML paths select nodes in many documents, naming the first malformed path or document on failure:

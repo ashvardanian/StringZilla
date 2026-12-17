@@ -14,11 +14,11 @@
  *  32.32 fixed point, which keeps a score independent of thread order; scores then agree with
  *  serial's to the tolerance the CUDA tier is held to rather than bit for bit.
  *
- *  The automaton and the round block each point inside themselves by host address, turned into the
- *  kernel's own by @ref sz_reach_metal_ against the block's host address; the tapes and the
- *  caller's arrays are bound directly, and a clear or a scan finds its target bound in a slot of
- *  its own. Metal has no 64-bit atomic add and nothing here needs one: every count and offset comes
- *  out of a scan, and every BM25 sum out of a tree over one threadgroup's partials.
+ *  The automaton and the caller's workspace each point inside themselves by host address, turned
+ *  into the kernel's own by @ref sz_reach_metal_ against the block's host address; the tapes and
+ *  the caller's arrays are bound directly, and a clear or a scan finds its target bound in a slot
+ *  of its own. Metal has no 64-bit atomic add and nothing here needs one: every count and offset
+ *  comes out of a scan, and every BM25 sum out of a tree over one threadgroup's partials.
  */
 
 /** Threads every threadgroup here runs, as the CUDA tier's blocks. */
@@ -60,11 +60,6 @@ struct sz_substrings_output_metal_t {
     uint needle_index, folded_match_bytes;
 };
 
-/** A round's report, laid out as @c sz_substrings_report_t. */
-struct sz_substrings_report_metal_t {
-    ulong matches_emitted, matches_stored, target_length, shortfall;
-};
-
 /** Matches the sizing walk keeps in each chunk's own slots; a busier chunk's others spill into a
  *  pool the round shares. */
 constant ulong sz_substrings_kept_matches_metal_k = 4;
@@ -75,19 +70,19 @@ struct sz_substrings_spill_metal_t {
     uint slot, needle_index, byte_length, padding;
 };
 
-/** The launch record the host copies in: host addresses inside the automaton and the round block,
+/** The launch record the host copies in: host addresses inside the automaton and the workspace,
  *  and the round's shape. */
 struct sz_substrings_arguments_metal_t {
     ulong engine_host, scratch_host;
     ulong hot_rows, byte_to_class, base, check, fail, accepts_words, outputs, outputs_counts, outputs_offsets;
     ulong hot_count, classes_count, root, needles_count, max_source_match_bytes, overlap_policy, case_sensitivity;
-    ulong report, chunk_bytes, spilled, chunk_offsets, chunk_slots, tile_sums, kept, spills;
+    ulong found, exhausted, chunk_bytes, spilled, chunk_offsets, chunk_slots, tile_sums, kept, spills;
     ulong emitted, reported, keep_offsets, gap_offsets, jumps, doubled, overflow_rows;
     ulong slots_count, chunk_budget, chunk_floor, matches_budget, emitting;
     ulong haystacks_count, haystacks_layout, replacements_layout, counts_stride, matches_capacity, target_ceiling;
     ulong document_lengths, scores_stride, tally_hashed;
     float saturation, normalization, average_length, unused;
-    ulong pass, scan_count, scan_elements_per_tile, scan_tiles, clear_words;
+    ulong pass, scan_count, scan_elements_per_tile, scan_tiles, scan_publishes, clear_words;
 };
 
 /** The automaton a walk steps, as @c sz_substrings_engine_t lays it out. */
@@ -534,7 +529,7 @@ inline long sz_substrings_bm25_fixed_metal_(float weight, uint frequency, float 
 /** Zeroes @c clear_words words of the cleared slot, which is how a round clears what it reads
  *  first. */
 kernel void sz_substrings_clear_metal_kernel_(device ulong *words [[buffer(5)]],
-                                              constant sz_substrings_arguments_metal_t &arguments [[buffer(16)]],
+                                              constant sz_substrings_arguments_metal_t &arguments [[buffer(17)]],
                                               uint position [[thread_position_in_grid]],
                                               uint threads [[threads_per_grid]]) {
     for (ulong index = position; index < arguments.clear_words; index += threads) words[index] = 0;
@@ -543,7 +538,7 @@ kernel void sz_substrings_clear_metal_kernel_(device ulong *words [[buffer(5)]],
 /** Reduces one threadgroup's own contiguous tile of the scanned slot into @c tile_sums. */
 kernel void sz_substrings_scan_reduce_metal_kernel_(device uchar *scratch [[buffer(1)]],
                                                     device ulong const *values [[buffer(4)]],
-                                                    constant sz_substrings_arguments_metal_t &arguments [[buffer(16)]],
+                                                    constant sz_substrings_arguments_metal_t &arguments [[buffer(17)]],
                                                     uint group [[threadgroup_position_in_grid]],
                                                     uint lane [[thread_index_in_threadgroup]],
                                                     uint width [[threads_per_threadgroup]]) {
@@ -560,13 +555,21 @@ kernel void sz_substrings_scan_reduce_metal_kernel_(device uchar *scratch [[buff
     if (lane == 0) tile_sums[group] = running;
 }
 
-/** Scans @c tile_sums in place on one threadgroup, carrying a running offset across its tiles. */
+/**
+ *  @brief Scans @c tile_sums in place on one threadgroup, carrying a running offset across tiles.
+ *
+ *  Under @c scan_publishes the scanned values are the sizing walk's chunk slots, whose total is
+ *  what the walk found, so this one threadgroup also publishes it, whether it fit the match
+ *  budget, and into @p overflow by how much it did not, the one place a round learns that.
+ */
 kernel void sz_substrings_scan_carry_metal_kernel_(device uchar *scratch [[buffer(1)]],
-                                                   constant sz_substrings_arguments_metal_t &arguments [[buffer(16)]],
+                                                   device ulong *overflow [[buffer(16)]],
+                                                   constant sz_substrings_arguments_metal_t &arguments [[buffer(17)]],
                                                    uint lane [[thread_index_in_threadgroup]],
                                                    uint width [[threads_per_threadgroup]]) {
     threadgroup ulong shared[sz_substrings_threads_metal_k];
-    device ulong *tile_sums = sz_reach_metal_<ulong>(scratch, arguments.scratch_host, arguments.tile_sums);
+    ulong const scratch_host = arguments.scratch_host;
+    device ulong *tile_sums = sz_reach_metal_<ulong>(scratch, scratch_host, arguments.tile_sums);
     ulong carry = 0, total;
     for (ulong first = 0; first < arguments.scan_tiles; first += width) {
         ulong const index = first + lane;
@@ -575,13 +578,19 @@ kernel void sz_substrings_scan_carry_metal_kernel_(device uchar *scratch [[buffe
         if (index < arguments.scan_tiles) tile_sums[index] = carry + exclusive;
         carry += total;
     }
+    if (!arguments.scan_publishes || lane != 0) return;
+    ulong const shortfall = arguments.emitting && carry > arguments.matches_budget ? carry - arguments.matches_budget
+                                                                                   : 0;
+    *sz_reach_metal_<ulong>(scratch, scratch_host, arguments.found) = carry;
+    *sz_reach_metal_<ulong>(scratch, scratch_host, arguments.exhausted) = shortfall;
+    *overflow = shortfall;
 }
 
 /** Scans one threadgroup's own tile of the scanned slot in place, seeded by the base the carry
  *  set. */
 kernel void sz_substrings_scan_apply_metal_kernel_(device uchar *scratch [[buffer(1)]],
                                                    device ulong *values [[buffer(4)]],
-                                                   constant sz_substrings_arguments_metal_t &arguments [[buffer(16)]],
+                                                   constant sz_substrings_arguments_metal_t &arguments [[buffer(17)]],
                                                    uint group [[threadgroup_position_in_grid]],
                                                    uint lane [[thread_index_in_threadgroup]],
                                                    uint width [[threads_per_threadgroup]]) {
@@ -609,7 +618,7 @@ kernel void sz_substrings_scan_apply_metal_kernel_(device uchar *scratch [[buffe
 kernel void sz_substrings_chunk_bytes_metal_kernel_(device uchar *scratch [[buffer(1)]],
                                                     device uchar const *haystacks [[buffer(2)]],
                                                     device uchar const *haystacks_offsets [[buffer(14)]],
-                                                    constant sz_substrings_arguments_metal_t &arguments [[buffer(16)]],
+                                                    constant sz_substrings_arguments_metal_t &arguments [[buffer(17)]],
                                                     uint lane [[thread_index_in_threadgroup]],
                                                     uint width [[threads_per_threadgroup]]) {
     threadgroup ulong shared[sz_substrings_threads_metal_k];
@@ -629,7 +638,7 @@ kernel void sz_substrings_chunk_bytes_metal_kernel_(device uchar *scratch [[buff
 kernel void sz_substrings_chunk_counts_metal_kernel_(device uchar *scratch [[buffer(1)]],
                                                      device uchar const *haystacks [[buffer(2)]],
                                                      device uchar const *haystacks_offsets [[buffer(14)]],
-                                                     constant sz_substrings_arguments_metal_t &arguments [[buffer(16)]],
+                                                     constant sz_substrings_arguments_metal_t &arguments [[buffer(17)]],
                                                      uint position [[thread_position_in_grid]],
                                                      uint threads [[threads_per_grid]]) {
     sz_strings_tape_metal_t const tape = {haystacks, haystacks_offsets, arguments.haystacks_layout};
@@ -647,7 +656,7 @@ kernel void sz_substrings_chunk_counts_metal_kernel_(device uchar *scratch [[buf
 kernel void sz_substrings_walk_metal_kernel_(device uchar *engine [[buffer(0)]], device uchar *scratch [[buffer(1)]],
                                              device uchar const *haystacks [[buffer(2)]],
                                              device uchar const *haystacks_offsets [[buffer(14)]],
-                                             constant sz_substrings_arguments_metal_t &arguments [[buffer(16)]],
+                                             constant sz_substrings_arguments_metal_t &arguments [[buffer(17)]],
                                              uint position [[thread_position_in_grid]],
                                              uint threads [[threads_per_grid]]) {
     ulong const scratch_host = arguments.scratch_host;
@@ -681,29 +690,14 @@ kernel void sz_substrings_walk_metal_kernel_(device uchar *engine [[buffer(0)]],
     }
 }
 
-/** Publishes what the sizing walk found, the one place a round learns whether it fit. The scanned
- *  chunk slots end in the emitted total, which every trailing zero carried. */
-kernel void sz_substrings_sized_metal_kernel_(device uchar *scratch [[buffer(1)]],
-                                              constant sz_substrings_arguments_metal_t &arguments [[buffer(16)]]) {
-    device sz_substrings_report_metal_t *report = sz_reach_metal_<sz_substrings_report_metal_t>(
-        scratch, arguments.scratch_host, arguments.report);
-    device ulong const *chunk_slots = sz_reach_metal_<ulong>(scratch, arguments.scratch_host, arguments.chunk_slots);
-    ulong const emitted = chunk_slots[arguments.slots_count - 1];
-    report->matches_emitted = emitted, report->matches_stored = emitted, report->target_length = 0;
-    report->shortfall = arguments.emitting && emitted > arguments.matches_budget ? emitted - arguments.matches_budget
-                                                                                 : 0;
-}
-
 /** Gathers every match the sizing walk kept or spilled into @c emitted at the offset the scan left
  *  in its chunk's slot, so a round walks its haystacks once. */
 kernel void sz_substrings_gather_metal_kernel_(device uchar *scratch [[buffer(1)]],
-                                               constant sz_substrings_arguments_metal_t &arguments [[buffer(16)]],
+                                               constant sz_substrings_arguments_metal_t &arguments [[buffer(17)]],
                                                uint position [[thread_position_in_grid]],
                                                uint threads [[threads_per_grid]]) {
     ulong const scratch_host = arguments.scratch_host;
-    device sz_substrings_report_metal_t const *report = sz_reach_metal_<sz_substrings_report_metal_t>(
-        scratch, scratch_host, arguments.report);
-    if (report->shortfall) return;
+    if (*sz_reach_metal_<ulong>(scratch, scratch_host, arguments.exhausted)) return;
     device ulong const *chunk_offsets = sz_reach_metal_<ulong>(scratch, scratch_host, arguments.chunk_offsets);
     device ulong const *chunk_slots = sz_reach_metal_<ulong>(scratch, scratch_host, arguments.chunk_slots);
     device uint const *kept = sz_reach_metal_<uint>(scratch, scratch_host, arguments.kept);
@@ -768,18 +762,17 @@ inline ulong sz_substrings_successor_metal_(device sz_match_metal_t const *match
 /** Links every match to its successor, and marks each haystack's first chosen match,
  *  as the CUDA tier's link does. */
 kernel void sz_substrings_link_metal_kernel_(device uchar *scratch [[buffer(1)]],
-                                             constant sz_substrings_arguments_metal_t &arguments [[buffer(16)]],
+                                             constant sz_substrings_arguments_metal_t &arguments [[buffer(17)]],
                                              uint position [[thread_position_in_grid]],
                                              uint threads [[threads_per_grid]]) {
     ulong const scratch_host = arguments.scratch_host;
-    device sz_substrings_report_metal_t const *report = sz_reach_metal_<sz_substrings_report_metal_t>(
-        scratch, scratch_host, arguments.report);
-    if (report->shortfall) return;
+    if (*sz_reach_metal_<ulong>(scratch, scratch_host, arguments.exhausted)) return;
     device sz_match_metal_t const *matches = sz_reach_metal_<sz_match_metal_t>(scratch, scratch_host,
                                                                                arguments.emitted);
     device ulong *jumps = sz_reach_metal_<ulong>(scratch, scratch_host, arguments.jumps);
     device ulong *keep = sz_reach_metal_<ulong>(scratch, scratch_host, arguments.keep_offsets);
-    ulong const count = report->matches_emitted, longest = arguments.max_source_match_bytes;
+    ulong const count = *sz_reach_metal_<ulong>(scratch, scratch_host, arguments.found);
+    ulong const longest = arguments.max_source_match_bytes;
     sz_substrings_overlap_policy_metal_t const policy = sz_substrings_overlap_policy_metal_t(arguments.overlap_policy);
     for (ulong index = position; index < count; index += threads) {
         sz_match_metal_t const match = matches[index];
@@ -795,17 +788,15 @@ kernel void sz_substrings_link_metal_kernel_(device uchar *scratch [[buffer(1)]]
 /** One doubling round: every marked match marks the matches its first hops reach, and jumps as far
  *  as all of them next round. */
 kernel void sz_substrings_double_metal_kernel_(device uchar *scratch [[buffer(1)]],
-                                               constant sz_substrings_arguments_metal_t &arguments [[buffer(16)]],
+                                               constant sz_substrings_arguments_metal_t &arguments [[buffer(17)]],
                                                uint position [[thread_position_in_grid]],
                                                uint threads [[threads_per_grid]]) {
     ulong const scratch_host = arguments.scratch_host;
-    device sz_substrings_report_metal_t const *report = sz_reach_metal_<sz_substrings_report_metal_t>(
-        scratch, scratch_host, arguments.report);
-    if (report->shortfall) return;
+    if (*sz_reach_metal_<ulong>(scratch, scratch_host, arguments.exhausted)) return;
     device ulong const *jumps = sz_reach_metal_<ulong>(scratch, scratch_host, arguments.jumps);
     device ulong *doubled = sz_reach_metal_<ulong>(scratch, scratch_host, arguments.doubled);
     device ulong *keep = sz_reach_metal_<ulong>(scratch, scratch_host, arguments.keep_offsets);
-    ulong const count = report->matches_emitted;
+    ulong const count = *sz_reach_metal_<ulong>(scratch, scratch_host, arguments.found);
     for (ulong index = position; index < count; index += threads) {
         ulong jump = jumps[index];
         // A mark set in this round only reaches matches that are on the chain anyway.
@@ -821,40 +812,29 @@ kernel void sz_substrings_double_metal_kernel_(device uchar *scratch [[buffer(1)
 /** Gathers the surviving matches into their scanned slots, order preserved: a match was kept
  *  exactly when the scan steps across it. */
 kernel void sz_substrings_compact_metal_kernel_(device uchar *scratch [[buffer(1)]],
-                                                constant sz_substrings_arguments_metal_t &arguments [[buffer(16)]],
+                                                constant sz_substrings_arguments_metal_t &arguments [[buffer(17)]],
                                                 uint position [[thread_position_in_grid]],
                                                 uint threads [[threads_per_grid]]) {
     ulong const scratch_host = arguments.scratch_host;
-    device sz_substrings_report_metal_t const *report = sz_reach_metal_<sz_substrings_report_metal_t>(
-        scratch, scratch_host, arguments.report);
-    if (report->shortfall) return;
+    if (*sz_reach_metal_<ulong>(scratch, scratch_host, arguments.exhausted)) return;
     device sz_match_metal_t const *matches = sz_reach_metal_<sz_match_metal_t>(scratch, scratch_host,
                                                                                arguments.emitted);
     device sz_match_metal_t *survivors = sz_reach_metal_<sz_match_metal_t>(scratch, scratch_host, arguments.reported);
     device ulong const *keep_offsets = sz_reach_metal_<ulong>(scratch, scratch_host, arguments.keep_offsets);
-    for (ulong index = position; index < report->matches_emitted; index += threads)
+    ulong const count = *sz_reach_metal_<ulong>(scratch, scratch_host, arguments.found);
+    for (ulong index = position; index < count; index += threads)
         if (keep_offsets[index + 1] > keep_offsets[index]) survivors[keep_offsets[index]] = matches[index];
-}
-
-/** Publishes how many matches the cover kept, which every later boundary is read against. */
-kernel void sz_substrings_covered_metal_kernel_(device uchar *scratch [[buffer(1)]],
-                                                constant sz_substrings_arguments_metal_t &arguments [[buffer(16)]]) {
-    device sz_substrings_report_metal_t *report = sz_reach_metal_<sz_substrings_report_metal_t>(
-        scratch, arguments.scratch_host, arguments.report);
-    device ulong const *keep_offsets = sz_reach_metal_<ulong>(scratch, arguments.scratch_host, arguments.keep_offsets);
-    ulong const kept = keep_offsets[arguments.matches_budget];
-    if (!report->shortfall) report->matches_stored = kept;
 }
 
 /** Maps each haystack's match range onto the boundaries its reported matches occupy. */
 kernel void sz_substrings_haystack_offsets_metal_kernel_(device uchar *scratch [[buffer(1)]],
                                                          device ulong *haystack_offsets [[buffer(3)]],
                                                          constant sz_substrings_arguments_metal_t &arguments
-                                                         [[buffer(16)]],
+                                                         [[buffer(17)]],
                                                          uint position [[thread_position_in_grid]],
                                                          uint threads [[threads_per_grid]]) {
     ulong const scratch_host = arguments.scratch_host;
-    if (sz_reach_metal_<sz_substrings_report_metal_t>(scratch, scratch_host, arguments.report)->shortfall) return;
+    if (*sz_reach_metal_<ulong>(scratch, scratch_host, arguments.exhausted)) return;
     device ulong const *chunk_offsets = sz_reach_metal_<ulong>(scratch, scratch_host, arguments.chunk_offsets);
     device ulong const *chunk_slots = sz_reach_metal_<ulong>(scratch, scratch_host, arguments.chunk_slots);
     device ulong const *keep_offsets = sz_reach_metal_<ulong>(scratch, scratch_host, arguments.keep_offsets);
@@ -867,7 +847,7 @@ kernel void sz_substrings_haystack_offsets_metal_kernel_(device uchar *scratch [
 /** Writes how many matches each haystack owns, as the gap between its two boundaries. */
 kernel void sz_substrings_counts_metal_kernel_(device ulong const *haystack_offsets [[buffer(3)]],
                                                device ulong *counts [[buffer(6)]],
-                                               constant sz_substrings_arguments_metal_t &arguments [[buffer(16)]],
+                                               constant sz_substrings_arguments_metal_t &arguments [[buffer(17)]],
                                                uint position [[thread_position_in_grid]],
                                                uint threads [[threads_per_grid]]) {
     for (ulong index = position; index < arguments.haystacks_count; index += threads)
@@ -879,7 +859,7 @@ kernel void sz_substrings_counts_metal_kernel_(device ulong const *haystack_offs
  *  lane stores their four bytes, the tail's bits cleared. */
 kernel void sz_substrings_contains_metal_kernel_(device ulong const *haystack_offsets [[buffer(3)]],
                                                  device uchar *contained [[buffer(6)]],
-                                                 constant sz_substrings_arguments_metal_t &arguments [[buffer(16)]],
+                                                 constant sz_substrings_arguments_metal_t &arguments [[buffer(17)]],
                                                  uint position [[thread_position_in_grid]],
                                                  uint threads [[threads_per_grid]]) {
     ulong const count = arguments.haystacks_count, bytes = sz_size_divide_round_up_metal_(count, 8ul);
@@ -894,30 +874,20 @@ kernel void sz_substrings_contains_metal_kernel_(device ulong const *haystack_of
     }
 }
 
-/** Copies the surviving matches into the caller's array, clipped at a capacity only it knows. */
-kernel void sz_substrings_store_matches_metal_kernel_(device uchar *scratch [[buffer(1)]],
-                                                      device sz_match_metal_t *matches [[buffer(7)]],
-                                                      constant sz_substrings_arguments_metal_t &arguments
-                                                      [[buffer(16)]],
-                                                      uint position [[thread_position_in_grid]],
-                                                      uint threads [[threads_per_grid]]) {
+/** Copies the surviving matches into the caller's array, clipped at a capacity only it knows,
+ *  reading the total the boundaries already end in, which no thread of it changes. */
+kernel void sz_substrings_store_matches_metal_kernel_(
+    device uchar *scratch [[buffer(1)]], device ulong const *haystack_offsets [[buffer(3)]],
+    device sz_match_metal_t *matches [[buffer(7)]], constant sz_substrings_arguments_metal_t &arguments [[buffer(17)]],
+    uint position [[thread_position_in_grid]], uint threads [[threads_per_grid]]) {
     ulong const scratch_host = arguments.scratch_host;
-    device sz_substrings_report_metal_t const *report = sz_reach_metal_<sz_substrings_report_metal_t>(
-        scratch, scratch_host, arguments.report);
     device sz_match_metal_t const *reported = sz_reach_metal_<sz_match_metal_t>(scratch, scratch_host,
                                                                                 arguments.reported);
-    ulong const fitting = min(report->shortfall ? 0 : report->matches_stored, arguments.matches_capacity);
+    ulong const kept = *sz_reach_metal_<ulong>(scratch, scratch_host, arguments.exhausted)
+                           ? 0
+                           : haystack_offsets[arguments.haystacks_count];
+    ulong const fitting = min(kept, arguments.matches_capacity);
     for (ulong index = position; index < fitting; index += threads) matches[index] = reported[index];
-}
-
-/** Publishes what the store kept, once every thread of it has read the report it changes. */
-kernel void sz_substrings_stored_metal_kernel_(device uchar *scratch [[buffer(1)]],
-                                               constant sz_substrings_arguments_metal_t &arguments [[buffer(16)]]) {
-    device sz_substrings_report_metal_t *report = sz_reach_metal_<sz_substrings_report_metal_t>(
-        scratch, arguments.scratch_host, arguments.report);
-    ulong const kept = report->shortfall ? 0 : report->matches_stored;
-    report->matches_stored = min(kept, arguments.matches_capacity);
-    if (kept > arguments.matches_capacity) report->shortfall = kept - arguments.matches_capacity;
 }
 
 /**
@@ -934,12 +904,12 @@ kernel void sz_substrings_rewrite_offsets_metal_kernel_(
     device ulong const *haystack_offsets [[buffer(3)]], device uchar const *replacements [[buffer(8)]],
     device ulong *output_sizes [[buffer(10)]], device uchar const *haystacks_offsets [[buffer(14)]],
     device uchar const *replacements_offsets [[buffer(15)]],
-    constant sz_substrings_arguments_metal_t &arguments [[buffer(16)]], uint group [[threadgroup_position_in_grid]],
+    constant sz_substrings_arguments_metal_t &arguments [[buffer(17)]], uint group [[threadgroup_position_in_grid]],
     uint groups [[threadgroups_per_grid]], uint lane [[thread_index_in_threadgroup]],
     uint width [[threads_per_threadgroup]]) {
     threadgroup ulong shared[sz_substrings_threads_metal_k];
     ulong const scratch_host = arguments.scratch_host;
-    if (sz_reach_metal_<sz_substrings_report_metal_t>(scratch, scratch_host, arguments.report)->shortfall) return;
+    if (*sz_reach_metal_<ulong>(scratch, scratch_host, arguments.exhausted)) return;
     sz_strings_tape_metal_t const haystacks_tape = {haystacks, haystacks_offsets, arguments.haystacks_layout};
     sz_strings_tape_metal_t const replacements_tape = {replacements, replacements_offsets,
                                                        arguments.replacements_layout};
@@ -979,39 +949,26 @@ inline void sz_substrings_copy_clipped_metal_(device uchar *output, ulong tile_b
         output[position] = source[position - output_offset];
 }
 
-/** Publishes the bytes the rewrite needs, and whether the target could hold them. */
-kernel void sz_substrings_target_metal_kernel_(device uchar *scratch [[buffer(1)]],
-                                               device ulong const *output_offsets [[buffer(10)]],
-                                               constant sz_substrings_arguments_metal_t &arguments [[buffer(16)]]) {
-    device sz_substrings_report_metal_t *report = sz_reach_metal_<sz_substrings_report_metal_t>(
-        scratch, arguments.scratch_host, arguments.report);
-    ulong const rewritten = output_offsets[arguments.haystacks_count];
-    report->target_length = rewritten;
-    if (!report->shortfall && rewritten > arguments.target_ceiling)
-        report->shortfall = rewritten - arguments.target_ceiling;
-}
-
 /** Copies the rewritten target, one fixed-width output tile per threadgroup, one simdgroup per gap
- *  or replacement, so no threadgroup's work scales with one stretch's width. */
+ *  or replacement, so no threadgroup's work scales with one stretch's width; a target shorter than
+ *  the rewrite receives its first @c target_ceiling bytes. */
 kernel void sz_substrings_rewrite_copy_metal_kernel_(
     device uchar *scratch [[buffer(1)]], device uchar const *haystacks [[buffer(2)]],
     device ulong const *haystack_offsets [[buffer(3)]], device uchar const *replacements [[buffer(8)]],
     device uchar *output [[buffer(9)]], device ulong const *output_offsets [[buffer(10)]],
     device uchar const *haystacks_offsets [[buffer(14)]], device uchar const *replacements_offsets [[buffer(15)]],
-    constant sz_substrings_arguments_metal_t &arguments [[buffer(16)]], uint group [[threadgroup_position_in_grid]],
+    constant sz_substrings_arguments_metal_t &arguments [[buffer(17)]], uint group [[threadgroup_position_in_grid]],
     uint groups [[threadgroups_per_grid]], uint simdgroup [[simdgroup_index_in_threadgroup]],
     uint simdgroups [[simdgroups_per_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
     ulong const scratch_host = arguments.scratch_host;
-    // A target that cannot hold the whole rewrite is left untouched rather than holding a valid
-    // prefix of one.
-    if (sz_reach_metal_<sz_substrings_report_metal_t>(scratch, scratch_host, arguments.report)->shortfall) return;
+    if (*sz_reach_metal_<ulong>(scratch, scratch_host, arguments.exhausted)) return;
     sz_strings_tape_metal_t const haystacks_tape = {haystacks, haystacks_offsets, arguments.haystacks_layout};
     sz_strings_tape_metal_t const replacements_tape = {replacements, replacements_offsets,
                                                        arguments.replacements_layout};
     device sz_match_metal_t const *matches = sz_reach_metal_<sz_match_metal_t>(scratch, scratch_host,
                                                                                arguments.reported);
     device ulong const *gap_offsets = sz_reach_metal_<ulong>(scratch, scratch_host, arguments.gap_offsets);
-    ulong const count = arguments.haystacks_count, total = output_offsets[count];
+    ulong const count = arguments.haystacks_count, total = min(output_offsets[count], arguments.target_ceiling);
     ulong const tiles = sz_size_divide_round_up_metal_<ulong>(total, sz_substrings_gpu_rewrite_tile_bytes_metal_k);
 
     for (ulong tile = group; tile < tiles; tile += groups) {
@@ -1123,7 +1080,7 @@ kernel void sz_substrings_bm25_metal_kernel_(
     device uchar const *haystacks [[buffer(2)]], device float const *lengths [[buffer(11)]],
     device float const *weights [[buffer(12)]], device float *scores [[buffer(13)]],
     device uchar const *haystacks_offsets [[buffer(14)]],
-    constant sz_substrings_arguments_metal_t &arguments [[buffer(16)]], uint group [[threadgroup_position_in_grid]],
+    constant sz_substrings_arguments_metal_t &arguments [[buffer(17)]], uint group [[threadgroup_position_in_grid]],
     uint groups [[threadgroups_per_grid]], uint lane [[thread_index_in_threadgroup]],
     uint width [[threads_per_threadgroup]]) {
     threadgroup atomic_uint counts[sz_substrings_tally_slots_metal_k], keys[sz_substrings_tally_slots_metal_k];

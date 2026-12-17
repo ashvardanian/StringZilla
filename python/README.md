@@ -647,9 +647,9 @@ assert sketches.tolist()[0] == sketches.tolist()[1]
 | `case_sensitivity` | `'cased'`       | `'cased'` matches bytes, `'uncased'` folds both sides under full Unicode folding.     |
 | `overlap_policy`   | `'overlapping'` | `'overlapping'`, `'leftmost-longest'`, or `'leftmost-first'`.                         |
 | `hot_states`       | `None`          | States kept in the dense hot rows; `None` sizes them to a fixed byte budget.          |
-| `matches_budget`   | `0`             | Matches one round may emit, read by a device tier only; `0` takes its default.        |
+| `matches_budget`   | `0`             | Matches one round may emit before any cover, read by a device tier only.              |
 
-The policy belongs to the engine rather than to a call, because the round's arena is sized for one cover and holds no other.
+The policy belongs to the engine rather than to a call, because the round's workspace is sized for one cover and holds no other.
 Five verbs share the compiled automaton:
 
 | Call                                                | Writes                                                   |
@@ -663,9 +663,11 @@ Five verbs share the compiled automaton:
 > ¹ Plus one boundary per haystack, in `offsets`.
 > ² The vocabulary is the query.
 
-A capacity too small is not an error for `find` or `replace`: the boundaries and the `report` are filled either way, which is what sizes the next call.
+A capacity too small is not an error for `find` or `replace`: the leading matches or bytes are written, and the boundaries are filled either way, their last the total after the cover, which is what sizes the next call.
 Passing `None` for `matches` or `target` makes the call a pure size query.
-`engine.report` is a dict of four counts from the last round — `matches_emitted` is the truth whatever the outputs could hold, `matches_stored` what was written, `target_length` what a rewrite needs, and `shortfall` what did not fit.
+Every verb takes a keyword-only `workspace=` of at least `engine.workspace_bytes(haystacks_count, haystacks_bytes)`, one size for every verb, and allocates its own when given none.
+`counts`, `find` and `replace` also take `overflow=`, one pointer-width word receiving the matches a device round found past `matches_budget`, zero when all fit.
+A nonzero overflow leaves the counts and boundaries undefined, so without an `overflow=` word the call raises `RuntimeError` instead, while a host engine has no budget and never overflows.
 
 ```python
 import stringzilla as sz
@@ -673,8 +675,9 @@ import stringzilla as sz
 engine = sz.SubstringsEngine(sz.Strings(["he", "she", "his", "hers"]))
 haystacks = sz.Strings(["ushers", "hershey"])
 
+workspace = bytearray(engine.workspace_bytes(len(haystacks), 13))
 counts = memoryview(bytearray(2 * 8)).cast("Q")
-engine.counts(haystacks, counts)
+engine.counts(haystacks, counts, workspace=workspace)
 assert counts[0] + counts[1] == 7
 
 matches = memoryview(bytearray(8 * 4 * 8)).cast("Q", (8, 4))
@@ -710,11 +713,11 @@ Every engine constructor takes keyword-only `capabilities=` and `stream=`.
 It prepares the batch where a kernel reaches it and resolves the launch geometry once, and every later round of that engine runs there.
 `stream=` is a `cudaStream_t`, a `hipStream_t` or an `id<MTLCommandQueue>` as an integer, which names the device, or `None` for the default stream of the default device, and it carries only the preparation: the engine does not keep it; a CPU engine takes no stream.
 `SubstringsEngine` also takes a `haystacks_budget` and `NgramsEngine` a `candidates_budget`, the most one round may carry on a device, which the CPU ignores.
-The device arena is sized once from those budgets and no verb allocates, so a substrings round past its budget is refused, while CUDA overlap keeps no per-candidate arena and ignores its budget.
+A substrings workspace is sized from those budgets and a round past its budget is refused, while CUDA overlap keeps no per-candidate arena and ignores its budget.
 
 Every verb then takes its own keyword-only `stream`, so one engine can be scored from several streams.
 `LevenshteinEngine` and `NgramsEngine` keep no round state on the device, so their rounds may run on any number of streams at once.
-`SubstringsEngine` rounds share one arena and one report, so the caller orders them, on one stream or with events between two.
+`SubstringsEngine` keeps its round state in each call's workspace, so its rounds may too, each with a workspace of its own.
 
 A device engine reads its inputs in place, so they come from `sz.Strings(texts).copy(gpu)`, and a host `Strings` raises `BufferError`, while a host engine reads a copy made for any capabilities.
 `sz.stream_init_cuda(ordinal)` makes a stream on any device, and `sz.stream_free_cuda(stream)` frees it once synchronized, with `_rocm` and `_metal` twins.
@@ -734,7 +737,7 @@ sz.stream_free_cuda(stream)
 
 A device round enqueues and returns, so its `out` buffer has to be memory the device reaches, has to outlive the launch, and must not be read before the caller joins the stream.
 A plain NumPy array is host memory and is refused; a NumPy array over a `cudaMallocManaged` allocation works.
-`SubstringsEngine.report` is written by the device too, so it obeys the same rule.
+A substrings `workspace=` and `overflow=` are written by the device too, so they obey the same rule, and a device call given a `workspace` needs an `overflow` word to report an overrun in.
 A host engine given a `stream` raises `BufferError`, and otherwise has always finished writing by the time it answers.
 
 ### Unified Memory

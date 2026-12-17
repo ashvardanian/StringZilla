@@ -311,6 +311,38 @@ struct substrings_corpus_t {
 
 #pragma region Arms
 
+/** The workspace one arm's rounds run in, on the device where it has memory of its own, and the
+ *  overflow word they write in pinned memory beside it. */
+struct substrings_workspace_t {
+
+    /** Bytes @c sz_substrings_workspace names for the engine over the whole corpus. */
+    device_vector<sz_byte_t> block;
+
+    /** Matches a round found past the engine's budget, which every emitting round checks. */
+    pinned_vector<sz_size_t> overflow;
+
+    substrings_workspace_t(substrings_prepared_t &engine, substrings_corpus_t const &corpus,
+                           std::optional<std::reference_wrapper<device_backend_t const>> runtime) {
+        sz_stream_t const stream = runtime ? runtime->get().stream : nullptr;
+        bool const separate = runtime && runtime->get().separate();
+        sz_size_t bytes = 0;
+        if (sz_substrings_workspace(&engine.raw(), corpus.views.size(), corpus.bytes(), &bytes, stream) != sz_success_k)
+            throw std::runtime_error("The workspace could not be sized.");
+        block = device_vector<sz_byte_t>(
+            device_alloc<sz_byte_t>(separate ? runtime->get().device : engine.raw().allocator, stream));
+        if (block.resize_uninitialized(bytes) != sz::status_t::success_k)
+            throw std::runtime_error("The workspace could not be allocated.");
+        overflow = pinned_vector<sz_size_t>(
+            1, 0, pinned_alloc<sz_size_t>(separate ? runtime->get().pinned : engine.raw().allocator, stream));
+    }
+
+    /** Throws when the round joined on @p capability outran its engine's match budget. */
+    void check(sz_capability_t capability, sz_stream_t stream) {
+        join_engine(capability, stream);
+        if (overflow[0]) throw std::runtime_error("The round outran its match budget.");
+    }
+};
+
 /** Counts every match in the whole corpus, one call per round, into counts it owns. */
 template <typename function_type_>
 struct substrings_counts_from_sz {
@@ -331,18 +363,23 @@ struct substrings_counts_from_sz {
     /** The stream the engine was compiled on, which every round queues on. */
     sz_stream_t stream;
 
+    /** What every round runs in. */
+    substrings_workspace_t workspace;
+
     substrings_counts_from_sz(function_type_ kernel, substrings_prepared_t &engine, substrings_corpus_t const &corpus,
                               sz_strings_view_t const &haystacks,
                               std::optional<std::reference_wrapper<device_backend_t const>> runtime = {})
         : engine(engine), counts_kernel(kernel), corpus(corpus), haystacks(haystacks),
           counts(corpus.views.size(), engine.raw().allocator, runtime),
-          stream(runtime ? runtime->get().stream : nullptr) {}
+          stream(runtime ? runtime->get().stream : nullptr), workspace(engine, corpus, runtime) {}
 
     call_result_t operator()(std::size_t) {
-        if (counts_kernel(&engine.raw(), &haystacks, counts.data(), sizeof(sz_size_t), stream) != sz_success_k)
+        if (counts_kernel(&engine.raw(), &haystacks, counts.data(), sizeof(sz_size_t), workspace.overflow.data(),
+                          workspace.block.data(), workspace.block.size(), stream) != sz_success_k)
             throw std::runtime_error("The counting round failed.");
         check_value_t mixed = 0;
         for (sz_size_t const count : counts.read(engine.raw().capability)) mixed = mixed * 31u + (check_value_t)count;
+        workspace.check(engine.raw().capability, stream);
         return corpus.round(mixed);
     }
 };
@@ -361,39 +398,46 @@ struct substrings_find_from_sz {
     /** Borrowed view of the strings read by this arm. */
     sz_strings_view_t haystacks;
 
-    /** @b [haystacks + 1] boundaries into @c matches. */
-    unified_vector<sz_size_t> offsets;
-
     /** The stream the engine was compiled on, which every round queues on. */
     sz_stream_t stream;
+
+    /** @b [haystacks + 1] boundaries into @c matches. */
+    unified_vector<sz_size_t> offsets;
 
     /** Sized by a size query, so a round never grows it. */
     unified_vector<sz_match_t> matches;
     bool sized = false;
 
+    /** What every round runs in. */
+    substrings_workspace_t workspace;
+
     substrings_find_from_sz(function_type_ kernel, substrings_prepared_t &engine, substrings_corpus_t const &corpus,
-                            sz_strings_view_t const &haystacks, sz_stream_t stream = nullptr)
+                            sz_strings_view_t const &haystacks,
+                            std::optional<std::reference_wrapper<device_backend_t const>> runtime = {})
         : engine(engine), find_kernel(kernel), corpus(corpus), haystacks(haystacks),
-          offsets(corpus.views.size() + 1, unified_alloc<sz_size_t>(engine.raw().allocator, stream)), stream(stream),
-          matches(unified_alloc<sz_match_t>(engine.raw().allocator, stream)) {}
+          stream(runtime ? runtime->get().stream : nullptr),
+          offsets(corpus.views.size() + 1, unified_alloc<sz_size_t>(engine.raw().allocator, stream)),
+          matches(unified_alloc<sz_match_t>(engine.raw().allocator, stream)), workspace(engine, corpus, runtime) {}
 
     /** The size query, a whole walk, run once the filter keeps the row. */
     void preprocess() {
         if (sized) return;
-        if (find_kernel(&engine.raw(), &haystacks, nullptr, 0, offsets.data(), stream) != sz_success_k)
+        if (find_kernel(&engine.raw(), &haystacks, nullptr, 0, offsets.data(), workspace.overflow.data(),
+                        workspace.block.data(), workspace.block.size(), stream) != sz_success_k)
             throw std::runtime_error("The reporting round could not be sized.");
-        join_engine(engine.raw().capability, stream);
+        workspace.check(engine.raw().capability, stream);
         // The boundaries name the survivors, which a cover thins below what the sizing walk emitted.
         matches.resize(offsets[corpus.views.size()]);
         sized = true;
     }
 
     call_result_t operator()(std::size_t) {
-        if (find_kernel(&engine.raw(), &haystacks, matches.data(), matches.size(), offsets.data(), stream) !=
-            sz_success_k)
+        if (find_kernel(&engine.raw(), &haystacks, matches.data(), matches.size(), offsets.data(),
+                        workspace.overflow.data(), workspace.block.data(), workspace.block.size(),
+                        stream) != sz_success_k)
             throw std::runtime_error("The reporting round failed.");
-        join_engine(engine.raw().capability, stream);
-        return corpus.round((check_value_t)engine.raw().report->matches_stored);
+        workspace.check(engine.raw().capability, stream);
+        return corpus.round((check_value_t)offsets[corpus.views.size()]);
     }
 };
 
@@ -414,40 +458,46 @@ struct substrings_replace_from_sz {
     /** Borrowed view of the replacements, of the same kind. */
     sz_strings_view_t replacements;
 
-    /** @b [haystacks + 1] rewritten boundaries, the last the total. */
-    unified_vector<sz_size_t> offsets;
-
     /** The stream the engine was compiled on, which every round queues on. */
     sz_stream_t stream;
+
+    /** @b [haystacks + 1] rewritten boundaries, the last the total. */
+    unified_vector<sz_size_t> offsets;
 
     /** Sized by a size query, so a round never grows it. */
     unified_vector<char> tape;
     bool sized = false;
 
+    /** What every round runs in. */
+    substrings_workspace_t workspace;
+
     substrings_replace_from_sz(function_type_ kernel, substrings_prepared_t &engine, substrings_corpus_t const &corpus,
                                sz_strings_view_t const &haystacks, sz_strings_view_t const &replacements,
-                               sz_stream_t stream = nullptr)
+                               std::optional<std::reference_wrapper<device_backend_t const>> runtime = {})
         : engine(engine), replace_kernel(kernel), corpus(corpus), haystacks(haystacks), replacements(replacements),
-          offsets(corpus.views.size() + 1, unified_alloc<sz_size_t>(engine.raw().allocator, stream)), stream(stream),
-          tape(unified_alloc<char>(engine.raw().allocator, stream)) {}
+          stream(runtime ? runtime->get().stream : nullptr),
+          offsets(corpus.views.size() + 1, unified_alloc<sz_size_t>(engine.raw().allocator, stream)),
+          tape(unified_alloc<char>(engine.raw().allocator, stream)), workspace(engine, corpus, runtime) {}
 
     /** The size query, a whole walk, run once the filter keeps the row. */
     void preprocess() {
         if (sized) return;
-        if (replace_kernel(&engine.raw(), &haystacks, &replacements, nullptr, 0, offsets.data(), stream) !=
-            sz_success_k)
+        if (replace_kernel(&engine.raw(), &haystacks, &replacements, nullptr, 0, offsets.data(),
+                           workspace.overflow.data(), workspace.block.data(), workspace.block.size(),
+                           stream) != sz_success_k)
             throw std::runtime_error("The rewriting round could not be sized.");
-        join_engine(engine.raw().capability, stream);
-        tape.resize(engine.raw().report->target_length);
+        workspace.check(engine.raw().capability, stream);
+        tape.resize(offsets[corpus.views.size()]);
         sized = true;
     }
 
     call_result_t operator()(std::size_t) {
         if (replace_kernel(&engine.raw(), &haystacks, &replacements, tape.data(), tape.size(), offsets.data(),
+                           workspace.overflow.data(), workspace.block.data(), workspace.block.size(),
                            stream) != sz_success_k)
             throw std::runtime_error("The rewriting round failed.");
-        join_engine(engine.raw().capability, stream);
-        return corpus.round((check_value_t)engine.raw().report->target_length);
+        workspace.check(engine.raw().capability, stream);
+        return corpus.round((check_value_t)offsets[corpus.views.size()]);
     }
 };
 
@@ -481,13 +531,16 @@ struct substrings_bm25_from_sz {
     /** The stream the engine was compiled on, which every round queues on. */
     sz_stream_t stream;
 
+    /** What every round runs in. */
+    substrings_workspace_t workspace;
+
     substrings_bm25_from_sz(function_type_ kernel, substrings_prepared_t &engine, substrings_corpus_t const &corpus,
                             sz_strings_view_t const &haystacks,
                             std::optional<std::reference_wrapper<device_backend_t const>> runtime = {})
         : engine(engine), scores_kernel(kernel), corpus(corpus), haystacks(haystacks), parameters {1.2f, 0.75f, 0},
           weights(engine.raw().needles_count, 1.0f,
                   unified_alloc<sz_f32_t>(engine.raw().allocator, runtime ? runtime->get().stream : nullptr)),
-          runtime(runtime), stream(runtime ? runtime->get().stream : nullptr) {
+          runtime(runtime), stream(runtime ? runtime->get().stream : nullptr), workspace(engine, corpus, runtime) {
         std::size_t const bytes = corpus.bytes();
         parameters.average_document_length = (sz_f32_t)bytes / (sz_f32_t)max_of<std::size_t>(corpus.views.size(), 1);
         bool const separate = runtime && runtime->get().separate();
@@ -503,7 +556,7 @@ struct substrings_bm25_from_sz {
     call_result_t operator()(std::size_t) {
         if (scores_kernel(&engine.raw(), &haystacks, nullptr, &parameters, weights.data(),
                           device_scores.size() == 0 ? scores.data() : device_scores.data(), sizeof(sz_f32_t),
-                          stream) != sz_success_k)
+                          workspace.block.data(), workspace.block.size(), stream) != sz_success_k)
             throw std::runtime_error("The scoring round failed.");
         if (device_scores.size() != 0 &&
             copy_device_to_host(device_scores, std::span<sz_f32_t>(scores), runtime->get()) != sz_success_k)

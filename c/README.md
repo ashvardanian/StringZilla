@@ -9,7 +9,7 @@ There is no hidden global allocation and no thread pool: every function that may
 An engine is prepared by `sz_levenshtein_engine_init`, and its twins for N-grams, substrings, regular expressions and subdocuments, for one device's capabilities and a stream, which names the device, so choosing a device is choosing the mask and the stream an engine is built with rather than setting a global.
 Its rounds, such as `sz_levenshtein_distances`, take a trailing stream: null on the CPU, while on a GPU they enqueue there and return, leaving the join to the caller.
 A GPU engine's init uses its stream for its own work alone and sizes a round's device memory from the budgets it takes, so no compute verb allocates or joins, and a round carrying more haystacks than its budget, or on Metal more candidates, is refused with `sz_unexpected_dimensions_k`.
-N-gram and Levenshtein engines keep no per-round state on a CUDA device, so several streams may score one engine at once, while the rounds of one substrings engine share its arena and its report, so the caller orders them.
+N-gram, Levenshtein and substrings engines keep no per-round state on a CUDA device, so several streams may score one engine at once, each in its own workspace.
 
 The headers compile as freestanding C 99; set `STRINGZILLA_WITH_LIBC=0` to drop the libc dependency.
 
@@ -588,6 +588,9 @@ void sz_levenshtein_engine_free(sz_levenshtein_engine_t *engine, sz_stream_t str
 
 A Levenshtein round scores in a workspace the caller owns, sized once by `sz_levenshtein_distances_workspace` from the candidates' count and total bytes, and refuses one that is null where bytes are needed, misaligned or short before it queues anything.
 The engine stays untouched, so threads and streams may score one engine at once, each with its own workspace.
+Substrings rounds follow the same shape: `sz_substrings_workspace` sizes one workspace that serves every substrings verb, from the haystacks' count and bytes.
+Its counts, find and replace also write one caller-owned overflow word: the matches a device round found past the engine's `matches_budget`, before any cover thins them, and zero when every one fit.
+The last boundary of `matches_offsets` or of the rewrite's `offsets` is the authoritative total after the cover, whatever the output held, and both are undefined when the overflow word is not zero.
 
 Their per-tier building blocks and their design notes live beside the kernels, in [`levenshtein/README.md`](../include/stringzilla/levenshtein/README.md), [`ngrams/README.md`](../include/stringzilla/ngrams/README.md), [`substrings/README.md`](../include/stringzilla/substrings/README.md), [`regex/README.md`](../include/stringzilla/regex/README.md), and [`subdocuments/README.md`](../include/stringzilla/subdocuments/README.md).
 

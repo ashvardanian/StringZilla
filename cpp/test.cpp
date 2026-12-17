@@ -247,17 +247,24 @@ static void test_substrings_engine() noexcept {
                                                           sz_substrings_overlapping_k,
                                                           STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO, 0, 0);
     if (!expect_true(sz::succeeded(status) && engine.needles_count() == 2)) return;
+    auto const [workspace_bytes, sized] = engine.workspace_bytes(2, 10);
+    if (!expect_true(sz::succeeded(sized))) return;
+    std::vector<sz::byte_t> workspace(workspace_bytes);
     sz_u1x8_t contained[1] {};
-    expect_true(sz::succeeded(engine.contains(sz::strings_view_t(haystacks), contained)) && contained[0] == 1);
-    std::size_t counts[2] {};
-    expect_true(sz::succeeded(engine.counts(sz::strings_view_t(haystacks), counts, sizeof(std::size_t))));
-    expect_true(counts[0] == 2 && counts[1] == 0);
+    expect_true(sz::succeeded(engine.contains(sz::strings_view_t(haystacks), contained, workspace)) &&
+                contained[0] == 1);
+    std::size_t counts[2] {}, overflow = 1;
+    expect_true(
+        sz::succeeded(engine.counts(sz::strings_view_t(haystacks), counts, sizeof(std::size_t), overflow, workspace)));
+    expect_true(counts[0] == 2 && counts[1] == 0 && overflow == 0);
     sz_match_t matches[2] {};
     std::size_t offsets[3] {};
-    expect_true(sz::succeeded(engine.find(sz::strings_view_t(haystacks), matches, offsets)));
-    expect_true(offsets[1] == 2 && offsets[2] == 2 && engine.report().matches_stored == 2);
-    expect_true(engine.find(sz::strings_view_t(haystacks), matches, {offsets, 2}) ==
+    expect_true(sz::succeeded(engine.find(sz::strings_view_t(haystacks), matches, offsets, overflow, workspace)));
+    expect_true(offsets[1] == 2 && offsets[2] == 2 && overflow == 0);
+    expect_true(engine.find(sz::strings_view_t(haystacks), matches, {offsets, 2}, overflow, workspace) ==
                 sz::status_t::unexpected_dimensions_k);
+    expect_true(engine.find(sz::strings_view_t(haystacks), matches, offsets, overflow,
+                            {workspace.data(), workspace_bytes - 1}) == sz::status_t::unexpected_dimensions_k);
 }
 
 /** One JSON path counted in a document holding it and in one without. */

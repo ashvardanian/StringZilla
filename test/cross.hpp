@@ -4426,6 +4426,21 @@ struct substrings_tier_t {
     sz_kernel_substrings_bm25_scores_t bm25_scores;
 };
 
+/** The host workspace @ref sz_substrings_workspace reports for @p engine, in 64-bit words so every
+ *  verb finds it aligned, and the overflow word the emitting verbs write beside it. */
+struct substrings_workspace_t {
+    std::vector<sz_u64_t> words;
+    sz_size_t overflow = STRINGZILLA_SIZE_MAX;
+
+    substrings_workspace_t(sz_substrings_engine_t const &engine, sz_size_t haystacks_count) {
+        sz_size_t bytes = 0;
+        expect_equal(sz_substrings_workspace(&engine, haystacks_count, 0, &bytes, nullptr), sz_success_k);
+        words.resize(sz_size_divide_round_up(bytes, sizeof(sz_u64_t)));
+    }
+    void *data() noexcept { return words.data(); }
+    sz_size_t bytes() const noexcept { return words.size() * sizeof(sz_u64_t); }
+};
+
 /** Binds a collection over a vector of strings through @p views, as every verb here takes one. */
 inline sz_strings_view_t strings_over_(std::vector<std::string> const &texts, std::vector<sz_string_view_t> &views) {
     views.resize(texts.size());
@@ -4599,7 +4614,7 @@ inline void oracle_bm25_(std::vector<substrings_case_t> const &overlapping, std:
  *  length normalization. */
 inline void check_bm25_(substrings_tier_t const &tier, sz_substrings_engine_t *engine,
                         sz_strings_view_t const *haystack_strings, std::vector<std::string> const &haystacks,
-                        std::vector<substrings_case_t> const &overlapping) {
+                        std::vector<substrings_case_t> const &overlapping, substrings_workspace_t &workspace) {
     std::size_t const needles_count = engine->needles_count;
     std::vector<sz_f32_t> weights(needles_count), given_lengths(haystacks.size());
     for (std::size_t index = 0; index != needles_count; ++index) weights[index] = 0.5f + (float)(index % 7) * 0.25f;
@@ -4618,7 +4633,8 @@ inline void check_bm25_(substrings_tier_t const &tier, sz_substrings_engine_t *e
             oracle_bm25_(overlapping, haystacks, needles_count, lengths, parameters, weights, expected);
             std::vector<sz_f32_t> scores(haystacks.size(), -1);
             expect_equal(tier.bm25_scores(engine, haystack_strings, lengths.empty() ? nullptr : lengths.data(),
-                                          &parameters, weights.data(), scores.data(), sizeof(sz_f32_t), nullptr),
+                                          &parameters, weights.data(), scores.data(), sizeof(sz_f32_t),
+                                          workspace.data(), workspace.bytes(), nullptr),
                          sz_success_k);
             for (std::size_t index = 0; index != haystacks.size(); ++index)
                 expect_near(scores[index], expected[index], 1e-5);
@@ -4626,18 +4642,38 @@ inline void check_bm25_(substrings_tier_t const &tier, sz_substrings_engine_t *e
     }
 }
 
-/** Reads every match the engine reports, sizing the array by the report the sizing call leaves. */
+/** Reads every match the engine reports, sized by the last boundary a call of no capacity leaves,
+ *  then checks that a capacity between none and the total writes the leading ones. */
 inline std::vector<substrings_case_t> backend_find_(substrings_tier_t const &tier, sz_substrings_engine_t *engine,
-                                                    sz_strings_view_t const *haystacks) {
+                                                    sz_strings_view_t const *haystacks,
+                                                    substrings_workspace_t &workspace) {
     std::vector<sz_size_t> offsets(haystacks->count + 1, 0);
-    expect_equal(tier.find(engine, haystacks, nullptr, 0, offsets.data(), nullptr), sz_success_k);
-    sz_size_t const total = engine->report->matches_emitted;
-    expect_equal(offsets[haystacks->count], total);
-    expect_equal(engine->report->shortfall, total);
+    expect_equal(tier.find(engine, haystacks, nullptr, 0, offsets.data(), &workspace.overflow, workspace.data(),
+                           workspace.bytes(), nullptr),
+                 sz_success_k);
+    sz_size_t const total = offsets[haystacks->count];
+    expect_equal(workspace.overflow, 0);
 
     std::vector<sz_match_t> matches(total);
-    expect_equal(tier.find(engine, haystacks, matches.data(), matches.size(), offsets.data(), nullptr), sz_success_k);
-    expect_true(engine->report->matches_stored == total && engine->report->shortfall == 0);
+    expect_equal(tier.find(engine, haystacks, matches.data(), matches.size(), offsets.data(), &workspace.overflow,
+                           workspace.data(), workspace.bytes(), nullptr),
+                 sz_success_k);
+    expect_true(offsets[haystacks->count] == total && workspace.overflow == 0);
+
+    if (total > 1) {
+        sz_match_t const sentinel {STRINGZILLA_SIZE_MAX, STRINGZILLA_SIZE_MAX, STRINGZILLA_SIZE_MAX,
+                                   STRINGZILLA_SIZE_MAX};
+        std::vector<sz_match_t> leading(total, sentinel);
+        sz_size_t const partial = total / 2;
+        expect_equal(tier.find(engine, haystacks, leading.data(), partial, offsets.data(), &workspace.overflow,
+                               workspace.data(), workspace.bytes(), nullptr),
+                     sz_success_k);
+        expect_equal(offsets[haystacks->count], total, "A partial capacity still names the whole total");
+        for (std::size_t index = 0; index != total; ++index)
+            expect_true(
+                std::memcmp(&leading[index], index < partial ? &matches[index] : &sentinel, sizeof(sz_match_t)) == 0,
+                "A partial capacity writes exactly the leading matches");
+    }
 
     std::vector<substrings_case_t> reported(total);
     for (std::size_t index = 0; index != total; ++index)
@@ -4663,6 +4699,7 @@ inline void check_corpus_(substrings_tier_t const &tier, std::vector<std::string
                  sz_success_k);
     expect_equal(engine.needles_count, needles.size());
     expect_equal(engine.root, 0);
+    substrings_workspace_t workspace(engine, haystacks.size());
 
     std::vector<substrings_case_t> const overlapping = oracle_overlapping_(haystacks, needles, sensitivity);
     std::vector<substrings_case_t> const expected = policy == sz_substrings_overlapping_k
@@ -4670,13 +4707,15 @@ inline void check_corpus_(substrings_tier_t const &tier, std::vector<std::string
                                                         : oracle_leftmost_(overlapping, haystacks.size(), policy);
 
     // Every match, located the same way the oracle locates it.
-    std::vector<substrings_case_t> const reported = backend_find_(tier, &engine, &haystack_strings);
+    std::vector<substrings_case_t> const reported = backend_find_(tier, &engine, &haystack_strings, workspace);
     if (expect_equal(reported.size(), expected.size()))
         for (std::size_t index = 0; index != reported.size(); ++index) expect_equal(reported[index], expected[index]);
 
     // The per-haystack counts, which a separate walk answers and so can disagree with the matches.
     std::vector<sz_size_t> counts(haystacks.size(), 0);
-    expect_equal(tier.counts(&engine, &haystack_strings, counts.data(), sizeof(sz_size_t), nullptr), sz_success_k);
+    expect_equal(tier.counts(&engine, &haystack_strings, counts.data(), sizeof(sz_size_t), &workspace.overflow,
+                             workspace.data(), workspace.bytes(), nullptr),
+                 sz_success_k);
     for (std::size_t haystack_index = 0; haystack_index != haystacks.size(); ++haystack_index) {
         std::size_t owned = 0;
         for (substrings_case_t const &match : expected) owned += match.haystack_index == haystack_index;
@@ -4684,7 +4723,8 @@ inline void check_corpus_(substrings_tier_t const &tier, std::vector<std::string
     }
 
     // BM25 reads raw overlapping frequencies, so it is checked once per corpus, not per policy.
-    if (policy == sz_substrings_overlapping_k) check_bm25_(tier, &engine, &haystack_strings, haystacks, overlapping);
+    if (policy == sz_substrings_overlapping_k)
+        check_bm25_(tier, &engine, &haystack_strings, haystacks, overlapping, workspace);
 
     // The rewrite, which only a cover admits.
     if (policy != sz_substrings_overlapping_k) {
@@ -4694,22 +4734,38 @@ inline void check_corpus_(substrings_tier_t const &tier, std::vector<std::string
         sz_strings_view_t const replacement_strings = strings_over_(replacements, replacement_views);
 
         std::vector<sz_size_t> offsets(haystacks.size() + 1, 0);
-        expect_equal(
-            tier.replace(&engine, &haystack_strings, &replacement_strings, nullptr, 0, offsets.data(), nullptr),
-            sz_success_k);
-        expect_equal(engine.report->target_length, offsets[haystacks.size()]);
+        expect_equal(tier.replace(&engine, &haystack_strings, &replacement_strings, nullptr, 0, offsets.data(),
+                                  &workspace.overflow, workspace.data(), workspace.bytes(), nullptr),
+                     sz_success_k);
+        expect_equal(workspace.overflow, 0);
 
         std::vector<char> tape(offsets[haystacks.size()]);
         expect_equal(tier.replace(&engine, &haystack_strings, &replacement_strings,
-                                  tape.empty() ? nullptr : tape.data(), tape.size(), offsets.data(), nullptr),
+                                  tape.empty() ? nullptr : tape.data(), tape.size(), offsets.data(),
+                                  &workspace.overflow, workspace.data(), workspace.bytes(), nullptr),
                      sz_success_k);
-        expect_equal(engine.report->shortfall, 0);
+        std::string whole;
         for (std::size_t haystack_index = 0; haystack_index != haystacks.size(); ++haystack_index) {
             std::string const rewritten = oracle_rewrite_(haystacks[haystack_index], haystack_index, expected,
                                                           replacements);
             std::size_t const first = offsets[haystack_index], last = offsets[haystack_index + 1];
             expect_equal(last - first, rewritten.size());
             expect_true(rewritten.empty() || std::memcmp(tape.data() + first, rewritten.data(), rewritten.size()) == 0);
+            whole += rewritten;
+        }
+
+        // A target shorter than the rewrite receives its leading bytes and nothing past them.
+        if (whole.size() > 1) {
+            std::size_t const capacity = whole.size() / 2 + 1;
+            std::vector<char> leading(whole.size(), '\x7F');
+            expect_equal(
+                tier.replace(&engine, &haystack_strings, &replacement_strings, leading.data(), capacity, offsets.data(),
+                             &workspace.overflow, workspace.data(), workspace.bytes(), nullptr),
+                sz_success_k);
+            expect_equal(offsets[haystacks.size()], whole.size());
+            expect_true(std::memcmp(leading.data(), whole.data(), capacity) == 0 &&
+                            std::all_of(leading.begin() + capacity, leading.end(), [](char c) { return c == '\x7F'; }),
+                        "A short target holds exactly the rewrite's leading bytes");
         }
     }
 

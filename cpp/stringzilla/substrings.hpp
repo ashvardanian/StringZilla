@@ -22,8 +22,12 @@ namespace stringzilla {
 
 /**
  *  @brief A vocabulary of needles compiled once, then streamed over any number of haystack batches.
- *  @sa sz_substrings_engine_init, sz_substrings_contains, sz_substrings_counts, sz_substrings_find,
- *      sz_substrings_replace, sz_substrings_bm25_scores
+ *
+ *  No verb writes the engine, so any number of threads or streams may run rounds at once, each in
+ *  its own workspace of @ref workspace_bytes.
+ *
+ *  @sa sz_substrings_engine_init, sz_substrings_workspace, sz_substrings_contains,
+ *      sz_substrings_counts, sz_substrings_find, sz_substrings_replace, sz_substrings_bm25_scores
  */
 class substrings_engine_t {
     sz_substrings_engine_t raw_ {};
@@ -72,79 +76,107 @@ class substrings_engine_t {
     /** The cover every round runs, fixed when the engine was compiled. */
     sz_substrings_overlap_policy_t overlap_policy() const noexcept { return raw_.overlap_policy; }
 
-    /** What the last round found, read once its stream is joined; zeros for an empty engine. */
-    sz_substrings_report_t report() const noexcept { return raw_.report ? *raw_.report : sz_substrings_report_t {}; }
-
     /** The C engine, for a caller that runs one kernel of its own choice over it. */
-    sz_substrings_engine_t &raw() noexcept { return raw_; }
+    sz_substrings_engine_t const &raw() const noexcept { return raw_; }
+
+    /** Bytes of the workspace every verb takes for up to @p haystacks_count haystacks of
+     *  @p haystacks_bytes bytes together, from those sizes alone, never joining @p stream. */
+    expected<std::size_t> workspace_bytes(std::size_t haystacks_count, std::size_t haystacks_bytes,
+                                          sz_stream_t stream = nullptr) const noexcept {
+        expected<std::size_t> sized {0, status_t::success_k};
+        sized.status = static_cast<status_t>(
+            sz_substrings_workspace(&raw_, haystacks_count, haystacks_bytes, &sized.value, stream));
+        return sized;
+    }
 
     /**
      *  @brief Marks which haystacks hold any match, one bit each, the lowest bit first.
      *  @param[in] haystacks The texts to search.
      *  @param[out] contained At least one bit per haystack.
+     *  @param[in] workspace At least @ref workspace_bytes for these haystacks, reachable by the
+     *      engine's device, which no other call touches until this one is done.
      *  @param[in] stream Null on the CPU, or the stream of the engine's device.
      *
      *  @par Statuses:
-     *  - @c unexpected_dimensions_k @p contained holds fewer bits than haystacks.
+     *  - @c unexpected_dimensions_k A short @p workspace, or a @p contained bitmap holding
+     *    fewer bits than there are haystacks.
      */
-    status_t contains(strings_view_t haystacks, std::span<sz_u1x8_t> contained, sz_stream_t stream = nullptr) noexcept {
+    status_t contains(strings_view_t haystacks, std::span<sz_u1x8_t> contained, std::span<byte_t> workspace,
+                      sz_stream_t stream = nullptr) const noexcept {
         if (contained.size() < haystacks.size() / 8 + (haystacks.size() % 8 != 0))
             return status_t::unexpected_dimensions_k;
-        return static_cast<status_t>(sz_substrings_contains(&raw_, &haystacks.raw, contained.data(), stream));
+        return static_cast<status_t>(sz_substrings_contains(&raw_, &haystacks.raw, contained.data(), workspace.data(),
+                                                            workspace.size_bytes(), stream));
     }
 
     /**
      *  @brief Counts every haystack's matches, haystack @c h at @c h * @p counts_stride bytes in.
      *  @param[in] haystacks The texts to search.
-     *  @param[out] counts The per-haystack counts.
+     *  @param[out] counts The per-haystack counts, undefined when @p overflow is not zero.
      *  @param[in] counts_stride Bytes from one haystack's count to the next.
+     *  @param[out] overflow Matches past the engine's budget before any cover, zero when all fit,
+     *      device-reachable on a device and written in stream order.
+     *  @param[in] workspace At least @ref workspace_bytes for these haystacks, reachable by the
+     *      engine's device, which no other call touches until this one is done.
      *  @param[in] stream Null on the CPU, or the stream of the engine's device.
      *
      *  @par Statuses:
-     *  - @c unexpected_dimensions_k @p counts is shorter than the strided column.
+     *  - @c unexpected_dimensions_k A short @p workspace, or a @p counts span shorter than
+     *    the whole strided column.
      */
     status_t counts(strings_view_t haystacks, std::span<std::size_t> counts, std::size_t counts_stride,
-                    sz_stream_t stream = nullptr) noexcept {
+                    std::size_t &overflow, std::span<byte_t> workspace, sz_stream_t stream = nullptr) const noexcept {
         if (counts.size_bytes() < strided_bytes_(haystacks.size(), counts_stride, sizeof(std::size_t)))
             return status_t::unexpected_dimensions_k;
-        return static_cast<status_t>(sz_substrings_counts(&raw_, &haystacks.raw, counts.data(), counts_stride, stream));
+        return static_cast<status_t>(sz_substrings_counts(&raw_, &haystacks.raw, counts.data(), counts_stride,
+                                                          &overflow, workspace.data(), workspace.size_bytes(), stream));
     }
 
     /**
      *  @brief Reports every match, ascending by haystack, as many as @p matches holds.
      *  @param[in] haystacks The texts to search.
      *  @param[out] matches Room for the matches; an empty span sizes only.
-     *  @param[out] matches_offsets One boundary per haystack plus one, the last the total, filled
-     *      whether or not the matches fit.
+     *  @param[out] matches_offsets One boundary per haystack plus one, the last the total after the
+     *      cover, whether or not the matches fit; undefined when @p overflow is not zero.
+     *  @param[out] overflow As @ref counts takes it.
+     *  @param[in] workspace As @ref counts takes it.
      *  @param[in] stream Null on the CPU, or the stream of the engine's device.
      *
      *  @par Statuses:
-     *  - @c unexpected_dimensions_k @p matches_offsets holds no more boundaries than haystacks.
+     *  - @c unexpected_dimensions_k A short @p workspace, or @p matches_offsets holding no more
+     *    boundaries than haystacks.
      */
     status_t find(strings_view_t haystacks, std::span<sz_match_t> matches, std::span<std::size_t> matches_offsets,
-                  sz_stream_t stream = nullptr) noexcept {
+                  std::size_t &overflow, std::span<byte_t> workspace, sz_stream_t stream = nullptr) const noexcept {
         if (matches_offsets.size() <= haystacks.size()) return status_t::unexpected_dimensions_k;
-        return static_cast<status_t>(
-            sz_substrings_find(&raw_, &haystacks.raw, matches.data(), matches.size(), matches_offsets.data(), stream));
+        return static_cast<status_t>(sz_substrings_find(&raw_, &haystacks.raw, matches.data(), matches.size(),
+                                                        matches_offsets.data(), &overflow, workspace.data(),
+                                                        workspace.size_bytes(), stream));
     }
 
     /**
      *  @brief Rewrites every haystack with one replacement per needle, into one @p target.
      *  @param[in] haystacks The texts to rewrite.
      *  @param[in] replacements One replacement per needle; an empty one deletes.
-     *  @param[out] target Room for the rewrite; an empty span sizes only.
-     *  @param[out] offsets One rewritten boundary per haystack plus one, the last the total, filled
-     *      whether or not @p target held the rewrite.
+     *  @param[out] target Room for the rewrite, receiving as many of its leading bytes as fit;
+     *      an empty span sizes only.
+     *  @param[out] offsets One rewritten boundary per haystack plus one, the last the total,
+     *      whether or not @p target held it; undefined when @p overflow is not zero.
+     *  @param[out] overflow As @ref counts takes it.
+     *  @param[in] workspace As @ref counts takes it.
      *  @param[in] stream Null on the CPU, or the stream of the engine's device.
      *
      *  @par Statuses:
-     *  - @c unexpected_dimensions_k @p offsets holds no more boundaries than haystacks.
+     *  - @c unexpected_dimensions_k A short @p workspace, or @p offsets holding no more
+     *    boundaries than haystacks.
      */
     status_t replace(strings_view_t haystacks, strings_view_t replacements, std::span<char> target,
-                     std::span<std::size_t> offsets, sz_stream_t stream = nullptr) noexcept {
+                     std::span<std::size_t> offsets, std::size_t &overflow, std::span<byte_t> workspace,
+                     sz_stream_t stream = nullptr) const noexcept {
         if (offsets.size() <= haystacks.size()) return status_t::unexpected_dimensions_k;
         return static_cast<status_t>(sz_substrings_replace(&raw_, &haystacks.raw, &replacements.raw, target.data(),
-                                                           target.size(), offsets.data(), stream));
+                                                           target.size(), offsets.data(), &overflow, workspace.data(),
+                                                           workspace.size_bytes(), stream));
     }
 
     /**
@@ -157,23 +189,26 @@ class substrings_engine_t {
      *  @param[in] needle_weights One weight per needle.
      *  @param[out] scores The per-haystack scores.
      *  @param[in] scores_stride Bytes from one haystack's score to the next.
+     *  @param[in] workspace As @ref counts takes it.
      *  @param[in] stream Null on the CPU, or the stream of the engine's device.
      *
      *  @par Statuses:
      *  - @c unexpected_dimensions_k A non-empty @p document_lengths, @p needle_weights or @p scores
-     *    shorter than its axis.
+     *    shorter than its axis, or a short @p workspace.
      */
     status_t bm25_scores(strings_view_t haystacks, std::span<float const> document_lengths,
                          sz_substrings_bm25_t const &parameters, std::span<float const> needle_weights,
-                         std::span<float> scores, std::size_t scores_stride, sz_stream_t stream = nullptr) noexcept {
+                         std::span<float> scores, std::size_t scores_stride, std::span<byte_t> workspace,
+                         sz_stream_t stream = nullptr) const noexcept {
         if (!document_lengths.empty() && document_lengths.size() < haystacks.size())
             return status_t::unexpected_dimensions_k;
         if (needle_weights.size() < raw_.needles_count) return status_t::unexpected_dimensions_k;
         if (scores.size_bytes() < strided_bytes_(haystacks.size(), scores_stride, sizeof(float)))
             return status_t::unexpected_dimensions_k;
         float const *lengths = document_lengths.empty() ? nullptr : document_lengths.data();
-        return static_cast<status_t>(sz_substrings_bm25_scores(
-            &raw_, &haystacks.raw, lengths, &parameters, needle_weights.data(), scores.data(), scores_stride, stream));
+        return static_cast<status_t>(sz_substrings_bm25_scores(&raw_, &haystacks.raw, lengths, &parameters,
+                                                               needle_weights.data(), scores.data(), scores_stride,
+                                                               workspace.data(), workspace.size_bytes(), stream));
     }
 };
 

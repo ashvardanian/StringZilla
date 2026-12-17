@@ -133,11 +133,15 @@ void test_substrings_unit() {
         expect_equal(substrings_dispatched.init(&engine, &needle_strings, sz_cased_k, policy,
                                                 STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO, 0, 0, nullptr, nullptr),
                      sz_success_k);
+        substrings_workspace_t workspace(engine, haystacks.size());
         std::vector<sz_size_t> counts(haystacks.size());
         std::vector<sz_u1x8_t> contained((haystacks.size() + 7) / 8, 0xFF);
-        expect_equal(sz_substrings_counts(&engine, &haystack_strings, counts.data(), sizeof(sz_size_t), nullptr),
+        expect_equal(sz_substrings_counts(&engine, &haystack_strings, counts.data(), sizeof(sz_size_t),
+                                          &workspace.overflow, workspace.data(), workspace.bytes(), nullptr),
                      sz_success_k);
-        expect_equal(sz_substrings_contains(&engine, &haystack_strings, contained.data(), nullptr), sz_success_k);
+        expect_equal(sz_substrings_contains(&engine, &haystack_strings, contained.data(), workspace.data(),
+                                            workspace.bytes(), nullptr),
+                     sz_success_k);
         for (std::size_t index = 0; index != haystacks.size(); ++index)
             expect_equal((contained[index >> 3] >> (index & 7) & 1) != 0, counts[index] != 0);
         expect_equal(contained.back() >> (haystacks.size() & 7), 0);
@@ -183,22 +187,39 @@ void test_substrings_safety() {
                                            STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO, 0, 0, sz::default_capabilities(),
                                            &heap.allocator, nullptr),
                  sz_success_k);
+    substrings_workspace_t workspace(engine, haystacks.size());
 
-    // A capacity that cannot hold the matches is not an error: the report names the true total and the
-    // shortfall beside it, which is the one contract a device verb can also keep.
+    // A capacity that cannot hold the matches is not an error: the last boundary names the total,
+    // and a host round has no budget to overflow.
     {
         std::vector<sz_size_t> offsets(haystacks.size() + 1, STRINGZILLA_SIZE_MAX);
-        expect_equal(sz_substrings_find(&engine, &haystack_strings, nullptr, 0, offsets.data(), nullptr), sz_success_k);
-        expect_equal(engine.report->matches_emitted, 2);
-        expect_true(engine.report->matches_stored == 0 && engine.report->shortfall == 2);
-        expect_equal(offsets[haystacks.size()], 2);
+        expect_equal(sz_substrings_find(&engine, &haystack_strings, nullptr, 0, offsets.data(), &workspace.overflow,
+                                        workspace.data(), workspace.bytes(), nullptr),
+                     sz_success_k);
+        expect_true(offsets[haystacks.size()] == 2 && workspace.overflow == 0);
+    }
+
+    // A null, misaligned or short workspace, or a null overflow word, is refused before any walk.
+    {
+        std::vector<sz_size_t> offsets(haystacks.size() + 1, STRINGZILLA_SIZE_MAX);
+        char *const block = static_cast<char *>(workspace.data());
+        for (auto [start, bytes] : {std::pair<char *, sz_size_t> {nullptr, workspace.bytes()},
+                                    std::pair<char *, sz_size_t> {block + 1, workspace.bytes() - 1},
+                                    std::pair<char *, sz_size_t> {block, workspace.bytes() - 1}})
+            expect_equal(sz_substrings_find(&engine, &haystack_strings, nullptr, 0, offsets.data(), &workspace.overflow,
+                                            start, bytes, nullptr),
+                         sz_unexpected_dimensions_k);
+        expect_equal(sz_substrings_find(&engine, &haystack_strings, nullptr, 0, offsets.data(), nullptr,
+                                        workspace.data(), workspace.bytes(), nullptr),
+                     sz_unexpected_dimensions_k);
+        expect_equal(offsets[0], STRINGZILLA_SIZE_MAX);
     }
 
     // A substitution over matches that share bytes is not a function, so the overlapping policy is refused.
     {
         std::vector<sz_size_t> offsets(haystacks.size() + 1, 0);
         expect_equal(sz_substrings_replace(&engine, &haystack_strings, &replacement_strings, nullptr, 0, offsets.data(),
-                                           nullptr),
+                                           &workspace.overflow, workspace.data(), workspace.bytes(), nullptr),
                      sz_status_unknown_k);
     }
 
@@ -208,11 +229,12 @@ void test_substrings_safety() {
         sz_substrings_bm25_t const unnormalized {1.2f, 0.0f, 0.0f};
         sz_f32_t const weights[] {1.0f, 2.0f};
         sz_f32_t score = -1;
-        expect_equal(sz_substrings_counts(&engine, &haystack_strings, counts.data(), 0, nullptr),
+        expect_equal(sz_substrings_counts(&engine, &haystack_strings, counts.data(), 0, &workspace.overflow,
+                                          workspace.data(), workspace.bytes(), nullptr),
                      sz_unexpected_dimensions_k);
-        expect_equal(
-            sz_substrings_bm25_scores(&engine, &haystack_strings, nullptr, &unnormalized, weights, &score, 0, nullptr),
-            sz_unexpected_dimensions_k);
+        expect_equal(sz_substrings_bm25_scores(&engine, &haystack_strings, nullptr, &unnormalized, weights, &score, 0,
+                                               workspace.data(), workspace.bytes(), nullptr),
+                     sz_unexpected_dimensions_k);
         expect_true(counts[0] == STRINGZILLA_SIZE_MAX && score == -1);
     }
 
@@ -225,21 +247,21 @@ void test_substrings_safety() {
         sz_substrings_bm25_t const undefined {1.2f, std::numeric_limits<sz_f32_t>::quiet_NaN(), 1.0f};
         sz_substrings_bm25_t const overnormalized {1.2f, 1.5f, 1.0f};
         expect_equal(sz_substrings_bm25_scores(&engine, &haystack_strings, nullptr, &unnormalized, nullptr, &score,
-                                               sizeof(sz_f32_t), nullptr),
+                                               sizeof(sz_f32_t), workspace.data(), workspace.bytes(), nullptr),
                      sz_unexpected_dimensions_k);
         expect_equal(sz_substrings_bm25_scores(&engine, &haystack_strings, nullptr, &meanless, weights, &score,
-                                               sizeof(sz_f32_t), nullptr),
+                                               sizeof(sz_f32_t), workspace.data(), workspace.bytes(), nullptr),
                      sz_unexpected_dimensions_k);
         expect_equal(sz_substrings_bm25_scores(&engine, &haystack_strings, nullptr, &undefined, weights, &score,
-                                               sizeof(sz_f32_t), nullptr),
+                                               sizeof(sz_f32_t), workspace.data(), workspace.bytes(), nullptr),
                      sz_unexpected_dimensions_k);
         expect_equal(sz_substrings_bm25_scores(&engine, &haystack_strings, nullptr, &overnormalized, weights, &score,
-                                               sizeof(sz_f32_t), nullptr),
+                                               sizeof(sz_f32_t), workspace.data(), workspace.bytes(), nullptr),
                      sz_unexpected_dimensions_k);
         expect_equal(score, -1);
         // Without normalization the mean is never read: "ab" and "cd" once each, `tf·(k1+1)/(tf+k1)` = 1.
         expect_equal(sz_substrings_bm25_scores(&engine, &haystack_strings, nullptr, &unnormalized, weights, &score,
-                                               sizeof(sz_f32_t), nullptr),
+                                               sizeof(sz_f32_t), workspace.data(), workspace.bytes(), nullptr),
                      sz_success_k);
         expect_near(score, 3.0f, 1e-6f);
     }
@@ -257,9 +279,11 @@ void test_substrings_safety() {
                                                STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO, 0, 0, sz::default_capabilities(),
                                                &heap.allocator, nullptr),
                      sz_success_k);
-        expect_equal(
-            sz_substrings_replace(&covering, &haystack_strings, &one_strings, nullptr, 0, offsets.data(), nullptr),
-            sz_unexpected_dimensions_k);
+        substrings_workspace_t covering_workspace(covering, haystacks.size());
+        expect_equal(sz_substrings_replace(&covering, &haystack_strings, &one_strings, nullptr, 0, offsets.data(),
+                                           &covering_workspace.overflow, covering_workspace.data(),
+                                           covering_workspace.bytes(), nullptr),
+                     sz_unexpected_dimensions_k);
         sz_substrings_engine_free(&covering, nullptr);
     }
     expect_equal(heap.live_allocations, 0);

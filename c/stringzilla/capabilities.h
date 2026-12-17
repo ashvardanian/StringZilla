@@ -422,6 +422,9 @@ typedef enum sz_kernel_kind_t {
     /** BM25 scores of the prepared needles. */
     sz_kernel_substrings_bm25_scores_k,
 
+    /** Workspace bytes of any substrings round, from sizes alone. */
+    sz_kernel_substrings_workspace_k,
+
     /** Regex engine preparation. */
     sz_kernel_regex_engine_init_k,
 
@@ -535,6 +538,7 @@ STRINGZILLA_CONSTEXPR char const *sz_kernel_name(sz_kernel_kind_t kind) {
     case sz_kernel_substrings_find_k: return "substrings_find";
     case sz_kernel_substrings_replace_k: return "substrings_replace";
     case sz_kernel_substrings_bm25_scores_k: return "substrings_bm25_scores";
+    case sz_kernel_substrings_workspace_k: return "substrings_workspace";
     case sz_kernel_regex_engine_init_k: return "regex_engine_init";
     case sz_kernel_regex_contains_k: return "regex_contains";
     case sz_kernel_regex_counts_k: return "regex_counts";
@@ -633,6 +637,7 @@ STRINGZILLA_CONSTEXPR sz_kernel_kind_t sz_kernel_named(char const *name, sz_size
     if (sz_same_literal_(name, length, "substrings_find")) return sz_kernel_substrings_find_k;
     if (sz_same_literal_(name, length, "substrings_replace")) return sz_kernel_substrings_replace_k;
     if (sz_same_literal_(name, length, "substrings_bm25_scores")) return sz_kernel_substrings_bm25_scores_k;
+    if (sz_same_literal_(name, length, "substrings_workspace")) return sz_kernel_substrings_workspace_k;
     if (sz_same_literal_(name, length, "regex_engine_init")) return sz_kernel_regex_engine_init_k;
     if (sz_same_literal_(name, length, "regex_contains")) return sz_kernel_regex_contains_k;
     if (sz_same_literal_(name, length, "regex_counts")) return sz_kernel_regex_counts_k;
@@ -899,26 +904,33 @@ typedef sz_status_t (*sz_kernel_substrings_engine_init_t)(struct sz_substrings_e
                                                           sz_stream_t);
 
 /** Signature of every @c sz_substrings_contains kernel. */
-typedef sz_status_t (*sz_kernel_substrings_contains_t)(struct sz_substrings_engine_t *, sz_strings_view_t const *,
-                                                       sz_u1x8_t *, sz_stream_t);
+typedef sz_status_t (*sz_kernel_substrings_contains_t)(struct sz_substrings_engine_t const *, sz_strings_view_t const *,
+                                                       sz_u1x8_t *, void *, sz_size_t, sz_stream_t);
 
 /** Signature of every @c sz_substrings_counts kernel. */
-typedef sz_status_t (*sz_kernel_substrings_counts_t)(struct sz_substrings_engine_t *, sz_strings_view_t const *,
-                                                     sz_size_t *, sz_size_t, sz_stream_t);
+typedef sz_status_t (*sz_kernel_substrings_counts_t)(struct sz_substrings_engine_t const *, sz_strings_view_t const *,
+                                                     sz_size_t *, sz_size_t, sz_size_t *, void *, sz_size_t,
+                                                     sz_stream_t);
 
 /** Signature of every @c sz_substrings_find kernel. */
-typedef sz_status_t (*sz_kernel_substrings_find_t)(struct sz_substrings_engine_t *, sz_strings_view_t const *,
-                                                   sz_match_t *, sz_size_t, sz_size_t *, sz_stream_t);
+typedef sz_status_t (*sz_kernel_substrings_find_t)(struct sz_substrings_engine_t const *, sz_strings_view_t const *,
+                                                   sz_match_t *, sz_size_t, sz_size_t *, sz_size_t *, void *, sz_size_t,
+                                                   sz_stream_t);
 
 /** Signature of every @c sz_substrings_replace kernel. */
-typedef sz_status_t (*sz_kernel_substrings_replace_t)(struct sz_substrings_engine_t *, sz_strings_view_t const *,
+typedef sz_status_t (*sz_kernel_substrings_replace_t)(struct sz_substrings_engine_t const *, sz_strings_view_t const *,
                                                       sz_strings_view_t const *, sz_ptr_t, sz_size_t, sz_size_t *,
-                                                      sz_stream_t);
+                                                      sz_size_t *, void *, sz_size_t, sz_stream_t);
 
 /** Signature of every @c sz_substrings_bm25_scores kernel. */
-typedef sz_status_t (*sz_kernel_substrings_bm25_scores_t)(struct sz_substrings_engine_t *, sz_strings_view_t const *,
-                                                          sz_f32_t const *, struct sz_substrings_bm25_t const *,
-                                                          sz_f32_t const *, sz_f32_t *, sz_size_t, sz_stream_t);
+typedef sz_status_t (*sz_kernel_substrings_bm25_scores_t)(struct sz_substrings_engine_t const *,
+                                                          sz_strings_view_t const *, sz_f32_t const *,
+                                                          struct sz_substrings_bm25_t const *, sz_f32_t const *,
+                                                          sz_f32_t *, sz_size_t, void *, sz_size_t, sz_stream_t);
+
+/** Signature of every @c sz_substrings_workspace kernel. */
+typedef sz_status_t (*sz_kernel_substrings_workspace_t)(struct sz_substrings_engine_t const *, sz_size_t, sz_size_t,
+                                                        sz_size_t *, sz_stream_t);
 
 /** Signature of every @c sz_regex_engine_init kernel. */
 typedef sz_status_t (*sz_kernel_regex_engine_init_t)(struct sz_regex_engine_t *, sz_strings_view_t const *,

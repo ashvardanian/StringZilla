@@ -457,29 +457,35 @@ inline bool substrings_fills_a_wave(sz_substrings_engine_t const &engine, substr
     return false;
 }
 
-/** Overlapping matches one round of @p engine emits over @p resident, counted by a sizing round. */
-inline std::size_t substrings_matches_emitted(simt_backend_t const &backend, sz_substrings_engine_t &engine,
+/** Overlapping matches one round of @p engine emits over @p resident, counted by a sizing round:
+ *  the last boundary of an overlapping engine, as no cover thins it. */
+inline std::size_t substrings_matches_emitted(simt_backend_t const &backend, substrings_prepared_t &engine,
                                               substrings_corpus_t const &resident,
                                               sz_strings_view_t const &device_haystacks) {
     unified_vector<sz_size_t> offsets(resident.views.size() + 1, 0,
                                       unified_alloc<sz_size_t>(backend.runtime.unified, backend.runtime.stream));
-    if (backend.substrings_find(&engine, &device_haystacks, nullptr, 0, offsets.data(), backend.runtime.stream) !=
-        sz_success_k)
+    substrings_workspace_t workspace(engine, resident, std::cref(backend.runtime));
+    if (backend.substrings_find(&engine.raw(), &device_haystacks, nullptr, 0, offsets.data(), workspace.overflow.data(),
+                                workspace.block.data(), workspace.block.size(), backend.runtime.stream) != sz_success_k)
         throw std::runtime_error("The sizing round was refused.");
     if (sz_stream_synchronize_best(backend.runtime.capabilities, backend.runtime.stream) != sz_success_k)
         throw std::runtime_error("The sizing round failed.");
-    return engine.report->matches_emitted;
+    return offsets[resident.views.size()] + workspace.overflow[0];
 }
 
-/** Whether every match of a round fits @p engine's budget, and its arena fits the device. */
+/** Whether every match of a round fits @p engine's budget, and its workspace fits the device. */
 inline bool substrings_fits_the_device(simt_backend_t const &backend, sz_substrings_engine_t const &engine,
-                                       std::size_t emitted) {
+                                       substrings_corpus_t const &resident, std::size_t emitted) {
     std::size_t const free_bytes = backend.runtime.free_bytes(backend.runtime.stream);
     if (free_bytes == 0) throw std::runtime_error("The device would not report its memory.");
-    fmt::println("> Matches: {} against a budget of {}, in a {:.1f} GB arena and {:.1f} GB free", emitted,
-                 (std::size_t)engine.matches_budget, (double)engine.scratch_bytes / (1 << 30),
+    sz_size_t workspace_bytes = 0;
+    if (sz_substrings_workspace(&engine, resident.views.size(), resident.bytes(), &workspace_bytes,
+                                backend.runtime.stream) != sz_success_k)
+        throw std::runtime_error("The workspace could not be sized.");
+    fmt::println("> Matches: {} against a budget of {}, in a {:.1f} GB workspace and {:.1f} GB free", emitted,
+                 (std::size_t)engine.matches_budget, (double)workspace_bytes / (1 << 30),
                  (double)free_bytes / (1 << 30));
-    if (emitted <= engine.matches_budget && engine.scratch_bytes <= free_bytes / 2) return true;
+    if (emitted <= engine.matches_budget && workspace_bytes <= free_bytes / 2) return true;
     fmt::println("> Refusing the round: its matches outgrow half the device's free memory. Lower STRINGWARS_BYTES.");
     return false;
 }
@@ -518,7 +524,7 @@ inline void bench_substrings_find(simt_backend_t const &backend, environment_t c
                                                       {device_name}, dispatched);
     print(bench_unary(env, corpus, device_name, dispatched,
                       substrings_find_from_sz {backend.substrings_find, device, resident, device_haystacks,
-                                               backend.runtime.stream}),
+                                               std::cref(backend.runtime)}),
           base);
 }
 
@@ -537,7 +543,7 @@ inline void bench_substrings_replace(simt_backend_t const &backend, environment_
                                                       {device_name}, dispatched);
     print(bench_unary(env, corpus, device_name, dispatched,
                       substrings_replace_from_sz {backend.substrings_replace, device, resident, device_haystacks,
-                                                  device_replacements, backend.runtime.stream}),
+                                                  device_replacements, std::cref(backend.runtime)}),
           base);
 }
 
@@ -584,12 +590,12 @@ inline void bench_substrings_slice(simt_backend_t const &backend, environment_t 
                      dictionary.needles.size(), probe.raw().state_count, probe.raw().hot_count);
         if (!substrings_fills_a_wave(probe.raw(), resident, resident_candidates_per_call(env, backend.runtime))) return;
         // A benchmark round must keep every match it finds, whatever the default budget.
-        std::size_t const emitted = substrings_matches_emitted(backend, probe.raw(), resident, device_haystacks);
+        std::size_t const emitted = substrings_matches_emitted(backend, probe, resident, device_haystacks);
         if (emitted > probe.raw().matches_budget) matches_budget = emitted;
         substrings_prepared_t sized = compiled_substrings(dictionary, sz_substrings_overlapping_k,
                                                           backend.substrings_engine_init, allocator, matches_budget,
                                                           resident.views.size(), backend.runtime.stream);
-        if (!substrings_fits_the_device(backend, sized.raw(), emitted)) return;
+        if (!substrings_fits_the_device(backend, sized.raw(), resident, emitted)) return;
     }
 
     unified_strings_t const replacements_tape = resident_strings(backend.runtime, dictionary.replacements());
