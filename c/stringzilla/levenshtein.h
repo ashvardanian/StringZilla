@@ -14,13 +14,16 @@
  *  - @c sz_levenshtein_find_kernel - the kernel any of them would run, for a caller that keeps it.
  *
  *  Myers' bit-parallel algorithm treats every query as a pattern, packed 64 symbols per machine
- *  word, and every candidate streams one symbol per step. An engine prepares the whole batch's
- *  match masks once and advances several candidates per step - one per scalar state, four per YMM,
- *  eight per ZMM, one per thread on a device - so the tables are built once per batch rather than
- *  once per pair. A byte is its own mask class, while a rune takes the class its query assigned it
- *  or class zero when the query lacks it, which @ref sz_levenshtein_symbol_t picks between. Strings
- *  of any length are accepted on either side; device queries are bounded by their length index.
- *  Long byte pairs on a device use an internal tiled wavefront for intra-pair parallelism.
+ *  word, and every candidate streams one symbol per step, so a pair costs a step per candidate
+ *  symbol and query word, and two words of state per query word. An engine prepares the whole
+ *  batch's match masks once and advances several candidates per step - one per scalar state, two
+ *  per NEON or VSX register, four per YMM, eight per ZMM, a register group's worth on RVV, and one
+ *  per thread on a device, or per warp for wide queries - so the tables are built once per batch
+ *  rather than once per pair. Ice Lake runs queries of up to eight symbols in byte lanes, 64
+ *  candidates per ZMM. A byte is its own mask class, while a rune takes the class its query
+ *  assigned it or class zero when the query lacks it, which @ref sz_levenshtein_symbol_t picks
+ *  between. Candidates of any length are accepted, and queries whose length fits 32 bits. Long byte
+ *  pairs on a device use an internal tiled wavefront for intra-pair parallelism.
  *
  *  The building blocks are public as well, for callers that own the loop nest: the query
  *  preparation and the transposes on the query side, and per backend a state, a vertical, and the
@@ -60,7 +63,8 @@ extern "C" {
  *
  *  @par Statuses:
  *  - @c sz_missing_kernel_k No capability of the mask has an init.
- *  - @c sz_unexpected_dimensions_k On a device, an unrepresentable query length.
+ *  - @c sz_unexpected_dimensions_k A query whose length outgrows 32 bits, or a batch whose block
+ *    outgrows the address space.
  *  - @c sz_device_memory_mismatch_k On a device, memory or a @p stream the device cannot use.
  */
 STRINGZILLA_API sz_status_t sz_levenshtein_engine_init(sz_levenshtein_engine_t *engine,
@@ -127,7 +131,8 @@ STRINGZILLA_API sz_status_t sz_levenshtein_distances(sz_levenshtein_engine_t *en
  *  @param[in] stream Null on the CPU.
  *
  *  @par Statuses:
- *  - @c sz_unexpected_dimensions_k An unrepresentable query length.
+ *  - @c sz_unexpected_dimensions_k A query whose length outgrows 32 bits, or a batch whose block
+ *    outgrows the address space.
  */
 STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_serial(sz_levenshtein_engine_t *engine,
                                                               sz_strings_view_t const *queries,

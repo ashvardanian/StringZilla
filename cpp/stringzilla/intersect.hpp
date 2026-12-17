@@ -2,7 +2,7 @@
  *  @file cpp/stringzilla/intersect.hpp
  *  @author Ash Vardanian
  *  @date December 19, 2023
- *  @brief Positions of the identical strings in two deduplicated containers.
+ *  @brief Positions of the identical strings in two containers, each distinct value once.
  */
 #ifndef STRINGZILLA_INTERSECT_HPP_
 #define STRINGZILLA_INTERSECT_HPP_
@@ -21,7 +21,8 @@ namespace ashvardanian {
 namespace stringzilla {
 
 /**
- *  @brief Locates the positions of identically valued elements in 2 deduplicated string arrays.
+ *  @brief Locates the positions of identically valued elements in 2 string arrays, emitting each
+ *      shared value once, however many duplicates either array holds.
  *  @sa sz_intersect_best
  *
  *  @param[in] first_container The first array of string-like elements.

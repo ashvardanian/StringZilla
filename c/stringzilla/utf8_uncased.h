@@ -174,8 +174,8 @@ STRINGZILLA_API sz_status_t sz_utf8_uncased_search_best(sz_cptr_t haystack, sz_s
  *
  *  Malformed UTF-8 is handled losslessly: any byte that does not begin a well-formed codepoint is
  *  treated as a single literal byte (folded to itself and compared byte-for-byte, never as a
- *  Unicode codepoint), and processing resyncs at the next byte. All uncased operations - find,
- *  order, and violation - share this contract, so results on invalid input are well-defined and
+ *  Unicode codepoint), and processing resyncs at the next byte. All uncased operations - search,
+ *  order and folding - share this contract, so results on invalid input are well-defined and
  *  consistent across backends. Basic usage:
  *
  *  @code{.c}

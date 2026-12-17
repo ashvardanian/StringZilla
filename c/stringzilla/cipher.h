@@ -114,7 +114,8 @@ STRINGZILLA_API sz_status_t sz_aes256_key_init_best(sz_aes256_key_t *key, sz_u8_
  *  Counter mode is its own inverse, so one call serves both directions. The counter block is the
  *  nonce followed by a big-endian 32-bit block index that starts at zero, so block n covers bytes
  *  [16n, 16n + 16) and a @p byte_offset that is not a multiple of 16 simply discards the leading
- *  bytes of its first keystream block.
+ *  bytes of its first keystream block. The index wraps after 2³⁶ bytes, so a longer stream repeats
+ *  the keystream of its start.
  *
  *  Encrypting a message, then decrypting only its second half:
  *

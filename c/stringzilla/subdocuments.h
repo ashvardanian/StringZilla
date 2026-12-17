@@ -12,6 +12,10 @@
  *  across blocks, it searches for the one byte its lexer needs next, <tt>&lt;</tt> in character data, and
  *  reads only the tags.
  *
+ *  GPUs walk one JSON document per group of lanes and one XML document per thread. A batch
+ *  dominated by a few large JSON documents has those cut into chunks over the whole device, unless
+ *  a path holds a filter.
+ *
  *  A match is the subdocument's exact bytes in its document: in JSON a string with its quotes, a
  *  number or literal without the blank space around it, or an object or array through its closing
  *  bracket; in XML an element from <tt>&lt;</tt> through its end tag, an attribute's value without its
@@ -27,9 +31,9 @@
  *  - @ref sz_subdocuments_find_kernel → the kernel any of them would run, for a caller to keep.
  *
  *  Each verb runs the kernel of the capability its engine was compiled for. The engine lives in
- *  <tt>subdocuments/serial.h</tt>. An engine compiled by @c sz_subdocuments_engine_init_serial into a
- *  device-readable allocator is a valid argument to every @c _simt_ walk, by value or rebased onto
- *  a device block, while its filters' patterns fit the regex forward DFA's state budget.
+ *  @c types.h. An engine compiled by @c sz_subdocuments_engine_init_serial into a device-readable
+ *  allocator is a valid argument to every @c _simt_ walk, by value or rebased onto a device block,
+ *  while its filters' patterns fit the regex forward DFA's state budget.
  */
 #ifndef STRINGZILLA_SUBDOCUMENTS_H_
 #define STRINGZILLA_SUBDOCUMENTS_H_
@@ -73,7 +77,8 @@ extern "C" {
  *      @ref sz_allocator_init_unified_best of @p capabilities. Stored by value, so
  *      @ref sz_subdocuments_engine_free needs none and cannot get the wrong one. Scratch grows to
  *      the widest call seen, so a warm engine allocates nothing.
- *  @param[in] stream Null on the CPU.
+ *  @param[in] stream Null on the CPU. On a GPU, the stream to queue on, which also names the
+ *      device; null for the default.
  *
  *  What no walk evaluates is an absolute query inside a filter, a comparison with no literal,
  *  <tt>length()</tt> or <tt>count()</tt> on either side, a pattern other than a string literal or one the regex
@@ -87,6 +92,8 @@ extern "C" {
  *    yet, or on a GPU non-zero @p options or a bare filter, which @p malformed_index then names.
  *  - @c sz_unexpected_dimensions_k An empty vocabulary.
  *  - @c sz_overflow_risk_k Past 32-bit step or name offsets.
+ *  - @c sz_device_code_mismatch_k On a device, filter patterns whose DFA outgrows its state budget.
+ *  - @c sz_device_memory_mismatch_k On a device, an @p allocator or a @p stream it cannot use.
  */
 STRINGZILLA_API sz_status_t sz_subdocuments_engine_init(sz_subdocuments_engine_t *engine,
                                                         sz_strings_view_t const *paths, sz_subdocuments_format_t format,
@@ -111,13 +118,16 @@ STRINGZILLA_API void sz_subdocuments_engine_free(sz_subdocuments_engine_t *engin
  *  @param[out] contained One bit per document, eight to a byte, the lowest bit first: set when that
  *      document matches, with the bits past the last document written as zero.
  *  @param[out] malformed_index The first malformed document, on failure.
- *  @param[in] stream Null on the CPU.
+ *  @param[in] stream Null on the CPU. On a GPU, the stream to queue on, which also names the
+ *      device; null for the default.
  *
  *  @par Statuses:
  *  - @c sz_invalid_syntax_k A malformed document, as @ref sz_subdocuments_counts defines it,
  *    leaving @p contained unspecified.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
+ *  - @c sz_device_memory_mismatch_k A @p stream the engine's capability cannot use, or on a device,
+ *    an argument it cannot address, a documents accessor included.
  */
 STRINGZILLA_API sz_status_t sz_subdocuments_contains(sz_subdocuments_engine_t *engine,
                                                      sz_strings_view_t const *documents, sz_u1x8_t *contained,
@@ -136,7 +146,8 @@ STRINGZILLA_API sz_status_t sz_subdocuments_contains(sz_subdocuments_engine_t *e
  *  @param[in] counts_stride Bytes from one document's count to the next, a nonzero multiple of
  *      @c sizeof(sz_size_t).
  *  @param[out] malformed_index The first malformed document, on failure.
- *  @param[in] stream Null on the CPU.
+ *  @param[in] stream Null on the CPU. On a GPU, the stream to queue on, which also names the
+ *      device; null for the default.
  *
  *  A document is malformed with unbalanced brackets or tags, an unterminated string, attribute
  *  value, comment or CDATA section, a <tt>/</tt> outside the strings of JSON, broken structure where the
@@ -144,11 +155,16 @@ STRINGZILLA_API sz_status_t sz_subdocuments_contains(sz_subdocuments_engine_t *e
  *  container or element no live step can enter is skipped by counting its nesting, so nothing else
  *  it holds is validated.
  *
+ *  @note On a device, every verb joins @p stream once its counting walks end, to learn of malformed
+ *      documents, and leaves the walks that store matches running.
+ *
  *  @par Statuses:
  *  - @c sz_unexpected_dimensions_k @p counts_stride is zero or not a whole number of entries.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_invalid_syntax_k A malformed document.
+ *  - @c sz_device_memory_mismatch_k A @p stream the engine's capability cannot use, or on a device,
+ *    an argument it cannot address, a documents accessor included.
  */
 STRINGZILLA_API sz_status_t sz_subdocuments_counts(sz_subdocuments_engine_t *engine, sz_strings_view_t const *documents,
                                                    sz_size_t *counts, sz_size_t counts_stride,
@@ -172,13 +188,16 @@ STRINGZILLA_API sz_status_t sz_subdocuments_counts(sz_subdocuments_engine_t *eng
  *  @param[out] matches_offsets One boundary per document into the matches plus one, the last being
  *      the total; filled whether or not the matches fit, which is what sizes the next call.
  *  @param[out] malformed_index The first malformed document, on failure.
- *  @param[in] stream Null on the CPU.
+ *  @param[in] stream Null on the CPU. On a GPU, the stream to queue on, which also names the
+ *      device; null for the default.
  *
  *  @par Statuses:
  *  - @c sz_invalid_syntax_k A malformed document, as @ref sz_subdocuments_counts defines it,
  *    leaving the outputs unspecified.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
+ *  - @c sz_device_memory_mismatch_k A @p stream the engine's capability cannot use, or on a device,
+ *    an argument it cannot address, a documents accessor included.
  */
 STRINGZILLA_API sz_status_t sz_subdocuments_find(sz_subdocuments_engine_t *engine, sz_strings_view_t const *documents,
                                                  sz_match_t *matches, sz_size_t matches_capacity,

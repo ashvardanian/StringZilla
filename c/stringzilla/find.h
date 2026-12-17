@@ -9,6 +9,7 @@
  *  - @c sz_find_best and reverse-order @c sz_rfind_best
  *  - @c sz_find_byte_best and reverse-order @c sz_rfind_byte_best
  *  - @c sz_find_byteset_best and reverse-order @c sz_rfind_byteset_best
+ *  - @c sz_find_strings_best for the first match in every string of a collection
  *
  *  Convenience functions for character-set matching over the serial kernels:
  *
@@ -16,6 +17,12 @@
  *  - @c sz_find_byte_not_from shortcut for @c sz_find_byteset_serial with inverted set
  *  - @c sz_rfind_byte_from shortcut for @c sz_rfind_byteset_serial
  *  - @c sz_rfind_byte_not_from shortcut for @c sz_rfind_byteset_serial with inverted set
+ *
+ *  Every SIMD kernel compares up to three bytes of the needle, picked for their variety, at all the
+ *  starts a register holds, and checks the rest of the needle only where those match. The serial
+ *  one runs SWAR over the shortest needles and Boyer-Moore-Horspool over the others, its shift
+ *  table on the stack. No search allocates, and the worst case takes time proportional to the
+ *  product of both lengths.
  */
 #ifndef STRINGZILLA_FIND_H_
 #define STRINGZILLA_FIND_H_
@@ -76,7 +83,8 @@ STRINGZILLA_API sz_status_t sz_rfind_byte_best(sz_cptr_t haystack, sz_size_t hay
  *  @param[in] haystack_length Number of bytes in the haystack.
  *  @param[in] needle Needle - substring to find.
  *  @param[in] needle_length Number of bytes in the needle.
- *  @param[out] match Address of the first match, or NULL if not found.
+ *  @param[out] match Address of the first match, @p haystack itself for an empty @p needle, or NULL
+ *      if there is no match.
  *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
@@ -94,7 +102,8 @@ STRINGZILLA_API sz_status_t sz_find_best(sz_cptr_t haystack, sz_size_t haystack_
  *  @param[in] haystack_length Number of bytes in the haystack.
  *  @param[in] needle Needle - substring to find.
  *  @param[in] needle_length Number of bytes in the needle.
- *  @param[out] match Address of the last match, or NULL if not found.
+ *  @param[out] match Address of the last match, the end of @p haystack for an empty needle, or NULL
+ *      if not found.
  *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
@@ -115,9 +124,9 @@ STRINGZILLA_API sz_status_t sz_rfind_best(sz_cptr_t haystack, sz_size_t haystack
  *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
- *  Equivalent to <tt>strspn(haystack, accepted)</tt> and <tt>strcspn(haystack, rejected)</tt> in LibC. May have
- *  identical implementation and performance to @c sz_rfind_byteset_best. Useful for parsing, when
- *  we want to skip a set of characters, such as:
+ *  Finds where <tt>strcspn(haystack, set)</tt> of LibC stops, and where <tt>strspn</tt> does once
+ *  @c sz_byteset_invert inverts the set. May have identical implementation and performance to
+ *  @c sz_rfind_byteset_best. Useful for parsing, when we want to skip a set of characters, such as:
  *
  *  - 6 whitespaces: " \t\n\r\v\f".
  *  - 16 digits forming a float number: "0123456789,.eE+-".
@@ -140,9 +149,9 @@ STRINGZILLA_API sz_status_t sz_find_byteset_best(sz_cptr_t haystack, sz_size_t h
  *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
- *  Equivalent to <tt>strspn(haystack, accepted)</tt> and <tt>strcspn(haystack, rejected)</tt> in LibC. May have
- *  identical implementation and performance to @c sz_find_byteset_best. Useful for parsing, when we
- *  want to skip a set of characters, such as:
+ *  Mirrors @c sz_find_byteset_best from the end, which LibC has no function for. May have identical
+ *  implementation and performance to @c sz_find_byteset_best. Useful for parsing, when we want to
+ *  skip a set of characters, such as:
  *
  *  - 6 whitespaces: " \t\n\r\v\f".
  *  - 16 digits forming a float number: "0123456789,.eE+-".

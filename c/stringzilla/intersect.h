@@ -26,14 +26,15 @@ extern "C" {
  *  @brief Intersects two binary @b string collections, using a hash table.
  *
  *  Outputs the @p first_positions from the @p first_strings and @p second_positions from the
- *  @p second_strings, that contain matched strings. Missing matches are represented as
- *  @c STRINGZILLA_SIZE_MAX. Tolerates duplicate strings within either collection: each distinct
- *  shared value is emitted exactly once, a distinct-set intersection, so @p intersection_count
- *  never exceeds the smaller of the two counts and can't overflow the output arrays.
+ *  @p second_strings, that contain matched strings. Entry i of both names one matched pair, and
+ *  entries past @p intersection_count are left as they were. Tolerates duplicate strings within
+ *  either collection: each distinct shared value is emitted exactly once, a distinct-set
+ *  intersection, so @p intersection_count never exceeds the smaller of the two counts and can't
+ *  overflow the output arrays.
  *
  *  @param[in] first_strings First immutable collection of strings to intersect, in any layout.
  *  @param[in] second_strings Second immutable collection of strings to intersect, in any layout.
- *  @param[in] allocator Optional memory allocator for temporary storage.
+ *  @param[in] allocator Source of temporary storage, or null for the heap.
  *  @param[in] seed Optional seed for the hash table to avoid attacks.
  *  @param[out] intersection_count Number of matching strings in both collections.
  *  @param[out] first_positions Offset positions of the matching strings from the @p first_strings.
@@ -63,7 +64,9 @@ extern "C" {
  *      }
  *  @endcode
  *
- *  @note The algorithm has linear memory complexity and linear time complexity.
+ *  @note Hashes the smaller collection into a linear-probing table of two to four slots a string,
+ *      then probes it with the larger one, so memory is linear in the smaller count, and time in
+ *      the bytes of both collections.
  *  @see SQL joins: https://en.wikipedia.org/wiki/Join_(SQL)
  *
  *  @sa sz_intersect_serial, sz_intersect_westmere, sz_intersect_icelake, sz_intersect_neonaes
@@ -79,6 +82,7 @@ STRINGZILLA_API sz_status_t sz_intersect_best(                                  
 
 /**
  *  @brief Defines various JOIN semantics for string collections, including handling of duplicates.
+ *      No verb takes one; @c sz_intersect_best joins distinct values, whatever the duplicates.
  *  @sa sz_join_inner_strict_k, sz_join_inner_k, sz_join_left_outer_k, sz_join_right_outer_k,
  *      sz_join_full_outer_k, sz_join_cross_k
  */

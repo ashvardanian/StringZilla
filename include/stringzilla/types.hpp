@@ -104,34 +104,38 @@ enum class [[nodiscard]] status_t : int {
     /** Finished without error. */
     success_k = sz_success_k,
 
-    /** An allocation failed. */
+    /** An allocation failed, or its size overflows. */
     bad_alloc_k = sz_bad_alloc_k,
 
-    /** The input is not valid UTF-8. */
+    /** The input is not valid UTF-8, or an escaped string holds a malformed sequence. */
     invalid_utf8_k = sz_invalid_utf8_k,
 
     /** A collection that must hold unique elements holds duplicates. */
     contains_duplicates_k = sz_contains_duplicates_k,
 
-    /** The input is too large for the counters or the offsets holding it. */
+    /** The input is too large for the integers that index it, like 32-bit automaton states. */
     overflow_risk_k = sz_overflow_risk_k,
 
-    /** Operand sizes contradict each other, like an output span shorter than the input. */
+    /** Counts, lengths, strides or alignments that contradict each other, the engine, or what a
+     *  device spans in one call, like an output span shorter than the input. */
     unexpected_dimensions_k = sz_unexpected_dimensions_k,
 
-    /** No GPU of the vendor this build targets answers. */
+    /** No GPU of this vendor: the build leaves it out, the machine has none, or the ordinal is past
+     *  the last. */
     missing_gpu_k = sz_missing_gpu_k,
 
-    /** The device code lacks the kernel, or it failed to build, launch or finish. */
+    /** An engine that another capability built, or device code that failed to build, launch or
+     *  finish. */
     device_code_mismatch_k = sz_device_code_mismatch_k,
 
-    /** An operand lies in memory the device cannot address. */
+    /** Memory or a stream the device cannot use, a device stream given to a CPU engine, or strings
+     *  behind an accessor, which only the host can call. */
     device_memory_mismatch_k = sz_device_memory_mismatch_k,
 
     /** An authenticated decryption saw a tag that does not match its ciphertext. */
     authentication_failed_k = sz_authentication_failed_k,
 
-    /** No capability in the capability mask has this kernel. */
+    /** No capability in the capability mask has this kernel, or the engine is empty. */
     missing_kernel_k = sz_missing_kernel_k,
 
     /** A dispatch point or finder called from a header-only build, which links no library. */
@@ -143,7 +147,7 @@ enum class [[nodiscard]] status_t : int {
     /** The build leaves out the kernel's family, through @c STRINGZILLA_FAMILIES. */
     unsupported_k = sz_unsupported_k,
 
-    /** A failure no other status describes. */
+    /** A failure no other status describes, like a rewrite under a policy that leaves no cover. */
     unknown_k = sz_status_unknown_k,
 };
 

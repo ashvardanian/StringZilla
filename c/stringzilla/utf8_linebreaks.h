@@ -26,8 +26,9 @@ extern "C" {
  *  resumes from @p text advanced by that sum.
  *
  *  This emits every wrap opportunity (both the mandatory LB4/LB5 hard breaks and the allowed
- *  soft-wrap points). To split only on the hard breaks (the @c str.splitlines behavior) use
- *  @c sz_utf8_newlines_best instead, which enumerates exactly the LB4/LB5 break positions.
+ *  soft-wrap points). To split only on the hard breaks use @c sz_utf8_newlines_best instead, which
+ *  enumerates exactly the LB4/LB5 break positions; @c sz_strings_split_lines_best adds the
+ *  separators @c str.splitlines breaks at.
  *
  *  @param[in] text UTF-8 encoded text.
  *  @param[in] length Byte length of @p text.

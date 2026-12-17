@@ -45,8 +45,7 @@ class regex_engine_t {
      *  @param[out] malformed_index The first refused pattern, written on @c invalid_syntax_k.
      *  @param[in] allocator Source of the engine's blocks, kept until it is destroyed, or null for
      *      the unified allocator of @p capabilities.
-     *  @param[in] capabilities Capabilities to pick from; zero compiles for the serial kernels,
-     *      which header-only builds also have.
+     *  @param[in] capabilities Capabilities to pick from.
      *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
      */
     static expected<regex_engine_t> make(strings_view_t patterns, sz_case_sensitivity_t case_sensitivity,
@@ -89,7 +88,8 @@ class regex_engine_t {
      *  @param[in] stream Null on the CPU, or the stream of the engine's device.
      *
      *  @par Statuses:
-     *  - @c unexpected_dimensions_k @p counts is shorter than the strided column.
+     *  - @c unexpected_dimensions_k @p counts is shorter than the strided column, or the stride is
+     *    zero or not a whole number of entries.
      */
     status_t counts(strings_view_t haystacks, std::span<std::size_t> counts, std::size_t counts_stride,
                     sz_stream_t stream = nullptr) noexcept {
@@ -127,7 +127,8 @@ class regex_engine_t {
      *  @param[in] stream Null on the CPU, or the stream of the engine's device.
      *
      *  @par Statuses:
-     *  - @c unexpected_dimensions_k @p offsets holds no more boundaries than haystacks.
+     *  - @c unexpected_dimensions_k @p offsets holds no more boundaries than haystacks, or
+     *    @p replacements lacks one entry per pattern.
      */
     status_t replace(strings_view_t haystacks, strings_view_t replacements, std::span<char> target,
                      std::span<std::size_t> offsets, sz_stream_t stream = nullptr) noexcept {
@@ -147,7 +148,8 @@ class regex_engine_t {
      *  @param[in] stream Null on the CPU, or the stream of the engine's device.
      *
      *  @par Statuses:
-     *  - @c unexpected_dimensions_k @p groups_offsets holds no more boundaries than haystacks.
+     *  - @c unexpected_dimensions_k @p groups_offsets holds no more boundaries than haystacks, or
+     *    @p pattern_index is past the vocabulary.
      */
     status_t extract(strings_view_t haystacks, std::size_t pattern_index, std::span<sz_match_t> groups,
                      std::span<std::size_t> groups_offsets, sz_stream_t stream = nullptr) noexcept {

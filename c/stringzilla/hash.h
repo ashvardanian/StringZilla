@@ -2,7 +2,7 @@
  *  @file c/stringzilla/hash.h
  *  @author Ash Vardanian
  *  @date December 1, 2024
- *  @brief Hardware-accelerated non-cryptographic string hashing and checksums.
+ *  @brief Hardware-accelerated string hashing, SHA-256 checksums and random bytes.
  *
  *  Includes core APIs with hardware-specific backends:
  *
@@ -11,6 +11,12 @@
  *  - @c sz_hash_state_init_best, @c sz_hash_state_update_best, @c sz_hash_state_digest_best -
  *    incremental hashing.
  *  - @c sz_fill_random_best - for populating buffers with pseudo-random noise using AES.
+ *  - @c sz_hash_multiseed_best, @c sz_hash_strings_best - for one string under many seeds, or many
+ *    strings under one.
+ *  - @c sz_sha256_state_init_best, @c sz_sha256_state_update_best, @c sz_sha256_state_digest_best -
+ *    for incremental SHA-256 checksums.
+ *  - @c sz_sha256_multistate_update_best, @c sz_sha256_multistate_digest_best - for batches of
+ *    them, on a CPU, CUDA or ROCm.
  *
  *  Why the hell do we need a yet another hashing library?! Turns out, most existing libraries have
  *  noticeable constraints. Try finding a library that:
@@ -66,13 +72,7 @@
  *  Moreover, the same AES primitives are reused to implement a fast Pseudo-Random Number Generator
  *  @b (PRNG) that is consistent between different implementation backends and has reproducible
  *  output with the same "nonce". The PRNG produces random byte sequences, and combining it with
- *  @c sz_lookup produces random strings with a given byteset.
- *
- *  Other helpers include:
- *
- *  - @c sz_fill_alphabet - fills buffers with random ASCII characters, combining @c sz_fill_random
- *    and @c sz_lookup.
- *  - @c sz_fill_alphabet_utf8 - does the same with random UTF-8 characters.
+ *  @c sz_strings_lookup_best produces random strings with a given byteset.
  *
  *  @see Reini Urban's more active fork of SMHasher by Austin Appleby: https://github.com/rurban/smhasher
  *  @see The serial AES routines are based on Morten Jensen's "tiny-AES-c": https://github.com/kokke/tiny-AES-c
@@ -135,8 +135,7 @@ STRINGZILLA_API sz_status_t sz_bytesum_best(sz_cptr_t text, sz_size_t length, sz
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  It's not cryptographically secure, but it's fast and provides a good distribution. It passes the
- *  SMHasher suite by Austin Appleby with no collisions, even with the @c --extra flag. HASH.md
- *  explains the algorithm in detail.
+ *  SMHasher suite by Austin Appleby with no collisions, even with the @c --extra flag.
  *
  *  Telling two different strings apart:
  *
@@ -168,9 +167,10 @@ STRINGZILLA_API sz_status_t sz_hash_best(sz_cptr_t text, sz_size_t length, sz_u6
  *  @brief Hashes every one of <tt>strings[order[i]]</tt>, or of the first @p count strings, under one
  *      @p seed, each exactly as @c sz_hash_best would, for group-by keys, joins and sharding.
  *
- *  A tape read in its own order loads each window of consecutive keys once and hashes the keys of
- *  up to 64 bytes in it from registers, their AES rounds interleaved, while longer keys, orders and
- *  the accessor layout hash one string at a time.
+ *  On Ice Lake and NEON with AES, a tape read in its own order loads each window of consecutive
+ *  keys once and hashes the keys of up to 64 bytes in it from registers, their AES rounds
+ *  interleaved. Longer keys, orders, the accessor layout and every other capability hash one string
+ *  at a time.
  *
  *  @param[in] strings The strings to hash, in any layout.
  *  @param[in] order Indices into @p strings, possibly repeated, or null for the first @p count.
@@ -384,7 +384,9 @@ STRINGZILLA_API sz_status_t sz_sha256_state_digest_best(sz_sha256_state_t const 
  *
  *  Hashing one message is a serial dependency chain, so a wider instruction set cannot accelerate
  *  it. Independent messages compress in parallel lanes, which is what this does: sixteen at a time
- *  on AVX-512, eight on AVX2. Supply at least a few kilobytes per lane per call so the lane
+ *  on AVX-512, eight on AVX2, four on NEON, as many as the registers hold with RISC-V Vector
+ *  Crypto, and one per thread on CUDA and ROCm. The serial, SHA-NI and POWER kernels take one
+ *  message after another. Supply at least a few kilobytes per lane per call so the lane
  *  transposition is amortized; below one 64-byte block per lane it degrades to the single-message
  *  path. A zero-length chunk is a no-op for that lane. The states must be distinct, while the
  *  chunks may overlap.
@@ -413,7 +415,8 @@ STRINGZILLA_API sz_status_t sz_sha256_state_digest_best(sz_sha256_state_t const 
  *  @sa sz_sha256_multistate_update_serial, sz_sha256_multistate_update_goldmont,
  *      sz_sha256_multistate_update_haswell, sz_sha256_multistate_update_skylake,
  *      sz_sha256_multistate_update_neonsha, sz_sha256_multistate_update_rvvcrypto,
- *      sz_sha256_multistate_update_powervsx
+ *      sz_sha256_multistate_update_powervsx, sz_sha256_multistate_update_cuda,
+ *      sz_sha256_multistate_update_rocm
  *
  *  Lanes are grouped by vector width and a group advances in lockstep, so it costs as much as its
  *  longest member. Inputs sorted by length put similar lengths in the same group, and
@@ -421,6 +424,7 @@ STRINGZILLA_API sz_status_t sz_sha256_state_digest_best(sz_sha256_state_t const 
  *
  *  @par Statuses:
  *  - @c sz_missing_kernel_k No capability in @p capabilities has it.
+ *  - @c sz_device_memory_mismatch_k On a GPU, states or texts the device cannot use.
  */
 STRINGZILLA_API sz_status_t sz_sha256_multistate_update_best(sz_sha256_state_t *states, sz_strings_view_t const *texts,
                                                              sz_capability_t capabilities, sz_stream_t stream);
@@ -441,6 +445,7 @@ STRINGZILLA_API sz_status_t sz_sha256_multistate_update_best(sz_sha256_state_t *
  *
  *  @par Statuses:
  *  - @c sz_missing_kernel_k No capability in @p capabilities has it.
+ *  - @c sz_device_memory_mismatch_k On a GPU, states or digests the device cannot use.
  */
 STRINGZILLA_API sz_status_t sz_sha256_multistate_digest_best(sz_sha256_state_t const *states, sz_size_t states_count,
                                                              sz_u8_t *digests, sz_capability_t capabilities,

@@ -14,8 +14,7 @@
  *  little practical use for it.
  *
  *  The functions in this file can be used for both UTF-8 and other inputs. On platforms without
- *  masked loads they use interleaved prefix and suffix vector-loads to avoid scalar code, similar
- *  to the kernels in <tt>memory.h</tt>.
+ *  masked loads, equality uses interleaved prefix and suffix vector-loads to avoid scalar code.
  */
 #ifndef STRINGZILLA_COMPARE_H_
 #define STRINGZILLA_COMPARE_H_

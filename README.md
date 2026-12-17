@@ -374,7 +374,7 @@ One is to use sparse DFA representation, which is more cache-friendly, but would
 
 StringZilla takes that route in [`substrings`](https://github.com/ashvardanian/StringZilla/blob/main/include/stringzilla/substrings/README.md), compiling a needle vocabulary once into a goto-completed Aho-Corasick automaton and reusing it across every later round of haystacks.
 The automaton is split into two tiers — a dense goto-completed row per frequently-visited state, one target per byte class, and a double array for the rest — so a step is one load with no failure-following at runtime.
-It matches raw bytes or applies full Unicode case folding to both sides, runs on the host or on a CUDA device, and answers counts, located matches, rewritten haystacks, or BM25 scores out of the one walk.
+It matches raw bytes or applies full Unicode case folding to both sides, runs on the host or on a GPU, and answers counts, located matches, rewritten haystacks, or BM25 scores out of the one walk.
 Where only near-duplicate detection or candidate filtering is needed, the N-gram overlaps and sketches described below are the cheaper tool.
 
 ### Levenshtein Edit Distance

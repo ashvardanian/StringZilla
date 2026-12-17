@@ -25,7 +25,10 @@
  *  - @ref sz_substrings_find_kernel → the kernel any of them would run, for a caller that keeps it.
  *
  *  Each verb runs the kernel of the capability its engine was compiled for, on the host or enqueued
- *  on a stream of that engine's device. The engine and its types live in <tt>substrings/serial.h</tt>.
+ *  on a stream of that engine's device. The engine and its types live in @c types.h, its step in
+ *  @c substrings/serial.h. CPUs walk one haystack's bytes at a time, byte-exact ones several slices
+ *  of it at once; GPUs walk chunks of the haystacks, one per thread, each primed by as many bytes
+ *  before it as the longest match spans, and thin a leftmost cover after the walk.
  *
  *  The engine is a plain struct of flat arrays over two owned blocks, so a caller driving its own
  *  loops binds @ref sz_substrings_step and walks it directly, and a device backend passes it to a
@@ -107,6 +110,7 @@ STRINGZILLA_API void sz_substrings_engine_free(sz_substrings_engine_t *engine, s
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k A device got an argument or a @p stream that it has no
  *    way to use.
+ *  - @c sz_unexpected_dimensions_k On a device, more haystacks than its budget.
  */
 STRINGZILLA_API sz_status_t sz_substrings_contains(sz_substrings_engine_t *engine, sz_strings_view_t const *haystacks,
                                                    sz_u1x8_t *contained, sz_stream_t stream);
@@ -133,7 +137,8 @@ STRINGZILLA_API sz_status_t sz_substrings_contains(sz_substrings_engine_t *engin
  *      the round runs on; null for the default.
  *
  *  @par Statuses:
- *  - @c sz_unexpected_dimensions_k @p counts_stride is zero or not a whole number of entries.
+ *  - @c sz_unexpected_dimensions_k @p counts_stride is zero or not a whole number of entries, or on
+ *    a device, more haystacks than its budget.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k A device got an argument or a @p stream it cannot use.
@@ -160,6 +165,7 @@ STRINGZILLA_API sz_status_t sz_substrings_counts(sz_substrings_engine_t *engine,
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k A device got an unaddressable argument.
+ *  - @c sz_unexpected_dimensions_k On a device, more haystacks than its budget.
  */
 STRINGZILLA_API sz_status_t sz_substrings_find(sz_substrings_engine_t *engine, sz_strings_view_t const *haystacks,
                                                sz_match_t *matches, sz_size_t matches_capacity,
@@ -184,7 +190,8 @@ STRINGZILLA_API sz_status_t sz_substrings_find(sz_substrings_engine_t *engine, s
  *  needs and @c shortfall names what did not fit, leaving the contents of @p target unspecified.
  *
  *  @par Statuses:
- *  - @c sz_unexpected_dimensions_k @p replacements lacks one entry per needle.
+ *  - @c sz_unexpected_dimensions_k @p replacements lacks one entry per needle, or on a device, more
+ *    haystacks than its budget.
  *  - @c sz_status_unknown_k The policy leaves no cover.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
@@ -200,7 +207,7 @@ STRINGZILLA_API sz_status_t sz_substrings_replace(sz_substrings_engine_t *engine
  *  The vocabulary is the query: @p needle_weights holds each needle's IDF or boost. Term
  *  frequencies are raw overlapping counts, since a leftmost cover would suppress genuine
  *  occurrences of a needle nested in another, so the engine's own policy does not apply here. A CPU
- *  backend sums in ascending needle order and a CUDA backend in fixed-point integers, so each is
+ *  backend sums in ascending needle order and a GPU backend in fixed-point integers, so each is
  *  bit-stable across its own runs, and the two agree.
  *
  *  @param[in] engine A compiled vocabulary.
@@ -221,7 +228,8 @@ STRINGZILLA_API sz_status_t sz_substrings_replace(sz_substrings_engine_t *engine
  *  @c average_document_length is not.
  *
  *  @par Statuses:
- *  - @c sz_unexpected_dimensions_k Invalid arguments, as above.
+ *  - @c sz_unexpected_dimensions_k Invalid arguments, as above, or on a device, more haystacks than
+ *    its budget.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k An argument or grown arena a device cannot address.

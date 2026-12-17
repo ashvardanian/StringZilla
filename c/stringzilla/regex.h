@@ -17,6 +17,12 @@
  *  of its edge and settles the guess against the window right of it once both are walked; other
  *  walks prime it, every state walking the bytes right of the edge together until one remains.
  *
+ *  Bounded gaps like <tt>.{0,40}</tt> can push either DFA past its fixed budget of states. The
+ *  start-finding one then gives way to a bit-parallel automaton whose step grows with the pattern's
+ *  character classes, and the end-finding one to a PikeVM whose step grows with the live states.
+ *  GPUs cut the haystacks into chunks, one per thread, and settle what crosses a chunk's edge by
+ *  pointer doubling, so one long haystack fills them too.
+ *
  *  @section regex_api Public API
  *
  *  - @ref sz_regex_engine_init → compiles a vocabulary for the best capability of a mask;
@@ -134,7 +140,10 @@ STRINGZILLA_API void sz_regex_engine_free(sz_regex_engine_t *engine, sz_stream_t
  *  @par Statuses:
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
- *  - @c sz_device_memory_mismatch_k A @p stream the engine's capability cannot use.
+ *  - @c sz_device_memory_mismatch_k A @p stream the engine's capability cannot use, or on a device,
+ *    an argument it cannot address, a haystacks accessor included.
+ *  - @c sz_unexpected_dimensions_k On a device, haystacks no call spans, for the reasons
+ *    @ref sz_regex_counts lists.
  */
 STRINGZILLA_API sz_status_t sz_regex_contains(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
                                               sz_u1x8_t *contained, sz_stream_t stream);
@@ -153,10 +162,13 @@ STRINGZILLA_API sz_status_t sz_regex_contains(sz_regex_engine_t *engine, sz_stri
  *  @param[in] stream Null on the CPU, or the device stream the call is enqueued on.
  *
  *  @par Statuses:
- *  - @c sz_unexpected_dimensions_k @p counts_stride is zero or not a whole number of entries.
+ *  - @c sz_unexpected_dimensions_k @p counts_stride is zero or not a whole number of entries; on a
+ *    device, haystacks longer in all than one call spans, or a match whose end a PikeVM would seek
+ *    past the window its lookarounds were tested over.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
- *  - @c sz_device_memory_mismatch_k A @p stream the engine's capability cannot use.
+ *  - @c sz_device_memory_mismatch_k A @p stream the engine's capability cannot use, or on a device,
+ *    an argument it cannot address, a haystacks accessor included.
  */
 STRINGZILLA_API sz_status_t sz_regex_counts(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
                                             sz_size_t *counts, sz_size_t counts_stride, sz_stream_t stream);
@@ -180,7 +192,10 @@ STRINGZILLA_API sz_status_t sz_regex_counts(sz_regex_engine_t *engine, sz_string
  *  @par Statuses:
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
- *  - @c sz_device_memory_mismatch_k A @p stream the engine's capability cannot use.
+ *  - @c sz_device_memory_mismatch_k A @p stream the engine's capability cannot use, or on a device,
+ *    an argument it cannot address, a haystacks accessor included.
+ *  - @c sz_unexpected_dimensions_k On a device, haystacks no call spans, for the reasons
+ *    @ref sz_regex_counts lists.
  */
 STRINGZILLA_API sz_status_t sz_regex_find(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
                                           sz_match_t *matches, sz_size_t matches_capacity, sz_size_t *matches_offsets,
@@ -207,10 +222,12 @@ STRINGZILLA_API sz_status_t sz_regex_find(sz_regex_engine_t *engine, sz_strings_
  *  @param[in] stream Null on the CPU, or the device stream the call is enqueued on.
  *
  *  @par Statuses:
- *  - @c sz_unexpected_dimensions_k @p replacements lacks one entry per pattern.
+ *  - @c sz_unexpected_dimensions_k @p replacements lacks one entry per pattern, or on a device,
+ *    haystacks no call spans, as @ref sz_regex_counts lists.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
- *  - @c sz_device_memory_mismatch_k A @p stream the engine's capability cannot use.
+ *  - @c sz_device_memory_mismatch_k A @p stream the engine's capability cannot use, or on a device,
+ *    an argument it cannot address, a haystacks accessor included.
  */
 STRINGZILLA_API sz_status_t sz_regex_replace(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
                                              sz_strings_view_t const *replacements, sz_ptr_t target,
@@ -236,10 +253,12 @@ STRINGZILLA_API sz_status_t sz_regex_replace(sz_regex_engine_t *engine, sz_strin
  *  @param[in] stream Null on the CPU, or the device stream the call is enqueued on.
  *
  *  @par Statuses:
- *  - @c sz_unexpected_dimensions_k @p pattern_index is past the vocabulary.
+ *  - @c sz_unexpected_dimensions_k @p pattern_index is past the vocabulary, or on a device,
+ *    haystacks no call spans, as @ref sz_regex_counts lists.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
- *  - @c sz_device_memory_mismatch_k A @p stream the engine's capability cannot use.
+ *  - @c sz_device_memory_mismatch_k A @p stream the engine's capability cannot use, or on a device,
+ *    an argument it cannot address, a haystacks accessor included.
  */
 STRINGZILLA_API sz_status_t sz_regex_extract(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
                                              sz_size_t pattern_index, sz_match_t *groups, sz_size_t groups_capacity,
@@ -262,7 +281,7 @@ STRINGZILLA_API sz_status_t sz_regex_extract(sz_regex_engine_t *engine, sz_strin
  *
  *  @par Statuses:
  *  - @c sz_invalid_syntax_k An empty vocabulary or a pattern outside the syntax above.
- *  - @c sz_overflow_risk_k An NFA exceeds a 32-bit state id.
+ *  - @c sz_overflow_risk_k An NFA exceeds a 32-bit state id, or @p patterns holds 2^29 or more.
  */
 STRINGZILLA_API sz_status_t sz_regex_engine_init_serial(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
                                                         sz_case_sensitivity_t case_sensitivity,

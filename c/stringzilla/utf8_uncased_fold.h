@@ -49,7 +49,8 @@ extern "C" {
  *
  *  On CUDA, ROCm and Metal, folding queues on @p stream, which names the device: the source, the
  *  target and the length slot must all be memory that device reaches, and the length lands once
- *  @p stream is joined, the call itself allocating nothing and joining nothing.
+ *  @p stream is joined, the call itself joining nothing, and allocating nothing but Metal's scratch
+ *  for a source past 16 KB.
  *
  *  @param[in] source UTF-8 string to be case-folded.
  *  @param[in] source_length Number of bytes in the source buffer.

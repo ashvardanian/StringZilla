@@ -40,7 +40,7 @@ extern "C" {
  *  @param[in] strings Immutable collection of strings to sort, in any layout.
  *  @param[in] top_count Number of leading elements to fully order, or 0 to sort all of them.
  *  @param[in] reverse Whether to sort in descending order.
- *  @param[in] allocator Optional memory allocator for temporary storage.
+ *  @param[in] allocator Source of temporary storage, linear in the count, or null for the heap.
  *  @param[out] order Output permutation that sorts the elements.
  *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
@@ -92,7 +92,7 @@ STRINGZILLA_API sz_status_t sz_sort_order_best(sz_strings_view_t const *strings,
  *  @param[in] strings Immutable collection of UTF-8 strings to sort, in any layout.
  *  @param[in] top_count Number of leading elements to fully order, or 0 to sort all of them.
  *  @param[in] reverse Whether to sort in descending order.
- *  @param[in] allocator Optional memory allocator for temporary storage.
+ *  @param[in] allocator Source of temporary storage, linear in the count, or null for the heap.
  *  @param[out] order Output permutation that sorts the elements.
  *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
@@ -104,8 +104,9 @@ STRINGZILLA_API sz_status_t sz_sort_order_best(sz_strings_view_t const *strings,
  *  compared and sorted by its raw byte value as a single one-byte unit, and decoding resyncs at the
  *  next byte. The result stays a total, deterministic order; valid input sorts byte-identically.
  *
- *  @sa sz_utf8_uncased_fold, sz_utf8_uncased_order
- *  @sa sz_sort_uncased_order_serial
+ *  @sa sz_utf8_uncased_fold_best, sz_utf8_uncased_order_best
+ *  @sa sz_sort_uncased_order_serial, sz_sort_uncased_order_haswell, sz_sort_uncased_order_skylake,
+ *      sz_sort_uncased_order_neon, sz_sort_uncased_order_sve, sz_sort_uncased_order_rvv
  *
  *  @par Statuses:
  *  - @c sz_missing_kernel_k No capability in @p capabilities has it.

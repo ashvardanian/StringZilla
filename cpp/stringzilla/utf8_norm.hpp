@@ -24,7 +24,7 @@ namespace stringzilla {
  *  @brief The offset of the first byte of @p text breaking the normalization @p form.
  *  @param[in] text Any @c a_string.
  *  @param[in] form One of @c sz_normal_form_nfd_k, @c sz_normal_form_nfc_k,
- *      @c sz_normal_form_nfkd_k, or @c sz_normal_form_nfkc_k.
+ *      @c sz_normal_form_nfkd_k, @c sz_normal_form_nfkc_k, or @c sz_normal_form_nfkc_casefold_k.
  *  @param[in] capabilities Capabilities to pick from.
  *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
  *  @return The offset, or @c npos_of the text when it is already in @p form.
