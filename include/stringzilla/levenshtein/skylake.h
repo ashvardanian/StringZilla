@@ -579,28 +579,25 @@ STRINGZILLA_INLINE sz_size_t sz_levenshtein_verticals_bytes_skylake_(sz_levensht
                                                   sizeof(sz_levenshtein_u64x8_vertical_skylake_t));
 }
 
-STRINGZILLA_INLINE sz_status_t sz_levenshtein_distances_skylake_(sz_levenshtein_engine_t *engine,
-                                                                 sz_strings_view_t const *candidates,
-                                                                 sz_size_t const *symbol_counts, sz_size_t const *order,
-                                                                 sz_size_t bound, sz_size_t *distances,
-                                                                 sz_size_t distances_stride,
-                                                                 sz_levenshtein_decode_t_ decode) {
+STRINGZILLA_INLINE sz_status_t sz_levenshtein_distances_skylake_(
+    sz_levenshtein_engine_t const *engine, sz_strings_view_t const *candidates, sz_size_t const *symbol_counts,
+    sz_size_t const *order, sz_size_t bound, sz_size_t *distances, sz_size_t distances_stride, void *workspace,
+    sz_size_t workspace_bytes, sz_levenshtein_decode_t_ decode) {
     sz_size_t distances_stride_entries;
     sz_status_t const strided = sz_stride_entries_(distances_stride, sizeof(sz_size_t), candidates->count,
                                                    &distances_stride_entries);
     if (strided != sz_success_k) return strided;
-    sz_size_t const verticals_bytes = sz_levenshtein_verticals_bytes_skylake_(engine);
     sz_strings_view_t scored;
     sz_size_t const *candidate_order;
-    sz_status_t const prepared = sz_levenshtein_engine_round_(engine, candidates, order, verticals_bytes, decode,
-                                                              &scored, &symbol_counts, &candidate_order);
+    void *verticals;
+    sz_status_t const prepared = sz_levenshtein_engine_round_(
+        engine, candidates, order, sz_levenshtein_verticals_bytes_skylake_(engine), decode, workspace, workspace_bytes,
+        &scored, &symbol_counts, &candidate_order, &verticals);
     if (prepared != sz_success_k) return prepared;
-    sz_levenshtein_u64x8_vertical_skylake_t *const verticals =
-        (sz_levenshtein_u64x8_vertical_skylake_t *)sz_levenshtein_engine_verticals_(engine);
     for (sz_size_t index = 0; index != engine->count; ++index)
-        sz_levenshtein_run_skylake_(engine, index, &scored, symbol_counts, candidate_order, bound,
-                                    sz_levenshtein_u8x8_transpose_skylake_, verticals,
-                                    distances + index * distances_stride_entries);
+        sz_levenshtein_run_skylake_(
+            engine, index, &scored, symbol_counts, candidate_order, bound, sz_levenshtein_u8x8_transpose_skylake_,
+            (sz_levenshtein_u64x8_vertical_skylake_t *)verticals, distances + index * distances_stride_entries);
     return sz_success_k;
 }
 
@@ -614,15 +611,26 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_skylake(sz_levenshtein_en
     return sz_levenshtein_engine_init_cpu_(engine, queries, symbol, sz_cap_skylake_k, allocator, stream);
 }
 
-STRINGZILLA_API sz_status_t sz_levenshtein_distances_skylake(sz_levenshtein_engine_t *engine,
+STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace_skylake(sz_levenshtein_engine_t const *engine,
+                                                                       sz_size_t candidates_count,
+                                                                       sz_size_t candidates_bytes,
+                                                                       sz_size_t *workspace_bytes, sz_stream_t stream) {
+    if (stream) return sz_device_memory_mismatch_k;
+    if (engine->capability != sz_cap_skylake_k) return sz_device_code_mismatch_k;
+    return sz_levenshtein_engine_workspace_(engine, sz_levenshtein_verticals_bytes_skylake_(engine), candidates_count,
+                                            candidates_bytes, workspace_bytes);
+}
+
+STRINGZILLA_API sz_status_t sz_levenshtein_distances_skylake(sz_levenshtein_engine_t const *engine,
                                                              sz_strings_view_t const *candidates,
                                                              sz_size_t const *symbol_counts, sz_size_t const *order,
                                                              sz_size_t bound, sz_size_t *distances,
-                                                             sz_size_t distances_stride, sz_stream_t stream) {
+                                                             sz_size_t distances_stride, void *workspace,
+                                                             sz_size_t workspace_bytes, sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_skylake_k) return sz_device_code_mismatch_k;
     return sz_levenshtein_distances_skylake_(engine, candidates, symbol_counts, order, bound, distances,
-                                             distances_stride, sz_utf8_decode_haswell_);
+                                             distances_stride, workspace, workspace_bytes, sz_utf8_decode_haswell_);
 }
 #endif // STRINGZILLA_FAMILY_LEVENSHTEIN
 

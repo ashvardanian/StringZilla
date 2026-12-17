@@ -3496,6 +3496,9 @@ struct levenshtein_backend_t {
 
     /** The verb, over bytes or over runes as the engine was built. */
     sz_kernel_levenshtein_distances_t distances;
+
+    /** The verb sizing the workspace @c distances takes. */
+    sz_kernel_levenshtein_distances_workspace_t workspace;
 };
 
 /** An engine a case prepared, freed when the case is done with it, over the C struct alone. */
@@ -3510,6 +3513,41 @@ struct levenshtein_prepared_t {
     }
     ~levenshtein_prepared_t() noexcept { sz_levenshtein_engine_free(&raw, nullptr); }
 };
+
+/** Scores @p candidates through @p backend in a workspace of exactly the bytes its sizing verb
+ *  reports for them, after checking that a null one, a misaligned one and, as the sizing assumes
+ *  the round orders the candidates itself, without an @p order a byte less are refused. */
+inline sz_status_t levenshtein_scored_(levenshtein_backend_t const &backend, sz_levenshtein_engine_t const *engine,
+                                       sz_strings_view_t const *candidates, sz_size_t const *symbol_counts,
+                                       sz_size_t const *order, sz_size_t bound, sz_size_t *distances,
+                                       sz_size_t distances_stride) {
+    sz_size_t candidates_bytes = 0, workspace_bytes = 0;
+    sz_string_view_t views[64];
+    for (sz_size_t index = 0; index != candidates->count; ++index) {
+        if (index % 64 == 0) sz_strings_get_block_(candidates, index, views);
+        candidates_bytes += views[index % 64].length;
+    }
+    if (backend.workspace(engine, candidates->count, candidates_bytes, &workspace_bytes, nullptr) != sz_success_k)
+        fail_backend_(backend.name, "the workspace of a well-formed batch could not be sized");
+    std::vector<sz_byte_t> workspace(workspace_bytes + 4);
+    if (engine->count && candidates->count && distances_stride >= candidates->count * sizeof(sz_size_t)) {
+        sz_byte_t *const misaligned = workspace.data() + 4;
+        for (auto const &[pointer, bytes] :
+             {std::pair<void *, sz_size_t> {workspace.data(), order ? 0 : workspace_bytes - 1},
+              std::pair<void *, sz_size_t> {nullptr, workspace_bytes},
+              std::pair<void *, sz_size_t> {misaligned, workspace_bytes}})
+            if (backend.distances(engine, candidates, symbol_counts, order, bound, distances, distances_stride, pointer,
+                                  bytes, nullptr) != sz_unexpected_dimensions_k)
+                fail_backend_(backend.name, "a null, misaligned or short workspace was not refused");
+    }
+    return backend.distances(engine, candidates, symbol_counts, order, bound, distances, distances_stride,
+                             workspace.data(), workspace_bytes, nullptr);
+}
+
+/** The serial builder and verbs, which every other backend is held to. */
+inline constexpr levenshtein_backend_t levenshtein_serial_ {"serial", sz_levenshtein_engine_init_serial,
+                                                            sz_levenshtein_distances_serial,
+                                                            sz_levenshtein_distances_workspace_serial};
 
 /** Prepares @p queries through the builder of @p backend from @p heap, failing it on a refusal. */
 inline levenshtein_prepared_t levenshtein_prepare_(levenshtein_backend_t const &backend, handle_checked_heap_t &heap,
@@ -3530,8 +3568,8 @@ inline void check_levenshtein_distances_(levenshtein_backend_t const &backend, s
     handle_checked_heap_t heap;
     levenshtein_prepared_t prepared = levenshtein_prepare_(backend, heap, query_strings, symbol);
     std::vector<sz_size_t> computed(queries.size() * candidates.size(), STRINGZILLA_SIZE_MAX);
-    if (backend.distances(&prepared.raw, &candidate_strings, nullptr, nullptr, STRINGZILLA_SIZE_MAX, computed.data(),
-                          candidates.size() * sizeof(sz_size_t), nullptr) != sz_success_k)
+    if (levenshtein_scored_(backend, &prepared.raw, &candidate_strings, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
+                            computed.data(), candidates.size() * sizeof(sz_size_t)) != sz_success_k)
         fail_backend_(backend.name, "the cross-product verb refused a well-formed batch");
     if (computed != expected)
         fail_backend_(backend.name, "the cross-product distances differ from the expected answers");
@@ -3549,9 +3587,9 @@ inline void check_levenshtein_distances_(levenshtein_backend_t const &backend, s
         for (sz_size_t const *order :
              {static_cast<sz_size_t const *>(nullptr), static_cast<sz_size_t const *>(reversed.data())}) {
             computed.assign(expected.size(), STRINGZILLA_SIZE_MAX);
-            if (backend.distances(&prepared.raw, &candidate_strings, order ? symbol_counts.data() : nullptr, order,
-                                  bound, computed.data(), candidates.size() * sizeof(sz_size_t),
-                                  nullptr) != sz_success_k)
+            if (levenshtein_scored_(backend, &prepared.raw, &candidate_strings, order ? symbol_counts.data() : nullptr,
+                                    order, bound, computed.data(),
+                                    candidates.size() * sizeof(sz_size_t)) != sz_success_k)
                 fail_backend_(backend.name, "the cross-product verb refused a bounded batch");
             for (std::size_t cell = 0; cell != expected.size(); ++cell)
                 if (computed[cell] != (expected[cell] > bound ? bound + 1 : expected[cell]))
@@ -3663,23 +3701,23 @@ inline void check_levenshtein_safety_(levenshtein_backend_t const &backend) {
     for (sz_levenshtein_symbol_t const symbol : {sz_levenshtein_bytes_k, sz_levenshtein_runes_k}) {
         handle_checked_heap_t heap;
         levenshtein_prepared_t empty_queries = levenshtein_prepare_(backend, heap, none_strings, symbol);
-        if (backend.distances(&empty_queries.raw, &words_strings, nullptr, nullptr, STRINGZILLA_SIZE_MAX, nullptr,
-                              2 * sizeof(sz_size_t), nullptr) != sz_success_k)
+        if (levenshtein_scored_(backend, &empty_queries.raw, &words_strings, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
+                                nullptr, 2 * sizeof(sz_size_t)) != sz_success_k)
             fail_backend_(backend.name, "an empty batch of queries was refused");
         levenshtein_prepared_t prepared = levenshtein_prepare_(backend, heap, query_strings, symbol);
         sz_size_t answers[4] = {STRINGZILLA_SIZE_MAX, STRINGZILLA_SIZE_MAX, STRINGZILLA_SIZE_MAX, STRINGZILLA_SIZE_MAX};
-        if (backend.distances(&prepared.raw, &words_strings, nullptr, nullptr, STRINGZILLA_SIZE_MAX, answers,
-                              2 * sizeof(sz_size_t), nullptr) != sz_success_k)
+        if (levenshtein_scored_(backend, &prepared.raw, &words_strings, nullptr, nullptr, STRINGZILLA_SIZE_MAX, answers,
+                                2 * sizeof(sz_size_t)) != sz_success_k)
             fail_backend_(backend.name, "a batch holding an empty query was refused");
-        if (backend.distances(&prepared.raw, &empty_strings, nullptr, nullptr, STRINGZILLA_SIZE_MAX, answers,
-                              1 * sizeof(sz_size_t), nullptr) != sz_success_k)
+        if (levenshtein_scored_(backend, &prepared.raw, &empty_strings, nullptr, nullptr, STRINGZILLA_SIZE_MAX, answers,
+                                1 * sizeof(sz_size_t)) != sz_success_k)
             fail_backend_(backend.name, "an empty candidate was refused");
-        if (backend.distances(&prepared.raw, &none_strings, nullptr, nullptr, STRINGZILLA_SIZE_MAX, answers, 0,
-                              nullptr) != sz_success_k)
+        if (levenshtein_scored_(backend, &prepared.raw, &none_strings, nullptr, nullptr, STRINGZILLA_SIZE_MAX, answers,
+                                0) != sz_success_k)
             fail_backend_(backend.name, "an empty batch of candidates was refused");
         sz_size_t narrow[4] = {STRINGZILLA_SIZE_MAX, STRINGZILLA_SIZE_MAX, STRINGZILLA_SIZE_MAX, STRINGZILLA_SIZE_MAX};
-        if (backend.distances(&prepared.raw, &words_strings, nullptr, nullptr, STRINGZILLA_SIZE_MAX, narrow,
-                              1 * sizeof(sz_size_t), nullptr) != sz_unexpected_dimensions_k)
+        if (levenshtein_scored_(backend, &prepared.raw, &words_strings, nullptr, nullptr, STRINGZILLA_SIZE_MAX, narrow,
+                                1 * sizeof(sz_size_t)) != sz_unexpected_dimensions_k)
             fail_backend_(backend.name, "a stride too narrow for one row was not refused");
         for (sz_size_t const written : narrow)
             if (written != STRINGZILLA_SIZE_MAX)
@@ -3777,7 +3815,7 @@ inline void check_levenshtein_equivalence_(split_mix_generator_t &generator, lev
     }
 
     // Each tier scores the same batch with the engine it built itself.
-    levenshtein_backend_t const serial {"serial", sz_levenshtein_engine_init_serial, sz_levenshtein_distances_serial};
+    levenshtein_backend_t const &serial = levenshtein_serial_;
     std::vector<sz_size_t> from_reference, from_candidate;
     auto const check_against_serial = [&](std::vector<std::string> const &queries,
                                           std::vector<std::string> const &candidates) {
@@ -3789,12 +3827,12 @@ inline void check_levenshtein_equivalence_(split_mix_generator_t &generator, lev
             levenshtein_prepared_t prepared = levenshtein_prepare_(backend, heap, query_strings, symbol);
             levenshtein_prepared_t reference = levenshtein_prepare_(serial, heap, query_strings, symbol);
             from_reference.assign(cells, STRINGZILLA_SIZE_MAX), from_candidate.assign(cells, STRINGZILLA_SIZE_MAX);
-            expect_equal(serial.distances(&reference.raw, &candidate_strings, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
-                                          from_reference.data(), candidates.size() * sizeof(sz_size_t), nullptr),
-                         sz_success_k);
-            if (backend.distances(&prepared.raw, &candidate_strings, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
-                                  from_candidate.data(), candidates.size() * sizeof(sz_size_t),
-                                  nullptr) != sz_success_k)
+            expect_equal(
+                levenshtein_scored_(serial, &reference.raw, &candidate_strings, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
+                                    from_reference.data(), candidates.size() * sizeof(sz_size_t)),
+                sz_success_k);
+            if (levenshtein_scored_(backend, &prepared.raw, &candidate_strings, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
+                                    from_candidate.data(), candidates.size() * sizeof(sz_size_t)) != sz_success_k)
                 fail_backend_(backend.name, "a batch serial accepted was refused");
             if (from_reference != from_candidate) fail_backend_(backend.name, "distances disagreed with serial");
             prepared = {}, reference = {};

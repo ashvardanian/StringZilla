@@ -392,6 +392,9 @@ typedef enum sz_kernel_kind_t {
     /** Levenshtein distances of a batch against the prepared queries. */
     sz_kernel_levenshtein_distances_k,
 
+    /** Workspace bytes of a Levenshtein distances round, from sizes alone. */
+    sz_kernel_levenshtein_distances_workspace_k,
+
     /** N-grams engine preparation. */
     sz_kernel_ngrams_engine_init_k,
 
@@ -522,6 +525,7 @@ STRINGZILLA_CONSTEXPR char const *sz_kernel_name(sz_kernel_kind_t kind) {
     case sz_kernel_utf8_find_cased_k: return "utf8_find_cased";
     case sz_kernel_levenshtein_engine_init_k: return "levenshtein_engine_init";
     case sz_kernel_levenshtein_distances_k: return "levenshtein_distances";
+    case sz_kernel_levenshtein_distances_workspace_k: return "levenshtein_distances_workspace";
     case sz_kernel_ngrams_engine_init_k: return "ngrams_engine_init";
     case sz_kernel_ngrams_overlaps_k: return "ngrams_overlaps";
     case sz_kernel_ngrams_sketches_k: return "ngrams_sketches";
@@ -618,6 +622,8 @@ STRINGZILLA_CONSTEXPR sz_kernel_kind_t sz_kernel_named(char const *name, sz_size
     if (sz_same_literal_(name, length, "utf8_find_cased")) return sz_kernel_utf8_find_cased_k;
     if (sz_same_literal_(name, length, "levenshtein_engine_init")) return sz_kernel_levenshtein_engine_init_k;
     if (sz_same_literal_(name, length, "levenshtein_distances")) return sz_kernel_levenshtein_distances_k;
+    if (sz_same_literal_(name, length, "levenshtein_distances_workspace"))
+        return sz_kernel_levenshtein_distances_workspace_k;
     if (sz_same_literal_(name, length, "ngrams_engine_init")) return sz_kernel_ngrams_engine_init_k;
     if (sz_same_literal_(name, length, "ngrams_overlaps")) return sz_kernel_ngrams_overlaps_k;
     if (sz_same_literal_(name, length, "ngrams_sketches")) return sz_kernel_ngrams_sketches_k;
@@ -864,9 +870,14 @@ typedef sz_status_t (*sz_kernel_levenshtein_engine_init_t)(struct sz_levenshtein
                                                            sz_levenshtein_symbol_t, sz_allocator_t *, sz_stream_t);
 
 /** Signature of every @c sz_levenshtein_distances kernel, at either alphabet. */
-typedef sz_status_t (*sz_kernel_levenshtein_distances_t)(struct sz_levenshtein_engine_t *, sz_strings_view_t const *,
-                                                         sz_size_t const *, sz_size_t const *, sz_size_t, sz_size_t *,
+typedef sz_status_t (*sz_kernel_levenshtein_distances_t)(struct sz_levenshtein_engine_t const *,
+                                                         sz_strings_view_t const *, sz_size_t const *,
+                                                         sz_size_t const *, sz_size_t, sz_size_t *, sz_size_t, void *,
                                                          sz_size_t, sz_stream_t);
+
+/** Signature of every @c sz_levenshtein_distances_workspace kernel. */
+typedef sz_status_t (*sz_kernel_levenshtein_distances_workspace_t)(struct sz_levenshtein_engine_t const *, sz_size_t,
+                                                                   sz_size_t, sz_size_t *, sz_stream_t);
 
 /** Signature of every @c sz_ngrams_engine_init kernel. */
 typedef sz_status_t (*sz_kernel_ngrams_engine_init_t)(struct sz_ngrams_engine_t *, sz_strings_view_t const *,

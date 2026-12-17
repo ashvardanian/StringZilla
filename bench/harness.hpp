@@ -414,22 +414,27 @@ struct device_backend_t {
     bool separate() const noexcept { return device.allocate && pinned.allocate && copy; }
 };
 
-/** A prepared C engine a benchmark owns, freed through @p free_ once the benchmark is done. */
+/** A prepared C engine a benchmark owns, freed through @p free_ on the stream it was prepared on,
+ *  once the benchmark is done. */
 template <typename engine_type_, void (*free_)(engine_type_ *, sz_stream_t)>
 struct prepared_engine {
     engine_type_ engine {};
+    sz_stream_t stream = nullptr;
 
     prepared_engine() noexcept = default;
-    prepared_engine(prepared_engine &&other) noexcept : engine(std::exchange(other.engine, {})) {}
+    explicit prepared_engine(sz_stream_t stream) noexcept : stream(stream) {}
+    prepared_engine(prepared_engine &&other) noexcept : engine(std::exchange(other.engine, {})), stream(other.stream) {}
     prepared_engine &operator=(prepared_engine &&other) noexcept {
-        std::swap(engine, other.engine);
+        std::swap(engine, other.engine), std::swap(stream, other.stream);
         return *this;
     }
-    ~prepared_engine() noexcept { free_(&engine, nullptr); }
+    ~prepared_engine() noexcept { free_(&engine, stream); }
 
     engine_type_ &raw() noexcept { return engine; }
 };
 
+using levenshtein_prepared_t = prepared_engine<sz_levenshtein_engine_t, sz_levenshtein_engine_free>;
+using ngrams_prepared_t = prepared_engine<sz_ngrams_engine_t, sz_ngrams_engine_free>;
 using substrings_prepared_t = prepared_engine<sz_substrings_engine_t, sz_substrings_engine_free>;
 using regex_prepared_t = prepared_engine<sz_regex_engine_t, sz_regex_engine_free>;
 using subdocuments_prepared_t = prepared_engine<sz_subdocuments_engine_t, sz_subdocuments_engine_free>;
@@ -603,6 +608,46 @@ inline sz_status_t copy_device_to_host(device_vector<value_type_> const &source,
     if (destination.size() < source.size()) return sz_unexpected_dimensions_k;
     return backend.copy(destination.data(), source.data(), source.size() * sizeof(value_type_), backend.stream);
 }
+
+/** Waits for the rounds an engine of @p capability queued on @p stream, if a device runs them. */
+inline void join_engine(sz_capability_t capability, sz_stream_t stream) {
+    if (capability & sz_cap_gpus_k)
+        if (sz_stream_synchronize_best(capability, stream) != sz_success_k)
+            throw std::runtime_error("The engine's stream would not synchronize.");
+}
+
+/** What one round writes: in the device's own memory where @p runtime keeps one apart, read back
+ *  into pinned host memory, and straight into host memory otherwise, as on Metal and the CPU. */
+template <typename value_type_>
+struct round_output {
+    device_backend_t const *runtime = nullptr;
+    sz_stream_t stream = nullptr;
+    device_vector<value_type_> device;
+    pinned_vector<value_type_> host;
+
+    round_output(std::size_t count, sz_allocator_t const &host_allocator,
+                 std::optional<std::reference_wrapper<device_backend_t const>> backend = {})
+        : runtime(backend ? &backend->get() : nullptr), stream(runtime ? runtime->stream : nullptr) {
+        bool const separate = runtime && runtime->separate();
+        host = pinned_vector<value_type_>(
+            count, value_type_ {}, pinned_alloc<value_type_>(separate ? runtime->pinned : host_allocator, stream));
+        if (!separate) return;
+        device = device_vector<value_type_>(device_alloc<value_type_>(runtime->device, stream));
+        if (device.resize_uninitialized(count) != sz::status_t::success_k)
+            throw std::runtime_error("The device would not hold the round's output.");
+    }
+
+    /** Where the round writes. */
+    value_type_ *data() noexcept { return device.size() ? device.data() : host.data(); }
+
+    /** The round's output on the host, once the engine of @p capability is done writing it. */
+    std::span<value_type_ const> read(sz_capability_t capability) {
+        if (device.size() && copy_device_to_host(device, std::span<value_type_>(host), *runtime) != sz_success_k)
+            throw std::runtime_error("The round's output would not come back.");
+        join_engine(capability, stream);
+        return host;
+    }
+};
 
 /** Reads a file into a string via LibC @c <cstdio>. A @p read_limit stops the read after that many
  *  bytes, so the file tail is never touched. */

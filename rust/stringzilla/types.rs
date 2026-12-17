@@ -749,11 +749,12 @@ impl Stream {
     /// use stringzilla::{Capabilities, LevenshteinEngine, LevenshteinSymbol, MatrixSpan, Stream, StringsView};
     ///
     /// let stream = Stream::default(Capabilities::enabled_cpu());
-    /// let mut engine = LevenshteinEngine::new(&["kitten"], LevenshteinSymbol::Bytes, &stream)?;
+    /// let engine = LevenshteinEngine::new(&["kitten"], LevenshteinSymbol::Bytes, &stream)?;
+    /// let mut workspace = vec![0u8; engine.workspace_bytes(1, 7, &stream)?];
     /// let mut storage = [0usize; 1];
     /// let mut distances = MatrixSpan::from_slice(&mut storage, [1, 1])?;
     /// let candidates = StringsView::from_slices(&["sitting"]);
-    /// stream.scope(|scope| engine.distances(scope, candidates, None, &mut distances))?;
+    /// stream.scope(|scope| engine.distances(scope, candidates, None, &mut distances, &mut workspace))?;
     /// assert_eq!(storage[0], 3);
     /// # Ok::<(), stringzilla::Status>(())
     /// ```
@@ -1040,9 +1041,11 @@ impl<'a, Scalar> VectorSpan<'a, Scalar> {
 /// let mut storage = Vec::new_in(unified);
 /// storage.resize(2, 0usize);
 ///
-/// let mut engine = LevenshteinEngine::new(&["kitten"], LevenshteinSymbol::Bytes, &stream)?;
+/// let engine = LevenshteinEngine::new(&["kitten"], LevenshteinSymbol::Bytes, &stream)?;
+/// let mut workspace = Vec::new_in(unified);
+/// workspace.resize(engine.workspace_bytes(2, 13, &stream)?, 0u8);
 /// let mut distances = MatrixSpan::from_slice(&mut storage, [1, 2])?;
-/// stream.scope(|scope| engine.distances(scope, candidates.view(), None, &mut distances))?;
+/// stream.scope(|scope| engine.distances(scope, candidates.view(), None, &mut distances, &mut workspace))?;
 /// assert_eq!(storage[..], [3, 0]);
 /// # Ok::<(), stringzilla::Status>(())
 /// ```
@@ -1414,7 +1417,8 @@ mod tests {
         let arrow = sz::StringsView::from_u64_tape(b"sittingsundaykitten", &[0, 7, 13, 13, 19]).unwrap();
         assert!(column.view().iter().eq(slices.iter()) && arrow.iter().eq(slices.iter()));
 
-        let mut engine = sz::LevenshteinEngine::new(&["kitten"], sz::LevenshteinSymbol::Bytes, &cpu).unwrap();
+        let engine = sz::LevenshteinEngine::new(&["kitten"], sz::LevenshteinSymbol::Bytes, &cpu).unwrap();
+        let mut workspace = vec![0u8; engine.workspace_bytes(words.len(), 19, &cpu).unwrap()];
         let mut from_slices = [0usize; 4];
         let mut from_arrow = [0usize; 4];
         let mut from_column = Vec::new_in(unified);
@@ -1423,7 +1427,7 @@ mod tests {
             [(slices, &mut from_slices[..]), (arrow, &mut from_arrow[..]), (column.view(), &mut from_column[..])]
         {
             let mut distances = MatrixSpan::from_slice(distances, [1, words.len()]).unwrap();
-            cpu.scope(|scope| engine.distances(scope, candidates, None, &mut distances)).unwrap();
+            cpu.scope(|scope| engine.distances(scope, candidates, None, &mut distances, &mut workspace)).unwrap();
         }
         assert_eq!(from_arrow, from_slices);
         assert_eq!(from_column[..], from_slices);
@@ -1434,12 +1438,13 @@ mod tests {
     #[test]
     fn scopes_refuse_engines_of_another_group() {
         let cpu = Stream::default(Capabilities::enabled_cpu());
-        let mut engine = sz::LevenshteinEngine::new(&["kitten"], sz::LevenshteinSymbol::Bytes, &cpu).unwrap();
+        let engine = sz::LevenshteinEngine::new(&["kitten"], sz::LevenshteinSymbol::Bytes, &cpu).unwrap();
+        let mut workspace = vec![0u8; engine.workspace_bytes(1, 7, &cpu).unwrap()];
         let mut storage = [0usize; 1];
         let mut distances = MatrixSpan::from_slice(&mut storage, [1, 1]).unwrap();
         let gpu = Stream::default(Capability::Metal.into());
         let candidates = sz::StringsView::from_slices(&["sitting"]);
-        let refused = gpu.scope(|scope| engine.distances(scope, candidates, None, &mut distances));
+        let refused = gpu.scope(|scope| engine.distances(scope, candidates, None, &mut distances, &mut workspace));
         assert_eq!(refused, Err(Status::DeviceCodeMismatch));
     }
 
@@ -1458,9 +1463,11 @@ mod tests {
             let candidates = sz::Strings::copy_in(words, unified, &cpu)?;
             let mut storage = Vec::new_in(unified);
             storage.resize(2, usize::MAX);
-            let mut engine = sz::LevenshteinEngine::new(&["kitten"], sz::LevenshteinSymbol::Bytes, &stream)?;
+            let engine = sz::LevenshteinEngine::new(&["kitten"], sz::LevenshteinSymbol::Bytes, &stream)?;
+            let mut workspace = Vec::new_in(unified);
+            workspace.resize(engine.workspace_bytes(2, 13, &stream)?, 0u8);
             let mut distances = MatrixSpan::from_slice(&mut storage, [1, 2])?;
-            stream.scope(|scope| engine.distances(scope, candidates.view(), None, &mut distances))?;
+            stream.scope(|scope| engine.distances(scope, candidates.view(), None, &mut distances, &mut workspace))?;
             Ok::<[usize; 2], Status>([storage[0], storage[1]])
         });
         assert_eq!(worker.join().unwrap(), Ok([3, 0]));
@@ -1487,22 +1494,26 @@ mod tests {
         device_distances.resize(queries.len() * words.len(), usize::MAX);
 
         let shape = [queries.len(), words.len()];
-        let mut host = sz::LevenshteinEngine::new(&queries, sz::LevenshteinSymbol::Bytes, &cpu).unwrap();
+        let host = sz::LevenshteinEngine::new(&queries, sz::LevenshteinSymbol::Bytes, &cpu).unwrap();
+        let mut host_workspace = vec![0u8; host.workspace_bytes(words.len(), 26, &cpu).unwrap()];
         let mut host_distances = [0usize; 15];
         let mut column_distances = [0usize; 15];
         for (candidates, distances) in [(words, &mut host_distances), (candidates.view(), &mut column_distances)] {
             let mut distances = MatrixSpan::from_slice(distances, shape).unwrap();
-            cpu.scope(|scope| host.distances(scope, candidates, None, &mut distances)).unwrap();
+            cpu.scope(|scope| host.distances(scope, candidates, None, &mut distances, &mut host_workspace)).unwrap();
         }
         assert_eq!(column_distances, host_distances);
 
-        let mut device = sz::LevenshteinEngine::new(&queries, sz::LevenshteinSymbol::Bytes, &gpu).unwrap();
+        let device = sz::LevenshteinEngine::new(&queries, sz::LevenshteinSymbol::Bytes, &gpu).unwrap();
+        let mut device_workspace = Vec::new_in(unified);
+        device_workspace.resize(device.workspace_bytes(words.len(), 26, &gpu).unwrap(), 0u8);
         let mut distances = MatrixSpan::from_slice(&mut device_distances, shape).unwrap();
-        gpu.scope(|scope| device.distances(scope, candidates.view(), None, &mut distances)).unwrap();
+        gpu.scope(|scope| device.distances(scope, candidates.view(), None, &mut distances, &mut device_workspace))
+            .unwrap();
         assert_eq!(device_distances[..], host_distances[..]);
         let mut distances = MatrixSpan::from_slice(&mut device_distances, shape).unwrap();
         assert_eq!(
-            gpu.scope(|scope| device.distances(scope, words, None, &mut distances)),
+            gpu.scope(|scope| device.distances(scope, words, None, &mut distances, &mut device_workspace)),
             Err(Status::DeviceMemoryMismatch)
         );
 

@@ -673,30 +673,26 @@ STRINGZILLA_CONSTEXPR sz_size_t sz_levenshtein_engine_round_bytes_(sz_size_t ver
     return aligned_verticals + (order ? 0 : 3 * candidates_count * sizeof(sz_size_t));
 }
 
-/** The round's verticals, cache-line aligned inside the block the round grew for them. */
-STRINGZILLA_INLINE void *sz_levenshtein_engine_verticals_(sz_levenshtein_engine_t const *engine) {
-    return (void *)sz_levenshtein_align64_((sz_size_t)engine->scratch);
-}
-
-/** The caller's @p order, or @p candidates ascending by byte length in the round's scratch past
- *  its verticals. */
-STRINGZILLA_INLINE sz_size_t const *sz_levenshtein_engine_order_(sz_levenshtein_engine_t const *engine,
-                                                                 sz_size_t verticals_bytes,
-                                                                 sz_strings_view_t const *candidates,
-                                                                 sz_size_t const *order) {
-    if (order) return order;
-    return sz_strings_order_by_length_(
-        candidates, (sz_size_t *)((sz_ptr_t)engine->scratch + sz_levenshtein_align64_(verticals_bytes)));
-}
-
-/** Grows @p engine 's round block to @p bytes, which a round does once and never undoes. */
-STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_scratch_(sz_levenshtein_engine_t *engine, sz_size_t bytes) {
-    if (engine->scratch_bytes >= bytes) return sz_success_k;
-    void *const grown = engine->allocator.allocate(bytes, engine->allocator.handle, STRINGZILLA_NULL);
-    if (!grown) return sz_bad_alloc_k;
-    if (engine->scratch)
-        engine->allocator.free(engine->scratch, engine->scratch_bytes, engine->allocator.handle, STRINGZILLA_NULL);
-    engine->scratch = grown, engine->scratch_bytes = bytes;
+/** Bytes a round over up to @p candidates_count candidates of @p candidates_bytes bytes together
+ *  takes from the caller's workspace, whatever order it is given: its @p verticals_bytes, an order
+ *  of its own, and on a rune engine the candidates decoded. */
+STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_workspace_(sz_levenshtein_engine_t const *engine,
+                                                                sz_size_t verticals_bytes, sz_size_t candidates_count,
+                                                                sz_size_t candidates_bytes,
+                                                                sz_size_t *workspace_bytes) {
+    if (candidates_count > STRINGZILLA_SIZE_MAX / sizeof(sz_u64_t) / 3 - 1) return sz_unexpected_dimensions_k;
+    sz_size_t bytes = sz_levenshtein_align64_(verticals_bytes);
+    if (3 * candidates_count * sizeof(sz_size_t) > STRINGZILLA_SIZE_MAX - bytes) return sz_unexpected_dimensions_k;
+    bytes += 3 * candidates_count * sizeof(sz_size_t);
+    if (engine->symbol == sz_levenshtein_runes_k) {
+        sz_size_t const offsets_bytes = (2 * candidates_count + 1) * sizeof(sz_u64_t);
+        if (candidates_bytes > STRINGZILLA_SIZE_MAX / sizeof(sz_rune_t)) return sz_unexpected_dimensions_k;
+        if (offsets_bytes > STRINGZILLA_SIZE_MAX - bytes) return sz_unexpected_dimensions_k;
+        bytes += offsets_bytes;
+        if (candidates_bytes * sizeof(sz_rune_t) > STRINGZILLA_SIZE_MAX - bytes) return sz_unexpected_dimensions_k;
+        bytes += candidates_bytes * sizeof(sz_rune_t);
+    }
+    *workspace_bytes = bytes;
     return sz_success_k;
 }
 
@@ -747,31 +743,40 @@ STRINGZILLA_INLINE sz_size_t const *sz_levenshtein_engine_decode_(sz_strings_vie
 }
 
 /**
- *  @brief Grows @p engine 's round block and lays the round out: its verticals, its visiting order,
- *      and on a rune engine its candidates decoded once by @p decode, so every query of the batch
- *      and every sweep reads runes rather than decoding them again.
+ *  @brief Lays the round out in the caller's @p workspace : its verticals, its visiting order, and
+ *      on a rune engine its candidates decoded once by @p decode, so every query of the batch and
+ *      every sweep reads runes rather than decoding them again.
  *  @param[out] scored The candidates the sweeps read: @p candidates on a byte engine, their decoded
  *      runes on a rune engine.
  *  @param[in,out] symbol_counts The caller's counts, which a rune engine replaces by the exact
  *      rune counts it decoded.
  *  @param[out] candidate_order The caller's @p order, or the round's own by length.
+ *  @param[out] verticals The round's verticals, cache-line aligned inside @p workspace.
+ *
+ *  @par Statuses:
+ *  - @c sz_unexpected_dimensions_k A null, misaligned or short @p workspace.
  */
-STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_round_(sz_levenshtein_engine_t *engine,
+STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_round_(sz_levenshtein_engine_t const *engine,
                                                             sz_strings_view_t const *candidates, sz_size_t const *order,
                                                             sz_size_t verticals_bytes, sz_levenshtein_decode_t_ decode,
+                                                            void *workspace, sz_size_t workspace_bytes,
                                                             sz_strings_view_t *scored, sz_size_t const **symbol_counts,
-                                                            sz_size_t const **candidate_order) {
+                                                            sz_size_t const **candidate_order, void **verticals) {
     sz_size_t const round_bytes = sz_levenshtein_engine_round_bytes_(verticals_bytes, candidates->count, order);
     sz_size_t const decoded_bytes = engine->symbol == sz_levenshtein_runes_k
                                         ? sz_levenshtein_engine_decoded_bytes_(candidates)
                                         : 0;
-    sz_status_t const grown = sz_levenshtein_engine_scratch_(engine, round_bytes + decoded_bytes);
-    if (grown != sz_success_k) return grown;
+    if (!workspace || (sz_size_t)workspace % sizeof(sz_size_t)) return sz_unexpected_dimensions_k;
+    if (round_bytes > workspace_bytes || decoded_bytes > workspace_bytes - round_bytes)
+        return sz_unexpected_dimensions_k;
     *scored = *candidates;
     if (engine->symbol == sz_levenshtein_runes_k)
-        *symbol_counts = sz_levenshtein_engine_decode_(candidates, decode, (sz_ptr_t)engine->scratch + round_bytes,
-                                                       scored);
-    *candidate_order = sz_levenshtein_engine_order_(engine, verticals_bytes, scored, order);
+        *symbol_counts = sz_levenshtein_engine_decode_(candidates, decode, (sz_ptr_t)workspace + round_bytes, scored);
+    *verticals = (void *)sz_levenshtein_align64_((sz_size_t)workspace);
+    *candidate_order = order
+                           ? order
+                           : sz_strings_order_by_length_(
+                                 scored, (sz_size_t *)((sz_ptr_t)workspace + sz_levenshtein_align64_(verticals_bytes)));
     return sz_success_k;
 }
 
@@ -1014,8 +1019,6 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_build_(sz_strings_view_t co
     engine->allocator = *allocator;
     engine->memory = block;
     engine->memory_bytes = layout.total_bytes;
-    engine->scratch = STRINGZILLA_NULL;
-    engine->scratch_bytes = 0;
     sz_levenshtein_engine_bind_(engine, &layout, shapes);
     allocator->free(shapes, shapes_bytes, allocator->handle, stream);
     return sz_success_k;
@@ -1041,17 +1044,14 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_init_cpu_(sz_levenshtein_en
     return sz_success_k;
 }
 
-/** Returns both of @p engine 's blocks to the allocator they were built with, once the work queued
- *  on @p stream is done with them, and leaves it empty. */
+/** Returns @p engine 's block to the allocator it was built with, once the work queued on
+ *  @p stream is done with it, and leaves it empty. */
 STRINGZILLA_INLINE void sz_levenshtein_engine_free_(sz_levenshtein_engine_t *engine, sz_stream_t stream) {
     if (engine->memory) engine->allocator.free(engine->memory, engine->memory_bytes, engine->allocator.handle, stream);
-    if (engine->scratch)
-        engine->allocator.free(engine->scratch, engine->scratch_bytes, engine->allocator.handle, stream);
     engine->masks = STRINGZILLA_NULL, engine->masks_offsets = STRINGZILLA_NULL;
     engine->symbol_to_class = STRINGZILLA_NULL, engine->lengths = STRINGZILLA_NULL;
     engine->count = 0;
     engine->memory = STRINGZILLA_NULL, engine->memory_bytes = 0;
-    engine->scratch = STRINGZILLA_NULL, engine->scratch_bytes = 0;
 }
 
 #pragma endregion Cross Product Engine
@@ -1352,29 +1352,45 @@ STRINGZILLA_INLINE void sz_levenshtein_run_serial_(sz_levenshtein_engine_t const
                                            distances);
 }
 
-STRINGZILLA_API sz_status_t sz_levenshtein_distances_serial(sz_levenshtein_engine_t *engine,
+/** Bytes one round's single-word verticals take, sized for the batch's widest query. */
+STRINGZILLA_INLINE sz_size_t sz_levenshtein_verticals_bytes_serial_(sz_levenshtein_engine_t const *engine) {
+    return sz_levenshtein_engine_verticals_bytes_(sz_levenshtein_u64x1_registers_per_position_serial_k,
+                                                  sz_levenshtein_engine_words_max_(engine),
+                                                  sizeof(sz_levenshtein_u64x1_vertical_serial_t));
+}
+
+STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace_serial(sz_levenshtein_engine_t const *engine,
+                                                                      sz_size_t candidates_count,
+                                                                      sz_size_t candidates_bytes,
+                                                                      sz_size_t *workspace_bytes, sz_stream_t stream) {
+    if (stream) return sz_device_memory_mismatch_k;
+    if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
+    return sz_levenshtein_engine_workspace_(engine, sz_levenshtein_verticals_bytes_serial_(engine), candidates_count,
+                                            candidates_bytes, workspace_bytes);
+}
+
+STRINGZILLA_API sz_status_t sz_levenshtein_distances_serial(sz_levenshtein_engine_t const *engine,
                                                             sz_strings_view_t const *candidates,
                                                             sz_size_t const *symbol_counts, sz_size_t const *order,
                                                             sz_size_t bound, sz_size_t *distances,
-                                                            sz_size_t distances_stride, sz_stream_t stream) {
+                                                            sz_size_t distances_stride, void *workspace,
+                                                            sz_size_t workspace_bytes, sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
-    enum { registers_k = sz_levenshtein_u64x1_registers_per_position_serial_k };
     sz_size_t distances_stride_entries;
     sz_status_t const strided = sz_stride_entries_(distances_stride, sizeof(sz_size_t), candidates->count,
                                                    &distances_stride_entries);
     if (strided != sz_success_k) return strided;
-    sz_size_t const verticals_bytes = sz_levenshtein_engine_verticals_bytes_(
-        registers_k, sz_levenshtein_engine_words_max_(engine), sizeof(sz_levenshtein_u64x1_vertical_serial_t));
     sz_strings_view_t scored;
     sz_size_t const *candidate_order;
+    void *verticals;
     sz_status_t const prepared = sz_levenshtein_engine_round_(
-        engine, candidates, order, verticals_bytes, sz_utf8_decode_serial_, &scored, &symbol_counts, &candidate_order);
+        engine, candidates, order, sz_levenshtein_verticals_bytes_serial_(engine), sz_utf8_decode_serial_, workspace,
+        workspace_bytes, &scored, &symbol_counts, &candidate_order, &verticals);
     if (prepared != sz_success_k) return prepared;
-    sz_levenshtein_u64x1_vertical_serial_t *const verticals =
-        (sz_levenshtein_u64x1_vertical_serial_t *)sz_levenshtein_engine_verticals_(engine);
     for (sz_size_t index = 0; index != engine->count; ++index)
-        sz_levenshtein_run_serial_(engine, index, &scored, symbol_counts, candidate_order, bound, verticals,
+        sz_levenshtein_run_serial_(engine, index, &scored, symbol_counts, candidate_order, bound,
+                                   (sz_levenshtein_u64x1_vertical_serial_t *)verticals,
                                    distances + index * distances_stride_entries);
     return sz_success_k;
 }

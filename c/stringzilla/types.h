@@ -2550,7 +2550,7 @@ typedef struct sz_utf8_uncased_needle_t {
 } sz_utf8_uncased_needle_t;
 
 /**
- *  @brief A batch of prepared queries, the block it lives in, and the round's scratch beside it.
+ *  @brief A batch of prepared queries and the block it lives in, which no round writes.
  *
  *  The first four members are @ref sz_levenshtein_query_t in tensor form: every query's mask plane
  *  back to back, which a kernel indexes by arithmetic where an array of structs would need a
@@ -2580,7 +2580,7 @@ typedef struct sz_levenshtein_engine_t {
     /** The capability whose init kernel prepared the batch, which picks every round's kernel. */
     sz_capability_t capability;
 
-    /** What built both blocks below and what grows the second. */
+    /** What built the block below and frees it. */
     sz_allocator_t allocator;
 
     /** The batch's block, fixed for the engine's life, its head tier-private. */
@@ -2588,12 +2588,6 @@ typedef struct sz_levenshtein_engine_t {
 
     /** Bytes of that block. */
     sz_size_t memory_bytes;
-
-    /** The round's block, grown by a compute verb and never shrunk. */
-    void *scratch;
-
-    /** Bytes of that block, zero until the first round sizes it. */
-    sz_size_t scratch_bytes;
 } sz_levenshtein_engine_t;
 
 /** Words a query of @p length symbols spans - every class's row holds that many, one

@@ -605,29 +605,45 @@ STRINGZILLA_INLINE void sz_levenshtein_run_haswell_(sz_levenshtein_engine_t cons
                                                 sz_levenshtein_classes_u32_k, bound, verticals, distances);
 }
 
-STRINGZILLA_API sz_status_t sz_levenshtein_distances_haswell(sz_levenshtein_engine_t *engine,
+/** Bytes one round's four-wide verticals take, sized for the batch's widest query. */
+STRINGZILLA_INLINE sz_size_t sz_levenshtein_verticals_bytes_haswell_(sz_levenshtein_engine_t const *engine) {
+    return sz_levenshtein_engine_verticals_bytes_(sz_levenshtein_u64x4_registers_per_position_haswell_k,
+                                                  sz_levenshtein_engine_words_max_(engine),
+                                                  sizeof(sz_levenshtein_u64x4_vertical_haswell_t));
+}
+
+STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace_haswell(sz_levenshtein_engine_t const *engine,
+                                                                       sz_size_t candidates_count,
+                                                                       sz_size_t candidates_bytes,
+                                                                       sz_size_t *workspace_bytes, sz_stream_t stream) {
+    if (stream) return sz_device_memory_mismatch_k;
+    if (engine->capability != sz_cap_haswell_k) return sz_device_code_mismatch_k;
+    return sz_levenshtein_engine_workspace_(engine, sz_levenshtein_verticals_bytes_haswell_(engine), candidates_count,
+                                            candidates_bytes, workspace_bytes);
+}
+
+STRINGZILLA_API sz_status_t sz_levenshtein_distances_haswell(sz_levenshtein_engine_t const *engine,
                                                              sz_strings_view_t const *candidates,
                                                              sz_size_t const *symbol_counts, sz_size_t const *order,
                                                              sz_size_t bound, sz_size_t *distances,
-                                                             sz_size_t distances_stride, sz_stream_t stream) {
+                                                             sz_size_t distances_stride, void *workspace,
+                                                             sz_size_t workspace_bytes, sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_haswell_k) return sz_device_code_mismatch_k;
-    enum { registers_k = sz_levenshtein_u64x4_registers_per_position_haswell_k };
     sz_size_t distances_stride_entries;
     sz_status_t const strided = sz_stride_entries_(distances_stride, sizeof(sz_size_t), candidates->count,
                                                    &distances_stride_entries);
     if (strided != sz_success_k) return strided;
-    sz_size_t const verticals_bytes = sz_levenshtein_engine_verticals_bytes_(
-        registers_k, sz_levenshtein_engine_words_max_(engine), sizeof(sz_levenshtein_u64x4_vertical_haswell_t));
     sz_strings_view_t scored;
     sz_size_t const *candidate_order;
+    void *verticals;
     sz_status_t const prepared = sz_levenshtein_engine_round_(
-        engine, candidates, order, verticals_bytes, sz_utf8_decode_haswell_, &scored, &symbol_counts, &candidate_order);
+        engine, candidates, order, sz_levenshtein_verticals_bytes_haswell_(engine), sz_utf8_decode_haswell_, workspace,
+        workspace_bytes, &scored, &symbol_counts, &candidate_order, &verticals);
     if (prepared != sz_success_k) return prepared;
-    sz_levenshtein_u64x4_vertical_haswell_t *const verticals =
-        (sz_levenshtein_u64x4_vertical_haswell_t *)sz_levenshtein_engine_verticals_(engine);
     for (sz_size_t index = 0; index != engine->count; ++index)
-        sz_levenshtein_run_haswell_(engine, index, &scored, symbol_counts, candidate_order, bound, verticals,
+        sz_levenshtein_run_haswell_(engine, index, &scored, symbol_counts, candidate_order, bound,
+                                    (sz_levenshtein_u64x4_vertical_haswell_t *)verticals,
                                     distances + index * distances_stride_entries);
     return sz_success_k;
 }

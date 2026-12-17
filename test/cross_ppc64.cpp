@@ -96,7 +96,8 @@ void test_cross_ppc64() {
         [&](split_mix_generator_t &generator) { check_cipher_equivalence_(generator, ctr_powervsx, gcm_powervsx); });
 
     constexpr levenshtein_backend_t levenshtein_powervsx {"powervsx", sz_levenshtein_engine_init_powervsx,
-                                                          sz_levenshtein_distances_powervsx};
+                                                          sz_levenshtein_distances_powervsx,
+                                                          sz_levenshtein_distances_workspace_powervsx};
     run_test_case("check_levenshtein_unit_(levenshtein_powervsx)", powervsx,
                   [&] { check_levenshtein_unit_(levenshtein_powervsx); });
     run_test_case(

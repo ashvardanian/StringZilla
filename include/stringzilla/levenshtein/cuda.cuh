@@ -60,8 +60,8 @@ STRINGZILLA_CONSTEXPR sz_size_t sz_levenshtein_warp_words_per_lane_cuda_(sz_size
 enum { sz_levenshtein_tiled_threads_per_block_cuda_k = sz_levenshtein_tiled_warps_per_block_simt_k * 32 };
 
 /**
- *  @brief Publishes that this tile-column finished @p tile_row, releasing the frontier
- *      writes before it.
+ *  @brief Publishes that @p tile_column finished the tile-row @p counter belongs to, releasing
+ *      the frontier writes before it.
  *
  *  The release is spelled in PTX because the library's C tiers cannot reach @c cuda::atomic_ref,
  *  and because the alternative - a @c __threadfence next to a @c volatile store - orders every
@@ -69,23 +69,23 @@ enum { sz_levenshtein_tiled_threads_per_block_cuda_k = sz_levenshtein_tiled_warp
  *  membar this form does not. Only the lane that wrote the frontier calls it, so the release orders
  *  its own stores and nothing has to argue about what a warp barrier carries across lanes.
  */
-STRINGZILLA_DEVICE void sz_levenshtein_publish_cuda_(sz_u32_t *counter, sz_u32_t tile_row) {
-    sz_u32_t const published = tile_row + 1u;
+STRINGZILLA_DEVICE void sz_levenshtein_publish_cuda_(sz_u32_t *counter, sz_u32_t tile_column) {
+    sz_u32_t const published = tile_column + 1u;
     asm volatile("st.release.gpu.u32 [%0], %1;" : : "l"(counter), "r"(published) : "memory");
 }
 
 /**
- *  @brief Spins until the left tile-column published past @p tile_row, acquiring
+ *  @brief Spins until @p tile_column finished the tile-row @p counter belongs to, acquiring
  *      its frontier writes.
  *
  *  Every lane of the warp polls, not just one: the warp's loads of a single address collapse into
  *  one transaction, so the traffic is a lane-0 poll's, and each lane's own acquire orders each
  *  lane's own reads.
  */
-STRINGZILLA_DEVICE void sz_levenshtein_await_cuda_(sz_u32_t const *counter, sz_u32_t tile_row) {
+STRINGZILLA_DEVICE void sz_levenshtein_await_cuda_(sz_u32_t const *counter, sz_u32_t tile_column) {
     sz_u32_t observed = 0;
     do asm volatile("ld.acquire.gpu.u32 %0, [%1];" : "=r"(observed) : "l"(counter) : "memory");
-    while (observed <= tile_row);
+    while (observed <= tile_column);
 }
 
 /**
@@ -129,9 +129,6 @@ typedef struct sz_levenshtein_entry_points_cuda_t {
 
     /** The longest-first order of a round's candidates, from the length keys' positions. */
     void const *length_scatter;
-
-    /** The order of the long pairs' candidates, by length bucket. */
-    void const *order;
 
     /** The capability the tier's engines record. */
     sz_capability_t capability;
@@ -183,6 +180,15 @@ typedef struct sz_levenshtein_head_cuda_t {
 
     /** Threads per block for the tiled walk, a tile-column per warp. */
     sz_size_t tiled_per_block;
+
+    /** Blocks of the one-thread long pass the device holds at once, zero without long queries. */
+    sz_size_t long_resident;
+
+    /** Blocks of the tiled walk the device holds at once, zero without long byte queries. */
+    sz_size_t tiled_resident;
+
+    /** Whether a tiled pair may spread over blocks, which only a cooperative launch admits. */
+    sz_bool_t tiled_cooperative;
 
     /** @b [buckets+1] bucket boundaries in @c order. */
     sz_size_t *bucket_offsets;
@@ -304,6 +310,21 @@ STRINGZILLA_INLINE void sz_levenshtein_bind_head_cuda_(sz_levenshtein_engine_t *
                                       ? 0
                                       : sz_levenshtein_per_block_cuda_(
                                             sz_levenshtein_entry_point_cuda_(entry_points, engine->symbol, bucket));
+
+    sz_bool_t long_queries = sz_false_k, tiled = sz_false_k;
+    for (sz_size_t bucket = 0; bucket != sz_levenshtein_length_buckets_k; ++bucket) {
+        if (!head->long_buckets[bucket].count) continue;
+        long_queries = sz_true_k;
+        if (sz_levenshtein_long_tiled_simt_(engine->symbol, head->long_buckets[bucket].length_max)) tiled = sz_true_k;
+    }
+    sz_size_t const multiprocessors = sz_device_multiprocessors_cuda_();
+    head->long_resident = long_queries
+                              ? multiprocessors * sz_resident_blocks_cuda_(entry_points->long_pairs,
+                                                                           sz_levenshtein_long_threads_simt_k, 0)
+                              : 0;
+    head->tiled_resident =
+        tiled ? multiprocessors * sz_resident_blocks_cuda_(entry_points->tiled, head->tiled_per_block, 0) : 0;
+    head->tiled_cooperative = tiled && sz_device_attribute_cuda_(cudaDevAttrCooperativeLaunch) ? sz_true_k : sz_false_k;
 }
 
 /**
@@ -418,14 +439,16 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_init_cuda_(sz_levenshtein_e
 
     // The rune planes are the host's: a page table is a scan with no counterpart here, and an init may join
     // where a round may not, so the one crossing is a bulk migration rather than a fault per page.
-    if (symbol == sz_levenshtein_runes_k) {
-        sz_levenshtein_engine_fill_(engine, queries);
-        sz_prefetch_cuda_(engine->memory, engine->memory_bytes, stream);
-        return sz_success_k;
+    if (symbol == sz_levenshtein_runes_k) sz_levenshtein_engine_fill_(engine, queries);
+    else status = sz_levenshtein_build_masks_cuda_(engine, queries, entry_points, stream);
+    if (status != sz_success_k) {
+        sz_levenshtein_engine_free_(engine, stream);
+        return status;
     }
-    status = sz_levenshtein_build_masks_cuda_(engine, queries, entry_points, stream);
-    if (status != sz_success_k) sz_levenshtein_engine_free_(engine, stream);
-    return status;
+    // The host reads the head every round, so read-mostly pages keep a copy on each side.
+    sz_read_mostly_cuda_(engine->memory, engine->memory_bytes);
+    sz_prefetch_cuda_(engine->memory, engine->memory_bytes, stream);
+    return sz_success_k;
 }
 
 STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_init_scoped_cuda_(
@@ -507,29 +530,81 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_order_longest_cuda_(
     return status;
 }
 
-/** Enqueues candidate ordering and bucket cross-products into per-call workspace. */
-STRINGZILLA_INLINE sz_status_t sz_levenshtein_enqueue_long_cuda_(
-    sz_levenshtein_engine_t engine, sz_strings_view_t candidates,
-    sz_levenshtein_length_bucket_t const *candidate_buckets, sz_size_t resident, sz_bool_t cooperative,
-    sz_size_t *distances, sz_size_t distances_stride, sz_size_t bound, sz_ptr_t workspace, sz_size_t *candidate_storage,
-    sz_levenshtein_entry_points_cuda_t const *entry_points, sz_stream_t stream) {
-    sz_levenshtein_head_cuda_t const *const head = (sz_levenshtein_head_cuda_t const *)engine.memory;
-    sz_size_t *candidate_order = STRINGZILLA_NULL;
-    sz_status_t status = sz_success_k;
-    if (candidate_storage) {
-        candidate_order = candidate_storage + sz_levenshtein_length_buckets_k;
-        status = sz_fill_cuda_(candidate_storage, sz_levenshtein_length_buckets_k * sizeof(sz_size_t), 0, stream);
-        if (status != sz_success_k) return status;
-        sz_levenshtein_candidate_buckets_simt_t buckets;
-        for (sz_size_t bucket = 0; bucket != sz_levenshtein_length_buckets_k; ++bucket)
-            buckets.offsets[bucket] = candidate_buckets[bucket].offset;
-        void *arguments[] = {&candidates, &buckets, &candidate_storage, &candidate_order};
-        sz_size_t const blocks = sz_min_of_two(
-            sz_size_divide_round_up(candidates.count, sz_levenshtein_long_threads_simt_k), resident * 4);
-        status = sz_launch_cuda_(entry_points->order, dim3((unsigned)blocks, 1, 1),
-                                 dim3(sz_levenshtein_long_threads_simt_k, 1, 1), arguments, 0, stream);
-        if (status != sz_success_k) return status;
+/** Launches @p blocks tiled blocks per pair over @p pairs pairs, admitting several cooperatively so
+ *  every producer stays resident. */
+STRINGZILLA_INLINE sz_status_t sz_levenshtein_launch_tiled_cuda_(void const *entry_point, sz_size_t blocks,
+                                                                 sz_size_t pairs, sz_size_t per_block, void **arguments,
+                                                                 sz_stream_t stream) {
+    dim3 const grid((unsigned)blocks, (unsigned)pairs, 1), block((unsigned)per_block, 1, 1);
+    if (blocks == 1) return sz_launch_cuda_(entry_point, grid, block, arguments, 0, stream);
+    return cudaLaunchCooperativeKernel(entry_point, grid, block, arguments, 0, (cudaStream_t)stream) == cudaSuccess
+               ? sz_success_k
+               : sz_device_code_mismatch_k;
+}
+
+/** Enqueues one pass of the bucket of long @p queries over all of @p candidates in slices of
+ *  @p layout , the tiled one handing its longest candidates, which @p batch draws first, the most
+ *  blocks each, and doubling its slices from there. */
+STRINGZILLA_INLINE sz_status_t sz_levenshtein_long_pass_cuda_(
+    sz_levenshtein_engine_t const *engine, sz_strings_view_t const *candidates, sz_levenshtein_length_bucket_t queries,
+    sz_levenshtein_long_layout_simt_t layout, sz_levenshtein_long_arguments_simt_t batch, sz_size_t *distances,
+    sz_ptr_t workspace, sz_levenshtein_entry_points_cuda_t const *entry_points, sz_stream_t stream) {
+    sz_levenshtein_head_cuda_t const *const head = (sz_levenshtein_head_cuda_t const *)engine->memory;
+    sz_levenshtein_engine_t launched = *engine;
+    sz_strings_view_t launched_candidates = *candidates;
+    // A pair's wavefront is as wide as its tile-columns, so this many pairs fill the device alone.
+    sz_size_t const spread = sz_size_divide_round_up(layout.progress_cells,
+                                                     sz_levenshtein_tiled_warps_per_block_simt_k);
+    sz_size_t const filling = layout.tiled && head->tiled_cooperative
+                                  ? sz_max_of_two((sz_size_t)1, head->tiled_resident / spread)
+                                  : layout.pairs;
+    batch.scratch_stride = layout.scratch_stride, batch.progress_cells = layout.progress_cells;
+    batch.progress_offset = layout.scratch_stride * layout.pairs;
+    sz_size_t const query_chunk = sz_min_of_two(queries.count, layout.pairs);
+    for (sz_size_t query = 0; query < queries.count;) {
+        sz_size_t const query_count = sz_min_of_two(queries.count - query, query_chunk);
+        sz_size_t const candidates_max = layout.pairs / query_count;
+        sz_size_t candidates_chunk = layout.tiled ? sz_min_of_two(candidates_max,
+                                                                  sz_max_of_two((sz_size_t)1, filling / query_count))
+                                                  : candidates_max;
+        batch.query_first = queries.offset + query;
+        for (sz_size_t candidate = 0; candidate < candidates->count;) {
+            batch.candidate_first = candidate;
+            batch.candidate_count = sz_min_of_two(candidates->count - candidate, candidates_chunk);
+            batch.pair_count = query_count * batch.candidate_count;
+            void *arguments[] = {&launched, &launched_candidates, &distances, &workspace, &batch};
+            sz_status_t status;
+            if (layout.tiled) {
+                status = sz_fill_cuda_(workspace + batch.progress_offset,
+                                       batch.pair_count * layout.progress_cells * sizeof(sz_u32_t), 0, stream);
+                if (status != sz_success_k) return status;
+                sz_size_t const blocks = head->tiled_cooperative && batch.pair_count < head->tiled_resident
+                                             ? sz_min_of_two(spread, head->tiled_resident / batch.pair_count)
+                                             : 1;
+                status = sz_levenshtein_launch_tiled_cuda_(entry_points->tiled, blocks, batch.pair_count,
+                                                           head->tiled_per_block, arguments, stream);
+                candidates_chunk = sz_min_of_two(candidates_max, candidates_chunk * 2);
+            }
+            else {
+                sz_size_t const blocks = sz_size_divide_round_up(batch.pair_count, sz_levenshtein_long_threads_simt_k);
+                status = sz_launch_cuda_(entry_points->long_pairs, dim3((unsigned)blocks, 1, 1),
+                                         dim3(sz_levenshtein_long_threads_simt_k, 1, 1), arguments, 0, stream);
+            }
+            if (status != sz_success_k) return status;
+            candidate += batch.candidate_count;
+        }
+        query += query_count;
     }
+    return sz_success_k;
+}
+
+/** Enqueues every bucket of long queries against all of @p candidates, drawn in @p candidate_order
+ *  where it is set: the tiled pass over a byte bucket, then the one-thread pass over the rest. */
+STRINGZILLA_INLINE sz_status_t sz_levenshtein_long_cuda_(
+    sz_levenshtein_engine_t const *engine, sz_strings_view_t const *candidates, sz_size_t const *candidate_order,
+    sz_size_t *distances, sz_size_t distances_stride, sz_size_t bound, sz_ptr_t workspace,
+    sz_levenshtein_entry_points_cuda_t const *entry_points, sz_stream_t stream) {
+    sz_levenshtein_head_cuda_t const *const head = (sz_levenshtein_head_cuda_t const *)engine->memory;
     sz_levenshtein_long_arguments_simt_t batch = {};
     batch.distances_stride = distances_stride, batch.bound = bound;
     batch.query_order = head->order, batch.candidate_order = candidate_order;
@@ -537,139 +612,27 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_enqueue_long_cuda_(
     for (sz_size_t query_bucket = 0; query_bucket != sz_levenshtein_length_buckets_k; ++query_bucket) {
         sz_levenshtein_length_bucket_t const queries = head->long_buckets[query_bucket];
         if (!queries.count) continue;
-        for (sz_size_t candidate_bucket = 0; candidate_bucket != sz_levenshtein_length_buckets_k; ++candidate_bucket) {
-            sz_levenshtein_length_bucket_t const group = candidate_buckets[candidate_bucket];
-            if (!group.count) continue;
-            sz_levenshtein_long_layout_simt_t const layout = sz_levenshtein_long_layout_simt_(engine.symbol, queries,
-                                                                                              group, resident);
-            batch.scratch_stride = layout.scratch_stride, batch.frontier_cells = layout.frontier_cells;
-            sz_size_t const query_chunk = sz_min_of_two(queries.count, layout.pairs);
-            for (sz_size_t query = 0; query < queries.count;) {
-                sz_size_t const query_count = sz_min_of_two(queries.count - query, query_chunk);
-                batch.query_first = queries.offset + query;
-                for (sz_size_t candidate = 0; candidate < group.count;) {
-                    batch.candidate_first = group.offset + candidate;
-                    batch.candidate_count = sz_min_of_two(group.count - candidate, layout.pairs / query_count);
-                    batch.pair_count = query_count * batch.candidate_count;
-                    void *arguments[] = {&engine, &candidates, &distances, &workspace, &batch};
-                    if (layout.tiled) {
-                        status = sz_fill_cuda_(workspace, layout.scratch_stride * batch.pair_count, 0, stream);
-                        if (status != sz_success_k) return status;
-                        sz_size_t const wanted = sz_size_divide_round_up(layout.progress_cells,
-                                                                         sz_levenshtein_tiled_warps_per_block_simt_k);
-                        sz_size_t const blocks = cooperative && batch.pair_count < resident
-                                                     ? sz_min_of_two(wanted, resident / batch.pair_count)
-                                                     : 1;
-                        dim3 const grid((unsigned)blocks, (unsigned)batch.pair_count, 1);
-                        dim3 const block((unsigned)head->tiled_per_block, 1, 1);
-                        if (blocks > 1) {
-                            // Cooperative admission keeps every producer resident.
-                            if (cudaLaunchCooperativeKernel(entry_points->tiled, grid, block, arguments, 0,
-                                                            (cudaStream_t)stream) != cudaSuccess)
-                                return sz_device_code_mismatch_k;
-                        }
-                        else status = sz_launch_cuda_(entry_points->tiled, grid, block, arguments, 0, stream);
-                    }
-                    else {
-                        sz_size_t const blocks = sz_size_divide_round_up(batch.pair_count,
-                                                                         sz_levenshtein_long_threads_simt_k);
-                        status = sz_launch_cuda_(entry_points->long_pairs, dim3((unsigned)blocks, 1, 1),
-                                                 dim3(sz_levenshtein_long_threads_simt_k, 1, 1), arguments, 0, stream);
-                    }
-                    if (status != sz_success_k) return status;
-                    candidate += batch.candidate_count;
-                }
-                query += query_count;
-            }
-        }
+        batch.tiled = sz_levenshtein_long_tiled_simt_(engine->symbol, queries.length_max);
+        sz_status_t status = sz_success_k;
+        if (batch.tiled)
+            status = sz_levenshtein_long_pass_cuda_(
+                engine, candidates, queries,
+                sz_levenshtein_long_layout_simt_(queries, candidates->count, head->tiled_resident, sz_true_k), batch,
+                distances, workspace, entry_points, stream);
+        if (status == sz_success_k)
+            status = sz_levenshtein_long_pass_cuda_(
+                engine, candidates, queries,
+                sz_levenshtein_long_layout_simt_(queries, candidates->count, head->long_resident, sz_false_k), batch,
+                distances, workspace, entry_points, stream);
+        if (status != sz_success_k) return status;
     }
     return sz_success_k;
-}
-
-STRINGZILLA_INLINE sz_status_t sz_levenshtein_long_cuda_(sz_levenshtein_engine_t *engine,
-                                                         sz_strings_view_t const *candidates, sz_size_t *distances,
-                                                         sz_size_t distances_stride, sz_size_t bound,
-                                                         sz_levenshtein_entry_points_cuda_t const *entry_points,
-                                                         sz_stream_t stream) {
-    sz_levenshtein_head_cuda_t const *const head = (sz_levenshtein_head_cuda_t const *)engine->memory;
-    if (head->bucket_offsets[head->buckets] == engine->count) return sz_success_k;
-    sz_levenshtein_length_bucket_t candidate_buckets[sz_levenshtein_length_buckets_k] = {{0, 0, 0}};
-    cudaPointerAttributes attributes;
-    void const *const offsets = candidates->layout == sz_strings_u64_tape_k
-                                    ? (void const *)candidates->data.u64_tape.offsets
-                                    : (void const *)candidates->data.u32_tape.offsets;
-    sz_bool_t const host_readable = cudaPointerGetAttributes(&attributes, offsets) == cudaSuccess &&
-                                            attributes.type == cudaMemoryTypeManaged
-                                        ? sz_true_k
-                                        : sz_false_k;
-    sz_size_t populated = 0;
-    if (host_readable && cudaStreamSynchronize((cudaStream_t)stream) != cudaSuccess) return sz_device_code_mismatch_k;
-    if (host_readable) {
-        sz_string_view_t views[64];
-        for (sz_size_t index = 0; index != candidates->count; ++index) {
-            if (index % 64 == 0) sz_strings_get_block_(candidates, index, views);
-            sz_size_t const length = views[index % 64].length;
-            sz_levenshtein_length_bucket_t *const bucket = candidate_buckets + sz_levenshtein_length_bucket_(length);
-            ++bucket->count;
-            bucket->length_max = sz_max_of_two(bucket->length_max, length);
-        }
-        for (sz_size_t bucket = 0, offset = 0; bucket != sz_levenshtein_length_buckets_k; ++bucket) {
-            candidate_buckets[bucket].offset = offset;
-            offset += candidate_buckets[bucket].count;
-            populated += candidate_buckets[bucket].count != 0;
-        }
-    }
-    else {
-        // Device-only offsets keep the generic kernel to avoid a synchronous metadata readback.
-        candidate_buckets[0].count = candidates->count;
-        populated = 1;
-    }
-
-    sz_bool_t has_tiled = sz_false_k;
-    for (sz_size_t bucket = 0; bucket != sz_levenshtein_length_buckets_k; ++bucket)
-        if (sz_levenshtein_long_tiled_simt_(engine->symbol, sz_levenshtein_engine_words_max_(engine) * 64,
-                                            candidate_buckets[bucket].length_max))
-            has_tiled = sz_true_k;
-    sz_size_t const multiprocessors = sz_device_multiprocessors_cuda_();
-    void const *const entry_point = has_tiled ? entry_points->tiled : entry_points->long_pairs;
-    sz_size_t const per_block = has_tiled ? head->tiled_per_block : (sz_size_t)sz_levenshtein_long_threads_simt_k;
-    sz_size_t const resident = multiprocessors * sz_resident_blocks_cuda_(entry_point, per_block, 0);
-    if (!resident) return sz_device_code_mismatch_k;
-    sz_bool_t const cooperative = has_tiled && sz_device_attribute_cuda_(cudaDevAttrCooperativeLaunch) ? sz_true_k
-                                                                                                       : sz_false_k;
-    sz_size_t scratch_bytes = sizeof(sz_size_t);
-    for (sz_size_t query = 0; query != sz_levenshtein_length_buckets_k; ++query) {
-        if (!head->long_buckets[query].count) continue;
-        for (sz_size_t candidate = 0; candidate != sz_levenshtein_length_buckets_k; ++candidate) {
-            if (!candidate_buckets[candidate].count) continue;
-            sz_levenshtein_long_layout_simt_t const layout = sz_levenshtein_long_layout_simt_(
-                engine->symbol, head->long_buckets[query], candidate_buckets[candidate], resident);
-            scratch_bytes = sz_max_of_two(scratch_bytes, layout.scratch_stride * layout.pairs);
-        }
-    }
-    sz_size_t candidate_bytes = 0;
-    if (populated > 1) {
-        if (candidates->count > STRINGZILLA_SIZE_MAX / sizeof(sz_size_t) - sz_levenshtein_length_buckets_k)
-            return sz_unexpected_dimensions_k;
-        candidate_bytes = (candidates->count + sz_levenshtein_length_buckets_k) * sizeof(sz_size_t);
-    }
-    if (candidate_bytes > STRINGZILLA_SIZE_MAX - scratch_bytes) return sz_unexpected_dimensions_k;
-    sz_ptr_t workspace = STRINGZILLA_NULL;
-    if (cudaMallocAsync((void **)&workspace, scratch_bytes + candidate_bytes, (cudaStream_t)stream) != cudaSuccess)
-        return sz_bad_alloc_k;
-    sz_size_t *const candidate_storage = candidate_bytes ? (sz_size_t *)(workspace + scratch_bytes) : STRINGZILLA_NULL;
-    sz_status_t status = sz_levenshtein_enqueue_long_cuda_(*engine, *candidates, candidate_buckets, resident,
-                                                           cooperative, distances, distances_stride, bound, workspace,
-                                                           candidate_storage, entry_points, stream);
-    if (cudaFreeAsync(workspace, (cudaStream_t)stream) != cudaSuccess && status == sz_success_k)
-        status = sz_device_code_mismatch_k;
-    return status;
 }
 
 /** Launches every short-query bucket's rung over @p candidates, one grid for the consecutive
  *  buckets sharing an entry point, the threaded rungs drawing them in @p candidate_order, or in the
  *  batch's own order where it is null. */
-STRINGZILLA_INLINE sz_status_t sz_levenshtein_rounds_cuda_(sz_levenshtein_engine_t *engine,
+STRINGZILLA_INLINE sz_status_t sz_levenshtein_rounds_cuda_(sz_levenshtein_engine_t const *engine,
                                                            sz_strings_view_t const *candidates, sz_size_t *distances,
                                                            sz_size_t distances_stride, sz_size_t bound,
                                                            sz_size_t const *candidate_order,
@@ -712,19 +675,68 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_rounds_cuda_(sz_levenshtein_engine
     return sz_success_k;
 }
 
+/** Whether a round over @p candidates_count candidates launches a threaded rung, which draws
+ *  them in the longest-first order. */
+STRINGZILLA_INLINE sz_bool_t sz_levenshtein_threaded_cuda_(sz_levenshtein_engine_t const *engine,
+                                                           sz_size_t candidates_count) {
+    sz_levenshtein_head_cuda_t const *const head = (sz_levenshtein_head_cuda_t const *)engine->memory;
+    for (sz_size_t bucket = 0; bucket != head->buckets; ++bucket)
+        if (head->bucket_offsets[bucket] != head->bucket_offsets[bucket + 1] &&
+            sz_levenshtein_bucket_words_cuda_(bucket) < sz_levenshtein_gpu_warp_words_min_k &&
+            !sz_levenshtein_narrow_cuda_(engine, bucket, candidates_count))
+            return sz_true_k;
+    return sz_false_k;
+}
+
+/** Bytes a round over @p candidates_count candidates takes from the caller's workspace: the
+ *  longest-first order, which @p order_bytes reports alone, then the long queries' scratch. */
+STRINGZILLA_INLINE sz_status_t sz_levenshtein_workspace_cuda_(sz_levenshtein_engine_t const *engine,
+                                                              sz_size_t candidates_count, sz_size_t *order_bytes,
+                                                              sz_size_t *workspace_bytes) {
+    sz_levenshtein_head_cuda_t const *const head = (sz_levenshtein_head_cuda_t const *)engine->memory;
+    *order_bytes = 0, *workspace_bytes = 0;
+    if (!candidates_count || !engine->count) return sz_success_k;
+    sz_bool_t const long_queries = head->bucket_offsets[head->buckets] != engine->count ? sz_true_k : sz_false_k;
+    if (long_queries && !head->long_resident) return sz_device_code_mismatch_k;
+    if (candidates_count > 1 && (long_queries || sz_levenshtein_threaded_cuda_(engine, candidates_count))) {
+        // The length keys' offsets scan in 32 bits.
+        if (candidates_count > 0x7FFFFFFFu) return sz_unexpected_dimensions_k;
+        *order_bytes = sz_levenshtein_align64_((sz_levenshtein_length_keys_simt_k + candidates_count) *
+                                               sizeof(sz_size_t));
+    }
+    sz_size_t scratch_bytes = 0;
+    for (sz_size_t bucket = 0; long_queries && bucket != sz_levenshtein_length_buckets_k; ++bucket) {
+        if (!head->long_buckets[bucket].count) continue;
+        sz_levenshtein_length_bucket_t const queries = head->long_buckets[bucket];
+        if (sz_levenshtein_long_tiled_simt_(engine->symbol, queries.length_max)) {
+            if (!head->tiled_resident) return sz_device_code_mismatch_k;
+            scratch_bytes = sz_max_of_two(
+                scratch_bytes,
+                sz_levenshtein_long_layout_simt_(queries, candidates_count, head->tiled_resident, sz_true_k).bytes);
+        }
+        scratch_bytes = sz_max_of_two(
+            scratch_bytes,
+            sz_levenshtein_long_layout_simt_(queries, candidates_count, head->long_resident, sz_false_k).bytes);
+    }
+    if (scratch_bytes > STRINGZILLA_SIZE_MAX - *order_bytes) return sz_unexpected_dimensions_k;
+    *workspace_bytes = *order_bytes + scratch_bytes;
+    return sz_success_k;
+}
+
 /** Enqueues one round over the tier's @p entry_points on the device the caller already made
  *  current, which is every step of @ref sz_levenshtein_distances_scoped_cuda_ without its scope:
- *  the longest-first order where a threaded rung will draw through it, the short-query rungs,
- *  then the long queries. */
-STRINGZILLA_INLINE sz_status_t sz_levenshtein_distances_cuda_(sz_levenshtein_engine_t *engine,
+ *  the longest-first order where a rung will draw through it, the short-query rungs, then the long
+ *  queries, all in the caller's @p workspace . */
+STRINGZILLA_INLINE sz_status_t sz_levenshtein_distances_cuda_(sz_levenshtein_engine_t const *engine,
                                                               sz_strings_view_t const *candidates, sz_size_t *distances,
                                                               sz_size_t distances_stride, sz_size_t bound,
+                                                              void *workspace, sz_size_t workspace_bytes,
                                                               sz_levenshtein_entry_points_cuda_t const *entry_points,
                                                               sz_stream_t stream) {
     sz_size_t distances_stride_entries;
-    sz_status_t const strided = sz_stride_entries_(distances_stride, sizeof(sz_size_t), candidates->count,
-                                                   &distances_stride_entries);
-    if (strided != sz_success_k) return strided;
+    sz_status_t status = sz_stride_entries_(distances_stride, sizeof(sz_size_t), candidates->count,
+                                            &distances_stride_entries);
+    if (status != sz_success_k) return status;
     if (candidates->count == 0 || engine->count == 0) return sz_success_k;
     if (engine->count > 1 &&
         distances_stride_entries > (STRINGZILLA_SIZE_MAX - candidates->count) / (engine->count - 1))
@@ -736,44 +748,55 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_distances_cuda_(sz_levenshtein_eng
     if (!sz_memory_accessible_cuda_(distances)) return sz_device_memory_mismatch_k;
     if (!sz_strings_accessible_cuda_(candidates)) return sz_device_memory_mismatch_k;
 
-    sz_levenshtein_head_cuda_t const *const head = (sz_levenshtein_head_cuda_t const *)engine->memory;
-    sz_bool_t threaded = sz_false_k;
-    for (sz_size_t bucket = 0; bucket != head->buckets; ++bucket)
-        if (head->bucket_offsets[bucket] != head->bucket_offsets[bucket + 1] &&
-            sz_levenshtein_bucket_words_cuda_(bucket) < sz_levenshtein_gpu_warp_words_min_k &&
-            !sz_levenshtein_narrow_cuda_(engine, bucket, candidates->count))
-            threaded = sz_true_k;
+    sz_size_t order_bytes, required_bytes;
+    status = sz_levenshtein_workspace_cuda_(engine, candidates->count, &order_bytes, &required_bytes);
+    if (status != sz_success_k) return status;
+    if (required_bytes && (!workspace || (sz_size_t)workspace % sizeof(sz_size_t) || workspace_bytes < required_bytes))
+        return sz_unexpected_dimensions_k;
+    if (required_bytes && (!sz_memory_accessible_cuda_(workspace) ||
+                           !sz_memory_accessible_cuda_((sz_cptr_t)workspace + workspace_bytes - 1)))
+        return sz_device_memory_mismatch_k;
 
-    sz_status_t status = sz_success_k;
-    sz_size_t *storage = STRINGZILLA_NULL, *candidate_order = STRINGZILLA_NULL;
-    if (threaded && candidates->count > 1) {
-        if (candidates->count > STRINGZILLA_SIZE_MAX / sizeof(sz_size_t) - sz_levenshtein_length_keys_simt_k)
-            return sz_unexpected_dimensions_k;
-        sz_size_t const storage_bytes = (sz_levenshtein_length_keys_simt_k + candidates->count) * sizeof(sz_size_t);
-        if (cudaMallocAsync((void **)&storage, storage_bytes, (cudaStream_t)stream) != cudaSuccess)
-            return sz_bad_alloc_k;
-        status = sz_levenshtein_order_longest_cuda_(*candidates, storage, entry_points, stream);
-        candidate_order = storage + sz_levenshtein_length_keys_simt_k;
+    sz_size_t *candidate_order = STRINGZILLA_NULL;
+    if (order_bytes) {
+        status = sz_levenshtein_order_longest_cuda_(*candidates, (sz_size_t *)workspace, entry_points, stream);
+        candidate_order = (sz_size_t *)workspace + sz_levenshtein_length_keys_simt_k;
     }
     if (status == sz_success_k)
         status = sz_levenshtein_rounds_cuda_(engine, candidates, distances, distances_stride_entries, bound,
                                              candidate_order, entry_points, stream);
-    if (storage && cudaFreeAsync(storage, (cudaStream_t)stream) != cudaSuccess && status == sz_success_k)
-        status = sz_device_code_mismatch_k;
     if (status != sz_success_k) return status;
-    return sz_levenshtein_long_cuda_(engine, candidates, distances, distances_stride_entries, bound, entry_points,
-                                     stream);
+    sz_levenshtein_head_cuda_t const *const head = (sz_levenshtein_head_cuda_t const *)engine->memory;
+    if (head->bucket_offsets[head->buckets] == engine->count) return sz_success_k;
+    return sz_levenshtein_long_cuda_(engine, candidates, candidate_order, distances, distances_stride_entries, bound,
+                                     (sz_ptr_t)workspace + order_bytes, entry_points, stream);
+}
+
+/** Sizes a round's workspace on the device @p stream names, which must reach @p engine . */
+STRINGZILLA_INLINE sz_status_t sz_levenshtein_distances_workspace_scoped_cuda_(sz_levenshtein_engine_t const *engine,
+                                                                               sz_size_t candidates_count,
+                                                                               sz_size_t *workspace_bytes,
+                                                                               sz_stream_t stream) {
+    int caller = 0;
+    sz_size_t order_bytes;
+    sz_status_t status = sz_device_enter_cuda_(stream, &caller);
+    if (status != sz_success_k) return status;
+    status = sz_memory_accessible_cuda_(engine->memory)
+                 ? sz_levenshtein_workspace_cuda_(engine, candidates_count, &order_bytes, workspace_bytes)
+                 : sz_device_memory_mismatch_k;
+    sz_device_leave_cuda_(caller);
+    return status;
 }
 
 STRINGZILLA_INLINE sz_status_t sz_levenshtein_distances_scoped_cuda_(
-    sz_levenshtein_engine_t *engine, sz_strings_view_t const *candidates, sz_size_t *distances,
-    sz_size_t distances_stride, sz_size_t bound, sz_levenshtein_entry_points_cuda_t const *entry_points,
-    sz_stream_t stream) {
+    sz_levenshtein_engine_t const *engine, sz_strings_view_t const *candidates, sz_size_t *distances,
+    sz_size_t distances_stride, sz_size_t bound, void *workspace, sz_size_t workspace_bytes,
+    sz_levenshtein_entry_points_cuda_t const *entry_points, sz_stream_t stream) {
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_levenshtein_distances_cuda_(engine, candidates, distances, distances_stride, bound, entry_points,
-                                            stream);
+    status = sz_levenshtein_distances_cuda_(engine, candidates, distances, distances_stride, bound, workspace,
+                                            workspace_bytes, entry_points, stream);
     sz_device_leave_cuda_(caller);
     return status;
 }
@@ -1085,13 +1108,6 @@ static __global__ void __launch_bounds__(sz_levenshtein_length_keys_simt_k)
     sz_levenshtein_length_scatter_simt_(candidates, cursors, candidate_order, sz_u32_increment_cuda_);
 }
 
-/** @ref sz_levenshtein_order_simt_ over the long pairs' candidates. */
-static __global__ void __launch_bounds__(sz_levenshtein_long_threads_simt_k)
-    sz_levenshtein_order_cuda_kernel_(sz_strings_view_t candidates, sz_levenshtein_candidate_buckets_simt_t buckets,
-                                      sz_size_t *cursors, sz_size_t *order) {
-    sz_levenshtein_order_simt_(candidates, buckets, cursors, order);
-}
-
 /** @ref sz_levenshtein_long_simt_ , one thread per pair. */
 static __global__ void __launch_bounds__(sz_levenshtein_long_threads_simt_k)
     sz_levenshtein_long_cuda_kernel_(sz_levenshtein_engine_t engine, sz_strings_view_t candidates, sz_size_t *distances,
@@ -1321,7 +1337,6 @@ static sz_levenshtein_entry_points_cuda_t const sz_levenshtein_entry_points_cuda
     (void const *)sz_levenshtein_length_counts_cuda_kernel_,
     (void const *)sz_levenshtein_length_offsets_cuda_kernel_,
     (void const *)sz_levenshtein_length_scatter_cuda_kernel_,
-    (void const *)sz_levenshtein_order_cuda_kernel_,
     sz_cap_cuda_k,
 };
 
@@ -1333,15 +1348,25 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_cuda(sz_levenshtein_engin
                                                    allocator, stream);
 }
 
-STRINGZILLA_API sz_status_t sz_levenshtein_distances_cuda(sz_levenshtein_engine_t *engine,
+STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace_cuda(sz_levenshtein_engine_t const *engine,
+                                                                    sz_size_t candidates_count,
+                                                                    sz_size_t candidates_bytes,
+                                                                    sz_size_t *workspace_bytes, sz_stream_t stream) {
+    if (engine->capability != sz_cap_cuda_k) return sz_device_code_mismatch_k;
+    sz_unused_(candidates_bytes);
+    return sz_levenshtein_distances_workspace_scoped_cuda_(engine, candidates_count, workspace_bytes, stream);
+}
+
+STRINGZILLA_API sz_status_t sz_levenshtein_distances_cuda(sz_levenshtein_engine_t const *engine,
                                                           sz_strings_view_t const *candidates,
                                                           sz_size_t const *symbol_counts, sz_size_t const *order,
                                                           sz_size_t bound, sz_size_t *distances,
-                                                          sz_size_t distances_stride, sz_stream_t stream) {
+                                                          sz_size_t distances_stride, void *workspace,
+                                                          sz_size_t workspace_bytes, sz_stream_t stream) {
     if (engine->capability != sz_cap_cuda_k) return sz_device_code_mismatch_k;
     sz_unused_(symbol_counts), sz_unused_(order);
-    return sz_levenshtein_distances_scoped_cuda_(engine, candidates, distances, distances_stride, bound,
-                                                 &sz_levenshtein_entry_points_cuda_, stream);
+    return sz_levenshtein_distances_scoped_cuda_(engine, candidates, distances, distances_stride, bound, workspace,
+                                                 workspace_bytes, &sz_levenshtein_entry_points_cuda_, stream);
 }
 #endif // STRINGZILLA_FAMILY_LEVENSHTEIN
 

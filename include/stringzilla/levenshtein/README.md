@@ -10,8 +10,11 @@ On `ampere` a warped candidate without a bound sums its lanes' deltas in one `re
 Each capability has its own init kernel, which records that capability in the engine, and every round runs the same capability's kernel on the device of its own stream; Ice Lake has no rune arm, so its kernel scores a rune batch with Skylake's.
 The `cuda`, `rocm` and `metal` collection backends use an internal tiled wavefront for long byte pairs and dynamic Myers state for long rune queries.
 Empty and mixed-length queries use the same engine and scoring API.
-Long queries and candidates are grouped by length, and each bucket cross-product is split to fit its workspace and launch limits while preserving the original output order.
-Temporary workspace belongs to each queued round, so independent streams can score one engine concurrently.
+Every round scores in a workspace the caller sizes once with `sz_levenshtein_distances_workspace`, from the candidates' count and bytes alone, and passes in, so a warmed round allocates nothing, joins nothing, and never writes the engine.
+Independent threads and streams can therefore score one engine concurrently, each with its own workspace.
+On CUDA and ROCm the device orders the candidates longest first into that workspace, so the host reads no candidate and the sizing needs no candidate bytes.
+Long byte queries then march the tiled wavefront over every candidate longer than 32 bytes, its progress counted per tile row so its scratch follows the query alone, and one thread per pair sweeps the rest.
+Metal still reads the candidates' lengths on the host to bucket them, so its caller must have finished writing them before the call.
 
 The batched kernels run Myers' bit-parallel algorithm: every query is a pattern, packed 64 symbols per machine word, and every candidate streams one symbol per step.
 The engine prepares the whole batch's match masks once and advances several candidates per step — one per scalar state on `serial`, two per NEON register on `neon`, one per 64-bit lane of an LMUL-2 register group on `rvv`, two per VSX register on `powervsx`, four per YMM on `haswell`, eight per ZMM on `skylake`, and sixty-four byte lanes per ZMM on `icelake` when the query is eight symbols or fewer.

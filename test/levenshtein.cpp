@@ -31,8 +31,8 @@ static sz_status_t levenshtein_engine_init_dispatched_(sz_levenshtein_engine_t *
 }
 
 /** The dispatched builder and the verb that scores whatever capability it prepared for. */
-static levenshtein_backend_t const levenshtein_dispatched {"dispatched", levenshtein_engine_init_dispatched_,
-                                                           sz_levenshtein_distances};
+static levenshtein_backend_t const levenshtein_dispatched {
+    "dispatched", levenshtein_engine_init_dispatched_, sz_levenshtein_distances, sz_levenshtein_distances_workspace};
 
 #pragma endregion Helpers
 

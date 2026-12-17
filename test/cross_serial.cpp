@@ -98,7 +98,8 @@ void test_cross_serial() {
                   [] { check_intersect_unit_(sz_intersect_serial); });
 
     constexpr levenshtein_backend_t levenshtein_serial {"serial", sz_levenshtein_engine_init_serial,
-                                                        sz_levenshtein_distances_serial};
+                                                        sz_levenshtein_distances_serial,
+                                                        sz_levenshtein_distances_workspace_serial};
     run_test_case("check_levenshtein_unit_(levenshtein_serial)", serial,
                   [&] { check_levenshtein_unit_(levenshtein_serial); });
     run_test_case("check_levenshtein_equivalence_(levenshtein_serial)", serial, [&](split_mix_generator_t &generator) {

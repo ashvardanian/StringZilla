@@ -194,22 +194,27 @@ static void test_intersect() noexcept {
         expect_true(first[offsets.first_offsets[match]] == second[offsets.second_offsets[match]]);
 }
 
-/** Two queries against two candidates into a block with a padded row, a block one entry short, and
- *  a tight block. */
+/** Two queries against two candidates into a block with a padded row, a block one entry short, a
+ *  workspace one byte short, and a tight block. */
 static void test_levenshtein_engine() noexcept {
     sz::string_view_t const queries[] {"kitten", "flaw"}, candidates[] {"sitting", "lawn"};
     auto [engine, status] = sz::levenshtein_engine_t::make(sz::strings_view_t(queries), sz_levenshtein_bytes_k);
     if (!expect_true(sz::succeeded(status) && engine.queries_count() == 2)) return;
+    auto const [workspace_bytes, sized] = engine.workspace_bytes(2, 11);
+    if (!expect_true(sz::succeeded(sized))) return;
+    std::vector<sz::byte_t> workspace(workspace_bytes);
     std::size_t distances[5] {};
-    expect_true(
-        sz::succeeded(engine.distances(sz::strings_view_t(candidates), SIZE_MAX, distances, 3 * sizeof(std::size_t))));
+    expect_true(sz::succeeded(
+        engine.distances(sz::strings_view_t(candidates), SIZE_MAX, distances, 3 * sizeof(std::size_t), workspace)));
     expect_true(distances[0] == 3 && distances[1] == 5 && distances[3] == 7 && distances[4] == 2);
-    expect_true(engine.distances(sz::strings_view_t(candidates), SIZE_MAX, {distances, 4}, 3 * sizeof(std::size_t)) ==
-                sz::status_t::unexpected_dimensions_k);
+    expect_true(engine.distances(sz::strings_view_t(candidates), SIZE_MAX, {distances, 4}, 3 * sizeof(std::size_t),
+                                 workspace) == sz::status_t::unexpected_dimensions_k);
+    expect_true(engine.distances(sz::strings_view_t(candidates), SIZE_MAX, distances, 3 * sizeof(std::size_t),
+                                 {workspace.data(), workspace_bytes - 1}) == sz::status_t::unexpected_dimensions_k);
 
     std::size_t tight_distances[4] {};
-    expect_true(sz::succeeded(
-        engine.distances(sz::strings_view_t(candidates), SIZE_MAX, tight_distances, 2 * sizeof(std::size_t))));
+    expect_true(sz::succeeded(engine.distances(sz::strings_view_t(candidates), SIZE_MAX, tight_distances,
+                                               2 * sizeof(std::size_t), workspace)));
     expect_true(tight_distances[0] == 3 && tight_distances[1] == 5 && tight_distances[2] == 7 &&
                 tight_distances[3] == 2);
 }

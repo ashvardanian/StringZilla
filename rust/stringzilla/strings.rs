@@ -613,10 +613,11 @@ unsafe extern "C" fn free_in<A: Allocator>(
 /// assert_eq!(StringsView::from_u32_tape(data, &[3, 17]).err(), Some(Status::UnexpectedDimensions));
 ///
 /// let cpu = Stream::default(Capabilities::enabled_cpu());
-/// let mut engine = LevenshteinEngine::new(&["kitten"], LevenshteinSymbol::Bytes, &cpu)?;
+/// let engine = LevenshteinEngine::new(&["kitten"], LevenshteinSymbol::Bytes, &cpu)?;
+/// let mut workspace = vec![0u8; engine.workspace_bytes(2, 13, &cpu)?];
 /// let mut storage = [0usize; 2];
 /// let mut distances = MatrixSpan::from_slice(&mut storage, [1, 2])?;
-/// cpu.scope(|scope| engine.distances(scope, candidates, None, &mut distances))?;
+/// cpu.scope(|scope| engine.distances(scope, candidates, None, &mut distances, &mut workspace))?;
 /// assert_eq!(storage, [3, 0]);
 /// # Ok::<(), stringzilla::Status>(())
 /// ```
@@ -1598,11 +1599,13 @@ mod tests {
         assert_eq!(device_view.to_rows(&mut device_rows, 8, &gpu), host_view.to_rows(&mut host_rows, 8, &cpu));
         assert_eq!(device_rows[..], host_rows[..]);
 
-        let mut engine = sz::LevenshteinEngine::new(&["kitten"], sz::LevenshteinSymbol::Bytes, &gpu).unwrap();
+        let engine = sz::LevenshteinEngine::new(&["kitten"], sz::LevenshteinSymbol::Bytes, &gpu).unwrap();
+        let mut workspace = Vec::new_in(unified);
+        workspace.resize(engine.workspace_bytes(words.len(), 0, &gpu).unwrap(), 0u8);
         let mut storage = Vec::new_in(unified);
         storage.resize(words.len(), usize::MAX);
         let mut distances = sz::MatrixSpan::from_slice(&mut storage, [1, words.len()]).unwrap();
-        gpu.scope(|scope| engine.distances(scope, device_view, None, &mut distances)).unwrap();
+        gpu.scope(|scope| engine.distances(scope, device_view, None, &mut distances, &mut workspace)).unwrap();
         assert_eq!(storage[4], 0);
 
         let patterns = ["(\\w)(\\w+)"];

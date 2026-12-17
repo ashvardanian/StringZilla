@@ -67,8 +67,8 @@ void test_cross_riscv64() {
                   [&](split_mix_generator_t &generator) { check_sort_equivalence_(generator, sort_rvv); });
     run_test_case("check_sort_safety_(sort_rvv)", rvv, [&] { check_sort_safety_(sort_rvv); });
 
-    constexpr levenshtein_backend_t levenshtein_rvv {"rvv", sz_levenshtein_engine_init_rvv,
-                                                     sz_levenshtein_distances_rvv};
+    constexpr levenshtein_backend_t levenshtein_rvv {
+        "rvv", sz_levenshtein_engine_init_rvv, sz_levenshtein_distances_rvv, sz_levenshtein_distances_workspace_rvv};
     run_test_case("check_levenshtein_unit_(levenshtein_rvv)", rvv, [&] { check_levenshtein_unit_(levenshtein_rvv); });
     run_test_case("check_levenshtein_equivalence_(levenshtein_rvv)", rvv, [&](split_mix_generator_t &generator) {
         check_levenshtein_equivalence_(generator, levenshtein_rvv);

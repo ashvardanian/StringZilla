@@ -354,13 +354,6 @@ static __global__ void __launch_bounds__(sz_levenshtein_length_keys_simt_k)
     sz_levenshtein_length_scatter_simt_(candidates, cursors, candidate_order, sz_u32_increment_rocm_);
 }
 
-/** @ref sz_levenshtein_order_simt_ over the long pairs' candidates. */
-static __global__ void __launch_bounds__(sz_levenshtein_long_threads_simt_k)
-    sz_levenshtein_order_cdna3_kernel_(sz_strings_view_t candidates, sz_levenshtein_candidate_buckets_simt_t buckets,
-                                       sz_size_t *cursors, sz_size_t *order) {
-    sz_levenshtein_order_simt_(candidates, buckets, cursors, order);
-}
-
 /** @ref sz_levenshtein_long_simt_ , one thread per pair. */
 static __global__ void __launch_bounds__(sz_levenshtein_long_threads_simt_k)
     sz_levenshtein_long_cdna3_kernel_(sz_levenshtein_engine_t engine, sz_strings_view_t candidates,
@@ -592,7 +585,6 @@ static sz_levenshtein_entry_points_rocm_t const sz_levenshtein_entry_points_cdna
     (void const *)sz_levenshtein_length_counts_cdna3_kernel_,
     (void const *)sz_levenshtein_length_offsets_cdna3_kernel_,
     (void const *)sz_levenshtein_length_scatter_cdna3_kernel_,
-    (void const *)sz_levenshtein_order_cdna3_kernel_,
     sz_cap_cdna3_k,
 };
 
@@ -606,15 +598,25 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_cdna3(sz_levenshtein_engi
                                                    allocator, stream);
 }
 
-STRINGZILLA_API sz_status_t sz_levenshtein_distances_cdna3(sz_levenshtein_engine_t *engine,
+STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace_cdna3(sz_levenshtein_engine_t const *engine,
+                                                                     sz_size_t candidates_count,
+                                                                     sz_size_t candidates_bytes,
+                                                                     sz_size_t *workspace_bytes, sz_stream_t stream) {
+    if (engine->capability != sz_cap_cdna3_k) return sz_device_code_mismatch_k;
+    sz_unused_(candidates_bytes);
+    return sz_levenshtein_distances_workspace_scoped_rocm_(engine, candidates_count, workspace_bytes, stream);
+}
+
+STRINGZILLA_API sz_status_t sz_levenshtein_distances_cdna3(sz_levenshtein_engine_t const *engine,
                                                            sz_strings_view_t const *candidates,
                                                            sz_size_t const *symbol_counts, sz_size_t const *order,
                                                            sz_size_t bound, sz_size_t *distances,
-                                                           sz_size_t distances_stride, sz_stream_t stream) {
+                                                           sz_size_t distances_stride, void *workspace,
+                                                           sz_size_t workspace_bytes, sz_stream_t stream) {
     if (engine->capability != sz_cap_cdna3_k) return sz_device_code_mismatch_k;
     sz_unused_(symbol_counts), sz_unused_(order);
-    return sz_levenshtein_distances_scoped_rocm_(engine, candidates, distances, distances_stride, bound,
-                                                 &sz_levenshtein_entry_points_cdna3_, stream);
+    return sz_levenshtein_distances_scoped_rocm_(engine, candidates, distances, distances_stride, bound, workspace,
+                                                 workspace_bytes, &sz_levenshtein_entry_points_cdna3_, stream);
 }
 #endif // STRINGZILLA_FAMILY_LEVENSHTEIN
 

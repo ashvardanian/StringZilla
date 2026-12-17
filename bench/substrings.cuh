@@ -259,19 +259,12 @@ substrings_prepared_t compiled_substrings(substrings_dictionary_t const &diction
                                           sz_substrings_overlap_policy_t policy, init_type_ init,
                                           sz_allocator_t allocator, sz_size_t matches_budget = 0,
                                           sz_size_t haystacks_budget = 0, sz_stream_t stream = nullptr) {
-    substrings_prepared_t engine;
+    substrings_prepared_t engine(stream);
     sz_strings_view_t const needles = dictionary.needle_strings();
     if (init(&engine.raw(), &needles, dictionary.sensitivity, policy, STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO,
              matches_budget, haystacks_budget, &allocator, stream) != sz_success_k)
         throw std::runtime_error("The vocabulary would not compile.");
     return engine;
-}
-
-/** Waits for the rounds an engine of @p capability queued on @p stream, if a device runs them. */
-inline void join_engine(sz_capability_t capability, sz_stream_t stream) {
-    if (capability & sz_cap_gpus_k)
-        if (sz_stream_synchronize_best(capability, stream) != sz_success_k)
-            throw std::runtime_error("The engine's stream would not synchronize.");
 }
 
 /** Host views of the corpus, copied into a resident tape by device benchmarks. */
@@ -332,12 +325,8 @@ struct substrings_counts_from_sz {
     /** Borrowed view of the strings read by this arm. */
     sz_strings_view_t haystacks;
 
-    /** @b [haystacks], what a round fills, on a device with memory of its own. */
-    device_vector<sz_size_t> device_counts;
-
-    /** @b [haystacks], what the host checks. */
-    pinned_vector<sz_size_t> counts;
-    std::optional<std::reference_wrapper<device_backend_t const>> runtime;
+    /** @b [haystacks], what a round fills and the host checks. */
+    round_output<sz_size_t> counts;
 
     /** The stream the engine was compiled on, which every round queues on. */
     sz_stream_t stream;
@@ -345,28 +334,15 @@ struct substrings_counts_from_sz {
     substrings_counts_from_sz(function_type_ kernel, substrings_prepared_t &engine, substrings_corpus_t const &corpus,
                               sz_strings_view_t const &haystacks,
                               std::optional<std::reference_wrapper<device_backend_t const>> runtime = {})
-        : engine(engine), counts_kernel(kernel), corpus(corpus), haystacks(haystacks), runtime(runtime),
-          stream(runtime ? runtime->get().stream : nullptr) {
-        bool const separate = runtime && runtime->get().separate();
-        counts = pinned_vector<sz_size_t>(
-            corpus.views.size(), 0,
-            pinned_alloc<sz_size_t>(separate ? runtime->get().pinned : engine.raw().allocator, stream));
-        if (!separate) return;
-        device_counts = device_vector<sz_size_t>(device_alloc<sz_size_t>(runtime->get().device, stream));
-        if (device_counts.resize_uninitialized(corpus.views.size()) != sz::status_t::success_k)
-            throw std::runtime_error("The device would not hold the counts.");
-    }
+        : engine(engine), counts_kernel(kernel), corpus(corpus), haystacks(haystacks),
+          counts(corpus.views.size(), engine.raw().allocator, runtime),
+          stream(runtime ? runtime->get().stream : nullptr) {}
 
     call_result_t operator()(std::size_t) {
-        if (counts_kernel(&engine.raw(), &haystacks, device_counts.size() == 0 ? counts.data() : device_counts.data(),
-                          sizeof(sz_size_t), stream) != sz_success_k)
+        if (counts_kernel(&engine.raw(), &haystacks, counts.data(), sizeof(sz_size_t), stream) != sz_success_k)
             throw std::runtime_error("The counting round failed.");
-        if (device_counts.size() != 0 &&
-            copy_device_to_host(device_counts, std::span<sz_size_t>(counts), runtime->get()) != sz_success_k)
-            throw std::runtime_error("The counts would not come back.");
-        join_engine(engine.raw().capability, stream);
         check_value_t mixed = 0;
-        for (sz_size_t const count : counts) mixed = mixed * 31u + (check_value_t)count;
+        for (sz_size_t const count : counts.read(engine.raw().capability)) mixed = mixed * 31u + (check_value_t)count;
         return corpus.round(mixed);
     }
 };

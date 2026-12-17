@@ -645,14 +645,23 @@ unsafe extern "C" {
         stream: sz_stream_t,
     ) -> sz_status_t;
     pub(crate) fn sz_levenshtein_engine_free(engine: *mut LevenshteinEngine, stream: sz_stream_t);
+    pub(crate) fn sz_levenshtein_distances_workspace(
+        engine: *const LevenshteinEngine,
+        candidates_count: sz_size_t,
+        candidates_bytes: sz_size_t,
+        workspace_bytes: *mut sz_size_t,
+        stream: sz_stream_t,
+    ) -> sz_status_t;
     pub(crate) fn sz_levenshtein_distances(
-        engine: *mut LevenshteinEngine,
+        engine: *const LevenshteinEngine,
         candidates: *const sz_strings_view_t,
         symbol_counts: *const sz_size_t,
         order: *const sz_size_t,
         bound: sz_size_t,
         distances: *mut sz_size_t,
         distances_stride: sz_size_t,
+        workspace: *mut c_void,
+        workspace_bytes: sz_size_t,
         stream: sz_stream_t,
     ) -> sz_status_t;
 

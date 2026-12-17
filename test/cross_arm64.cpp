@@ -57,7 +57,8 @@ void test_cross_arm64() {
     run_test_case("check_sort_safety_(sort_neon)", neon, [&] { check_sort_safety_(sort_neon); });
 
     constexpr levenshtein_backend_t levenshtein_neon {"neon", sz_levenshtein_engine_init_neon,
-                                                      sz_levenshtein_distances_neon};
+                                                      sz_levenshtein_distances_neon,
+                                                      sz_levenshtein_distances_workspace_neon};
     run_test_case("check_levenshtein_unit_(levenshtein_neon)", neon,
                   [&] { check_levenshtein_unit_(levenshtein_neon); });
     run_test_case("check_levenshtein_equivalence_(levenshtein_neon)", neon, [&](split_mix_generator_t &generator) {

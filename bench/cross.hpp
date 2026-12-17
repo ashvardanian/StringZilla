@@ -1612,11 +1612,13 @@ struct levenshtein_distances_from_sz {
     /** Host lengths avoid migrating device tape offsets during the timed readback. */
     std::span<sz_string_view_t const> fixed_views;
     std::optional<std::reference_wrapper<device_backend_t const>> runtime;
-    device_vector<sz_size_t> device_distances;
-    pinned_vector<sz_size_t> answers;
     sz_kernel_levenshtein_engine_init_t init;
     sz_levenshtein_symbol_t symbol;
-    sz_levenshtein_engine_t engine {};
+    levenshtein_prepared_t engine;
+    std::optional<round_output<sz_size_t>> distances;
+
+    /** The round's workspace, sized once for the widest batch the arm scores. */
+    device_vector<sz_byte_t> workspace;
 
     levenshtein_distances_from_sz(sz_kernel_levenshtein_engine_init_t init, function_type_ function,
                                   corpus_t const &corpus, std::size_t query_bytes, std::size_t candidates,
@@ -1636,17 +1638,7 @@ struct levenshtein_distances_from_sz {
                                   std::optional<std::reference_wrapper<device_backend_t const>> runtime = {})
         : function(function), check(levenshtein_check_value), source(candidates),
           query_views(queries.begin(), queries.end()), fixed_views(candidate_views), runtime(runtime), init(init),
-          symbol(symbol) {
-        if (runtime)
-            device_distances = device_vector<sz_size_t>(
-                device_alloc<sz_size_t>(runtime->get().device, runtime->get().stream));
-    }
-
-    ~levenshtein_distances_from_sz() noexcept {
-        sz_levenshtein_engine_free(&engine, runtime ? runtime->get().stream : nullptr);
-    }
-    levenshtein_distances_from_sz(levenshtein_distances_from_sz const &) = delete;
-    levenshtein_distances_from_sz &operator=(levenshtein_distances_from_sz const &) = delete;
+          symbol(symbol) {}
 
     call_result_t operator()(std::size_t token_index) {
         sz_strings_view_t candidates {};
@@ -1661,25 +1653,20 @@ struct levenshtein_distances_from_sz {
             candidate_views = views;
         }
         else candidates = std::get<sz_strings_view_t>(source);
-        sz_stream_t const stream = runtime ? runtime->get().stream : nullptr;
-        if (function(&engine, &candidates, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
-                     runtime ? device_distances.data() : answers.data(), candidates.count * sizeof(sz_size_t),
-                     stream) != sz_success_k)
+        if (function(&engine.raw(), &candidates, nullptr, nullptr, STRINGZILLA_SIZE_MAX, distances->data(),
+                     candidates.count * sizeof(sz_size_t), workspace.data(), workspace.size(),
+                     engine.stream) != sz_success_k)
             throw std::runtime_error("The cross-product entry failed.");
-        if (runtime) {
-            if (copy_device_to_host(device_distances, std::span<sz_size_t>(answers), runtime->get()) != sz_success_k ||
-                sz_stream_synchronize_best(runtime->get().capabilities, stream) != sz_success_k)
-                throw std::runtime_error("The answers would not come back.");
-        }
+        std::span<sz_size_t const> const answers = distances->read(engine.raw().capability);
         std::size_t bytes = 0, query_symbols = 0;
         for (sz_string_view_t const &view : candidate_views) bytes += view.length;
         for (sz_string_view_t const &view : query_views) query_symbols += view.length;
         return call_result_t(bytes, check(answers), query_symbols * bytes);
     }
 
-    /** Builds the engine and its answer buffers, once the filter keeps the row. */
+    /** Builds the engine, its answer buffers and its workspace, once the filter keeps the row. */
     void preprocess() {
-        if (engine.memory) return;
+        if (engine.raw().memory) return;
         std::size_t const candidates = std::holds_alternative<sz_strings_view_t>(source)
                                            ? std::get<sz_strings_view_t>(source).count
                                            : views.size();
@@ -1689,18 +1676,31 @@ struct levenshtein_distances_from_sz {
             throw std::runtime_error("The heap allocator could not be initialized.");
         if (candidates && query_views.size() > (std::numeric_limits<std::size_t>::max)() / candidates)
             throw std::bad_alloc();
-        std::size_t const count = query_views.size() * candidates;
         sz_stream_t const stream = runtime ? runtime->get().stream : nullptr;
-        answers = pinned_vector<sz_size_t>(
-            count, 0, pinned_alloc<sz_size_t>(runtime ? runtime->get().pinned : allocator, stream));
-        if (runtime && device_distances.resize_uninitialized(count) != sz::status_t::success_k)
-            throw std::runtime_error("The device would not hold the distances.");
         sz_strings_view_t queries {};
         sz_strings_from_string_views(query_views.data(), query_views.size(), &queries);
-        if (init(&engine, &queries, symbol, &allocator, stream) != sz_success_k) {
-            sz_levenshtein_engine_free(&engine, stream);
+        engine = levenshtein_prepared_t(stream);
+        if (init(&engine.raw(), &queries, symbol, &allocator, stream) != sz_success_k)
             throw std::runtime_error("The engine could not be prepared.");
+        distances.emplace(query_views.size() * candidates, allocator, runtime);
+        // A rolling batch is bounded by its longest tokens, a borrowed one by its own bytes.
+        std::size_t candidates_bytes = 0;
+        if (auto const *rolling = std::get_if<std::reference_wrapper<corpus_t const>>(&source)) {
+            std::size_t longest = 0;
+            for (std::string_view const token : rolling->get().tokens) longest = max_of(longest, token.size());
+            candidates_bytes = longest * candidates;
         }
+        else
+            for (sz_string_view_t const &view : fixed_views) candidates_bytes += view.length;
+        sz_size_t workspace_bytes = 0;
+        if (sz_levenshtein_distances_workspace(&engine.raw(), candidates, candidates_bytes, &workspace_bytes, stream) !=
+            sz_success_k)
+            throw std::runtime_error("The workspace could not be sized.");
+        bool const separate = runtime && runtime->get().separate();
+        workspace = device_vector<sz_byte_t>(
+            device_alloc<sz_byte_t>(separate ? runtime->get().device : allocator, stream));
+        if (workspace.resize_uninitialized(workspace_bytes) != sz::status_t::success_k)
+            throw std::runtime_error("The workspace could not be allocated.");
     }
 };
 
@@ -1810,13 +1810,12 @@ struct overlaps_from_sz {
 
     /** Host lengths keep timed metrics from migrating device tape offsets. */
     std::span<sz_string_view_t const> fixed_views;
-    device_vector<sz_f32_t> device_shares;
-    pinned_vector<sz_f32_t> shares;
     std::size_t width;
     std::optional<std::reference_wrapper<device_backend_t const>> runtime;
     sz_kernel_ngrams_engine_init_t init;
     std::string_view query;
-    sz_ngrams_engine_t engine {};
+    ngrams_prepared_t engine;
+    std::optional<round_output<sz_f32_t>> shares;
 
     overlaps_from_sz(sz_kernel_ngrams_engine_init_t init, function_type_ function, corpus_t const &corpus,
                      overlap_query_t const &query, std::size_t candidates)
@@ -1828,15 +1827,7 @@ struct overlaps_from_sz {
                      std::size_t width, sz_strings_view_t candidates, std::span<sz_string_view_t const> candidate_views,
                      std::optional<std::reference_wrapper<device_backend_t const>> runtime = {})
         : function(function), source(candidates), fixed_views(candidate_views), width(width), runtime(runtime),
-          init(init), query(query) {
-        if (runtime && runtime->get().separate())
-            device_shares = device_vector<sz_f32_t>(
-                device_alloc<sz_f32_t>(runtime->get().device, runtime->get().stream));
-    }
-
-    ~overlaps_from_sz() noexcept { sz_ngrams_engine_free(&engine, runtime ? runtime->get().stream : nullptr); }
-    overlaps_from_sz(overlaps_from_sz const &) = delete;
-    overlaps_from_sz &operator=(overlaps_from_sz const &) = delete;
+          init(init), query(query) {}
 
     call_result_t operator()(std::size_t token_index) {
         sz_strings_view_t candidates {};
@@ -1851,27 +1842,22 @@ struct overlaps_from_sz {
             candidate_views = views;
         }
         else candidates = std::get<sz_strings_view_t>(source);
-        sz_stream_t const stream = runtime ? runtime->get().stream : nullptr;
-        if (function(&engine, &candidates, 1.0f, device_shares.size() == 0 ? shares.data() : device_shares.data(),
-                     shares.size() * sizeof(sz_f32_t), sizeof(sz_f32_t), stream) != sz_success_k)
+        if (function(&engine.raw(), &candidates, 1.0f, shares->data(), shares->host.size() * sizeof(sz_f32_t),
+                     sizeof(sz_f32_t), engine.stream) != sz_success_k)
             throw std::runtime_error("The engine's round failed.");
-        if (device_shares.size() != 0 &&
-            copy_device_to_host(device_shares, std::span<sz_f32_t>(shares), runtime->get()) != sz_success_k)
-            throw std::runtime_error("The shares would not come back.");
-        if (runtime && sz_stream_synchronize_best(runtime->get().capabilities, stream) != sz_success_k)
-            throw std::runtime_error("The GPU round did not finish.");
+        std::span<sz_f32_t const> const answers = shares->read(engine.raw().capability);
         std::size_t bytes = 0, ngrams = 0;
         for (sz_string_view_t const &view : candidate_views) {
             sz_size_t const length = view.length;
             bytes += length;
             ngrams += width <= length ? length - width + 1 : 0;
         }
-        return call_result_t(bytes, overlap_check_value_(shares), ngrams);
+        return call_result_t(bytes, overlap_check_value_(answers), ngrams);
     }
 
     /** Builds the tables and their share buffers, once the filter keeps the row. */
     void preprocess() {
-        if (engine.memory) return;
+        if (engine.raw().memory) return;
         std::size_t const candidates = std::holds_alternative<sz_strings_view_t>(source)
                                            ? std::get<sz_strings_view_t>(source).count
                                            : views.size();
@@ -1883,16 +1869,11 @@ struct overlaps_from_sz {
         sz_strings_view_t queries {};
         sz_strings_from_string_views(&view, 1, &queries);
         sz_stream_t const stream = runtime ? runtime->get().stream : nullptr;
-        bool const separate = runtime && runtime->get().separate();
-        shares = pinned_vector<sz_f32_t>(candidates, 0.0f,
-                                         pinned_alloc<sz_f32_t>(separate ? runtime->get().pinned : allocator, stream));
-        if (separate && device_shares.resize_uninitialized(candidates) != sz::status_t::success_k)
-            throw std::runtime_error("The device would not hold the shares.");
-        if (init(&engine, &queries, &width, 1, runtime ? std::get<sz_strings_view_t>(source).count : 0, &allocator,
-                 stream) != sz_success_k) {
-            sz_ngrams_engine_free(&engine, stream);
+        shares.emplace(candidates, allocator, runtime);
+        engine = ngrams_prepared_t(stream);
+        if (init(&engine.raw(), &queries, &width, 1, runtime ? std::get<sz_strings_view_t>(source).count : 0,
+                 &allocator, stream) != sz_success_k)
             throw std::runtime_error("The query tables could not be prepared.");
-        }
     }
 };
 
@@ -2088,7 +2069,7 @@ inline sz_status_t regex_engine_init_cpu_(sz_regex_engine_t *engine, sz_strings_
 /** Compiles @p vocabulary through @p init, the one kernel a row times. */
 inline regex_prepared_t compiled_regex(vocabulary_t const &vocabulary, sz_kernel_regex_engine_init_t init,
                                        sz_allocator_t allocator, sz_stream_t stream = nullptr) {
-    regex_prepared_t engine;
+    regex_prepared_t engine(stream);
     sz_strings_view_t const patterns = vocabulary.strings();
     if (init(&engine.raw(), &patterns, sz_cased_k, nullptr, &allocator, stream) != sz_success_k)
         throw std::runtime_error("The patterns would not compile.");
@@ -2105,12 +2086,8 @@ struct regex_counts_from_sz {
     /** Borrowed view of the strings read by this arm. */
     sz_strings_view_t haystacks;
 
-    /** @b [haystacks], what a round fills, on a device with memory of its own. */
-    device_vector<sz_size_t> device_counts;
-
-    /** @b [haystacks], what the host checks. */
-    pinned_vector<sz_size_t> counts;
-    std::optional<std::reference_wrapper<device_backend_t const>> runtime;
+    /** @b [haystacks], what a round fills and the host checks. */
+    round_output<sz_size_t> counts;
 
     /** The stream the engine was compiled on, which every round queues on. */
     sz_stream_t stream;
@@ -2118,28 +2095,15 @@ struct regex_counts_from_sz {
     regex_counts_from_sz(function_type_ kernel, regex_prepared_t &engine, substrings_corpus_t const &corpus,
                          sz_strings_view_t const &haystacks,
                          std::optional<std::reference_wrapper<device_backend_t const>> runtime = {})
-        : engine(engine), counts_kernel(kernel), corpus(corpus), haystacks(haystacks), runtime(runtime),
-          stream(runtime ? runtime->get().stream : nullptr) {
-        bool const separate = runtime && runtime->get().separate();
-        counts = pinned_vector<sz_size_t>(
-            corpus.views.size(), 0,
-            pinned_alloc<sz_size_t>(separate ? runtime->get().pinned : engine.raw().allocator, stream));
-        if (!separate) return;
-        device_counts = device_vector<sz_size_t>(device_alloc<sz_size_t>(runtime->get().device, stream));
-        if (device_counts.resize_uninitialized(corpus.views.size()) != sz::status_t::success_k)
-            throw std::runtime_error("The device would not hold the counts.");
-    }
+        : engine(engine), counts_kernel(kernel), corpus(corpus), haystacks(haystacks),
+          counts(corpus.views.size(), engine.raw().allocator, runtime),
+          stream(runtime ? runtime->get().stream : nullptr) {}
 
     call_result_t operator()(std::size_t) {
-        if (counts_kernel(&engine.raw(), &haystacks, device_counts.size() == 0 ? counts.data() : device_counts.data(),
-                          sizeof(sz_size_t), stream) != sz_success_k)
+        if (counts_kernel(&engine.raw(), &haystacks, counts.data(), sizeof(sz_size_t), stream) != sz_success_k)
             throw std::runtime_error("The counting round failed.");
-        if (device_counts.size() != 0 &&
-            copy_device_to_host(device_counts, std::span<sz_size_t>(counts), runtime->get()) != sz_success_k)
-            throw std::runtime_error("The counts would not come back.");
-        join_engine(engine.raw().capability, stream);
         check_value_t mixed = 0;
-        for (sz_size_t const count : counts) mixed = mixed * 31u + (check_value_t)count;
+        for (sz_size_t const count : counts.read(engine.raw().capability)) mixed = mixed * 31u + (check_value_t)count;
         return corpus.round(mixed);
     }
 };
@@ -2395,7 +2359,7 @@ inline sz_status_t subdocuments_engine_init_cpu_(sz_subdocuments_engine_t *engin
 inline subdocuments_prepared_t compiled_subdocuments(vocabulary_t const &vocabulary, sz_subdocuments_format_t format,
                                                      sz_kernel_subdocuments_engine_init_t init,
                                                      sz_allocator_t allocator, sz_stream_t stream = nullptr) {
-    subdocuments_prepared_t engine;
+    subdocuments_prepared_t engine(stream);
     sz_strings_view_t const paths = vocabulary.strings();
     if (init(&engine.raw(), &paths, format, sz_subdocuments_options_none_k, nullptr, &allocator, stream) !=
         sz_success_k)
@@ -2413,12 +2377,8 @@ struct subdocuments_counts_from_sz {
     /** Borrowed view of the documents read by this arm. */
     sz_strings_view_t documents;
 
-    /** @b [documents], what a round fills, on a device with memory of its own. */
-    device_vector<sz_size_t> device_counts;
-
-    /** @b [documents], what the host checks. */
-    pinned_vector<sz_size_t> counts;
-    std::optional<std::reference_wrapper<device_backend_t const>> runtime;
+    /** @b [documents], what a round fills and the host checks. */
+    round_output<sz_size_t> counts;
 
     /** The stream the engine was compiled on, which every round queues on. */
     sz_stream_t stream;
@@ -2426,29 +2386,17 @@ struct subdocuments_counts_from_sz {
     subdocuments_counts_from_sz(function_type_ kernel, subdocuments_prepared_t &engine,
                                 substrings_corpus_t const &corpus, sz_strings_view_t const &documents,
                                 std::optional<std::reference_wrapper<device_backend_t const>> runtime = {})
-        : engine(engine), counts_kernel(kernel), corpus(corpus), documents(documents), runtime(runtime),
-          stream(runtime ? runtime->get().stream : nullptr) {
-        bool const separate = runtime && runtime->get().separate();
-        counts = pinned_vector<sz_size_t>(
-            corpus.views.size(), 0,
-            pinned_alloc<sz_size_t>(separate ? runtime->get().pinned : engine.raw().allocator, stream));
-        if (!separate) return;
-        device_counts = device_vector<sz_size_t>(device_alloc<sz_size_t>(runtime->get().device, stream));
-        if (device_counts.resize_uninitialized(corpus.views.size()) != sz::status_t::success_k)
-            throw std::runtime_error("The device would not hold the counts.");
-    }
+        : engine(engine), counts_kernel(kernel), corpus(corpus), documents(documents),
+          counts(corpus.views.size(), engine.raw().allocator, runtime),
+          stream(runtime ? runtime->get().stream : nullptr) {}
 
     call_result_t operator()(std::size_t) {
         sz_size_t malformed_index = 0;
-        if (counts_kernel(&engine.raw(), &documents, device_counts.size() == 0 ? counts.data() : device_counts.data(),
-                          sizeof(sz_size_t), &malformed_index, stream) != sz_success_k)
+        if (counts_kernel(&engine.raw(), &documents, counts.data(), sizeof(sz_size_t), &malformed_index, stream) !=
+            sz_success_k)
             throw std::runtime_error("The counting round failed.");
-        if (device_counts.size() != 0 &&
-            copy_device_to_host(device_counts, std::span<sz_size_t>(counts), runtime->get()) != sz_success_k)
-            throw std::runtime_error("The counts would not come back.");
-        join_engine(engine.raw().capability, stream);
         check_value_t mixed = 0;
-        for (sz_size_t const count : counts) mixed = mixed * 31u + (check_value_t)count;
+        for (sz_size_t const count : counts.read(engine.raw().capability)) mixed = mixed * 31u + (check_value_t)count;
         return corpus.round(mixed);
     }
 };

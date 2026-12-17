@@ -138,7 +138,8 @@ void test_cross_x8664() {
     run_test_case("check_sort_safety_(sort_haswell)", haswell, [&] { check_sort_safety_(sort_haswell); });
 
     constexpr levenshtein_backend_t levenshtein_haswell {"haswell", sz_levenshtein_engine_init_haswell,
-                                                         sz_levenshtein_distances_haswell};
+                                                         sz_levenshtein_distances_haswell,
+                                                         sz_levenshtein_distances_workspace_haswell};
     run_test_case("check_levenshtein_unit_(levenshtein_haswell)", haswell,
                   [&] { check_levenshtein_unit_(levenshtein_haswell); });
     run_test_case(
@@ -346,7 +347,8 @@ void test_cross_x8664() {
     run_test_case("check_sort_safety_(sort_skylake)", skylake, [&] { check_sort_safety_(sort_skylake); });
 
     constexpr levenshtein_backend_t levenshtein_skylake {"skylake", sz_levenshtein_engine_init_skylake,
-                                                         sz_levenshtein_distances_skylake};
+                                                         sz_levenshtein_distances_skylake,
+                                                         sz_levenshtein_distances_workspace_skylake};
     run_test_case("check_levenshtein_unit_(levenshtein_skylake)", skylake,
                   [&] { check_levenshtein_unit_(levenshtein_skylake); });
     run_test_case(
@@ -452,7 +454,8 @@ void test_cross_x8664() {
                   [] { check_intersect_unit_(sz_intersect_icelake); });
 
     constexpr levenshtein_backend_t levenshtein_icelake {"icelake", sz_levenshtein_engine_init_icelake,
-                                                         sz_levenshtein_distances_icelake};
+                                                         sz_levenshtein_distances_icelake,
+                                                         sz_levenshtein_distances_workspace_icelake};
     run_test_case("check_levenshtein_unit_(levenshtein_icelake)", icelake,
                   [&] { check_levenshtein_unit_(levenshtein_icelake); });
     run_test_case(

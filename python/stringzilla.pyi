@@ -2428,6 +2428,24 @@ class LevenshteinEngine:
         capabilities: Capability | None = None,
         stream: int | None = None,
     ) -> None: ...
+    def workspace_bytes(
+        self,
+        candidates_count: int,
+        candidates_bytes: int = 0,
+        /,
+        *,
+        stream: int | None = None,
+    ) -> int:
+        """workspace_bytes(candidates_count, candidates_bytes=0, *, stream=None) -> int
+
+        Bytes of the `workspace=` that `distances` takes for up to that many candidates of that many
+        bytes together, from those sizes alone. A device engine ignores the bytes and never joins.
+
+        Example:
+          >>> engine = sz.LevenshteinEngine(sz.Strings(['hello']))
+          >>> engine.workspace_bytes(2, 9) > 0
+          True
+        """
     def distances(
         self,
         candidates: Strings,
@@ -2436,8 +2454,9 @@ class LevenshteinEngine:
         *,
         bound: int | None = None,
         stream: int | None = None,
+        workspace: _Buffer | None = None,
     ) -> None:
-        """distances(candidates, out, *, bound=None, stream=None) -> None
+        """distances(candidates, out, *, bound=None, stream=None, workspace=None) -> None
 
         Score every prepared query against every candidate, into `out`.
 
@@ -2448,12 +2467,17 @@ class LevenshteinEngine:
           bound (int, optional): The largest distance reported exactly. A candidate past it reports
             exactly bound + 1, and None keeps every distance exact.
           stream (int, optional): A stream of the engine's device as an integer, or None for the
-            default. A device engine enqueues there and returns, so `out` must be device-reachable
-            and read only after the caller joins the stream; a host engine raises BufferError.
+            default. A device engine enqueues there, so `out` must be device-reachable; a host
+            engine raises BufferError.
+          workspace (buffer, optional): Writable contiguous scratch of at least `workspace_bytes`
+            for these candidates, device-reachable on a device, untouched until the call is done.
+            With it a device call enqueues and returns without allocating; without it every call
+            allocates its own, and a device call returns only once the device is done with it.
         Example:
           >>> engine = sz.LevenshteinEngine(sz.Strings(['hello', 'world']))
           >>> out = memoryview(bytearray(32)).cast('Q', (2, 2))
-          >>> engine.distances(sz.Strings(['hallo', 'word']), out)
+          >>> workspace = bytearray(engine.workspace_bytes(2, 9))
+          >>> engine.distances(sz.Strings(['hallo', 'word']), out, workspace=workspace)
           >>> out[0, 0]
           1
         """

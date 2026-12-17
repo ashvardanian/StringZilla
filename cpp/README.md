@@ -434,8 +434,11 @@ Edit distances from every query to every candidate land in a `[queries, candidat
 ```cpp
 sz::string_view_t const queries[] {"kitten", "flaw"}, candidates[] {"sitting", "lawn"};
 auto [engine, status] = sz::levenshtein_engine_t::make(sz::strings_view_t(queries), sz_levenshtein_bytes_k);
+// A workspace for rounds of up to 2 candidates of 11 bytes together, sized once and reused.
+auto [workspace_bytes, sized] = engine.workspace_bytes(2, 11);
+std::vector<sz::byte_t> workspace(workspace_bytes);
 std::size_t distances[4];
-status = engine.distances(sz::strings_view_t(candidates), SIZE_MAX, distances, 2 * sizeof(std::size_t));
+status = engine.distances(sz::strings_view_t(candidates), SIZE_MAX, distances, 2 * sizeof(std::size_t), workspace);
 assert(distances[0] == 3 && distances[3] == 2);
 ```
 

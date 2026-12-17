@@ -725,32 +725,36 @@ A `bound` of `Some(limit)` keeps a distance exact up to `limit` and reports `lim
 use stringzilla::{Capabilities, LevenshteinEngine, LevenshteinSymbol, MatrixSpan, Stream, StringsView};
 
 let cpu = Stream::default(Capabilities::enabled_cpu());
-let mut engine = LevenshteinEngine::new(&["kitten", "saturday"], LevenshteinSymbol::Bytes, &cpu).unwrap();
+let engine = LevenshteinEngine::new(&["kitten", "saturday"], LevenshteinSymbol::Bytes, &cpu).unwrap();
+// A workspace for rounds of up to 2 candidates of 13 bytes together, sized once and reused.
+let mut workspace = vec![0u8; engine.workspace_bytes(2, 13, &cpu).unwrap()];
 
 let mut storage = [0usize; 4];
 let mut distances = MatrixSpan::from_slice(&mut storage, [2, 2]).unwrap();
 let candidates = StringsView::from_slices(&["sitting", "sunday"]);
-cpu.scope(|scope| engine.distances(scope, candidates, None, &mut distances)).unwrap();
+cpu.scope(|scope| engine.distances(scope, candidates, None, &mut distances, &mut workspace)).unwrap();
 assert_eq!(storage, [3, 6, 6, 3]); // kitten vs sitting, saturday vs sunday
 
 // The same engine, a second round over an Arrow tape, no preparation repeated.
 let mut distances = MatrixSpan::from_slice(&mut storage, [2, 2]).unwrap();
 let arrow = StringsView::from_u32_tape(b"mittenkitten", &[0, 6, 12]).unwrap();
-cpu.scope(|scope| engine.distances(scope, arrow, None, &mut distances)).unwrap();
+cpu.scope(|scope| engine.distances(scope, arrow, None, &mut distances, &mut workspace)).unwrap();
 assert_eq!(storage[..2], [1, 0]); // kitten vs mitten and kitten
 
 // Bounded at 1, into the left column of a `[2, 3]` block, a candidate two edits away reports exactly 2.
 let mut block = [0usize; 6];
 let mut distances = MatrixSpan::from_slice_strided(&mut block, [2, 1], [24, 8]).unwrap();
 let sitting = StringsView::from_slices(&["sitting"]);
-cpu.scope(|scope| engine.distances(scope, sitting, Some(1), &mut distances)).unwrap();
+cpu.scope(|scope| engine.distances(scope, sitting, Some(1), &mut distances, &mut workspace)).unwrap();
 assert_eq!(block, [2, 0, 0, 2, 0, 0]); // kitten vs sitting is 3, past the bound
 
 // Runes rather than bytes, for text where a codepoint is the unit.
-let mut unicode = LevenshteinEngine::new(&["café"], LevenshteinSymbol::Runes, &cpu).unwrap();
+let unicode = LevenshteinEngine::new(&["café"], LevenshteinSymbol::Runes, &cpu).unwrap();
+let mut runes_workspace = vec![0u8; unicode.workspace_bytes(1, 4, &cpu).unwrap()];
 let mut one = [0usize; 1];
 let mut distances = MatrixSpan::from_slice(&mut one, [1, 1]).unwrap();
-cpu.scope(|scope| unicode.distances(scope, StringsView::from_slices(&["cafe"]), None, &mut distances)).unwrap();
+let cafe = StringsView::from_slices(&["cafe"]);
+cpu.scope(|scope| unicode.distances(scope, cafe, None, &mut distances, &mut runes_workspace)).unwrap();
 assert_eq!(one[0], 1);
 ```
 
@@ -1084,9 +1088,11 @@ let candidates = Strings::copy_in(StringsView::from_slices(&["sitting", "kitten"
 let mut storage = Vec::new_in(unified);
 storage.resize(2, 0usize);
 
-let mut engine = LevenshteinEngine::new(&["kitten"], LevenshteinSymbol::Bytes, &stream)?;
+let engine = LevenshteinEngine::new(&["kitten"], LevenshteinSymbol::Bytes, &stream)?;
+let mut workspace = Vec::new_in(unified);
+workspace.resize(engine.workspace_bytes(2, 13, &stream)?, 0u8);
 let mut distances = MatrixSpan::from_slice(&mut storage, [1, 2])?;
-stream.scope(|scope| engine.distances(scope, candidates.view(), None, &mut distances))?;
+stream.scope(|scope| engine.distances(scope, candidates.view(), None, &mut distances, &mut workspace))?;
 assert_eq!(storage[..], [3, 0]);
 ```
 

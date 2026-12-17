@@ -28,6 +28,11 @@
 #include "cross.hpp"   // `check_uncased_fold_equivalence_`, `for_each_adversarial_utf8_input_`
 
 #if STRINGZILLA_ARCH_CUDA_
+#include <atomic> // `std::atomic`
+
+#include <cupti.h>        // `cuptiSubscribe`, `cuptiEnableDomain`
+#include <sys/resource.h> // `getrusage`
+
 #include "stringzilla/cuda.cuh" // `cudaDeviceGetAttribute`, `cudaStream_t`
 #endif
 #if STRINGZILLA_ARCH_ROCM_
@@ -299,12 +304,26 @@ inline void levenshtein_serial_reference_(levenshtein_device_corpus_t const &cor
                  sz_success_k);
     std::memset(expected.data(), 0, expected.size_bytes());
     sz_strings_view_t const candidates = corpus.pinned.view().raw;
-    expect_equal(sz_levenshtein_distances_serial(&engine, &candidates, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
-                                                 expected.data(), corpus.count() * sizeof(sz_size_t), nullptr),
+    expect_equal(levenshtein_scored_(levenshtein_serial_, &engine, &candidates, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
+                                     expected.data(), corpus.count() * sizeof(sz_size_t)),
                  sz_success_k);
     sz_levenshtein_engine_free(&engine, nullptr);
     expect_equal(heap.live_allocations, 0);
 }
+
+/** A device block of the bytes @ref sz_levenshtein_distances_workspace reports for @p engine 's
+ *  rounds over up to @p count candidates, null when it reports none. */
+struct levenshtein_device_workspace_t {
+    sz_size_t bytes = 0;
+    std::unique_ptr<char, device_block_release_t> block;
+
+    levenshtein_device_workspace_t(device_backend_t const &runtime, sz_levenshtein_engine_t const &engine,
+                                   sz_size_t count) {
+        unified_alloc<char> const allocator(runtime.device, runtime.stream);
+        expect_equal(sz_levenshtein_distances_workspace(&engine, count, 0, &bytes, runtime.stream), sz_success_k);
+        if (bytes) block = {allocator.allocate(bytes), {allocator, bytes}};
+    }
+};
 
 #pragma endregion Levenshtein Helpers
 
@@ -355,11 +374,12 @@ inline void check_levenshtein_device_equivalence_(auto const &backend, levenshte
             sz_strings_view_t const candidates = corpus.device;
             expected.resize(corpus.distances.size());
             levenshtein_serial_reference_(corpus, symbol, expected);
+            levenshtein_device_workspace_t const workspace(backend.runtime, engine, corpus.count());
             // Unbounded, then half the query's length, which leaves candidates on both sides.
             for (sz_size_t const bound : {STRINGZILLA_SIZE_MAX, (sz_size_t)(query_symbols / 2)}) {
                 sz_status_t const produced = backend.levenshtein_distances(
                     &engine, &candidates, nullptr, nullptr, bound, corpus.distances.data(),
-                    corpus.count() * sizeof(sz_size_t), backend.runtime.stream);
+                    corpus.count() * sizeof(sz_size_t), workspace.block.get(), workspace.bytes, backend.runtime.stream);
                 join_(backend.runtime, backend.runtime.stream);
                 if (produced != sz_success_k) fail_backend_(backend.name, "a device-resident round was refused");
                 for (std::size_t index = 0; index != expected.size(); ++index)
@@ -401,9 +421,10 @@ inline void check_levenshtein_device_short_queries_(split_mix_generator_t &gener
         expect_equal(sz_levenshtein_engine_init(&engine, &queries, sz_levenshtein_bytes_k, backend.runtime.capabilities,
                                                 STRINGZILLA_NULL, backend.runtime.stream),
                      sz_success_k);
-        sz_status_t const produced = backend.levenshtein_distances(&engine, &candidate_strings, nullptr, nullptr,
-                                                                   STRINGZILLA_SIZE_MAX, distances.data(),
-                                                                   count * sizeof(sz_size_t), backend.runtime.stream);
+        levenshtein_device_workspace_t const workspace(backend.runtime, engine, count);
+        sz_status_t const produced = backend.levenshtein_distances(
+            &engine, &candidate_strings, nullptr, nullptr, STRINGZILLA_SIZE_MAX, distances.data(),
+            count * sizeof(sz_size_t), workspace.block.get(), workspace.bytes, backend.runtime.stream);
         // The planes the round reads live in the engine's block, so the join comes before
         // it is released.
         join_(backend.runtime, backend.runtime.stream);
@@ -415,10 +436,9 @@ inline void check_levenshtein_device_short_queries_(split_mix_generator_t &gener
             sz_levenshtein_engine_init_serial(&host_engine, &queries, sz_levenshtein_bytes_k, &heap.allocator, nullptr),
             sz_success_k);
         std::vector<sz_size_t> expected(count);
-        expect_equal(
-            sz_levenshtein_distances_serial(&host_engine, &host_candidates, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
-                                            expected.data(), count * sizeof(sz_size_t), nullptr),
-            sz_success_k);
+        expect_equal(levenshtein_scored_(levenshtein_serial_, &host_engine, &host_candidates, nullptr, nullptr,
+                                         STRINGZILLA_SIZE_MAX, expected.data(), count * sizeof(sz_size_t)),
+                     sz_success_k);
         sz_levenshtein_engine_free(&host_engine, nullptr);
         for (std::size_t index = 0; index != count; ++index)
             if (distances[index] != expected[index])
@@ -450,9 +470,10 @@ inline void check_levenshtein_device_skewed_(split_mix_generator_t &generator, a
                                                     STRINGZILLA_NULL, backend.runtime.stream),
                          sz_success_k);
             sz_strings_view_t const candidates = corpus.device;
+            levenshtein_device_workspace_t const workspace(backend.runtime, engine, corpus.count());
             sz_status_t const produced = backend.levenshtein_distances(
                 &engine, &candidates, nullptr, nullptr, STRINGZILLA_SIZE_MAX, corpus.distances.data(),
-                corpus.count() * sizeof(sz_size_t), backend.runtime.stream);
+                corpus.count() * sizeof(sz_size_t), workspace.block.get(), workspace.bytes, backend.runtime.stream);
             join_(backend.runtime, backend.runtime.stream);
             sz_levenshtein_engine_free(&engine, backend.runtime.stream);
             if (produced != sz_success_k) fail_backend_(backend.name, "a skewed batch was refused");
@@ -511,6 +532,7 @@ inline void check_levenshtein_device_mixed_(auto const &backend) {
                                                 backend.runtime.stream),
                      sz_success_k);
         std::vector<sz_size_t> expected(distances.size(), STRINGZILLA_SIZE_MAX);
+        levenshtein_device_workspace_t const workspace(backend.runtime, device, candidate_views.size());
         for (bool reverse : {false, true}) {
             for (std::size_t index = 0; index != candidate_views.size(); ++index) {
                 std::string const &text = candidates_text[reverse ? candidate_views.size() - 1 - index : index];
@@ -522,17 +544,17 @@ inline void check_levenshtein_device_mixed_(auto const &backend) {
             sz_strings_view_t const candidates = uploaded_(backend.runtime, staged.view().raw);
             std::fill(distances.begin(), distances.end(), STRINGZILLA_SIZE_MAX);
             if (!reverse)
-                expect_equal(sz_levenshtein_distances_serial(&host, &reference, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
-                                                             expected.data(), stride * sizeof(sz_size_t), nullptr),
+                expect_equal(levenshtein_scored_(levenshtein_serial_, &host, &reference, nullptr, nullptr,
+                                                 STRINGZILLA_SIZE_MAX, expected.data(), stride * sizeof(sz_size_t)),
                              sz_success_k);
             else
                 for (std::size_t row = 0; row != texts.size(); ++row)
                     std::reverse(expected.begin() + row * stride,
                                  expected.begin() + row * stride + candidate_views.size());
-            expect_equal(
-                backend.levenshtein_distances(&device, &candidates, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
-                                              distances.data(), stride * sizeof(sz_size_t), backend.runtime.stream),
-                sz_success_k);
+            expect_equal(backend.levenshtein_distances(&device, &candidates, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
+                                                       distances.data(), stride * sizeof(sz_size_t),
+                                                       workspace.block.get(), workspace.bytes, backend.runtime.stream),
+                         sz_success_k);
             join_(backend.runtime, backend.runtime.stream);
             expect_true(std::equal(distances.begin(), distances.end(), expected.begin()));
         }
@@ -559,10 +581,11 @@ inline void check_levenshtein_device_mixed_(auto const &backend) {
         expect_equal(sz_levenshtein_engine_init(&engine, &queries, sz_levenshtein_bytes_k, backend.runtime.capabilities,
                                                 nullptr, backend.runtime.stream),
                      sz_success_k);
-        expect_equal(
-            backend.levenshtein_distances(&engine, &candidates, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
-                                          distances.data(), stride * sizeof(sz_size_t), backend.runtime.stream),
-            sz_success_k);
+        levenshtein_device_workspace_t const workspace(backend.runtime, engine, candidate_views.size());
+        expect_equal(backend.levenshtein_distances(&engine, &candidates, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
+                                                   distances.data(), stride * sizeof(sz_size_t), workspace.block.get(),
+                                                   workspace.bytes, backend.runtime.stream),
+                     sz_success_k);
         join_(backend.runtime, backend.runtime.stream);
         for (std::size_t row = 0; row != texts.size(); ++row) {
             for (std::size_t column = 0; column != candidate_views.size(); ++column) {
@@ -579,7 +602,8 @@ inline void check_levenshtein_device_mixed_(auto const &backend) {
     }
 }
 
-/** One backend refusing host memory, accessors and outputs alike, rather than staging it. */
+/** One backend refusing host memory, accessors, outputs and workspaces alike, rather than staging
+ *  them: a workspace a byte short, null, misaligned or in pageable host memory. */
 inline void check_levenshtein_device_memory_safety_(split_mix_generator_t &generator, auto const &backend) {
     levenshtein_device_corpus_t corpus(backend.runtime, 8, 200, 1, levenshtein_device_alphabet_t::bytes_k);
     std::fill(corpus.distances.begin(), corpus.distances.end(), STRINGZILLA_SIZE_MAX);
@@ -595,33 +619,212 @@ inline void check_levenshtein_device_memory_safety_(split_mix_generator_t &gener
     sz_strings_from_string_views(host_views.data(), host_views.size(), &host_candidates);
     std::vector<sz_size_t> host_distances(corpus.distances.size(), STRINGZILLA_SIZE_MAX);
     sz_strings_view_t const candidates = corpus.device;
+    levenshtein_device_workspace_t const workspace(backend.runtime, engine, corpus.count());
+    expect_true(workspace.bytes != 0);
     expect_equal(backend.levenshtein_distances(&engine, &candidates, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
                                                host_distances.data(), corpus.count() * sizeof(sz_size_t),
-                                               backend.runtime.stream),
+                                               workspace.block.get(), workspace.bytes, backend.runtime.stream),
                  sz_device_memory_mismatch_k);
     expect_equal(backend.levenshtein_distances(&engine, &host_candidates, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
                                                corpus.distances.data(), corpus.count() * sizeof(sz_size_t),
-                                               backend.runtime.stream),
+                                               workspace.block.get(), workspace.bytes, backend.runtime.stream),
                  sz_device_memory_mismatch_k);
     expect_equal(backend.levenshtein_distances(&engine, &candidates, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
                                                corpus.distances.data(), (corpus.count() - 1) * sizeof(sz_size_t),
-                                               backend.runtime.stream),
+                                               workspace.block.get(), workspace.bytes, backend.runtime.stream),
                  sz_unexpected_dimensions_k);
     // An accessor is host code, so it is refused even over bytes the device reaches.
     std::vector<sz_string_view_t> const resident_views = views_of_(corpus.pinned);
     sz_strings_view_t const resident_accessor = strings_from_(resident_views);
     expect_equal(backend.levenshtein_distances(&engine, &resident_accessor, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
                                                corpus.distances.data(), corpus.count() * sizeof(sz_size_t),
-                                               backend.runtime.stream),
+                                               workspace.block.get(), workspace.bytes, backend.runtime.stream),
                  sz_device_memory_mismatch_k);
+    std::vector<sz_byte_t> pageable(workspace.bytes);
+    levenshtein_device_workspace_t const padded(backend.runtime, engine, corpus.count() + 8);
+    expect_true(padded.bytes >= workspace.bytes + 4);
+    for (auto const &[pointer, bytes, refusal] :
+         {std::tuple<void *, sz_size_t, sz_status_t> {workspace.block.get(), workspace.bytes - 1,
+                                                      sz_unexpected_dimensions_k},
+          std::tuple<void *, sz_size_t, sz_status_t> {nullptr, workspace.bytes, sz_unexpected_dimensions_k},
+          std::tuple<void *, sz_size_t, sz_status_t> {padded.block.get() + 4, workspace.bytes,
+                                                      sz_unexpected_dimensions_k},
+          std::tuple<void *, sz_size_t, sz_status_t> {pageable.data(), workspace.bytes, sz_device_memory_mismatch_k}})
+        expect_equal(backend.levenshtein_distances(&engine, &candidates, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
+                                                   corpus.distances.data(), corpus.count() * sizeof(sz_size_t), pointer,
+                                                   bytes, backend.runtime.stream),
+                     refusal);
     join_(backend.runtime, backend.runtime.stream);
     sz_levenshtein_engine_free(&engine, backend.runtime.stream);
     for (sz_size_t const untouched : host_distances) expect_equal(untouched, STRINGZILLA_SIZE_MAX);
     for (sz_size_t const untouched : corpus.distances) expect_equal(untouched, STRINGZILLA_SIZE_MAX);
 }
 
-/** Two threads scoring on two queues of one device at once, each joining only its own: encoders
- *  live per call, and the device's shared state sits under one lock. */
+/** One workspace sized for a hundred candidates, reused from a round of 99 short ones and a long
+ *  one to a round of a hundred long ones, which the device orders differently, each on a tape in
+ *  device memory and on one in unified memory, the two agreeing with serial. */
+inline void check_levenshtein_device_layouts_(auto const &backend) {
+    enum { count_k = 100 };
+    std::vector<std::string> const queries {std::string(17000, 'a') + "b", "kitten"};
+    sz_strings_view_t const query_strings = strings_from_(queries);
+    sz_levenshtein_engine_t engine {}, host {};
+    handle_checked_heap_t heap;
+    expect_equal(sz_levenshtein_engine_init(&engine, &query_strings, sz_levenshtein_bytes_k,
+                                            backend.runtime.capabilities, nullptr, backend.runtime.stream),
+                 sz_success_k);
+    expect_equal(levenshtein_serial_.init(&host, &query_strings, sz_levenshtein_bytes_k, &heap.allocator, nullptr),
+                 sz_success_k);
+    levenshtein_device_workspace_t const workspace(backend.runtime, engine, count_k);
+    sz_allocator_t unified {};
+    expect_equal(sz_allocator_init_unified_best(&unified, backend.runtime.capabilities), sz_success_k);
+    pinned_vector<sz_size_t> distances(queries.size() * count_k, pinned_alloc_<sz_size_t>(backend.runtime));
+    std::vector<sz_size_t> expected(distances.size());
+    for (std::size_t const short_count : {count_k - 1, 0}) {
+        std::vector<std::string> candidates(count_k);
+        for (std::size_t index = 0; index != count_k; ++index)
+            candidates[index] = index < short_count ? std::string(index % 33, 'a')
+                                                    : std::string(16384 + 37 * index, 'a') + "kitten";
+        // The unified tape is exactly as long as its bytes, and the threaded rung loads whole
+        // words, in the page but past the block, so the bytes end on a word for the sanitizer.
+        std::size_t bytes = 0;
+        for (std::string const &candidate : candidates) bytes += candidate.size();
+        candidates.back().append((8 - bytes % 8) % 8, 'a');
+        pinned_strings_t const staged = staged_(backend.runtime, candidates);
+        sz_strings_view_t const pinned = staged.view().raw;
+        expect_equal(levenshtein_scored_(levenshtein_serial_, &host, &pinned, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
+                                         expected.data(), count_k * sizeof(sz_size_t)),
+                     sz_success_k);
+        sz_strings_span_t managed_span {};
+        expect_equal(sz_strings_to_tape_best(&pinned, nullptr, count_k, &unified, &managed_span,
+                                             backend.runtime.capabilities, backend.runtime.stream),
+                     sz_success_k);
+        sz_strings_view_t managed;
+        sz_strings_from_span(&managed_span, &managed);
+        for (sz_strings_view_t const &tape : {uploaded_(backend.runtime, pinned), managed}) {
+            std::fill(distances.begin(), distances.end(), STRINGZILLA_SIZE_MAX);
+            expect_equal(backend.levenshtein_distances(&engine, &tape, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
+                                                       distances.data(), count_k * sizeof(sz_size_t),
+                                                       workspace.block.get(), workspace.bytes, backend.runtime.stream),
+                         sz_success_k);
+            join_(backend.runtime, backend.runtime.stream);
+            if (!std::equal(expected.begin(), expected.end(), distances.begin()))
+                fail_backend_(backend.name, "a reused workspace or a unified tape changed a distance");
+        }
+        sz_strings_span_free(&managed_span, &unified, backend.runtime.stream);
+    }
+    sz_levenshtein_engine_free(&engine, backend.runtime.stream);
+    sz_levenshtein_engine_free(&host, nullptr);
+}
+
+#if STRINGZILLA_ARCH_CUDA_
+
+/** Counts while it lives the runtime calls that allocate, wait or copy to the host, and the page
+ *  faults its thread takes, as a CPU touching managed memory the GPU holds does. */
+struct execution_tracer_t {
+    CUpti_SubscriberHandle subscriber {};
+    CUptiResult status = CUPTI_SUCCESS;
+    std::atomic<std::size_t> allocations {0}, waits {0}, readbacks {0};
+    std::size_t faults_before = 0;
+
+    /** CUPTI's unified-memory counters miss managed pages from pools, so the kernel counts them. */
+    static std::size_t thread_faults() noexcept {
+        rusage usage {};
+        getrusage(RUSAGE_THREAD, &usage);
+        return static_cast<std::size_t>(usage.ru_minflt + usage.ru_majflt);
+    }
+    std::size_t faults() const noexcept { return thread_faults() - faults_before; }
+
+    static void CUPTIAPI on_call(void *self, CUpti_CallbackDomain, CUpti_CallbackId id, void const *info) {
+        auto &tracer = *static_cast<execution_tracer_t *>(self);
+        if (static_cast<CUpti_CallbackData const *>(info)->callbackSite != CUPTI_API_ENTER) return;
+        switch (id) {
+        case CUPTI_RUNTIME_TRACE_CBID_cudaMalloc_v3020:
+        case CUPTI_RUNTIME_TRACE_CBID_cudaMallocAsync_v11020:
+        case CUPTI_RUNTIME_TRACE_CBID_cudaMallocFromPoolAsync_v11020:
+        case CUPTI_RUNTIME_TRACE_CBID_cudaMallocManaged_v6000:
+        case CUPTI_RUNTIME_TRACE_CBID_cudaMallocHost_v3020:
+        case CUPTI_RUNTIME_TRACE_CBID_cudaHostAlloc_v3020:
+        case CUPTI_RUNTIME_TRACE_CBID_cudaFree_v3020:
+        case CUPTI_RUNTIME_TRACE_CBID_cudaFreeAsync_v11020:
+        case CUPTI_RUNTIME_TRACE_CBID_cudaFreeHost_v3020: ++tracer.allocations; break;
+        case CUPTI_RUNTIME_TRACE_CBID_cudaStreamSynchronize_v3020:
+        case CUPTI_RUNTIME_TRACE_CBID_cudaDeviceSynchronize_v3020:
+        case CUPTI_RUNTIME_TRACE_CBID_cudaEventSynchronize_v3020: ++tracer.waits; break;
+        case CUPTI_RUNTIME_TRACE_CBID_cudaMemcpy_v3020: ++tracer.readbacks; break;
+        default: break;
+        }
+    }
+
+    execution_tracer_t() noexcept {
+        status = cuptiSubscribe(&subscriber, on_call, this);
+        if (status == CUPTI_SUCCESS) status = cuptiEnableDomain(1, subscriber, CUPTI_CB_DOMAIN_RUNTIME_API);
+        faults_before = thread_faults();
+    }
+    execution_tracer_t(execution_tracer_t const &) = delete;
+    execution_tracer_t &operator=(execution_tracer_t const &) = delete;
+    ~execution_tracer_t() noexcept {
+        if (subscriber) cuptiUnsubscribe(subscriber);
+    }
+};
+
+/** Warmed rounds of one engine with short and long queries, from two threads on two streams, each
+ *  in its own workspace, that allocate, wait and read back nothing and fault no host page. */
+inline void check_levenshtein_device_warmed_(auto const &backend) {
+    enum { count_k = 100 };
+    sz_stream_t const queue = backend.runtime.stream;
+    stream_t const second(backend.runtime.selected.ordinal, backend.runtime.init, backend.runtime.free);
+    std::vector<std::string> const queries {std::string(17000, 'a') + "b", "kitten", std::string(200, 'c')};
+    std::vector<std::string> candidates(count_k);
+    for (std::size_t index = 0; index != count_k; ++index)
+        candidates[index] = index % 10 ? std::string(index % 33, 'a') : std::string(16384 + 37 * index, 'a');
+    sz_strings_view_t const query_strings = strings_from_(queries);
+    pinned_strings_t const staged = staged_(backend.runtime, candidates);
+    sz_strings_view_t const tape = uploaded_(backend.runtime, staged.view().raw);
+    sz_levenshtein_engine_t engine {};
+    expect_equal(sz_levenshtein_engine_init(&engine, &query_strings, sz_levenshtein_bytes_k,
+                                            backend.runtime.capabilities, nullptr, queue),
+                 sz_success_k);
+    levenshtein_device_workspace_t const workspace(backend.runtime, engine, count_k),
+        other_workspace(backend.runtime, engine, count_k);
+    pinned_vector<sz_size_t> distances(queries.size() * count_k, pinned_alloc_<sz_size_t>(backend.runtime)),
+        other_distances(queries.size() * count_k, pinned_alloc_<sz_size_t>(backend.runtime));
+    auto const rounds = [&](std::size_t count, sz_stream_t stream, levenshtein_device_workspace_t const &own,
+                            sz_size_t *output) {
+        for (std::size_t round = 0; round != count; ++round)
+            expect_equal(backend.levenshtein_distances(&engine, &tape, nullptr, nullptr, STRINGZILLA_SIZE_MAX, output,
+                                                       count_k * sizeof(sz_size_t), own.block.get(), own.bytes, stream),
+                         sz_success_k);
+    };
+    rounds(1, queue, workspace, distances.data());
+    rounds(1, second.handle, other_workspace, other_distances.data());
+    join_(backend.runtime, queue), join_(backend.runtime, second.handle);
+    // The driver faults inside its own calls now and then, while a host read of device-held
+    // memory faults every time, so the fewer faults of two batches count.
+    std::size_t allocations = 0, waits = 0, readbacks = 0, faults = STRINGZILLA_SIZE_MAX;
+    for (int batch = 0; batch != 2; ++batch) {
+        {
+            execution_tracer_t tracer;
+            if (tracer.status != CUPTI_SUCCESS) fail_backend_(backend.name, "CUPTI cannot trace the warmed rounds");
+            std::thread other([&] { rounds(3, second.handle, other_workspace, other_distances.data()); });
+            rounds(3, queue, workspace, distances.data());
+            other.join();
+            allocations += tracer.allocations, waits += tracer.waits, readbacks += tracer.readbacks;
+            faults = min_of(faults, tracer.faults());
+        }
+        join_(backend.runtime, queue), join_(backend.runtime, second.handle);
+    }
+    if (allocations + waits + readbacks + faults)
+        fail_backend_(backend.name, fmt::format("warmed rounds took {} allocations, {} waits, {} readbacks, {} faults",
+                                                allocations, waits, readbacks, faults)
+                                        .c_str());
+    expect_true(std::equal(distances.begin(), distances.end(), other_distances.begin()));
+    sz_levenshtein_engine_free(&engine, queue);
+}
+
+#endif // STRINGZILLA_ARCH_CUDA_
+
+/** Two threads scoring on two queues of one device at once, each in its own workspace and joining
+ *  only its own queue: encoders live per call, and the device's shared state is locked. */
 inline void check_levenshtein_device_threads_(auto const &backend) {
     sz_stream_t const queue = backend.runtime.stream;
     stream_t const second(backend.runtime.selected.ordinal, backend.runtime.init, backend.runtime.free);
@@ -645,17 +848,20 @@ inline void check_levenshtein_device_threads_(auto const &backend) {
         std::reverse(reversed_expected.begin() + row * corpus.count(),
                      reversed_expected.begin() + (row + 1) * corpus.count());
     join_(backend.runtime, queue);
+    levenshtein_device_workspace_t const workspace(backend.runtime, engine, corpus.count()),
+        other_workspace(backend.runtime, engine, corpus.count());
     auto const round = [&](sz_stream_t stream, sz_strings_view_t const &inputs, sz_size_t *output,
-                           std::vector<sz_size_t> const &reference) {
+                           std::vector<sz_size_t> const &reference, levenshtein_device_workspace_t const &own) {
         expect_equal(sz_levenshtein_distances(&engine, &inputs, nullptr, nullptr, STRINGZILLA_SIZE_MAX, output,
-                                              corpus.count() * sizeof(sz_size_t), stream),
+                                              corpus.count() * sizeof(sz_size_t), own.block.get(), own.bytes, stream),
                      sz_success_k);
         join_(backend.runtime, stream);
         if (!std::equal(reference.begin(), reference.end(), output))
             fail_backend_("dispatched", "concurrent scoring of one engine differs from serial");
     };
-    std::thread other([&] { round(second.handle, reversed, other_distances.data(), reversed_expected); });
-    round(queue, candidates, corpus.distances.data(), expected);
+    std::thread other(
+        [&] { round(second.handle, reversed, other_distances.data(), reversed_expected, other_workspace); });
+    round(queue, candidates, corpus.distances.data(), expected, workspace);
     other.join();
     sz_levenshtein_engine_free(&engine, queue);
 }
@@ -674,9 +880,11 @@ inline void check_levenshtein_device_deferred_free_(auto const &backend) {
                                             backend.runtime.capabilities, STRINGZILLA_NULL, queue),
                  sz_success_k);
     sz_strings_view_t const freed = corpus.pinned.view().raw;
-    expect_equal(sz_levenshtein_distances(&engine, &freed, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
-                                          corpus.distances.data(), corpus.count() * sizeof(sz_size_t), queue),
-                 sz_success_k);
+    levenshtein_device_workspace_t const workspace(backend.runtime, engine, corpus.count());
+    expect_equal(
+        sz_levenshtein_distances(&engine, &freed, nullptr, nullptr, STRINGZILLA_SIZE_MAX, corpus.distances.data(),
+                                 corpus.count() * sizeof(sz_size_t), workspace.block.get(), workspace.bytes, queue),
+        sz_success_k);
     corpus.pinned = pinned_strings_t {};
     expect_equal(sz_stream_synchronize_best(backend.runtime.capabilities, queue), sz_success_k);
     for (std::size_t index = 0; index != expected.size(); ++index)
@@ -2985,6 +3193,12 @@ inline void check_device_levenshtein_(capability_gate_t const &gate, auto const 
                       check_levenshtein_device_skewed_(generator, backend, levenshtein_device_alphabet_t::bytes_k);
                       check_levenshtein_device_skewed_(generator, backend, levenshtein_device_alphabet_t::runes_k);
                   }));
+    run_test_case(("check_levenshtein_device_layouts_(" + suffix + ")").c_str(), gate,
+                  rewound_(backend.runtime, [&] { check_levenshtein_device_layouts_(backend); }));
+#if STRINGZILLA_ARCH_CUDA_
+    run_test_case(("check_levenshtein_device_warmed_(" + suffix + ")").c_str(), gate,
+                  rewound_(backend.runtime, [&] { check_levenshtein_device_warmed_(backend); }));
+#endif
     run_test_case(("check_levenshtein_device_memory_safety_(" + suffix + ")").c_str(), gate,
                   rewound_(backend.runtime, [&](split_mix_generator_t &generator) {
                       check_levenshtein_device_memory_safety_(generator, backend);

@@ -576,11 +576,18 @@ Each init takes the mask, the allocator and a stream last, and each round is a s
 sz_status_t sz_levenshtein_engine_init(sz_levenshtein_engine_t *engine, sz_strings_view_t const *queries,
                                        sz_levenshtein_symbol_t symbol, sz_capability_t capabilities,
                                        sz_allocator_t *allocator, sz_stream_t stream);
-sz_status_t sz_levenshtein_distances(sz_levenshtein_engine_t *engine, sz_strings_view_t const *candidates,
+sz_status_t sz_levenshtein_distances_workspace(sz_levenshtein_engine_t const *engine, sz_size_t candidates_count,
+                                               sz_size_t candidates_bytes, sz_size_t *workspace_bytes,
+                                               sz_stream_t stream);
+sz_status_t sz_levenshtein_distances(sz_levenshtein_engine_t const *engine, sz_strings_view_t const *candidates,
                                      sz_size_t const *symbol_counts, sz_size_t const *order, sz_size_t bound,
-                                     sz_size_t *distances, sz_size_t distances_stride, sz_stream_t stream);
+                                     sz_size_t *distances, sz_size_t distances_stride, void *workspace,
+                                     sz_size_t workspace_bytes, sz_stream_t stream);
 void sz_levenshtein_engine_free(sz_levenshtein_engine_t *engine, sz_stream_t stream);
 ```
+
+A Levenshtein round scores in a workspace the caller owns, sized once by `sz_levenshtein_distances_workspace` from the candidates' count and total bytes, and refuses one that is null where bytes are needed, misaligned or short before it queues anything.
+The engine stays untouched, so threads and streams may score one engine at once, each with its own workspace.
 
 Their per-tier building blocks and their design notes live beside the kernels, in [`levenshtein/README.md`](../include/stringzilla/levenshtein/README.md), [`ngrams/README.md`](../include/stringzilla/ngrams/README.md), [`substrings/README.md`](../include/stringzilla/substrings/README.md), [`regex/README.md`](../include/stringzilla/regex/README.md), and [`subdocuments/README.md`](../include/stringzilla/subdocuments/README.md).
 
@@ -599,9 +606,13 @@ sz_strings_to_tape_best(&host_candidates, NULL, host_candidates.count, &unified,
 sz_strings_view_t candidates;
 sz_strings_from_span(&tape, &candidates);
 sz_levenshtein_engine_init(&engine, &queries, sz_levenshtein_bytes_k, caps, NULL, stream);
+sz_size_t workspace_bytes = 0;
+sz_levenshtein_distances_workspace(&engine, candidates.count, 0, &workspace_bytes, stream);
+void *workspace = workspace_bytes ? unified.allocate(workspace_bytes, unified.handle, stream) : NULL;
 sz_levenshtein_distances(&engine, &candidates, NULL, NULL, STRINGZILLA_SIZE_MAX, distances,
-                         candidates.count * sizeof(sz_size_t), stream);
+                         candidates.count * sizeof(sz_size_t), workspace, workspace_bytes, stream);
 sz_stream_synchronize_best(caps, stream);
+if (workspace) unified.free(workspace, workspace_bytes, unified.handle, stream);
 sz_levenshtein_engine_free(&engine, stream);
 sz_strings_span_free(&tape, &unified, stream);
 ```
