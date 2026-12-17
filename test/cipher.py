@@ -364,6 +364,30 @@ def test_gcm_streaming_refuses_a_forged_tag(rng: Random):
         decryptor.verify(tag)
 
 
+def test_gcm_streaming_refuses_bytes_out_of_order():
+    """Associated data cannot follow the message, nor anything the tag, not even another tag."""
+    key = sz.Aes256GcmKey(AUTHENTICATED_SECRET)
+    ciphertext, tag = key.encrypt(b"payload", AUTHENTICATED_NONCE, b"header")
+
+    encryptor = sz.Aes256GcmEncryptor(key, AUTHENTICATED_NONCE).associate(b"header")
+    assert encryptor.encrypt(b"payload") == ciphertext
+    with pytest.raises(ValueError, match="associate"):
+        encryptor.associate(b"late")
+    assert encryptor.digest() == tag
+    with pytest.raises(OverflowError, match="encrypt"):
+        encryptor.encrypt(b"more")
+    with pytest.raises(ValueError, match="associate"):
+        encryptor.associate(b"late")
+    with pytest.raises(OverflowError, match="digest"):
+        encryptor.digest()
+
+    decryptor = sz.Aes256GcmDecryptor(key, AUTHENTICATED_NONCE).associate(b"header")
+    assert decryptor.decrypt_unverified(ciphertext) == b"payload"
+    with pytest.raises(ValueError, match="associate"):
+        decryptor.associate(b"late")
+    assert decryptor.verify(tag) is None
+
+
 def test_gcm_direction_is_carried_by_the_type():
     """The direction is the type, not a flag, so the operations belonging to the other direction are
     absent rather than guarded: neither object can be pointed the wrong way at all."""

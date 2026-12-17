@@ -569,7 +569,7 @@ unsafe extern "C" {
         stream: sz_stream_t,
     ) -> sz_status_t;
     pub(crate) fn sz_aes256_gcm_encryptor_digest_best(
-        encryptor: *const c_void,
+        encryptor: *mut c_void,
         tag: *mut u8,
         capabilities: sz_capability_t,
         stream: sz_stream_t,

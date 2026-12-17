@@ -447,7 +447,6 @@ STRINGZILLA_INLINE void sz_aes256_gcm_associate_westmere_(sz_aes256_gcm_state_t 
     sz_u512_vec_t const powers_vec = sz_ghash_descending_powers_westmere_(state->key.powers);
     __m128i accumulator_u8x16;
     sz_size_t consumed = 0, byte_index;
-    sz_assert_(state->text_length == 0 && "Associated data must precede the message");
 
     if (length == 0) return;
     accumulator_u8x16 = sz_ghash_load_westmere_(state->accumulator);
@@ -759,6 +758,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_associate_westmere(sz_aes256
                                                                        sz_cptr_t text, sz_size_t length,
                                                                        sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (encryptor->state.text_length != 0) return sz_unexpected_dimensions_k;
     sz_aes256_gcm_associate_westmere_(&encryptor->state, text, length);
     return sz_success_k;
 }
@@ -772,10 +772,12 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_update_westmere(sz_aes256_gc
     return sz_success_k;
 }
 
-STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_westmere(sz_aes256_gcm_encryptor_t const *encryptor,
+STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_westmere(sz_aes256_gcm_encryptor_t *encryptor,
                                                                     sz_u8_t tag[sz_at_least_(16)], sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (!sz_aes256_gcm_fits_(encryptor->state.text_length, 0)) return sz_overflow_risk_k;
     sz_aes256_gcm_digest_westmere_(&encryptor->state, tag);
+    sz_aes256_gcm_end_(&encryptor->state);
     return sz_success_k;
 }
 
@@ -792,6 +794,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_decryptor_associate_westmere(sz_aes256
                                                                        sz_cptr_t text, sz_size_t length,
                                                                        sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (decryptor->state.text_length != 0) return sz_unexpected_dimensions_k;
     sz_aes256_gcm_associate_westmere_(&decryptor->state, text, length);
     return sz_success_k;
 }

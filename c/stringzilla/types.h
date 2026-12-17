@@ -1435,7 +1435,7 @@ typedef enum sz_status_t {
     sz_overflow_risk_k = -14,
 
     /** Counts, lengths, strides or alignments that contradict each other, the engine, or what a
-     *  device spans in one call. */
+     *  device spans in one call. Also bytes for a part of a message that has already ended. */
     sz_unexpected_dimensions_k = -15,
 
     /** No GPU of this vendor: the build leaves it out, the machine has none, or the ordinal is past
@@ -2427,7 +2427,7 @@ typedef struct sz_aes256_gcm_state_t {
     /** Total associated bytes absorbed. */
     sz_u64_t associated_length;
 
-    /** Total message bytes transformed. */
+    /** Total message bytes transformed, or all ones once the tag has ended the message. */
     sz_u64_t text_length;
 
     /** Valid bytes in @c partial, 0 to 15. */

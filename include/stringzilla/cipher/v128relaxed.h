@@ -411,6 +411,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_associate_v128relaxed(sz_aes
                                                                           sz_cptr_t text, sz_size_t length,
                                                                           sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (encryptor->state.text_length != 0) return sz_unexpected_dimensions_k;
     sz_aes256_gcm_associate_v128_(&encryptor->state, text, length);
     return sz_success_k;
 }
@@ -424,11 +425,13 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_update_v128relaxed(sz_aes256
     return sz_success_k;
 }
 
-STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_v128relaxed(sz_aes256_gcm_encryptor_t const *encryptor,
+STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_v128relaxed(sz_aes256_gcm_encryptor_t *encryptor,
                                                                        sz_u8_t tag[sz_at_least_(16)],
                                                                        sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (!sz_aes256_gcm_fits_(encryptor->state.text_length, 0)) return sz_overflow_risk_k;
     sz_aes256_gcm_digest_v128_(&encryptor->state, tag);
+    sz_aes256_gcm_end_(&encryptor->state);
     return sz_success_k;
 }
 
@@ -445,6 +448,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_decryptor_associate_v128relaxed(sz_aes
                                                                           sz_cptr_t text, sz_size_t length,
                                                                           sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (decryptor->state.text_length != 0) return sz_unexpected_dimensions_k;
     sz_aes256_gcm_associate_v128_(&decryptor->state, text, length);
     return sz_success_k;
 }

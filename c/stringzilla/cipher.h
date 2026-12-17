@@ -312,11 +312,11 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_init_best(sz_aes256_gcm_encr
  *  @param[in] length Number of associated bytes.
  *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
- *  @note All associated data must be absorbed before the first call transforming message bytes.
  *  @sa sz_aes256_gcm_encryptor_associate_serial
  *
  *  @par Statuses:
  *  - @c sz_missing_kernel_k No capability in @p capabilities has it.
+ *  - @c sz_unexpected_dimensions_k The message or its tag came first, and nothing was absorbed.
  */
 STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_associate_best(sz_aes256_gcm_encryptor_t *encryptor, sz_cptr_t text,
                                                                    sz_size_t length, sz_capability_t capabilities,
@@ -335,8 +335,8 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_associate_best(sz_aes256_gcm
  *
  *  @par Statuses:
  *  - @c sz_missing_kernel_k No capability in @p capabilities has it.
- *  - @c sz_overflow_risk_k The chunk takes the message past 2³⁶ − 32 bytes, and neither the state
- *    nor @p target was written.
+ *  - @c sz_overflow_risk_k The chunk takes the message past 2³⁶ − 32 bytes, or the tag has already
+ *    ended it, and neither the state nor @p target was written.
  */
 STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_update_best(sz_aes256_gcm_encryptor_t *encryptor, sz_cptr_t text,
                                                                 sz_size_t length, sz_ptr_t target,
@@ -345,16 +345,21 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_update_best(sz_aes256_gcm_en
 /**
  *  @brief Finalizes a seal and emits its authentication tag.
  *
- *  @param[in] encryptor The encryptor, left unmodified so a caller may keep appending.
+ *  @param[in,out] encryptor The encryptor, which takes no more bytes after its tag.
  *  @param[out] tag Receives the 16 tag bytes.
  *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *  @sa sz_aes256_gcm_encryptor_digest_serial
  *
+ *  The tags of a message and of its continuation differ only in the Galois hash, so a pair of them
+ *  solves for the hash subkey, and with it anyone can forge messages under the same key. Seal every
+ *  part that needs a tag of its own as a message of its own, under its own nonce.
+ *
  *  @par Statuses:
  *  - @c sz_missing_kernel_k No capability in @p capabilities has it.
+ *  - @c sz_overflow_risk_k An earlier tag ended the message, and nothing was written.
  */
-STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_best(sz_aes256_gcm_encryptor_t const *encryptor,
+STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_best(sz_aes256_gcm_encryptor_t *encryptor,
                                                                 sz_u8_t tag[sz_at_least_(16)],
                                                                 sz_capability_t capabilities, sz_stream_t stream);
 
@@ -384,11 +389,11 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_decryptor_init_best(sz_aes256_gcm_decr
  *  @param[in] length Number of associated bytes.
  *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
- *  @note All associated data must be absorbed before the first call transforming message bytes.
  *  @sa sz_aes256_gcm_decryptor_associate_serial
  *
  *  @par Statuses:
  *  - @c sz_missing_kernel_k No capability in @p capabilities has it.
+ *  - @c sz_unexpected_dimensions_k The message came first, and nothing was absorbed.
  */
 STRINGZILLA_API sz_status_t sz_aes256_gcm_decryptor_associate_best(sz_aes256_gcm_decryptor_t *decryptor, sz_cptr_t text,
                                                                    sz_size_t length, sz_capability_t capabilities,
@@ -486,7 +491,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_update_serial(sz_aes256_gcm_
                                                                   sz_stream_t stream);
 
 /** @copydoc sz_aes256_gcm_encryptor_digest_best */
-STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_serial(sz_aes256_gcm_encryptor_t const *encryptor,
+STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_serial(sz_aes256_gcm_encryptor_t *encryptor,
                                                                   sz_u8_t tag[sz_at_least_(16)], sz_stream_t stream);
 
 /** @copydoc sz_aes256_gcm_decryptor_init_best */
@@ -557,7 +562,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_update_westmere(sz_aes256_gc
                                                                     sz_stream_t stream);
 
 /** @copydoc sz_aes256_gcm_encryptor_digest_best */
-STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_westmere(sz_aes256_gcm_encryptor_t const *encryptor,
+STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_westmere(sz_aes256_gcm_encryptor_t *encryptor,
                                                                     sz_u8_t tag[sz_at_least_(16)], sz_stream_t stream);
 
 /** @copydoc sz_aes256_gcm_decryptor_init_best */
@@ -629,7 +634,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_update_icelake(sz_aes256_gcm
                                                                    sz_stream_t stream);
 
 /** @copydoc sz_aes256_gcm_encryptor_digest_best */
-STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_icelake(sz_aes256_gcm_encryptor_t const *encryptor,
+STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_icelake(sz_aes256_gcm_encryptor_t *encryptor,
                                                                    sz_u8_t tag[sz_at_least_(16)], sz_stream_t stream);
 
 /** @copydoc sz_aes256_gcm_decryptor_init_best */
@@ -701,7 +706,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_update_neonaes(sz_aes256_gcm
                                                                    sz_stream_t stream);
 
 /** @copydoc sz_aes256_gcm_encryptor_digest_best */
-STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_neonaes(sz_aes256_gcm_encryptor_t const *encryptor,
+STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_neonaes(sz_aes256_gcm_encryptor_t *encryptor,
                                                                    sz_u8_t tag[sz_at_least_(16)], sz_stream_t stream);
 
 /** @copydoc sz_aes256_gcm_decryptor_init_best */
@@ -773,7 +778,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_update_sve2aes(sz_aes256_gcm
                                                                    sz_stream_t stream);
 
 /** @copydoc sz_aes256_gcm_encryptor_digest_best */
-STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_sve2aes(sz_aes256_gcm_encryptor_t const *encryptor,
+STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_sve2aes(sz_aes256_gcm_encryptor_t *encryptor,
                                                                    sz_u8_t tag[sz_at_least_(16)], sz_stream_t stream);
 
 /** @copydoc sz_aes256_gcm_decryptor_init_best */
@@ -847,7 +852,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_update_v128relaxed(sz_aes256
                                                                        sz_ptr_t target, sz_stream_t stream);
 
 /** @copydoc sz_aes256_gcm_encryptor_digest_best */
-STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_v128relaxed(sz_aes256_gcm_encryptor_t const *encryptor,
+STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_v128relaxed(sz_aes256_gcm_encryptor_t *encryptor,
                                                                        sz_u8_t tag[sz_at_least_(16)],
                                                                        sz_stream_t stream);
 
@@ -918,7 +923,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_update_v128(sz_aes256_gcm_en
                                                                 sz_size_t length, sz_ptr_t target, sz_stream_t stream);
 
 /** @copydoc sz_aes256_gcm_encryptor_digest_best */
-STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_v128(sz_aes256_gcm_encryptor_t const *encryptor,
+STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_v128(sz_aes256_gcm_encryptor_t *encryptor,
                                                                 sz_u8_t tag[sz_at_least_(16)], sz_stream_t stream);
 
 /** @copydoc sz_aes256_gcm_decryptor_init_best */
@@ -991,7 +996,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_update_rvvcrypto(sz_aes256_g
                                                                      sz_stream_t stream);
 
 /** @copydoc sz_aes256_gcm_encryptor_digest_best */
-STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_rvvcrypto(sz_aes256_gcm_encryptor_t const *encryptor,
+STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_rvvcrypto(sz_aes256_gcm_encryptor_t *encryptor,
                                                                      sz_u8_t tag[sz_at_least_(16)], sz_stream_t stream);
 
 /** @copydoc sz_aes256_gcm_decryptor_init_best */
@@ -1064,7 +1069,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_update_powervsx(sz_aes256_gc
                                                                     sz_stream_t stream);
 
 /** @copydoc sz_aes256_gcm_encryptor_digest_best */
-STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_powervsx(sz_aes256_gcm_encryptor_t const *encryptor,
+STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_powervsx(sz_aes256_gcm_encryptor_t *encryptor,
                                                                     sz_u8_t tag[sz_at_least_(16)], sz_stream_t stream);
 
 /** @copydoc sz_aes256_gcm_decryptor_init_best */
@@ -1193,7 +1198,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_update_best(sz_aes256_gcm_en
     return sz_missing_library_k;
 }
 
-STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_best(sz_aes256_gcm_encryptor_t const *encryptor,
+STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_best(sz_aes256_gcm_encryptor_t *encryptor,
                                                                 sz_u8_t tag[sz_at_least_(16)],
                                                                 sz_capability_t capabilities, sz_stream_t stream) {
     sz_unused_(encryptor), sz_unused_(tag), sz_unused_(capabilities), sz_unused_(stream);

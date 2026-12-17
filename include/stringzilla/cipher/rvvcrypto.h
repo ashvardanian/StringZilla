@@ -511,7 +511,6 @@ STRINGZILLA_INLINE void sz_aes256_gcm_associate_rvvcrypto_(sz_aes256_gcm_state_t
     vuint32m1_t const subkey_u32m1 = sz_aes256_block_load_rvvcrypto_(state->key.powers);
     vuint32m1_t accumulator_u32m1 = sz_aes256_block_load_rvvcrypto_(state->accumulator);
     sz_size_t consumed = 0;
-    sz_assert_(state->text_length == 0 && "Associated data must precede the message");
 
     // Associated data is hashed but never encrypted, so a whole block hashes straight out of the
     // caller's buffer and only a partial one is completed in `partial`.
@@ -703,6 +702,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_associate_rvvcrypto(sz_aes25
                                                                         sz_cptr_t text, sz_size_t length,
                                                                         sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (encryptor->state.text_length != 0) return sz_unexpected_dimensions_k;
     sz_aes256_gcm_associate_rvvcrypto_(&encryptor->state, text, length);
     return sz_success_k;
 }
@@ -716,11 +716,13 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_update_rvvcrypto(sz_aes256_g
     return sz_success_k;
 }
 
-STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_rvvcrypto(sz_aes256_gcm_encryptor_t const *encryptor,
+STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_rvvcrypto(sz_aes256_gcm_encryptor_t *encryptor,
                                                                      sz_u8_t tag[sz_at_least_(16)],
                                                                      sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (!sz_aes256_gcm_fits_(encryptor->state.text_length, 0)) return sz_overflow_risk_k;
     sz_aes256_gcm_digest_rvvcrypto_(&encryptor->state, tag);
+    sz_aes256_gcm_end_(&encryptor->state);
     return sz_success_k;
 }
 
@@ -737,6 +739,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_decryptor_associate_rvvcrypto(sz_aes25
                                                                         sz_cptr_t text, sz_size_t length,
                                                                         sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (decryptor->state.text_length != 0) return sz_unexpected_dimensions_k;
     sz_aes256_gcm_associate_rvvcrypto_(&decryptor->state, text, length);
     return sz_success_k;
 }

@@ -424,6 +424,10 @@ STRINGZILLA_CONSTEXPR sz_bool_t sz_aes256_gcm_fits_(sz_u64_t text_length, sz_siz
     return (sz_bool_t)(text_length <= capacity && length <= capacity - text_length);
 }
 
+/** Ends a message by spending the length it had left, so that @c sz_aes256_gcm_fits_ admits neither
+ *  another chunk nor another tag. */
+STRINGZILLA_INLINE void sz_aes256_gcm_end_(sz_aes256_gcm_state_t *state) { state->text_length = ~(sz_u64_t)0; }
+
 /**
  *  @brief Compares two authentication tags in time that does not depend on their contents.
  *  @return @c sz_true_k when all sixteen bytes match.
@@ -517,7 +521,6 @@ STRINGZILLA_INLINE void sz_aes256_gcm_associate_serial_(sz_aes256_gcm_state_t *s
                                                         sz_size_t length) {
     sz_u8_t const *input_bytes = (sz_u8_t const *)text;
     sz_size_t consumed = 0;
-    sz_assert_(state->text_length == 0 && "Associated data must precede the message");
 
     // Associated data is hashed but never encrypted, so a partial block is completed in place.
     while (consumed != length) {
@@ -695,6 +698,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_associate_serial(sz_aes256_g
                                                                      sz_cptr_t text, sz_size_t length,
                                                                      sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (encryptor->state.text_length != 0) return sz_unexpected_dimensions_k;
     sz_aes256_gcm_associate_serial_(&encryptor->state, text, length);
     return sz_success_k;
 }
@@ -708,10 +712,12 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_update_serial(sz_aes256_gcm_
     return sz_success_k;
 }
 
-STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_serial(sz_aes256_gcm_encryptor_t const *encryptor,
+STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_serial(sz_aes256_gcm_encryptor_t *encryptor,
                                                                   sz_u8_t tag[sz_at_least_(16)], sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (!sz_aes256_gcm_fits_(encryptor->state.text_length, 0)) return sz_overflow_risk_k;
     sz_aes256_gcm_digest_serial_(&encryptor->state, tag);
+    sz_aes256_gcm_end_(&encryptor->state);
     return sz_success_k;
 }
 
@@ -728,6 +734,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_decryptor_associate_serial(sz_aes256_g
                                                                      sz_cptr_t text, sz_size_t length,
                                                                      sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (decryptor->state.text_length != 0) return sz_unexpected_dimensions_k;
     sz_aes256_gcm_associate_serial_(&decryptor->state, text, length);
     return sz_success_k;
 }

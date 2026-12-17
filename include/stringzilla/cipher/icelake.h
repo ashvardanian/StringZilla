@@ -608,7 +608,6 @@ STRINGZILLA_INLINE void sz_aes256_gcm_associate_icelake_(sz_aes256_gcm_state_t *
     __m512i powers_high_u8x64, powers_low_u8x64;
     __m128i accumulator_u8x16, subkey_u8x16;
     sz_size_t consumed = 0, byte_index;
-    sz_assert_(state->text_length == 0 && "Associated data must precede the message");
 
     if (length == 0) return;
     sz_ghash_powers_icelake_(&state->key, &powers_high_u8x64, &powers_low_u8x64);
@@ -938,6 +937,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_associate_icelake(sz_aes256_
                                                                       sz_cptr_t text, sz_size_t length,
                                                                       sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (encryptor->state.text_length != 0) return sz_unexpected_dimensions_k;
     sz_aes256_gcm_associate_icelake_(&encryptor->state, text, length);
     return sz_success_k;
 }
@@ -951,10 +951,12 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_update_icelake(sz_aes256_gcm
     return sz_success_k;
 }
 
-STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_icelake(sz_aes256_gcm_encryptor_t const *encryptor,
+STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_icelake(sz_aes256_gcm_encryptor_t *encryptor,
                                                                    sz_u8_t tag[sz_at_least_(16)], sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (!sz_aes256_gcm_fits_(encryptor->state.text_length, 0)) return sz_overflow_risk_k;
     sz_aes256_gcm_digest_icelake_(&encryptor->state, tag);
+    sz_aes256_gcm_end_(&encryptor->state);
     return sz_success_k;
 }
 
@@ -971,6 +973,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_decryptor_associate_icelake(sz_aes256_
                                                                       sz_cptr_t text, sz_size_t length,
                                                                       sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (decryptor->state.text_length != 0) return sz_unexpected_dimensions_k;
     sz_aes256_gcm_associate_icelake_(&decryptor->state, text, length);
     return sz_success_k;
 }

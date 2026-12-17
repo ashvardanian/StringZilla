@@ -536,7 +536,6 @@ STRINGZILLA_INLINE void sz_aes256_gcm_associate_sve2aes_(sz_aes256_gcm_state_t *
     sz_size_t pass_blocks = group_blocks;
     svuint8_t accumulator_u8x;
     sz_size_t consumed = 0, partial_position;
-    sz_assert_(state->text_length == 0 && "Associated data must precede the message");
 
     if (length == 0) return;
     accumulator_u8x = sz_ghash_load_sve2aes_(state->accumulator);
@@ -778,6 +777,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_associate_sve2aes(sz_aes256_
                                                                       sz_cptr_t text, sz_size_t length,
                                                                       sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (encryptor->state.text_length != 0) return sz_unexpected_dimensions_k;
     sz_aes256_gcm_associate_sve2aes_(&encryptor->state, text, length);
     return sz_success_k;
 }
@@ -791,10 +791,12 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_update_sve2aes(sz_aes256_gcm
     return sz_success_k;
 }
 
-STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_sve2aes(sz_aes256_gcm_encryptor_t const *encryptor,
+STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_sve2aes(sz_aes256_gcm_encryptor_t *encryptor,
                                                                    sz_u8_t tag[sz_at_least_(16)], sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (!sz_aes256_gcm_fits_(encryptor->state.text_length, 0)) return sz_overflow_risk_k;
     sz_aes256_gcm_digest_sve2aes_(&encryptor->state, tag);
+    sz_aes256_gcm_end_(&encryptor->state);
     return sz_success_k;
 }
 
@@ -811,6 +813,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_decryptor_associate_sve2aes(sz_aes256_
                                                                       sz_cptr_t text, sz_size_t length,
                                                                       sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (decryptor->state.text_length != 0) return sz_unexpected_dimensions_k;
     sz_aes256_gcm_associate_sve2aes_(&decryptor->state, text, length);
     return sz_success_k;
 }

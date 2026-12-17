@@ -771,7 +771,7 @@ typedef sz_status_t (*sz_kernel_aes256_gcm_encryptor_update_t)(struct sz_aes256_
                                                                sz_ptr_t, sz_stream_t);
 
 /** Signature of the @c sz_aes256_gcm_encryptor_digest_best kernels. */
-typedef sz_status_t (*sz_kernel_aes256_gcm_encryptor_digest_t)(struct sz_aes256_gcm_encryptor_t const *, sz_u8_t *,
+typedef sz_status_t (*sz_kernel_aes256_gcm_encryptor_digest_t)(struct sz_aes256_gcm_encryptor_t *, sz_u8_t *,
                                                                sz_stream_t);
 
 /** Signature of the @c sz_aes256_gcm_decryptor_init_best kernels. */

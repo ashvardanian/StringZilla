@@ -412,7 +412,9 @@ impl Aes256GcmEncryptor {
 
     /// Absorbs associated data, which is authenticated but not encrypted.
     /// All of it must be absorbed before the first chunk of the message.
-    pub fn associate(&mut self, associated: &[u8]) -> &mut Self {
+    ///
+    /// Returns [`Status::UnexpectedDimensions`], absorbing nothing, once the message has begun.
+    pub fn associate(&mut self, associated: &[u8]) -> Result<&mut Self, Status> {
         unsafe {
             sz_aes256_gcm_encryptor_associate_best(
                 self as *mut _ as *mut c_void,
@@ -422,8 +424,8 @@ impl Aes256GcmEncryptor {
                 core::ptr::null_mut(),
             )
         }
-        .infallible();
-        self
+        .check()?;
+        Ok(self)
     }
 
     /// Encrypts one chunk into `output` and folds its ciphertext into the running tag.
@@ -469,12 +471,15 @@ impl Aes256GcmEncryptor {
         Ok(self)
     }
 
-    /// Returns the tag over everything encrypted so far, leaving the encryptor ready for more.
-    pub fn digest(&self) -> [u8; AES256_TAG_LENGTH] {
+    /// Ends the message and returns its tag.
+    ///
+    /// Takes the encryptor by value, as the tags of a message and of its continuation together
+    /// reveal the hash subkey, with which anyone can forge messages under the same key.
+    pub fn digest(mut self) -> [u8; AES256_TAG_LENGTH] {
         let mut tag = [0u8; AES256_TAG_LENGTH];
         unsafe {
             sz_aes256_gcm_encryptor_digest_best(
-                self as *const _ as *const c_void,
+                &mut self as *mut _ as *mut c_void,
                 tag.as_mut_ptr(),
                 Capabilities::CPUS.bits(),
                 core::ptr::null_mut(),
@@ -505,7 +510,9 @@ impl Aes256GcmDecryptor {
 
     /// Absorbs associated data, which is authenticated but not encrypted.
     /// All of it must be absorbed before the first chunk of the message.
-    pub fn associate(&mut self, associated: &[u8]) -> &mut Self {
+    ///
+    /// Returns [`Status::UnexpectedDimensions`], absorbing nothing, once the message has begun.
+    pub fn associate(&mut self, associated: &[u8]) -> Result<&mut Self, Status> {
         unsafe {
             sz_aes256_gcm_decryptor_associate_best(
                 self as *mut _ as *mut c_void,
@@ -515,8 +522,8 @@ impl Aes256GcmDecryptor {
                 core::ptr::null_mut(),
             )
         }
-        .infallible();
-        self
+        .check()?;
+        Ok(self)
     }
 
     /// Decrypts one chunk into `output` and folds its ciphertext into the running tag.
@@ -816,7 +823,7 @@ mod tests {
         for chunk in [1usize, 7, 15, 16, 17, 64] {
             let mut streamed = vec![0u8; plaintext.len()];
             let mut encryptor = sz::Aes256GcmEncryptor::new(&key, &nonce);
-            encryptor.associate(associated);
+            encryptor.associate(associated).unwrap();
             for offset in (0..plaintext.len()).step_by(chunk) {
                 let taken = chunk.min(plaintext.len() - offset);
                 encryptor
@@ -828,7 +835,7 @@ mod tests {
 
             let mut recovered = vec![0u8; plaintext.len()];
             let mut decryptor = sz::Aes256GcmDecryptor::new(&key, &nonce);
-            decryptor.associate(associated);
+            decryptor.associate(associated).unwrap();
             for offset in (0..plaintext.len()).step_by(chunk) {
                 let taken = chunk.min(plaintext.len() - offset);
                 decryptor
@@ -846,10 +853,18 @@ mod tests {
         forged_tag[15] ^= 0x80;
         let mut recovered = vec![0u8; plaintext.len()];
         let mut decryptor = sz::Aes256GcmDecryptor::new(&key, &nonce);
-        decryptor.associate(associated);
+        decryptor.associate(associated).unwrap();
         decryptor.decrypt_unverified_into(&whole, &mut recovered).unwrap();
         assert_eq!(decryptor.verify(&forged_tag), Err(sz::Status::AuthenticationFailed));
         assert_eq!(recovered, plaintext);
+
+        // Associated data arriving after the message has begun is refused and absorbs nothing.
+        let mut encryptor = sz::Aes256GcmEncryptor::new(&key, &nonce);
+        encryptor.associate(associated).unwrap().encrypt_into(&plaintext, &mut recovered).unwrap();
+        assert_eq!(encryptor.associate(b"late").err(), Some(sz::Status::UnexpectedDimensions));
+        assert_eq!(decryptor.associate(b"late").err(), Some(sz::Status::UnexpectedDimensions));
+        assert_eq!(encryptor.digest(), whole_tag);
+        assert_eq!(decryptor.verify(&whole_tag), Ok(()));
 
         // One nonce seals 2³⁶ − 32 bytes over all its chunks, reached here by presetting the total.
         let mut encryptor = sz::Aes256GcmEncryptor::new(&key, &nonce);
@@ -904,8 +919,8 @@ mod tests {
         // paths must reach the tag the one-shot call made, and the header may arrive in any pieces.
         let mut opened = vec![0u8; plaintext.len()];
         let mut decryptor = sz::Aes256GcmDecryptor::new(&key, &nonce);
-        decryptor.associate(&associated[..17]);
-        decryptor.associate(&associated[17..]);
+        decryptor.associate(&associated[..17]).unwrap();
+        decryptor.associate(&associated[17..]).unwrap();
         for offset in (0..ciphertext.len()).step_by(23) {
             let taken = 23.min(ciphertext.len() - offset);
             decryptor
@@ -919,7 +934,7 @@ mod tests {
         // could hide in, so it must agree byte for byte with the separate-buffer opening.
         let mut opened_in_place = ciphertext.clone();
         let mut decryptor = sz::Aes256GcmDecryptor::new(&key, &nonce);
-        decryptor.associate(associated);
+        decryptor.associate(associated).unwrap();
         for chunk in opened_in_place.chunks_mut(23) {
             decryptor.decrypt_unverified_in_place(chunk).unwrap();
         }
@@ -938,7 +953,7 @@ mod tests {
         wrong_nonce[0] ^= 0x01;
         let mut mismatched = ciphertext.clone();
         let mut decryptor = sz::Aes256GcmDecryptor::new(&key, &wrong_nonce);
-        decryptor.associate(associated);
+        decryptor.associate(associated).unwrap();
         decryptor.decrypt_unverified_in_place(&mut mismatched).unwrap();
         assert_eq!(decryptor.verify(&tag), Err(sz::Status::AuthenticationFailed));
         assert_ne!(mismatched, plaintext);

@@ -3204,12 +3204,34 @@ inline void check_gcm_equivalence_(split_mix_generator_t &generator, gcm_backend
             fail_backend_(candidate.name, "chunked opening in place refused a genuine tag");
     }
 
-    // One nonce seals 2³⁶ − 32 bytes over all its chunks, reached here by presetting the total.
-    sz_u64_t const message_end = ((sz_u64_t)1 << 36) - 32;
+    // Associated data cannot follow the message, nor anything the tag. Two tags over one growing
+    // message would solve for the hash subkey, so the first one ends it.
     std::string const chunk(32, 'a');
     std::string kept(32, 'b');
     sz_aes256_gcm_encryptor_t encryptor;
     sz_aes256_gcm_decryptor_t decryptor;
+    sz_u8_t first_tag[16], second_tag[16];
+    expect_equal(candidate.sealer_init(&encryptor, &candidate_key, nonce, nullptr), sz_success_k);
+    expect_equal(candidate.opener_init(&decryptor, &candidate_key, nonce, nullptr), sz_success_k);
+    expect_equal(candidate.sealer_associate(&encryptor, chunk.data(), 5, nullptr), sz_success_k);
+    expect_equal(candidate.opener_associate(&decryptor, chunk.data(), 5, nullptr), sz_success_k);
+    expect_equal(candidate.sealer_update(&encryptor, chunk.data(), 21, &kept[0], nullptr), sz_success_k);
+    expect_equal(candidate.opener_update(&decryptor, kept.data(), 21, &kept[0], nullptr), sz_success_k);
+    expect_equal(candidate.sealer_associate(&encryptor, chunk.data(), 1, nullptr), sz_unexpected_dimensions_k);
+    expect_equal(candidate.opener_associate(&decryptor, chunk.data(), 1, nullptr), sz_unexpected_dimensions_k);
+    expect_equal(candidate.sealer_digest(&encryptor, first_tag, nullptr), sz_success_k);
+    expect_equal(candidate.sealer_update(&encryptor, chunk.data(), 1, &kept[0], nullptr), sz_overflow_risk_k);
+    expect_equal(candidate.sealer_digest(&encryptor, second_tag, nullptr), sz_overflow_risk_k);
+    expect_equal(candidate.opener_verify(&decryptor, first_tag, nullptr), sz_success_k);
+
+    // The tag also ends a message of associated data alone.
+    expect_equal(candidate.sealer_init(&encryptor, &candidate_key, nonce, nullptr), sz_success_k);
+    expect_equal(candidate.sealer_associate(&encryptor, chunk.data(), 5, nullptr), sz_success_k);
+    expect_equal(candidate.sealer_digest(&encryptor, first_tag, nullptr), sz_success_k);
+    expect_equal(candidate.sealer_associate(&encryptor, chunk.data(), 1, nullptr), sz_unexpected_dimensions_k);
+
+    // One nonce seals 2³⁶ − 32 bytes over all its chunks, reached here by presetting the total.
+    sz_u64_t const message_end = ((sz_u64_t)1 << 36) - 32;
     expect_equal(candidate.sealer_init(&encryptor, &candidate_key, nonce, nullptr), sz_success_k);
     expect_equal(candidate.opener_init(&decryptor, &candidate_key, nonce, nullptr), sz_success_k);
     encryptor.state.text_length = decryptor.state.text_length = message_end - 32;
