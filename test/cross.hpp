@@ -2838,6 +2838,19 @@ inline constexpr known_ctr_t known_ctr_vectors_[] = {
      "f443e3ca4d62b59aca84e990cacaf5c5"                                  //
      "2b0930daa23de94ce87017ba2d84988d"                                  //
      "dfc9c58db67aada613c2dd08457941a6"},
+    // From 2 blocks before the index runs out, as `openssl enc -aes-256-ctr` encrypts the same text
+    // from the initial counter f0f1f2f3f4f5f6f7f8fffffffffffffe. The carry crosses 3 nonce bytes.
+    {"603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4", //
+     "f0f1f2f3f4f5f6f7f8ffffff",                                         //
+     (sz_u64_t)0xFFFFFFFEull * STRINGZILLA_AES_BLOCK_LENGTH,             //
+     "6bc1bee22e409f96e93d7e117393172a"                                  //
+     "ae2d8a571e03ac9c9eb76fac45af8e51"                                  //
+     "30c81c46a35ce411e5fbc1191a0a52ef"                                  //
+     "f69f2445df4f9b17ad2b417be66c3710",                                 //
+     "9e74839035a9d5c15ea8caa6f2c2ec39"                                  //
+     "5bd23b31580663ecefb824eeb04a0e51"                                  //
+     "180d82a62b63ba189fec632054242cb4"                                  //
+     "47b2fd764e4bc3119fb425eff36fd008"},
 };
 
 /** One counter-mode backend, named so a failing check can say which one disagreed. */
@@ -3015,6 +3028,18 @@ inline void check_ctr_equivalence_(split_mix_generator_t &generator, ctr_backend
         if (std::memcmp(aliased.data(), whole_out.data() + offset, span - offset) != 0)
             fail_backend_(candidate.name, "counter mode in place differs from out-of-place");
     }
+
+    // Past 2³⁶ bytes the stream goes on under the next nonce, wherever in the text that falls.
+    sz_u64_t const nonce_end = (sz_u64_t)1 << 36;
+    for (std::size_t kept = 0; kept <= span; kept += 1 + kept / 8) {
+        sz_u64_t const offset = nonce_end * 259 - kept;
+        expect_equal(reference.xor_bytes(&reference_key, nonce, offset, whole.data(), span, &whole_out[0], nullptr),
+                     sz_success_k);
+        sliced = whole;
+        expect_equal(candidate.xor_bytes(&candidate_key, nonce, offset, sliced.data(), span, &sliced[0], nullptr),
+                     sz_success_k);
+        if (sliced != whole_out) fail_backend_(candidate.name, "carrying into the nonce disagreed with serial");
+    }
 }
 
 /**
@@ -3178,6 +3203,39 @@ inline void check_gcm_equivalence_(split_mix_generator_t &generator, gcm_backend
         if (candidate.opener_verify(&aliasing_decryptor, reference_tag, nullptr) != sz_success_k)
             fail_backend_(candidate.name, "chunked opening in place refused a genuine tag");
     }
+
+    // One nonce seals 2³⁶ − 32 bytes over all its chunks, reached here by presetting the total.
+    sz_u64_t const message_end = ((sz_u64_t)1 << 36) - 32;
+    std::string const chunk(32, 'a');
+    std::string kept(32, 'b');
+    sz_aes256_gcm_encryptor_t encryptor;
+    sz_aes256_gcm_decryptor_t decryptor;
+    expect_equal(candidate.sealer_init(&encryptor, &candidate_key, nonce, nullptr), sz_success_k);
+    expect_equal(candidate.opener_init(&decryptor, &candidate_key, nonce, nullptr), sz_success_k);
+    encryptor.state.text_length = decryptor.state.text_length = message_end - 32;
+    expect_equal(candidate.sealer_update(&encryptor, chunk.data(), 32, &kept[0], nullptr), sz_success_k);
+    expect_equal(candidate.opener_update(&decryptor, chunk.data(), 32, &kept[0], nullptr), sz_success_k);
+    std::string const served = kept;
+    sz_aes256_gcm_encryptor_t const full_encryptor = encryptor;
+    sz_aes256_gcm_decryptor_t const full_decryptor = decryptor;
+    expect_equal(candidate.sealer_update(&encryptor, chunk.data(), 1, &kept[0], nullptr), sz_overflow_risk_k);
+    expect_equal(candidate.opener_update(&decryptor, chunk.data(), 1, &kept[0], nullptr), sz_overflow_risk_k);
+    if (std::memcmp(&encryptor, &full_encryptor, sizeof(encryptor)) != 0 ||
+        std::memcmp(&decryptor, &full_decryptor, sizeof(decryptor)) != 0)
+        fail_backend_(candidate.name, "a refused chunk past the message limit changed its state");
+
+    // A refused one-shot call touches no bytes, so a short buffer can claim an excessive length.
+    if constexpr (sizeof(sz_size_t) == 8) {
+        sz_u8_t tag[16] = {0};
+        sz_size_t const excessive = (sz_size_t)(message_end + 1);
+        expect_equal(
+            candidate.encrypt(&candidate_key, nonce, nullptr, 0, chunk.data(), excessive, &kept[0], tag, nullptr),
+            sz_overflow_risk_k);
+        expect_equal(
+            candidate.decrypt(&candidate_key, nonce, nullptr, 0, chunk.data(), excessive, &kept[0], tag, nullptr),
+            sz_overflow_risk_k);
+    }
+    if (kept != served) fail_backend_(candidate.name, "a refused call past the message limit wrote its target");
 }
 
 /**
@@ -5499,8 +5557,7 @@ inline void check_regex_unit_(regex_tier_t const &tier, regex_rewriting_t const 
         sz_strings_view_t const pattern_strings = strings_over_(patterns, pattern_views);
         sz_strings_view_t const haystack_strings = strings_over_(haystacks, haystack_views);
         sz_regex_engine_t engine;
-        expect_equal(tier.init(&engine, &pattern_strings, sz_cased_k, nullptr, &heap.allocator, nullptr),
-                     sz_success_k);
+        expect_equal(tier.init(&engine, &pattern_strings, sz_cased_k, nullptr, &heap.allocator, nullptr), sz_success_k);
         sz_size_t count = 0;
         expect_equal(tier.counts(&engine, &haystack_strings, &count, sizeof(count), &count),
                      sz_device_memory_mismatch_k);

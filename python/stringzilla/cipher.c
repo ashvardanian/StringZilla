@@ -776,6 +776,7 @@ static char const doc_Aes256CtrKey_xor[] =                                      
     "Args:\n"                                                                                             //
     "  text (str | bytes): The bytes to transform.\n"                                                     //
     "  nonce (str | bytes): Exactly 12 nonce bytes, never repeated under one secret.\n"                   //
+    "    Every 2**36 bytes of a stream use up one more nonce, counting up from this one.\n"               //
     "  offset (int, optional): Absolute byte position of `text` in the stream. Defaults to 0.\n"          //
     "  capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.\n" //
     "Returns:\n"                                                                                          //
@@ -825,6 +826,7 @@ static char const doc_Aes256GcmKey_encrypt[] =                                  
     "  tuple: The ciphertext, as long as `text`, and the 16-byte tag.\n"                                  //
     "Raises:\n"                                                                                           //
     "  ValueError: If the nonce is not exactly 12 bytes long.\n"                                          //
+    "  OverflowError: If the message passes 2**36 - 32 bytes.\n"                                          //
     "\n"                                                                                                  //
     "Example:\n"                                                                                          //
     "  >>> ciphertext, tag = sz.Aes256GcmKey(bytes(32)).encrypt(b'hi', bytes(12), b'header')\n"           //
@@ -846,6 +848,7 @@ static char const doc_Aes256GcmKey_decrypt[] =                                  
     "  bytes: The plaintext, as long as `text`.\n"                                                        //
     "Raises:\n"                                                                                           //
     "  AuthenticationError: If the tag does not match, in which case nothing is returned.\n"              //
+    "  OverflowError: If the message passes 2**36 - 32 bytes.\n"                                          //
     "\n"                                                                                                  //
     "Example:\n"                                                                                          //
     "  >>> key, nonce = sz.Aes256GcmKey(bytes(32)), bytes(12)\n"                                          //
@@ -902,6 +905,8 @@ static char const doc_Aes256GcmEncryptor_encrypt[] =                            
     "  capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.\n" //
     "Returns:\n"                                                                                          //
     "  bytes: The ciphertext chunk, as long as `data`.\n"                                                 //
+    "Raises:\n"                                                                                           //
+    "  OverflowError: If the message passes 2**36 - 32 bytes.\n"                                          //
     "Example:\n"                                                                                          //
     "  >>> sealed = sz.Aes256GcmEncryptor(sz.Aes256GcmKey(bytes(32)), bytes(12))\n"                       //
     "  >>> len(sealed.encrypt(b'chunk'))\n"                                                               //
@@ -971,6 +976,8 @@ static char const doc_Aes256GcmDecryptor_decrypt_unverified[] =                 
     "  capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.\n" //
     "Returns:\n"                                                                                          //
     "  bytes: The unverified plaintext chunk, as long as `data`.\n"                                       //
+    "Raises:\n"                                                                                           //
+    "  OverflowError: If the message passes 2**36 - 32 bytes.\n"                                          //
     "Example:\n"                                                                                          //
     "  >>> key, nonce = sz.Aes256GcmKey(bytes(32)), bytes(12)\n"                                          //
     "  >>> ciphertext, tag = key.encrypt(b'hello', nonce)\n"                                              //

@@ -70,6 +70,18 @@ COUNTER_VECTOR_CIPHERTEXT = bytes.fromhex(
     "dfc9c58db67aada613c2dd08457941a6"
 )
 
+CARRY_VECTOR_NONCE = bytes.fromhex("f0f1f2f3f4f5f6f7f8ffffff")
+"""The same secret and plaintext from 2 blocks before the index runs out, as `openssl enc -aes-256-ctr`
+encrypts them from the initial counter `f0f1f2f3f4f5f6f7f8fffffffffffffe`. The carry crosses 3 bytes of
+the nonce."""
+CARRY_VECTOR_OFFSET = 0xFFFFFFFE * 16
+CARRY_VECTOR_CIPHERTEXT = bytes.fromhex(
+    "9e74839035a9d5c15ea8caa6f2c2ec39"
+    "5bd23b31580663ecefb824eeb04a0e51"
+    "180d82a62b63ba189fec632054242cb4"
+    "47b2fd764e4bc3119fb425eff36fd008"
+)
+
 AUTHENTICATED_VECTORS = [
     # Empty message, empty associated data
     (
@@ -166,6 +178,7 @@ def test_ctr_known_answer():
     ciphertext = key.xor(COUNTER_VECTOR_PLAINTEXT, COUNTER_VECTOR_NONCE, offset=offset)
     assert ciphertext == COUNTER_VECTOR_CIPHERTEXT
     assert key.xor(ciphertext, COUNTER_VECTOR_NONCE, offset=offset) == COUNTER_VECTOR_PLAINTEXT
+    assert key.xor(COUNTER_VECTOR_PLAINTEXT, CARRY_VECTOR_NONCE, offset=CARRY_VECTOR_OFFSET) == CARRY_VECTOR_CIPHERTEXT
 
 
 def test_ctr_every_length_and_offset(rng: Random):
@@ -189,6 +202,13 @@ def test_ctr_every_length_and_offset(rng: Random):
     # Decrypting a slice of the ciphertext must return that slice of the plaintext.
     for offset in offsets:
         assert key.xor(whole[offset:], COUNTER_NONCE, offset=offset) == body[offset:]
+
+    # Past 2³⁶ bytes the stream goes on under the next nonce.
+    nonce_end = 1 << 36
+    next_nonce = (int.from_bytes(COUNTER_NONCE, "big") + 1).to_bytes(NONCE_LENGTH, "big")
+    for kept in (0, 1, 16, 24, len(body)):
+        expected = key.xor(body[:kept], COUNTER_NONCE, offset=nonce_end - kept) + key.xor(body[kept:], next_nonce)
+        assert key.xor(body, COUNTER_NONCE, offset=nonce_end - kept) == expected
 
 
 def test_ctr_every_length_round_trips(rng: Random):
