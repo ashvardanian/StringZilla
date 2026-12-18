@@ -966,13 +966,15 @@ STRINGZILLA_API sz_status_t sz_hash_strings_serial(sz_strings_view_t const *stri
                                                    sz_size_t count, sz_u64_t seed, sz_u64_t *hashes,
                                                    sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
-    // Views arrive 64 at a time, as an accessor costs one indirect call per batch.
-    sz_string_view_t views[64];
+    // Views arrive a block at a time, as an accessor costs one indirect call per batch.
+    sz_string_view_t views[sz_strings_block_views_k];
     for (sz_size_t row = 0; row != count; ++row) {
-        if (row % 64 == 0 && order)
-            sz_strings_get_(strings, order + row, sz_min_of_two(count - row, (sz_size_t)64), views);
-        if (row % 64 == 0 && !order) sz_strings_get_block_(strings, row, views);
-        hashes[row] = sz_hash_serial_(views[row % 64].start, views[row % 64].length, seed);
+        if (row % sz_strings_block_views_k == 0 && order)
+            sz_strings_get_(strings, order + row, sz_min_of_two(count - row, (sz_size_t)sz_strings_block_views_k),
+                            views);
+        if (row % sz_strings_block_views_k == 0 && !order) sz_strings_get_block_(strings, row, views);
+        hashes[row] = sz_hash_serial_(views[row % sz_strings_block_views_k].start,
+                                      views[row % sz_strings_block_views_k].length, seed);
     }
     return sz_success_k;
 }
@@ -1048,8 +1050,8 @@ STRINGZILLA_API sz_status_t sz_sha256_multistate_digest_serial(sz_sha256_state_t
 STRINGZILLA_API sz_status_t sz_sha256_multistate_update_serial(sz_sha256_state_t *states,
                                                                sz_strings_view_t const *texts, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
-    sz_string_view_t views[64];
-    for (sz_size_t block_start = 0; block_start < texts->count; block_start += 64) {
+    sz_string_view_t views[sz_strings_block_views_k];
+    for (sz_size_t block_start = 0; block_start < texts->count; block_start += sz_strings_block_views_k) {
         sz_size_t const block_count = sz_strings_get_block_(texts, block_start, views);
         for (sz_size_t position = 0; position != block_count; ++position)
             sz_sha256_state_update_serial_(&states[block_start + position], views[position].start,

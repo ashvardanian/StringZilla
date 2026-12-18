@@ -2025,8 +2025,13 @@ sz_align_(64) static sz_u8_t const sz_popcount4_lut_[16] = {0, 1, 1, 2, 1, 2, 2,
 
 #pragma region String Collections API
 
+/** The views kernels read per accessor call, as @c sz_strings_get_block_ does, and so the length of
+ *  every block buffer. */
+enum { sz_strings_block_views_k = 64 };
+
 /** Signature of the @c sz_strings_view_t accessor, writing the view of every string <tt>indices[i]</tt>.
- *  Kernels call it once per block of up to 64 indices, and it must accept any @c count. */
+ *  Kernels call it once per block of up to @c sz_strings_block_views_k indices, and it must
+ *  accept any @c count. */
 typedef void (*sz_strings_get_t)(void const *handle, sz_size_t const *indices, sz_size_t count,
                                  sz_string_view_t *views);
 
@@ -4264,11 +4269,12 @@ STRINGZILLA_INLINE void sz_strings_get_(sz_strings_view_t const *strings, sz_siz
     }
 }
 
-/** Writes the views of up to 64 strings of @p strings from @p start on, returning how many. */
+/** Writes the views of up to @c sz_strings_block_views_k strings of @p strings from @p start on,
+ *  returning how many. */
 STRINGZILLA_INLINE sz_size_t sz_strings_get_block_(sz_strings_view_t const *strings, sz_size_t start,
                                                    sz_string_view_t *views) {
-    sz_size_t const count = sz_min_of_two(strings->count - start, (sz_size_t)64);
-    sz_size_t indices[64];
+    sz_size_t const count = sz_min_of_two(strings->count - start, (sz_size_t)sz_strings_block_views_k);
+    sz_size_t indices[sz_strings_block_views_k];
     for (sz_size_t position = 0; position != count; ++position) indices[position] = start + position;
     sz_strings_get_(strings, indices, count, views);
     return count;
@@ -4301,8 +4307,8 @@ STRINGZILLA_INLINE sz_size_t const *sz_keys_order_(sz_size_t *scratch, sz_size_t
 
 /** The indices of @p strings ascending by length, stably, in the @b [3 × count] @p scratch. */
 STRINGZILLA_INLINE sz_size_t const *sz_strings_order_by_length_(sz_strings_view_t const *strings, sz_size_t *scratch) {
-    sz_string_view_t views[64];
-    for (sz_size_t block_start = 0; block_start < strings->count; block_start += 64) {
+    sz_string_view_t views[sz_strings_block_views_k];
+    for (sz_size_t block_start = 0; block_start < strings->count; block_start += sz_strings_block_views_k) {
         sz_size_t const block_count = sz_strings_get_block_(strings, block_start, views);
         for (sz_size_t position = 0; position != block_count; ++position)
             scratch[block_start + position] = views[position].length;
@@ -4421,9 +4427,9 @@ STRINGZILLA_INLINE void sz_strings_slice(sz_strings_view_t const *strings, sz_si
         else slice->data.u64_tape.offsets += start;
         return;
     }
-    sz_size_t indices[64];
-    for (sz_size_t block_start = 0; block_start < count; block_start += 64) {
-        sz_size_t const block_count = sz_min_of_two(count - block_start, (sz_size_t)64);
+    sz_size_t indices[sz_strings_block_views_k];
+    for (sz_size_t block_start = 0; block_start < count; block_start += sz_strings_block_views_k) {
+        sz_size_t const block_count = sz_min_of_two(count - block_start, (sz_size_t)sz_strings_block_views_k);
         for (sz_size_t position = 0; position != block_count; ++position)
             indices[position] = (sz_size_t)((sz_ssize_t)start + (sz_ssize_t)(block_start + position) * step);
         sz_strings_get_(strings, indices, block_count, views + block_start);
@@ -4439,9 +4445,9 @@ STRINGZILLA_INLINE void sz_strings_permute(sz_strings_view_t const *strings, sz_
 
 STRINGZILLA_INLINE void sz_strings_from_matches(sz_strings_view_t const *haystacks, sz_match_t const *matches,
                                                 sz_size_t count, sz_string_view_t *views, sz_strings_view_t *strings) {
-    sz_size_t indices[64];
-    for (sz_size_t block_start = 0; block_start < count; block_start += 64) {
-        sz_size_t const block_count = sz_min_of_two(count - block_start, (sz_size_t)64);
+    sz_size_t indices[sz_strings_block_views_k];
+    for (sz_size_t block_start = 0; block_start < count; block_start += sz_strings_block_views_k) {
+        sz_size_t const block_count = sz_min_of_two(count - block_start, (sz_size_t)sz_strings_block_views_k);
         for (sz_size_t position = 0; position != block_count; ++position)
             indices[position] = matches[block_start + position].haystack_index;
         sz_strings_get_(haystacks, indices, block_count, views + block_start);

@@ -435,11 +435,9 @@ enum {
         sz_levenshtein_gpu_warp_lanes_k,
 };
 
-/** Query words from which the warped rung is launched rather than the threaded one. Swept on XLSum
- *  lines, the two cross between eight words and sixteen: at sixteen the warp leads by 1.5x in
- *  corpus order and 1.8x sorted by length, at eight it trails. The crossing moves with the longest
- *  candidate, not with the query, since a thread rung's warp costs the longest of its thirty-two
- *  candidates while a warped candidate costs its own. */
+/** Query words from which the warped rung is launched rather than the threaded one, since a
+ *  threaded warp costs the longest of its thirty-two candidates while a warped candidate costs its
+ *  own, so the two cross with the longest candidate rather than with the query. */
 enum { sz_levenshtein_gpu_warp_words_min_k = 16 };
 
 /** Rows one launch's query axis spans, past which a rung is cut into several launches of the
@@ -646,8 +644,8 @@ STRINGZILLA_CONSTEXPR sz_size_t sz_levenshtein_engine_words_max_(sz_levenshtein_
 STRINGZILLA_INLINE void sz_levenshtein_engine_empty_(sz_strings_view_t const *candidates,
                                                      sz_size_t const *symbol_counts, sz_size_t bound,
                                                      sz_size_t *distances) {
-    sz_string_view_t views[64];
-    for (sz_size_t block_start = 0; block_start < candidates->count; block_start += 64) {
+    sz_string_view_t views[sz_strings_block_views_k];
+    for (sz_size_t block_start = 0; block_start < candidates->count; block_start += sz_strings_block_views_k) {
         sz_size_t const block_count = sz_strings_get_block_(candidates, block_start, views);
         for (sz_size_t position = 0; position != block_count; ++position) {
             sz_size_t const candidate = block_start + position;
@@ -705,8 +703,8 @@ typedef sz_cptr_t (*sz_levenshtein_decode_t_)(sz_cptr_t text, sz_size_t length, 
  *  tape over their runes and their rune counts, then a rune per byte of @p candidates at most. */
 STRINGZILLA_INLINE sz_size_t sz_levenshtein_engine_decoded_bytes_(sz_strings_view_t const *candidates) {
     sz_size_t bytes = 0;
-    sz_string_view_t views[64];
-    for (sz_size_t block_start = 0; block_start < candidates->count; block_start += 64) {
+    sz_string_view_t views[sz_strings_block_views_k];
+    for (sz_size_t block_start = 0; block_start < candidates->count; block_start += sz_strings_block_views_k) {
         sz_size_t const block_count = sz_strings_get_block_(candidates, block_start, views);
         for (sz_size_t position = 0; position != block_count; ++position) bytes += views[position].length;
     }
@@ -724,8 +722,8 @@ STRINGZILLA_INLINE sz_size_t const *sz_levenshtein_engine_decode_(sz_strings_vie
     sz_size_t *const rune_counts = (sz_size_t *)(offsets + count + 1);
     sz_rune_t *const runes = (sz_rune_t *)(rune_counts + count);
     sz_size_t written = 0;
-    sz_string_view_t views[64];
-    for (sz_size_t block_start = 0; block_start < count; block_start += 64) {
+    sz_string_view_t views[sz_strings_block_views_k];
+    for (sz_size_t block_start = 0; block_start < count; block_start += sz_strings_block_views_k) {
         sz_size_t const block_count = sz_strings_get_block_(candidates, block_start, views);
         for (sz_size_t position = 0; position != block_count; ++position) {
             sz_size_t runes_count = 0;
@@ -826,10 +824,10 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_measure_(sz_strings_view_t 
                                                               sz_allocator_t const *allocator, sz_stream_t stream,
                                                               sz_levenshtein_engine_shape_t *shapes) {
     if (queries->count == 0) return sz_success_k;
-    sz_string_view_t views[64];
+    sz_string_view_t views[sz_strings_block_views_k];
     if (symbol == sz_levenshtein_bytes_k) {
         sz_u8_t seen[sz_levenshtein_byte_classes_k];
-        for (sz_size_t block_start = 0; block_start < queries->count; block_start += 64) {
+        for (sz_size_t block_start = 0; block_start < queries->count; block_start += sz_strings_block_views_k) {
             sz_size_t const block_count = sz_strings_get_block_(queries, block_start, views);
             for (sz_size_t position = 0; position != block_count; ++position) {
                 sz_levenshtein_engine_shape_t *const shape = shapes + block_start + position;
@@ -846,7 +844,7 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_measure_(sz_strings_view_t 
     }
     // Runes never outnumber bytes, so the longest text bounds the page table every measurement reuses.
     sz_size_t longest = 0;
-    for (sz_size_t block_start = 0; block_start < queries->count; block_start += 64) {
+    for (sz_size_t block_start = 0; block_start < queries->count; block_start += sz_strings_block_views_k) {
         sz_size_t const block_count = sz_strings_get_block_(queries, block_start, views);
         for (sz_size_t position = 0; position != block_count; ++position) {
             sz_size_t const length = views[position].length;
@@ -859,7 +857,7 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_measure_(sz_strings_view_t 
     sz_u16_t *const page_rows = (sz_u16_t *)allocator->allocate(pages_bytes, allocator->handle, stream);
     if (!page_rows) return sz_bad_alloc_k;
     sz_u32_t *const class_rows = (sz_u32_t *)(page_rows + sz_levenshtein_utf8_pages_k);
-    for (sz_size_t block_start = 0; block_start < queries->count; block_start += 64) {
+    for (sz_size_t block_start = 0; block_start < queries->count; block_start += sz_strings_block_views_k) {
         sz_size_t const block_count = sz_strings_get_block_(queries, block_start, views);
         for (sz_size_t position = 0; position != block_count; ++position) {
             sz_levenshtein_engine_shape_t *const shape = shapes + block_start + position;
@@ -960,8 +958,8 @@ STRINGZILLA_INLINE void sz_levenshtein_engine_bind_(sz_levenshtein_engine_t *eng
  *  @ref sz_levenshtein_engine_bind_ addressed. */
 STRINGZILLA_INLINE void sz_levenshtein_engine_fill_(sz_levenshtein_engine_t *engine, sz_strings_view_t const *queries) {
     sz_u64_t *const masks = (sz_u64_t *)engine->masks;
-    sz_string_view_t views[64];
-    for (sz_size_t block_start = 0; block_start < engine->count; block_start += 64) {
+    sz_string_view_t views[sz_strings_block_views_k];
+    for (sz_size_t block_start = 0; block_start < engine->count; block_start += sz_strings_block_views_k) {
         sz_size_t const block_count = sz_strings_get_block_(queries, block_start, views);
         for (sz_size_t position = 0; position != block_count; ++position) {
             sz_size_t const index = block_start + position;

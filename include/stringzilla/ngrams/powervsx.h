@@ -257,11 +257,11 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_powervsx(sz_ngrams_engine_t *e
     sz_u32_t *residues;
     sz_status_t const grown = sz_ngrams_engine_query_scratch_(engine, stream, &prefixes, &residues);
     if (grown != sz_success_k) return grown;
-    sz_string_view_t views[64];
+    sz_string_view_t views[sz_strings_block_views_k];
     for (sz_size_t index = 0; index != engine->count; ++index) {
-        if (index % 64 == 0) sz_strings_get_block_(queries, index, views);
-        sz_ngrams_residues_powervsx(views[index % 64].start, engine->lengths[index], engine->widths,
-                                    engine->widths_count, prefixes, residues);
+        if (index % sz_strings_block_views_k == 0) sz_strings_get_block_(queries, index, views);
+        sz_ngrams_residues_powervsx(views[index % sz_strings_block_views_k].start, engine->lengths[index],
+                                    engine->widths, engine->widths_count, prefixes, residues);
         sz_ngrams_engine_fill_row_(engine, index, residues);
     }
     engine->capability = sz_cap_powervsx_k;
@@ -410,8 +410,8 @@ STRINGZILLA_API sz_status_t sz_ngrams_sketches_powervsx(sz_ngrams_engine_t *engi
     sz_u32_t *ranks;
     sz_status_t const prepared = sz_ngrams_sketches_scratch_(engine, slots, sketches_stride, &ranks);
     if (prepared != sz_success_k) return prepared;
-    sz_string_view_t views[64];
-    for (sz_size_t block_start = 0; block_start < texts->count; block_start += 64) {
+    sz_string_view_t views[sz_strings_block_views_k];
+    for (sz_size_t block_start = 0; block_start < texts->count; block_start += sz_strings_block_views_k) {
         sz_size_t const block_count = sz_strings_get_block_(texts, block_start, views);
         for (sz_size_t position = 0; position != block_count; ++position)
             sz_unused_(sz_ngrams_sketch_powervsx(views[position].start, views[position].length, engine->widths,

@@ -364,15 +364,18 @@ enum { levenshtein_device_sweep_queries_k = 3 };
 /**
  *  @brief Every query length the sweeps walk, either side of each boundary a rung is cut at.
  *
- *  The narrow rungs share one register between candidates, four ways through eight symbols and two
- *  ways through sixteen, so the symbols either side of 8 and 16. The threaded rung cuts at every
- *  word through its sixteenth, where the warped rung takes over, so the bytes either side of 64,
- *  128 and 1024. The warped rung hands its lanes one more word each at every thirty-second word
- *  past that, so the bytes either side of every multiple of 2048 up to the ceiling itself.
+ *  An empty query takes no rung, its distance being each candidate's length. The narrow rungs share
+ *  one register between candidates, four ways through eight symbols and two ways through sixteen,
+ *  so the symbols either side of 8 and 16. The threaded rung cuts at every word through its
+ *  fifteenth, past which the warped rung takes over, so the bytes either side of 64, 128 and 960,
+ *  and of 1024, a word boundary inside the warped rung. The warped rung hands its lanes one more
+ *  word each at every thirty-second word past that, so the bytes either side of every multiple of
+ *  2048 up to the ceiling itself.
  */
 inline constexpr std::size_t levenshtein_device_query_symbols_k[] = {
-    1,    2,    4,    8,    9,    16,   17,   63,   64,    65,    127,   128,   129,   1023,  1024,  1025,  2047,  2048,
-    2049, 4095, 4096, 4097, 6144, 6145, 8192, 8193, 10240, 10241, 12288, 12289, 14336, 14337, 16383, 16384, 16385,
+    0,    1,    2,    4,     8,     9,     16,    17,    63,    64,    65,    127,   128,
+    129,  960,  961,  1023,  1024,  1025,  2047,  2048,  2049,  4095,  4096,  4097,  6144,
+    6145, 8192, 8193, 10240, 10241, 12288, 12289, 14336, 14337, 16383, 16384, 16385,
 };
 
 #pragma endregion Levenshtein Expectations
@@ -1686,7 +1689,7 @@ inline void check_bm25_against_serial_(auto const &backend, device_corpus_t &cor
                      sz_success_k);
         join_(backend.runtime, backend.runtime.stream);
         for (std::size_t index = 0; index != haystacks.size(); ++index)
-            expect_near(device_scores[index], serial_scores[index], 1e-5);
+            expect_near(device_scores[index], serial_scores[index], bm25_tolerance_k);
     }
     engines.reset();
     expect_equal(engines.heap.live_allocations, 0);

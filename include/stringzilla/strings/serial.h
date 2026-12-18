@@ -60,15 +60,16 @@ STRINGZILLA_INLINE sz_strings_walks_t sz_strings_walks_serial_(void) {
 
 #pragma region Tapes
 
-/** Writes the views of up to 64 output positions from @p start on, returning how many. */
+/** Writes the views of up to @c sz_strings_block_views_k output positions from @p start on,
+ *  returning how many. */
 STRINGZILLA_INLINE sz_size_t sz_strings_block_(sz_strings_view_t const *strings, sz_size_t const *order,
                                                sz_size_t count, sz_size_t start, sz_string_view_t *views) {
-    sz_size_t const block_count = sz_min_of_two(count - start, (sz_size_t)64);
+    sz_size_t const block_count = sz_min_of_two(count - start, (sz_size_t)sz_strings_block_views_k);
     if (order) {
         sz_strings_get_(strings, order + start, block_count, views);
         return block_count;
     }
-    sz_size_t indices[64];
+    sz_size_t indices[sz_strings_block_views_k];
     for (sz_size_t position = 0; position != block_count; ++position) indices[position] = start + position;
     sz_strings_get_(strings, indices, block_count, views);
     return block_count;
@@ -239,8 +240,8 @@ STRINGZILLA_INLINE sz_status_t sz_strings_gather_(sz_strings_view_t const *strin
     sz_bool_t const flat = (sz_bool_t)(!order && count && strings->layout != sz_strings_accessor_k);
     sz_size_t const base = flat ? sz_strings_view_offset_(strings, 0) : 0;
     sz_size_t payload = flat ? sz_strings_view_offset_(strings, count) - base : 0;
-    sz_string_view_t views[64];
-    for (sz_size_t start = 0; !flat && start < count; start += 64) {
+    sz_string_view_t views[sz_strings_block_views_k];
+    for (sz_size_t start = 0; !flat && start < count; start += sz_strings_block_views_k) {
         sz_size_t const block_count = sz_strings_block_(strings, order, count, start, views);
         for (sz_size_t position = 0; position != block_count; ++position) {
             if (views[position].length > STRINGZILLA_SIZE_MAX - payload) return sz_bad_alloc_k;
@@ -258,7 +259,7 @@ STRINGZILLA_INLINE sz_status_t sz_strings_gather_(sz_strings_view_t const *strin
     if (flat && payload && lut) walks->lookup_bytes(data, sz_strings_view_data_(strings) + base, payload, lut);
     else if (flat && payload) memcpy(data, sz_strings_view_data_(strings) + base, payload);
     sz_size_t offset = 0;
-    for (sz_size_t start = 0; !flat && start < count; start += 64) {
+    for (sz_size_t start = 0; !flat && start < count; start += sz_strings_block_views_k) {
         sz_size_t const block_count = sz_strings_block_(strings, order, count, start, views);
         for (sz_size_t position = 0; position != block_count; ++position) {
             sz_size_t const length = views[position].length;
@@ -728,9 +729,9 @@ STRINGZILLA_INLINE sz_status_t sz_strings_to_tape_with_(sz_strings_view_t const 
 STRINGZILLA_INLINE sz_status_t sz_strings_to_rows_with_(sz_strings_view_t const *strings, sz_size_t const *order,
                                                         sz_size_t count, sz_strings_rows_t const *rows,
                                                         sz_size_t *longest) {
-    sz_string_view_t views[64];
+    sz_string_view_t views[sz_strings_block_views_k];
     sz_size_t longest_length = 0;
-    for (sz_size_t start = 0; start < count; start += 64) {
+    for (sz_size_t start = 0; start < count; start += sz_strings_block_views_k) {
         sz_size_t const block_count = sz_strings_block_(strings, order, count, start, views);
         for (sz_size_t position = 0; position != block_count; ++position) {
             sz_ptr_t const row = rows->data + (start + position) * rows->stride;
@@ -810,9 +811,9 @@ STRINGZILLA_INLINE sz_status_t sz_strings_escape_with_(sz_strings_view_t const *
                                                        sz_size_t count, sz_escape_kind_t kind,
                                                        sz_allocator_t *allocator, sz_strings_span_t *tape,
                                                        sz_strings_walks_t const *walks) {
-    sz_string_view_t views[64];
+    sz_string_view_t views[sz_strings_block_views_k];
     sz_size_t payload = 0;
-    for (sz_size_t start = 0; start < count; start += 64) {
+    for (sz_size_t start = 0; start < count; start += sz_strings_block_views_k) {
         sz_size_t const block_count = sz_strings_block_(strings, order, count, start, views);
         for (sz_size_t position = 0; position != block_count; ++position) {
             sz_size_t const escaped = sz_strings_escape_one_(kind, views[position].start, views[position].length,
@@ -830,7 +831,7 @@ STRINGZILLA_INLINE sz_status_t sz_strings_escape_with_(sz_strings_view_t const *
     sz_ptr_t const data = sz_strings_payload_(&output);
     sz_size_t offset = 0;
     sz_strings_offset_set_(&output, 0, 0);
-    for (sz_size_t start = 0; start < count; start += 64) {
+    for (sz_size_t start = 0; start < count; start += sz_strings_block_views_k) {
         sz_size_t const block_count = sz_strings_block_(strings, order, count, start, views);
         for (sz_size_t position = 0; position != block_count; ++position) {
             sz_ptr_t const target = data ? data + offset : STRINGZILLA_NULL;
@@ -848,9 +849,9 @@ STRINGZILLA_INLINE sz_status_t sz_strings_unescape_with_(sz_strings_view_t const
                                                          sz_size_t count, sz_escape_kind_t kind,
                                                          sz_allocator_t *allocator, sz_strings_span_t *tape,
                                                          sz_size_t *malformed_index, sz_strings_walks_t const *walks) {
-    sz_string_view_t views[64];
+    sz_string_view_t views[sz_strings_block_views_k];
     sz_size_t payload = 0, valid = 0;
-    for (sz_size_t start = 0; valid == start && start < count; start += 64) {
+    for (sz_size_t start = 0; valid == start && start < count; start += sz_strings_block_views_k) {
         sz_size_t const block_count = sz_strings_block_(strings, order, count, start, views);
         for (sz_size_t position = 0; position != block_count; ++position, ++valid) {
             sz_size_t const unescaped = sz_strings_unescape_one_(kind, views[position].start, views[position].length,
@@ -869,7 +870,7 @@ STRINGZILLA_INLINE sz_status_t sz_strings_unescape_with_(sz_strings_view_t const
     sz_ptr_t const data = sz_strings_payload_(&output);
     sz_size_t offset = 0;
     sz_strings_offset_set_(&output, 0, 0);
-    for (sz_size_t start = 0; start < count; start += 64) {
+    for (sz_size_t start = 0; start < count; start += sz_strings_block_views_k) {
         sz_size_t const block_count = sz_strings_block_(strings, order, count, start, views);
         for (sz_size_t position = 0; position != block_count; ++position) {
             sz_ptr_t const target = data ? data + offset : STRINGZILLA_NULL;
@@ -954,9 +955,9 @@ STRINGZILLA_INLINE sz_status_t sz_strings_normalize_with_(sz_strings_view_t cons
                                                           sz_size_t count, sz_normal_form_t form,
                                                           sz_allocator_t *allocator, sz_strings_span_t *tape,
                                                           sz_kernel_utf8_norm_t normalize) {
-    sz_string_view_t views[64];
+    sz_string_view_t views[sz_strings_block_views_k];
     sz_size_t read = 0;
-    for (sz_size_t start = 0; start < count; start += 64) {
+    for (sz_size_t start = 0; start < count; start += sz_strings_block_views_k) {
         sz_size_t const block_count = sz_strings_block_(strings, order, count, start, views);
         for (sz_size_t position = 0; position != block_count; ++position) {
             if (views[position].length > STRINGZILLA_SIZE_MAX - read) return sz_bad_alloc_k;
@@ -971,7 +972,7 @@ STRINGZILLA_INLINE sz_status_t sz_strings_normalize_with_(sz_strings_view_t cons
     scratch.allocator = allocator, scratch.heap = STRINGZILLA_NULL, scratch.heap_bytes = 0;
     sz_size_t capacity = read, cursor = 0;
     sz_strings_offset_set_(&output, 0, 0);
-    for (sz_size_t start = 0; status == sz_success_k && start < count; start += 64) {
+    for (sz_size_t start = 0; status == sz_success_k && start < count; start += sz_strings_block_views_k) {
         sz_size_t const block_count = sz_strings_block_(strings, order, count, start, views);
         for (sz_size_t position = 0; position != block_count; ++position) {
             sz_cptr_t const source = views[position].start;
@@ -1059,12 +1060,12 @@ STRINGZILLA_INLINE void sz_strings_split_commit_(sz_strings_span_t *tape, sz_str
 }
 
 /** Measures into @p length the join of @p rows rows of @p columns, multiplying out the frames and
- *  separators, reading a tape column's first and last offsets and an accessor 64 views a call. */
+ *  separators, reading a tape column's first and last offsets and an accessor's views by blocks. */
 STRINGZILLA_INLINE sz_status_t sz_strings_join_measure_(sz_strings_view_t const *columns, sz_size_t columns_count,
                                                         sz_size_t rows, sz_string_view_t const *frames,
                                                         sz_string_view_t between, sz_size_t *length) {
     sz_size_t framing = 0, cells = 0, overflow = 0;
-    sz_string_view_t views[64];
+    sz_string_view_t views[sz_strings_block_views_k];
     for (sz_size_t column = 0; column <= columns_count; ++column)
         overflow |= frames[column].length > STRINGZILLA_SIZE_MAX - framing, framing += frames[column].length;
     for (sz_size_t column = 0; column != columns_count && rows; ++column) {
@@ -1072,10 +1073,11 @@ STRINGZILLA_INLINE sz_status_t sz_strings_join_measure_(sz_strings_view_t const 
         sz_bool_t const tape = (sz_bool_t)(strings->layout != sz_strings_accessor_k);
         sz_size_t const bytes = tape ? sz_strings_view_offset_(strings, rows) - sz_strings_view_offset_(strings, 0) : 0;
         overflow |= bytes > STRINGZILLA_SIZE_MAX - cells, cells += bytes;
-        // Accessor cells arrive 64 at a time, as each fetch costs one indirect call.
+        // Accessor cells arrive a block at a time, as each fetch costs one indirect call.
         for (sz_size_t row = 0; !tape && row != rows; ++row) {
-            if (row % 64 == 0) sz_strings_get_block_(strings, row, views);
-            overflow |= views[row % 64].length > STRINGZILLA_SIZE_MAX - cells, cells += views[row % 64].length;
+            if (row % sz_strings_block_views_k == 0) sz_strings_get_block_(strings, row, views);
+            overflow |= views[row % sz_strings_block_views_k].length > STRINGZILLA_SIZE_MAX - cells,
+                cells += views[row % sz_strings_block_views_k].length;
         }
     }
     sz_size_t const separators = rows ? rows - 1 : 0;

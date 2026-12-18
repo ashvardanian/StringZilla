@@ -1204,17 +1204,18 @@ STRINGZILLA_API sz_status_t sz_utf8_count_strings_neon(sz_strings_view_t const *
     sz_assert_(stream == STRINGZILLA_NULL);
     if (!order && strings->layout != sz_strings_accessor_k)
         return sz_utf8_count_run_neon_(strings, count, runes, malformed_index);
-    // Orders and accessors check string by string, each a tape of one, fetching 64 views at a time.
-    sz_string_view_t views[64];
+    // Orders and accessors check string by string, each a tape of one, a block of views at a time.
+    sz_string_view_t views[sz_strings_block_views_k];
     sz_size_t row = 0, malformed = 0;
     for (; row != count; ++row) {
-        if (row % 64 == 0 && order)
-            sz_strings_get_(strings, order + row, sz_min_of_two(count - row, (sz_size_t)64), views);
-        if (row % 64 == 0 && !order) sz_strings_get_block_(strings, row, views);
-        sz_u64_t const offsets[2] = {0, views[row % 64].length};
+        if (row % sz_strings_block_views_k == 0 && order)
+            sz_strings_get_(strings, order + row, sz_min_of_two(count - row, (sz_size_t)sz_strings_block_views_k),
+                            views);
+        if (row % sz_strings_block_views_k == 0 && !order) sz_strings_get_block_(strings, row, views);
+        sz_u64_t const offsets[2] = {0, views[row % sz_strings_block_views_k].length};
         sz_strings_view_t single;
         single.layout = sz_strings_u64_tape_k, single.count = 1;
-        single.data.u64_tape.data = views[row % 64].start, single.data.u64_tape.offsets = offsets;
+        single.data.u64_tape.data = views[row % sz_strings_block_views_k].start, single.data.u64_tape.offsets = offsets;
         if (sz_utf8_count_run_neon_(&single, 1, runes ? runes + row : STRINGZILLA_NULL, &malformed) != sz_success_k)
             break;
     }

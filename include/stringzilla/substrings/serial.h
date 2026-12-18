@@ -1403,10 +1403,10 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_engine_compile_(sz_strings_view_t c
     builder.stream = stream;
     if (!needles->count) return sz_unexpected_dimensions_k;
 
-    sz_string_view_t views[64];
+    sz_string_view_t views[sz_strings_block_views_k];
     for (needle_index = 0; needle_index != needles->count; ++needle_index) {
-        if (needle_index % 64 == 0) sz_strings_get_block_(needles, needle_index, views);
-        sz_size_t const length = views[needle_index % 64].length;
+        if (needle_index % sz_strings_block_views_k == 0) sz_strings_get_block_(needles, needle_index, views);
+        sz_size_t const length = views[needle_index % sz_strings_block_views_k].length;
         if (!length) return sz_unexpected_dimensions_k;
         longest_needle = sz_max_of_two(longest_needle, length);
     }
@@ -1433,9 +1433,9 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_engine_compile_(sz_strings_view_t c
     status = sz_substrings_builder_mint_(&builder, &minted_root); // ? The root, which is always state zero
     sz_unused_(minted_root);
     for (needle_index = 0; needle_index != needles->count && status == sz_success_k; ++needle_index) {
-        if (needle_index % 64 == 0) sz_strings_get_block_(needles, needle_index, views);
-        sz_cptr_t const start = views[needle_index % 64].start;
-        sz_size_t const length = views[needle_index % 64].length;
+        if (needle_index % sz_strings_block_views_k == 0) sz_strings_get_block_(needles, needle_index, views);
+        sz_cptr_t const start = views[needle_index % sz_strings_block_views_k].start;
+        sz_size_t const length = views[needle_index % sz_strings_block_views_k].length;
         builder.needle_next[needle_index] = sz_substrings_no_state_k;
         builder.needle_folded_bytes[needle_index] = 0;
         status = case_sensitivity == sz_uncased_k
@@ -2358,13 +2358,14 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_contains_with_(sz_substrings_engine
     sz_status_t const checked = sz_substrings_workspace_check_(engine, workspace, workspace_bytes);
     if (checked != sz_success_k) return checked;
 
-    sz_string_view_t views[64];
+    sz_string_view_t views[sz_strings_block_views_k];
     for (haystack_index = 0; haystack_index != haystacks->count; ++haystack_index) {
-        if (haystack_index % 64 == 0) sz_strings_get_block_(haystacks, haystack_index, views);
+        if (haystack_index % sz_strings_block_views_k == 0) sz_strings_get_block_(haystacks, haystack_index, views);
         sz_bool_t found = sz_false_k;
         // Any match implies a leftmost one, so the overlapping walk answers every policy, first.
-        sz_substrings_find_all_(engine, walks, views[haystack_index % 64].start, views[haystack_index % 64].length,
-                                sz_substrings_unordered_k, &sz_substrings_first_report_, &found);
+        sz_substrings_find_all_(engine, walks, views[haystack_index % sz_strings_block_views_k].start,
+                                views[haystack_index % sz_strings_block_views_k].length, sz_substrings_unordered_k,
+                                &sz_substrings_first_report_, &found);
         if ((haystack_index & 7) == 0) contained[haystack_index >> 3] = 0;
         if (found == sz_true_k) contained[haystack_index >> 3] |= (sz_u1x8_t)(1u << (haystack_index & 7));
     }
@@ -2388,11 +2389,11 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_counts_with_(sz_substrings_engine_t
     sz_substrings_ring_bind_(engine, workspace, &ring);
     *overflow = 0;
 
-    sz_string_view_t views[64];
+    sz_string_view_t views[sz_strings_block_views_k];
     for (haystack_index = 0; haystack_index != haystacks->count; ++haystack_index) {
-        if (haystack_index % 64 == 0) sz_strings_get_block_(haystacks, haystack_index, views);
-        sz_cptr_t const haystack = views[haystack_index % 64].start;
-        sz_size_t const length = views[haystack_index % 64].length;
+        if (haystack_index % sz_strings_block_views_k == 0) sz_strings_get_block_(haystacks, haystack_index, views);
+        sz_cptr_t const haystack = views[haystack_index % sz_strings_block_views_k].start;
+        sz_size_t const length = views[haystack_index % sz_strings_block_views_k].length;
         sz_size_t counted;
         // Only an overlapping count over a byte-exact walk can ride the transitions alone; every other shape
         // has to see the matches themselves, either to fold spans together or to decide a cover between them.
@@ -2428,11 +2429,11 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_find_with_(sz_substrings_engine_t c
 
     collector.matches = matches, collector.capacity = matches_capacity;
     collector.count = 0, collector.haystack_index = 0;
-    sz_string_view_t views[64];
+    sz_string_view_t views[sz_strings_block_views_k];
     for (haystack_index = 0; haystack_index != haystacks->count; ++haystack_index) {
-        if (haystack_index % 64 == 0) sz_strings_get_block_(haystacks, haystack_index, views);
-        sz_cptr_t const haystack = views[haystack_index % 64].start;
-        sz_size_t const length = views[haystack_index % 64].length;
+        if (haystack_index % sz_strings_block_views_k == 0) sz_strings_get_block_(haystacks, haystack_index, views);
+        sz_cptr_t const haystack = views[haystack_index % sz_strings_block_views_k].start;
+        sz_size_t const length = views[haystack_index % sz_strings_block_views_k].length;
         matches_offsets[haystack_index] = collector.count;
         collector.haystack_index = haystack_index;
         sz_substrings_visit_(engine, walks, haystack, length, &ring, engine->overlap_policy, sz_substrings_unordered_k,
@@ -2462,11 +2463,11 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_replace_with_(
     // One walk per haystack, splicing into the target at the offset the walk before it settled.
     // The rewrite reports the bytes it produces whether or not they fit, so a second sizing pass would
     // walk the same automaton for an answer this one already has.
-    sz_string_view_t views[64];
+    sz_string_view_t views[sz_strings_block_views_k];
     for (haystack_index = 0; haystack_index != haystacks->count; ++haystack_index) {
-        if (haystack_index % 64 == 0) sz_strings_get_block_(haystacks, haystack_index, views);
-        sz_cptr_t const haystack = views[haystack_index % 64].start;
-        sz_size_t const length = views[haystack_index % 64].length;
+        if (haystack_index % sz_strings_block_views_k == 0) sz_strings_get_block_(haystacks, haystack_index, views);
+        sz_cptr_t const haystack = views[haystack_index % sz_strings_block_views_k].start;
+        sz_size_t const length = views[haystack_index % sz_strings_block_views_k].length;
         sz_size_t const room = target && running < target_capacity ? target_capacity - running : 0;
         offsets[haystack_index] = running;
         running += sz_substrings_rewrite_(engine, walks, haystack, length, replacements, &ring, engine->overlap_policy,
@@ -2631,11 +2632,11 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_bm25_scores_with_(
     frequencies.counts = counters, frequencies.touched = counters + needles_count;
     frequencies.touched_count = 0, frequencies.needles_count = needles_count;
 
-    sz_string_view_t views[64];
+    sz_string_view_t views[sz_strings_block_views_k];
     for (haystack_index = 0; haystack_index != haystacks->count; ++haystack_index) {
-        if (haystack_index % 64 == 0) sz_strings_get_block_(haystacks, haystack_index, views);
-        sz_cptr_t const haystack = views[haystack_index % 64].start;
-        sz_size_t const length = views[haystack_index % 64].length;
+        if (haystack_index % sz_strings_block_views_k == 0) sz_strings_get_block_(haystacks, haystack_index, views);
+        sz_cptr_t const haystack = views[haystack_index % sz_strings_block_views_k].start;
+        sz_size_t const length = views[haystack_index % sz_strings_block_views_k].length;
         sz_f64_t const norm = sz_substrings_bm25_norm(
             parameters, document_lengths ? (sz_f64_t)document_lengths[haystack_index] : (sz_f64_t)length);
         sz_substrings_bm25_count_(engine, walks, haystack, length, &frequencies);

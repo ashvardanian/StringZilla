@@ -1469,14 +1469,14 @@ inline void check_strings_borrowed_exactly_(strings_backend_t const &backend, st
     });
 }
 
-/** Maps one string of every ladder length in place at every alignment, as bindings map a buffer,
- *  changing its bytes and none of the 64 on either side. */
+/** Maps one string of every ladder length in place at every offset within the default alignment, as
+ *  bindings map a buffer, changing its bytes and none of the guard bytes on either side. */
 inline void check_strings_lookup_in_place_(strings_backend_t const &backend) {
     char table[256];
     for (std::size_t index = 0; index != 256; ++index) table[index] = static_cast<char>(index ^ 0x5A);
     for (sz_size_t const length : span_over(backend_ladder_lengths_))
-        with_guarded_buffer_(length + 63, [&](sz_ptr_t buffer, std::size_t usable_length) {
-            for (sz_size_t alignment = 0; alignment != 64; ++alignment) {
+        with_guarded_buffer_(length + sz_default_alignment_k - 1, [&](sz_ptr_t buffer, std::size_t usable_length) {
+            for (sz_size_t alignment = 0; alignment != sz_default_alignment_k; ++alignment) {
                 std::memset(buffer, '#', usable_length);
                 sz_ptr_t const data = buffer + alignment;
                 for (sz_size_t index = 0; index != length; ++index) data[index] = static_cast<char>(index * 7);
@@ -3602,10 +3602,10 @@ inline sz_status_t levenshtein_scored_(levenshtein_backend_t const &backend, sz_
                                        sz_size_t const *order, sz_size_t bound, sz_size_t *distances,
                                        sz_size_t distances_stride) {
     sz_size_t candidates_bytes = 0, workspace_bytes = 0;
-    sz_string_view_t views[64];
+    sz_string_view_t views[sz_strings_block_views_k];
     for (sz_size_t index = 0; index != candidates->count; ++index) {
-        if (index % 64 == 0) sz_strings_get_block_(candidates, index, views);
-        candidates_bytes += views[index % 64].length;
+        if (index % sz_strings_block_views_k == 0) sz_strings_get_block_(candidates, index, views);
+        candidates_bytes += views[index % sz_strings_block_views_k].length;
     }
     if (backend.workspace(engine, candidates->count, candidates_bytes, &workspace_bytes, nullptr) != sz_success_k)
         fail_backend_(backend.name, "the workspace of a well-formed batch could not be sized");
@@ -4113,7 +4113,7 @@ inline void check_ngrams_bounds_(ngrams_backend_t const &backend, std::vector<st
         for (std::size_t pair = 0; pair != misses.size(); ++pair) {
             auto const [missed, distinct] = misses[pair];
             bool const within = missed <= (double)radius * distinct;
-            bool const past = missed >= ((double)radius + 0x1p-24) * distinct;
+            bool const past = missed >= ((double)radius + std::numeric_limits<sz_f32_t>::epsilon() / 2) * distinct;
             for (std::size_t width_index = 0; width_index != widths.size(); ++width_index) {
                 std::size_t const slot = pair * widths.size() + width_index;
                 bool const kept = bounded[slot] == exact[slot], dropped = bounded[slot] == 0.0f;
@@ -4676,6 +4676,9 @@ inline std::string oracle_rewrite_(std::string const &haystack, std::size_t hays
     return rewritten;
 }
 
+/** The relative tolerance BM25 scores meet against @c oracle_bm25_ and across devices. */
+inline constexpr double bm25_tolerance_k = 1e-5;
+
 /** BM25 over the oracle's own overlapping matches, summed in double precision in any order into
  *  @p scores, one per haystack. */
 inline void oracle_bm25_(std::vector<substrings_case_t> const &overlapping, std::vector<std::string> const &haystacks,
@@ -4729,7 +4732,7 @@ inline void check_bm25_(substrings_tier_t const &tier, sz_substrings_engine_t *e
                                           workspace.data(), workspace.bytes(), nullptr),
                          sz_success_k);
             for (std::size_t index = 0; index != haystacks.size(); ++index)
-                expect_near(scores[index], expected[index], 1e-5);
+                expect_near(scores[index], expected[index], bm25_tolerance_k);
         }
     }
 }

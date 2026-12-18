@@ -231,8 +231,8 @@ STRINGZILLA_INLINE sz_size_t sz_ngrams_engine_widest_ngrams_(sz_ngrams_engine_t 
 /** The length of the longest of @p strings, which sizes a round's chains. */
 STRINGZILLA_INLINE sz_size_t sz_ngrams_longest_(sz_strings_view_t const *strings) {
     sz_size_t longest = 0;
-    sz_string_view_t views[64];
-    for (sz_size_t block_start = 0; block_start < strings->count; block_start += 64) {
+    sz_string_view_t views[sz_strings_block_views_k];
+    for (sz_size_t block_start = 0; block_start < strings->count; block_start += sz_strings_block_views_k) {
         sz_size_t const block_count = sz_strings_get_block_(strings, block_start, views);
         for (sz_size_t position = 0; position != block_count; ++position)
             longest = sz_max_of_two(longest, views[position].length);
@@ -267,8 +267,8 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_engine_open_(sz_strings_view_t const *q
     sz_size_t const head = (head_bytes + 63) & ~(sz_size_t)63;
 
     sz_size_t slots_count = 0;
-    sz_string_view_t views[64];
-    for (sz_size_t block_start = 0; block_start < count; block_start += 64) {
+    sz_string_view_t views[sz_strings_block_views_k];
+    for (sz_size_t block_start = 0; block_start < count; block_start += sz_strings_block_views_k) {
         sz_size_t const block_count = sz_strings_get_block_(queries, block_start, views);
         for (sz_size_t position = 0; position != block_count; ++position) {
             sz_size_t const length = views[position].length;
@@ -297,7 +297,7 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_engine_open_(sz_strings_view_t const *q
     sz_u32_t *const powers = lengths + count;
 
     sz_size_t written = 0;
-    for (sz_size_t block_start = 0; block_start < count; block_start += 64) {
+    for (sz_size_t block_start = 0; block_start < count; block_start += sz_strings_block_views_k) {
         sz_size_t const block_count = sz_strings_get_block_(queries, block_start, views);
         for (sz_size_t position = 0; position != block_count; ++position) {
             sz_size_t const index = block_start + position;
@@ -673,11 +673,11 @@ STRINGZILLA_INLINE void sz_ngrams_residues_serial_(sz_cptr_t text, sz_size_t len
  */
 STRINGZILLA_INLINE void sz_ngrams_engine_fill_serial_(sz_ngrams_engine_t *engine, sz_strings_view_t const *queries,
                                                       sz_f64_t *prefixes, sz_u32_t *residues) {
-    sz_string_view_t views[64];
+    sz_string_view_t views[sz_strings_block_views_k];
     for (sz_size_t index = 0; index != engine->count; ++index) {
-        if (index % 64 == 0) sz_strings_get_block_(queries, index, views);
-        sz_ngrams_residues_serial_(views[index % 64].start, engine->lengths[index], engine->widths,
-                                   engine->widths_count, prefixes, residues);
+        if (index % sz_strings_block_views_k == 0) sz_strings_get_block_(queries, index, views);
+        sz_ngrams_residues_serial_(views[index % sz_strings_block_views_k].start, engine->lengths[index],
+                                   engine->widths, engine->widths_count, prefixes, residues);
         sz_ngrams_engine_fill_row_(engine, index, residues);
     }
 }
@@ -899,8 +899,8 @@ STRINGZILLA_API sz_status_t sz_ngrams_sketches_serial(sz_ngrams_engine_t *engine
     sz_u32_t *ranks;
     sz_status_t const prepared = sz_ngrams_sketches_scratch_(engine, slots, sketches_stride, &ranks);
     if (prepared != sz_success_k) return prepared;
-    sz_string_view_t views[64];
-    for (sz_size_t block_start = 0; block_start < texts->count; block_start += 64) {
+    sz_string_view_t views[sz_strings_block_views_k];
+    for (sz_size_t block_start = 0; block_start < texts->count; block_start += sz_strings_block_views_k) {
         sz_size_t const block_count = sz_strings_get_block_(texts, block_start, views);
         for (sz_size_t position = 0; position != block_count; ++position)
             sz_unused_(sz_ngrams_sketch_serial(views[position].start, views[position].length, engine->widths,

@@ -605,13 +605,15 @@ STRINGZILLA_API sz_status_t sz_hash_strings_icelake(sz_strings_view_t const *str
     sz_assert_(stream == STRINGZILLA_NULL);
     // Orders and accessors hash string by string.
     sz_bool_t const by_row = (sz_bool_t)(order || strings->layout == sz_strings_accessor_k);
-    // Views arrive 64 at a time, as an accessor costs one indirect call per batch.
-    sz_string_view_t views[64];
+    // Views arrive a block at a time, as an accessor costs one indirect call per batch.
+    sz_string_view_t views[sz_strings_block_views_k];
     for (sz_size_t row = 0; by_row && row != count; ++row) {
-        if (row % 64 == 0 && order)
-            sz_strings_get_(strings, order + row, sz_min_of_two(count - row, (sz_size_t)64), views);
-        if (row % 64 == 0 && !order) sz_strings_get_block_(strings, row, views);
-        hashes[row] = sz_hash_icelake_(views[row % 64].start, views[row % 64].length, seed);
+        if (row % sz_strings_block_views_k == 0 && order)
+            sz_strings_get_(strings, order + row, sz_min_of_two(count - row, (sz_size_t)sz_strings_block_views_k),
+                            views);
+        if (row % sz_strings_block_views_k == 0 && !order) sz_strings_get_block_(strings, row, views);
+        hashes[row] = sz_hash_icelake_(views[row % sz_strings_block_views_k].start,
+                                       views[row % sz_strings_block_views_k].length, seed);
     }
     if (by_row || !count) return sz_success_k;
 

@@ -248,10 +248,10 @@ static PyObject *LevenshteinEngine_distances(LevenshteinEngine *self, PyObject *
     // A host round decodes rune candidates into its workspace, so their bytes size it.
     sz_size_t candidates_bytes = 0, needed = 0;
     if (capability <= sz_cap_cpus_k) {
-        sz_string_view_t views[64];
+        sz_string_view_t views[sz_strings_block_views_k];
         for (sz_size_t index = 0; index != candidates.count; ++index) {
-            if (index % 64 == 0) sz_strings_get_block_(&candidates, index, views);
-            candidates_bytes += views[index % 64].length;
+            if (index % sz_strings_block_views_k == 0) sz_strings_get_block_(&candidates, index, views);
+            candidates_bytes += views[index % sz_strings_block_views_k].length;
         }
     }
     sz_py_mutex_lock_(&self->mutex);

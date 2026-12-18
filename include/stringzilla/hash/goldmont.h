@@ -346,8 +346,8 @@ STRINGZILLA_API sz_status_t sz_sha256_state_digest_goldmont(
 STRINGZILLA_API sz_status_t sz_sha256_multistate_update_goldmont(sz_sha256_state_t *states,
                                                                  sz_strings_view_t const *texts, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
-    sz_string_view_t views[64];
-    for (sz_size_t block_start = 0; block_start < texts->count; block_start += 64) {
+    sz_string_view_t views[sz_strings_block_views_k];
+    for (sz_size_t block_start = 0; block_start < texts->count; block_start += sz_strings_block_views_k) {
         sz_size_t const block_count = sz_strings_get_block_(texts, block_start, views);
         for (sz_size_t position = 0; position != block_count; ++position)
             sz_sha256_state_update_goldmont_(&states[block_start + position], views[position].start,

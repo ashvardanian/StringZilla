@@ -357,14 +357,15 @@ STRINGZILLA_API sz_status_t sz_find_strings_haswell(sz_strings_view_t const *str
     sz_assert_(stream == STRINGZILLA_NULL);
     for (sz_size_t row = 0; !needle_length && row != count; ++row) positions[row] = 0;
     if (!needle_length) return sz_success_k;
-    // Orders and accessors search string by string, their views fetched 64 at a time.
-    sz_string_view_t views[64];
+    // Orders and accessors search string by string, their views fetched a block at a time.
+    sz_string_view_t views[sz_strings_block_views_k];
     sz_bool_t const by_row = (sz_bool_t)(order || strings->layout == sz_strings_accessor_k);
     for (sz_size_t row = 0; by_row && row != count; ++row) {
-        if (row % 64 == 0 && order)
-            sz_strings_get_(strings, order + row, sz_min_of_two(count - row, (sz_size_t)64), views);
-        if (row % 64 == 0 && !order) sz_strings_get_block_(strings, row, views);
-        sz_string_view_t const view = views[row % 64];
+        if (row % sz_strings_block_views_k == 0 && order)
+            sz_strings_get_(strings, order + row, sz_min_of_two(count - row, (sz_size_t)sz_strings_block_views_k),
+                            views);
+        if (row % sz_strings_block_views_k == 0 && !order) sz_strings_get_block_(strings, row, views);
+        sz_string_view_t const view = views[row % sz_strings_block_views_k];
         sz_cptr_t const match = sz_find_haswell_(view.start, view.length, needle, needle_length);
         positions[row] = match ? (sz_size_t)(match - view.start) : STRINGZILLA_SIZE_MAX;
     }

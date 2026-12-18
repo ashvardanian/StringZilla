@@ -248,8 +248,8 @@ void test_strings_view_unit() {
         sz_strings_from_string_views(views.data(), views.size(), &from_views);
         from_tape.layout = sz_strings_u32_tape_k, from_tape.count = numbers.size();
         from_tape.data.u32_tape.data = payload.data(), from_tape.data.u32_tape.offsets = offsets.data();
-        sz_string_view_t views_block[64], tape_block[64];
-        for (sz_size_t block_start = 0; block_start < numbers.size(); block_start += 64) {
+        sz_string_view_t views_block[sz_strings_block_views_k], tape_block[sz_strings_block_views_k];
+        for (sz_size_t block_start = 0; block_start < numbers.size(); block_start += sz_strings_block_views_k) {
             sz_size_t const block_count = sz_strings_get_block_(&from_views, block_start, views_block);
             expect_equal(block_count, sz_strings_get_block_(&from_tape, block_start, tape_block));
             for (sz_size_t position = 0; position != block_count; ++position) {

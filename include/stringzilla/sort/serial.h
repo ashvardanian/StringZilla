@@ -305,10 +305,11 @@ STRINGZILLA_CONSTEXPR void sz_sort_export_byte_window_serial_(            //
     // ("abc" before "ab" under reverse). XOR-ing with a precomputed mask keeps the hot loop branchless.
     sz_pgram_t const reverse_mask = reverse ? ~(sz_pgram_t)0 : (sz_pgram_t)0;
 
-    // Perform the same operation for every string, reading their views 64 at a time.
-    sz_string_view_t views[64];
-    for (sz_size_t block_start = start_in_strings; block_start < end_in_strings; block_start += 64) {
-        sz_size_t const block_count = sz_min_of_two(end_in_strings - block_start, (sz_size_t)64);
+    // Perform the same operation for every string, reading their views a block at a time.
+    sz_string_view_t views[sz_strings_block_views_k];
+    for (sz_size_t block_start = start_in_strings; block_start < end_in_strings;
+         block_start += sz_strings_block_views_k) {
+        sz_size_t const block_count = sz_min_of_two(end_in_strings - block_start, (sz_size_t)sz_strings_block_views_k);
         sz_strings_get_(strings, global_order + block_start, block_count, views);
         for (sz_size_t position = 0; position != block_count; ++position) {
             sz_size_t const strings_index = block_start + position;
@@ -657,9 +658,10 @@ STRINGZILLA_CONSTEXPR void sz_sort_export_casefold_window_serial_(        //
     sz_size_t const fields_per_pgram = sz_argsort_casefold_fields_(sz_pgram_t);
     sz_pgram_t const reverse_mask = reverse ? ~(sz_pgram_t)0 : (sz_pgram_t)0;
 
-    sz_string_view_t views[64];
-    for (sz_size_t block_start = start_in_strings; block_start < end_in_strings; block_start += 64) {
-        sz_size_t const block_count = sz_min_of_two(end_in_strings - block_start, (sz_size_t)64);
+    sz_string_view_t views[sz_strings_block_views_k];
+    for (sz_size_t block_start = start_in_strings; block_start < end_in_strings;
+         block_start += sz_strings_block_views_k) {
+        sz_size_t const block_count = sz_min_of_two(end_in_strings - block_start, (sz_size_t)sz_strings_block_views_k);
         sz_strings_get_(strings, global_order + block_start, block_count, views);
         for (sz_size_t position = 0; position != block_count; ++position) {
             sz_size_t const strings_index = block_start + position;

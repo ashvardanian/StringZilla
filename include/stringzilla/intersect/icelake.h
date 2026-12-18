@@ -139,13 +139,13 @@ STRINGZILLA_API sz_status_t sz_intersect_icelake(                               
     sz_hash_state_aligned_for_short_x4_t batch_hashes_states_initial;
     sz_hash_state_short_x4_init_icelake_(&batch_hashes_states_initial, seed);
     sz_size_t count_longer = 0;
-    sz_string_view_t views[64];
+    sz_string_view_t views[sz_strings_block_views_k];
     for (sz_size_t small_position = 0; small_position < small_strings->count;) {
         sz_string_view_t batch[4];
         sz_u256_vec_t batch_positions_vec;
         sz_size_t batch_size;
         for (batch_size = 0; batch_size < 4 && small_position < small_strings->count; ++small_position) {
-            sz_size_t const position_in_block = small_position % 64;
+            sz_size_t const position_in_block = small_position % sz_strings_block_views_k;
             if (!position_in_block) sz_strings_get_block_(small_strings, small_position, views);
             if (views[position_in_block].length > 16) {
                 count_longer++;
@@ -235,7 +235,7 @@ STRINGZILLA_API sz_status_t sz_intersect_icelake(                               
         sz_u256_vec_t batch_positions_vec;
         sz_size_t batch_size;
         for (batch_size = 0; batch_size < 4 && large_position < large_strings->count; ++large_position) {
-            sz_size_t const position_in_block = large_position % 64;
+            sz_size_t const position_in_block = large_position % sz_strings_block_views_k;
             if (!position_in_block) sz_strings_get_block_(large_strings, large_position, views);
             if (views[position_in_block].length > 16) {
                 count_longer++;
@@ -404,7 +404,7 @@ STRINGZILLA_API sz_status_t sz_intersect_icelake(                               
 
         // Hash the smaller set into the hash table using the default available backend.
         for (sz_size_t small_position = 0; small_position < small_strings->count; ++small_position) {
-            sz_size_t const position_in_block = small_position % 64;
+            sz_size_t const position_in_block = small_position % sz_strings_block_views_k;
             if (!position_in_block) sz_strings_get_block_(small_strings, small_position, views);
             sz_size_t const length = views[position_in_block].length;
             if (length <= 16) continue; //! This is the only difference from the serial solution
@@ -419,7 +419,7 @@ STRINGZILLA_API sz_status_t sz_intersect_icelake(                               
 
         // Iterate over the larger set and check for the presence of each element in the hash table.
         for (sz_size_t large_position = 0; large_position < large_strings->count; ++large_position) {
-            sz_size_t const position_in_block = large_position % 64;
+            sz_size_t const position_in_block = large_position % sz_strings_block_views_k;
             if (!position_in_block) sz_strings_get_block_(large_strings, large_position, views);
             sz_size_t const length = views[position_in_block].length;
             if (length <= 16) continue; //! This is the only difference from the serial solution

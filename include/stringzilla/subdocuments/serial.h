@@ -1287,7 +1287,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_engine_compile_(
     sz_allocator_t const *requested_allocator, sz_stream_t stream) {
     sz_subdocuments_builder_t builder;
     sz_allocator_t allocator;
-    sz_string_view_t views[64];
+    sz_string_view_t views[sz_strings_block_views_k];
     sz_size_t path_index, names_bound, steps_bound, slices_bound, filters_bound, instructions_bound, bitset_words;
     sz_size_t total_bytes, offset_entries, index, filter;
     sz_regex_engine_t regex;
@@ -1318,9 +1318,11 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_engine_compile_(
     builder.slices = STRINGZILLA_NULL, builder.slices_offsets = STRINGZILLA_NULL,
     builder.steps_paths = STRINGZILLA_NULL;
     for (path_index = 0; path_index != paths->count; ++path_index) {
-        if (path_index % 64 == 0) sz_strings_get_block_(paths, path_index, views);
-        status = parse(views[path_index % 64].start, views[path_index % 64].length, path_index, &builder);
-        if (status == sz_success_k && !(capability & sz_cap_cpus_k) && views[path_index % 64].start[0] == '?')
+        if (path_index % sz_strings_block_views_k == 0) sz_strings_get_block_(paths, path_index, views);
+        status = parse(views[path_index % sz_strings_block_views_k].start,
+                       views[path_index % sz_strings_block_views_k].length, path_index, &builder);
+        if (status == sz_success_k && !(capability & sz_cap_cpus_k) &&
+            views[path_index % sz_strings_block_views_k].start[0] == '?')
             status = sz_missing_kernel_k;
         if (status != sz_success_k) {
             *malformed_index = path_index;
@@ -1390,8 +1392,9 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_engine_compile_(
     builder.steps_count = 0, builder.name_selectors_count = 0, builder.slices_count = 0, builder.names_bytes = 0;
     builder.filters_count = 0, builder.instructions_count = 0, builder.patterns_count = 0, builder.strings_bytes = 0;
     for (path_index = 0; path_index != paths->count; ++path_index) {
-        if (path_index % 64 == 0) sz_strings_get_block_(paths, path_index, views);
-        sz_unused_(parse(views[path_index % 64].start, views[path_index % 64].length, path_index, &builder));
+        if (path_index % sz_strings_block_views_k == 0) sz_strings_get_block_(paths, path_index, views);
+        sz_unused_(parse(views[path_index % sz_strings_block_views_k].start,
+                         views[path_index % sz_strings_block_views_k].length, path_index, &builder));
     }
 
     if (builder.patterns_count) {
@@ -3050,16 +3053,16 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_contains_with_(sz_subdocuments_en
                                                               sz_size_t *malformed_index) {
     sz_size_t const key_bytes = sz_subdocuments_key_bytes_(engine);
     sz_u64_t const names_lengths = sz_subdocuments_names_lengths_(engine);
-    sz_string_view_t views[64];
+    sz_string_view_t views[sz_strings_block_views_k];
     sz_size_t document_index;
     if (!engine->steps_count) return sz_missing_kernel_k;
     for (document_index = 0; document_index != documents->count; ++document_index) {
         sz_size_t counted = 0;
         sz_status_t status;
-        if (document_index % 64 == 0) sz_strings_get_block_(documents, document_index, views);
+        if (document_index % sz_strings_block_views_k == 0) sz_strings_get_block_(documents, document_index, views);
         {
-            sz_cptr_t const document = views[document_index % 64].start;
-            sz_size_t const length = views[document_index % 64].length;
+            sz_cptr_t const document = views[document_index % sz_strings_block_views_k].start;
+            sz_size_t const length = views[document_index % sz_strings_block_views_k].length;
             sz_size_t const buffer_bytes = sz_subdocuments_buffer_bytes_(engine, key_bytes, length);
             if (engine->format == sz_subdocuments_xml_k)
                 status = sz_subdocuments_walk_markup_(engine, find_byte, document, length, document_index, key_bytes,
@@ -3090,7 +3093,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_counts_with_(sz_subdocuments_engi
                                                             sz_size_t counts_stride, sz_size_t *malformed_index) {
     sz_size_t const key_bytes = sz_subdocuments_key_bytes_(engine);
     sz_u64_t const names_lengths = sz_subdocuments_names_lengths_(engine);
-    sz_string_view_t views[64];
+    sz_string_view_t views[sz_strings_block_views_k];
     sz_size_t document_index;
     if (!engine->steps_count) return sz_missing_kernel_k;
     sz_size_t counts_stride_entries;
@@ -3099,10 +3102,10 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_counts_with_(sz_subdocuments_engi
     for (document_index = 0; document_index != documents->count; ++document_index) {
         sz_size_t counted = 0;
         sz_status_t status;
-        if (document_index % 64 == 0) sz_strings_get_block_(documents, document_index, views);
+        if (document_index % sz_strings_block_views_k == 0) sz_strings_get_block_(documents, document_index, views);
         {
-            sz_cptr_t const document = views[document_index % 64].start;
-            sz_size_t const length = views[document_index % 64].length;
+            sz_cptr_t const document = views[document_index % sz_strings_block_views_k].start;
+            sz_size_t const length = views[document_index % sz_strings_block_views_k].length;
             sz_size_t const buffer_bytes = sz_subdocuments_buffer_bytes_(engine, key_bytes, length);
             // Most vocabularies fit their steps in one word, where the walk loops over none.
             if (engine->format == sz_subdocuments_xml_k)
@@ -3132,16 +3135,16 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_find_with_(
     sz_size_t matches_capacity, sz_size_t *matches_offsets, sz_size_t *malformed_index) {
     sz_size_t const key_bytes = sz_subdocuments_key_bytes_(engine);
     sz_u64_t const names_lengths = sz_subdocuments_names_lengths_(engine);
-    sz_string_view_t views[64];
+    sz_string_view_t views[sz_strings_block_views_k];
     sz_size_t document_index, emitted = 0;
     if (!engine->steps_count) return sz_missing_kernel_k;
     for (document_index = 0; document_index != documents->count; ++document_index) {
         sz_status_t status;
-        if (document_index % 64 == 0) sz_strings_get_block_(documents, document_index, views);
+        if (document_index % sz_strings_block_views_k == 0) sz_strings_get_block_(documents, document_index, views);
         matches_offsets[document_index] = emitted;
         {
-            sz_cptr_t const document = views[document_index % 64].start;
-            sz_size_t const length = views[document_index % 64].length;
+            sz_cptr_t const document = views[document_index % sz_strings_block_views_k].start;
+            sz_size_t const length = views[document_index % sz_strings_block_views_k].length;
             sz_size_t const buffer_bytes = sz_subdocuments_buffer_bytes_(engine, key_bytes, length);
             // Most vocabularies fit their steps in one word, where the walk loops over none.
             if (engine->format == sz_subdocuments_xml_k)

@@ -84,9 +84,9 @@ STRINGZILLA_INLINE sz_status_t sz_intersect_serial_(                            
     // indices, always far below 2^(word_bits-1), so the high bit is free to borrow.
     sz_size_t const consumed_flag = (sz_size_t)1 << (sizeof(sz_size_t) * 8 - 1);
 
-    // Hash the smaller set into the hash table, reading the views 64 at a time.
-    sz_string_view_t views[64];
-    for (sz_size_t block_start = 0; block_start < small_strings->count; block_start += 64) {
+    // Hash the smaller set into the hash table, reading the views a block at a time.
+    sz_string_view_t views[sz_strings_block_views_k];
+    for (sz_size_t block_start = 0; block_start < small_strings->count; block_start += sz_strings_block_views_k) {
         sz_size_t const block_count = sz_strings_get_block_(small_strings, block_start, views);
         for (sz_size_t position = 0; position != block_count; ++position) {
             sz_u64_t const hash = hasher(views[position].start, views[position].length, seed);
@@ -100,7 +100,7 @@ STRINGZILLA_INLINE sz_status_t sz_intersect_serial_(                            
 
     // Iterate over the larger set and check for the presence of each element in the hash table.
     sz_size_t intersection_count = 0;
-    for (sz_size_t block_start = 0; block_start < large_strings->count; block_start += 64) {
+    for (sz_size_t block_start = 0; block_start < large_strings->count; block_start += sz_strings_block_views_k) {
         sz_size_t const block_count = sz_strings_get_block_(large_strings, block_start, views);
         for (sz_size_t position = 0; position != block_count; ++position) {
             sz_size_t const large_position = block_start + position;

@@ -311,10 +311,10 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_build_masks_rocm_(sz_levenshtein_e
         return sz_success_k;
     }
     sz_size_t texts_bytes = 0;
-    sz_string_view_t query_views[64];
+    sz_string_view_t query_views[sz_strings_block_views_k];
     for (sz_size_t index = 0; index != queries->count; ++index) {
-        if (index % 64 == 0) sz_strings_get_block_(queries, index, query_views);
-        texts_bytes += query_views[index % 64].length;
+        if (index % sz_strings_block_views_k == 0) sz_strings_get_block_(queries, index, query_views);
+        texts_bytes += query_views[index % sz_strings_block_views_k].length;
     }
     sz_size_t const views_bytes = queries->count * sizeof(sz_string_view_t);
     sz_size_t const staged_bytes = views_bytes + texts_bytes;
@@ -323,8 +323,8 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_build_masks_rocm_(sz_levenshtein_e
     sz_string_view_t *const views = (sz_string_view_t *)staged;
     sz_ptr_t const arena = staged + views_bytes;
     for (sz_size_t index = 0, written = 0; index != queries->count; ++index) {
-        if (index % 64 == 0) sz_strings_get_block_(queries, index, query_views);
-        sz_string_view_t const query = query_views[index % 64];
+        if (index % sz_strings_block_views_k == 0) sz_strings_get_block_(queries, index, query_views);
+        sz_string_view_t const query = query_views[index % sz_strings_block_views_k];
         for (sz_size_t byte = 0; byte != query.length; ++byte) arena[written + byte] = query.start[byte];
         views[index].start = arena + written, views[index].length = query.length;
         written += query.length;
@@ -368,11 +368,11 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_init_rocm_(sz_levenshtein_e
     if (queries->count > 0xFFFFFFFFu) return sz_unexpected_dimensions_k;
 
     sz_size_t longest = 0, text_bytes = 0, all_text_bytes = 0;
-    sz_string_view_t views[64];
+    sz_string_view_t views[sz_strings_block_views_k];
     if (queries->count > (STRINGZILLA_SIZE_MAX / sizeof(sz_string_view_t)) - 1) return sz_unexpected_dimensions_k;
     for (sz_size_t index = 0; index != queries->count; ++index) {
-        if (index % 64 == 0) sz_strings_get_block_(queries, index, views);
-        sz_size_t const bytes = views[index % 64].length;
+        if (index % sz_strings_block_views_k == 0) sz_strings_get_block_(queries, index, views);
+        sz_size_t const bytes = views[index % sz_strings_block_views_k].length;
         if (bytes > 0xFFFFFF00u) return sz_unexpected_dimensions_k;
         if (bytes > STRINGZILLA_SIZE_MAX - all_text_bytes) return sz_unexpected_dimensions_k;
         all_text_bytes += bytes;
@@ -398,8 +398,8 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_init_rocm_(sz_levenshtein_e
     head->query_offsets[0] = 0;
     for (sz_size_t index = 0, written = 0; index != queries->count; ++index) {
         head->query_offsets[index] = written;
-        if (index % 64 == 0) sz_strings_get_block_(queries, index, views);
-        sz_string_view_t const query = views[index % 64];
+        if (index % sz_strings_block_views_k == 0) sz_strings_get_block_(queries, index, views);
+        sz_string_view_t const query = views[index % sz_strings_block_views_k];
         if (symbol == sz_levenshtein_bytes_k && query.length > sz_levenshtein_gpu_words_max_k * 64) {
             memcpy(head->query_text + written, query.start, query.length);
             written += query.length;

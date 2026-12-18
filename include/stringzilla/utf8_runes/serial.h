@@ -584,14 +584,17 @@ STRINGZILLA_API sz_status_t sz_utf8_count_strings_serial(sz_strings_view_t const
     sz_assert_(stream == STRINGZILLA_NULL);
     if (!order && strings->layout != sz_strings_accessor_k)
         return sz_utf8_count_rows_serial_(strings, 0, count, runes, malformed_index);
-    // Orders and accessors check string by string, their views fetched 64 at a time.
-    sz_string_view_t views[64];
+    // Orders and accessors check string by string, their views fetched a block at a time.
+    sz_string_view_t views[sz_strings_block_views_k];
     sz_size_t row = 0, counted = 0;
     for (; row != count; ++row) {
-        if (row % 64 == 0 && order)
-            sz_strings_get_(strings, order + row, sz_min_of_two(count - row, (sz_size_t)64), views);
-        if (row % 64 == 0 && !order) sz_strings_get_block_(strings, row, views);
-        if (!sz_utf8_count_valid_serial_(views[row % 64].start, views[row % 64].length, &counted)) break;
+        if (row % sz_strings_block_views_k == 0 && order)
+            sz_strings_get_(strings, order + row, sz_min_of_two(count - row, (sz_size_t)sz_strings_block_views_k),
+                            views);
+        if (row % sz_strings_block_views_k == 0 && !order) sz_strings_get_block_(strings, row, views);
+        if (!sz_utf8_count_valid_serial_(views[row % sz_strings_block_views_k].start,
+                                         views[row % sz_strings_block_views_k].length, &counted))
+            break;
         if (runes) runes[row] = counted;
     }
     *malformed_index = row;
