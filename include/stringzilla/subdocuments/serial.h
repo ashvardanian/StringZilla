@@ -1246,7 +1246,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_compile_patterns_(sz_regex_engine
     }
     view.layout = sz_strings_u32_tape_k, view.count = patterns_count;
     view.data.u32_tape.data = data, view.data.u32_tape.offsets = offsets;
-    status = sz_regex_engine_init(regex, &view, sz_cased_k, malformed_pattern, capabilities, allocator, stream);
+    status = sz_regex_engine_init(regex, &view, sz_cased_k, malformed_pattern, 0, capabilities, allocator, stream);
     allocator->free(offsets, bytes, allocator->handle, stream);
     return status;
 }
@@ -2248,11 +2248,11 @@ STRINGZILLA_INLINE sz_subdocuments_value_t sz_subdocuments_length_(sz_subdocumen
 /** Whether pattern @p pattern of @p engine 's regex matches the string @p value, as compiled:
  *  all of it for <tt>match()</tt>, some of it for <tt>search()</tt>; any other value matches nothing. The
  *  string is copied behind the pattern's tag into @p buffer, which the walk sizes past its
- *  document and the longest tag. */
+ *  document and the longest tag, then the regex workspace for it. */
 STRINGZILLA_INLINE sz_status_t sz_subdocuments_regex_test_(sz_subdocuments_engine_t *engine,
                                                            sz_subdocuments_value_t const *value, sz_size_t pattern,
                                                            sz_ptr_t buffer, sz_bool_t *matched) {
-    sz_size_t tagged = 0, power, count = 0;
+    sz_size_t tagged = 0, power, count = 0, overflow = 0, workspace_bytes = 0;
     sz_string_view_t haystack;
     sz_strings_view_t haystacks;
     sz_status_t status;
@@ -2272,7 +2272,11 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_regex_test_(sz_subdocuments_engin
     }
     haystack.start = buffer, haystack.length = tagged;
     sz_strings_from_string_views(&haystack, 1, &haystacks);
-    status = sz_regex_counts(&engine->regex, &haystacks, &count, sizeof(count), STRINGZILLA_NULL);
+    status = sz_regex_workspace(&engine->regex, 1, tagged, &workspace_bytes, STRINGZILLA_NULL);
+    if (status == sz_success_k)
+        status = sz_regex_counts(&engine->regex, &haystacks, &count, sizeof(count), &overflow,
+                                 buffer + sz_size_divide_round_up(tagged, sizeof(sz_u64_t)) * sizeof(sz_u64_t),
+                                 workspace_bytes, STRINGZILLA_NULL);
     *matched = count ? sz_true_k : sz_false_k;
     return status;
 }
@@ -3036,11 +3040,17 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_walk_markup_(sz_subdocuments_engi
 #pragma region Batches
 
 /** Bytes of the key buffer for a document of @p length bytes: @p key_bytes, or past the document
- *  and the longest pattern tag when <tt>match()</tt> or <tt>search()</tt> may copy one of its strings there. */
+ *  and the longest pattern tag when <tt>match()</tt> or <tt>search()</tt> may copy one of its strings there,
+ *  and the regex workspace for that string. */
 STRINGZILLA_INLINE sz_size_t sz_subdocuments_buffer_bytes_(sz_subdocuments_engine_t const *engine, sz_size_t key_bytes,
                                                            sz_size_t length) {
+    sz_size_t const tagged_bytes = sz_size_divide_round_up(length + 24, sizeof(sz_u64_t)) * sizeof(sz_u64_t);
+    sz_size_t workspace_bytes = 0;
     if (!engine->patterns_count) return key_bytes;
-    return sz_max_of_two(key_bytes, sz_size_divide_round_up(length + 24, sizeof(sz_u64_t)) * sizeof(sz_u64_t));
+    // An engine that sizes no workspace leaves the search to refuse the short one it gets.
+    if (sz_regex_workspace(&engine->regex, 1, tagged_bytes, &workspace_bytes, STRINGZILLA_NULL) != sz_success_k)
+        workspace_bytes = 0;
+    return sz_max_of_two(key_bytes, tagged_bytes + workspace_bytes);
 }
 
 /** Per-document containment through a tier's classifiers, each walk stopping at its first match,

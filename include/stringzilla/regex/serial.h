@@ -509,6 +509,10 @@ typedef struct sz_regex_builder_t {
     sz_u32_t *published;
     sz_size_t published_capacity;
 
+    /** Words of each automaton column's image a device keeps past the published tables, zero on a
+     *  CPU. */
+    sz_size_t image_words;
+
     /** Per lookaround, three words: where its body's DFA starts in @c bodies_rows plus one, its
      *  start state, and its first accepting state, zeros for a body of one byte or one the PikeVM
      *  walks; then the @c sz_regex_singles_k words of @ref sz_regex_engine_t::looks_bytes. */
@@ -3098,9 +3102,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_build_records_(sz_regex_builder_t *build
 STRINGZILLA_INLINE void sz_regex_engine_free_(sz_regex_engine_t *engine, sz_stream_t stream) {
     sz_allocator_t *const allocator = &engine->allocator;
     if (engine->memory) allocator->free(engine->memory, engine->memory_bytes, allocator->handle, stream);
-    if (engine->scratch) allocator->free(engine->scratch, engine->scratch_bytes, allocator->handle, stream);
     engine->memory = STRINGZILLA_NULL, engine->memory_bytes = 0;
-    engine->scratch = STRINGZILLA_NULL, engine->scratch_bytes = 0;
     engine->byte_to_class = STRINGZILLA_NULL, engine->reverse_rows = STRINGZILLA_NULL;
     engine->forward_rows = STRINGZILLA_NULL, engine->forward_patterns = STRINGZILLA_NULL;
     engine->forward_escapes = STRINGZILLA_NULL, engine->prefixes = STRINGZILLA_NULL;
@@ -3127,16 +3129,16 @@ STRINGZILLA_INLINE void sz_regex_engine_free_(sz_regex_engine_t *engine, sz_stre
  *  and numbers and names its capturing groups. */
 STRINGZILLA_INLINE sz_status_t sz_regex_builder_parse_(sz_regex_builder_t *builder, sz_strings_view_t const *patterns,
                                                        sz_size_t *malformed_index) {
-    sz_string_view_t views[64];
+    sz_string_view_t views[sz_strings_block_views_k];
     builder->groups_ends = (sz_u32_t *)sz_regex_grow_(builder, STRINGZILLA_NULL, &builder->groups_ends_capacity, 1,
                                                       sizeof(sz_u32_t));
     if (!builder->groups_ends) return sz_bad_alloc_k;
     builder->groups_ends[0] = 0, builder->groups_ends_count = 1, builder->patterns_groups[0] = 0;
     for (sz_size_t pattern = 0; pattern != patterns->count; ++pattern) {
         sz_status_t status;
-        if (pattern % 64 == 0) sz_strings_get_block_(patterns, pattern, views);
-        status = sz_regex_parse_pattern_(builder, views[pattern % 64].start, views[pattern % 64].length,
-                                         builder->roots + pattern);
+        if (pattern % sz_strings_block_views_k == 0) sz_strings_get_block_(patterns, pattern, views);
+        status = sz_regex_parse_pattern_(builder, views[pattern % sz_strings_block_views_k].start,
+                                         views[pattern % sz_strings_block_views_k].length, builder->roots + pattern);
         if (status == sz_invalid_syntax_k && malformed_index) *malformed_index = pattern;
         if (status != sz_success_k) return status;
         builder->patterns_groups[pattern + 1] = builder->patterns_groups[pattern] +
@@ -3154,7 +3156,8 @@ STRINGZILLA_INLINE sz_status_t sz_regex_builder_parse_(sz_regex_builder_t *build
                                                                  builder->groups_names_count + length, 1);
                 if (!names) return sz_bad_alloc_k;
                 builder->groups_names = names;
-                memcpy(names + builder->groups_names_count, views[pattern % 64].start + builder->names[name], length);
+                memcpy(names + builder->groups_names_count,
+                       views[pattern % sz_strings_block_views_k].start + builder->names[name], length);
                 builder->groups_names_count += length;
             }
             ends[builder->groups_ends_count++] = (sz_u32_t)builder->groups_names_count;
@@ -3304,11 +3307,18 @@ STRINGZILLA_INLINE sz_bool_t sz_regex_prefixes_derive_(sz_regex_engine_t const *
     return sz_true_k;
 }
 
+/** Bytes of one automaton's column images of @p image_words words per column of a row of @p stride
+ *  columns, rounded up to 16 bytes, as a device lays them out. */
+STRINGZILLA_INLINE sz_size_t sz_regex_images_bytes_(sz_size_t stride, sz_size_t image_words) {
+    return sz_size_divide_round_up(stride * image_words * sizeof(sz_u32_t), 16) * 16;
+}
+
 /** Publishes both automata into the engine's one block: the start pass's records when it runs on
  *  positions, forward rows unless a PikeVM replaces them, reverse rows when it does not, forward
  *  patterns, codepoint classes, the forward NFA with its lookarounds and every pattern's entry and
  *  groups, the byte-to-class map, then the group names, over whole pages of
- *  @c sz_engine_page_bytes_k from the block's first page boundary on. */
+ *  @c sz_engine_page_bytes_k from the block's first page boundary on, leaving room at its end for
+ *  a device's column images of both automata. */
 STRINGZILLA_INLINE sz_status_t sz_regex_builder_publish_(sz_regex_builder_t *builder, sz_regex_engine_t *engine) {
     sz_allocator_t *const allocator = builder->allocator;
     sz_size_t const unit_columns = builder->classes_count + 1, words = builder->words;
@@ -3346,7 +3356,8 @@ STRINGZILLA_INLINE sz_status_t sz_regex_builder_publish_(sz_regex_builder_t *bui
                 sizeof(sz_u32_t) +
             nfa_states * sizeof(sz_regex_nfa_state_t) + nfa_links * sizeof(sz_regex_nfa_link_t) +
             lookarounds_count * sizeof(sz_regex_lookaround_t) +
-            (2 * patterns_count + groups_count + 2) * sizeof(sz_u32_t) + 256 + builder->groups_names_count;
+            (2 * patterns_count + groups_count + 2) * sizeof(sz_u32_t) + 256 + builder->groups_names_count +
+            2 * sz_regex_images_bytes_(stride, builder->image_words);
     total = sz_size_divide_round_up(total + sz_engine_page_bytes_k, sz_engine_page_bytes_k) * sz_engine_page_bytes_k;
     memory = (sz_u8_t *)allocator->allocate(total, allocator->handle, builder->stream);
     if (!memory) return sz_bad_alloc_k;
@@ -3532,7 +3543,9 @@ STRINGZILLA_INLINE sz_size_t sz_regex_captures_entries_(sz_regex_engine_t const 
 }
 
 /**
- *  @brief Compiles @p patterns into @p engine, leaving the round's scratch to grow on demand.
+ *  @brief Compiles @p patterns into @p engine, with room for @p image_words words of each column's
+ *      image per automaton at the block's end, which a device fills and a CPU passes as zero, as it
+ *      passes @p matches_budget.
  *
  *  Each pattern parses into a syntax tree; all trees compile into a forward NFA and a reversed one;
  *  one byte-class partition serves both; and two subset constructions turn them into the
@@ -3546,6 +3559,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_engine_compile_(sz_regex_engine_t *engin
                                                         sz_size_t *malformed_index, sz_capability_t capability,
                                                         sz_allocator_t const *requested_allocator,
                                                         sz_size_t reverse_budget, sz_size_t forward_budget,
+                                                        sz_size_t image_words, sz_size_t matches_budget,
                                                         sz_stream_t stream) {
     sz_regex_builder_t builder;
     sz_allocator_t resolved;
@@ -3560,6 +3574,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_engine_compile_(sz_regex_engine_t *engin
     memset(&builder, 0, sizeof(builder));
     builder.allocator = &resolved, builder.stream = stream;
     builder.patterns_count = patterns->count, builder.case_sensitivity = case_sensitivity;
+    builder.image_words = image_words;
     builder.roots = (sz_u32_t *)resolved.allocate((3 * patterns->count + 1) * sizeof(sz_u32_t), resolved.handle,
                                                   stream);
     status = builder.roots ? sz_success_k : sz_bad_alloc_k;
@@ -3604,13 +3619,17 @@ STRINGZILLA_INLINE sz_status_t sz_regex_engine_compile_(sz_regex_engine_t *engin
     engine->case_sensitivity = case_sensitivity;
     engine->capability = capability;
     engine->allocator = resolved;
-    engine->scratch = STRINGZILLA_NULL, engine->scratch_bytes = 0;
+    engine->matches_budget = matches_budget;
     return sz_success_k;
 }
 
 #pragma endregion Building
 
 #pragma region Matching
+
+/** Candidate starts one segment of a GPU call may mark when the caller names no budget, as many as
+ *  substrings keeps matches. */
+enum { sz_regex_gpu_matches_budget_default_k = 1u << 20 };
 
 /** Windows whose start passes one batch walks at once, so the steps of their chains overlap. */
 enum { sz_regex_chains_serial_k = 8 };
@@ -3890,63 +3909,110 @@ STRINGZILLA_CONSTEXPR sz_size_t sz_regex_rune_kind_(sz_rune_t rune) {
 STRINGZILLA_OUTLINED void sz_regex_looks_serial_(sz_regex_engine_t const *engine, sz_cptr_t haystack, sz_size_t length,
                                                  sz_regex_walk_t *walk);
 
+/** The sizes one haystack's walk carves out of the workspace, and the bytes they take together. */
+typedef struct sz_regex_walk_layout_t {
+    sz_size_t windows, window_bytes, window_words, stride, priming, words_count;
+    sz_size_t pike_states, pike_entered, pike_slots, looks_count, bytes;
+} sz_regex_walk_layout_t;
+
+/** Lays out the walk of a haystack of @p length bytes whose windows are @p chained or not, keeping
+ *  @p slots_count capture slots per PikeVM thread, after the head of walks served and checkpoints;
+ *  with @p bounding, chained windows take the most bytes and the most windows of any haystack up to
+ *  @p length bytes, so the bytes bound every shorter haystack's too. */
+STRINGZILLA_INLINE sz_regex_walk_layout_t sz_regex_walk_layout_(sz_regex_engine_t const *engine, sz_size_t length,
+                                                                sz_bool_t chained, sz_bool_t bounding,
+                                                                sz_size_t slots_count) {
+    sz_size_t const batch_bytes = (sz_size_t)sz_regex_chains_serial_k * sz_regex_window_serial_k;
+    sz_size_t const batches = sz_size_divide_round_up(length, batch_bytes);
+    sz_size_t const words = engine->positions_words;
+    sz_regex_walk_layout_t layout;
+    if (!chained) layout.window_bytes = length + 1, layout.windows = 1;
+    else if (bounding)
+        layout.window_bytes = sz_min_of_two(sz_size_divide_round_up(length, sz_regex_chains_serial_k),
+                                            (sz_size_t)sz_regex_window_serial_k),
+        layout.windows = batches * sz_regex_chains_serial_k;
+    else
+        layout.window_bytes = sz_size_divide_round_up(length, batches * sz_regex_chains_serial_k),
+        layout.windows = sz_size_divide_round_up(length, layout.window_bytes);
+    layout.stride = words ? words : 1;
+    layout.priming = layout.windows > 1 && !words ? engine->reverse_states_count : 0;
+    layout.window_words = (chained ? layout.window_bytes : length) / 64 + 2;
+    layout.words_count = 1 + (chained ? sz_regex_chains_serial_k : 1) * layout.window_words +
+                         (layout.windows + 1) * layout.stride + (2 * sz_regex_chains_serial_k + 3) * words;
+    layout.pike_states = !engine->forward_rows || slots_count || engine->lookarounds_count ? engine->nfa_states_count
+                                                                                           : 0;
+    layout.pike_entered = layout.pike_states ? engine->nfa_links_count + 1 : 0;
+    layout.pike_slots = (layout.pike_states + layout.pike_entered + 2) * slots_count +
+                        2 * (layout.pike_states + layout.pike_entered);
+    layout.looks_count = engine->lookarounds_count ? length + 1 : 0;
+    layout.bytes = layout.words_count * sizeof(sz_u64_t) +
+                   (layout.windows + 1 + layout.pike_slots) * sizeof(sz_size_t) +
+                   sz_regex_checkpoints_k * sizeof(sz_regex_checkpoint_t) +
+                   (2 * layout.priming + 2 * layout.pike_states + layout.pike_entered + layout.looks_count) *
+                       sizeof(sz_u32_t) +
+                   layout.priming;
+    return layout;
+}
+
+/** Bytes of the workspace every CPU verb of @p engine takes for haystacks of @p longest bytes at
+ *  most, whichever way their windows split and whichever groups a verb reads. */
+STRINGZILLA_INLINE sz_size_t sz_regex_workspace_bytes_(sz_regex_engine_t const *engine, sz_size_t longest) {
+    sz_size_t const slots_count = 2 * (sz_size_t)engine->groups_most + 2;
+    return sz_max_of_two(sz_regex_walk_layout_(engine, longest, sz_true_k, sz_true_k, slots_count).bytes,
+                         sz_regex_walk_layout_(engine, longest, sz_false_k, sz_false_k, slots_count).bytes);
+}
+
+/** Refuses a @p workspace null, misaligned or too short for the longest of @p haystacks, and clears
+ *  its head, so no checkpoint a previous call left carries a walk's number. */
+STRINGZILLA_INLINE sz_status_t sz_regex_workspace_open_(sz_regex_engine_t const *engine,
+                                                        sz_strings_view_t const *haystacks, void *workspace,
+                                                        sz_size_t workspace_bytes) {
+    sz_string_view_t views[sz_strings_block_views_k];
+    sz_size_t longest = 0;
+    if (!workspace || (sz_size_t)workspace % sizeof(sz_size_t)) return sz_unexpected_dimensions_k;
+    for (sz_size_t haystack_index = 0; haystack_index != haystacks->count; ++haystack_index) {
+        if (haystack_index % sz_strings_block_views_k == 0) sz_strings_get_block_(haystacks, haystack_index, views);
+        longest = sz_max_of_two(longest, views[haystack_index % sz_strings_block_views_k].length);
+    }
+    if (workspace_bytes < sz_regex_workspace_bytes_(engine, longest)) return sz_unexpected_dimensions_k;
+    memset(workspace, 0, sizeof(sz_u64_t) + sz_regex_checkpoints_k * sizeof(sz_regex_checkpoint_t));
+    return sz_success_k;
+}
+
 /**
- *  @brief Grows the engine's round block for @p haystack and carves @p walk out of it, its windows
- *      aligned to units.
+ *  @brief Carves @p walk for @p haystack out of the caller's @p workspace, its windows aligned to
+ *      units, which @ref sz_regex_workspace_open_ checked holds it.
  *
- *  The block starts with a count of the walks it served, which numbers each walk's checkpoints,
- *  then the checkpoints, both at offsets no haystack moves, so every checkpoint left there
- *  carries an older number; growing the block clears them. A PikeVM keeping @p slots_count
- *  capture slots per thread is carved too where end walks need it, slots are asked for, or a
- *  vocabulary with lookarounds runs it to fill the table of where they hold, which happens here,
- *  before any walk reads it.
+ *  The workspace starts with a count of the walks it served this call, which numbers each walk's
+ *  checkpoints, then the checkpoints, both at offsets no haystack moves, so every checkpoint left
+ *  there carries an older number. A PikeVM keeping @p slots_count capture slots per thread is
+ *  carved too where end walks need it, slots are asked for, or a vocabulary with lookarounds runs
+ *  it to fill the table of where they hold, which happens here, before any walk reads it.
  */
-STRINGZILLA_INLINE sz_status_t sz_regex_walk_scratch_(
-    sz_regex_engine_t *engine, sz_cptr_t haystack, sz_size_t length,
+STRINGZILLA_INLINE void sz_regex_walk_scratch_(
+    sz_regex_engine_t const *engine, void *workspace, sz_cptr_t haystack, sz_size_t length,
     sz_cptr_t (*rfind_live)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
     sz_cptr_t (*find_escape)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
     sz_cptr_t (*find_prefixes)(sz_cptr_t, sz_size_t, sz_regex_prefixes_t const *),
     void (*fill_looks)(sz_cptr_t, sz_size_t, sz_u32_t const *, sz_u32_t, sz_u32_t *), sz_size_t slots_count,
     sz_regex_walk_t *walk) {
-    sz_size_t const batch_bytes = (sz_size_t)sz_regex_chains_serial_k * sz_regex_window_serial_k;
-    sz_size_t const batches = sz_size_divide_round_up(length, batch_bytes);
     sz_bool_t const guessed = (sz_bool_t)(engine->case_sensitivity == sz_cased_k && !engine->positions_words);
     // Where prefixes replace the start pass, no window is marked; a haystack too short for windows
     // that prime splits into guessed ones only to walk in lockstep, which sparse live bytes leave
     // to one skipping walk.
-    sz_size_t const chained =
-        !engine->prefixes &&
-        (length >= (sz_size_t)sz_regex_chains_serial_k * sz_regex_window_minimum_k ||
-         (guessed && length >= (sz_size_t)sz_regex_chains_serial_k * sz_regex_window_guessed_k &&
-          !sz_regex_live_sparse_(engine, haystack, 0, length, (sz_bool_t)(find_escape != STRINGZILLA_NULL))));
-    sz_size_t const window_bytes = chained ? sz_size_divide_round_up(length, batches * sz_regex_chains_serial_k)
-                                           : length + 1;
-    sz_size_t const windows = chained ? sz_size_divide_round_up(length, window_bytes) : 1;
-    sz_size_t const words = engine->positions_words, stride = words ? words : 1;
-    sz_size_t const priming = windows > 1 && !words ? engine->reverse_states_count : 0;
-    sz_size_t const window_words = (chained ? window_bytes : length) / 64 + 2;
-    sz_size_t const words_count = 1 + (chained ? sz_regex_chains_serial_k : 1) * window_words + (windows + 1) * stride +
-                                  (2 * sz_regex_chains_serial_k + 3) * words;
-    sz_size_t const pike_states = !engine->forward_rows || slots_count || engine->lookarounds_count
-                                      ? engine->nfa_states_count
-                                      : 0;
-    sz_size_t const pike_entered = pike_states ? engine->nfa_links_count + 1 : 0;
-    sz_size_t const pike_slots = (pike_states + pike_entered + 2) * slots_count + 2 * (pike_states + pike_entered);
-    sz_size_t const looks_count = engine->lookarounds_count ? length + 1 : 0;
-    sz_size_t const bytes = words_count * sizeof(sz_u64_t) + (windows + 1 + pike_slots) * sizeof(sz_size_t) +
-                            sz_regex_checkpoints_k * sizeof(sz_regex_checkpoint_t) +
-                            (2 * priming + 2 * pike_states + pike_entered + looks_count) * sizeof(sz_u32_t) + priming;
-    sz_size_t *served;
-    if (engine->scratch_bytes < bytes) {
-        void *const grown = engine->allocator.allocate(bytes, engine->allocator.handle, STRINGZILLA_NULL);
-        if (!grown) return sz_bad_alloc_k;
-        if (engine->scratch)
-            engine->allocator.free(engine->scratch, engine->scratch_bytes, engine->allocator.handle, STRINGZILLA_NULL);
-        engine->scratch = grown, engine->scratch_bytes = bytes;
-        memset(grown, 0, bytes);
-    }
-    served = (sz_size_t *)engine->scratch;
-    walk->checkpoints = (sz_regex_checkpoint_t *)((sz_u64_t *)engine->scratch + 1);
+    sz_bool_t const chained =
+        (sz_bool_t)(!engine->prefixes &&
+                    (length >= (sz_size_t)sz_regex_chains_serial_k * sz_regex_window_minimum_k ||
+                     (guessed && length >= (sz_size_t)sz_regex_chains_serial_k * sz_regex_window_guessed_k &&
+                      !sz_regex_live_sparse_(engine, haystack, 0, length,
+                                             (sz_bool_t)(find_escape != STRINGZILLA_NULL)))));
+    sz_regex_walk_layout_t const layout = sz_regex_walk_layout_(engine, length, chained, sz_false_k, slots_count);
+    sz_size_t const windows = layout.windows, window_bytes = layout.window_bytes, window_words = layout.window_words;
+    sz_size_t const words = engine->positions_words, stride = layout.stride, priming = layout.priming;
+    sz_size_t const pike_states = layout.pike_states, pike_entered = layout.pike_entered;
+    sz_size_t const looks_count = layout.looks_count;
+    sz_size_t *const served = (sz_size_t *)workspace;
+    walk->checkpoints = (sz_regex_checkpoint_t *)((sz_u64_t *)workspace + 1);
     walk->starts = (sz_u64_t *)(walk->checkpoints + sz_regex_checkpoints_k);
     walk->edges = walk->starts + (chained ? sz_regex_chains_serial_k : 1) * window_words;
     walk->sets = walk->edges + (windows + 1) * stride;
@@ -3974,7 +4040,6 @@ STRINGZILLA_INLINE sz_status_t sz_regex_walk_scratch_(
     for (sz_size_t window = 1; window < windows; ++window)
         walk->bounds[window] = sz_regex_boundary_(haystack, length, window * window_bytes);
     if (looks_count) sz_regex_looks_serial_(engine, haystack, length, walk);
-    return sz_success_k;
 }
 
 /**
@@ -5458,25 +5523,31 @@ STRINGZILLA_INLINE sz_size_t sz_regex_walk_serial_(sz_regex_engine_t const *engi
 /** Marks the haystacks holding any match, one search each, skipping with @p rfind_live,
  *  which is every CPU tier's containment verb. */
 STRINGZILLA_INLINE sz_status_t sz_regex_contains_with_(
-    sz_regex_engine_t *engine, sz_strings_view_t const *haystacks, sz_u1x8_t *contained,
+    sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks, sz_u1x8_t *contained,
     sz_cptr_t (*rfind_live)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
     sz_cptr_t (*find_escape)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
     sz_cptr_t (*find_prefixes)(sz_cptr_t, sz_size_t, sz_regex_prefixes_t const *),
-    void (*fill_looks)(sz_cptr_t, sz_size_t, sz_u32_t const *, sz_u32_t, sz_u32_t *)) {
-    sz_string_view_t views[64];
+    void (*fill_looks)(sz_cptr_t, sz_size_t, sz_u32_t const *, sz_u32_t, sz_u32_t *), sz_size_t *overflow,
+    void *workspace, sz_size_t workspace_bytes) {
+    sz_string_view_t views[sz_strings_block_views_k];
+    sz_status_t opened;
     if (!engine->memory) return sz_missing_kernel_k;
+    if (!overflow) return sz_unexpected_dimensions_k;
+    opened = sz_regex_workspace_open_(engine, haystacks, workspace, workspace_bytes);
+    if (opened != sz_success_k) return opened;
+    *overflow = 0;
     for (sz_size_t haystack_index = 0; haystack_index != haystacks->count; ++haystack_index) {
         sz_regex_walk_t walk;
         sz_size_t start, end, offset;
         sz_u32_t pattern;
-        sz_status_t status;
-        if (haystack_index % 64 == 0) sz_strings_get_block_(haystacks, haystack_index, views);
-        status = sz_regex_walk_scratch_(engine, views[haystack_index % 64].start, views[haystack_index % 64].length,
-                                        rfind_live, find_escape, find_prefixes, fill_looks, 0, &walk);
-        if (status != sz_success_k) return status;
+        if (haystack_index % sz_strings_block_views_k == 0) sz_strings_get_block_(haystacks, haystack_index, views);
+        sz_regex_walk_scratch_(engine, workspace, views[haystack_index % sz_strings_block_views_k].start,
+                               views[haystack_index % sz_strings_block_views_k].length, rfind_live, find_escape,
+                               find_prefixes, fill_looks, 0, &walk);
         if ((haystack_index & 7) == 0) contained[haystack_index >> 3] = 0;
-        if (sz_regex_next_(engine, views[haystack_index % 64].start, views[haystack_index % 64].length, &walk, 0, 0,
-                           &start, &end, &pattern, &offset))
+        if (sz_regex_next_(engine, views[haystack_index % sz_strings_block_views_k].start,
+                           views[haystack_index % sz_strings_block_views_k].length, &walk, 0, 0, &start, &end, &pattern,
+                           &offset))
             contained[haystack_index >> 3] |= (sz_u1x8_t)(1u << (haystack_index & 7));
     }
     return sz_success_k;
@@ -5485,27 +5556,33 @@ STRINGZILLA_INLINE sz_status_t sz_regex_contains_with_(
 /** Counts the matches of every haystack, skipping with @p rfind_live,
  *  which is every CPU tier's counting verb. */
 STRINGZILLA_INLINE sz_status_t sz_regex_counts_with_(
-    sz_regex_engine_t *engine, sz_strings_view_t const *haystacks, sz_size_t *counts, sz_size_t counts_stride,
+    sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks, sz_size_t *counts, sz_size_t counts_stride,
     sz_cptr_t (*rfind_live)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
     sz_cptr_t (*find_escape)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
     sz_cptr_t (*find_prefixes)(sz_cptr_t, sz_size_t, sz_regex_prefixes_t const *),
-    void (*fill_looks)(sz_cptr_t, sz_size_t, sz_u32_t const *, sz_u32_t, sz_u32_t *)) {
-    sz_string_view_t views[64];
+    void (*fill_looks)(sz_cptr_t, sz_size_t, sz_u32_t const *, sz_u32_t, sz_u32_t *), sz_size_t *overflow,
+    void *workspace, sz_size_t workspace_bytes) {
+    sz_string_view_t views[sz_strings_block_views_k];
+    sz_status_t opened;
     sz_size_t matches_count = 0;
     sz_size_t counts_stride_entries;
     sz_status_t const strided = sz_stride_entries_(counts_stride, sizeof(sz_size_t), 1, &counts_stride_entries);
     if (strided != sz_success_k) return strided;
     if (!engine->memory) return sz_missing_kernel_k;
+    if (!overflow) return sz_unexpected_dimensions_k;
+    opened = sz_regex_workspace_open_(engine, haystacks, workspace, workspace_bytes);
+    if (opened != sz_success_k) return opened;
+    *overflow = 0;
     for (sz_size_t haystack_index = 0; haystack_index != haystacks->count; ++haystack_index) {
         sz_regex_walk_t walk;
-        sz_status_t status;
-        if (haystack_index % 64 == 0) sz_strings_get_block_(haystacks, haystack_index, views);
-        status = sz_regex_walk_scratch_(engine, views[haystack_index % 64].start, views[haystack_index % 64].length,
-                                        rfind_live, find_escape, find_prefixes, fill_looks, 0, &walk);
-        if (status != sz_success_k) return status;
+        if (haystack_index % sz_strings_block_views_k == 0) sz_strings_get_block_(haystacks, haystack_index, views);
+        sz_regex_walk_scratch_(engine, workspace, views[haystack_index % sz_strings_block_views_k].start,
+                               views[haystack_index % sz_strings_block_views_k].length, rfind_live, find_escape,
+                               find_prefixes, fill_looks, 0, &walk);
         counts[haystack_index * counts_stride_entries] = sz_regex_walk_serial_(
-            engine, views[haystack_index % 64].start, views[haystack_index % 64].length, &walk, haystack_index,
-            STRINGZILLA_NULL, 0, &matches_count);
+            engine, views[haystack_index % sz_strings_block_views_k].start,
+            views[haystack_index % sz_strings_block_views_k].length, &walk, haystack_index, STRINGZILLA_NULL, 0,
+            &matches_count);
     }
     return sz_success_k;
 }
@@ -5513,24 +5590,31 @@ STRINGZILLA_INLINE sz_status_t sz_regex_counts_with_(
 /** Reports the matches of every haystack, skipping with @p rfind_live,
  *  which is every CPU tier's finding verb. */
 STRINGZILLA_INLINE sz_status_t sz_regex_find_with_(
-    sz_regex_engine_t *engine, sz_strings_view_t const *haystacks, sz_match_t *matches, sz_size_t matches_capacity,
-    sz_size_t *matches_offsets, sz_cptr_t (*rfind_live)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
+    sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks, sz_match_t *matches,
+    sz_size_t matches_capacity, sz_size_t *matches_offsets,
+    sz_cptr_t (*rfind_live)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
     sz_cptr_t (*find_escape)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
     sz_cptr_t (*find_prefixes)(sz_cptr_t, sz_size_t, sz_regex_prefixes_t const *),
-    void (*fill_looks)(sz_cptr_t, sz_size_t, sz_u32_t const *, sz_u32_t, sz_u32_t *)) {
-    sz_string_view_t views[64];
+    void (*fill_looks)(sz_cptr_t, sz_size_t, sz_u32_t const *, sz_u32_t, sz_u32_t *), sz_size_t *overflow,
+    void *workspace, sz_size_t workspace_bytes) {
+    sz_string_view_t views[sz_strings_block_views_k];
+    sz_status_t opened;
     sz_size_t matches_count = 0;
     if (!engine->memory) return sz_missing_kernel_k;
+    if (!overflow) return sz_unexpected_dimensions_k;
+    opened = sz_regex_workspace_open_(engine, haystacks, workspace, workspace_bytes);
+    if (opened != sz_success_k) return opened;
+    *overflow = 0;
     for (sz_size_t haystack_index = 0; haystack_index != haystacks->count; ++haystack_index) {
         sz_regex_walk_t walk;
-        sz_status_t status;
-        if (haystack_index % 64 == 0) sz_strings_get_block_(haystacks, haystack_index, views);
-        status = sz_regex_walk_scratch_(engine, views[haystack_index % 64].start, views[haystack_index % 64].length,
-                                        rfind_live, find_escape, find_prefixes, fill_looks, 0, &walk);
-        if (status != sz_success_k) return status;
+        if (haystack_index % sz_strings_block_views_k == 0) sz_strings_get_block_(haystacks, haystack_index, views);
+        sz_regex_walk_scratch_(engine, workspace, views[haystack_index % sz_strings_block_views_k].start,
+                               views[haystack_index % sz_strings_block_views_k].length, rfind_live, find_escape,
+                               find_prefixes, fill_looks, 0, &walk);
         matches_offsets[haystack_index] = matches_count;
-        sz_regex_walk_serial_(engine, views[haystack_index % 64].start, views[haystack_index % 64].length, &walk,
-                              haystack_index, matches, matches_capacity, &matches_count);
+        sz_regex_walk_serial_(engine, views[haystack_index % sz_strings_block_views_k].start,
+                              views[haystack_index % sz_strings_block_views_k].length, &walk, haystack_index, matches,
+                              matches_capacity, &matches_count);
     }
     matches_offsets[haystacks->count] = matches_count;
     return sz_success_k;
@@ -5622,28 +5706,33 @@ STRINGZILLA_INLINE sz_size_t sz_regex_expand_(sz_regex_engine_t const *engine, s
 /** Rewrites every haystack, skipping with @p rfind_live,
  *  which is every CPU tier's replacing verb. */
 STRINGZILLA_INLINE sz_status_t sz_regex_replace_with_(
-    sz_regex_engine_t *engine, sz_strings_view_t const *haystacks, sz_strings_view_t const *replacements,
+    sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks, sz_strings_view_t const *replacements,
     sz_ptr_t target, sz_size_t target_capacity, sz_size_t *offsets,
     sz_cptr_t (*rfind_live)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
     sz_cptr_t (*find_escape)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
     sz_cptr_t (*find_prefixes)(sz_cptr_t, sz_size_t, sz_regex_prefixes_t const *),
-    void (*fill_looks)(sz_cptr_t, sz_size_t, sz_u32_t const *, sz_u32_t, sz_u32_t *)) {
-    sz_string_view_t views[64];
+    void (*fill_looks)(sz_cptr_t, sz_size_t, sz_u32_t const *, sz_u32_t, sz_u32_t *), sz_size_t *overflow,
+    void *workspace, sz_size_t workspace_bytes) {
+    sz_string_view_t views[sz_strings_block_views_k];
+    sz_status_t opened;
     sz_size_t written = 0, slots_count;
     if (!engine->memory) return sz_missing_kernel_k;
     if (replacements->count != engine->patterns_count) return sz_unexpected_dimensions_k;
+    if (!overflow) return sz_unexpected_dimensions_k;
+    opened = sz_regex_workspace_open_(engine, haystacks, workspace, workspace_bytes);
+    if (opened != sz_success_k) return opened;
+    *overflow = 0;
     slots_count = 2 * (sz_size_t)engine->groups_most + 2;
     for (sz_size_t haystack_index = 0; haystack_index != haystacks->count; ++haystack_index) {
         sz_regex_walk_t walk;
         sz_size_t cursor = 0, found = 0, start, end, offset, length;
         sz_cptr_t haystack;
         sz_u32_t pattern;
-        sz_status_t status;
-        if (haystack_index % 64 == 0) sz_strings_get_block_(haystacks, haystack_index, views);
-        haystack = views[haystack_index % 64].start, length = views[haystack_index % 64].length;
-        status = sz_regex_walk_scratch_(engine, haystack, length, rfind_live, find_escape, find_prefixes, fill_looks,
-                                        slots_count, &walk);
-        if (status != sz_success_k) return status;
+        if (haystack_index % sz_strings_block_views_k == 0) sz_strings_get_block_(haystacks, haystack_index, views);
+        haystack = views[haystack_index % sz_strings_block_views_k].start,
+        length = views[haystack_index % sz_strings_block_views_k].length;
+        sz_regex_walk_scratch_(engine, workspace, haystack, length, rfind_live, find_escape, find_prefixes, fill_looks,
+                               slots_count, &walk);
         offsets[haystack_index] = written;
         while (sz_regex_next_(engine, haystack, length, &walk, cursor, found, &start, &end, &pattern, &offset)) {
             sz_size_t const index = pattern;
@@ -5670,16 +5759,22 @@ STRINGZILLA_INLINE sz_status_t sz_regex_replace_with_(
  *  past @p groups_capacity are counted and not written, as @c sz_regex_find_with_ counts matches.
  */
 STRINGZILLA_INLINE sz_status_t sz_regex_extract_with_(
-    sz_regex_engine_t *engine, sz_strings_view_t const *haystacks, sz_size_t pattern_index, sz_match_t *groups,
+    sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks, sz_size_t pattern_index, sz_match_t *groups,
     sz_size_t groups_capacity, sz_size_t *groups_offsets,
     sz_cptr_t (*rfind_live)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
     sz_cptr_t (*find_escape)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
     sz_cptr_t (*find_prefixes)(sz_cptr_t, sz_size_t, sz_regex_prefixes_t const *),
-    void (*fill_looks)(sz_cptr_t, sz_size_t, sz_u32_t const *, sz_u32_t, sz_u32_t *)) {
-    sz_string_view_t views[64];
+    void (*fill_looks)(sz_cptr_t, sz_size_t, sz_u32_t const *, sz_u32_t, sz_u32_t *), sz_size_t *overflow,
+    void *workspace, sz_size_t workspace_bytes) {
+    sz_string_view_t views[sz_strings_block_views_k];
+    sz_status_t opened;
     sz_size_t groups_count, rows_count = 0;
     if (!engine->memory) return sz_missing_kernel_k;
     if (pattern_index >= engine->patterns_count) return sz_unexpected_dimensions_k;
+    if (!overflow) return sz_unexpected_dimensions_k;
+    opened = sz_regex_workspace_open_(engine, haystacks, workspace, workspace_bytes);
+    if (opened != sz_success_k) return opened;
+    *overflow = 0;
     groups_count = engine->patterns_groups[pattern_index + 1] - engine->patterns_groups[pattern_index];
     for (sz_size_t haystack_index = 0; haystack_index != haystacks->count; ++haystack_index) {
         sz_regex_walk_t walk;
@@ -5687,12 +5782,11 @@ STRINGZILLA_INLINE sz_status_t sz_regex_extract_with_(
         sz_cptr_t haystack;
         sz_u32_t pattern = 0;
         sz_bool_t matched = sz_false_k;
-        sz_status_t status;
-        if (haystack_index % 64 == 0) sz_strings_get_block_(haystacks, haystack_index, views);
-        haystack = views[haystack_index % 64].start, length = views[haystack_index % 64].length;
-        status = sz_regex_walk_scratch_(engine, haystack, length, rfind_live, find_escape, find_prefixes, fill_looks,
-                                        2 * groups_count + 2, &walk);
-        if (status != sz_success_k) return status;
+        if (haystack_index % sz_strings_block_views_k == 0) sz_strings_get_block_(haystacks, haystack_index, views);
+        haystack = views[haystack_index % sz_strings_block_views_k].start,
+        length = views[haystack_index % sz_strings_block_views_k].length;
+        sz_regex_walk_scratch_(engine, workspace, haystack, length, rfind_live, find_escape, find_prefixes, fill_looks,
+                               2 * groups_count + 2, &walk);
         groups_offsets[haystack_index] = rows_count;
         while (!matched &&
                sz_regex_next_(engine, haystack, length, &walk, cursor, found, &start, &end, &pattern, &offset))
@@ -5726,57 +5820,78 @@ STRINGZILLA_INLINE sz_status_t sz_regex_extract_with_(
 
 STRINGZILLA_API sz_status_t sz_regex_engine_init_serial(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
                                                         sz_case_sensitivity_t case_sensitivity,
-                                                        sz_size_t *malformed_index, sz_allocator_t *allocator,
-                                                        sz_stream_t stream) {
+                                                        sz_size_t *malformed_index, sz_size_t matches_budget,
+                                                        sz_allocator_t *allocator, sz_stream_t stream) {
+    sz_unused_(matches_budget);
     if (stream) return sz_device_memory_mismatch_k;
     return sz_regex_engine_compile_(engine, patterns, case_sensitivity, malformed_index, sz_cap_serial_k, allocator,
-                                    sz_regex_reverse_budget_k, sz_regex_forward_budget_k, stream);
+                                    sz_regex_reverse_budget_k, sz_regex_forward_budget_k, 0, 0, stream);
 }
 
-STRINGZILLA_API sz_status_t sz_regex_contains_serial(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
-                                                     sz_u1x8_t *contained, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_regex_workspace_serial(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
+                                                      sz_size_t haystacks_bytes, sz_size_t *workspace_bytes,
+                                                      sz_stream_t stream) {
+    sz_unused_(haystacks_count);
+    if (stream) return sz_device_memory_mismatch_k;
+    if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
+    if (!engine->memory) return sz_missing_kernel_k;
+    *workspace_bytes = sz_regex_workspace_bytes_(engine, haystacks_bytes);
+    return sz_success_k;
+}
+
+STRINGZILLA_API sz_status_t sz_regex_contains_serial(sz_regex_engine_t const *engine,
+                                                     sz_strings_view_t const *haystacks, sz_u1x8_t *contained,
+                                                     sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
+                                                     sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
     return sz_regex_contains_with_(engine, haystacks, contained, &sz_rfind_byteset_serial_, STRINGZILLA_NULL,
-                                   &sz_regex_find_prefixes_serial_, &sz_regex_fill_looks_serial_);
+                                   &sz_regex_find_prefixes_serial_, &sz_regex_fill_looks_serial_, overflow, workspace,
+                                   workspace_bytes);
 }
 
-STRINGZILLA_API sz_status_t sz_regex_counts_serial(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
-                                                   sz_size_t *counts, sz_size_t counts_stride, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_regex_counts_serial(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
+                                                   sz_size_t *counts, sz_size_t counts_stride, sz_size_t *overflow,
+                                                   void *workspace, sz_size_t workspace_bytes, sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
     return sz_regex_counts_with_(engine, haystacks, counts, counts_stride, &sz_rfind_byteset_serial_, STRINGZILLA_NULL,
-                                 &sz_regex_find_prefixes_serial_, &sz_regex_fill_looks_serial_);
+                                 &sz_regex_find_prefixes_serial_, &sz_regex_fill_looks_serial_, overflow, workspace,
+                                 workspace_bytes);
 }
 
-STRINGZILLA_API sz_status_t sz_regex_find_serial(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
+STRINGZILLA_API sz_status_t sz_regex_find_serial(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
                                                  sz_match_t *matches, sz_size_t matches_capacity,
-                                                 sz_size_t *matches_offsets, sz_stream_t stream) {
+                                                 sz_size_t *matches_offsets, sz_size_t *overflow, void *workspace,
+                                                 sz_size_t workspace_bytes, sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
     return sz_regex_find_with_(engine, haystacks, matches, matches_capacity, matches_offsets, &sz_rfind_byteset_serial_,
-                               STRINGZILLA_NULL, &sz_regex_find_prefixes_serial_, &sz_regex_fill_looks_serial_);
+                               STRINGZILLA_NULL, &sz_regex_find_prefixes_serial_, &sz_regex_fill_looks_serial_,
+                               overflow, workspace, workspace_bytes);
 }
 
-STRINGZILLA_API sz_status_t sz_regex_replace_serial(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
+STRINGZILLA_API sz_status_t sz_regex_replace_serial(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
                                                     sz_strings_view_t const *replacements, sz_ptr_t target,
-                                                    sz_size_t target_capacity, sz_size_t *offsets, sz_stream_t stream) {
+                                                    sz_size_t target_capacity, sz_size_t *offsets, sz_size_t *overflow,
+                                                    void *workspace, sz_size_t workspace_bytes, sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
     return sz_regex_replace_with_(engine, haystacks, replacements, target, target_capacity, offsets,
                                   &sz_rfind_byteset_serial_, STRINGZILLA_NULL, &sz_regex_find_prefixes_serial_,
-                                  &sz_regex_fill_looks_serial_);
+                                  &sz_regex_fill_looks_serial_, overflow, workspace, workspace_bytes);
 }
 
-STRINGZILLA_API sz_status_t sz_regex_extract_serial(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
+STRINGZILLA_API sz_status_t sz_regex_extract_serial(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
                                                     sz_size_t pattern_index, sz_match_t *groups,
                                                     sz_size_t groups_capacity, sz_size_t *groups_offsets,
+                                                    sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
                                                     sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
     return sz_regex_extract_with_(engine, haystacks, pattern_index, groups, groups_capacity, groups_offsets,
                                   &sz_rfind_byteset_serial_, STRINGZILLA_NULL, &sz_regex_find_prefixes_serial_,
-                                  &sz_regex_fill_looks_serial_);
+                                  &sz_regex_fill_looks_serial_, overflow, workspace, workspace_bytes);
 }
 #endif // STRINGZILLA_FAMILY_REGEX
 

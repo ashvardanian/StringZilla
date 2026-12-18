@@ -488,9 +488,13 @@ Regular expressions count, find, rewrite and extract groups, with `$N` reference
 sz::string_view_t const patterns[] {"[0-9]+"}, haystacks[] {"a1b22", "none"}, replacements[] {"#"};
 std::size_t malformed_index = 0;
 auto [engine, status] = sz::regex_engine_t::make(sz::strings_view_t(patterns), sz_cased_k, malformed_index);
+// One workspace serves every verb for up to 2 haystacks of 9 bytes together.
+auto [workspace_bytes, sized] = engine.workspace_bytes(2, 9);
+std::vector<sz::byte_t> workspace(workspace_bytes);
 char target[16];
-std::size_t offsets[3];
-status = engine.replace(sz::strings_view_t(haystacks), sz::strings_view_t(replacements), target, offsets);
+std::size_t offsets[3], overflow; // slots or starts past a device's workspace or budget, zero when all fit
+status = engine.replace(sz::strings_view_t(haystacks), sz::strings_view_t(replacements), target, offsets, overflow,
+                        workspace);
 assert(sz::string_view_t(target, offsets[2]) == "a#b#none");
 ```
 

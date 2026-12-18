@@ -700,6 +700,28 @@ STRINGZILLA_INLINE sz_status_t sz_metal_tape_call_(sz_metal_call_t *call, sz_str
     return sz_metal_resolve_call_(call, payload, end, data) ? sz_success_k : sz_device_memory_mismatch_k;
 }
 
+/**
+ *  @brief Binds the tape @p strings as @ref sz_metal_tape_call_ does, for kernels alone to read it:
+ *      the payload from its first byte, as the host reads no offset and so waits on no gather.
+ *  @return @c sz_success_k, or @c sz_device_memory_mismatch_k for an accessor or for a block the
+ *      device's registry does not hold.
+ */
+STRINGZILLA_INLINE sz_status_t sz_metal_tape_bind_call_(sz_metal_call_t *call, sz_strings_view_t const *strings,
+                                                        sz_metal_bound_t *data, sz_metal_bound_t *offsets) {
+    sz_bool_t const wide = (sz_bool_t)(strings->layout == sz_strings_u64_tape_k);
+    sz_size_t const offset_bytes = wide ? sizeof(sz_u64_t) : sizeof(sz_u32_t);
+    sz_cptr_t const payload = wide ? strings->data.u64_tape.data : strings->data.u32_tape.data;
+    void const *const offsets_block = wide ? (void const *)strings->data.u64_tape.offsets
+                                           : (void const *)strings->data.u32_tape.offsets;
+    if (strings->layout == sz_strings_accessor_k || strings->count >= STRINGZILLA_SIZE_MAX / offset_bytes)
+        return sz_device_memory_mismatch_k;
+    if (!sz_metal_resolve_call_(call, offsets_block, (strings->count + 1) * offset_bytes, offsets))
+        return sz_device_memory_mismatch_k;
+    data->buffer = STRINGZILLA_NULL, data->offset = 0;
+    if (!payload) return sz_success_k;
+    return sz_metal_resolve_call_(call, payload, 1, data) ? sz_success_k : sz_device_memory_mismatch_k;
+}
+
 #pragma endregion Context
 
 #pragma region Producers

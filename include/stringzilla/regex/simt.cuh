@@ -209,7 +209,7 @@ typedef struct sz_regex_affine_simt_t {
 
 /** Where lookarounds hold, one entry of look bits per slot of the window <tt>[begin, end)</tt>, from a
  *  ring of two segments' halves indexed by <tt>slot & mask</tt>; null without any. A walk that cannot
- *  pause past the window raises @c refused instead, which fails the call. */
+ *  pause past the window raises @c refused instead, which the call's overflow word reports. */
 typedef struct sz_regex_looks_simt_t {
     sz_u32_t *table, *refused;
     sz_size_t begin, end, mask;
@@ -224,21 +224,28 @@ typedef struct sz_regex_carry_simt_t {
     sz_u64_t cursor, refusing, running, last_start, last_end, summed, counted, straddle, contained_edges;
 } sz_regex_carry_simt_t;
 
+/** What of one segment the corpus spans, as the plan kernel settles it: the slots of the whole
+ *  corpus, where the segment ends, its chunks, and the rounds of pointer doubling across them; no
+ *  chunks for a segment past the corpus or a call past the workspace. */
+typedef struct sz_regex_extent_simt_t {
+    sz_size_t slots_count, segment_end, chunks_count, rounds;
+} sz_regex_extent_simt_t;
+
 /**
  *  @brief What one round's kernels read and write, every pointer one the device addresses.
  *
  *  The outputs of the verb a call serves are set and the others null: contained bits, matches,
- *  counts, a rewrite or rows. The set kernels read which flow they run, the lookarounds it walks,
- *  the lookaround whose body's DFA it steps instead of the NFA, and the place its sets take in the
+ *  counts, a rewrite or rows; the caller's overflow word, which the carry adds its refused walks
+ *  to, is always set. The set kernels read which flow they run, the lookarounds it walks, the
+ *  lookaround whose body's DFA it steps instead of the NFA, and the place its sets take in the
  *  share of the walk.
  *
- *  Groups of walks paused at the window's end live in the checkpoints' two halves, dead once the
- *  links settle, and are found through the leaders, one per forward state; the last slide's start
- *  at @c groups_begin.
+ *  Each kernel reads the sizes of its segment from @c extent, which the plan kernel wrote, and
+ *  retires where the segment has no chunks or where @c gate is set and holds zero.
  */
 typedef struct sz_regex_round_simt_t {
     sz_u32_t const *reverse_images, *forward_images;
-    sz_u32_t *entries, *edges, *counters, *flags, *leaders;
+    sz_u32_t *entries, *edges, *counters, *flags;
     sz_regex_carry_simt_t *carry;
     sz_size_t *scan_chain, *chunk_offsets, *chunk_kept, *chunk_sums, *chunk_covers, *chunk_haystacks;
     sz_u64_t *scan_states;
@@ -250,26 +257,44 @@ typedef struct sz_regex_round_simt_t {
     sz_regex_looks_simt_t looks;
     sz_regex_checkpoint_simt_t *checkpoints;
     sz_u32_t *slots, *links_list, *nexts, *exits, *exits_next, *keep, *kept;
-    sz_regex_result_simt_t *results, *links, *links_next, *groups, *groups_next;
+    sz_regex_result_simt_t *results, *links, *links_next;
     sz_size_t *drifts;
     sz_u8_t *walks;
     sz_u1x8_t *contained;
-    sz_size_t *matches_offsets, *counts, *offsets, *rows_offsets;
+    sz_size_t *matches_offsets, *counts, *offsets, *rows_offsets, *overflow, *plan;
+    sz_size_t const *gate;
     sz_match_t *matches, *rows;
     sz_ptr_t target;
     sz_strings_view_t replacements;
     sz_size_t matches_capacity, rows_capacity, target_capacity, counts_stride, pattern_index;
-    sz_size_t slots_count, segment, segment_begin, segment_end, chunk_shift, chunks_count, round, rounds;
+    sz_regex_extent_simt_t const *extent;
+    sz_size_t segment, segment_begin, chunk_shift, step, rounds;
     sz_size_t walks_count, walk_bytes, walk_sets, pike_slots;
     sz_size_t set_words, bodies_begin, bodies_count;
     sz_u32_t forward_cells, reverse_cells, staged_cells, storing;
     sz_u32_t flow, members, negated, body, body_states;
     sz_u64_t body_reach[sz_regex_body_states_simt_k / 64];
-    sz_u32_t groups_begin, groups_capacity, scans;
-    sz_size_t retry_begin, retry_end;
-    sz_size_t captures_width, captures_chunks, captures_entries, captures_window;
-    sz_size_t ends_pike_pass, ends_pike_records, ends_pike_leaders;
+    sz_u32_t scans;
+    sz_size_t retries_capacity;
+    sz_size_t captures_chunks, captures_entries, captures_window;
+    sz_size_t ends_pike_pass, ends_pike_records, ends_pike_leaders, ends_pike_span;
 } sz_regex_round_simt_t;
+
+/** The plan's words: the PikeVM end walks the last pass left waiting, which gate the next, and the
+ *  leaders the last window left walking, which gate the next window. */
+enum {
+    sz_regex_plan_waiting_simt_k = 0,
+    sz_regex_plan_sliding_simt_k = 1,
+    sz_regex_plan_words_simt_k = 2,
+};
+
+/** Rounds of pointer doubling a chain across @p chunks chunks takes, an even count, which leaves
+ *  the compositions in their first buffer. */
+STRINGZILLA_CONSTEXPR sz_size_t sz_regex_rounds_count_simt_(sz_size_t chunks) {
+    sz_size_t rounds = 0, reach;
+    for (reach = 1; reach <= chunks; reach *= sz_regex_round_hops_simt_k) ++rounds;
+    return rounds + rounds % 2;
+}
 
 /** One automaton's transitions as a walk reads them: the class map, the first column of each block
  *  of lookarounds and the rows' head staged in shared memory, the rest of the rows in global
@@ -1960,8 +1985,8 @@ STRINGZILLA_DEVICE sz_u64_t const *sz_regex_flow_edge_simt_(sz_regex_engine_t co
                                                             sz_regex_round_simt_t const *round,
                                                             sz_regex_haystack_simt_t const *haystack, sz_size_t *edge) {
     sz_bool_t const backward = (sz_bool_t)(round->flow != sz_regex_flow_behind_simt_k);
-    if (backward && haystack->first + haystack->length >= round->segment_end) {
-        *edge = sz_regex_flow_align_simt_(engine, round, haystack, round->segment_end - haystack->first);
+    if (backward && haystack->first + haystack->length >= round->extent->segment_end) {
+        *edge = sz_regex_flow_align_simt_(engine, round, haystack, round->extent->segment_end - haystack->first);
         return round->handoff_edges + (round->segment + 1) * round->set_words;
     }
     if (!backward && haystack->first < round->segment_begin) {
@@ -2028,9 +2053,9 @@ STRINGZILLA_DEVICE sz_size_t sz_regex_advance_simt_(sz_regex_table_simt_t const 
     return unit_end;
 }
 
-/** The outcome the walk of @p id settles: its link's, or its group's when @p id marks a group. */
+/** The outcome the walk of link @p id settles. */
 STRINGZILLA_DEVICE sz_regex_result_simt_t *sz_regex_walked_simt_(sz_regex_round_simt_t const *round, sz_u32_t id) {
-    return id & sz_regex_group_simt_k ? round->groups + (id & ~sz_regex_group_simt_k) : round->links + id;
+    return round->links + id;
 }
 
 /** Hands the walk of @p id on to a warp in @p state at the boundary in @p slot, which walks it on,
@@ -2055,7 +2080,7 @@ STRINGZILLA_DEVICE void sz_regex_link_walk_simt_(sz_regex_engine_t const *engine
                                                  sz_regex_table_simt_t const *table, sz_bool_t folded, sz_u32_t id,
                                                  sz_u32_t state, sz_regex_haystack_simt_t const *haystack,
                                                  sz_size_t at) {
-    sz_size_t const begin = round->segment_begin, end = round->segment_end, edge = haystack->first + 1 + at;
+    sz_size_t const begin = round->segment_begin, end = round->extent->segment_end, edge = haystack->first + 1 + at;
     sz_size_t const stop = table->looks->table ? table->looks->end - haystack->first : haystack->length;
     sz_size_t const handover = at + sz_regex_link_bytes_simt_k;
     sz_u32_t const accepts = engine->forward_accepts_begin;

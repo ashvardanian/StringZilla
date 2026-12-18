@@ -138,6 +138,7 @@ void test_cross_ppc64() {
 
     constexpr regex_tier_t regex_powervsx {
         .init = sz_regex_engine_init_powervsx,
+        .workspace = sz_regex_workspace_powervsx,
         .counts = sz_regex_counts_powervsx,
         .find = sz_regex_find_powervsx,
     };

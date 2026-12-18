@@ -3124,8 +3124,8 @@ typedef struct sz_regex_prefixes_t {
  *  which a table of the walk holds per haystack position, as @c lookarounds describes; a DFA step
  *  reads it to pick its block, except within one codepoint's folds, which take the first block.
  *
- *  Both blocks are owned and live until @ref sz_regex_engine_free; the round's scratch grows on
- *  demand and is never shrunk.
+ *  The block is owned and lives until @ref sz_regex_engine_free; a call's scratch is the caller's
+ *  workspace, so the engine is never written after it is built.
  */
 typedef struct sz_regex_engine_t {
 
@@ -3295,21 +3295,19 @@ typedef struct sz_regex_engine_t {
     /** The capability that compiled the vocabulary, whose kernels every round then runs. */
     sz_capability_t capability;
 
-    /** What built both blocks below. */
+    /** Candidate starts one segment of a device call may mark before the leftmost-first walks thin
+     *  them, which sizes its workspace; zero on a CPU, which walks straight into the outputs. */
+    sz_size_t matches_budget;
+
+    /** What built the block below. */
     sz_allocator_t allocator;
 
-    /** Both automata and their side arrays, fixed for the engine's life. */
+    /** Both automata and their side arrays, and on a device their column images at its end, fixed
+     *  for the engine's life. */
     void *memory;
 
     /** Bytes of that block. */
     sz_size_t memory_bytes;
-
-    /** A round's start bits, priming sets and window edges,
-     *  grown on demand like @c levenshtein's. */
-    void *scratch;
-
-    /** Bytes of that block. */
-    sz_size_t scratch_bytes;
 } sz_regex_engine_t;
 
 /** Lookarounds one vocabulary may hold, as many as the look bits past the assertions. */

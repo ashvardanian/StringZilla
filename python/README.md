@@ -719,6 +719,7 @@ A substrings workspace is sized from those budgets and a round past its budget i
 Every verb then takes its own keyword-only `stream`, so one engine can be scored from several streams.
 `LevenshteinEngine` and `NgramsEngine` keep no round state on the device, so their rounds may run on any number of streams at once.
 `SubstringsEngine` keeps its round state in each call's workspace, so its rounds may too, each with a workspace of its own.
+`RegexEngine` keeps its round state there as well, and on a device every call needs its `workspace=` of `engine.workspace_bytes(haystacks_count, haystacks_bytes)` and an `overflow=` word, as sizing one would read the haystacks on the host.
 
 A device engine reads its inputs in place, so they come from `sz.Strings(texts).copy(gpu)`, and a host `Strings` raises `BufferError`, while a host engine reads a copy made for any capabilities.
 `sz.stream_init_cuda(ordinal)` makes a stream on any device, and `sz.stream_free_cuda(stream)` frees it once synchronized, with `_rocm` and `_metal` twins.

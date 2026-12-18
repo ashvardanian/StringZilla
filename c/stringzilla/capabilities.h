@@ -444,6 +444,9 @@ typedef enum sz_kernel_kind_t {
     /** Groups of one prepared pattern's first match per haystack. */
     sz_kernel_regex_extract_k,
 
+    /** Workspace bytes of any regex call, from sizes alone. */
+    sz_kernel_regex_workspace_k,
+
     /** Subdocuments engine preparation. */
     sz_kernel_subdocuments_engine_init_k,
 
@@ -546,6 +549,7 @@ STRINGZILLA_CONSTEXPR char const *sz_kernel_name(sz_kernel_kind_t kind) {
     case sz_kernel_regex_find_k: return "regex_find";
     case sz_kernel_regex_replace_k: return "regex_replace";
     case sz_kernel_regex_extract_k: return "regex_extract";
+    case sz_kernel_regex_workspace_k: return "regex_workspace";
     case sz_kernel_subdocuments_engine_init_k: return "subdocuments_engine_init";
     case sz_kernel_subdocuments_contains_k: return "subdocuments_contains";
     case sz_kernel_subdocuments_counts_k: return "subdocuments_counts";
@@ -645,6 +649,7 @@ STRINGZILLA_CONSTEXPR sz_kernel_kind_t sz_kernel_named(char const *name, sz_size
     if (sz_same_literal_(name, length, "regex_find")) return sz_kernel_regex_find_k;
     if (sz_same_literal_(name, length, "regex_replace")) return sz_kernel_regex_replace_k;
     if (sz_same_literal_(name, length, "regex_extract")) return sz_kernel_regex_extract_k;
+    if (sz_same_literal_(name, length, "regex_workspace")) return sz_kernel_regex_workspace_k;
     if (sz_same_literal_(name, length, "subdocuments_engine_init")) return sz_kernel_subdocuments_engine_init_k;
     if (sz_same_literal_(name, length, "subdocuments_contains")) return sz_kernel_subdocuments_contains_k;
     if (sz_same_literal_(name, length, "subdocuments_counts")) return sz_kernel_subdocuments_counts_k;
@@ -935,28 +940,34 @@ typedef sz_status_t (*sz_kernel_substrings_workspace_t)(struct sz_substrings_eng
 
 /** Signature of every @c sz_regex_engine_init kernel. */
 typedef sz_status_t (*sz_kernel_regex_engine_init_t)(struct sz_regex_engine_t *, sz_strings_view_t const *,
-                                                     sz_case_sensitivity_t, sz_size_t *, sz_allocator_t *, sz_stream_t);
+                                                     sz_case_sensitivity_t, sz_size_t *, sz_size_t, sz_allocator_t *,
+                                                     sz_stream_t);
+
+/** Signature of every @c sz_regex_workspace kernel. */
+typedef sz_status_t (*sz_kernel_regex_workspace_t)(struct sz_regex_engine_t const *, sz_size_t, sz_size_t, sz_size_t *,
+                                                   sz_stream_t);
 
 /** Signature of every @c sz_regex_contains kernel. */
-typedef sz_status_t (*sz_kernel_regex_contains_t)(struct sz_regex_engine_t *, sz_strings_view_t const *, sz_u1x8_t *,
-                                                  sz_stream_t);
+typedef sz_status_t (*sz_kernel_regex_contains_t)(struct sz_regex_engine_t const *, sz_strings_view_t const *,
+                                                  sz_u1x8_t *, sz_size_t *, void *, sz_size_t, sz_stream_t);
 
 /** Signature of every @c sz_regex_counts kernel. */
-typedef sz_status_t (*sz_kernel_regex_counts_t)(struct sz_regex_engine_t *, sz_strings_view_t const *, sz_size_t *,
-                                                sz_size_t, sz_stream_t);
+typedef sz_status_t (*sz_kernel_regex_counts_t)(struct sz_regex_engine_t const *, sz_strings_view_t const *,
+                                                sz_size_t *, sz_size_t, sz_size_t *, void *, sz_size_t, sz_stream_t);
 
 /** Signature of every @c sz_regex_find kernel. */
-typedef sz_status_t (*sz_kernel_regex_find_t)(struct sz_regex_engine_t *, sz_strings_view_t const *, sz_match_t *,
-                                              sz_size_t, sz_size_t *, sz_stream_t);
+typedef sz_status_t (*sz_kernel_regex_find_t)(struct sz_regex_engine_t const *, sz_strings_view_t const *, sz_match_t *,
+                                              sz_size_t, sz_size_t *, sz_size_t *, void *, sz_size_t, sz_stream_t);
 
 /** Signature of every @c sz_regex_replace kernel. */
-typedef sz_status_t (*sz_kernel_regex_replace_t)(struct sz_regex_engine_t *, sz_strings_view_t const *,
+typedef sz_status_t (*sz_kernel_regex_replace_t)(struct sz_regex_engine_t const *, sz_strings_view_t const *,
                                                  sz_strings_view_t const *, sz_ptr_t, sz_size_t, sz_size_t *,
-                                                 sz_stream_t);
+                                                 sz_size_t *, void *, sz_size_t, sz_stream_t);
 
 /** Signature of every @c sz_regex_extract kernel. */
-typedef sz_status_t (*sz_kernel_regex_extract_t)(struct sz_regex_engine_t *, sz_strings_view_t const *, sz_size_t,
-                                                 sz_match_t *, sz_size_t, sz_size_t *, sz_stream_t);
+typedef sz_status_t (*sz_kernel_regex_extract_t)(struct sz_regex_engine_t const *, sz_strings_view_t const *, sz_size_t,
+                                                 sz_match_t *, sz_size_t, sz_size_t *, sz_size_t *, void *, sz_size_t,
+                                                 sz_stream_t);
 
 /** Signature of every @c sz_subdocuments_engine_init kernel. */
 typedef sz_status_t (*sz_kernel_subdocuments_engine_init_t)(struct sz_subdocuments_engine_t *,

@@ -77,6 +77,7 @@ struct simt_backend_t {
     sz_kernel_substrings_replace_t substrings_replace;
     sz_kernel_substrings_bm25_scores_t substrings_bm25_scores;
     sz_kernel_regex_engine_init_t regex_engine_init;
+    sz_kernel_regex_workspace_t regex_workspace;
     sz_kernel_regex_counts_t regex_counts;
     sz_kernel_regex_find_t regex_find;
     sz_kernel_regex_replace_t regex_replace;
@@ -763,25 +764,26 @@ inline void bench_regex_simt(simt_backend_t const &backend, environment_t const 
         bench_simt_against_cpu(backend, env, corpus, "sz_regex_counts", label,
                                regex_counts_from_sz {sz_regex_counts, host, resident, resident.haystacks()},
                                regex_counts_from_sz {backend.regex_counts, device, resident, device_haystacks,
-                                                     std::cref(backend.runtime)});
+                                                     std::cref(backend.runtime), backend.regex_workspace});
+        bench_simt_against_cpu(backend, env, corpus, "sz_regex_find", label,
+                               regex_find_from_sz {sz_regex_find, host, resident, resident.haystacks()},
+                               regex_find_from_sz {backend.regex_find, device, resident, device_haystacks,
+                                                   backend.runtime.stream, backend.regex_workspace});
         bench_simt_against_cpu(
-            backend, env, corpus, "sz_regex_find", label,
-            regex_find_from_sz {sz_regex_find, host, resident, resident.haystacks()},
-            regex_find_from_sz {backend.regex_find, device, resident, device_haystacks, backend.runtime.stream});
-        bench_simt_against_cpu(backend, env, corpus, "sz_regex_replace", label,
-                               regex_replace_from_sz {sz_regex_replace, host, resident, resident.haystacks(),
-                                                      regex_replacements(vocabulary)},
-                               regex_replace_from_sz {backend.regex_replace, device, resident, device_haystacks,
-                                                      replacements_tape.view().raw, backend.runtime.stream});
+            backend, env, corpus, "sz_regex_replace", label,
+            regex_replace_from_sz {sz_regex_replace, host, resident, resident.haystacks(),
+                                   regex_replacements(vocabulary)},
+            regex_replace_from_sz {backend.regex_replace, device, resident, device_haystacks,
+                                   replacements_tape.view().raw, backend.runtime.stream, backend.regex_workspace});
     }
     if (!selects(regex_date_k)) return;
     regex_prepared_t host = compiled_regex(regex_date_k, regex_engine_init_cpu_, heap);
     regex_prepared_t device = compiled_regex(regex_date_k, backend.regex_engine_init, backend.runtime.unified,
                                              backend.runtime.stream);
-    bench_simt_against_cpu(
-        backend, env, corpus, "sz_regex_extract", regex_date_k.label,
-        regex_extract_from_sz {sz_regex_extract, host, resident, resident.haystacks()},
-        regex_extract_from_sz {backend.regex_extract, device, resident, device_haystacks, backend.runtime.stream});
+    bench_simt_against_cpu(backend, env, corpus, "sz_regex_extract", regex_date_k.label,
+                           regex_extract_from_sz {sz_regex_extract, host, resident, resident.haystacks()},
+                           regex_extract_from_sz {backend.regex_extract, device, resident, device_haystacks,
+                                                  backend.runtime.stream, backend.regex_workspace});
 }
 
 /** Every path query verb over the documents kept resident, under each vocabulary of their

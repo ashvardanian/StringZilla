@@ -7,25 +7,40 @@
  *      launches as dispatches.
  *
  *  @sa include/stringzilla/regex/metal.metal, the kernels this embeds
- *  @sa include/stringzilla/regex/simt.cuh, the CUDA sibling
+ *  @sa include/stringzilla/regex/cuda.cuh, the CUDA host side this mirrors helper for helper
  *
- *  The verbs keep the serial tier's shape, with an @c id<MTLCommandQueue> as the stream. Every
- *  block the kernels read must come from @c sz_allocator_init_unified_metal on that stream's
- *  device, and haystacks and replacements must be tapes, as @ref sz_strings_to_tape_best writes
- *  them with that allocator. The round block is taken once at init, and a call reads the tape's
- *  offsets on the host to cut its corpus into segments the block holds.
+ *  The verbs keep the CUDA tier's shape, with an @c id<MTLCommandQueue> as the stream. Every block
+ *  the kernels read, the engine, the workspace, the overflow word, the outputs and the tapes, must
+ *  come from @c sz_allocator_init_unified_metal on that stream's device, and haystacks and
+ *  replacements must be tapes, as @ref sz_strings_to_tape_best writes them with that allocator.
  *
- *  A call walks its corpus in segments of slots, each one round of dispatches: mark the starts,
- *  walk the ends, follow the links, settle the chain, and store what it kept. The segment's width
- *  bounds every candidate array, so the round block stays sized by the device rather than by the
- *  matches. Lookarounds hold in a table over a window of two segments; only where a haystack runs
- *  past that window does a call commit what it encoded, wait, read the round's counters back and go
- *  on, which is how its walks slide past the window's end. Otherwise nothing is read back until the
- *  caller synchronizes.
+ *  No verb allocates, waits, reads back or writes the engine: a call encodes into one command
+ *  buffer out of the caller's workspace, whose size sets the segments it holds, and commits it. The
+ *  device writes the call's plan, the slots its tape spans, which each kernel settles from,
+ *  retiring where the corpus is past the capacity, which the overflow word then reports, or where a
+ *  PikeVM end pass has nothing waiting or its window no leader walks into. Candidates past the
+ *  engine's matches budget and refused walks add to the overflow word too, in stream order.
+ *
+ *  The helpers mirror the CUDA tier's one for one, but where noted here. The call is the device
+ *  scope, so the init and the verbs have no separate scoped forms, and the call with the buffers it
+ *  binds takes the place of the stream and the entry points, the haystacks being among the buffers
+ *  rather than an argument of the helpers that only launch. The launch record plays the round's
+ *  part and also carries the engine's arrays and scalars by host address, so the round's init fills
+ *  them. Metal reports no resident threads, so a segment spans at most @ref sz_regex_chunks_metal_k
+ *  chunks and a grid-strided dispatch at most @ref sz_regex_groups_max_metal_k threadgroups.
+ *  Every dispatch carries the staged rows' threadgroup memory, so a launch takes no shared size. A
+ *  compute encoder runs no memset, so a clear kernel zeroes words, and a call without haystacks
+ *  writes its overflow word with the plan kernel. A scan reduces its tiles, carries their totals on
+ *  one threadgroup and applies them, three dispatches with no tile states to clear, and the
+ *  captures' scan, chunks and merge dispatch indirectly over the groups the plan of captures
+ *  writes, in place of a gate. The gate kernel runs on every PikeVM end pass, the first included,
+ *  and writes the threadgroups the pass's dispatches then read indirectly, so a pass with nothing
+ *  waiting dispatches none; on every window past a pass's first it writes those of the window's
+ *  chunks and composition alike, in place of a gate word.
  *
  *  A contains call on a byte-exact engine without lookarounds runs no rounds: each haystack's
  *  start-finding walk stops at its first match, a SIMD group's lanes walking the short haystacks
- *  alone and each long one together.
+ *  alone and each long one together, and the overflow word is zero, as no workspace bounds it.
  */
 #ifndef STRINGZILLA_REGEX_METAL_H_
 #define STRINGZILLA_REGEX_METAL_H_
@@ -79,10 +94,11 @@ enum { sz_regex_captures_dispatches_metal_k = 8 };
 /** Slots one chunk spans, one word of start bits. */
 enum { sz_regex_chunk_slots_metal_k = 64 };
 
-/** Chunks a segment is cut into, enough threads to fill an Apple GPU. */
+/** Chunks a segment spans at most, enough threads to fill an Apple GPU, as Metal reports no
+ *  resident threads. */
 enum { sz_regex_chunks_metal_k = 1 << 16 };
 
-/** Round-block bytes per slot of a segment that PikeVMs and position sets share out,
+/** Workspace bytes per slot of a segment that PikeVMs and position sets share out,
  *  one share per thread. */
 enum { sz_regex_walk_slot_bytes_metal_k = 16 };
 
@@ -103,20 +119,36 @@ enum { sz_regex_scan_tiles_metal_k = 1024 };
  *  ahead of the staged rows, as in the kernels. */
 enum { sz_regex_staged_bytes_metal_k = 256 + ((sz_size_t)1 << sz_regex_columned_lookarounds_k) * sizeof(sz_u32_t) };
 
-/** The round's counters, as the kernels number them: links listed, groups of paused walks opened,
- *  walks handed to SIMD groups, walks paused at the lookaround table's end, the flag a walk that
- *  cannot pause there sets, folded retries paused there, captures or PikeVM end walks running on
- *  past it or waiting for another pass, and PikeVM end walks parked. */
+/** The round's counters the host clears, as the kernels number them: captures or PikeVM end walks
+ *  running on past the window, and PikeVM end walks parked, the last of all. */
 typedef enum sz_regex_counter_metal_t {
-    sz_regex_links_counter_metal_k = 0,
-    sz_regex_groups_counter_metal_k = 1,
-    sz_regex_handed_counter_metal_k = 2,
-    sz_regex_paused_counter_metal_k = 3,
-    sz_regex_refused_counter_metal_k = 4,
-    sz_regex_retry_paused_counter_metal_k = 5,
     sz_regex_captures_paused_counter_metal_k = 6,
     sz_regex_ends_pike_parked_counter_metal_k = 7,
 } sz_regex_counter_metal_t;
+
+/** The plan's words: the PikeVM end walks the last pass left waiting, which gate the next, then the
+ *  threadgroups of the pass's dispatches, as the gate kernel writes them, three 32-bit words each:
+ *  the end walks, the interning, the chunks, the composition, the settling, and the two clears. */
+enum {
+    sz_regex_plan_waiting_metal_k = 0,
+    sz_regex_plan_dispatches_metal_k = 1,
+    sz_regex_plan_words_metal_k = 12,
+};
+
+/** The pass's dispatches the gate kernel sizes, as the kernels number them. */
+typedef enum sz_regex_pass_dispatch_metal_t {
+    sz_regex_pass_ends_metal_k = 0,
+    sz_regex_pass_intern_metal_k = 1,
+    sz_regex_pass_chunks_metal_k = 2,
+    sz_regex_pass_compose_metal_k = 3,
+    sz_regex_pass_settle_metal_k = 4,
+    sz_regex_pass_owners_metal_k = 5,
+    sz_regex_pass_counters_metal_k = 6,
+} sz_regex_pass_dispatch_metal_t;
+
+/** Bytes of one segment's extent, as the kernels lay it out: the corpus's slots, where the segment
+ *  ends, its chunks and its rounds of pointer doubling. */
+enum { sz_regex_extent_bytes_metal_k = 4 * sizeof(sz_u64_t) };
 
 /** The buffers a call binds, as the kernels number them, the launch record after the last. */
 enum {
@@ -130,6 +162,7 @@ enum {
     sz_regex_replacements_buffer_metal_k,
     sz_regex_replacements_offsets_buffer_metal_k,
     sz_regex_target_buffer_metal_k,
+    sz_regex_overflow_buffer_metal_k,
     sz_regex_buffers_metal_k,
 };
 
@@ -158,6 +191,9 @@ static char const *const sz_regex_kernels_metal_[] = {
     "sz_regex_scan_reduce_metal_kernel_",
     "sz_regex_scan_carry_metal_kernel_",
     "sz_regex_scan_apply_metal_kernel_",
+    "sz_regex_plan_metal_kernel_",
+    "sz_regex_budget_metal_kernel_",
+    "sz_regex_gate_metal_kernel_",
     "sz_regex_bound_metal_kernel_",
     "sz_regex_flow_pieces_metal_kernel_",
     "sz_regex_affine_metal_kernel_",
@@ -182,12 +218,7 @@ static char const *const sz_regex_kernels_metal_[] = {
     "sz_regex_ends_pike_compose_metal_kernel_",
     "sz_regex_ends_pike_settle_metal_kernel_",
     "sz_regex_links_metal_kernel_",
-    "sz_regex_resume_metal_kernel_",
     "sz_regex_continue_metal_kernel_",
-    "sz_regex_group_metal_kernel_",
-    "sz_regex_point_metal_kernel_",
-    "sz_regex_groups_double_metal_kernel_",
-    "sz_regex_take_metal_kernel_",
     "sz_regex_links_double_metal_kernel_",
     "sz_regex_retry_folded_metal_kernel_",
     "sz_regex_retry_resume_metal_kernel_",
@@ -218,26 +249,28 @@ typedef enum sz_regex_flow_metal_t {
     sz_regex_flow_ahead_metal_k = 2,
 } sz_regex_flow_metal_t;
 
-/** The launch record, laid out as the kernels' record of the same name. */
+/** The launch record, laid out as the kernels' record of the same name: the engine's arrays and
+ *  scalars, the workspace's arrays by host address, and what the round's kernels read. */
 typedef struct {
     sz_u64_t engine_host, scratch_host;
     sz_u64_t byte_to_class, reverse_rows, forward_rows, forward_patterns;
     sz_u64_t nfa_states, nfa_links, patterns_starts, patterns_groups, names, names_offsets, lookarounds;
     sz_u64_t positions_reach, positions_shifts, positions_groups, positions_all, positions_initial;
     sz_u64_t positions_ascii, positions_ranges;
-    sz_u64_t reverse_images, forward_images, entries, edges, carry, counters, flags, tile_sums;
+    sz_u64_t reverse_images, forward_images, entries, edges, extents, plan, gate, carry, counters, flags, tile_sums;
     sz_u64_t chunk_offsets, chunk_kept, chunk_sums, chunk_covers, chunk_haystacks;
     sz_u64_t frontiers, compositions, compositions_next, handoffs, handoff_edges, undecided, affines, affines_next;
     sz_u64_t looks, starts, checkpoints;
     sz_u64_t slots, results, links, links_next, links_list, nexts, exits, exits_next, keep, walks;
-    sz_u64_t haystacks_count, haystacks_layout, replacements_layout, slots_count;
+    sz_u64_t haystacks_count, haystacks_layout, replacements_layout;
     sz_u64_t matches_capacity, target_capacity, counts_stride, contained_skew, pattern_index, verb;
-    sz_u64_t segment, segment_begin, segment_end, chunk_width, chunk_shift, chunks_count, round, rounds, storing;
+    sz_u64_t segment, segment_begin, segment_slots, segments, candidates, chunk_width, chunk_shift, step, rounds;
+    sz_u64_t storing;
     sz_u64_t walks_count, walk_bytes, walk_sets, pike_slots, scan_count, scan_tiles, target, clear_words;
     sz_u64_t looks_begin, looks_end, looks_mask, set_words, bodies_begin, bodies_count;
-    sz_u64_t groups_first, groups_capacity, retry_begin, retry_end;
-    sz_u64_t captures_width, captures_chunks, captures_entries, captures_window;
-    sz_u64_t ends_pike_pass, ends_pike_records, ends_pike_leaders;
+    sz_u64_t retries_capacity;
+    sz_u64_t captures_chunks, captures_entries, captures_window;
+    sz_u64_t ends_pike_pass, ends_pike_records, ends_pike_leaders, ends_pike_span;
     sz_u64_t prefixes, looks_bytes, body_rows;
     sz_u64_t body_reach[sz_regex_body_states_metal_k / 64];
     sz_u32_t forward_starts[4], reverse_starts[4];
@@ -248,10 +281,6 @@ typedef struct {
     sz_u32_t flow, members, negated, stride;
     sz_u32_t body, body_states, body_start, body_accepts;
 } sz_regex_arguments_metal_t;
-
-/** Bytes of a folded retry parked at the end of the lookaround table's window,
- *  as the kernels lay it out. */
-enum { sz_regex_retry_bytes_metal_k = 4 * sizeof(sz_u64_t) };
 
 /** Bytes of a chunk's uncollapsed priming set and its exits, as the kernels lay them out. */
 enum { sz_regex_frontier_bytes_metal_k = (1 + 2 * sz_regex_priming_states_metal_k) * sizeof(sz_u32_t) };
@@ -273,17 +302,13 @@ enum {
  *  bitmap in its last word. */
 enum { sz_regex_carry_bytes_metal_k = 9 * sizeof(sz_u64_t) };
 
-/** The segment geometry of an engine's round block, and the byte offsets of everything in it. */
-typedef struct sz_regex_arena_metal_t {
-    sz_size_t segment_slots, pike_slots, pike_bytes, positions_bytes, passes_bytes, set_words;
-    sz_size_t entries, edges, carry, counters, flags, tile_sums;
-    sz_size_t chunk_offsets, chunk_kept, chunk_sums, chunk_covers, chunk_haystacks;
-    sz_size_t frontiers, compositions, compositions_next, handoffs, handoff_edges, undecided, affines, affines_next;
-    sz_size_t looks, starts, checkpoints;
-    sz_size_t slots, results, links, links_next, links_list, nexts, exits, exits_next, keep, walks, total;
-} sz_regex_arena_metal_t;
+/** Bytes of a folded retry parked for a SIMD group, as the kernels lay it out. */
+enum { sz_regex_retry_bytes_metal_k = 4 * sizeof(sz_u64_t) };
 
-/** Rounds up to a multiple of 16 bytes, which every array of the round block starts at. */
+/** Bytes of a candidate's result or link, and of a checkpoint, as the kernels lay them out. */
+enum { sz_regex_result_bytes_metal_k = 16, sz_regex_checkpoint_bytes_metal_k = 16 };
+
+/** Rounds up to a multiple of 16 bytes, which every array of the workspace starts at. */
 STRINGZILLA_INLINE sz_size_t sz_regex_aligned_metal_(sz_size_t bytes) { return (bytes + 15) / 16 * 16; }
 
 /** Cells of a row of either DFA, as @c sz_regex_stride_ counts them,
@@ -291,13 +316,6 @@ STRINGZILLA_INLINE sz_size_t sz_regex_aligned_metal_(sz_size_t bytes) { return (
 STRINGZILLA_INLINE sz_size_t sz_regex_stride_metal_(sz_regex_engine_t const *engine) {
     if (!engine->forward_rows && !engine->reverse_rows) return engine->classes_count + 1;
     return sz_regex_stride_(engine->classes_count, engine->lookarounds_count);
-}
-
-/** Bytes of one automaton's column images, a count and a priming set for every column of a row;
- *  both sit at the head of the round block, which every call keeps. */
-STRINGZILLA_INLINE sz_size_t sz_regex_images_bytes_metal_(sz_regex_engine_t const *engine) {
-    return sz_regex_aligned_metal_((1 + sz_regex_priming_states_metal_k) * sz_regex_stride_metal_(engine) *
-                                   sizeof(sz_u32_t));
 }
 
 /** Rounds of pointer doubling a chain across @p chunks chunks takes, an even count, which leaves
@@ -393,41 +411,90 @@ STRINGZILLA_INLINE sz_u32_t sz_regex_body_dfas_metal_(sz_regex_engine_t const *e
     return dfas;
 }
 
+/** The geometry of a call's workspace, its first byte, and the byte offsets of everything in it:
+ *  the arrays every segment reuses first, then each segment's own block of arrays it keeps. */
+typedef struct sz_regex_arena_metal_t {
+    sz_ptr_t block;
+    sz_size_t chunks, segments, segment_slots, candidates, pike_slots, pike_bytes, positions_bytes, passes_bytes;
+    sz_size_t set_words;
+    sz_size_t edges, extents, carry, plan, counters, flags, tile_sums;
+    sz_size_t handoffs, handoff_edges, undecided, affines, affines_next, looks, looks_mask;
+    sz_size_t slots, results, links, links_next, links_list, nexts, exits, exits_next, keep, walks;
+    sz_size_t segment_blocks, segment_bytes;
+    sz_size_t entries, chunk_offsets, chunk_kept, chunk_sums, chunk_covers, chunk_haystacks;
+    sz_size_t frontiers, compositions, compositions_next, starts, checkpoints, checkpoints_bytes, total;
+} sz_regex_arena_metal_t;
+
 /**
- *  @brief Lays the round block of @p engine out, after the column images.
+ *  @brief Lays the workspace of @p engine out for @p segments segments of @p chunks chunks each.
  *
- *  The segment's own arrays come first; the walks follow, which hold one PikeVM, two position sets,
- *  or a PikeVM and two lookaround sets per thread of a dispatch, at least a threadgroup's worth.
- *  Each segment's edge, the entry of its first chunk, has a slot of its own, so a call spans at
- *  most as many segments as a segment has chunks; so does every set handed across it, per flow:
- *  positions, then each level behind and ahead, then each body a DFA walks. The lookaround table is
- *  a ring whose two halves each hold a segment.
+ *  The arrays every segment reuses come first: the edges and extents, one per segment, the sets
+ *  handed across them per flow: positions, then each level behind and ahead, then each body a DFA
+ *  walks, the lookaround table over the whole corpus, the arrays of a segment's candidates, as many
+ *  as the engine's matches budget or the segment's slots, whichever is fewer, and the walks, which
+ *  hold one PikeVM, two position sets, or a PikeVM and two lookaround sets per thread of a
+ *  dispatch, at least a threadgroup's worth. Each segment's own block follows, holding the entries,
+ *  the per-chunk arrays, the frontiers and compositions priming leaves, the start bits and the
+ *  checkpoints the end walks leave.
  */
-STRINGZILLA_INLINE sz_regex_arena_metal_t sz_regex_arena_metal_(sz_regex_engine_t const *engine) {
-    sz_size_t const chunks = sz_regex_chunks_metal_k, slots = chunks * sz_regex_chunk_slots_metal_k;
-    sz_size_t const looks_words = sz_regex_looks_words_metal_(engine);
+STRINGZILLA_INLINE sz_regex_arena_metal_t sz_regex_arena_metal_(sz_regex_engine_t const *engine, sz_size_t chunks,
+                                                                sz_size_t segments) {
+    sz_size_t const slots = chunks * sz_regex_chunk_slots_metal_k, looks_words = sz_regex_looks_words_metal_(engine);
+    sz_size_t const capacity = segments * slots, candidates = sz_min_of_two(engine->matches_budget, slots);
     sz_u32_t const dfas = sz_regex_body_dfas_metal_(engine);
-    sz_size_t set_words = sz_max_of_two((sz_size_t)engine->positions_words, looks_words), sets, flows;
+    sz_size_t set_words = sz_max_of_two((sz_size_t)engine->positions_words, looks_words), sets, flows, index;
     sz_regex_arena_metal_t arena;
-    for (sz_u32_t index = 0; index != engine->lookarounds_count; ++index)
+    for (index = 0; index != engine->lookarounds_count; ++index)
         if (dfas & (sz_u32_t)sz_regex_look_lookaround_k << index)
             set_words = sz_max_of_two(
-                set_words, (sz_size_t)(sz_regex_body_reach_metal_(engine, index, STRINGZILLA_NULL) + 63) / 64);
+                set_words,
+                (sz_size_t)(sz_regex_body_reach_metal_(engine, (sz_u32_t)index, STRINGZILLA_NULL) + 63) / 64);
     sets = set_words ? chunks : 0;
     flows = 1 + 2 * (sz_size_t)sz_regex_levels_metal_(engine) + (sz_size_t)sz_u32_popcount(dfas);
-    arena.segment_slots = slots, arena.set_words = set_words;
+    arena.block = STRINGZILLA_NULL, arena.chunks = chunks, arena.segments = segments;
+    arena.segment_slots = slots, arena.candidates = candidates, arena.set_words = set_words;
+    // The window spans a power of two past the corpus, whose chunk grids the PikeVM walks divide.
+    for (arena.looks_mask = 1; arena.looks_mask <= capacity; arena.looks_mask = arena.looks_mask * 2 + 1) {}
     arena.pike_slots = 2 * (sz_size_t)engine->groups_most + 2;
     arena.pike_bytes = sz_regex_pike_bytes_metal_(engine, arena.pike_slots);
     arena.positions_bytes = sz_regex_aligned_metal_(2 * (sz_size_t)engine->positions_words * sizeof(sz_u64_t));
     arena.passes_bytes = looks_words ? arena.pike_bytes + 2 * looks_words * sizeof(sz_u64_t) : 0;
-    arena.entries = 2 * sz_regex_images_bytes_metal_(engine);
-    arena.edges = arena.entries + sz_regex_aligned_metal_(chunks * sizeof(sz_u32_t));
-    arena.carry = arena.edges + sz_regex_aligned_metal_(chunks * sizeof(sz_u32_t));
-    arena.counters = arena.carry + sz_regex_aligned_metal_(sz_regex_carry_bytes_metal_k);
-    arena.flags = arena.counters + 4 * sizeof(sz_u64_t);
+    arena.edges = 0;
+    arena.extents = arena.edges + sz_regex_aligned_metal_((segments + 1) * sizeof(sz_u32_t));
+    arena.carry = arena.extents + sz_regex_aligned_metal_(segments * sz_regex_extent_bytes_metal_k);
+    arena.plan = arena.carry + sz_regex_aligned_metal_(sz_regex_carry_bytes_metal_k);
+    arena.counters = arena.plan + sz_regex_aligned_metal_(sz_regex_plan_words_metal_k * sizeof(sz_u64_t));
+    arena.flags = arena.counters +
+                  sz_regex_aligned_metal_((sz_regex_ends_pike_parked_counter_metal_k + 1) * sizeof(sz_u32_t));
     arena.tile_sums = arena.flags +
                       sz_regex_aligned_metal_((sz_regex_rounds_count_metal_(chunks) + 2) * sizeof(sz_u32_t));
-    arena.chunk_offsets = arena.tile_sums + sz_regex_scan_tiles_metal_k * sizeof(sz_u64_t);
+    arena.handoffs = arena.tile_sums + sz_regex_scan_tiles_metal_k * sizeof(sz_u64_t);
+    arena.handoff_edges = arena.handoffs + sets * set_words * sizeof(sz_u64_t);
+    arena.undecided = arena.handoff_edges +
+                      sz_regex_aligned_metal_(set_words ? (segments + 1) * flows * set_words * sizeof(sz_u64_t) : 0);
+    arena.affines = arena.undecided + sz_regex_aligned_metal_(sets * sz_regex_undecided_bytes_metal_k);
+    arena.affines_next = arena.affines + sets * sz_regex_affine_bytes_metal_k;
+    arena.looks = arena.affines_next + sets * sz_regex_affine_bytes_metal_k;
+    arena.slots = arena.looks + sz_regex_aligned_metal_(engine->lookarounds_count ? capacity * sizeof(sz_u32_t) : 0);
+    arena.results = arena.slots + sz_regex_aligned_metal_(candidates * sizeof(sz_u32_t));
+    arena.links = arena.results + candidates * sz_regex_result_bytes_metal_k;
+    arena.links_next = arena.links + candidates * sz_regex_result_bytes_metal_k;
+    // The chain's arrays live in the links' second buffer, dead once links settle into the first.
+    arena.nexts = arena.links_next;
+    arena.exits = arena.nexts + sz_regex_aligned_metal_(candidates * sizeof(sz_u32_t));
+    arena.exits_next = arena.exits + sz_regex_aligned_metal_(candidates * sizeof(sz_u32_t));
+    arena.keep = arena.exits_next + sz_regex_aligned_metal_(candidates * sizeof(sz_u32_t));
+    arena.links_list = arena.links_next + sz_max_of_two((candidates + 1) * sz_regex_result_bytes_metal_k,
+                                                        4 * sz_regex_aligned_metal_(candidates * sizeof(sz_u32_t)));
+    arena.walks = arena.links_list + sz_regex_aligned_metal_(candidates * sizeof(sz_u32_t));
+    arena.segment_blocks = arena.walks +
+                           sz_max_of_two(slots * sz_regex_walk_slot_bytes_metal_k,
+                                         sz_regex_threads_per_group_metal_k *
+                                             sz_max_of_two(sz_max_of_two(arena.pike_bytes, arena.positions_bytes),
+                                                           arena.passes_bytes));
+    // Offsets within each segment's own block.
+    arena.entries = 0;
+    arena.chunk_offsets = arena.entries + sz_regex_aligned_metal_(chunks * sizeof(sz_u32_t));
     arena.chunk_kept = arena.chunk_offsets + sz_regex_aligned_metal_((chunks + 1) * sizeof(sz_u64_t));
     arena.chunk_sums = arena.chunk_kept + sz_regex_aligned_metal_((chunks + 1) * sizeof(sz_u64_t));
     arena.chunk_covers = arena.chunk_sums + sz_regex_aligned_metal_((chunks + 1) * sizeof(sz_u64_t));
@@ -435,38 +502,62 @@ STRINGZILLA_INLINE sz_regex_arena_metal_t sz_regex_arena_metal_(sz_regex_engine_
     arena.frontiers = arena.chunk_haystacks + sz_regex_aligned_metal_(chunks * sizeof(sz_u64_t));
     arena.compositions = arena.frontiers + sz_regex_aligned_metal_(chunks * sz_regex_frontier_bytes_metal_k);
     arena.compositions_next = arena.compositions + sz_regex_aligned_metal_(chunks * sz_regex_composition_bytes_metal_k);
-    arena.handoffs = arena.compositions_next + sz_regex_aligned_metal_(chunks * sz_regex_composition_bytes_metal_k);
-    arena.handoff_edges = arena.handoffs + sets * set_words * sizeof(sz_u64_t);
-    arena.undecided = arena.handoff_edges +
-                      sz_regex_aligned_metal_(set_words ? (chunks + 1) * flows * set_words * sizeof(sz_u64_t) : 0);
-    arena.affines = arena.undecided + sz_regex_aligned_metal_(sets * sz_regex_undecided_bytes_metal_k);
-    arena.affines_next = arena.affines + sets * sz_regex_affine_bytes_metal_k;
-    arena.looks = arena.affines_next + sets * sz_regex_affine_bytes_metal_k;
-    arena.starts = arena.looks + (engine->lookarounds_count ? 2 * slots * sizeof(sz_u32_t) : 0);
+    arena.starts = arena.compositions_next + sz_regex_aligned_metal_(chunks * sz_regex_composition_bytes_metal_k);
     arena.checkpoints = arena.starts + slots / 8;
-    arena.slots = arena.checkpoints + (slots / sz_regex_checkpoint_slots_metal_k + 1) * 16;
-    arena.results = arena.slots + sz_regex_aligned_metal_(slots * sizeof(sz_u32_t));
-    arena.links = arena.results + slots * 16;
-    arena.links_next = arena.links + slots * 16;
-    // The chain's arrays live in the links' second buffer, dead once links settle into the first.
-    arena.nexts = arena.links_next;
-    arena.exits = arena.nexts + sz_regex_aligned_metal_(slots * sizeof(sz_u32_t));
-    arena.exits_next = arena.exits + sz_regex_aligned_metal_(slots * sizeof(sz_u32_t));
-    arena.keep = arena.exits_next + sz_regex_aligned_metal_(slots * sizeof(sz_u32_t));
-    arena.links_list = arena.links_next + (slots + 1) * 16;
-    arena.walks = arena.links_list + sz_regex_aligned_metal_(slots * sizeof(sz_u32_t));
-    arena.total = arena.walks + sz_max_of_two(slots * sz_regex_walk_slot_bytes_metal_k,
-                                              sz_regex_threads_per_group_metal_k *
-                                                  sz_max_of_two(sz_max_of_two(arena.pike_bytes, arena.positions_bytes),
-                                                                arena.passes_bytes));
+    arena.checkpoints_bytes = (slots / sz_regex_checkpoint_slots_metal_k + 1) * sz_regex_checkpoint_bytes_metal_k;
+    arena.segment_bytes = sz_regex_aligned_metal_(arena.checkpoints + arena.checkpoints_bytes);
+    arena.total = arena.segment_blocks + segments * arena.segment_bytes;
     return arena;
+}
+
+/** Chunks a segment spans on the device, the fixed count that fills an Apple GPU. */
+STRINGZILLA_INLINE sz_size_t sz_regex_resident_chunks_metal_(void) { return sz_regex_chunks_metal_k; }
+
+/** The workspace layout of @p engine spanning @p slots_count slots: one segment of the fewest
+ *  chunks, a power of two and a threadgroup's worth at least, that hold them, up to the resident
+ *  chunks, and as many segments of those as it takes past that. */
+STRINGZILLA_INLINE sz_regex_arena_metal_t sz_regex_arena_sized_metal_(sz_regex_engine_t const *engine,
+                                                                      sz_size_t slots_count) {
+    sz_size_t const resident = sz_regex_resident_chunks_metal_();
+    sz_size_t chunks = sz_regex_threads_per_group_metal_k;
+    while (chunks < resident && chunks * sz_regex_chunk_slots_metal_k < slots_count) chunks *= 2;
+    return sz_regex_arena_metal_(
+        engine, chunks,
+        sz_max_of_two(sz_size_divide_round_up(slots_count, chunks * sz_regex_chunk_slots_metal_k), (sz_size_t)1));
+}
+
+/** The workspace layout of @p engine that @p workspace_bytes hold: the widest segment, a power of
+ *  two of chunks up to the resident chunks, then the most segments, at most as many as a segment
+ *  has chunks; none where a threadgroup's worth of chunks does not fit. */
+STRINGZILLA_INLINE sz_regex_arena_metal_t sz_regex_arena_fit_metal_(sz_regex_engine_t const *engine,
+                                                                    sz_size_t workspace_bytes) {
+    sz_size_t const resident = sz_regex_resident_chunks_metal_();
+    sz_size_t chunks = sz_regex_threads_per_group_metal_k, segments = 1;
+    sz_regex_arena_metal_t arena = sz_regex_arena_metal_(engine, chunks, 1);
+    if (arena.total > workspace_bytes) {
+        arena.chunks = 0;
+        return arena;
+    }
+    while (chunks < resident && sz_regex_arena_metal_(engine, chunks * 2, 1).total <= workspace_bytes) chunks *= 2;
+    arena = sz_regex_arena_metal_(engine, chunks, 1);
+    if (chunks == resident) segments = sz_min_of_two(1 + (workspace_bytes - arena.total) / arena.segment_bytes, chunks);
+    while (segments > 1 && sz_regex_arena_metal_(engine, chunks, segments).total > workspace_bytes) --segments;
+    return sz_regex_arena_metal_(engine, chunks, segments);
+}
+
+/** The column images of @p engine 's start-finding automaton, then its end-finding one's, at the
+ *  end of its block. */
+STRINGZILLA_INLINE sz_u32_t *sz_regex_images_metal_(sz_regex_engine_t const *engine) {
+    sz_size_t const images_bytes = sz_regex_images_bytes_(sz_regex_stride_metal_(engine),
+                                                          1 + sz_regex_priming_states_metal_k);
+    return (sz_u32_t *)((sz_ptr_t)engine->memory + engine->memory_bytes - 2 * images_bytes);
 }
 
 /** Writes each column's image into @p images: the distinct live states any state of @p rows steps
  *  to on it, or one more than a priming set holds when they do not fit; an edge column of any
  *  block has none. */
-STRINGZILLA_INLINE void sz_regex_images_metal_(sz_regex_engine_t const *engine, sz_u32_t const *rows,
-                                               sz_size_t states_count, sz_u32_t *images) {
+STRINGZILLA_INLINE void sz_regex_column_images_metal_(sz_regex_engine_t const *engine, sz_u32_t const *rows,
+                                                      sz_size_t states_count, sz_u32_t *images) {
     sz_size_t const stride = sz_regex_stride_metal_(engine);
     for (sz_size_t column = 0; column != stride; ++column) {
         sz_u32_t *const states = images + stride + column * sz_regex_priming_states_metal_k;
@@ -484,45 +575,56 @@ STRINGZILLA_INLINE void sz_regex_images_metal_(sz_regex_engine_t const *engine, 
     }
 }
 
-/** Threadgroups of the tier's width a grid-strided dispatch over @p items takes. */
-STRINGZILLA_INLINE sz_metal_size_t sz_regex_groups_metal_(sz_size_t items) {
-    sz_size_t const groups = sz_size_divide_round_up(items, sz_regex_threads_per_group_metal_k);
-    sz_metal_size_t const grid = {groups ? sz_min_of_two(groups, (sz_size_t)sz_regex_groups_max_metal_k) : 1, 1, 1};
+/** Writes each column's image of both automata into the end of @p engine 's block, which the host
+ *  builder left room for, so no call writes them. */
+STRINGZILLA_INLINE void sz_regex_images_write_metal_(sz_regex_engine_t const *engine) {
+    sz_size_t const images_words =
+        sz_regex_images_bytes_(sz_regex_stride_metal_(engine), 1 + sz_regex_priming_states_metal_k) / sizeof(sz_u32_t);
+    sz_u32_t *const images = sz_regex_images_metal_(engine);
+    if (engine->reverse_rows)
+        sz_regex_column_images_metal_(engine, engine->reverse_rows, engine->reverse_states_count, images);
+    if (engine->forward_rows)
+        sz_regex_column_images_metal_(engine, engine->forward_rows, engine->forward_states_count,
+                                      images + images_words);
+}
+
+/** Threadgroups for a grid-strided dispatch over @p items, at most the tier's cap. */
+STRINGZILLA_INLINE sz_metal_size_t sz_regex_grid_metal_(sz_size_t items) {
+    sz_size_t blocks = sz_size_divide_round_up(items, sz_regex_threads_per_group_metal_k);
+    sz_metal_size_t grid = {1, 1, 1};
+    if (blocks == 0) blocks = 1;
+    grid.width = sz_min_of_two(blocks, (sz_size_t)sz_regex_groups_max_metal_k);
+    return grid;
+}
+
+/** Threadgroups that give each of the @p walks threads of a dispatch its own share of the walks. */
+STRINGZILLA_INLINE sz_metal_size_t sz_regex_walks_grid_metal_(sz_size_t walks) {
+    sz_metal_size_t const grid = {sz_size_divide_round_up(walks, sz_regex_threads_per_group_metal_k), 1, 1};
     return grid;
 }
 
 #if STRINGZILLA_FAMILY_REGEX
-/** Encodes kernel @p name over @p groups of the tier's width, with the call's @p buffers and room
- *  for the walks' staged class map, blocks and rows. */
-STRINGZILLA_INLINE sz_status_t sz_regex_encode_metal_(sz_metal_call_t *call, sz_metal_bound_t const *buffers,
-                                                      char const *name, sz_regex_arguments_metal_t const *arguments,
-                                                      sz_metal_size_t groups) {
+
+/** Launches kernel @p kernel over @p blocks threadgroups of the tier's width into @p call, with
+ *  @p buffers and room for the walks' staged class map, blocks and rows. */
+STRINGZILLA_INLINE sz_status_t sz_regex_launch_metal_(char const *kernel, sz_metal_size_t blocks,
+                                                      sz_regex_arguments_metal_t const *arguments,
+                                                      sz_metal_bound_t const *buffers, sz_metal_call_t *call) {
     sz_metal_size_t const threads = {sz_regex_threads_per_group_metal_k, 1, 1};
     sz_metal_threadgroup_memory_(
         call->encoder, sz_regex_staged_bytes_metal_k + sz_size_divide_round_up(arguments->staged_cells, 4) * 16, 0);
-    return sz_metal_encode_(call, sz_regex_source_metal_, name, buffers, sz_regex_buffers_metal_k, arguments,
-                            sizeof(*arguments), groups, threads);
+    return sz_metal_encode_(call, sz_regex_source_metal_, kernel, buffers, sz_regex_buffers_metal_k, arguments,
+                            sizeof(*arguments), blocks, threads);
 }
 
-/** Encodes kernel @p name over just enough threadgroups for each of the @c walks_count threads its
- *  record names to own a share of the walks. */
-STRINGZILLA_INLINE sz_status_t sz_regex_encode_walks_metal_(sz_metal_call_t *call, sz_metal_bound_t const *buffers,
-                                                            char const *name,
-                                                            sz_regex_arguments_metal_t const *arguments) {
-    sz_metal_size_t const groups = {sz_size_divide_round_up(arguments->walks_count, sz_regex_threads_per_group_metal_k),
-                                    1, 1};
-    return sz_regex_encode_metal_(call, buffers, name, arguments, groups);
-}
-
-/** Encodes kernel @p name over the threadgroups the round block holds at @p offset, three words a
- *  kernel wrote earlier in the call, none when they are zero. */
-STRINGZILLA_INLINE sz_status_t sz_regex_encode_indirect_metal_(sz_metal_call_t *call, sz_metal_bound_t const *buffers,
-                                                               char const *name,
+/** Launches kernel @p kernel over the threadgroups three words of the workspace at @p dispatch
+ *  hold, which a kernel wrote earlier in the call, none when they are zero. */
+STRINGZILLA_INLINE sz_status_t sz_regex_launch_indirect_metal_(char const *kernel, sz_u64_t dispatch,
                                                                sz_regex_arguments_metal_t const *arguments,
-                                                               sz_size_t offset) {
+                                                               sz_metal_bound_t const *buffers, sz_metal_call_t *call) {
     sz_metal_size_t const threads = {sz_regex_threads_per_group_metal_k, 1, 1};
-    sz_metal_bound_t const *const scratch = buffers + sz_regex_scratch_buffer_metal_k;
-    void *const pipeline = sz_metal_pipeline_(call->context, sz_regex_source_metal_, name);
+    sz_metal_bound_t const *const workspace = buffers + sz_regex_scratch_buffer_metal_k;
+    void *const pipeline = sz_metal_pipeline_(call->context, sz_regex_source_metal_, kernel);
     if (!pipeline || !call->encoder) return sz_device_code_mismatch_k;
     sz_metal_threadgroup_memory_(
         call->encoder, sz_regex_staged_bytes_metal_k + sz_size_divide_round_up(arguments->staged_cells, 4) * 16, 0);
@@ -538,76 +640,653 @@ STRINGZILLA_INLINE sz_status_t sz_regex_encode_indirect_metal_(sz_metal_call_t *
     ((void (*)(void *, SEL, void *, sz_size_t, sz_metal_size_t))objc_msgSend)(
         call->encoder,
         sel_registerName("dispatchThreadgroupsWithIndirectBuffer:indirectBufferOffset:threadsPerThreadgroup:"),
-        scratch->buffer, scratch->offset + offset, threads);
+        workspace->buffer, workspace->offset + (sz_size_t)(dispatch - arguments->scratch_host), threads);
     return sz_success_k;
 }
 
-/** Encodes a single-thread kernel, the shape the carry between segments takes. */
-STRINGZILLA_INLINE sz_status_t sz_regex_encode_one_metal_(sz_metal_call_t *call, sz_metal_bound_t const *buffers,
-                                                          char const *name,
-                                                          sz_regex_arguments_metal_t const *arguments) {
+/** Launches single-thread kernel @p kernel, the shape the carry, the gate and the budget take. */
+STRINGZILLA_INLINE sz_status_t sz_regex_launch_one_metal_(char const *kernel,
+                                                          sz_regex_arguments_metal_t const *arguments,
+                                                          sz_metal_bound_t const *buffers, sz_metal_call_t *call) {
     sz_metal_size_t const one = {1, 1, 1};
-    return sz_metal_encode_(call, sz_regex_source_metal_, name, buffers, sz_regex_buffers_metal_k, arguments,
+    return sz_metal_encode_(call, sz_regex_source_metal_, kernel, buffers, sz_regex_buffers_metal_k, arguments,
                             sizeof(*arguments), one, one);
 }
 
-/** Zeroes @p bytes of the round block, a whole number of words, from @p offset. */
-STRINGZILLA_INLINE sz_status_t sz_regex_clear_metal_(sz_metal_call_t *call, sz_metal_bound_t const *buffers,
-                                                     sz_regex_arguments_metal_t *arguments, sz_size_t offset,
-                                                     sz_size_t bytes) {
-    arguments->target = arguments->scratch_host + offset, arguments->clear_words = bytes / 8;
-    return sz_regex_encode_metal_(call, buffers, "sz_regex_clear_metal_kernel_", arguments,
-                                  sz_regex_groups_metal_(bytes / 8));
+/** Zeroes the @p bytes of the workspace at host address @p address, a whole number of words, where
+ *  CUDA's @c sz_fill_cuda_ runs a memset. */
+STRINGZILLA_INLINE sz_status_t sz_regex_clear_metal_(sz_regex_arguments_metal_t *arguments, sz_u64_t address,
+                                                     sz_size_t bytes, sz_metal_bound_t const *buffers,
+                                                     sz_metal_call_t *call) {
+    arguments->target = address, arguments->clear_words = bytes / sizeof(sz_u64_t);
+    return sz_regex_launch_metal_("sz_regex_clear_metal_kernel_", sz_regex_grid_metal_(bytes / sizeof(sz_u64_t)),
+                                  arguments, buffers, call);
 }
 
-/** Turns the @p count 64-bit values at @p offset of the round block into their own exclusive prefix
- *  sum, in three dispatches: each tile reduced, the tile totals carried on one threadgroup, each
- *  tile's base added back. */
-STRINGZILLA_INLINE sz_status_t sz_regex_scan_metal_(sz_metal_call_t *call, sz_metal_bound_t const *buffers,
-                                                    sz_regex_arguments_metal_t *arguments, sz_size_t offset,
-                                                    sz_size_t count) {
+/** Turns @p count 64-bit values of the workspace at host address @p values into their exclusive
+ *  prefix sum: each tile reduced, the tile totals carried on one threadgroup, and each tile's base
+ *  added back to it. */
+STRINGZILLA_INLINE sz_status_t sz_regex_scan_metal_(sz_regex_arguments_metal_t *arguments, sz_u64_t values,
+                                                    sz_size_t count, sz_metal_bound_t const *buffers,
+                                                    sz_metal_call_t *call) {
     sz_size_t const tiles = sz_min_of_two(sz_size_divide_round_up(count, sz_regex_threads_per_group_metal_k),
                                           (sz_size_t)sz_regex_scan_tiles_metal_k);
     sz_metal_size_t const tile_groups = {tiles, 1, 1}, one = {1, 1, 1};
     sz_status_t status;
-    arguments->target = arguments->scratch_host + offset, arguments->scan_tiles = tiles, arguments->scan_count = count;
-    status = sz_regex_encode_metal_(call, buffers, "sz_regex_scan_reduce_metal_kernel_", arguments, tile_groups);
+    arguments->target = values, arguments->scan_tiles = tiles, arguments->scan_count = count;
+    status = sz_regex_launch_metal_("sz_regex_scan_reduce_metal_kernel_", tile_groups, arguments, buffers, call);
     if (status == sz_success_k)
-        status = sz_regex_encode_metal_(call, buffers, "sz_regex_scan_carry_metal_kernel_", arguments, one);
+        status = sz_regex_launch_metal_("sz_regex_scan_carry_metal_kernel_", one, arguments, buffers, call);
     if (status == sz_success_k)
-        status = sz_regex_encode_metal_(call, buffers, "sz_regex_scan_apply_metal_kernel_", arguments, tile_groups);
+        status = sz_regex_launch_metal_("sz_regex_scan_apply_metal_kernel_", tile_groups, arguments, buffers, call);
+    return status;
+}
+
+/**
+ *  @brief Launches one flow of sets over the segment @p arguments points at.
+ *
+ *  It launches the bounds of what each chunk hands on, the walks that settle the wide ones, their
+ *  affine maps and the doubling that answers them, then, when @p recording, the walk that records
+ *  where the lookarounds of the pass hold.
+ *
+ *  @param[in] level The pass's level, for a lookaround pass.
+ *  @param[in] body The lookaround whose body's DFA the flow steps, or none for the pass's NFA over
+ *      the members no table fills and no DFA steps.
+ */
+STRINGZILLA_INLINE sz_status_t sz_regex_flow_metal_(sz_regex_engine_t const *engine,
+                                                    sz_regex_arguments_metal_t *arguments,
+                                                    sz_regex_arena_metal_t const *arena, sz_regex_flow_metal_t flow,
+                                                    sz_u32_t level, sz_u32_t body, sz_bool_t recording,
+                                                    sz_metal_bound_t const *buffers, sz_metal_call_t *call) {
+    sz_bool_t const positions = (sz_bool_t)(flow == sz_regex_flow_positions_metal_k);
+    sz_bool_t const dfa = (sz_bool_t)(body != sz_regex_none_k);
+    sz_u32_t const dfas = sz_regex_body_dfas_metal_(engine);
+    sz_size_t set = positions ? 0 : 2 * level - (flow == sz_regex_flow_behind_metal_k);
+    sz_metal_size_t walks_grid;
+    sz_status_t status;
+    sz_size_t step;
+    arguments->flow = flow, arguments->negated = 0, arguments->body = body, arguments->body_states = 0;
+    arguments->members = positions
+                             ? 0
+                             : sz_regex_members_metal_(engine, level, (sz_bool_t)(flow == sz_regex_flow_behind_metal_k),
+                                                       &arguments->negated);
+    if (dfa) {
+        arguments->members = (sz_u32_t)sz_regex_look_lookaround_k << body;
+        arguments->body_states = sz_regex_body_reach_metal_(engine, body, arguments->body_reach);
+        arguments->body_rows = (sz_u64_t)engine->bodies[body].rows;
+        arguments->body_start = engine->bodies[body].start,
+        arguments->body_accepts = engine->bodies[body].accepts_begin;
+        set = 1 + 2 * (sz_size_t)sz_regex_levels_metal_(engine) +
+              (sz_size_t)sz_u32_popcount(dfas & (arguments->members - 1));
+    }
+    else arguments->members &= ~dfas & ~sz_regex_singles_metal_(engine);
+    arguments->negated &= arguments->members;
+    arguments->handoff_edges = (sz_u64_t)arena->block + arena->handoff_edges +
+                               set * (arena->segments + 1) * arena->set_words * sizeof(sz_u64_t);
+    // A body's DFA steps no PikeVM, so its shares hold two sets alone.
+    arguments->walk_bytes = positions ? arena->positions_bytes
+                            : dfa     ? 2 * arena->set_words * sizeof(sz_u64_t)
+                                      : arena->passes_bytes;
+    arguments->walk_sets = positions || dfa ? 0 : arena->pike_bytes;
+    arguments->walks_count = sz_min_of_two((arena->segment_blocks - arena->walks) / arguments->walk_bytes,
+                                           arena->chunks);
+    walks_grid = sz_regex_walks_grid_metal_(arguments->walks_count);
+    status = sz_regex_launch_metal_("sz_regex_bound_metal_kernel_", walks_grid, arguments, buffers, call);
+    if (status == sz_success_k)
+        status = sz_regex_launch_metal_("sz_regex_flow_pieces_metal_kernel_", walks_grid, arguments, buffers, call);
+    if (status == sz_success_k)
+        status = sz_regex_launch_metal_("sz_regex_affine_metal_kernel_", walks_grid, arguments, buffers, call);
+    for (step = 0; status == sz_success_k && step != arguments->rounds; ++step) {
+        arguments->step = step;
+        status = sz_regex_launch_metal_("sz_regex_affine_double_metal_kernel_", sz_regex_grid_metal_(arena->chunks),
+                                        arguments, buffers, call);
+    }
+    if (status == sz_success_k && recording)
+        status = sz_regex_launch_metal_("sz_regex_looks_metal_kernel_", walks_grid, arguments, buffers, call);
+    return status;
+}
+
+/** Launches one level's lookbehind or lookahead pass over the segment @p arguments points at: the
+ *  NFA flow over the members no table fills and no DFA steps, then a flow per body DFA. */
+STRINGZILLA_INLINE sz_status_t sz_regex_passes_metal_(sz_regex_engine_t const *engine,
+                                                      sz_regex_arguments_metal_t *arguments,
+                                                      sz_regex_arena_metal_t const *arena, sz_u32_t level,
+                                                      sz_bool_t behind, sz_bool_t recording,
+                                                      sz_metal_bound_t const *buffers, sz_metal_call_t *call) {
+    sz_regex_flow_metal_t const flow = behind ? sz_regex_flow_behind_metal_k : sz_regex_flow_ahead_metal_k;
+    sz_u32_t negated, members = sz_regex_members_metal_(engine, level, behind, &negated), index;
+    sz_u32_t const dfas = members & sz_regex_body_dfas_metal_(engine);
+    sz_status_t status = sz_success_k;
+    if (members & ~dfas & ~sz_regex_singles_metal_(engine))
+        status = sz_regex_flow_metal_(engine, arguments, arena, flow, level, sz_regex_none_k, recording, buffers, call);
+    for (index = 0; status == sz_success_k && index != engine->lookarounds_count; ++index)
+        if (dfas & (sz_u32_t)sz_regex_look_lookaround_k << index)
+            status = sz_regex_flow_metal_(engine, arguments, arena, flow, level, index, recording, buffers, call);
+    return status;
+}
+
+/** Fills the segment @p arguments points at of the lookaround table with every level's passes up
+ *  to @p levels, each level over the ones below it, handed the sets kept at either edge of it. */
+STRINGZILLA_INLINE sz_status_t sz_regex_looks_metal_(sz_regex_engine_t const *engine,
+                                                     sz_regex_arguments_metal_t *arguments,
+                                                     sz_regex_arena_metal_t const *arena, sz_u32_t levels,
+                                                     sz_metal_bound_t const *buffers, sz_metal_call_t *call) {
+    sz_u32_t level;
+    sz_status_t status;
+    // The one-byte lookarounds fill the table outright, which the passes then add to.
+    if (sz_regex_singles_metal_(engine))
+        status = sz_regex_launch_metal_("sz_regex_singles_metal_kernel_", sz_regex_grid_metal_(arena->chunks),
+                                        arguments, buffers, call);
+    else
+        status = sz_regex_clear_metal_(arguments, arguments->looks + arguments->segment_begin * sizeof(sz_u32_t),
+                                       arena->segment_slots * sizeof(sz_u32_t), buffers, call);
+    for (level = 1; status == sz_success_k && level <= levels; ++level) {
+        status = sz_regex_passes_metal_(engine, arguments, arena, level, sz_true_k, sz_true_k, buffers, call);
+        if (status == sz_success_k)
+            status = sz_regex_passes_metal_(engine, arguments, arena, level, sz_false_k, sz_true_k, buffers, call);
+    }
+    return status;
+}
+
+/** Primes the start-finding walk over the segment @p arguments points at, a DFA by its frontiers
+ *  and positions by their flow, either one keeping what the segment's first chunk is handed for
+ *  the segment before it. */
+STRINGZILLA_INLINE sz_status_t sz_regex_prime_segment_metal_(sz_regex_engine_t const *engine,
+                                                             sz_regex_arguments_metal_t *arguments,
+                                                             sz_regex_arena_metal_t const *arena,
+                                                             sz_metal_bound_t const *buffers, sz_metal_call_t *call) {
+    sz_metal_size_t const grid = sz_regex_grid_metal_(arena->chunks);
+    sz_status_t status;
+    sz_size_t step;
+    if (!engine->reverse_rows)
+        return sz_regex_flow_metal_(engine, arguments, arena, sz_regex_flow_positions_metal_k, 0, sz_regex_none_k,
+                                    sz_false_k, buffers, call);
+    status = sz_regex_launch_metal_("sz_regex_prime_metal_kernel_", grid, arguments, buffers, call);
+    if (status == sz_success_k)
+        status = sz_regex_launch_metal_("sz_regex_prime_pieces_metal_kernel_", grid, arguments, buffers, call);
+    if (status == sz_success_k)
+        status = sz_regex_launch_metal_("sz_regex_compose_metal_kernel_", grid, arguments, buffers, call);
+    for (step = 0; status == sz_success_k && step != arguments->rounds; ++step) {
+        arguments->step = step;
+        status = sz_regex_launch_metal_("sz_regex_compose_double_metal_kernel_", grid, arguments, buffers, call);
+    }
+    return status;
+}
+
+/** Launches the folded retries over the segment @p arguments points at, settling every candidate
+ *  whose first rune found no match, the SIMD groups that walk on the ones outliving their thread,
+ *  and their settling, as @c sz_regex_retries_cuda_ does. */
+STRINGZILLA_INLINE sz_status_t sz_regex_retries_metal_(sz_regex_engine_t const *engine,
+                                                       sz_regex_arguments_metal_t *arguments,
+                                                       sz_regex_arena_metal_t const *arena,
+                                                       sz_metal_bound_t const *buffers, sz_metal_call_t *call) {
+    sz_status_t status;
+    sz_unused_(engine);
+    arguments->retries_capacity = (arena->links_list - arena->links_next) / sz_regex_retry_bytes_metal_k;
+    status = sz_regex_launch_metal_("sz_regex_retry_folded_metal_kernel_", sz_regex_grid_metal_(arena->segment_slots),
+                                    arguments, buffers, call);
+    if (status == sz_success_k)
+        status = sz_regex_launch_metal_("sz_regex_retry_resume_metal_kernel_", sz_regex_grid_metal_(arena->chunks),
+                                        arguments, buffers, call);
+    if (status != sz_success_k) return status;
+    return sz_regex_launch_metal_("sz_regex_retry_settle_metal_kernel_", sz_regex_grid_metal_(arena->chunks), arguments,
+                                  buffers, call);
+}
+
+/**
+ *  @brief Launches the captures of the corpus, as @c sz_regex_captures_cuda_ does: every long kept
+ *      match's groups, walked in chunks from each NFA state a chunk may enter in, then composed in
+ *      order and parked in the checkpoints.
+ *
+ *  Each chunk and entry takes a PikeVM and a record of the walk region, and each long match a
+ *  parked state of the segment's checkpoints, so the chunk count follows from the smaller of the
+ *  two. Chunks span twice the window over the chunk count, the window holding the corpus from the
+ *  segment's start on, as the kernels find it. The plan of captures writes the groups of the scan,
+ *  the chunks and the merge at the checkpoints' head, and leaves them empty where no match is long
+ *  enough to walk in captures.
+ */
+STRINGZILLA_INLINE sz_status_t sz_regex_captures_metal_(sz_regex_engine_t const *engine,
+                                                        sz_regex_arguments_metal_t *arguments,
+                                                        sz_regex_arena_metal_t const *arena,
+                                                        sz_metal_bound_t const *buffers, sz_metal_call_t *call) {
+    sz_size_t const pike_slots = arena->pike_slots;
+    sz_size_t const entries = arguments->captures_entries;
+    sz_size_t const record_bytes = (4 + pike_slots + entries * (1 + pike_slots)) * sizeof(sz_u64_t);
+    sz_size_t const parked_bytes = (6 + pike_slots + 2 * entries * (1 + pike_slots)) * sizeof(sz_u64_t);
+    sz_size_t const chunks = sz_min_of_two(
+        (arena->segment_blocks - arena->walks) / (entries * (arena->pike_bytes + record_bytes)),
+        (arena->checkpoints_bytes - (sz_regex_captures_dispatches_metal_k + 2) * sizeof(sz_u64_t)) / parked_bytes);
+    sz_u64_t const dispatches = arguments->checkpoints;
+    sz_status_t status;
+    arguments->captures_chunks = chunks > 1 ? chunks : 0;
+    arguments->captures_window = 0, arguments->walk_bytes = arena->pike_bytes;
+    // The chunks, the merge and the parked states start closed.
+    status = sz_regex_clear_metal_(arguments, dispatches, (sz_regex_captures_dispatches_metal_k + 2) * sizeof(sz_u64_t),
+                                   buffers, call);
+    arguments->target = arguments->exits, arguments->scan_count = arena->candidates;
+    arguments->scan_tiles = sz_min_of_two(
+        sz_size_divide_round_up(arena->candidates, sz_regex_threads_per_group_metal_k),
+        (sz_size_t)sz_regex_scan_tiles_metal_k);
+    if (status == sz_success_k)
+        status = sz_regex_launch_metal_("sz_regex_captures_plan_metal_kernel_", sz_regex_grid_metal_(arena->chunks),
+                                        arguments, buffers, call);
+    if (status == sz_success_k)
+        status = sz_regex_launch_indirect_metal_("sz_regex_scan_reduce_metal_kernel_", dispatches, arguments, buffers,
+                                                 call);
+    if (status == sz_success_k)
+        status = sz_regex_launch_indirect_metal_("sz_regex_scan_carry_metal_kernel_", dispatches + 3 * sizeof(sz_u32_t),
+                                                 arguments, buffers, call);
+    if (status == sz_success_k)
+        status = sz_regex_launch_indirect_metal_("sz_regex_scan_apply_metal_kernel_", dispatches + 6 * sizeof(sz_u32_t),
+                                                 arguments, buffers, call);
+    if (status == sz_success_k)
+        status = sz_regex_launch_indirect_metal_("sz_regex_captures_chunks_metal_kernel_",
+                                                 dispatches + 9 * sizeof(sz_u32_t), arguments, buffers, call);
+    if (status == sz_success_k)
+        status = sz_regex_launch_indirect_metal_("sz_regex_captures_merge_metal_kernel_",
+                                                 dispatches + 12 * sizeof(sz_u32_t), arguments, buffers, call);
+    sz_unused_(engine);
+    return status;
+}
+
+/**
+ *  @brief Launches the PikeVM end walks of the corpus for an engine without forward rows, walking
+ *      on as leaders the ones that outlive a chunk's width, as the CUDA tier's slides do.
+ *
+ *  Each pass walks the candidates not yet settled, the first pass all of them. A walk past a
+ *  chunk's width parks at the next edge of the window's chunk grid, and the parked ones sharing an
+ *  edge and an ordered list of threads share one leader. The window's chunks then walk from each
+ *  state the leaders reach and the leaders compose over them, the window sliding a span of two
+ *  segments at a time while a leader walks on past it, as far as the workspace reaches, and each
+ *  parked candidate settles; one left out waits for the next pass. Every pass takes at least as
+ *  many records as fit both the records and the leaders a step of a rune further, so the passes a
+ *  corpus can need are bounded, and a pass the last left nothing waiting for retires on the device.
+ */
+STRINGZILLA_INLINE sz_status_t sz_regex_ends_pike_slides_metal_(sz_regex_engine_t const *engine,
+                                                                sz_regex_arguments_metal_t *arguments,
+                                                                sz_regex_arena_metal_t const *arena,
+                                                                sz_size_t pike_walks, sz_metal_bound_t const *buffers,
+                                                                sz_metal_call_t *call) {
+    sz_size_t const span = 2 * arena->segment_slots;
+    sz_size_t const windows = sz_size_divide_round_up(arena->segments - arguments->segment, 2);
+    sz_size_t const entries = arguments->captures_entries, region = arena->links_list - arena->links_next;
+    sz_size_t const reach_bytes = (2 + (engine->nfa_states_count + 63) / 64) * sizeof(sz_u64_t);
+    sz_size_t const records = (region / 2 - reach_bytes) / ((7 + entries) * sizeof(sz_u64_t));
+    sz_size_t const leaders = (region / 2 - sizeof(sz_u64_t)) /
+                              ((6 + 2 * entries) * sizeof(sz_u64_t) + sizeof(sz_u32_t));
+    sz_size_t const fitting = (arena->segment_blocks - arena->walks) /
+                              (entries * (arena->pike_bytes + (4 + entries) * sizeof(sz_u64_t)));
+    // A power of two of chunks divides the window, a power of two of slots, so its edges end it.
+    sz_size_t const chunks = fitting ? (sz_size_t)1 << sz_size_log2i_nonzero(sz_min_of_two(fitting, span)) : 1;
+    // A folded unit's walks step up to three runes, each a pass at most once its record settles.
+    sz_size_t const runes = engine->case_sensitivity != sz_cased_k ? 3 : 1;
+    sz_size_t const passes = runes *
+                                 sz_size_divide_round_up(arena->candidates,
+                                                         sz_max_of_two(sz_min_of_two(records, leaders), (sz_size_t)1)) +
+                             1;
+    sz_u64_t const owners = arguments->links_next + reach_bytes + records * (7 + entries) * sizeof(sz_u64_t);
+    sz_u64_t const waiting = arguments->plan + sz_regex_plan_waiting_metal_k * sizeof(sz_u64_t);
+    sz_u64_t const counters = arguments->counters + sz_regex_captures_paused_counter_metal_k * sizeof(sz_u32_t);
+    sz_u64_t const dispatches = arguments->plan + sz_regex_plan_dispatches_metal_k * sizeof(sz_u64_t);
+    sz_size_t const dispatch_bytes = 3 * sizeof(sz_u32_t);
+    sz_size_t pass, window;
+    sz_status_t status = sz_success_k;
+    arguments->captures_chunks = chunks;
+    arguments->ends_pike_records = records, arguments->ends_pike_leaders = leaders, arguments->ends_pike_span = span;
+    for (pass = 0; status == sz_success_k && pass != passes; ++pass) {
+        arguments->ends_pike_pass = pass, arguments->captures_window = 0;
+        arguments->walks_count = pike_walks, arguments->walk_bytes = arena->pike_bytes;
+        status = sz_regex_launch_one_metal_("sz_regex_gate_metal_kernel_", arguments, buffers, call);
+        if (pass) arguments->gate = waiting;
+        arguments->target = owners, arguments->clear_words = sz_size_divide_round_up(leaders, 2);
+        if (status == sz_success_k)
+            status = sz_regex_launch_indirect_metal_("sz_regex_clear_metal_kernel_",
+                                                     dispatches + sz_regex_pass_owners_metal_k * dispatch_bytes,
+                                                     arguments, buffers, call);
+        arguments->target = counters, arguments->clear_words = 1;
+        if (status == sz_success_k)
+            status = sz_regex_launch_indirect_metal_("sz_regex_clear_metal_kernel_",
+                                                     dispatches + sz_regex_pass_counters_metal_k * dispatch_bytes,
+                                                     arguments, buffers, call);
+        if (status == sz_success_k)
+            status = sz_regex_launch_indirect_metal_("sz_regex_ends_pike_metal_kernel_",
+                                                     dispatches + sz_regex_pass_ends_metal_k * dispatch_bytes,
+                                                     arguments, buffers, call);
+        if (status == sz_success_k)
+            status = sz_regex_launch_indirect_metal_("sz_regex_ends_pike_intern_metal_kernel_",
+                                                     dispatches + sz_regex_pass_intern_metal_k * dispatch_bytes,
+                                                     arguments, buffers, call);
+        if (status == sz_success_k)
+            status = sz_regex_launch_one_metal_("sz_regex_ends_pike_reach_metal_kernel_", arguments, buffers, call);
+        if (status == sz_success_k)
+            status = sz_regex_launch_indirect_metal_("sz_regex_ends_pike_chunks_metal_kernel_",
+                                                     dispatches + sz_regex_pass_chunks_metal_k * dispatch_bytes,
+                                                     arguments, buffers, call);
+        if (status == sz_success_k)
+            status = sz_regex_launch_indirect_metal_("sz_regex_ends_pike_compose_metal_kernel_",
+                                                     dispatches + sz_regex_pass_compose_metal_k * dispatch_bytes,
+                                                     arguments, buffers, call);
+        for (window = 1; status == sz_success_k && window != windows; ++window) {
+            arguments->captures_window = window;
+            status = sz_regex_launch_one_metal_("sz_regex_gate_metal_kernel_", arguments, buffers, call);
+            if (status == sz_success_k)
+                status = sz_regex_launch_indirect_metal_("sz_regex_ends_pike_chunks_metal_kernel_",
+                                                         dispatches + sz_regex_pass_chunks_metal_k * dispatch_bytes,
+                                                         arguments, buffers, call);
+            if (status == sz_success_k)
+                status = sz_regex_launch_indirect_metal_("sz_regex_ends_pike_compose_metal_kernel_",
+                                                         dispatches + sz_regex_pass_compose_metal_k * dispatch_bytes,
+                                                         arguments, buffers, call);
+        }
+        arguments->captures_window = 0;
+        arguments->target = counters, arguments->clear_words = 1;
+        if (status == sz_success_k)
+            status = sz_regex_launch_indirect_metal_("sz_regex_clear_metal_kernel_",
+                                                     dispatches + sz_regex_pass_counters_metal_k * dispatch_bytes,
+                                                     arguments, buffers, call);
+        if (status == sz_success_k)
+            status = sz_regex_launch_indirect_metal_("sz_regex_ends_pike_settle_metal_kernel_",
+                                                     dispatches + sz_regex_pass_settle_metal_k * dispatch_bytes,
+                                                     arguments, buffers, call);
+    }
+    arguments->gate = 0;
+    if (status == sz_success_k)
+        status = sz_regex_clear_metal_(arguments, counters, 2 * sizeof(sz_u32_t), buffers, call);
+    arguments->walks_count = pike_walks, arguments->walk_bytes = arena->pike_bytes;
+    return status;
+}
+
+/** Points @p arguments at segment @p segment of the workspace @p arena lays out: its slots, the
+ *  extent the plan kernel settles them to, and its own block of arrays. */
+STRINGZILLA_INLINE void sz_regex_segment_metal_(sz_regex_arguments_metal_t *arguments,
+                                                sz_regex_arena_metal_t const *arena, sz_size_t segment) {
+    sz_u64_t const own = (sz_u64_t)arena->block + arena->segment_blocks + segment * arena->segment_bytes;
+    arguments->segment = segment, arguments->segment_begin = segment * arena->segment_slots;
+    arguments->rounds = sz_regex_rounds_count_metal_(arena->chunks);
+    arguments->entries = own + arena->entries;
+    arguments->chunk_offsets = own + arena->chunk_offsets;
+    arguments->chunk_kept = own + arena->chunk_kept;
+    arguments->chunk_sums = own + arena->chunk_sums;
+    arguments->chunk_covers = own + arena->chunk_covers;
+    arguments->chunk_haystacks = own + arena->chunk_haystacks;
+    arguments->frontiers = own + arena->frontiers;
+    arguments->compositions = own + arena->compositions;
+    arguments->compositions_next = own + arena->compositions_next;
+    arguments->starts = own + arena->starts;
+    arguments->checkpoints = own + arena->checkpoints;
+}
+
+/** Sweeps level @p level's lookbehind passes over the segments left to right when @p behind, else
+ *  its lookahead passes right to left, each over the lower levels' table, handing their sets on. */
+STRINGZILLA_INLINE sz_status_t sz_regex_handoffs_metal_(sz_regex_engine_t const *engine,
+                                                        sz_regex_arguments_metal_t *arguments,
+                                                        sz_regex_arena_metal_t const *arena, sz_u32_t level,
+                                                        sz_bool_t behind, sz_metal_bound_t const *buffers,
+                                                        sz_metal_call_t *call) {
+    sz_u32_t negated;
+    sz_size_t step;
+    sz_status_t status = sz_success_k;
+    if (!(sz_regex_members_metal_(engine, level, behind, &negated) & ~sz_regex_singles_metal_(engine))) return status;
+    for (step = 0; status == sz_success_k && step != arena->segments; ++step) {
+        sz_regex_segment_metal_(arguments, arena, behind ? step : arena->segments - 1 - step);
+        status = sz_regex_looks_metal_(engine, arguments, arena, level - 1, buffers, call);
+        if (status == sz_success_k)
+            status = sz_regex_passes_metal_(engine, arguments, arena, level, behind, sz_false_k, buffers, call);
+    }
+    return status;
+}
+
+/**
+ *  @brief Launches the whole call into @p call over the segments @p workspace holds: the device
+ *      writes each segment's extent, and the segments past the corpus retire there.
+ *
+ *  The lookaround passes hand sets across segments over lower levels' tables, so they sweep first,
+ *  lookbehinds left to right and lookaheads right to left, then fill the table over the whole
+ *  corpus, which is the window every walk reads. A start-finding walk primes each chunk from the
+ *  one right of it, so the segments past the first prime right to left once, leaving each
+ *  segment's edge for the one before it. Then each segment marks, walks, chains and stores what
+ *  @p arguments asks, left to right, its carry handing the next where its straddling haystack
+ *  resumes. End walks without links take one candidate per thread, listed first.
+ */
+STRINGZILLA_INLINE sz_status_t sz_regex_rounds_metal_(sz_regex_engine_t const *engine,
+                                                      sz_regex_arguments_metal_t *arguments, void *workspace,
+                                                      sz_size_t workspace_bytes, sz_metal_bound_t const *buffers,
+                                                      sz_metal_call_t *call) {
+    sz_u64_t const block = (sz_u64_t)workspace;
+    sz_regex_arena_metal_t arena = sz_regex_arena_fit_metal_(engine, workspace_bytes);
+    sz_size_t const segments = arena.segments;
+    sz_bool_t const folded = (sz_bool_t)(engine->case_sensitivity != sz_cased_k);
+    sz_u32_t const levels = sz_regex_levels_metal_(engine);
+    sz_size_t const walks_bytes = arena.segment_blocks - arena.walks;
+    sz_size_t const pike_walks = sz_min_of_two(walks_bytes / arena.pike_bytes, arena.chunks);
+    sz_size_t const positions_walks = arena.positions_bytes
+                                          ? sz_min_of_two(walks_bytes / arena.positions_bytes, arena.chunks)
+                                          : arena.chunks;
+    sz_bool_t const replacing = (sz_bool_t)(arguments->verb == sz_regex_replacing_metal_k);
+    sz_bool_t const extracting = (sz_bool_t)(arguments->verb == sz_regex_extracting_metal_k);
+    sz_metal_size_t const grid = sz_regex_grid_metal_(arena.chunks);
+    sz_size_t segment, step;
+    sz_u32_t level;
+    sz_status_t status;
+    arena.block = (sz_ptr_t)workspace;
+
+    arguments->scratch_host = block;
+    arguments->plan = block + arena.plan, arguments->gate = 0;
+    arguments->edges = block + arena.edges, arguments->extents = block + arena.extents;
+    arguments->carry = block + arena.carry;
+    arguments->counters = block + arena.counters, arguments->flags = block + arena.flags;
+    arguments->tile_sums = block + arena.tile_sums;
+    arguments->handoffs = block + arena.handoffs;
+    arguments->undecided = block + arena.undecided;
+    arguments->affines = block + arena.affines, arguments->affines_next = block + arena.affines_next;
+    arguments->looks = block + arena.looks, arguments->looks_mask = arena.looks_mask;
+    arguments->looks_begin = 0, arguments->looks_end = arena.looks_mask + 1, arguments->set_words = arena.set_words;
+    arguments->slots = block + arena.slots, arguments->links_list = block + arena.links_list;
+    arguments->nexts = block + arena.nexts, arguments->exits = block + arena.exits;
+    arguments->exits_next = block + arena.exits_next, arguments->keep = block + arena.keep;
+    arguments->results = block + arena.results;
+    arguments->links = block + arena.links, arguments->links_next = block + arena.links_next;
+    arguments->walks = block + arena.walks, arguments->pike_slots = arena.pike_slots;
+    // The host fills every size from the capacity, which each kernel settles from the plan.
+    arguments->segment_slots = arena.segment_slots, arguments->segments = segments;
+    arguments->candidates = arena.candidates;
+    arguments->chunk_width = sz_regex_chunk_slots_metal_k;
+    arguments->chunk_shift = sz_size_log2i_nonzero(sz_regex_chunk_slots_metal_k);
+    arguments->step = 0, arguments->storing = 0;
+    sz_regex_segment_metal_(arguments, &arena, 0);
+
+    // The extents come first; the plan and the carry start clear.
+    status = sz_regex_clear_metal_(arguments, arguments->plan, sz_regex_plan_words_metal_k * sizeof(sz_u64_t), buffers,
+                                   call);
+    if (status == sz_success_k)
+        status = sz_regex_launch_metal_("sz_regex_plan_metal_kernel_", sz_regex_grid_metal_(segments), arguments,
+                                        buffers, call);
+    if (status == sz_success_k)
+        status = sz_regex_clear_metal_(arguments, arguments->carry, sz_regex_carry_bytes_metal_k, buffers, call);
+
+    // Each level's passes hand sets across segments over lower levels' tables, so they sweep first.
+    for (level = 1; status == sz_success_k && segments > 1 && level <= levels; ++level) {
+        status = sz_regex_handoffs_metal_(engine, arguments, &arena, level, sz_true_k, buffers, call);
+        if (status == sz_success_k)
+            status = sz_regex_handoffs_metal_(engine, arguments, &arena, level, sz_false_k, buffers, call);
+    }
+    for (segment = 0; status == sz_success_k && levels && segment != segments; ++segment) {
+        sz_regex_segment_metal_(arguments, &arena, segment);
+        status = sz_regex_looks_metal_(engine, arguments, &arena, levels, buffers, call);
+    }
+    // Priming reads each segment's right neighbour, so the segments past the first prime right to
+    // left; literal prefixes mark candidates without priming.
+    for (segment = segments; status == sz_success_k && !engine->prefixes && segment-- > 1;) {
+        sz_regex_segment_metal_(arguments, &arena, segment);
+        status = sz_regex_prime_segment_metal_(engine, arguments, &arena, buffers, call);
+    }
+
+    for (segment = 0; status == sz_success_k && segment != segments; ++segment) {
+        sz_regex_segment_metal_(arguments, &arena, segment);
+        // A DFA's entries stay in each segment's own block, while positions hand their sets through
+        // arrays every segment reuses, so they prime again.
+        if (!engine->prefixes && (segment == 0 || !engine->reverse_rows))
+            status = sz_regex_prime_segment_metal_(engine, arguments, &arena, buffers, call);
+
+        // The links' counters and doubling flags, the two things a segment reads before writing.
+        if (status == sz_success_k)
+            status = sz_regex_clear_metal_(arguments, arguments->counters, arena.tile_sums - arena.counters, buffers,
+                                           call);
+        if (status == sz_success_k && !engine->reverse_rows) {
+            arguments->walks_count = positions_walks, arguments->walk_bytes = arena.positions_bytes;
+            status = sz_regex_launch_metal_(
+                folded ? "sz_regex_mark_positions_folded_metal_kernel_" : "sz_regex_mark_positions_metal_kernel_",
+                sz_regex_walks_grid_metal_(positions_walks), arguments, buffers, call);
+        }
+        else if (status == sz_success_k && engine->prefixes)
+            status = sz_regex_launch_metal_("sz_regex_mark_prefixes_metal_kernel_", grid, arguments, buffers, call);
+        else if (status == sz_success_k)
+            status = sz_regex_launch_metal_(
+                folded ? "sz_regex_mark_folded_metal_kernel_" : "sz_regex_mark_metal_kernel_", grid, arguments, buffers,
+                call);
+        if (status == sz_success_k)
+            status = sz_regex_scan_metal_(arguments, arguments->chunk_offsets, arena.chunks + 1, buffers, call);
+        // Candidates past the budget overflow, retiring this segment and every later one.
+        if (status == sz_success_k)
+            status = sz_regex_launch_one_metal_("sz_regex_budget_metal_kernel_", arguments, buffers, call);
+        if (status == sz_success_k && !engine->forward_rows) {
+            arguments->walks_count = pike_walks, arguments->walk_bytes = arena.pike_bytes;
+            status = sz_regex_launch_metal_("sz_regex_list_metal_kernel_", grid, arguments, buffers, call);
+            if (status == sz_success_k)
+                status = sz_regex_ends_pike_slides_metal_(engine, arguments, &arena, pike_walks, buffers, call);
+        }
+        else if (status == sz_success_k) {
+            status = sz_regex_launch_metal_("sz_regex_ends_metal_kernel_", grid, arguments, buffers, call);
+            if (status == sz_success_k)
+                status = sz_regex_launch_metal_("sz_regex_links_metal_kernel_", grid, arguments, buffers, call);
+            if (status == sz_success_k)
+                status = sz_regex_launch_metal_("sz_regex_continue_metal_kernel_", grid, arguments, buffers, call);
+        }
+        for (step = 0; status == sz_success_k && engine->forward_rows && step != arguments->rounds; ++step) {
+            arguments->step = step;
+            status = sz_regex_launch_metal_("sz_regex_links_double_metal_kernel_", grid, arguments, buffers, call);
+        }
+        if (status == sz_success_k && engine->forward_rows && folded)
+            status = sz_regex_retries_metal_(engine, arguments, &arena, buffers, call);
+        if (status == sz_success_k)
+            status = sz_regex_launch_metal_("sz_regex_chain_metal_kernel_", grid, arguments, buffers, call);
+        for (step = 0; status == sz_success_k && step != arguments->rounds; ++step) {
+            arguments->step = step;
+            status = sz_regex_launch_metal_("sz_regex_double_metal_kernel_", sz_regex_grid_metal_(arena.candidates),
+                                            arguments, buffers, call);
+        }
+        arguments->storing = 0;
+        if (status == sz_success_k)
+            status = sz_regex_launch_metal_("sz_regex_sweep_metal_kernel_", grid, arguments, buffers, call);
+        if (status == sz_success_k)
+            status = sz_regex_scan_metal_(arguments, arguments->chunk_kept, arena.chunks + 1, buffers, call);
+        if (status == sz_success_k && (replacing || extracting))
+            status = sz_regex_captures_metal_(engine, arguments, &arena, buffers, call);
+
+        // A rewrite or an extraction runs on the walks between the counting sweep and the storing
+        // one, which moves the carry's last match on.
+        arguments->walks_count = pike_walks, arguments->walk_bytes = arena.pike_bytes;
+        if (status == sz_success_k && replacing) {
+            sz_metal_size_t const walks_grid = sz_regex_walks_grid_metal_(pike_walks);
+            status = sz_regex_launch_metal_("sz_regex_expand_metal_kernel_", walks_grid, arguments, buffers, call);
+            if (status == sz_success_k)
+                status = sz_regex_clear_metal_(arguments, arguments->chunk_covers,
+                                               (arena.chunks + 1) * sizeof(sz_u64_t), buffers, call);
+            if (status == sz_success_k)
+                status = sz_regex_launch_metal_("sz_regex_drift_metal_kernel_", grid, arguments, buffers, call);
+            if (status == sz_success_k)
+                status = sz_regex_scan_metal_(arguments, arguments->chunk_sums, arena.chunks + 1, buffers, call);
+            if (status == sz_success_k)
+                status = sz_regex_launch_metal_("sz_regex_rewrite_metal_kernel_", walks_grid, arguments, buffers, call);
+        }
+        if (status == sz_success_k && extracting) {
+            sz_metal_size_t const walks_grid = sz_regex_walks_grid_metal_(pike_walks);
+            status = sz_regex_scan_metal_(arguments, arguments->chunk_sums, arena.chunks + 1, buffers, call);
+            if (status == sz_success_k)
+                status = sz_regex_launch_metal_("sz_regex_firsts_metal_kernel_", walks_grid, arguments, buffers, call);
+            if (status == sz_success_k)
+                status = sz_regex_scan_metal_(arguments, arguments->chunk_covers, arena.chunks + 1, buffers, call);
+            if (status == sz_success_k)
+                status = sz_regex_launch_metal_("sz_regex_rows_metal_kernel_", walks_grid, arguments, buffers, call);
+        }
+        arguments->storing = 1;
+        if (status == sz_success_k)
+            status = sz_regex_launch_metal_("sz_regex_sweep_metal_kernel_", grid, arguments, buffers, call);
+        if (status == sz_success_k)
+            status = sz_regex_launch_one_metal_("sz_regex_carry_metal_kernel_", arguments, buffers, call);
+    }
     return status;
 }
 #endif // STRINGZILLA_FAMILY_REGEX
 
-/** Binds what every verb reads, the engine's two blocks and the haystacks' tape, the first thing
- *  every verb checks. */
-STRINGZILLA_INLINE sz_status_t sz_regex_resident_metal_(sz_regex_engine_t const *engine, sz_metal_call_t *call,
-                                                        sz_strings_view_t const *haystacks, sz_metal_bound_t *buffers) {
-    if (!sz_metal_resolve_call_(call, engine->memory, engine->memory_bytes, buffers + sz_regex_memory_buffer_metal_k) ||
-        !sz_metal_resolve_call_(call, engine->scratch, engine->scratch_bytes,
-                                buffers + sz_regex_scratch_buffer_metal_k))
+/** Whether the engine and the haystacks the device verbs read are ones a kernel can address, each
+ *  then bound into @p buffers. */
+STRINGZILLA_INLINE sz_bool_t sz_regex_resident_metal_(sz_regex_engine_t const *engine,
+                                                      sz_strings_view_t const *haystacks, sz_metal_bound_t *buffers,
+                                                      sz_metal_call_t *call) {
+    return (sz_bool_t)(sz_metal_resolve_call_(call, engine->memory, engine->memory_bytes,
+                                              buffers + sz_regex_memory_buffer_metal_k) &&
+                       sz_metal_tape_bind_call_(call, haystacks, buffers + sz_regex_haystacks_buffer_metal_k,
+                                                buffers + sz_regex_haystacks_offsets_buffer_metal_k) == sz_success_k);
+}
+
+/** Bytes of the workspace every verb of @p engine takes for @p haystacks_count haystacks spanning
+ *  @p haystacks_bytes bytes together, a slot per byte and per haystack. */
+STRINGZILLA_INLINE sz_status_t sz_regex_workspace_metal_(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
+                                                         sz_size_t haystacks_bytes, sz_size_t *workspace_bytes,
+                                                         sz_stream_t stream) {
+    sz_size_t const slots_count = haystacks_bytes + haystacks_count;
+    sz_metal_context_t *context;
+    sz_metal_bound_t bound;
+    if (!engine->memory) return sz_missing_kernel_k;
+    context = sz_metal_context_(stream);
+    if (!context) return sz_missing_gpu_k;
+    if (!sz_metal_resolve_(context, engine->memory, engine->memory_bytes, &bound)) return sz_device_memory_mismatch_k;
+    if (slots_count < haystacks_bytes) return sz_unexpected_dimensions_k;
+    *workspace_bytes = sz_regex_arena_sized_metal_(engine, slots_count).total;
+    return sz_success_k;
+}
+
+/** Refuses, before any launch, a null @p overflow, or a @p workspace null, misaligned or too short
+ *  for a slot per haystack, and either of them where the device cannot reach it, else binds both
+ *  into their @p buffers. */
+STRINGZILLA_INLINE sz_status_t sz_regex_workspace_check_metal_(sz_regex_engine_t const *engine,
+                                                               sz_strings_view_t const *haystacks, sz_size_t *overflow,
+                                                               void *workspace, sz_size_t workspace_bytes,
+                                                               sz_metal_bound_t *buffers, sz_metal_call_t *call) {
+    if (!engine->memory) return sz_missing_kernel_k;
+    sz_regex_arena_metal_t arena;
+    if (!overflow || !workspace || (sz_size_t)workspace % sizeof(sz_size_t)) return sz_unexpected_dimensions_k;
+    arena = sz_regex_arena_fit_metal_(engine, workspace_bytes);
+    if (arena.chunks * arena.segments * sz_regex_chunk_slots_metal_k < haystacks->count)
+        return sz_unexpected_dimensions_k;
+    if (!sz_metal_resolve_call_(call, overflow, sizeof(sz_size_t), buffers + sz_regex_overflow_buffer_metal_k) ||
+        !sz_metal_resolve_call_(call, workspace, workspace_bytes, buffers + sz_regex_scratch_buffer_metal_k))
         return sz_device_memory_mismatch_k;
-    return sz_metal_tape_call_(call, haystacks, buffers + sz_regex_haystacks_buffer_metal_k,
-                               buffers + sz_regex_haystacks_offsets_buffer_metal_k);
+    return sz_success_k;
 }
 
-/** The slot haystack @p index starts at, one per byte and one per haystack before it, read on the
- *  host; past the last haystack, the slots the whole tape spans. */
-STRINGZILLA_INLINE sz_size_t sz_regex_first_slot_metal_(sz_strings_view_t const *haystacks, sz_size_t index) {
-    if (haystacks->layout == sz_strings_u64_tape_k)
-        return (sz_size_t)(haystacks->data.u64_tape.offsets[index] - haystacks->data.u64_tape.offsets[0]) + index;
-    return (sz_size_t)(haystacks->data.u32_tape.offsets[index] - haystacks->data.u32_tape.offsets[0]) + index;
+/** Points every buffer a call leaves unbound at the workspace, which the kernels naming it never
+ *  touch. */
+STRINGZILLA_INLINE void sz_regex_bind_unused_metal_(sz_metal_bound_t *buffers) {
+    sz_size_t index;
+    for (index = 0; index != sz_regex_buffers_metal_k; ++index)
+        if (!buffers[index].buffer) buffers[index] = buffers[sz_regex_scratch_buffer_metal_k];
 }
 
-/** Zeroes @p arguments and fills what every dispatch of a call reads: both blocks' host addresses,
- *  the engine's arrays and scalars, the round block's layout, and what @p verb writes. */
-STRINGZILLA_INLINE void sz_regex_arguments_metal_(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
-                                                  sz_regex_verb_metal_t verb, sz_regex_arguments_metal_t *arguments) {
-    sz_regex_arena_metal_t const arena = sz_regex_arena_metal_(engine);
-    sz_u64_t const host = (sz_u64_t)engine->scratch;
+/** Clears a round's outputs, which each verb then sets for itself, and fills what every launch of a
+ *  call reads of @p engine, @p haystacks and the @p verb it serves. */
+STRINGZILLA_INLINE void sz_regex_round_init_metal_(sz_regex_arguments_metal_t *arguments,
+                                                   sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
+                                                   sz_regex_verb_metal_t verb) {
+    sz_size_t const images_words =
+        sz_regex_images_bytes_(sz_regex_stride_metal_(engine), 1 + sz_regex_priming_states_metal_k) / sizeof(sz_u32_t);
+    sz_u32_t const *const images = sz_regex_images_metal_(engine);
+    sz_size_t kind;
     memset(arguments, 0, sizeof(*arguments));
-    arguments->engine_host = (sz_u64_t)engine->memory, arguments->scratch_host = host;
+    arguments->pattern_index = STRINGZILLA_SIZE_MAX, arguments->verb = (sz_u64_t)verb;
+    arguments->haystacks_count = haystacks->count, arguments->haystacks_layout = (sz_u64_t)haystacks->layout;
+    arguments->engine_host = (sz_u64_t)engine->memory;
     arguments->byte_to_class = (sz_u64_t)engine->byte_to_class;
     arguments->reverse_rows = (sz_u64_t)engine->reverse_rows, arguments->forward_rows = (sz_u64_t)engine->forward_rows;
     arguments->forward_patterns = (sz_u64_t)engine->forward_patterns;
@@ -626,40 +1305,14 @@ STRINGZILLA_INLINE void sz_regex_arguments_metal_(sz_regex_engine_t const *engin
     arguments->positions_initial = (sz_u64_t)engine->positions_initial;
     arguments->positions_ascii = (sz_u64_t)engine->positions_ascii;
     arguments->positions_ranges = (sz_u64_t)engine->positions_ranges;
-    arguments->reverse_images = host, arguments->forward_images = host + sz_regex_images_bytes_metal_(engine);
-    arguments->entries = host + arena.entries, arguments->edges = host + arena.edges;
-    arguments->carry = host + arena.carry, arguments->counters = host + arena.counters;
-    arguments->flags = host + arena.flags, arguments->tile_sums = host + arena.tile_sums;
-    arguments->chunk_offsets = host + arena.chunk_offsets, arguments->chunk_kept = host + arena.chunk_kept;
-    arguments->chunk_sums = host + arena.chunk_sums, arguments->chunk_covers = host + arena.chunk_covers;
-    arguments->chunk_haystacks = host + arena.chunk_haystacks;
-    arguments->frontiers = host + arena.frontiers, arguments->compositions = host + arena.compositions;
-    arguments->compositions_next = host + arena.compositions_next;
-    arguments->handoffs = host + arena.handoffs, arguments->handoff_edges = host + arena.handoff_edges;
-    arguments->undecided = host + arena.undecided, arguments->affines = host + arena.affines;
-    arguments->affines_next = host + arena.affines_next, arguments->looks = host + arena.looks;
-    arguments->set_words = arena.set_words, arguments->bodies_begin = engine->bodies_begin;
+    arguments->reverse_images = (sz_u64_t)images, arguments->forward_images = (sz_u64_t)(images + images_words);
+    arguments->bodies_begin = engine->bodies_begin;
     arguments->captures_entries = verb == sz_regex_replacing_metal_k || verb == sz_regex_extracting_metal_k ||
                                           !engine->forward_rows
                                       ? engine->captures_entries
                                       : 0;
     arguments->bodies_count = engine->nfa_states_count - arguments->bodies_begin;
-    arguments->starts = host + arena.starts, arguments->checkpoints = host + arena.checkpoints;
-    arguments->slots = host + arena.slots, arguments->results = host + arena.results;
-    arguments->links = host + arena.links, arguments->links_next = host + arena.links_next;
-    arguments->links_list = host + arena.links_list, arguments->nexts = host + arena.nexts;
-    arguments->exits = host + arena.exits, arguments->exits_next = host + arena.exits_next;
-    arguments->keep = host + arena.keep, arguments->walks = host + arena.walks;
-    arguments->looks_mask = 2 * arena.segment_slots - 1;
-    // Groups of paused walks take the checkpoints' first half and their doubling the second.
-    arguments->groups_capacity = (arena.segment_slots / sz_regex_checkpoint_slots_metal_k + 1) / 2;
-    arguments->haystacks_count = haystacks->count, arguments->haystacks_layout = (sz_u64_t)haystacks->layout;
-    arguments->slots_count = sz_regex_first_slot_metal_(haystacks, haystacks->count);
-    arguments->verb = (sz_u64_t)verb;
-    arguments->pattern_index = STRINGZILLA_SIZE_MAX, arguments->pike_slots = arena.pike_slots;
-    arguments->chunk_width = sz_regex_chunk_slots_metal_k;
-    arguments->chunk_shift = sz_size_log2i_nonzero(sz_regex_chunk_slots_metal_k);
-    for (sz_size_t kind = 0; kind != 4; ++kind)
+    for (kind = 0; kind != 4; ++kind)
         arguments->forward_starts[kind] = engine->forward_starts[kind],
         arguments->reverse_starts[kind] = engine->reverse_starts[kind];
     arguments->forward_accepts_begin = engine->forward_accepts_begin;
@@ -678,708 +1331,42 @@ STRINGZILLA_INLINE void sz_regex_arguments_metal_(sz_regex_engine_t const *engin
     arguments->patterns_count = engine->patterns_count, arguments->lookarounds_count = engine->lookarounds_count;
 }
 
-/** Points @p arguments at segment @p segment of its corpus, cut into segments of @p slots slots. */
-STRINGZILLA_INLINE void sz_regex_segment_metal_(sz_regex_arguments_metal_t *arguments, sz_size_t segment,
-                                                sz_size_t slots) {
-    arguments->segment = segment, arguments->segment_begin = segment * slots;
-    arguments->segment_end = sz_min_of_two(arguments->segment_begin + slots, arguments->slots_count);
-    arguments->chunks_count = sz_size_divide_round_up(arguments->segment_end - arguments->segment_begin,
-                                                      sz_regex_chunk_slots_metal_k);
-}
-
 #if STRINGZILLA_FAMILY_REGEX
-/**
- *  @brief Encodes one flow of sets over the segment @p arguments points at.
- *
- *  It encodes the bounds of what each chunk hands on, the walks of the pieces where they stayed
- *  wide, their affine maps and the doubling that answers them, then, when @p recording, the walk
- *  that records where the lookarounds of the pass hold.
- *
- *  @param[in] level The pass's level, for a lookaround pass.
- *  @param[in] body The lookaround whose body's DFA the flow steps, or none for the pass's NFA over
- *      the members no table fills and no DFA steps.
- */
-STRINGZILLA_INLINE sz_status_t sz_regex_flow_metal_(sz_regex_engine_t const *engine, sz_metal_call_t *call,
-                                                    sz_metal_bound_t const *buffers,
-                                                    sz_regex_arguments_metal_t *arguments,
-                                                    sz_regex_arena_metal_t const *arena, sz_regex_flow_metal_t flow,
-                                                    sz_u32_t level, sz_u32_t body, sz_bool_t recording) {
-    sz_bool_t const positions = (sz_bool_t)(flow == sz_regex_flow_positions_metal_k);
-    sz_bool_t const dfa = (sz_bool_t)(body != sz_regex_none_k);
-    sz_u32_t const dfas = sz_regex_body_dfas_metal_(engine);
-    sz_size_t set = positions ? 0 : 2 * level - (flow == sz_regex_flow_behind_metal_k);
-    sz_status_t status;
-    arguments->flow = flow, arguments->negated = 0, arguments->body = body, arguments->body_states = 0;
-    arguments->members = positions
-                             ? 0
-                             : sz_regex_members_metal_(engine, level, (sz_bool_t)(flow == sz_regex_flow_behind_metal_k),
-                                                       &arguments->negated);
-    if (dfa) {
-        arguments->members = (sz_u32_t)sz_regex_look_lookaround_k << body;
-        arguments->body_states = sz_regex_body_reach_metal_(engine, body, arguments->body_reach);
-        arguments->body_rows = (sz_u64_t)engine->bodies[body].rows;
-        arguments->body_start = engine->bodies[body].start,
-        arguments->body_accepts = engine->bodies[body].accepts_begin;
-        set = 1 + 2 * (sz_size_t)sz_regex_levels_metal_(engine) +
-              (sz_size_t)sz_u32_popcount(dfas & (arguments->members - 1));
-    }
-    else arguments->members &= ~dfas & ~sz_regex_singles_metal_(engine);
-    arguments->negated &= arguments->members;
-    arguments->handoff_edges = arguments->scratch_host + arena->handoff_edges +
-                               set * (sz_regex_chunks_metal_k + 1) * arena->set_words * sizeof(sz_u64_t);
-    // A body's DFA steps no PikeVM, so its shares hold two sets alone.
-    arguments->walk_bytes = positions ? arena->positions_bytes
-                            : dfa     ? 2 * arena->set_words * sizeof(sz_u64_t)
-                                      : arena->passes_bytes;
-    arguments->walk_sets = positions || dfa ? 0 : arena->pike_bytes;
-    arguments->walks_count = sz_min_of_two((arena->total - arena->walks) / arguments->walk_bytes,
-                                           (sz_size_t)sz_regex_chunks_metal_k);
-    status = sz_regex_encode_walks_metal_(call, buffers, "sz_regex_bound_metal_kernel_", arguments);
-    if (status == sz_success_k)
-        status = sz_regex_encode_walks_metal_(call, buffers, "sz_regex_flow_pieces_metal_kernel_", arguments);
-    if (status == sz_success_k)
-        status = sz_regex_encode_walks_metal_(call, buffers, "sz_regex_affine_metal_kernel_", arguments);
-    for (sz_size_t round = 0; status == sz_success_k && round != arguments->rounds; ++round) {
-        arguments->round = round;
-        status = sz_regex_encode_metal_(call, buffers, "sz_regex_affine_double_metal_kernel_", arguments,
-                                        sz_regex_groups_metal_(arguments->chunks_count));
-    }
-    if (status == sz_success_k && recording)
-        status = sz_regex_encode_walks_metal_(call, buffers, "sz_regex_looks_metal_kernel_", arguments);
-    return status;
+
+/** Writes the overflow word of a call without haystacks, zero, with the plan kernel, binding the
+ *  workspace where nothing else is bound. */
+STRINGZILLA_INLINE sz_status_t sz_regex_empty_metal_(sz_regex_arguments_metal_t const *arguments,
+                                                     sz_metal_bound_t *buffers, sz_metal_call_t *call) {
+    sz_regex_bind_unused_metal_(buffers);
+    return sz_regex_launch_one_metal_("sz_regex_plan_metal_kernel_", arguments, buffers, call);
 }
 
-/** Encodes one level's lookbehind or lookahead pass over the segment @p arguments points at: the
- *  NFA flow over the members no table fills and no DFA steps, then a flow per body DFA. */
-STRINGZILLA_INLINE sz_status_t sz_regex_passes_metal_(sz_regex_engine_t const *engine, sz_metal_call_t *call,
-                                                      sz_metal_bound_t const *buffers,
-                                                      sz_regex_arguments_metal_t *arguments,
-                                                      sz_regex_arena_metal_t const *arena, sz_u32_t level,
-                                                      sz_bool_t behind, sz_bool_t recording) {
-    sz_regex_flow_metal_t const flow = behind ? sz_regex_flow_behind_metal_k : sz_regex_flow_ahead_metal_k;
-    sz_u32_t negated, members = sz_regex_members_metal_(engine, level, behind, &negated);
-    sz_u32_t const dfas = members & sz_regex_body_dfas_metal_(engine);
-    sz_status_t status = sz_success_k;
-    if (members & ~dfas & ~sz_regex_singles_metal_(engine))
-        status = sz_regex_flow_metal_(engine, call, buffers, arguments, arena, flow, level, sz_regex_none_k, recording);
-    for (sz_u32_t index = 0; status == sz_success_k && index != engine->lookarounds_count; ++index)
-        if (dfas & (sz_u32_t)sz_regex_look_lookaround_k << index)
-            status = sz_regex_flow_metal_(engine, call, buffers, arguments, arena, flow, level, index, recording);
-    return status;
-}
-
-/** Encodes filling segment @p segment 's half of the lookaround ring, the window then starting at
- *  segment @p first, with every level's passes up to @p levels, each level over the ones below
- *  it: the lookbehinds left to right and the lookaheads right to left, handed the sets kept at
- *  the segment's edges. */
-STRINGZILLA_INLINE sz_status_t sz_regex_looks_metal_(sz_regex_engine_t const *engine, sz_metal_call_t *call,
-                                                     sz_metal_bound_t const *buffers,
-                                                     sz_regex_arguments_metal_t *arguments,
-                                                     sz_regex_arena_metal_t const *arena, sz_size_t segment,
-                                                     sz_size_t first, sz_u32_t levels) {
-    sz_size_t const slots = arena->segment_slots;
-    sz_size_t const entries = sz_min_of_two(slots, arguments->slots_count - segment * slots);
-    sz_status_t status;
-    arguments->looks_begin = first * slots, arguments->looks_end = arguments->looks_begin + 2 * slots;
-    sz_regex_segment_metal_(arguments, segment, slots);
-    // The one-byte lookarounds fill the half outright, which the passes then add to; clearing takes
-    // whole words, an odd entry count clearing one more of the half's own.
-    if (sz_regex_singles_metal_(engine))
-        status = sz_regex_encode_metal_(call, buffers, "sz_regex_singles_metal_kernel_", arguments,
-                                        sz_regex_groups_metal_(arguments->chunks_count));
-    else
-        status = sz_regex_clear_metal_(call, buffers, arguments, arena->looks + segment % 2 * slots * sizeof(sz_u32_t),
-                                       (entries + 1) / 2 * sizeof(sz_u64_t));
-    for (sz_u32_t level = 1; status == sz_success_k && level <= levels; ++level) {
-        status = sz_regex_passes_metal_(engine, call, buffers, arguments, arena, level, sz_true_k, sz_true_k);
-        if (status == sz_success_k)
-            status = sz_regex_passes_metal_(engine, call, buffers, arguments, arena, level, sz_false_k, sz_true_k);
-    }
-    return status;
-}
-
-/** Encodes priming the start-finding walk over the segment @p arguments points at: a DFA by its
- *  frontiers and the walks of its wide pieces, positions by their flow; either keeps what the
- *  segment's first chunk is handed for the segment before it. */
-STRINGZILLA_INLINE sz_status_t sz_regex_prime_segment_metal_(sz_regex_engine_t const *engine, sz_metal_call_t *call,
-                                                             sz_metal_bound_t const *buffers,
-                                                             sz_regex_arguments_metal_t *arguments,
-                                                             sz_regex_arena_metal_t const *arena) {
-    sz_metal_size_t const groups = sz_regex_groups_metal_(arguments->chunks_count);
-    sz_status_t status;
-    if (!engine->reverse_rows)
-        return sz_regex_flow_metal_(engine, call, buffers, arguments, arena, sz_regex_flow_positions_metal_k, 0,
-                                    sz_regex_none_k, sz_false_k);
-    status = sz_regex_encode_metal_(call, buffers, "sz_regex_prime_metal_kernel_", arguments, groups);
-    if (status == sz_success_k)
-        status = sz_regex_encode_metal_(call, buffers, "sz_regex_prime_pieces_metal_kernel_", arguments, groups);
-    if (status == sz_success_k)
-        status = sz_regex_encode_metal_(call, buffers, "sz_regex_compose_metal_kernel_", arguments, groups);
-    for (sz_size_t round = 0; status == sz_success_k && round != arguments->rounds; ++round) {
-        arguments->round = round;
-        status = sz_regex_encode_metal_(call, buffers, "sz_regex_compose_double_metal_kernel_", arguments, groups);
-    }
-    return status;
-}
-#endif // STRINGZILLA_FAMILY_REGEX
-
-/** Whether the haystack holding the last slot of the segment @p arguments points at runs past the
- *  end of the lookaround table's window, the one haystack whose walks from the segment can reach
- *  it, found on the host. */
-STRINGZILLA_INLINE sz_bool_t sz_regex_runs_past_metal_(sz_strings_view_t const *haystacks,
-                                                       sz_regex_arguments_metal_t const *arguments) {
-    sz_size_t low = 0, high = haystacks->count;
-    while (high - low > 1) {
-        sz_size_t const middle = low + (high - low) / 2;
-        if (sz_regex_first_slot_metal_(haystacks, middle) < arguments->segment_end) low = middle;
-        else high = middle;
-    }
-    return (sz_bool_t)(sz_regex_first_slot_metal_(haystacks, low + 1) >
-                       arguments->segment_begin + arguments->looks_mask + 1);
-}
-
-/** Commits the open @p call, waits for its stream and opens the call again, so the host reads what
- *  the kernels wrote to the unified round block. */
-STRINGZILLA_INLINE sz_status_t sz_regex_synchronize_metal_(sz_metal_call_t *call, sz_stream_t stream) {
-    sz_status_t status = sz_metal_commit_(call, sz_success_k);
-    if (status == sz_success_k) status = sz_stream_synchronize_metal_(stream);
-    if (status == sz_success_k) status = sz_device_enter_metal_(stream, call);
-    return status;
-}
-
-#if STRINGZILLA_FAMILY_REGEX
-/**
- *  @brief Settles the links of the segment @p arguments points at that paused at the end of the
- *      lookaround table's window, the one place a regex verb joins its stream.
- *
- *  While walks are paused, the host groups them by state, refills the ring two segments on and
- *  resumes each group as one walk, until none pauses again. The groups then settle by pointer
- *  doubling, each paused link takes its group's match, and the ring is refilled for the segment and
- *  its neighbour. Every join commits @p call, synchronizes @p stream and opens the call again; a
- *  call needing more groups than the checkpoints hold fails with @c sz_unexpected_dimensions_k.
- */
-STRINGZILLA_INLINE sz_status_t sz_regex_slides_metal_(sz_regex_engine_t const *engine, sz_metal_call_t *call,
-                                                      sz_metal_bound_t const *buffers,
-                                                      sz_regex_arguments_metal_t *arguments,
-                                                      sz_regex_arena_metal_t const *arena, sz_u32_t levels,
-                                                      sz_stream_t stream) {
-    sz_size_t const slots = arena->segment_slots, segment = arguments->segment;
-    sz_size_t const segments = sz_size_divide_round_up(arguments->slots_count, slots);
-    sz_u32_t const *const counters = (sz_u32_t const *)((char const *)engine->scratch + arena->counters);
-    sz_size_t windows = 0;
-    sz_status_t status;
-    for (;;) {
-        status = sz_regex_synchronize_metal_(call, stream);
-        if (status != sz_success_k) return status;
-        if (counters[sz_regex_refused_counter_metal_k]) return sz_unexpected_dimensions_k;
-        if (!counters[sz_regex_paused_counter_metal_k]) break;
-        sz_metal_size_t const listed = sz_regex_groups_metal_(counters[sz_regex_handed_counter_metal_k]);
-        sz_metal_size_t const paused = sz_regex_groups_metal_(counters[sz_regex_paused_counter_metal_k]);
-        sz_size_t const first = segment + 2 * (windows + 1);
-        arguments->groups_first = counters[sz_regex_groups_counter_metal_k];
-        status = sz_regex_clear_metal_(call, buffers, arguments, arena->frontiers,
-                                       (engine->forward_states_count + 1) / 2 * sizeof(sz_u64_t));
-        if (status == sz_success_k)
-            status = sz_regex_encode_metal_(call, buffers, "sz_regex_group_metal_kernel_", arguments, listed);
-        if (status == sz_success_k)
-            status = sz_regex_encode_metal_(call, buffers, "sz_regex_point_metal_kernel_", arguments, listed);
-        // The walks handed on and paused are counted afresh for the window the groups resume in.
-        if (status == sz_success_k)
-            status = sz_regex_clear_metal_(call, buffers, arguments, arena->counters + 2 * sizeof(sz_u32_t),
-                                           sizeof(sz_u64_t));
-        for (sz_size_t filled = first; status == sz_success_k && filled != first + 2 && filled < segments; ++filled)
-            status = sz_regex_looks_metal_(engine, call, buffers, arguments, arena, filled, first, levels);
-        sz_regex_segment_metal_(arguments, segment, slots);
-        if (status == sz_success_k)
-            status = sz_regex_encode_metal_(call, buffers, "sz_regex_resume_metal_kernel_", arguments, paused);
-        if (status == sz_success_k)
-            status = sz_regex_encode_metal_(call, buffers, "sz_regex_continue_metal_kernel_", arguments,
-                                            sz_regex_groups_metal_(arguments->chunks_count));
-        if (status != sz_success_k) return status;
-        ++windows;
-    }
-    if (!windows) return status;
-
-    // Every group's chain spans at most the windows walked, which the doubling's rounds outreach.
-    for (sz_size_t round = 0; status == sz_success_k && round != sz_regex_rounds_count_metal_(windows); ++round) {
-        arguments->round = round;
-        status = sz_regex_encode_metal_(call, buffers, "sz_regex_groups_double_metal_kernel_", arguments,
-                                        sz_regex_groups_metal_(counters[sz_regex_groups_counter_metal_k]));
-    }
-    if (status == sz_success_k)
-        status = sz_regex_encode_metal_(call, buffers, "sz_regex_take_metal_kernel_", arguments,
-                                        sz_regex_groups_metal_(counters[sz_regex_links_counter_metal_k]));
-    for (sz_size_t filled = segment; status == sz_success_k && filled != segment + 2 && filled < segments; ++filled)
-        status = sz_regex_looks_metal_(engine, call, buffers, arguments, arena, filled, segment, levels);
-    sz_regex_segment_metal_(arguments, segment, slots);
-    return status;
-}
-
-/**
- *  @brief Encodes the folded retries of the segment @p arguments points at, settling every
- *      candidate whose first rune found no match, and slides the retries that paused at the end of
- *      the lookaround table's window when the segment's last haystack runs @p past it.
- *
- *  In a segment running past the window, a retry outliving a link's share of bytes parks in the
- *  links' second buffer, a record per rune at the candidate's slot in its tile on, so a tile spans
- *  one slot fewer than the buffer holds records, and a SIMD group walks each parked one on. After
- *  each tile, while retries are paused at the window's end, the host refills the ring two segments
- *  on and resumes them; once all ended, each candidate settles, and the ring is refilled for the
- *  segment and its neighbour.
- */
-STRINGZILLA_INLINE sz_status_t sz_regex_retries_metal_(sz_regex_engine_t const *engine, sz_metal_call_t *call,
-                                                       sz_metal_bound_t const *buffers,
-                                                       sz_regex_arguments_metal_t *arguments,
-                                                       sz_regex_arena_metal_t const *arena, sz_u32_t levels,
-                                                       sz_bool_t past, sz_stream_t stream) {
-    sz_size_t const slots = arena->segment_slots, segment = arguments->segment;
-    sz_size_t const segments = sz_size_divide_round_up(arguments->slots_count, slots);
-    sz_size_t const width = arguments->segment_end - arguments->segment_begin;
-    sz_size_t const records = (arena->links_list - arena->links_next) / sz_regex_retry_bytes_metal_k;
-    sz_size_t const tile = past ? records - 1 : width;
-    sz_u32_t const *const counters = (sz_u32_t const *)((char const *)engine->scratch + arena->counters);
-    sz_status_t status = sz_success_k;
-    for (sz_size_t begin = 0; status == sz_success_k && begin < width; begin += tile) {
-        sz_size_t windows = 0;
-        arguments->retry_begin = begin, arguments->retry_end = sz_min_of_two(begin + tile, width);
-        if (past)
-            status = sz_regex_clear_metal_(call, buffers, arguments, arena->links_next,
-                                           (arguments->retry_end - begin + 1) * sz_regex_retry_bytes_metal_k);
-        if (status == sz_success_k)
-            status = sz_regex_encode_metal_(call, buffers, "sz_regex_retry_folded_metal_kernel_", arguments,
-                                            sz_regex_groups_metal_(slots));
-        if (status != sz_success_k || !past) continue;
-        status = sz_regex_encode_metal_(call, buffers, "sz_regex_retry_resume_metal_kernel_", arguments,
-                                        sz_regex_groups_metal_(arguments->retry_end - begin + 1));
-        while (status == sz_success_k) {
-            status = sz_regex_synchronize_metal_(call, stream);
-            if (status == sz_success_k && counters[sz_regex_refused_counter_metal_k]) return sz_unexpected_dimensions_k;
-            if (status != sz_success_k || !counters[sz_regex_retry_paused_counter_metal_k]) break;
-            sz_size_t const first = segment + 2 * (windows + 1);
-            // The refused flag shares the counter's word, read clear just above.
-            status = sz_regex_clear_metal_(call, buffers, arguments,
-                                           arena->counters + sz_regex_refused_counter_metal_k * sizeof(sz_u32_t),
-                                           sizeof(sz_u64_t));
-            for (sz_size_t filled = first; status == sz_success_k && filled != first + 2 && filled < segments; ++filled)
-                status = sz_regex_looks_metal_(engine, call, buffers, arguments, arena, filled, first, levels);
-            sz_regex_segment_metal_(arguments, segment, slots);
-            if (status == sz_success_k)
-                status = sz_regex_encode_metal_(call, buffers, "sz_regex_retry_resume_metal_kernel_", arguments,
-                                                sz_regex_groups_metal_(arguments->retry_end - begin + 1));
-            ++windows;
-        }
-        if (status == sz_success_k)
-            status = sz_regex_encode_metal_(call, buffers, "sz_regex_retry_settle_metal_kernel_", arguments,
-                                            sz_regex_groups_metal_(arguments->retry_end - begin + 1));
-        for (sz_size_t filled = segment; windows && status == sz_success_k && filled != segment + 2; ++filled)
-            if (filled < segments)
-                status = sz_regex_looks_metal_(engine, call, buffers, arguments, arena, filled, segment, levels);
-        sz_regex_segment_metal_(arguments, segment, slots);
-    }
-    return status;
-}
-
-/**
- *  @brief Encodes the captures of the segment @p arguments points at: every long kept match's
- *      groups, walked in chunks from each NFA state a chunk may enter in, then composed in order
- *      and parked in the checkpoints, which are dead once the chain settles.
- *
- *  Each chunk and entry takes a PikeVM and a record of the walk region, and each long match a
- *  parked state of the checkpoints, so the chunk count follows from the smaller of the two. Chunks
- *  span twice a window over the chunk count, as many as a window's pieces need. A window covers two
- *  segments; while a match runs past one, the host refills the ring two segments on and composes
- *  the next, then refills it for the segment and its neighbour.
- */
-STRINGZILLA_INLINE sz_status_t sz_regex_captures_metal_(sz_regex_engine_t const *engine, sz_metal_call_t *call,
-                                                        sz_metal_bound_t const *buffers,
-                                                        sz_strings_view_t const *haystacks,
-                                                        sz_regex_arguments_metal_t *arguments,
-                                                        sz_regex_arena_metal_t const *arena, sz_u32_t levels,
-                                                        sz_stream_t stream) {
-    sz_size_t const slots = arena->segment_slots, segment = arguments->segment, span = 2 * slots;
-    sz_size_t const segments = sz_size_divide_round_up(arguments->slots_count, slots);
-    sz_size_t const width = arguments->segment_end - arguments->segment_begin, pike_slots = arena->pike_slots;
-    sz_size_t const entries = arguments->captures_entries;
-    sz_size_t const record_bytes = (4 + pike_slots + entries * (1 + pike_slots)) * sizeof(sz_u64_t);
-    sz_size_t const parked_bytes = (6 + pike_slots + 2 * entries * (1 + pike_slots)) * sizeof(sz_u64_t);
-    sz_size_t const dispatches = sz_regex_captures_dispatches_metal_k * sizeof(sz_u64_t);
-    sz_size_t const chunks = sz_min_of_two(
-        (arena->total - arena->walks) / (entries * (arena->pike_bytes + record_bytes)),
-        (arena->slots - arena->checkpoints - dispatches - 2 * sizeof(sz_u64_t)) / parked_bytes);
-    sz_size_t const tiles = sz_min_of_two(sz_size_divide_round_up(width, sz_regex_threads_per_group_metal_k),
-                                          (sz_size_t)sz_regex_scan_tiles_metal_k);
-    // Only the haystack holding the segment's last slot can hold a match running past the window.
-    sz_bool_t const reaching = sz_regex_runs_past_metal_(haystacks, arguments);
-    sz_u32_t const *const counters = (sz_u32_t const *)((char const *)engine->scratch + arena->counters);
-    sz_size_t window = 0;
-    sz_status_t status = sz_success_k;
-    arguments->captures_chunks = chunks > 1 ? chunks : 0;
-    arguments->captures_width = chunks > 1 ? sz_size_divide_round_up(2 * span, chunks - 1) : 0;
-    for (;; ++window) {
-        // The dispatches start empty, and the first window also empties the parked states.
-        status = sz_regex_clear_metal_(call, buffers, arguments, arena->checkpoints,
-                                       dispatches + (window ? 0 : 2 * sizeof(sz_u64_t)));
-        arguments->captures_window = window, arguments->walk_bytes = arena->pike_bytes;
-        arguments->target = arguments->scratch_host + arena->exits, arguments->scan_tiles = tiles;
-        arguments->scan_count = width;
-        if (status == sz_success_k)
-            status = sz_regex_encode_metal_(call, buffers, "sz_regex_captures_plan_metal_kernel_", arguments,
-                                            sz_regex_groups_metal_(arguments->chunks_count));
-        if (status == sz_success_k)
-            status = sz_regex_encode_indirect_metal_(call, buffers, "sz_regex_scan_reduce_metal_kernel_", arguments,
-                                                     arena->checkpoints);
-        if (status == sz_success_k)
-            status = sz_regex_encode_indirect_metal_(call, buffers, "sz_regex_scan_carry_metal_kernel_", arguments,
-                                                     arena->checkpoints + 3 * sizeof(sz_u32_t));
-        if (status == sz_success_k)
-            status = sz_regex_encode_indirect_metal_(call, buffers, "sz_regex_scan_apply_metal_kernel_", arguments,
-                                                     arena->checkpoints + 6 * sizeof(sz_u32_t));
-        if (status == sz_success_k)
-            status = sz_regex_encode_indirect_metal_(call, buffers, "sz_regex_captures_chunks_metal_kernel_", arguments,
-                                                     arena->checkpoints + 9 * sizeof(sz_u32_t));
-        if (status == sz_success_k)
-            status = sz_regex_encode_indirect_metal_(call, buffers, "sz_regex_captures_merge_metal_kernel_", arguments,
-                                                     arena->checkpoints + 12 * sizeof(sz_u32_t));
-        if (status != sz_success_k || !reaching ||
-            arguments->segment_begin + (window + 1) * span >= arguments->slots_count)
-            break;
-        status = sz_regex_synchronize_metal_(call, stream);
-        if (status == sz_success_k && counters[sz_regex_refused_counter_metal_k]) return sz_unexpected_dimensions_k;
-        if (status != sz_success_k || !counters[sz_regex_captures_paused_counter_metal_k]) break;
-        status = sz_regex_clear_metal_(call, buffers, arguments,
-                                       arena->counters + sz_regex_captures_paused_counter_metal_k * sizeof(sz_u32_t),
-                                       sizeof(sz_u64_t));
-        sz_size_t const first = segment + 2 * (window + 1);
-        for (sz_size_t filled = first; levels && status == sz_success_k && filled != first + 2 && filled < segments;
-             ++filled)
-            status = sz_regex_looks_metal_(engine, call, buffers, arguments, arena, filled, first, levels);
-        sz_regex_segment_metal_(arguments, segment, slots);
-    }
-    for (sz_size_t filled = segment; levels && window && status == sz_success_k && filled != segment + 2; ++filled)
-        if (filled < segments)
-            status = sz_regex_looks_metal_(engine, call, buffers, arguments, arena, filled, segment, levels);
-    sz_regex_segment_metal_(arguments, segment, slots);
-    return status;
-}
-
-/**
- *  @brief Encodes the PikeVM end walks of the segment @p arguments points at, for an engine without
- *      forward rows, sliding the walks that outlive a chunk's width on as leaders.
- *
- *  Each pass walks the candidates not yet settled, the first pass all of them. A walk past a
- *  chunk's width parks at the next edge of the window's chunk grid, and the parked ones sharing an
- *  edge and an ordered list of threads share one leader. Every window's chunks then walk from each
- *  state the leaders reach, the leaders compose over them, and while one walks on past the window,
- *  the host refills the ring two segments on, then refills it for the segment and its neighbour.
- *  Each parked candidate then settles to its leader's match or its own accept, and one that a full
- *  table left out or whose next rune must walk waits for the next pass.
- *
- *  The records and the leaders split the links' second buffer, dead until the chain, and the chunks
- *  take the walks, a PikeVM and a record each per chunk and entry, so the chunk width follows from
- *  the window over the chunks that fit.
- */
-STRINGZILLA_INLINE sz_status_t sz_regex_ends_pike_slides_metal_(sz_regex_engine_t const *engine, sz_metal_call_t *call,
-                                                                sz_metal_bound_t const *buffers,
-                                                                sz_regex_arguments_metal_t *arguments,
-                                                                sz_regex_arena_metal_t const *arena, sz_u32_t levels,
-                                                                sz_size_t pike_walks, sz_stream_t stream) {
-    sz_size_t const slots = arena->segment_slots, segment = arguments->segment, span = 2 * slots;
-    sz_size_t const segments = sz_size_divide_round_up(arguments->slots_count, slots);
-    sz_size_t const entries = arguments->captures_entries, region = arena->links_list - arena->links_next;
-    sz_size_t const reach_bytes = (2 + (engine->nfa_states_count + 63) / 64) * sizeof(sz_u64_t);
-    sz_size_t const records = (region / 2 - reach_bytes) / ((7 + entries) * sizeof(sz_u64_t));
-    sz_size_t const leaders = (region / 2 - sizeof(sz_u64_t)) /
-                              ((6 + 2 * entries) * sizeof(sz_u64_t) + sizeof(sz_u32_t));
-    sz_size_t const fitting = (arena->total - arena->walks) /
-                              (entries * (arena->pike_bytes + (4 + entries) * sizeof(sz_u64_t)));
-    // A power of two of chunks divides the window, a power of two of slots, so its edges end it.
-    sz_size_t const chunks = fitting ? (sz_size_t)1 << sz_size_log2i_nonzero(sz_min_of_two(fitting, span)) : 1;
-    sz_size_t const width = span / chunks;
-    sz_size_t const owners = arena->links_next + reach_bytes + records * (7 + entries) * sizeof(sz_u64_t);
-    sz_u32_t const *const counters = (sz_u32_t const *)((char const *)engine->scratch + arena->counters);
-    sz_size_t const counters_word = arena->counters + sz_regex_captures_paused_counter_metal_k * sizeof(sz_u32_t);
-    sz_status_t status = sz_success_k;
-    arguments->captures_width = width;
-    arguments->captures_chunks = chunks;
-    arguments->ends_pike_records = records, arguments->ends_pike_leaders = leaders;
-    for (sz_size_t pass = 0; status == sz_success_k; ++pass) {
-        sz_size_t window = 0;
-        arguments->ends_pike_pass = pass, arguments->captures_window = 0;
-        arguments->walks_count = pike_walks, arguments->walk_bytes = arena->pike_bytes;
-        status = sz_regex_clear_metal_(call, buffers, arguments, owners,
-                                       sz_size_divide_round_up(leaders, 2) * sizeof(sz_u64_t));
-        if (status == sz_success_k) status = sz_regex_clear_metal_(call, buffers, arguments, counters_word, 8);
-        if (status == sz_success_k)
-            status = sz_regex_encode_walks_metal_(call, buffers, "sz_regex_ends_pike_metal_kernel_", arguments);
-        if (status == sz_success_k)
-            status = sz_regex_encode_metal_(call, buffers, "sz_regex_ends_pike_intern_metal_kernel_", arguments,
-                                            sz_regex_groups_metal_(records));
-        if (status == sz_success_k)
-            status = sz_regex_encode_one_metal_(call, buffers, "sz_regex_ends_pike_reach_metal_kernel_", arguments);
-        for (; status == sz_success_k; ++window) {
-            arguments->captures_window = window, arguments->walk_bytes = arena->pike_bytes;
-            status = sz_regex_encode_metal_(call, buffers, "sz_regex_ends_pike_chunks_metal_kernel_", arguments,
-                                            sz_regex_groups_metal_(arguments->captures_chunks * entries));
-            if (status == sz_success_k)
-                status = sz_regex_encode_metal_(call, buffers, "sz_regex_ends_pike_compose_metal_kernel_", arguments,
-                                                sz_regex_groups_metal_(leaders));
-            // Only a corpus reaching past the window can hold a walk running past it.
-            if (status != sz_success_k || arguments->segment_begin + (window + 1) * span >= arguments->slots_count)
-                break;
-            status = sz_regex_synchronize_metal_(call, stream);
-            if (status != sz_success_k || !counters[sz_regex_captures_paused_counter_metal_k]) break;
-            status = sz_regex_clear_metal_(call, buffers, arguments, counters_word, 8);
-            sz_size_t const first = segment + 2 * (window + 1);
-            for (sz_size_t filled = first; levels && status == sz_success_k && filled != first + 2 && filled < segments;
-                 ++filled)
-                status = sz_regex_looks_metal_(engine, call, buffers, arguments, arena, filled, first, levels);
-            sz_regex_segment_metal_(arguments, segment, slots);
-        }
-        for (sz_size_t filled = segment; levels && window && status == sz_success_k && filled != segment + 2; ++filled)
-            if (filled < segments)
-                status = sz_regex_looks_metal_(engine, call, buffers, arguments, arena, filled, segment, levels);
-        sz_regex_segment_metal_(arguments, segment, slots);
-        if (status == sz_success_k) status = sz_regex_clear_metal_(call, buffers, arguments, counters_word, 8);
-        if (status == sz_success_k)
-            status = sz_regex_encode_metal_(call, buffers, "sz_regex_ends_pike_settle_metal_kernel_", arguments,
-                                            sz_regex_groups_metal_(records));
-        if (status == sz_success_k) status = sz_regex_synchronize_metal_(call, stream);
-        if (status != sz_success_k || !counters[sz_regex_ends_pike_parked_counter_metal_k]) break;
-    }
-    if (status == sz_success_k) status = sz_regex_clear_metal_(call, buffers, arguments, counters_word, 8);
-    arguments->walks_count = pike_walks, arguments->walk_bytes = arena->pike_bytes;
-    return status;
-}
-
-/**
- *  @brief Encodes the whole call into the open @p call: the passes that hand lookaround sets across
- *      segments, the priming segments right to left, then the walking ones left to right, each
- *      storing what the verb of @p arguments asks.
- *
- *  A start-finding walk primes each chunk from the one right of it, so ahead of the walk the
- *  segments past the first are primed right to left once, leaving each segment's edge for the one
- *  before it. Lookaround passes run the same way per level, lookbehinds left to right, ahead of
- *  everything that reads their table, and every sweep fills each segment's half of the ring once.
- *  End walks without links take one candidate per thread, listed first.
- *
- *  A segment whose last haystack runs past the ring's window may have walks reading the table past
- *  it, which only there joins the stream: DFA links and the folded walks of later runes pause and
- *  slide on, groups compose window by window in their captures, and the PikeVM fails the call with
- *  @c sz_unexpected_dimensions_k.
- */
-STRINGZILLA_INLINE sz_status_t sz_regex_rounds_metal_(sz_regex_engine_t const *engine, sz_metal_call_t *call,
-                                                      sz_metal_bound_t const *buffers,
-                                                      sz_strings_view_t const *haystacks,
-                                                      sz_regex_arguments_metal_t *arguments, sz_stream_t stream) {
-    sz_regex_arena_metal_t const arena = sz_regex_arena_metal_(engine);
-    sz_size_t const slots = arena.segment_slots, slots_count = arguments->slots_count;
-    sz_size_t const segments = sz_size_divide_round_up(slots_count, slots);
-    sz_bool_t const folded = (sz_bool_t)(engine->case_sensitivity != sz_cased_k);
-    sz_u32_t const levels = sz_regex_levels_metal_(engine);
-    sz_size_t const walks_bytes = arena.total - arena.walks;
-    sz_size_t const pike_walks = sz_min_of_two(walks_bytes / arena.pike_bytes, (sz_size_t)sz_regex_chunks_metal_k);
-    sz_size_t const positions_walks = arena.positions_bytes ? sz_min_of_two(walks_bytes / arena.positions_bytes,
-                                                                            (sz_size_t)sz_regex_chunks_metal_k)
-                                                            : sz_regex_chunks_metal_k;
-    sz_size_t const replacing = arguments->verb == sz_regex_replacing_metal_k;
-    sz_size_t const extracting = arguments->verb == sz_regex_extracting_metal_k;
-    sz_u32_t negated;
-    sz_status_t status = sz_success_k;
-    if (segments > sz_regex_chunks_metal_k) return sz_unexpected_dimensions_k;
-    arguments->rounds = sz_regex_rounds_count_metal_(
-        sz_size_divide_round_up(sz_min_of_two(slots_count, slots), sz_regex_chunk_slots_metal_k));
-
-    // Each level's passes hand sets across segments over lower levels' tables, so they sweep first.
-    for (sz_u32_t level = 1; status == sz_success_k && segments > 1 && level <= levels; ++level) {
-        if (sz_regex_members_metal_(engine, level, sz_true_k, &negated) & ~sz_regex_singles_metal_(engine))
-            for (sz_size_t segment = 0; status == sz_success_k && segment != segments; ++segment) {
-                status = sz_regex_looks_metal_(engine, call, buffers, arguments, &arena, segment, segment, level - 1);
-                if (status == sz_success_k)
-                    status = sz_regex_passes_metal_(engine, call, buffers, arguments, &arena, level, sz_true_k,
-                                                    sz_false_k);
-            }
-        if (sz_regex_members_metal_(engine, level, sz_false_k, &negated) & ~sz_regex_singles_metal_(engine))
-            for (sz_size_t segment = segments; status == sz_success_k && segment-- != 0;) {
-                status = sz_regex_looks_metal_(engine, call, buffers, arguments, &arena, segment, segment, level - 1);
-                if (status == sz_success_k)
-                    status = sz_regex_passes_metal_(engine, call, buffers, arguments, &arena, level, sz_false_k,
-                                                    sz_false_k);
-            }
-    }
-
-    // Priming reads each segment's right neighbour, so the segments past the first prime right to
-    // left first, each filling its own half of the ring beside its neighbour's; literal prefixes
-    // mark candidates without priming.
-    for (sz_size_t segment = segments; status == sz_success_k && !engine->prefixes && segment-- > 1;) {
-        if (levels) status = sz_regex_looks_metal_(engine, call, buffers, arguments, &arena, segment, segment, levels);
-        sz_regex_segment_metal_(arguments, segment, slots);
-        if (status == sz_success_k) status = sz_regex_prime_segment_metal_(engine, call, buffers, arguments, &arena);
-    }
-    for (sz_size_t segment = 0; status == sz_success_k && segment != segments; ++segment) {
-        sz_size_t chunks;
-        sz_bool_t past;
-        // The walks read the table as far as the next segment, whose half alone is new; the priming
-        // sweep ended filling the second segment's half, so the first segment fills only its own,
-        // unless no priming ran.
-        if (levels && segment == 0 && engine->prefixes && segments > 1)
-            status = sz_regex_looks_metal_(engine, call, buffers, arguments, &arena, 1, 0, levels);
-        if (status == sz_success_k && levels && segment == 0)
-            status = sz_regex_looks_metal_(engine, call, buffers, arguments, &arena, segment, segment, levels);
-        else if (levels && segment + 1 < segments)
-            status = sz_regex_looks_metal_(engine, call, buffers, arguments, &arena, segment + 1, segment, levels);
-        sz_regex_segment_metal_(arguments, segment, slots);
-        chunks = arguments->chunks_count;
-        past = (sz_bool_t)(levels && sz_regex_runs_past_metal_(haystacks, arguments));
-        if (status == sz_success_k && segment == 0)
-            status = sz_regex_clear_metal_(call, buffers, arguments, arena.carry, sz_regex_carry_bytes_metal_k);
-        if (status == sz_success_k && !engine->prefixes)
-            status = sz_regex_prime_segment_metal_(engine, call, buffers, arguments, &arena);
-
-        // The counters and the doubling flags, which a segment reads before writing.
-        if (status == sz_success_k)
-            status = sz_regex_clear_metal_(call, buffers, arguments, arena.counters, arena.tile_sums - arena.counters);
-        if (status == sz_success_k && !engine->reverse_rows) {
-            arguments->walks_count = positions_walks, arguments->walk_bytes = arena.positions_bytes;
-            status = sz_regex_encode_walks_metal_(
-                call, buffers,
-                folded ? "sz_regex_mark_positions_folded_metal_kernel_" : "sz_regex_mark_positions_metal_kernel_",
-                arguments);
-        }
-        else if (status == sz_success_k && engine->prefixes)
-            status = sz_regex_encode_metal_(call, buffers, "sz_regex_mark_prefixes_metal_kernel_", arguments,
-                                            sz_regex_groups_metal_(chunks));
-        else if (status == sz_success_k)
-            status = sz_regex_encode_metal_(
-                call, buffers, folded ? "sz_regex_mark_folded_metal_kernel_" : "sz_regex_mark_metal_kernel_", arguments,
-                sz_regex_groups_metal_(chunks));
-        if (status == sz_success_k)
-            status = sz_regex_scan_metal_(call, buffers, arguments, arena.chunk_offsets, chunks + 1);
-        if (status == sz_success_k && !engine->forward_rows) {
-            status = sz_regex_encode_metal_(call, buffers, "sz_regex_list_metal_kernel_", arguments,
-                                            sz_regex_groups_metal_(chunks));
-            if (status == sz_success_k)
-                status = sz_regex_ends_pike_slides_metal_(engine, call, buffers, arguments, &arena, levels, pike_walks,
-                                                          stream);
-        }
-        else if (status == sz_success_k) {
-            status = sz_regex_encode_metal_(call, buffers, "sz_regex_ends_metal_kernel_", arguments,
-                                            sz_regex_groups_metal_(chunks));
-            if (status == sz_success_k)
-                status = sz_regex_encode_metal_(call, buffers, "sz_regex_links_metal_kernel_", arguments,
-                                                sz_regex_groups_metal_(chunks));
-            if (status == sz_success_k)
-                status = sz_regex_encode_metal_(call, buffers, "sz_regex_continue_metal_kernel_", arguments,
-                                                sz_regex_groups_metal_(chunks));
-            if (status == sz_success_k && past)
-                status = sz_regex_slides_metal_(engine, call, buffers, arguments, &arena, levels, stream);
-            for (sz_size_t round = 0; status == sz_success_k && round != arguments->rounds; ++round) {
-                arguments->round = round;
-                status = sz_regex_encode_metal_(call, buffers, "sz_regex_links_double_metal_kernel_", arguments,
-                                                sz_regex_groups_metal_(chunks));
-            }
-            if (status == sz_success_k && folded)
-                status = sz_regex_retries_metal_(engine, call, buffers, arguments, &arena, levels, past, stream);
-        }
-        if (status == sz_success_k)
-            status = sz_regex_encode_metal_(call, buffers, "sz_regex_chain_metal_kernel_", arguments,
-                                            sz_regex_groups_metal_(chunks));
-        for (sz_size_t round = 0; status == sz_success_k && round != arguments->rounds; ++round) {
-            arguments->round = round;
-            status = sz_regex_encode_metal_(call, buffers, "sz_regex_double_metal_kernel_", arguments,
-                                            sz_regex_groups_metal_(slots));
-        }
-        arguments->storing = 0;
-        if (status == sz_success_k)
-            status = sz_regex_encode_metal_(call, buffers, "sz_regex_sweep_metal_kernel_", arguments,
-                                            sz_regex_groups_metal_(chunks));
-        if (status == sz_success_k)
-            status = sz_regex_scan_metal_(call, buffers, arguments, arena.chunk_kept, chunks + 1);
-        if (status == sz_success_k && (replacing || extracting))
-            status = sz_regex_captures_metal_(engine, call, buffers, haystacks, arguments, &arena, levels, stream);
-
-        // A rewrite or an extraction runs on the walks between the counting sweep and the storing
-        // one, which moves the carry's last match on.
-        arguments->walks_count = pike_walks, arguments->walk_bytes = arena.pike_bytes;
-        if (status == sz_success_k && replacing) {
-            status = sz_regex_encode_walks_metal_(call, buffers, "sz_regex_expand_metal_kernel_", arguments);
-            if (status == sz_success_k)
-                status = sz_regex_clear_metal_(call, buffers, arguments, arena.chunk_covers,
-                                               (chunks + 1) * sizeof(sz_u64_t));
-            if (status == sz_success_k)
-                status = sz_regex_encode_metal_(call, buffers, "sz_regex_drift_metal_kernel_", arguments,
-                                                sz_regex_groups_metal_(chunks));
-            if (status == sz_success_k)
-                status = sz_regex_scan_metal_(call, buffers, arguments, arena.chunk_sums, chunks + 1);
-            if (status == sz_success_k)
-                status = sz_regex_encode_walks_metal_(call, buffers, "sz_regex_rewrite_metal_kernel_", arguments);
-        }
-        if (status == sz_success_k && extracting) {
-            status = sz_regex_scan_metal_(call, buffers, arguments, arena.chunk_sums, chunks + 1);
-            if (status == sz_success_k)
-                status = sz_regex_encode_walks_metal_(call, buffers, "sz_regex_firsts_metal_kernel_", arguments);
-            if (status == sz_success_k)
-                status = sz_regex_scan_metal_(call, buffers, arguments, arena.chunk_covers, chunks + 1);
-            if (status == sz_success_k)
-                status = sz_regex_encode_walks_metal_(call, buffers, "sz_regex_rows_metal_kernel_", arguments);
-        }
-        arguments->storing = 1;
-        if (status == sz_success_k)
-            status = sz_regex_encode_metal_(call, buffers, "sz_regex_sweep_metal_kernel_", arguments,
-                                            sz_regex_groups_metal_(chunks));
-        if (status == sz_success_k)
-            status = sz_regex_encode_one_metal_(call, buffers, "sz_regex_carry_metal_kernel_", arguments);
-    }
-    return status;
-}
-#endif // STRINGZILLA_FAMILY_REGEX
-
-/** Takes the one round block every call of @p engine runs out of and writes the column images at
- *  its head, so no compute verb ever allocates; the host writes the images, so the block must be
- *  one the open @p call resolves. */
-STRINGZILLA_INLINE sz_status_t sz_regex_arena_reserve_metal_(sz_regex_engine_t *engine, sz_metal_call_t *call,
-                                                             sz_stream_t stream) {
-    sz_size_t const scratch_bytes = sz_regex_arena_metal_(engine).total;
-    sz_metal_bound_t bound;
-    engine->scratch = engine->allocator.allocate(scratch_bytes, engine->allocator.handle, stream);
-    if (!engine->scratch) return sz_bad_alloc_k;
-    engine->scratch_bytes = scratch_bytes;
-    if (!sz_metal_resolve_call_(call, engine->memory, engine->memory_bytes, &bound) ||
-        !sz_metal_resolve_call_(call, engine->scratch, engine->scratch_bytes, &bound))
-        return sz_device_memory_mismatch_k;
-    if (engine->reverse_rows)
-        sz_regex_images_metal_(engine, engine->reverse_rows, engine->reverse_states_count, (sz_u32_t *)engine->scratch);
-    if (engine->forward_rows)
-        sz_regex_images_metal_(engine, engine->forward_rows, engine->forward_states_count,
-                               (sz_u32_t *)((char *)engine->scratch + sz_regex_images_bytes_metal_(engine)));
-    return sz_success_k;
-}
-
-/** Points every buffer a call leaves unbound at the round block,
- *  which the kernels naming it never touch. */
-STRINGZILLA_INLINE void sz_regex_bind_unused_metal_(sz_metal_bound_t *buffers) {
-    for (sz_size_t index = 0; index != sz_regex_buffers_metal_k; ++index)
-        if (!buffers[index].buffer) buffers[index] = buffers[sz_regex_scratch_buffer_metal_k];
-}
-
-#if STRINGZILLA_FAMILY_REGEX
 STRINGZILLA_API sz_status_t sz_regex_engine_init_metal(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
                                                        sz_case_sensitivity_t case_sensitivity,
-                                                       sz_size_t *malformed_index, sz_allocator_t *allocator,
-                                                       sz_stream_t stream) {
+                                                       sz_size_t *malformed_index, sz_size_t matches_budget,
+                                                       sz_allocator_t *allocator, sz_stream_t stream) {
     sz_allocator_t unified;
     sz_metal_call_t call;
+    sz_metal_bound_t bound;
+    sz_size_t index;
     sz_status_t status = sz_device_enter_metal_(stream, &call);
     if (status == sz_success_k) status = sz_stream_synchronize_metal_(call.queue);
     if (status != sz_success_k) return sz_metal_commit_(&call, status);
     if (allocator) unified = *allocator;
     else sz_allocator_init_unified_metal_(&unified);
     status = sz_regex_engine_compile_(engine, patterns, case_sensitivity, malformed_index, sz_cap_metal_k, &unified,
-                                      sz_regex_reverse_budget_k, sz_regex_forward_budget_k, stream);
+                                      sz_regex_reverse_budget_k, sz_regex_forward_budget_k,
+                                      1 + sz_regex_priming_states_metal_k,
+                                      matches_budget ? matches_budget : sz_regex_gpu_matches_budget_default_k, stream);
     if (status != sz_success_k) return sz_metal_commit_(&call, status);
-
-    status = sz_regex_arena_reserve_metal_(engine, &call, stream);
+    // The host builder writes the block in place, so one outside the registry cannot serve.
+    if (!sz_metal_resolve_(call.context, engine->memory, engine->memory_bytes, &bound)) {
+        sz_regex_engine_free_(engine, stream);
+        return sz_metal_commit_(&call, sz_device_memory_mismatch_k);
+    }
+    sz_regex_images_write_metal_(engine);
     // Building every pipeline here keeps the compiles out of the calls.
-    for (sz_size_t index = 0;
+    for (index = 0;
          status == sz_success_k && index != sizeof(sz_regex_kernels_metal_) / sizeof(sz_regex_kernels_metal_[0]);
          ++index)
         if (!sz_metal_pipeline_(call.context, sz_regex_source_metal_, sz_regex_kernels_metal_[index]))
@@ -1391,107 +1378,116 @@ STRINGZILLA_API sz_status_t sz_regex_engine_init_metal(sz_regex_engine_t *engine
     return sz_metal_commit_(&call, sz_success_k);
 }
 
-STRINGZILLA_API sz_status_t sz_regex_contains_metal(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
-                                                    sz_u1x8_t *contained, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_regex_workspace_metal(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
+                                                     sz_size_t haystacks_bytes, sz_size_t *workspace_bytes,
+                                                     sz_stream_t stream) {
+    if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
+    return sz_regex_workspace_metal_(engine, haystacks_count, haystacks_bytes, workspace_bytes, stream);
+}
+
+STRINGZILLA_API sz_status_t sz_regex_contains_metal(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
+                                                    sz_u1x8_t *contained, sz_size_t *overflow, void *workspace,
+                                                    sz_size_t workspace_bytes, sz_stream_t stream) {
     if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     sz_metal_bound_t buffers[sz_regex_buffers_metal_k] = {{STRINGZILLA_NULL, 0}};
     sz_size_t const bytes = sz_size_divide_round_up(haystacks->count, 8);
     sz_regex_arguments_metal_t arguments;
     sz_metal_call_t call;
-    sz_status_t status;
-    if (!engine->memory) return sz_missing_kernel_k;
-    if (!haystacks->count) return sz_success_k;
-    if (haystacks->layout == sz_strings_accessor_k) return sz_device_memory_mismatch_k;
-    status = sz_device_enter_metal_(stream, &call);
-    if (status == sz_success_k) status = sz_regex_resident_metal_(engine, &call, haystacks, buffers);
+    sz_status_t status = sz_device_enter_metal_(stream, &call);
+    if (status == sz_success_k)
+        status = sz_regex_workspace_check_metal_(engine, haystacks, overflow, workspace, workspace_bytes, buffers,
+                                                 &call);
     if (status != sz_success_k) return sz_metal_commit_(&call, status);
+    sz_regex_round_init_metal_(&arguments, engine, haystacks, sz_regex_containing_metal_k);
+    if (!haystacks->count) return sz_metal_commit_(&call, sz_regex_empty_metal_(&arguments, buffers, &call));
     // The bitmap takes the counts' slot, the per-haystack output this verb writes in their place.
-    if (!sz_metal_resolve_call_(&call, contained, bytes, buffers + sz_regex_counts_buffer_metal_k))
+    if (haystacks->layout == sz_strings_accessor_k || !sz_regex_resident_metal_(engine, haystacks, buffers, &call) ||
+        !sz_metal_resolve_call_(&call, contained, bytes, buffers + sz_regex_counts_buffer_metal_k))
         return sz_metal_commit_(&call, sz_device_memory_mismatch_k);
     sz_regex_bind_unused_metal_(buffers);
-
-    sz_regex_arguments_metal_(engine, haystacks, sz_regex_containing_metal_k, &arguments);
     arguments.contained_skew = (sz_u64_t)((sz_size_t)contained % 4);
     // A byte-exact engine without lookarounds answers from the start-finding walk alone, each
     // haystack's walk stopping at its first match; any other runs the rounds, as the counts do.
     if (engine->case_sensitivity == sz_cased_k && !engine->lookarounds_count && engine->reverse_rows)
-        status = sz_regex_encode_metal_(&call, buffers, "sz_regex_contains_metal_kernel_", &arguments,
-                                        sz_regex_groups_metal_(sz_size_divide_round_up(haystacks->count, 32) * 32));
+        status = sz_regex_launch_metal_("sz_regex_contains_metal_kernel_",
+                                        sz_regex_grid_metal_(sz_size_divide_round_up(haystacks->count, 32) * 32),
+                                        &arguments, buffers, &call);
     else {
-        status = sz_regex_encode_metal_(&call, buffers, "sz_regex_contained_clear_metal_kernel_", &arguments,
-                                        sz_regex_groups_metal_(bytes));
+        // The storing sweep only sets bits, so the bitmap starts clear, its tail bits included.
+        status = sz_regex_launch_metal_("sz_regex_contained_clear_metal_kernel_", sz_regex_grid_metal_(bytes),
+                                        &arguments, buffers, &call);
         if (status == sz_success_k)
-            status = sz_regex_rounds_metal_(engine, &call, buffers, haystacks, &arguments, stream);
+            status = sz_regex_rounds_metal_(engine, &arguments, workspace, workspace_bytes, buffers, &call);
     }
     return sz_metal_commit_(&call, status);
 }
 
-STRINGZILLA_API sz_status_t sz_regex_counts_metal(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
-                                                  sz_size_t *counts, sz_size_t counts_stride, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_regex_counts_metal(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
+                                                  sz_size_t *counts, sz_size_t counts_stride, sz_size_t *overflow,
+                                                  void *workspace, sz_size_t workspace_bytes, sz_stream_t stream) {
     if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     sz_metal_bound_t buffers[sz_regex_buffers_metal_k] = {{STRINGZILLA_NULL, 0}};
     sz_regex_arguments_metal_t arguments;
     sz_metal_call_t call;
-    sz_status_t status;
     sz_size_t counts_stride_entries;
-    sz_status_t const strided = sz_stride_entries_(counts_stride, sizeof(sz_size_t), 1, &counts_stride_entries);
-    if (strided != sz_success_k) return strided;
-    if (!engine->memory) return sz_missing_kernel_k;
-    if (!haystacks->count) return sz_success_k;
-    if (haystacks->layout == sz_strings_accessor_k) return sz_device_memory_mismatch_k;
+    sz_status_t status = sz_stride_entries_(counts_stride, sizeof(sz_size_t), 1, &counts_stride_entries);
+    if (status != sz_success_k) return status;
     status = sz_device_enter_metal_(stream, &call);
-    if (status == sz_success_k) status = sz_regex_resident_metal_(engine, &call, haystacks, buffers);
+    if (status == sz_success_k)
+        status = sz_regex_workspace_check_metal_(engine, haystacks, overflow, workspace, workspace_bytes, buffers,
+                                                 &call);
     if (status != sz_success_k) return sz_metal_commit_(&call, status);
-    if (!sz_metal_resolve_call_(&call, counts, ((haystacks->count - 1) * counts_stride_entries + 1) * sizeof(sz_size_t),
+    sz_regex_round_init_metal_(&arguments, engine, haystacks, sz_regex_counting_metal_k);
+    if (!haystacks->count) return sz_metal_commit_(&call, sz_regex_empty_metal_(&arguments, buffers, &call));
+    if (haystacks->layout == sz_strings_accessor_k || !sz_regex_resident_metal_(engine, haystacks, buffers, &call) ||
+        !sz_metal_resolve_call_(&call, counts, ((haystacks->count - 1) * counts_stride_entries + 1) * sizeof(sz_size_t),
                                 buffers + sz_regex_counts_buffer_metal_k))
         return sz_metal_commit_(&call, sz_device_memory_mismatch_k);
     sz_regex_bind_unused_metal_(buffers);
-
-    sz_regex_arguments_metal_(engine, haystacks, sz_regex_counting_metal_k, &arguments);
     arguments.counts_stride = counts_stride_entries;
-    status = sz_regex_rounds_metal_(engine, &call, buffers, haystacks, &arguments, stream);
-    // The sweeps left running totals, which two dispatches of one grid difference,
+    status = sz_regex_rounds_metal_(engine, &arguments, workspace, workspace_bytes, buffers, &call);
+    // The sweeps left running totals, which two launches of one grid difference,
     // the results being dead by now.
     if (status == sz_success_k)
-        status = sz_regex_encode_metal_(&call, buffers, "sz_regex_counts_edges_metal_kernel_", &arguments,
-                                        sz_regex_groups_metal_(haystacks->count));
+        status = sz_regex_launch_metal_("sz_regex_counts_edges_metal_kernel_", sz_regex_grid_metal_(haystacks->count),
+                                        &arguments, buffers, &call);
     if (status == sz_success_k)
-        status = sz_regex_encode_metal_(&call, buffers, "sz_regex_counts_metal_kernel_", &arguments,
-                                        sz_regex_groups_metal_(haystacks->count));
+        status = sz_regex_launch_metal_("sz_regex_counts_metal_kernel_", sz_regex_grid_metal_(haystacks->count),
+                                        &arguments, buffers, &call);
     return sz_metal_commit_(&call, status);
 }
 
-STRINGZILLA_API sz_status_t sz_regex_find_metal(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
+STRINGZILLA_API sz_status_t sz_regex_find_metal(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
                                                 sz_match_t *matches, sz_size_t matches_capacity,
-                                                sz_size_t *matches_offsets, sz_stream_t stream) {
+                                                sz_size_t *matches_offsets, sz_size_t *overflow, void *workspace,
+                                                sz_size_t workspace_bytes, sz_stream_t stream) {
     if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     sz_metal_bound_t buffers[sz_regex_buffers_metal_k] = {{STRINGZILLA_NULL, 0}};
     sz_regex_arguments_metal_t arguments;
     sz_metal_call_t call;
-    sz_status_t status;
-    if (!engine->memory) return sz_missing_kernel_k;
-    if (!haystacks->count) return sz_success_k;
-    if (haystacks->layout == sz_strings_accessor_k) return sz_device_memory_mismatch_k;
-    status = sz_device_enter_metal_(stream, &call);
-    if (status == sz_success_k) status = sz_regex_resident_metal_(engine, &call, haystacks, buffers);
+    sz_status_t status = sz_device_enter_metal_(stream, &call);
+    if (status == sz_success_k)
+        status = sz_regex_workspace_check_metal_(engine, haystacks, overflow, workspace, workspace_bytes, buffers,
+                                                 &call);
     if (status != sz_success_k) return sz_metal_commit_(&call, status);
-    if (!sz_metal_resolve_call_(&call, matches_offsets, (haystacks->count + 1) * sizeof(sz_size_t),
-                                buffers + sz_regex_matches_offsets_buffer_metal_k))
-        return sz_metal_commit_(&call, sz_device_memory_mismatch_k);
-    if (matches_capacity && !sz_metal_resolve_call_(&call, matches, matches_capacity * sizeof(sz_match_t),
-                                                    buffers + sz_regex_matches_buffer_metal_k))
+    sz_regex_round_init_metal_(&arguments, engine, haystacks, sz_regex_finding_metal_k);
+    if (!haystacks->count) return sz_metal_commit_(&call, sz_regex_empty_metal_(&arguments, buffers, &call));
+    if (haystacks->layout == sz_strings_accessor_k || !sz_regex_resident_metal_(engine, haystacks, buffers, &call) ||
+        !sz_metal_resolve_call_(&call, matches_offsets, (haystacks->count + 1) * sizeof(sz_size_t),
+                                buffers + sz_regex_matches_offsets_buffer_metal_k) ||
+        (matches_capacity && !sz_metal_resolve_call_(&call, matches, matches_capacity * sizeof(sz_match_t),
+                                                     buffers + sz_regex_matches_buffer_metal_k)))
         return sz_metal_commit_(&call, sz_device_memory_mismatch_k);
     sz_regex_bind_unused_metal_(buffers);
-
-    sz_regex_arguments_metal_(engine, haystacks, sz_regex_finding_metal_k, &arguments);
     arguments.matches_capacity = matches_capacity;
-    status = sz_regex_rounds_metal_(engine, &call, buffers, haystacks, &arguments, stream);
-    return sz_metal_commit_(&call, status);
+    return sz_metal_commit_(&call,
+                            sz_regex_rounds_metal_(engine, &arguments, workspace, workspace_bytes, buffers, &call));
 }
 
-STRINGZILLA_API sz_status_t sz_regex_replace_metal(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
+STRINGZILLA_API sz_status_t sz_regex_replace_metal(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
                                                    sz_strings_view_t const *replacements, sz_ptr_t target,
-                                                   sz_size_t target_capacity, sz_size_t *offsets, sz_stream_t stream) {
+                                                   sz_size_t target_capacity, sz_size_t *offsets, sz_size_t *overflow,
+                                                   void *workspace, sz_size_t workspace_bytes, sz_stream_t stream) {
     if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     sz_metal_bound_t buffers[sz_regex_buffers_metal_k] = {{STRINGZILLA_NULL, 0}};
     sz_regex_arguments_metal_t arguments;
@@ -1499,32 +1495,32 @@ STRINGZILLA_API sz_status_t sz_regex_replace_metal(sz_regex_engine_t *engine, sz
     sz_status_t status;
     if (!engine->memory) return sz_missing_kernel_k;
     if (replacements->count != engine->patterns_count) return sz_unexpected_dimensions_k;
-    if (!haystacks->count) return sz_success_k;
-    if (haystacks->layout == sz_strings_accessor_k || replacements->layout == sz_strings_accessor_k)
-        return sz_device_memory_mismatch_k;
     status = sz_device_enter_metal_(stream, &call);
-    if (status == sz_success_k) status = sz_regex_resident_metal_(engine, &call, haystacks, buffers);
     if (status == sz_success_k)
-        status = sz_metal_tape_call_(&call, replacements, buffers + sz_regex_replacements_buffer_metal_k,
-                                     buffers + sz_regex_replacements_offsets_buffer_metal_k);
+        status = sz_regex_workspace_check_metal_(engine, haystacks, overflow, workspace, workspace_bytes, buffers,
+                                                 &call);
     if (status != sz_success_k) return sz_metal_commit_(&call, status);
-    if (!sz_metal_resolve_call_(&call, offsets, (haystacks->count + 1) * sizeof(sz_size_t),
-                                buffers + sz_regex_matches_offsets_buffer_metal_k))
-        return sz_metal_commit_(&call, sz_device_memory_mismatch_k);
-    if (target_capacity &&
-        !sz_metal_resolve_call_(&call, target, target_capacity, buffers + sz_regex_target_buffer_metal_k))
+    sz_regex_round_init_metal_(&arguments, engine, haystacks, sz_regex_replacing_metal_k);
+    if (!haystacks->count) return sz_metal_commit_(&call, sz_regex_empty_metal_(&arguments, buffers, &call));
+    if (haystacks->layout == sz_strings_accessor_k || replacements->layout == sz_strings_accessor_k ||
+        !sz_regex_resident_metal_(engine, haystacks, buffers, &call) ||
+        sz_metal_tape_bind_call_(&call, replacements, buffers + sz_regex_replacements_buffer_metal_k,
+                                 buffers + sz_regex_replacements_offsets_buffer_metal_k) != sz_success_k ||
+        !sz_metal_resolve_call_(&call, offsets, (haystacks->count + 1) * sizeof(sz_size_t),
+                                buffers + sz_regex_matches_offsets_buffer_metal_k) ||
+        (target_capacity &&
+         !sz_metal_resolve_call_(&call, target, target_capacity, buffers + sz_regex_target_buffer_metal_k)))
         return sz_metal_commit_(&call, sz_device_memory_mismatch_k);
     sz_regex_bind_unused_metal_(buffers);
-
-    sz_regex_arguments_metal_(engine, haystacks, sz_regex_replacing_metal_k, &arguments);
     arguments.target_capacity = target_capacity, arguments.replacements_layout = (sz_u64_t)replacements->layout;
-    status = sz_regex_rounds_metal_(engine, &call, buffers, haystacks, &arguments, stream);
-    return sz_metal_commit_(&call, status);
+    return sz_metal_commit_(&call,
+                            sz_regex_rounds_metal_(engine, &arguments, workspace, workspace_bytes, buffers, &call));
 }
 
-STRINGZILLA_API sz_status_t sz_regex_extract_metal(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
+STRINGZILLA_API sz_status_t sz_regex_extract_metal(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
                                                    sz_size_t pattern_index, sz_match_t *groups,
                                                    sz_size_t groups_capacity, sz_size_t *groups_offsets,
+                                                   sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
                                                    sz_stream_t stream) {
     if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     sz_metal_bound_t buffers[sz_regex_buffers_metal_k] = {{STRINGZILLA_NULL, 0}};
@@ -1533,23 +1529,23 @@ STRINGZILLA_API sz_status_t sz_regex_extract_metal(sz_regex_engine_t *engine, sz
     sz_status_t status;
     if (!engine->memory) return sz_missing_kernel_k;
     if (pattern_index >= engine->patterns_count) return sz_unexpected_dimensions_k;
-    if (!haystacks->count) return sz_success_k;
-    if (haystacks->layout == sz_strings_accessor_k) return sz_device_memory_mismatch_k;
     status = sz_device_enter_metal_(stream, &call);
-    if (status == sz_success_k) status = sz_regex_resident_metal_(engine, &call, haystacks, buffers);
+    if (status == sz_success_k)
+        status = sz_regex_workspace_check_metal_(engine, haystacks, overflow, workspace, workspace_bytes, buffers,
+                                                 &call);
     if (status != sz_success_k) return sz_metal_commit_(&call, status);
-    if (!sz_metal_resolve_call_(&call, groups_offsets, (haystacks->count + 1) * sizeof(sz_size_t),
-                                buffers + sz_regex_matches_offsets_buffer_metal_k))
-        return sz_metal_commit_(&call, sz_device_memory_mismatch_k);
-    if (groups_capacity && !sz_metal_resolve_call_(&call, groups, groups_capacity * sizeof(sz_match_t),
-                                                   buffers + sz_regex_matches_buffer_metal_k))
+    sz_regex_round_init_metal_(&arguments, engine, haystacks, sz_regex_extracting_metal_k);
+    if (!haystacks->count) return sz_metal_commit_(&call, sz_regex_empty_metal_(&arguments, buffers, &call));
+    if (haystacks->layout == sz_strings_accessor_k || !sz_regex_resident_metal_(engine, haystacks, buffers, &call) ||
+        !sz_metal_resolve_call_(&call, groups_offsets, (haystacks->count + 1) * sizeof(sz_size_t),
+                                buffers + sz_regex_matches_offsets_buffer_metal_k) ||
+        (groups_capacity && !sz_metal_resolve_call_(&call, groups, groups_capacity * sizeof(sz_match_t),
+                                                    buffers + sz_regex_matches_buffer_metal_k)))
         return sz_metal_commit_(&call, sz_device_memory_mismatch_k);
     sz_regex_bind_unused_metal_(buffers);
-
-    sz_regex_arguments_metal_(engine, haystacks, sz_regex_extracting_metal_k, &arguments);
     arguments.pattern_index = pattern_index, arguments.matches_capacity = groups_capacity;
-    status = sz_regex_rounds_metal_(engine, &call, buffers, haystacks, &arguments, stream);
-    return sz_metal_commit_(&call, status);
+    return sz_metal_commit_(&call,
+                            sz_regex_rounds_metal_(engine, &arguments, workspace, workspace_bytes, buffers, &call));
 }
 #endif // STRINGZILLA_FAMILY_REGEX
 

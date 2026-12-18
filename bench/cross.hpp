@@ -2061,17 +2061,41 @@ inline bool regex_selects(environment_t const &env, std::string_view kit, vocabu
 /** The engine's init over the CPU's capabilities, in the shape of its init kernels. */
 inline sz_status_t regex_engine_init_cpu_(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
                                           sz_case_sensitivity_t sensitivity, sz_size_t *malformed_index,
-                                          sz_allocator_t *allocator, sz_stream_t stream) {
-    return sz_regex_engine_init(engine, patterns, sensitivity, malformed_index, cpu_capabilities_enabled(), allocator,
-                                stream);
+                                          sz_size_t matches_budget, sz_allocator_t *allocator, sz_stream_t stream) {
+    return sz_regex_engine_init(engine, patterns, sensitivity, malformed_index, matches_budget,
+                                cpu_capabilities_enabled(), allocator, stream);
 }
+
+/** The workspace @p sizing reports for @p engine over @p corpus, or the dispatch point by the
+ *  engine's capability without one, and the overflow word every call writes, both where the
+ *  engine's allocator puts them, so a device round reaches them. */
+struct regex_round_scratch_t {
+    unified_vector<sz_byte_t> workspace;
+    unified_vector<sz_size_t> overflow;
+
+    regex_round_scratch_t(sz_kernel_regex_workspace_t sizing, regex_prepared_t &engine,
+                          substrings_corpus_t const &corpus, sz_stream_t stream)
+        : workspace(unified_alloc<sz_byte_t>(engine.raw().allocator, stream)),
+          overflow(1, 0, unified_alloc<sz_size_t>(engine.raw().allocator, stream)) {
+        sz_size_t bytes = 0;
+#if STRINGZILLA_HEADER_ONLY
+        // A header-only build links no dispatch point, and its CPU tiers all size alike.
+        if (!sizing) bytes = sz_regex_workspace_bytes_(&engine.raw(), corpus.bytes());
+        else
+#endif
+            if ((sizing ? sizing : &sz_regex_workspace)(&engine.raw(), corpus.views.size(), corpus.bytes(), &bytes,
+                                                        stream) != sz_success_k)
+            throw std::runtime_error("The regex workspace could not be sized.");
+        workspace.resize(bytes);
+    }
+};
 
 /** Compiles @p vocabulary through @p init, the one kernel a row times. */
 inline regex_prepared_t compiled_regex(vocabulary_t const &vocabulary, sz_kernel_regex_engine_init_t init,
                                        sz_allocator_t allocator, sz_stream_t stream = nullptr) {
     regex_prepared_t engine(stream);
     sz_strings_view_t const patterns = vocabulary.strings();
-    if (init(&engine.raw(), &patterns, sz_cased_k, nullptr, &allocator, stream) != sz_success_k)
+    if (init(&engine.raw(), &patterns, sz_cased_k, nullptr, 0, &allocator, stream) != sz_success_k)
         throw std::runtime_error("The patterns would not compile.");
     return engine;
 }
@@ -2091,16 +2115,19 @@ struct regex_counts_from_sz {
 
     /** The stream the engine was compiled on, which every round queues on. */
     sz_stream_t stream;
+    regex_round_scratch_t scratch;
 
     regex_counts_from_sz(function_type_ kernel, regex_prepared_t &engine, substrings_corpus_t const &corpus,
                          sz_strings_view_t const &haystacks,
-                         std::optional<std::reference_wrapper<device_backend_t const>> runtime = {})
+                         std::optional<std::reference_wrapper<device_backend_t const>> runtime = {},
+                         sz_kernel_regex_workspace_t sizing = nullptr)
         : engine(engine), counts_kernel(kernel), corpus(corpus), haystacks(haystacks),
           counts(corpus.views.size(), engine.raw().allocator, runtime),
-          stream(runtime ? runtime->get().stream : nullptr) {}
+          stream(runtime ? runtime->get().stream : nullptr), scratch(sizing, engine, corpus, stream) {}
 
     call_result_t operator()(std::size_t) {
-        if (counts_kernel(&engine.raw(), &haystacks, counts.data(), sizeof(sz_size_t), stream) != sz_success_k)
+        if (counts_kernel(&engine.raw(), &haystacks, counts.data(), sizeof(sz_size_t), scratch.overflow.data(),
+                          scratch.workspace.data(), scratch.workspace.size(), stream) != sz_success_k)
             throw std::runtime_error("The counting round failed.");
         check_value_t mixed = 0;
         for (sz_size_t const count : counts.read(engine.raw().capability)) mixed = mixed * 31u + (check_value_t)count;
@@ -2127,17 +2154,20 @@ struct regex_find_from_sz {
     /** Sized by a size query, so a round never grows it. */
     unified_vector<sz_match_t> matches;
     bool sized = false;
+    regex_round_scratch_t scratch;
 
     regex_find_from_sz(function_type_ kernel, regex_prepared_t &engine, substrings_corpus_t const &corpus,
-                       sz_strings_view_t const &haystacks, sz_stream_t stream = nullptr)
+                       sz_strings_view_t const &haystacks, sz_stream_t stream = nullptr,
+                       sz_kernel_regex_workspace_t sizing = nullptr)
         : engine(engine), find_kernel(kernel), corpus(corpus), haystacks(haystacks),
           offsets(corpus.views.size() + 1, unified_alloc<sz_size_t>(engine.raw().allocator, stream)), stream(stream),
-          matches(unified_alloc<sz_match_t>(engine.raw().allocator, stream)) {}
+          matches(unified_alloc<sz_match_t>(engine.raw().allocator, stream)), scratch(sizing, engine, corpus, stream) {}
 
     /** The size query, a whole walk, run once the filter keeps the row. */
     void preprocess() {
         if (sized) return;
-        if (find_kernel(&engine.raw(), &haystacks, nullptr, 0, offsets.data(), stream) != sz_success_k)
+        if (find_kernel(&engine.raw(), &haystacks, nullptr, 0, offsets.data(), scratch.overflow.data(),
+                        scratch.workspace.data(), scratch.workspace.size(), stream) != sz_success_k)
             throw std::runtime_error("The reporting round could not be sized.");
         join_engine(engine.raw().capability, stream);
         matches.resize(offsets[corpus.views.size()]);
@@ -2145,8 +2175,9 @@ struct regex_find_from_sz {
     }
 
     call_result_t operator()(std::size_t) {
-        if (find_kernel(&engine.raw(), &haystacks, matches.data(), matches.size(), offsets.data(), stream) !=
-            sz_success_k)
+        if (find_kernel(&engine.raw(), &haystacks, matches.data(), matches.size(), offsets.data(),
+                        scratch.overflow.data(), scratch.workspace.data(), scratch.workspace.size(),
+                        stream) != sz_success_k)
             throw std::runtime_error("The reporting round failed.");
         join_engine(engine.raw().capability, stream);
         return corpus.round((check_value_t)offsets[corpus.views.size()]);
@@ -2175,19 +2206,21 @@ struct regex_replace_from_sz {
     /** Sized by a size query, so a round never grows it. */
     unified_vector<char> tape;
     bool sized = false;
+    regex_round_scratch_t scratch;
 
     regex_replace_from_sz(function_type_ kernel, regex_prepared_t &engine, substrings_corpus_t const &corpus,
                           sz_strings_view_t const &haystacks, sz_strings_view_t const &replacements,
-                          sz_stream_t stream = nullptr)
+                          sz_stream_t stream = nullptr, sz_kernel_regex_workspace_t sizing = nullptr)
         : engine(engine), replace_kernel(kernel), corpus(corpus), haystacks(haystacks), replacements(replacements),
           offsets(corpus.views.size() + 1, unified_alloc<sz_size_t>(engine.raw().allocator, stream)), stream(stream),
-          tape(unified_alloc<char>(engine.raw().allocator, stream)) {}
+          tape(unified_alloc<char>(engine.raw().allocator, stream)), scratch(sizing, engine, corpus, stream) {}
 
     /** The size query, a whole walk, run once the filter keeps the row. */
     void preprocess() {
         if (sized) return;
-        if (replace_kernel(&engine.raw(), &haystacks, &replacements, nullptr, 0, offsets.data(), stream) !=
-            sz_success_k)
+        if (replace_kernel(&engine.raw(), &haystacks, &replacements, nullptr, 0, offsets.data(),
+                           scratch.overflow.data(), scratch.workspace.data(), scratch.workspace.size(),
+                           stream) != sz_success_k)
             throw std::runtime_error("The rewriting round could not be sized.");
         join_engine(engine.raw().capability, stream);
         tape.resize(offsets[corpus.views.size()]);
@@ -2196,6 +2229,7 @@ struct regex_replace_from_sz {
 
     call_result_t operator()(std::size_t) {
         if (replace_kernel(&engine.raw(), &haystacks, &replacements, tape.data(), tape.size(), offsets.data(),
+                           scratch.overflow.data(), scratch.workspace.data(), scratch.workspace.size(),
                            stream) != sz_success_k)
             throw std::runtime_error("The rewriting round failed.");
         join_engine(engine.raw().capability, stream);
@@ -2223,17 +2257,20 @@ struct regex_extract_from_sz {
     /** Sized by a size query, so a round never grows it. */
     unified_vector<sz_match_t> rows;
     bool sized = false;
+    regex_round_scratch_t scratch;
 
     regex_extract_from_sz(function_type_ kernel, regex_prepared_t &engine, substrings_corpus_t const &corpus,
-                          sz_strings_view_t const &haystacks, sz_stream_t stream = nullptr)
+                          sz_strings_view_t const &haystacks, sz_stream_t stream = nullptr,
+                          sz_kernel_regex_workspace_t sizing = nullptr)
         : engine(engine), extract_kernel(kernel), corpus(corpus), haystacks(haystacks),
           offsets(corpus.views.size() + 1, unified_alloc<sz_size_t>(engine.raw().allocator, stream)), stream(stream),
-          rows(unified_alloc<sz_match_t>(engine.raw().allocator, stream)) {}
+          rows(unified_alloc<sz_match_t>(engine.raw().allocator, stream)), scratch(sizing, engine, corpus, stream) {}
 
     /** The size query, a whole walk, run once the filter keeps the row. */
     void preprocess() {
         if (sized) return;
-        if (extract_kernel(&engine.raw(), &haystacks, 0, nullptr, 0, offsets.data(), stream) != sz_success_k)
+        if (extract_kernel(&engine.raw(), &haystacks, 0, nullptr, 0, offsets.data(), scratch.overflow.data(),
+                           scratch.workspace.data(), scratch.workspace.size(), stream) != sz_success_k)
             throw std::runtime_error("The extracting round could not be sized.");
         join_engine(engine.raw().capability, stream);
         rows.resize(offsets[corpus.views.size()]);
@@ -2241,8 +2278,9 @@ struct regex_extract_from_sz {
     }
 
     call_result_t operator()(std::size_t) {
-        if (extract_kernel(&engine.raw(), &haystacks, 0, rows.data(), rows.size(), offsets.data(), stream) !=
-            sz_success_k)
+        if (extract_kernel(&engine.raw(), &haystacks, 0, rows.data(), rows.size(), offsets.data(),
+                           scratch.overflow.data(), scratch.workspace.data(), scratch.workspace.size(),
+                           stream) != sz_success_k)
             throw std::runtime_error("The extracting round failed.");
         join_engine(engine.raw().capability, stream);
         return corpus.round((check_value_t)offsets[corpus.views.size()]);

@@ -288,14 +288,20 @@ static void test_regex_engine() noexcept {
     std::size_t malformed_index = 0;
     auto [engine, status] = sz::regex_engine_t::make(sz::strings_view_t(patterns), sz_cased_k, malformed_index);
     if (!expect_true(sz::succeeded(status) && engine.patterns_count() == 1)) return;
-    std::size_t counts[2] {};
-    expect_true(sz::succeeded(engine.counts(sz::strings_view_t(haystacks), counts, sizeof(std::size_t))));
-    expect_true(counts[0] == 2 && counts[1] == 0);
+    auto const [workspace_bytes, sized] = engine.workspace_bytes(2, 9);
+    if (!expect_true(sz::succeeded(sized))) return;
+    std::vector<sz::byte_t> workspace(workspace_bytes);
+    std::size_t counts[2] {}, overflow = 1;
+    expect_true(
+        sz::succeeded(engine.counts(sz::strings_view_t(haystacks), counts, sizeof(std::size_t), overflow, workspace)));
+    expect_true(counts[0] == 2 && counts[1] == 0 && overflow == 0);
     char target[16] {};
     std::size_t offsets[3] {};
-    expect_true(sz::succeeded(
-        engine.replace(sz::strings_view_t(haystacks), sz::strings_view_t(replacements), target, offsets)));
+    expect_true(sz::succeeded(engine.replace(sz::strings_view_t(haystacks), sz::strings_view_t(replacements), target,
+                                             offsets, overflow, workspace)));
     expect_true(offsets[2] == 8 && sz::string_view_t(target, offsets[2]) == "a#b#none");
+    expect_true(engine.counts(sz::strings_view_t(haystacks), counts, sizeof(std::size_t), overflow,
+                              {workspace.data(), workspace_bytes - 1}) == sz::status_t::unexpected_dimensions_k);
 
     sz::string_view_t const broken[] {"ok", "(unclosed"};
     auto [refused, refused_status] = sz::regex_engine_t::make(sz::strings_view_t(broken), sz_cased_k, malformed_index);

@@ -106,7 +106,8 @@ STRINGZILLA_API sz_status_t sz_find_kernel_punned(sz_kernel_kind_t kind, sz_capa
     case sz_kernel_regex_counts_k:
     case sz_kernel_regex_find_k:
     case sz_kernel_regex_replace_k:
-    case sz_kernel_regex_extract_k: return sz_regex_find_kernel(kind, capabilities, kernel, capability);
+    case sz_kernel_regex_extract_k:
+    case sz_kernel_regex_workspace_k: return sz_regex_find_kernel(kind, capabilities, kernel, capability);
     case sz_kernel_subdocuments_engine_init_k:
     case sz_kernel_subdocuments_contains_k:
     case sz_kernel_subdocuments_counts_k:

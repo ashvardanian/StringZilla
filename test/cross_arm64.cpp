@@ -97,6 +97,7 @@ void test_cross_arm64() {
 
     constexpr regex_tier_t regex_neon {
         .init = sz_regex_engine_init_neon,
+        .workspace = sz_regex_workspace_neon,
         .counts = sz_regex_counts_neon,
         .find = sz_regex_find_neon,
     };

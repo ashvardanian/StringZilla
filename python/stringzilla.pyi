@@ -1340,7 +1340,10 @@ def to_json(
     """
 
 def to_csv(
-    columns: Mapping[str, Strings | Sequence[str]], lineterminator: str = "\n", *, capabilities: Capability | None = None
+    columns: Mapping[str, Strings | Sequence[str]],
+    lineterminator: str = "\n",
+    *,
+    capabilities: Capability | None = None,
 ) -> bytes:
     r"""to_csv(columns, lineterminator='\n', *, capabilities=None) -> bytes
 
@@ -2012,9 +2015,7 @@ def utf8_norm(
         b'strasse'
     """
 
-def utf8_find_denormalized(
-    text: _StringLike, /, form: str, *, capabilities: Capability | None = None
-) -> int | None:
+def utf8_find_denormalized(text: _StringLike, /, form: str, *, capabilities: Capability | None = None) -> int | None:
     r"""Return the byte offset of the first normalization violation, or None.
 
     Scans the UTF-8 string and returns the byte offset of the first codepoint
@@ -2784,7 +2785,7 @@ class Utf8Delimiters:
 
 @final
 class RegexEngine:
-    """RegexEngine(patterns, case_sensitivity='cased', *, capabilities=None, stream=None)
+    """RegexEngine(patterns, case_sensitivity='cased', *, matches_budget=0, capabilities=None, stream=None)
 
     Compile a vocabulary of RE2-syntax patterns once and stream many collections of haystacks
     through it, reporting leftmost-first matches across all of them, the lower index winning ties.
@@ -2793,6 +2794,9 @@ class RegexEngine:
       patterns (Strings): The vocabulary to compile; a malformed pattern raises a ValueError
         naming its index.
       case_sensitivity (str, optional): 'cased' matches bytes, 'uncased' folds both sides.
+      matches_budget (int, optional): Candidate starts one segment of a device call may mark, read
+        by a device tier only, which raises or reports in `overflow` the starts past it; zero asks
+        for a default.
       capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
         defaulting to capabilities_enabled_cpu().
       stream (int, optional): A stream of that vendor as an integer, naming the device, or None
@@ -2811,11 +2815,33 @@ class RegexEngine:
         /,
         case_sensitivity: str = "cased",
         *,
+        matches_budget: int = 0,
         capabilities: Capability | None = None,
         stream: int | None = None,
     ) -> None: ...
-    def contains(self, haystacks: Strings, /, out: _Buffer, *, stream: int | None = None) -> None:
-        """contains(haystacks, out, *, stream=None) -> None
+    def workspace_bytes(self, haystacks_count: int, haystacks_bytes: int = 0, /, *, stream: int | None = None) -> int:
+        """workspace_bytes(haystacks_count, haystacks_bytes=0, *, stream=None) -> int
+
+        Bytes of the `workspace=` that every verb takes for up to that many haystacks of that many
+        bytes together, from those sizes alone. One size serves every verb, and no call joins.
+
+        Example:
+          >>> engine = sz.RegexEngine(sz.Strings(['[0-9]+']))
+          >>> engine.workspace_bytes(2, 9) > 0
+          True
+        """
+    def contains(
+        self,
+        haystacks: Strings,
+        /,
+        out: _Buffer,
+        *,
+        stream: int | None = None,
+        workspace: _Buffer | None = None,
+        overflow: _Buffer | None = None,
+    ) -> None:
+        """contains(haystacks, out, *, stream=None, workspace=None,
+            overflow=None) -> None
 
         Mark which haystacks hold a match, one bit per haystack, eight to a byte, the lowest first.
 
@@ -2823,6 +2849,11 @@ class RegexEngine:
           haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.
           out (buffer): Writable 1-D buffer of (len(haystacks) + 7) // 8 bytes.
           stream (int, optional): A stream of the engine's device as an integer, or None.
+          workspace (buffer, optional): At least `workspace_bytes` for these haystacks, which the
+            engine's device reaches; required on a GPU, allocated per call on a CPU.
+          overflow (buffer, optional): One pointer-width word the call writes in stream order,
+            nonzero when it left slots or starts past the workspace or `matches_budget`; without it,
+            that raises RuntimeError, and a GPU call needs it.
         Example:
           >>> engine = sz.RegexEngine(sz.Strings(['[0-9]+']))
           >>> out = bytearray(1)
@@ -2830,8 +2861,18 @@ class RegexEngine:
           >>> out[0]
           6
         """
-    def counts(self, haystacks: Strings, /, out: _Buffer, *, stream: int | None = None) -> None:
-        """counts(haystacks, out, *, stream=None) -> None
+    def counts(
+        self,
+        haystacks: Strings,
+        /,
+        out: _Buffer,
+        *,
+        stream: int | None = None,
+        workspace: _Buffer | None = None,
+        overflow: _Buffer | None = None,
+    ) -> None:
+        """counts(haystacks, out, *, stream=None, workspace=None,
+            overflow=None) -> None
 
         Count the leftmost-first matches of the vocabulary in every haystack, into `out`.
 
@@ -2839,6 +2880,11 @@ class RegexEngine:
           haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.
           out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per haystack.
           stream (int, optional): A stream of the engine's device as an integer, or None.
+          workspace (buffer, optional): At least `workspace_bytes` for these haystacks, which the
+            engine's device reaches; required on a GPU, allocated per call on a CPU.
+          overflow (buffer, optional): One pointer-width word the call writes in stream order,
+            nonzero when it left slots or starts past the workspace or `matches_budget`; without it,
+            that raises RuntimeError, and a GPU call needs it.
         Example:
           >>> engine = sz.RegexEngine(sz.Strings(['[0-9]+', '[a-z]+']))
           >>> out = memoryview(bytearray(8)).cast('Q')
@@ -2854,8 +2900,11 @@ class RegexEngine:
         offsets: _Buffer,
         *,
         stream: int | None = None,
+        workspace: _Buffer | None = None,
+        overflow: _Buffer | None = None,
     ) -> None:
-        """find(haystacks, matches, offsets, *, stream=None) -> None
+        """find(haystacks, matches, offsets, *, stream=None, workspace=None,
+        overflow=None) -> None
 
         Locate every leftmost-first match, writing one row per match and one boundary per haystack.
 
@@ -2869,6 +2918,11 @@ class RegexEngine:
           offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding
             len(haystacks) + 1 boundaries into `matches`, the last being the total.
           stream (int, optional): A stream of the engine's device as an integer, or None.
+          workspace (buffer, optional): At least `workspace_bytes` for these haystacks, which the
+            engine's device reaches; required on a GPU, allocated per call on a CPU.
+          overflow (buffer, optional): One pointer-width word the call writes in stream order,
+            nonzero when it left slots or starts past the workspace or `matches_budget`; without it,
+            that raises RuntimeError, and a GPU call needs it.
         Example:
           >>> engine = sz.RegexEngine(sz.Strings(['[0-9]+']))
           >>> matches = memoryview(bytearray(2 * 4 * 8)).cast('Q', (2, 4))
@@ -2886,8 +2940,11 @@ class RegexEngine:
         offsets: _Buffer,
         *,
         stream: int | None = None,
+        workspace: _Buffer | None = None,
+        overflow: _Buffer | None = None,
     ) -> None:
-        r"""replace(haystacks, replacements, target, offsets, *, stream=None) -> None
+        r"""replace(haystacks, replacements, target, offsets, *, stream=None, workspace=None,
+        overflow=None) -> None
 
         Rewrite every haystack into one target buffer, one replacement per pattern.
 
@@ -2901,6 +2958,11 @@ class RegexEngine:
           offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding
             len(haystacks) + 1 rewritten boundaries, the last being the total.
           stream (int, optional): A stream of the engine's device as an integer, or None.
+          workspace (buffer, optional): At least `workspace_bytes` for these haystacks, which the
+            engine's device reaches; required on a GPU, allocated per call on a CPU.
+          overflow (buffer, optional): One pointer-width word the call writes in stream order,
+            nonzero when it left slots or starts past the workspace or `matches_budget`; without it,
+            that raises RuntimeError, and a GPU call needs it.
         Example:
           >>> engine = sz.RegexEngine(sz.Strings(['(\\w+)@(\\w+)']))
           >>> target = memoryview(bytearray(16))
@@ -2918,8 +2980,11 @@ class RegexEngine:
         offsets: _Buffer,
         *,
         stream: int | None = None,
+        workspace: _Buffer | None = None,
+        overflow: _Buffer | None = None,
     ) -> None:
-        r"""extract(haystacks, pattern_index, groups, offsets, *, stream=None) -> None
+        r"""extract(haystacks, pattern_index, groups, offsets, *, stream=None, workspace=None,
+        overflow=None) -> None
 
         Locate the groups of each haystack's first match of a pattern, as Pandas `str.extract` reads them.
 
@@ -2937,6 +3002,11 @@ class RegexEngine:
           offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding
             len(haystacks) + 1 boundaries into `groups`, the last being the total.
           stream (int, optional): A stream of the engine's device as an integer, or None.
+          workspace (buffer, optional): At least `workspace_bytes` for these haystacks, which the
+            engine's device reaches; required on a GPU, allocated per call on a CPU.
+          overflow (buffer, optional): One pointer-width word the call writes in stream order,
+            nonzero when it left slots or starts past the workspace or `matches_budget`; without it,
+            that raises RuntimeError, and a GPU call needs it.
         Example:
           >>> engine = sz.RegexEngine(sz.Strings(['(\\d+)-(\\d+)']))
           >>> groups = memoryview(bytearray(3 * 4 * 8)).cast('Q', (3, 4))

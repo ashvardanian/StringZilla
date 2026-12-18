@@ -48,7 +48,7 @@ struct regex_build_from_sz_t {
         if (sz_allocator_init_heap(&allocator) != sz_success_k)
             throw std::runtime_error("The heap allocator could not be initialized.");
         sz_strings_view_t const patterns = vocabulary.strings();
-        if (sz_regex_engine_init(&engine, &patterns, sz_cased_k, nullptr, capabilities, &allocator, nullptr) !=
+        if (sz_regex_engine_init(&engine, &patterns, sz_cased_k, nullptr, 0, capabilities, &allocator, nullptr) !=
             sz_success_k)
             throw std::runtime_error("The patterns would not compile.");
         check_value_t const mixed = (check_value_t)engine.forward_states_count * 31u + engine.reverse_states_count;

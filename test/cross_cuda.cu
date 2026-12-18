@@ -84,6 +84,7 @@ void test_cross_cuda(std::size_t ordinal) {
         sz_substrings_engine_init_cuda,
         sz_substrings_workspace_cuda,
         sz_regex_engine_init_cuda,
+        sz_regex_workspace_cuda,
         sz_subdocuments_engine_init_cuda,
     };
     capability_gate_t const cuda_gate(sz_cap_cuda_k, runtime.capabilities);
@@ -127,6 +128,7 @@ void test_cross_cuda(std::size_t ordinal) {
         sz_substrings_engine_init_ampere,
         sz_substrings_workspace_ampere,
         sz_regex_engine_init_ampere,
+        sz_regex_workspace_ampere,
         sz_subdocuments_engine_init_ampere,
     };
     capability_gate_t const ampere_gate(sz_cap_ampere_k, runtime.capabilities);
@@ -166,6 +168,7 @@ void test_cross_cuda(std::size_t ordinal) {
         sz_substrings_engine_init_hopper,
         sz_substrings_workspace_hopper,
         sz_regex_engine_init_hopper,
+        sz_regex_workspace_hopper,
         sz_subdocuments_engine_init_hopper,
     };
     capability_gate_t const hopper_gate(sz_cap_hopper_k, runtime.capabilities);
@@ -203,6 +206,7 @@ void test_cross_cuda(std::size_t ordinal) {
         sz_substrings_engine_init_cuda,
         sz_substrings_workspace_cuda,
         sz_regex_engine_init_cuda,
+        sz_regex_workspace_cuda,
         sz_subdocuments_engine_init_cuda,
     };
     capability_gate_t const blackwell_gate(sz_cap_blackwell_k, runtime.capabilities);

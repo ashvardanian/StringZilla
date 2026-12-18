@@ -92,6 +92,7 @@ void test_cross_metal(std::size_t ordinal) {
         sz_substrings_engine_init_metal,
         sz_substrings_workspace_metal,
         sz_regex_engine_init_metal,
+        sz_regex_workspace_metal,
         sz_subdocuments_engine_init_metal,
     };
     check_device_kernels_(metal_gate, metal);

@@ -82,6 +82,7 @@ void test_cross_rocm(std::size_t ordinal) {
         sz_substrings_engine_init_rocm,
         sz_substrings_workspace_rocm,
         sz_regex_engine_init_rocm,
+        sz_regex_workspace_rocm,
         sz_subdocuments_engine_init_rocm,
     };
     capability_gate_t const rocm_gate(sz_cap_rocm_k, runtime.capabilities);
@@ -125,6 +126,7 @@ void test_cross_rocm(std::size_t ordinal) {
         sz_substrings_engine_init_rocm,
         sz_substrings_workspace_rocm,
         sz_regex_engine_init_rocm,
+        sz_regex_workspace_rocm,
         sz_subdocuments_engine_init_rocm,
     };
     capability_gate_t const cdna3_gate(sz_cap_cdna3_k, runtime.capabilities);
@@ -161,6 +163,7 @@ void test_cross_rocm(std::size_t ordinal) {
         sz_substrings_engine_init_rocm,
         sz_substrings_workspace_rocm,
         sz_regex_engine_init_rocm,
+        sz_regex_workspace_rocm,
         sz_subdocuments_engine_init_rocm,
     };
     capability_gate_t const cdna4_gate(sz_cap_cdna4_k, runtime.capabilities);
@@ -197,6 +200,7 @@ void test_cross_rocm(std::size_t ordinal) {
         sz_substrings_engine_init_rocm,
         sz_substrings_workspace_rocm,
         sz_regex_engine_init_rocm,
+        sz_regex_workspace_rocm,
         sz_subdocuments_engine_init_rocm,
     };
     capability_gate_t const cdna5_gate(sz_cap_cdna5_k, runtime.capabilities);

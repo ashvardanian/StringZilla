@@ -1610,9 +1610,16 @@ mod tests {
 
         let patterns = ["(\\w)(\\w+)"];
         let replacements = Strings::copy_in(StringsView::from_slices(&["$2$1"]), unified, &cpu).unwrap();
-        let mut host_regex = sz::RegexEngine::new(&patterns, sz::CaseSensitivity::Cased, &cpu).unwrap();
-        let mut device_regex = sz::RegexEngine::new(&patterns, sz::CaseSensitivity::Cased, &gpu).unwrap();
+        let host_regex = sz::RegexEngine::new(&patterns, sz::CaseSensitivity::Cased, 0, &cpu).unwrap();
+        let device_regex = sz::RegexEngine::new(&patterns, sz::CaseSensitivity::Cased, 0, &gpu).unwrap();
         let (mut host_target, mut host_offsets, mut host_marks) = (vec![0u8; 64], [0usize; 6], [0xFFu8]);
+        let haystacks_bytes = words.iter().map(|word| word.len()).sum::<usize>();
+        let mut host_workspace = vec![0u8; host_regex.workspace_bytes(words.len(), haystacks_bytes, &cpu).unwrap()];
+        let mut device_workspace = Vec::new_in(unified);
+        device_workspace.resize(device_regex.workspace_bytes(words.len(), haystacks_bytes, &gpu).unwrap(), 0u8);
+        let mut device_overflow = Vec::new_in(unified);
+        device_overflow.resize(1, usize::MAX);
+        let mut host_overflow = usize::MAX;
         let mut device_target = Vec::new_in(unified);
         device_target.resize(64, 0u8);
         let mut device_offsets = Vec::new_in(unified);
@@ -1620,11 +1627,39 @@ mod tests {
         let mut device_marks = Vec::new_in(unified);
         device_marks.resize(1, 0xFFu8);
         let replaced = replacements.view();
-        cpu.scope(|scope| host_regex.replace(scope, host_view, replaced, &mut host_target, &mut host_offsets)).unwrap();
-        cpu.scope(|scope| host_regex.contains(scope, host_view, &mut host_marks)).unwrap();
-        gpu.scope(|scope| device_regex.replace(scope, device_view, replaced, &mut device_target, &mut device_offsets))
-            .unwrap();
-        gpu.scope(|scope| device_regex.contains(scope, device_view, &mut device_marks)).unwrap();
+        cpu.scope(|scope| {
+            host_regex.replace(
+                scope,
+                host_view,
+                replaced,
+                &mut host_target,
+                &mut host_offsets,
+                &mut host_overflow,
+                &mut host_workspace,
+            )
+        })
+        .unwrap();
+        cpu.scope(|scope| {
+            host_regex.contains(scope, host_view, &mut host_marks, &mut host_overflow, &mut host_workspace)
+        })
+        .unwrap();
+        gpu.scope(|scope| {
+            device_regex.replace(
+                scope,
+                device_view,
+                replaced,
+                &mut device_target,
+                &mut device_offsets,
+                &mut device_overflow[0],
+                &mut device_workspace,
+            )
+        })
+        .unwrap();
+        gpu.scope(|scope| {
+            device_regex.contains(scope, device_view, &mut device_marks, &mut device_overflow[0], &mut device_workspace)
+        })
+        .unwrap();
+        assert_eq!((host_overflow, device_overflow[0]), (0, 0));
         assert_eq!((&device_offsets[..], &device_marks[..]), (&host_offsets[..], &host_marks[..]));
         assert_eq!(device_target[..host_offsets[5]], host_target[..host_offsets[5]]);
 

@@ -33,13 +33,15 @@ namespace ashvardanian::stringzilla::test {
 /** The dispatched engine builder over the CPU capabilities, shaped like its capability kernels. */
 static sz_status_t regex_engine_init_dispatched_(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
                                                  sz_case_sensitivity_t case_sensitivity, sz_size_t *malformed_index,
-                                                 sz_allocator_t *allocator, sz_stream_t stream) {
-    return sz_regex_engine_init(engine, patterns, case_sensitivity, malformed_index, sz::default_capabilities(),
-                                allocator, stream);
+                                                 sz_size_t matches_budget, sz_allocator_t *allocator,
+                                                 sz_stream_t stream) {
+    return sz_regex_engine_init(engine, patterns, case_sensitivity, malformed_index, matches_budget,
+                                sz::default_capabilities(), allocator, stream);
 }
 
 /** The dispatched builder and the verbs that walk whatever capability it prepared for. */
-static regex_tier_t const regex_dispatched {regex_engine_init_dispatched_, sz_regex_counts, sz_regex_find};
+static regex_tier_t const regex_dispatched {regex_engine_init_dispatched_, sz_regex_workspace, sz_regex_counts,
+                                            sz_regex_find};
 
 /** The dispatched rewriting verbs. */
 static regex_rewriting_t const regex_dispatched_rewriting {sz_regex_replace, sz_regex_extract};
@@ -86,13 +88,17 @@ void test_regex_unit() {
         sz_strings_view_t const pattern_strings = strings_over_(patterns, pattern_views);
         sz_strings_view_t const haystack_strings = strings_over_(haystacks, haystack_views);
         sz_regex_engine_t engine;
-        expect_equal(regex_dispatched.init(&engine, &pattern_strings, sz_cased_k, nullptr, nullptr, nullptr),
+        expect_equal(regex_dispatched.init(&engine, &pattern_strings, sz_cased_k, nullptr, 0, nullptr, nullptr),
                      sz_success_k);
         std::vector<sz_size_t> counts(haystacks.size());
         std::vector<sz_u1x8_t> contained((haystacks.size() + 7) / 8, 0xFF);
-        expect_equal(sz_regex_counts(&engine, &haystack_strings, counts.data(), sizeof(sz_size_t), nullptr),
+        regex_workspace_t workspace(sz_regex_workspace, &engine, haystack_views);
+        expect_equal(sz_regex_counts(&engine, &haystack_strings, counts.data(), sizeof(sz_size_t), &workspace.overflow,
+                                     workspace.data(), workspace.bytes(), nullptr),
                      sz_success_k);
-        expect_equal(sz_regex_contains(&engine, &haystack_strings, contained.data(), nullptr), sz_success_k);
+        expect_equal(sz_regex_contains(&engine, &haystack_strings, contained.data(), &workspace.overflow,
+                                       workspace.data(), workspace.bytes(), nullptr),
+                     sz_success_k);
         for (std::size_t index = 0; index != haystacks.size(); ++index)
             expect_equal((contained[index >> 3] >> (index & 7) & 1) != 0, counts[index] != 0);
         expect_equal(contained.back() >> (haystacks.size() & 7), 0);
@@ -110,7 +116,7 @@ void test_regex_unit() {
         std::vector<sz_string_view_t> views;
         sz_strings_view_t const strings = strings_over_(patterns, views);
         sz_regex_engine_t engine;
-        expect_equal(regex_dispatched.init(&engine, &strings, sz_cased_k, nullptr, &heap.allocator, nullptr),
+        expect_equal(regex_dispatched.init(&engine, &strings, sz_cased_k, nullptr, 0, &heap.allocator, nullptr),
                      sz_success_k);
         expect_equal(engine.lookarounds_count, sz_regex_columned_lookarounds_k + index);
         expect_true((engine.forward_rows != nullptr) == (index == 0) &&
@@ -138,7 +144,7 @@ void test_regex_safety() {
         sz_strings_view_t const strings = strings_over_(malformed, views);
         sz_regex_engine_t engine {};
         sz_size_t index = STRINGZILLA_SIZE_MAX;
-        expect_equal(sz_regex_engine_init(&engine, &strings, sz_cased_k, &index, sz::default_capabilities(),
+        expect_equal(sz_regex_engine_init(&engine, &strings, sz_cased_k, &index, 0, sz::default_capabilities(),
                                           &heap.allocator, nullptr),
                      sz_invalid_syntax_k);
         expect_true(index == 1 && engine.memory == nullptr);
@@ -150,7 +156,7 @@ void test_regex_safety() {
     {
         handle_checked_heap_t heap;
         sz_regex_engine_t engine;
-        expect_equal(sz_regex_engine_init(&engine, &pattern_strings, sz_cased_k, nullptr, sz::default_capabilities(),
+        expect_equal(sz_regex_engine_init(&engine, &pattern_strings, sz_cased_k, nullptr, 0, sz::default_capabilities(),
                                           &heap.allocator, nullptr),
                      sz_success_k);
         std::vector<std::string> const malformed {std::string("ab\xFF\xC3" "1\xE2\x82", 7), // `\xC3` ends before `1`
@@ -159,15 +165,18 @@ void test_regex_safety() {
         expect_equal(regex_matches_(regex_dispatched, &engine, malformed), cases_t({{0, 0, 0, 2}, {0, 1, 4, 1}}));
 
         // A stride of zero addresses no entry.
+        regex_workspace_t workspace(sz_regex_workspace, &engine, haystack_views);
         std::vector<sz_size_t> counts(1, STRINGZILLA_SIZE_MAX);
-        expect_equal(sz_regex_counts(&engine, &haystack_strings, counts.data(), 0, nullptr),
+        expect_equal(sz_regex_counts(&engine, &haystack_strings, counts.data(), 0, &workspace.overflow,
+                                     workspace.data(), workspace.bytes(), nullptr),
                      sz_unexpected_dimensions_k);
         expect_equal(counts[0], STRINGZILLA_SIZE_MAX);
         sz_regex_engine_free(&engine, nullptr);
 
         // An emptied engine compiles nothing to run.
         std::vector<sz_size_t> offsets(2, 0);
-        expect_equal(sz_regex_find(&engine, &haystack_strings, nullptr, 0, offsets.data(), nullptr),
+        expect_equal(sz_regex_find(&engine, &haystack_strings, nullptr, 0, offsets.data(), &workspace.overflow,
+                                   workspace.data(), workspace.bytes(), nullptr),
                      sz_missing_kernel_k);
         expect_equal(heap.live_allocations, 0);
     }
@@ -176,43 +185,47 @@ void test_regex_safety() {
     {
         handle_checked_heap_t heap;
         sz_regex_engine_t engine;
-        expect_equal(sz_regex_engine_init(&engine, &pattern_strings, sz_cased_k, nullptr, sz::default_capabilities(),
+        expect_equal(sz_regex_engine_init(&engine, &pattern_strings, sz_cased_k, nullptr, 0, sz::default_capabilities(),
                                           &heap.allocator, nullptr),
                      sz_success_k);
         std::vector<std::string> const one_replacement {"x"};
         std::vector<sz_string_view_t> replacement_views;
         sz_strings_view_t const replacement_strings = strings_over_(one_replacement, replacement_views);
         std::vector<sz_size_t> offsets(2, 0);
-        expect_equal(
-            sz_regex_replace(&engine, &haystack_strings, &replacement_strings, nullptr, 0, offsets.data(), nullptr),
-            sz_unexpected_dimensions_k);
-        expect_equal(sz_regex_extract(&engine, &haystack_strings, 2, nullptr, 0, offsets.data(), nullptr),
+        regex_workspace_t workspace(sz_regex_workspace, &engine, haystack_views);
+        expect_equal(sz_regex_replace(&engine, &haystack_strings, &replacement_strings, nullptr, 0, offsets.data(),
+                                      &workspace.overflow, workspace.data(), workspace.bytes(), nullptr),
+                     sz_unexpected_dimensions_k);
+        expect_equal(sz_regex_extract(&engine, &haystack_strings, 2, nullptr, 0, offsets.data(), &workspace.overflow,
+                                      workspace.data(), workspace.bytes(), nullptr),
                      sz_unexpected_dimensions_k);
         sz_regex_engine_free(&engine, nullptr);
         expect_equal(heap.live_allocations, 0);
     }
 
-    // A refused allocation is `sz_bad_alloc_k`, from the build and from a search's scratch alike.
+    // A refused allocation is `sz_bad_alloc_k`, from the build.
     {
         sz_allocator_t refusing = refusing_c_allocator();
         sz_regex_engine_t engine {};
-        expect_equal(sz_regex_engine_init(&engine, &pattern_strings, sz_cased_k, nullptr, sz::default_capabilities(),
+        expect_equal(sz_regex_engine_init(&engine, &pattern_strings, sz_cased_k, nullptr, 0, sz::default_capabilities(),
                                           &refusing, nullptr),
                      sz_bad_alloc_k);
         expect_equal(engine.memory, nullptr);
     }
 
     // Every allocation of the build refused in turn returns all the others, and a build granted
-    // exactly what it takes leaves the search to refuse its scratch.
+    // exactly what it takes runs a search, which allocates nothing.
     for (std::size_t granted = 0;; ++granted) {
         rationed_heap_t rationed(granted);
         sz_regex_engine_t engine {};
-        sz_status_t const status = sz_regex_engine_init(&engine, &pattern_strings, sz_cased_k, nullptr,
+        sz_status_t const status = sz_regex_engine_init(&engine, &pattern_strings, sz_cased_k, nullptr, 0,
                                                         sz::default_capabilities(), &rationed.allocator, nullptr);
         if (status == sz_success_k) {
             std::vector<sz_size_t> offsets(2, 0);
-            expect_equal(sz_regex_find(&engine, &haystack_strings, nullptr, 0, offsets.data(), nullptr),
-                         sz_bad_alloc_k);
+            regex_workspace_t workspace(sz_regex_workspace, &engine, haystack_views);
+            expect_equal(sz_regex_find(&engine, &haystack_strings, nullptr, 0, offsets.data(), &workspace.overflow,
+                                       workspace.data(), workspace.bytes(), nullptr),
+                         sz_success_k);
             sz_regex_engine_free(&engine, nullptr);
             expect_equal(rationed.live_allocations, 0);
             break;

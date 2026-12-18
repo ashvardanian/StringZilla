@@ -53,6 +53,7 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_continue_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
                                      sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_continue_simt_(&engine, haystacks, &round, sz_false_k, sz_shuffle_down_cuda_, sz_lanes_broadcast_cuda_,
                             sz_lanes_any_cuda_);
 }
@@ -62,6 +63,7 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_continue_folded_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
                                             sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_continue_simt_(&engine, haystacks, &round, sz_true_k, sz_shuffle_down_cuda_, sz_lanes_broadcast_cuda_,
                             sz_lanes_any_cuda_);
 }
@@ -69,6 +71,7 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
 /** @ref sz_regex_bound_simt_ over the pass's NFA or positions. */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_bound_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks, sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_bound_simt_(&engine, haystacks, &round, sz_false_k);
 }
 
@@ -76,6 +79,7 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_bound_dfa_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
                                       sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_bound_simt_(&engine, haystacks, &round, sz_true_k);
 }
 
@@ -83,6 +87,7 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_bound_pieces_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
                                          sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_bound_pieces_simt_(&engine, haystacks, &round, sz_false_k);
 }
 
@@ -90,12 +95,14 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_bound_pieces_dfa_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
                                              sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_bound_pieces_simt_(&engine, haystacks, &round, sz_true_k);
 }
 
 /** @ref sz_regex_affine_simt_ over the pass's NFA or positions. */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_affine_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks, sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_affine_simt_(&engine, haystacks, &round, sz_false_k);
 }
 
@@ -103,18 +110,21 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_affine_dfa_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
                                        sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_affine_simt_(&engine, haystacks, &round, sz_true_k);
 }
 
 /** @ref sz_regex_affine_double_simt_ . */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_affine_double_hopper_kernel_(sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round) || round.step >= round.extent->rounds) return;
     sz_regex_affine_double_simt_(round);
 }
 
 /** @ref sz_regex_looks_simt_ over the pass's NFA or positions. */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_looks_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks, sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_looks_simt_(&engine, haystacks, &round, sz_false_k);
 }
 
@@ -122,6 +132,7 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_looks_dfa_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
                                       sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_looks_simt_(&engine, haystacks, &round, sz_true_k);
 }
 
@@ -129,12 +140,14 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_singles_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
                                     sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_fill_singles_simt_(engine, haystacks, round);
 }
 
 /** @ref sz_regex_prime_chunks_simt_ . */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_prime_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks, sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_prime_chunks_simt_(engine, haystacks, round);
 }
 
@@ -142,6 +155,7 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_prime_pieces_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
                                          sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_prime_pieces_simt_(engine, haystacks, round);
 }
 
@@ -149,12 +163,14 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_compose_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
                                     sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_compose_simt_(engine, haystacks, round);
 }
 
 /** @ref sz_regex_compose_double_simt_ . */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_compose_double_hopper_kernel_(sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round) || round.step >= round.extent->rounds) return;
     sz_regex_compose_double_simt_(round);
 }
 
@@ -162,6 +178,7 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_mark_prefixes_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
                                           sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_mark_prefixes_simt_(engine, haystacks, round);
 }
 
@@ -169,6 +186,7 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_mark_folded_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
                                         sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_mark_folded_simt_(engine, haystacks, round);
 }
 
@@ -176,6 +194,7 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_mark_positions_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
                                            sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_mark_positions_simt_(&engine, haystacks, &round, sz_false_k);
 }
 
@@ -183,12 +202,14 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_mark_positions_folded_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
                                                   sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_mark_positions_simt_(&engine, haystacks, &round, sz_true_k);
 }
 
 /** @ref sz_regex_list_simt_ . */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_list_hopper_kernel_(sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_list_simt_(round);
 }
 
@@ -196,68 +217,44 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_ends_pike_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
                                       sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_ends_pike_simt_(engine, haystacks, round);
 }
 
 /** @ref sz_regex_ends_simt_ . */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_ends_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks, sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_ends_simt_(engine, haystacks, round);
 }
 
 /** @ref sz_regex_links_simt_ . */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_links_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks, sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_links_simt_(engine, haystacks, round);
-}
-
-/** @ref sz_regex_resume_simt_ . */
-static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
-    sz_regex_resume_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks, sz_regex_round_simt_t round) {
-    sz_regex_resume_simt_(engine, haystacks, round);
 }
 
 /** @ref sz_regex_links_double_simt_ . */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_links_double_hopper_kernel_(sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round) || round.step >= round.extent->rounds) return;
     sz_regex_links_double_simt_(round);
-}
-
-/** @ref sz_regex_group_simt_ . */
-static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
-    sz_regex_group_hopper_kernel_(sz_regex_engine_t engine, sz_regex_round_simt_t round) {
-    sz_regex_group_simt_(engine, round);
-}
-
-/** @ref sz_regex_point_simt_ . */
-static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
-    sz_regex_point_hopper_kernel_(sz_regex_engine_t engine, sz_regex_round_simt_t round) {
-    sz_regex_point_simt_(engine, round);
-}
-
-/** @ref sz_regex_groups_double_simt_ . */
-static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
-    sz_regex_groups_double_hopper_kernel_(sz_regex_round_simt_t round) {
-    sz_regex_groups_double_simt_(round);
-}
-
-/** @ref sz_regex_take_simt_ . */
-static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
-    sz_regex_take_hopper_kernel_(sz_regex_round_simt_t round) {
-    sz_regex_take_simt_(round);
 }
 
 /** @ref sz_regex_retry_folded_simt_ . */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_retry_folded_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
                                          sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_retry_folded_simt_(engine, haystacks, round);
 }
 
-/** @ref sz_regex_retry_resume_simt_ , with the tier's cross-lane steps. */
+/** The warp walk of the folded retries that outlived their thread, with CUDA's cross-lane steps. */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_retry_resume_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
                                          sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_retry_resume_simt_(&engine, haystacks, &round, sz_shuffle_down_cuda_, sz_lanes_broadcast_cuda_,
                                 sz_lanes_any_cuda_);
 }
@@ -265,19 +262,35 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
 /** @ref sz_regex_retry_settle_simt_ . */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_retry_settle_hopper_kernel_(sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_retry_settle_simt_(round);
 }
 
-/** @ref sz_regex_longest_simt_ . */
+/** @ref sz_regex_plan_simt_ . */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
-    sz_regex_longest_hopper_kernel_(sz_strings_view_t haystacks, sz_size_t *longest) {
-    sz_regex_longest_simt_(haystacks, longest);
+    sz_regex_plan_hopper_kernel_(sz_strings_view_t haystacks, sz_regex_extent_simt_t *extents, sz_size_t segment_slots,
+                                 sz_size_t segments, sz_size_t *overflow) {
+    sz_regex_plan_simt_(haystacks, extents, segment_slots, segments, overflow);
+}
+
+/** @ref sz_regex_gate_simt_ , on one thread. */
+static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
+    sz_regex_gate_hopper_kernel_(sz_regex_round_simt_t round) {
+    if (blockIdx.x == 0 && threadIdx.x == 0) sz_regex_gate_simt_(round);
+}
+
+/** @ref sz_regex_budget_simt_ , on one thread. */
+static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
+    sz_regex_budget_hopper_kernel_(sz_regex_round_simt_t round, sz_regex_extent_simt_t *extents, sz_size_t segments,
+                                   sz_size_t candidates) {
+    if (blockIdx.x == 0 && threadIdx.x == 0) sz_regex_budget_simt_(round, extents, segments, candidates);
 }
 
 /** @ref sz_regex_captures_plan_simt_ . */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_captures_plan_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
                                           sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_captures_plan_simt_(engine, haystacks, round);
 }
 
@@ -285,6 +298,7 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_captures_chunks_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
                                             sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_captures_chunks_simt_(engine, haystacks, round);
 }
 
@@ -292,6 +306,7 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_captures_merge_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
                                            sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_captures_merge_simt_(engine, haystacks, round);
 }
 
@@ -299,6 +314,7 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_ends_pike_intern_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
                                              sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_ends_pike_intern_simt_(engine, haystacks, round);
 }
 
@@ -306,6 +322,7 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_ends_pike_reach_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
                                             sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_ends_pike_reach_simt_(engine, haystacks, round);
 }
 
@@ -313,6 +330,7 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_ends_pike_chunks_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
                                              sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_ends_pike_chunks_simt_(engine, haystacks, round);
 }
 
@@ -320,6 +338,7 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_ends_pike_compose_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
                                               sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_ends_pike_compose_simt_(engine, haystacks, round);
 }
 
@@ -327,30 +346,35 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_ends_pike_settle_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
                                              sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_ends_pike_settle_simt_(engine, haystacks, round);
 }
 
 /** @ref sz_regex_chain_simt_ . */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_chain_hopper_kernel_(sz_strings_view_t haystacks, sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_chain_simt_(haystacks, round);
 }
 
 /** @ref sz_regex_double_simt_ . */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_double_hopper_kernel_(sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round) || round.step >= round.extent->rounds) return;
     sz_regex_double_simt_(round);
 }
 
 /** @ref sz_regex_sweep_simt_ . */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_sweep_hopper_kernel_(sz_strings_view_t haystacks, sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_sweep_simt_(haystacks, round);
 }
 
 /** @ref sz_regex_carry_simt_ . */
 static __global__ void __launch_bounds__(sz_regex_carry_threads_per_block_simt_k)
     sz_regex_carry_hopper_kernel_(sz_strings_view_t haystacks, sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_carry_simt_(haystacks, round);
 }
 
@@ -371,12 +395,14 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
 /** @ref sz_regex_expand_kept_simt_ . */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_expand_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks, sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_expand_kept_simt_(engine, haystacks, round);
 }
 
 /** @ref sz_regex_drift_simt_ . */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_drift_hopper_kernel_(sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_drift_simt_(round);
 }
 
@@ -384,24 +410,28 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_rewrite_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks,
                                     sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_rewrite_simt_(engine, haystacks, round);
 }
 
 /** @ref sz_regex_firsts_simt_ . */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_firsts_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks, sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_firsts_simt_(engine, haystacks, round);
 }
 
 /** @ref sz_regex_rows_simt_ . */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_rows_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks, sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_rows_simt_(engine, haystacks, round);
 }
 
 /** @ref sz_regex_mark_ampere_ . */
 static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
     sz_regex_mark_hopper_kernel_(sz_regex_engine_t engine, sz_strings_view_t haystacks, sz_regex_round_simt_t round) {
+    if (!sz_regex_round_live_simt_(&round)) return;
     sz_regex_mark_ampere_(engine, haystacks, round);
 }
 
@@ -410,7 +440,9 @@ static sz_regex_entry_points_cuda_t const sz_regex_entry_points_hopper_ = {
     (void const *)sz_regex_mark_hopper_kernel_,
     (void const *)sz_regex_scan_hopper_kernel_,
     (void const *)sz_regex_scan_bounded_hopper_kernel_,
-    (void const *)sz_regex_longest_hopper_kernel_,
+    (void const *)sz_regex_plan_hopper_kernel_,
+    (void const *)sz_regex_gate_hopper_kernel_,
+    (void const *)sz_regex_budget_hopper_kernel_,
     (void const *)sz_regex_bound_hopper_kernel_,
     (void const *)sz_regex_bound_dfa_hopper_kernel_,
     (void const *)sz_regex_bound_pieces_hopper_kernel_,
@@ -435,12 +467,7 @@ static sz_regex_entry_points_cuda_t const sz_regex_entry_points_hopper_ = {
     (void const *)sz_regex_links_hopper_kernel_,
     (void const *)sz_regex_continue_hopper_kernel_,
     (void const *)sz_regex_continue_folded_hopper_kernel_,
-    (void const *)sz_regex_resume_hopper_kernel_,
     (void const *)sz_regex_links_double_hopper_kernel_,
-    (void const *)sz_regex_group_hopper_kernel_,
-    (void const *)sz_regex_point_hopper_kernel_,
-    (void const *)sz_regex_groups_double_hopper_kernel_,
-    (void const *)sz_regex_take_hopper_kernel_,
     (void const *)sz_regex_retry_folded_hopper_kernel_,
     (void const *)sz_regex_retry_resume_hopper_kernel_,
     (void const *)sz_regex_retry_settle_hopper_kernel_,
@@ -469,76 +496,96 @@ static sz_regex_entry_points_cuda_t const sz_regex_entry_points_hopper_ = {
 
 STRINGZILLA_API sz_status_t sz_regex_engine_init_hopper(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
                                                         sz_case_sensitivity_t case_sensitivity,
-                                                        sz_size_t *malformed_index, sz_allocator_t *allocator,
-                                                        sz_stream_t stream) {
+                                                        sz_size_t *malformed_index, sz_size_t matches_budget,
+                                                        sz_allocator_t *allocator, sz_stream_t stream) {
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_regex_engine_init_scoped_cuda_(engine, patterns, case_sensitivity, malformed_index,
+    status = sz_regex_engine_init_scoped_cuda_(engine, patterns, case_sensitivity, malformed_index, matches_budget,
                                                &sz_regex_entry_points_hopper_, allocator, stream);
     sz_device_leave_cuda_(caller);
     return status;
 }
 
-STRINGZILLA_API sz_status_t sz_regex_contains_hopper(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
-                                                     sz_u1x8_t *contained, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_regex_workspace_hopper(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
+                                                      sz_size_t haystacks_bytes, sz_size_t *workspace_bytes,
+                                                      sz_stream_t stream) {
     if (engine->capability != sz_cap_hopper_k) return sz_device_code_mismatch_k;
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_regex_contains_scoped_cuda_(engine, haystacks, contained, &sz_regex_entry_points_hopper_, stream);
+    status = sz_regex_workspace_cuda_(engine, haystacks_count, haystacks_bytes, workspace_bytes);
     sz_device_leave_cuda_(caller);
     return status;
 }
 
-STRINGZILLA_API sz_status_t sz_regex_counts_hopper(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
-                                                   sz_size_t *counts, sz_size_t counts_stride, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_regex_contains_hopper(sz_regex_engine_t const *engine,
+                                                     sz_strings_view_t const *haystacks, sz_u1x8_t *contained,
+                                                     sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
+                                                     sz_stream_t stream) {
     if (engine->capability != sz_cap_hopper_k) return sz_device_code_mismatch_k;
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_regex_counts_scoped_cuda_(engine, haystacks, counts, counts_stride, &sz_regex_entry_points_hopper_,
-                                          stream);
+    status = sz_regex_contains_scoped_cuda_(engine, haystacks, contained, overflow, workspace, workspace_bytes,
+                                            &sz_regex_entry_points_hopper_, stream);
     sz_device_leave_cuda_(caller);
     return status;
 }
 
-STRINGZILLA_API sz_status_t sz_regex_find_hopper(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
+STRINGZILLA_API sz_status_t sz_regex_counts_hopper(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
+                                                   sz_size_t *counts, sz_size_t counts_stride, sz_size_t *overflow,
+                                                   void *workspace, sz_size_t workspace_bytes, sz_stream_t stream) {
+    if (engine->capability != sz_cap_hopper_k) return sz_device_code_mismatch_k;
+    int caller = 0;
+    sz_status_t status = sz_device_enter_cuda_(stream, &caller);
+    if (status != sz_success_k) return status;
+    status = sz_regex_counts_scoped_cuda_(engine, haystacks, counts, counts_stride, overflow, workspace,
+                                          workspace_bytes, &sz_regex_entry_points_hopper_, stream);
+    sz_device_leave_cuda_(caller);
+    return status;
+}
+
+STRINGZILLA_API sz_status_t sz_regex_find_hopper(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
                                                  sz_match_t *matches, sz_size_t matches_capacity,
-                                                 sz_size_t *matches_offsets, sz_stream_t stream) {
+                                                 sz_size_t *matches_offsets, sz_size_t *overflow, void *workspace,
+                                                 sz_size_t workspace_bytes, sz_stream_t stream) {
     if (engine->capability != sz_cap_hopper_k) return sz_device_code_mismatch_k;
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_regex_find_scoped_cuda_(engine, haystacks, matches, matches_capacity, matches_offsets,
-                                        &sz_regex_entry_points_hopper_, stream);
+    status = sz_regex_find_scoped_cuda_(engine, haystacks, matches, matches_capacity, matches_offsets, overflow,
+                                        workspace, workspace_bytes, &sz_regex_entry_points_hopper_, stream);
     sz_device_leave_cuda_(caller);
     return status;
 }
 
-STRINGZILLA_API sz_status_t sz_regex_replace_hopper(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
+STRINGZILLA_API sz_status_t sz_regex_replace_hopper(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
                                                     sz_strings_view_t const *replacements, sz_ptr_t target,
-                                                    sz_size_t target_capacity, sz_size_t *offsets, sz_stream_t stream) {
+                                                    sz_size_t target_capacity, sz_size_t *offsets, sz_size_t *overflow,
+                                                    void *workspace, sz_size_t workspace_bytes, sz_stream_t stream) {
     if (engine->capability != sz_cap_hopper_k) return sz_device_code_mismatch_k;
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_regex_replace_scoped_cuda_(engine, haystacks, replacements, target, target_capacity, offsets,
-                                           &sz_regex_entry_points_hopper_, stream);
+    status = sz_regex_replace_scoped_cuda_(engine, haystacks, replacements, target, target_capacity, offsets, overflow,
+                                           workspace, workspace_bytes, &sz_regex_entry_points_hopper_, stream);
     sz_device_leave_cuda_(caller);
     return status;
 }
 
-STRINGZILLA_API sz_status_t sz_regex_extract_hopper(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
+STRINGZILLA_API sz_status_t sz_regex_extract_hopper(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
                                                     sz_size_t pattern_index, sz_match_t *groups,
                                                     sz_size_t groups_capacity, sz_size_t *groups_offsets,
+                                                    sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
                                                     sz_stream_t stream) {
     if (engine->capability != sz_cap_hopper_k) return sz_device_code_mismatch_k;
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
     status = sz_regex_extract_scoped_cuda_(engine, haystacks, pattern_index, groups, groups_capacity, groups_offsets,
-                                           &sz_regex_entry_points_hopper_, stream);
+                                           overflow, workspace, workspace_bytes, &sz_regex_entry_points_hopper_,
+                                           stream);
     sz_device_leave_cuda_(caller);
     return status;
 }

@@ -180,6 +180,7 @@ void test_cross_x8664() {
 
     constexpr regex_tier_t regex_haswell {
         .init = sz_regex_engine_init_haswell,
+        .workspace = sz_regex_workspace_haswell,
         .counts = sz_regex_counts_haswell,
         .find = sz_regex_find_haswell,
     };
@@ -481,6 +482,7 @@ void test_cross_x8664() {
 
     constexpr regex_tier_t regex_icelake {
         .init = sz_regex_engine_init_icelake,
+        .workspace = sz_regex_workspace_icelake,
         .counts = sz_regex_counts_icelake,
         .find = sz_regex_find_icelake,
     };

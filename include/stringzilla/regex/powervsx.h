@@ -153,64 +153,85 @@ STRINGZILLA_INLINE void sz_regex_fill_looks_powervsx_(sz_cptr_t text, sz_size_t 
 
 STRINGZILLA_API sz_status_t sz_regex_engine_init_powervsx(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
                                                           sz_case_sensitivity_t case_sensitivity,
-                                                          sz_size_t *malformed_index, sz_allocator_t *allocator,
-                                                          sz_stream_t stream) {
+                                                          sz_size_t *malformed_index, sz_size_t matches_budget,
+                                                          sz_allocator_t *allocator, sz_stream_t stream) {
+    sz_unused_(matches_budget);
     if (stream) return sz_device_memory_mismatch_k;
     return sz_regex_engine_compile_(engine, patterns, case_sensitivity, malformed_index, sz_cap_powervsx_k, allocator,
-                                    sz_regex_reverse_budget_k, sz_regex_forward_budget_k, stream);
+                                    sz_regex_reverse_budget_k, sz_regex_forward_budget_k, 0, 0, stream);
 }
 
-STRINGZILLA_API sz_status_t sz_regex_contains_powervsx(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
-                                                       sz_u1x8_t *contained, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_regex_workspace_powervsx(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
+                                                        sz_size_t haystacks_bytes, sz_size_t *workspace_bytes,
+                                                        sz_stream_t stream) {
+    sz_unused_(haystacks_count);
+    if (stream) return sz_device_memory_mismatch_k;
+    if (engine->capability != sz_cap_powervsx_k) return sz_device_code_mismatch_k;
+    if (!engine->memory) return sz_missing_kernel_k;
+    *workspace_bytes = sz_regex_workspace_bytes_(engine, haystacks_bytes);
+    return sz_success_k;
+}
+
+STRINGZILLA_API sz_status_t sz_regex_contains_powervsx(sz_regex_engine_t const *engine,
+                                                       sz_strings_view_t const *haystacks, sz_u1x8_t *contained,
+                                                       sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
+                                                       sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_powervsx_k) return sz_device_code_mismatch_k;
     return sz_regex_contains_with_(engine, haystacks, contained, &sz_rfind_byteset_powervsx_,
                                    &sz_find_byteset_powervsx_, &sz_regex_find_prefixes_powervsx_,
-                                   &sz_regex_fill_looks_powervsx_);
+                                   &sz_regex_fill_looks_powervsx_, overflow, workspace, workspace_bytes);
 }
 
-STRINGZILLA_API sz_status_t sz_regex_counts_powervsx(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
-                                                     sz_size_t *counts, sz_size_t counts_stride, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_regex_counts_powervsx(sz_regex_engine_t const *engine,
+                                                     sz_strings_view_t const *haystacks, sz_size_t *counts,
+                                                     sz_size_t counts_stride, sz_size_t *overflow, void *workspace,
+                                                     sz_size_t workspace_bytes, sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_powervsx_k) return sz_device_code_mismatch_k;
     return sz_regex_counts_with_(engine, haystacks, counts, counts_stride, &sz_rfind_byteset_powervsx_,
                                  &sz_find_byteset_powervsx_, &sz_regex_find_prefixes_powervsx_,
-                                 &sz_regex_fill_looks_powervsx_);
+                                 &sz_regex_fill_looks_powervsx_, overflow, workspace, workspace_bytes);
 }
 
-STRINGZILLA_API sz_status_t sz_regex_find_powervsx(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
+STRINGZILLA_API sz_status_t sz_regex_find_powervsx(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
                                                    sz_match_t *matches, sz_size_t matches_capacity,
-                                                   sz_size_t *matches_offsets, sz_stream_t stream) {
+                                                   sz_size_t *matches_offsets, sz_size_t *overflow, void *workspace,
+                                                   sz_size_t workspace_bytes, sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_powervsx_k) return sz_device_code_mismatch_k;
     return sz_regex_find_with_(engine, haystacks, matches, matches_capacity, matches_offsets,
                                &sz_rfind_byteset_powervsx_, &sz_find_byteset_powervsx_,
-                               &sz_regex_find_prefixes_powervsx_, &sz_regex_fill_looks_powervsx_);
+                               &sz_regex_find_prefixes_powervsx_, &sz_regex_fill_looks_powervsx_, overflow, workspace,
+                               workspace_bytes);
 }
 
-STRINGZILLA_API sz_status_t sz_regex_replace_powervsx(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
+STRINGZILLA_API sz_status_t sz_regex_replace_powervsx(sz_regex_engine_t const *engine,
+                                                      sz_strings_view_t const *haystacks,
                                                       sz_strings_view_t const *replacements, sz_ptr_t target,
                                                       sz_size_t target_capacity, sz_size_t *offsets,
+                                                      sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
                                                       sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_powervsx_k) return sz_device_code_mismatch_k;
     return sz_regex_replace_with_(engine, haystacks, replacements, target, target_capacity, offsets,
                                   &sz_rfind_byteset_powervsx_, &sz_find_byteset_powervsx_,
-                                  &sz_regex_find_prefixes_powervsx_, &sz_regex_fill_looks_powervsx_);
+                                  &sz_regex_find_prefixes_powervsx_, &sz_regex_fill_looks_powervsx_, overflow,
+                                  workspace, workspace_bytes);
 }
 
-STRINGZILLA_API sz_status_t sz_regex_extract_powervsx(sz_regex_engine_t *engine, sz_strings_view_t const *haystacks,
-                                                      sz_size_t pattern_index, sz_match_t *groups,
-                                                      sz_size_t groups_capacity, sz_size_t *groups_offsets,
-                                                      sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_regex_extract_powervsx(sz_regex_engine_t const *engine,
+                                                      sz_strings_view_t const *haystacks, sz_size_t pattern_index,
+                                                      sz_match_t *groups, sz_size_t groups_capacity,
+                                                      sz_size_t *groups_offsets, sz_size_t *overflow, void *workspace,
+                                                      sz_size_t workspace_bytes, sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_powervsx_k) return sz_device_code_mismatch_k;
     return sz_regex_extract_with_(engine, haystacks, pattern_index, groups, groups_capacity, groups_offsets,
                                   &sz_rfind_byteset_powervsx_, &sz_find_byteset_powervsx_,
-                                  &sz_regex_find_prefixes_powervsx_, &sz_regex_fill_looks_powervsx_);
+                                  &sz_regex_find_prefixes_powervsx_, &sz_regex_fill_looks_powervsx_, overflow,
+                                  workspace, workspace_bytes);
 }
-
-#pragma endregion Power VSX
 #endif // STRINGZILLA_FAMILY_REGEX
 
 #endif // STRINGZILLA_TARGET_POWERVSX

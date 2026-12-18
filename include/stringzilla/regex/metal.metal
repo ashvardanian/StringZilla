@@ -15,8 +15,8 @@
  *  marks a match starting at byte @c p in slot <tt>V + p</tt>, which is also the slot of byte <tt>p - 1</tt>. The
  *  corpus spans the tape's bytes plus its count in slots, chunks cut that span evenly, so one long
  *  haystack and a million short ones fill the device alike, and a slot finds its haystack by binary
- *  search over the tape offsets. A round covers one segment of slots at a time, which bounds the
- *  candidates it holds by the segment's width.
+ *  search over the tape offsets. A round covers one segment of slots at a time, whose sizes each
+ *  kernel reads from the extent the plan kernel wrote, retiring where it spans no chunk.
  *
  *  Three things cross a chunk's edge, and each crosses it by pointer doubling rather than by one
  *  thread walking on: what the start-finding walk holds where a chunk ends, when priming does not
@@ -28,9 +28,8 @@
  *  by one walk from the nearest exact state upstream, never past its segment.
  *
  *  Up to six lookarounds become columns of both DFAs, a block of columns per set of them that may
- *  hold, picked from a table of what holds at every slot. The table is a ring over a window of two
- *  segments; DFA walks reaching its end pause there, grouped by state, and resume once the host has
- *  slid the window on, while walks that cannot pause flag the call refused.
+ *  hold, picked from a table of what holds at every slot, a window over the whole corpus that no
+ *  walk runs past.
  *
  *  The automata and the round block each point inside themselves by host address, turned into the
  *  kernel's own by @ref sz_reach_metal_ against the block's host address. Candidate indices, slots
@@ -80,7 +79,7 @@ constant uint sz_regex_body_words_metal_k = 4;
 /** The pattern, link, candidate and chunk id nothing takes. */
 constant uint sz_regex_none_metal_k = 0xFFFFFFFFu;
 
-/** The bit marking a walk's id as a group of paused walks rather than a link. */
+/** The bit marking a walk's id as a group of paused walks, which hops mask off. */
 constant uint sz_regex_group_metal_k = 0x80000000u;
 
 /** The link of a candidate whose PikeVM end walk waits for another pass, its end holding the fold
@@ -91,14 +90,14 @@ constant uint sz_regex_ends_pike_waiting_metal_k = 0xFFFFFFFEu;
  *  starts at, as @c sz_regex_pattern_bits_k counts them. */
 constant uint sz_regex_pattern_bits_metal_k = 29;
 
-/** The round's counters, as indices: links listed, groups opened, walks handed to SIMD groups,
- *  walks paused at the window's end, the flag a walk that cannot pause sets where it would read
- *  the lookaround table past it, folded retries paused at the window's end, and captures running
- *  on past it. */
-constant uint sz_regex_links_counter_metal_k = 0, sz_regex_groups_counter_metal_k = 1,
-              sz_regex_handed_counter_metal_k = 2, sz_regex_paused_counter_metal_k = 3,
-              sz_regex_refused_counter_metal_k = 4, sz_regex_retry_paused_counter_metal_k = 5,
-              sz_regex_captures_paused_counter_metal_k = 6, sz_regex_ends_pike_parked_counter_metal_k = 7;
+/** The round's counters, as indices: links listed, walks handed to SIMD groups, walks paused at the
+ *  window's end, the flag a walk that cannot pause sets where it would read the lookaround table
+ *  past it, folded retries parked for SIMD groups, captures running on past the window, and the
+ *  PikeVM end walks parked. */
+constant uint sz_regex_links_counter_metal_k = 0, sz_regex_handed_counter_metal_k = 2,
+              sz_regex_paused_counter_metal_k = 3, sz_regex_refused_counter_metal_k = 4,
+              sz_regex_retry_paused_counter_metal_k = 5, sz_regex_captures_paused_counter_metal_k = 6,
+              sz_regex_ends_pike_parked_counter_metal_k = 7;
 
 /** An unset capture slot or match end. */
 constant ulong sz_regex_unset_metal_k = 0xFFFFFFFFFFFFFFFFul;
@@ -222,6 +221,21 @@ struct sz_regex_composition_metal_t {
     uchar indices[sz_regex_priming_states_metal_k];
 };
 
+/** What of one segment the corpus spans, as @c sz_regex_extent_simt_t lays it out: the slots of
+ *  the whole corpus, where the segment ends, its chunks, and the rounds of pointer doubling across
+ *  them; no chunks for a segment past the corpus or a call past the workspace. */
+struct sz_regex_extent_metal_t {
+    ulong slots_count, segment_end, chunks_count, rounds;
+};
+
+/** The plan's word holding the PikeVM end walks the last pass left waiting, which gate the next,
+ *  and the word the threadgroups of the pass's dispatches start at, three 32-bit words each, as the
+ *  host numbers them. */
+constant ulong sz_regex_plan_waiting_metal_k = 0, sz_regex_plan_dispatches_metal_k = 1;
+
+/** Threadgroups a grid-strided dispatch takes at most, as in the host. */
+constant ulong sz_regex_groups_max_metal_k = 1024;
+
 /** What one segment hands the next, as @c sz_regex_carry_simt_t lays it out, the contains bits of
  *  the partial words at either end of the bitmap in two words of their own, the first word's then
  *  the last word's, as MSL has no 64-bit atomic OR. */
@@ -237,19 +251,19 @@ struct sz_regex_arguments_metal_t {
     ulong nfa_states, nfa_links, patterns_starts, patterns_groups, names, names_offsets, lookarounds;
     ulong positions_reach, positions_shifts, positions_groups, positions_all, positions_initial;
     ulong positions_ascii, positions_ranges;
-    ulong reverse_images, forward_images, entries, edges, carry, counters, flags, tile_sums;
+    ulong reverse_images, forward_images, entries, edges, extents, plan, gate, carry, counters, flags, tile_sums;
     ulong chunk_offsets, chunk_kept, chunk_sums, chunk_covers, chunk_haystacks;
     ulong frontiers, compositions, compositions_next, handoffs, handoff_edges, undecided, affines, affines_next;
     ulong looks, starts, checkpoints;
     ulong slots, results, links, links_next, links_list, nexts, exits, exits_next, keep, walks;
-    ulong haystacks_count, haystacks_layout, replacements_layout, slots_count;
+    ulong haystacks_count, haystacks_layout, replacements_layout;
     ulong matches_capacity, target_capacity, counts_stride, contained_skew, pattern_index, verb;
-    ulong segment, segment_begin, segment_end, chunk_width, chunk_shift, chunks_count, round, rounds, storing;
+    ulong segment, segment_begin, segment_slots, segments, candidates, chunk_width, chunk_shift, step, rounds, storing;
     ulong walks_count, walk_bytes, walk_sets, pike_slots, scan_count, scan_tiles, target, clear_words;
     ulong looks_begin, looks_end, looks_mask, set_words, bodies_begin, bodies_count;
-    ulong groups_first, groups_capacity, retry_begin, retry_end;
-    ulong captures_width, captures_chunks, captures_entries, captures_window;
-    ulong ends_pike_pass, ends_pike_records, ends_pike_leaders;
+    ulong retries_capacity;
+    ulong captures_chunks, captures_entries, captures_window;
+    ulong ends_pike_pass, ends_pike_records, ends_pike_leaders, ends_pike_span;
     ulong prefixes, looks_bytes, body_rows;
     ulong body_reach[sz_regex_body_words_metal_k];
     uint forward_starts[4], reverse_starts[4];
@@ -298,9 +312,12 @@ inline sz_regex_automata_metal_t sz_regex_automata_metal_(device uchar *engine,
     return automata;
 }
 
-/** Every array of the round block, reached from its host address. */
+/** Every array of the workspace a kernel reads, reached from its host address: the extent of its
+ *  segment, and the plan's word gating it, or null. */
 struct sz_regex_round_metal_t {
-    device uint const *reverse_images, *forward_images;
+    device sz_regex_extent_metal_t const *extent;
+    device ulong *plan;
+    device ulong const *gate;
     device uint *entries, *edges, *flags, *slots, *links_list, *nexts, *exits, *exits_next, *keep, *kept, *looks;
     device atomic_uint *counters;
     device ulong *tile_sums, *chunk_offsets, *chunk_kept, *chunk_sums, *chunk_covers, *chunk_haystacks, *starts,
@@ -311,8 +328,7 @@ struct sz_regex_round_metal_t {
     device sz_regex_undecided_metal_t *undecided;
     device sz_regex_affine_metal_t *affines, *affines_next;
     device sz_regex_checkpoint_metal_t *checkpoints;
-    device sz_regex_result_metal_t *results, *links, *links_next, *groups, *groups_next;
-    device atomic_uint *leaders;
+    device sz_regex_result_metal_t *results, *links, *links_next;
     device uchar *walks;
 };
 
@@ -320,8 +336,9 @@ inline sz_regex_round_metal_t sz_regex_round_metal_(device uchar *scratch,
                                                     constant sz_regex_arguments_metal_t &arguments) {
     ulong const host = arguments.scratch_host;
     sz_regex_round_metal_t round;
-    round.reverse_images = sz_reach_metal_<uint>(scratch, host, arguments.reverse_images);
-    round.forward_images = sz_reach_metal_<uint>(scratch, host, arguments.forward_images);
+    round.extent = sz_reach_metal_<sz_regex_extent_metal_t>(scratch, host, arguments.extents) + arguments.segment;
+    round.plan = sz_reach_metal_<ulong>(scratch, host, arguments.plan);
+    round.gate = arguments.gate ? sz_reach_metal_<ulong>(scratch, host, arguments.gate) : nullptr;
     round.entries = sz_reach_metal_<uint>(scratch, host, arguments.entries);
     round.edges = sz_reach_metal_<uint>(scratch, host, arguments.edges);
     round.flags = sz_reach_metal_<uint>(scratch, host, arguments.flags);
@@ -357,19 +374,54 @@ inline sz_regex_round_metal_t sz_regex_round_metal_(device uchar *scratch,
     round.links = sz_reach_metal_<sz_regex_result_metal_t>(scratch, host, arguments.links);
     round.links_next = sz_reach_metal_<sz_regex_result_metal_t>(scratch, host, arguments.links_next);
     round.walks = sz_reach_metal_<uchar>(scratch, host, arguments.walks);
-    // Groups of paused walks fill the checkpoints' halves and their leaders the frontiers,
-    // dead while walks slide.
-    round.groups = (device sz_regex_result_metal_t *)round.checkpoints;
-    round.groups_next = round.groups + arguments.groups_capacity;
-    round.leaders = (device atomic_uint *)round.frontiers;
     return round;
+}
+
+/** Whether a kernel of @p round runs, as @c sz_regex_round_live_simt_ finds: its segment spans a
+ *  chunk of the corpus and its gate, when set, is open. */
+inline bool sz_regex_round_live_metal_(thread sz_regex_round_metal_t const &round) {
+    return round.extent->chunks_count != 0 && (!round.gate || *round.gate);
+}
+
+/** The window the captures of @p round split into chunks, as @c sz_regex_window_simt_ finds it:
+ *  the smallest power of two of slots holding the corpus from the segment's start on, a slot per
+ *  chunk at least. */
+inline ulong sz_regex_window_metal_(thread sz_regex_round_metal_t const &round,
+                                    constant sz_regex_arguments_metal_t &arguments) {
+    ulong const remaining = round.extent->slots_count - arguments.segment_begin;
+    ulong window = max(ulong(arguments.captures_chunks), 1ul);
+    while (window < remaining) window *= 2;
+    return window;
+}
+
+/** The window the PikeVM end walks of @p round split into chunks, as
+ *  @c sz_regex_ends_pike_window_simt_ finds it. */
+inline ulong sz_regex_ends_pike_window_metal_(thread sz_regex_round_metal_t const &round,
+                                              constant sz_regex_arguments_metal_t &arguments) {
+    return min(sz_regex_window_metal_(round, arguments), ulong(arguments.ends_pike_span));
+}
+
+/** Slots each captures chunk of @p round spans, as @c sz_regex_captures_width_simt_ counts them. */
+inline ulong sz_regex_captures_width_metal_(thread sz_regex_round_metal_t const &round,
+                                            constant sz_regex_arguments_metal_t &arguments) {
+    if (arguments.captures_chunks < 2) return 0;
+    return sz_size_divide_round_up_metal_<ulong>(2 * sz_regex_window_metal_(round, arguments),
+                                                 arguments.captures_chunks - 1);
+}
+
+/** Rounds of pointer doubling a chain across @p chunks chunks takes, an even count, as
+ *  @c sz_regex_rounds_count_simt_ counts them. */
+inline ulong sz_regex_rounds_count_metal_(ulong chunks) {
+    ulong rounds = 0;
+    for (ulong reach = 1; reach <= chunks; reach *= sz_regex_round_hops_metal_k) ++rounds;
+    return rounds + rounds % 2;
 }
 
 /** One automaton's transitions as a walk reads them: the class map, the first column of each block
  *  of lookarounds and the rows' head staged in threadgroup memory, the rest of the rows in device
- *  memory, the automaton's column images where a walk primes from them, else null, and the ring of
- *  the lookaround table whose entries pick the blocks, null without lookarounds, with the end of
- *  its window and the flag a walk that cannot pause there sets. */
+ *  memory, the automaton's column images where a walk primes from them, else null, and the
+ *  lookaround table whose entries pick the blocks, null without lookarounds, with the end of its
+ *  window and the flag a walk that cannot pause there sets. */
 struct sz_regex_table_metal_t {
     threadgroup uchar const *classes;
     threadgroup uint const *blocks, *head;
@@ -553,9 +605,7 @@ inline uint sz_regex_byte_kind_metal_(uchar byte) { return byte == '\n' ? 1 : sz
 /** The boundary kind of a folded rune, as @c sz_regex_rune_kind_ reads it. */
 inline uint sz_regex_rune_kind_metal_(uint rune) { return rune < 0x80 ? sz_regex_byte_kind_metal_(uchar(rune)) : 3; }
 
-/** The lookarounds holding at @p slot, from the ring of @p table whose halves hold the window's two
- *  segments, none outside the window the record names; walks pause or refuse at its end, so none
- *  reads past it. */
+/** The lookarounds holding at @p slot of @p table, none outside the window the record names. */
 inline uint sz_regex_looks_at_metal_(device uint const *table, constant sz_regex_arguments_metal_t &arguments,
                                      ulong slot) {
     return slot >= arguments.looks_begin && slot < arguments.looks_end ? table[slot & arguments.looks_mask] : 0;
@@ -1847,7 +1897,7 @@ inline bool sz_regex_first_group_metal_(thread sz_regex_table_metal_t const &tab
 
 /** Zeroes @c clear_words words at @c target, which is how a round clears what it reads first. */
 kernel void sz_regex_clear_metal_kernel_(device uchar *scratch [[buffer(1)]],
-                                         constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                         constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                          uint position [[thread_position_in_grid]], uint threads [[threads_per_grid]]) {
     device ulong *words = sz_reach_metal_<ulong>(scratch, arguments.scratch_host, arguments.target);
     for (ulong index = position; index < arguments.clear_words; index += threads) words[index] = 0;
@@ -1855,7 +1905,7 @@ kernel void sz_regex_clear_metal_kernel_(device uchar *scratch [[buffer(1)]],
 
 /** Reduces one threadgroup's own contiguous tile of the scanned array into @c tile_sums. */
 kernel void sz_regex_scan_reduce_metal_kernel_(device uchar *scratch [[buffer(1)]],
-                                               constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                               constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                                uint group [[threadgroup_position_in_grid]],
                                                uint lane [[thread_index_in_threadgroup]],
                                                uint width [[threads_per_threadgroup]]) {
@@ -1876,7 +1926,7 @@ kernel void sz_regex_scan_reduce_metal_kernel_(device uchar *scratch [[buffer(1)
 
 /** Scans @c tile_sums in place on one threadgroup. */
 kernel void sz_regex_scan_carry_metal_kernel_(device uchar *scratch [[buffer(1)]],
-                                              constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                              constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                               uint lane [[thread_index_in_threadgroup]],
                                               uint width [[threads_per_threadgroup]]) {
     threadgroup ulong shared[sz_regex_threads_metal_k];
@@ -1893,7 +1943,7 @@ kernel void sz_regex_scan_carry_metal_kernel_(device uchar *scratch [[buffer(1)]
 
 /** Scans one threadgroup's tile of the scanned array in place, seeded by the base the carry set. */
 kernel void sz_regex_scan_apply_metal_kernel_(device uchar *scratch [[buffer(1)]],
-                                              constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                              constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                               uint group [[threadgroup_position_in_grid]],
                                               uint lane [[thread_index_in_threadgroup]],
                                               uint width [[threads_per_threadgroup]]) {
@@ -1912,6 +1962,83 @@ kernel void sz_regex_scan_apply_metal_kernel_(device uchar *scratch [[buffer(1)]
     }
 }
 
+/** Writes the call's plan, as @c sz_regex_plan_simt_ does: how many slots of the tape pass the
+ *  @c segments segments of @c segment_slots slots the workspace spans into @p overflow, and each
+ *  segment's extent, none of them spanning a chunk where the corpus passes the workspace. */
+kernel void sz_regex_plan_metal_kernel_(device uchar *scratch [[buffer(1)]], device uchar const *haystacks [[buffer(2)]],
+                                        device uchar const *haystacks_offsets [[buffer(3)]],
+                                        device ulong *overflow [[buffer(10)]],
+                                        constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
+                                        uint position [[thread_position_in_grid]], uint threads [[threads_per_grid]]) {
+    sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
+    device sz_regex_extent_metal_t *extents = sz_reach_metal_<sz_regex_extent_metal_t>(scratch, arguments.scratch_host,
+                                                                                      arguments.extents);
+    ulong const capacity = arguments.segments * arguments.segment_slots;
+    ulong const slots_count = sz_regex_first_slot_metal_(corpus, corpus.count);
+    if (position == 0) *overflow = slots_count > capacity ? slots_count - capacity : 0;
+    for (ulong segment = position; segment < arguments.segments; segment += threads) {
+        ulong const begin = segment * arguments.segment_slots;
+        ulong const end = slots_count > capacity ? begin : max(min(begin + arguments.segment_slots, slots_count), begin);
+        extents[segment].slots_count = slots_count, extents[segment].segment_end = end;
+        extents[segment].chunks_count = sz_size_divide_round_up_metal_<ulong>(end - begin, arguments.chunk_width);
+        extents[segment].rounds = sz_regex_rounds_count_metal_(extents[segment].chunks_count);
+    }
+}
+
+/** Adds the candidates the segment marked past its @c candidates arrays to @p overflow, and then
+ *  leaves this segment and every later one of the @c segments no chunks, so their kernels retire,
+ *  on one thread, as @c sz_regex_budget_simt_ does. */
+kernel void sz_regex_budget_metal_kernel_(device uchar *scratch [[buffer(1)]], device ulong *overflow [[buffer(10)]],
+                                          constant sz_regex_arguments_metal_t &arguments [[buffer(11)]]) {
+    sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    device sz_regex_extent_metal_t *extents = sz_reach_metal_<sz_regex_extent_metal_t>(scratch, arguments.scratch_host,
+                                                                                      arguments.extents);
+    ulong const marked = round.extent->chunks_count ? round.chunk_offsets[round.extent->chunks_count] : 0;
+    if (marked <= arguments.candidates) return;
+    *overflow += marked - arguments.candidates;
+    for (ulong segment = arguments.segment; segment != arguments.segments; ++segment) extents[segment].chunks_count = 0;
+}
+
+/** Threadgroups a grid-strided dispatch over @p items takes, as the host's @c sz_regex_grid_metal_
+ *  counts them. */
+inline uint sz_regex_grid_metal_(ulong items) {
+    return uint(min(max(sz_size_divide_round_up_metal_<ulong>(items, sz_regex_threads_metal_k), 1ul),
+                    (ulong)sz_regex_groups_max_metal_k));
+}
+
+/** Copies the PikeVM end walks the last pass left waiting into the plan, gating the next pass, and
+ *  writes the threadgroups of the pass's dispatches, none past the first pass where nothing waits,
+ *  or past the first window those of the window's chunks and composition, none where no leader the
+ *  last one left walks on, counted anew, on one thread, as @c sz_regex_gate_simt_ does. */
+kernel void sz_regex_gate_metal_kernel_(device uchar *scratch [[buffer(1)]],
+                                        constant sz_regex_arguments_metal_t &arguments [[buffer(11)]]) {
+    sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    device uint *dispatches = (device uint *)(round.plan + sz_regex_plan_dispatches_metal_k);
+    if (arguments.captures_window) {
+        uint const sliding = atomic_exchange_explicit(round.counters + sz_regex_captures_paused_counter_metal_k, 0u,
+                                                      memory_order_relaxed);
+        dispatches[3 * 2] = sliding ? sz_regex_grid_metal_(arguments.captures_chunks * arguments.captures_entries) : 0;
+        dispatches[3 * 3] = sliding ? sz_regex_grid_metal_(arguments.ends_pike_leaders) : 0;
+        return;
+    }
+    uint const waiting = atomic_load_explicit(round.counters + sz_regex_ends_pike_parked_counter_metal_k,
+                                              memory_order_relaxed);
+    bool const open = !arguments.ends_pike_pass || (waiting && round.extent->chunks_count);
+    uint const groups[7] = {
+        uint(sz_size_divide_round_up_metal_<ulong>(arguments.walks_count, sz_regex_threads_metal_k)),
+        sz_regex_grid_metal_(arguments.ends_pike_records),
+        sz_regex_grid_metal_(arguments.captures_chunks * arguments.captures_entries),
+        sz_regex_grid_metal_(arguments.ends_pike_leaders),
+        sz_regex_grid_metal_(arguments.ends_pike_records),
+        sz_regex_grid_metal_((arguments.ends_pike_leaders + 1) / 2),
+        1,
+    };
+    round.plan[sz_regex_plan_waiting_metal_k] = waiting;
+    for (uint dispatch = 0; dispatch != 7; ++dispatch)
+        dispatches[3 * dispatch] = open ? groups[dispatch] : 0, dispatches[3 * dispatch + 1] = 1,
+                              dispatches[3 * dispatch + 2] = 1;
+}
+
 /** Whether a chunk's flow left elements undecided that an affine map answers,
  *  rather than none or too many. */
 inline bool sz_regex_mapping_metal_(uint count) { return count - 1 < sz_regex_undecided_metal_k; }
@@ -1928,8 +2055,8 @@ inline device ulong const *sz_regex_flow_edge_metal_(thread sz_regex_round_metal
                                                      thread sz_regex_haystack_metal_t const &haystack,
                                                      thread ulong &edge) {
     bool const backward = arguments.flow != sz_regex_flow_behind_metal_k;
-    if (backward && haystack.first + haystack.length >= arguments.segment_end) {
-        edge = sz_regex_flow_align_metal_(arguments, haystack, arguments.segment_end - haystack.first);
+    if (backward && haystack.first + haystack.length >= round.extent->segment_end) {
+        edge = sz_regex_flow_align_metal_(arguments, haystack, round.extent->segment_end - haystack.first);
         return round.handoff_edges + (arguments.segment + 1) * arguments.set_words;
     }
     if (!backward && haystack.first < arguments.segment_begin) {
@@ -1952,11 +2079,12 @@ inline device ulong const *sz_regex_flow_edge_metal_(thread sz_regex_round_metal
 kernel void sz_regex_bound_metal_kernel_(device uchar *engine [[buffer(0)]], device uchar *scratch [[buffer(1)]],
                                          device uchar const *haystacks [[buffer(2)]],
                                          device uchar const *haystacks_offsets [[buffer(3)]],
-                                         constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                         constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                          uint position [[thread_position_in_grid]]) {
     sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     ulong const width = arguments.chunk_width, stride = arguments.set_words;
     ulong const words = sz_regex_flow_words_metal_(arguments);
     bool const backward = arguments.flow != sz_regex_flow_behind_metal_k;
@@ -1964,8 +2092,8 @@ kernel void sz_regex_bound_metal_kernel_(device uchar *engine [[buffer(0)]], dev
     sz_regex_pike_metal_t pike = sz_regex_pike_carve_metal_(round, arguments, position);
     device ulong *sets = (device ulong *)(round.walks + position * arguments.walk_bytes + arguments.walk_sets);
     pike.slots_count = 0;
-    for (ulong chunk = position; chunk < arguments.chunks_count; chunk += arguments.walks_count) {
-        ulong const low = arguments.segment_begin + chunk * width, high = min(low + width, arguments.segment_end);
+    for (ulong chunk = position; chunk < round.extent->chunks_count; chunk += arguments.walks_count) {
+        ulong const low = arguments.segment_begin + chunk * width, high = min(low + width, round.extent->segment_end);
         device sz_regex_undecided_metal_t *undecided = round.undecided + chunk;
         device ulong *handoff = round.handoffs + chunk * stride;
         sz_regex_haystack_metal_t haystack;
@@ -2027,11 +2155,12 @@ kernel void sz_regex_bound_metal_kernel_(device uchar *engine [[buffer(0)]], dev
 kernel void sz_regex_flow_pieces_metal_kernel_(device uchar *engine [[buffer(0)]], device uchar *scratch [[buffer(1)]],
                                                device uchar const *haystacks [[buffer(2)]],
                                                device uchar const *haystacks_offsets [[buffer(3)]],
-                                               constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                               constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                                uint position [[thread_position_in_grid]]) {
     sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     ulong const width = arguments.chunk_width, stride = arguments.set_words;
     ulong const words = sz_regex_flow_words_metal_(arguments);
     bool const backward = arguments.flow != sz_regex_flow_behind_metal_k;
@@ -2039,12 +2168,12 @@ kernel void sz_regex_flow_pieces_metal_kernel_(device uchar *engine [[buffer(0)]
     sz_regex_pike_metal_t pike = sz_regex_pike_carve_metal_(round, arguments, position);
     device ulong *sets = (device ulong *)(round.walks + position * arguments.walk_bytes + arguments.walk_sets);
     pike.slots_count = 0;
-    long const step = backward ? -1 : 1, chunks = long(arguments.chunks_count);
+    long const step = backward ? -1 : 1, chunks = long(round.extent->chunks_count);
     for (long chunk = long(position); chunk < chunks; chunk += long(arguments.walks_count)) {
         if (round.undecided[chunk].count <= sz_regex_undecided_metal_k) continue;
         ulong const low = arguments.segment_begin + ulong(chunk) * width;
         sz_regex_haystack_metal_t haystack;
-        sz_regex_flow_handing_metal_(corpus, arguments, low, min(low + width, arguments.segment_end), haystack);
+        sz_regex_flow_handing_metal_(corpus, arguments, low, min(low + width, round.extent->segment_end), haystack);
 
         // Upstream past maps only, as a wide chunk further up owns the run;
         // past the segment's chunks lies its edge.
@@ -2082,7 +2211,7 @@ kernel void sz_regex_flow_pieces_metal_kernel_(device uchar *engine [[buffer(0)]
         for (long walked = anchor + step;; walked += step) {
             ulong const walked_low = arguments.segment_begin + ulong(walked) * width;
             ulong begin, end;
-            sz_regex_flow_piece_metal_(arguments, haystack, walked_low, min(walked_low + width, arguments.segment_end),
+            sz_regex_flow_piece_metal_(arguments, haystack, walked_low, min(walked_low + width, round.extent->segment_end),
                                        begin, end);
             if (walked == anchor + step) from = backward ? end : begin;
             device ulong *result = sz_regex_flow_walk_metal_(automata, arguments, round.looks, pike, haystack, from,
@@ -2101,11 +2230,12 @@ kernel void sz_regex_flow_pieces_metal_kernel_(device uchar *engine [[buffer(0)]
 kernel void sz_regex_affine_metal_kernel_(device uchar *engine [[buffer(0)]], device uchar *scratch [[buffer(1)]],
                                           device uchar const *haystacks [[buffer(2)]],
                                           device uchar const *haystacks_offsets [[buffer(3)]],
-                                          constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                          constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                           uint position [[thread_position_in_grid]]) {
     sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     ulong const width = arguments.chunk_width, stride = arguments.set_words;
     ulong const words = sz_regex_flow_words_metal_(arguments);
     bool const backward = arguments.flow != sz_regex_flow_behind_metal_k;
@@ -2113,11 +2243,11 @@ kernel void sz_regex_affine_metal_kernel_(device uchar *engine [[buffer(0)]], de
     sz_regex_pike_metal_t pike = sz_regex_pike_carve_metal_(round, arguments, position);
     device ulong *sets = (device ulong *)(round.walks + position * arguments.walk_bytes + arguments.walk_sets);
     pike.slots_count = 0;
-    for (ulong chunk = position; chunk < arguments.chunks_count; chunk += arguments.walks_count) {
+    for (ulong chunk = position; chunk < round.extent->chunks_count; chunk += arguments.walks_count) {
         device sz_regex_undecided_metal_t const *undecided = round.undecided + chunk;
         if (!sz_regex_mapping_metal_(undecided->count)) continue;
-        ulong const low = arguments.segment_begin + chunk * width, high = min(low + width, arguments.segment_end);
-        bool const edge = backward ? chunk + 1 == arguments.chunks_count : chunk == 0;
+        ulong const low = arguments.segment_begin + chunk * width, high = min(low + width, round.extent->segment_end);
+        bool const edge = backward ? chunk + 1 == round.extent->chunks_count : chunk == 0;
         ulong const upstream = backward ? chunk + 1 : chunk - 1;
         device sz_regex_affine_metal_t *affine = round.affines + chunk;
         device ulong const *known = nullptr;
@@ -2150,15 +2280,16 @@ kernel void sz_regex_affine_metal_kernel_(device uchar *engine [[buffer(0)]], de
 /** One round of pointer doubling over the chunks' affine maps,
  *  as @c sz_regex_affine_double_simt_ does. */
 kernel void sz_regex_affine_double_metal_kernel_(device uchar *scratch [[buffer(1)]],
-                                                 constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                                 constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                                  uint position [[thread_position_in_grid]],
                                                  uint threads [[threads_per_grid]]) {
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
-    bool const even = arguments.round % 2 == 0, last = arguments.round + 1 == arguments.rounds;
+    if (!sz_regex_round_live_metal_(round) || arguments.step >= round.extent->rounds) return;
+    bool const even = arguments.step % 2 == 0, last = arguments.step + 1 == round.extent->rounds;
     bool const backward = arguments.flow != sz_regex_flow_behind_metal_k;
     device sz_regex_affine_metal_t const *source = even ? round.affines : round.affines_next;
     device sz_regex_affine_metal_t *target = even ? round.affines_next : round.affines;
-    for (ulong chunk = position; chunk < arguments.chunks_count; chunk += threads) {
+    for (ulong chunk = position; chunk < round.extent->chunks_count; chunk += threads) {
         device sz_regex_undecided_metal_t const *undecided = round.undecided + chunk;
         device ulong *handoff = round.handoffs + chunk * arguments.set_words;
         if (sz_regex_mapping_metal_(undecided->count)) {
@@ -2179,7 +2310,7 @@ kernel void sz_regex_affine_double_metal_kernel_(device uchar *scratch [[buffer(
                     if (affine.fixed >> index & 1)
                         handoff[undecided->indices[index] / 64] |= 1ul << (undecided->indices[index] % 64);
         }
-        if (last && chunk == (backward ? 0 : arguments.chunks_count - 1))
+        if (last && chunk == (backward ? 0 : round.extent->chunks_count - 1))
             for (ulong word = 0; word != arguments.set_words; ++word)
                 round.handoff_edges[(backward ? arguments.segment : arguments.segment + 1) * arguments.set_words +
                                     word] = handoff[word];
@@ -2192,11 +2323,12 @@ kernel void sz_regex_affine_double_metal_kernel_(device uchar *scratch [[buffer(
 kernel void sz_regex_looks_metal_kernel_(device uchar *engine [[buffer(0)]], device uchar *scratch [[buffer(1)]],
                                          device uchar const *haystacks [[buffer(2)]],
                                          device uchar const *haystacks_offsets [[buffer(3)]],
-                                         constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                         constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                          uint position [[thread_position_in_grid]]) {
     sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     ulong const width = arguments.chunk_width, stride = arguments.set_words;
     ulong const words = sz_regex_flow_words_metal_(arguments);
     bool const backward = arguments.flow != sz_regex_flow_behind_metal_k;
@@ -2204,8 +2336,8 @@ kernel void sz_regex_looks_metal_kernel_(device uchar *engine [[buffer(0)]], dev
     sz_regex_pike_metal_t pike = sz_regex_pike_carve_metal_(round, arguments, position);
     device ulong *sets = (device ulong *)(round.walks + position * arguments.walk_bytes + arguments.walk_sets);
     pike.slots_count = 0;
-    for (ulong chunk = position; chunk < arguments.chunks_count; chunk += arguments.walks_count) {
-        ulong const low = arguments.segment_begin + chunk * width, high = min(low + width, arguments.segment_end);
+    for (ulong chunk = position; chunk < round.extent->chunks_count; chunk += arguments.walks_count) {
+        ulong const low = arguments.segment_begin + chunk * width, high = min(low + width, round.extent->segment_end);
         for (ulong index = sz_regex_haystack_at_metal_(corpus, low, 0); index < corpus.count; ++index) {
             sz_regex_haystack_metal_t const haystack = sz_regex_haystack_metal_(corpus, index);
             if (haystack.first >= high) break;
@@ -2213,7 +2345,7 @@ kernel void sz_regex_looks_metal_kernel_(device uchar *engine [[buffer(0)]], dev
             sz_regex_flow_piece_metal_(arguments, haystack, low, high, begin, end);
             device ulong const *handed = nullptr;
             if (backward && end <= haystack.length)
-                handed = chunk + 1 == arguments.chunks_count ? round.handoff_edges + (arguments.segment + 1) * stride
+                handed = chunk + 1 == round.extent->chunks_count ? round.handoff_edges + (arguments.segment + 1) * stride
                                                              : round.handoffs + (chunk + 1) * stride;
             else if (!backward && begin)
                 handed = chunk == 0 ? round.handoff_edges + arguments.segment * stride
@@ -2227,27 +2359,28 @@ kernel void sz_regex_looks_metal_kernel_(device uchar *engine [[buffer(0)]], dev
     }
 }
 
-/** Writes the one-byte lookarounds holding at every slot of one chunk into the segment's half of
+/** Writes the one-byte lookarounds holding at every slot of one chunk into the segment's slots of
  *  the table, negated ones flipped, one thread per chunk, as @c sz_regex_singles_simt_ does, for
  *  the passes to add to. */
 kernel void sz_regex_singles_metal_kernel_(device uchar *engine [[buffer(0)]], device uchar *scratch [[buffer(1)]],
                                            device uchar const *haystacks [[buffer(2)]],
                                            device uchar const *haystacks_offsets [[buffer(3)]],
-                                           constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                           constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                            uint position [[thread_position_in_grid]],
                                            uint threads [[threads_per_grid]]) {
     sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     device uint const *singles = sz_reach_metal_<uint>(engine, arguments.engine_host, arguments.looks_bytes);
     device uint const *after = singles + 1, *before = singles + 257;
     uint flipped = 0;
     for (uint index = 0; index != arguments.lookarounds_count; ++index)
         if (automata.lookarounds[index].kind & 1) flipped |= sz_regex_look_lookaround_metal_k << index;
     flipped &= singles[0];
-    for (ulong chunk = position; chunk < arguments.chunks_count; chunk += threads) {
+    for (ulong chunk = position; chunk < round.extent->chunks_count; chunk += threads) {
         ulong const low = arguments.segment_begin + chunk * arguments.chunk_width;
-        ulong const high = min(low + arguments.chunk_width, arguments.segment_end);
+        ulong const high = min(low + arguments.chunk_width, round.extent->segment_end);
         ulong index = sz_regex_haystack_at_metal_(corpus, low, 0);
         sz_regex_haystack_metal_t haystack = sz_regex_haystack_metal_(corpus, index);
         for (ulong slot = low; slot != high; ++slot) {
@@ -2268,7 +2401,7 @@ kernel void sz_regex_singles_metal_kernel_(device uchar *engine [[buffer(0)]], d
 kernel void sz_regex_prime_metal_kernel_(device uchar *engine [[buffer(0)]], device uchar *scratch [[buffer(1)]],
                                          device uchar const *haystacks [[buffer(2)]],
                                          device uchar const *haystacks_offsets [[buffer(3)]],
-                                         constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                         constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                          uint position [[thread_position_in_grid]], uint threads [[threads_per_grid]],
                                          threadgroup uchar *staged [[threadgroup(0)]],
                                          uint lane [[thread_index_in_threadgroup]],
@@ -2277,13 +2410,14 @@ kernel void sz_regex_prime_metal_kernel_(device uchar *engine [[buffer(0)]], dev
                                                                arguments.reverse_cells, staged, lane, group_width);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     ulong const begin = arguments.segment_begin, width = arguments.chunk_width;
     bool const folded = arguments.case_sensitivity != 0;
 
-    for (ulong chunk = position; chunk < arguments.chunks_count; chunk += threads) {
-        ulong const low = begin + chunk * width, high = min(low + width, arguments.segment_end);
+    for (ulong chunk = position; chunk < round.extent->chunks_count; chunk += threads) {
+        ulong const low = begin + chunk * width, high = min(low + width, round.extent->segment_end);
         round.frontiers[chunk].count = 0;
-        if (high == arguments.slots_count) continue;
+        if (high == round.extent->slots_count) continue;
         sz_regex_haystack_metal_t const haystack = sz_regex_haystack_metal_(
             corpus, sz_regex_haystack_at_metal_(corpus, high - 1, 0));
         if (haystack.first + haystack.length < high) continue;
@@ -2292,12 +2426,14 @@ kernel void sz_regex_prime_metal_kernel_(device uchar *engine [[buffer(0)]], dev
         // where it steps the folds of whole units.
         ulong const edge = folded ? sz_regex_boundary_metal_(haystack.text, haystack.length, high - haystack.first)
                                   : high - haystack.first - 1;
-        uint const state = folded ? sz_regex_prime_folded_metal_(table, arguments, round.reverse_images, haystack.text,
-                                                                 haystack.first, haystack.length, edge,
-                                                                 sz_regex_priming_bytes_metal_k, set, count)
-                                  : sz_regex_prime_metal_(table, arguments, round.reverse_images, haystack.text,
-                                                          haystack.first, haystack.length, edge,
-                                                          sz_regex_priming_bytes_metal_k, set, count);
+        uint const state =
+            folded
+                ? sz_regex_prime_folded_metal_(
+                      table, arguments, sz_reach_metal_<uint>(engine, arguments.engine_host, arguments.reverse_images),
+                      haystack.text, haystack.first, haystack.length, edge, sz_regex_priming_bytes_metal_k, set, count)
+                : sz_regex_prime_metal_(
+                      table, arguments, sz_reach_metal_<uint>(engine, arguments.engine_host, arguments.reverse_images),
+                      haystack.text, haystack.first, haystack.length, edge, sz_regex_priming_bytes_metal_k, set, count);
         round.entries[chunk] = state;
         if (chunk == 0) round.edges[arguments.segment] = state;
         if (state) continue;
@@ -2357,19 +2493,20 @@ inline ulong sz_regex_prime_edge_metal_(sz_regex_folding_metal_t folded,
 kernel void sz_regex_prime_pieces_metal_kernel_(
     device uchar *engine [[buffer(0)]], device uchar *scratch [[buffer(1)]],
     device uchar const *haystacks [[buffer(2)]], device uchar const *haystacks_offsets [[buffer(3)]],
-    constant sz_regex_arguments_metal_t &arguments [[buffer(10)]], uint position [[thread_position_in_grid]],
+    constant sz_regex_arguments_metal_t &arguments [[buffer(11)]], uint position [[thread_position_in_grid]],
     uint threads [[threads_per_grid]], threadgroup uchar *staged [[threadgroup(0)]],
     uint lane [[thread_index_in_threadgroup]], uint group_width [[threads_per_threadgroup]]) {
     sz_regex_table_metal_t const table = sz_regex_stage_metal_(engine, scratch, arguments, arguments.reverse_rows,
                                                                arguments.reverse_cells, staged, lane, group_width);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     ulong const begin = arguments.segment_begin, width = arguments.chunk_width;
     sz_regex_folding_metal_t const folded = sz_regex_folding_metal_t(arguments.case_sensitivity != 0);
 
-    for (ulong chunk = position; chunk < arguments.chunks_count; chunk += threads) {
+    for (ulong chunk = position; chunk < round.extent->chunks_count; chunk += threads) {
         if (round.frontiers[chunk].count <= sz_regex_priming_states_metal_k) continue;
-        ulong const high = min(begin + (chunk + 1) * width, arguments.segment_end);
+        ulong const high = min(begin + (chunk + 1) * width, round.extent->segment_end);
         sz_regex_haystack_metal_t const haystack = sz_regex_haystack_metal_(
             corpus, sz_regex_haystack_at_metal_(corpus, high - 1, 0));
         ulong const last = haystack.first + haystack.length;
@@ -2380,8 +2517,8 @@ kernel void sz_regex_prime_pieces_metal_kernel_(
         uint state = 0;
         bool owner = true;
         for (;; ++next) {
-            ulong const next_high = min(begin + (next + 1) * width, arguments.slots_count);
-            uint const count = next == arguments.chunks_count ? 0 : round.frontiers[next].count;
+            ulong const next_high = min(begin + (next + 1) * width, round.extent->slots_count);
+            uint const count = next == round.extent->chunks_count ? 0 : round.frontiers[next].count;
             if (last < next_high) {
                 state = arguments.reverse_starts[0], at = haystack.length;
                 break;
@@ -2391,7 +2528,7 @@ kernel void sz_regex_prime_pieces_metal_kernel_(
                 break;
             }
             if (count) continue;
-            state = next == arguments.chunks_count ? round.edges[arguments.segment + 1] : round.entries[next];
+            state = next == round.extent->chunks_count ? round.edges[arguments.segment + 1] : round.entries[next];
             at = sz_regex_prime_edge_metal_(folded, haystack, next_high);
             break;
         }
@@ -2422,7 +2559,7 @@ kernel void sz_regex_prime_pieces_metal_kernel_(
 kernel void sz_regex_compose_metal_kernel_(device uchar *engine [[buffer(0)]], device uchar *scratch [[buffer(1)]],
                                            device uchar const *haystacks [[buffer(2)]],
                                            device uchar const *haystacks_offsets [[buffer(3)]],
-                                           constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                           constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                            uint position [[thread_position_in_grid]], uint threads [[threads_per_grid]],
                                            threadgroup uchar *staged [[threadgroup(0)]],
                                            uint lane [[thread_index_in_threadgroup]],
@@ -2431,22 +2568,23 @@ kernel void sz_regex_compose_metal_kernel_(device uchar *engine [[buffer(0)]], d
                                                                arguments.reverse_cells, staged, lane, group_width);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     ulong const begin = arguments.segment_begin, width = arguments.chunk_width;
     sz_regex_folding_metal_t const folded = sz_regex_folding_metal_t(arguments.case_sensitivity != 0);
 
-    for (ulong chunk = position; chunk < arguments.chunks_count; chunk += threads) {
+    for (ulong chunk = position; chunk < round.extent->chunks_count; chunk += threads) {
         uint const count = round.frontiers[chunk].count;
         if (!sz_regex_composing_metal_(count)) continue;
         uint states[sz_regex_priming_states_metal_k];
         for (uint index = 0; index != count; ++index) states[index] = round.frontiers[chunk].states[index];
         sz_regex_composition_metal_t composition;
         composition.target = sz_regex_none_metal_k, composition.known = sz_regex_none_metal_k;
-        ulong const next = chunk + 1, low = begin + next * width, high = min(low + width, arguments.slots_count);
+        ulong const next = chunk + 1, low = begin + next * width, high = min(low + width, round.extent->slots_count);
         sz_regex_haystack_metal_t const haystack = sz_regex_haystack_metal_(
             corpus, sz_regex_haystack_at_metal_(corpus, low, 0));
         // The haystack either ends inside the next chunk or spans it, which then is settled or not.
         bool const ends = haystack.first + haystack.length < high;
-        if (!ends && next != arguments.chunks_count && sz_regex_composing_metal_(round.frontiers[next].count)) {
+        if (!ends && next != round.extent->chunks_count && sz_regex_composing_metal_(round.frontiers[next].count)) {
             composition.target = uint(next);
             for (uint index = 0; index != round.frontiers[next].count; ++index)
                 composition.indices[index] = sz_regex_index_of_metal_(states, count,
@@ -2454,7 +2592,7 @@ kernel void sz_regex_compose_metal_kernel_(device uchar *engine [[buffer(0)]], d
         }
         else {
             uint const entry = ends                             ? arguments.reverse_starts[0]
-                               : next == arguments.chunks_count ? round.edges[arguments.segment + 1]
+                               : next == round.extent->chunks_count ? round.edges[arguments.segment + 1]
                                                                 : round.entries[next];
             device uchar const *text = haystack.text;
             ulong const at = ends ? haystack.length : sz_regex_prime_edge_metal_(folded, haystack, high);
@@ -2471,15 +2609,16 @@ kernel void sz_regex_compose_metal_kernel_(device uchar *engine [[buffer(0)]], d
  *  targets' a round's hops ahead, or takes its index once one is known, and the last round
  *  writes the entry. */
 kernel void sz_regex_compose_double_metal_kernel_(device uchar *scratch [[buffer(1)]],
-                                                  constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                                  constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                                   uint position [[thread_position_in_grid]],
                                                   uint threads [[threads_per_grid]]) {
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
-    bool const even = arguments.round % 2 == 0;
+    if (!sz_regex_round_live_metal_(round) || arguments.step >= round.extent->rounds) return;
+    bool const even = arguments.step % 2 == 0;
     device sz_regex_composition_metal_t const *source = even ? round.compositions : round.compositions_next;
     device sz_regex_composition_metal_t *target = even ? round.compositions_next : round.compositions;
 
-    for (ulong chunk = position; chunk < arguments.chunks_count; chunk += threads) {
+    for (ulong chunk = position; chunk < round.extent->chunks_count; chunk += threads) {
         if (!sz_regex_composing_metal_(round.frontiers[chunk].count)) continue;
         sz_regex_composition_metal_t composition = source[chunk];
         for (uint hop = 1; hop != sz_regex_round_hops_metal_k && composition.target != sz_regex_none_metal_k; ++hop) {
@@ -2497,7 +2636,7 @@ kernel void sz_regex_compose_double_metal_kernel_(device uchar *scratch [[buffer
             composition.target = next.target;
         }
         target[chunk] = composition;
-        if (arguments.round + 1 != arguments.rounds) continue;
+        if (arguments.step + 1 != round.extent->rounds) continue;
         round.entries[chunk] = round.frontiers[chunk].states[composition.known];
         if (chunk == 0) round.edges[arguments.segment] = round.entries[chunk];
     }
@@ -2515,7 +2654,7 @@ kernel void sz_regex_compose_double_metal_kernel_(device uchar *scratch [[buffer
 kernel void sz_regex_mark_metal_kernel_(device uchar *engine [[buffer(0)]], device uchar *scratch [[buffer(1)]],
                                         device uchar const *haystacks [[buffer(2)]],
                                         device uchar const *haystacks_offsets [[buffer(3)]],
-                                        constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                        constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                         uint position [[thread_position_in_grid]], uint threads [[threads_per_grid]],
                                         threadgroup uchar *staged [[threadgroup(0)]],
                                         uint lane [[thread_index_in_threadgroup]],
@@ -2524,13 +2663,14 @@ kernel void sz_regex_mark_metal_kernel_(device uchar *engine [[buffer(0)]], devi
                                                                arguments.reverse_cells, staged, lane, group_width);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     ulong const begin = arguments.segment_begin, width = arguments.chunk_width;
     uint const accepts = arguments.reverse_accepts_begin;
     // The scan reads one entry past the chunks, which ends up holding the candidates' total.
-    if (position == 0) round.chunk_offsets[arguments.chunks_count] = 0;
+    if (position == 0) round.chunk_offsets[round.extent->chunks_count] = 0;
 
-    for (ulong chunk = position; chunk < arguments.chunks_count; chunk += threads) {
-        ulong const low = begin + chunk * width, high = min(low + width, arguments.segment_end);
+    for (ulong chunk = position; chunk < round.extent->chunks_count; chunk += threads) {
+        ulong const low = begin + chunk * width, high = min(low + width, round.extent->segment_end);
         ulong index = sz_regex_haystack_at_metal_(corpus, low, 0);
         round.chunk_haystacks[chunk] = index;
         device ulong *words = round.starts + (low - begin) / 64;
@@ -2572,18 +2712,19 @@ kernel void sz_regex_mark_prefixes_metal_kernel_(device uchar *engine [[buffer(0
                                                  device uchar *scratch [[buffer(1)]],
                                                  device uchar const *haystacks [[buffer(2)]],
                                                  device uchar const *haystacks_offsets [[buffer(3)]],
-                                                 constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                                 constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                                  uint position [[thread_position_in_grid]],
                                                  uint threads [[threads_per_grid]]) {
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     // The bucket tables, the nibble tables, then the depth, as `sz_regex_prefixes_t` lays them out.
     device uchar const *buckets = sz_reach_metal_<uchar>(engine, arguments.engine_host, arguments.prefixes);
     uint const depth = *(device uint const *)(buckets + sz_regex_prefixes_depth_metal_k * (256 + 32));
-    if (position == 0) round.chunk_offsets[arguments.chunks_count] = 0;
-    for (ulong chunk = position; chunk < arguments.chunks_count; chunk += threads) {
+    if (position == 0) round.chunk_offsets[round.extent->chunks_count] = 0;
+    for (ulong chunk = position; chunk < round.extent->chunks_count; chunk += threads) {
         ulong const low = arguments.segment_begin + chunk * arguments.chunk_width;
-        ulong const high = min(low + arguments.chunk_width, arguments.segment_end);
+        ulong const high = min(low + arguments.chunk_width, round.extent->segment_end);
         ulong index = sz_regex_haystack_at_metal_(corpus, low, 0);
         sz_regex_haystack_metal_t haystack = sz_regex_haystack_metal_(corpus, index);
         ulong marks = 0;
@@ -2606,19 +2747,20 @@ kernel void sz_regex_mark_prefixes_metal_kernel_(device uchar *engine [[buffer(0
 kernel void sz_regex_mark_folded_metal_kernel_(
     device uchar *engine [[buffer(0)]], device uchar *scratch [[buffer(1)]],
     device uchar const *haystacks [[buffer(2)]], device uchar const *haystacks_offsets [[buffer(3)]],
-    constant sz_regex_arguments_metal_t &arguments [[buffer(10)]], uint position [[thread_position_in_grid]],
+    constant sz_regex_arguments_metal_t &arguments [[buffer(11)]], uint position [[thread_position_in_grid]],
     uint threads [[threads_per_grid]], threadgroup uchar *staged [[threadgroup(0)]],
     uint lane [[thread_index_in_threadgroup]], uint group_width [[threads_per_threadgroup]]) {
     sz_regex_table_metal_t const table = sz_regex_stage_metal_(engine, scratch, arguments, arguments.reverse_rows,
                                                                arguments.reverse_cells, staged, lane, group_width);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     ulong const begin = arguments.segment_begin, width = arguments.chunk_width;
     uint const accepts = arguments.reverse_accepts_begin;
-    if (position == 0) round.chunk_offsets[arguments.chunks_count] = 0;
+    if (position == 0) round.chunk_offsets[round.extent->chunks_count] = 0;
 
-    for (ulong chunk = position; chunk < arguments.chunks_count; chunk += threads) {
-        ulong const low = begin + chunk * width, high = min(low + width, arguments.segment_end);
+    for (ulong chunk = position; chunk < round.extent->chunks_count; chunk += threads) {
+        ulong const low = begin + chunk * width, high = min(low + width, round.extent->segment_end);
         ulong index = sz_regex_haystack_at_metal_(corpus, low, 0);
         round.chunk_haystacks[chunk] = index;
         device ulong *words = round.starts + (low - begin) / 64;
@@ -2664,14 +2806,15 @@ inline void sz_regex_mark_positions_metal_(device uchar *engine, device uchar *s
     sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     ulong const begin = arguments.segment_begin, width = arguments.chunk_width, words = arguments.positions_words;
     ulong const stride = arguments.set_words;
     device ulong *sets = (device ulong *)(round.walks + position * arguments.walk_bytes);
-    if (position == 0) round.chunk_offsets[arguments.chunks_count] = 0;
+    if (position == 0) round.chunk_offsets[round.extent->chunks_count] = 0;
     if (position >= arguments.walks_count) return;
 
-    for (ulong chunk = position; chunk < arguments.chunks_count; chunk += arguments.walks_count) {
-        ulong const low = begin + chunk * width, high = min(low + width, arguments.segment_end);
+    for (ulong chunk = position; chunk < round.extent->chunks_count; chunk += arguments.walks_count) {
+        ulong const low = begin + chunk * width, high = min(low + width, round.extent->segment_end);
         ulong index = sz_regex_haystack_at_metal_(corpus, low, 0);
         round.chunk_haystacks[chunk] = index;
         device ulong *bits = round.starts + (low - begin) / 64;
@@ -2687,7 +2830,7 @@ inline void sz_regex_mark_positions_metal_(device uchar *engine, device uchar *s
             // past its unit boundary.
             device ulong const *handed = nullptr;
             if (end <= length)
-                handed = chunk + 1 == arguments.chunks_count ? round.handoff_edges + (arguments.segment + 1) * stride
+                handed = chunk + 1 == round.extent->chunks_count ? round.handoff_edges + (arguments.segment + 1) * stride
                                                              : round.handoffs + (chunk + 1) * stride;
             for (ulong word = 0; word != words; ++word) sets[word] = handed ? handed[word] : word == 0;
             device ulong *state = sz_regex_positions_walk_metal_(
@@ -2715,7 +2858,7 @@ kernel void sz_regex_mark_positions_metal_kernel_(device uchar *engine [[buffer(
                                                   device uchar *scratch [[buffer(1)]],
                                                   device uchar const *haystacks [[buffer(2)]],
                                                   device uchar const *haystacks_offsets [[buffer(3)]],
-                                                  constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                                  constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                                   uint position [[thread_position_in_grid]]) {
     sz_regex_mark_positions_metal_(engine, scratch, haystacks, haystacks_offsets, arguments, position,
                                    sz_regex_cased_metal_k);
@@ -2726,7 +2869,7 @@ kernel void sz_regex_mark_positions_folded_metal_kernel_(device uchar *engine [[
                                                          device uchar *scratch [[buffer(1)]],
                                                          device uchar const *haystacks [[buffer(2)]],
                                                          device uchar const *haystacks_offsets [[buffer(3)]],
-                                                         constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                                         constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                                          uint position [[thread_position_in_grid]]) {
     sz_regex_mark_positions_metal_(engine, scratch, haystacks, haystacks_offsets, arguments, position,
                                    sz_regex_folded_metal_k);
@@ -2735,11 +2878,12 @@ kernel void sz_regex_mark_positions_folded_metal_kernel_(device uchar *engine [[
 /** Lists the candidates of one chunk in slot order, one thread per chunk, for the end walks taking
  *  one candidate per thread. */
 kernel void sz_regex_list_metal_kernel_(device uchar *scratch [[buffer(1)]],
-                                        constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                        constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                         uint position [[thread_position_in_grid]], uint threads [[threads_per_grid]]) {
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     ulong const width = arguments.chunk_width;
-    for (ulong chunk = position; chunk < arguments.chunks_count; chunk += threads) {
+    for (ulong chunk = position; chunk < round.extent->chunks_count; chunk += threads) {
         uint index = uint(round.chunk_offsets[chunk]);
         for (ulong word = 0; word != width / 64; ++word)
             for (ulong bits = round.starts[chunk * width / 64 + word]; bits; bits &= bits - 1)
@@ -2806,15 +2950,16 @@ inline bool sz_regex_ends_pike_park_metal_(thread sz_regex_round_metal_t const &
 kernel void sz_regex_ends_pike_metal_kernel_(device uchar *engine [[buffer(0)]], device uchar *scratch [[buffer(1)]],
                                              device uchar const *haystacks [[buffer(2)]],
                                              device uchar const *haystacks_offsets [[buffer(3)]],
-                                             constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                             constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                              uint position [[thread_position_in_grid]]) {
     sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     sz_regex_ends_pike_metal_t const parked = sz_regex_ends_pike_metal_(round, arguments);
     sz_regex_folding_metal_t const folded = sz_regex_folding_metal_t(arguments.case_sensitivity != 0);
-    ulong const count = round.chunk_offsets[arguments.chunks_count], width = arguments.captures_width;
-    ulong const window_end = arguments.segment_begin + arguments.looks_mask + 1;
+    ulong const window = sz_regex_ends_pike_window_metal_(round, arguments), width = window / arguments.captures_chunks;
+    ulong const count = round.chunk_offsets[round.extent->chunks_count], window_end = arguments.segment_begin + window;
     if (position >= arguments.walks_count) return;
     sz_regex_pike_metal_t pike = sz_regex_pike_carve_metal_(round, arguments, position);
     pike.slots_count = 0;
@@ -2918,7 +3063,7 @@ inline ulong sz_regex_advance_metal_(thread sz_regex_table_metal_t const &table,
 kernel void sz_regex_ends_metal_kernel_(device uchar *engine [[buffer(0)]], device uchar *scratch [[buffer(1)]],
                                         device uchar const *haystacks [[buffer(2)]],
                                         device uchar const *haystacks_offsets [[buffer(3)]],
-                                        constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                        constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                         uint position [[thread_position_in_grid]], uint threads [[threads_per_grid]],
                                         threadgroup uchar *staged [[threadgroup(0)]],
                                         uint lane [[thread_index_in_threadgroup]],
@@ -2928,14 +3073,15 @@ kernel void sz_regex_ends_metal_kernel_(device uchar *engine [[buffer(0)]], devi
     sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     ulong const begin = arguments.segment_begin, width = arguments.chunk_width;
     uint const accepts = arguments.forward_accepts_begin;
     sz_regex_folding_metal_t const folded = sz_regex_folding_metal_t(arguments.case_sensitivity != 0);
 
-    for (ulong chunk = position; chunk < arguments.chunks_count; chunk += threads) {
+    for (ulong chunk = position; chunk < round.extent->chunks_count; chunk += threads) {
         uint index = uint(round.chunk_offsets[chunk + 1]);
         if (index == round.chunk_offsets[chunk]) continue;
-        ulong const low = begin + chunk * width, high = min(low + width, arguments.segment_end);
+        ulong const low = begin + chunk * width, high = min(low + width, round.extent->segment_end);
         // Only a chunk with candidates has its checkpoints read, so only such a chunk clears them.
         for (ulong checkpoint = (low - begin) / sz_regex_checkpoint_slots_metal_k + 1;
              checkpoint <= (high - begin) / sz_regex_checkpoint_slots_metal_k; ++checkpoint)
@@ -3020,9 +3166,9 @@ kernel void sz_regex_ends_metal_kernel_(device uchar *engine [[buffer(0)]], devi
     }
 }
 
-/** The outcome the walk of @p id settles: its link's, or its group's when @p id marks a group. */
+/** The outcome the walk of link @p id settles. */
 inline device sz_regex_result_metal_t *sz_regex_walked_metal_(thread sz_regex_round_metal_t const &round, uint id) {
-    return id & sz_regex_group_metal_k ? round.groups + (id & ~sz_regex_group_metal_k) : round.links + id;
+    return round.links + id;
 }
 
 /** Hands the walk of @p id on to a SIMD group in @p state at the boundary in @p slot, which walks
@@ -3044,7 +3190,7 @@ inline void sz_regex_link_walk_metal_(thread sz_regex_table_metal_t const &table
                                       constant sz_regex_arguments_metal_t &arguments,
                                       thread sz_regex_round_metal_t const &round, sz_regex_folding_metal_t folded,
                                       uint id, uint state, thread sz_regex_haystack_metal_t const &haystack, ulong at) {
-    ulong const begin = arguments.segment_begin, end = arguments.segment_end, edge = haystack.first + 1 + at;
+    ulong const begin = arguments.segment_begin, end = round.extent->segment_end, edge = haystack.first + 1 + at;
     ulong const stop = table.looks ? table.looks_end - haystack.first : haystack.length;
     ulong const handover = at + sz_regex_link_bytes_metal_k;
     uint const accepts = arguments.forward_accepts_begin;
@@ -3090,7 +3236,7 @@ inline void sz_regex_link_walk_metal_(thread sz_regex_table_metal_t const &table
 kernel void sz_regex_links_metal_kernel_(device uchar *engine [[buffer(0)]], device uchar *scratch [[buffer(1)]],
                                          device uchar const *haystacks [[buffer(2)]],
                                          device uchar const *haystacks_offsets [[buffer(3)]],
-                                         constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                         constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                          uint position [[thread_position_in_grid]], uint threads [[threads_per_grid]],
                                          threadgroup uchar *staged [[threadgroup(0)]],
                                          uint lane [[thread_index_in_threadgroup]],
@@ -3100,10 +3246,11 @@ kernel void sz_regex_links_metal_kernel_(device uchar *engine [[buffer(0)]], dev
     sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     sz_regex_folding_metal_t const folded = sz_regex_folding_metal_t(arguments.case_sensitivity != 0);
     uint const links_count = atomic_load_explicit(round.counters + sz_regex_links_counter_metal_k,
                                                   memory_order_relaxed);
-    ulong const begin = arguments.segment_begin, end = arguments.segment_end;
+    ulong const begin = arguments.segment_begin, end = round.extent->segment_end;
 
     for (uint item = position; item < links_count; item += threads) {
         uint const link = round.links_list[item];
@@ -3115,34 +3262,6 @@ kernel void sz_regex_links_metal_kernel_(device uchar *engine [[buffer(0)]], dev
         sz_regex_link_walk_metal_(table, automata, arguments, round, folded, link, round.links[link].link, haystack,
                                   folded ? sz_regex_boundary_metal_(haystack.text, haystack.length, at) : at);
     }
-}
-
-/** Walks every group the last slide opened on from where its walks paused, the window's start, as
- *  the links kernel walks links, the window having moved on two segments from its end there. */
-kernel void sz_regex_resume_metal_kernel_(device uchar *engine [[buffer(0)]], device uchar *scratch [[buffer(1)]],
-                                          device uchar const *haystacks [[buffer(2)]],
-                                          device uchar const *haystacks_offsets [[buffer(3)]],
-                                          constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
-                                          uint position [[thread_position_in_grid]], uint threads [[threads_per_grid]],
-                                          threadgroup uchar *staged [[threadgroup(0)]],
-                                          uint lane [[thread_index_in_threadgroup]],
-                                          uint group_width [[threads_per_threadgroup]]) {
-    sz_regex_table_metal_t const table = sz_regex_stage_metal_(engine, scratch, arguments, arguments.forward_rows,
-                                                               arguments.forward_cells, staged, lane, group_width);
-    sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
-    sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
-    sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
-    sz_regex_folding_metal_t const folded = sz_regex_folding_metal_t(arguments.case_sensitivity != 0);
-    ulong const paused = arguments.looks_begin;
-    sz_regex_haystack_metal_t const haystack = sz_regex_haystack_metal_(corpus,
-                                                                        sz_regex_haystack_at_metal_(corpus, paused, 0));
-    ulong const at = folded ? sz_regex_boundary_metal_(haystack.text, haystack.length, paused - haystack.first)
-                            : paused - haystack.first;
-    uint const groups_count = atomic_load_explicit(round.counters + sz_regex_groups_counter_metal_k,
-                                                   memory_order_relaxed);
-    for (uint group = uint(arguments.groups_first) + position; group < groups_count; group += threads)
-        sz_regex_link_walk_metal_(table, automata, arguments, round, folded, sz_regex_group_metal_k | group,
-                                  round.groups[group].link, haystack, at);
 }
 
 /** Where piece @p index of those a SIMD group walks from @p at begins, at most @p stop: @p at
@@ -3305,7 +3424,7 @@ inline bool sz_regex_piece_walk_metal_(thread sz_regex_table_metal_t const &tabl
 kernel void sz_regex_continue_metal_kernel_(
     device uchar *engine [[buffer(0)]], device uchar *scratch [[buffer(1)]],
     device uchar const *haystacks [[buffer(2)]], device uchar const *haystacks_offsets [[buffer(3)]],
-    constant sz_regex_arguments_metal_t &arguments [[buffer(10)]], threadgroup uchar *staged [[threadgroup(0)]],
+    constant sz_regex_arguments_metal_t &arguments [[buffer(11)]], threadgroup uchar *staged [[threadgroup(0)]],
     uint position [[thread_index_in_threadgroup]], uint group_width [[threads_per_threadgroup]],
     uint group [[threadgroup_position_in_grid]], uint groups [[threadgroups_per_grid]],
     uint simdgroup [[simdgroup_index_in_threadgroup]], uint simdgroups [[simdgroups_per_threadgroup]],
@@ -3315,6 +3434,7 @@ kernel void sz_regex_continue_metal_kernel_(
     sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     device sz_regex_continuation_metal_t *continuations = (device sz_regex_continuation_metal_t *)round.links_next;
     uint const handed = atomic_load_explicit(round.counters + sz_regex_handed_counter_metal_k, memory_order_relaxed);
     sz_regex_folding_metal_t const folded = sz_regex_folding_metal_t(arguments.case_sensitivity != 0);
@@ -3325,8 +3445,9 @@ kernel void sz_regex_continue_metal_kernel_(
             corpus, sz_regex_haystack_at_metal_(corpus, continuation.slot, 0));
         uint state = continuation.state, last = 0;
         ulong at = continuation.slot - haystack.first, last_end = 0;
-        bool const paused = sz_regex_piece_walk_metal_(table, arguments, round.forward_images, folded, haystack, state,
-                                                       at, last, last_end, lane, lanes);
+        bool const paused = sz_regex_piece_walk_metal_(
+            table, arguments, sz_reach_metal_<uint>(engine, arguments.engine_host, arguments.forward_images), folded,
+            haystack, state, at, last, last_end, lane, lanes);
         if (lane != 0) continue;
         if (last) {
             device sz_regex_result_metal_t *walked = sz_regex_walked_metal_(round, continuation.link);
@@ -3355,11 +3476,12 @@ inline sz_regex_result_metal_t sz_regex_hops_metal_(device sz_regex_result_metal
 /** One round of pointer doubling over the links: each takes the deepest match a round's hops ahead,
  *  and jumps that much further. */
 kernel void sz_regex_links_double_metal_kernel_(device uchar *scratch [[buffer(1)]],
-                                                constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                                constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                                 uint position [[thread_position_in_grid]],
                                                 uint threads [[threads_per_grid]]) {
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
-    bool const even = arguments.round % 2 == 0;
+    if (!sz_regex_round_live_metal_(round) || arguments.step >= round.extent->rounds) return;
+    bool const even = arguments.step % 2 == 0;
     device sz_regex_result_metal_t const *source = even ? round.links : round.links_next;
     device sz_regex_result_metal_t *target = even ? round.links_next : round.links;
     uint const links_count = atomic_load_explicit(round.counters + sz_regex_links_counter_metal_k,
@@ -3370,104 +3492,74 @@ kernel void sz_regex_links_double_metal_kernel_(device uchar *scratch [[buffer(1
     }
 }
 
-/** Gives each distinct state among the walks paused at the end of the lookaround table's window one
- *  group, one thread per walk handed on: the first to take its state's leader allocates the group
- *  and publishes it there, and one past the groups' capacity raises the refusal instead. */
-kernel void sz_regex_group_metal_kernel_(device uchar *scratch [[buffer(1)]],
-                                         constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
-                                         uint position [[thread_position_in_grid]], uint threads [[threads_per_grid]]) {
-    sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
-    device sz_regex_continuation_metal_t const *continuations =
-        (device sz_regex_continuation_metal_t const *)round.links_next;
-    uint const handed = atomic_load_explicit(round.counters + sz_regex_handed_counter_metal_k, memory_order_relaxed);
-    for (uint item = position; item < handed; item += threads) {
-        uint const state = continuations[item].state;
-        if (!state) continue;
-        // The leaders start cleared, and a weak exchange may fail with none taken,
-        // so only a taken one stops it.
-        device atomic_uint *leader = round.leaders + state / arguments.stride;
-        uint taken = 0;
-        while (!atomic_compare_exchange_weak_explicit(leader, &taken, item + 1, memory_order_relaxed,
-                                                      memory_order_relaxed) &&
-               !taken) {}
-        if (taken) continue;
-        uint const group = atomic_fetch_add_explicit(round.counters + sz_regex_groups_counter_metal_k, 1u,
-                                                     memory_order_relaxed);
-        if (group >= arguments.groups_capacity) {
-            atomic_store_explicit(round.counters + sz_regex_refused_counter_metal_k, 1u, memory_order_relaxed);
-            continue;
-        }
-        round.groups[group].link = state, round.groups[group].pattern = sz_regex_none_metal_k;
-        round.groups[group].end = 0;
-        atomic_store_explicit(leader, sz_regex_group_metal_k | group, memory_order_relaxed);
-    }
+/** Points @p walk at the rune after its own of the unit whose folds @p image holds, from slot
+ *  @p mark, as @c sz_regex_retry_next_simt_ does. @return Whether the unit folds to one. */
+inline bool sz_regex_retry_next_metal_(constant sz_regex_arguments_metal_t &arguments,
+                                       thread sz_utf8_folded_image_metal_t const &image, ulong mark,
+                                       thread sz_regex_retry_metal_t &walk) {
+    uint cursor = walk.cursor;
+    while (cursor < image.length && !(image.rune_ends >> cursor & 1)) ++cursor;
+    if (++cursor >= image.length) return false;
+    uint const kind = sz_regex_byte_kind_metal_(sz_regex_image_byte_metal_(image, cursor - 1));
+    walk = {walk.item, arguments.forward_starts[kind], sz_regex_none_metal_k, cursor, 0, mark};
+    return true;
 }
 
-/** Points every walk paused at the end of the lookaround table's window at its state's group, which
- *  a link or a group of the window's last end then follows as the link whose match wins. */
-kernel void sz_regex_point_metal_kernel_(device uchar *scratch [[buffer(1)]],
-                                         constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
-                                         uint position [[thread_position_in_grid]], uint threads [[threads_per_grid]]) {
-    sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
-    device sz_regex_continuation_metal_t const *continuations =
-        (device sz_regex_continuation_metal_t const *)round.links_next;
-    uint const handed = atomic_load_explicit(round.counters + sz_regex_handed_counter_metal_k, memory_order_relaxed);
-    for (uint item = position; item < handed; item += threads) {
-        sz_regex_continuation_metal_t const continuation = continuations[item];
-        if (!continuation.state) continue;
-        uint const group = atomic_load_explicit(round.leaders + continuation.state / arguments.stride,
+/**
+ *  @brief Parks @p walk, paused a link's share of bytes past unit boundary @p start, in the links'
+ *      second buffer beside a record per later rune of the candidate's unit, @p image, each walked
+ *      for its own share, as @c sz_regex_retry_park_simt_ does.
+ *  @return Whether the buffer had room for all of them; where it had not, the records it claimed
+ *      take no candidate.
+ */
+inline bool sz_regex_retry_park_metal_(thread sz_regex_table_metal_t const &table,
+                                       thread sz_regex_automata_metal_t const &automata,
+                                       constant sz_regex_arguments_metal_t &arguments,
+                                       thread sz_regex_round_metal_t const &round,
+                                       thread sz_regex_haystack_metal_t const &haystack,
+                                       thread sz_utf8_folded_image_metal_t const &image, ulong start, ulong mark,
+                                       thread sz_regex_retry_metal_t const &walk) {
+    device sz_regex_retry_metal_t *retries = (device sz_regex_retry_metal_t *)round.links_next;
+    sz_regex_retry_metal_t later = walk;
+    uint runes = 1;
+    while (sz_regex_retry_next_metal_(arguments, image, mark, later)) ++runes;
+    uint const base = atomic_fetch_add_explicit(round.counters + sz_regex_retry_paused_counter_metal_k, runes,
                                                 memory_order_relaxed);
-        if (group & sz_regex_group_metal_k) sz_regex_walked_metal_(round, continuation.link)->link = group;
+    if (base + runes > arguments.retries_capacity) {
+        for (ulong index = base; index < arguments.retries_capacity; ++index)
+            retries[index].item = sz_regex_none_metal_k, retries[index].state = 0;
+        return false;
     }
+    retries[base] = walk, later = walk;
+    for (uint index = 1; index != runes; ++index) {
+        sz_regex_retry_next_metal_(arguments, image, mark, later);
+        sz_regex_walk_folded_metal_(table, automata, arguments, haystack.text, haystack.first, haystack.length,
+                                    later.cursor, start + sz_regex_link_bytes_metal_k, later);
+        retries[base + index] = later;
+    }
+    return true;
 }
 
-/** One round of pointer doubling over the groups, as over the links, each taking the deepest match
- *  a round's hops ahead among the groups of later window ends. */
-kernel void sz_regex_groups_double_metal_kernel_(device uchar *scratch [[buffer(1)]],
-                                                 constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
-                                                 uint position [[thread_position_in_grid]],
-                                                 uint threads [[threads_per_grid]]) {
-    sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
-    bool const even = arguments.round % 2 == 0;
-    device sz_regex_result_metal_t const *source = even ? round.groups : round.groups_next;
-    device sz_regex_result_metal_t *target = even ? round.groups_next : round.groups;
-    uint const count = atomic_load_explicit(round.counters + sz_regex_groups_counter_metal_k, memory_order_relaxed);
-    for (uint group = position; group < count; group += threads)
-        target[group] = sz_regex_hops_metal_(source, source[group]);
-}
-
-/** Gives every link that paused at the end of the lookaround table's window its settled group's
- *  match, when it has one, and unlinks it, so the links double as though it never paused. */
-kernel void sz_regex_take_metal_kernel_(device uchar *scratch [[buffer(1)]],
-                                        constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
-                                        uint position [[thread_position_in_grid]], uint threads [[threads_per_grid]]) {
-    sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
-    uint const links_count = atomic_load_explicit(round.counters + sz_regex_links_counter_metal_k,
-                                                  memory_order_relaxed);
-    for (uint item = position; item < links_count; item += threads) {
-        device sz_regex_result_metal_t *link = round.links + round.links_list[item];
-        if (link->link == sz_regex_none_metal_k || !(link->link & sz_regex_group_metal_k)) continue;
-        sz_regex_result_metal_t const group = round.groups[link->link & ~sz_regex_group_metal_k];
-        link->link = sz_regex_none_metal_k;
-        if (group.pattern != sz_regex_none_metal_k) link->pattern = group.pattern, link->end = group.end;
-    }
+/** Settles candidate @p walk tried with the match it found. */
+inline void sz_regex_retry_won_metal_(thread sz_regex_round_metal_t const &round,
+                                      thread sz_regex_retry_metal_t const &walk) {
+    round.results[walk.item] = {sz_regex_none_metal_k, walk.pattern | walk.cursor << sz_regex_pattern_bits_metal_k,
+                                walk.last_end};
 }
 
 /**
  *  @brief Settles every folded candidate whose first rune found no match once the links settled,
- *      one thread per candidate in slots <tt>[retry_begin, retry_end)</tt> of the segment, as
- *      @c sz_regex_retry_folded_simt_ does.
+ *      one thread per candidate of the segment, as @c sz_regex_retry_folded_simt_ does.
  *
  *  A candidate whose unit folds to several runes walks each later rune to its end without links,
- *  and the first that matches settles it. In a haystack running past the lookaround table's window,
- *  a walk outliving a link's share of bytes parks in the links' second buffer from the candidate's
- *  slot in the tile on, one record per rune, for @ref sz_regex_retry_resume_metal_kernel_ to walk
- *  on, and a later rune's match holds only until a parked earlier one matches.
+ *  and the first that matches settles it. A walk outliving a link's share of bytes parks with the
+ *  candidate's later runes for @ref sz_regex_retry_resume_metal_kernel_ to walk on and
+ *  @ref sz_regex_retry_settle_metal_kernel_ to settle, or walks on alone without room to park.
  */
 kernel void sz_regex_retry_folded_metal_kernel_(
     device uchar *engine [[buffer(0)]], device uchar *scratch [[buffer(1)]],
     device uchar const *haystacks [[buffer(2)]], device uchar const *haystacks_offsets [[buffer(3)]],
-    constant sz_regex_arguments_metal_t &arguments [[buffer(10)]], uint position [[thread_position_in_grid]],
+    constant sz_regex_arguments_metal_t &arguments [[buffer(11)]], uint position [[thread_position_in_grid]],
     uint threads [[threads_per_grid]], threadgroup uchar *staged [[threadgroup(0)]],
     uint lane [[thread_index_in_threadgroup]], uint group_width [[threads_per_threadgroup]]) {
     sz_regex_table_metal_t const table = sz_regex_stage_metal_(engine, scratch, arguments, arguments.forward_rows,
@@ -3475,12 +3567,10 @@ kernel void sz_regex_retry_folded_metal_kernel_(
     sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
-    device sz_regex_retry_metal_t *retries = (device sz_regex_retry_metal_t *)round.links_next;
-    ulong const count = round.chunk_offsets[arguments.chunks_count];
+    if (!sz_regex_round_live_metal_(round)) return;
+    ulong const count = round.chunk_offsets[round.extent->chunks_count];
     for (ulong item = position; item < count; item += threads) {
-        ulong const offset = round.slots[item];
-        if (offset < arguments.retry_begin || offset >= arguments.retry_end) continue;
-        ulong const mark = arguments.segment_begin + offset;
+        ulong const offset = round.slots[item], mark = arguments.segment_begin + offset;
         sz_regex_haystack_metal_t const haystack = sz_regex_haystack_metal_(
             corpus, sz_regex_haystack_at_metal_(corpus, mark, round.chunk_haystacks[offset >> arguments.chunk_shift]));
         ulong const start = mark - haystack.first;
@@ -3489,38 +3579,30 @@ kernel void sz_regex_retry_folded_metal_kernel_(
             continue;
         sz_utf8_folded_image_metal_t image;
         sz_regex_unit_after_metal_(sz_regex_folded_metal_k, haystack.text, haystack.length, start, image);
-        // A unit folding to several runes spans a byte per later rune,
-        // so its records end before the next candidate's begin.
-        device sz_regex_retry_metal_t *record = retries + (offset - arguments.retry_begin);
-        ulong const handover = sz_regex_past_metal_(table, haystack.first + haystack.length)
-                                   ? start + sz_regex_link_bytes_metal_k
-                                   : sz_regex_unset_metal_k;
-        for (uint cursor = 0;;) {
-            while (cursor < image.length && !(image.rune_ends >> cursor & 1)) ++cursor;
-            if (++cursor >= image.length) break;
-            uint const kind = sz_regex_byte_kind_metal_(sz_regex_image_byte_metal_(image, cursor - 1));
-            sz_regex_retry_metal_t walk = {uint(item), arguments.forward_starts[kind], sz_regex_none_metal_k, cursor, 0,
-                                           mark};
-            if (sz_regex_walk_folded_metal_(table, automata, arguments, haystack.text, haystack.first, haystack.length,
-                                            cursor, handover, walk)) {
-                *record++ = walk;
-                continue;
-            }
+        sz_regex_retry_metal_t walk = {uint(item), 0, sz_regex_none_metal_k, 0, 0, mark};
+        while (sz_regex_retry_next_metal_(arguments, image, mark, walk)) {
+            bool const paused = sz_regex_walk_folded_metal_(table, automata, arguments, haystack.text, haystack.first,
+                                                            haystack.length, walk.cursor,
+                                                            start + sz_regex_link_bytes_metal_k, walk);
+            if (paused && sz_regex_retry_park_metal_(table, automata, arguments, round, haystack, image, start, mark,
+                                                     walk))
+                break;
+            if (paused)
+                sz_regex_walk_folded_metal_(table, automata, arguments, haystack.text, haystack.first, haystack.length,
+                                            0, sz_regex_unset_metal_k, walk);
             if (walk.pattern == sz_regex_none_metal_k) continue;
-            round.results[item] = {sz_regex_none_metal_k, walk.pattern | cursor << sz_regex_pattern_bits_metal_k,
-                                   walk.last_end};
+            sz_regex_retry_won_metal_(round, walk);
             break;
         }
     }
 }
 
-/** Walks every folded retry parked in the links' second buffer on, one SIMD group per record, as
- *  @ref sz_regex_piece_walk_metal_ walks it and @c sz_regex_retry_resume_simt_ does: each pauses at
- *  the end of the window, counted, or ends. */
+/** Walks every folded retry parked in the links' second buffer on to its end, one SIMD group per
+ *  record, as @ref sz_regex_piece_walk_metal_ walks it and @c sz_regex_retry_resume_simt_ does. */
 kernel void sz_regex_retry_resume_metal_kernel_(
     device uchar *engine [[buffer(0)]], device uchar *scratch [[buffer(1)]],
     device uchar const *haystacks [[buffer(2)]], device uchar const *haystacks_offsets [[buffer(3)]],
-    constant sz_regex_arguments_metal_t &arguments [[buffer(10)]], threadgroup uchar *staged [[threadgroup(0)]],
+    constant sz_regex_arguments_metal_t &arguments [[buffer(11)]], threadgroup uchar *staged [[threadgroup(0)]],
     uint position [[thread_index_in_threadgroup]], uint group_width [[threads_per_threadgroup]],
     uint group [[threadgroup_position_in_grid]], uint groups [[threadgroups_per_grid]],
     uint simdgroup [[simdgroup_index_in_threadgroup]], uint simdgroups [[simdgroups_per_threadgroup]],
@@ -3530,8 +3612,12 @@ kernel void sz_regex_retry_resume_metal_kernel_(
     sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     device sz_regex_retry_metal_t *retries = (device sz_regex_retry_metal_t *)round.links_next;
-    ulong const records = arguments.retry_end - arguments.retry_begin + 1;
+    device uint const *images = sz_reach_metal_<uint>(engine, arguments.engine_host, arguments.forward_images);
+    ulong const records = min(ulong(atomic_load_explicit(round.counters + sz_regex_retry_paused_counter_metal_k,
+                                                         memory_order_relaxed)),
+                              arguments.retries_capacity);
     for (ulong record = group * simdgroups + simdgroup; record < records; record += groups * simdgroups) {
         sz_regex_retry_metal_t walk = retries[record];
         if (!walk.state) continue;
@@ -3539,41 +3625,37 @@ kernel void sz_regex_retry_resume_metal_kernel_(
             corpus, sz_regex_haystack_at_metal_(corpus, walk.slot, 0));
         uint last = 0;
         ulong at = walk.slot - haystack.first, last_end = 0;
-        bool const paused = sz_regex_piece_walk_metal_(table, arguments, round.forward_images, sz_regex_folded_metal_k,
-                                                       haystack, walk.state, at, last, last_end, lane, lanes);
+        sz_regex_piece_walk_metal_(table, arguments, images, sz_regex_folded_metal_k, haystack, walk.state, at, last,
+                                   last_end, lane, lanes);
         if (lane != 0) continue;
         if (last)
             walk.pattern = sz_regex_pattern_metal_(automata, arguments, last),
             walk.last_end = haystack.first + last_end;
-        if (paused)
-            walk.slot = haystack.first + at,
-            atomic_fetch_add_explicit(round.counters + sz_regex_retry_paused_counter_metal_k, 1u, memory_order_relaxed);
-        else walk.state = 0;
-        retries[record] = walk;
+        walk.state = 0, retries[record] = walk;
     }
 }
 
-/** Settles every candidate whose retries parked, once all of them ended, one thread per candidate
- *  at its first record, as @c sz_regex_retry_settle_simt_ does: to the lowest rune that matched,
- *  ahead of any later rune's match the candidate holds. */
+/** Settles every candidate whose retries parked, one thread per candidate at its first record, as
+ *  @c sz_regex_retry_settle_simt_ does: to the lowest of its runes that matched. */
 kernel void sz_regex_retry_settle_metal_kernel_(device uchar *scratch [[buffer(1)]],
-                                                constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                                constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                                 uint position [[thread_position_in_grid]],
                                                 uint threads [[threads_per_grid]]) {
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     device sz_regex_retry_metal_t const *retries = (device sz_regex_retry_metal_t const *)round.links_next;
-    ulong const records = arguments.retry_end - arguments.retry_begin + 1;
+    ulong const records = min(ulong(atomic_load_explicit(round.counters + sz_regex_retry_paused_counter_metal_k,
+                                                         memory_order_relaxed)),
+                              arguments.retries_capacity);
     for (ulong index = position; index < records; index += threads) {
         uint const item = retries[index].item;
-        if (!retries[index].cursor || (index && retries[index - 1].cursor && retries[index - 1].item == item)) continue;
-        for (ulong record = index; record != records && retries[record].cursor && retries[record].item == item;
-             ++record) {
-            sz_regex_retry_metal_t const won = retries[record];
-            if (won.pattern == sz_regex_none_metal_k) continue;
-            round.results[item] = {sz_regex_none_metal_k, won.pattern | won.cursor << sz_regex_pattern_bits_metal_k,
-                                   won.last_end};
-            break;
-        }
+        if (item == sz_regex_none_metal_k || (index && retries[index - 1].item == item)) continue;
+        ulong record = index;
+        while (record != records && retries[record].item == item && retries[record].pattern == sz_regex_none_metal_k)
+            ++record;
+        if (record == records || retries[record].item != item) continue;
+        sz_regex_retry_metal_t const won = retries[record];
+        sz_regex_retry_won_metal_(round, won);
     }
 }
 
@@ -3589,16 +3671,17 @@ kernel void sz_regex_retry_settle_metal_kernel_(device uchar *scratch [[buffer(1
 kernel void sz_regex_chain_metal_kernel_(device uchar *scratch [[buffer(1)]],
                                          device uchar const *haystacks [[buffer(2)]],
                                          device uchar const *haystacks_offsets [[buffer(3)]],
-                                         constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                         constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                          uint position [[thread_position_in_grid]], uint threads [[threads_per_grid]]) {
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
-    uint const count = uint(round.chunk_offsets[arguments.chunks_count]);
+    if (!sz_regex_round_live_metal_(round)) return;
+    uint const count = uint(round.chunk_offsets[round.extent->chunks_count]);
     ulong const begin = arguments.segment_begin;
     ulong const cursor = round.carry->cursor;
     bool const refusing = round.carry->refusing != 0;
 
-    for (ulong chunk = position; chunk < arguments.chunks_count; chunk += threads) {
+    for (ulong chunk = position; chunk < round.extent->chunks_count; chunk += threads) {
         uint const first = uint(round.chunk_offsets[chunk]), end = uint(round.chunk_offsets[chunk + 1]);
         if (first == end) continue;
         ulong haystack_index = sz_regex_haystack_at_metal_(corpus, begin + round.slots[end - 1],
@@ -3612,7 +3695,7 @@ kernel void sz_regex_chain_metal_kernel_(device uchar *scratch [[buffer(1)]],
             sz_regex_result_metal_t const result = sz_regex_settle_metal_(round, index, mark, haystack);
             uint next = index + 1;
             if (result.pattern != sz_regex_none_metal_k) {
-                next = result.end >= arguments.segment_end
+                next = result.end >= round.extent->segment_end
                            ? count
                            : sz_regex_lower_bound_metal_(round.slots, index, count, result.end - begin);
                 if (next < count && begin + round.slots[next] == result.end) {
@@ -3656,15 +3739,16 @@ kernel void sz_regex_chain_metal_kernel_(device uchar *scratch [[buffer(1)]],
  *  next hops reach, and jumps that much further; a round after one that left nothing to follow
  *  retires at once. */
 kernel void sz_regex_double_metal_kernel_(device uchar *scratch [[buffer(1)]],
-                                          constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                          constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                           uint position [[thread_position_in_grid]],
                                           uint threads [[threads_per_grid]]) {
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
-    if (!round.flags[arguments.round]) return;
-    bool const even = arguments.round % 2 == 0;
+    if (!sz_regex_round_live_metal_(round) || arguments.step >= round.extent->rounds) return;
+    if (!round.flags[arguments.step]) return;
+    bool const even = arguments.step % 2 == 0;
     device uint const *source = even ? round.exits : round.exits_next;
     device uint *target = even ? round.exits_next : round.exits;
-    uint const count = uint(round.chunk_offsets[arguments.chunks_count]);
+    uint const count = uint(round.chunk_offsets[round.extent->chunks_count]);
     for (uint index = position; index < count; index += threads) {
         // A mark set in this round only reaches candidates on the chain anyway.
         bool const kept = round.keep[index] != 0;
@@ -3675,7 +3759,7 @@ kernel void sz_regex_double_metal_kernel_(device uchar *scratch [[buffer(1)]],
         }
         if (kept && jump != sz_regex_none_metal_k) round.keep[jump] = 1;
         target[index] = jump == sz_regex_none_metal_k ? jump : source[jump];
-        if (target[index] != sz_regex_none_metal_k) round.flags[arguments.round + 1] = 1;
+        if (target[index] != sz_regex_none_metal_k) round.flags[arguments.step + 1] = 1;
     }
 }
 
@@ -3688,17 +3772,18 @@ kernel void sz_regex_sweep_metal_kernel_(device uchar *scratch [[buffer(1)]],
                                          device sz_match_metal_t *matches [[buffer(4)]],
                                          device ulong *matches_offsets [[buffer(5)]],
                                          device ulong *counts [[buffer(6)]],
-                                         constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                         constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                          uint position [[thread_position_in_grid]], uint threads [[threads_per_grid]]) {
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     ulong const begin = arguments.segment_begin, width = arguments.chunk_width;
     bool const storing = arguments.storing != 0;
     if (position == 0 && !storing)
-        round.chunk_kept[arguments.chunks_count] = 0, round.chunk_sums[arguments.chunks_count] = 0;
+        round.chunk_kept[round.extent->chunks_count] = 0, round.chunk_sums[round.extent->chunks_count] = 0;
 
-    for (ulong chunk = position; chunk < arguments.chunks_count; chunk += threads) {
-        ulong const low = begin + chunk * width, high = min(low + width, arguments.segment_end);
+    for (ulong chunk = position; chunk < round.extent->chunks_count; chunk += threads) {
+        ulong const low = begin + chunk * width, high = min(low + width, round.extent->segment_end);
         uint const first = uint(round.chunk_offsets[chunk]), end = uint(round.chunk_offsets[chunk + 1]);
         ulong const base = storing ? round.carry->running + round.chunk_kept[chunk] : 0;
         ulong haystack_index = round.chunk_haystacks[chunk], pending = haystack_index;
@@ -3734,27 +3819,29 @@ kernel void sz_regex_sweep_metal_kernel_(device uchar *scratch [[buffer(1)]],
         for (; pending < corpus.count && sz_regex_first_slot_metal_(corpus, pending) < high; ++pending)
             sz_regex_boundary_store_metal_(arguments, matches_offsets, counts, pending, base + kept);
         // The chunk with the segment's last kept match tells the carry where its haystack resumes.
-        if (kept && round.chunk_kept[chunk] + kept == round.chunk_kept[arguments.chunks_count])
+        if (kept && round.chunk_kept[chunk] + kept == round.chunk_kept[round.extent->chunks_count])
             round.carry->last_start = last_start, round.carry->last_end = last_end;
     }
 }
 
 /** Hands the next segment its carry, on one thread: the running total of kept matches, and where
  *  the haystack straddling the two resumes, which is past its last kept match here, the last
- *  boundary of whatever the call writes, and the edges of a contains call's bitmap. */
+ *  boundary of whatever the call writes, the edges of a contains call's bitmap, and the walks the
+ *  segment refused, into the overflow word. */
 kernel void sz_regex_carry_metal_kernel_(device uchar *scratch [[buffer(1)]],
                                          device uchar const *haystacks [[buffer(2)]],
                                          device uchar const *haystacks_offsets [[buffer(3)]],
                                          device ulong *matches_offsets [[buffer(5)]],
-                                         device ulong *counts [[buffer(6)]],
-                                         constant sz_regex_arguments_metal_t &arguments [[buffer(10)]]) {
+                                         device ulong *counts [[buffer(6)]], device ulong *overflow [[buffer(10)]],
+                                         constant sz_regex_arguments_metal_t &arguments [[buffer(11)]]) {
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     device sz_regex_carry_metal_t *carry = round.carry;
-    ulong const kept = round.chunk_kept[arguments.chunks_count];
-    ulong const begin = arguments.segment_begin, end = arguments.segment_end;
+    ulong const kept = round.chunk_kept[round.extent->chunks_count];
+    ulong const begin = arguments.segment_begin, end = round.extent->segment_end;
     bool const extracting = arguments.verb == sz_regex_extracting_metal_k;
-    if (end < arguments.slots_count) {
+    if (end < round.extent->slots_count) {
         ulong const first = sz_regex_first_slot_metal_(corpus, sz_regex_haystack_at_metal_(corpus, end, 0));
         if (kept && carry->last_start >= first) carry->cursor = carry->last_end, carry->refusing = 1;
         else if (first >= begin) carry->cursor = first, carry->refusing = 0;
@@ -3764,22 +3851,23 @@ kernel void sz_regex_carry_metal_kernel_(device uchar *scratch [[buffer(1)]],
     carry->running += kept;
     sz_regex_boundary_store_metal_(arguments, matches_offsets, counts, arguments.haystacks_count, carry->running);
     if (arguments.verb == sz_regex_replacing_metal_k) {
-        carry->summed += round.chunk_sums[arguments.chunks_count];
-        matches_offsets[arguments.haystacks_count] = arguments.slots_count - arguments.haystacks_count + carry->summed;
+        carry->summed += round.chunk_sums[round.extent->chunks_count];
+        matches_offsets[arguments.haystacks_count] = round.extent->slots_count - arguments.haystacks_count + carry->summed;
     }
     if (extracting) {
-        carry->counted += round.chunk_sums[arguments.chunks_count];
-        carry->summed += round.chunk_covers[arguments.chunks_count];
+        carry->counted += round.chunk_sums[round.extent->chunks_count];
+        carry->summed += round.chunk_covers[round.extent->chunks_count];
         matches_offsets[arguments.haystacks_count] = carry->summed;
     }
     if (arguments.verb == sz_regex_containing_metal_k)
         sz_regex_contained_edges_metal_(arguments, carry, (device uchar *)counts);
+    *overflow += atomic_load_explicit(round.counters + sz_regex_refused_counter_metal_k, memory_order_relaxed);
 }
 
 /** Zeroes a contains call's bitmap, bound in the counts' place, its tail bits included, as the
  *  storing sweeps only ever set bits. */
 kernel void sz_regex_contained_clear_metal_kernel_(device uchar *contained [[buffer(6)]],
-                                                   constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                                   constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                                    uint position [[thread_position_in_grid]],
                                                    uint threads [[threads_per_grid]]) {
     ulong const bytes = sz_size_divide_round_up_metal_<ulong>(arguments.haystacks_count, 8);
@@ -3795,12 +3883,14 @@ kernel void sz_regex_contained_clear_metal_kernel_(device uchar *contained [[buf
  *  that many on its own, with @ref sz_regex_first_thread_metal_. The group walks each wider one
  *  together with @ref sz_regex_first_group_metal_, the lanes owning them in order. Its ballot is
  *  the 32 haystacks' bits, which its first lane stores as four bytes, the tail's cleared, so every
- *  byte is written once and no thread waits on another threadgroup.
+ *  byte is written once and no thread waits on another threadgroup. Every haystack is answered
+ *  without the workspace, so the overflow word is zero.
  */
 kernel void sz_regex_contains_metal_kernel_(
     device uchar *engine [[buffer(0)]], device uchar *scratch [[buffer(1)]],
     device uchar const *haystacks [[buffer(2)]], device uchar const *haystacks_offsets [[buffer(3)]],
-    device uchar *contained [[buffer(6)]], constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+    device uchar *contained [[buffer(6)]], device ulong *overflow [[buffer(10)]],
+    constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
     threadgroup uchar *staged [[threadgroup(0)]], uint position [[thread_index_in_threadgroup]],
     uint group_width [[threads_per_threadgroup]], uint group_index [[threadgroup_position_in_grid]],
     uint groups [[threadgroups_per_grid]], uint simdgroup [[simdgroup_index_in_threadgroup]],
@@ -3809,12 +3899,13 @@ kernel void sz_regex_contains_metal_kernel_(
     sz_regex_table_metal_t const table = sz_regex_stage_table_metal_(
         sz_reach_metal_<uchar>(engine, arguments.engine_host, arguments.byte_to_class),
         sz_reach_metal_<uint>(engine, arguments.engine_host, arguments.reverse_rows),
-        sz_reach_metal_<uint>(scratch, arguments.scratch_host, arguments.reverse_images), arguments.classes_count, 0,
+        sz_reach_metal_<uint>(engine, arguments.engine_host, arguments.reverse_images), arguments.classes_count, 0,
         min(arguments.reverse_cells, arguments.staged_cells), staged, position, group_width);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_group_metal_t const group = {lanes, lane};
     ulong const count = corpus.count, bytes = sz_size_divide_round_up_metal_<ulong>(count, 8);
     ulong const blocks = sz_size_divide_round_up_metal_<ulong>(count, 32);
+    if (group_index == 0 && position == 0) *overflow = 0;
 
     // Every lane of a SIMD group takes as many rounds, as its walks and ballots are collective.
     for (ulong block = ulong(group_index) * simdgroups + simdgroup; block < blocks;
@@ -3839,7 +3930,7 @@ kernel void sz_regex_contains_metal_kernel_(
 
 /** Saves the total each thread's range of the counts follows, before differences overwrite it. */
 kernel void sz_regex_counts_edges_metal_kernel_(device uchar *scratch [[buffer(1)]], device ulong *counts [[buffer(6)]],
-                                                constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                                constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                                 uint position [[thread_position_in_grid]],
                                                 uint threads [[threads_per_grid]]) {
     device ulong *edges = sz_reach_metal_<ulong>(scratch, arguments.scratch_host, arguments.results);
@@ -3851,7 +3942,7 @@ kernel void sz_regex_counts_edges_metal_kernel_(device uchar *scratch [[buffer(1
 /** Turns the running totals the sweep left in the counts into each haystack's own count, every
  *  thread over its own range right to left, so it reads each total before overwriting it. */
 kernel void sz_regex_counts_metal_kernel_(device uchar *scratch [[buffer(1)]], device ulong *counts [[buffer(6)]],
-                                          constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                          constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                           uint position [[thread_position_in_grid]],
                                           uint threads [[threads_per_grid]]) {
     device ulong const *edges = sz_reach_metal_<ulong>(scratch, arguments.scratch_host, arguments.results);
@@ -3868,14 +3959,15 @@ kernel void sz_regex_expand_metal_kernel_(
     device uchar *engine [[buffer(0)]], device uchar *scratch [[buffer(1)]],
     device uchar const *haystacks [[buffer(2)]], device uchar const *haystacks_offsets [[buffer(3)]],
     device uchar const *replacements [[buffer(7)]], device uchar const *replacements_offsets [[buffer(8)]],
-    constant sz_regex_arguments_metal_t &arguments [[buffer(10)]], uint position [[thread_position_in_grid]],
+    constant sz_regex_arguments_metal_t &arguments [[buffer(11)]], uint position [[thread_position_in_grid]],
     threadgroup uchar *staged [[threadgroup(0)]], uint lane [[thread_index_in_threadgroup]],
     uint group_width [[threads_per_threadgroup]]) {
     sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     sz_strings_tape_metal_t const templates = {replacements, replacements_offsets, arguments.replacements_layout};
-    ulong const count = round.chunk_offsets[arguments.chunks_count];
+    ulong const count = round.chunk_offsets[round.extent->chunks_count];
     if (position >= arguments.walks_count) return;
     sz_regex_pike_metal_t pike = sz_regex_pike_carve_metal_(round, arguments, position);
     for (ulong item = position; item < count; item += arguments.walks_count) {
@@ -3899,17 +3991,18 @@ kernel void sz_regex_expand_metal_kernel_(
 /** Sums the drift of every chunk's kept matches, one thread per chunk, and tells the chunks the
  *  last of them reaches into that they start covered. */
 kernel void sz_regex_drift_metal_kernel_(device uchar *scratch [[buffer(1)]],
-                                         constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                         constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                          uint position [[thread_position_in_grid]], uint threads [[threads_per_grid]]) {
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
-    if (position == 0) round.chunk_sums[arguments.chunks_count] = 0;
-    for (ulong chunk = position; chunk < arguments.chunks_count; chunk += threads) {
+    if (!sz_regex_round_live_metal_(round)) return;
+    if (position == 0) round.chunk_sums[round.extent->chunks_count] = 0;
+    for (ulong chunk = position; chunk < round.extent->chunks_count; chunk += threads) {
         ulong drift = 0, covered = 0;
         for (uint index = uint(round.chunk_offsets[chunk]); index != uint(round.chunk_offsets[chunk + 1]); ++index)
             if (round.kept[index]) drift += round.drifts[index], covered = sz_regex_linked_metal_(round, index).end;
         round.chunk_sums[chunk] = drift;
         for (ulong next = chunk + 1;
-             next < arguments.chunks_count && arguments.segment_begin + (next << arguments.chunk_shift) <= covered;
+             next < round.extent->chunks_count && arguments.segment_begin + (next << arguments.chunk_shift) <= covered;
              ++next)
             round.chunk_covers[next] = covered;
     }
@@ -3922,18 +4015,19 @@ kernel void sz_regex_rewrite_metal_kernel_(
     device uchar const *haystacks [[buffer(2)]], device uchar const *haystacks_offsets [[buffer(3)]],
     device ulong *offsets [[buffer(5)]], device uchar const *replacements [[buffer(7)]],
     device uchar const *replacements_offsets [[buffer(8)]], device uchar *target [[buffer(9)]],
-    constant sz_regex_arguments_metal_t &arguments [[buffer(10)]], uint position [[thread_position_in_grid]],
+    constant sz_regex_arguments_metal_t &arguments [[buffer(11)]], uint position [[thread_position_in_grid]],
     threadgroup uchar *staged [[threadgroup(0)]], uint lane [[thread_index_in_threadgroup]],
     uint group_width [[threads_per_threadgroup]]) {
     sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     sz_strings_tape_metal_t const templates = {replacements, replacements_offsets, arguments.replacements_layout};
     ulong const begin = arguments.segment_begin, width = arguments.chunk_width, capacity = arguments.target_capacity;
     if (position >= arguments.walks_count) return;
     sz_regex_pike_metal_t pike = sz_regex_pike_carve_metal_(round, arguments, position);
-    for (ulong chunk = position; chunk < arguments.chunks_count; chunk += arguments.walks_count) {
-        ulong const low = begin + chunk * width, high = min(low + width, arguments.segment_end);
+    for (ulong chunk = position; chunk < round.extent->chunks_count; chunk += arguments.walks_count) {
+        ulong const low = begin + chunk * width, high = min(low + width, round.extent->segment_end);
         uint index = uint(round.chunk_offsets[chunk]), end = uint(round.chunk_offsets[chunk + 1]);
         ulong drift = round.carry->summed + round.chunk_sums[chunk];
         ulong covered = max(round.carry->last_end, round.chunk_covers[chunk]);
@@ -3967,7 +4061,7 @@ kernel void sz_regex_rewrite_metal_kernel_(
 kernel void sz_regex_firsts_metal_kernel_(device uchar *engine [[buffer(0)]], device uchar *scratch [[buffer(1)]],
                                           device uchar const *haystacks [[buffer(2)]],
                                           device uchar const *haystacks_offsets [[buffer(3)]],
-                                          constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                          constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                           uint position [[thread_position_in_grid]],
                                           threadgroup uchar *staged [[threadgroup(0)]],
                                           uint lane [[thread_index_in_threadgroup]],
@@ -3975,11 +4069,12 @@ kernel void sz_regex_firsts_metal_kernel_(device uchar *engine [[buffer(0)]], de
     sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     ulong const begin = arguments.segment_begin;
-    if (position == 0) round.chunk_covers[arguments.chunks_count] = 0;
+    if (position == 0) round.chunk_covers[round.extent->chunks_count] = 0;
     if (position >= arguments.walks_count) return;
     sz_regex_pike_metal_t pike = sz_regex_pike_carve_metal_(round, arguments, position);
-    for (ulong chunk = position; chunk < arguments.chunks_count; chunk += arguments.walks_count) {
+    for (ulong chunk = position; chunk < round.extent->chunks_count; chunk += arguments.walks_count) {
         ulong ranked = round.carry->counted + round.chunk_sums[chunk], preceding = 0, rows = 0;
         ulong haystack_index = round.chunk_haystacks[chunk], ranked_haystack = sz_regex_unset_metal_k;
         sz_regex_haystack_metal_t haystack = sz_regex_haystack_metal_(corpus, haystack_index);
@@ -4014,17 +4109,18 @@ kernel void sz_regex_rows_metal_kernel_(
     device uchar *engine [[buffer(0)]], device uchar *scratch [[buffer(1)]],
     device uchar const *haystacks [[buffer(2)]], device uchar const *haystacks_offsets [[buffer(3)]],
     device sz_match_metal_t *rows [[buffer(4)]], device ulong *rows_offsets [[buffer(5)]],
-    constant sz_regex_arguments_metal_t &arguments [[buffer(10)]], uint position [[thread_position_in_grid]],
+    constant sz_regex_arguments_metal_t &arguments [[buffer(11)]], uint position [[thread_position_in_grid]],
     threadgroup uchar *staged [[threadgroup(0)]], uint lane [[thread_index_in_threadgroup]],
     uint group_width [[threads_per_threadgroup]]) {
     sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     ulong const begin = arguments.segment_begin, width = arguments.chunk_width;
     if (position >= arguments.walks_count) return;
     sz_regex_pike_metal_t pike = sz_regex_pike_carve_metal_(round, arguments, position);
-    for (ulong chunk = position; chunk < arguments.chunks_count; chunk += arguments.walks_count) {
-        ulong const low = begin + chunk * width, high = min(low + width, arguments.segment_end);
+    for (ulong chunk = position; chunk < round.extent->chunks_count; chunk += arguments.walks_count) {
+        ulong const low = begin + chunk * width, high = min(low + width, round.extent->segment_end);
         ulong const base = round.carry->summed + round.chunk_covers[chunk];
         ulong haystack_index = round.chunk_haystacks[chunk], pending = haystack_index, written = 0;
         sz_regex_haystack_metal_t haystack = sz_regex_haystack_metal_(corpus, haystack_index);
@@ -4059,7 +4155,7 @@ constant ulong sz_regex_captures_symbol_metal_k = 0x8000000000000000ul;
  *  @c captures_window walk, as @c sz_regex_captures_piece_simt_ cuts it.
  *
  *  A match walks in captures when it is longer than a chunk or runs past the first window, and its
- *  pattern has groups a call reads. Window @c w spans the slots two segments wide from the
+ *  pattern has groups a call reads. Window @c w spans the lookaround table's window from the
  *  segment's start plus @c w of them, its piece ending at the first unit boundary at or past the
  *  window's end, short of the match's end. The step at the match's end reads the lookarounds there,
  *  so only a window holding that slot takes it, the piece then being @p last.
@@ -4081,12 +4177,13 @@ inline ulong sz_regex_captures_piece_metal_(thread sz_regex_round_metal_t const 
     if (automata.patterns_groups[pattern_index + 1] == automata.patterns_groups[pattern_index] ||
         (arguments.verb == sz_regex_extracting_metal_k && pattern_index != arguments.pattern_index))
         return 0;
-    ulong const mark = arguments.segment_begin + round.slots[index], span = arguments.looks_mask + 1;
+    ulong const mark = arguments.segment_begin + round.slots[index], span = sz_regex_window_metal_(round, arguments);
+    ulong const width = sz_regex_captures_width_metal_(round, arguments);
     haystack = sz_regex_haystack_metal_(
         corpus,
         sz_regex_haystack_at_metal_(corpus, mark, round.chunk_haystacks[round.slots[index] >> arguments.chunk_shift]));
     start = mark - haystack.first, stop = result.end - haystack.first, pattern = result.pattern;
-    if (stop - start <= arguments.captures_width && result.end < arguments.segment_begin + span) return 0;
+    if (stop - start <= width && result.end < arguments.segment_begin + span) return 0;
     ulong const window_begin = arguments.segment_begin + arguments.captures_window * span;
     if (arguments.captures_window && result.end < window_begin) return 0;
     bool const folded = arguments.case_sensitivity != 0;
@@ -4095,7 +4192,7 @@ inline ulong sz_regex_captures_piece_metal_(thread sz_regex_round_metal_t const 
     end = window_begin + span - haystack.first, last = stop < end;
     if (folded && end < stop) end = sz_regex_boundary_metal_(haystack.text, haystack.length, end);
     end = min(end, stop);
-    return max(1ul, sz_size_divide_round_up_metal_<ulong>(end - begin, arguments.captures_width));
+    return max(1ul, sz_size_divide_round_up_metal_<ulong>(end - begin, width));
 }
 
 /** Writes how many captures chunks each candidate's piece takes in the current window, plus one
@@ -4106,13 +4203,14 @@ kernel void sz_regex_captures_plan_metal_kernel_(device uchar *engine [[buffer(0
                                                  device uchar *scratch [[buffer(1)]],
                                                  device uchar const *haystacks [[buffer(2)]],
                                                  device uchar const *haystacks_offsets [[buffer(3)]],
-                                                 constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                                 constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                                  uint position [[thread_position_in_grid]],
                                                  uint threads [[threads_per_grid]]) {
     sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
-    ulong const count = round.chunk_offsets[arguments.chunks_count];
+    if (!sz_regex_round_live_metal_(round)) return;
+    ulong const count = round.chunk_offsets[round.extent->chunks_count];
     device uint *dispatches = (device uint *)round.checkpoints;
     for (ulong index = position; index < count; index += threads) {
         sz_regex_haystack_metal_t haystack;
@@ -4200,12 +4298,13 @@ kernel void sz_regex_captures_chunks_metal_kernel_(device uchar *engine [[buffer
                                                    device uchar *scratch [[buffer(1)]],
                                                    device uchar const *haystacks [[buffer(2)]],
                                                    device uchar const *haystacks_offsets [[buffer(3)]],
-                                                   constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                                   constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                                    uint position [[thread_position_in_grid]],
                                                    uint threads [[threads_per_grid]]) {
     sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     sz_regex_folding_metal_t const folded = sz_regex_folding_metal_t(arguments.case_sensitivity != 0);
     ulong const entries = arguments.captures_entries, slots = arguments.pike_slots;
     ulong const words = 4 + slots + entries * (1 + slots), items = arguments.captures_chunks * entries;
@@ -4216,7 +4315,7 @@ kernel void sz_regex_captures_chunks_metal_kernel_(device uchar *engine [[buffer
         device ulong *record = records + item * words;
         record[0] = sz_regex_none_metal_k;
         // The owner is the last candidate whose first chunk is at or before this one.
-        ulong low = 0, high = round.chunk_offsets[arguments.chunks_count];
+        ulong low = 0, high = round.chunk_offsets[round.extent->chunks_count];
         while (high - low > 1) {
             ulong const middle = (low + high) / 2;
             if (uint(round.drifts[middle]) <= chunk) low = middle;
@@ -4231,7 +4330,7 @@ kernel void sz_regex_captures_chunks_metal_kernel_(device uchar *engine [[buffer
         ulong const local = chunk - uint(round.drifts[low]);
         if (local >= chunks) continue;
         device uchar const *text = haystack.text;
-        ulong const length = haystack.length, step = arguments.captures_width;
+        ulong const length = haystack.length, step = sz_regex_captures_width_metal_(round, arguments);
         ulong chunk_begin = local ? min(begin + local * step, end) : begin;
         ulong chunk_end = local + 1 == chunks ? end : min(begin + (local + 1) * step, end);
         if (folded && local) chunk_begin = sz_regex_boundary_metal_(text, length, chunk_begin);
@@ -4308,18 +4407,19 @@ kernel void sz_regex_captures_merge_metal_kernel_(device uchar *engine [[buffer(
                                                   device uchar *scratch [[buffer(1)]],
                                                   device uchar const *haystacks [[buffer(2)]],
                                                   device uchar const *haystacks_offsets [[buffer(3)]],
-                                                  constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                                  constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                                   uint position [[thread_position_in_grid]],
                                                   uint threads [[threads_per_grid]]) {
     sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     ulong const entries = arguments.captures_entries, slots = arguments.pike_slots;
     ulong const words = 4 + slots + entries * (1 + slots), stride = 6 + slots + 2 * entries * (1 + slots);
     device ulong const *records = (device ulong const *)(round.walks +
                                                          arguments.captures_chunks * entries * arguments.walk_bytes);
     device ulong *parked = (device ulong *)round.checkpoints + sz_regex_captures_dispatches_metal_k;
-    ulong const count = round.chunk_offsets[arguments.chunks_count];
+    ulong const count = round.chunk_offsets[round.extent->chunks_count];
     for (ulong index = position; index < count; index += threads) {
         sz_regex_haystack_metal_t haystack;
         ulong start, stop, begin, end;
@@ -4354,10 +4454,11 @@ kernel void sz_regex_captures_merge_metal_kernel_(device uchar *engine [[buffer(
  *  record, as @c sz_regex_ends_pike_intern_simt_ does: the first to take a slot of the table owns
  *  it, and a record joins the leader whose owner's edge and list equal its own, exactly. */
 kernel void sz_regex_ends_pike_intern_metal_kernel_(device uchar *scratch [[buffer(1)]],
-                                                    constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                                    constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                                     uint position [[thread_position_in_grid]],
                                                     uint threads [[threads_per_grid]]) {
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     sz_regex_ends_pike_metal_t const parked = sz_regex_ends_pike_metal_(round, arguments);
     ulong const count = min(
         ulong(atomic_load_explicit(round.counters + sz_regex_ends_pike_parked_counter_metal_k, memory_order_relaxed)),
@@ -4405,9 +4506,10 @@ inline bool sz_regex_ends_pike_mark_metal_(device uint *reach, uint state) {
  *  @c sz_regex_ends_pike_reach_simt_ does, so their chunks enter in those alone. */
 kernel void sz_regex_ends_pike_reach_metal_kernel_(device uchar *engine [[buffer(0)]],
                                                    device uchar *scratch [[buffer(1)]],
-                                                   constant sz_regex_arguments_metal_t &arguments [[buffer(10)]]) {
+                                                   constant sz_regex_arguments_metal_t &arguments [[buffer(11)]]) {
     sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     sz_regex_ends_pike_metal_t const parked = sz_regex_ends_pike_metal_(round, arguments);
     uint const states_count = arguments.nfa_states_count;
     for (uint word = 0; word != (states_count + 31) / 32; ++word) parked.reach[word] = 0;
@@ -4444,25 +4546,27 @@ kernel void sz_regex_ends_pike_chunks_metal_kernel_(device uchar *engine [[buffe
                                                     device uchar *scratch [[buffer(1)]],
                                                     device uchar const *haystacks [[buffer(2)]],
                                                     device uchar const *haystacks_offsets [[buffer(3)]],
-                                                    constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                                    constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                                     uint position [[thread_position_in_grid]],
                                                     uint threads [[threads_per_grid]]) {
     sz_regex_automata_metal_t const automata = sz_regex_automata_metal_(engine, arguments);
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     sz_regex_ends_pike_metal_t const parked = sz_regex_ends_pike_metal_(round, arguments);
     sz_regex_folding_metal_t const folded = sz_regex_folding_metal_t(arguments.case_sensitivity != 0);
     ulong const entries = arguments.captures_entries, words = 4 + entries, items = arguments.captures_chunks * entries;
-    ulong const span = arguments.looks_mask + 1, origin = arguments.segment_begin + arguments.captures_window * span;
+    ulong const span = sz_regex_ends_pike_window_metal_(round, arguments), width = span / arguments.captures_chunks;
+    ulong const origin = arguments.segment_begin + arguments.captures_window * span;
     device ulong *records = (device ulong *)(round.walks + items * arguments.walk_bytes);
     if (!parked.header[0]) return;
     sz_regex_pike_metal_t pike = sz_regex_pike_carve_metal_(round, arguments, position);
     for (ulong item = position; item < items; item += threads) {
-        ulong const chunk = item / entries, begin_slot = origin + chunk * arguments.captures_width;
-        ulong const end_slot = min(begin_slot + arguments.captures_width, origin + span);
+        ulong const chunk = item / entries, begin_slot = origin + chunk * width;
+        ulong const end_slot = min(begin_slot + width, origin + span);
         device ulong *record = records + item * words;
         record[0] = sz_regex_none_metal_k;
-        if (begin_slot >= arguments.slots_count) continue;
+        if (begin_slot >= round.extent->slots_count) continue;
         sz_regex_haystack_metal_t const haystack = sz_regex_haystack_metal_(
             corpus, sz_regex_haystack_at_metal_(corpus, begin_slot, 0));
         ulong const length = haystack.length;
@@ -4485,14 +4589,16 @@ kernel void sz_regex_ends_pike_chunks_metal_kernel_(device uchar *engine [[buffe
 kernel void sz_regex_ends_pike_compose_metal_kernel_(device uchar *scratch [[buffer(1)]],
                                                      device uchar const *haystacks [[buffer(2)]],
                                                      device uchar const *haystacks_offsets [[buffer(3)]],
-                                                     constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                                     constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                                      uint position [[thread_position_in_grid]],
                                                      uint threads [[threads_per_grid]]) {
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     sz_regex_ends_pike_metal_t const parked = sz_regex_ends_pike_metal_(round, arguments);
     ulong const entries = arguments.captures_entries, words = 4 + entries, items = arguments.captures_chunks * entries;
-    ulong const span = arguments.looks_mask + 1, origin = arguments.segment_begin + arguments.captures_window * span;
+    ulong const span = sz_regex_ends_pike_window_metal_(round, arguments), width = span / arguments.captures_chunks;
+    ulong const origin = arguments.segment_begin + arguments.captures_window * span;
     device ulong const *records = (device ulong const *)(round.walks + items * arguments.walk_bytes);
     for (ulong slot = position; slot < arguments.ends_pike_leaders; slot += threads) {
         if (!atomic_load_explicit(parked.owners + slot, memory_order_relaxed)) continue;
@@ -4500,9 +4606,9 @@ kernel void sz_regex_ends_pike_compose_metal_kernel_(device uchar *scratch [[buf
         if (leader[1]) continue;
         sz_regex_haystack_metal_t const haystack = sz_regex_haystack_metal_(
             corpus, sz_regex_haystack_at_metal_(corpus, leader[0], 0));
-        ulong chunk = arguments.captures_window ? 0 : (leader[0] - origin) / arguments.captures_width;
+        ulong chunk = arguments.captures_window ? 0 : (leader[0] - origin) / width;
         for (; chunk < arguments.captures_chunks && !leader[1]; ++chunk) {
-            ulong const end_slot = min(origin + (chunk + 1) * arguments.captures_width, origin + span);
+            ulong const end_slot = min(origin + (chunk + 1) * width, origin + span);
             sz_regex_captures_compose_metal_(records + chunk * entries * words, entries, 0, leader);
             if (!leader[3] || haystack.first + haystack.length < end_slot) leader[1] = 1;
         }
@@ -4518,11 +4624,12 @@ kernel void sz_regex_ends_pike_compose_metal_kernel_(device uchar *scratch [[buf
 kernel void sz_regex_ends_pike_settle_metal_kernel_(device uchar *scratch [[buffer(1)]],
                                                     device uchar const *haystacks [[buffer(2)]],
                                                     device uchar const *haystacks_offsets [[buffer(3)]],
-                                                    constant sz_regex_arguments_metal_t &arguments [[buffer(10)]],
+                                                    constant sz_regex_arguments_metal_t &arguments [[buffer(11)]],
                                                     uint position [[thread_position_in_grid]],
                                                     uint threads [[threads_per_grid]]) {
     sz_regex_corpus_metal_t const corpus = sz_regex_corpus_metal_(haystacks, haystacks_offsets, arguments);
     sz_regex_round_metal_t const round = sz_regex_round_metal_(scratch, arguments);
+    if (!sz_regex_round_live_metal_(round)) return;
     sz_regex_ends_pike_metal_t const parked = sz_regex_ends_pike_metal_(round, arguments);
     for (ulong index = position; index < parked.header[0]; index += threads) {
         device ulong const *record = parked.records + index * parked.record_words;

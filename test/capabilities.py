@@ -396,10 +396,17 @@ def test_gpu_engine_reads_gpu_tapes(cudart: ctypes.CDLL):
         engine.distances(sz.Strings(texts), distances)
 
 
+def regex_scratch(engine: sz.RegexEngine, texts: list, gpu) -> dict:
+    """The `workspace=` and `overflow=` a GPU regex call over `texts` takes, as `sz.copy` buffers."""
+    workspace_bytes = engine.workspace_bytes(len(texts), sum(len(text) for text in texts))
+    overflow = memoryview(sz.copy(bytearray(8), gpu)).cast("Q")
+    return {"workspace": sz.copy(bytearray(workspace_bytes), gpu), "overflow": overflow}
+
+
 @pytest.mark.parametrize("vendor", enabled_gpus)
 def test_gpu_engines_mark_and_rewrite_on_a_stream(vendor: str):
     """GPU engines queue `contains` and regex `replace` on a stream of their own, into `sz.copy` buffers,
-    and agree with the CPU engines once it is synchronized."""
+    and agree with the CPU engines once it is synchronized; a GPU regex call takes its workspace."""
     gpu, stream = enabled_gpus[vendor], getattr(sz, f"stream_init_{vendor}")(0)
     texts, documents = ["bob@host", "nobody", "ann@desk"], ['{"name": "bob"}', '{"id": 1}', "[]"]
     for engine_type, needles, haystacks in (
@@ -410,14 +417,19 @@ def test_gpu_engines_mark_and_rewrite_on_a_stream(vendor: str):
         expected, marked = bytearray(1), sz.copy(bytearray(1), gpu)
         engine_type(sz.Strings(needles)).contains(sz.Strings(haystacks), expected)
         engine = engine_type(sz.Strings(needles), capabilities=gpu, stream=stream)
-        engine.contains(sz.Strings(haystacks).copy(gpu, stream), marked, stream=stream)
+        scratch = regex_scratch(engine, haystacks, gpu) if engine_type is sz.RegexEngine else {}
+        engine.contains(sz.Strings(haystacks).copy(gpu, stream), marked, stream=stream, **scratch)
         sz.synchronize(gpu, stream)
         assert bytes(marked) == bytes(expected) == bytes([0b101 if haystacks is texts else 0b001])
 
     regex = sz.RegexEngine(sz.Strings(["(\\w+)@(\\w+)"]), capabilities=gpu, stream=stream)
     target, offsets = sz.copy(bytearray(32), gpu), memoryview(sz.copy(bytearray(4 * 8), gpu)).cast("Q")
     haystacks, replacements = sz.Strings(texts).copy(gpu, stream), sz.Strings(["$2/$1"]).copy(gpu, stream)
-    regex.replace(haystacks, replacements, target, offsets, stream=stream)
+    with pytest.raises(TypeError, match="workspace_bytes"):
+        regex.replace(haystacks, replacements, target, offsets, stream=stream)
+    scratch = regex_scratch(regex, texts, gpu)
+    regex.replace(haystacks, replacements, target, offsets, stream=stream, **scratch)
     sz.synchronize(gpu, stream)
     assert bytes(target)[: offsets[3]] == b"host/bobnobodydesk/ann"
+    assert scratch["overflow"][0] == 0
     getattr(sz, f"stream_free_{vendor}")(stream)

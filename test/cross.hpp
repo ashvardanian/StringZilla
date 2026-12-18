@@ -5089,11 +5089,30 @@ inline void check_substrings_equivalence_(split_mix_generator_t &generator, subs
 
 #pragma region Regex
 
-/** A tier's engine builder and the verbs it answers, so each compiled tier meets the serial one. */
+/** A tier's engine builder, workspace sizer and the verbs it answers, so each compiled tier meets
+ *  the serial one. */
 struct regex_tier_t {
     sz_kernel_regex_engine_init_t init;
+    sz_kernel_regex_workspace_t workspace;
     sz_kernel_regex_counts_t counts;
     sz_kernel_regex_find_t find;
+};
+
+/** The workspace @p sizing reports for the haystacks of @p views, and the overflow word every verb
+ *  writes, which a CPU tier always clears. */
+struct regex_workspace_t {
+    std::vector<sz_byte_t> block;
+    sz_size_t overflow = STRINGZILLA_SIZE_MAX;
+
+    regex_workspace_t(sz_kernel_regex_workspace_t sizing, sz_regex_engine_t const *engine,
+                      std::vector<sz_string_view_t> const &views) {
+        sz_size_t haystacks_bytes = 0, bytes = 0;
+        for (sz_string_view_t const &view : views) haystacks_bytes += view.length;
+        expect_equal(sizing(engine, views.size(), haystacks_bytes, &bytes, nullptr), sz_success_k);
+        block.resize(bytes);
+    }
+    void *data() noexcept { return block.data(); }
+    sz_size_t bytes() const noexcept { return block.size(); }
 };
 
 /** A tier's rewriting verbs, which the checks that take them skip when null. */
@@ -5103,7 +5122,8 @@ struct regex_rewriting_t {
 };
 
 /** The serial tier and its rewriting verbs, which every other tier is held to. */
-inline regex_tier_t const regex_serial_ {sz_regex_engine_init_serial, sz_regex_counts_serial, sz_regex_find_serial};
+inline regex_tier_t const regex_serial_ {sz_regex_engine_init_serial, sz_regex_workspace_serial, sz_regex_counts_serial,
+                                         sz_regex_find_serial};
 inline regex_rewriting_t const regex_serial_rewriting_ {sz_regex_replace_serial, sz_regex_extract_serial};
 
 /** A pattern no haystack matches whose start-finding automaton outgrows any budget, tracking every
@@ -5122,7 +5142,7 @@ inline sz_status_t regex_compile_(sz_kernel_regex_engine_init_t init, std::vecto
     patterns.insert(patterns.begin(), forcing.begin(), forcing.end());
     std::vector<sz_string_view_t> views;
     sz_strings_view_t const strings = strings_over_(patterns, views);
-    return init(engine, &strings, sensitivity, nullptr, allocator, nullptr);
+    return init(engine, &strings, sensitivity, nullptr, 0, allocator, nullptr);
 }
 
 /** Every match @p tier finds, sized by one call and written by a second,
@@ -5131,15 +5151,23 @@ inline std::vector<substrings_case_t> regex_matches_(regex_tier_t const &tier, s
                                                      std::vector<std::string> const &haystacks) {
     std::vector<sz_string_view_t> views;
     sz_strings_view_t const strings = strings_over_(haystacks, views);
+    regex_workspace_t workspace(tier.workspace, engine, views);
     std::vector<sz_size_t> offsets(haystacks.size() + 1, STRINGZILLA_SIZE_MAX);
-    expect_equal(tier.find(engine, &strings, nullptr, 0, offsets.data(), nullptr), sz_success_k);
+    expect_equal(tier.find(engine, &strings, nullptr, 0, offsets.data(), &workspace.overflow, workspace.data(),
+                           workspace.bytes(), nullptr),
+                 sz_success_k);
+    expect_equal(workspace.overflow, 0);
     std::vector<sz_match_t> matches(offsets.back());
-    expect_equal(tier.find(engine, &strings, matches.data(), matches.size(), offsets.data(), nullptr), sz_success_k);
+    expect_equal(tier.find(engine, &strings, matches.data(), matches.size(), offsets.data(), &workspace.overflow,
+                           workspace.data(), workspace.bytes(), nullptr),
+                 sz_success_k);
     expect_equal(offsets.back(), matches.size());
 
     // A stride of two must leave every other entry alone.
     std::vector<sz_size_t> counts(haystacks.size() * 2, STRINGZILLA_SIZE_MAX);
-    expect_equal(tier.counts(engine, &strings, counts.data(), 2 * sizeof(sz_size_t), nullptr), sz_success_k);
+    expect_equal(tier.counts(engine, &strings, counts.data(), 2 * sizeof(sz_size_t), &workspace.overflow,
+                             workspace.data(), workspace.bytes(), nullptr),
+                 sz_success_k);
     for (std::size_t index = 0; index != haystacks.size(); ++index) {
         expect_equal(counts[index * 2], offsets[index + 1] - offsets[index]);
         expect_equal(counts[index * 2 + 1], STRINGZILLA_SIZE_MAX);
@@ -5160,23 +5188,27 @@ inline std::vector<substrings_case_t> regex_unforced_(std::vector<substrings_cas
 
 /** Every haystack @p replace rewrites, sized by one call and written by a second; a target one byte
  *  short must still report the true offsets. */
-inline std::vector<std::string> regex_replaced_(sz_kernel_regex_replace_t replace, sz_regex_engine_t *engine,
-                                                std::vector<std::string> const &haystacks,
+inline std::vector<std::string> regex_replaced_(sz_kernel_regex_workspace_t sizing, sz_kernel_regex_replace_t replace,
+                                                sz_regex_engine_t *engine, std::vector<std::string> const &haystacks,
                                                 std::vector<std::string> const &replacements) {
     std::vector<sz_string_view_t> haystack_views, replacement_views;
     sz_strings_view_t const haystack_strings = strings_over_(haystacks, haystack_views);
     sz_strings_view_t const replacement_strings = strings_over_(replacements, replacement_views);
+    regex_workspace_t workspace(sizing, engine, haystack_views);
     std::vector<sz_size_t> offsets(haystacks.size() + 1, STRINGZILLA_SIZE_MAX), short_offsets = offsets;
-    expect_equal(replace(engine, &haystack_strings, &replacement_strings, nullptr, 0, offsets.data(), nullptr),
+    expect_equal(replace(engine, &haystack_strings, &replacement_strings, nullptr, 0, offsets.data(),
+                         &workspace.overflow, workspace.data(), workspace.bytes(), nullptr),
                  sz_success_k);
     sz_size_t const total = offsets.back();
     std::string target(total + 1, '\0');
     expect_equal(replace(engine, &haystack_strings, &replacement_strings, &target[0], total ? total - 1 : 0,
-                         short_offsets.data(), nullptr),
+                         short_offsets.data(), &workspace.overflow, workspace.data(), workspace.bytes(), nullptr),
                  sz_success_k);
     expect_equal(short_offsets, offsets);
-    expect_equal(replace(engine, &haystack_strings, &replacement_strings, &target[0], total, offsets.data(), nullptr),
+    expect_equal(replace(engine, &haystack_strings, &replacement_strings, &target[0], total, offsets.data(),
+                         &workspace.overflow, workspace.data(), workspace.bytes(), nullptr),
                  sz_success_k);
+    expect_equal(workspace.overflow, 0);
     std::vector<std::string> rewritten(haystacks.size());
     for (std::size_t index = 0; index != haystacks.size(); ++index)
         rewritten[index] = target.substr(offsets[index], offsets[index + 1] - offsets[index]);
@@ -5198,7 +5230,7 @@ inline void check_regex_known_(regex_tier_t const &tier, regex_known_t const &kn
     std::vector<sz_string_view_t> views;
     sz_strings_view_t const patterns = strings_over_(known.patterns, views);
     sz_regex_engine_t engine;
-    expect_equal(tier.init(&engine, &patterns, sensitivity, nullptr, &heap.allocator, nullptr), sz_success_k);
+    expect_equal(tier.init(&engine, &patterns, sensitivity, nullptr, 0, &heap.allocator, nullptr), sz_success_k);
     expect_equal(regex_matches_(tier, &engine, known.haystacks), known.expected);
     sz_regex_engine_free(&engine, nullptr);
     expect_equal(
@@ -5225,33 +5257,41 @@ inline void check_regex_replace_(regex_tier_t const &tier, sz_kernel_regex_repla
     std::vector<sz_string_view_t> views;
     sz_strings_view_t const strings = strings_over_(patterns, views);
     sz_regex_engine_t engine;
-    expect_equal(tier.init(&engine, &strings, sensitivity, nullptr, &heap.allocator, nullptr), sz_success_k);
-    expect_equal(regex_replaced_(replace, &engine, haystacks, replacements), expected);
+    expect_equal(tier.init(&engine, &strings, sensitivity, nullptr, 0, &heap.allocator, nullptr), sz_success_k);
+    expect_equal(regex_replaced_(tier.workspace, replace, &engine, haystacks, replacements), expected);
     sz_regex_engine_free(&engine, nullptr);
     std::vector<std::string> const forcing = {regex_past_reverse_budget_k, regex_past_forward_budget_k};
     expect_equal(regex_compile_(tier.init, forcing, patterns, sensitivity, &heap.allocator, &engine), sz_success_k);
     std::vector<std::string> forced_replacements = replacements;
     forced_replacements.insert(forced_replacements.begin(), forcing.size(), std::string());
-    expect_equal(regex_replaced_(replace, &engine, haystacks, forced_replacements), expected);
+    expect_equal(regex_replaced_(tier.workspace, replace, &engine, haystacks, forced_replacements), expected);
     sz_regex_engine_free(&engine, nullptr);
     expect_equal(heap.live_allocations, 0);
 }
 
 /** Every row @p extract locates for @p pattern, sized by one call and written by a second; a
  *  capacity one row short must still report the true offsets and write nothing past it. */
-inline std::vector<substrings_case_t> regex_extracted_(sz_kernel_regex_extract_t extract, sz_regex_engine_t *engine,
+inline std::vector<substrings_case_t> regex_extracted_(sz_kernel_regex_workspace_t sizing,
+                                                       sz_kernel_regex_extract_t extract, sz_regex_engine_t *engine,
                                                        std::size_t pattern, std::vector<std::string> const &haystacks) {
     std::vector<sz_string_view_t> views;
     sz_strings_view_t const strings = strings_over_(haystacks, views);
+    regex_workspace_t workspace(sizing, engine, views);
     std::vector<sz_size_t> offsets(haystacks.size() + 1, STRINGZILLA_SIZE_MAX), short_offsets = offsets;
-    expect_equal(extract(engine, &strings, pattern, nullptr, 0, offsets.data(), nullptr), sz_success_k);
+    expect_equal(extract(engine, &strings, pattern, nullptr, 0, offsets.data(), &workspace.overflow, workspace.data(),
+                         workspace.bytes(), nullptr),
+                 sz_success_k);
     sz_size_t const total = offsets.back(), short_capacity = total ? total - 1 : 0;
     std::vector<sz_match_t> rows(total + 1);
     rows[short_capacity].haystack_index = 12345;
-    expect_equal(extract(engine, &strings, pattern, rows.data(), short_capacity, short_offsets.data(), nullptr),
+    expect_equal(extract(engine, &strings, pattern, rows.data(), short_capacity, short_offsets.data(),
+                         &workspace.overflow, workspace.data(), workspace.bytes(), nullptr),
                  sz_success_k);
     expect_true(short_offsets == offsets && rows[short_capacity].haystack_index == 12345);
-    expect_equal(extract(engine, &strings, pattern, rows.data(), total, offsets.data(), nullptr), sz_success_k);
+    expect_equal(extract(engine, &strings, pattern, rows.data(), total, offsets.data(), &workspace.overflow,
+                         workspace.data(), workspace.bytes(), nullptr),
+                 sz_success_k);
+    expect_equal(workspace.overflow, 0);
     expect_equal(offsets, short_offsets);
     std::vector<substrings_case_t> found(total);
     for (std::size_t index = 0; index != total; ++index) {
@@ -5273,13 +5313,13 @@ inline void check_regex_extract_(regex_tier_t const &tier, sz_kernel_regex_extra
     std::vector<sz_string_view_t> views;
     sz_strings_view_t const strings = strings_over_(patterns, views);
     sz_regex_engine_t engine;
-    expect_equal(tier.init(&engine, &strings, sensitivity, nullptr, &heap.allocator, nullptr), sz_success_k);
-    expect_equal(regex_extracted_(extract, &engine, pattern, haystacks), expected);
+    expect_equal(tier.init(&engine, &strings, sensitivity, nullptr, 0, &heap.allocator, nullptr), sz_success_k);
+    expect_equal(regex_extracted_(tier.workspace, extract, &engine, pattern, haystacks), expected);
     sz_regex_engine_free(&engine, nullptr);
     expect_equal(regex_compile_(tier.init, {regex_past_reverse_budget_k, regex_past_forward_budget_k}, patterns,
                                 sensitivity, &heap.allocator, &engine),
                  sz_success_k);
-    expect_equal(regex_extracted_(extract, &engine, pattern + 2, haystacks), expected);
+    expect_equal(regex_extracted_(tier.workspace, extract, &engine, pattern + 2, haystacks), expected);
     sz_regex_engine_free(&engine, nullptr);
     expect_equal(heap.live_allocations, 0);
 }
@@ -5294,7 +5334,7 @@ inline void check_regex_against_serial_(regex_tier_t const &tier, regex_rewritin
     std::vector<sz_string_view_t> views;
     sz_strings_view_t const strings = strings_over_(patterns, views);
     sz_regex_engine_t engine, reference;
-    expect_equal(tier.init(&engine, &strings, sensitivity, nullptr, &heap.allocator, nullptr), sz_success_k);
+    expect_equal(tier.init(&engine, &strings, sensitivity, nullptr, 0, &heap.allocator, nullptr), sz_success_k);
     expect_equal(regex_compile_(regex_serial_.init, forcing, patterns, sensitivity, &heap.allocator, &reference),
                  sz_success_k);
     expect_equal(regex_matches_(tier, &engine, haystacks),
@@ -5302,12 +5342,14 @@ inline void check_regex_against_serial_(regex_tier_t const &tier, regex_rewritin
     if (rewriting.replace) {
         std::vector<std::string> const replacements(patterns.size(), "<$1|$0>");
         std::vector<std::string> const reference_replacements(forcing.size() + patterns.size(), "<$1|$0>");
-        expect_equal(regex_replaced_(rewriting.replace, &engine, haystacks, replacements),
-                     regex_replaced_(regex_serial_rewriting_.replace, &reference, haystacks, reference_replacements));
+        expect_equal(regex_replaced_(tier.workspace, rewriting.replace, &engine, haystacks, replacements),
+                     regex_replaced_(regex_serial_.workspace, regex_serial_rewriting_.replace, &reference, haystacks,
+                                     reference_replacements));
     }
     if (rewriting.extract)
-        expect_equal(regex_extracted_(rewriting.extract, &engine, 0, haystacks),
-                     regex_extracted_(regex_serial_rewriting_.extract, &reference, forcing.size(), haystacks));
+        expect_equal(regex_extracted_(tier.workspace, rewriting.extract, &engine, 0, haystacks),
+                     regex_extracted_(regex_serial_.workspace, regex_serial_rewriting_.extract, &reference,
+                                      forcing.size(), haystacks));
     sz_regex_engine_free(&engine, nullptr);
     sz_regex_engine_free(&reference, nullptr);
     expect_equal(heap.live_allocations, 0);
@@ -5440,7 +5482,7 @@ inline void check_regex_unit_(regex_tier_t const &tier, regex_rewriting_t const 
         std::vector<sz_string_view_t> views;
         sz_strings_view_t const patterns = strings_over_(exploding, views);
         sz_regex_engine_t engine;
-        expect_equal(tier.init(&engine, &patterns, sz_cased_k, nullptr, &heap.allocator, nullptr), sz_success_k);
+        expect_equal(tier.init(&engine, &patterns, sz_cased_k, nullptr, 0, &heap.allocator, nullptr), sz_success_k);
         expect_equal(engine.forward_rows, nullptr);
         expect_equal(regex_matches_(tier, &engine, {"abc abc ab\na", "b c a", "    a\n", "xyz"}),
                      cases_t({{0, 0, 0, 12}, {1, 0, 0, 5}, {2, 0, 0, 5}}));
@@ -5598,7 +5640,7 @@ inline void check_regex_unit_(regex_tier_t const &tier, regex_rewriting_t const 
             sz_strings_view_t const patterns = strings_over_(refusal.patterns, views);
             sz_regex_engine_t engine;
             sz_size_t malformed = STRINGZILLA_SIZE_MAX;
-            expect_equal(tier.init(&engine, &patterns, sz_cased_k, &malformed, &heap.allocator, nullptr),
+            expect_equal(tier.init(&engine, &patterns, sz_cased_k, &malformed, 0, &heap.allocator, nullptr),
                          sz_invalid_syntax_k);
             expect_equal(malformed, refusal.index);
         }
@@ -5607,7 +5649,7 @@ inline void check_regex_unit_(regex_tier_t const &tier, regex_rewriting_t const 
         std::vector<sz_string_view_t> views;
         sz_strings_view_t const patterns = strings_over_(cased_scope, views);
         sz_regex_engine_t engine;
-        expect_equal(tier.init(&engine, &patterns, uncased, nullptr, &heap.allocator, nullptr), sz_invalid_syntax_k);
+        expect_equal(tier.init(&engine, &patterns, uncased, nullptr, 0, &heap.allocator, nullptr), sz_invalid_syntax_k);
         expect_equal(heap.live_allocations, 0);
     }
 
@@ -5620,8 +5662,10 @@ inline void check_regex_unit_(regex_tier_t const &tier, regex_rewriting_t const 
         sz_strings_view_t const pattern_strings = strings_over_(patterns, pattern_views);
         sz_strings_view_t const haystack_strings = strings_over_(haystacks, haystack_views);
         sz_regex_engine_t engine;
-        expect_equal(tier.init(&engine, &pattern_strings, sz_cased_k, nullptr, &heap.allocator, nullptr), sz_success_k);
+        expect_equal(tier.init(&engine, &pattern_strings, sz_cased_k, nullptr, 0, &heap.allocator, nullptr),
+                     sz_success_k);
         std::vector<substrings_case_t> const all = regex_matches_(tier, &engine, haystacks);
+        regex_workspace_t workspace(tier.workspace, &engine, haystack_views);
         expect_equal(all.size(), 82);
         for (std::size_t capacity : {std::size_t(0), std::size_t(1), std::size_t(3), std::size_t(16), std::size_t(63),
                                      std::size_t(65), all.size() + 64}) {
@@ -5629,7 +5673,7 @@ inline void check_regex_unit_(regex_tier_t const &tier, regex_rewriting_t const 
             for (sz_match_t &match : output) match.haystack_index = 12345;
             std::vector<sz_size_t> offsets(haystacks.size() + 1, 777);
             expect_equal(tier.find(&engine, &haystack_strings, capacity ? output.data() : nullptr, capacity,
-                                   offsets.data(), nullptr),
+                                   offsets.data(), &workspace.overflow, workspace.data(), workspace.bytes(), nullptr),
                          sz_success_k);
             expect_equal(offsets, std::vector<sz_size_t>({0, 50, 50, 51, 82}));
             for (std::size_t index = 0; index != min_of(capacity, all.size()); ++index)
@@ -5688,12 +5732,37 @@ inline void check_regex_unit_(regex_tier_t const &tier, regex_rewriting_t const 
         sz_strings_view_t const pattern_strings = strings_over_(patterns, pattern_views);
         sz_strings_view_t const haystack_strings = strings_over_(haystacks, haystack_views);
         sz_regex_engine_t engine;
-        expect_equal(tier.init(&engine, &pattern_strings, sz_cased_k, nullptr, &heap.allocator, nullptr), sz_success_k);
+        expect_equal(tier.init(&engine, &pattern_strings, sz_cased_k, nullptr, 0, &heap.allocator, nullptr),
+                     sz_success_k);
+        regex_workspace_t workspace(tier.workspace, &engine, haystack_views);
         sz_size_t count = 0;
-        expect_equal(tier.counts(&engine, &haystack_strings, &count, sizeof(count), &count),
+        expect_equal(tier.counts(&engine, &haystack_strings, &count, sizeof(count), &workspace.overflow,
+                                 workspace.data(), workspace.bytes(), &count),
                      sz_device_memory_mismatch_k);
-        expect_equal(regex_serial_.counts(&engine, &haystack_strings, &count, sizeof(count), nullptr),
+        expect_equal(regex_serial_.counts(&engine, &haystack_strings, &count, sizeof(count), &workspace.overflow,
+                                          workspace.data(), workspace.bytes(), nullptr),
                      engine.capability == sz_cap_serial_k ? sz_success_k : sz_device_code_mismatch_k);
+
+        // A workspace of the reported size passes; one a byte short of what the longest haystack
+        // needs, null or misaligned, and a null overflow word are refused before counting.
+        count = 777;
+        for (std::size_t const shift : {0, 1}) {
+            std::vector<sz_byte_t> padded(workspace.bytes() + sizeof(sz_size_t));
+            expect_equal(tier.counts(&engine, &haystack_strings, &count, sizeof(count), &workspace.overflow,
+                                     padded.data() + shift, workspace.bytes() - 1 + shift, nullptr),
+                         sz_unexpected_dimensions_k);
+        }
+        expect_equal(tier.counts(&engine, &haystack_strings, &count, sizeof(count), &workspace.overflow, nullptr,
+                                 workspace.bytes(), nullptr),
+                     sz_unexpected_dimensions_k);
+        expect_equal(tier.counts(&engine, &haystack_strings, &count, sizeof(count), nullptr, workspace.data(),
+                                 workspace.bytes(), nullptr),
+                     sz_unexpected_dimensions_k);
+        expect_equal(count, 777);
+        expect_equal(tier.counts(&engine, &haystack_strings, &count, sizeof(count), &workspace.overflow,
+                                 workspace.data(), workspace.bytes(), nullptr),
+                     sz_success_k);
+        expect_true(count == 2 && workspace.overflow == 0);
         sz_regex_engine_free(&engine, nullptr);
         expect_equal(heap.live_allocations, 0);
     }
@@ -5863,12 +5932,12 @@ inline void check_subdocuments_values_(subdocuments_tier_t const &tier, std::str
                                        std::vector<std::string> const &paths, std::vector<std::string> const &expected,
                                        sz_subdocuments_format_t format = sz_subdocuments_json_k) {
     handle_checked_heap_t heap;
-    sz_subdocuments_engine_t engine;
+    sz_subdocuments_engine_t engine {};
     sz_size_t malformed_index = 0;
     sz_status_t const status = subdocuments_compile_(tier, &engine, paths, format, &malformed_index, &heap.allocator);
     // A header-only build links no regex dispatch, so `match()` and `search()` need the library.
     if (STRINGZILLA_HEADER_ONLY && status == sz_missing_library_k) return;
-    expect_equal(status, sz_success_k);
+    if (!expect_equal(status, sz_success_k)) return;
     subdocuments_found_t const found = subdocuments_find_(tier, &engine, {document});
     expect_equal(found.status, sz_success_k);
     std::vector<std::string> values;
