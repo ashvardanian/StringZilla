@@ -709,6 +709,66 @@ int sz_py_export_contiguous_buffer(PyObject *object, char const *name, int reque
     return 0;
 }
 
+sz_size_t sz_py_workspace_span(sz_size_t bytes) {
+    if (!bytes) return 0;
+    return bytes > STRINGZILLA_SIZE_MAX - (sizeof(sz_size_t) - 1) ? STRINGZILLA_SIZE_MAX
+                                                                  : bytes + sizeof(sz_size_t) - 1;
+}
+
+int sz_py_workspace_open(sz_py_workspace_t *workspace, PyObject *object, sz_capability_t capability) {
+    workspace->view.obj = NULL, workspace->data = workspace->allocated = NULL;
+    workspace->bytes = workspace->allocated_bytes = 0;
+    if (!object || object == Py_None) return 1;
+    // A GPU reaches only the unified memory `copy` made with its own vendor's allocator
+    if (capability > sz_cap_cpus_k) {
+        sz_allocator_t reaching;
+        UnifiedBuffer const *unified = PyObject_TypeCheck(object, UnifiedBufferType) ? (UnifiedBuffer const *)object
+                                                                                     : NULL;
+        if (!unified || sz_allocator_init_unified_best(&reaching, capability) != sz_success_k ||
+            unified->allocator.allocate != reaching.allocate) {
+            PyErr_SetString(PyExc_ValueError, "workspace on a GPU must be a UnifiedBuffer its device reaches");
+            return 0;
+        }
+    }
+    if (PyObject_GetBuffer(object, &workspace->view, PyBUF_WRITABLE | PyBUF_C_CONTIGUOUS) != 0) {
+        workspace->view.obj = NULL;
+        PyErr_Clear();
+        PyErr_SetString(PyExc_ValueError, "workspace must be a writable contiguous buffer");
+        return 0;
+    }
+    workspace->data = workspace->view.buf, workspace->bytes = (sz_size_t)workspace->view.len;
+    return 1;
+}
+
+sz_status_t sz_py_workspace_begin(sz_py_workspace_t *workspace, sz_size_t bytes, sz_capability_t capability,
+                                  sz_stream_t stream) {
+    if (!bytes) {
+        workspace->data = NULL, workspace->bytes = 0;
+        return sz_success_k;
+    }
+    if (!workspace->data) {
+        sz_status_t const status = sz_allocator_init_unified_best(&workspace->allocator, capability);
+        if (status != sz_success_k) return status;
+        workspace->allocated = workspace->allocator.allocate(bytes, workspace->allocator.handle, stream);
+        if (!workspace->allocated) return sz_bad_alloc_k;
+        workspace->data = workspace->allocated, workspace->bytes = workspace->allocated_bytes = bytes;
+        return sz_success_k;
+    }
+    if (workspace->bytes < sz_py_workspace_span(bytes)) return sz_unexpected_dimensions_k;
+    sz_size_t const padding = (sizeof(sz_size_t) - (sz_size_t)workspace->data % sizeof(sz_size_t)) % sizeof(sz_size_t);
+    workspace->data = (sz_ptr_t)workspace->data + padding, workspace->bytes -= padding;
+    return sz_success_k;
+}
+
+void sz_py_workspace_end(sz_py_workspace_t *workspace, sz_stream_t stream) {
+    if (workspace->allocated)
+        workspace->allocator.free(workspace->allocated, workspace->allocated_bytes, workspace->allocator.handle,
+                                  stream);
+    workspace->allocated = NULL;
+}
+
+void sz_py_workspace_close(sz_py_workspace_t *workspace) { PyBuffer_Release(&workspace->view); }
+
 #pragma endregion Engine Arguments
 
 static PyMethodDef stringzilla_methods[] = {

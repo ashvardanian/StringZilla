@@ -2469,10 +2469,10 @@ class LevenshteinEngine:
           stream (int, optional): A stream of the engine's device as an integer, or None for the
             default. A device engine enqueues there, so `out` must be device-reachable; a host
             engine raises BufferError.
-          workspace (buffer, optional): Writable contiguous scratch of at least `workspace_bytes`
-            for these candidates, device-reachable on a device, untouched until the call is done.
-            With it a device call enqueues and returns without allocating; without it every call
-            allocates its own, and a device call returns only once the device is done with it.
+          workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at
+            least `workspace_bytes(len(candidates), candidates_bytes)` for the candidates' total
+            bytes. With it the call allocates nothing and, on a GPU, enqueues and returns; without
+            it the call allocates that much itself, and on a GPU waits on the device to free it.
         Example:
           >>> engine = sz.LevenshteinEngine(sz.Strings(['hello', 'world']))
           >>> out = memoryview(bytearray(32)).cast('Q', (2, 2))
@@ -3112,10 +3112,10 @@ class SubstringsEngine:
           haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.
           out (buffer): Writable 1-D buffer of (len(haystacks) + 7) // 8 bytes.
           stream (int, optional): A stream of the engine's device as an integer, or None.
-          workspace (buffer, optional): Writable contiguous scratch of at least `workspace_bytes`
-            for these haystacks, device-reachable on a device, untouched until the call is done.
-            With it a device call enqueues and returns without allocating; without it every call
-            allocates its own, and a device call returns only once the device is done with it.
+          workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at
+            least `workspace_bytes(len(haystacks))`. With it the call allocates nothing and, on a
+            GPU, enqueues and returns; without it the call allocates that much itself, and on a GPU
+            waits on the device to free it.
         Example:
           >>> engine = sz.SubstringsEngine(sz.Strings(['he', 'she']))
           >>> out = bytearray(1)
@@ -3143,10 +3143,10 @@ class SubstringsEngine:
           stream (int, optional): A stream of the engine's device as an integer, or None.
             A device engine enqueues there, so `out` must be device-reachable; a host engine
             raises BufferError.
-          workspace (buffer, optional): Writable contiguous scratch of at least `workspace_bytes`
-            for these haystacks, device-reachable on a device, untouched until the call is done.
-            With it a device call enqueues and returns without allocating; without it every call
-            allocates its own, and a device call returns only once the device is done with it.
+          workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at
+            least `workspace_bytes(len(haystacks))`. With it the call allocates nothing and, on a
+            GPU, enqueues and returns; without it the call allocates that much itself, and on a GPU
+            waits on the device to free it.
           overflow (buffer, optional): Writable 1-D buffer of one pointer-width unsigned integer,
             device-reachable on a device, receiving the matches a device round found past the
             engine's matches_budget, zero when all fit, which leave the outputs undefined. Without
@@ -3187,10 +3187,10 @@ class SubstringsEngine:
           stream (int, optional): A stream of the engine's device as an integer, or None.
             A device engine enqueues there, so both buffers must be device-reachable; a host engine
             raises BufferError.
-          workspace (buffer, optional): Writable contiguous scratch of at least `workspace_bytes`
-            for these haystacks, device-reachable on a device, untouched until the call is done.
-            With it a device call enqueues and returns without allocating; without it every call
-            allocates its own, and a device call returns only once the device is done with it.
+          workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at
+            least `workspace_bytes(len(haystacks))`. With it the call allocates nothing and, on a
+            GPU, enqueues and returns; without it the call allocates that much itself, and on a GPU
+            waits on the device to free it.
           overflow (buffer, optional): Writable 1-D buffer of one pointer-width unsigned integer,
             device-reachable on a device, receiving the matches a device round found past the
             engine's matches_budget, zero when all fit, which leave the outputs undefined. Without
@@ -3233,10 +3233,10 @@ class SubstringsEngine:
           stream (int, optional): A stream of the engine's device as an integer, or None.
             A device engine enqueues there, so both buffers must be device-reachable; a host engine
             raises BufferError.
-          workspace (buffer, optional): Writable contiguous scratch of at least `workspace_bytes`
-            for these haystacks, device-reachable on a device, untouched until the call is done.
-            With it a device call enqueues and returns without allocating; without it every call
-            allocates its own, and a device call returns only once the device is done with it.
+          workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at
+            least `workspace_bytes(len(haystacks))`. With it the call allocates nothing and, on a
+            GPU, enqueues and returns; without it the call allocates that much itself, and on a GPU
+            waits on the device to free it.
           overflow (buffer, optional): Writable 1-D buffer of one pointer-width unsigned integer,
             device-reachable on a device, receiving the matches a device round found past the
             engine's matches_budget, zero when all fit, which leave the outputs undefined. Without
@@ -3284,10 +3284,10 @@ class SubstringsEngine:
           stream (int, optional): A stream of the engine's device as an integer, or None.
             A device engine enqueues there, so `out` must be device-reachable; a host engine
             raises BufferError.
-          workspace (buffer, optional): Writable contiguous scratch of at least `workspace_bytes`
-            for these haystacks, device-reachable on a device, untouched until the call is done.
-            With it a device call enqueues and returns without allocating; without it every call
-            allocates its own, and a device call returns only once the device is done with it.
+          workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at
+            least `workspace_bytes(len(haystacks))`. With it the call allocates nothing and, on a
+            GPU, enqueues and returns; without it the call allocates that much itself, and on a GPU
+            waits on the device to free it.
         Example:
           >>> engine = sz.SubstringsEngine(sz.Strings(['cat', 'dog']))
           >>> weights = memoryview(bytearray(2 * 4)).cast('f')

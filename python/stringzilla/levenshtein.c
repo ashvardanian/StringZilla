@@ -161,7 +161,7 @@ static PyObject *LevenshteinEngine_workspace_bytes(LevenshteinEngine *self, PyOb
         sz_py_raise_status(status, "workspace_bytes()");
         return NULL;
     }
-    return PyLong_FromSize_t(workspace_bytes);
+    return PyLong_FromSize_t(sz_py_workspace_span(workspace_bytes));
 }
 
 static char const doc_LevenshteinEngine_distances[] =                                               //
@@ -178,10 +178,10 @@ static char const doc_LevenshteinEngine_distances[] =                           
     "  stream (int, optional): A stream of the engine's device as an integer, or None for the\n"    //
     "    default. A device engine enqueues there, so `out` must be device-reachable; a host\n"      //
     "    engine raises BufferError.\n"                                                              //
-    "  workspace (buffer, optional): Writable contiguous scratch of at least `workspace_bytes`\n"   //
-    "    for these candidates, device-reachable on a device, untouched until the call is done.\n"   //
-    "    With it a device call enqueues and returns without allocating; without it every call\n"    //
-    "    allocates its own, and a device call returns only once the device is done with it.\n"      //
+    "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"   //
+    "    least `workspace_bytes(len(candidates), candidates_bytes)` for the candidates' total\n"    //
+    "    bytes. With it the call allocates nothing and, on a GPU, enqueues and returns; without\n"  //
+    "    it the call allocates that much itself, and on a GPU waits on the device to free it.\n"    //
     "Example:\n"                                                                                    //
     "  >>> engine = sz.LevenshteinEngine(sz.Strings(['hello', 'world']))\n"                         //
     "  >>> out = memoryview(bytearray(32)).cast('Q', (2, 2))\n"                                     //
@@ -237,7 +237,7 @@ static PyObject *LevenshteinEngine_distances(LevenshteinEngine *self, PyObject *
 
     sz_size_t const extents[2] = {self->engine.count, candidates.count};
     sz_size_t strides[2];
-    Py_buffer out_view, workspace_view = {0};
+    Py_buffer out_view;
     if (sz_py_export_output_buffer(out_obj, "out", (Py_ssize_t)sizeof(sz_size_t), 2, extents, &out_view, strides) != 0)
         return NULL;
     if (strides[1] != sizeof(sz_size_t)) {
@@ -245,59 +245,59 @@ static PyObject *LevenshteinEngine_distances(LevenshteinEngine *self, PyObject *
         PyBuffer_Release(&out_view);
         return NULL;
     }
-    if (workspace_object && workspace_object != Py_None &&
-        PyObject_GetBuffer(workspace_object, &workspace_view, PyBUF_CONTIG) != 0) {
+    sz_py_workspace_t scratch;
+    if (!sz_py_workspace_open(&scratch, workspace_object, capability)) {
         PyBuffer_Release(&out_view);
         return NULL;
     }
 
-    sz_size_t *const distances = (sz_size_t *)out_view.buf;
-    sz_status_t status = sz_success_k;
-    sz_levenshtein_engine_t engine;
-    sz_allocator_t allocator;
-    void *workspace = workspace_view.buf, *allocated = STRINGZILLA_NULL;
-    sz_size_t workspace_bytes = (sz_size_t)workspace_view.len, candidates_bytes = 0;
-    sz_bool_t counted;
-    Py_BEGIN_ALLOW_THREADS;
-    sz_py_mutex_lock_(&self->mutex);
-    // Another thread may have rebuilt the engine for another vendor or shape meanwhile.
-    if (stream && sz_py_vendor_(self->engine.capability) != sz_py_vendor_(capability))
-        status = sz_device_code_mismatch_k;
-    else if (self->engine.count != extents[0]) status = sz_unexpected_dimensions_k;
-    engine = self->engine;
-    counted = status == sz_success_k ? sz_true_k : sz_false_k;
-    self->rounds += counted;
-    sz_py_mutex_unlock_(&self->mutex);
     // A host round decodes rune candidates into its workspace, so their bytes size it.
-    if (status == sz_success_k && !workspace && engine.capability <= sz_cap_cpus_k) {
+    sz_size_t candidates_bytes = 0, needed = 0;
+    if (capability <= sz_cap_cpus_k) {
         sz_string_view_t views[64];
         for (sz_size_t index = 0; index != candidates.count; ++index) {
             if (index % 64 == 0) sz_strings_get_block_(&candidates, index, views);
             candidates_bytes += views[index % 64].length;
         }
     }
-    if (status == sz_success_k && !workspace)
-        status = sz_levenshtein_distances_workspace(&engine, candidates.count, candidates_bytes, &workspace_bytes,
-                                                    stream);
-    if (status == sz_success_k && !workspace && workspace_bytes)
-        status = sz_allocator_init_unified_best(&allocator, engine.capability);
-    if (status == sz_success_k && !workspace && workspace_bytes) {
-        workspace = allocated = allocator.allocate(workspace_bytes, allocator.handle, stream);
-        if (!allocated) status = sz_bad_alloc_k;
+    sz_py_mutex_lock_(&self->mutex);
+    sz_status_t status = sz_levenshtein_distances_workspace(&self->engine, candidates.count, candidates_bytes, &needed,
+                                                            stream);
+    sz_py_mutex_unlock_(&self->mutex);
+    if (status == sz_success_k && scratch.view.obj && scratch.bytes < sz_py_workspace_span(needed)) {
+        PyErr_Format(PyExc_ValueError, "workspace needs at least %zu bytes, got %zu",
+                     (size_t)sz_py_workspace_span(needed), (size_t)scratch.bytes);
+        sz_py_workspace_close(&scratch);
+        PyBuffer_Release(&out_view);
+        return NULL;
     }
+
+    sz_size_t *const distances = (sz_size_t *)out_view.buf;
+    sz_levenshtein_engine_t engine;
+    sz_bool_t counted = sz_false_k;
+    Py_BEGIN_ALLOW_THREADS;
+    sz_py_mutex_lock_(&self->mutex);
+    // Another thread may have rebuilt the engine for another vendor or shape meanwhile.
+    if (status == sz_success_k && stream && sz_py_vendor_(self->engine.capability) != sz_py_vendor_(capability))
+        status = sz_device_code_mismatch_k;
+    else if (status == sz_success_k && self->engine.count != extents[0]) status = sz_unexpected_dimensions_k;
+    engine = self->engine;
+    counted = status == sz_success_k ? sz_true_k : sz_false_k;
+    self->rounds += counted;
+    sz_py_mutex_unlock_(&self->mutex);
+    if (status == sz_success_k) status = sz_py_workspace_begin(&scratch, needed, engine.capability, stream);
     if (status == sz_success_k)
         status = sz_levenshtein_distances(&engine, &candidates, STRINGZILLA_NULL, STRINGZILLA_NULL, bound, distances,
-                                          strides[0], workspace, workspace_bytes, stream);
-    // A device frees the workspace it allocated once it is done with what the call queued.
-    if (allocated) allocator.free(allocated, workspace_bytes, allocator.handle, stream);
+                                          strides[0], scratch.data, scratch.bytes, stream);
+    sz_py_workspace_end(&scratch, stream);
     if (counted) {
         sz_py_mutex_lock_(&self->mutex);
         --self->rounds;
         sz_py_mutex_unlock_(&self->mutex);
     }
     Py_END_ALLOW_THREADS;
+    sz_py_workspace_close(&scratch);
     PyBuffer_Release(&out_view);
-    if (workspace_view.obj) PyBuffer_Release(&workspace_view);
     if (status != sz_success_k) {
         sz_py_raise_status(status, "distances()");
         return NULL;

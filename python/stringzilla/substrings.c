@@ -203,16 +203,22 @@ static int SubstringsEngine_ready_(SubstringsEngine *self) {
     return -1;
 }
 
-/** One round's scratch: the caller's workspace and overflow word, or ones the call allocates, joins
- *  and frees, the overflow word then read back so a budget overrun raises. */
+/** One round's overflow word and its count in @c SubstringsEngine.rounds, beside the workspace the
+ *  shared helper binds or allocates. */
 typedef struct {
-    Py_buffer workspace_view, overflow_view;
-    void *workspace, *allocated;
-    sz_size_t workspace_bytes, allocated_bytes;
-    sz_allocator_t allocator;
+    sz_py_workspace_t scratch;
 
-    /** Where the round writes its overflow: the caller's word, the allocated tail, or @c read. */
+    /** Bytes the round's workspace takes, before the helper aligns it. */
+    sz_size_t needed;
+
+    Py_buffer overflow_view;
+
+    /** Where the round writes its overflow: the caller's word, @c read, or the allocated word. */
     sz_size_t *overflow;
+
+    /** The word a device round writes when the caller passed none, which the binding reads back. */
+    sz_size_t *allocated_overflow;
+    sz_allocator_t allocator;
 
     /** The overflow this binding reads once the round is done, when the caller passed no word. */
     sz_size_t read;
@@ -222,34 +228,44 @@ typedef struct {
     sz_bool_t emits, counted, caller_overflow;
 } SubstringsRound;
 
-/** Binds a verb's optional @p workspace_object and @p overflow_object, refusing a device round
- *  given a workspace but no overflow word, as it returns before the device writes one. */
-static int SubstringsRound_open_(SubstringsRound *round, PyObject *workspace_object, PyObject *overflow_object,
-                                 sz_bool_t emits, sz_capability_t capability) {
+/** Binds a verb's optional @p workspace_object and @p overflow_object for @p haystacks_count
+ *  haystacks, refusing a short workspace, and a device round given a workspace but no overflow
+ *  word, as it returns before the device writes one. Holds the GIL. */
+static int SubstringsRound_open_(SubstringsRound *round, SubstringsEngine *self, PyObject *workspace_object,
+                                 PyObject *overflow_object, sz_bool_t emits, sz_capability_t capability,
+                                 sz_size_t haystacks_count, sz_stream_t stream) {
     memset(round, 0, sizeof(*round));
     round->overflow = &round->read, round->emits = emits;
-    sz_bool_t const has_workspace = workspace_object && workspace_object != Py_None;
     sz_bool_t const has_overflow = overflow_object && overflow_object != Py_None;
-    if (emits && has_workspace && !has_overflow && capability > sz_cap_cpus_k) {
+    if (emits && workspace_object && workspace_object != Py_None && !has_overflow && capability > sz_cap_cpus_k) {
         PyErr_SetString(PyExc_TypeError, "a device round given a `workspace` needs an `overflow` word as well");
         return -1;
     }
-    if (has_workspace && PyObject_GetBuffer(workspace_object, &round->workspace_view, PyBUF_CONTIG) != 0) return -1;
-    if (has_overflow && sz_py_export_contiguous_buffer(overflow_object, "overflow", PyBUF_CONTIG,
-                                                       (Py_ssize_t)sizeof(sz_size_t), 1, &round->overflow_view) != 0) {
-        if (has_workspace) PyBuffer_Release(&round->workspace_view);
-        return -1;
+    if (!sz_py_workspace_open(&round->scratch, workspace_object, capability)) return -1;
+    // No tier sizes by the haystacks' bytes, and summing them would migrate a device tape's pages.
+    sz_py_mutex_lock_(&self->mutex);
+    sz_status_t const status = sz_substrings_workspace(&self->engine, haystacks_count, 0, &round->needed, stream);
+    sz_py_mutex_unlock_(&self->mutex);
+    if (status != sz_success_k) sz_py_raise_status(status, "workspace");
+    else if (round->scratch.view.obj && round->scratch.bytes < sz_py_workspace_span(round->needed))
+        PyErr_Format(PyExc_ValueError, "workspace needs at least %zu bytes, got %zu",
+                     (size_t)sz_py_workspace_span(round->needed), (size_t)round->scratch.bytes);
+    else if (has_overflow &&
+             sz_py_export_contiguous_buffer(overflow_object, "overflow", PyBUF_CONTIG, (Py_ssize_t)sizeof(sz_size_t), 1,
+                                            &round->overflow_view) != 0)
+        round->overflow_view.obj = NULL;
+    else {
+        if (has_overflow) round->overflow = (sz_size_t *)round->overflow_view.buf, round->caller_overflow = sz_true_k;
+        return 0;
     }
-    round->workspace = round->workspace_view.buf, round->workspace_bytes = (sz_size_t)round->workspace_view.len;
-    if (has_overflow) round->overflow = (sz_size_t *)round->overflow_view.buf, round->caller_overflow = sz_true_k;
-    return 0;
+    sz_py_workspace_close(&round->scratch);
+    return -1;
 }
 
-/** Copies the engine out for a round of @p haystacks_count haystacks and, without a caller's
- *  workspace, allocates one with room for the overflow word at its tail. Called without the GIL. */
+/** Copies the engine out for the round, then takes its workspace from the helper and, on a device
+ *  without the caller's word, an overflow word of its own. Called without the GIL. */
 static sz_status_t SubstringsRound_begin_(SubstringsRound *round, SubstringsEngine *self, sz_capability_t capability,
-                                          sz_size_t haystacks_count, sz_stream_t stream,
-                                          sz_substrings_engine_t *engine) {
+                                          sz_stream_t stream, sz_substrings_engine_t *engine) {
     sz_status_t status = sz_success_k;
     sz_py_mutex_lock_(&self->mutex);
     // Another thread may have rebuilt the engine for another vendor since this call began.
@@ -259,30 +275,29 @@ static sz_status_t SubstringsRound_begin_(SubstringsRound *round, SubstringsEngi
     round->counted = status == sz_success_k ? sz_true_k : sz_false_k;
     self->rounds += round->counted;
     sz_py_mutex_unlock_(&self->mutex);
-    if (status != sz_success_k || round->workspace) return status;
-    // No tier sizes by the haystacks' bytes, and summing them would migrate a device tape's pages.
-    status = sz_substrings_workspace(engine, haystacks_count, 0, &round->workspace_bytes, stream);
-    if (status == sz_success_k) status = sz_allocator_init_unified_best(&round->allocator, engine->capability);
+    if (status == sz_success_k)
+        status = sz_py_workspace_begin(&round->scratch, round->needed, engine->capability, stream);
+    if (status != sz_success_k || !round->emits || round->caller_overflow || engine->capability <= sz_cap_cpus_k)
+        return status;
+    status = sz_allocator_init_unified_best(&round->allocator, engine->capability);
     if (status != sz_success_k) return status;
-    round->allocated_bytes = (sz_size_divide_round_up(round->workspace_bytes, sizeof(sz_size_t)) + 1) *
-                             sizeof(sz_size_t);
-    round->allocated = round->allocator.allocate(round->allocated_bytes, round->allocator.handle, stream);
-    if (!round->allocated) return sz_bad_alloc_k;
-    round->workspace = round->allocated;
-    if (!round->caller_overflow)
-        round->overflow = (sz_size_t *)((sz_ptr_t)round->allocated + round->allocated_bytes - sizeof(sz_size_t));
+    round->allocated_overflow = (sz_size_t *)round->allocator.allocate(sizeof(sz_size_t), round->allocator.handle,
+                                                                       stream);
+    if (!round->allocated_overflow) return sz_bad_alloc_k;
+    round->overflow = round->allocated_overflow;
     return sz_success_k;
 }
 
-/** Joins a round that allocated its workspace, reads back the overflow word the binding owns, and
- *  frees the block. Called without the GIL. */
+/** Joins a device round whose overflow word the binding owns and reads it back, then frees what the
+ *  round allocated. Called without the GIL. */
 static sz_status_t SubstringsRound_end_(SubstringsRound *round, SubstringsEngine *self, sz_capability_t capability,
                                         sz_stream_t stream, sz_status_t status) {
-    if (round->allocated) {
+    if (round->allocated_overflow) {
         if (status == sz_success_k) status = sz_stream_synchronize_best(capability, stream);
-        if (status == sz_success_k && round->emits && !round->caller_overflow) round->read = *round->overflow;
-        round->allocator.free(round->allocated, round->allocated_bytes, round->allocator.handle, stream);
+        if (status == sz_success_k) round->read = *round->allocated_overflow;
+        round->allocator.free(round->allocated_overflow, sizeof(sz_size_t), round->allocator.handle, stream);
     }
+    sz_py_workspace_end(&round->scratch, stream);
     if (round->counted) {
         sz_py_mutex_lock_(&self->mutex);
         --self->rounds;
@@ -292,10 +307,10 @@ static sz_status_t SubstringsRound_end_(SubstringsRound *round, SubstringsEngine
 }
 
 /** Releases the round's buffers and raises for a failed @p status, or for an overrun the binding
- *  read itself, which leaves the outputs undefined. */
+ *  read itself, which leaves the outputs undefined. Holds the GIL. */
 static int SubstringsRound_close_(SubstringsRound *round, sz_status_t status, char const *context) {
-    if (round->workspace_view.obj) PyBuffer_Release(&round->workspace_view);
-    if (round->overflow_view.obj) PyBuffer_Release(&round->overflow_view);
+    sz_py_workspace_close(&round->scratch);
+    PyBuffer_Release(&round->overflow_view);
     if (status != sz_success_k) {
         sz_py_raise_status(status, context);
         return -1;
@@ -354,7 +369,7 @@ static PyObject *SubstringsEngine_workspace_bytes(SubstringsEngine *self, PyObje
         sz_py_raise_status(status, "workspace_bytes()");
         return NULL;
     }
-    return PyLong_FromSize_t(workspace_bytes);
+    return PyLong_FromSize_t(sz_py_workspace_span(workspace_bytes));
 }
 
 static char const doc_SubstringsEngine_contains[] =                                                  //
@@ -366,10 +381,10 @@ static char const doc_SubstringsEngine_contains[] =                             
     "  haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.\n"                        //
     "  out (buffer): Writable 1-D buffer of (len(haystacks) + 7) // 8 bytes.\n"                      //
     "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"            //
-    "  workspace (buffer, optional): Writable contiguous scratch of at least `workspace_bytes`\n"    //
-    "    for these haystacks, device-reachable on a device, untouched until the call is done.\n"     //
-    "    With it a device call enqueues and returns without allocating; without it every call\n"     //
-    "    allocates its own, and a device call returns only once the device is done with it.\n"       //
+    "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"    //
+    "    least `workspace_bytes(len(haystacks))`. With it the call allocates nothing and, on a\n"    //
+    "    GPU, enqueues and returns; without it the call allocates that much itself, and on a GPU\n"  //
+    "    waits on the device to free it.\n"                                                          //
     "Example:\n"                                                                                     //
     "  >>> engine = sz.SubstringsEngine(sz.Strings(['he', 'she']))\n"                                //
     "  >>> out = bytearray(1)\n"                                                                     //
@@ -422,17 +437,18 @@ static PyObject *SubstringsEngine_contains(SubstringsEngine *self, PyObject *con
         return NULL;
 
     SubstringsRound round;
-    if (SubstringsRound_open_(&round, workspace_object, NULL, sz_false_k, capability) != 0) {
+    if (SubstringsRound_open_(&round, self, workspace_object, NULL, sz_false_k, capability, haystacks.count, stream) !=
+        0) {
         PyBuffer_Release(&out_view);
         return NULL;
     }
     sz_substrings_engine_t engine;
     sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
-    status = SubstringsRound_begin_(&round, self, capability, haystacks.count, stream, &engine);
+    status = SubstringsRound_begin_(&round, self, capability, stream, &engine);
     if (status == sz_success_k)
-        status = sz_substrings_contains(&engine, &haystacks, (sz_u1x8_t *)out_view.buf, round.workspace,
-                                        round.workspace_bytes, stream);
+        status = sz_substrings_contains(&engine, &haystacks, (sz_u1x8_t *)out_view.buf, round.scratch.data,
+                                        round.scratch.bytes, stream);
     status = SubstringsRound_end_(&round, self, capability, stream, status);
     Py_END_ALLOW_THREADS;
     PyBuffer_Release(&out_view);
@@ -440,31 +456,31 @@ static PyObject *SubstringsEngine_contains(SubstringsEngine *self, PyObject *con
     Py_RETURN_NONE;
 }
 
-static char const doc_SubstringsEngine_counts[] =                                                  //
-    "counts(haystacks, out, *, stream=None, workspace=None, overflow=None) -> None\n"              //
-    "\n"                                                                                           //
-    "Count the matches of every needle in every haystack, into `out`.\n"                           //
-    "\n"                                                                                           //
-    "Args:\n"                                                                                      //
-    "  haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.\n"                      //
-    "  out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per haystack.\n"  //
-    "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"          //
-    "    A device engine enqueues there, so `out` must be device-reachable; a host engine\n"       //
-    "    raises BufferError.\n"                                                                    //
-    "  workspace (buffer, optional): Writable contiguous scratch of at least `workspace_bytes`\n"  //
-    "    for these haystacks, device-reachable on a device, untouched until the call is done.\n"   //
-    "    With it a device call enqueues and returns without allocating; without it every call\n"   //
-    "    allocates its own, and a device call returns only once the device is done with it.\n"     //
-    "  overflow (buffer, optional): Writable 1-D buffer of one pointer-width unsigned integer,\n"  //
-    "    device-reachable on a device, receiving the matches a device round found past the\n"      //
-    "    engine's matches_budget, zero when all fit, which leave the outputs undefined. Without\n" //
-    "    it such a round raises RuntimeError, and a device call given a `workspace` needs it.\n"   //
-    "Example:\n"                                                                                   //
-    "  >>> engine = sz.SubstringsEngine(sz.Strings(['he', 'she']))\n"                              //
-    "  >>> out = memoryview(bytearray(8)).cast('Q')\n"                                             //
-    "  >>> workspace = bytearray(engine.workspace_bytes(1, 7))\n"                                  //
-    "  >>> engine.counts(sz.Strings(['hershey']), out, workspace=workspace)\n"                     //
-    "  >>> out[0]\n"                                                                               //
+static char const doc_SubstringsEngine_counts[] =                                                   //
+    "counts(haystacks, out, *, stream=None, workspace=None, overflow=None) -> None\n"               //
+    "\n"                                                                                            //
+    "Count the matches of every needle in every haystack, into `out`.\n"                            //
+    "\n"                                                                                            //
+    "Args:\n"                                                                                       //
+    "  haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.\n"                       //
+    "  out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per haystack.\n"   //
+    "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"           //
+    "    A device engine enqueues there, so `out` must be device-reachable; a host engine\n"        //
+    "    raises BufferError.\n"                                                                     //
+    "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"   //
+    "    least `workspace_bytes(len(haystacks))`. With it the call allocates nothing and, on a\n"   //
+    "    GPU, enqueues and returns; without it the call allocates that much itself, and on a GPU\n" //
+    "    waits on the device to free it.\n"                                                         //
+    "  overflow (buffer, optional): Writable 1-D buffer of one pointer-width unsigned integer,\n"   //
+    "    device-reachable on a device, receiving the matches a device round found past the\n"       //
+    "    engine's matches_budget, zero when all fit, which leave the outputs undefined. Without\n"  //
+    "    it such a round raises RuntimeError, and a device call given a `workspace` needs it.\n"    //
+    "Example:\n"                                                                                    //
+    "  >>> engine = sz.SubstringsEngine(sz.Strings(['he', 'she']))\n"                               //
+    "  >>> out = memoryview(bytearray(8)).cast('Q')\n"                                              //
+    "  >>> workspace = bytearray(engine.workspace_bytes(1, 7))\n"                                   //
+    "  >>> engine.counts(sz.Strings(['hershey']), out, workspace=workspace)\n"                      //
+    "  >>> out[0]\n"                                                                                //
     "  3";
 
 static PyObject *SubstringsEngine_counts(SubstringsEngine *self, PyObject *const *args,
@@ -514,7 +530,8 @@ static PyObject *SubstringsEngine_counts(SubstringsEngine *self, PyObject *const
         return NULL;
 
     SubstringsRound round;
-    if (SubstringsRound_open_(&round, workspace_object, overflow_object, sz_true_k, capability) != 0) {
+    if (SubstringsRound_open_(&round, self, workspace_object, overflow_object, sz_true_k, capability, haystacks.count,
+                              stream) != 0) {
         PyBuffer_Release(&out_view);
         return NULL;
     }
@@ -522,10 +539,10 @@ static PyObject *SubstringsEngine_counts(SubstringsEngine *self, PyObject *const
     sz_substrings_engine_t engine;
     sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
-    status = SubstringsRound_begin_(&round, self, capability, haystacks.count, stream, &engine);
+    status = SubstringsRound_begin_(&round, self, capability, stream, &engine);
     if (status == sz_success_k)
-        status = sz_substrings_counts(&engine, &haystacks, counts, strides[0], round.overflow, round.workspace,
-                                      round.workspace_bytes, stream);
+        status = sz_substrings_counts(&engine, &haystacks, counts, strides[0], round.overflow, round.scratch.data,
+                                      round.scratch.bytes, stream);
     status = SubstringsRound_end_(&round, self, capability, stream, status);
     Py_END_ALLOW_THREADS;
     PyBuffer_Release(&out_view);
@@ -551,10 +568,10 @@ static char const doc_SubstringsEngine_find[] =                                 
     "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"              //
     "    A device engine enqueues there, so both buffers must be device-reachable; a host engine\n"    //
     "    raises BufferError.\n"                                                                        //
-    "  workspace (buffer, optional): Writable contiguous scratch of at least `workspace_bytes`\n"      //
-    "    for these haystacks, device-reachable on a device, untouched until the call is done.\n"       //
-    "    With it a device call enqueues and returns without allocating; without it every call\n"       //
-    "    allocates its own, and a device call returns only once the device is done with it.\n"         //
+    "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"      //
+    "    least `workspace_bytes(len(haystacks))`. With it the call allocates nothing and, on a\n"      //
+    "    GPU, enqueues and returns; without it the call allocates that much itself, and on a GPU\n"    //
+    "    waits on the device to free it.\n"                                                            //
     "  overflow (buffer, optional): Writable 1-D buffer of one pointer-width unsigned integer,\n"      //
     "    device-reachable on a device, receiving the matches a device round found past the\n"          //
     "    engine's matches_budget, zero when all fit, which leave the outputs undefined. Without\n"     //
@@ -652,7 +669,8 @@ static PyObject *SubstringsEngine_find(SubstringsEngine *self, PyObject *const *
     }
 
     SubstringsRound round;
-    if (SubstringsRound_open_(&round, workspace_object, overflow_object, sz_true_k, capability) != 0) {
+    if (SubstringsRound_open_(&round, self, workspace_object, overflow_object, sz_true_k, capability, haystacks.count,
+                              stream) != 0) {
         PyBuffer_Release(&offsets_view);
         if (have_matches) PyBuffer_Release(&matches_view);
         return NULL;
@@ -661,10 +679,10 @@ static PyObject *SubstringsEngine_find(SubstringsEngine *self, PyObject *const *
     sz_substrings_engine_t engine;
     sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
-    status = SubstringsRound_begin_(&round, self, capability, haystacks.count, stream, &engine);
+    status = SubstringsRound_begin_(&round, self, capability, stream, &engine);
     if (status == sz_success_k)
         status = sz_substrings_find(&engine, &haystacks, matches, matches_capacity, offsets, round.overflow,
-                                    round.workspace, round.workspace_bytes, stream);
+                                    round.scratch.data, round.scratch.bytes, stream);
     status = SubstringsRound_end_(&round, self, capability, stream, status);
     Py_END_ALLOW_THREADS;
     PyBuffer_Release(&offsets_view);
@@ -692,10 +710,10 @@ static char const doc_SubstringsEngine_replace[] =                              
     "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"                //
     "    A device engine enqueues there, so both buffers must be device-reachable; a host engine\n"      //
     "    raises BufferError.\n"                                                                          //
-    "  workspace (buffer, optional): Writable contiguous scratch of at least `workspace_bytes`\n"        //
-    "    for these haystacks, device-reachable on a device, untouched until the call is done.\n"         //
-    "    With it a device call enqueues and returns without allocating; without it every call\n"         //
-    "    allocates its own, and a device call returns only once the device is done with it.\n"           //
+    "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"        //
+    "    least `workspace_bytes(len(haystacks))`. With it the call allocates nothing and, on a\n"        //
+    "    GPU, enqueues and returns; without it the call allocates that much itself, and on a GPU\n"      //
+    "    waits on the device to free it.\n"                                                              //
     "  overflow (buffer, optional): Writable 1-D buffer of one pointer-width unsigned integer,\n"        //
     "    device-reachable on a device, receiving the matches a device round found past the\n"            //
     "    engine's matches_budget, zero when all fit, which leave the outputs undefined. Without\n"       //
@@ -794,7 +812,8 @@ static PyObject *SubstringsEngine_replace(SubstringsEngine *self, PyObject *cons
     }
 
     SubstringsRound round;
-    if (SubstringsRound_open_(&round, workspace_object, overflow_object, sz_true_k, capability) != 0) {
+    if (SubstringsRound_open_(&round, self, workspace_object, overflow_object, sz_true_k, capability, haystacks.count,
+                              stream) != 0) {
         PyBuffer_Release(&offsets_view);
         if (have_target) PyBuffer_Release(&target_view);
         return NULL;
@@ -803,10 +822,10 @@ static PyObject *SubstringsEngine_replace(SubstringsEngine *self, PyObject *cons
     sz_substrings_engine_t engine;
     sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
-    status = SubstringsRound_begin_(&round, self, capability, haystacks.count, stream, &engine);
+    status = SubstringsRound_begin_(&round, self, capability, stream, &engine);
     if (status == sz_success_k)
         status = sz_substrings_replace(&engine, &haystacks, &replacements, target, target_capacity, offsets,
-                                       round.overflow, round.workspace, round.workspace_bytes, stream);
+                                       round.overflow, round.scratch.data, round.scratch.bytes, stream);
     status = SubstringsRound_end_(&round, self, capability, stream, status);
     Py_END_ALLOW_THREADS;
     PyBuffer_Release(&offsets_view);
@@ -837,10 +856,10 @@ static char const doc_SubstringsEngine_bm25_scores[] =                          
     "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"               //
     "    A device engine enqueues there, so `out` must be device-reachable; a host engine\n"            //
     "    raises BufferError.\n"                                                                         //
-    "  workspace (buffer, optional): Writable contiguous scratch of at least `workspace_bytes`\n"       //
-    "    for these haystacks, device-reachable on a device, untouched until the call is done.\n"        //
-    "    With it a device call enqueues and returns without allocating; without it every call\n"        //
-    "    allocates its own, and a device call returns only once the device is done with it.\n"          //
+    "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"       //
+    "    least `workspace_bytes(len(haystacks))`. With it the call allocates nothing and, on a\n"       //
+    "    GPU, enqueues and returns; without it the call allocates that much itself, and on a GPU\n"     //
+    "    waits on the device to free it.\n"                                                             //
     "Example:\n"                                                                                        //
     "  >>> engine = sz.SubstringsEngine(sz.Strings(['cat', 'dog']))\n"                                  //
     "  >>> weights = memoryview(bytearray(2 * 4)).cast('f')\n"                                          //
@@ -946,7 +965,8 @@ static PyObject *SubstringsEngine_bm25_scores(SubstringsEngine *self, PyObject *
     }
 
     SubstringsRound round;
-    if (SubstringsRound_open_(&round, workspace_object, NULL, sz_false_k, capability) != 0) {
+    if (SubstringsRound_open_(&round, self, workspace_object, NULL, sz_false_k, capability, haystacks.count, stream) !=
+        0) {
         PyBuffer_Release(&out_view);
         if (have_lengths) PyBuffer_Release(&lengths_view);
         PyBuffer_Release(&weights_view);
@@ -957,12 +977,12 @@ static PyObject *SubstringsEngine_bm25_scores(SubstringsEngine *self, PyObject *
     sz_substrings_engine_t engine;
     sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
-    status = SubstringsRound_begin_(&round, self, capability, haystacks.count, stream, &engine);
+    status = SubstringsRound_begin_(&round, self, capability, stream, &engine);
     // Another thread may have rebuilt the engine for another vocabulary meanwhile.
     if (status == sz_success_k && engine.needles_count != needles_count) status = sz_unexpected_dimensions_k;
     if (status == sz_success_k)
         status = sz_substrings_bm25_scores(&engine, &haystacks, lengths, &parameters, weights, scores, strides[0],
-                                           round.workspace, round.workspace_bytes, stream);
+                                           round.scratch.data, round.scratch.bytes, stream);
     status = SubstringsRound_end_(&round, self, capability, stream, status);
     Py_END_ALLOW_THREADS;
     PyBuffer_Release(&out_view);

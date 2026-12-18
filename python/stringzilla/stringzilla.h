@@ -698,6 +698,31 @@ extern int sz_py_export_output_buffer(PyObject *object, char const *name, Py_ssi
 extern int sz_py_export_contiguous_buffer(PyObject *object, char const *name, int request, Py_ssize_t itemsize,
                                           sz_size_t count, Py_buffer *view);
 
+/** The bytes that hold @p bytes of word-aligned scratch wherever a buffer starts, saturating. */
+extern sz_size_t sz_py_workspace_span(sz_size_t bytes);
+
+/** A call's scratch: its <tt>workspace=</tt> view, or the block it allocated. */
+typedef struct {
+    Py_buffer view;
+    void *data, *allocated;
+    sz_size_t bytes, allocated_bytes;
+    sz_allocator_t allocator;
+} sz_py_workspace_t;
+
+/** Takes @p object, or nothing for NULL or None, as a buffer the device of @p capability reaches;
+ *  with the GIL, 0 raises. */
+extern int sz_py_workspace_open(sz_py_workspace_t *workspace, PyObject *object, sz_capability_t capability);
+
+/** Aligns @p bytes of the opened buffer, or allocates them; without the GIL. */
+extern sz_status_t sz_py_workspace_begin(sz_py_workspace_t *workspace, sz_size_t bytes, sz_capability_t capability,
+                                         sz_stream_t stream);
+
+/** Frees what @c sz_py_workspace_begin allocated, in @p stream order; without the GIL. */
+extern void sz_py_workspace_end(sz_py_workspace_t *workspace, sz_stream_t stream);
+
+/** Releases the view @c sz_py_workspace_open took; holds the GIL. */
+extern void sz_py_workspace_close(sz_py_workspace_t *workspace);
+
 /* `string.c` */
 extern char const doc_offset_within[], doc_write_to[], doc_decode[];
 extern PyObject *String_new(PyTypeObject *type, PyObject *args, PyObject *kwds);
