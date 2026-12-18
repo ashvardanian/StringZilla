@@ -326,8 +326,14 @@ static int String_find_implementation_( //
 
     // Perform contains operation
     sz_cptr_t match = NULL;
-    sz_status_t const status = finder(haystack.start, haystack.length, needle.start, needle.length, &match,
-                                      capabilities, NULL);
+    sz_status_t status = sz_success_k;
+    if (haystack.length >= sz_py_gil_release_threshold_k && sz_py_buffer_is_immutable_(haystack_obj) &&
+        sz_py_buffer_is_immutable_(needle_obj)) {
+        Py_BEGIN_ALLOW_THREADS;
+        status = finder(haystack.start, haystack.length, needle.start, needle.length, &match, capabilities, NULL);
+        Py_END_ALLOW_THREADS;
+    }
+    else { status = finder(haystack.start, haystack.length, needle.start, needle.length, &match, capabilities, NULL); }
     if (status != sz_success_k) {
         sz_py_raise_status(status, "search");
         return 0;
@@ -814,39 +820,46 @@ PyObject *String_like_count(PyObject *self, PyObject *const *args, Py_ssize_t po
     haystack.length = normalized_length;
 
     sz_size_t count = 0;
+    sz_status_t status = sz_success_k;
     // CPython counts the empty needle at every gap: `len + 1` positions within a valid window.
     if (needle.length == 0) { count = window_valid ? normalized_length + 1 : 0; }
     else if (haystack.length == 0 || haystack.length < needle.length) { count = 0; }
-    else if (allowoverlap) {
-        while (haystack.length) {
-            sz_cptr_t ptr = NULL;
-            sz_status_t const status = sz_find_best(haystack.start, haystack.length, needle.start, needle.length, &ptr,
-                                                    capabilities, NULL);
-            if (status != sz_success_k) {
-                sz_py_raise_status(status, "count()");
-                return NULL;
-            }
-            sz_bool_t found = ptr != NULL;
-            sz_size_t offset = found ? (sz_size_t)(ptr - haystack.start) : haystack.length;
-            count += found;
-            haystack.start += offset + found;
-            haystack.length -= offset + found;
-        }
-    }
     else {
-        while (haystack.length) {
-            sz_cptr_t ptr = NULL;
-            sz_status_t const status = sz_find_best(haystack.start, haystack.length, needle.start, needle.length, &ptr,
-                                                    capabilities, NULL);
-            if (status != sz_success_k) {
-                sz_py_raise_status(status, "count()");
-                return NULL;
+        int const allow_threads = haystack.length >= sz_py_gil_release_threshold_k &&
+                                  sz_py_buffer_is_immutable_(haystack_obj) && sz_py_buffer_is_immutable_(needle_obj);
+        if (allow_threads) {
+            Py_BEGIN_ALLOW_THREADS;
+            while (haystack.length && status == sz_success_k) {
+                sz_cptr_t ptr = NULL;
+                status = sz_find_best(haystack.start, haystack.length, needle.start, needle.length, &ptr, capabilities,
+                                      NULL);
+                if (status != sz_success_k) break;
+                sz_bool_t found = ptr != NULL;
+                sz_size_t offset = found ? (sz_size_t)(ptr - haystack.start) : haystack.length;
+                count += found;
+                sz_size_t advance = allowoverlap ? (offset + found) : (offset + needle.length * found);
+                haystack.start += allowoverlap ? (offset + found) : (offset + needle.length);
+                haystack.length -= advance;
             }
-            sz_bool_t found = ptr != NULL;
-            sz_size_t offset = found ? (sz_size_t)(ptr - haystack.start) : haystack.length;
-            count += found;
-            haystack.start += offset + needle.length;
-            haystack.length -= offset + needle.length * found;
+            Py_END_ALLOW_THREADS;
+        }
+        else {
+            while (haystack.length && status == sz_success_k) {
+                sz_cptr_t ptr = NULL;
+                status = sz_find_best(haystack.start, haystack.length, needle.start, needle.length, &ptr, capabilities,
+                                      NULL);
+                if (status != sz_success_k) break;
+                sz_bool_t found = ptr != NULL;
+                sz_size_t offset = found ? (sz_size_t)(ptr - haystack.start) : haystack.length;
+                count += found;
+                sz_size_t advance = allowoverlap ? (offset + found) : (offset + needle.length * found);
+                haystack.start += allowoverlap ? (offset + found) : (offset + needle.length);
+                haystack.length -= advance;
+            }
+        }
+        if (status != sz_success_k) {
+            sz_py_raise_status(status, "count()");
+            return NULL;
         }
     }
 

@@ -201,7 +201,8 @@ void test_cross_x8664() {
         [&](split_mix_generator_t &generator) { check_subdocuments_equivalence_(generator, subdocuments_haswell); });
 
     constexpr utf8_runes_backend_t utf8_runes_haswell {"haswell", sz_utf8_count_haswell, sz_utf8_seek_haswell,
-                                                       sz_utf8_decode_haswell, sz_utf8_count_strings_haswell};
+                                                       sz_utf8_decode_haswell, sz_utf8_count_strings_haswell,
+                                                       sz_utf8_find_malformed_haswell};
     run_test_case("check_utf8_runes_unit_(utf8_runes_haswell)", haswell,
                   [&] { check_utf8_runes_unit_(utf8_runes_haswell); });
     run_test_case("check_utf8_runes_safety_(utf8_runes_haswell)", haswell,
@@ -502,7 +503,8 @@ void test_cross_x8664() {
         [&](split_mix_generator_t &generator) { check_subdocuments_equivalence_(generator, subdocuments_icelake); });
 
     constexpr utf8_runes_backend_t utf8_runes_icelake {"icelake", sz_utf8_count_icelake, sz_utf8_seek_icelake,
-                                                       sz_utf8_decode_icelake, sz_utf8_count_strings_icelake};
+                                                       sz_utf8_decode_icelake, sz_utf8_count_strings_icelake,
+                                                       sz_utf8_find_malformed_icelake};
     run_test_case("check_utf8_runes_unit_(utf8_runes_icelake)", icelake,
                   [&] { check_utf8_runes_unit_(utf8_runes_icelake); });
     run_test_case("check_utf8_runes_safety_(utf8_runes_icelake)", icelake,

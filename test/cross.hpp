@@ -6403,6 +6403,7 @@ struct utf8_runes_backend_t {
     sz_kernel_utf8_seek_t seek;
     sz_kernel_utf8_decode_t decode;
     sz_kernel_utf8_count_strings_t count_strings = nullptr;
+    sz_kernel_utf8_find_malformed_t find_malformed = nullptr;
 };
 
 /** What a column count reports: its status, the first ill-formed string and the runes before it. */
@@ -6600,6 +6601,60 @@ inline void check_utf8_runes_unit_(utf8_runes_backend_t const &backend) {
                  STRINGZILLA_NULL_CHAR); // Beyond the last codepoint
 
     if (backend.count_strings) check_utf8_count_strings_unit_(backend.count_strings);
+    if (backend.find_malformed) {
+        // Well-formed text reports no ill-formed byte, ASCII at every length across the 32 and 64 byte blocks.
+        expect_equal(kernel_result<sz_cptr_t>(backend.find_malformed, "", 0), STRINGZILLA_NULL_CHAR);
+        expect_equal(kernel_result<sz_cptr_t>(backend.find_malformed, text, length), STRINGZILLA_NULL_CHAR);
+        std::string const ascii(160, 'a');
+        for (sz_size_t ascii_length = 0; ascii_length <= ascii.size(); ++ascii_length)
+            expect_equal(kernel_result<sz_cptr_t>(backend.find_malformed, ascii.data(), ascii_length),
+                         STRINGZILLA_NULL_CHAR);
+
+        // A lead byte that ends a 32 or 64 byte block before ASCII must not take the ASCII skip.
+        std::string const cut_at_32 = std::string(31, 'a') + "\xE4" + std::string(64, 'b');
+        expect_equal(kernel_result<sz_cptr_t>(backend.find_malformed, cut_at_32.data(), cut_at_32.size()),
+                     cut_at_32.data() + 31);
+        std::string const cut_at_64 = std::string(63, 'a') + "\xE4" + std::string(64, 'b');
+        expect_equal(kernel_result<sz_cptr_t>(backend.find_malformed, cut_at_64.data(), cut_at_64.size()),
+                     cut_at_64.data() + 63);
+        std::string const across_64 = std::string(63, 'a') + "\xE4\xB8\xAD" + std::string(64, 'b');
+        expect_equal(kernel_result<sz_cptr_t>(backend.find_malformed, across_64.data(), across_64.size()),
+                     STRINGZILLA_NULL_CHAR);
+
+        // A truncated trailing rune is reported at its lead, at exact 32 and 64 byte multiples too.
+        std::string const truncated_32 = std::string(31, 'a') + "\xC3";
+        expect_equal(kernel_result<sz_cptr_t>(backend.find_malformed, truncated_32.data(), truncated_32.size()),
+                     truncated_32.data() + 31);
+        std::string const truncated_64 = std::string(62, 'a') + "\xE4\xB8";
+        expect_equal(kernel_result<sz_cptr_t>(backend.find_malformed, truncated_64.data(), truncated_64.size()),
+                     truncated_64.data() + 62);
+        std::string const truncated_47 =
+            std::string(32, 'a') + "\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8\xAD\xE4\xB8";
+        expect_equal(kernel_result<sz_cptr_t>(backend.find_malformed, truncated_47.data(), truncated_47.size()),
+                     truncated_47.data() + 47);
+
+        // Every prefix of mixed-width text, and every single-byte corruption of it, is reported at the
+        // offset the reference validator names.
+        std::string mixed;
+        for (int repeat = 0; repeat != 15; ++repeat) mixed += "a\xC3\x9F\xE4\xB8\xAD\xF0\x9F\x98\x80";
+        for (sz_size_t prefix_length = 0; prefix_length <= 140; ++prefix_length)
+            expect_equal(kernel_result<sz_cptr_t>(backend.find_malformed, mixed.data(), prefix_length),
+                         sz_utf8_find_malformed(mixed.data(), prefix_length));
+        sz_size_t const probe_lengths[] = {16, 17, 31, 32, 48, 63, 64, 65, 96, 128};
+        sz_u8_t const corruptions[] = {0x41, 0x80, 0xA0, 0xC0, 0xE0, 0xED, 0xF0, 0xF4, 0xFF};
+        for (sz_size_t const probe_length : probe_lengths) {
+            std::string sample = mixed.substr(0, probe_length);
+            for (sz_size_t position = 0; position != probe_length; ++position) {
+                char const original = sample[position];
+                for (sz_u8_t const corruption : corruptions) {
+                    sample[position] = (char)corruption;
+                    expect_equal(kernel_result<sz_cptr_t>(backend.find_malformed, sample.data(), probe_length),
+                                 sz_utf8_find_malformed(sample.data(), probe_length));
+                }
+                sample[position] = original;
+            }
+        }
+    }
 
     // `sz_utf8_decode_best`: streaming the decoder must reproduce exactly the expected runes at
     // every caller capacity, the tiny ones landing mid-rune-sequence on each resume.
@@ -6645,6 +6700,8 @@ inline void check_utf8_runes_equivalence_(split_mix_generator_t &generator, utf8
         expect_equal(runes_serial.size(), count_reference);
 
         expect_equal(kernel_result<sz_size_t>(candidate.count, data, length), count_reference);
+        if (candidate.find_malformed)
+            expect_equal(kernel_result<sz_cptr_t>(candidate.find_malformed, data, length), STRINGZILLA_NULL_CHAR);
         for (sz_size_t rune_index = 0; rune_index <= count_reference + 2u; ++rune_index)
             expect_equal(kernel_result<sz_cptr_t>(candidate.seek, data, length, rune_index),
                          offsets_serial[rune_index]);
@@ -6712,6 +6769,11 @@ inline void check_utf8_runes_safety_(split_mix_generator_t &generator, utf8_rune
         // Counting must survive any bytes and never report more runes than the input holds bytes.
         sz_size_t const counted = kernel_result<sz_size_t>(backend.count, input, (sz_size_t)input_length);
         expect_true(counted <= input_length, "Count reported more runes than the input holds bytes");
+
+        if (backend.find_malformed)
+            expect_equal(kernel_result<sz_cptr_t>(backend.find_malformed, input, (sz_size_t)input_length),
+                         sz_utf8_find_malformed(input, (sz_size_t)input_length),
+                         "A find_malformed kernel disagreed with the reference validator");
 
         // The column count over the bytes cut in two must name the first of the halves that the
         // serial validator rejects.
