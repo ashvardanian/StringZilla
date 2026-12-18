@@ -4,7 +4,7 @@
  *  @date September 29, 2026
  *  @brief Kernel benchmarks - Arm64 family: NEON, NEON AES, NEON SHA, SVE, SVE2, SVE2 AES.
  */
-#include "cross.hpp"
+#include "cross.hpp" // `bench_utf8_norm_kernels`
 
 namespace ashvardanian::stringzilla::bench {
 

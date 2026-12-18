@@ -9,12 +9,12 @@
 #ifndef STRINGZILLA_SORT_SKYLAKE_H_
 #define STRINGZILLA_SORT_SKYLAKE_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_SKYLAKE_
 
-#include "stringzilla/sort/serial.h"
+#include "stringzilla/sort/serial.h" // `sz_sort_window_t`
 
 #if defined(__cplusplus)
 extern "C" {

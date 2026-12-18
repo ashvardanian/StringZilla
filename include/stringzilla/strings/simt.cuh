@@ -25,7 +25,7 @@
 #ifndef STRINGZILLA_STRINGS_SIMT_CUH_
 #define STRINGZILLA_STRINGS_SIMT_CUH_
 
-#include "stringzilla/types.cuh"
+#include "stringzilla/types.cuh"          // `sz_strings_start_simt_`
 #include "stringzilla/strings/serial.h"   // `sz_escape_kind_t`, `sz_rune_decode`, `sz_rune_encode`
 #include "stringzilla/utf8_norm/simt.cuh" // `sz_utf8_norm_span_simt_`
 

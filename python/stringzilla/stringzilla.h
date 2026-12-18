@@ -21,17 +21,17 @@
 #include "stringzilla/types.h" // `STRINGZILLA_OS_WINDOWS_`
 
 #if STRINGZILLA_OS_WINDOWS_
-#include <winsock2.h>
-#include <windows.h>
+#include <winsock2.h> // First, so `<windows.h>` leaves out Winsock 1.1
+#include <windows.h>  // `HANDLE`
 #else
 #include <fcntl.h>    // `O_RDNLY`
 #include <sys/mman.h> // `mmap`
 #include <sys/stat.h> // `stat`
-#include <sys/types.h>
+#include <sys/types.h> // `ssize_t`
 #endif
 
 #ifdef _MSC_VER
-#include <BaseTsd.h>
+#include <BaseTsd.h> // `SSIZE_T`
 typedef SSIZE_T ssize_t;
 #else
 #include <limits.h> // `SSIZE_MAX`
@@ -64,7 +64,7 @@ typedef SSIZE_T ssize_t;
 
 #include <ctype.h> // `toupper`
 
-#include <stringzilla/stringzilla.h>
+#include "stringzilla/stringzilla.h" // `sz_capability_t`
 
 /** Fast-call with keywords, the convention every `String_like_*` and `Strings_*` method uses. */
 #define STRINGZILLA_METHOD_FLAGS METH_FASTCALL | METH_KEYWORDS

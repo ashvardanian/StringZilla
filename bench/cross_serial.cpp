@@ -4,7 +4,7 @@
  *  @date September 29, 2026
  *  @brief Kernel benchmarks - the serial kernels, which every other capability is logged against.
  */
-#include "cross.hpp"
+#include "cross.hpp" // `bench_levenshtein_distances_kernels`
 
 namespace ashvardanian::stringzilla::bench {
 

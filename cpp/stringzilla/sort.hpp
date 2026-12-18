@@ -16,9 +16,9 @@
 
 #include "stringzilla/sort.h" // `sz_sort_order_best`, `sz_sort_uncased_order_best`
 
-#include "stringzilla/string.hpp"
+#include "stringzilla/string.hpp" // `string_view_t`
 
-#include "stringzilla/devices.hpp"
+#include "stringzilla/devices.hpp" // `default_capabilities`
 
 namespace ashvardanian {
 namespace stringzilla {

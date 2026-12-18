@@ -7,7 +7,7 @@
 #ifndef STRINGZILLA_UTF8_WORDBREAKS_H_
 #define STRINGZILLA_UTF8_WORDBREAKS_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h"        // `sz_size_t`
 #include "stringzilla/capabilities.h" // `sz_kernel_kind_t`, `sz_kernel_punned_t`
 
 #ifdef __cplusplus
@@ -127,15 +127,15 @@ STRINGZILLA_API sz_status_t sz_utf8_wordbreaks_powervsx(sz_cptr_t text, sz_size_
 /*  Header-only builds define each kernel inline from its tier header, while the library defines
  *  every kernel once, in its capability's unit under `src/capabilities/`. */
 #if STRINGZILLA_HEADER_ONLY
-#include "stringzilla/utf8_wordbreaks/serial.h"
-#include "stringzilla/utf8_wordbreaks/icelake.h"
-#include "stringzilla/utf8_wordbreaks/haswell.h"
-#include "stringzilla/utf8_wordbreaks/neon.h"
-#include "stringzilla/utf8_wordbreaks/sve2.h"
-#include "stringzilla/utf8_wordbreaks/v128.h"
-#include "stringzilla/utf8_wordbreaks/rvv.h"
-#include "stringzilla/utf8_wordbreaks/loongsonasx.h"
-#include "stringzilla/utf8_wordbreaks/powervsx.h"
+#include "stringzilla/utf8_wordbreaks/serial.h"      // `sz_utf8_wordbreaks_serial`
+#include "stringzilla/utf8_wordbreaks/icelake.h"     // `sz_utf8_wordbreaks_icelake`
+#include "stringzilla/utf8_wordbreaks/haswell.h"     // `sz_utf8_wordbreaks_haswell`
+#include "stringzilla/utf8_wordbreaks/neon.h"        // `sz_utf8_wordbreaks_neon`
+#include "stringzilla/utf8_wordbreaks/sve2.h"        // `sz_utf8_wordbreaks_sve2`
+#include "stringzilla/utf8_wordbreaks/v128.h"        // `sz_utf8_wordbreaks_v128`
+#include "stringzilla/utf8_wordbreaks/rvv.h"         // `sz_utf8_wordbreaks_rvv`
+#include "stringzilla/utf8_wordbreaks/loongsonasx.h" // `sz_utf8_wordbreaks_loongsonasx`
+#include "stringzilla/utf8_wordbreaks/powervsx.h"    // `sz_utf8_wordbreaks_powervsx`
 #endif // STRINGZILLA_HEADER_ONLY
 
 #if STRINGZILLA_HEADER_ONLY

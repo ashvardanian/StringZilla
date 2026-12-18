@@ -7,7 +7,7 @@
 #ifndef STRINGZILLA_UTF8_SENTENCES_H_
 #define STRINGZILLA_UTF8_SENTENCES_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h"        // `sz_size_t`
 #include "stringzilla/capabilities.h" // `sz_kernel_kind_t`, `sz_kernel_punned_t`
 
 #ifdef __cplusplus
@@ -94,11 +94,11 @@ STRINGZILLA_API sz_status_t sz_utf8_sentences_sve2(sz_cptr_t text, sz_size_t len
 /*  Header-only builds define each kernel inline from its tier header, while the library defines
  *  every kernel once, in its capability's unit under `src/capabilities/`. */
 #if STRINGZILLA_HEADER_ONLY
-#include "stringzilla/utf8_sentences/serial.h"
-#include "stringzilla/utf8_sentences/haswell.h"
-#include "stringzilla/utf8_sentences/neon.h"
-#include "stringzilla/utf8_sentences/icelake.h"
-#include "stringzilla/utf8_sentences/sve2.h"
+#include "stringzilla/utf8_sentences/serial.h"  // `sz_utf8_sentences_serial`
+#include "stringzilla/utf8_sentences/haswell.h" // `sz_utf8_sentences_haswell`
+#include "stringzilla/utf8_sentences/neon.h"    // `sz_utf8_sentences_neon`
+#include "stringzilla/utf8_sentences/icelake.h" // `sz_utf8_sentences_icelake`
+#include "stringzilla/utf8_sentences/sve2.h"    // `sz_utf8_sentences_sve2`
 #endif // STRINGZILLA_HEADER_ONLY
 
 #if STRINGZILLA_HEADER_ONLY

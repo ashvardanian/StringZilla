@@ -13,13 +13,13 @@
 #ifndef STRINGZILLA_SUBSTRINGS_LOONGSONASX_H_
 #define STRINGZILLA_SUBSTRINGS_LOONGSONASX_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_LOONGARCH64_
 #if STRINGZILLA_ARCH_LOONGARCH64_LOONGSONASX_
 
 #include "stringzilla/find/loongsonasx.h" // `sz_find_byteset_loongsonasx_`
-#include "stringzilla/substrings/serial.h"
+#include "stringzilla/substrings/serial.h" // `sz_substrings_walks_t`
 
 #if defined(__cplusplus)
 extern "C" {

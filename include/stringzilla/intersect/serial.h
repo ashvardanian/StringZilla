@@ -9,7 +9,7 @@
 #ifndef STRINGZILLA_INTERSECT_SERIAL_H_
 #define STRINGZILLA_INTERSECT_SERIAL_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h"          // `sz_size_t`
 #include "stringzilla/compare/serial.h" // `sz_equal_serial_`
 #include "stringzilla/hash/serial.h"    // `sz_hash_serial_`
 

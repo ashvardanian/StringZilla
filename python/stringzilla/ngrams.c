@@ -5,7 +5,7 @@
  *  @brief N-gram overlap of one prepared batch of queries with many collections of candidates, and
  *      MinHash sketches of any texts over the same N-grams.
  */
-#include "stringzilla.h"
+#include "stringzilla.h" // `sz_status_t`, `sz_py_mutex_t`
 
 /** Hash tables of a batch of queries' N-grams built once, probed by a fresh collection of
  *  candidates each round, beside the sketch state every sketching call reuses. */

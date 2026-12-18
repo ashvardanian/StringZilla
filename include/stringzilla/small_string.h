@@ -28,7 +28,7 @@
 #ifndef STRINGZILLA_SMALL_STRING_H_
 #define STRINGZILLA_SMALL_STRING_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #ifdef __cplusplus
 extern "C" {

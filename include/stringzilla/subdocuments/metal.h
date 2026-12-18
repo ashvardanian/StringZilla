@@ -20,12 +20,12 @@
 #ifndef STRINGZILLA_SUBDOCUMENTS_METAL_H_
 #define STRINGZILLA_SUBDOCUMENTS_METAL_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_METAL_
 
-#include "stringzilla/metal.h"
-#include "stringzilla/subdocuments/serial.h"
+#include "stringzilla/metal.h"               // `sz_metal_bound_t`
+#include "stringzilla/subdocuments/serial.h" // `sz_subdocuments_key_bytes_`
 
 #if defined(__cplusplus)
 extern "C" {

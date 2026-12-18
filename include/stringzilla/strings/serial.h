@@ -16,7 +16,7 @@
 #ifndef STRINGZILLA_STRINGS_SERIAL_H_
 #define STRINGZILLA_STRINGS_SERIAL_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h"             // `sz_size_t`
 #include "stringzilla/capabilities.h"      // `sz_kernel_utf8_norm_t`
 #include "stringzilla/find/serial.h"       // `sz_find_byteset_serial_`, `sz_equal_serial_`
 #include "stringzilla/utf8_runes/serial.h" // `sz_rune_decode`, `sz_rune_encode`

@@ -9,12 +9,12 @@
 #ifndef STRINGZILLA_FIND_V128_H_
 #define STRINGZILLA_FIND_V128_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_cptr_t`
 
 #if STRINGZILLA_ARCH_WASM_
 #if STRINGZILLA_ARCH_WASM_V128_
 
-#include "stringzilla/find/serial.h"
+#include "stringzilla/find/serial.h" // `sz_locate_needle_anomalies_`
 #include "stringzilla/compare/v128.h" // `sz_equal_v128_`
 
 #if defined(__cplusplus)

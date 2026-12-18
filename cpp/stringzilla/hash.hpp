@@ -16,9 +16,9 @@
 
 #include "stringzilla/hash.h" // `sz_hash_best`, `sz_hash_multiseed_best`, `sz_bytesum_best`
 
-#include "stringzilla/string.hpp"
+#include "stringzilla/string.hpp" // `string_view_t`
 
-#include "stringzilla/devices.hpp"
+#include "stringzilla/devices.hpp" // `default_capabilities`
 
 namespace ashvardanian {
 namespace stringzilla {

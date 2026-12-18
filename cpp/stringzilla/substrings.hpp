@@ -13,9 +13,9 @@
 
 #include "stringzilla/substrings.h" // `sz_substrings_engine_init`, `sz_substrings_counts`
 
-#include "stringzilla/strings.hpp"
+#include "stringzilla/strings.hpp" // `strings_view_t`
 
-#include "stringzilla/devices.hpp"
+#include "stringzilla/devices.hpp" // `default_capabilities`
 
 namespace ashvardanian {
 namespace stringzilla {

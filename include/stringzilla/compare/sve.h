@@ -9,12 +9,12 @@
 #ifndef STRINGZILLA_COMPARE_SVE_H_
 #define STRINGZILLA_COMPARE_SVE_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_SVE_
 
-#include "stringzilla/compare/serial.h"
+#include "stringzilla/compare/serial.h" // `sz_order_serial_`
 #include "stringzilla/compare/neon.h" // `sz_equal_neon_`
 
 #if defined(__cplusplus)

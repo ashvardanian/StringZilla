@@ -30,12 +30,12 @@
 #ifndef STRINGZILLA_REGEX_METAL_H_
 #define STRINGZILLA_REGEX_METAL_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_METAL_
 
-#include "stringzilla/metal.h"
-#include "stringzilla/regex/serial.h"
+#include "stringzilla/metal.h"        // `sz_metal_call_t`
+#include "stringzilla/regex/serial.h" // `sz_regex_look_lookaround_k`
 
 #if defined(__cplusplus)
 extern "C" {

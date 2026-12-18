@@ -30,7 +30,7 @@
 #ifndef STRINGZILLA_STRINGS_H_
 #define STRINGZILLA_STRINGS_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h"        // `sz_size_t`
 #include "stringzilla/capabilities.h" // `sz_kernel_kind_t`, `sz_kernel_punned_t`
 
 #ifdef __cplusplus
@@ -1156,19 +1156,19 @@ STRINGZILLA_CONSTEXPR void sz_strings_lookup_init_ascii(char lut[sz_at_least_(25
 #pragma endregion Helper API
 
 #if STRINGZILLA_HEADER_ONLY
-#include "stringzilla/strings/serial.h"
-#include "stringzilla/strings/haswell.h"
-#include "stringzilla/strings/icelake.h"
-#include "stringzilla/strings/neon.h"
-#include "stringzilla/strings/sve.h"
-#include "stringzilla/strings/v128relaxed.h"
-#include "stringzilla/strings/v128.h"
-#include "stringzilla/strings/rvv.h"
-#include "stringzilla/strings/loongsonasx.h"
-#include "stringzilla/strings/powervsx.h"
-#include "stringzilla/strings/cuda.cuh"
-#include "stringzilla/strings/rocm.cuh"
-#include "stringzilla/strings/metal.h"
+#include "stringzilla/strings/serial.h"      // `sz_strings_to_tape_serial`
+#include "stringzilla/strings/haswell.h"     // `sz_strings_to_tape_haswell`
+#include "stringzilla/strings/icelake.h"     // `sz_strings_to_tape_icelake`
+#include "stringzilla/strings/neon.h"        // `sz_strings_to_tape_neon`
+#include "stringzilla/strings/sve.h"         // `sz_strings_to_tape_sve`
+#include "stringzilla/strings/v128relaxed.h" // `sz_strings_to_tape_v128relaxed`
+#include "stringzilla/strings/v128.h"        // `sz_strings_to_tape_v128`
+#include "stringzilla/strings/rvv.h"         // `sz_strings_to_tape_rvv`
+#include "stringzilla/strings/loongsonasx.h" // `sz_strings_to_tape_loongsonasx`
+#include "stringzilla/strings/powervsx.h"    // `sz_strings_to_tape_powervsx`
+#include "stringzilla/strings/cuda.cuh"      // `sz_strings_to_tape_cuda`
+#include "stringzilla/strings/rocm.cuh"      // `sz_strings_to_tape_rocm`
+#include "stringzilla/strings/metal.h"       // `sz_strings_to_tape_metal`
 #endif // STRINGZILLA_HEADER_ONLY
 
 /*  Header-only builds link no library, so their dispatch points only report it missing. */

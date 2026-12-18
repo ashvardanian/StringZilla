@@ -22,7 +22,7 @@
 #ifndef STRINGZILLA_TYPES_HPP_
 #define STRINGZILLA_TYPES_HPP_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h"        // `sz_allocator_t`
 #include "stringzilla/capabilities.h" // `sz_cap_serial_k`
 
 #if STRINGZILLA_CXX_STANDARD_ < 202302L

@@ -9,7 +9,7 @@
  */
 #include <stringzilla/utf8_uncased_fold.h> // `sz_utf8_uncased_fold_*`
 
-#include "dispatch.h"
+#include "dispatch.h" // `sz_capability_kernels_t`
 
 static sz_capability_kernels_t const *sz_utf8_uncased_fold_capabilities(void) {
     enum {

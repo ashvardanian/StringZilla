@@ -13,7 +13,7 @@
 #ifndef STRINGZILLA_STRINGS_HOPPER_CUH_
 #define STRINGZILLA_STRINGS_HOPPER_CUH_
 
-#include "stringzilla/cuda.cuh"
+#include "stringzilla/cuda.cuh" // `sz_cluster_blocks_cuda_k`
 
 #if STRINGZILLA_ARCH_CUDA_
 #if STRINGZILLA_ARCH_CUDA_HOPPER_

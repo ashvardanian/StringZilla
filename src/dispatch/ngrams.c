@@ -4,10 +4,10 @@
  *  @date January 27, 2024
  *  @brief The ngrams engine's dispatch points, their lists and finder.
  */
-#include "stringzilla/ngrams.h"
+#include "stringzilla/ngrams.h"        // `sz_ngrams_find_kernel`
 #include "stringzilla/ngrams/serial.h" // `sz_ngrams_engine_close_`
 
-#include "dispatch.h"
+#include "dispatch.h" // `sz_capability_kernels_t`
 
 /*  One list per verb: a null slot, then a kernel per capability bit, ascending by bit. */
 

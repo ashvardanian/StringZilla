@@ -17,13 +17,13 @@
 #ifndef STRINGZILLA_UTF8_NORM_SVE2_H_
 #define STRINGZILLA_UTF8_NORM_SVE2_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_cptr_t`
 
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_SVE2_
 
-#include "stringzilla/utf8_norm/serial.h"
-#include "stringzilla/utf8_norm/sve.h"
+#include "stringzilla/utf8_norm/serial.h"       // `sz_cptr_t`
+#include "stringzilla/utf8_norm/sve.h"          // `sz_utf8_norm_classify_sve_`
 #include "stringzilla/utf8_uncased_fold/sve2.h" // `sz_utf8_uncased_fold_sve2_`
 
 #if defined(__cplusplus)

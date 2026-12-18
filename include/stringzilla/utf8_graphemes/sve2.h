@@ -7,14 +7,14 @@
 #ifndef STRINGZILLA_UTF8_GRAPHEMES_SVE2_H_
 #define STRINGZILLA_UTF8_GRAPHEMES_SVE2_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_SVE2_
 
-#include "stringzilla/utf8_graphemes/tables.h"
-#include "stringzilla/utf8_graphemes/serial.h"
-#include "stringzilla/utf8_runes/sve2.h"
+#include "stringzilla/utf8_graphemes/tables.h" // `sz_utf8_grapheme_break_astral_stage3_low_count_k`
+#include "stringzilla/utf8_graphemes/serial.h" // `sz_grapheme_window_masks_t`
+#include "stringzilla/utf8_runes/sve2.h"       // `sz_utf8_rune_pred_to_u64_sve2_`
 
 #if defined(__cplusplus)
 extern "C" {

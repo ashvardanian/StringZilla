@@ -14,13 +14,13 @@
 #ifndef STRINGZILLA_SUBDOCUMENTS_LOONGSONASX_H_
 #define STRINGZILLA_SUBDOCUMENTS_LOONGSONASX_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_u64_t`
 
 #if STRINGZILLA_ARCH_LOONGARCH64_
 #if STRINGZILLA_ARCH_LOONGARCH64_LOONGSONASX_
 
 #include "stringzilla/find/loongsonasx.h" // `sz_find_byte_loongsonasx_`, `sz_xvmovemask_b_find_loongsonasx_`
-#include "stringzilla/subdocuments/serial.h"
+#include "stringzilla/subdocuments/serial.h" // `sz_subdocuments_carry_t`
 
 #if defined(__cplusplus)
 extern "C" {

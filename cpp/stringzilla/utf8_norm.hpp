@@ -13,9 +13,9 @@
 
 #include "stringzilla/utf8_norm.h" // `sz_utf8_norm_best`, `sz_utf8_find_denormalized_best`
 
-#include "stringzilla/string.hpp"
+#include "stringzilla/string.hpp" // `string_view_t`
 
-#include "stringzilla/devices.hpp"
+#include "stringzilla/devices.hpp" // `default_capabilities`
 
 namespace ashvardanian {
 namespace stringzilla {

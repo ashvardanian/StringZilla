@@ -4,9 +4,9 @@
  *  @date June 20, 2026
  *  @brief The UAX-29 sentence capability list, dispatch point and finder.
  */
-#include <stringzilla/utf8_sentences.h>
+#include "stringzilla/utf8_sentences.h" // `sz_utf8_sentences_find_kernel`
 
-#include "dispatch.h"
+#include "dispatch.h" // `sz_capability_kernels_t`
 
 static sz_capability_kernels_t const *sz_utf8_sentences_capabilities(void) {
     enum {

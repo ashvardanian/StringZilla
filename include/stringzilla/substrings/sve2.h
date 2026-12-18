@@ -13,13 +13,13 @@
 #ifndef STRINGZILLA_SUBSTRINGS_SVE2_H_
 #define STRINGZILLA_SUBSTRINGS_SVE2_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_SVE2_
 
 #include "stringzilla/find/sve2.h" // `sz_find_byteset_sve2_`
-#include "stringzilla/substrings/serial.h"
+#include "stringzilla/substrings/serial.h" // `sz_substrings_walks_t`
 
 #if defined(__cplusplus)
 extern "C" {

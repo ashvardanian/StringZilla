@@ -15,13 +15,13 @@
 #ifndef STRINGZILLA_SUBSTRINGS_ICELAKE_H_
 #define STRINGZILLA_SUBSTRINGS_ICELAKE_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_ICELAKE_
 
 #include "stringzilla/find/icelake.h" // `sz_find_byteset_icelake_`
-#include "stringzilla/substrings/serial.h"
+#include "stringzilla/substrings/serial.h" // `sz_substrings_walks_t`
 
 #if defined(__cplusplus)
 extern "C" {

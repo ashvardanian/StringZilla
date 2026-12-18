@@ -10,15 +10,15 @@
 #define STRINGZILLA_TARGET_CDNA3 0
 #undef STRINGZILLA_TARGET_CDNA4
 #define STRINGZILLA_TARGET_CDNA4 0
-#include "stringzilla/levenshtein.h"
-#include "stringzilla/ngrams.h"
-#include "stringzilla/substrings.h"
-#include "stringzilla/subdocuments.h"
+#include "stringzilla/levenshtein.h"  // `sz_levenshtein_engine_init_cdna5`
+#include "stringzilla/ngrams.h"       // `sz_ngrams_engine_init_cdna5`
+#include "stringzilla/substrings.h"   // `sz_substrings_engine_init_cdna5`
+#include "stringzilla/subdocuments.h" // `sz_subdocuments_engine_init_cdna5`
 
-#include "stringzilla/levenshtein/cdna5.cuh"
-#include "stringzilla/ngrams/cdna5.cuh"
-#include "stringzilla/substrings/cdna5.cuh"
-#include "stringzilla/subdocuments/cdna5.cuh"
+#include "stringzilla/levenshtein/cdna5.cuh"  // `sz_levenshtein_engine_init_cdna5`
+#include "stringzilla/ngrams/cdna5.cuh"       // `sz_ngrams_engine_init_cdna5`
+#include "stringzilla/substrings/cdna5.cuh"   // `sz_substrings_engine_init_cdna5`
+#include "stringzilla/subdocuments/cdna5.cuh" // `sz_subdocuments_engine_init_cdna5`
 
 /** The width of this unit's empty probe kernel, which the runtime loads but never launches. */
 enum { sz_probe_threads_cdna5_k = 1 };

@@ -16,12 +16,12 @@
 #ifndef STRINGZILLA_UTF8_NORM_ICELAKE_H_
 #define STRINGZILLA_UTF8_NORM_ICELAKE_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_cptr_t`
 
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_ICELAKE_
 
-#include "stringzilla/utf8_norm/serial.h"
+#include "stringzilla/utf8_norm/serial.h"          // `sz_cptr_t`
 #include "stringzilla/utf8_norm/skylake.h"         // reuses `sz_utf8_norm_classify_avx512_`
 #include "stringzilla/utf8_uncased_fold/icelake.h" // `sz_utf8_uncased_fold_icelake_`
 

@@ -9,12 +9,12 @@
 #ifndef STRINGZILLA_FIND_ICELAKE_H_
 #define STRINGZILLA_FIND_ICELAKE_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_u512_vec_t`
 
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_ICELAKE_
 
-#include "stringzilla/find/serial.h"
+#include "stringzilla/find/serial.h" // `sz_find_serial`
 
 #if defined(__cplusplus)
 extern "C" {

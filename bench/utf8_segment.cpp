@@ -27,9 +27,9 @@
  *
  *  This file is the sibling of `utf8_traverse.cpp`, `utf8_scan.cpp`, and `utf8_uncased.cpp`.
  */
-#include <fmt/format.h>
+#include <fmt/format.h> // `fmt::println`
 
-#include "cross.hpp"
+#include "cross.hpp" // `utf8_word_forward_from_sz`
 
 namespace ashvardanian::stringzilla::bench {
 

@@ -50,9 +50,9 @@
 #ifndef STRINGZILLA_REGEX_SIMT_CUH_
 #define STRINGZILLA_REGEX_SIMT_CUH_
 
-#include "stringzilla/types.cuh"
+#include "stringzilla/types.cuh" // `sz_simt_group_t`
 
-#include "stringzilla/regex/serial.h"
+#include "stringzilla/regex/serial.h"             // `sz_regex_look_lookaround_k`
 #include "stringzilla/utf8_uncased_fold/simt.cuh" // `sz_utf8_fold_next_simt_`, `sz_utf8_fold_prev_simt_`
 
 #ifdef __cplusplus

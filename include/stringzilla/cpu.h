@@ -18,7 +18,7 @@
 
 /* On Apple Silicon, @c mrs is not allowed in user-space, so we need to use the @c sysctl API */
 #if STRINGZILLA_OS_APPLE_
-#include <sys/sysctl.h>
+#include <sys/sysctl.h> // `sysctlbyname`
 #endif
 
 /* On Linux and FreeBSD Arm, the kernel reports through @c AT_HWCAP whether it emulates @c mrs reads
@@ -53,7 +53,7 @@
 #if !defined(_WINSOCKAPI_)
 #include <winsock2.h> // First, so `<windows.h>` leaves out Winsock 1.1, which a later `<winsock2.h>` collides with
 #endif
-#include <windows.h>
+#include <windows.h> // `IsProcessorFeaturePresent`
 #endif
 
 #ifdef __cplusplus

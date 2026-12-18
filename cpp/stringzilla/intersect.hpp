@@ -15,7 +15,7 @@
 
 #include "stringzilla/intersect.h" // `sz_intersect_best`
 
-#include "stringzilla/sort.hpp"
+#include "stringzilla/sort.hpp" // `sorted_indices`
 
 namespace ashvardanian {
 namespace stringzilla {

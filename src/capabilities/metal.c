@@ -4,23 +4,23 @@
  *  @date September 29, 2026
  *  @brief The engines' @c metal kernels and the Metal runtime exports, defined once for the library.
  */
-#include "stringzilla/strings.h"
-#include "stringzilla/levenshtein.h"
-#include "stringzilla/ngrams.h"
-#include "stringzilla/substrings.h"
-#include "stringzilla/regex.h"
-#include "stringzilla/subdocuments.h"
-#include "stringzilla/utf8_norm.h"
-#include "stringzilla/utf8_uncased_fold.h"
+#include "stringzilla/strings.h"           // `sz_strings_to_tape_metal`
+#include "stringzilla/levenshtein.h"       // `sz_levenshtein_engine_init_metal`
+#include "stringzilla/ngrams.h"            // `sz_ngrams_engine_init_metal`
+#include "stringzilla/substrings.h"        // `sz_substrings_engine_init_metal`
+#include "stringzilla/regex.h"             // `sz_regex_engine_init_metal`
+#include "stringzilla/subdocuments.h"      // `sz_subdocuments_engine_init_metal`
+#include "stringzilla/utf8_norm.h"         // `sz_utf8_norm_metal`
+#include "stringzilla/utf8_uncased_fold.h" // `sz_utf8_uncased_fold_metal`
 
-#include "stringzilla/levenshtein/metal.h"
-#include "stringzilla/ngrams/metal.h"
-#include "stringzilla/strings/metal.h"
-#include "stringzilla/substrings/metal.h"
-#include "stringzilla/regex/metal.h"
-#include "stringzilla/subdocuments/metal.h"
-#include "stringzilla/utf8_norm/metal.h"
-#include "stringzilla/utf8_uncased_fold/metal.h"
+#include "stringzilla/levenshtein/metal.h"       // `sz_levenshtein_engine_init_metal`
+#include "stringzilla/ngrams/metal.h"            // `sz_ngrams_engine_init_metal`
+#include "stringzilla/strings/metal.h"           // `sz_strings_to_tape_metal`
+#include "stringzilla/substrings/metal.h"        // `sz_substrings_engine_init_metal`
+#include "stringzilla/regex/metal.h"             // `sz_regex_engine_init_metal`
+#include "stringzilla/subdocuments/metal.h"      // `sz_subdocuments_engine_init_metal`
+#include "stringzilla/utf8_norm/metal.h"         // `sz_utf8_norm_metal`
+#include "stringzilla/utf8_uncased_fold/metal.h" // `sz_utf8_uncased_fold_metal`
 
 STRINGZILLA_API sz_metal_context_t *sz_metal_contexts_(os_unfair_lock_t *contexts_lock) {
     static sz_metal_context_t contexts[sz_metal_contexts_max_k];

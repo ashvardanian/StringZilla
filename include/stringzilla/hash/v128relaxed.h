@@ -9,12 +9,12 @@
 #ifndef STRINGZILLA_HASH_V128RELAXED_H_
 #define STRINGZILLA_HASH_V128RELAXED_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_u128_vec_t`
 
 #if STRINGZILLA_ARCH_WASM_
 #if STRINGZILLA_ARCH_WASM_V128RELAXED_
 
-#include "stringzilla/hash/serial.h"
+#include "stringzilla/hash/serial.h" // `sz_hash_state_aligned_t`
 #include "stringzilla/hash/v128.h" // baseline SIMD128 fallbacks
 
 #if defined(__cplusplus)

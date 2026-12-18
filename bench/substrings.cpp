@@ -35,7 +35,7 @@
 #include <stdexcept> // `std::runtime_error`
 #include <string>    // `std::string`
 
-#include <fmt/format.h>
+#include <fmt/format.h> // `fmt::println`
 
 #include "cross.hpp" // `substrings_vocabularies`, `substrings_counts_from_sz`
 

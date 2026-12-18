@@ -7,8 +7,8 @@
 #ifndef STRINGZILLA_UTF8_LINEBREAKS_SERIAL_H_
 #define STRINGZILLA_UTF8_LINEBREAKS_SERIAL_H_
 
-#include "stringzilla/types.h"
-#include "stringzilla/utf8_linebreaks/tables.h"
+#include "stringzilla/types.h"                  // `sz_u64_t`
+#include "stringzilla/utf8_linebreaks/tables.h" // `sz_line_break_hl_k`
 #include "stringzilla/utf8_runes/serial.h" // shared decode helpers
 
 #ifdef __cplusplus

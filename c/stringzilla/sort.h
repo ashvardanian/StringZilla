@@ -23,7 +23,7 @@
 #ifndef STRINGZILLA_SORT_H_
 #define STRINGZILLA_SORT_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h"        // `sz_size_t`
 #include "stringzilla/capabilities.h" // `sz_kernel_kind_t`, `sz_kernel_punned_t`
 
 #ifdef __cplusplus
@@ -209,12 +209,12 @@ STRINGZILLA_API sz_status_t sz_sort_find_kernel(sz_kernel_kind_t kind, sz_capabi
 #pragma endregion
 
 #if STRINGZILLA_HEADER_ONLY
-#include "stringzilla/sort/serial.h"
-#include "stringzilla/sort/haswell.h"
-#include "stringzilla/sort/skylake.h"
-#include "stringzilla/sort/sve.h"
-#include "stringzilla/sort/neon.h"
-#include "stringzilla/sort/rvv.h"
+#include "stringzilla/sort/serial.h"  // `sz_sort_order_serial`
+#include "stringzilla/sort/haswell.h" // `sz_sort_order_haswell`
+#include "stringzilla/sort/skylake.h" // `sz_sort_order_skylake`
+#include "stringzilla/sort/sve.h"     // `sz_sort_order_sve`
+#include "stringzilla/sort/neon.h"    // `sz_sort_order_neon`
+#include "stringzilla/sort/rvv.h"     // `sz_sort_order_rvv`
 #endif // STRINGZILLA_HEADER_ONLY
 
 #pragma region Dispatch

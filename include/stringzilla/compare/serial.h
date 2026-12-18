@@ -9,7 +9,7 @@
 #ifndef STRINGZILLA_COMPARE_SERIAL_H_
 #define STRINGZILLA_COMPARE_SERIAL_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_cptr_t`
 
 #ifdef __cplusplus
 extern "C" {

@@ -10,12 +10,12 @@
 #ifndef STRINGZILLA_HASH_ROCM_CUH_
 #define STRINGZILLA_HASH_ROCM_CUH_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_status_t`
 
 #if STRINGZILLA_ARCH_ROCM_
 
-#include "stringzilla/rocm.cuh"
-#include "stringzilla/hash/simt.cuh"
+#include "stringzilla/rocm.cuh"      // `sz_memory_accessible_rocm_`
+#include "stringzilla/hash/simt.cuh" // `sz_sha256_threads_per_block_simt_k`
 
 #if defined(__cplusplus)
 extern "C" {

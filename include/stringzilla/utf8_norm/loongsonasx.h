@@ -24,12 +24,12 @@
 #ifndef STRINGZILLA_UTF8_NORM_LOONGSONASX_H_
 #define STRINGZILLA_UTF8_NORM_LOONGSONASX_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_u8_t`
 
 #if STRINGZILLA_ARCH_LOONGARCH64_
 #if STRINGZILLA_ARCH_LOONGARCH64_LOONGSONASX_
 
-#include "stringzilla/utf8_norm/serial.h"
+#include "stringzilla/utf8_norm/serial.h" // `sz_cptr_t`
 
 #if defined(__cplusplus)
 extern "C" {

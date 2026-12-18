@@ -8,9 +8,9 @@
  *      @c sz_strings_join_best, and their finder, then the allocators each capability group answers
  *      once, like @c sz_allocator_init_unified_best.
  */
-#include "stringzilla/strings.h"
+#include "stringzilla/strings.h" // `sz_strings_find_kernel`
 
-#include "dispatch.h"
+#include "dispatch.h" // `sz_capability_kernels_t`
 
 /*  One list per verb: a null slot, then a kernel per capability bit, ascending by bit. */
 

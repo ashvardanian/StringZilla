@@ -82,7 +82,7 @@
 #ifndef STRINGZILLA_HASH_H_
 #define STRINGZILLA_HASH_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h"        // `sz_status_t`
 #include "stringzilla/capabilities.h" // `sz_kernel_kind_t`, `sz_kernel_punned_t`
 
 #ifdef __cplusplus
@@ -1085,26 +1085,26 @@ STRINGZILLA_INLINE sz_bool_t sz_hash_state_equal(sz_hash_state_t const *lhs, sz_
 #pragma endregion Helper Methods
 
 #if STRINGZILLA_HEADER_ONLY
-#include "stringzilla/hash/serial.h"
-#include "stringzilla/hash/westmere.h"
-#include "stringzilla/hash/goldmont.h"
-#include "stringzilla/hash/haswell.h"
-#include "stringzilla/hash/skylake.h"
-#include "stringzilla/hash/icelake.h"
-#include "stringzilla/hash/neon.h"
-#include "stringzilla/hash/neonaes.h"
-#include "stringzilla/hash/neonsha.h"
-#include "stringzilla/hash/sve.h"
-#include "stringzilla/hash/sve2.h"
-#include "stringzilla/hash/sve2aes.h"
-#include "stringzilla/hash/v128relaxed.h"
-#include "stringzilla/hash/v128.h"
-#include "stringzilla/hash/rvv.h"
-#include "stringzilla/hash/rvvcrypto.h"
-#include "stringzilla/hash/loongsonasx.h"
-#include "stringzilla/hash/powervsx.h"
-#include "stringzilla/hash/cuda.cuh"
-#include "stringzilla/hash/rocm.cuh"
+#include "stringzilla/hash/serial.h"      // `sz_hash_serial`
+#include "stringzilla/hash/westmere.h"    // `sz_hash_westmere`
+#include "stringzilla/hash/goldmont.h"    // `sz_sha256_state_init_goldmont`
+#include "stringzilla/hash/haswell.h"     // `sz_bytesum_haswell`
+#include "stringzilla/hash/skylake.h"     // `sz_hash_skylake`
+#include "stringzilla/hash/icelake.h"     // `sz_hash_icelake`
+#include "stringzilla/hash/neon.h"        // `sz_bytesum_neon`
+#include "stringzilla/hash/neonaes.h"     // `sz_hash_neonaes`
+#include "stringzilla/hash/neonsha.h"     // `sz_sha256_state_init_neonsha`
+#include "stringzilla/hash/sve.h"         // `sz_bytesum_sve`
+#include "stringzilla/hash/sve2.h"        // `sz_bytesum_sve2`
+#include "stringzilla/hash/sve2aes.h"     // `sz_hash_sve2aes`
+#include "stringzilla/hash/v128relaxed.h" // `sz_hash_v128relaxed`
+#include "stringzilla/hash/v128.h"        // `sz_hash_v128`
+#include "stringzilla/hash/rvv.h"         // `sz_hash_rvv`
+#include "stringzilla/hash/rvvcrypto.h"   // `sz_hash_rvvcrypto`
+#include "stringzilla/hash/loongsonasx.h" // `sz_hash_loongsonasx`
+#include "stringzilla/hash/powervsx.h"    // `sz_hash_powervsx`
+#include "stringzilla/hash/cuda.cuh"      // `sz_sha256_multistate_update_cuda`
+#include "stringzilla/hash/rocm.cuh"      // `sz_sha256_multistate_update_rocm`
 #endif // STRINGZILLA_HEADER_ONLY
 
 #pragma region Dispatch

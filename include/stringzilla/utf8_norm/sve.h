@@ -23,12 +23,12 @@
 #ifndef STRINGZILLA_UTF8_NORM_SVE_H_
 #define STRINGZILLA_UTF8_NORM_SVE_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_u8_t`
 
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_SVE_
 
-#include "stringzilla/utf8_norm/serial.h"
+#include "stringzilla/utf8_norm/serial.h"       // `sz_size_t`
 #include "stringzilla/utf8_uncased_fold/neon.h" // `sz_utf8_uncased_fold_neon_`, SVE has none
 
 #if defined(__cplusplus)

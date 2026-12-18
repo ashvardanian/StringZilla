@@ -34,9 +34,9 @@
 #ifndef STRINGZILLA_SUBSTRINGS_SIMT_CUH_
 #define STRINGZILLA_SUBSTRINGS_SIMT_CUH_
 
-#include "stringzilla/types.cuh"
+#include "stringzilla/types.cuh" // `sz_simt_group_t`
 
-#include "stringzilla/substrings/serial.h"
+#include "stringzilla/substrings/serial.h"        // `sz_substrings_gpu_tallying_k`, `sz_substrings_resolved_match_t`
 #include "stringzilla/utf8_uncased_fold/simt.cuh" // `sz_unicode_fold_image_simt_`
 
 #ifdef __cplusplus

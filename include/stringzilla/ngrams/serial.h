@@ -11,7 +11,7 @@
 #ifndef STRINGZILLA_NGRAMS_SERIAL_H_
 #define STRINGZILLA_NGRAMS_SERIAL_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h"        // `sz_size_t`
 #include "stringzilla/capabilities.h" // `sz_cap_cpus_k`
 
 #ifdef __cplusplus

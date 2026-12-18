@@ -9,12 +9,12 @@
 #ifndef STRINGZILLA_UTF8_UNCASED_FOLD_V128_H_
 #define STRINGZILLA_UTF8_UNCASED_FOLD_V128_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_i8_t`
 
 #if STRINGZILLA_ARCH_WASM_
 #if STRINGZILLA_ARCH_WASM_V128_
 
-#include "stringzilla/utf8_uncased_fold/serial.h"
+#include "stringzilla/utf8_uncased_fold/serial.h" // `sz_unicode_fold_codepoint_`
 #include "stringzilla/compare/v128.h" // `sz_load_partial_v128_`, `sz_store_partial_v128_`
 
 #if defined(__cplusplus)

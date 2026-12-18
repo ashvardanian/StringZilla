@@ -4,7 +4,7 @@
  *  @date November 24, 2025
  *  @brief Newline, whitespace, and delimiter segmentation of UTF-8 text.
  */
-#include "stringzilla.h"
+#include "stringzilla.h" // `sz_status_t`, `String`
 
 /** The shape of every token kernel's dispatch point, like @c sz_utf8_newlines_best. */
 typedef sz_status_t (*sz_py_tokenizer_t)(sz_cptr_t text, sz_size_t length, sz_size_t *offsets, sz_size_t *lengths,

@@ -7,14 +7,14 @@
 #ifndef STRINGZILLA_UTF8_TOKENS_NEON_H_
 #define STRINGZILLA_UTF8_TOKENS_NEON_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_NEON_
 
-#include "stringzilla/utf8_tokens/serial.h"
-#include "stringzilla/utf8_runes/neon.h"
-#include "stringzilla/utf8_tokens/tables.h"
+#include "stringzilla/utf8_tokens/serial.h" // `sz_utf8_whitespaces_serial_`
+#include "stringzilla/utf8_runes/neon.h"    // `sz_utf8_rune_window_neon_t`
+#include "stringzilla/utf8_tokens/tables.h" // `sz_utf8_delimiter_bmp_bitmaps_`
 
 #if defined(__cplusplus)
 extern "C" {

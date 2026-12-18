@@ -35,9 +35,9 @@
 #include <string>      // `std::string`
 #include <string_view> // `std::string_view`
 
-#include <fmt/format.h>
+#include <fmt/format.h> // `fmt::format`
 
-#include "cross.hpp"
+#include "cross.hpp" // `levenshtein_distances_from_sz`
 
 namespace ashvardanian::stringzilla::bench {
 

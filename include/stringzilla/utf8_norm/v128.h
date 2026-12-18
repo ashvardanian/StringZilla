@@ -22,13 +22,13 @@
 #ifndef STRINGZILLA_UTF8_NORM_V128_H_
 #define STRINGZILLA_UTF8_NORM_V128_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_cptr_t`
 
 #if STRINGZILLA_ARCH_WASM_
 #if STRINGZILLA_ARCH_WASM_V128_
 
 #include "stringzilla/utf8_uncased_fold/v128.h" // `sz_utf8_gather64_v128_`, `sz_utf8_uncased_fold_v128_`
-#include "stringzilla/utf8_norm/serial.h"
+#include "stringzilla/utf8_norm/serial.h"       // `sz_cptr_t`
 
 #if defined(__cplusplus)
 extern "C" {

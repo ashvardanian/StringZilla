@@ -5,9 +5,9 @@
  *  @brief The UTF-8 codepoint capability lists, dispatch points for counting, find-nth, and rune
  *      unpacking, and their finder.
  */
-#include <stringzilla/utf8_runes.h>
+#include "stringzilla/utf8_runes.h" // `sz_utf8_runes_find_kernel`
 
-#include "dispatch.h"
+#include "dispatch.h" // `sz_capability_kernels_t`
 
 static sz_capability_kernels_t const *sz_utf8_count_capabilities(void) {
     enum {

@@ -8,7 +8,7 @@
 #ifndef STRINGZILLA_SUBDOCUMENTS_KERNELS_CUH_
 #define STRINGZILLA_SUBDOCUMENTS_KERNELS_CUH_
 
-#include "stringzilla/subdocuments/simt.cuh"
+#include "stringzilla/subdocuments/simt.cuh" // `sz_subdocuments_large_simt_t`
 
 #if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
 

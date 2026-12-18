@@ -16,12 +16,12 @@
 #ifndef STRINGZILLA_STRINGS_CUDA_CUH_
 #define STRINGZILLA_STRINGS_CUDA_CUH_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_CUDA_
 
-#include "stringzilla/cuda.cuh"
-#include "stringzilla/strings/simt.cuh"
+#include "stringzilla/cuda.cuh"           // `sz_device_leave_cuda_`
+#include "stringzilla/strings/simt.cuh"   // `sz_strings_threads_simt_k`, `sz_strings_lut_simt_t`
 #include "stringzilla/utf8_norm/cuda.cuh" // `sz_utf8_norm_upload_cuda_`
 
 #if defined(__cplusplus)

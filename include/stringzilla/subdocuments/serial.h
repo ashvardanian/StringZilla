@@ -15,7 +15,7 @@
 #ifndef STRINGZILLA_SUBDOCUMENTS_SERIAL_H_
 #define STRINGZILLA_SUBDOCUMENTS_SERIAL_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h"             // `sz_size_t`
 #include "stringzilla/capabilities.h"      // `sz_cap_serial_k`, `sz_cap_cpus_k`
 #include "stringzilla/regex.h"             // `sz_regex_engine_init`, `sz_regex_counts`
 #include "stringzilla/find/serial.h"       // `sz_find_byte_serial_`

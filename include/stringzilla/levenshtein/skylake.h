@@ -14,12 +14,12 @@
 #ifndef STRINGZILLA_LEVENSHTEIN_SKYLAKE_H_
 #define STRINGZILLA_LEVENSHTEIN_SKYLAKE_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_SKYLAKE_
 
-#include "stringzilla/levenshtein/serial.h"
+#include "stringzilla/levenshtein/serial.h" // `sz_size_t`, `sz_levenshtein_query_t`
 #include "stringzilla/utf8_runes/haswell.h" // `sz_utf8_decode_haswell_`
 
 #if defined(__cplusplus)

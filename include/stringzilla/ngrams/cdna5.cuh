@@ -13,12 +13,12 @@
 #ifndef STRINGZILLA_NGRAMS_CDNA5_CUH_
 #define STRINGZILLA_NGRAMS_CDNA5_CUH_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_ROCM_
 #if STRINGZILLA_ARCH_ROCM_CDNA5_
 
-#include "stringzilla/ngrams/rocm.cuh"
+#include "stringzilla/ngrams/rocm.cuh" // `sz_ngrams_sketch_threads_per_block_rocm_k`
 
 #if defined(__cplusplus)
 extern "C" {

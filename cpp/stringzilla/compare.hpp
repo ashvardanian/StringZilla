@@ -13,9 +13,9 @@
 
 #include "stringzilla/compare.h" // `sz_equal_best`
 
-#include "stringzilla/string.hpp"
+#include "stringzilla/string.hpp" // `view_of`, `string_view_t`
 
-#include "stringzilla/devices.hpp"
+#include "stringzilla/devices.hpp" // `default_capabilities`
 
 namespace ashvardanian {
 namespace stringzilla {

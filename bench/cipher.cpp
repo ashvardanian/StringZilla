@@ -21,9 +21,9 @@
 #include <string> // `std::string`
 #include <vector> // `std::vector`
 
-#include <fmt/format.h>
+#include <fmt/format.h> // `fmt::format`
 
-#include "cross.hpp"
+#include "cross.hpp" // `cipher_pool`, `gcm_stream_from_sz`
 
 namespace ashvardanian::stringzilla::bench {
 

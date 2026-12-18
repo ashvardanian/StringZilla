@@ -13,7 +13,7 @@
 #ifndef STRINGZILLA_STRINGS_CDNA3_CUH_
 #define STRINGZILLA_STRINGS_CDNA3_CUH_
 
-#include "stringzilla/rocm.cuh"
+#include "stringzilla/rocm.cuh" // `sz_u64_rows_prefix_sum_rocm_`
 
 #if STRINGZILLA_ARCH_ROCM_
 #if STRINGZILLA_ARCH_ROCM_CDNA3_

@@ -4,7 +4,7 @@
  *  @date October 13, 2026
  *  @brief Multi-pattern regular expressions over one compiled vocabulary.
  */
-#include "stringzilla.h"
+#include "stringzilla.h" // `sz_py_export_strings`, `sz_py_mutex_t`
 
 /** A vocabulary compiled once into two automata, streamed over many collections of haystacks. */
 typedef struct {

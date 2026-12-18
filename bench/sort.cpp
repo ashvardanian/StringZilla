@@ -47,9 +47,9 @@
 #include <numeric>       // `std::iota`
 #include <unordered_set> // `std::unordered_set`
 
-#include <fmt/format.h>
+#include <fmt/format.h> // `fmt::println`
 
-#include "cross.hpp"
+#include "cross.hpp" // `permute_t`
 
 #if STRINGZILLA_OS_LINUX_ && defined(_GNU_SOURCE)
 #include <stdlib.h> // `qsort_r`

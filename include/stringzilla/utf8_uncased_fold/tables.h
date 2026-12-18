@@ -8,7 +8,7 @@
 #define STRINGZILLA_UTF8_UNCASED_FOLD_TABLES_H_
 
 #if !defined(__METAL_VERSION__)
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `STRINGZILLA_DEVICE_CONSTANT`, `sz_u8_t`
 #endif
 
 /** Runes one page of @c sz_unicode_fold_images_simt_ covers, as a power of two. */

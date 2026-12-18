@@ -4,7 +4,7 @@
  *  @date July 21, 2026
  *  @brief Set intersections over string sequences.
  */
-#include "stringzilla.h"
+#include "stringzilla.h" // `Strings`
 
 char const doc_Strings_intersect[] =                                                                      //
     "intersect(other, *, seed=0, capabilities=None) -> tuple[tuple[int, ...], tuple[int, ...]]\n"         //

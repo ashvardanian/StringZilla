@@ -19,12 +19,12 @@
 #ifndef STRINGZILLA_SUBSTRINGS_METAL_H_
 #define STRINGZILLA_SUBSTRINGS_METAL_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_METAL_
 
-#include "stringzilla/metal.h"
-#include "stringzilla/substrings/serial.h"
+#include "stringzilla/metal.h"             // `sz_metal_call_t`
+#include "stringzilla/substrings/serial.h" // `sz_substrings_gpu_scan_tiles_max_k`, `sz_substrings_bm25_check`
 
 #if defined(__cplusplus)
 extern "C" {

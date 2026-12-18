@@ -11,12 +11,12 @@
 #ifndef STRINGZILLA_CIPHER_V128_H_
 #define STRINGZILLA_CIPHER_V128_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_u8_t`
 
 #if STRINGZILLA_ARCH_WASM_
 #if STRINGZILLA_ARCH_WASM_V128_
 
-#include "stringzilla/cipher/serial.h"
+#include "stringzilla/cipher/serial.h" // `sz_aes256_gcm_decrypting_k`, `sz_aes256_gcm_direction_t`
 
 #if defined(__cplusplus)
 extern "C" {

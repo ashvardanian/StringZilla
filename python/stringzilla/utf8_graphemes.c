@@ -4,7 +4,7 @@
  *  @date June 20, 2026
  *  @brief UAX-29 grapheme cluster segmentation of UTF-8 text.
  */
-#include "stringzilla.h"
+#include "stringzilla.h" // `Utf8Boundaries`
 
 char const doc_utf8_graphemes[] =                                                    //
     "utf8_graphemes(string, /)\n"                                                    //

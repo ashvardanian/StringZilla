@@ -4,7 +4,7 @@
  *  @date September 29, 2026
  *  @brief Kernel benchmarks - x86-64 family: Westmere, Goldmont, Haswell, Skylake, Ice Lake.
  */
-#include "cross.hpp"
+#include "cross.hpp" // `bench_levenshtein_distances_kernels`
 
 namespace ashvardanian::stringzilla::bench {
 

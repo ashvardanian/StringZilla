@@ -9,13 +9,13 @@
 #ifndef STRINGZILLA_FIND_SVE_H_
 #define STRINGZILLA_FIND_SVE_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_SVE_
 
 #include "stringzilla/compare/sve.h" // `sz_equal_sve_`
-#include "stringzilla/find/serial.h"
+#include "stringzilla/find/serial.h" // `sz_locate_needle_anomalies_`
 #include "stringzilla/find/neon.h" // `sz_find_neon_`, `sz_rfind_neon_`
 
 #if defined(__cplusplus)

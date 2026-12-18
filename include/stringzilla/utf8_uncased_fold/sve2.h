@@ -9,14 +9,14 @@
 #ifndef STRINGZILLA_UTF8_UNCASED_FOLD_SVE2_H_
 #define STRINGZILLA_UTF8_UNCASED_FOLD_SVE2_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_u8_t`
 
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_SVE2_
 
-#include "stringzilla/utf8_uncased_fold/serial.h"
-#include "stringzilla/utf8_uncased_fold/neon.h"
-#include "stringzilla/utf8_runes/sve2.h"
+#include "stringzilla/utf8_uncased_fold/serial.h" // `sz_utf8_fold_lead_e1_flag_k`
+#include "stringzilla/utf8_uncased_fold/neon.h"   // `sz_utf8_uncased_fold_neon_`
+#include "stringzilla/utf8_runes/sve2.h"          // `sz_utf8_shift_value_up_pair_sve2_`
 
 #if defined(__cplusplus)
 extern "C" {

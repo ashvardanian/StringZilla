@@ -7,7 +7,7 @@
 #ifndef STRINGZILLA_UTF8_LINEBREAKS_H_
 #define STRINGZILLA_UTF8_LINEBREAKS_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h"        // `sz_size_t`
 #include "stringzilla/capabilities.h" // `sz_kernel_kind_t`, `sz_kernel_punned_t`
 
 #ifdef __cplusplus
@@ -99,11 +99,11 @@ STRINGZILLA_API sz_status_t sz_utf8_linebreaks_sve2(sz_cptr_t text, sz_size_t le
 /*  Header-only builds define each kernel inline from its tier header, while the library defines
  *  every kernel once, in its capability's unit under `src/capabilities/`. */
 #if STRINGZILLA_HEADER_ONLY
-#include "stringzilla/utf8_linebreaks/serial.h"
-#include "stringzilla/utf8_linebreaks/haswell.h"
-#include "stringzilla/utf8_linebreaks/neon.h"
-#include "stringzilla/utf8_linebreaks/icelake.h"
-#include "stringzilla/utf8_linebreaks/sve2.h"
+#include "stringzilla/utf8_linebreaks/serial.h"  // `sz_utf8_linebreaks_serial`
+#include "stringzilla/utf8_linebreaks/haswell.h" // `sz_utf8_linebreaks_haswell`
+#include "stringzilla/utf8_linebreaks/neon.h"    // `sz_utf8_linebreaks_neon`
+#include "stringzilla/utf8_linebreaks/icelake.h" // `sz_utf8_linebreaks_icelake`
+#include "stringzilla/utf8_linebreaks/sve2.h"    // `sz_utf8_linebreaks_sve2`
 #endif // STRINGZILLA_HEADER_ONLY
 
 #if STRINGZILLA_HEADER_ONLY

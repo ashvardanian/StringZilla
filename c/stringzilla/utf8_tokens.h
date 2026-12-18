@@ -7,7 +7,7 @@
 #ifndef STRINGZILLA_UTF8_TOKENS_H_
 #define STRINGZILLA_UTF8_TOKENS_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h"        // `sz_size_t`
 #include "stringzilla/capabilities.h" // `sz_kernel_kind_t`, `sz_kernel_punned_t`
 
 #ifdef __cplusplus
@@ -348,15 +348,15 @@ STRINGZILLA_API sz_status_t sz_utf8_delimiters_powervsx(                        
 /*  Header-only builds define each kernel inline from its tier header, while the library defines
  *  every kernel once, in its capability's unit under `src/capabilities/`. */
 #if STRINGZILLA_HEADER_ONLY
-#include "stringzilla/utf8_tokens/serial.h"
-#include "stringzilla/utf8_tokens/icelake.h"
-#include "stringzilla/utf8_tokens/haswell.h"
-#include "stringzilla/utf8_tokens/neon.h"
-#include "stringzilla/utf8_tokens/sve2.h"
-#include "stringzilla/utf8_tokens/v128.h"
-#include "stringzilla/utf8_tokens/rvv.h"
-#include "stringzilla/utf8_tokens/loongsonasx.h"
-#include "stringzilla/utf8_tokens/powervsx.h"
+#include "stringzilla/utf8_tokens/serial.h"      // `sz_utf8_newlines_serial`
+#include "stringzilla/utf8_tokens/icelake.h"     // `sz_utf8_newlines_icelake`
+#include "stringzilla/utf8_tokens/haswell.h"     // `sz_utf8_newlines_haswell`
+#include "stringzilla/utf8_tokens/neon.h"        // `sz_utf8_newlines_neon`
+#include "stringzilla/utf8_tokens/sve2.h"        // `sz_utf8_newlines_sve2`
+#include "stringzilla/utf8_tokens/v128.h"        // `sz_utf8_newlines_v128`
+#include "stringzilla/utf8_tokens/rvv.h"         // `sz_utf8_newlines_rvv`
+#include "stringzilla/utf8_tokens/loongsonasx.h" // `sz_utf8_newlines_loongsonasx`
+#include "stringzilla/utf8_tokens/powervsx.h"    // `sz_utf8_newlines_powervsx`
 #endif // STRINGZILLA_HEADER_ONLY
 
 #if STRINGZILLA_HEADER_ONLY

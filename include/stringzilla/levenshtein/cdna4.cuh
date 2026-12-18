@@ -14,7 +14,7 @@
 #ifndef STRINGZILLA_LEVENSHTEIN_CDNA4_CUH_
 #define STRINGZILLA_LEVENSHTEIN_CDNA4_CUH_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_ROCM_
 #if STRINGZILLA_ARCH_ROCM_CDNA4_

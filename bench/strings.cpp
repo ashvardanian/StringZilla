@@ -38,11 +38,11 @@
 #include <algorithm> // `std::transform`, `std::generate`
 #include <random>    // `std::minstd_rand`
 
-#include <fmt/format.h>
+#include <fmt/format.h> // `fmt::format`
 
 #include "stringzilla/utf8_norm.h" // `sz_utf8_norm_decomp_max_k`
 
-#include "cross.hpp"
+#include "cross.hpp" // `strings_input_t`
 
 namespace ashvardanian::stringzilla::bench {
 

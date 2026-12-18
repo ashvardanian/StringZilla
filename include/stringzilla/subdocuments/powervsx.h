@@ -13,13 +13,13 @@
 #ifndef STRINGZILLA_SUBDOCUMENTS_POWERVSX_H_
 #define STRINGZILLA_SUBDOCUMENTS_POWERVSX_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_u64_t`
 
 #if STRINGZILLA_ARCH_PPC64_
 #if STRINGZILLA_ARCH_PPC64_POWERVSX_
 
 #include "stringzilla/find/powervsx.h" // `sz_find_byte_powervsx_`, `sz_movemask_powervsx_`
-#include "stringzilla/subdocuments/serial.h"
+#include "stringzilla/subdocuments/serial.h" // `sz_subdocuments_carry_t`
 
 #if defined(__cplusplus)
 extern "C" {

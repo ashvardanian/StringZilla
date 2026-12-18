@@ -13,13 +13,13 @@
 #ifndef STRINGZILLA_SUBSTRINGS_POWERVSX_H_
 #define STRINGZILLA_SUBSTRINGS_POWERVSX_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_PPC64_
 #if STRINGZILLA_ARCH_PPC64_POWERVSX_
 
 #include "stringzilla/find/powervsx.h" // `sz_find_byteset_powervsx_`
-#include "stringzilla/substrings/serial.h"
+#include "stringzilla/substrings/serial.h" // `sz_substrings_walks_t`
 
 #if defined(__cplusplus)
 extern "C" {

@@ -18,7 +18,7 @@
  *  STRINGWARS_DATASET=xlsum.csv STRINGWARS_TOKENS=lines build_metal/stringzilla_bench
  *  @endcode
  */
-#include "cross.hpp"
+#include "cross.hpp" // `overlaps_from_sz`
 
 #if STRINGZILLA_ARCH_METAL_
 #include <optional>  // `std::optional`
@@ -26,7 +26,7 @@
 #include <string>    // `std::string`
 #include <vector>    // `std::vector`
 
-#include <fmt/format.h>
+#include <fmt/format.h> // `fmt::format`
 
 #include "stringzilla/ngrams.h" // `sz_ngrams_*`
 

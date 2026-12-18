@@ -76,14 +76,14 @@
 #ifndef STRINGZILLA_UTF8_WORDBREAKS_ICELAKE_H_
 #define STRINGZILLA_UTF8_WORDBREAKS_ICELAKE_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_u64_t`
 
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_ICELAKE_
 
-#include "stringzilla/utf8_wordbreaks/tables.h"
-#include "stringzilla/utf8_wordbreaks/serial.h"
-#include "stringzilla/utf8_runes/icelake.h"
+#include "stringzilla/utf8_wordbreaks/tables.h" // `sz_utf8_word_break_other_k`
+#include "stringzilla/utf8_wordbreaks/serial.h" // `sz_utf8_word_break_carry_t`
+#include "stringzilla/utf8_runes/icelake.h"     // `sz_utf8_rune_window_t`
 
 #if defined(__cplusplus)
 extern "C" {

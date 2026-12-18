@@ -30,14 +30,14 @@
 #ifndef STRINGZILLA_UTF8_WORDBREAKS_POWERVSX_H_
 #define STRINGZILLA_UTF8_WORDBREAKS_POWERVSX_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_u64_t`
 
 #if STRINGZILLA_ARCH_PPC64_
 #if STRINGZILLA_ARCH_PPC64_POWERVSX_
 
-#include "stringzilla/utf8_wordbreaks/tables.h"
-#include "stringzilla/utf8_wordbreaks/serial.h"
-#include "stringzilla/utf8_runes/powervsx.h"
+#include "stringzilla/utf8_wordbreaks/tables.h" // `sz_utf8_word_break_zwj_k`
+#include "stringzilla/utf8_wordbreaks/serial.h" // `sz_utf8_word_break_frame_t`
+#include "stringzilla/utf8_runes/powervsx.h"    // `sz_utf8_rune_window_powervsx_t`
 
 #if defined(__cplusplus)
 extern "C" {

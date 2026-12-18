@@ -16,12 +16,12 @@
 #ifndef STRINGZILLA_SUBDOCUMENTS_CDNA3_CUH_
 #define STRINGZILLA_SUBDOCUMENTS_CDNA3_CUH_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_ROCM_
 #if STRINGZILLA_ARCH_ROCM_CDNA3_
 
-#include "stringzilla/subdocuments/rocm.cuh"
+#include "stringzilla/subdocuments/rocm.cuh" // `sz_subdocuments_entry_points_rocm_t`
 #include "stringzilla/strings/cdna3.cuh" // `sz_block_scan_bounded_cdna3_`, `sz_block_scan_cdna3_` & kin
 
 #if defined(__cplusplus)

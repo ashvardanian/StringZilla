@@ -9,12 +9,12 @@
 #ifndef STRINGZILLA_HASH_NEONSHA_H_
 #define STRINGZILLA_HASH_NEONSHA_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_NEONSHA_
 
-#include "stringzilla/hash/serial.h"
+#include "stringzilla/hash/serial.h" // `sz_sha256_round_constants_`
 
 #if defined(__cplusplus)
 extern "C" {

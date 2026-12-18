@@ -4,10 +4,10 @@
  *  @date August 8, 2026
  *  @brief The multi-pattern search engine's dispatch points, their lists and finder.
  */
-#include <stringzilla/substrings.h>
+#include "stringzilla/substrings.h"        // `sz_substrings_find_kernel`
 #include "stringzilla/substrings/serial.h" // `sz_substrings_engine_free_`
 
-#include "dispatch.h"
+#include "dispatch.h" // `sz_capability_kernels_t`
 
 /*  One list per verb: a null slot, then a kernel per capability bit, ascending by bit. Every list
  *  spans the same capabilities, so each verb has the kernel of the capability its init recorded. */

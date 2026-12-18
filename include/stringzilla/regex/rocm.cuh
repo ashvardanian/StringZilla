@@ -25,12 +25,12 @@
 #ifndef STRINGZILLA_REGEX_ROCM_CUH_
 #define STRINGZILLA_REGEX_ROCM_CUH_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_ROCM_
 
-#include "stringzilla/rocm.cuh"
-#include "stringzilla/regex/kernels.cuh"
+#include "stringzilla/rocm.cuh"          // `sz_fill_rocm_`
+#include "stringzilla/regex/kernels.cuh" // `sz_regex_scan_tile_simt_`
 
 #if defined(__cplusplus)
 extern "C" {

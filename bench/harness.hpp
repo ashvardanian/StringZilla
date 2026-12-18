@@ -61,7 +61,7 @@
 #include <cstdlib> // `std::exit`, `std::getenv`
 #include <cstring> // `std::memcpy`, `std::strcmp`, `std::strlen`
 
-#include <algorithm>
+#include <algorithm>    // `std::sort`, `std::nth_element`
 #include <array>        // `std::array`
 #include <bit>          // `std::bit_floor`
 #include <charconv>     // `std::from_chars`
@@ -88,12 +88,12 @@
 #include <vector>       // `std::vector`
 
 #include <fmt/chrono.h> // `std::chrono::milliseconds` - the warm-up and time limits
-#include <fmt/format.h>
-#include <fmt/ranges.h>
+#include <fmt/format.h> // `fmt::format`
+#include <fmt/ranges.h> // `fmt::join`
 #include <fmt/std.h> // `std::byte`
 
 #include "stringzilla/metal.h" // The Metal layer the Metal benchmarks drive
-#include "stringzilla/stringzilla.h"
+#include "stringzilla/stringzilla.h" // `sz_stream_t`
 #include "stringzilla/strings.hpp" // `strings`, `strings_view_t`, `unified_alloc`
 
 #if defined(_MSC_VER)

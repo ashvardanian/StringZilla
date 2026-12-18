@@ -27,7 +27,7 @@
 #ifndef STRINGZILLA_FIND_H_
 #define STRINGZILLA_FIND_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h"        // `sz_cptr_t`
 #include "stringzilla/capabilities.h" // `sz_kernel_kind_t`, `sz_kernel_punned_t`
 
 #ifdef __cplusplus
@@ -605,19 +605,19 @@ STRINGZILLA_INLINE sz_cptr_t sz_rfind_byte_not_from(sz_cptr_t haystack, sz_size_
 #pragma endregion Helper Shortcuts
 
 #if STRINGZILLA_HEADER_ONLY
-#include "stringzilla/find/serial.h"
-#include "stringzilla/find/westmere.h"
-#include "stringzilla/find/haswell.h"
-#include "stringzilla/find/skylake.h"
-#include "stringzilla/find/icelake.h"
-#include "stringzilla/find/neon.h"
-#include "stringzilla/find/sve.h"
-#include "stringzilla/find/sve2.h"
-#include "stringzilla/find/v128relaxed.h"
-#include "stringzilla/find/v128.h"
-#include "stringzilla/find/rvv.h"
-#include "stringzilla/find/loongsonasx.h"
-#include "stringzilla/find/powervsx.h"
+#include "stringzilla/find/serial.h"      // `sz_find_serial`
+#include "stringzilla/find/westmere.h"    // `sz_find_westmere`
+#include "stringzilla/find/haswell.h"     // `sz_find_haswell`
+#include "stringzilla/find/skylake.h"     // `sz_find_skylake`
+#include "stringzilla/find/icelake.h"     // `sz_find_byteset_icelake`
+#include "stringzilla/find/neon.h"        // `sz_find_neon`
+#include "stringzilla/find/sve.h"         // `sz_find_sve`
+#include "stringzilla/find/sve2.h"        // `sz_find_byteset_sve2`
+#include "stringzilla/find/v128relaxed.h" // `sz_find_v128relaxed`
+#include "stringzilla/find/v128.h"        // `sz_find_v128`
+#include "stringzilla/find/rvv.h"         // `sz_find_rvv`
+#include "stringzilla/find/loongsonasx.h" // `sz_find_loongsonasx`
+#include "stringzilla/find/powervsx.h"    // `sz_find_powervsx`
 #endif // STRINGZILLA_HEADER_ONLY
 
 /*  Header-only builds link no library, so their dispatch points only report it missing. */

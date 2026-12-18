@@ -7,8 +7,8 @@
 #ifndef STRINGZILLA_UTF8_SENTENCES_SERIAL_H_
 #define STRINGZILLA_UTF8_SENTENCES_SERIAL_H_
 
-#include "stringzilla/types.h"
-#include "stringzilla/utf8_sentences/tables.h"
+#include "stringzilla/types.h"                 // `sz_u64_t`
+#include "stringzilla/utf8_sentences/tables.h" // `sz_sentence_break_other_k`
 #include "stringzilla/utf8_runes/serial.h" // shared decode helpers
 
 #ifdef __cplusplus

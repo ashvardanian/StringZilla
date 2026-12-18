@@ -4,6 +4,6 @@
  *  @date September 29, 2026
  *  @brief Every family's @c neonsha kernels, defined once for the StringZilla library.
  */
-#include "stringzilla/stringzilla.h"
+#include "stringzilla/stringzilla.h" // `sz_sha256_state_init_neonsha`
 
-#include "stringzilla/hash/neonsha.h"
+#include "stringzilla/hash/neonsha.h" // `sz_sha256_state_init_neonsha`

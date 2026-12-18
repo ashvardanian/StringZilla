@@ -42,7 +42,7 @@
 #ifndef STRINGZILLA_SUBSTRINGS_H_
 #define STRINGZILLA_SUBSTRINGS_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h"        // `sz_size_t`
 #include "stringzilla/capabilities.h" // `sz_kernel_kind_t`, `sz_kernel_punned_t`
 
 #ifdef __cplusplus
@@ -1010,19 +1010,19 @@ STRINGZILLA_API sz_status_t sz_substrings_find_kernel(sz_kernel_kind_t kind, sz_
 #pragma endregion Core API
 
 #if STRINGZILLA_HEADER_ONLY
-#include "stringzilla/substrings/serial.h"
-#include "stringzilla/substrings/haswell.h"
-#include "stringzilla/substrings/icelake.h"
-#include "stringzilla/substrings/neon.h"
-#include "stringzilla/substrings/sve2.h"
-#include "stringzilla/substrings/rvv.h"
-#include "stringzilla/substrings/v128.h"
-#include "stringzilla/substrings/loongsonasx.h"
-#include "stringzilla/substrings/powervsx.h"
-#include "stringzilla/substrings/cuda.cuh"
-#include "stringzilla/substrings/hopper.cuh"
-#include "stringzilla/substrings/rocm.cuh"
-#include "stringzilla/substrings/metal.h"
+#include "stringzilla/substrings/serial.h"      // `sz_substrings_engine_free_`
+#include "stringzilla/substrings/haswell.h"     // `sz_substrings_engine_init_haswell`
+#include "stringzilla/substrings/icelake.h"     // `sz_substrings_engine_init_icelake`
+#include "stringzilla/substrings/neon.h"        // `sz_substrings_engine_init_neon`
+#include "stringzilla/substrings/sve2.h"        // `sz_substrings_engine_init_sve2`
+#include "stringzilla/substrings/rvv.h"         // `sz_substrings_engine_init_rvv`
+#include "stringzilla/substrings/v128.h"        // `sz_substrings_engine_init_v128`
+#include "stringzilla/substrings/loongsonasx.h" // `sz_substrings_engine_init_loongsonasx`
+#include "stringzilla/substrings/powervsx.h"    // `sz_substrings_engine_init_powervsx`
+#include "stringzilla/substrings/cuda.cuh"      // `sz_substrings_engine_init_cuda`
+#include "stringzilla/substrings/hopper.cuh"    // `sz_substrings_engine_init_hopper`
+#include "stringzilla/substrings/rocm.cuh"      // `sz_substrings_engine_init_rocm`
+#include "stringzilla/substrings/metal.h"       // `sz_substrings_engine_init_metal`
 #endif // STRINGZILLA_HEADER_ONLY
 
 #if STRINGZILLA_HEADER_ONLY

@@ -4,7 +4,7 @@
  *  @date October 13, 2026
  *  @brief JSONPath and XPath extraction over one compiled vocabulary of paths.
  */
-#include "stringzilla.h"
+#include "stringzilla.h" // `sz_status_t`, `sz_py_mutex_t`
 
 /** A vocabulary of paths compiled once, pulling what they select out of
  *  many collections of documents. */

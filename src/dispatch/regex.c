@@ -4,10 +4,10 @@
  *  @date October 13, 2026
  *  @brief The regular expression engine's dispatch points, their lists and finder.
  */
-#include "stringzilla/regex.h"
+#include "stringzilla/regex.h"        // `sz_regex_find_kernel`
 #include "stringzilla/regex/serial.h" // `sz_regex_engine_free_`
 
-#include "dispatch.h"
+#include "dispatch.h" // `sz_capability_kernels_t`
 
 /*  One list per verb: a null slot, then a kernel per capability bit, ascending by bit. Every list
  *  spans the same capabilities, so each verb has the kernel of the capability its init recorded. */

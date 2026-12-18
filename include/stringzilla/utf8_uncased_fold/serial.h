@@ -9,8 +9,8 @@
 #ifndef STRINGZILLA_UTF8_UNCASED_FOLD_SERIAL_H_
 #define STRINGZILLA_UTF8_UNCASED_FOLD_SERIAL_H_
 
-#include "stringzilla/types.h"
-#include "stringzilla/utf8_runes/serial.h"
+#include "stringzilla/types.h"             // `sz_u32_t`
+#include "stringzilla/utf8_runes/serial.h" // `sz_utf8_count_serial`
 
 #ifdef __cplusplus
 extern "C" {

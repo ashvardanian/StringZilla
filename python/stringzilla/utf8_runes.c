@@ -4,7 +4,7 @@
  *  @date November 24, 2025
  *  @brief Codepoint-level UTF-8 machinery — counting, seeking, decoding, and rune iteration.
  */
-#include "stringzilla.h"
+#include "stringzilla.h" // `sz_status_t`, `String`
 
 /**
  *  @brief Iterator yielding Unicode code points (as Python @c int) decoded from UTF-8 text.

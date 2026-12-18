@@ -14,13 +14,13 @@
 #ifndef STRINGZILLA_SUBSTRINGS_HASWELL_H_
 #define STRINGZILLA_SUBSTRINGS_HASWELL_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_HASWELL_
 
 #include "stringzilla/find/haswell.h" // `sz_find_byteset_haswell_`
-#include "stringzilla/substrings/serial.h"
+#include "stringzilla/substrings/serial.h" // `sz_substrings_walks_t`
 
 #if defined(__cplusplus)
 extern "C" {

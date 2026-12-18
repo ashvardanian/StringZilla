@@ -13,7 +13,7 @@
 #ifndef STRINGZILLA_STRINGS_CDNA5_CUH_
 #define STRINGZILLA_STRINGS_CDNA5_CUH_
 
-#include "stringzilla/rocm.cuh"
+#include "stringzilla/rocm.cuh" // `sz_dpp_identity_rocm_k`
 
 #if STRINGZILLA_ARCH_ROCM_
 #if STRINGZILLA_ARCH_ROCM_CDNA5_

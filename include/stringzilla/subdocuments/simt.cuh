@@ -48,7 +48,7 @@
 #ifndef STRINGZILLA_SUBDOCUMENTS_SIMT_CUH_
 #define STRINGZILLA_SUBDOCUMENTS_SIMT_CUH_
 
-#include "stringzilla/types.cuh"
+#include "stringzilla/types.cuh" // `sz_simt_group_t`
 
 #include "stringzilla/subdocuments/serial.h" // `sz_subdocuments_engine_t`, `sz_subdocuments_frame_t`
 #include "stringzilla/regex/simt.cuh"        // `sz_regex_engine_rebase_simt_`

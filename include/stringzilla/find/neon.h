@@ -9,13 +9,13 @@
 #ifndef STRINGZILLA_FIND_NEON_H_
 #define STRINGZILLA_FIND_NEON_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_u8_t`
 
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_NEON_
 
 #include "stringzilla/compare/neon.h" // `sz_equal_neon_`
-#include "stringzilla/find/serial.h"
+#include "stringzilla/find/serial.h"  // `sz_locate_needle_anomalies_`
 
 #if defined(__cplusplus)
 extern "C" {

@@ -4,10 +4,10 @@
  *  @date October 13, 2026
  *  @brief The path query engine's dispatch points, their lists and finder.
  */
-#include "stringzilla/subdocuments.h"
+#include "stringzilla/subdocuments.h"        // `sz_subdocuments_find_kernel`
 #include "stringzilla/subdocuments/serial.h" // `sz_subdocuments_engine_free_`
 
-#include "dispatch.h"
+#include "dispatch.h" // `sz_capability_kernels_t`
 
 /*  One list per verb: a null slot, then a kernel per capability bit, ascending by bit. Every list
  *  spans the same capabilities, so each verb has the kernel of the capability its init recorded. */

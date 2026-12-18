@@ -36,7 +36,7 @@
 #ifndef STRINGZILLA_REGEX_SERIAL_H_
 #define STRINGZILLA_REGEX_SERIAL_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h"        // `sz_size_t`
 #include "stringzilla/capabilities.h" // `sz_cap_serial_k`
 
 #include "stringzilla/compare/serial.h"           // `sz_equal_serial_`

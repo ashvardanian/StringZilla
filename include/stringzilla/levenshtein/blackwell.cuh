@@ -17,12 +17,12 @@
 #ifndef STRINGZILLA_LEVENSHTEIN_BLACKWELL_CUH_
 #define STRINGZILLA_LEVENSHTEIN_BLACKWELL_CUH_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_CUDA_
 #if STRINGZILLA_ARCH_CUDA_BLACKWELL_
 
-#include "stringzilla/levenshtein/cuda.cuh"
+#include "stringzilla/levenshtein/cuda.cuh" // `sz_levenshtein_entry_points_cuda_t`
 #include "stringzilla/strings/hopper.cuh" // `sz_mbarrier_expect_bytes_hopper_`, `sz_mbarrier_init_fence_hopper_` & kin
 
 #if defined(__cplusplus)

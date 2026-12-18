@@ -6,11 +6,11 @@
  */
 #include "stringzilla/strings.hpp" // `strings<>::view`
 
-#include "harness.hpp"
+#include "harness.hpp" // `stream_t`
 
 #if STRINGZILLA_ARCH_CUDA_
-#include "stringzilla/cuda.cuh"
-#include "cross_simt.cuh"
+#include "stringzilla/cuda.cuh" // `sz_device_leave_cuda_`
+#include "cross_simt.cuh"       // `simt_backend_t`
 #endif
 
 namespace ashvardanian::stringzilla::bench {

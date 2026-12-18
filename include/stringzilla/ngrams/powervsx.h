@@ -10,12 +10,12 @@
 #ifndef STRINGZILLA_NGRAMS_POWERVSX_H_
 #define STRINGZILLA_NGRAMS_POWERVSX_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_PPC64_
 #if STRINGZILLA_ARCH_PPC64_POWERVSX_
 
-#include "stringzilla/ngrams/serial.h"
+#include "stringzilla/ngrams/serial.h" // `sz_ngrams_sketch_block_k`, `sz_ngrams_round_t`
 
 #if defined(__cplusplus)
 extern "C" {

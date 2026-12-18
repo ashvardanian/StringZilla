@@ -4,9 +4,9 @@
  *  @date January 16, 2024
  *  @brief The hashing, checksum, SHA-256 and random-fill lists, dispatch points and finder.
  */
-#include <stringzilla/hash.h>
+#include "stringzilla/hash.h" // `sz_hash_find_kernel`
 
-#include "dispatch.h"
+#include "dispatch.h" // `sz_capability_kernels_t`
 
 static sz_capability_kernels_t const *sz_bytesum_capabilities(void) {
     enum {

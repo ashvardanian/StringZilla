@@ -20,7 +20,7 @@
 
 #include "stringzilla/substrings.h" // `sz_substrings_*`
 
-#include "harness.hpp"
+#include "harness.hpp" // `substrings_prepared_t`
 
 namespace ashvardanian::stringzilla::bench {
 

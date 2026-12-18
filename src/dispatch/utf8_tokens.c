@@ -4,9 +4,9 @@
  *  @date November 18, 2025
  *  @brief UTF-8 newline, whitespace and delimiter capability lists, dispatch points and finder.
  */
-#include <stringzilla/utf8_tokens.h>
+#include "stringzilla/utf8_tokens.h" // `sz_utf8_tokens_find_kernel`
 
-#include "dispatch.h"
+#include "dispatch.h" // `sz_capability_kernels_t`
 
 static sz_capability_kernels_t const *sz_utf8_newlines_capabilities(void) {
     enum {

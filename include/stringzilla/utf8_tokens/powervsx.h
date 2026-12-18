@@ -7,13 +7,13 @@
 #ifndef STRINGZILLA_UTF8_TOKENS_POWERVSX_H_
 #define STRINGZILLA_UTF8_TOKENS_POWERVSX_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_PPC64_
 #if STRINGZILLA_ARCH_PPC64_POWERVSX_
 
-#include "stringzilla/utf8_tokens/serial.h"
-#include "stringzilla/utf8_runes/powervsx.h"
+#include "stringzilla/utf8_tokens/serial.h"  // `sz_utf8_delimiters_serial`
+#include "stringzilla/utf8_runes/powervsx.h" // `sz_utf8_rune_window_powervsx_t`
 
 #if defined(__cplusplus)
 extern "C" {

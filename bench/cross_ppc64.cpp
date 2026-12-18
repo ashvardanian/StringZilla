@@ -4,7 +4,7 @@
  *  @date September 29, 2026
  *  @brief Kernel benchmarks - Power family: VSX.
  */
-#include "cross.hpp"
+#include "cross.hpp" // `bench_utf8_wordbreaks_kernels`
 
 namespace ashvardanian::stringzilla::bench {
 

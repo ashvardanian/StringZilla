@@ -20,14 +20,14 @@
 #ifndef STRINGZILLA_UTF8_UNCASED_NEON_H_
 #define STRINGZILLA_UTF8_UNCASED_NEON_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_NEON_
 
 #include "stringzilla/compare/neon.h" // `sz_load_short_neon_`
 #include "stringzilla/find/neon.h"    // `sz_find_neon_`
-#include "stringzilla/utf8_uncased/serial.h"
+#include "stringzilla/utf8_uncased/serial.h"    // `sz_utf8_uncased_rune_safe_western_europe_k`
 #include "stringzilla/utf8_uncased_fold/neon.h" // `sz_utf8_fold_ascii_neon_`
 
 #if defined(__cplusplus)

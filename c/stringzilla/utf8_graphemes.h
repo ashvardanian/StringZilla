@@ -7,7 +7,7 @@
 #ifndef STRINGZILLA_UTF8_GRAPHEMES_H_
 #define STRINGZILLA_UTF8_GRAPHEMES_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h"        // `sz_size_t`
 #include "stringzilla/capabilities.h" // `sz_kernel_kind_t`, `sz_kernel_punned_t`
 
 #ifdef __cplusplus
@@ -93,11 +93,11 @@ STRINGZILLA_API sz_status_t sz_utf8_graphemes_sve2(sz_cptr_t text, sz_size_t len
 /*  Header-only builds define each kernel inline from its tier header, while the library defines
  *  every kernel once, in its capability's unit under `src/capabilities/`. */
 #if STRINGZILLA_HEADER_ONLY
-#include "stringzilla/utf8_graphemes/serial.h"
-#include "stringzilla/utf8_graphemes/haswell.h"
-#include "stringzilla/utf8_graphemes/icelake.h"
-#include "stringzilla/utf8_graphemes/neon.h"
-#include "stringzilla/utf8_graphemes/sve2.h"
+#include "stringzilla/utf8_graphemes/serial.h"  // `sz_utf8_graphemes_serial`
+#include "stringzilla/utf8_graphemes/haswell.h" // `sz_utf8_graphemes_haswell`
+#include "stringzilla/utf8_graphemes/icelake.h" // `sz_utf8_graphemes_icelake`
+#include "stringzilla/utf8_graphemes/neon.h"    // `sz_utf8_graphemes_neon`
+#include "stringzilla/utf8_graphemes/sve2.h"    // `sz_utf8_graphemes_sve2`
 #endif // STRINGZILLA_HEADER_ONLY
 
 #if STRINGZILLA_HEADER_ONLY

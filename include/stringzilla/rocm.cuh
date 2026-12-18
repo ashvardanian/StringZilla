@@ -19,7 +19,7 @@
 #ifndef STRINGZILLA_ROCM_CUH_
 #define STRINGZILLA_ROCM_CUH_
 
-#include "stringzilla/types.cuh"
+#include "stringzilla/types.cuh"        // `sz_u32_popcount_simt_`
 #include "stringzilla/capabilities.h"   // `sz_cap_rocm_k`, `sz_cap_cdna3_k`, `sz_cap_cdna4_k`, `sz_cap_cdna5_k`
 #include "stringzilla/compare/serial.h" // `sz_equal_serial_`
 

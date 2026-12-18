@@ -8,7 +8,7 @@
 #ifndef STRINGZILLA_SUBSTRINGS_KERNELS_CUH_
 #define STRINGZILLA_SUBSTRINGS_KERNELS_CUH_
 
-#include "stringzilla/substrings/simt.cuh"
+#include "stringzilla/substrings/simt.cuh" // `sz_substrings_pairs_unroll_simt_k`, `sz_substrings_spill_simt_t`
 
 #if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
 

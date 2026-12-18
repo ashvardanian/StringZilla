@@ -16,12 +16,12 @@
 #ifndef STRINGZILLA_STRINGS_ROCM_CUH_
 #define STRINGZILLA_STRINGS_ROCM_CUH_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_ROCM_
 
-#include "stringzilla/rocm.cuh"
-#include "stringzilla/strings/simt.cuh"
+#include "stringzilla/rocm.cuh"           // `sz_device_leave_rocm_`
+#include "stringzilla/strings/simt.cuh"   // `sz_strings_threads_simt_k`, `sz_strings_lut_simt_t`
 #include "stringzilla/utf8_norm/rocm.cuh" // `sz_utf8_norm_upload_rocm_`
 
 #if defined(__cplusplus)

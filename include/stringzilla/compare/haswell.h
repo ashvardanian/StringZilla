@@ -9,12 +9,12 @@
 #ifndef STRINGZILLA_COMPARE_HASWELL_H_
 #define STRINGZILLA_COMPARE_HASWELL_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_cptr_t`
 
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_HASWELL_
 
-#include "stringzilla/compare/serial.h"
+#include "stringzilla/compare/serial.h" // `sz_order_serial_`
 
 #if defined(__cplusplus)
 extern "C" {

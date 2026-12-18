@@ -35,11 +35,11 @@
 #include <map>           // `std::map`
 #include <unordered_map> // `std::unordered_map`
 
-#include <fmt/format.h>
+#include <fmt/format.h> // `fmt::println`
 
-#include "stringzilla/stringzilla.hpp"
+#include "stringzilla/stringzilla.hpp" // `string_view_t`
 
-#include "cross.hpp"
+#include "cross.hpp" // `callable_for_associative_lookups`
 
 namespace ashvardanian::stringzilla::bench {
 

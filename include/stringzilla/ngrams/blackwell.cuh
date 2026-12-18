@@ -16,12 +16,12 @@
 #ifndef STRINGZILLA_NGRAMS_BLACKWELL_CUH_
 #define STRINGZILLA_NGRAMS_BLACKWELL_CUH_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_CUDA_
 #if STRINGZILLA_ARCH_CUDA_BLACKWELL_
 
-#include "stringzilla/ngrams/cuda.cuh"
+#include "stringzilla/ngrams/cuda.cuh" // `sz_ngrams_sketch_threads_per_block_cuda_k`
 
 #if defined(__cplusplus)
 extern "C" {

@@ -4,9 +4,9 @@
  *  @date August 3, 2026
  *  @brief The AES-256 counter and Galois/counter mode capability lists, dispatch points and finder.
  */
-#include <stringzilla/cipher.h>
+#include "stringzilla/cipher.h" // `sz_cipher_find_kernel`
 
-#include "dispatch.h"
+#include "dispatch.h" // `sz_capability_kernels_t`
 
 static sz_capability_kernels_t const *sz_aes256_key_init_capabilities(void) {
     enum {

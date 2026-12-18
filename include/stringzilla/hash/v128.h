@@ -9,12 +9,12 @@
 #ifndef STRINGZILLA_HASH_V128_H_
 #define STRINGZILLA_HASH_V128_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_WASM_
 #if STRINGZILLA_ARCH_WASM_V128_
 
-#include "stringzilla/hash/serial.h"
+#include "stringzilla/hash/serial.h" // `sz_hash_state_aligned_for_short_t`
 #include "stringzilla/compare/v128.h" // `sz_load_partial_v128_`, `sz_store_partial_v128_`
 
 #if defined(__cplusplus)

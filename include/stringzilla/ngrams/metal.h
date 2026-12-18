@@ -23,12 +23,12 @@
 #ifndef STRINGZILLA_NGRAMS_METAL_H_
 #define STRINGZILLA_NGRAMS_METAL_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_METAL_
 
-#include "stringzilla/metal.h"
-#include "stringzilla/ngrams/serial.h"
+#include "stringzilla/metal.h"         // `sz_metal_call_t`
+#include "stringzilla/ngrams/serial.h" // `sz_ngrams_engine_close_`
 
 #if defined(__cplusplus)
 extern "C" {

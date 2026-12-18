@@ -4,7 +4,7 @@
  *  @date November 28, 2025
  *  @brief Case-insensitive UTF-8 search, ordering, and match iteration.
  */
-#include "stringzilla.h"
+#include "stringzilla.h" // `sz_py_raise_status`, `String`
 
 /** Iterator that yields all uncased matches of a needle in a haystack, prepared once at
  *  construction for @c sz_utf8_uncased_search_best. */

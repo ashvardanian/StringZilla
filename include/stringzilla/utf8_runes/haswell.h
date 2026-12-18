@@ -7,13 +7,13 @@
 #ifndef STRINGZILLA_UTF8_RUNES_HASWELL_H_
 #define STRINGZILLA_UTF8_RUNES_HASWELL_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_HASWELL_
 
 #include "stringzilla/compare/westmere.h" // `sz_load_short_westmere_`
-#include "stringzilla/utf8_runes/serial.h"
+#include "stringzilla/utf8_runes/serial.h" // `sz_utf8_count_rows_serial_`
 
 #if defined(__cplusplus)
 extern "C" {

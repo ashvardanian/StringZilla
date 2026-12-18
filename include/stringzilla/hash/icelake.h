@@ -9,14 +9,14 @@
 #ifndef STRINGZILLA_HASH_ICELAKE_H_
 #define STRINGZILLA_HASH_ICELAKE_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_ICELAKE_
 
-#include "stringzilla/hash/serial.h"
-#include "stringzilla/hash/westmere.h"
-#include "stringzilla/hash/skylake.h"
+#include "stringzilla/hash/serial.h"   // `sz_hash_state_aligned_t`
+#include "stringzilla/hash/westmere.h" // `sz_hash_state_short_update_aligned_westmere_`
+#include "stringzilla/hash/skylake.h"  // `sz_hash_state_init_skylake_`
 
 #if defined(__cplusplus)
 extern "C" {

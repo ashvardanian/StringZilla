@@ -40,9 +40,9 @@
 #ifndef STRINGZILLA_NGRAMS_SIMT_CUH_
 #define STRINGZILLA_NGRAMS_SIMT_CUH_
 
-#include "stringzilla/types.cuh"
+#include "stringzilla/types.cuh" // `sz_simt_group_t`
 
-#include "stringzilla/ngrams/serial.h"
+#include "stringzilla/ngrams/serial.h" // `sz_ngrams_mix_`
 
 #if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
 

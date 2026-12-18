@@ -26,14 +26,14 @@
 #ifndef STRINGZILLA_UTF8_WORDBREAKS_V128_H_
 #define STRINGZILLA_UTF8_WORDBREAKS_V128_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_u64_t`
 
 #if STRINGZILLA_ARCH_WASM_
 #if STRINGZILLA_ARCH_WASM_V128_
 
-#include "stringzilla/utf8_wordbreaks/tables.h"
-#include "stringzilla/utf8_wordbreaks/serial.h"
-#include "stringzilla/utf8_runes/v128.h"
+#include "stringzilla/utf8_wordbreaks/tables.h" // `sz_utf8_word_break_zwj_k`
+#include "stringzilla/utf8_wordbreaks/serial.h" // `sz_utf8_word_break_frame_t`
+#include "stringzilla/utf8_runes/v128.h"        // `sz_utf8_rune_window_v128_t`
 
 #if defined(__cplusplus)
 extern "C" {

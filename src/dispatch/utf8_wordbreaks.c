@@ -4,9 +4,9 @@
  *  @date November 30, 2025
  *  @brief The UAX-29 word boundary capability list, dispatch point and finder.
  */
-#include <stringzilla/utf8_wordbreaks.h>
+#include "stringzilla/utf8_wordbreaks.h" // `sz_utf8_wordbreaks_find_kernel`
 
-#include "dispatch.h"
+#include "dispatch.h" // `sz_capability_kernels_t`
 
 static sz_capability_kernels_t const *sz_utf8_wordbreaks_capabilities(void) {
     enum {

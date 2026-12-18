@@ -11,12 +11,12 @@
 #ifndef STRINGZILLA_UTF8_UNCASED_FOLD_ROCM_CUH_
 #define STRINGZILLA_UTF8_UNCASED_FOLD_ROCM_CUH_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_ROCM_
 
-#include "stringzilla/rocm.cuh"
-#include "stringzilla/utf8_uncased_fold/simt.cuh"
+#include "stringzilla/rocm.cuh"                   // `sz_memory_accessible_rocm_`
+#include "stringzilla/utf8_uncased_fold/simt.cuh" // `sz_utf8_uncased_fold_threads_simt_k`
 
 #if defined(__cplusplus)
 extern "C" {

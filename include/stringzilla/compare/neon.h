@@ -9,12 +9,12 @@
 #ifndef STRINGZILLA_COMPARE_NEON_H_
 #define STRINGZILLA_COMPARE_NEON_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_u8_t`
 
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_NEON_
 
-#include "stringzilla/compare/serial.h"
+#include "stringzilla/compare/serial.h" // `sz_order_serial_`
 
 #if defined(__cplusplus)
 extern "C" {

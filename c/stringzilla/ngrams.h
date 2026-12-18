@@ -45,7 +45,7 @@
 #ifndef STRINGZILLA_NGRAMS_H_
 #define STRINGZILLA_NGRAMS_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h"        // `sz_size_t`
 #include "stringzilla/capabilities.h" // `sz_kernel_kind_t`, `sz_kernel_punned_t`
 
 #ifdef __cplusplus
@@ -481,15 +481,15 @@ STRINGZILLA_API sz_status_t sz_ngrams_find_kernel(sz_kernel_kind_t kind, sz_capa
 #pragma endregion Core API
 
 #if STRINGZILLA_HEADER_ONLY
-#include "stringzilla/ngrams/serial.h"
-#include "stringzilla/ngrams/haswell.h"
-#include "stringzilla/ngrams/skylake.h"
-#include "stringzilla/ngrams/neon.h"
-#include "stringzilla/ngrams/powervsx.h"
-#include "stringzilla/ngrams/cuda.cuh"
-#include "stringzilla/ngrams/blackwell.cuh"
-#include "stringzilla/ngrams/rocm.cuh"
-#include "stringzilla/ngrams/metal.h"
+#include "stringzilla/ngrams/serial.h"      // `sz_ngrams_engine_close_`
+#include "stringzilla/ngrams/haswell.h"     // `sz_ngrams_engine_init_haswell`
+#include "stringzilla/ngrams/skylake.h"     // `sz_ngrams_engine_init_skylake`
+#include "stringzilla/ngrams/neon.h"        // `sz_ngrams_engine_init_neon`
+#include "stringzilla/ngrams/powervsx.h"    // `sz_ngrams_engine_init_powervsx`
+#include "stringzilla/ngrams/cuda.cuh"      // `sz_ngrams_engine_init_cuda`
+#include "stringzilla/ngrams/blackwell.cuh" // `sz_ngrams_engine_init_blackwell`
+#include "stringzilla/ngrams/rocm.cuh"      // `sz_ngrams_engine_init_rocm`
+#include "stringzilla/ngrams/metal.h"       // `sz_ngrams_engine_init_metal`
 #endif // STRINGZILLA_HEADER_ONLY
 
 #if STRINGZILLA_HEADER_ONLY

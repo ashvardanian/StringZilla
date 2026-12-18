@@ -50,11 +50,11 @@
  */
 #include <functional> // `std::boyer_moore_searcher`
 
-#include <fmt/format.h>
+#include <fmt/format.h> // `fmt::println`
 
-#include "stringzilla/stringzilla.hpp"
+#include "stringzilla/stringzilla.hpp" // `find_matches_view`
 
-#include "cross.hpp"
+#include "cross.hpp" // `callable_for_substring_search`, `matcher_from_sz_find_byteset`
 
 namespace ashvardanian::stringzilla::bench {
 

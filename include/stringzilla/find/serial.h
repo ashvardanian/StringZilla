@@ -9,7 +9,7 @@
 #ifndef STRINGZILLA_FIND_SERIAL_H_
 #define STRINGZILLA_FIND_SERIAL_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h"          // `sz_cptr_t`
 #include "stringzilla/compare/serial.h" // `sz_equal_serial_`
 
 #ifdef __cplusplus

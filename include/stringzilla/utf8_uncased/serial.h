@@ -9,8 +9,8 @@
 #ifndef STRINGZILLA_UTF8_UNCASED_SERIAL_H_
 #define STRINGZILLA_UTF8_UNCASED_SERIAL_H_
 
-#include "stringzilla/types.h"
-#include "stringzilla/utf8_runes/serial.h"
+#include "stringzilla/types.h"                    // `sz_size_t`
+#include "stringzilla/utf8_runes/serial.h"        // `sz_rune_decode_unchecked`
 #include "stringzilla/utf8_uncased_fold/serial.h" // `sz_unicode_fold_codepoint_`
 #include "stringzilla/find/serial.h"              // `sz_find_serial_`
 

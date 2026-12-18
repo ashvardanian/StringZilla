@@ -29,7 +29,7 @@
 #include <stdexcept> // `std::runtime_error`
 #include <string>    // `std::string`
 
-#include <fmt/format.h>
+#include <fmt/format.h> // `fmt::println`
 
 #include "cross.hpp" // `regex_vocabularies_k`, `regex_counts_from_sz`
 

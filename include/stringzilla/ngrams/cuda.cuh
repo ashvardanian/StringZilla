@@ -19,12 +19,12 @@
 #ifndef STRINGZILLA_NGRAMS_CUDA_CUH_
 #define STRINGZILLA_NGRAMS_CUDA_CUH_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_CUDA_
 
-#include "stringzilla/cuda.cuh"
-#include "stringzilla/ngrams/simt.cuh"
+#include "stringzilla/cuda.cuh"        // `sz_memory_accessible_cuda_`
+#include "stringzilla/ngrams/simt.cuh" // `sz_ngrams_sketches_simt_`
 
 #if defined(__cplusplus)
 extern "C" {

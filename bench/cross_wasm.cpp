@@ -4,7 +4,7 @@
  *  @date September 29, 2026
  *  @brief Kernel benchmarks - WebAssembly family: V128, V128 Relaxed.
  */
-#include "cross.hpp"
+#include "cross.hpp" // `bench_utf8_seek_kernels`
 
 namespace ashvardanian::stringzilla::bench {
 

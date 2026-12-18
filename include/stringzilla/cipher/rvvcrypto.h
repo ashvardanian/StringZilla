@@ -11,14 +11,14 @@
 #ifndef STRINGZILLA_CIPHER_RVVCRYPTO_H_
 #define STRINGZILLA_CIPHER_RVVCRYPTO_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_RISCV64_
 #if STRINGZILLA_ARCH_RISCV64_RVVCRYPTO_
 
-#include "stringzilla/cipher/serial.h"
+#include "stringzilla/cipher/serial.h" // `sz_aes256_gcm_decrypting_k`, `sz_aes256_gcm_direction_t`
 
-#include <riscv_vector.h>
+#include <riscv_vector.h> // `vuint32m1_t`, `__riscv_vaeskf2_vi_u32m1`
 
 #if defined(__cplusplus)
 extern "C" {

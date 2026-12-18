@@ -61,7 +61,7 @@
 #ifndef STRINGZILLA_UTF8_WORDBREAKS_TABLES_H_
 #define STRINGZILLA_UTF8_WORDBREAKS_TABLES_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_u8_t`
 
 #ifdef __cplusplus
 extern "C" {

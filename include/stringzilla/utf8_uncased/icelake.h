@@ -9,13 +9,13 @@
 #ifndef STRINGZILLA_UTF8_UNCASED_ICELAKE_H_
 #define STRINGZILLA_UTF8_UNCASED_ICELAKE_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_ICELAKE_
 
 #include "stringzilla/find/skylake.h" // `sz_find_skylake_`
-#include "stringzilla/utf8_uncased/serial.h"
+#include "stringzilla/utf8_uncased/serial.h" // `sz_utf8_uncased_rune_safe_western_europe_k`
 
 #if defined(__cplusplus)
 extern "C" {

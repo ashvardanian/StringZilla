@@ -7,9 +7,9 @@
 #ifndef STRINGZILLA_UTF8_TOKENS_SERIAL_H_
 #define STRINGZILLA_UTF8_TOKENS_SERIAL_H_
 
-#include "stringzilla/types.h"
-#include "stringzilla/utf8_runes/serial.h"
-#include "stringzilla/utf8_tokens/tables.h"
+#include "stringzilla/types.h"              // `sz_size_t`
+#include "stringzilla/utf8_runes/serial.h"  // `sz_utf8_count_serial`
+#include "stringzilla/utf8_tokens/tables.h" // `sz_rune_is_delimiter_`
 
 #ifdef __cplusplus
 extern "C" {

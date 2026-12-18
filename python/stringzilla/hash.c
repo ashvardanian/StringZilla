@@ -4,7 +4,7 @@
  *  @date September 16, 2023
  *  @brief Byte-sums, the 64-bit hasher, SHA-256 states, and HMAC-SHA256.
  */
-#include "stringzilla.h"
+#include "stringzilla.h" // `sz_status_t`, `Strings`
 
 /**
  *  @brief Points @p strings at the strings in @p texts, borrowing them in place.

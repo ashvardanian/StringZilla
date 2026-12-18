@@ -22,7 +22,7 @@
 #ifndef STRINGZILLA_SUBSTRINGS_SERIAL_H_
 #define STRINGZILLA_SUBSTRINGS_SERIAL_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h"        // `sz_size_t`
 #include "stringzilla/capabilities.h" // `sz_cap_cpus_k`
 
 #include "stringzilla/utf8_runes/serial.h"        // `sz_rune_decode`, `sz_rune_encode`

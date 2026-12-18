@@ -17,12 +17,12 @@
 #ifndef STRINGZILLA_SUBDOCUMENTS_HOPPER_CUH_
 #define STRINGZILLA_SUBDOCUMENTS_HOPPER_CUH_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_CUDA_
 #if STRINGZILLA_ARCH_CUDA_HOPPER_
 
-#include "stringzilla/subdocuments/ampere.cuh"
+#include "stringzilla/subdocuments/ampere.cuh" // `sz_subdocuments_large_drop_ampere_`
 #include "stringzilla/strings/ampere.cuh" // `sz_block_sum_ampere_`
 #include "stringzilla/strings/hopper.cuh" // `sz_chain_look_back_hopper_`, `sz_chain_tile_hopper_`
 

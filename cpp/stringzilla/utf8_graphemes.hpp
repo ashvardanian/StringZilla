@@ -11,7 +11,7 @@
 #error "The StringZilla C++ SDK links the library; link stringzilla::cpp, not stringzilla::header"
 #endif
 
-#include "stringzilla/utf8_graphemes.h"
+#include "stringzilla/utf8_graphemes.h" // `sz_utf8_graphemes_best`
 
 #include "stringzilla/utf8_runes.hpp" // `utf8_split_view`, `utf8_segments_view`
 

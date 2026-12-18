@@ -9,7 +9,7 @@
 #ifndef STRINGZILLA_INTERSECT_NEONAES_H_
 #define STRINGZILLA_INTERSECT_NEONAES_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_NEONAES_

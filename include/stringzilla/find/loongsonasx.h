@@ -9,13 +9,13 @@
 #ifndef STRINGZILLA_FIND_LOONGSONASX_H_
 #define STRINGZILLA_FIND_LOONGSONASX_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_cptr_t`
 
 #if STRINGZILLA_ARCH_LOONGARCH64_
 #if STRINGZILLA_ARCH_LOONGARCH64_LOONGSONASX_
 
 #include "stringzilla/compare/loongsonasx.h" // `sz_equal_loongsonasx_`
-#include "stringzilla/find/serial.h"
+#include "stringzilla/find/serial.h"         // `sz_locate_needle_anomalies_`
 
 #if defined(__cplusplus)
 extern "C" {

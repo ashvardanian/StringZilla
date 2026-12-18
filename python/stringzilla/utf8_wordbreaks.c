@@ -4,7 +4,7 @@
  *  @date November 30, 2025
  *  @brief UAX-29 word segmentation of UTF-8 text.
  */
-#include "stringzilla.h"
+#include "stringzilla.h" // `Utf8Boundaries`
 
 char const doc_utf8_wordbreaks[] =                                                     //
     "utf8_wordbreaks(string, /)\n"                                                     //

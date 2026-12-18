@@ -8,7 +8,7 @@
 #ifndef STRINGZILLA_REGEX_KERNELS_CUH_
 #define STRINGZILLA_REGEX_KERNELS_CUH_
 
-#include "stringzilla/regex/simt.cuh"
+#include "stringzilla/regex/simt.cuh" // `sz_regex_round_simt_t`
 
 #if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
 

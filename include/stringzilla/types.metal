@@ -14,7 +14,7 @@
  *  block's contents point inside it by host address, which @ref sz_reach_metal_ turns into the
  *  kernel's own against the host address the block was bound at.
  */
-#include <metal_stdlib>
+#include <metal_stdlib> // `simd_prefix_exclusive_sum`, `threadgroup_barrier`
 
 using namespace metal;
 

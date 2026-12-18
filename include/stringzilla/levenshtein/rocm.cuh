@@ -20,12 +20,12 @@
 #ifndef STRINGZILLA_LEVENSHTEIN_ROCM_CUH_
 #define STRINGZILLA_LEVENSHTEIN_ROCM_CUH_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_ROCM_
 
-#include "stringzilla/rocm.cuh"
-#include "stringzilla/levenshtein/simt.cuh"
+#include "stringzilla/rocm.cuh"             // `sz_lanes_broadcast_rocm_`
+#include "stringzilla/levenshtein/simt.cuh" // `sz_levenshtein_long_arguments_simt_t`
 
 #if defined(__cplusplus)
 extern "C" {

@@ -7,7 +7,7 @@
 #ifndef STRINGZILLA_UTF8_RUNES_H_
 #define STRINGZILLA_UTF8_RUNES_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h"        // `sz_size_t`
 #include "stringzilla/capabilities.h" // `sz_kernel_kind_t`, `sz_kernel_punned_t`
 
 #ifdef __cplusplus
@@ -323,16 +323,16 @@ STRINGZILLA_API sz_status_t sz_utf8_decode_powervsx( //
 /*  Header-only builds define each kernel inline from its tier header, while the library defines
  *  every kernel once, in its capability's unit under `src/capabilities/`. */
 #if STRINGZILLA_HEADER_ONLY
-#include "stringzilla/utf8_runes/serial.h"
-#include "stringzilla/utf8_runes/icelake.h"
-#include "stringzilla/utf8_runes/haswell.h"
-#include "stringzilla/utf8_runes/neon.h"
-#include "stringzilla/utf8_runes/sve2.h"
-#include "stringzilla/utf8_runes/v128.h"
-#include "stringzilla/utf8_runes/v128relaxed.h"
-#include "stringzilla/utf8_runes/rvv.h"
-#include "stringzilla/utf8_runes/loongsonasx.h"
-#include "stringzilla/utf8_runes/powervsx.h"
+#include "stringzilla/utf8_runes/serial.h"      // `sz_utf8_count_serial`
+#include "stringzilla/utf8_runes/icelake.h"     // `sz_utf8_count_icelake`
+#include "stringzilla/utf8_runes/haswell.h"     // `sz_utf8_count_haswell`
+#include "stringzilla/utf8_runes/neon.h"        // `sz_utf8_count_neon`
+#include "stringzilla/utf8_runes/sve2.h"        // `sz_utf8_count_sve2`
+#include "stringzilla/utf8_runes/v128.h"        // `sz_utf8_count_v128`
+#include "stringzilla/utf8_runes/v128relaxed.h" // `sz_utf8_count_v128relaxed`
+#include "stringzilla/utf8_runes/rvv.h"         // `sz_utf8_count_rvv`
+#include "stringzilla/utf8_runes/loongsonasx.h" // `sz_utf8_decode_loongsonasx`
+#include "stringzilla/utf8_runes/powervsx.h"    // `sz_utf8_count_powervsx`
 #endif // STRINGZILLA_HEADER_ONLY
 
 #if STRINGZILLA_HEADER_ONLY

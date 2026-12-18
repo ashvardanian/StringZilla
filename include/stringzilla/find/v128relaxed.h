@@ -9,12 +9,12 @@
 #ifndef STRINGZILLA_FIND_V128RELAXED_H_
 #define STRINGZILLA_FIND_V128RELAXED_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_cptr_t`
 
 #if STRINGZILLA_ARCH_WASM_
 #if STRINGZILLA_ARCH_WASM_V128RELAXED_
 
-#include "stringzilla/find/serial.h"
+#include "stringzilla/find/serial.h" // `sz_rfind_byteset_serial_`
 #include "stringzilla/find/v128.h" // baseline SIMD128 fallbacks
 
 #if defined(__cplusplus)

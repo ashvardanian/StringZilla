@@ -32,12 +32,12 @@
 #include <variant>       // `std::variant`
 #include <vector>        // `std::vector`
 
-#include <fmt/format.h>
+#include <fmt/format.h> // `fmt::format`
 
 #include "stringzilla/regex.h"        // `sz_regex_engine_t`
 #include "stringzilla/subdocuments.h" // `sz_subdocuments_engine_t`
 
-#include "harness.hpp"
+#include "harness.hpp"    // `corpus_t`
 #include "substrings.cuh" // `substrings_dictionary_t`, `substrings_counts_from_sz`
 
 namespace ashvardanian::stringzilla::bench {

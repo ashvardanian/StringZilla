@@ -42,30 +42,30 @@
 #error "The StringZilla C++ SDK links the library; link stringzilla::cpp, not stringzilla::header"
 #endif
 
-#include "stringzilla/types.hpp"
-#include "stringzilla/sets.hpp"
-#include "stringzilla/string.hpp"
-#include "stringzilla/strings.hpp"
+#include "stringzilla/types.hpp"   // `byte_t`
+#include "stringzilla/sets.hpp"    // `carray`
+#include "stringzilla/string.hpp"  // `string`, `string_slice`
+#include "stringzilla/strings.hpp" // `strings`
 
-#include "stringzilla/devices.hpp"
-#include "stringzilla/compare.hpp"
-#include "stringzilla/find.hpp"
-#include "stringzilla/hash.hpp"
-#include "stringzilla/strings_verbs.hpp"
-#include "stringzilla/utf8_runes.hpp"
-#include "stringzilla/utf8_tokens.hpp"
-#include "stringzilla/utf8_wordbreaks.hpp"
-#include "stringzilla/utf8_graphemes.hpp"
-#include "stringzilla/utf8_sentences.hpp"
-#include "stringzilla/utf8_linebreaks.hpp"
-#include "stringzilla/utf8_norm.hpp"
-#include "stringzilla/utf8_uncased.hpp"
-#include "stringzilla/sort.hpp"
-#include "stringzilla/intersect.hpp"
-#include "stringzilla/levenshtein.hpp"
-#include "stringzilla/ngrams.hpp"
-#include "stringzilla/substrings.hpp"
-#include "stringzilla/subdocuments.hpp"
-#include "stringzilla/regex.hpp"
+#include "stringzilla/devices.hpp"         // `device_t`
+#include "stringzilla/compare.hpp"         // `starts_with`, `ends_with`
+#include "stringzilla/find.hpp"            // `find`, `rfind`
+#include "stringzilla/hash.hpp"            // `hash`, `bytesum`
+#include "stringzilla/strings_verbs.hpp"   // `hashes`, `join`
+#include "stringzilla/utf8_runes.hpp"      // `utf8_count`, `utf8_runes_view`
+#include "stringzilla/utf8_tokens.hpp"     // `utf8_newlines`, `utf8_whitespaces`
+#include "stringzilla/utf8_wordbreaks.hpp" // `utf8_wordbreaks`
+#include "stringzilla/utf8_graphemes.hpp"  // `utf8_graphemes`
+#include "stringzilla/utf8_sentences.hpp"  // `utf8_sentences`
+#include "stringzilla/utf8_linebreaks.hpp" // `utf8_linebreaks`
+#include "stringzilla/utf8_norm.hpp"       // `utf8_normalize`
+#include "stringzilla/utf8_uncased.hpp"    // `utf8_uncased_search`, `utf8_uncased_order`
+#include "stringzilla/sort.hpp"            // `argsort`
+#include "stringzilla/intersect.hpp"       // `intersect`
+#include "stringzilla/levenshtein.hpp"     // `levenshtein_engine_t`
+#include "stringzilla/ngrams.hpp"          // `ngrams_engine_t`
+#include "stringzilla/substrings.hpp"      // `substrings_engine_t`
+#include "stringzilla/subdocuments.hpp"    // `subdocuments_engine_t`
+#include "stringzilla/regex.hpp"           // `regex_engine_t`
 
 #endif // STRINGZILLA_HPP_

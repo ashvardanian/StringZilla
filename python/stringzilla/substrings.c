@@ -4,7 +4,7 @@
  *  @date August 8, 2026
  *  @brief Multi-pattern substring search over one compiled vocabulary.
  */
-#include "stringzilla.h"
+#include "stringzilla.h" // `sz_status_t`, `sz_py_workspace_t`
 
 /** A vocabulary compiled once into an automaton, streamed over many collections of haystacks. */
 typedef struct {

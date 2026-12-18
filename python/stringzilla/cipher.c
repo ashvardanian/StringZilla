@@ -4,7 +4,7 @@
  *  @date August 4, 2026
  *  @brief AES-256 in counter mode and in Galois/counter mode.
  */
-#include "stringzilla.h"
+#include "stringzilla.h" // `sz_status_t`
 
 /**
  *  @brief The class a refused Galois/counter mode tag raises, derived from @c ValueError.

@@ -16,14 +16,14 @@
 #ifndef STRINGZILLA_UTF8_UNCASED_HASWELL_H_
 #define STRINGZILLA_UTF8_UNCASED_HASWELL_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_HASWELL_
 
 #include "stringzilla/compare/westmere.h" // `sz_load_short_westmere_`
 #include "stringzilla/find/haswell.h"     // `sz_find_haswell_`
-#include "stringzilla/utf8_uncased/serial.h"
+#include "stringzilla/utf8_uncased/serial.h" // `sz_utf8_uncased_rune_safe_western_europe_k`
 
 #if defined(__cplusplus)
 extern "C" {

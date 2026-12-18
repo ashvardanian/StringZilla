@@ -13,13 +13,13 @@
 #ifndef STRINGZILLA_SUBDOCUMENTS_V128_H_
 #define STRINGZILLA_SUBDOCUMENTS_V128_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_u64_t`
 
 #if STRINGZILLA_ARCH_WASM_
 #if STRINGZILLA_ARCH_WASM_V128_
 
 #include "stringzilla/find/v128.h" // `sz_find_byte_v128_`
-#include "stringzilla/subdocuments/serial.h"
+#include "stringzilla/subdocuments/serial.h" // `sz_subdocuments_carry_t`
 
 #if defined(__cplusplus)
 extern "C" {

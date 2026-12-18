@@ -4,7 +4,7 @@
  *  @date September 11, 2023
  *  @brief The @c File type - a memory-mapped file exposing its address range.
  */
-#include "stringzilla.h"
+#include "stringzilla.h" // `File`
 
 /** Releases the memory mapping and OS handles held by a @c File, leaving it in the blank state
  *  produced by @c File_new. Shared by @c File_dealloc and the re-initialization guard of

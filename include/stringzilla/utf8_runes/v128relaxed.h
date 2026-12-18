@@ -7,12 +7,12 @@
 #ifndef STRINGZILLA_UTF8_RUNES_V128RELAXED_H_
 #define STRINGZILLA_UTF8_RUNES_V128RELAXED_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_WASM_
 #if STRINGZILLA_ARCH_WASM_V128RELAXED_
 
-#include "stringzilla/utf8_runes/serial.h"
+#include "stringzilla/utf8_runes/serial.h" // `sz_utf8_count_serial`
 #include "stringzilla/utf8_runes/v128.h" // baseline SIMD128 fallbacks
 
 #if defined(__cplusplus)

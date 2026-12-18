@@ -9,14 +9,14 @@
 #ifndef STRINGZILLA_UTF8_UNCASED_RVV_H_
 #define STRINGZILLA_UTF8_UNCASED_RVV_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_RISCV64_
 #if STRINGZILLA_ARCH_RISCV64_RVV_
 
 #include "stringzilla/find/rvv.h"              // `sz_find_rvv_`
 #include "stringzilla/utf8_uncased_fold/rvv.h" // `sz_utf8_fold_c456_deltas_lut_`
-#include "stringzilla/utf8_uncased/serial.h"
+#include "stringzilla/utf8_uncased/serial.h"   // `sz_utf8_uncased_rune_safe_western_europe_k`
 
 #if defined(__cplusplus)
 extern "C" {

@@ -26,9 +26,9 @@
 #ifndef STRINGZILLA_UTF8_NORM_SIMT_CUH_
 #define STRINGZILLA_UTF8_NORM_SIMT_CUH_
 
-#include "stringzilla/types.cuh"
+#include "stringzilla/types.cuh" // `sz_chain_utf8_cut_simt_`
 
-#include "stringzilla/utf8_norm/serial.h"
+#include "stringzilla/utf8_norm/serial.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
 

@@ -9,13 +9,13 @@
 #ifndef STRINGZILLA_HASH_WESTMERE_H_
 #define STRINGZILLA_HASH_WESTMERE_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_WESTMERE_
 
 #include "stringzilla/compare/westmere.h" // `sz_load_short_westmere_`
-#include "stringzilla/hash/serial.h"
+#include "stringzilla/hash/serial.h"      // `sz_hash_state_aligned_for_short_t`
 
 #if defined(__cplusplus)
 extern "C" {

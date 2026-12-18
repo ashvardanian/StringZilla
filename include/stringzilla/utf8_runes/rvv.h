@@ -7,7 +7,7 @@
 #ifndef STRINGZILLA_UTF8_RUNES_RVV_H_
 #define STRINGZILLA_UTF8_RUNES_RVV_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_RISCV64_
 #if STRINGZILLA_ARCH_RISCV64_RVV_

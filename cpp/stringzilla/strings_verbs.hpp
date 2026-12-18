@@ -17,9 +17,9 @@
 #include "stringzilla/strings.h"    // `sz_strings_to_tape_best`, `sz_strings_split_best`, `sz_strings_join_best`
 #include "stringzilla/utf8_runes.h" // `sz_utf8_count_strings_best`
 
-#include "stringzilla/strings.hpp"
+#include "stringzilla/strings.hpp" // `strings`
 
-#include "stringzilla/devices.hpp"
+#include "stringzilla/devices.hpp" // `default_capabilities`
 
 namespace ashvardanian {
 namespace stringzilla {

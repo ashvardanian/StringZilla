@@ -19,7 +19,7 @@
 #ifndef STRINGZILLA_COMPARE_H_
 #define STRINGZILLA_COMPARE_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h"        // `sz_cptr_t`
 #include "stringzilla/capabilities.h" // `sz_kernel_kind_t`, `sz_kernel_punned_t`
 
 #ifdef __cplusplus
@@ -241,17 +241,17 @@ STRINGZILLA_API sz_status_t sz_compare_find_kernel(sz_kernel_kind_t kind, sz_cap
 #pragma endregion Core API
 
 #if STRINGZILLA_HEADER_ONLY
-#include "stringzilla/compare/serial.h"
-#include "stringzilla/compare/westmere.h"
-#include "stringzilla/compare/haswell.h"
-#include "stringzilla/compare/skylake.h"
-#include "stringzilla/compare/neon.h"
-#include "stringzilla/compare/sve.h"
-#include "stringzilla/compare/v128relaxed.h"
-#include "stringzilla/compare/v128.h"
-#include "stringzilla/compare/rvv.h"
-#include "stringzilla/compare/loongsonasx.h"
-#include "stringzilla/compare/powervsx.h"
+#include "stringzilla/compare/serial.h"      // `sz_equal_serial`
+#include "stringzilla/compare/westmere.h"    // `sz_order_westmere`
+#include "stringzilla/compare/haswell.h"     // `sz_order_haswell`
+#include "stringzilla/compare/skylake.h"     // `sz_order_skylake`
+#include "stringzilla/compare/neon.h"        // `sz_order_neon`
+#include "stringzilla/compare/sve.h"         // `sz_equal_sve`
+#include "stringzilla/compare/v128relaxed.h" // `sz_order_v128relaxed`
+#include "stringzilla/compare/v128.h"        // `sz_order_v128`
+#include "stringzilla/compare/rvv.h"         // `sz_equal_rvv`
+#include "stringzilla/compare/loongsonasx.h" // `sz_order_loongsonasx`
+#include "stringzilla/compare/powervsx.h"    // `sz_equal_powervsx`
 #endif // STRINGZILLA_HEADER_ONLY
 
 /*  Header-only builds link no library, so their dispatch points only report it missing. */

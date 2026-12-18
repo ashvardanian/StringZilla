@@ -20,12 +20,12 @@
 #ifndef STRINGZILLA_UTF8_NORM_NEON_H_
 #define STRINGZILLA_UTF8_NORM_NEON_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_cptr_t`
 
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_NEON_
 
-#include "stringzilla/utf8_norm/serial.h"
+#include "stringzilla/utf8_norm/serial.h"       // `sz_cptr_t`
 #include "stringzilla/utf8_uncased_fold/neon.h" // `sz_utf8_uncased_fold_neon_`
 
 #if defined(__cplusplus)

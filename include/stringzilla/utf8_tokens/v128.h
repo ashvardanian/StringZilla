@@ -7,14 +7,14 @@
 #ifndef STRINGZILLA_UTF8_TOKENS_V128_H_
 #define STRINGZILLA_UTF8_TOKENS_V128_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_WASM_
 #if STRINGZILLA_ARCH_WASM_V128_
 
-#include "stringzilla/utf8_tokens/serial.h"
-#include "stringzilla/utf8_runes/v128.h"
-#include "stringzilla/utf8_tokens/tables.h"
+#include "stringzilla/utf8_tokens/serial.h" // `sz_utf8_whitespaces_serial_`
+#include "stringzilla/utf8_runes/v128.h"    // `sz_utf8_rune_window_v128_t`
+#include "stringzilla/utf8_tokens/tables.h" // `sz_utf8_delimiter_bmp_bitmaps_`
 
 #if defined(__cplusplus)
 extern "C" {

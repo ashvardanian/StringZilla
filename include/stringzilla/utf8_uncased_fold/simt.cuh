@@ -26,9 +26,9 @@
 #ifndef STRINGZILLA_UTF8_UNCASED_FOLD_SIMT_CUH_
 #define STRINGZILLA_UTF8_UNCASED_FOLD_SIMT_CUH_
 
-#include "stringzilla/types.cuh"
+#include "stringzilla/types.cuh" // `sz_chain_utf8_cut_simt_`
 
-#include "stringzilla/utf8_uncased_fold/serial.h"
+#include "stringzilla/utf8_uncased_fold/serial.h" // `sz_utf8_lead_may_fold_`
 
 #if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
 

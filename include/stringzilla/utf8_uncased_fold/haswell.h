@@ -9,12 +9,12 @@
 #ifndef STRINGZILLA_UTF8_UNCASED_FOLD_HASWELL_H_
 #define STRINGZILLA_UTF8_UNCASED_FOLD_HASWELL_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_u32_t`
 
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_HASWELL_
 
-#include "stringzilla/utf8_uncased_fold/serial.h"
+#include "stringzilla/utf8_uncased_fold/serial.h" // `sz_utf8_fold_lead_e1_flag_k`
 
 #if defined(__cplusplus)
 extern "C" {

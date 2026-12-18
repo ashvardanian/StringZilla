@@ -33,7 +33,7 @@
  *
  *  @see PyArrow arrays: https://arrow.apache.org/docs/python/generated/pyarrow.array.html
  */
-#include "stringzilla.h"
+#include "stringzilla.h" // `STRINGZILLA_METHOD_FLAGS`, `sz_py_workspace_t`
 
 /**
  *  @brief The function table an importing extension reads out of the @c _sz_py_api capsule.

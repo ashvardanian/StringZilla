@@ -13,13 +13,13 @@
 #ifndef STRINGZILLA_LEVENSHTEIN_ICELAKE_H_
 #define STRINGZILLA_LEVENSHTEIN_ICELAKE_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_ICELAKE_
 
-#include "stringzilla/levenshtein/serial.h"
-#include "stringzilla/levenshtein/skylake.h"
+#include "stringzilla/levenshtein/serial.h"  // `sz_size_t`, `sz_levenshtein_query_t`
+#include "stringzilla/levenshtein/skylake.h" // `sz_levenshtein_u64x8_vertical_skylake_t`
 #include "stringzilla/utf8_runes/icelake.h" // `sz_utf8_decode_icelake_`
 
 #if defined(__cplusplus)

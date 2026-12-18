@@ -4,7 +4,7 @@
  *  @date November 24, 2025
  *  @brief Unicode case folding of UTF-8 text.
  */
-#include "stringzilla.h"
+#include "stringzilla.h" // `sz_status_t`
 
 char const doc_utf8_uncased_fold[] =                                                                   //
     "Apply Unicode case folding to a UTF-8 string.\n"                                                  //

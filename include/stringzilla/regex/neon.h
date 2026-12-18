@@ -17,13 +17,13 @@
 #ifndef STRINGZILLA_REGEX_NEON_H_
 #define STRINGZILLA_REGEX_NEON_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_NEON_
 
 #include "stringzilla/find/neon.h" // `sz_find_byteset_neon_`, `sz_rfind_byteset_neon_`
-#include "stringzilla/regex/serial.h"
+#include "stringzilla/regex/serial.h" // `sz_regex_look_lookaround_k`
 
 #if defined(__cplusplus)
 extern "C" {

@@ -9,12 +9,12 @@
 #ifndef STRINGZILLA_UTF8_UNCASED_POWERVSX_H_
 #define STRINGZILLA_UTF8_UNCASED_POWERVSX_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_cptr_t`
 
 #if STRINGZILLA_ARCH_PPC64_
 #if STRINGZILLA_ARCH_PPC64_POWERVSX_
 
-#include "stringzilla/utf8_uncased/serial.h"
+#include "stringzilla/utf8_uncased/serial.h" // `sz_utf8_uncased_search_serial_`
 
 #if defined(__cplusplus)
 extern "C" {

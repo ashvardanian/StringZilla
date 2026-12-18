@@ -4,7 +4,7 @@
  *  @date September 11, 2023
  *  @brief The @c String type - construction, buffer protocol, and byte-level transforms.
  */
-#include "stringzilla.h"
+#include "stringzilla.h" // `STRINGZILLA_METHOD_FLAGS`, `String`
 
 static int String_init(String *self, PyObject *args, PyObject *kwargs) {
 

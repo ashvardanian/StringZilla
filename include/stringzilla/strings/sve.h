@@ -9,14 +9,14 @@
 #ifndef STRINGZILLA_STRINGS_SVE_H_
 #define STRINGZILLA_STRINGS_SVE_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_u8_t`
 
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_SVE_
 
 #include "stringzilla/find/neon.h"     // `sz_find_byteset_neon_`
 #include "stringzilla/utf8_norm/sve.h" // `sz_utf8_norm_sve`, `sz_utf8_find_denormalized_sve`
-#include "stringzilla/strings/serial.h"
+#include "stringzilla/strings/serial.h" // `sz_strings_walks_t`
 #include "stringzilla/strings/neon.h" // `sz_strings_lookup_bytes_neon_`
 
 #if defined(__cplusplus)

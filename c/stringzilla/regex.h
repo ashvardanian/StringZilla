@@ -82,7 +82,7 @@
 #ifndef STRINGZILLA_REGEX_H_
 #define STRINGZILLA_REGEX_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h"        // `sz_size_t`
 #include "stringzilla/capabilities.h" // `sz_kernel_kind_t`, `sz_kernel_punned_t`
 
 #ifdef __cplusplus
@@ -568,14 +568,14 @@ STRINGZILLA_API sz_status_t sz_regex_find_kernel(sz_kernel_kind_t kind, sz_capab
 #pragma endregion Core API
 
 #if STRINGZILLA_HEADER_ONLY
-#include "stringzilla/regex/serial.h"
-#include "stringzilla/regex/haswell.h"
-#include "stringzilla/regex/icelake.h"
-#include "stringzilla/regex/neon.h"
-#include "stringzilla/regex/powervsx.h"
-#include "stringzilla/regex/cuda.cuh"
-#include "stringzilla/regex/rocm.cuh"
-#include "stringzilla/regex/metal.h"
+#include "stringzilla/regex/serial.h"   // `sz_regex_engine_free_`
+#include "stringzilla/regex/haswell.h"  // `sz_regex_engine_init_haswell`
+#include "stringzilla/regex/icelake.h"  // `sz_regex_engine_init_icelake`
+#include "stringzilla/regex/neon.h"     // `sz_regex_engine_init_neon`
+#include "stringzilla/regex/powervsx.h" // `sz_regex_engine_init_powervsx`
+#include "stringzilla/regex/cuda.cuh"   // `sz_regex_engine_init_cuda`
+#include "stringzilla/regex/rocm.cuh"   // `sz_regex_engine_init_rocm`
+#include "stringzilla/regex/metal.h"    // `sz_regex_engine_init_metal`
 #endif // STRINGZILLA_HEADER_ONLY
 
 #if STRINGZILLA_HEADER_ONLY

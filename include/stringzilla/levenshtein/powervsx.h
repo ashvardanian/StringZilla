@@ -9,12 +9,12 @@
 #ifndef STRINGZILLA_LEVENSHTEIN_POWERVSX_H_
 #define STRINGZILLA_LEVENSHTEIN_POWERVSX_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_PPC64_
 #if STRINGZILLA_ARCH_PPC64_POWERVSX_
 
-#include "stringzilla/levenshtein/serial.h"
+#include "stringzilla/levenshtein/serial.h" // `sz_size_t`, `sz_levenshtein_query_t`
 #include "stringzilla/utf8_runes/powervsx.h" // `sz_utf8_decode_powervsx_`
 
 #if defined(__cplusplus)

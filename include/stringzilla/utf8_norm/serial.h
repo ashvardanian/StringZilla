@@ -29,8 +29,8 @@
 #ifndef STRINGZILLA_UTF8_NORM_SERIAL_H_
 #define STRINGZILLA_UTF8_NORM_SERIAL_H_
 
-#include "stringzilla/types.h"
-#include "stringzilla/utf8_norm/tables.h"
+#include "stringzilla/types.h"                    // `sz_u8_t`
+#include "stringzilla/utf8_norm/tables.h"         // `sz_utf8_norm_props_t`
 #include "stringzilla/utf8_runes/serial.h"        // `sz_rune_decode`, `sz_rune_encode`
 #include "stringzilla/utf8_uncased_fold/serial.h" // `sz_utf8_uncased_fold_serial_`
 

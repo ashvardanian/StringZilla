@@ -13,9 +13,9 @@
 
 #include "stringzilla/subdocuments.h" // `sz_subdocuments_engine_init`, `sz_subdocuments_counts`
 
-#include "stringzilla/strings.hpp"
+#include "stringzilla/strings.hpp" // `strings_view_t`
 
-#include "stringzilla/devices.hpp"
+#include "stringzilla/devices.hpp" // `default_capabilities`
 
 namespace ashvardanian {
 namespace stringzilla {

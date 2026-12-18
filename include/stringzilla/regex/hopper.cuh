@@ -16,12 +16,12 @@
 #ifndef STRINGZILLA_REGEX_HOPPER_CUH_
 #define STRINGZILLA_REGEX_HOPPER_CUH_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_strings_view_t`
 
 #if STRINGZILLA_ARCH_CUDA_
 #if STRINGZILLA_ARCH_CUDA_HOPPER_
 
-#include "stringzilla/regex/ampere.cuh"
+#include "stringzilla/regex/ampere.cuh"   // `sz_regex_mark_ampere_`
 #include "stringzilla/strings/hopper.cuh" // `sz_chain_look_back_hopper_`, `sz_chain_tile_hopper_`
 
 #if defined(__cplusplus)

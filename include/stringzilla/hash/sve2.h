@@ -9,12 +9,12 @@
 #ifndef STRINGZILLA_HASH_SVE2_H_
 #define STRINGZILLA_HASH_SVE2_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_u64_t`
 
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_SVE2_
 
-#include "stringzilla/hash/serial.h"
+#include "stringzilla/hash/serial.h" // `sz_hash_serial`
 
 #if defined(__cplusplus)
 extern "C" {

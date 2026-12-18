@@ -9,12 +9,12 @@
 #ifndef STRINGZILLA_COMPARE_LOONGSONASX_H_
 #define STRINGZILLA_COMPARE_LOONGSONASX_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_cptr_t`
 
 #if STRINGZILLA_ARCH_LOONGARCH64_
 #if STRINGZILLA_ARCH_LOONGARCH64_LOONGSONASX_
 
-#include "stringzilla/compare/serial.h"
+#include "stringzilla/compare/serial.h" // `sz_order_serial_`
 
 #if defined(__cplusplus)
 extern "C" {

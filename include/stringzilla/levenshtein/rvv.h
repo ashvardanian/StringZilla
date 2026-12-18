@@ -9,12 +9,12 @@
 #ifndef STRINGZILLA_LEVENSHTEIN_RVV_H_
 #define STRINGZILLA_LEVENSHTEIN_RVV_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_RISCV64_
 #if STRINGZILLA_ARCH_RISCV64_RVV_
 
-#include "stringzilla/levenshtein/serial.h"
+#include "stringzilla/levenshtein/serial.h" // `sz_size_t`, `sz_levenshtein_query_t`
 #include "stringzilla/utf8_runes/rvv.h" // `sz_utf8_decode_rvv_`
 
 #if defined(__cplusplus)

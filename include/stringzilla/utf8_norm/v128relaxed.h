@@ -16,12 +16,12 @@
 #ifndef STRINGZILLA_UTF8_NORM_V128RELAXED_H_
 #define STRINGZILLA_UTF8_NORM_V128RELAXED_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_WASM_
 #if STRINGZILLA_ARCH_WASM_V128RELAXED_
 
-#include "stringzilla/utf8_norm/serial.h"
+#include "stringzilla/utf8_norm/serial.h" // `sz_size_t`
 #include "stringzilla/utf8_norm/v128.h" // baseline SIMD128 fallbacks
 
 #if defined(__cplusplus)

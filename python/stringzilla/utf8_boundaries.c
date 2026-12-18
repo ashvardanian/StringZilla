@@ -4,7 +4,7 @@
  *  @date August 7, 2026
  *  @brief The shared iterator machinery behind the four UAX segmenters.
  */
-#include "stringzilla.h"
+#include "stringzilla.h" // `Utf8Boundaries`
 
 PyObject *Utf8Boundaries_make_(PyTypeObject *type, char const *name, sz_py_segmenter_t segmenter, PyObject *self,
                                PyObject *const *args, Py_ssize_t positional_args_count, PyObject *args_names_tuple) {

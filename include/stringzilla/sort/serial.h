@@ -9,7 +9,7 @@
 #ifndef STRINGZILLA_SORT_SERIAL_H_
 #define STRINGZILLA_SORT_SERIAL_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h"                    // `sz_size_t`
 #include "stringzilla/compare/serial.h"           // `sz_order_serial_`
 #include "stringzilla/utf8_uncased_fold/serial.h" // `sz_unicode_fold_codepoint_`
 

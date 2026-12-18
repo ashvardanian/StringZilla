@@ -7,8 +7,8 @@
 #ifndef STRINGZILLA_UTF8_GRAPHEMES_SERIAL_H_
 #define STRINGZILLA_UTF8_GRAPHEMES_SERIAL_H_
 
-#include "stringzilla/types.h"
-#include "stringzilla/utf8_graphemes/tables.h"
+#include "stringzilla/types.h"                 // `sz_u64_t`
+#include "stringzilla/utf8_graphemes/tables.h" // `sz_grapheme_break_regional_indicator_k`
 #include "stringzilla/utf8_runes/serial.h" // shared decode helpers
 
 #ifdef __cplusplus

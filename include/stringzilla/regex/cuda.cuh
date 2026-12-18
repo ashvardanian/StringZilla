@@ -26,12 +26,12 @@
 #ifndef STRINGZILLA_REGEX_CUDA_CUH_
 #define STRINGZILLA_REGEX_CUDA_CUH_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_CUDA_
 
-#include "stringzilla/cuda.cuh"
-#include "stringzilla/regex/kernels.cuh"
+#include "stringzilla/cuda.cuh"          // `sz_fill_cuda_`
+#include "stringzilla/regex/kernels.cuh" // `sz_regex_scan_tile_simt_`
 
 #if defined(__cplusplus)
 extern "C" {

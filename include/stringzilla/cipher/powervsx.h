@@ -12,12 +12,12 @@
 #ifndef STRINGZILLA_CIPHER_POWERVSX_H_
 #define STRINGZILLA_CIPHER_POWERVSX_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_u8_t`
 
 #if STRINGZILLA_ARCH_PPC64_
 #if STRINGZILLA_ARCH_PPC64_POWERVSX_
 
-#include "stringzilla/cipher/serial.h"
+#include "stringzilla/cipher/serial.h" // `sz_aes256_gcm_decrypting_k`, `sz_aes256_gcm_direction_t`
 
 #if defined(__cplusplus)
 extern "C" {

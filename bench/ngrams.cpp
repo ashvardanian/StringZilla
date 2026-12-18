@@ -27,9 +27,9 @@
 #include <string>    // `std::string`
 #include <vector>    // `std::vector`
 
-#include <fmt/format.h>
+#include <fmt/format.h> // `fmt::format`
 
-#include "cross.hpp"
+#include "cross.hpp" // `overlaps_from_sz`
 
 namespace ashvardanian::stringzilla::bench {
 

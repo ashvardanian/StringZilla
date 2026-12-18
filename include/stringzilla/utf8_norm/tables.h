@@ -73,7 +73,7 @@
 #define STRINGZILLA_UTF8_NORM_TABLES_H_
 
 #if !defined(__METAL_VERSION__)
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_u16_t`
 #endif
 
 /** Per-codepoint normalization properties, word-aligned for Metal constant-table reads. */

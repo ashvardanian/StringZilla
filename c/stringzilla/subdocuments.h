@@ -38,7 +38,7 @@
 #ifndef STRINGZILLA_SUBDOCUMENTS_H_
 #define STRINGZILLA_SUBDOCUMENTS_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h"        // `sz_size_t`
 #include "stringzilla/capabilities.h" // `sz_kernel_kind_t`, `sz_kernel_punned_t`
 
 #ifdef __cplusplus
@@ -598,18 +598,18 @@ STRINGZILLA_API sz_status_t sz_subdocuments_find_kernel(sz_kernel_kind_t kind, s
 #pragma endregion Core API
 
 #if STRINGZILLA_HEADER_ONLY
-#include "stringzilla/subdocuments/serial.h"
-#include "stringzilla/subdocuments/haswell.h"
-#include "stringzilla/subdocuments/icelake.h"
-#include "stringzilla/subdocuments/neon.h"
-#include "stringzilla/subdocuments/sve2.h"
-#include "stringzilla/subdocuments/rvv.h"
-#include "stringzilla/subdocuments/v128.h"
-#include "stringzilla/subdocuments/loongsonasx.h"
-#include "stringzilla/subdocuments/powervsx.h"
-#include "stringzilla/subdocuments/cuda.cuh"
-#include "stringzilla/subdocuments/rocm.cuh"
-#include "stringzilla/subdocuments/metal.h"
+#include "stringzilla/subdocuments/serial.h"      // `sz_subdocuments_engine_free_`
+#include "stringzilla/subdocuments/haswell.h"     // `sz_subdocuments_engine_init_haswell`
+#include "stringzilla/subdocuments/icelake.h"     // `sz_subdocuments_engine_init_icelake`
+#include "stringzilla/subdocuments/neon.h"        // `sz_subdocuments_engine_init_neon`
+#include "stringzilla/subdocuments/sve2.h"        // `sz_subdocuments_engine_init_sve2`
+#include "stringzilla/subdocuments/rvv.h"         // `sz_subdocuments_engine_init_rvv`
+#include "stringzilla/subdocuments/v128.h"        // `sz_subdocuments_engine_init_v128`
+#include "stringzilla/subdocuments/loongsonasx.h" // `sz_subdocuments_engine_init_loongsonasx`
+#include "stringzilla/subdocuments/powervsx.h"    // `sz_subdocuments_engine_init_powervsx`
+#include "stringzilla/subdocuments/cuda.cuh"      // `sz_subdocuments_engine_init_cuda`
+#include "stringzilla/subdocuments/rocm.cuh"      // `sz_subdocuments_engine_init_rocm`
+#include "stringzilla/subdocuments/metal.h"       // `sz_subdocuments_engine_init_metal`
 #endif // STRINGZILLA_HEADER_ONLY
 
 #if STRINGZILLA_HEADER_ONLY

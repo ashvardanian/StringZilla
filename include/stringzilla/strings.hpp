@@ -7,7 +7,7 @@
 #ifndef STRINGZILLA_STRINGS_HPP_
 #define STRINGZILLA_STRINGS_HPP_
 
-#include "stringzilla/string.hpp"
+#include "stringzilla/string.hpp" // `string_view_t`
 
 namespace ashvardanian {
 namespace stringzilla {

@@ -4,9 +4,9 @@
  *  @date March 7, 2025
  *  @brief The unordered string-set intersection capability list, dispatch point and finder.
  */
-#include <stringzilla/intersect.h>
+#include "stringzilla/intersect.h" // `sz_intersect_find_kernel`
 
-#include "dispatch.h"
+#include "dispatch.h" // `sz_capability_kernels_t`
 
 static sz_capability_kernels_t const *sz_intersect_capabilities(void) {
     enum {

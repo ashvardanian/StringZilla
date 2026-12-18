@@ -9,7 +9,7 @@
 #ifndef STRINGZILLA_INTERSECT_WESTMERE_H_
 #define STRINGZILLA_INTERSECT_WESTMERE_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_WESTMERE_

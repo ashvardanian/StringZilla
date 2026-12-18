@@ -13,13 +13,13 @@
 #ifndef STRINGZILLA_SUBDOCUMENTS_ICELAKE_H_
 #define STRINGZILLA_SUBDOCUMENTS_ICELAKE_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_ICELAKE_
 
 #include "stringzilla/find/skylake.h" // `sz_find_byte_skylake_`
-#include "stringzilla/subdocuments/serial.h"
+#include "stringzilla/subdocuments/serial.h" // `sz_subdocuments_carry_t`
 
 #if defined(__cplusplus)
 extern "C" {

@@ -7,14 +7,14 @@
 #ifndef STRINGZILLA_UTF8_TOKENS_RVV_H_
 #define STRINGZILLA_UTF8_TOKENS_RVV_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_RISCV64_
 #if STRINGZILLA_ARCH_RISCV64_RVV_
 
 #include "stringzilla/utf8_runes/serial.h" // `sz_rune_decode_unchecked`
-#include "stringzilla/utf8_tokens/serial.h"
-#include "stringzilla/utf8_runes/rvv.h"
+#include "stringzilla/utf8_tokens/serial.h" // `sz_utf8_newlines_serial`
+#include "stringzilla/utf8_runes/rvv.h"     // `sz_utf8_count_rvv`
 
 #if defined(__cplusplus)
 extern "C" {

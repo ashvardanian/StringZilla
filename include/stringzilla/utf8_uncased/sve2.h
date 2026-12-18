@@ -9,14 +9,14 @@
 #ifndef STRINGZILLA_UTF8_UNCASED_SVE2_H_
 #define STRINGZILLA_UTF8_UNCASED_SVE2_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_SVE2_
 
-#include "stringzilla/utf8_uncased/serial.h"
-#include "stringzilla/utf8_uncased/neon.h"
-#include "stringzilla/utf8_runes/sve2.h"
+#include "stringzilla/utf8_uncased/serial.h" // `sz_utf8_uncased_rune_safe_western_europe_k`
+#include "stringzilla/utf8_uncased/neon.h"   // `sz_utf8_uncased_search_neon_`
+#include "stringzilla/utf8_runes/sve2.h"     // `sz_utf8_rune_pred_to_u64_sve2_`
 #include "stringzilla/find/sve.h" // `sz_find_sve_` for caseless needles
 
 #if defined(__cplusplus)

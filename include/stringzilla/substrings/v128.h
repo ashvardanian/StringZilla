@@ -13,13 +13,13 @@
 #ifndef STRINGZILLA_SUBSTRINGS_V128_H_
 #define STRINGZILLA_SUBSTRINGS_V128_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_WASM_
 #if STRINGZILLA_ARCH_WASM_V128_
 
 #include "stringzilla/find/v128.h" // `sz_find_byteset_v128_`
-#include "stringzilla/substrings/serial.h"
+#include "stringzilla/substrings/serial.h" // `sz_substrings_walks_t`
 
 #if defined(__cplusplus)
 extern "C" {

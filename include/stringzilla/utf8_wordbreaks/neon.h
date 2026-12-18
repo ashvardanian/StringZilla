@@ -24,14 +24,14 @@
 #ifndef STRINGZILLA_UTF8_WORDBREAKS_NEON_H_
 #define STRINGZILLA_UTF8_WORDBREAKS_NEON_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_u64_t`
 
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_NEON_
 
-#include "stringzilla/utf8_wordbreaks/tables.h"
-#include "stringzilla/utf8_wordbreaks/serial.h"
-#include "stringzilla/utf8_runes/neon.h"
+#include "stringzilla/utf8_wordbreaks/tables.h" // `sz_utf8_word_break_zwj_k`
+#include "stringzilla/utf8_wordbreaks/serial.h" // `sz_utf8_word_break_frame_t`
+#include "stringzilla/utf8_runes/neon.h"        // `sz_utf8_rune_window_neon_t`
 
 #if defined(__cplusplus)
 extern "C" {

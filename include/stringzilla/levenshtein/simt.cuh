@@ -37,9 +37,9 @@
 #ifndef STRINGZILLA_LEVENSHTEIN_SIMT_CUH_
 #define STRINGZILLA_LEVENSHTEIN_SIMT_CUH_
 
-#include "stringzilla/types.cuh"
+#include "stringzilla/types.cuh" // `sz_tile_queue_t`
 
-#include "stringzilla/levenshtein/serial.h"
+#include "stringzilla/levenshtein/serial.h" // `sz_size_t`, `sz_levenshtein_query_t`
 
 #if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
 

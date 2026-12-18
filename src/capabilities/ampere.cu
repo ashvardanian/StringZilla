@@ -10,17 +10,17 @@
 #define STRINGZILLA_TARGET_HOPPER 0
 #undef STRINGZILLA_TARGET_BLACKWELL
 #define STRINGZILLA_TARGET_BLACKWELL 0
-#include "stringzilla/levenshtein.h"
-#include "stringzilla/ngrams.h"
-#include "stringzilla/substrings.h"
-#include "stringzilla/regex.h"
-#include "stringzilla/subdocuments.h"
+#include "stringzilla/levenshtein.h"  // `sz_levenshtein_engine_init_ampere`
+#include "stringzilla/ngrams.h"       // `sz_ngrams_engine_init_ampere`
+#include "stringzilla/substrings.h"   // `sz_substrings_engine_init_ampere`
+#include "stringzilla/regex.h"        // `sz_regex_engine_init_ampere`
+#include "stringzilla/subdocuments.h" // `sz_subdocuments_engine_init_ampere`
 
-#include "stringzilla/levenshtein/ampere.cuh"
-#include "stringzilla/ngrams/ampere.cuh"
-#include "stringzilla/substrings/ampere.cuh"
-#include "stringzilla/regex/ampere.cuh"
-#include "stringzilla/subdocuments/ampere.cuh"
+#include "stringzilla/levenshtein/ampere.cuh"  // `sz_levenshtein_engine_init_ampere`
+#include "stringzilla/ngrams/ampere.cuh"       // `sz_ngrams_engine_init_ampere`
+#include "stringzilla/substrings/ampere.cuh"   // `sz_substrings_engine_init_ampere`
+#include "stringzilla/regex/ampere.cuh"        // `sz_regex_engine_init_ampere`
+#include "stringzilla/subdocuments/ampere.cuh" // `sz_subdocuments_engine_init_ampere`
 
 /** The width of this unit's empty probe kernel, which the runtime loads but never launches. */
 enum { sz_probe_threads_ampere_k = 1 };

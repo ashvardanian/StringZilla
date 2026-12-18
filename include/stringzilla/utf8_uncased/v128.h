@@ -9,14 +9,14 @@
 #ifndef STRINGZILLA_UTF8_UNCASED_V128_H_
 #define STRINGZILLA_UTF8_UNCASED_V128_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_WASM_
 #if STRINGZILLA_ARCH_WASM_V128_
 
 #include "stringzilla/find/v128.h"              // `sz_find_v128_`
 #include "stringzilla/utf8_uncased_fold/v128.h" // `sz_ascii_fold_v128_`, `sz_utf8_in_range_v128_`
-#include "stringzilla/utf8_uncased/serial.h"
+#include "stringzilla/utf8_uncased/serial.h"    // `sz_utf8_uncased_rune_safe_western_europe_k`
 
 #if defined(__cplusplus)
 extern "C" {

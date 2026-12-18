@@ -13,9 +13,9 @@
 
 #include "stringzilla/levenshtein.h" // `sz_levenshtein_engine_init`, `sz_levenshtein_distances`
 
-#include "stringzilla/strings.hpp"
+#include "stringzilla/strings.hpp" // `strings_view_t`
 
-#include "stringzilla/devices.hpp"
+#include "stringzilla/devices.hpp" // `default_capabilities`
 
 namespace ashvardanian {
 namespace stringzilla {

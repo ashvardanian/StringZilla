@@ -4,7 +4,7 @@
  *  @date September 16, 2023
  *  @brief Byte-level equality and ordering.
  */
-#include "stringzilla.h"
+#include "stringzilla.h" // `sz_py_export_string_like`
 
 char const doc_like_equal[] =                                                                             //
     "Check if two strings are equal.\n"                                                                   //

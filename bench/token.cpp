@@ -46,9 +46,9 @@
  */
 #include <numeric> // `std::accumulate`
 
-#include <fmt/format.h>
+#include <fmt/format.h> // `fmt::println`
 
-#include "cross.hpp"
+#include "cross.hpp" // `sha256_lanes_uniform_t`
 
 namespace ashvardanian::stringzilla::bench {
 

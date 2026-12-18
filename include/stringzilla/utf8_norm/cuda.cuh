@@ -11,12 +11,12 @@
 #ifndef STRINGZILLA_UTF8_NORM_CUDA_CUH_
 #define STRINGZILLA_UTF8_NORM_CUDA_CUH_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_CUDA_
 
-#include "stringzilla/cuda.cuh"
-#include "stringzilla/utf8_norm/simt.cuh"
+#include "stringzilla/cuda.cuh"           // `sz_copy_to_symbol_cuda_`
+#include "stringzilla/utf8_norm/simt.cuh" // `sz_utf8_norm_threads_simt_k`, `sz_utf8_norm_tables_simt_t`
 
 #if defined(__cplusplus)
 extern "C" {

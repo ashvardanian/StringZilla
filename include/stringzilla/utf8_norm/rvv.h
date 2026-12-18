@@ -23,12 +23,12 @@
 #ifndef STRINGZILLA_UTF8_NORM_RVV_H_
 #define STRINGZILLA_UTF8_NORM_RVV_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_u8_t`
 
 #if STRINGZILLA_ARCH_RISCV64_
 #if STRINGZILLA_ARCH_RISCV64_RVV_
 
-#include "stringzilla/utf8_norm/serial.h"
+#include "stringzilla/utf8_norm/serial.h"      // `sz_size_t`
 #include "stringzilla/utf8_uncased_fold/rvv.h" // `sz_utf8_uncased_fold_rvv_`
 
 #if defined(__cplusplus)

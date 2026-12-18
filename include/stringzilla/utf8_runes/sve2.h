@@ -7,12 +7,12 @@
 #ifndef STRINGZILLA_UTF8_RUNES_SVE2_H_
 #define STRINGZILLA_UTF8_RUNES_SVE2_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_SVE2_
 
-#include "stringzilla/utf8_runes/serial.h"
+#include "stringzilla/utf8_runes/serial.h" // `sz_utf8_maximal_subpart_`
 
 #if defined(__cplusplus)
 extern "C" {

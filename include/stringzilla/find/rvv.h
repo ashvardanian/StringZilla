@@ -9,12 +9,12 @@
 #ifndef STRINGZILLA_FIND_RVV_H_
 #define STRINGZILLA_FIND_RVV_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_cptr_t`
 
 #if STRINGZILLA_ARCH_RISCV64_
 #if STRINGZILLA_ARCH_RISCV64_RVV_
 
-#include "stringzilla/find/serial.h"
+#include "stringzilla/find/serial.h" // `sz_locate_needle_anomalies_`
 #include "stringzilla/compare/rvv.h" // `sz_equal_rvv_`
 
 #if defined(__cplusplus)

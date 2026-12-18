@@ -22,8 +22,8 @@
 
 #include "stringzilla/small_string.h" // `sz_string_t`, `sz_string_init`, `sz_string_free`
 
-#include "stringzilla/sets.hpp"
-#include "stringzilla/types.hpp"
+#include "stringzilla/sets.hpp"  // `byteset_t`
+#include "stringzilla/types.hpp" // `succeeded`
 
 /**
  *  @brief For higher safety, we annotate the lifetime bound of the returned string slices.

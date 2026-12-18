@@ -20,12 +20,12 @@
 #ifndef STRINGZILLA_SUBSTRINGS_HOPPER_CUH_
 #define STRINGZILLA_SUBSTRINGS_HOPPER_CUH_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_CUDA_
 #if STRINGZILLA_ARCH_CUDA_HOPPER_
 
-#include "stringzilla/substrings/cuda.cuh"
+#include "stringzilla/substrings/cuda.cuh" // `sz_substrings_entry_points_cuda_t`
 #include "stringzilla/strings/ampere.cuh" // `sz_block_sum_ampere_`, `sz_block_sum_bounded_ampere_`
 #include "stringzilla/strings/hopper.cuh" // `sz_chain_look_back_hopper_`, `sz_chain_tile_hopper_` & kin
 

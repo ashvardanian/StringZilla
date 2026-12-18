@@ -16,12 +16,12 @@
 #ifndef STRINGZILLA_LEVENSHTEIN_CDNA3_CUH_
 #define STRINGZILLA_LEVENSHTEIN_CDNA3_CUH_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_ROCM_
 #if STRINGZILLA_ARCH_ROCM_CDNA3_
 
-#include "stringzilla/levenshtein/rocm.cuh"
+#include "stringzilla/levenshtein/rocm.cuh" // `sz_levenshtein_entry_points_rocm_t`
 
 #if defined(__cplusplus)
 extern "C" {

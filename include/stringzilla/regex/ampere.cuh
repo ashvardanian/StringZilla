@@ -19,12 +19,12 @@
 #ifndef STRINGZILLA_REGEX_AMPERE_CUH_
 #define STRINGZILLA_REGEX_AMPERE_CUH_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_CUDA_
 #if STRINGZILLA_ARCH_CUDA_AMPERE_
 
-#include "stringzilla/regex/cuda.cuh"
+#include "stringzilla/regex/cuda.cuh"     // `sz_regex_entry_points_cuda_t`
 #include "stringzilla/strings/ampere.cuh" // `sz_commit_async_ampere_`, `sz_copy_b32_async_ampere_` & kin
 
 #if defined(__cplusplus)

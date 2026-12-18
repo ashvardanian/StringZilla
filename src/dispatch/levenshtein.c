@@ -5,10 +5,10 @@
  *  @brief The Levenshtein engine's dispatch points, their
  *      lists and finder.
  */
-#include <stringzilla/levenshtein.h>
+#include "stringzilla/levenshtein.h"        // `sz_levenshtein_find_kernel`
 #include "stringzilla/levenshtein/serial.h" // `sz_levenshtein_engine_free_`
 
-#include "dispatch.h"
+#include "dispatch.h" // `sz_capability_kernels_t`
 
 /*  One list per verb: a null slot, then a kernel per capability bit, ascending by bit. */
 

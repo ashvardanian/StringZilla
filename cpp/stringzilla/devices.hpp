@@ -14,7 +14,7 @@
 #include "stringzilla/capabilities.h" // `sz_capabilities_enabled_cpu`, `sz_count_devices_cuda`
 #include "stringzilla/strings.h"      // `sz_allocator_init_unified_best`
 
-#include "stringzilla/types.hpp"
+#include "stringzilla/types.hpp" // `device_kind_t`
 
 namespace ashvardanian {
 namespace stringzilla {

@@ -10,13 +10,13 @@
 #define STRINGZILLA_TARGET_AMPERE 0
 #undef STRINGZILLA_TARGET_BLACKWELL
 #define STRINGZILLA_TARGET_BLACKWELL 0
-#include "stringzilla/substrings.h"
-#include "stringzilla/regex.h"
-#include "stringzilla/subdocuments.h"
+#include "stringzilla/substrings.h"   // `sz_substrings_engine_init_hopper`
+#include "stringzilla/regex.h"        // `sz_regex_engine_init_hopper`
+#include "stringzilla/subdocuments.h" // `sz_subdocuments_engine_init_hopper`
 
-#include "stringzilla/substrings/hopper.cuh"
-#include "stringzilla/regex/hopper.cuh"
-#include "stringzilla/subdocuments/hopper.cuh"
+#include "stringzilla/substrings/hopper.cuh"   // `sz_substrings_engine_init_hopper`
+#include "stringzilla/regex/hopper.cuh"        // `sz_regex_engine_init_hopper`
+#include "stringzilla/subdocuments/hopper.cuh" // `sz_subdocuments_engine_init_hopper`
 
 /** The width of this unit's empty probe kernel, which the runtime loads but never launches. */
 enum { sz_probe_threads_hopper_k = 1 };

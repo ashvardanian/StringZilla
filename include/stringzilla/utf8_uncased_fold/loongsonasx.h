@@ -9,12 +9,12 @@
 #ifndef STRINGZILLA_UTF8_UNCASED_FOLD_LOONGSONASX_H_
 #define STRINGZILLA_UTF8_UNCASED_FOLD_LOONGSONASX_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_LOONGARCH64_
 #if STRINGZILLA_ARCH_LOONGARCH64_LOONGSONASX_
 
-#include "stringzilla/utf8_uncased_fold/serial.h"
+#include "stringzilla/utf8_uncased_fold/serial.h" // `sz_utf8_uncased_fold_serial_`
 
 #if defined(__cplusplus)
 extern "C" {

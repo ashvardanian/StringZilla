@@ -30,14 +30,14 @@
 #ifndef STRINGZILLA_UTF8_WORDBREAKS_SVE2_H_
 #define STRINGZILLA_UTF8_WORDBREAKS_SVE2_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_u64_t`
 
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_SVE2_
 
-#include "stringzilla/utf8_wordbreaks/tables.h"
-#include "stringzilla/utf8_wordbreaks/serial.h"
-#include "stringzilla/utf8_runes/sve2.h"
+#include "stringzilla/utf8_wordbreaks/tables.h" // `sz_utf8_word_break_newline_k`
+#include "stringzilla/utf8_wordbreaks/serial.h" // `sz_utf8_word_break_carry_t`
+#include "stringzilla/utf8_runes/sve2.h"        // `sz_utf8_rune_cascade_sve2_`
 
 #if defined(__cplusplus)
 extern "C" {

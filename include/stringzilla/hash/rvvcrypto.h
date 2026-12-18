@@ -15,14 +15,14 @@
 #ifndef STRINGZILLA_HASH_RVVCRYPTO_H_
 #define STRINGZILLA_HASH_RVVCRYPTO_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_RISCV64_
 #if STRINGZILLA_ARCH_RISCV64_RVVCRYPTO_
 
-#include "stringzilla/hash/serial.h"
+#include "stringzilla/hash/serial.h" // `sz_hash_state_aligned_t`
 
-#include <riscv_vector.h>
+#include <riscv_vector.h> // `vuint32m2_t`
 
 #if defined(__cplusplus)
 extern "C" {

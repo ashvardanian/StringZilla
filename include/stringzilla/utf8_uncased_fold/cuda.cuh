@@ -11,12 +11,12 @@
 #ifndef STRINGZILLA_UTF8_UNCASED_FOLD_CUDA_CUH_
 #define STRINGZILLA_UTF8_UNCASED_FOLD_CUDA_CUH_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_CUDA_
 
-#include "stringzilla/cuda.cuh"
-#include "stringzilla/utf8_uncased_fold/simt.cuh"
+#include "stringzilla/cuda.cuh"                   // `sz_memory_accessible_cuda_`
+#include "stringzilla/utf8_uncased_fold/simt.cuh" // `sz_utf8_uncased_fold_threads_simt_k`
 
 #if defined(__cplusplus)
 extern "C" {

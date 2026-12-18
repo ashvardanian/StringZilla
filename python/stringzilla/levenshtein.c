@@ -4,7 +4,7 @@
  *  @date September 6, 2023
  *  @brief Cross-product Levenshtein edit distances over one prepared batch of queries.
  */
-#include "stringzilla.h"
+#include "stringzilla.h" // `sz_status_t`, `sz_py_workspace_t`
 
 /** A batch of queries prepared once, scored against a fresh collection of candidates each round. */
 typedef struct {

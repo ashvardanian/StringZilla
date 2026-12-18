@@ -22,14 +22,14 @@
 #ifndef STRINGZILLA_UTF8_SENTENCES_HASWELL_H_
 #define STRINGZILLA_UTF8_SENTENCES_HASWELL_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_HASWELL_
 
-#include "stringzilla/utf8_sentences/tables.h"
-#include "stringzilla/utf8_sentences/serial.h"
-#include "stringzilla/utf8_runes/haswell.h"
+#include "stringzilla/utf8_sentences/tables.h" // `sz_utf8_sentence_break_astral_stage3_low_count_k`
+#include "stringzilla/utf8_sentences/serial.h" // `sz_utf8_sentence_break_carry_t`
+#include "stringzilla/utf8_runes/haswell.h"    // `sz_utf8_rune_window_haswell_t`
 
 #if defined(__cplusplus)
 extern "C" {

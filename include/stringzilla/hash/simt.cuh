@@ -17,8 +17,8 @@
 #ifndef STRINGZILLA_HASH_SIMT_CUH_
 #define STRINGZILLA_HASH_SIMT_CUH_
 
-#include "stringzilla/types.cuh"
-#include "stringzilla/hash/serial.h"
+#include "stringzilla/types.cuh"     // `sz_strings_start_simt_`
+#include "stringzilla/hash/serial.h" // `sz_hash_serial`
 
 #if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
 

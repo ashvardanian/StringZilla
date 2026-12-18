@@ -10,11 +10,11 @@
 #define STRINGZILLA_TARGET_AMPERE 0
 #undef STRINGZILLA_TARGET_HOPPER
 #define STRINGZILLA_TARGET_HOPPER 0
-#include "stringzilla/levenshtein.h"
-#include "stringzilla/ngrams.h"
+#include "stringzilla/levenshtein.h" // `sz_levenshtein_engine_init_blackwell`
+#include "stringzilla/ngrams.h"      // `sz_ngrams_engine_init_blackwell`
 
-#include "stringzilla/levenshtein/blackwell.cuh"
-#include "stringzilla/ngrams/blackwell.cuh"
+#include "stringzilla/levenshtein/blackwell.cuh" // `sz_levenshtein_engine_init_blackwell`
+#include "stringzilla/ngrams/blackwell.cuh"      // `sz_ngrams_engine_init_blackwell`
 
 /** The width of this unit's empty probe kernel, which the runtime loads but never launches. */
 enum { sz_probe_threads_blackwell_k = 1 };

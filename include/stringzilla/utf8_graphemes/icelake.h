@@ -35,14 +35,14 @@
 #ifndef STRINGZILLA_UTF8_GRAPHEMES_ICELAKE_H_
 #define STRINGZILLA_UTF8_GRAPHEMES_ICELAKE_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_ICELAKE_
 
-#include "stringzilla/utf8_graphemes/tables.h"
-#include "stringzilla/utf8_graphemes/serial.h"
-#include "stringzilla/utf8_runes/icelake.h"
+#include "stringzilla/utf8_graphemes/tables.h" // `sz_grapheme_incb_linker_k`
+#include "stringzilla/utf8_graphemes/serial.h" // `sz_grapheme_window_masks_t`
+#include "stringzilla/utf8_runes/icelake.h"    // `sz_utf8_rune_window_t`
 
 #if defined(__cplusplus)
 extern "C" {

@@ -24,7 +24,7 @@
 #ifndef STRINGZILLA_UTF8_UNCASED_H_
 #define STRINGZILLA_UTF8_UNCASED_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h"        // `sz_cptr_t`
 #include "stringzilla/capabilities.h" // `sz_kernel_kind_t`, `sz_kernel_punned_t`
 
 #ifdef __cplusplus
@@ -414,15 +414,15 @@ STRINGZILLA_API sz_status_t sz_utf8_find_cased_powervsx(sz_cptr_t text, sz_size_
 /*  Header-only builds define each kernel inline from its tier header, while the library defines
  *  every kernel once, in its capability's unit under `src/capabilities/`. */
 #if STRINGZILLA_HEADER_ONLY
-#include "stringzilla/utf8_uncased/serial.h"
-#include "stringzilla/utf8_uncased/icelake.h"
-#include "stringzilla/utf8_uncased/haswell.h"
-#include "stringzilla/utf8_uncased/neon.h"
-#include "stringzilla/utf8_uncased/sve2.h"
-#include "stringzilla/utf8_uncased/v128.h"
-#include "stringzilla/utf8_uncased/rvv.h"
-#include "stringzilla/utf8_uncased/loongsonasx.h"
-#include "stringzilla/utf8_uncased/powervsx.h"
+#include "stringzilla/utf8_uncased/serial.h"      // `sz_utf8_uncased_needle_init_serial`
+#include "stringzilla/utf8_uncased/icelake.h"     // `sz_utf8_uncased_search_icelake`
+#include "stringzilla/utf8_uncased/haswell.h"     // `sz_utf8_uncased_search_haswell`
+#include "stringzilla/utf8_uncased/neon.h"        // `sz_utf8_uncased_search_neon`
+#include "stringzilla/utf8_uncased/sve2.h"        // `sz_utf8_uncased_search_sve2`
+#include "stringzilla/utf8_uncased/v128.h"        // `sz_utf8_uncased_search_v128`
+#include "stringzilla/utf8_uncased/rvv.h"         // `sz_utf8_uncased_search_rvv`
+#include "stringzilla/utf8_uncased/loongsonasx.h" // `sz_utf8_uncased_search_loongsonasx`
+#include "stringzilla/utf8_uncased/powervsx.h"    // `sz_utf8_uncased_search_powervsx`
 #endif // STRINGZILLA_HEADER_ONLY
 
 #if STRINGZILLA_HEADER_ONLY

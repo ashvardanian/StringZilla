@@ -9,7 +9,7 @@
 #ifndef STRINGZILLA_HASH_SERIAL_H_
 #define STRINGZILLA_HASH_SERIAL_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h"         // `sz_size_t`
 #include "stringzilla/cipher/tables.h" // `sz_aes_sbox_`
 
 #ifdef __cplusplus

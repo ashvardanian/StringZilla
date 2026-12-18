@@ -9,12 +9,12 @@
 #ifndef STRINGZILLA_FIND_POWERVSX_H_
 #define STRINGZILLA_FIND_POWERVSX_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_cptr_t`
 
 #if STRINGZILLA_ARCH_PPC64_
 #if STRINGZILLA_ARCH_PPC64_POWERVSX_
 
-#include "stringzilla/find/serial.h"
+#include "stringzilla/find/serial.h"      // `sz_locate_needle_anomalies_`
 #include "stringzilla/compare/powervsx.h" // `sz_equal_powervsx_`
 
 #if defined(__cplusplus)

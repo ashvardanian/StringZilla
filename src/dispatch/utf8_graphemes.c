@@ -4,9 +4,9 @@
  *  @date June 20, 2026
  *  @brief The UAX-29 grapheme cluster capability list, dispatch point and finder.
  */
-#include <stringzilla/utf8_graphemes.h>
+#include "stringzilla/utf8_graphemes.h" // `sz_utf8_graphemes_find_kernel`
 
-#include "dispatch.h"
+#include "dispatch.h" // `sz_capability_kernels_t`
 
 static sz_capability_kernels_t const *sz_utf8_graphemes_capabilities(void) {
     enum {

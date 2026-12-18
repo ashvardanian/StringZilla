@@ -4,9 +4,9 @@
  *  @date February 15, 2025
  *  @brief The cased and uncased arg-sort capability lists, dispatch points and finder.
  */
-#include <stringzilla/sort.h>
+#include "stringzilla/sort.h" // `sz_sort_find_kernel`
 
-#include "dispatch.h"
+#include "dispatch.h" // `sz_capability_kernels_t`
 
 static sz_capability_kernels_t const *sz_sort_order_capabilities(void) {
     enum {

@@ -4,11 +4,11 @@
  *  @date September 29, 2026
  *  @brief GPU engine benchmarks - the ROCm kernels against the CPU tiers this build carries.
  */
-#include "harness.hpp"
+#include "harness.hpp" // `stream_t`
 
 #if STRINGZILLA_ARCH_ROCM_
-#include "stringzilla/rocm.cuh"
-#include "cross_simt.cuh"
+#include "stringzilla/rocm.cuh" // `sz_device_leave_rocm_`
+#include "cross_simt.cuh"       // `simt_backend_t`
 #endif
 
 namespace ashvardanian::stringzilla::bench {

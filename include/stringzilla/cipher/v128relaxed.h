@@ -11,13 +11,13 @@
 #ifndef STRINGZILLA_CIPHER_V128RELAXED_H_
 #define STRINGZILLA_CIPHER_V128RELAXED_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_u8_t`
 
 #if STRINGZILLA_ARCH_WASM_
 #if STRINGZILLA_ARCH_WASM_V128RELAXED_
 
-#include "stringzilla/cipher/serial.h"
-#include "stringzilla/cipher/v128.h"
+#include "stringzilla/cipher/serial.h" // `sz_aes256_gcm_decrypting_k`, `sz_aes256_gcm_direction_t`
+#include "stringzilla/cipher/v128.h"   // `sz_aes256_key_fold_v128_`
 
 #if defined(__cplusplus)
 extern "C" {

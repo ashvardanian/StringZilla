@@ -13,7 +13,7 @@
 #ifndef STRINGZILLA_INTERSECT_H_
 #define STRINGZILLA_INTERSECT_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h"        // `sz_size_t`
 #include "stringzilla/capabilities.h" // `sz_kernel_kind_t`, `sz_kernel_punned_t`
 
 #ifdef __cplusplus
@@ -293,10 +293,10 @@ STRINGZILLA_API sz_status_t sz_intersect_find_kernel(sz_kernel_kind_t kind, sz_c
 #pragma endregion
 
 #if STRINGZILLA_HEADER_ONLY
-#include "stringzilla/intersect/serial.h"
-#include "stringzilla/intersect/westmere.h"
-#include "stringzilla/intersect/icelake.h"
-#include "stringzilla/intersect/neonaes.h"
+#include "stringzilla/intersect/serial.h"   // `sz_intersect_serial`
+#include "stringzilla/intersect/westmere.h" // `sz_intersect_westmere`
+#include "stringzilla/intersect/icelake.h"  // `sz_intersect_icelake`
+#include "stringzilla/intersect/neonaes.h"  // `sz_intersect_neonaes`
 #endif // STRINGZILLA_HEADER_ONLY
 
 #pragma region Dispatch

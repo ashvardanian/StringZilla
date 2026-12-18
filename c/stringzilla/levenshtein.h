@@ -36,7 +36,7 @@
 #ifndef STRINGZILLA_LEVENSHTEIN_H_
 #define STRINGZILLA_LEVENSHTEIN_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h"        // `sz_size_t`
 #include "stringzilla/capabilities.h" // `sz_kernel_kind_t`, `sz_kernel_punned_t`
 
 #ifdef __cplusplus
@@ -480,17 +480,17 @@ STRINGZILLA_API sz_status_t sz_levenshtein_find_kernel(sz_kernel_kind_t kind, sz
 #pragma endregion Core API
 
 #if STRINGZILLA_HEADER_ONLY
-#include "stringzilla/levenshtein/serial.h"
-#include "stringzilla/levenshtein/haswell.h"
-#include "stringzilla/levenshtein/skylake.h"
-#include "stringzilla/levenshtein/icelake.h"
-#include "stringzilla/levenshtein/neon.h"
-#include "stringzilla/levenshtein/rvv.h"
-#include "stringzilla/levenshtein/powervsx.h"
-#include "stringzilla/levenshtein/cuda.cuh"
-#include "stringzilla/levenshtein/blackwell.cuh"
-#include "stringzilla/levenshtein/rocm.cuh"
-#include "stringzilla/levenshtein/metal.h"
+#include "stringzilla/levenshtein/serial.h"      // `sz_size_t`
+#include "stringzilla/levenshtein/haswell.h"     // `sz_levenshtein_engine_init_haswell`
+#include "stringzilla/levenshtein/skylake.h"     // `sz_levenshtein_engine_init_skylake`
+#include "stringzilla/levenshtein/icelake.h"     // `sz_levenshtein_engine_init_icelake`
+#include "stringzilla/levenshtein/neon.h"        // `sz_levenshtein_engine_init_neon`
+#include "stringzilla/levenshtein/rvv.h"         // `sz_levenshtein_engine_init_rvv`
+#include "stringzilla/levenshtein/powervsx.h"    // `sz_levenshtein_engine_init_powervsx`
+#include "stringzilla/levenshtein/cuda.cuh"      // `sz_levenshtein_engine_init_cuda`
+#include "stringzilla/levenshtein/blackwell.cuh" // `sz_levenshtein_engine_init_blackwell`
+#include "stringzilla/levenshtein/rocm.cuh"      // `sz_levenshtein_engine_init_rocm`
+#include "stringzilla/levenshtein/metal.h"       // `sz_levenshtein_engine_init_metal`
 #endif // STRINGZILLA_HEADER_ONLY
 
 #if STRINGZILLA_HEADER_ONLY

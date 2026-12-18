@@ -21,12 +21,12 @@
 #ifndef STRINGZILLA_SUBSTRINGS_ROCM_CUH_
 #define STRINGZILLA_SUBSTRINGS_ROCM_CUH_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_ROCM_
 
-#include "stringzilla/rocm.cuh"
-#include "stringzilla/substrings/kernels.cuh"
+#include "stringzilla/rocm.cuh"               // `sz_memory_accessible_rocm_`
+#include "stringzilla/substrings/kernels.cuh" // `sz_substrings_walk_chunks_simt_`
 
 #if defined(__cplusplus)
 extern "C" {

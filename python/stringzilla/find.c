@@ -4,7 +4,7 @@
  *  @date September 16, 2023
  *  @brief Substring and byteset search, partitioning, counting, and splitting.
  */
-#include "stringzilla.h"
+#include "stringzilla.h" // `sz_status_t`, `String`
 
 /** The shape of @c sz_find_best, which every search this file parameterizes on shares. */
 typedef sz_status_t (*sz_py_finder_t)(sz_cptr_t haystack, sz_size_t haystack_length, sz_cptr_t needle,

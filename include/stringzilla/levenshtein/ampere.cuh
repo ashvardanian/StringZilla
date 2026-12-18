@@ -16,12 +16,12 @@
 #ifndef STRINGZILLA_LEVENSHTEIN_AMPERE_CUH_
 #define STRINGZILLA_LEVENSHTEIN_AMPERE_CUH_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_CUDA_
 #if STRINGZILLA_ARCH_CUDA_AMPERE_
 
-#include "stringzilla/levenshtein/cuda.cuh"
+#include "stringzilla/levenshtein/cuda.cuh" // `sz_levenshtein_entry_points_cuda_t`
 #include "stringzilla/strings/ampere.cuh" // `sz_u32_lanes_sum_ampere`
 
 #if defined(__cplusplus)

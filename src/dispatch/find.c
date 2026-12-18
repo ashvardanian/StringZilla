@@ -4,9 +4,9 @@
  *  @date January 16, 2024
  *  @brief Search dispatch points, <tt>sz_find*_best</tt> and <tt>sz_rfind*_best</tt>, and their finder.
  */
-#include <stringzilla/find.h>
+#include "stringzilla/find.h" // `sz_find_find_kernel`
 
-#include "dispatch.h"
+#include "dispatch.h" // `sz_capability_kernels_t`
 
 /*  One list per verb: a null slot, then a kernel per capability bit, ascending by bit. */
 

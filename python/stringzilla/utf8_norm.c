@@ -4,7 +4,7 @@
  *  @date June 15, 2026
  *  @brief Unicode normalization of UTF-8 text — NFC, NFD, NFKC, NFKD and NFKC_Casefold.
  */
-#include "stringzilla.h"
+#include "stringzilla.h" // `sz_status_t`
 
 int sz_py_export_normal_form(PyObject *form_object, char const *context, sz_normal_form_t *form) {
     static struct {

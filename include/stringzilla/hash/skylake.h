@@ -9,13 +9,13 @@
 #ifndef STRINGZILLA_HASH_SKYLAKE_H_
 #define STRINGZILLA_HASH_SKYLAKE_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_SKYLAKE_
 
-#include "stringzilla/hash/serial.h"
-#include "stringzilla/hash/westmere.h"
+#include "stringzilla/hash/serial.h"   // `sz_hash_state_aligned_for_short_t`
+#include "stringzilla/hash/westmere.h" // `sz_hash_state_short_update_aligned_westmere_`
 
 #if defined(__cplusplus)
 extern "C" {

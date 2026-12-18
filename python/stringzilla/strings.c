@@ -8,7 +8,7 @@
  *  dumpers escape each column once, then join the framed rows with one more call into a single
  *  @c bytes object.
  */
-#include "stringzilla.h"
+#include "stringzilla.h" // `Strings`
 
 /**
  *  @brief Arrow C Data Interface structure for an array schema.

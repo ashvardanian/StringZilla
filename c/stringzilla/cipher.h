@@ -64,7 +64,7 @@
 #ifndef STRINGZILLA_CIPHER_H_
 #define STRINGZILLA_CIPHER_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h"        // `sz_status_t`
 #include "stringzilla/capabilities.h" // `sz_kernel_kind_t`, `sz_kernel_punned_t`
 
 #ifdef __cplusplus
@@ -1112,15 +1112,15 @@ STRINGZILLA_API sz_status_t sz_cipher_find_kernel(sz_kernel_kind_t kind, sz_capa
 #pragma endregion Core API
 
 #if STRINGZILLA_HEADER_ONLY
-#include "stringzilla/cipher/serial.h"
-#include "stringzilla/cipher/westmere.h"
-#include "stringzilla/cipher/icelake.h"
-#include "stringzilla/cipher/neonaes.h"
-#include "stringzilla/cipher/sve2aes.h"
-#include "stringzilla/cipher/v128relaxed.h"
-#include "stringzilla/cipher/v128.h"
-#include "stringzilla/cipher/rvvcrypto.h"
-#include "stringzilla/cipher/powervsx.h"
+#include "stringzilla/cipher/serial.h"      // `sz_aes256_ctr_xor_serial`
+#include "stringzilla/cipher/westmere.h"    // `sz_aes256_ctr_xor_westmere`
+#include "stringzilla/cipher/icelake.h"     // `sz_aes256_ctr_xor_icelake`
+#include "stringzilla/cipher/neonaes.h"     // `sz_aes256_ctr_xor_neonaes`
+#include "stringzilla/cipher/sve2aes.h"     // `sz_aes256_ctr_xor_sve2aes`
+#include "stringzilla/cipher/v128relaxed.h" // `sz_aes256_ctr_xor_v128relaxed`
+#include "stringzilla/cipher/v128.h"        // `sz_aes256_ctr_xor_v128`
+#include "stringzilla/cipher/rvvcrypto.h"   // `sz_aes256_ctr_xor_rvvcrypto`
+#include "stringzilla/cipher/powervsx.h"    // `sz_aes256_ctr_xor_powervsx`
 #endif // STRINGZILLA_HEADER_ONLY
 
 #pragma region Dispatch

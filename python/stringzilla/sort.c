@@ -4,7 +4,7 @@
  *  @date September 23, 2023
  *  @brief Argument-sorting of string sequences.
  */
-#include "stringzilla.h"
+#include "stringzilla.h" // `sz_status_t`, `Strings`
 
 /** Dispatches to the byte-wise or Unicode case-folded argsort backend. */
 sz_status_t Strings_run_argsort_(sz_bool_t uncased, sz_strings_view_t const *strings, sz_size_t *order, sz_size_t top,

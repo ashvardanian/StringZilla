@@ -21,12 +21,12 @@
 #ifndef STRINGZILLA_UTF8_NORM_SKYLAKE_H_
 #define STRINGZILLA_UTF8_NORM_SKYLAKE_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_cptr_t`
 
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_SKYLAKE_
 
-#include "stringzilla/utf8_norm/serial.h"
+#include "stringzilla/utf8_norm/serial.h"          // `sz_cptr_t`
 #include "stringzilla/utf8_uncased_fold/haswell.h" // `sz_utf8_uncased_fold_haswell_`, Skylake has none
 
 #if defined(__cplusplus)

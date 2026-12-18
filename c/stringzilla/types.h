@@ -1024,10 +1024,10 @@
 
 /*  Hardware-specific headers for different SIMD intrinsics and register wrappers. */
 #if STRINGZILLA_ARCH_WASM_V128_
-#include <wasm_simd128.h>
+#include <wasm_simd128.h> // `v128_t`
 #endif // STRINGZILLA_ARCH_WASM_V128_
 #if STRINGZILLA_ARCH_RISCV64_RVV_
-#include <riscv_vector.h>
+#include <riscv_vector.h> // `vuint8m1_t`
 #endif // STRINGZILLA_ARCH_RISCV64_RVV_
 /*  The LASX and POWER9 intrinsics headers open in the same target region as their kernels.
  *  GCC 15 defines @c __loongarch_asx and @c __POWER9_VECTOR__ there, while Clang defines them
@@ -1048,7 +1048,7 @@
 #pragma GCC push_options
 #pragma GCC target("power9-vector")
 #endif
-#include <altivec.h>
+#include <altivec.h> // `__vector`
 #if !defined(__clang__)
 #pragma GCC pop_options
 #endif
@@ -1064,20 +1064,20 @@
 #endif
 #endif
 #if STRINGZILLA_ARCH_X8664_WESTMERE_ || STRINGZILLA_ARCH_X8664_GOLDMONT_
-#include <immintrin.h>
+#include <immintrin.h> // `__m128i`, `__m512i`
 #if !defined(_MSC_VER) || defined(__clang__)
 #include <x86intrin.h> // `_bit_scan_forward`, `_bit_scan_reverse`
 #endif
 #endif // STRINGZILLA_ARCH_X8664_WESTMERE_ || STRINGZILLA_ARCH_X8664_GOLDMONT_
 #if STRINGZILLA_ARCH_ARM64_NEON_
 #if !defined(_MSC_VER)
-#include <arm_acle.h>
+#include <arm_acle.h> // `__clz`, `__clzll`
 #endif
-#include <arm_neon.h>
+#include <arm_neon.h> // `uint8x16_t`
 #endif // STRINGZILLA_ARCH_ARM64_NEON_
 #if STRINGZILLA_ARCH_ARM64_SVE_
 #if !defined(_MSC_VER)
-#include <arm_sve.h>
+#include <arm_sve.h> // `svuint8_t`
 #endif
 #endif // STRINGZILLA_ARCH_ARM64_SVE_
 
@@ -3593,7 +3593,7 @@ STRINGZILLA_CONSTEXPR sz_bool_t sz_utf8_batch_consistent_(sz_size_t length, sz_s
 /*  Intrinsics aliases for MSVC, GCC, Clang, and Clang-Cl. The following section of compiler
  *  intrinsics comes in 2 flavors. */
 #if defined(_MSC_VER) && !defined(__clang__) // On Clang-CL
-#include <intrin.h>
+#include <intrin.h>                          // `_BitScanForward64`, `_tzcnt_u64`
 
 /*
  *  Sadly, when building Win32 images, we can't use the @c _tzcnt_u64, @c _lzcnt_u64,

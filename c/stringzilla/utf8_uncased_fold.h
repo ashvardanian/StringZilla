@@ -178,18 +178,18 @@ STRINGZILLA_API sz_status_t sz_utf8_uncased_fold_metal(                         
 #pragma region Backends
 
 #if STRINGZILLA_HEADER_ONLY
-#include "stringzilla/utf8_uncased_fold/serial.h"
-#include "stringzilla/utf8_uncased_fold/icelake.h"
-#include "stringzilla/utf8_uncased_fold/haswell.h"
-#include "stringzilla/utf8_uncased_fold/neon.h"
-#include "stringzilla/utf8_uncased_fold/sve2.h"
-#include "stringzilla/utf8_uncased_fold/v128.h"
-#include "stringzilla/utf8_uncased_fold/rvv.h"
-#include "stringzilla/utf8_uncased_fold/loongsonasx.h"
-#include "stringzilla/utf8_uncased_fold/powervsx.h"
-#include "stringzilla/utf8_uncased_fold/cuda.cuh"
-#include "stringzilla/utf8_uncased_fold/rocm.cuh"
-#include "stringzilla/utf8_uncased_fold/metal.h"
+#include "stringzilla/utf8_uncased_fold/serial.h"      // `sz_utf8_uncased_fold_serial`
+#include "stringzilla/utf8_uncased_fold/icelake.h"     // `sz_utf8_uncased_fold_icelake`
+#include "stringzilla/utf8_uncased_fold/haswell.h"     // `sz_utf8_uncased_fold_haswell`
+#include "stringzilla/utf8_uncased_fold/neon.h"        // `sz_utf8_uncased_fold_neon`
+#include "stringzilla/utf8_uncased_fold/sve2.h"        // `sz_utf8_uncased_fold_sve2`
+#include "stringzilla/utf8_uncased_fold/v128.h"        // `sz_utf8_uncased_fold_v128`
+#include "stringzilla/utf8_uncased_fold/rvv.h"         // `sz_utf8_uncased_fold_rvv`
+#include "stringzilla/utf8_uncased_fold/loongsonasx.h" // `sz_utf8_uncased_fold_loongsonasx`
+#include "stringzilla/utf8_uncased_fold/powervsx.h"    // `sz_utf8_uncased_fold_powervsx`
+#include "stringzilla/utf8_uncased_fold/cuda.cuh"      // `sz_utf8_uncased_fold_cuda`
+#include "stringzilla/utf8_uncased_fold/rocm.cuh"      // `sz_utf8_uncased_fold_rocm`
+#include "stringzilla/utf8_uncased_fold/metal.h"       // `sz_utf8_uncased_fold_metal`
 #endif // STRINGZILLA_HEADER_ONLY
 
 #pragma endregion

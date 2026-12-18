@@ -4,7 +4,7 @@
  *  @date September 29, 2026
  *  @brief Kernel benchmarks - RISC-V family: RVV, RVV Crypto.
  */
-#include "cross.hpp"
+#include "cross.hpp" // `bench_sha256_kernels`
 
 namespace ashvardanian::stringzilla::bench {
 

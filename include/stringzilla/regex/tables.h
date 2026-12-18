@@ -37,7 +37,7 @@
 #ifndef STRINGZILLA_REGEX_TABLES_H_
 #define STRINGZILLA_REGEX_TABLES_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_u32_t`
 
 #ifdef __cplusplus
 extern "C" {

@@ -9,9 +9,9 @@
  *  kernels in <tt>utf8_uncased/icelake.h</tt> are by far the heaviest single compilation in the core;
  *  their own translation unit lets the rest of the UTF-8 case domain build in parallel.
  */
-#include <stringzilla/utf8_uncased.h>
+#include "stringzilla/utf8_uncased.h" // `sz_utf8_uncased_find_kernel`
 
-#include "dispatch.h"
+#include "dispatch.h" // `sz_capability_kernels_t`
 
 static sz_capability_kernels_t const *sz_utf8_uncased_needle_init_capabilities(void) {
     enum {

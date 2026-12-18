@@ -4,9 +4,9 @@
  *  @date January 16, 2024
  *  @brief Comparison dispatch points @c sz_equal_best and @c sz_order_best, their lists and finder.
  */
-#include <stringzilla/compare.h>
+#include "stringzilla/compare.h" // `sz_compare_find_kernel`
 
-#include "dispatch.h"
+#include "dispatch.h" // `sz_capability_kernels_t`
 
 /*  One list per verb: a null slot, then a kernel per capability bit, ascending by bit. */
 

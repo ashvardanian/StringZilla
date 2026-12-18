@@ -13,7 +13,7 @@
 #ifndef STRINGZILLA_LEVENSHTEIN_SERIAL_H_
 #define STRINGZILLA_LEVENSHTEIN_SERIAL_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h"             // `sz_u64_t`
 #include "stringzilla/capabilities.h"      // `sz_cap_cpus_k`
 #include "stringzilla/utf8_runes/serial.h" // `sz_rune_decode`, `sz_utf8_first_continuation_ok_`
 

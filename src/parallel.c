@@ -7,13 +7,13 @@
  *  One shared tile counter drives every backend, so dynamic scheduling and the thread-count cap
  *  behave identically no matter which pool runs the tiles.
  */
-#include "parallel.h"
+#include "parallel.h" // `sz_status_t`, `sz_tile_body_t`
 
 #if STRINGZILLA_OS_APPLE_
 #include <dispatch/dispatch.h> // `dispatch_apply_f`, part of libSystem
 #include <unistd.h>            // `sysconf`
 #elif STRINGZILLA_OS_WINDOWS_
-#include <winsock2.h>
+#include <winsock2.h> // First, so `<windows.h>` leaves out Winsock 1.1
 #include <windows.h> // `CreateThreadpoolWork`, part of kernel32
 #else
 #include <unistd.h> // `sysconf`

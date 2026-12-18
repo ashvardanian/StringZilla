@@ -9,12 +9,12 @@
 #ifndef STRINGZILLA_FIND_SVE2_H_
 #define STRINGZILLA_FIND_SVE2_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_SVE2_
 
-#include "stringzilla/find/serial.h"
+#include "stringzilla/find/serial.h" // `sz_byteset_population_serial_`
 
 #if defined(__cplusplus)
 extern "C" {

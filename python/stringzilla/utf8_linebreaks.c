@@ -4,7 +4,7 @@
  *  @date June 20, 2026
  *  @brief UAX-14 line break opportunities in UTF-8 text.
  */
-#include "stringzilla.h"
+#include "stringzilla.h" // `Utf8Boundaries`
 
 char const doc_utf8_linebreaks[] =                                                      //
     "utf8_linebreaks(string, /)\n"                                                      //

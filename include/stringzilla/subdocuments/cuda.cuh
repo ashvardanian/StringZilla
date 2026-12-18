@@ -21,12 +21,12 @@
 #ifndef STRINGZILLA_SUBDOCUMENTS_CUDA_CUH_
 #define STRINGZILLA_SUBDOCUMENTS_CUDA_CUH_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_CUDA_
 
-#include "stringzilla/cuda.cuh"
-#include "stringzilla/subdocuments/kernels.cuh"
+#include "stringzilla/cuda.cuh"                 // `sz_memory_accessible_cuda_`
+#include "stringzilla/subdocuments/kernels.cuh" // `sz_subdocuments_walk_documents_simt_`
 
 #if defined(__cplusplus)
 extern "C" {

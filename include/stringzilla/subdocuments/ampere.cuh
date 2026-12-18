@@ -17,12 +17,12 @@
 #ifndef STRINGZILLA_SUBDOCUMENTS_AMPERE_CUH_
 #define STRINGZILLA_SUBDOCUMENTS_AMPERE_CUH_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_CUDA_
 #if STRINGZILLA_ARCH_CUDA_AMPERE_
 
-#include "stringzilla/subdocuments/cuda.cuh"
+#include "stringzilla/subdocuments/cuda.cuh" // `sz_subdocuments_entry_points_cuda_t`
 #include "stringzilla/strings/ampere.cuh" // `sz_block_sum_ampere_`, `sz_u32_lanes_max_ampere_`
 
 #if defined(__cplusplus)

@@ -20,7 +20,7 @@
 #ifndef STRINGZILLA_CUDA_CUH_
 #define STRINGZILLA_CUDA_CUH_
 
-#include "stringzilla/types.cuh"
+#include "stringzilla/types.cuh"      // `sz_u32_popcount_simt_`
 #include "stringzilla/capabilities.h" // `sz_cap_cuda_k`, `sz_cap_ampere_k`
 
 #if STRINGZILLA_ARCH_CUDA_

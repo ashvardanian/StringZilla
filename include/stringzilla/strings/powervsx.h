@@ -9,14 +9,14 @@
 #ifndef STRINGZILLA_STRINGS_POWERVSX_H_
 #define STRINGZILLA_STRINGS_POWERVSX_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_PPC64_
 #if STRINGZILLA_ARCH_PPC64_POWERVSX_
 
 #include "stringzilla/find/powervsx.h"      // `sz_find_byteset_powervsx_`
 #include "stringzilla/utf8_norm/powervsx.h" // `sz_utf8_norm_powervsx`, `sz_utf8_find_denormalized_powervsx`
-#include "stringzilla/strings/serial.h"
+#include "stringzilla/strings/serial.h"     // `sz_strings_walks_t`
 
 #if defined(__cplusplus)
 extern "C" {

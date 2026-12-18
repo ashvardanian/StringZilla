@@ -4,7 +4,7 @@
  *  @date September 16, 2023
  *  @brief The @c String and @c Strings free-lists and the argument-export helpers.
  */
-#include "stringzilla.h"
+#include "stringzilla.h" // `String`
 
 /** Reach the per-interpreter free-list state, or @c NULL before registration / during teardown. */
 stringzilla_state_t *stringzilla_state_(void) {

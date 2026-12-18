@@ -15,9 +15,9 @@
 #include <exception> // `std::exception`
 #include <vector>    // `std::vector`
 
-#include <fmt/format.h>
+#include <fmt/format.h> // `fmt::println`
 
-#include "harness.hpp"
+#include "harness.hpp" // `device_selection_t`
 
 using namespace ashvardanian::stringzilla::bench;
 

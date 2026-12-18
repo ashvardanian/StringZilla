@@ -21,7 +21,7 @@
 #ifndef STRINGZILLA_TYPES_CUH_
 #define STRINGZILLA_TYPES_CUH_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 /*  A library holds one unit per vendor it was built for, each compiled for exactly one of them,
  *  and its host units, which list every vendor's kernels, never include a `.cuh`, so the vendor's

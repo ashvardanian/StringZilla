@@ -9,14 +9,14 @@
 #ifndef STRINGZILLA_STRINGS_RVV_H_
 #define STRINGZILLA_STRINGS_RVV_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_RISCV64_
 #if STRINGZILLA_ARCH_RISCV64_RVV_
 
 #include "stringzilla/find/rvv.h"      // `sz_find_byteset_rvv_`
 #include "stringzilla/utf8_norm/rvv.h" // `sz_utf8_norm_rvv`, `sz_utf8_find_denormalized_rvv`
-#include "stringzilla/strings/serial.h"
+#include "stringzilla/strings/serial.h" // `sz_strings_walks_t`
 
 #if defined(__cplusplus)
 extern "C" {

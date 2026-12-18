@@ -29,7 +29,7 @@
 #ifndef STRINGZILLA_METAL_H_
 #define STRINGZILLA_METAL_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h"          // `sz_size_t`
 #include "stringzilla/capabilities.h"   // `sz_cap_metal_k`, `sz_count_devices_metal`
 #include "stringzilla/compare/serial.h" // `sz_equal_serial_`
 

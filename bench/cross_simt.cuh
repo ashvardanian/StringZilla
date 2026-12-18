@@ -55,11 +55,11 @@
 #include <string>           // `std::string`, `std::to_string`
 #include <vector>           // `std::vector`
 
-#include <fmt/format.h>
+#include <fmt/format.h> // `fmt::format`
 
 #include <stringzilla/stringzilla.h> // Primary C API
 
-#include "harness.hpp"
+#include "harness.hpp" // `corpus_t`
 #include "cross.hpp" // Shared operation adapters
 
 namespace ashvardanian::stringzilla::bench {

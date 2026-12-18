@@ -9,7 +9,7 @@
  */
 #include <stringzilla/utf8_norm.h> // `sz_utf8_norm_*`, `sz_utf8_find_denormalized_*`
 
-#include "dispatch.h"
+#include "dispatch.h" // `sz_capability_kernels_t`
 
 static sz_capability_kernels_t const *sz_utf8_norm_capabilities(void) {
     enum {

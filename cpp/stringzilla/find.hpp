@@ -21,9 +21,9 @@
 
 #include "stringzilla/find.h" // `sz_find_best`, `sz_rfind_best`, `sz_find_byteset_best`
 
-#include "stringzilla/string.hpp"
+#include "stringzilla/string.hpp" // `string_view_t`
 
-#include "stringzilla/devices.hpp"
+#include "stringzilla/devices.hpp" // `default_capabilities`
 
 /** A string slice borrows its bytes, so a range may keep one past the call that made it. @cond */
 template <typename char_type_>

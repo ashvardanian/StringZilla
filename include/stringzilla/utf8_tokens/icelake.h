@@ -7,14 +7,14 @@
 #ifndef STRINGZILLA_UTF8_TOKENS_ICELAKE_H_
 #define STRINGZILLA_UTF8_TOKENS_ICELAKE_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_ICELAKE_
 
-#include "stringzilla/utf8_tokens/serial.h"
+#include "stringzilla/utf8_tokens/serial.h" // `sz_utf8_newlines_serial`
 #include "stringzilla/utf8_runes/icelake.h" // shared lane-identity + peel substrate
-#include "stringzilla/utf8_tokens/tables.h"
+#include "stringzilla/utf8_tokens/tables.h" // `sz_utf8_delimiter_bmp_bitmaps_count_k`
 
 #if defined(__cplusplus)
 extern "C" {

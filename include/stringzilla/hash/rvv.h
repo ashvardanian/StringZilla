@@ -9,14 +9,14 @@
 #ifndef STRINGZILLA_HASH_RVV_H_
 #define STRINGZILLA_HASH_RVV_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_u128_vec_t`
 
 #if STRINGZILLA_ARCH_RISCV64_
 #if STRINGZILLA_ARCH_RISCV64_RVV_
 
-#include "stringzilla/hash/serial.h"
+#include "stringzilla/hash/serial.h" // `sz_hash_state_aligned_t`
 
-#include <riscv_vector.h>
+#include <riscv_vector.h> // `vuint8m1_t`, `__riscv_vrgather_vv_u8m1`
 
 #if defined(__cplusplus)
 extern "C" {

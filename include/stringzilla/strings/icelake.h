@@ -9,14 +9,14 @@
 #ifndef STRINGZILLA_STRINGS_ICELAKE_H_
 #define STRINGZILLA_STRINGS_ICELAKE_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_ICELAKE_
 
 #include "stringzilla/find/icelake.h"      // `sz_find_byteset_icelake_`
 #include "stringzilla/utf8_norm/icelake.h" // `sz_utf8_norm_icelake`, `sz_utf8_find_denormalized_icelake`
-#include "stringzilla/strings/serial.h"
+#include "stringzilla/strings/serial.h"    // `sz_strings_walks_t`
 
 #if defined(__cplusplus)
 extern "C" {

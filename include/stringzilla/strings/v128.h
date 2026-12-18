@@ -9,14 +9,14 @@
 #ifndef STRINGZILLA_STRINGS_V128_H_
 #define STRINGZILLA_STRINGS_V128_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_WASM_
 #if STRINGZILLA_ARCH_WASM_V128_
 
 #include "stringzilla/find/v128.h"      // `sz_find_byteset_v128_`
 #include "stringzilla/utf8_norm/v128.h" // `sz_utf8_norm_v128`, `sz_utf8_find_denormalized_v128`
-#include "stringzilla/strings/serial.h"
+#include "stringzilla/strings/serial.h" // `sz_strings_walks_t`
 
 #if defined(__cplusplus)
 extern "C" {

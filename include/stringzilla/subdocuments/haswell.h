@@ -14,13 +14,13 @@
 #ifndef STRINGZILLA_SUBDOCUMENTS_HASWELL_H_
 #define STRINGZILLA_SUBDOCUMENTS_HASWELL_H_
 
-#include "stringzilla/types.h"
+#include "stringzilla/types.h" // `sz_u64_t`
 
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_HASWELL_
 
 #include "stringzilla/find/haswell.h" // `sz_find_byte_haswell_`
-#include "stringzilla/subdocuments/serial.h"
+#include "stringzilla/subdocuments/serial.h" // `sz_subdocuments_carry_t`
 
 #if defined(__cplusplus)
 extern "C" {
