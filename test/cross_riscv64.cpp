@@ -82,6 +82,7 @@ void test_cross_riscv64() {
         .find = sz_substrings_find_rvv,
         .replace = sz_substrings_replace_rvv,
         .bm25_scores = sz_substrings_bm25_scores_rvv,
+        .workspace = sz_substrings_workspace_rvv,
     };
     run_test_case("check_substrings_unit_(substrings_rvv)", rvv, [&] { check_substrings_unit_(substrings_rvv); });
     run_test_case("check_substrings_equivalence_(substrings_rvv)", rvv,

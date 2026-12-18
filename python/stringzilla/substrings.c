@@ -241,18 +241,18 @@ static int SubstringsRound_open_(SubstringsRound *round, SubstringsEngine *self,
         PyErr_SetString(PyExc_TypeError, "a device round given a `workspace` needs an `overflow` word as well");
         return -1;
     }
-    if (!sz_py_workspace_open(&round->scratch, workspace_object, capability)) return -1;
     // No tier sizes by the haystacks' bytes, and summing them would migrate a device tape's pages.
     sz_py_mutex_lock_(&self->mutex);
     sz_status_t const status = sz_substrings_workspace(&self->engine, haystacks_count, 0, &round->needed, stream);
     sz_py_mutex_unlock_(&self->mutex);
-    if (status != sz_success_k) sz_py_raise_status(status, "workspace");
-    else if (round->scratch.view.obj && round->scratch.bytes < sz_py_workspace_span(round->needed))
-        PyErr_Format(PyExc_ValueError, "workspace needs at least %zu bytes, got %zu",
-                     (size_t)sz_py_workspace_span(round->needed), (size_t)round->scratch.bytes);
-    else if (has_overflow &&
-             sz_py_export_contiguous_buffer(overflow_object, "overflow", PyBUF_CONTIG, (Py_ssize_t)sizeof(sz_size_t), 1,
-                                            &round->overflow_view) != 0)
+    if (status != sz_success_k) {
+        sz_py_raise_status(status, "workspace");
+        return -1;
+    }
+    if (!sz_py_workspace_open(&round->scratch, workspace_object, sz_py_workspace_span(round->needed), capability))
+        return -1;
+    if (has_overflow && sz_py_export_contiguous_buffer(overflow_object, "overflow", PyBUF_CONTIG,
+                                                       (Py_ssize_t)sizeof(sz_size_t), 1, &round->overflow_view) != 0)
         round->overflow_view.obj = NULL;
     else {
         if (has_overflow) round->overflow = (sz_size_t *)round->overflow_view.buf, round->caller_overflow = sz_true_k;

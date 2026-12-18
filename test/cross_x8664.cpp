@@ -170,6 +170,7 @@ void test_cross_x8664() {
         .find = sz_substrings_find_haswell,
         .replace = sz_substrings_replace_haswell,
         .bm25_scores = sz_substrings_bm25_scores_haswell,
+        .workspace = sz_substrings_workspace_haswell,
     };
     run_test_case("check_substrings_unit_(substrings_haswell)", haswell,
                   [&] { check_substrings_unit_(substrings_haswell); });
@@ -470,6 +471,7 @@ void test_cross_x8664() {
         .find = sz_substrings_find_icelake,
         .replace = sz_substrings_replace_icelake,
         .bm25_scores = sz_substrings_bm25_scores_icelake,
+        .workspace = sz_substrings_workspace_icelake,
     };
     run_test_case("check_substrings_unit_(substrings_icelake)", icelake,
                   [&] { check_substrings_unit_(substrings_icelake); });

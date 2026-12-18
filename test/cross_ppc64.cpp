@@ -128,6 +128,7 @@ void test_cross_ppc64() {
         .find = sz_substrings_find_powervsx,
         .replace = sz_substrings_replace_powervsx,
         .bm25_scores = sz_substrings_bm25_scores_powervsx,
+        .workspace = sz_substrings_workspace_powervsx,
     };
     run_test_case("check_substrings_unit_(substrings_powervsx)", powervsx,
                   [&] { check_substrings_unit_(substrings_powervsx); });

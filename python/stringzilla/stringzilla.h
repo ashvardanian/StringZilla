@@ -709,9 +709,10 @@ typedef struct {
     sz_allocator_t allocator;
 } sz_py_workspace_t;
 
-/** Takes @p object, or nothing for NULL or None, as a buffer the device of @p capability reaches;
- *  with the GIL, 0 raises. */
-extern int sz_py_workspace_open(sz_py_workspace_t *workspace, PyObject *object, sz_capability_t capability);
+/** Takes @p object, or nothing for NULL or None, as a buffer of at least @p needed bytes
+ *  the device of @p capability reaches; with the GIL, 0 raises. */
+extern int sz_py_workspace_open(sz_py_workspace_t *workspace, PyObject *object, sz_size_t needed,
+                                sz_capability_t capability);
 
 /** Aligns @p bytes of the opened buffer, or allocates them; without the GIL. */
 extern sz_status_t sz_py_workspace_begin(sz_py_workspace_t *workspace, sz_size_t bytes, sz_capability_t capability,

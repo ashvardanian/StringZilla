@@ -1381,8 +1381,8 @@ struct substrings_device_engines_t {
         sz_strings_view_t const needles = vocabulary.view().raw;
         sz_allocator_t pinned = backend.runtime.pinned;
         expect_equal(
-            sz_substrings_engine_init_serial(&host, &needles, sensitivity, policy,
-                                             STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO, 0, 0, &heap.allocator, nullptr),
+            sz_substrings_engine_init(&host, &needles, sensitivity, policy, STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO, 0,
+                                      0, sz::default_capabilities(), &heap.allocator, nullptr),
             sz_success_k);
         expect_equal(
             sz_substrings_engine_init(&device, &needles, sensitivity, policy, STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO,
@@ -1452,10 +1452,10 @@ inline std::vector<substrings_device_case_t> substrings_device_matches_sorted_(s
     return reported;
 }
 
-/** Every match the serial tier reports, sized from the last boundary its own sizing call leaves. */
-inline std::vector<substrings_device_case_t> substrings_device_matches_serial_(sz_substrings_engine_t *engine,
-                                                                               sz_strings_view_t const *haystacks) {
-    substrings_workspace_t workspace(*engine, haystacks->count);
+/** Every match the host engine reports, sized from the last boundary its own sizing call leaves. */
+inline std::vector<substrings_device_case_t> substrings_device_matches_host_(sz_substrings_engine_t *engine,
+                                                                             sz_strings_view_t const *haystacks) {
+    substrings_workspace_t workspace(sz_substrings_workspace, *engine, haystacks->count);
     std::vector<sz_size_t> offsets(haystacks->count + 1, 0);
     expect_equal(sz_substrings_find(engine, haystacks, nullptr, 0, offsets.data(), &workspace.overflow,
                                     workspace.data(), workspace.bytes(), nullptr),
@@ -1519,10 +1519,9 @@ inline void check_against_serial_(auto const &backend, device_corpus_t &corpus, 
                                   sz_substrings_overlap_policy_t policy) {
     substrings_device_engines_t engines(vocabulary, sensitivity, policy, backend);
     substrings_device_workspace_t workspace(backend.runtime, engines.device, haystacks.size());
-    substrings_workspace_t host_workspace(engines.host, haystacks.size());
+    substrings_workspace_t host_workspace(sz_substrings_workspace, engines.host, haystacks.size());
     sz_strings_view_t const pinned_tape = corpus.pinned.view().raw, device_tape = corpus.device;
-    std::vector<substrings_device_case_t> const expected = substrings_device_matches_serial_(&engines.host,
-                                                                                             &pinned_tape);
+    std::vector<substrings_device_case_t> const expected = substrings_device_matches_host_(&engines.host, &pinned_tape);
     std::vector<substrings_device_case_t> const reported = device_matches_(backend, &engines.device, &device_tape,
                                                                            workspace);
     sz_size_t const device_total = reported.size();
@@ -1635,7 +1634,7 @@ inline void check_bm25_against_serial_(auto const &backend, device_corpus_t &cor
                                        std::vector<std::string> const &haystacks, sz_case_sensitivity_t sensitivity) {
     substrings_device_engines_t engines(vocabulary, sensitivity, sz_substrings_overlapping_k, backend);
     substrings_device_workspace_t workspace(backend.runtime, engines.device, haystacks.size());
-    substrings_workspace_t host_workspace(engines.host, haystacks.size());
+    substrings_workspace_t host_workspace(sz_substrings_workspace, engines.host, haystacks.size());
     std::size_t const needles_count = engines.host.needles_count;
     pinned_vector<sz_f32_t> weights(needles_count, pinned_alloc_<sz_f32_t>(backend.runtime)),
         given_lengths(haystacks.size(), pinned_alloc_<sz_f32_t>(backend.runtime));

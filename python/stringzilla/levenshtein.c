@@ -245,12 +245,6 @@ static PyObject *LevenshteinEngine_distances(LevenshteinEngine *self, PyObject *
         PyBuffer_Release(&out_view);
         return NULL;
     }
-    sz_py_workspace_t scratch;
-    if (!sz_py_workspace_open(&scratch, workspace_object, capability)) {
-        PyBuffer_Release(&out_view);
-        return NULL;
-    }
-
     // A host round decodes rune candidates into its workspace, so their bytes size it.
     sz_size_t candidates_bytes = 0, needed = 0;
     if (capability <= sz_cap_cpus_k) {
@@ -264,10 +258,8 @@ static PyObject *LevenshteinEngine_distances(LevenshteinEngine *self, PyObject *
     sz_status_t status = sz_levenshtein_distances_workspace(&self->engine, candidates.count, candidates_bytes, &needed,
                                                             stream);
     sz_py_mutex_unlock_(&self->mutex);
-    if (status == sz_success_k && scratch.view.obj && scratch.bytes < sz_py_workspace_span(needed)) {
-        PyErr_Format(PyExc_ValueError, "workspace needs at least %zu bytes, got %zu",
-                     (size_t)sz_py_workspace_span(needed), (size_t)scratch.bytes);
-        sz_py_workspace_close(&scratch);
+    sz_py_workspace_t scratch;
+    if (!sz_py_workspace_open(&scratch, workspace_object, sz_py_workspace_span(needed), capability)) {
         PyBuffer_Release(&out_view);
         return NULL;
     }

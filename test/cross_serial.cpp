@@ -124,13 +124,6 @@ void test_cross_serial() {
                   [&](split_mix_generator_t &generator) { check_ngrams_jaccard_(generator, ngrams_serial); });
     run_test_case("check_ngrams_safety_(ngrams_serial)", serial, [&] { check_ngrams_safety_(ngrams_serial); });
 
-    constexpr substrings_tier_t substrings_serial {
-        .init = sz_substrings_engine_init_serial,
-        .counts = sz_substrings_counts_serial,
-        .find = sz_substrings_find_serial,
-        .replace = sz_substrings_replace_serial,
-        .bm25_scores = sz_substrings_bm25_scores_serial,
-    };
     run_test_case("check_substrings_unit_(substrings_serial)", serial,
                   [&] { check_substrings_unit_(substrings_serial); });
     run_test_case("check_substrings_equivalence_(substrings_serial)", serial, [&](split_mix_generator_t &generator) {

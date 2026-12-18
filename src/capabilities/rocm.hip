@@ -37,13 +37,16 @@ STRINGZILLA_API sz_status_t sz_capabilities_compiled_rocm(sz_size_t ordinal, sz_
     *capabilities = sz_cap_rocm_k * loads;
     if (status != sz_success_k) return status;
 #if STRINGZILLA_TARGET_CDNA3
-    sz_kernel_loads_rocm_(ordinal, sz_probe_cdna3_(), &loads), *capabilities |= sz_cap_cdna3_k * loads;
+    sz_unused_(sz_kernel_loads_rocm_(ordinal, sz_probe_cdna3_(), &loads));
+    *capabilities |= sz_cap_cdna3_k * loads;
 #endif
 #if STRINGZILLA_TARGET_CDNA4
-    sz_kernel_loads_rocm_(ordinal, sz_probe_cdna4_(), &loads), *capabilities |= sz_cap_cdna4_k * loads;
+    sz_unused_(sz_kernel_loads_rocm_(ordinal, sz_probe_cdna4_(), &loads));
+    *capabilities |= sz_cap_cdna4_k * loads;
 #endif
 #if STRINGZILLA_TARGET_CDNA5
-    sz_kernel_loads_rocm_(ordinal, sz_probe_cdna5_(), &loads), *capabilities |= sz_cap_cdna5_k * loads;
+    sz_unused_(sz_kernel_loads_rocm_(ordinal, sz_probe_cdna5_(), &loads));
+    *capabilities |= sz_cap_cdna5_k * loads;
 #endif
     return sz_success_k;
 }

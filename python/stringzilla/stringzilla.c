@@ -715,7 +715,7 @@ sz_size_t sz_py_workspace_span(sz_size_t bytes) {
                                                                   : bytes + sizeof(sz_size_t) - 1;
 }
 
-int sz_py_workspace_open(sz_py_workspace_t *workspace, PyObject *object, sz_capability_t capability) {
+int sz_py_workspace_open(sz_py_workspace_t *workspace, PyObject *object, sz_size_t needed, sz_capability_t capability) {
     workspace->view.obj = NULL, workspace->data = workspace->allocated = NULL;
     workspace->bytes = workspace->allocated_bytes = 0;
     if (!object || object == Py_None) return 1;
@@ -737,7 +737,11 @@ int sz_py_workspace_open(sz_py_workspace_t *workspace, PyObject *object, sz_capa
         return 0;
     }
     workspace->data = workspace->view.buf, workspace->bytes = (sz_size_t)workspace->view.len;
-    return 1;
+    if (workspace->bytes >= needed) return 1;
+    PyErr_Format(PyExc_ValueError, "workspace needs at least %zu bytes, got %zu", (size_t)needed,
+                 (size_t)workspace->bytes);
+    sz_py_workspace_close(workspace);
+    return 0;
 }
 
 sz_status_t sz_py_workspace_begin(sz_py_workspace_t *workspace, sz_size_t bytes, sz_capability_t capability,
@@ -754,7 +758,6 @@ sz_status_t sz_py_workspace_begin(sz_py_workspace_t *workspace, sz_size_t bytes,
         workspace->data = workspace->allocated, workspace->bytes = workspace->allocated_bytes = bytes;
         return sz_success_k;
     }
-    if (workspace->bytes < sz_py_workspace_span(bytes)) return sz_unexpected_dimensions_k;
     sz_size_t const padding = (sizeof(sz_size_t) - (sz_size_t)workspace->data % sizeof(sz_size_t)) % sizeof(sz_size_t);
     workspace->data = (sz_ptr_t)workspace->data + padding, workspace->bytes -= padding;
     return sz_success_k;

@@ -4504,17 +4504,29 @@ struct substrings_tier_t {
     sz_kernel_substrings_find_t find;
     sz_kernel_substrings_replace_t replace;
     sz_kernel_substrings_bm25_scores_t bm25_scores;
+    sz_kernel_substrings_workspace_t workspace;
 };
 
-/** The host workspace @ref sz_substrings_workspace reports for @p engine, in 64-bit words so every
- *  verb finds it aligned, and the overflow word the emitting verbs write beside it. */
+/** The serial builder and verbs, which every other tier is held to. */
+inline constexpr substrings_tier_t substrings_serial {
+    .init = sz_substrings_engine_init_serial,
+    .counts = sz_substrings_counts_serial,
+    .find = sz_substrings_find_serial,
+    .replace = sz_substrings_replace_serial,
+    .bm25_scores = sz_substrings_bm25_scores_serial,
+    .workspace = sz_substrings_workspace_serial,
+};
+
+/** The host workspace @p sizing reports for @p engine, in 64-bit words so every verb finds it
+ *  aligned, and the overflow word the emitting verbs write beside it. */
 struct substrings_workspace_t {
     std::vector<sz_u64_t> words;
     sz_size_t overflow = STRINGZILLA_SIZE_MAX;
 
-    substrings_workspace_t(sz_substrings_engine_t const &engine, sz_size_t haystacks_count) {
+    substrings_workspace_t(sz_kernel_substrings_workspace_t sizing, sz_substrings_engine_t const &engine,
+                           sz_size_t haystacks_count) {
         sz_size_t bytes = 0;
-        expect_equal(sz_substrings_workspace(&engine, haystacks_count, 0, &bytes, nullptr), sz_success_k);
+        expect_equal(sizing(&engine, haystacks_count, 0, &bytes, nullptr), sz_success_k);
         words.resize(sz_size_divide_round_up(bytes, sizeof(sz_u64_t)));
     }
     void *data() noexcept { return words.data(); }
@@ -4779,7 +4791,7 @@ inline void check_corpus_(substrings_tier_t const &tier, std::vector<std::string
                  sz_success_k);
     expect_equal(engine.needles_count, needles.size());
     expect_equal(engine.root, 0);
-    substrings_workspace_t workspace(engine, haystacks.size());
+    substrings_workspace_t workspace(tier.workspace, engine, haystacks.size());
 
     std::vector<substrings_case_t> const overlapping = oracle_overlapping_(haystacks, needles, sensitivity);
     std::vector<substrings_case_t> const expected = policy == sz_substrings_overlapping_k

@@ -47,9 +47,9 @@ static sz_status_t substrings_engine_init_dispatched_(sz_substrings_engine_t *en
 }
 
 /** The dispatched builder and the verbs that walk whatever capability it prepared for. */
-static substrings_tier_t const substrings_dispatched {substrings_engine_init_dispatched_, sz_substrings_counts,
-                                                      sz_substrings_find, sz_substrings_replace,
-                                                      sz_substrings_bm25_scores};
+static substrings_tier_t const substrings_dispatched {
+    substrings_engine_init_dispatched_, sz_substrings_counts,   sz_substrings_find, sz_substrings_replace,
+    sz_substrings_bm25_scores,          sz_substrings_workspace};
 
 /** Compiles @p needles, so a refusal can be asserted on without naming a collection of its own. */
 static sz_status_t build_over_(std::vector<std::string> const &needles, sz_case_sensitivity_t sensitivity,
@@ -133,7 +133,7 @@ void test_substrings_unit() {
         expect_equal(substrings_dispatched.init(&engine, &needle_strings, sz_cased_k, policy,
                                                 STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO, 0, 0, nullptr, nullptr),
                      sz_success_k);
-        substrings_workspace_t workspace(engine, haystacks.size());
+        substrings_workspace_t workspace(substrings_dispatched.workspace, engine, haystacks.size());
         std::vector<sz_size_t> counts(haystacks.size());
         std::vector<sz_u1x8_t> contained((haystacks.size() + 7) / 8, 0xFF);
         expect_equal(sz_substrings_counts(&engine, &haystack_strings, counts.data(), sizeof(sz_size_t),
@@ -187,7 +187,7 @@ void test_substrings_safety() {
                                            STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO, 0, 0, sz::default_capabilities(),
                                            &heap.allocator, nullptr),
                  sz_success_k);
-    substrings_workspace_t workspace(engine, haystacks.size());
+    substrings_workspace_t workspace(sz_substrings_workspace, engine, haystacks.size());
 
     // A capacity that cannot hold the matches is not an error: the last boundary names the total,
     // and a host round has no budget to overflow.
@@ -279,7 +279,7 @@ void test_substrings_safety() {
                                                STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO, 0, 0, sz::default_capabilities(),
                                                &heap.allocator, nullptr),
                      sz_success_k);
-        substrings_workspace_t covering_workspace(covering, haystacks.size());
+        substrings_workspace_t covering_workspace(sz_substrings_workspace, covering, haystacks.size());
         expect_equal(sz_substrings_replace(&covering, &haystack_strings, &one_strings, nullptr, 0, offsets.data(),
                                            &covering_workspace.overflow, covering_workspace.data(),
                                            covering_workspace.bytes(), nullptr),

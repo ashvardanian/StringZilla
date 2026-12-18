@@ -38,13 +38,16 @@ STRINGZILLA_API sz_status_t sz_capabilities_compiled_cuda(sz_size_t ordinal, sz_
     *capabilities = sz_cap_cuda_k * loads;
     if (status != sz_success_k) return status;
 #if STRINGZILLA_TARGET_AMPERE
-    sz_kernel_loads_cuda_(ordinal, sz_probe_ampere_(), &loads), *capabilities |= sz_cap_ampere_k * loads;
+    sz_unused_(sz_kernel_loads_cuda_(ordinal, sz_probe_ampere_(), &loads));
+    *capabilities |= sz_cap_ampere_k * loads;
 #endif
 #if STRINGZILLA_TARGET_HOPPER
-    sz_kernel_loads_cuda_(ordinal, sz_probe_hopper_(), &loads), *capabilities |= sz_cap_hopper_k * loads;
+    sz_unused_(sz_kernel_loads_cuda_(ordinal, sz_probe_hopper_(), &loads));
+    *capabilities |= sz_cap_hopper_k * loads;
 #endif
 #if STRINGZILLA_TARGET_BLACKWELL
-    sz_kernel_loads_cuda_(ordinal, sz_probe_blackwell_(), &loads), *capabilities |= sz_cap_blackwell_k * loads;
+    sz_unused_(sz_kernel_loads_cuda_(ordinal, sz_probe_blackwell_(), &loads));
+    *capabilities |= sz_cap_blackwell_k * loads;
 #endif
     return sz_success_k;
 }

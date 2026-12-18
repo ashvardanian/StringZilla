@@ -89,6 +89,7 @@ void test_cross_arm64() {
         .find = sz_substrings_find_neon,
         .replace = sz_substrings_replace_neon,
         .bm25_scores = sz_substrings_bm25_scores_neon,
+        .workspace = sz_substrings_workspace_neon,
     };
     run_test_case("check_substrings_unit_(substrings_neon)", neon, [&] { check_substrings_unit_(substrings_neon); });
     run_test_case("check_substrings_equivalence_(substrings_neon)", neon,
@@ -341,6 +342,7 @@ void test_cross_arm64() {
         .find = sz_substrings_find_sve2,
         .replace = sz_substrings_replace_sve2,
         .bm25_scores = sz_substrings_bm25_scores_sve2,
+        .workspace = sz_substrings_workspace_sve2,
     };
     run_test_case("check_substrings_unit_(substrings_sve2)", sve2, [&] { check_substrings_unit_(substrings_sve2); });
     run_test_case("check_substrings_equivalence_(substrings_sve2)", sve2,

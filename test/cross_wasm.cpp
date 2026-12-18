@@ -91,6 +91,7 @@ void test_cross_wasm() {
         .find = sz_substrings_find_v128,
         .replace = sz_substrings_replace_v128,
         .bm25_scores = sz_substrings_bm25_scores_v128,
+        .workspace = sz_substrings_workspace_v128,
     };
     run_test_case("check_substrings_unit_(substrings_v128)", v128, [&] { check_substrings_unit_(substrings_v128); });
     run_test_case("check_substrings_equivalence_(substrings_v128)", v128,

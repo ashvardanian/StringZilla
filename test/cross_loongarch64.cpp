@@ -72,6 +72,7 @@ void test_cross_loongarch64() {
         .find = sz_substrings_find_loongsonasx,
         .replace = sz_substrings_replace_loongsonasx,
         .bm25_scores = sz_substrings_bm25_scores_loongsonasx,
+        .workspace = sz_substrings_workspace_loongsonasx,
     };
     run_test_case("check_substrings_unit_(substrings_loongsonasx)", loongsonasx,
                   [&] { check_substrings_unit_(substrings_loongsonasx); });
