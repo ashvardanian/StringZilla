@@ -335,6 +335,13 @@
 #define STRINGZILLA_CXX_STANDARD_ 0
 #endif
 
+/** Marks types whose values callers must not drop, in C++ and in C from C23 on. */
+#if defined(__cplusplus) || (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L)
+#define STRINGZILLA_NODISCARD_ [[nodiscard]]
+#else
+#define STRINGZILLA_NODISCARD_
+#endif
+
 /**
  *  @brief A portable scalar helper, inline in whichever translation unit uses it, and @c constexpr
  *      from C++20 onwards.
@@ -1417,7 +1424,7 @@ typedef enum sz_substrings_overlap_policy_t {
  *  status, for memory, a GPU, its code or a stream that failed it, and any dispatch point one for a
  *  family or a library the build leaves out. A verb's own block lists only what its contract adds.
  */
-typedef enum sz_status_t {
+typedef enum STRINGZILLA_NODISCARD_ sz_status_t {
 
     /** For algorithms that return a status, indicates that the operation was successful. */
     sz_success_k = 0,

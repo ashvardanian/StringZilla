@@ -246,7 +246,8 @@ STRINGZILLA_API sz_status_t sz_hash_multiseed_best( //
  *
  *  In this case, it doesn't apply, as we only use one round of AES mixing. We also don't expose a
  *  separate "key", only a "nonce", to keep the API simple, but we mix it with 512 bits of Pi
- *  constants to increase randomness.
+ *  constants to increase randomness. The output is reproducible noise for tests and sampling, and
+ *  must never become a key or a cipher's nonce.
  *
  *  @param[out] target Output string buffer to be populated.
  *  @param[in] length Number of bytes in the string.

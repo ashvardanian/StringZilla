@@ -1200,7 +1200,8 @@ def random(
 ) -> bytes:
     """random(length, *, nonce=0, alphabet=None, capabilities=None) -> bytes
 
-    Generate a new random byte string, optionally remapped to a given alphabet.
+    Generate pseudo-random bytes, the same for the same `nonce`, optionally remapped to an alphabet.
+    They are noise for tests and sampling; take keys and cipher nonces from `secrets.token_bytes`.
     If alphabet is provided, each byte is mapped to alphabet[b % len(alphabet)].
     Capabilities default to the CPU's enabled ones.
 

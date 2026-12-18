@@ -83,7 +83,7 @@ STRINGZILLA_API sz_status_t sz_bytesum_loongsonasx(sz_cptr_t text, sz_size_t len
 
 /*  Vector-permute, tower-field AES round for the LASX backend.
  *
- *  StringZilla's hashing, @c sz_hash, and CSPRNG, @c sz_fill_random, are built on a single round of
+ *  StringZilla's hashing, @c sz_hash, and noise, @c sz_fill_random, are built on a single round of
  *  AES: @c _mm_aesenc_si128 on x86, @c vaeseq and @c vaesmcq on Arm. The base LoongArch LASX ISA
  *  exposes wide integer SIMD but @b no AES acceleration primitives. Instead of falling back to the
  *  byte-serial S-box, we implement Mike Hamburg's "vector permute" (vpaes) AES round in 128-bit

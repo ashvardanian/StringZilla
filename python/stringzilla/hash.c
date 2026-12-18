@@ -538,14 +538,15 @@ PyObject *String_like_fill_random(PyObject *self, PyObject *const *args, Py_ssiz
     Py_RETURN_NONE;
 }
 
-char const doc_random[] =                                                            //
-    "random(length, *, nonce=0, alphabet=None, capabilities=None) -> bytes\n\n"      //
-    "Generate a new random byte string, optionally remapped to a given alphabet.\n"  //
-    "If alphabet is provided, each byte is mapped to alphabet[b % len(alphabet)].\n" //
-    "Capabilities default to the CPU's enabled ones.\n"                              //
-    "\n"                                                                             //
-    "Example:\n"                                                                     //
-    "  >>> len(sz.random(16))\n"                                                     //
+char const doc_random[] =                                                                                //
+    "random(length, *, nonce=0, alphabet=None, capabilities=None) -> bytes\n\n"                          //
+    "Generate pseudo-random bytes, the same for the same `nonce`, optionally remapped to an alphabet.\n" //
+    "They are noise for tests and sampling; take keys and cipher nonces from `secrets.token_bytes`.\n"   //
+    "If alphabet is provided, each byte is mapped to alphabet[b % len(alphabet)].\n"                     //
+    "Capabilities default to the CPU's enabled ones.\n"                                                  //
+    "\n"                                                                                                 //
+    "Example:\n"                                                                                         //
+    "  >>> len(sz.random(16))\n"                                                                         //
     "  16";
 
 PyObject *module_random(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,

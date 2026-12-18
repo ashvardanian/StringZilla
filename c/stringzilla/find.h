@@ -539,7 +539,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_find_byte_from(sz_cptr_t haystack, sz_size_t hay
     sz_byteset_init(&set);
     for (; needle_length; ++needle, --needle_length) sz_byteset_add(&set, *needle);
     sz_cptr_t match = STRINGZILLA_NULL_CHAR;
-    sz_find_byteset_serial(haystack, haystack_length, &set, &match, STRINGZILLA_NULL);
+    sz_unused_(sz_find_byteset_serial(haystack, haystack_length, &set, &match, STRINGZILLA_NULL));
     return match;
 }
 
@@ -559,7 +559,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_find_byte_not_from(sz_cptr_t haystack, sz_size_t
     for (; needle_length; ++needle, --needle_length) sz_byteset_add(&set, *needle);
     sz_byteset_invert(&set);
     sz_cptr_t match = STRINGZILLA_NULL_CHAR;
-    sz_find_byteset_serial(haystack, haystack_length, &set, &match, STRINGZILLA_NULL);
+    sz_unused_(sz_find_byteset_serial(haystack, haystack_length, &set, &match, STRINGZILLA_NULL));
     return match;
 }
 
@@ -578,7 +578,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_rfind_byte_from(sz_cptr_t haystack, sz_size_t ha
     sz_byteset_init(&set);
     for (; needle_length; ++needle, --needle_length) sz_byteset_add(&set, *needle);
     sz_cptr_t match = STRINGZILLA_NULL_CHAR;
-    sz_rfind_byteset_serial(haystack, haystack_length, &set, &match, STRINGZILLA_NULL);
+    sz_unused_(sz_rfind_byteset_serial(haystack, haystack_length, &set, &match, STRINGZILLA_NULL));
     return match;
 }
 
@@ -598,7 +598,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_rfind_byte_not_from(sz_cptr_t haystack, sz_size_
     for (; needle_length; ++needle, --needle_length) sz_byteset_add(&set, *needle);
     sz_byteset_invert(&set);
     sz_cptr_t match = STRINGZILLA_NULL_CHAR;
-    sz_rfind_byteset_serial(haystack, haystack_length, &set, &match, STRINGZILLA_NULL);
+    sz_unused_(sz_rfind_byteset_serial(haystack, haystack_length, &set, &match, STRINGZILLA_NULL));
     return match;
 }
 

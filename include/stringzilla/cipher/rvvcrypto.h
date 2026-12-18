@@ -399,8 +399,8 @@ STRINGZILLA_API sz_status_t sz_aes256_ctr_xor_rvvcrypto(sz_aes256_key_t const *k
     sz_u8_t carried_nonce[12];
     sz_size_t const reach = sz_aes256_ctr_carry_(nonce, byte_offset, length, carried_nonce);
     if (reach != length)
-        sz_aes256_ctr_xor_rvvcrypto(key, nonce, byte_offset + reach, text + reach, length - reach, target + reach,
-                                    stream);
+        sz_unused_(sz_aes256_ctr_xor_rvvcrypto(key, nonce, byte_offset + reach, text + reach, length - reach,
+                                               target + reach, stream));
     nonce = carried_nonce, length = reach;
 
     sz_u8_t const *input_bytes = (sz_u8_t const *)text;

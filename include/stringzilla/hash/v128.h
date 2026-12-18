@@ -577,20 +577,10 @@ STRINGZILLA_API sz_status_t sz_fill_random_v128(sz_ptr_t target, sz_size_t lengt
     return sz_success_k;
 }
 
-/**
- *  @brief Hashes one @c text under many @c seeds, sharing a single normalization pass
- *      for short inputs.
- *
- *  The branchy load + de-interleave of a <tt><= 64</tt> byte input depends only on @b (text,length), so it
- *  is done exactly once, by @c sz_hash_multiseed_prepare_serial_, and replayed through the cheap
- *  SIMD128 AES rounds per seed — amortizing the input-load/tail cost that dominates short-string
- *  hashing. On a 128-bit register each seed's minimal state is a full vector, so seeds are not
- *  lane-packed; the win is the shared normalization plus the faster v128 AES emulation.
- *  Bit-identical to @c sz_hash_multiseed_serial.
- */
 STRINGZILLA_API sz_status_t sz_hash_multiseed_v128(sz_cptr_t text, sz_size_t length,             //
                                                    sz_u64_t const *seeds, sz_size_t seeds_count, //
                                                    sz_u64_t *hashes, sz_stream_t stream) {
+    // Normalizes a short input once, then runs only the AES rounds per seed, a vector each
     sz_assert_(stream == STRINGZILLA_NULL);
     if (seeds_count == 0) return sz_success_k;
     if (seeds_count == 1) {

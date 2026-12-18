@@ -1391,7 +1391,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_engine_compile_(
     builder.filters_count = 0, builder.instructions_count = 0, builder.patterns_count = 0, builder.strings_bytes = 0;
     for (path_index = 0; path_index != paths->count; ++path_index) {
         if (path_index % 64 == 0) sz_strings_get_block_(paths, path_index, views);
-        parse(views[path_index % 64].start, views[path_index % 64].length, path_index, &builder);
+        sz_unused_(parse(views[path_index % 64].start, views[path_index % 64].length, path_index, &builder));
     }
 
     if (builder.patterns_count) {

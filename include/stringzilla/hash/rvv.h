@@ -564,8 +564,8 @@ STRINGZILLA_API sz_status_t sz_fill_random_rvv(sz_ptr_t target, sz_size_t length
     return sz_success_k;
 }
 
-/*  SHA-256 has no AES structure to vectorize within RVV's base profile, so it stays serial. */
 STRINGZILLA_API sz_status_t sz_sha256_state_init_rvv(sz_sha256_state_t *state_ptr, sz_stream_t stream) {
+    // SHA-256 has no AES structure to vectorize within RVV's base profile, so it stays serial
     sz_assert_(stream == STRINGZILLA_NULL);
     sz_sha256_state_init_serial_(state_ptr);
     return sz_success_k;

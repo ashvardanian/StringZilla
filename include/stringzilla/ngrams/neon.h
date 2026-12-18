@@ -408,8 +408,9 @@ STRINGZILLA_API sz_status_t sz_ngrams_sketches_neon(sz_ngrams_engine_t *engine, 
     for (sz_size_t block_start = 0; block_start < texts->count; block_start += 64) {
         sz_size_t const block_count = sz_strings_get_block_(texts, block_start, views);
         for (sz_size_t position = 0; position != block_count; ++position)
-            sz_ngrams_sketch_neon(views[position].start, views[position].length, engine->widths, engine->widths_count,
-                                  ranks, slots, sketches + (block_start + position) * sketches_stride);
+            sz_unused_(sz_ngrams_sketch_neon(views[position].start, views[position].length, engine->widths,
+                                             engine->widths_count, ranks, slots,
+                                             sketches + (block_start + position) * sketches_stride));
     }
     return sz_success_k;
 }

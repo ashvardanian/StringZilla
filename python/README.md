@@ -477,9 +477,10 @@ assert [str(x) for x in sorted(pool.shuffled(seed=42))] == ["a", "b", "c", "d"]
 
 ### Random Byte Generation
 
-These module-level functions generate random bytes and are not tied to `Strings`:
+These module-level functions generate reproducible noise for tests and sampling, and are not tied to `Strings`.
+Equal nonces give equal bytes, so take keys and cipher nonces from `secrets.token_bytes` instead:
 
-- `sz.random(length, nonce=0, alphabet=None)` — return a fresh random `bytes` of `length`; if `alphabet` is given, each byte `b` is mapped to `alphabet[b % len(alphabet)]`.
+- `sz.random(length, nonce=0, alphabet=None)` — return `length` pseudo-random `bytes`, the same for the same `nonce`; if `alphabet` is given, each byte `b` is mapped to `alphabet[b % len(alphabet)]`.
 - `sz.fill_random(buffer, nonce=0, alphabet=None, start=0, end=len)` — fill a writable, contiguous byte buffer such as a `bytearray`, `memoryview`, or `String` in place with pseudo-random bytes, optionally remapped to `alphabet`, optionally limited to the `[start, end)` slice.
   Returns `None`.
   Also available as the `String.fill_random` method.

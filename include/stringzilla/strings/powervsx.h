@@ -14,8 +14,8 @@
 #if STRINGZILLA_ARCH_PPC64_
 #if STRINGZILLA_ARCH_PPC64_POWERVSX_
 
-#include "stringzilla/find/powervsx.h" // `sz_find_byteset_powervsx_`
-#include "stringzilla/utf8_norm.h"     // `sz_utf8_norm_powervsx`, `sz_utf8_find_denormalized_powervsx`
+#include "stringzilla/find/powervsx.h"      // `sz_find_byteset_powervsx_`
+#include "stringzilla/utf8_norm/powervsx.h" // `sz_utf8_norm_powervsx`, `sz_utf8_find_denormalized_powervsx`
 #include "stringzilla/strings/serial.h"
 
 #if defined(__cplusplus)

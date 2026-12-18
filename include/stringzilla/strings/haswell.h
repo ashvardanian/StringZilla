@@ -14,8 +14,8 @@
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_HASWELL_
 
-#include "stringzilla/find/haswell.h" // `sz_find_byteset_haswell_`
-#include "stringzilla/utf8_norm.h"    // `sz_utf8_norm_haswell`, `sz_utf8_find_denormalized_haswell`
+#include "stringzilla/find/haswell.h"      // `sz_find_byteset_haswell_`
+#include "stringzilla/utf8_norm/haswell.h" // `sz_utf8_norm_haswell`, `sz_utf8_find_denormalized_haswell`
 #include "stringzilla/strings/serial.h"
 
 #if defined(__cplusplus)

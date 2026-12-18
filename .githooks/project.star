@@ -1578,4 +1578,239 @@ example(rejects = "message_release", files = _release_files("6.1.0", ["c/stringz
 example(rejects = "message_release", files = _release_files("6.1.0", ["Package.swift", "a" * 64, "0" * 64]), message = "Release: v6.1.0\n")
 example(rejects = "message_subject", files = _release_files("6.1.0"), message = "Make: Bump the version\n")
 
+KERNEL_HEADERS = ["include/stringzilla/*/*.h", "include/stringzilla/*/*.cuh"]
+
+def _capability(c):
+    """The capability a header is named after: its file name without the extension."""
+    name = _base_name(c.path())
+    dot = name.rfind(".")
+    return name[:dot] if dot >= 0 else name
+
+def _target_closures_absent(c):
+    closures = ["%d:%s" % (number, text) for number, text in _hit_texts(c, "closure").items()]
+    if not c.added() or not closures:
+        return []
+    return [c.deny(closures, "%s spells a STRINGZILLA_TARGET_<NAME>_ name; test STRINGZILLA_ARCH_<ARCH>_<NAME>_ for a\n" % c.path() +
+                             "            capability's building blocks, STRINGZILLA_ARCH_<VENDOR>_ for a GPU vendor's, and\n" +
+                             "            STRINGZILLA_TARGET_<NAME> for kernels:")]
+
+check("target_closures_absent", _target_closures_absent, exclude = ["CHANGELOG*"], view = "raw", when = "always",
+      patterns = {"closure": r"STRINGZILLA_TARGET_[A-Z0-9]+_([^A-Za-z0-9_]|$)"})
+example(rejects = "target_closures_absent", path = "include/stringzilla/probe.h", text = source_file("include/stringzilla/probe.h", r"""#if STRINGZILLA_TARGET_HASWELL_
+static int probe(void) { return 1; }
+#endif
+"""))
+
+def _kernel_documented_at_declaration(c):
+    documented = [hit.line for hit in c.hits("api")
+                  if c.is_added(hit.line - 1) and c.has("closer", hit.line - 1) and not c.has("copydoc", hit.line - 1)]
+    if not documented:
+        return []
+    return [c.deny(documented, "%s documents a public kernel definition;\n" % c.path() +
+                               "            move the docblock to its declaration in c/stringzilla/<family>.h:")]
+
+check("kernel_documented_at_declaration", _kernel_documented_at_declaration, paths = KERNEL_HEADERS, view = "raw",
+      patterns = {"api": "^STRINGZILLA_API ", "closer": r"\*/\s*$", "copydoc": "@copydoc"}, unless = ["closer", "copydoc"])
+example(rejects = "kernel_documented_at_declaration", path = "include/stringzilla/probe/haswell.h", text = _guarded_source("include/stringzilla/probe/haswell.h", r"""/** Documented here. */
+STRINGZILLA_API void sz_probe_haswell(void) {}
+"""))
+
+def _dispatch_masks_list_their_kernels(c):
+    """Each capability list names exactly the tiers its kernel array compiles, as dispatch indexes the
+    array by counting the list's bits."""
+    raw = c.lines()
+    arrays = {}
+    current = ""
+    collecting = False
+    entries = ""
+    reports = []
+    for index in range(len(raw)):
+        text = raw[index]
+        opened = re.search(r"static sz_kernel_punned_t const [a-z0-9_]+\[\] = \{", text)
+        if opened != None:
+            current = re.sub(r"^.*const ([a-z0-9_]+)\[\].*$", r"\1", text)
+            arrays[current] = ["serial"] if current == "cpu" else []
+            continue
+        if current != "":
+            if re.search(r"#if STRINGZILLA_TARGET_[A-Z0-9]+", text) != None:
+                arrays[current].append(re.sub(r"^.*#if STRINGZILLA_TARGET_([A-Z0-9]+).*$", r"\1", text).lower())
+            if re.match(r"\s*\};", text) != None:
+                current = ""
+            continue
+        if re.search(r"lists\[sz_capability_groups_k\] = \{", text) != None:
+            collecting = True
+            entries = ""
+            continue
+        if not collecting:
+            continue
+        if re.match(r"\s*\};", text) == None:
+            entries += " " + text
+            continue
+        collecting = False
+        for entry in re.findall(r"\{[^{}]*\}", entries):
+            name = re.sub(r"^.*[^a-z0-9_]([a-z0-9_]+)\s*\}$", r"\1", entry)
+            listed = sorted([re.sub(r"^sz_cap_([a-z0-9]+)_k$", r"\1", bit) for bit in re.findall(r"sz_cap_[a-z0-9]+_k", entry)])
+            compiled = sorted(arrays.get(name, []))
+            if listed != compiled:
+                reports.append("line %d: %s lists %s for kernels %s" % (index + 1, name, listed, compiled))
+        arrays = {}
+    if not reports:
+        return []
+    return [c.deny(reports, "%s lists capabilities that differ from the tiers its kernel array compiles; dispatch picks a\n" % c.path() +
+                            "            kernel by counting the list's bits, so every listed bit needs its #if STRINGZILLA_TARGET_ entry:")]
+
+check("dispatch_masks_list_their_kernels", _dispatch_masks_list_their_kernels, paths = ["src/dispatch/*.c"], when = "always")
+example(rejects = "dispatch_masks_list_their_kernels", path = "src/dispatch/probe.c", text = source_file("src/dispatch/probe.c", r"""static sz_capability_kernels_t const *sz_probe_capabilities(void) {
+    static sz_kernel_punned_t const cpu[] = {
+        STRINGZILLA_NULL,
+        (sz_kernel_punned_t)&sz_probe_serial,
+#if STRINGZILLA_TARGET_NEON
+        (sz_kernel_punned_t)&sz_probe_neon,
+#endif
+    };
+    static sz_capability_kernels_t const lists[sz_capability_groups_k] = {
+        {sz_cap_serial_k, cpu},
+    };
+    return lists;
+}
+"""))
+example(accepts = "dispatch_masks_list_their_kernels", path = "src/dispatch/probe.c", text = source_file("src/dispatch/probe.c", r"""static sz_capability_kernels_t const *sz_probe_capabilities(void) {
+    static sz_kernel_punned_t const cpu[] = {
+        STRINGZILLA_NULL,
+        (sz_kernel_punned_t)&sz_probe_serial,
+#if STRINGZILLA_TARGET_NEON
+        (sz_kernel_punned_t)&sz_probe_neon,
+#endif
+    };
+    static sz_capability_kernels_t const lists[sz_capability_groups_k] = {
+        {sz_cap_serial_k | sz_cap_neon_k * STRINGZILLA_TARGET_NEON, cpu},
+    };
+    return lists;
+}
+"""))
+
+def _backend_includes_no_dispatch_umbrella(c):
+    umbrellas = ["%d:%s" % (number, text) for number, text in _hit_texts(c, "umbrella").items() if not c.has("kept", number)]
+    if not c.added() or not umbrellas:
+        return []
+    return [c.deny(umbrellas, "%s includes a dispatch umbrella;\n" % c.path() +
+                              "            include the sibling <family>/<isa>.h and call its kernel instead:")]
+
+check("backend_includes_no_dispatch_umbrella", _backend_includes_no_dispatch_umbrella, paths = KERNEL_HEADERS,
+      exclude = ["include/stringzilla/*/serial.h"], view = "raw", when = "always",
+      patterns = {"umbrella": r'^#include "stringzilla/[A-Za-z0-9_]+\.h"', "kept": r'"stringzilla/(types|metal)\.h"'})
+example(rejects = "backend_includes_no_dispatch_umbrella", path = "include/stringzilla/probe/haswell.h", text = _guarded_source("include/stringzilla/probe/haswell.h", r"""#include "stringzilla/find.h"
+"""))
+example(accepts = "backend_includes_no_dispatch_umbrella", path = "include/stringzilla/probe/haswell.h", text = _guarded_source("include/stringzilla/probe/haswell.h", r"""#include "stringzilla/types.h"
+#include "stringzilla/find/haswell.h"
+"""))
+
+def _helpers_end_in_capability(c):
+    capability = _capability(c)
+    ending = "_" + capability + "_(kernel_)?$"
+    named = []
+    for hit in c.hits("definition"):
+        match = re.search(r"sz_[a-z0-9_#]+_\s*\(", hit.text)
+        name = re.sub(r"\s*\($", "", match.group(0), 1) if match != None else ""
+        if name != "" and not re.search(ending, name):
+            named.append([hit.line, name])
+    if not named:
+        return []
+    seen = {}
+    for line in c.lines(rev = "head"):
+        for match in re.finditer(r"\bsz_[a-z0-9_#]+_\(", line):
+            seen[match.group(0)[:-1]] = True
+    misnamed = ["line %d: %s" % (number, name) for number, name in named if not name in seen]
+    if not misnamed:
+        return []
+    return [c.deny(misnamed, "%s defines a helper whose name does not end in its capability, %s;\n" % (c.path(), capability) +
+                             "            name it sz_<operation>_%s_, a kernel_ role after it at most:" % capability)]
+
+check("helpers_end_in_capability", _helpers_end_in_capability, paths = KERNEL_HEADERS,
+      exclude = ["include/stringzilla/*/serial.h", "include/stringzilla/*/tables.h", "include/stringzilla/*/kernels.cuh"],
+      patterns = {"definition": r"^\s*(static\s+)?(STRINGZILLA_INLINE|STRINGZILLA_OUTLINED|STRINGZILLA_DEVICE|STRINGZILLA_CONSTEXPR|__global__)"})
+example(rejects = "helpers_end_in_capability", path = "include/stringzilla/probe/haswell.h", text = _guarded_source("include/stringzilla/probe/haswell.h", r"""STRINGZILLA_INLINE int sz_probe_validate_(void) { return 1; }
+"""))
+example(accepts = "helpers_end_in_capability", path = "include/stringzilla/probe/haswell.h", text = _guarded_source("include/stringzilla/probe/haswell.h", r"""STRINGZILLA_INLINE int sz_probe_validate_haswell_(void) { return 1; }
+"""))
+
+check("vector_casts_use_portable_helpers", paths = KERNEL_HEADERS, exclude = ["include/stringzilla/*/loongsonasx.h"],
+      patterns = {"cast": r"\(__m(64|128|256|512)(i|d|h|bh)?\)\s*[A-Za-z_(]"},
+      message = "{path} casts an x86 vector in C style, which MSVC rejects; convert with a _mm*_cast* intrinsic:")
+example(rejects = "vector_casts_use_portable_helpers", path = "include/stringzilla/probe/haswell.h", text = _guarded_source("include/stringzilla/probe/haswell.h", r"""STRINGZILLA_INLINE __m256 sz_probe_haswell_(__m256i values_u8x32) { return (__m256)values_u8x32; }
+"""))
+example(accepts = "vector_casts_use_portable_helpers", path = "include/stringzilla/probe/haswell.h", text = _guarded_source("include/stringzilla/probe/haswell.h", r"""STRINGZILLA_INLINE __m256 sz_probe_haswell_(__m256i values_u8x32) { return _mm256_castsi256_ps(values_u8x32); }
+"""))
+
+def _guarded_lines(c, continue_directives_only, skip_defines):
+    """Walks the code lines joined across raw backslash continuations, as `[line, text, guards]` outside directives.
+
+    `guards` lists the open conditions, `#else` negating its `#if`; `continue_directives_only` joins only directives.
+    """
+    code = c.lines(view = "code")
+    raw = c.lines()
+    walked = []
+    guard = {}
+    depth = 0
+    index = 0
+    for _ in range(len(code)):
+        if index >= len(code):
+            break
+        line = index + 1
+        text = code[index]
+        raw_line = raw[index]
+        index += 1
+        for _ in range(len(code)):
+            if not ((not continue_directives_only or re.match(r"\s*#", text)) and re.search(r"\\\s*$", raw_line) and index < len(code)):
+                break
+            raw_line = raw[index]
+            text = re.sub(r"\\\s*$", " ", text, 1) + " " + code[index]
+            index += 1
+        if skip_defines and re.match(r"\s*#\s*define", text):
+            continue
+        if re.match(r"\s*#\s*if", text):
+            depth += 1
+            guard[depth] = re.sub(r"^\s*#\s*if(n?def)?\s*", "", text, 1)
+            continue
+        if re.match(r"\s*#\s*elif", text):
+            guard[depth] = re.sub(r"^\s*#\s*elif\s*", "", text, 1)
+            continue
+        if re.match(r"\s*#\s*else", text):
+            guard[depth] = "!(" + guard.get(depth, "") + ")"
+            continue
+        if re.match(r"\s*#\s*endif", text):
+            depth -= 1
+            continue
+        if re.match(r"\s*#", text):
+            continue
+        walked.append([line, text, [guard.get(level, "") for level in range(1, depth + 1)]])
+    return walked
+
+
+def _gpu_targets_hold_launches_only(c):
+    if not c.added() or not c.hit_lines("device"):
+        return []
+    misplaced = []
+    for walked in _guarded_lines(c, True, False):
+        if re.match(r"\s*STRINGZILLA_DEVICE\s", walked[1]) and any(["STRINGZILLA_TARGET_" in condition for condition in walked[2]]):
+            misplaced.append("line %d: building block inside a target: %s" % (walked[0], walked[1]))
+    if not misplaced:
+        return []
+    return [c.deny(misplaced, "%s puts a STRINGZILLA_DEVICE building block inside a #if STRINGZILLA_TARGET_ region;\n" % c.path() +
+                              "            kernels, the tables only they read and their launchers go under the targets that launch them,\n" +
+                              "            STRINGZILLA_DEVICE helpers at the vendor's scope above:")]
+
+check("gpu_targets_hold_launches_only", _gpu_targets_hold_launches_only, paths = ["include/stringzilla/*/*.cuh"], when = "always",
+      patterns = {"device": r"^\s*STRINGZILLA_DEVICE\s"})
+example(rejects = "gpu_targets_hold_launches_only", path = "include/stringzilla/probe/ampere.cuh", text = source_file("include/stringzilla/probe/ampere.cuh", r"""#if STRINGZILLA_ARCH_CUDA_
+#if STRINGZILLA_ARCH_CUDA_AMPERE_
+
+#if STRINGZILLA_TARGET_AMPERE
+STRINGZILLA_DEVICE int sz_probe_ampere_(int value) { return value; }
+#endif // STRINGZILLA_TARGET_AMPERE
+
+#endif // STRINGZILLA_ARCH_CUDA_AMPERE_
+#endif // STRINGZILLA_ARCH_CUDA_
+"""))
+
 # endregion StringZilla Rules

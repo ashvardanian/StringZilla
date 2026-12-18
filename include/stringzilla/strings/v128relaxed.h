@@ -14,8 +14,8 @@
 #if STRINGZILLA_ARCH_WASM_
 #if STRINGZILLA_ARCH_WASM_V128RELAXED_
 
-#include "stringzilla/find/v128relaxed.h" // `sz_find_byteset_v128relaxed_`
-#include "stringzilla/utf8_norm.h"        // `sz_utf8_norm_v128relaxed`, `sz_utf8_find_denormalized_v128relaxed`
+#include "stringzilla/find/v128relaxed.h"      // `sz_find_byteset_v128relaxed_`
+#include "stringzilla/utf8_norm/v128relaxed.h" // `sz_utf8_norm_v128relaxed`, `sz_utf8_find_denormalized_v128relaxed`
 #include "stringzilla/strings/serial.h"
 
 #if defined(__cplusplus)
