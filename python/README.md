@@ -862,7 +862,7 @@ The producers report capabilities for the CPU, or for one GPU by its runtime's o
 
 ROCm and Metal have the same `_rocm` and `_metal` producers.
 Every function that runs kernels also takes a keyword-only `capabilities=`, narrowing that one call and leaving every other call alone.
-The keyword keeps no serial fallback, so a mask with no kernel for the call raises `LookupError`.
+The keyword keeps no serial fallback, so a mask with no kernel for the call raises `MissingKernelError`, a `LookupError`.
 
 ```python
 import stringzilla as sz

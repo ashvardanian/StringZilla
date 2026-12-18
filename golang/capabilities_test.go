@@ -7,6 +7,7 @@
 package sz_test
 
 import (
+	"errors"
 	"testing"
 
 	sz "github.com/ashvardanian/stringzilla/golang"
@@ -75,6 +76,9 @@ func TestDevices(t *testing.T) {
 	if err != nil {
 		t.Errorf("the CPU refused to configure a thread for its own %v: %v", enabled, err)
 	}
+	if _, err := (sz.Device{Kind: sz.DeviceCUDA}).ConfigureThread(sz.CapAny); !errors.Is(err, sz.ErrMissingKernel) {
+		t.Errorf("a CUDA device configured a CPU thread: %v, expected ErrMissingKernel", err)
+	}
 	for _, kind := range []sz.DeviceKind{sz.DeviceCPU, sz.DeviceCUDA, sz.DeviceROCm, sz.DeviceMetal} {
 		count, _ := sz.CountDevices(kind)
 		if _, err := sz.NewDevice(kind, count); err == nil {
@@ -91,9 +95,6 @@ func TestDevices(t *testing.T) {
 		compiled, err := gpu.CapabilitiesCompiled()
 		if err != nil || compiled&sz.CapCPUs != 0 {
 			t.Errorf("NewDevice(%d, 0).CapabilitiesCompiled() = %v, %v", kind, compiled, err)
-		}
-		if _, err := gpu.ConfigureThread(sz.CapAny); err == nil {
-			t.Errorf("a GPU of kind %d configured a CPU thread", kind)
 		}
 	}
 }

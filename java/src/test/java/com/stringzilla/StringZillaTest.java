@@ -136,7 +136,7 @@ class StringZillaTest {
             assertThrows(StringZilla.StatusException.class, () -> new StringZilla.Device(kind, count));
             StringZilla.Device gpu = new StringZilla.Device(kind, 0);
             assertEquals(0, gpu.capabilitiesCompiled() & ((1L << 48) - 1));
-            assertThrows(StringZilla.StatusException.class, () -> gpu.configureThread(-1));
+            assertThrows(StringZilla.MissingKernelException.class, () -> gpu.configureThread(-1));
         }
     }
 

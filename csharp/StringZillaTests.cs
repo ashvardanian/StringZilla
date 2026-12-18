@@ -123,7 +123,7 @@ public class StringZillaTests {
             Assert.Throws<StatusException>(() => new Device(kind, count));
             Device gpu = new(kind, 0);
             Assert.Equal(0UL, gpu.CapabilitiesCompiled & ((1UL << 48) - 1));
-            Assert.Throws<StatusException>(() => gpu.ConfigureThread(ulong.MaxValue));
+            Assert.Throws<MissingKernelException>(() => gpu.ConfigureThread(ulong.MaxValue));
         }
     }
 

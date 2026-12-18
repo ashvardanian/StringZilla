@@ -46,6 +46,12 @@ export type DeviceKind = "cpu" | "cuda" | "rocm" | "metal";
 /** One of the `Utf8NormalForm` constants: NFD, NFC, NFKD or NFKC. */
 export type Utf8NormalFormValue = 0 | 1 | 2 | 3;
 
+/** The error a call throws when no kernel serves it under the capabilities it may use, told apart
+ *  by its `code` in Node's own convention. */
+export interface MissingKernelError extends Error {
+    code: "ERR_MISSING_KERNEL";
+}
+
 /** Where an uncased search matched: the byte `index`, -1n if not found, and the matched byte
  *  `length`. */
 export interface FindResult {

@@ -16,10 +16,11 @@
 
 #include <stringzilla/stringzilla.h> // `sz_*` functions
 
-/** Throws the @c sz_status_name of a failed @p status; returns whether it succeeded. */
+/** Throws the @c sz_status_name of a failed @p status, coded @c ERR_MISSING_KERNEL when no kernel
+ *  serves the call; returns whether it succeeded. */
 static bool check_status(napi_env env, sz_status_t status) {
     if (status == sz_success_k) return true;
-    napi_throw_error(env, NULL, sz_status_name(status));
+    napi_throw_error(env, status == sz_missing_kernel_k ? "ERR_MISSING_KERNEL" : NULL, sz_status_name(status));
     return false;
 }
 

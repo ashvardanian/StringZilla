@@ -38,6 +38,18 @@ class Capability(enum.IntFlag):
 
 # endregion Capability Flags
 
+class MissingKernelError(LookupError):
+    """Raised when no kernel serves the call under the capabilities it may use.
+
+    A build without multiversioning keeps only its best kernel for each entry, so a narrower
+    mask may find none.
+    Derives from `LookupError`, as the kernel lookup came back empty.
+
+    Example:
+      >>> issubclass(sz.MissingKernelError, LookupError)
+      True
+    """
+
 # region Encryption
 
 class AuthenticationError(ValueError):

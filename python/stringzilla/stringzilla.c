@@ -615,6 +615,19 @@ static void stringzilla_cleanup(PyObject *m) {
 
 #pragma region Engine Arguments
 
+PyObject *MissingKernelErrorType = NULL;
+
+char const doc_MissingKernelError[] =                                                            //
+    "Raised when no kernel serves the call under the capabilities it may use.\n"                 //
+    "\n"                                                                                         //
+    "A build without multiversioning keeps only its best kernel for each entry, so a narrower\n" //
+    "mask may find none.\n"                                                                      //
+    "Derives from `LookupError`, as the kernel lookup came back empty.\n"                        //
+    "\n"                                                                                         //
+    "Example:\n"                                                                                 //
+    "  >>> issubclass(sz.MissingKernelError, LookupError)\n"                                     //
+    "  True";
+
 void sz_py_raise_status(sz_status_t status, char const *context) {
     switch (status) {
     case sz_bad_alloc_k: PyErr_Format(PyExc_MemoryError, "%s: could not allocate", context); break;
@@ -630,7 +643,9 @@ void sz_py_raise_status(sz_status_t status, char const *context) {
     case sz_device_memory_mismatch_k:
         PyErr_Format(PyExc_BufferError, "%s: memory the device cannot reach", context);
         break;
-    case sz_missing_kernel_k: PyErr_Format(PyExc_LookupError, "%s: no kernel for these capabilities", context); break;
+    case sz_missing_kernel_k:
+        PyErr_Format(MissingKernelErrorType, "%s: no kernel for these capabilities", context);
+        break;
     case sz_missing_library_k: PyErr_Format(PyExc_RuntimeError, "%s: no StringZilla library is linked", context); break;
     case sz_unsupported_k:
         PyErr_Format(PyExc_NotImplementedError, "%s: the build leaves out this kernel's family", context);
@@ -1007,6 +1022,17 @@ PyMODINIT_FUNC PyInit_stringzilla(void) {
         Py_DECREF(AuthenticationErrorType); // The reference the module refused to take
         Py_DECREF(AuthenticationErrorType); // The reference this translation unit holds
         AuthenticationErrorType = NULL;
+        goto failed;
+    }
+
+    MissingKernelErrorType = PyErr_NewExceptionWithDoc("stringzilla.MissingKernelError", doc_MissingKernelError,
+                                                       PyExc_LookupError, NULL);
+    if (!MissingKernelErrorType) goto failed;
+    Py_INCREF(MissingKernelErrorType);
+    if (PyModule_AddObject(m, "MissingKernelError", MissingKernelErrorType) < 0) {
+        Py_DECREF(MissingKernelErrorType); // The reference the module refused to take
+        Py_DECREF(MissingKernelErrorType); // The reference this translation unit holds
+        MissingKernelErrorType = NULL;
         goto failed;
     }
 

@@ -303,6 +303,17 @@ def capabilities(request: pytest.FixtureRequest) -> sz.Capability:
     return request.param
 
 
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item: pytest.Item):
+    """A sweep skips a tier the build folded away; a missing kernel under the default mask still fails."""
+    try:
+        return (yield)
+    except sz.MissingKernelError as error:
+        if "capabilities" not in item.fixturenames:
+            raise
+        pytest.skip(f"{item.callspec.params['capabilities'].name}: {error}")
+
+
 @pytest.fixture
 def backend_results(capabilities):
     """Compare this item's CPU mask with the serial reference on identical inputs."""

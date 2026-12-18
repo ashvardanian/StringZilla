@@ -666,6 +666,10 @@ extern int sz_py_export_method_capabilities(PyObject *const *args, Py_ssize_t po
                                             PyObject *args_names_tuple, Py_ssize_t positional_expected,
                                             char const *name, sz_capability_t *capabilities);
 
+/** Exception type raised when no kernel serves a call under its capability mask. */
+extern PyObject *MissingKernelErrorType;
+extern char const doc_MissingKernelError[];
+
 /** Raises the Python exception @p status names, blaming @p context; never called on success. */
 extern void sz_py_raise_status(sz_status_t status, char const *context);
 

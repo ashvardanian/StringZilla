@@ -130,7 +130,7 @@ public final class StringZilla {
     /** {@code sz_missing_gpu_k}, past the last device of a kind. */
     private static final int STATUS_MISSING_GPU = -16;
 
-    /** {@code sz_missing_kernel_k}, for a CPU-only call on a GPU. */
+    /** {@code sz_missing_kernel_k}, which {@link MissingKernelException} reports. */
     private static final int STATUS_MISSING_KERNEL = -20;
 
     private static final MethodHandle STRINGZILLA_VERSION_MAJOR =
@@ -239,6 +239,7 @@ public final class StringZilla {
     }
 
     private static void check(String function, int status) {
+        if (status == STATUS_MISSING_KERNEL) throw new MissingKernelException(function);
         if (status != 0) throw new StatusException(function, status);
     }
 
@@ -1216,9 +1217,9 @@ public final class StringZilla {
 
         /** Prepares the calling thread for the kernels of {@code capabilities}, usually
          *  {@link #capabilitiesEnabled()}; call it once on every thread that runs them. Throws
-         *  {@link StatusException} on a GPU, which has no thread state to configure. */
+         *  {@link MissingKernelException} on a GPU, which has no thread state to configure. */
         public void configureThread(long capabilities) {
-            if (kind != DeviceKind.CPU) throw new StatusException(this + ".configureThread", STATUS_MISSING_KERNEL);
+            if (kind != DeviceKind.CPU) throw new MissingKernelException(this + ".configureThread");
             try {
                 check("sz_configure_thread_cpu", (int) STRINGZILLA_CONFIGURE_THREAD_CPU.invokeExact(capabilities));
             } catch (Throwable t) {
@@ -1282,7 +1283,7 @@ public final class StringZilla {
     // endregion
 
     /** A native call returned a non-success {@code sz_status_t}, kept in {@link #status()}. */
-    public static final class StatusException extends IllegalStateException {
+    public static class StatusException extends IllegalStateException {
         private final int status;
 
         StatusException(String function, int status) {
@@ -1317,6 +1318,14 @@ public final class StringZilla {
                 case -23 -> "sz_unsupported_k";
                 default -> "sz_status_unknown_k";
             };
+        }
+    }
+
+    /** No kernel serves the call under the capabilities it may use, the {@code sz_missing_kernel_k}
+     *  status, as on a GPU device or under a mask a build without multiversioning folded away. */
+    public static final class MissingKernelException extends StatusException {
+        MissingKernelException(String function) {
+            super(function, STATUS_MISSING_KERNEL);
         }
     }
 

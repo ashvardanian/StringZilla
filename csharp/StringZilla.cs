@@ -689,7 +689,7 @@ public static unsafe class Sz {
 
     /// <summary>Throws a <see cref="StatusException"/> naming <paramref name="function"/> unless <paramref name="status"/> succeeded.</summary>
     internal static void Check(string function, int status) {
-        if (status != 0) throw new StatusException(function, status);
+        if (status != 0) throw StatusException.Of(function, status);
     }
 
     #endregion
@@ -706,7 +706,6 @@ public enum DeviceKind { Cpu, Cuda, Rocm, Metal }
 /// binding dispatches over the CPU's enabled set; a GPU device only reports its masks here.</remarks>
 public readonly unsafe record struct Device {
     private const int MissingGpu = -16; // `sz_missing_gpu_k`
-    private const int MissingKernel = -20; // `sz_missing_kernel_k`
 
     /// <summary>The runtime this device belongs to.</summary>
     public DeviceKind Kind { get; }
@@ -790,9 +789,9 @@ public readonly unsafe record struct Device {
 
     /// <summary>Prepares the calling thread for the kernels of <paramref name="capabilities"/>, usually
     /// <see cref="CapabilitiesEnabled"/>; call it once on every thread that runs them.</summary>
-    /// <exception cref="StatusException">On a GPU, which has no thread state to configure.</exception>
+    /// <exception cref="MissingKernelException">On a GPU, which has no thread state to configure.</exception>
     public void ConfigureThread(ulong capabilities) {
-        if (Kind != DeviceKind.Cpu) throw new StatusException($"ConfigureThread on {this}", MissingKernel);
+        if (Kind != DeviceKind.Cpu) throw new MissingKernelException($"ConfigureThread on {this}");
         Sz.Check("sz_configure_thread_cpu", Native.sz_configure_thread_cpu(capabilities));
     }
 }
@@ -1253,7 +1252,9 @@ public unsafe ref struct UncasedMatchEnumerator {
 }
 
 /// <summary>A native call returned a non-success <c>sz_status_t</c>, kept in <see cref="Status"/>.</summary>
-public sealed class StatusException : InvalidOperationException {
+public class StatusException : InvalidOperationException {
+    private protected const int MissingKernel = -20; // `sz_missing_kernel_k`
+
     /// <summary>The raw <c>sz_status_t</c> code, e.g. -10 for <c>sz_bad_alloc_k</c>.</summary>
     public int Status { get; }
 
@@ -1262,6 +1263,10 @@ public sealed class StatusException : InvalidOperationException {
 
     internal StatusException(string function, int status)
         : base($"{function} failed with {NameOf(status)} ({status})") => Status = status;
+
+    /// <summary>The exception a failed <paramref name="status"/> raises, its subclass where one exists.</summary>
+    internal static StatusException Of(string function, int status) =>
+        status == MissingKernel ? new MissingKernelException(function) : new StatusException(function, status);
 
     private static string NameOf(int status) =>
         status switch {
@@ -1280,6 +1285,12 @@ public sealed class StatusException : InvalidOperationException {
             -23 => "sz_unsupported_k",
             _ => "sz_status_unknown_k",
         };
+}
+
+/// <summary>No kernel serves the call under the capabilities it may use, the <c>sz_missing_kernel_k</c> status,
+/// as on a GPU device or under a mask a build without multiversioning folded away.</summary>
+public sealed class MissingKernelException : StatusException {
+    internal MissingKernelException(string function) : base(function, MissingKernel) { }
 }
 
 /// <summary>A 256-bit set of byte values.</summary>
