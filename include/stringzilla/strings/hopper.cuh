@@ -93,6 +93,8 @@ STRINGZILLA_DEVICE sz_size_t sz_chain_tile_hopper_(sz_size_t *chain, sz_size_t t
     sz_u32_t const rank = sz_cluster_rank_hopper_();
     sz_u32_t other;
     if ((sz_size_t)blockIdx.x - rank >= tiles) return STRINGZILLA_SIZE_MAX;
+    // Another block's shared memory is only reachable once a cluster barrier shows it running.
+    sz_cluster_sync_hopper_();
     if (rank == 0 && threadIdx.x == 0) {
         sz_size_t const taken = (sz_size_t)(atomicAdd((unsigned long long *)chain, 1ull << sz_chain_tickets_shift_k) >>
                                             sz_chain_tickets_shift_k);
