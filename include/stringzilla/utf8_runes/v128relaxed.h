@@ -13,7 +13,7 @@
 #if STRINGZILLA_ARCH_WASM_V128RELAXED_
 
 #include "stringzilla/utf8_runes/serial.h" // `sz_utf8_count_serial`
-#include "stringzilla/utf8_runes/v128.h" // baseline SIMD128 fallbacks
+#include "stringzilla/utf8_runes/v128.h"   // `sz_utf8_count_v128_`, `sz_utf8_seek_v128_`
 
 #if defined(__cplusplus)
 extern "C" {

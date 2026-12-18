@@ -13,11 +13,11 @@
 
 /*  Include the StringZilla headers before anything else, to intercept missing @c #include
  *  directives and other issues. */
-#include <stringzilla/stringzilla.h>   // Primary C API
-#include <stringzilla/stringzilla.hpp> // C++ string class replacement
+#include "stringzilla/stringzilla.h"   // `sz_sort_order_best`, `sz_size_t`
+#include "stringzilla/stringzilla.hpp" // `sz::argsort`, `sz::intersect`
 
 #if defined(__SANITIZE_ADDRESS__)
-#include <sanitizer/asan_interface.h> // We use ASAN API to poison memory addresses
+#include <sanitizer/asan_interface.h> // `__asan_poison_memory_region`
 #endif
 
 #include <cstdio>  // `stderr`
@@ -32,7 +32,7 @@
 #include <unordered_set> // `std::unordered_set`
 #include <vector>        // `std::vector`
 
-#include <fmt/format.h>
+#include <fmt/format.h> // `fmt::format`
 
 #include "cross.hpp"   // `sort_backend_t`, `check_sort_unit_`, `check_intersect_unit_`
 #include "harness.hpp" // `random_string`, `case_stream_key`

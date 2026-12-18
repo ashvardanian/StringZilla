@@ -32,7 +32,6 @@
 
 #ifdef _MSC_VER
 #include <BaseTsd.h> // `SSIZE_T`
-typedef SSIZE_T ssize_t;
 #else
 #include <limits.h> // `SSIZE_MAX`
 #include <unistd.h> // `ssize_t`
@@ -47,6 +46,10 @@ typedef SSIZE_T ssize_t;
 #define SSIZE_MAX (SIZE_MAX / 2)
 #endif
 
+#ifdef _MSC_VER
+typedef SSIZE_T ssize_t;
+#endif
+
 /* Undefine the feature macros newer C libraries raise, which Python's headers would redefine. */
 #ifdef _POSIX_C_SOURCE
 #undef _POSIX_C_SOURCE
@@ -54,7 +57,7 @@ typedef SSIZE_T ssize_t;
 #ifdef _XOPEN_SOURCE
 #undef _XOPEN_SOURCE
 #endif
-#include <Python.h> // Core CPython interfaces
+#include <Python.h> // `PyObject`, `PyTypeObject`
 
 #include <errno.h>  // `errno`
 #include <stdio.h>  // `fopen`

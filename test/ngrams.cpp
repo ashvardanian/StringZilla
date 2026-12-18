@@ -11,11 +11,11 @@
 #define STRINGZILLA_DEBUG 1 // ! Enforce aggressive logging in this translation unit
 
 #include <set>    // `std::set`, the fox's distinct N-grams
-#include <string> // Baseline
+#include <string> // `std::string`
 #include <vector> // `std::vector`
 
-#include "stringzilla/stringzilla.h"   // Primary C API
-#include "stringzilla/stringzilla.hpp" // C++ string class replacement
+#include "stringzilla/stringzilla.h"   // `sz_ngrams_engine_init`, `sz_strings_view_t`
+#include "stringzilla/stringzilla.hpp" // `sz::default_capabilities`
 
 #include "cross.hpp"   // `ngrams_backend_t`, `check_ngrams_overlaps_`, `check_ngrams_sketches_`
 #include "harness.hpp" // `strings_from_`, `case_stream_key`

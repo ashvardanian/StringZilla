@@ -12,7 +12,7 @@
  *  <tt>src/missing/rocm.c</tt> and <tt>src/missing/metal.c</tt> in a build without that vendor.
  */
 
-#include "stringzilla/stringzilla.h" // the family finders
+#include "stringzilla/stringzilla.h" // `sz_compare_find_kernel`, `sz_capability_t`
 #include "stringzilla/cpu.h"         // `sz_capabilities_detected_cpu_`, `sz_configure_thread_cpu_`
 
 #include <stdatomic.h> // `atomic_load`, `atomic_store`

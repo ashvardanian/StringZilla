@@ -40,10 +40,10 @@
 #include <string_view>      // `std::string_view`
 #include <vector>           // `std::vector`
 
-#include <fmt/format.h>
-#include <fmt/ranges.h>
+#include <fmt/format.h> // `fmt::println`
+#include <fmt/ranges.h> // `fmt::join`
 
-#include <stringzilla/stringzilla.h> // Primary C API
+#include "stringzilla/stringzilla.h" // `sz_rune_encode`, `sz_size_t`
 
 #include "harness.hpp" // `for_each_cacheline_offset_`, `case_stream_key`
 

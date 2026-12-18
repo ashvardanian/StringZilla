@@ -14,7 +14,7 @@
 #ifndef STRINGZILLA_STRINGS_AMPERE_CUH_
 #define STRINGZILLA_STRINGS_AMPERE_CUH_
 
-#include "stringzilla/cuda.cuh"
+#include "stringzilla/cuda.cuh" // `sz_block_sum_simt_`
 
 #if STRINGZILLA_ARCH_CUDA_
 #if STRINGZILLA_ARCH_CUDA_AMPERE_

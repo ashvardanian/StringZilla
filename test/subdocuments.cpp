@@ -15,10 +15,10 @@
 #endif
 #define STRINGZILLA_DEBUG 1 // ! Enforce aggressive logging in this translation unit
 
-#include <string> // Baseline
+#include <string> // `std::string`
 #include <vector> // `std::vector`
 
-#include "stringzilla/stringzilla.h"   // Primary C API
+#include "stringzilla/stringzilla.h"   // `sz_subdocuments_counts`, `sz_subdocuments_engine_t`
 #include "stringzilla/stringzilla.hpp" // `sz::default_capabilities`
 
 #include "cross.hpp"   // `subdocuments_tier_t`, `check_subdocuments_unit_`, `check_subdocuments_safety_`

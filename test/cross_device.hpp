@@ -20,7 +20,7 @@
 #include <string>      // `std::string`
 #include <vector>      // `std::vector`
 
-#include "stringzilla/stringzilla.h"     // Primary C API
+#include "stringzilla/stringzilla.h"     // `sz_strings_view_t`, `sz_status_t`
 #include "stringzilla/strings.hpp"       // `strings<>::view`
 #include "stringzilla/strings_verbs.hpp" // `sz::gather`
 

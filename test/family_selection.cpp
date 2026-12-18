@@ -11,7 +11,7 @@
 
 #include <cstring> // `std::strstr`
 
-#include "stringzilla/stringzilla.h" // Primary C API
+#include "stringzilla/stringzilla.h" // `sz_cap_cpus_k`, `sz_status_t`
 
 #include "harness.hpp" // `start_test_run`, `run_test_case`, `finish_test_run`
 

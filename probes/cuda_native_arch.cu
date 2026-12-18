@@ -9,7 +9,7 @@
  *  some pairs of toolkit and host disagree over the builtins inside, so the header is what the
  *  probe carries - the flag alone would compile anywhere.
  */
-#include <immintrin.h>
+#include <immintrin.h> // `__m256i`
 
 __global__ void sz_probe_kernel_(void) {}
 

@@ -22,7 +22,7 @@
 #if STRINGZILLA_ARCH_X8664_ICELAKE_
 
 #include "stringzilla/utf8_norm/serial.h"          // `sz_cptr_t`
-#include "stringzilla/utf8_norm/skylake.h"         // reuses `sz_utf8_norm_classify_avx512_`
+#include "stringzilla/utf8_norm/skylake.h"         // `sz_utf8_norm_classify_avx512_`
 #include "stringzilla/utf8_uncased_fold/icelake.h" // `sz_utf8_uncased_fold_icelake_`
 
 #if defined(__cplusplus)

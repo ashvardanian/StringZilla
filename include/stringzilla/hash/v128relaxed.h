@@ -15,7 +15,7 @@
 #if STRINGZILLA_ARCH_WASM_V128RELAXED_
 
 #include "stringzilla/hash/serial.h" // `sz_hash_state_aligned_t`
-#include "stringzilla/hash/v128.h" // baseline SIMD128 fallbacks
+#include "stringzilla/hash/v128.h"   // `sz_align_`
 
 #if defined(__cplusplus)
 extern "C" {

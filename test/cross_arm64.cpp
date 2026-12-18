@@ -6,7 +6,7 @@
  */
 #undef NDEBUG // ! A test's oracle must stay live in every build
 
-#include "cross.hpp"
+#include "cross.hpp" // `find_backend_t`, `check_find_unit_`
 
 namespace ashvardanian::stringzilla::test {
 

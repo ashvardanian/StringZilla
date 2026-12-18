@@ -12,7 +12,7 @@
 #endif
 
 #include <concepts> // `std::convertible_to`
-#include <vector>   // vendor-boundary `std::vector`
+#include <vector>   // `std::vector`, vendor-boundary
 
 #include "stringzilla/sort.h" // `sz_sort_order_best`, `sz_sort_uncased_order_best`
 

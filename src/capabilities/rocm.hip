@@ -57,25 +57,25 @@ STRINGZILLA_API sz_status_t sz_capabilities_compiled_rocm(sz_size_t ordinal, sz_
 #define STRINGZILLA_TARGET_CDNA4 0
 #undef STRINGZILLA_TARGET_CDNA5
 #define STRINGZILLA_TARGET_CDNA5 0
-#include "stringzilla/strings.h"
-#include "stringzilla/hash.h"
-#include "stringzilla/levenshtein.h"
-#include "stringzilla/ngrams.h"
-#include "stringzilla/substrings.h"
-#include "stringzilla/regex.h"
-#include "stringzilla/subdocuments.h"
-#include "stringzilla/utf8_uncased_fold.h"
-#include "stringzilla/utf8_norm.h"
+#include "stringzilla/strings.h"           // `sz_strings_to_tape_rocm`
+#include "stringzilla/hash.h"              // `sz_sha256_multistate_update_rocm`
+#include "stringzilla/levenshtein.h"       // `sz_levenshtein_engine_init_rocm`
+#include "stringzilla/ngrams.h"            // `sz_ngrams_engine_init_rocm`
+#include "stringzilla/substrings.h"        // `sz_substrings_engine_init_rocm`
+#include "stringzilla/regex.h"             // `sz_regex_engine_init_rocm`
+#include "stringzilla/subdocuments.h"      // `sz_subdocuments_engine_init_rocm`
+#include "stringzilla/utf8_uncased_fold.h" // `sz_utf8_uncased_fold_rocm`
+#include "stringzilla/utf8_norm.h"         // `sz_utf8_norm_rocm`
 
-#include "stringzilla/hash/rocm.cuh"
-#include "stringzilla/levenshtein/rocm.cuh"
-#include "stringzilla/ngrams/rocm.cuh"
-#include "stringzilla/strings/rocm.cuh"
-#include "stringzilla/substrings/rocm.cuh"
-#include "stringzilla/regex/rocm.cuh"
-#include "stringzilla/subdocuments/rocm.cuh"
-#include "stringzilla/utf8_uncased_fold/rocm.cuh"
-#include "stringzilla/utf8_norm/rocm.cuh"
+#include "stringzilla/hash/rocm.cuh"              // `sz_sha256_multistate_update_rocm`
+#include "stringzilla/levenshtein/rocm.cuh"       // `sz_levenshtein_engine_init_rocm`
+#include "stringzilla/ngrams/rocm.cuh"            // `sz_ngrams_engine_init_rocm`
+#include "stringzilla/strings/rocm.cuh"           // `sz_strings_to_tape_rocm`
+#include "stringzilla/substrings/rocm.cuh"        // `sz_substrings_engine_init_rocm`
+#include "stringzilla/regex/rocm.cuh"             // `sz_regex_engine_init_rocm`
+#include "stringzilla/subdocuments/rocm.cuh"      // `sz_subdocuments_engine_init_rocm`
+#include "stringzilla/utf8_uncased_fold/rocm.cuh" // `sz_utf8_uncased_fold_rocm`
+#include "stringzilla/utf8_norm/rocm.cuh"         // `sz_utf8_norm_rocm`
 
 STRINGZILLA_API sz_status_t sz_count_devices_rocm(sz_size_t *count) {
     *count = sz_count_devices_rocm_();

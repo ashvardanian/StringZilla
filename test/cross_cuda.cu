@@ -6,7 +6,7 @@
  */
 #undef NDEBUG // ! A test's oracle must stay live in every build
 
-#include "harness.hpp"
+#include "harness.hpp" // `device_backend_t`, `expect_equal`
 
 #if STRINGZILLA_ARCH_CUDA_
 #include "cross_device.hpp" // `device_kernels`, `check_device_kernels_`

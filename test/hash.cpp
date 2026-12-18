@@ -13,8 +13,8 @@
 
 /*  Include the StringZilla headers before anything else, to intercept missing @c #include
  *  directives and other issues. */
-#include <stringzilla/stringzilla.h>   // Primary C API
-#include <stringzilla/stringzilla.hpp> // C++ string class replacement
+#include "stringzilla/stringzilla.h"   // `sz_hash_best`, `sz_u64_t`
+#include "stringzilla/stringzilla.hpp" // `sz::default_capabilities`, `sz::hash`
 
 #include <cstring> // `std::strlen`
 

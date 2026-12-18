@@ -12,8 +12,8 @@
 
 /*  Make sure to include the StringZilla headers before anything else, to intercept missing
  *  `#include` directives and other issues. */
-#include <stringzilla/stringzilla.h>   // Primary C API
-#include <stringzilla/stringzilla.hpp> // C++ string class replacement
+#include "stringzilla/stringzilla.h"   // `sz_levenshtein_engine_init`, `sz_levenshtein_engine_t`
+#include "stringzilla/stringzilla.hpp" // `sz::default_capabilities`
 
 #include "cross.hpp"   // `levenshtein_backend_t`, `check_levenshtein_unit_`, `check_levenshtein_equivalence_`
 #include "harness.hpp" // `case_stream_key`

@@ -10,19 +10,19 @@
 #define STRINGZILLA_DEBUG 1 // ! Enforce aggressive logging in this translation unit
 
 #if defined(__SANITIZE_ADDRESS__)
-#include <sanitizer/asan_interface.h> // We use ASAN API to poison memory addresses
+#include <sanitizer/asan_interface.h> // `__asan_poison_memory_region`
 #endif
 
 #include <cstdio>  // `stderr`
 #include <cstring> // `std::memcpy`
 
-#include <string> // Baseline
+#include <string> // `std::string`
 #include <vector> // `std::vector`
 
-#include <fmt/format.h>
+#include <fmt/format.h> // `fmt::format`
 
-#include "stringzilla/stringzilla.h"   // Primary C API
-#include "stringzilla/stringzilla.hpp" // C++ string class replacement
+#include "stringzilla/stringzilla.h"   // `sz_utf8_newlines_best`, `sz_utf8_count_best`
+#include "stringzilla/stringzilla.hpp" // `sz::string_view_t`, `sz::utf8_split_whitespaces`
 
 #include "cross.hpp" // `check_utf8_tokens_unit_`, `check_utf8_delimiters_unit_`, `utf8_tokens_backend_t`
 

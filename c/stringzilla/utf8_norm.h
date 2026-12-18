@@ -268,13 +268,13 @@ STRINGZILLA_API sz_status_t sz_utf8_norm_metal(                                 
 #include "stringzilla/utf8_norm/serial.h"  // `sz_size_t`
 #include "stringzilla/utf8_norm/haswell.h" // `sz_utf8_norm_haswell`
 #include "stringzilla/utf8_norm/skylake.h" // `sz_utf8_norm_skylake`
-#include "stringzilla/utf8_norm/icelake.h" // includes skylake.h; the guard makes the double-include safe
+#include "stringzilla/utf8_norm/icelake.h" // `sz_utf8_norm_icelake`; includes skylake.h, and the guard makes the double-include safe
 #include "stringzilla/utf8_norm/neon.h"    // `sz_utf8_norm_neon`
 #include "stringzilla/utf8_norm/sve.h"     // `sz_utf8_norm_sve`
-#include "stringzilla/utf8_norm/sve2.h" // includes sve.h; the guard makes the double-include safe
+#include "stringzilla/utf8_norm/sve2.h" // `sz_utf8_norm_sve2`; includes sve.h, and the guard makes the double-include safe
 #include "stringzilla/utf8_norm/rvv.h"  // `sz_utf8_norm_rvv`
 #include "stringzilla/utf8_norm/v128.h" // `sz_utf8_norm_v128`
-#include "stringzilla/utf8_norm/v128relaxed.h" // includes v128.h; the guard makes the double-include safe
+#include "stringzilla/utf8_norm/v128relaxed.h" // `sz_utf8_norm_v128relaxed`; includes v128.h, and the guard makes the double-include safe
 #include "stringzilla/utf8_norm/loongsonasx.h" // `sz_utf8_norm_loongsonasx`
 #include "stringzilla/utf8_norm/powervsx.h"    // `sz_utf8_norm_powervsx`
 #include "stringzilla/utf8_norm/cuda.cuh"      // `sz_utf8_norm_cuda`

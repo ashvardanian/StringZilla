@@ -9,7 +9,7 @@
 
 #include "stringzilla/types.h"                 // `sz_u64_t`
 #include "stringzilla/utf8_graphemes/tables.h" // `sz_grapheme_break_regional_indicator_k`
-#include "stringzilla/utf8_runes/serial.h" // shared decode helpers
+#include "stringzilla/utf8_runes/serial.h"     // `sz_utf8_previous_rune_start_`, `sz_u64_fill_right_`
 
 #ifdef __cplusplus
 extern "C" {

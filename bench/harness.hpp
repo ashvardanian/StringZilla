@@ -92,7 +92,7 @@
 #include <fmt/ranges.h> // `fmt::join`
 #include <fmt/std.h> // `std::byte`
 
-#include "stringzilla/metal.h" // The Metal layer the Metal benchmarks drive
+#include "stringzilla/metal.h"       // `sz_device_enter_metal_`
 #include "stringzilla/stringzilla.h" // `sz_stream_t`
 #include "stringzilla/strings.hpp" // `strings`, `strings_view_t`, `unified_alloc`
 

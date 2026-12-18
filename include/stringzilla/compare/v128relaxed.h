@@ -15,7 +15,7 @@
 #if STRINGZILLA_ARCH_WASM_V128RELAXED_
 
 #include "stringzilla/compare/serial.h" // `sz_equal_serial`
-#include "stringzilla/compare/v128.h" // baseline SIMD128 fallbacks
+#include "stringzilla/compare/v128.h"   // `sz_order_v128_`, `sz_equal_v128_`
 
 #if defined(__cplusplus)
 extern "C" {

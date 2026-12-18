@@ -6,10 +6,10 @@
  */
 #undef NDEBUG // ! A test's oracle must stay live in every build
 
-#include "harness.hpp"
+#include "harness.hpp" // `expect_equal`, `device_selection_t`
 
 #if STRINGZILLA_ARCH_METAL_
-#include "cross_device.hpp"
+#include "cross_device.hpp" // `check_device_kernels_`, `device_kernels`
 #endif
 
 namespace ashvardanian::stringzilla::test {

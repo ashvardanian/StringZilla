@@ -20,7 +20,7 @@
 #include <string> // `std::string`
 #include <vector> // `std::vector`
 
-#include "stringzilla/stringzilla.h"   // Primary C API
+#include "stringzilla/stringzilla.h"   // `sz_regex_engine_init`, `sz_regex_engine_t`
 #include "stringzilla/stringzilla.hpp" // `sz::default_capabilities`
 
 #include "cross.hpp"   // `regex_tier_t`, `check_regex_unit_`, `check_regex_equivalence_`

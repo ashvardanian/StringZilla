@@ -13,8 +13,8 @@
 
 /*  Make sure to include the StringZilla headers before anything else, to intercept missing
  *  `#include` directives and other issues. */
-#include <stringzilla/stringzilla.h>   // Primary C API
-#include <stringzilla/stringzilla.hpp> // C++ string class replacement
+#include "stringzilla/stringzilla.h"   // `sz_utf8_norm_best`, `sz_utf8_find_denormalized_best`
+#include "stringzilla/stringzilla.hpp" // `sz::utf8_normalize`, `sz::is_normalized`
 
 #include "cross.hpp" // `check_utf8_norm_unit_`, `check_utf8_norm_equivalence_`, `check_utf8_norm_safety_`
 

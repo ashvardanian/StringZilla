@@ -17,7 +17,7 @@
 #include <compare>     // `std::strong_ordering`
 #include <concepts>    // `std::convertible_to`, `std::integral`
 #include <iosfwd>      // `std::basic_ostream`
-#include <string>      // vendor-boundary `std::string`, `std::char_traits`
+#include <string>      // `std::string`, `std::char_traits`, vendor-boundary
 #include <string_view> // `std::string_view`
 
 #include "stringzilla/small_string.h" // `sz_string_t`, `sz_string_init`, `sz_string_free`

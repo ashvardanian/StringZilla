@@ -6,7 +6,7 @@
  */
 #define STRINGZILLA_HEADER_ONLY 1
 #define STRINGZILLA_ARCH_X8664_GOLDMONT_ 1
-#include "stringzilla/hash.h" // the hub, whose header-only tail defines the tier
+#include "stringzilla/hash.h" // `sz_sha256_state_init_goldmont`; the hub, whose header-only tail defines the tier
 
 int main(void) {
     char text[64] = {'x'};

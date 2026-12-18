@@ -33,7 +33,7 @@
 #include <iterator>         // `std::random_access_iterator_tag` pulls 20K LOC
 #include <limits>           // `std::numeric_limits`
 #include <memory>           // `std::allocator_traits` for allocator rebinding
-#include <new>              // Placement construction
+#include <new>              // `operator new`
 #include <span>             // `std::span`
 #include <type_traits>      // `std::is_const_v`, `std::is_arithmetic_v`, `std::is_trivially_destructible`
 #include <utility>          // `std::move`, `std::in_range`

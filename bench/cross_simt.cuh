@@ -57,10 +57,10 @@
 
 #include <fmt/format.h> // `fmt::format`
 
-#include <stringzilla/stringzilla.h> // Primary C API
+#include "stringzilla/stringzilla.h" // `sz_strings_view_t`, `sz_allocator_init_heap`
 
 #include "harness.hpp" // `corpus_t`
-#include "cross.hpp" // Shared operation adapters
+#include "cross.hpp"   // `levenshtein_distances_from_sz`, `vocabulary_t`
 
 namespace ashvardanian::stringzilla::bench {
 

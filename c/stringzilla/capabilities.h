@@ -1252,9 +1252,9 @@ STRINGZILLA_API sz_status_t sz_stream_free_metal(sz_stream_t stream);
  *  every GPU query answers `sz_missing_library_k`, as only the library probes devices. */
 #if STRINGZILLA_HEADER_ONLY
 #include "stringzilla/cpu.h"    // `sz_capabilities_detected_cpu_`
-#include "stringzilla/cuda.cuh" // CUDA device primitives, for the header-only kernels
-#include "stringzilla/rocm.cuh" // ROCm device primitives, for the header-only kernels
-#include "stringzilla/metal.h"  // Metal runtime calls, for the header-only kernels
+#include "stringzilla/cuda.cuh" // `sz_device_enter_cuda_`, for the header-only kernels
+#include "stringzilla/rocm.cuh" // `sz_device_enter_rocm_`, for the header-only kernels
+#include "stringzilla/metal.h"  // `sz_device_enter_metal_`, for the header-only kernels
 
 #ifdef __cplusplus
 extern "C" {

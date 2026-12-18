@@ -15,7 +15,7 @@
 #ifndef STRINGZILLA_TEST_CROSS_HPP_
 #define STRINGZILLA_TEST_CROSS_HPP_
 
-#include <stringzilla/stringzilla.h>
+#include "stringzilla/stringzilla.h" // `sz_size_t`, `sz_strings_view_t`
 
 #include <cctype>  // `std::toupper`
 #include <cmath>   // `std::fabs`, `std::nextafter`, `std::lround`
@@ -34,8 +34,8 @@
 #include <string_view> // `std::string_view`
 #include <vector>      // `std::vector`
 
-#include "harness.hpp"
-#include "utf8.hpp"
+#include "harness.hpp" // `expect_equal`, `split_mix_generator_t`
+#include "utf8.hpp"    // `utf8_segment_backend_t`, `encoded_rune_`
 
 namespace ashvardanian::stringzilla::test {
 

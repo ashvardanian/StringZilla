@@ -9,7 +9,7 @@
 
 #include <array> // `std::array`
 
-#include "stringzilla/types.hpp"
+#include "stringzilla/types.hpp" // `sz_byteset_t`
 
 namespace ashvardanian {
 namespace stringzilla {

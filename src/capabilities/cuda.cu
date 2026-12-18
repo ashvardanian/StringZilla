@@ -58,25 +58,25 @@ STRINGZILLA_API sz_status_t sz_capabilities_compiled_cuda(sz_size_t ordinal, sz_
 #define STRINGZILLA_TARGET_HOPPER 0
 #undef STRINGZILLA_TARGET_BLACKWELL
 #define STRINGZILLA_TARGET_BLACKWELL 0
-#include "stringzilla/strings.h"
-#include "stringzilla/hash.h"
-#include "stringzilla/levenshtein.h"
-#include "stringzilla/ngrams.h"
-#include "stringzilla/substrings.h"
-#include "stringzilla/regex.h"
-#include "stringzilla/subdocuments.h"
-#include "stringzilla/utf8_uncased_fold.h"
-#include "stringzilla/utf8_norm.h"
+#include "stringzilla/strings.h"           // `sz_strings_to_tape_cuda`
+#include "stringzilla/hash.h"              // `sz_sha256_multistate_update_cuda`
+#include "stringzilla/levenshtein.h"       // `sz_levenshtein_engine_init_cuda`
+#include "stringzilla/ngrams.h"            // `sz_ngrams_engine_init_cuda`
+#include "stringzilla/substrings.h"        // `sz_substrings_engine_init_cuda`
+#include "stringzilla/regex.h"             // `sz_regex_engine_init_cuda`
+#include "stringzilla/subdocuments.h"      // `sz_subdocuments_engine_init_cuda`
+#include "stringzilla/utf8_uncased_fold.h" // `sz_utf8_uncased_fold_cuda`
+#include "stringzilla/utf8_norm.h"         // `sz_utf8_norm_cuda`
 
-#include "stringzilla/hash/cuda.cuh"
-#include "stringzilla/levenshtein/cuda.cuh"
-#include "stringzilla/ngrams/cuda.cuh"
-#include "stringzilla/strings/cuda.cuh"
-#include "stringzilla/substrings/cuda.cuh"
-#include "stringzilla/regex/cuda.cuh"
-#include "stringzilla/subdocuments/cuda.cuh"
-#include "stringzilla/utf8_uncased_fold/cuda.cuh"
-#include "stringzilla/utf8_norm/cuda.cuh"
+#include "stringzilla/hash/cuda.cuh"              // `sz_sha256_multistate_update_cuda`
+#include "stringzilla/levenshtein/cuda.cuh"       // `sz_levenshtein_engine_init_cuda`
+#include "stringzilla/ngrams/cuda.cuh"            // `sz_ngrams_engine_init_cuda`
+#include "stringzilla/strings/cuda.cuh"           // `sz_strings_to_tape_cuda`
+#include "stringzilla/substrings/cuda.cuh"        // `sz_substrings_engine_init_cuda`
+#include "stringzilla/regex/cuda.cuh"             // `sz_regex_engine_init_cuda`
+#include "stringzilla/subdocuments/cuda.cuh"      // `sz_subdocuments_engine_init_cuda`
+#include "stringzilla/utf8_uncased_fold/cuda.cuh" // `sz_utf8_uncased_fold_cuda`
+#include "stringzilla/utf8_norm/cuda.cuh"         // `sz_utf8_norm_cuda`
 
 STRINGZILLA_API sz_status_t sz_count_devices_cuda(sz_size_t *count) {
     *count = sz_count_devices_cuda_();

@@ -95,11 +95,11 @@
 #include <utility>         // `std::index_sequence`
 #include <vector>          // `std::vector`
 
-#include <fmt/format.h>
-#include <fmt/ranges.h>
-#include <fmt/std.h>
+#include <fmt/format.h> // `fmt::format`, `fmt::format_string`
+#include <fmt/ranges.h> // `fmt::join`
+#include <fmt/std.h>    // `fmt::formatter<std::optional<T>>`
 
-#include "stringzilla/metal.h"     // The Metal layer the Metal suites drive
+#include "stringzilla/metal.h"     // `sz_device_enter_metal_`
 #include "stringzilla/strings.hpp" // `strings`, `strings_view_t`, `unified_alloc`
 
 #if STRINGZILLA_OS_POSIX_ || STRINGZILLA_OS_WINDOWS_

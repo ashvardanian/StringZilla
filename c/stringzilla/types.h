@@ -1037,8 +1037,8 @@
 #pragma GCC push_options
 #pragma GCC target("lasx")
 #endif
-#include <lsxintrin.h>  // 128-bit `__lsx_*` intrinsics and the `__m128i` register type, for sub-32-byte inputs
-#include <lasxintrin.h> // 256-bit `__lasx_*` intrinsics and the `__m256i` register type
+#include <lsxintrin.h>  // `__m128i`, for sub-32-byte inputs
+#include <lasxintrin.h> // `__m256i`
 #if !defined(__clang__)
 #pragma GCC pop_options
 #endif

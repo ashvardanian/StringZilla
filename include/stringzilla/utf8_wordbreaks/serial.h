@@ -9,7 +9,7 @@
 
 #include "stringzilla/types.h"                  // `sz_u64_t`
 #include "stringzilla/utf8_wordbreaks/tables.h" // `sz_utf8_word_break_numeric_k`
-#include "stringzilla/utf8_runes/serial.h" // shared decode helpers
+#include "stringzilla/utf8_runes/serial.h"      // `sz_utf8_next_rune_`, `sz_u64_fill_right_`
 
 #ifdef __cplusplus
 extern "C" {

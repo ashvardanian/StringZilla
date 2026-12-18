@@ -15,7 +15,7 @@
 #if STRINGZILLA_ARCH_WASM_V128RELAXED_
 
 #include "stringzilla/find/serial.h" // `sz_rfind_byteset_serial_`
-#include "stringzilla/find/v128.h" // baseline SIMD128 fallbacks
+#include "stringzilla/find/v128.h"   // `sz_locate_first_v128_`, `sz_locate_last_v128_`
 
 #if defined(__cplusplus)
 extern "C" {

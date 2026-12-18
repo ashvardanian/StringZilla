@@ -17,14 +17,14 @@
 #endif
 #define STRINGZILLA_DEBUG 1 // ! Enforce aggressive logging in this translation unit
 
-#include <stringzilla/stringzilla.h>   // Primary C API
-#include <stringzilla/stringzilla.hpp> // C++ string class replacement
+#include "stringzilla/stringzilla.h"   // `sz_substrings_engine_init`, `sz_substrings_bm25_scores`
+#include "stringzilla/stringzilla.hpp" // `sz::default_capabilities`
 
 #include <cstdlib> // `std::malloc`, `std::free`
 
 #include <algorithm> // `std::sort`
 #include <limits>    // `std::numeric_limits`
-#include <string>    // Baseline
+#include <string>    // `std::string`
 #include <vector>    // `std::vector`
 
 #include "cross.hpp"   // `substrings_tier_t`, `check_substrings_unit_`, `check_substrings_equivalence_`

@@ -13,16 +13,16 @@
 
 /*  Make sure to include the StringZilla headers before anything else, to intercept missing
  *  `#include` directives and other issues. */
-#include <stringzilla/stringzilla.h>   // Primary C API
-#include <stringzilla/stringzilla.hpp> // C++ string class replacement
+#include "stringzilla/stringzilla.h"   // `sz_utf8_count_best`, `sz_rune_t`
+#include "stringzilla/stringzilla.hpp" // `sz::utf8_count`, `sz::string_view_t`
 
 #if defined(__SANITIZE_ADDRESS__)
-#include <sanitizer/asan_interface.h> // We use ASAN API to poison memory addresses
+#include <sanitizer/asan_interface.h> // `__asan_poison_memory_region`
 #endif
 
 #include <cstring> // `std::memcpy`
 
-#include <string> // Baseline
+#include <string> // `std::string`
 #include <vector> // `std::vector`
 
 #include "cross.hpp" // `check_utf8_runes_unit_`, `utf8_runes_backend_t`, `random_valid_utf8_`

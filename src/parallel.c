@@ -18,7 +18,7 @@
 #else
 #include <unistd.h> // `sysconf`
 #if defined(_OPENMP)
-#include <omp.h>
+#include <omp.h> // `omp_get_max_threads`
 #else
 #include <pthread.h> // `pthread_create`, `pthread_join`
 #include <stdlib.h>  // `malloc`, `free`

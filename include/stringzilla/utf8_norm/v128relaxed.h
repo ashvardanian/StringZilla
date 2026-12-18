@@ -22,7 +22,7 @@
 #if STRINGZILLA_ARCH_WASM_V128RELAXED_
 
 #include "stringzilla/utf8_norm/serial.h" // `sz_size_t`
-#include "stringzilla/utf8_norm/v128.h" // baseline SIMD128 fallbacks
+#include "stringzilla/utf8_norm/v128.h"   // `sz_utf8_norm_classify_v128_`
 
 #if defined(__cplusplus)
 extern "C" {

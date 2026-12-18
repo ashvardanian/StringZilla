@@ -13,7 +13,7 @@
 #if STRINGZILLA_ARCH_X8664_ICELAKE_
 
 #include "stringzilla/utf8_tokens/serial.h" // `sz_utf8_newlines_serial`
-#include "stringzilla/utf8_runes/icelake.h" // shared lane-identity + peel substrate
+#include "stringzilla/utf8_runes/icelake.h" // `sz_utf8_rune_window_t`, `sz_utf8_lane_identity_icelake_`
 #include "stringzilla/utf8_tokens/tables.h" // `sz_utf8_delimiter_bmp_bitmaps_count_k`
 
 #if defined(__cplusplus)

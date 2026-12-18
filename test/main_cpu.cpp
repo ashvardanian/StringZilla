@@ -22,9 +22,9 @@
 #include <string_view> // `std::string_view` baseline
 #include <vector>      // `std::vector`
 
-#include <fmt/format.h>
+#include <fmt/format.h> // `fmt::println`
 
-#include "stringzilla/stringzilla.h" // Primary C API
+#include "stringzilla/stringzilla.h" // `sz_capability_t`, `sz_status_t`
 #include "stringzilla/string.hpp"    // `sz::string_view_t`, `sz::string`, the containers header-only runners keep
 
 #include "harness.hpp" // `start_test_run`, `run_test_case`, `finish_test_run`
