@@ -261,11 +261,13 @@
     "Zillable"
   ],
   "files.associations": {
+    "*.cmake.in": "cmake",
     "*.cu": "cuda-cpp",
     "*.cuh": "cuda-cpp",
     "*.gyp": "json",
     "*.hip": "cuda-cpp",
     "*.metal": "cpp",
+    "*.star": "python",
     "*.tcc": "cpp",
     "__availability": "cpp",
     "__bit_reference": "cpp",
