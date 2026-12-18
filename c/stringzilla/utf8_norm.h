@@ -45,9 +45,10 @@ extern "C" {
  *
  *  On CUDA, ROCm and Metal normalization is enqueued on @p stream, which names the device: the
  *  source, target and length slot must be memory that device reaches, and the length lands once
- *  @p stream is joined. Calls allocate no output or scratch and join nothing. CUDA and ROCm copy
- *  the shared normalization tables to the device ahead of the kernel; Metal embeds them in its
- *  compiled library and requires buffers from @c sz_allocator_init_unified_metal.
+ *  @p stream is joined. Calls allocate no output and join nothing, and only Metal allocates
+ *  scratch, for a source past 16 KB. CUDA and ROCm copy the shared normalization tables to the
+ *  device ahead of the kernel; Metal embeds them in its compiled library and requires buffers from
+ *  @c sz_allocator_init_unified_metal.
  *
  *  @param[in] source UTF-8 string to normalize.
  *  @param[in] source_length Number of bytes in @p source.

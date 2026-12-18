@@ -6,8 +6,8 @@
  *
  *  It is generally faster than LibC, and has a broader and cleaner interface for safer
  *  @b length-bounded strings. On modern CPUs it uses AVX2, AVX-512, NEON, SVE, SVE2, WebAssembly,
- *  RISC-V, LoongArch and Power @b SIMD, with a SWAR fallback for older CPUs. On @b CUDA-capable
- *  GPUs it also provides C++ kernels for bulk processing.
+ *  RISC-V, LoongArch and Power @b SIMD, with a SWAR fallback for older CPUs. On NVIDIA, AMD and
+ *  Apple GPUs it also provides @b CUDA, @b ROCm and @b Metal kernels for bulk processing.
  *
  *  @see StringZilla docs: https://github.com/ashvardanian/StringZilla/blob/main/README.md
  *  @see LibC string docs: https://pubs.opengroup.org/onlinepubs/009695399/basedefs/string.h.html
@@ -19,18 +19,29 @@
  *
  *  - @c capabilities.h - capability bits, kernel kinds and signatures, the pick of a kernel, and
  *    CPU and GPU detection.
+ *  - @c types.h - integers, runes, views, tapes, allocators, engines and the statuses of every
+ *    call.
  *  - @c compare.h - byte-level comparison functions.
- *  - @c memory.h - copying, moving, and filling raw memory.
- *  - @c hash.h - hash functions and checksum algorithms.
+ *  - @c strings.h - conversions and byte transforms over strings and tapes, on a CPU or GPU.
+ *  - @c hash.h - hash functions and checksum algorithms, with batches of SHA-256 on a CPU or GPU.
  *  - @c cipher.h - AES-256 encryption in counter and Galois/counter modes.
  *  - @c find.h - searching for substrings and byte sets.
  *  - @c sort.h - single-threaded sorting algorithms.
  *  - @c intersect.h - intersections of unordered string sets.
  *  - @c levenshtein.h - edit distances between batches of queries and candidates, on a CPU or GPU.
  *  - @c ngrams.h - N-gram overlaps and one-permutation MinHash sketches, on a CPU or GPU.
- *  - @c substrings.h - multi-pattern search over a compiled vocabulary, on a CPU or a CUDA device.
- *  - @c regex.h - leftmost-first regular expression search over a compiled vocabulary of patterns.
- *  - @c subdocuments.h - JSONPath and XPath extraction over batches of JSON or XML documents.
+ *  - @c substrings.h - multi-pattern search over a compiled vocabulary, on a CPU or GPU.
+ *  - @c regex.h - leftmost-first regular expression search over a compiled vocabulary of patterns,
+ *    on a CPU or GPU.
+ *  - @c subdocuments.h - JSONPath and XPath extraction over batches of JSON or XML documents, on a
+ *    CPU or GPU.
+ *  - @c utf8_runes.h - UTF-8 validation, rune counts, seeks and decoding.
+ *  - @c utf8_tokens.h - newlines, whitespace and delimiters in UTF-8.
+ *  - @c utf8_wordbreaks.h, @c utf8_graphemes.h, @c utf8_sentences.h, @c utf8_linebreaks.h - Unicode
+ *    segmentation.
+ *  - @c utf8_norm.h - Unicode normalization forms, on a CPU or GPU.
+ *  - @c utf8_uncased_fold.h - Unicode case folding, on a CPU or GPU.
+ *  - @c utf8_uncased.h - case-insensitive search and comparison.
  *  - @c small_string.h - "Small String Optimization" in C 99.
  *  - @c stringzilla.h - umbrella header for the core C API.
  *  - @c stringzilla.hpp - umbrella header for the core C++ API.
@@ -44,6 +55,10 @@
  *  - @c STRINGZILLA_HEADER_ONLY=0 - whether to inline every kernel instead of linking the library,
  *    whose dispatch points then report @c sz_missing_library_k.
  *  - @c STRINGZILLA_ALLOW_MISALIGNED_LOADS=0 - whether to use misaligned loads where supported.
+ *  - @c STRINGZILLA_MULTIVERSIONED=1 - whether dispatch points keep every compiled kernel, or the
+ *    best alone.
+ *  - <tt>STRINGZILLA_FAMILY_*=1</tt> - whether to compile a family, whose dispatch points otherwise
+ *    report @c sz_unsupported_k.
  *
  *  Performance tuning:
  *
@@ -69,11 +84,16 @@
  *  - @c STRINGZILLA_TARGET_V128=? - whether to use WebAssembly SIMD128 instructions.
  *  - @c STRINGZILLA_TARGET_V128RELAXED=? - whether to use WebAssembly relaxed-SIMD instructions.
  *  - @c STRINGZILLA_TARGET_RVV=? - whether to use RISC-V Vector (RVV 1.0) instructions.
+ *  - @c STRINGZILLA_TARGET_RVVCRYPTO=? - whether to use RISC-V Vector Crypto instructions.
  *  - @c STRINGZILLA_TARGET_LOONGSONASX=? - whether to use LoongArch LASX instructions.
  *  - @c STRINGZILLA_TARGET_POWERVSX=? - whether to use IBM Power VSX instructions.
  *  - @c STRINGZILLA_TARGET_CUDA=?, @c STRINGZILLA_TARGET_ROCM=?, @c STRINGZILLA_TARGET_METAL=? -
  *    whether to define the GPU kernels of a vendor, on by default wherever that vendor's compiler
  *    or runtime is.
+ *  - @c STRINGZILLA_TARGET_AMPERE=0, @c STRINGZILLA_TARGET_HOPPER=0,
+ *    @c STRINGZILLA_TARGET_BLACKWELL=0, @c STRINGZILLA_TARGET_CDNA3=0,
+ *    @c STRINGZILLA_TARGET_CDNA4=0, @c STRINGZILLA_TARGET_CDNA5=0 - whether to define the kernels
+ *    of one GPU generation, which the build raises for the codes that run them.
  */
 #ifndef STRINGZILLA_H_
 #define STRINGZILLA_H_

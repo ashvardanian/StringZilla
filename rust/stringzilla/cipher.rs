@@ -205,6 +205,7 @@ impl Aes256GcmKey {
     /// The associated bytes are authenticated but not encrypted, such as a routing header.
     ///
     /// Returns [`Status::UnexpectedDimensions`] if `output` is not as long as `text`.
+    /// Returns [`Status::OverflowRisk`], writing nothing, past 2³⁶ − 32 bytes of `text`.
     pub fn encrypt_into(
         &self,
         nonce: &[u8; AES256_NONCE_LENGTH],
@@ -235,12 +236,14 @@ impl Aes256GcmKey {
     }
 
     /// Encrypts `text` in place, returning the tag over the ciphertext and `associated`.
+    ///
+    /// Returns [`Status::OverflowRisk`], writing nothing, past 2³⁶ − 32 bytes of `text`.
     pub fn encrypt_in_place(
         &self,
         nonce: &[u8; AES256_NONCE_LENGTH],
         associated: &[u8],
         text: &mut [u8],
-    ) -> [u8; AES256_TAG_LENGTH] {
+    ) -> Result<[u8; AES256_TAG_LENGTH], Status> {
         let mut tag = [0u8; AES256_TAG_LENGTH];
         let length = text.len();
         let pointer = text.as_mut_ptr() as *mut c_void;
@@ -258,8 +261,8 @@ impl Aes256GcmKey {
                 core::ptr::null_mut(),
             )
         }
-        .infallible();
-        tag
+        .check()?;
+        Ok(tag)
     }
 
     /// Verifies `tag` and decrypts `text` into `output`, which holds the plaintext only on success.
@@ -269,6 +272,7 @@ impl Aes256GcmKey {
     ///
     /// Returns [`Status::UnexpectedDimensions`], writing nothing, if `output` is not as long as
     /// `text`.
+    /// Returns [`Status::OverflowRisk`], writing nothing, past 2³⁶ − 32 bytes of `text`.
     pub fn decrypt_into(
         &self,
         nonce: &[u8; AES256_NONCE_LENGTH],
@@ -408,7 +412,9 @@ impl Aes256GcmEncryptor {
 
     /// Absorbs associated data, which is authenticated but not encrypted.
     /// All of it must be absorbed before the first chunk of the message.
-    pub fn associate(&mut self, associated: &[u8]) -> &mut Self {
+    ///
+    /// Returns [`Status::UnexpectedDimensions`], absorbing nothing, once the message has begun.
+    pub fn associate(&mut self, associated: &[u8]) -> Result<&mut Self, Status> {
         unsafe {
             sz_aes256_gcm_encryptor_associate_best(
                 self as *mut _ as *mut c_void,
@@ -418,14 +424,15 @@ impl Aes256GcmEncryptor {
                 core::ptr::null_mut(),
             )
         }
-        .infallible();
-        self
+        .check()?;
+        Ok(self)
     }
 
     /// Encrypts one chunk into `output` and folds its ciphertext into the running tag.
     ///
     /// Returns [`Status::UnexpectedDimensions`], absorbing nothing, if `output` is not as long as
     /// `text`.
+    /// Returns [`Status::OverflowRisk`], absorbing nothing, if the message passes 2³⁶ − 32 bytes.
     pub fn encrypt_into(&mut self, text: &[u8], output: &mut [u8]) -> Result<&mut Self, Status> {
         if text.len() != output.len() {
             return Err(Status::UnexpectedDimensions);
@@ -445,7 +452,9 @@ impl Aes256GcmEncryptor {
     }
 
     /// Encrypts one chunk in place and folds its ciphertext into the running tag.
-    pub fn encrypt_in_place(&mut self, text: &mut [u8]) -> &mut Self {
+    ///
+    /// Returns [`Status::OverflowRisk`], absorbing nothing, if the message passes 2³⁶ − 32 bytes.
+    pub fn encrypt_in_place(&mut self, text: &mut [u8]) -> Result<&mut Self, Status> {
         let length = text.len();
         let pointer = text.as_mut_ptr() as *mut c_void;
         unsafe {
@@ -458,16 +467,19 @@ impl Aes256GcmEncryptor {
                 core::ptr::null_mut(),
             )
         }
-        .infallible();
-        self
+        .check()?;
+        Ok(self)
     }
 
-    /// Returns the tag over everything encrypted so far, leaving the encryptor ready for more.
-    pub fn digest(&self) -> [u8; AES256_TAG_LENGTH] {
+    /// Ends the message and returns its tag.
+    ///
+    /// Takes the encryptor by value, as the tags of a message and of its continuation together
+    /// reveal the hash subkey, with which anyone can forge messages under the same key.
+    pub fn digest(mut self) -> [u8; AES256_TAG_LENGTH] {
         let mut tag = [0u8; AES256_TAG_LENGTH];
         unsafe {
             sz_aes256_gcm_encryptor_digest_best(
-                self as *const _ as *const c_void,
+                &mut self as *mut _ as *mut c_void,
                 tag.as_mut_ptr(),
                 Capabilities::CPUS.bits(),
                 core::ptr::null_mut(),
@@ -498,7 +510,9 @@ impl Aes256GcmDecryptor {
 
     /// Absorbs associated data, which is authenticated but not encrypted.
     /// All of it must be absorbed before the first chunk of the message.
-    pub fn associate(&mut self, associated: &[u8]) -> &mut Self {
+    ///
+    /// Returns [`Status::UnexpectedDimensions`], absorbing nothing, once the message has begun.
+    pub fn associate(&mut self, associated: &[u8]) -> Result<&mut Self, Status> {
         unsafe {
             sz_aes256_gcm_decryptor_associate_best(
                 self as *mut _ as *mut c_void,
@@ -508,8 +522,8 @@ impl Aes256GcmDecryptor {
                 core::ptr::null_mut(),
             )
         }
-        .infallible();
-        self
+        .check()?;
+        Ok(self)
     }
 
     /// Decrypts one chunk into `output` and folds its ciphertext into the running tag.
@@ -522,6 +536,7 @@ impl Aes256GcmDecryptor {
     ///
     /// Returns [`Status::UnexpectedDimensions`], absorbing nothing, if `output` is not as long as
     /// `text`.
+    /// Returns [`Status::OverflowRisk`], absorbing nothing, if the message passes 2³⁶ − 32 bytes.
     pub fn decrypt_unverified_into(&mut self, text: &[u8], output: &mut [u8]) -> Result<&mut Self, Status> {
         if text.len() != output.len() {
             return Err(Status::UnexpectedDimensions);
@@ -545,7 +560,9 @@ impl Aes256GcmDecryptor {
     /// The emitted bytes are __not authenticated__, exactly as in
     /// [`Self::decrypt_unverified_into`], and in place they also overwrite the ciphertext a failed
     /// [`Self::verify`] would have to discard.
-    pub fn decrypt_unverified_in_place(&mut self, text: &mut [u8]) -> &mut Self {
+    ///
+    /// Returns [`Status::OverflowRisk`], absorbing nothing, if the message passes 2³⁶ − 32 bytes.
+    pub fn decrypt_unverified_in_place(&mut self, text: &mut [u8]) -> Result<&mut Self, Status> {
         let length = text.len();
         let pointer = text.as_mut_ptr() as *mut c_void;
         unsafe {
@@ -558,8 +575,8 @@ impl Aes256GcmDecryptor {
                 core::ptr::null_mut(),
             )
         }
-        .infallible();
-        self
+        .check()?;
+        Ok(self)
     }
 
     /// Checks `tag` against everything absorbed so far, in time independent of where it differs,
@@ -700,6 +717,17 @@ mod tests {
             key.xor_into(&nonce, offset as u64, &whole[offset..], &mut sliced).unwrap();
             assert_eq!(sliced.as_slice(), &from_zero[offset..]);
         }
+
+        // Past 2³⁶ bytes the stream goes on under the next nonce.
+        let nonce_end = 1u64 << 36;
+        let mut next_nonce = nonce;
+        next_nonce[11] += 1;
+        let mut expected = [0u8; 64];
+        key.xor_in_place(&nonce, nonce_end - 24, &mut expected[..24]);
+        key.xor_in_place(&next_nonce, 0, &mut expected[24..]);
+        let mut crossing = [0u8; 64];
+        key.xor_in_place(&nonce, nonce_end - 24, &mut crossing);
+        assert_eq!(crossing, expected);
     }
 
     #[test]
@@ -731,7 +759,7 @@ mod tests {
 
             // In place must reach the same ciphertext and come back the same way.
             let mut in_place = plaintext[..length].to_vec();
-            assert_eq!(key.encrypt_in_place(&nonce, associated, &mut in_place), expected_tag);
+            assert_eq!(key.encrypt_in_place(&nonce, associated, &mut in_place), Ok(expected_tag));
             assert_eq!(in_place, produced);
             key.decrypt_in_place(&nonce, associated, &mut in_place, &tag).expect("the genuine tag must verify");
             assert_eq!(in_place.as_slice(), &plaintext[..length]);
@@ -795,7 +823,7 @@ mod tests {
         for chunk in [1usize, 7, 15, 16, 17, 64] {
             let mut streamed = vec![0u8; plaintext.len()];
             let mut encryptor = sz::Aes256GcmEncryptor::new(&key, &nonce);
-            encryptor.associate(associated);
+            encryptor.associate(associated).unwrap();
             for offset in (0..plaintext.len()).step_by(chunk) {
                 let taken = chunk.min(plaintext.len() - offset);
                 encryptor
@@ -807,7 +835,7 @@ mod tests {
 
             let mut recovered = vec![0u8; plaintext.len()];
             let mut decryptor = sz::Aes256GcmDecryptor::new(&key, &nonce);
-            decryptor.associate(associated);
+            decryptor.associate(associated).unwrap();
             for offset in (0..plaintext.len()).step_by(chunk) {
                 let taken = chunk.min(plaintext.len() - offset);
                 decryptor
@@ -825,10 +853,27 @@ mod tests {
         forged_tag[15] ^= 0x80;
         let mut recovered = vec![0u8; plaintext.len()];
         let mut decryptor = sz::Aes256GcmDecryptor::new(&key, &nonce);
-        decryptor.associate(associated);
+        decryptor.associate(associated).unwrap();
         decryptor.decrypt_unverified_into(&whole, &mut recovered).unwrap();
         assert_eq!(decryptor.verify(&forged_tag), Err(sz::Status::AuthenticationFailed));
         assert_eq!(recovered, plaintext);
+
+        // Associated data arriving after the message has begun is refused and absorbs nothing.
+        let mut encryptor = sz::Aes256GcmEncryptor::new(&key, &nonce);
+        encryptor.associate(associated).unwrap().encrypt_into(&plaintext, &mut recovered).unwrap();
+        assert_eq!(encryptor.associate(b"late").err(), Some(sz::Status::UnexpectedDimensions));
+        assert_eq!(decryptor.associate(b"late").err(), Some(sz::Status::UnexpectedDimensions));
+        assert_eq!(encryptor.digest(), whole_tag);
+        assert_eq!(decryptor.verify(&whole_tag), Ok(()));
+
+        // One nonce seals 2³⁶ − 32 bytes over all its chunks, reached here by presetting the total.
+        let mut encryptor = sz::Aes256GcmEncryptor::new(&key, &nonce);
+        encryptor.state.text_length = (1 << 36) - 32;
+        decryptor.state.text_length = (1 << 36) - 32;
+        let mut refused = [0x55u8; 1];
+        assert_eq!(encryptor.encrypt_in_place(&mut refused).err(), Some(sz::Status::OverflowRisk));
+        assert_eq!(decryptor.decrypt_unverified_in_place(&mut refused).err(), Some(sz::Status::OverflowRisk));
+        assert_eq!(refused, [0x55u8; 1]);
     }
 
     /// A dropped encryptor must leave none of its payload behind, which a passing
@@ -849,7 +894,7 @@ mod tests {
 
         // Drive it so the keystream and the pending block hold live material rather than zeros.
         let mut text = *b"material that must not survive the drop";
-        unsafe { (*slot.as_mut_ptr()).encrypt_in_place(&mut text) };
+        unsafe { (*slot.as_mut_ptr()).encrypt_in_place(&mut text) }.unwrap();
         unsafe { core::ptr::drop_in_place(slot.as_mut_ptr()) };
 
         let payload =
@@ -874,8 +919,8 @@ mod tests {
         // paths must reach the tag the one-shot call made, and the header may arrive in any pieces.
         let mut opened = vec![0u8; plaintext.len()];
         let mut decryptor = sz::Aes256GcmDecryptor::new(&key, &nonce);
-        decryptor.associate(&associated[..17]);
-        decryptor.associate(&associated[17..]);
+        decryptor.associate(&associated[..17]).unwrap();
+        decryptor.associate(&associated[17..]).unwrap();
         for offset in (0..ciphertext.len()).step_by(23) {
             let taken = 23.min(ciphertext.len() - offset);
             decryptor
@@ -889,9 +934,9 @@ mod tests {
         // could hide in, so it must agree byte for byte with the separate-buffer opening.
         let mut opened_in_place = ciphertext.clone();
         let mut decryptor = sz::Aes256GcmDecryptor::new(&key, &nonce);
-        decryptor.associate(associated);
+        decryptor.associate(associated).unwrap();
         for chunk in opened_in_place.chunks_mut(23) {
-            decryptor.decrypt_unverified_in_place(chunk);
+            decryptor.decrypt_unverified_in_place(chunk).unwrap();
         }
         decryptor.verify(&tag).expect("the genuine tag must verify");
         assert_eq!(opened_in_place, plaintext);
@@ -900,7 +945,7 @@ mod tests {
         // sender sealed, so the same tag must be refused.
         let mut unassociated = ciphertext.clone();
         let mut decryptor = sz::Aes256GcmDecryptor::new(&key, &nonce);
-        decryptor.decrypt_unverified_in_place(&mut unassociated);
+        decryptor.decrypt_unverified_in_place(&mut unassociated).unwrap();
         assert_eq!(decryptor.verify(&tag), Err(sz::Status::AuthenticationFailed));
 
         // A decryptor started on the wrong nonce emits neither the plaintext nor a matching tag.
@@ -908,8 +953,8 @@ mod tests {
         wrong_nonce[0] ^= 0x01;
         let mut mismatched = ciphertext.clone();
         let mut decryptor = sz::Aes256GcmDecryptor::new(&key, &wrong_nonce);
-        decryptor.associate(associated);
-        decryptor.decrypt_unverified_in_place(&mut mismatched);
+        decryptor.associate(associated).unwrap();
+        decryptor.decrypt_unverified_in_place(&mut mismatched).unwrap();
         assert_eq!(decryptor.verify(&tag), Err(sz::Status::AuthenticationFailed));
         assert_ne!(mismatched, plaintext);
     }

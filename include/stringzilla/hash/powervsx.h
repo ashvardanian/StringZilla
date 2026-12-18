@@ -358,9 +358,9 @@ STRINGZILLA_NO_STACK_PROTECTOR_ sz_u64_t sz_hash_powervsx_(sz_cptr_t start, sz_s
 }
 
 #if STRINGZILLA_FAMILY_HASH
-STRINGZILLA_API STRINGZILLA_NO_STACK_PROTECTOR_ sz_status_t sz_hash_powervsx(sz_cptr_t start, sz_size_t length,
-                                                                             sz_u64_t seed, sz_u64_t *hash,
-                                                                             sz_stream_t stream) {
+STRINGZILLA_API
+STRINGZILLA_NO_STACK_PROTECTOR_ sz_status_t sz_hash_powervsx(sz_cptr_t start, sz_size_t length, sz_u64_t seed,
+                                                             sz_u64_t *hash, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     *hash = sz_hash_powervsx_(start, length, seed);
     return sz_success_k;
@@ -604,7 +604,6 @@ STRINGZILLA_API sz_status_t sz_fill_random_powervsx(sz_ptr_t target, sz_size_t l
  *  diverge from the x86 layout of the serial reference, so we delegate to keep hashes bit-exact. */
 
 #if STRINGZILLA_FAMILY_HASH
-/** Big-endian Power stub: delegates to @c sz_hash_serial to preserve bit-exact digests. */
 STRINGZILLA_API sz_status_t sz_hash_powervsx(sz_cptr_t start, sz_size_t length, sz_u64_t seed, sz_u64_t *hash,
                                              sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
@@ -612,28 +611,24 @@ STRINGZILLA_API sz_status_t sz_hash_powervsx(sz_cptr_t start, sz_size_t length, 
     return sz_success_k;
 }
 
-/** Big-endian Power stub: delegates to @c sz_hash_strings_serial. */
 STRINGZILLA_API sz_status_t sz_hash_strings_powervsx(sz_strings_view_t const *strings, sz_size_t const *order,
                                                      sz_size_t count, sz_u64_t seed, sz_u64_t *hashes,
                                                      sz_stream_t stream) {
     return sz_hash_strings_serial(strings, order, count, seed, hashes, stream);
 }
 
-/** Big-endian Power stub: delegates to @c sz_hash_multiseed_serial. */
 STRINGZILLA_API sz_status_t sz_hash_multiseed_powervsx(sz_cptr_t text, sz_size_t length,             //
                                                        sz_u64_t const *seeds, sz_size_t seeds_count, //
                                                        sz_u64_t *hashes, sz_stream_t stream) {
     return sz_hash_multiseed_serial(text, length, seeds, seeds_count, hashes, stream);
 }
 
-/** Big-endian Power stub: delegates to @c sz_hash_state_init_serial. */
 STRINGZILLA_API sz_status_t sz_hash_state_init_powervsx(sz_hash_state_t *state, sz_u64_t seed, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     sz_hash_state_init_serial_(state, seed);
     return sz_success_k;
 }
 
-/** Big-endian Power stub: delegates to @c sz_hash_state_update_serial. */
 STRINGZILLA_API sz_status_t sz_hash_state_update_powervsx(sz_hash_state_t *state, sz_cptr_t text, sz_size_t length,
                                                           sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
@@ -641,7 +636,6 @@ STRINGZILLA_API sz_status_t sz_hash_state_update_powervsx(sz_hash_state_t *state
     return sz_success_k;
 }
 
-/** Big-endian Power stub: delegates to @c sz_hash_state_digest_serial. */
 STRINGZILLA_API sz_status_t sz_hash_state_digest_powervsx(sz_hash_state_t const *state, sz_u64_t *hash,
                                                           sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
@@ -649,7 +643,6 @@ STRINGZILLA_API sz_status_t sz_hash_state_digest_powervsx(sz_hash_state_t const 
     return sz_success_k;
 }
 
-/** Big-endian Power stub: delegates to @c sz_fill_random_serial. */
 STRINGZILLA_API sz_status_t sz_fill_random_powervsx(sz_ptr_t target, sz_size_t length, sz_u64_t nonce,
                                                     sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);

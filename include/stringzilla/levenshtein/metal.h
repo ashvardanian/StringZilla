@@ -361,14 +361,13 @@ STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace_metal(sz_levensht
     return sz_levenshtein_workspace_metal_(engine, candidates_count, context, &order_bytes, workspace_bytes);
 }
 
-/** Scores the short queries on the device, and the long ones in length buckets of candidates
- *  the host reads, which the caller must have finished writing before the call. */
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_metal(sz_levenshtein_engine_t const *engine,
                                                            sz_strings_view_t const *candidates,
                                                            sz_size_t const *symbol_counts, sz_size_t const *order,
                                                            sz_size_t bound, sz_size_t *distances,
                                                            sz_size_t distances_stride, void *workspace,
                                                            sz_size_t workspace_bytes, sz_stream_t stream) {
+    // Long queries bucket candidates by lengths the host reads, so their writes must be finished
     if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     sz_unused_(symbol_counts), sz_unused_(order);
     sz_size_t distances_stride_entries;

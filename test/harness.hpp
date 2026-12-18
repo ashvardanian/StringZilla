@@ -395,7 +395,8 @@ struct machine_t {
 /** Probes the capabilities @c machine_t reports. */
 inline machine_t probe_machine() noexcept {
     machine_t machine;
-    sz_capabilities_compiled_cpu(&machine.compiled), sz_capabilities_detected_cpu(&machine.detected);
+    sz_unused_(sz_capabilities_compiled_cpu(&machine.compiled));
+    sz_unused_(sz_capabilities_detected_cpu(&machine.detected));
     return machine;
 }
 
@@ -863,7 +864,7 @@ sz_status_t call_best(sz_capability_t capabilities, arguments_types_... argument
 template <auto best_>
 inline constexpr auto cpu_best = [](auto... arguments) noexcept {
     sz_capability_t enabled = 0;
-    sz_capabilities_enabled_cpu(&enabled);
+    sz_unused_(sz_capabilities_enabled_cpu(&enabled));
     return call_best<best_>(enabled, arguments...);
 };
 
@@ -950,7 +951,7 @@ struct stream_t {
     }
     stream_t(stream_t const &) = delete;
     stream_t &operator=(stream_t const &) = delete;
-    ~stream_t() noexcept { release(handle); }
+    ~stream_t() noexcept { sz_unused_(release(handle)); }
 };
 
 /** The @p step -th value of a rotation over @p count items that also advances a phase each full

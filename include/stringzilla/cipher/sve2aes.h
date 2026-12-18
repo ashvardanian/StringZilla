@@ -192,6 +192,16 @@ STRINGZILLA_API sz_status_t sz_aes256_ctr_xor_sve2aes(sz_aes256_key_t const *key
                                                       sz_u64_t byte_offset, sz_cptr_t text, sz_size_t length,
                                                       sz_ptr_t target, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    sz_assert_no_overlap_(target, length, text, length);
+
+    // Bytes past this nonce's last block continue under the next one, in a call of their own
+    sz_u8_t carried_nonce[12];
+    sz_size_t const reach = sz_aes256_ctr_carry_(nonce, byte_offset, length, carried_nonce);
+    if (reach != length)
+        sz_unused_(sz_aes256_ctr_xor_sve2aes(key, nonce, byte_offset + reach, text + reach, length - reach,
+                                             target + reach, stream));
+    nonce = carried_nonce, length = reach;
+
     sz_u8_t const *input_bytes = (sz_u8_t const *)text;
     sz_u8_t *output_bytes = (sz_u8_t *)target;
     svbool_t const all_b8x = svptrue_b8();
@@ -202,7 +212,6 @@ STRINGZILLA_API sz_status_t sz_aes256_ctr_xor_sve2aes(sz_aes256_key_t const *key
     sz_size_t within_block = (sz_size_t)(byte_offset % STRINGZILLA_AES_BLOCK_LENGTH);
     sz_size_t produced = 0;
     svuint8_t counter_u8x;
-    sz_assert_no_overlap_(target, length, text, length);
 
     if (length == 0) return sz_success_k;
     counter_u8x = sz_aes256_counter_advance_sve2aes_(sz_aes256_counter_broadcast_sve2aes_(nonce, block_index),
@@ -527,7 +536,6 @@ STRINGZILLA_INLINE void sz_aes256_gcm_associate_sve2aes_(sz_aes256_gcm_state_t *
     sz_size_t pass_blocks = group_blocks;
     svuint8_t accumulator_u8x;
     sz_size_t consumed = 0, partial_position;
-    sz_assert_(state->text_length == 0 && "Associated data must precede the message");
 
     if (length == 0) return;
     accumulator_u8x = sz_ghash_load_sve2aes_(state->accumulator);
@@ -769,6 +777,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_associate_sve2aes(sz_aes256_
                                                                       sz_cptr_t text, sz_size_t length,
                                                                       sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (encryptor->state.text_length != 0) return sz_unexpected_dimensions_k;
     sz_aes256_gcm_associate_sve2aes_(&encryptor->state, text, length);
     return sz_success_k;
 }
@@ -777,14 +786,17 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_update_sve2aes(sz_aes256_gcm
                                                                    sz_size_t length, sz_ptr_t target,
                                                                    sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (!sz_aes256_gcm_fits_(encryptor->state.text_length, length)) return sz_overflow_risk_k;
     sz_aes256_gcm_transform_sve2aes_(&encryptor->state, text, length, target, sz_aes256_gcm_encrypting_k);
     return sz_success_k;
 }
 
-STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_sve2aes(sz_aes256_gcm_encryptor_t const *encryptor,
+STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_sve2aes(sz_aes256_gcm_encryptor_t *encryptor,
                                                                    sz_u8_t tag[sz_at_least_(16)], sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (!sz_aes256_gcm_fits_(encryptor->state.text_length, 0)) return sz_overflow_risk_k;
     sz_aes256_gcm_digest_sve2aes_(&encryptor->state, tag);
+    sz_aes256_gcm_end_(&encryptor->state);
     return sz_success_k;
 }
 
@@ -801,6 +813,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_decryptor_associate_sve2aes(sz_aes256_
                                                                       sz_cptr_t text, sz_size_t length,
                                                                       sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (decryptor->state.text_length != 0) return sz_unexpected_dimensions_k;
     sz_aes256_gcm_associate_sve2aes_(&decryptor->state, text, length);
     return sz_success_k;
 }
@@ -809,6 +822,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_decryptor_update_unverified_sve2aes(sz
                                                                               sz_cptr_t text, sz_size_t length,
                                                                               sz_ptr_t target, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (!sz_aes256_gcm_fits_(decryptor->state.text_length, length)) return sz_overflow_risk_k;
     sz_aes256_gcm_transform_sve2aes_(&decryptor->state, text, length, target, sz_aes256_gcm_decrypting_k);
     return sz_success_k;
 }
@@ -842,6 +856,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encrypt_sve2aes(sz_aes256_gcm_key_t co
                                                           sz_ptr_t target, sz_u8_t tag[sz_at_least_(16)],
                                                           sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (!sz_aes256_gcm_fits_(0, length)) return sz_overflow_risk_k;
     sz_aes256_gcm_encryptor_t encryptor;
     sz_aes256_gcm_begin_sve2aes_(&encryptor.state, key, nonce);
     if (associated_length) sz_aes256_gcm_associate_sve2aes_(&encryptor.state, associated, associated_length);
@@ -857,6 +872,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_decrypt_sve2aes(sz_aes256_gcm_key_t co
                                                           sz_ptr_t target, sz_u8_t const tag[sz_at_least_(16)],
                                                           sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (!sz_aes256_gcm_fits_(0, length)) return sz_overflow_risk_k;
     sz_aes256_gcm_decryptor_t decryptor;
     sz_status_t verdict;
     sz_aes256_gcm_begin_sve2aes_(&decryptor.state, key, nonce);

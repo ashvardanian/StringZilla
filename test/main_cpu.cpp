@@ -84,7 +84,7 @@ void test_find_kernel_unit() {
     sz_status_t const missing = STRINGZILLA_HEADER_ONLY ? sz_missing_library_k : sz_missing_kernel_k;
     sz_kernel_punned_t const poison = reinterpret_cast<sz_kernel_punned_t>(&test_find_kernel_unit);
     sz_capability_t enabled = 0;
-    sz_capabilities_enabled_cpu(&enabled);
+    sz_unused_(sz_capabilities_enabled_cpu(&enabled));
     for (int kind = sz_kernel_unknown_k; kind <= sz_kernel_subdocuments_find_k; ++kind) {
         sz_kernel_kind_t const kernel_kind = static_cast<sz_kernel_kind_t>(kind);
         sz_kernel_punned_t expected_kernel = poison;

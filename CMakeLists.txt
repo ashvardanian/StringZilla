@@ -877,4 +877,13 @@ foreach (suite_ bench test)
     endif ()
 endforeach ()
 
+# Benchmarks time kernels that cannot fail inside their loops, so they drop the statuses instead of branching on them.
+# Set per source, as those options follow the warning flags the targets link and so are not overridden by them.
+set_property(
+    SOURCE ${stringzilla_cpu_bench_sources_} bench/main.cpp bench/cross_cuda.cu bench/cross_rocm.hip
+           bench/cross_metal.cpp
+    APPEND
+    PROPERTY COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/wd4834,-Wno-unused-value;-Wno-unused-result>"
+)
+
 include(cmake/stringzilla_install.cmake)

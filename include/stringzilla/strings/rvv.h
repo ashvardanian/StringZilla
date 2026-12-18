@@ -14,8 +14,8 @@
 #if STRINGZILLA_ARCH_RISCV64_
 #if STRINGZILLA_ARCH_RISCV64_RVV_
 
-#include "stringzilla/find/rvv.h"  // `sz_find_byteset_rvv_`
-#include "stringzilla/utf8_norm.h" // `sz_utf8_norm_rvv`, `sz_utf8_find_denormalized_rvv`
+#include "stringzilla/find/rvv.h"      // `sz_find_byteset_rvv_`
+#include "stringzilla/utf8_norm/rvv.h" // `sz_utf8_norm_rvv`, `sz_utf8_find_denormalized_rvv`
 #include "stringzilla/strings/serial.h"
 
 #if defined(__cplusplus)

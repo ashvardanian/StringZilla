@@ -42,9 +42,10 @@ extern "C" {
 /**
  *  @brief Gathers <tt>strings[order[i]]</tt>, or the first @p count strings without @p order, into a tape.
  *
- *  Reads any layout, so it turns accessor-backed strings, slices and permutations into a tape that
- *  GPU kernels and Apache Arrow read directly. The payload and the offsets are two blocks, exactly
- *  as large as they must be, with 32-bit offsets while the payload fits in 4 GiB and 64-bit beyond.
+ *  Reads any layout on the CPU, so it turns accessor-backed strings, slices and permutations into a
+ *  tape that GPU kernels and Apache Arrow read directly, while GPUs gather tapes alone. The payload
+ *  and the offsets are two blocks, exactly as large as they must be, with 32-bit offsets while the
+ *  payload fits in 4 GiB and 64-bit beyond.
  *
  *  Every collection verb is atomic: it succeeds and leaves @p tape holding the whole result, or it
  *  fails and leaves @p tape, its blocks and their bytes as they were. Blocks of exactly the sizes
@@ -61,6 +62,11 @@ extern "C" {
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @note A GPU call reads the payload size back before allocating, synchronizing @p stream once.
+ *
+ *  @par Statuses:
+ *  - @c sz_missing_kernel_k No capability in @p capabilities has it.
+ *  - @c sz_device_memory_mismatch_k On a GPU, an accessor, or strings, an order or blocks the
+ *    device cannot address.
  */
 STRINGZILLA_API sz_status_t sz_strings_to_tape_best(sz_strings_view_t const *strings, sz_size_t const *order,
                                                     sz_size_t count, sz_allocator_t *allocator, sz_strings_span_t *tape,
@@ -179,6 +185,8 @@ STRINGZILLA_API sz_status_t sz_strings_to_tape_metal(sz_strings_view_t const *st
  *
  *  @par Statuses:
  *  - @c sz_missing_kernel_k No capability in @p capabilities has it.
+ *  - @c sz_device_memory_mismatch_k On a GPU, an accessor, or strings, an order or rows in memory
+ *    the device cannot address.
  */
 STRINGZILLA_API sz_status_t sz_strings_to_rows_best(sz_strings_view_t const *strings, sz_size_t const *order,
                                                     sz_size_t count, sz_strings_rows_t const *rows, sz_size_t *longest,
@@ -300,6 +308,11 @@ STRINGZILLA_API sz_status_t sz_strings_to_rows_metal(sz_strings_view_t const *st
  *  @param[in,out] tape A zeroed span, one an earlier call produced, or the one @p strings views.
  *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
+ *
+ *  @par Statuses:
+ *  - @c sz_missing_kernel_k No capability in @p capabilities has it.
+ *  - @c sz_device_memory_mismatch_k On a GPU, an accessor, or strings, an order or blocks the
+ *    device cannot address.
  */
 STRINGZILLA_API sz_status_t sz_strings_escape_best(sz_strings_view_t const *strings, sz_size_t const *order,
                                                    sz_size_t count, sz_escape_kind_t kind, sz_allocator_t *allocator,
@@ -428,6 +441,9 @@ STRINGZILLA_API sz_status_t sz_strings_escape_metal(sz_strings_view_t const *str
  *
  *  @par Statuses:
  *  - @c sz_invalid_utf8_k A malformed sequence.
+ *  - @c sz_missing_kernel_k No capability in @p capabilities has it.
+ *  - @c sz_device_memory_mismatch_k On a GPU, an accessor, or strings, an order or blocks the
+ *    device cannot address.
  */
 STRINGZILLA_API sz_status_t sz_strings_unescape_best(sz_strings_view_t const *strings, sz_size_t const *order,
                                                      sz_size_t count, sz_escape_kind_t kind, sz_allocator_t *allocator,
@@ -592,6 +608,11 @@ STRINGZILLA_API sz_status_t sz_strings_unescape_metal(sz_strings_view_t const *s
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @see Lookup table: https://en.wikipedia.org/wiki/Lookup_table
+ *
+ *  @par Statuses:
+ *  - @c sz_missing_kernel_k No capability in @p capabilities has it.
+ *  - @c sz_device_memory_mismatch_k On a GPU, an accessor, or strings, an order or blocks the
+ *    device cannot address.
  */
 STRINGZILLA_API sz_status_t sz_strings_lookup_best(sz_strings_view_t const *strings, sz_size_t const *order,
                                                    sz_size_t count, char const lut[sz_at_least_(256)],
@@ -735,6 +756,11 @@ STRINGZILLA_API sz_status_t sz_strings_lookup_metal(sz_strings_view_t const *str
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @see UAX #15 Unicode Normalization Forms: https://www.unicode.org/reports/tr15/
+ *
+ *  @par Statuses:
+ *  - @c sz_missing_kernel_k No capability in @p capabilities has it.
+ *  - @c sz_device_memory_mismatch_k On a GPU, an accessor, or strings, an order or blocks the
+ *    device cannot address.
  */
 STRINGZILLA_API sz_status_t sz_strings_normalize_best(sz_strings_view_t const *strings, sz_size_t const *order,
                                                       sz_size_t count, sz_normal_form_t form, sz_allocator_t *allocator,
@@ -866,6 +892,9 @@ STRINGZILLA_API sz_status_t sz_strings_normalize_metal(sz_strings_view_t const *
  *  @param[in,out] tape A zeroed span, or one an earlier call produced.
  *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu reports.
  *  @param[in] stream Null, as only CPUs split.
+ *
+ *  @par Statuses:
+ *  - @c sz_missing_kernel_k No capability in @p capabilities has it.
  */
 STRINGZILLA_API sz_status_t sz_strings_split_best(sz_cptr_t text, sz_size_t length, sz_byteset_t const *delimiters,
                                                   sz_split_kind_t kind, sz_allocator_t *allocator,
@@ -908,6 +937,9 @@ STRINGZILLA_API sz_status_t sz_strings_split_neon(sz_cptr_t text, sz_size_t leng
  *  @param[in] stream Null, as only CPUs split.
  *
  *  @see Python's <tt>str.splitlines</tt>: https://docs.python.org/3/library/stdtypes.html
+ *
+ *  @par Statuses:
+ *  - @c sz_missing_kernel_k No capability in @p capabilities has it.
  */
 STRINGZILLA_API sz_status_t sz_strings_split_lines_best(sz_cptr_t text, sz_size_t length, sz_allocator_t *allocator,
                                                         sz_strings_span_t *tape, sz_capability_t capabilities,
@@ -951,6 +983,7 @@ STRINGZILLA_API sz_status_t sz_strings_split_lines_neon(sz_cptr_t text, sz_size_
  *
  *  @par Statuses:
  *  - @c sz_bad_alloc_k Measuring overflows the length.
+ *  - @c sz_missing_kernel_k No capability in @p capabilities has it.
  */
 STRINGZILLA_API sz_status_t sz_strings_join_best(sz_strings_view_t const *columns, sz_size_t columns_count,
                                                  sz_size_t rows, sz_string_view_t const *frames,

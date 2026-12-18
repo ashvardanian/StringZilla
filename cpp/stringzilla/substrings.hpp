@@ -51,10 +51,9 @@ class substrings_engine_t {
      *      @ref STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO to fill a fixed byte budget.
      *  @param[in] matches_budget Matches one device round may emit, zero asking for a default.
      *  @param[in] haystacks_budget Haystacks one device round may carry, zero asking for a default.
-     *  @param[in] allocator Source of the engine's blocks, kept until it is destroyed, or null for
+     *  @param[in] allocator Source of the engine's block, kept until it is destroyed, or null for
      *      the unified allocator of @p capabilities.
-     *  @param[in] capabilities Capabilities to pick from; zero compiles for the serial kernels,
-     *      which header-only builds also have.
+     *  @param[in] capabilities Capabilities to pick from.
      *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
      */
     static expected<substrings_engine_t> make(strings_view_t needles, sz_case_sensitivity_t case_sensitivity,
@@ -121,8 +120,8 @@ class substrings_engine_t {
      *  @param[in] stream Null on the CPU, or the stream of the engine's device.
      *
      *  @par Statuses:
-     *  - @c unexpected_dimensions_k A short @p workspace, or a @p counts span shorter than
-     *    the whole strided column.
+     *  - @c unexpected_dimensions_k A short @p workspace, a @p counts span shorter than the whole
+     *    strided column, or a stride that is zero or not a whole number of entries.
      */
     status_t counts(strings_view_t haystacks, std::span<std::size_t> counts, std::size_t counts_stride,
                     std::size_t &overflow, std::span<byte_t> workspace, sz_stream_t stream = nullptr) const noexcept {
@@ -167,8 +166,9 @@ class substrings_engine_t {
      *  @param[in] stream Null on the CPU, or the stream of the engine's device.
      *
      *  @par Statuses:
-     *  - @c unexpected_dimensions_k A short @p workspace, or @p offsets holding no more
-     *    boundaries than haystacks.
+     *  - @c unexpected_dimensions_k A short @p workspace, @p offsets holding no more boundaries
+     *    than haystacks, or @p replacements lacking one entry per needle.
+     *  - @c unknown_k The engine keeps overlapping matches, which leave no cover to rewrite.
      */
     status_t replace(strings_view_t haystacks, strings_view_t replacements, std::span<char> target,
                      std::span<std::size_t> offsets, std::size_t &overflow, std::span<byte_t> workspace,
@@ -193,8 +193,9 @@ class substrings_engine_t {
      *  @param[in] stream Null on the CPU, or the stream of the engine's device.
      *
      *  @par Statuses:
-     *  - @c unexpected_dimensions_k A non-empty @p document_lengths, @p needle_weights or @p scores
-     *    shorter than its axis, or a short @p workspace.
+     *  - @c unexpected_dimensions_k A short @p workspace, a non-empty @p document_lengths,
+     *    @p needle_weights or @p scores shorter than its axis, or a length normalization without a
+     *    positive average length.
      */
     status_t bm25_scores(strings_view_t haystacks, std::span<float const> document_lengths,
                          sz_substrings_bm25_t const &parameters, std::span<float const> needle_weights,

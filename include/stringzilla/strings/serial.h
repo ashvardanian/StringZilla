@@ -886,7 +886,7 @@ STRINGZILLA_INLINE sz_status_t sz_strings_unescape_with_(sz_strings_view_t const
 STRINGZILLA_INLINE sz_size_t sz_strings_normalize_one_(sz_cptr_t source, sz_size_t length, sz_normal_form_t form,
                                                        sz_ptr_t target, sz_kernel_utf8_norm_t normalize) {
     sz_size_t written = 0;
-    if (length) normalize(source, length, form, target, &written, STRINGZILLA_NULL);
+    if (length) sz_unused_(normalize(source, length, form, target, &written, STRINGZILLA_NULL));
     return written;
 }
 

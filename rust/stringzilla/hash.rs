@@ -600,8 +600,7 @@ where
 }
 
 /// Computes a 64-bit AES-based hash value for a given byte slice `text`.
-/// This function is designed to provide a high-quality hash value for use in
-/// hash tables, data structures, and cryptographic applications.
+/// It suits hash tables and other data structures, but is not cryptographic, unlike [`Sha256`].
 /// Unlike the bytesum function, the hash function is order-sensitive.
 ///
 /// # Arguments
@@ -634,8 +633,7 @@ where
 }
 
 /// Computes a 64-bit AES-based hash value for a given byte slice `text`.
-/// This function is designed to provide a high-quality hash value for use in
-/// hash tables, data structures, and cryptographic applications.
+/// It suits hash tables and other data structures, but is not cryptographic, unlike [`Sha256`].
 /// Unlike the bytesum function, the hash function is order-sensitive.
 ///
 /// # Arguments

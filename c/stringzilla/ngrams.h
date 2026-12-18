@@ -82,8 +82,8 @@ extern "C" {
  *
  *  @par Statuses:
  *  - @c sz_missing_kernel_k No capability of the mask has an init.
- *  - @c sz_unexpected_dimensions_k Zero widths, too many, a width of zero, or a query too long; on
- *    a device, a query whose hit words outgrow one warp's shared memory.
+ *  - @c sz_unexpected_dimensions_k Zero widths, too many, a width of zero or past 32 bits, or a
+ *    query too long; on a device, a query whose hit words outgrow one warp's shared memory.
  *  - @c sz_device_memory_mismatch_k On a device, memory or a @p stream it cannot use.
  */
 STRINGZILLA_API sz_status_t sz_ngrams_engine_init(sz_ngrams_engine_t *engine, sz_strings_view_t const *queries,
@@ -167,7 +167,8 @@ STRINGZILLA_API sz_status_t sz_ngrams_overlaps(sz_ngrams_engine_t *engine, sz_st
  *  @note On a device, never joins.
  *
  *  @par Statuses:
- *  - @c sz_unexpected_dimensions_k No slots, too many, or a stride under them.
+ *  - @c sz_unexpected_dimensions_k No slots, too many, or a stride under them; on a device, more
+ *    slots than one warp's shared memory ranks.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k On a device, an output, a tape or a stream the device of

@@ -585,7 +585,9 @@ static PyObject *Aes256GcmEncryptor_associate(PyObject *self_obj, PyObject *cons
     sz_status_t const status = sz_aes256_gcm_encryptor_associate_best(&self->encryptor, text.start, text.length,
                                                                       capabilities, NULL);
     if (status != sz_success_k) {
-        sz_py_raise_status(status, "associate()");
+        if (status == sz_unexpected_dimensions_k)
+            PyErr_SetString(PyExc_ValueError, "associate() must precede the first encrypt() and digest()");
+        else sz_py_raise_status(status, "associate()");
         return NULL;
     }
     Py_INCREF(self_obj);
@@ -609,7 +611,9 @@ static PyObject *Aes256GcmEncryptor_encrypt(PyObject *self_obj, PyObject *const 
         &self->encryptor, text.start, text.length, (sz_ptr_t)PyBytes_AsString(output_obj), capabilities, NULL);
     if (status != sz_success_k) {
         Py_DECREF(output_obj);
-        sz_py_raise_status(status, "encrypt()");
+        if (status == sz_overflow_risk_k)
+            PyErr_SetString(PyExc_OverflowError, "encrypt() passed 2**36 - 32 bytes, or digest() ended the message");
+        else sz_py_raise_status(status, "encrypt()");
         return NULL;
     }
     return output_obj;
@@ -624,7 +628,8 @@ static PyObject *Aes256GcmEncryptor_digest(PyObject *self_obj, PyObject *const *
     sz_u8_t tag[STRINGZILLA_AES256_TAG_LENGTH];
     sz_status_t const status = sz_aes256_gcm_encryptor_digest_best(&self->encryptor, tag, capabilities, NULL);
     if (status != sz_success_k) {
-        sz_py_raise_status(status, "digest()");
+        if (status == sz_overflow_risk_k) PyErr_SetString(PyExc_OverflowError, "digest() already ended the message");
+        else sz_py_raise_status(status, "digest()");
         return NULL;
     }
     return PyBytes_FromStringAndSize((char const *)tag, STRINGZILLA_AES256_TAG_LENGTH);
@@ -685,7 +690,9 @@ static PyObject *Aes256GcmDecryptor_associate(PyObject *self_obj, PyObject *cons
     sz_status_t const status = sz_aes256_gcm_decryptor_associate_best(&self->decryptor, text.start, text.length,
                                                                       capabilities, NULL);
     if (status != sz_success_k) {
-        sz_py_raise_status(status, "associate()");
+        if (status == sz_unexpected_dimensions_k)
+            PyErr_SetString(PyExc_ValueError, "associate() must precede the first decrypt_unverified()");
+        else sz_py_raise_status(status, "associate()");
         return NULL;
     }
     Py_INCREF(self_obj);
@@ -776,6 +783,7 @@ static char const doc_Aes256CtrKey_xor[] =                                      
     "Args:\n"                                                                                             //
     "  text (str | bytes): The bytes to transform.\n"                                                     //
     "  nonce (str | bytes): Exactly 12 nonce bytes, never repeated under one secret.\n"                   //
+    "    Every 2**36 bytes of a stream use up one more nonce, counting up from this one.\n"               //
     "  offset (int, optional): Absolute byte position of `text` in the stream. Defaults to 0.\n"          //
     "  capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.\n" //
     "Returns:\n"                                                                                          //
@@ -825,6 +833,7 @@ static char const doc_Aes256GcmKey_encrypt[] =                                  
     "  tuple: The ciphertext, as long as `text`, and the 16-byte tag.\n"                                  //
     "Raises:\n"                                                                                           //
     "  ValueError: If the nonce is not exactly 12 bytes long.\n"                                          //
+    "  OverflowError: If the message passes 2**36 - 32 bytes.\n"                                          //
     "\n"                                                                                                  //
     "Example:\n"                                                                                          //
     "  >>> ciphertext, tag = sz.Aes256GcmKey(bytes(32)).encrypt(b'hi', bytes(12), b'header')\n"           //
@@ -846,6 +855,7 @@ static char const doc_Aes256GcmKey_decrypt[] =                                  
     "  bytes: The plaintext, as long as `text`.\n"                                                        //
     "Raises:\n"                                                                                           //
     "  AuthenticationError: If the tag does not match, in which case nothing is returned.\n"              //
+    "  OverflowError: If the message passes 2**36 - 32 bytes.\n"                                          //
     "\n"                                                                                                  //
     "Example:\n"                                                                                          //
     "  >>> key, nonce = sz.Aes256GcmKey(bytes(32)), bytes(12)\n"                                          //
@@ -885,6 +895,8 @@ static char const doc_Aes256GcmEncryptor_associate[] =                          
     "  capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.\n" //
     "Returns:\n"                                                                                          //
     "  Aes256GcmEncryptor: The same object, enabling `sealed.associate(a).associate(b)`.\n"               //
+    "Raises:\n"                                                                                           //
+    "  ValueError: If a message chunk or the tag came first.\n"                                           //
     "Example:\n"                                                                                          //
     "  >>> key, nonce = sz.Aes256GcmKey(bytes(32)), bytes(12)\n"                                          //
     "  >>> sealed = sz.Aes256GcmEncryptor(key, nonce).associate(b'head')\n"                               //
@@ -902,24 +914,29 @@ static char const doc_Aes256GcmEncryptor_encrypt[] =                            
     "  capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.\n" //
     "Returns:\n"                                                                                          //
     "  bytes: The ciphertext chunk, as long as `data`.\n"                                                 //
+    "Raises:\n"                                                                                           //
+    "  OverflowError: If the message passes 2**36 - 32 bytes, or `digest` ended it.\n"                    //
     "Example:\n"                                                                                          //
     "  >>> sealed = sz.Aes256GcmEncryptor(sz.Aes256GcmKey(bytes(32)), bytes(12))\n"                       //
     "  >>> len(sealed.encrypt(b'chunk'))\n"                                                               //
     "  5";
 
-static char const doc_Aes256GcmEncryptor_digest[] =                                          //
-    "digest(*, capabilities=None) -> bytes\n"                                                //
-    "\n"                                                                                     //
-    "Return the 16-byte tag over everything absorbed so far, leaving the seal appendable.\n" //
-    "\n"                                                                                     //
-    "Returns:\n"                                                                             //
-    "  bytes: The 16-byte authentication tag.\n"                                             //
-    "Example:\n"                                                                             //
-    "  >>> key, nonce = sz.Aes256GcmKey(bytes(32)), bytes(12)\n"                             //
-    "  >>> sealed = sz.Aes256GcmEncryptor(key, nonce)\n"                                     //
-    "  >>> _ = sealed.encrypt(b'hello')\n"                                                   //
-    "  >>> ciphertext, tag = key.encrypt(b'hello', nonce)\n"                                 //
-    "  >>> sealed.digest() == tag\n"                                                         //
+static char const doc_Aes256GcmEncryptor_digest[] =                                                    //
+    "digest(*, capabilities=None) -> bytes\n"                                                          //
+    "\n"                                                                                               //
+    "End the message and return its 16-byte tag, after which the seal takes no more calls. The tags\n" //
+    "of a message and of its continuation would together reveal how to forge others.\n"                //
+    "\n"                                                                                               //
+    "Returns:\n"                                                                                       //
+    "  bytes: The 16-byte authentication tag.\n"                                                       //
+    "Raises:\n"                                                                                        //
+    "  OverflowError: If an earlier call has already ended the message.\n"                             //
+    "Example:\n"                                                                                       //
+    "  >>> key, nonce = sz.Aes256GcmKey(bytes(32)), bytes(12)\n"                                       //
+    "  >>> sealed = sz.Aes256GcmEncryptor(key, nonce)\n"                                               //
+    "  >>> _ = sealed.encrypt(b'hello')\n"                                                             //
+    "  >>> ciphertext, tag = key.encrypt(b'hello', nonce)\n"                                           //
+    "  >>> sealed.digest() == tag\n"                                                                   //
     "  True";
 
 static char const doc_Aes256GcmDecryptor[] =                                                     //
@@ -952,6 +969,8 @@ static char const doc_Aes256GcmDecryptor_associate[] =                          
     "  capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.\n" //
     "Returns:\n"                                                                                          //
     "  Aes256GcmDecryptor: The same object, enabling `opened.associate(a).associate(b)`.\n"               //
+    "Raises:\n"                                                                                           //
+    "  ValueError: If a message chunk came first.\n"                                                      //
     "Example:\n"                                                                                          //
     "  >>> key, nonce = sz.Aes256GcmKey(bytes(32)), bytes(12)\n"                                          //
     "  >>> ciphertext, tag = key.encrypt(b'body', nonce, b'head')\n"                                      //
@@ -971,6 +990,8 @@ static char const doc_Aes256GcmDecryptor_decrypt_unverified[] =                 
     "  capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.\n" //
     "Returns:\n"                                                                                          //
     "  bytes: The unverified plaintext chunk, as long as `data`.\n"                                       //
+    "Raises:\n"                                                                                           //
+    "  OverflowError: If the message passes 2**36 - 32 bytes.\n"                                          //
     "Example:\n"                                                                                          //
     "  >>> key, nonce = sz.Aes256GcmKey(bytes(32)), bytes(12)\n"                                          //
     "  >>> ciphertext, tag = key.encrypt(b'hello', nonce)\n"                                              //

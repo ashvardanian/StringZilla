@@ -206,8 +206,8 @@ constexpr std::size_t clamped_offset_(offset_type_ offset, std::size_t length) n
 }
 
 /**
- *  @brief A string slice (view/span) class implementing a superset of C++23 functionality
- *      with much faster SIMD-accelerated substring search and approximate matching.
+ *  @brief A string slice (view/span) class implementing a superset of C++23 functionality, whose
+ *      kernel-backed operations are free functions.
  *
  *  Construction, element access, slicing and comparisons are @c constexpr, serving @c _sv
  *  literals and kernels built with nvcc's @c --expt-relaxed-constexpr.
@@ -676,22 +676,15 @@ class string_slice {
  *
  *  Some APIs are different from @c string_slice:
  *
- *  - @c lstrip, @c rstrip, @c strip modify the string in-place, instead of returning a new view.
  *  - @c sat, @c sub, and element access have non-const overloads returning mutable references.
  *
  *  Functions defined for @c string, but not present in @c string_slice:
  *
  *  - @c replace, @c insert, @c erase, @c append, @c push_back, @c pop_back, @c resize,
- *  - @c insert_at, @c replace_slice and @c erase_slice twins over signed offsets,
- *  - @c replace_all and @c erase_all similar to Boost,
- *  - @c translate for character mapping,
- *  - @c fill_random for fast random string generation.
+ *  - @c insert_at, @c replace_slice and @c erase_slice twins over signed offsets.
  *
- *  Functions defined for @c string_slice, but not present in @c string:
- *
- *  - @c partition, @c rpartition, @c split, @c rsplit, @c find_all and @c rfind_all, left out to
- *    enforce lifetimes over long operations,
- *  - @c remove_prefix and @c remove_suffix.
+ *  Searching, splitting, stripping, replacing every match and random fills are free functions, like
+ *  @c sz::find_all, @c sz::split, @c sz::strip, @c sz::replace_all and @c sz::fill_random.
  *
  *  @section sz_cpp_errors Errors
  *

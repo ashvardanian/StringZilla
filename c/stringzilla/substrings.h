@@ -28,7 +28,10 @@
  *  Each verb runs the kernel of the capability its engine was compiled for, on the host or enqueued
  *  on a stream of that engine's device, in a workspace the caller owns. No verb writes the engine,
  *  so any number of host threads or device streams may run rounds of one engine at once, each with
- *  its own workspace. The engine and its types live in <tt>substrings/serial.h</tt>.
+ *  its own workspace. The engine and its types live in @c types.h, its step in
+ *  @c substrings/serial.h. CPUs walk one haystack's bytes at a time, byte-exact ones several slices
+ *  of it at once; GPUs walk chunks of the haystacks, one per thread, each primed by as many bytes
+ *  before it as the longest match spans, and thin a leftmost cover after the walk.
  *
  *  The engine is a plain struct of flat arrays over one owned block, so a caller driving its own
  *  loops binds @ref sz_substrings_step and walks it directly, and a device backend passes it to a
@@ -134,7 +137,8 @@ STRINGZILLA_API sz_status_t sz_substrings_workspace(sz_substrings_engine_t const
  *  @param[in] stream As @ref sz_substrings_counts takes it.
  *
  *  @par Statuses:
- *  - @c sz_unexpected_dimensions_k A null, misaligned or short @p workspace.
+ *  - @c sz_unexpected_dimensions_k A null, misaligned or short @p workspace, or on a device, more
+ *    haystacks than its budget.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k A device got an argument or a @p stream that it has no
@@ -258,7 +262,7 @@ STRINGZILLA_API sz_status_t sz_substrings_replace(sz_substrings_engine_t const *
  *  The vocabulary is the query: @p needle_weights holds each needle's IDF or boost. Term
  *  frequencies are raw overlapping counts, since a leftmost cover would suppress genuine
  *  occurrences of a needle nested in another, so the engine's own policy does not apply here. A CPU
- *  backend sums in ascending needle order and a CUDA backend in fixed-point integers, so each is
+ *  backend sums in ascending needle order and a GPU backend in fixed-point integers, so each is
  *  bit-stable across its own runs, and the two agree.
  *
  *  @param[in] engine A compiled vocabulary.
@@ -281,7 +285,8 @@ STRINGZILLA_API sz_status_t sz_substrings_replace(sz_substrings_engine_t const *
  *  @c average_document_length is not, or @p workspace is null, misaligned or short.
  *
  *  @par Statuses:
- *  - @c sz_unexpected_dimensions_k Invalid arguments, as above.
+ *  - @c sz_unexpected_dimensions_k Invalid arguments, as above, or on a device, more haystacks than
+ *    its budget.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k An argument or a workspace a device cannot address.

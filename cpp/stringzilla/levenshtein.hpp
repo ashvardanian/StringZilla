@@ -41,7 +41,7 @@ class levenshtein_engine_t {
      *  @brief Prepares @p queries for the best capability of @p capabilities.
      *  @param[in] queries The patterns every candidate is scored against.
      *  @param[in] symbol Whether a distance counts bytes or UTF-8 runes.
-     *  @param[in] allocator Source of the engine's blocks, kept until it is destroyed, or null for
+     *  @param[in] allocator Source of the engine's block, kept until it is destroyed, or null for
      *      the unified allocator of @p capabilities.
      *  @param[in] capabilities Capabilities to pick from.
      *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.

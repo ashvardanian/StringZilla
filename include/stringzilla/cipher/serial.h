@@ -307,6 +307,23 @@ STRINGZILLA_INLINE void sz_aes256_counter_block_serial_(sz_u8_t const *nonce, sz
     block[15] = (sz_u8_t)(block_index >> 0);
 }
 
+/**
+ *  @brief Carries the block index past its 32 bits into the nonce, as if one 128-bit counter.
+ *  @param[out] carried_nonce Receives the nonce of the block at @p byte_offset.
+ *  @return How many of the @p length bytes come before the next carry.
+ */
+STRINGZILLA_INLINE sz_size_t sz_aes256_ctr_carry_(sz_u8_t const *nonce, sz_u64_t byte_offset, sz_size_t length,
+                                                  sz_u8_t *carried_nonce) {
+    sz_u64_t const capacity = (sz_u64_t)1 << 36;
+    sz_u64_t const reach = capacity - byte_offset % capacity;
+    sz_u64_t carry = byte_offset / capacity;
+    for (sz_size_t byte_index = 12; byte_index-- != 0; carry >>= 8) {
+        carry += nonce[byte_index];
+        carried_nonce[byte_index] = (sz_u8_t)carry;
+    }
+    return length < reach ? length : (sz_size_t)reach;
+}
+
 #pragma endregion Counter Mode
 
 #pragma region Galois Hashing
@@ -399,6 +416,17 @@ STRINGZILLA_INLINE void sz_ghash_absorb_serial_(sz_u8_t *accumulator, sz_u8_t co
 #pragma endregion Galois Hashing
 
 #pragma region Streaming Interface
+
+/** Whether @p length bytes after the @p text_length already transformed stay within the 2³⁶ − 32
+ *  one nonce seals, as the tag's mask takes counter 1 and the message counts from 2. */
+STRINGZILLA_CONSTEXPR sz_bool_t sz_aes256_gcm_fits_(sz_u64_t text_length, sz_size_t length) {
+    sz_u64_t const capacity = ((sz_u64_t)1 << 36) - 32;
+    return (sz_bool_t)(text_length <= capacity && length <= capacity - text_length);
+}
+
+/** Ends a message by spending the length it had left, so that @c sz_aes256_gcm_fits_ admits neither
+ *  another chunk nor another tag. */
+STRINGZILLA_INLINE void sz_aes256_gcm_end_(sz_aes256_gcm_state_t *state) { state->text_length = ~(sz_u64_t)0; }
 
 /**
  *  @brief Compares two authentication tags in time that does not depend on their contents.
@@ -493,7 +521,6 @@ STRINGZILLA_INLINE void sz_aes256_gcm_associate_serial_(sz_aes256_gcm_state_t *s
                                                         sz_size_t length) {
     sz_u8_t const *input_bytes = (sz_u8_t const *)text;
     sz_size_t consumed = 0;
-    sz_assert_(state->text_length == 0 && "Associated data must precede the message");
 
     // Associated data is hashed but never encrypted, so a partial block is completed in place.
     while (consumed != length) {
@@ -609,6 +636,16 @@ STRINGZILLA_API sz_status_t sz_aes256_ctr_xor_serial(sz_aes256_key_t const *key,
                                                      sz_u64_t byte_offset, sz_cptr_t text, sz_size_t length,
                                                      sz_ptr_t target, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    sz_assert_no_overlap_(target, length, text, length);
+
+    // Bytes past this nonce's last block continue under the next one, in a call of their own
+    sz_u8_t carried_nonce[12];
+    sz_size_t const reach = sz_aes256_ctr_carry_(nonce, byte_offset, length, carried_nonce);
+    if (reach != length)
+        sz_unused_(sz_aes256_ctr_xor_serial(key, nonce, byte_offset + reach, text + reach, length - reach,
+                                            target + reach, stream));
+    nonce = carried_nonce, length = reach;
+
     sz_u8_t const *input_bytes = (sz_u8_t const *)text;
     sz_u8_t *output_bytes = (sz_u8_t *)target;
     sz_u8_t counter[16], keystream[16];
@@ -617,7 +654,6 @@ STRINGZILLA_API sz_status_t sz_aes256_ctr_xor_serial(sz_aes256_key_t const *key,
     // The first block may start part way in, so its leading bytes are generated and discarded.
     sz_u32_t block_index = (sz_u32_t)(byte_offset / STRINGZILLA_AES_BLOCK_LENGTH);
     sz_size_t within_block = (sz_size_t)(byte_offset % STRINGZILLA_AES_BLOCK_LENGTH);
-    sz_assert_no_overlap_(target, length, text, length);
 
     while (produced != length) {
         sz_aes256_counter_block_serial_(nonce, block_index, counter);
@@ -663,6 +699,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_associate_serial(sz_aes256_g
                                                                      sz_cptr_t text, sz_size_t length,
                                                                      sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (encryptor->state.text_length != 0) return sz_unexpected_dimensions_k;
     sz_aes256_gcm_associate_serial_(&encryptor->state, text, length);
     return sz_success_k;
 }
@@ -671,14 +708,17 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_update_serial(sz_aes256_gcm_
                                                                   sz_size_t length, sz_ptr_t target,
                                                                   sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (!sz_aes256_gcm_fits_(encryptor->state.text_length, length)) return sz_overflow_risk_k;
     sz_aes256_gcm_transform_serial_(&encryptor->state, text, length, target, sz_aes256_gcm_encrypting_k);
     return sz_success_k;
 }
 
-STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_serial(sz_aes256_gcm_encryptor_t const *encryptor,
+STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_serial(sz_aes256_gcm_encryptor_t *encryptor,
                                                                   sz_u8_t tag[sz_at_least_(16)], sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (!sz_aes256_gcm_fits_(encryptor->state.text_length, 0)) return sz_overflow_risk_k;
     sz_aes256_gcm_digest_serial_(&encryptor->state, tag);
+    sz_aes256_gcm_end_(&encryptor->state);
     return sz_success_k;
 }
 
@@ -695,6 +735,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_decryptor_associate_serial(sz_aes256_g
                                                                      sz_cptr_t text, sz_size_t length,
                                                                      sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (decryptor->state.text_length != 0) return sz_unexpected_dimensions_k;
     sz_aes256_gcm_associate_serial_(&decryptor->state, text, length);
     return sz_success_k;
 }
@@ -703,6 +744,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_decryptor_update_unverified_serial(sz_
                                                                              sz_cptr_t text, sz_size_t length,
                                                                              sz_ptr_t target, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (!sz_aes256_gcm_fits_(decryptor->state.text_length, length)) return sz_overflow_risk_k;
     sz_aes256_gcm_transform_serial_(&decryptor->state, text, length, target, sz_aes256_gcm_decrypting_k);
     return sz_success_k;
 }
@@ -720,6 +762,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encrypt_serial(sz_aes256_gcm_key_t con
                                                          sz_ptr_t target, sz_u8_t tag[sz_at_least_(16)],
                                                          sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (!sz_aes256_gcm_fits_(0, length)) return sz_overflow_risk_k;
     sz_aes256_gcm_encryptor_t encryptor;
     sz_aes256_gcm_begin_serial_(&encryptor.state, key, nonce);
     if (associated_length) sz_aes256_gcm_associate_serial_(&encryptor.state, associated, associated_length);
@@ -735,6 +778,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_decrypt_serial(sz_aes256_gcm_key_t con
                                                          sz_ptr_t target, sz_u8_t const tag[sz_at_least_(16)],
                                                          sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    if (!sz_aes256_gcm_fits_(0, length)) return sz_overflow_risk_k;
     sz_aes256_gcm_decryptor_t decryptor;
     sz_status_t verdict;
     sz_aes256_gcm_begin_serial_(&decryptor.state, key, nonce);

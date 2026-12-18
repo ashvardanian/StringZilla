@@ -14,8 +14,8 @@
 #if STRINGZILLA_ARCH_LOONGARCH64_
 #if STRINGZILLA_ARCH_LOONGARCH64_LOONGSONASX_
 
-#include "stringzilla/find/loongsonasx.h" // `sz_find_byteset_loongsonasx_`
-#include "stringzilla/utf8_norm.h"        // `sz_utf8_norm_loongsonasx`, `sz_utf8_find_denormalized_loongsonasx`
+#include "stringzilla/find/loongsonasx.h"      // `sz_find_byteset_loongsonasx_`
+#include "stringzilla/utf8_norm/loongsonasx.h" // `sz_utf8_norm_loongsonasx`, `sz_utf8_find_denormalized_loongsonasx`
 #include "stringzilla/strings/serial.h"
 
 #if defined(__cplusplus)

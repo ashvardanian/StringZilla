@@ -67,8 +67,7 @@ enum class sort_direction_t : bool {
 
 /**
  *  @brief Computes the permutation of an array, that would lead to sorted order. The elements of
- *      the array must be convertible to a @c string_view_t with the given extractor. Unlike the
- *      @c sz_sort_order_best C interface, overwrites the output span.
+ *      the array must be convertible to a @c string_view_t with the given extractor.
  *  @sa sz_sort_order_best
  *
  *  @param[in] container The array of string-like elements to sort.

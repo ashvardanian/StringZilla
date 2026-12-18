@@ -974,12 +974,13 @@ STRINGZILLA_INLINE void sz_levenshtein_engine_fill_(sz_levenshtein_engine_t *eng
             if (engine->symbol == sz_levenshtein_bytes_k) {
                 sz_u8_t *const byte_to_class = (sz_u8_t *)engine->symbol_to_class +
                                                index * sz_levenshtein_byte_classes_k;
-                sz_levenshtein_query_prepare_(text, bytes, engine->capability, plane, byte_to_class, &prepared);
+                sz_unused_(
+                    sz_levenshtein_query_prepare_(text, bytes, engine->capability, plane, byte_to_class, &prepared));
                 continue;
             }
             sz_levenshtein_query_t const row = sz_levenshtein_engine_row_(engine, index);
-            sz_levenshtein_query_prepare_utf8_(text, bytes, engine->capability, plane, (void *)row.page_rows,
-                                               &prepared);
+            sz_unused_(sz_levenshtein_query_prepare_utf8_(text, bytes, engine->capability, plane, (void *)row.page_rows,
+                                                          &prepared));
         }
     }
 }

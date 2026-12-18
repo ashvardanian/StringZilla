@@ -46,8 +46,7 @@ class subdocuments_engine_t {
      *  @param[out] malformed_index The first path breaking the grammar or the subset, on failure.
      *  @param[in] allocator Source of the engine's blocks, kept until it is destroyed, or null for
      *      the unified allocator of @p capabilities.
-     *  @param[in] capabilities Capabilities to pick from; zero compiles for the serial kernels,
-     *      which header-only builds also have.
+     *  @param[in] capabilities Capabilities to pick from.
      *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
      */
     static expected<subdocuments_engine_t> make(strings_view_t paths, sz_subdocuments_format_t format,
@@ -98,7 +97,8 @@ class subdocuments_engine_t {
      *  @param[in] stream Null on the CPU, or the stream of the engine's device.
      *
      *  @par Statuses:
-     *  - @c unexpected_dimensions_k @p counts is shorter than the strided column.
+     *  - @c unexpected_dimensions_k @p counts is shorter than the strided column, or the stride is
+     *    zero or not a whole number of entries.
      */
     status_t counts(strings_view_t documents, std::span<std::size_t> counts, std::size_t counts_stride,
                     std::size_t &malformed_index, sz_stream_t stream = nullptr) noexcept {

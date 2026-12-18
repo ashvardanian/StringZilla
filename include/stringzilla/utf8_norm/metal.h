@@ -34,7 +34,6 @@ typedef struct sz_utf8_norm_arguments_metal_t {
     sz_u64_t length, form, chunks;
 } sz_utf8_norm_arguments_metal_t;
 
-/** Enqueues normalization into caller-owned unified memory and its device length slot. */
 STRINGZILLA_API sz_status_t sz_utf8_norm_metal(sz_cptr_t source, sz_size_t source_length, sz_normal_form_t form,
                                                sz_ptr_t target, sz_size_t *target_length, sz_stream_t stream) {
     if (source_length > (sz_size_t)-1 / sz_utf8_norm_decomp_max_k) return sz_unexpected_dimensions_k;

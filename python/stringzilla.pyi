@@ -85,6 +85,7 @@ class Aes256CtrKey:
         Args:
           text (str | bytes): The bytes to transform.
           nonce (str | bytes): Exactly 12 nonce bytes, never repeated under one secret.
+            Every 2**36 bytes of a stream use up one more nonce, counting up from this one.
           offset (int, optional): Absolute byte position of `text` in the stream. Defaults to 0.
           capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
         Returns:
@@ -145,6 +146,7 @@ class Aes256GcmKey:
           tuple: The ciphertext, as long as `text`, and the 16-byte tag.
         Raises:
           ValueError: If the nonce is not exactly 12 bytes long.
+          OverflowError: If the message passes 2**36 - 32 bytes.
 
         Example:
           >>> ciphertext, tag = sz.Aes256GcmKey(bytes(32)).encrypt(b'hi', bytes(12), b'header')
@@ -174,6 +176,7 @@ class Aes256GcmKey:
           bytes: The plaintext, as long as `text`.
         Raises:
           AuthenticationError: If the tag does not match, in which case nothing is returned.
+          OverflowError: If the message passes 2**36 - 32 bytes.
 
         Example:
           >>> key, nonce = sz.Aes256GcmKey(bytes(32)), bytes(12)
@@ -217,6 +220,8 @@ class Aes256GcmEncryptor:
           capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
         Returns:
           Aes256GcmEncryptor: The same object, enabling `sealed.associate(a).associate(b)`.
+        Raises:
+          ValueError: If a message chunk or the tag came first.
         Example:
           >>> key, nonce = sz.Aes256GcmKey(bytes(32)), bytes(12)
           >>> sealed = sz.Aes256GcmEncryptor(key, nonce).associate(b'head')
@@ -234,6 +239,8 @@ class Aes256GcmEncryptor:
           capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
         Returns:
           bytes: The ciphertext chunk, as long as `data`.
+        Raises:
+          OverflowError: If the message passes 2**36 - 32 bytes, or `digest` ended it.
         Example:
           >>> sealed = sz.Aes256GcmEncryptor(sz.Aes256GcmKey(bytes(32)), bytes(12))
           >>> len(sealed.encrypt(b'chunk'))
@@ -242,10 +249,13 @@ class Aes256GcmEncryptor:
     def digest(self, *, capabilities: Capability | None = None) -> bytes:
         """digest(*, capabilities=None) -> bytes
 
-        Return the 16-byte tag over everything absorbed so far, leaving the seal appendable.
+        End the message and return its 16-byte tag, after which the seal takes no more calls. The tags
+        of a message and of its continuation would together reveal how to forge others.
 
         Returns:
           bytes: The 16-byte authentication tag.
+        Raises:
+          OverflowError: If an earlier call has already ended the message.
         Example:
           >>> key, nonce = sz.Aes256GcmKey(bytes(32)), bytes(12)
           >>> sealed = sz.Aes256GcmEncryptor(key, nonce)
@@ -288,6 +298,8 @@ class Aes256GcmDecryptor:
           capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
         Returns:
           Aes256GcmDecryptor: The same object, enabling `opened.associate(a).associate(b)`.
+        Raises:
+          ValueError: If a message chunk came first.
         Example:
           >>> key, nonce = sz.Aes256GcmKey(bytes(32)), bytes(12)
           >>> ciphertext, tag = key.encrypt(b'body', nonce, b'head')
@@ -307,6 +319,8 @@ class Aes256GcmDecryptor:
           capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled ones.
         Returns:
           bytes: The unverified plaintext chunk, as long as `data`.
+        Raises:
+          OverflowError: If the message passes 2**36 - 32 bytes.
         Example:
           >>> key, nonce = sz.Aes256GcmKey(bytes(32)), bytes(12)
           >>> ciphertext, tag = key.encrypt(b'hello', nonce)
@@ -1186,7 +1200,8 @@ def random(
 ) -> bytes:
     """random(length, *, nonce=0, alphabet=None, capabilities=None) -> bytes
 
-    Generate a new random byte string, optionally remapped to a given alphabet.
+    Generate pseudo-random bytes, the same for the same `nonce`, optionally remapped to an alphabet.
+    They are noise for tests and sampling; take keys and cipher nonces from `secrets.token_bytes`.
     If alphabet is provided, each byte is mapped to alphabet[b % len(alphabet)].
     Capabilities default to the CPU's enabled ones.
 

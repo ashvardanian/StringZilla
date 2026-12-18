@@ -849,7 +849,7 @@ STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_update_best(sz_aes256_gcm_en
     return kernel ? kernel(encryptor, text, length, target, stream) : sz_kernel_miss_(lists);
 }
 
-STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_best(sz_aes256_gcm_encryptor_t const *encryptor,
+STRINGZILLA_API sz_status_t sz_aes256_gcm_encryptor_digest_best(sz_aes256_gcm_encryptor_t *encryptor,
                                                                 sz_u8_t tag[sz_at_least_(16)],
                                                                 sz_capability_t capabilities, sz_stream_t stream) {
     sz_capability_kernels_t const *lists = sz_aes256_gcm_encryptor_digest_capabilities();

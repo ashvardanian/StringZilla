@@ -569,7 +569,7 @@ unsafe extern "C" {
         stream: sz_stream_t,
     ) -> sz_status_t;
     pub(crate) fn sz_aes256_gcm_encryptor_digest_best(
-        encryptor: *const c_void,
+        encryptor: *mut c_void,
         tag: *mut u8,
         capabilities: sz_capability_t,
         stream: sz_stream_t,
@@ -966,8 +966,7 @@ pub trait StringZillableUnary {
     fn sz_bytesum(&self) -> u64;
 
     /// Computes a 64-bit AES-based hash value for a given string.
-    /// This function is designed to provide a high-quality hash value for use in
-    /// hash tables, data structures, and cryptographic applications.
+    /// It suits hash tables and other data structures, but is not cryptographic, unlike [`Sha256`].
     /// Unlike the bytesum function, the hash function is order-sensitive.
     ///
     /// # Examples

@@ -14,8 +14,8 @@
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_NEON_
 
-#include "stringzilla/find/neon.h" // `sz_find_byteset_neon_`
-#include "stringzilla/utf8_norm.h" // `sz_utf8_norm_neon`, `sz_utf8_find_denormalized_neon`
+#include "stringzilla/find/neon.h"      // `sz_find_byteset_neon_`
+#include "stringzilla/utf8_norm/neon.h" // `sz_utf8_norm_neon`, `sz_utf8_find_denormalized_neon`
 #include "stringzilla/strings/serial.h"
 
 #if defined(__cplusplus)

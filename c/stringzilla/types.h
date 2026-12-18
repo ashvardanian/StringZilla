@@ -12,8 +12,8 @@
  *  - @c sz_ptr_t, @c sz_cptr_t - pointer and constant pointer to a C-style string.
  *  - @c sz_bool_t - boolean type, @c sz_true_k and @c sz_false_k constants.
  *  - @c sz_ordering_t - for comparison results, @c sz_less_k, @c sz_equal_k, @c sz_greater_k.
- *  - @c sz_u8_vec_t, @c sz_u16_vec_t, @c sz_u32_vec_t, @c sz_u64_vec_t - @b SWAR vector types.
- *  - @c sz_u128_vec_t, @c sz_u256_vec_t, @c sz_u512_vec_t - @b SIMD vector types for x86 and Arm.
+ *  - @c sz_u16_vec_t, @c sz_u32_vec_t, @c sz_u64_vec_t - @b SWAR vector types.
+ *  - @c sz_u128_vec_t, @c sz_u256_vec_t, @c sz_u512_vec_t - views of fixed-width @b SIMD registers.
  *  - @c sz_rune_t - for 32-bit Unicode code points ~ @b runes.
  *  - @c sz_rune_length_t - to describe the number of bytes in a UTF8-encoded rune.
  *  - @c sz_error_cost_t - for substitution costs in string alignment and scoring algorithms.
@@ -333,6 +333,13 @@
 #define STRINGZILLA_CXX_STANDARD_ __cplusplus
 #else
 #define STRINGZILLA_CXX_STANDARD_ 0
+#endif
+
+/** Marks types whose values callers must not drop, in C++ and in C from C23 on. */
+#if defined(__cplusplus) || (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L)
+#define STRINGZILLA_NODISCARD_ [[nodiscard]]
+#else
+#define STRINGZILLA_NODISCARD_
 #endif
 
 /**
@@ -1414,41 +1421,46 @@ typedef enum sz_substrings_overlap_policy_t {
  *
  *  Statuses fall into four categories, with no interruptions to report: Resources, Input, State and
  *  Defects. Any verb that allocates, binds a device or touches a file may also return a Resources
- *  status. A verb's own block lists only what its contract adds.
+ *  status, for memory, a GPU, its code or a stream that failed it, and any dispatch point one for a
+ *  family or a library the build leaves out. A verb's own block lists only what its contract adds.
  */
-typedef enum sz_status_t {
+typedef enum STRINGZILLA_NODISCARD_ sz_status_t {
 
     /** For algorithms that return a status, indicates that the operation was successful. */
     sz_success_k = 0,
 
-    /** For algorithms that require memory allocation, indicates that the allocation failed. */
+    /** An allocation failed, or its size overflows. */
     sz_bad_alloc_k = -10,
 
-    /** For algorithms that require UTF8 input, indicates that the input is invalid. */
+    /** The input is not valid UTF-8, or an escaped string holds a malformed sequence. */
     sz_invalid_utf8_k = -12,
 
     /** For algorithms taking collections of unique elements, reports the presence of duplicates. */
     sz_contains_duplicates_k = -13,
 
-    /** For algorithms on large inputs, reports the need to upcast the logic to larger types. */
+    /** The input is too large for the integers that index it, like 32-bit automaton states. */
     sz_overflow_risk_k = -14,
 
-    /** For algorithms with multi-stage pipelines indicates input/output size mismatch. */
+    /** Counts, lengths, strides or alignments that contradict each other, the engine, or what a
+     *  device spans in one call. Also bytes for a part of a message that has already ended. */
     sz_unexpected_dimensions_k = -15,
 
-    /** GPU support is missing in the library. */
+    /** No GPU of this vendor: the build leaves it out, the machine has none, or the ordinal is past
+     *  the last. */
     sz_missing_gpu_k = -16,
 
-    /** Backend-device mismatch: e.g., GPU kernel with CPU/default executor or vice versa. */
+    /** An engine that another capability built, or device code that failed to build, launch or
+     *  finish. */
     sz_device_code_mismatch_k = -17,
 
-    /** Device memory mismatch: e.g., GPU kernel requires unified/device-accessible memory. */
+    /** Memory or a stream the device cannot use, a device stream given to a CPU engine, or strings
+     *  behind an accessor, which only the host can call. */
     sz_device_memory_mismatch_k = -18,
 
     /** An authenticated decryption saw a tag that does not match the ciphertext it accompanies. */
     sz_authentication_failed_k = -19,
 
-    /** No capability in the capability mask has this kernel. */
+    /** No capability in the capability mask has this kernel, or the engine is empty. */
     sz_missing_kernel_k = -20,
 
     /** A dispatch point or finder called from a header-only build, which links no library. */
@@ -1460,7 +1472,7 @@ typedef enum sz_status_t {
     /** The build leaves out the kernel's family, through @c STRINGZILLA_FAMILIES. */
     sz_unsupported_k = -23,
 
-    /** A sink-hole status for unknown errors. */
+    /** A failure no other status describes, like a rewrite under a policy that leaves no cover. */
     sz_status_unknown_k = -1,
 } sz_status_t;
 
@@ -2422,7 +2434,7 @@ typedef struct sz_aes256_gcm_state_t {
     /** Total associated bytes absorbed. */
     sz_u64_t associated_length;
 
-    /** Total message bytes transformed. */
+    /** Total message bytes transformed, or all ones once the tag has ended the message. */
     sz_u64_t text_length;
 
     /** Valid bytes in @c partial, 0 to 15. */
@@ -3467,8 +3479,8 @@ typedef struct sz_subdocuments_engine_t {
     /** Bytes of that block. */
     sz_size_t memory_bytes;
 
-    /** The host depth stack of live sets and the nodes of a pending run, grown on demand like the
-     *  round scratch of @c levenshtein. */
+    /** The host depth stack of live sets and the nodes of a pending run, grown on demand
+     *  through the engine's allocator. */
     void *scratch;
 
     /** Bytes of that block. */

@@ -682,17 +682,9 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_linebreaks_icelake_( //
 #if STRINGZILLA_TARGET_ICELAKE
 #if STRINGZILLA_FAMILY_UTF8_LINEBREAKS
 
-/**
- *  @brief Forward UAX-14 line-break-opportunity kernel for Ice Lake AVX-512.
- *
- *  Bit-exact with @c sz_utf8_linebreaks_serial. Emits every UAX-14 break opportunity, with no
- *  per-segment mandatory flag. The classifier and rule engine are fully vectorized, with no
- *  per-lane scalar loop and no serial-oracle deferral; the 64-codepoint block engine threads
- *  cross-block state through a register carry rather than a halo back-scan, so throughput is
- *  flat in run length. Emits at most @p capacity segment lengths.
- */
 STRINGZILLA_API sz_status_t sz_utf8_linebreaks_icelake(sz_cptr_t text, sz_size_t length, sz_size_t *lengths,
                                                        sz_size_t capacity, sz_size_t *count, sz_stream_t stream) {
+    // Carries state between blocks in a register instead of scanning back, so long runs stay fast
     sz_assert_(stream == STRINGZILLA_NULL);
     *count = sz_utf8_linebreaks_icelake_(text, length, lengths, capacity);
     sz_assert_(sz_utf8_segments_consistent_(length, capacity, *count, lengths));

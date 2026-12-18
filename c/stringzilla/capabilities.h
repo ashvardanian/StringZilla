@@ -90,13 +90,14 @@ extern "C" {
 
 /*  GPU capabilities, as each vendor's <tt>sz_&lt;vendor&gt;_capabilities_*</tt> functions report them for one
  *  device, grouped by vendor above bit 47 to leave room for more CPU capabilities and more per
- *  vendor. Each vendor's baseline runs on all its devices, as @c serial runs on every CPU, and each
- *  later tier on every device from its generation on: @c ampere from compute capability 8.0, for
- *  warp reductions and asynchronous copies into shared memory, @c hopper from 9.0, for its clusters
- *  and their distributed shared memory, and @c blackwell from 10.0, for cluster launch control,
- *  which lets a block take over the tile of one not yet started. AMD's tiers are generations
- *  instead: @c cdna3 on gfx942, @c cdna4 on gfx950, and @c cdna5 on gfx1250 and gfx1251, each
- *  moving a one-lane shift through a DPP form rather than the LDS crossbar. */
+ *  vendor. The CUDA and ROCm baselines run on all their devices, as @c serial runs on every CPU,
+ *  and Metal's from Apple family 7 on. Each later CUDA tier runs on every device from its
+ *  generation on: @c ampere from compute capability 8.0, for warp reductions and asynchronous
+ *  copies into shared memory, @c hopper from 9.0, for its clusters and their distributed shared
+ *  memory, and @c blackwell from 10.0, for cluster launch control, which lets a block take over the
+ *  tile of one not yet started. AMD's tiers are generations instead: @c cdna3 on gfx942, @c cdna4
+ *  on gfx950, and @c cdna5 on gfx1250 and gfx1251, each moving a one-lane shift through a DPP form
+ *  rather than the LDS crossbar. */
 
 /** NVIDIA GPUs through CUDA, on every device. */
 #define sz_cap_cuda_k ((sz_capability_t)1 << 48)
@@ -124,7 +125,7 @@ extern "C" {
  *  @c v_permlanex16, as on MI450X and MI430X. */
 #define sz_cap_cdna5_k ((sz_capability_t)1 << 59)
 
-/** Apple GPUs through Metal, on every device. */
+/** Apple GPUs through Metal, from Apple family 7 on, as on M1. */
 #define sz_cap_metal_k ((sz_capability_t)1 << 60)
 
 /** Every GPU capability above, which the CPU queries never detect, compile or enable. */
@@ -781,7 +782,7 @@ typedef sz_status_t (*sz_kernel_aes256_gcm_encryptor_update_t)(struct sz_aes256_
                                                                sz_ptr_t, sz_stream_t);
 
 /** Signature of the @c sz_aes256_gcm_encryptor_digest_best kernels. */
-typedef sz_status_t (*sz_kernel_aes256_gcm_encryptor_digest_t)(struct sz_aes256_gcm_encryptor_t const *, sz_u8_t *,
+typedef sz_status_t (*sz_kernel_aes256_gcm_encryptor_digest_t)(struct sz_aes256_gcm_encryptor_t *, sz_u8_t *,
                                                                sz_stream_t);
 
 /** Signature of the @c sz_aes256_gcm_decryptor_init_best kernels. */
