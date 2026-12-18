@@ -421,7 +421,8 @@ inline void check_levenshtein_device_short_queries_(split_mix_generator_t &gener
     enum { arena_bytes_k = 256, longest_candidate_k = 33, offsets_k = 97 };
     handle_checked_heap_t heap;
 
-    std::size_t const count = 4096;
+    // A partial second pass of the grid-strided order kernels.
+    std::size_t const count = 64 * 1024 + 1;
     for (std::size_t const query_symbols : {(std::size_t)8, (std::size_t)16}) {
 
         // Every third byte is one of the query's own, so a candidate draws both classed
@@ -649,6 +650,16 @@ inline void check_levenshtein_device_memory_safety_(split_mix_generator_t &gener
     levenshtein_device_workspace_t const workspace(backend.runtime, backend.levenshtein_workspace, engine,
                                                    corpus.count());
     expect_true(workspace.bytes != 0);
+    if (backend.runtime.capabilities & sz_cap_metal_k) {
+        pinned_vector<char> const payload(1, 'a', pinned_alloc_<char>(backend.runtime));
+        pinned_vector<sz_u32_t> const offsets({0, 2}, pinned_alloc_<sz_u32_t>(backend.runtime));
+        sz_strings_view_t const short_tape = strings_view_t(payload.data(), offsets.data(), 1).raw;
+        expect_equal(backend.levenshtein_distances(&engine, &short_tape, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
+                                                   corpus.distances.data(), corpus.count() * sizeof(sz_size_t),
+                                                   workspace.block.get(), workspace.bytes, backend.runtime.stream),
+                     sz_device_memory_mismatch_k);
+        join_(backend.runtime, backend.runtime.stream);
+    }
     expect_equal(backend.levenshtein_distances(&engine, &candidates, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
                                                host_distances.data(), corpus.count() * sizeof(sz_size_t),
                                                workspace.block.get(), workspace.bytes, backend.runtime.stream),

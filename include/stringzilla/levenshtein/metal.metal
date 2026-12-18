@@ -37,6 +37,9 @@ constant ulong sz_levenshtein_words_stride_metal_k = 32;
  *  @c sz_levenshtein_gpu_warp_lanes_k. */
 constant uint sz_levenshtein_gpu_warp_lanes_metal_k = 32;
 
+/** Words of a query the register rungs reach at most, as @c sz_levenshtein_gpu_words_max_k. */
+constant ulong sz_levenshtein_gpu_words_max_metal_k = 256;
+
 /** Which symbols a batch counts, as @c sz_levenshtein_symbol_t numbers them. */
 enum sz_levenshtein_symbol_metal_t : uint {
     sz_levenshtein_bytes_metal_k = 0,
@@ -48,12 +51,6 @@ enum sz_levenshtein_symbol_metal_t : uint {
 enum sz_levenshtein_tracking_metal_t : uint {
     sz_levenshtein_untracked_metal_k = 0,
     sz_levenshtein_tracked_metal_k = 1,
-};
-
-/** Whether a tiled batch reaches its pairs through the engine's orders or takes them in place. */
-enum sz_levenshtein_ordering_metal_t : uint {
-    sz_levenshtein_identity_metal_k = 0,
-    sz_levenshtein_ordered_metal_k = 1,
 };
 
 /** The launch record the host copies in: host addresses inside the engine's block, and the round's
@@ -431,10 +428,11 @@ kernel void sz_levenshtein_threaded_metal_kernel_(device uchar *engine [[buffer(
                                                   device uchar const *candidates [[buffer(1)]],
                                                   device uchar const *candidates_offsets [[buffer(2)]],
                                                   device ulong *distances [[buffer(3)]],
-                                                  constant sz_levenshtein_arguments_metal_t &arguments [[buffer(4)]],
+                                                  device ulong const *candidate_order [[buffer(5)]],
+                                                  constant sz_levenshtein_arguments_metal_t &arguments [[buffer(6)]],
                                                   uint2 position [[thread_position_in_grid]]) {
-    ulong const candidate = position.x;
-    if (candidate >= arguments.candidates_count) return;
+    if (position.x >= arguments.candidates_count) return;
+    ulong const candidate = candidate_order[position.x];
     device uint const *order = sz_reach_metal_<uint>(engine, arguments.engine_host, arguments.order);
     ulong const query_index = order[position.y];
     sz_levenshtein_query_metal_t const query = sz_levenshtein_row_metal_<symbol_>(engine, arguments, query_index);
@@ -479,7 +477,7 @@ template <uint words_per_lane_, sz_levenshtein_symbol_metal_t symbol_>
 kernel void sz_levenshtein_warped_metal_kernel_(
     device uchar *engine [[buffer(0)]], device uchar const *candidates [[buffer(1)]],
     device uchar const *candidates_offsets [[buffer(2)]], device ulong *distances [[buffer(3)]],
-    constant sz_levenshtein_arguments_metal_t &arguments [[buffer(4)]], uint2 group [[threadgroup_position_in_grid]],
+    constant sz_levenshtein_arguments_metal_t &arguments [[buffer(6)]], uint2 group [[threadgroup_position_in_grid]],
     uint simdgroup [[simdgroup_index_in_threadgroup]], uint simdgroups [[simdgroups_per_threadgroup]],
     uint lane [[thread_index_in_simdgroup]]) {
     ulong const candidate = (ulong)group.x * simdgroups + simdgroup;
@@ -561,151 +559,181 @@ kernel void sz_levenshtein_warped_metal_kernel_(
 template [[host_name("sz_levenshtein_distances_w1_metal_kernel_")]] kernel void
 sz_levenshtein_threaded_metal_kernel_<1, sz_levenshtein_bytes_metal_k>(device uchar *, device uchar const *,
                                                                        device uchar const *, device ulong *,
+                                                                       device ulong const *,
                                                                        constant sz_levenshtein_arguments_metal_t &,
                                                                        uint2);
 template [[host_name("sz_levenshtein_distances_w2_metal_kernel_")]] kernel void
 sz_levenshtein_threaded_metal_kernel_<2, sz_levenshtein_bytes_metal_k>(device uchar *, device uchar const *,
                                                                        device uchar const *, device ulong *,
+                                                                       device ulong const *,
                                                                        constant sz_levenshtein_arguments_metal_t &,
                                                                        uint2);
 template [[host_name("sz_levenshtein_distances_w3_metal_kernel_")]] kernel void
 sz_levenshtein_threaded_metal_kernel_<3, sz_levenshtein_bytes_metal_k>(device uchar *, device uchar const *,
                                                                        device uchar const *, device ulong *,
+                                                                       device ulong const *,
                                                                        constant sz_levenshtein_arguments_metal_t &,
                                                                        uint2);
 template [[host_name("sz_levenshtein_distances_w4_metal_kernel_")]] kernel void
 sz_levenshtein_threaded_metal_kernel_<4, sz_levenshtein_bytes_metal_k>(device uchar *, device uchar const *,
                                                                        device uchar const *, device ulong *,
+                                                                       device ulong const *,
                                                                        constant sz_levenshtein_arguments_metal_t &,
                                                                        uint2);
 template [[host_name("sz_levenshtein_distances_w5_metal_kernel_")]] kernel void
 sz_levenshtein_threaded_metal_kernel_<5, sz_levenshtein_bytes_metal_k>(device uchar *, device uchar const *,
                                                                        device uchar const *, device ulong *,
+                                                                       device ulong const *,
                                                                        constant sz_levenshtein_arguments_metal_t &,
                                                                        uint2);
 template [[host_name("sz_levenshtein_distances_w6_metal_kernel_")]] kernel void
 sz_levenshtein_threaded_metal_kernel_<6, sz_levenshtein_bytes_metal_k>(device uchar *, device uchar const *,
                                                                        device uchar const *, device ulong *,
+                                                                       device ulong const *,
                                                                        constant sz_levenshtein_arguments_metal_t &,
                                                                        uint2);
 template [[host_name("sz_levenshtein_distances_w7_metal_kernel_")]] kernel void
 sz_levenshtein_threaded_metal_kernel_<7, sz_levenshtein_bytes_metal_k>(device uchar *, device uchar const *,
                                                                        device uchar const *, device ulong *,
+                                                                       device ulong const *,
                                                                        constant sz_levenshtein_arguments_metal_t &,
                                                                        uint2);
 template [[host_name("sz_levenshtein_distances_w8_metal_kernel_")]] kernel void
 sz_levenshtein_threaded_metal_kernel_<8, sz_levenshtein_bytes_metal_k>(device uchar *, device uchar const *,
                                                                        device uchar const *, device ulong *,
+                                                                       device ulong const *,
                                                                        constant sz_levenshtein_arguments_metal_t &,
                                                                        uint2);
 template [[host_name("sz_levenshtein_distances_w9_metal_kernel_")]] kernel void
 sz_levenshtein_threaded_metal_kernel_<9, sz_levenshtein_bytes_metal_k>(device uchar *, device uchar const *,
                                                                        device uchar const *, device ulong *,
+                                                                       device ulong const *,
                                                                        constant sz_levenshtein_arguments_metal_t &,
                                                                        uint2);
 template [[host_name("sz_levenshtein_distances_w10_metal_kernel_")]] kernel void
 sz_levenshtein_threaded_metal_kernel_<10, sz_levenshtein_bytes_metal_k>(device uchar *, device uchar const *,
                                                                         device uchar const *, device ulong *,
+                                                                        device ulong const *,
                                                                         constant sz_levenshtein_arguments_metal_t &,
                                                                         uint2);
 template [[host_name("sz_levenshtein_distances_w11_metal_kernel_")]] kernel void
 sz_levenshtein_threaded_metal_kernel_<11, sz_levenshtein_bytes_metal_k>(device uchar *, device uchar const *,
                                                                         device uchar const *, device ulong *,
+                                                                        device ulong const *,
                                                                         constant sz_levenshtein_arguments_metal_t &,
                                                                         uint2);
 template [[host_name("sz_levenshtein_distances_w12_metal_kernel_")]] kernel void
 sz_levenshtein_threaded_metal_kernel_<12, sz_levenshtein_bytes_metal_k>(device uchar *, device uchar const *,
                                                                         device uchar const *, device ulong *,
+                                                                        device ulong const *,
                                                                         constant sz_levenshtein_arguments_metal_t &,
                                                                         uint2);
 template [[host_name("sz_levenshtein_distances_w13_metal_kernel_")]] kernel void
 sz_levenshtein_threaded_metal_kernel_<13, sz_levenshtein_bytes_metal_k>(device uchar *, device uchar const *,
                                                                         device uchar const *, device ulong *,
+                                                                        device ulong const *,
                                                                         constant sz_levenshtein_arguments_metal_t &,
                                                                         uint2);
 template [[host_name("sz_levenshtein_distances_w14_metal_kernel_")]] kernel void
 sz_levenshtein_threaded_metal_kernel_<14, sz_levenshtein_bytes_metal_k>(device uchar *, device uchar const *,
                                                                         device uchar const *, device ulong *,
+                                                                        device ulong const *,
                                                                         constant sz_levenshtein_arguments_metal_t &,
                                                                         uint2);
 template [[host_name("sz_levenshtein_distances_w15_metal_kernel_")]] kernel void
 sz_levenshtein_threaded_metal_kernel_<15, sz_levenshtein_bytes_metal_k>(device uchar *, device uchar const *,
                                                                         device uchar const *, device ulong *,
+                                                                        device ulong const *,
                                                                         constant sz_levenshtein_arguments_metal_t &,
                                                                         uint2);
 template [[host_name("sz_levenshtein_distances_utf8_w1_metal_kernel_")]] kernel void
 sz_levenshtein_threaded_metal_kernel_<1, sz_levenshtein_runes_metal_k>(device uchar *, device uchar const *,
                                                                        device uchar const *, device ulong *,
+                                                                       device ulong const *,
                                                                        constant sz_levenshtein_arguments_metal_t &,
                                                                        uint2);
 template [[host_name("sz_levenshtein_distances_utf8_w2_metal_kernel_")]] kernel void
 sz_levenshtein_threaded_metal_kernel_<2, sz_levenshtein_runes_metal_k>(device uchar *, device uchar const *,
                                                                        device uchar const *, device ulong *,
+                                                                       device ulong const *,
                                                                        constant sz_levenshtein_arguments_metal_t &,
                                                                        uint2);
 template [[host_name("sz_levenshtein_distances_utf8_w3_metal_kernel_")]] kernel void
 sz_levenshtein_threaded_metal_kernel_<3, sz_levenshtein_runes_metal_k>(device uchar *, device uchar const *,
                                                                        device uchar const *, device ulong *,
+                                                                       device ulong const *,
                                                                        constant sz_levenshtein_arguments_metal_t &,
                                                                        uint2);
 template [[host_name("sz_levenshtein_distances_utf8_w4_metal_kernel_")]] kernel void
 sz_levenshtein_threaded_metal_kernel_<4, sz_levenshtein_runes_metal_k>(device uchar *, device uchar const *,
                                                                        device uchar const *, device ulong *,
+                                                                       device ulong const *,
                                                                        constant sz_levenshtein_arguments_metal_t &,
                                                                        uint2);
 template [[host_name("sz_levenshtein_distances_utf8_w5_metal_kernel_")]] kernel void
 sz_levenshtein_threaded_metal_kernel_<5, sz_levenshtein_runes_metal_k>(device uchar *, device uchar const *,
                                                                        device uchar const *, device ulong *,
+                                                                       device ulong const *,
                                                                        constant sz_levenshtein_arguments_metal_t &,
                                                                        uint2);
 template [[host_name("sz_levenshtein_distances_utf8_w6_metal_kernel_")]] kernel void
 sz_levenshtein_threaded_metal_kernel_<6, sz_levenshtein_runes_metal_k>(device uchar *, device uchar const *,
                                                                        device uchar const *, device ulong *,
+                                                                       device ulong const *,
                                                                        constant sz_levenshtein_arguments_metal_t &,
                                                                        uint2);
 template [[host_name("sz_levenshtein_distances_utf8_w7_metal_kernel_")]] kernel void
 sz_levenshtein_threaded_metal_kernel_<7, sz_levenshtein_runes_metal_k>(device uchar *, device uchar const *,
                                                                        device uchar const *, device ulong *,
+                                                                       device ulong const *,
                                                                        constant sz_levenshtein_arguments_metal_t &,
                                                                        uint2);
 template [[host_name("sz_levenshtein_distances_utf8_w8_metal_kernel_")]] kernel void
 sz_levenshtein_threaded_metal_kernel_<8, sz_levenshtein_runes_metal_k>(device uchar *, device uchar const *,
                                                                        device uchar const *, device ulong *,
+                                                                       device ulong const *,
                                                                        constant sz_levenshtein_arguments_metal_t &,
                                                                        uint2);
 template [[host_name("sz_levenshtein_distances_utf8_w9_metal_kernel_")]] kernel void
 sz_levenshtein_threaded_metal_kernel_<9, sz_levenshtein_runes_metal_k>(device uchar *, device uchar const *,
                                                                        device uchar const *, device ulong *,
+                                                                       device ulong const *,
                                                                        constant sz_levenshtein_arguments_metal_t &,
                                                                        uint2);
 template [[host_name("sz_levenshtein_distances_utf8_w10_metal_kernel_")]] kernel void
 sz_levenshtein_threaded_metal_kernel_<10, sz_levenshtein_runes_metal_k>(device uchar *, device uchar const *,
                                                                         device uchar const *, device ulong *,
+                                                                        device ulong const *,
                                                                         constant sz_levenshtein_arguments_metal_t &,
                                                                         uint2);
 template [[host_name("sz_levenshtein_distances_utf8_w11_metal_kernel_")]] kernel void
 sz_levenshtein_threaded_metal_kernel_<11, sz_levenshtein_runes_metal_k>(device uchar *, device uchar const *,
                                                                         device uchar const *, device ulong *,
+                                                                        device ulong const *,
                                                                         constant sz_levenshtein_arguments_metal_t &,
                                                                         uint2);
 template [[host_name("sz_levenshtein_distances_utf8_w12_metal_kernel_")]] kernel void
 sz_levenshtein_threaded_metal_kernel_<12, sz_levenshtein_runes_metal_k>(device uchar *, device uchar const *,
                                                                         device uchar const *, device ulong *,
+                                                                        device ulong const *,
                                                                         constant sz_levenshtein_arguments_metal_t &,
                                                                         uint2);
 template [[host_name("sz_levenshtein_distances_utf8_w13_metal_kernel_")]] kernel void
 sz_levenshtein_threaded_metal_kernel_<13, sz_levenshtein_runes_metal_k>(device uchar *, device uchar const *,
                                                                         device uchar const *, device ulong *,
+                                                                        device ulong const *,
                                                                         constant sz_levenshtein_arguments_metal_t &,
                                                                         uint2);
 template [[host_name("sz_levenshtein_distances_utf8_w14_metal_kernel_")]] kernel void
 sz_levenshtein_threaded_metal_kernel_<14, sz_levenshtein_runes_metal_k>(device uchar *, device uchar const *,
                                                                         device uchar const *, device ulong *,
+                                                                        device ulong const *,
                                                                         constant sz_levenshtein_arguments_metal_t &,
                                                                         uint2);
 template [[host_name("sz_levenshtein_distances_utf8_w15_metal_kernel_")]] kernel void
 sz_levenshtein_threaded_metal_kernel_<15, sz_levenshtein_runes_metal_k>(device uchar *, device uchar const *,
                                                                         device uchar const *, device ulong *,
+                                                                        device ulong const *,
                                                                         constant sz_levenshtein_arguments_metal_t &,
                                                                         uint2);
 
@@ -792,13 +820,22 @@ sz_levenshtein_warped_metal_kernel_<8, sz_levenshtein_runes_metal_k>(device ucha
                                                                      constant sz_levenshtein_arguments_metal_t &, uint2,
                                                                      uint, uint, uint);
 
+/** Launch parameters for the long-query kernels, laid out as the host's record of the same name. */
 struct sz_levenshtein_long_arguments_metal_t {
     sz_levenshtein_arguments_metal_t common;
-    ulong query_first, candidate_first, candidate_count, words_stride;
+    ulong candidate_first, candidate_count, words_stride;
     ulong query_offsets, query_text, scratch_stride;
-    uint diagonal, row_first;
 };
 
+/** Whether the tiled wavefront takes a pair rather than one thread: both texts longer than the
+ *  register rungs reach, and the candidate short enough for the wavefront's 32-bit cells. */
+inline bool sz_levenshtein_tiled_pair_metal_(ulong query_length, ulong text_length) {
+    ulong const rungs_bytes = sz_levenshtein_gpu_words_max_metal_k * 64;
+    return query_length > rungs_bytes && text_length > rungs_bytes && text_length <= 0xFFFFFF00ul;
+}
+
+/** One thread per long pair, stepping Myers verticals kept in @p scratch , but for the pairs the
+ *  tiled pass takes, as @c sz_levenshtein_long_simt_ runs on CUDA. */
 template <sz_levenshtein_symbol_metal_t symbol_>
 kernel void sz_levenshtein_long_metal_kernel_(device uchar *engine [[buffer(0)]],
                                               device uchar const *candidates [[buffer(1)]],
@@ -819,6 +856,7 @@ kernel void sz_levenshtein_long_metal_kernel_(device uchar *engine [[buffer(0)]]
     sz_strings_tape_metal_t const tape = {candidates, candidates_offsets, arguments.common.candidates_layout};
     device uchar const *text = sz_strings_start_metal_(tape, candidate);
     ulong const text_length = sz_strings_length_metal_(tape, candidate);
+    if (symbol_ == sz_levenshtein_bytes_metal_k && sz_levenshtein_tiled_pair_metal_(query.length, text_length)) return;
     ulong score = query.length;
     if (!words) {
         if (symbol_ == sz_levenshtein_runes_metal_k) {
@@ -878,6 +916,11 @@ sz_levenshtein_long_metal_kernel_<sz_levenshtein_runes_metal_k>(device uchar *, 
                                                                 constant sz_levenshtein_long_arguments_metal_t &,
                                                                 uint2);
 
+/** Simdgroups one tiled threadgroup stages tiles for at most, each marching one tile of a diagonal
+ *  at a time, as @c sz_levenshtein_tiled_warps_per_block_simt_k warps share a CUDA block. */
+constant uint sz_levenshtein_tiled_simdgroups_metal_k = 8;
+
+/** One pair's geometry on one diagonal of its wavefront, the shorter text along the tile-rows. */
 struct sz_levenshtein_tiled_arguments_metal_t {
     uint shorter_length, longer_length, tile_rows, diagonal;
 };
@@ -891,51 +934,20 @@ inline uint4 sz_levenshtein_edge_load_metal_(device uchar const *edge, uint lane
     return uint4(prefix) + first;
 }
 
-template <sz_levenshtein_ordering_metal_t ordering_>
-kernel void sz_levenshtein_tiled_metal_kernel_(
-    device uchar *engine [[buffer(0)]], device uchar const *candidates [[buffer(1)]],
-    device uchar const *candidates_offsets [[buffer(2)]], device ulong *distances [[buffer(3)]],
-    device uchar *workspace [[buffer(4)]], device ulong const *candidate_order [[buffer(5)]],
-    constant sz_levenshtein_long_arguments_metal_t &batch [[buffer(6)]], uint2 group [[threadgroup_position_in_grid]],
-    uint lane [[thread_index_in_threadgroup]]) {
-    ulong const pair = group.y;
-    device uint const *const order = sz_reach_metal_<uint>(engine, batch.common.engine_host, batch.common.order);
-    ulong const query_index = ordering_ == sz_levenshtein_ordered_metal_k
-                                  ? order[pair / batch.candidate_count]
-                                  : batch.query_first + pair / batch.candidate_count;
-    ulong const candidate_position = batch.candidate_first + pair % batch.candidate_count;
-    ulong const candidate = ordering_ == sz_levenshtein_ordered_metal_k ? candidate_order[candidate_position]
-                                                                        : candidate_position;
-    device uint const *lengths = sz_reach_metal_<uint>(engine, batch.common.engine_host, batch.common.lengths);
-    uint const query_length = lengths[query_index];
-    sz_strings_tape_metal_t const tape = {candidates, candidates_offsets, batch.common.candidates_layout};
-    ulong const text_length = sz_strings_length_metal_(tape, candidate);
-    if (query_length <= 16384 || text_length <= 16384 || text_length > 0xFFFFFF00ul) return;
-    device ulong const *offsets = (device ulong const *)(engine + batch.query_offsets);
-    device uchar const *query_text = engine + batch.query_text + offsets[query_index];
-    device uchar const *text = sz_strings_start_metal_(tape, candidate);
-    bool const query_shorter = query_length <= text_length;
-    device uchar const *shorter = query_shorter ? query_text : text;
-    device uchar const *longer = query_shorter ? text : query_text;
-    sz_levenshtein_tiled_arguments_metal_t const arguments = {
-        uint(min(ulong(query_length), text_length)), uint(max(ulong(query_length), text_length)),
-        uint((min(ulong(query_length), text_length) + 127) / 128), batch.diagonal};
-    uint const tile_row = batch.row_first + group.x;
-    uint const tile_columns = (arguments.longer_length + 127) / 128;
-    if (tile_row >= arguments.tile_rows || tile_row > arguments.diagonal ||
-        arguments.diagonal - tile_row >= tile_columns)
-        return;
+/** Marches the 128-square tile at @p tile_row of the diagonal @p arguments names on one simdgroup,
+ *  a 4x4 micro-tile per lane, from the edges the diagonal before left in @p scratch to its own,
+ *  staging through the simdgroup's own @p query , @p left and @p outgoing . */
+inline void sz_levenshtein_tile_metal_(device uchar const *shorter, device uchar const *longer,
+                                       sz_levenshtein_tiled_arguments_metal_t arguments, uint tile_row,
+                                       device uchar *scratch, device ulong *distance, ulong bound, uint lane,
+                                       threadgroup uchar *query, threadgroup uint *left, threadgroup uint *outgoing) {
     uint const tile_column = arguments.diagonal - tile_row;
-    device uchar *scratch = workspace + pair * batch.scratch_stride;
-    device ulong *distance = distances + query_index * batch.common.distances_stride + candidate;
     uint const first_row = tile_row * 128, first_column = tile_column * 128;
     ulong const plane_bytes = ulong(arguments.tile_rows) * 132;
     device uchar *right = scratch + ulong(tile_row) * 132;
     device uchar const *incoming = scratch + plane_bytes * (1 + ((arguments.diagonal - 1) & 1)) +
                                    ulong(max(tile_row, 1u) - 1) * 132;
     device uchar *bottom = scratch + plane_bytes * (1 + (arguments.diagonal & 1)) + ulong(tile_row) * 132;
-    threadgroup uchar query[128];
-    threadgroup uint left[129], outgoing[129];
     uint4 const incoming_left = tile_column ? sz_levenshtein_edge_load_metal_(right, lane)
                                             : uint4(first_row + lane * 4) + uint4(1, 2, 3, 4);
     uint4 carry = tile_row ? sz_levenshtein_edge_load_metal_(incoming, lane)
@@ -953,9 +965,13 @@ kernel void sz_levenshtein_tiled_metal_kernel_(
         left[0] = tile_column ? *(device uint const *)right : first_row;
         outgoing[0] = top_last;
     }
-    threadgroup_barrier(mem_flags::mem_threadgroup);
+    simdgroup_barrier(mem_flags::mem_threadgroup);
     uint4 previous_right = uint4(0);
     uint previous_topright = 0;
+    // The pair's last cell relative to this tile, 128 or more on a tile short of it.
+    uint const last_row = arguments.shorter_length - 1 - first_row;
+    uint const last_column = arguments.longer_length - 1 - first_column;
+    uint finished = 0;
     for (uint step = 0; step != 63; ++step) {
         uint const micro_row = step - lane;
         uint4 shuffled_right;
@@ -980,9 +996,7 @@ kernel void sz_levenshtein_tiled_metal_kernel_(
                 uint const cell = min(above[column] + uint(query[micro_row * 4 + row] != target[column]),
                                       min(above[column + 1], current[column]) + 1);
                 current[column + 1] = cell;
-                if (first_row + micro_row * 4 + row + 1 == arguments.shorter_length &&
-                    first_column + lane * 4 + column + 1 == arguments.longer_length)
-                    *distance = sz_levenshtein_bounded_metal_(cell, batch.common.bound);
+                finished = micro_row * 4 + row == last_row && lane * 4 + column == last_column ? cell : finished;
             }
             right_column[row] = current[4];
 #pragma unroll 5
@@ -996,7 +1010,8 @@ kernel void sz_levenshtein_tiled_metal_kernel_(
             for (uint element = 0; element != 4; ++element)
                 outgoing[micro_row * 4 + element + 1] = right_column[element];
     }
-    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (last_row < 128 && last_column / 4 == lane) *distance = sz_levenshtein_bounded_metal_(finished, bound);
+    simdgroup_barrier(mem_flags::mem_threadgroup);
     uint const shuffled_bottom = simd_shuffle_up(carry.w, 1);
     uint const previous_bottom = lane ? shuffled_bottom : left[128];
     device char *const right_deltas = (device char *)(right + 4);
@@ -1011,16 +1026,139 @@ kernel void sz_levenshtein_tiled_metal_kernel_(
         *(device uint *)right = outgoing[0];
         *(device uint *)bottom = left[128];
     }
+    // The simdgroup's next tile restages what its lanes still read here.
+    simdgroup_barrier(mem_flags::mem_threadgroup);
 }
-template [[host_name("sz_levenshtein_tiled_metal_kernel_")]] kernel void
-sz_levenshtein_tiled_metal_kernel_<sz_levenshtein_ordered_metal_k>(device uchar *, device uchar const *,
-                                                                   device uchar const *, device ulong *, device uchar *,
-                                                                   device ulong const *,
-                                                                   constant sz_levenshtein_long_arguments_metal_t &,
-                                                                   uint2, uint);
-template [[host_name("sz_levenshtein_tiled_identity_metal_kernel_")]] kernel void
-sz_levenshtein_tiled_metal_kernel_<sz_levenshtein_identity_metal_k>(device uchar *, device uchar const *,
-                                                                    device uchar const *, device ulong *,
-                                                                    device uchar *, device ulong const *,
-                                                                    constant sz_levenshtein_long_arguments_metal_t &,
-                                                                    uint2, uint);
+
+/** One threadgroup per pair of the slice, its simdgroups taking each diagonal's tiles in turn and
+ *  meeting at a barrier before the next, as Apple GPUs promise no forward progress between
+ *  threadgroups; the pairs the wavefront does not take are left to the one-thread pass. */
+kernel void sz_levenshtein_tiled_metal_kernel_(
+    device uchar *engine [[buffer(0)]], device uchar const *candidates [[buffer(1)]],
+    device uchar const *candidates_offsets [[buffer(2)]], device ulong *distances [[buffer(3)]],
+    device uchar *workspace [[buffer(4)]], device ulong const *candidate_order [[buffer(5)]],
+    constant sz_levenshtein_long_arguments_metal_t &batch [[buffer(6)]], uint2 group [[threadgroup_position_in_grid]],
+    uint simdgroup [[simdgroup_index_in_threadgroup]], uint simdgroups [[simdgroups_per_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]) {
+    threadgroup uchar queries[sz_levenshtein_tiled_simdgroups_metal_k][128];
+    threadgroup uint lefts[sz_levenshtein_tiled_simdgroups_metal_k][129];
+    threadgroup uint outgoings[sz_levenshtein_tiled_simdgroups_metal_k][129];
+    ulong const pair = group.y;
+    device uint const *const order = sz_reach_metal_<uint>(engine, batch.common.engine_host, batch.common.order);
+    ulong const query_index = order[pair / batch.candidate_count];
+    ulong const candidate = candidate_order[batch.candidate_first + pair % batch.candidate_count];
+    device uint const *lengths = sz_reach_metal_<uint>(engine, batch.common.engine_host, batch.common.lengths);
+    uint const query_length = lengths[query_index];
+    sz_strings_tape_metal_t const tape = {candidates, candidates_offsets, batch.common.candidates_layout};
+    ulong const text_length = sz_strings_length_metal_(tape, candidate);
+    if (!sz_levenshtein_tiled_pair_metal_(query_length, text_length)) return;
+    device ulong const *offsets = (device ulong const *)(engine + batch.query_offsets);
+    device uchar const *query_text = engine + batch.query_text + offsets[query_index];
+    device uchar const *text = sz_strings_start_metal_(tape, candidate);
+    bool const query_shorter = query_length <= text_length;
+    sz_levenshtein_tiled_arguments_metal_t arguments = {uint(min(ulong(query_length), text_length)),
+                                                        uint(max(ulong(query_length), text_length)),
+                                                        uint((min(ulong(query_length), text_length) + 127) / 128), 0};
+    uint const tile_columns = (arguments.longer_length + 127) / 128;
+    device uchar *scratch = workspace + pair * batch.scratch_stride;
+    device ulong *distance = distances + query_index * batch.common.distances_stride + candidate;
+    for (; arguments.diagonal + 1 < arguments.tile_rows + tile_columns; ++arguments.diagonal) {
+        uint const first = arguments.diagonal >= tile_columns ? arguments.diagonal - tile_columns + 1 : 0;
+        uint const end = min(arguments.tile_rows, arguments.diagonal + 1);
+        for (uint tile_row = first + simdgroup; tile_row < end; tile_row += simdgroups)
+            sz_levenshtein_tile_metal_(query_shorter ? query_text : text, query_shorter ? text : query_text, arguments,
+                                       tile_row, scratch, distance, batch.common.bound, lane, queries[simdgroup],
+                                       lefts[simdgroup], outgoings[simdgroup]);
+        threadgroup_barrier(mem_flags::mem_device);
+    }
+}
+
+/** Length keys a round sorts its candidates into, as @c sz_levenshtein_length_keys_simt_k , which
+ *  is also every order kernel's threadgroup width. */
+constant uint sz_levenshtein_length_keys_metal_k = 256;
+
+/** The key of a candidate of @p length, counted down from the longest, as
+ *  @c sz_levenshtein_length_key_simt_ keys it. */
+inline uint sz_levenshtein_length_key_metal_(ulong length) {
+    ulong ascending = length;
+    if (length >= 4) {
+        uint const high = uint(length >> 32);
+        uint const octave = high ? 63 - clz(high) : 31 - clz(uint(length));
+        ascending = octave * 4 + ((length >> (octave - 2)) & 3);
+    }
+    return sz_levenshtein_length_keys_metal_k - 1 - uint(ascending);
+}
+
+/** Zeroes the cursors of every length key ahead of the tally, as the CUDA tier's fill does. */
+kernel void sz_levenshtein_length_clear_metal_kernel_(device atomic_uint *cursors [[buffer(2)]],
+                                                      uint lane [[thread_index_in_threadgroup]]) {
+    atomic_store_explicit(cursors + lane, 0u, memory_order_relaxed);
+}
+
+/** Adds the round's candidates per length key into @p counts , tallying in threadgroup memory and
+ *  adding once per key and threadgroup, as @c sz_levenshtein_length_counts_simt_ does. */
+kernel void sz_levenshtein_length_counts_metal_kernel_(
+    device uchar const *candidates [[buffer(0)]], device uchar const *candidates_offsets [[buffer(1)]],
+    device atomic_uint *counts [[buffer(2)]], constant sz_levenshtein_arguments_metal_t &arguments [[buffer(3)]],
+    uint group [[threadgroup_position_in_grid]], uint groups [[threadgroups_per_grid]],
+    uint lane [[thread_index_in_threadgroup]]) {
+    threadgroup atomic_uint tally[sz_levenshtein_length_keys_metal_k];
+    atomic_store_explicit(tally + lane, 0u, memory_order_relaxed);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    sz_strings_tape_metal_t const tape = {candidates, candidates_offsets, arguments.candidates_layout};
+    for (ulong index = ulong(group) * sz_levenshtein_length_keys_metal_k + lane; index < arguments.candidates_count;
+         index += ulong(groups) * sz_levenshtein_length_keys_metal_k)
+        atomic_fetch_add_explicit(tally + sz_levenshtein_length_key_metal_(sz_strings_length_metal_(tape, index)), 1u,
+                                  memory_order_relaxed);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    uint const tallied = atomic_load_explicit(tally + lane, memory_order_relaxed);
+    if (tallied) atomic_fetch_add_explicit(counts + lane, tallied, memory_order_relaxed);
+}
+
+/** Turns @p counts into the first position of every key in one threadgroup, as
+ *  @c sz_levenshtein_length_offsets_cuda_ scans them, a round being kept below 2^31 candidates. */
+kernel void sz_levenshtein_length_offsets_metal_kernel_(device uint *counts [[buffer(2)]],
+                                                        uint lane [[thread_index_in_threadgroup]],
+                                                        uint simdgroup [[simdgroup_index_in_threadgroup]],
+                                                        uint simd_lane [[thread_index_in_simdgroup]]) {
+    threadgroup uint totals[sz_levenshtein_length_keys_metal_k / 32];
+    uint const count = counts[lane];
+    uint const before = simd_prefix_exclusive_sum(count);
+    if (simd_lane == 31) totals[simdgroup] = before + count;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    uint offset = before;
+    for (uint previous = 0; previous != simdgroup; ++previous) offset += totals[previous];
+    counts[lane] = offset;
+}
+
+/** Writes every candidate's index at the next free position of its key, from the cursors the scan
+ *  left heading @p storage : a threadgroup reserves its run of each key with one atomic and ranks
+ *  inside it in threadgroup memory, as @c sz_levenshtein_length_scatter_simt_ does. */
+kernel void sz_levenshtein_length_scatter_metal_kernel_(
+    device uchar const *candidates [[buffer(0)]], device uchar const *candidates_offsets [[buffer(1)]],
+    device uchar *storage [[buffer(2)]], constant sz_levenshtein_arguments_metal_t &arguments [[buffer(3)]],
+    uint group [[threadgroup_position_in_grid]], uint groups [[threadgroups_per_grid]],
+    uint lane [[thread_index_in_threadgroup]]) {
+    threadgroup atomic_uint tally[sz_levenshtein_length_keys_metal_k];
+    threadgroup uint first[sz_levenshtein_length_keys_metal_k];
+    device atomic_uint *const cursors = (device atomic_uint *)storage;
+    device ulong *const candidate_order = (device ulong *)storage + sz_levenshtein_length_keys_metal_k;
+    sz_strings_tape_metal_t const tape = {candidates, candidates_offsets, arguments.candidates_layout};
+    for (ulong base = ulong(group) * sz_levenshtein_length_keys_metal_k; base < arguments.candidates_count;
+         base += ulong(groups) * sz_levenshtein_length_keys_metal_k) {
+        ulong const index = base + lane;
+        uint key = 0, rank = 0;
+        atomic_store_explicit(tally + lane, 0u, memory_order_relaxed);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (index < arguments.candidates_count) {
+            key = sz_levenshtein_length_key_metal_(sz_strings_length_metal_(tape, index));
+            rank = atomic_fetch_add_explicit(tally + key, 1u, memory_order_relaxed);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        uint const tallied = atomic_load_explicit(tally + lane, memory_order_relaxed);
+        if (tallied) first[lane] = atomic_fetch_add_explicit(cursors + lane, tallied, memory_order_relaxed);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (index < arguments.candidates_count) candidate_order[first[key] + rank] = index;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+}

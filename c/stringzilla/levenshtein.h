@@ -60,7 +60,7 @@ extern "C" {
  *  @param[in] stream Null on the CPU. On a GPU, the stream to queue on, also naming the device:
  *      a @c cudaStream_t, a @c hipStream_t, or an @c id<MTLCommandQueue>; null for the default.
  *
- *  @note May join @p stream; no scoring verb ever does.
+ *  @note May join @p stream.
  *
  *  @par Statuses:
  *  - @c sz_missing_kernel_k No capability of the mask has an init.
@@ -133,8 +133,10 @@ STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace(sz_levenshtein_en
  *  @param[in] stream Null on the CPU. On a GPU, the stream to queue on, which also names the device
  *      the round runs on; null for the default.
  *
- *  @note Allocates nothing and never joins, so the caller joins @p stream before reading
- *      @p distances or reusing @p workspace.
+ *  @note Scoring scratch comes from @p workspace. Metal may allocate host memory for queue
+ *      bookkeeping. It waits for earlier StringZilla work on @p stream before reading the final
+ *      tape offset. Complete external writes to that offset before calling. On a GPU, join
+ *      @p stream before reading @p distances or reusing @p workspace.
  *
  *  @par Statuses:
  *  - @c sz_unexpected_dimensions_k @p distances_stride is not a whole number of entries, or under
@@ -144,6 +146,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace(sz_levenshtein_en
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k On a device, an engine, an output, a workspace, an accessor, a
  *    tape or a stream the device of @p stream cannot use.
+ *  - @c sz_bad_alloc_k Metal could not allocate host memory for queue bookkeeping.
  */
 STRINGZILLA_API sz_status_t sz_levenshtein_distances(sz_levenshtein_engine_t const *engine,
                                                      sz_strings_view_t const *candidates,
