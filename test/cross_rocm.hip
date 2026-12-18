@@ -50,14 +50,12 @@ void test_cross_rocm(std::size_t ordinal) {
     runtime.arena = &arena;
     runtime.init = sz_stream_init_rocm;
     runtime.free = sz_stream_free_rocm;
-    // Each tier's gate narrows the engines its checks build to that tier, as a verb runs the
-    // kernel of the capability its engine records.
+    // Each tier's table builds its engines through that tier's own init, as a verb runs the kernel
+    // of the capability its engine records.
 #if STRINGZILLA_TARGET_ROCM
-    device_backend_t rocm_runtime = runtime;
-    rocm_runtime.capabilities &= sz_cap_rocm_k;
     device_kernels const rocm {
         "rocm",
-        rocm_runtime,
+        runtime,
         sz_levenshtein_distances_rocm,
         sz_ngrams_overlaps_rocm,
         sz_ngrams_sketches_rocm,
@@ -78,6 +76,13 @@ void test_cross_rocm(std::size_t ordinal) {
         sz_utf8_norm_rocm,
         sz_sha256_multistate_update_rocm,
         sz_sha256_multistate_digest_rocm,
+        sz_levenshtein_engine_init_rocm,
+        sz_levenshtein_distances_workspace_rocm,
+        sz_ngrams_engine_init_rocm,
+        sz_substrings_engine_init_rocm,
+        sz_substrings_workspace_rocm,
+        sz_regex_engine_init_rocm,
+        sz_subdocuments_engine_init_rocm,
     };
     capability_gate_t const rocm_gate(sz_cap_rocm_k, runtime.capabilities);
     check_device_kernels_(rocm_gate, rocm);
@@ -88,14 +93,12 @@ void test_cross_rocm(std::size_t ordinal) {
                                           sz_strings_unescape_rocm,
                                           sz_strings_lookup_rocm,
                                           sz_strings_normalize_rocm};
-    check_device_strings_(rocm_gate, rocm_runtime, strings_rocm);
+    check_device_strings_(rocm_gate, runtime, strings_rocm);
 #endif
 #if STRINGZILLA_TARGET_CDNA3
-    device_backend_t cdna3_runtime = runtime;
-    cdna3_runtime.capabilities &= sz_cap_rocm_k | sz_cap_cdna3_k;
     device_kernels const cdna3 {
         "cdna3",
-        cdna3_runtime,
+        runtime,
         sz_levenshtein_distances_cdna3,
         sz_ngrams_overlaps_cdna3,
         sz_ngrams_sketches_cdna3,
@@ -116,17 +119,22 @@ void test_cross_rocm(std::size_t ordinal) {
         sz_utf8_norm_rocm,
         sz_sha256_multistate_update_rocm,
         sz_sha256_multistate_digest_rocm,
+        sz_levenshtein_engine_init_cdna3,
+        sz_levenshtein_distances_workspace_cdna3,
+        sz_ngrams_engine_init_cdna3,
+        sz_substrings_engine_init_rocm,
+        sz_substrings_workspace_rocm,
+        sz_regex_engine_init_rocm,
+        sz_subdocuments_engine_init_rocm,
     };
     capability_gate_t const cdna3_gate(sz_cap_cdna3_k, runtime.capabilities);
     check_device_levenshtein_(cdna3_gate, cdna3);
     check_device_ngrams_(cdna3_gate, cdna3);
 #endif
 #if STRINGZILLA_TARGET_CDNA4
-    device_backend_t cdna4_runtime = runtime;
-    cdna4_runtime.capabilities &= sz_cap_rocm_k | sz_cap_cdna4_k;
     device_kernels const cdna4 {
         "cdna4",
-        cdna4_runtime,
+        runtime,
         sz_levenshtein_distances_cdna4,
         sz_ngrams_overlaps_cdna4,
         sz_ngrams_sketches_cdna4,
@@ -147,17 +155,22 @@ void test_cross_rocm(std::size_t ordinal) {
         sz_utf8_norm_rocm,
         sz_sha256_multistate_update_rocm,
         sz_sha256_multistate_digest_rocm,
+        sz_levenshtein_engine_init_cdna4,
+        sz_levenshtein_distances_workspace_cdna4,
+        sz_ngrams_engine_init_cdna4,
+        sz_substrings_engine_init_rocm,
+        sz_substrings_workspace_rocm,
+        sz_regex_engine_init_rocm,
+        sz_subdocuments_engine_init_rocm,
     };
     capability_gate_t const cdna4_gate(sz_cap_cdna4_k, runtime.capabilities);
     check_device_levenshtein_(cdna4_gate, cdna4);
     check_device_ngrams_(cdna4_gate, cdna4);
 #endif
 #if STRINGZILLA_TARGET_CDNA5
-    device_backend_t cdna5_runtime = runtime;
-    cdna5_runtime.capabilities &= sz_cap_rocm_k | sz_cap_cdna5_k;
     device_kernels const cdna5 {
         "cdna5",
-        cdna5_runtime,
+        runtime,
         sz_levenshtein_distances_cdna5,
         sz_ngrams_overlaps_cdna5,
         sz_ngrams_sketches_cdna5,
@@ -178,6 +191,13 @@ void test_cross_rocm(std::size_t ordinal) {
         sz_utf8_norm_rocm,
         sz_sha256_multistate_update_rocm,
         sz_sha256_multistate_digest_rocm,
+        sz_levenshtein_engine_init_cdna5,
+        sz_levenshtein_distances_workspace_cdna5,
+        sz_ngrams_engine_init_cdna5,
+        sz_substrings_engine_init_rocm,
+        sz_substrings_workspace_rocm,
+        sz_regex_engine_init_rocm,
+        sz_subdocuments_engine_init_rocm,
     };
     capability_gate_t const cdna5_gate(sz_cap_cdna5_k, runtime.capabilities);
     check_device_levenshtein_(cdna5_gate, cdna5);

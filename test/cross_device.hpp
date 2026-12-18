@@ -43,7 +43,9 @@ namespace ashvardanian::stringzilla::test {
 
 /** One vendor's engine kernels, or the dispatch points in their place, which take the same
  *  arguments: a device engine records its capability, so a verb reaches that vendor's kernel. */
-template <typename fold_type_, typename norm_type_, typename sha256_update_type_, typename sha256_digest_type_>
+template <typename fold_type_, typename norm_type_, typename sha256_update_type_, typename sha256_digest_type_,
+          typename levenshtein_init_type_, typename ngrams_init_type_, typename substrings_init_type_,
+          typename regex_init_type_, typename subdocuments_init_type_>
 struct device_kernels {
 
     /** The spelling @ref fail_backend_ and the test names carry. */
@@ -74,12 +76,35 @@ struct device_kernels {
     /** Null where the vendor has no multi-state SHA-256, as Metal has none. */
     sha256_update_type_ sha256_multistate_update;
     sha256_digest_type_ sha256_multistate_digest;
+
+    /** Each family's engine builder and workspace sizer, of the same vendor as its verbs above. */
+    levenshtein_init_type_ levenshtein_init;
+    sz_kernel_levenshtein_distances_workspace_t levenshtein_workspace;
+    ngrams_init_type_ ngrams_init;
+    substrings_init_type_ substrings_init;
+    sz_kernel_substrings_workspace_t substrings_workspace;
+    regex_init_type_ regex_init;
+    subdocuments_init_type_ subdocuments_init;
 };
 
 /** Binds the dispatch point to the device's enabled capabilities. */
 template <auto best_>
 inline auto gpu_best(sz_capability_t capabilities) {
     return [capabilities](auto... arguments) noexcept { return call_best<best_>(capabilities, arguments...); };
+}
+
+/** Binds an engine's dispatched init to the device's enabled capabilities, which it takes before
+ *  its allocator and stream, in the shape of the vendor's own init. */
+template <auto init_>
+inline auto gpu_engine_init(sz_capability_t capabilities) {
+    return [capabilities](auto... arguments) noexcept {
+        std::tuple<decltype(arguments)...> const tuple {arguments...};
+        constexpr std::size_t leading = sizeof...(arguments) - 2;
+        return [&tuple, capabilities]<std::size_t... indices_>(std::index_sequence<indices_...>) {
+            return init_(std::get<indices_>(tuple)..., capabilities, std::get<leading>(tuple),
+                         std::get<leading + 1>(tuple));
+        }(std::make_index_sequence<leading> {});
+    };
 }
 
 /** Joins @p stream, or the default one, which is what every device verb leaves the caller to do. */
@@ -311,16 +336,16 @@ inline void levenshtein_serial_reference_(levenshtein_device_corpus_t const &cor
     expect_equal(heap.live_allocations, 0);
 }
 
-/** A device block of the bytes @ref sz_levenshtein_distances_workspace reports for @p engine 's
- *  rounds over up to @p count candidates, null when it reports none. */
+/** A device block of the bytes @p sizing reports for @p engine 's rounds over up to @p count
+ *  candidates, null when it reports none. */
 struct levenshtein_device_workspace_t {
     sz_size_t bytes = 0;
     std::unique_ptr<char, device_block_release_t> block;
 
-    levenshtein_device_workspace_t(device_backend_t const &runtime, sz_levenshtein_engine_t const &engine,
-                                   sz_size_t count) {
+    levenshtein_device_workspace_t(device_backend_t const &runtime, sz_kernel_levenshtein_distances_workspace_t sizing,
+                                   sz_levenshtein_engine_t const &engine, sz_size_t count) {
         unified_alloc<char> const allocator(runtime.device, runtime.stream);
-        expect_equal(sz_levenshtein_distances_workspace(&engine, count, 0, &bytes, runtime.stream), sz_success_k);
+        expect_equal(sizing(&engine, count, 0, &bytes, runtime.stream), sz_success_k);
         if (bytes) block = {allocator.allocate(bytes), {allocator, bytes}};
     }
 };
@@ -365,16 +390,16 @@ inline void check_levenshtein_device_equivalence_(auto const &backend, levenshte
             levenshtein_device_corpus_t corpus(backend.runtime, count, query_symbols, queries, alphabet);
             sz_strings_view_t const query_strings = corpus.query_strings();
             sz_levenshtein_engine_t engine {};
-            sz_status_t const prepared = sz_levenshtein_engine_init(&engine, &query_strings, symbol,
-                                                                    backend.runtime.capabilities, STRINGZILLA_NULL,
-                                                                    backend.runtime.stream);
+            sz_status_t const prepared = backend.levenshtein_init(&engine, &query_strings, symbol, STRINGZILLA_NULL,
+                                                                  backend.runtime.stream);
             if (prepared != sz_success_k)
                 fail_backend_(backend.name, "a device batch drew a status the rungs do not imply");
             if (prepared != sz_success_k) continue;
             sz_strings_view_t const candidates = corpus.device;
             expected.resize(corpus.distances.size());
             levenshtein_serial_reference_(corpus, symbol, expected);
-            levenshtein_device_workspace_t const workspace(backend.runtime, engine, corpus.count());
+            levenshtein_device_workspace_t const workspace(backend.runtime, backend.levenshtein_workspace, engine,
+                                                           corpus.count());
             // Unbounded, then half the query's length, which leaves candidates on both sides.
             for (sz_size_t const bound : {STRINGZILLA_SIZE_MAX, (sz_size_t)(query_symbols / 2)}) {
                 sz_status_t const produced = backend.levenshtein_distances(
@@ -418,10 +443,10 @@ inline void check_levenshtein_device_short_queries_(split_mix_generator_t &gener
         sz_strings_view_t const candidate_strings = uploaded_(backend.runtime, staged.view().raw);
 
         sz_levenshtein_engine_t engine {};
-        expect_equal(sz_levenshtein_engine_init(&engine, &queries, sz_levenshtein_bytes_k, backend.runtime.capabilities,
-                                                STRINGZILLA_NULL, backend.runtime.stream),
+        expect_equal(backend.levenshtein_init(&engine, &queries, sz_levenshtein_bytes_k, STRINGZILLA_NULL,
+                                              backend.runtime.stream),
                      sz_success_k);
-        levenshtein_device_workspace_t const workspace(backend.runtime, engine, count);
+        levenshtein_device_workspace_t const workspace(backend.runtime, backend.levenshtein_workspace, engine, count);
         sz_status_t const produced = backend.levenshtein_distances(
             &engine, &candidate_strings, nullptr, nullptr, STRINGZILLA_SIZE_MAX, distances.data(),
             count * sizeof(sz_size_t), workspace.block.get(), workspace.bytes, backend.runtime.stream);
@@ -466,11 +491,12 @@ inline void check_levenshtein_device_skewed_(split_mix_generator_t &generator, a
             levenshtein_device_corpus_t corpus(backend.runtime, generator, lengths, query_symbols, 2, alphabet);
             sz_strings_view_t const query_strings = corpus.query_strings();
             sz_levenshtein_engine_t engine {};
-            expect_equal(sz_levenshtein_engine_init(&engine, &query_strings, symbol, backend.runtime.capabilities,
-                                                    STRINGZILLA_NULL, backend.runtime.stream),
-                         sz_success_k);
+            expect_equal(
+                backend.levenshtein_init(&engine, &query_strings, symbol, STRINGZILLA_NULL, backend.runtime.stream),
+                sz_success_k);
             sz_strings_view_t const candidates = corpus.device;
-            levenshtein_device_workspace_t const workspace(backend.runtime, engine, corpus.count());
+            levenshtein_device_workspace_t const workspace(backend.runtime, backend.levenshtein_workspace, engine,
+                                                           corpus.count());
             sz_status_t const produced = backend.levenshtein_distances(
                 &engine, &candidates, nullptr, nullptr, STRINGZILLA_SIZE_MAX, corpus.distances.data(),
                 corpus.count() * sizeof(sz_size_t), workspace.block.get(), workspace.bytes, backend.runtime.stream);
@@ -528,11 +554,11 @@ inline void check_levenshtein_device_mixed_(auto const &backend) {
         sz_levenshtein_engine_t host {}, device {};
         expect_equal(sz_levenshtein_engine_init_serial(&host, &queries, symbol, &heap.allocator, nullptr),
                      sz_success_k);
-        expect_equal(sz_levenshtein_engine_init(&device, &queries, symbol, backend.runtime.capabilities, nullptr,
-                                                backend.runtime.stream),
+        expect_equal(backend.levenshtein_init(&device, &queries, symbol, nullptr, backend.runtime.stream),
                      sz_success_k);
         std::vector<sz_size_t> expected(distances.size(), STRINGZILLA_SIZE_MAX);
-        levenshtein_device_workspace_t const workspace(backend.runtime, device, candidate_views.size());
+        levenshtein_device_workspace_t const workspace(backend.runtime, backend.levenshtein_workspace, device,
+                                                       candidate_views.size());
         for (bool reverse : {false, true}) {
             for (std::size_t index = 0; index != candidate_views.size(); ++index) {
                 std::string const &text = candidates_text[reverse ? candidate_views.size() - 1 - index : index];
@@ -578,10 +604,11 @@ inline void check_levenshtein_device_mixed_(auto const &backend) {
         pinned_vector<sz_size_t> distances(texts.size() * stride, STRINGZILLA_SIZE_MAX,
                                            pinned_alloc_<sz_size_t>(backend.runtime));
         sz_levenshtein_engine_t engine {};
-        expect_equal(sz_levenshtein_engine_init(&engine, &queries, sz_levenshtein_bytes_k, backend.runtime.capabilities,
-                                                nullptr, backend.runtime.stream),
-                     sz_success_k);
-        levenshtein_device_workspace_t const workspace(backend.runtime, engine, candidate_views.size());
+        expect_equal(
+            backend.levenshtein_init(&engine, &queries, sz_levenshtein_bytes_k, nullptr, backend.runtime.stream),
+            sz_success_k);
+        levenshtein_device_workspace_t const workspace(backend.runtime, backend.levenshtein_workspace, engine,
+                                                       candidate_views.size());
         expect_equal(backend.levenshtein_distances(&engine, &candidates, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
                                                    distances.data(), stride * sizeof(sz_size_t), workspace.block.get(),
                                                    workspace.bytes, backend.runtime.stream),
@@ -609,8 +636,8 @@ inline void check_levenshtein_device_memory_safety_(split_mix_generator_t &gener
     std::fill(corpus.distances.begin(), corpus.distances.end(), STRINGZILLA_SIZE_MAX);
     sz_strings_view_t const query_strings = corpus.query_strings();
     sz_levenshtein_engine_t engine {};
-    expect_equal(sz_levenshtein_engine_init(&engine, &query_strings, sz_levenshtein_bytes_k,
-                                            backend.runtime.capabilities, STRINGZILLA_NULL, backend.runtime.stream),
+    expect_equal(backend.levenshtein_init(&engine, &query_strings, sz_levenshtein_bytes_k, STRINGZILLA_NULL,
+                                          backend.runtime.stream),
                  sz_success_k);
     std::string text(64, '\0');
     randomize_string(generator, text);
@@ -619,7 +646,8 @@ inline void check_levenshtein_device_memory_safety_(split_mix_generator_t &gener
     sz_strings_from_string_views(host_views.data(), host_views.size(), &host_candidates);
     std::vector<sz_size_t> host_distances(corpus.distances.size(), STRINGZILLA_SIZE_MAX);
     sz_strings_view_t const candidates = corpus.device;
-    levenshtein_device_workspace_t const workspace(backend.runtime, engine, corpus.count());
+    levenshtein_device_workspace_t const workspace(backend.runtime, backend.levenshtein_workspace, engine,
+                                                   corpus.count());
     expect_true(workspace.bytes != 0);
     expect_equal(backend.levenshtein_distances(&engine, &candidates, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
                                                host_distances.data(), corpus.count() * sizeof(sz_size_t),
@@ -641,7 +669,8 @@ inline void check_levenshtein_device_memory_safety_(split_mix_generator_t &gener
                                                workspace.block.get(), workspace.bytes, backend.runtime.stream),
                  sz_device_memory_mismatch_k);
     std::vector<sz_byte_t> pageable(workspace.bytes);
-    levenshtein_device_workspace_t const padded(backend.runtime, engine, corpus.count() + 8);
+    levenshtein_device_workspace_t const padded(backend.runtime, backend.levenshtein_workspace, engine,
+                                                corpus.count() + 8);
     expect_true(padded.bytes >= workspace.bytes + 4);
     for (auto const &[pointer, bytes, refusal] :
          {std::tuple<void *, sz_size_t, sz_status_t> {workspace.block.get(), workspace.bytes - 1,
@@ -669,12 +698,12 @@ inline void check_levenshtein_device_layouts_(auto const &backend) {
     sz_strings_view_t const query_strings = strings_from_(queries);
     sz_levenshtein_engine_t engine {}, host {};
     handle_checked_heap_t heap;
-    expect_equal(sz_levenshtein_engine_init(&engine, &query_strings, sz_levenshtein_bytes_k,
-                                            backend.runtime.capabilities, nullptr, backend.runtime.stream),
-                 sz_success_k);
+    expect_equal(
+        backend.levenshtein_init(&engine, &query_strings, sz_levenshtein_bytes_k, nullptr, backend.runtime.stream),
+        sz_success_k);
     expect_equal(levenshtein_serial_.init(&host, &query_strings, sz_levenshtein_bytes_k, &heap.allocator, nullptr),
                  sz_success_k);
-    levenshtein_device_workspace_t const workspace(backend.runtime, engine, count_k);
+    levenshtein_device_workspace_t const workspace(backend.runtime, backend.levenshtein_workspace, engine, count_k);
     sz_allocator_t unified {};
     expect_equal(sz_allocator_init_unified_best(&unified, backend.runtime.capabilities), sz_success_k);
     pinned_vector<sz_size_t> distances(queries.size() * count_k, pinned_alloc_<sz_size_t>(backend.runtime));
@@ -781,11 +810,10 @@ inline void check_levenshtein_device_warmed_(auto const &backend) {
     pinned_strings_t const staged = staged_(backend.runtime, candidates);
     sz_strings_view_t const tape = uploaded_(backend.runtime, staged.view().raw);
     sz_levenshtein_engine_t engine {};
-    expect_equal(sz_levenshtein_engine_init(&engine, &query_strings, sz_levenshtein_bytes_k,
-                                            backend.runtime.capabilities, nullptr, queue),
+    expect_equal(backend.levenshtein_init(&engine, &query_strings, sz_levenshtein_bytes_k, nullptr, queue),
                  sz_success_k);
-    levenshtein_device_workspace_t const workspace(backend.runtime, engine, count_k),
-        other_workspace(backend.runtime, engine, count_k);
+    levenshtein_device_workspace_t const workspace(backend.runtime, backend.levenshtein_workspace, engine, count_k),
+        other_workspace(backend.runtime, backend.levenshtein_workspace, engine, count_k);
     pinned_vector<sz_size_t> distances(queries.size() * count_k, pinned_alloc_<sz_size_t>(backend.runtime)),
         other_distances(queries.size() * count_k, pinned_alloc_<sz_size_t>(backend.runtime));
     auto const rounds = [&](std::size_t count, sz_stream_t stream, levenshtein_device_workspace_t const &own,
@@ -831,9 +859,7 @@ inline void check_levenshtein_device_threads_(auto const &backend) {
     levenshtein_device_corpus_t corpus(backend.runtime, 3, 16385, 2, levenshtein_device_alphabet_t::bytes_k);
     sz_strings_view_t const queries = corpus.query_strings(), candidates = corpus.device;
     sz_levenshtein_engine_t engine {};
-    expect_equal(sz_levenshtein_engine_init(&engine, &queries, sz_levenshtein_bytes_k, backend.runtime.capabilities,
-                                            nullptr, queue),
-                 sz_success_k);
+    expect_equal(backend.levenshtein_init(&engine, &queries, sz_levenshtein_bytes_k, nullptr, queue), sz_success_k);
     join_(backend.runtime, queue);
     std::vector<sz_size_t> expected(corpus.distances.size());
     levenshtein_serial_reference_(corpus, sz_levenshtein_bytes_k, expected);
@@ -848,8 +874,9 @@ inline void check_levenshtein_device_threads_(auto const &backend) {
         std::reverse(reversed_expected.begin() + row * corpus.count(),
                      reversed_expected.begin() + (row + 1) * corpus.count());
     join_(backend.runtime, queue);
-    levenshtein_device_workspace_t const workspace(backend.runtime, engine, corpus.count()),
-        other_workspace(backend.runtime, engine, corpus.count());
+    levenshtein_device_workspace_t const workspace(backend.runtime, backend.levenshtein_workspace, engine,
+                                                   corpus.count()),
+        other_workspace(backend.runtime, backend.levenshtein_workspace, engine, corpus.count());
     auto const round = [&](sz_stream_t stream, sz_strings_view_t const &inputs, sz_size_t *output,
                            std::vector<sz_size_t> const &reference, levenshtein_device_workspace_t const &own) {
         expect_equal(sz_levenshtein_distances(&engine, &inputs, nullptr, nullptr, STRINGZILLA_SIZE_MAX, output,
@@ -876,11 +903,11 @@ inline void check_levenshtein_device_deferred_free_(auto const &backend) {
     std::vector<sz_size_t> expected(corpus.distances.size());
     levenshtein_serial_reference_(corpus, sz_levenshtein_bytes_k, expected);
     sz_levenshtein_engine_t engine {};
-    expect_equal(sz_levenshtein_engine_init(&engine, &query_strings, sz_levenshtein_bytes_k,
-                                            backend.runtime.capabilities, STRINGZILLA_NULL, queue),
+    expect_equal(backend.levenshtein_init(&engine, &query_strings, sz_levenshtein_bytes_k, STRINGZILLA_NULL, queue),
                  sz_success_k);
     sz_strings_view_t const freed = corpus.pinned.view().raw;
-    levenshtein_device_workspace_t const workspace(backend.runtime, engine, corpus.count());
+    levenshtein_device_workspace_t const workspace(backend.runtime, backend.levenshtein_workspace, engine,
+                                                   corpus.count());
     expect_equal(
         sz_levenshtein_distances(&engine, &freed, nullptr, nullptr, STRINGZILLA_SIZE_MAX, corpus.distances.data(),
                                  corpus.count() * sizeof(sz_size_t), workspace.block.get(), workspace.bytes, queue),
@@ -1017,9 +1044,8 @@ inline void check_ngrams_overlaps_device_equivalence_(split_mix_generator_t &gen
                                                 widths.size());
                 sz_strings_view_t const query_strings = corpus.query_strings();
                 sz_ngrams_engine_t engine {};
-                if (sz_ngrams_engine_init(&engine, &query_strings, widths.data(), widths.size(), 0,
-                                          backend.runtime.capabilities, STRINGZILLA_NULL,
-                                          backend.runtime.stream) != sz_success_k)
+                if (backend.ngrams_init(&engine, &query_strings, widths.data(), widths.size(), 0, STRINGZILLA_NULL,
+                                        backend.runtime.stream) != sz_success_k)
                     fail_backend_(backend.name, "a device engine was refused for a well-formed batch");
                 sz_strings_view_t const candidates = corpus.device;
                 expected.resize(corpus.shares.size());
@@ -1050,9 +1076,8 @@ inline void check_ngrams_overlaps_device_skewed_(split_mix_generator_t &generato
         ngrams_overlaps_serial_reference_(corpus, widths, 1.0f, expected);
         // The lone-long batch carries more candidates than Metal's default round budget.
         sz_ngrams_engine_t engine {};
-        if (sz_ngrams_engine_init(&engine, &query_strings, widths.data(), widths.size(), lengths.size(),
-                                  backend.runtime.capabilities, STRINGZILLA_NULL,
-                                  backend.runtime.stream) != sz_success_k)
+        if (backend.ngrams_init(&engine, &query_strings, widths.data(), widths.size(), lengths.size(), STRINGZILLA_NULL,
+                                backend.runtime.stream) != sz_success_k)
             fail_backend_(backend.name, "a device engine was refused for a well-formed batch");
         sz_strings_view_t const candidates = corpus.device;
         if (backend.ngrams_overlaps(&engine, &candidates, 1.0f, corpus.shares.data(), corpus.query_stride(),
@@ -1073,8 +1098,8 @@ inline void check_ngrams_overlaps_device_memory_safety_(split_mix_generator_t &g
     std::fill(corpus.shares.begin(), corpus.shares.end(), unwritten);
     sz_strings_view_t const query_strings = corpus.query_strings();
     sz_ngrams_engine_t engine {};
-    if (sz_ngrams_engine_init(&engine, &query_strings, widths.data(), widths.size(), 0, backend.runtime.capabilities,
-                              STRINGZILLA_NULL, backend.runtime.stream) != sz_success_k)
+    if (backend.ngrams_init(&engine, &query_strings, widths.data(), widths.size(), 0, STRINGZILLA_NULL,
+                            backend.runtime.stream) != sz_success_k)
         fail_backend_(backend.name, "a device engine was refused for a well-formed batch");
 
     // The corpus's own tapes live in pinned and device memory, so host strings need plain storage.
@@ -1120,8 +1145,8 @@ inline void check_ngrams_overlaps_device_width_safety_(split_mix_generator_t &ge
     corpus.stage_(backend.runtime, candidates);
 
     sz_ngrams_engine_t engine {};
-    if (sz_ngrams_engine_init(&engine, &query_strings, widths.data(), widths.size(), 0, backend.runtime.capabilities,
-                              STRINGZILLA_NULL, backend.runtime.stream) != sz_success_k)
+    if (backend.ngrams_init(&engine, &query_strings, widths.data(), widths.size(), 0, STRINGZILLA_NULL,
+                            backend.runtime.stream) != sz_success_k)
         fail_backend_(backend.name, "a device engine refused widths the host takes");
     sz_strings_view_t const itself_strings = corpus.device;
     if (backend.ngrams_overlaps(&engine, &itself_strings, 1.0f, corpus.shares.data(), corpus.query_stride(),
@@ -1147,8 +1172,8 @@ inline void check_ngrams_overlaps_device_past_query_(split_mix_generator_t &gene
     corpus.stage_(backend.runtime, past_query.candidates);
     sz_strings_view_t const query_strings = corpus.query_strings();
     sz_ngrams_engine_t engine {};
-    if (sz_ngrams_engine_init(&engine, &query_strings, widths.data(), widths.size(), 0, backend.runtime.capabilities,
-                              STRINGZILLA_NULL, backend.runtime.stream) != sz_success_k)
+    if (backend.ngrams_init(&engine, &query_strings, widths.data(), widths.size(), 0, STRINGZILLA_NULL,
+                            backend.runtime.stream) != sz_success_k)
         fail_backend_(backend.name, "a device engine refused widths the host takes");
     if (backend.ngrams_overlaps(&engine, &corpus.device, 1.0f, corpus.shares.data(), corpus.query_stride(),
                                 corpus.candidate_stride(), backend.runtime.stream) != sz_success_k)
@@ -1175,8 +1200,8 @@ inline void check_ngrams_overlaps_device_streams_(split_mix_generator_t &generat
     stream_t const second_stream(backend.runtime.selected.ordinal, backend.runtime.init, backend.runtime.free);
 
     sz_ngrams_engine_t engine {};
-    expect_equal(sz_ngrams_engine_init(&engine, &query_strings, widths.data(), widths.size(), 0,
-                                       backend.runtime.capabilities, STRINGZILLA_NULL, backend.runtime.stream),
+    expect_equal(backend.ngrams_init(&engine, &query_strings, widths.data(), widths.size(), 0, STRINGZILLA_NULL,
+                                     backend.runtime.stream),
                  sz_success_k);
     sz_strings_view_t const candidates = corpus.device;
     expect_equal(sz_ngrams_overlaps(&engine, &candidates, 1.0f, corpus.shares.data(), corpus.query_stride(),
@@ -1262,8 +1287,8 @@ inline void check_ngrams_sketches_device_round_(auto const &backend, ngrams_sket
                                                 std::vector<sz_size_t> const &widths) {
     std::vector<sz_u8_t> const expected = corpus.serial_reference(widths);
     sz_ngrams_engine_t engine {};
-    if (sz_ngrams_engine_init(&engine, nullptr, widths.data(), widths.size(), 0, backend.runtime.capabilities,
-                              STRINGZILLA_NULL, backend.runtime.stream) != sz_success_k)
+    if (backend.ngrams_init(&engine, nullptr, widths.data(), widths.size(), 0, STRINGZILLA_NULL,
+                            backend.runtime.stream) != sz_success_k)
         fail_backend_(backend.name, "a sketching engine was refused for well-formed widths");
     if (backend.ngrams_sketches(&engine, &corpus.device, corpus.slots, corpus.sketches.data(), corpus.stride,
                                 backend.runtime.stream) != sz_success_k)
@@ -1300,8 +1325,8 @@ inline void check_ngrams_sketches_device_memory_safety_(split_mix_generator_t &g
     ngrams_sketches_corpus_t corpus(backend.runtime, generator, ngrams_sketches_lengths_(8));
     std::vector<sz_size_t> const widths = {5, 8}, many(sz_ngrams_widths_max_k + 1, 3), zero = {3, 0};
     sz_ngrams_engine_t engine {};
-    expect_equal(sz_ngrams_engine_init(&engine, nullptr, widths.data(), widths.size(), 0, backend.runtime.capabilities,
-                                       STRINGZILLA_NULL, backend.runtime.stream),
+    expect_equal(backend.ngrams_init(&engine, nullptr, widths.data(), widths.size(), 0, STRINGZILLA_NULL,
+                                     backend.runtime.stream),
                  sz_success_k);
 
     std::vector<sz_u8_t> host_sketches(corpus.sketches.size(), 0x55);
@@ -1328,8 +1353,8 @@ inline void check_ngrams_sketches_device_memory_safety_(split_mix_generator_t &g
     sz_ngrams_engine_free(&engine, backend.runtime.stream);
     for (std::vector<sz_size_t> const *refused : {&many, &zero}) {
         sz_ngrams_engine_t narrow {};
-        if (sz_ngrams_engine_init(&narrow, nullptr, refused->data(), refused->size(), 0, backend.runtime.capabilities,
-                                  STRINGZILLA_NULL, backend.runtime.stream) != sz_unexpected_dimensions_k)
+        if (backend.ngrams_init(&narrow, nullptr, refused->data(), refused->size(), 0, STRINGZILLA_NULL,
+                                backend.runtime.stream) != sz_unexpected_dimensions_k)
             fail_backend_(backend.name, "widths past the bound or of zero were not refused");
     }
     join_(backend.runtime, backend.runtime.stream);
@@ -1385,8 +1410,8 @@ struct substrings_device_engines_t {
                                       0, sz::default_capabilities(), &heap.allocator, nullptr),
             sz_success_k);
         expect_equal(
-            sz_substrings_engine_init(&device, &needles, sensitivity, policy, STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO,
-                                      matches_budget, 0, backend.runtime.capabilities, &pinned, backend.runtime.stream),
+            backend.substrings_init(&device, &needles, sensitivity, policy, STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO,
+                                    matches_budget, 0, &pinned, backend.runtime.stream),
             sz_success_k);
     }
     substrings_device_engines_t(substrings_device_engines_t const &) = delete;
@@ -1398,18 +1423,18 @@ struct substrings_device_engines_t {
     }
 };
 
-/** A device block of the bytes @ref sz_substrings_workspace reports for @p engine 's rounds over up
- *  to @p count haystacks, and a pinned overflow word the host reads after a join. */
+/** A device block of the bytes @p sizing reports for @p engine 's rounds over up to @p count
+ *  haystacks, and a pinned overflow word the host reads after a join. */
 struct substrings_device_workspace_t {
     sz_size_t bytes = 0;
     std::unique_ptr<char, device_block_release_t> block;
     pinned_vector<sz_size_t> overflow;
 
-    substrings_device_workspace_t(device_backend_t const &runtime, sz_substrings_engine_t const &engine,
-                                  sz_size_t count)
+    substrings_device_workspace_t(device_backend_t const &runtime, sz_kernel_substrings_workspace_t sizing,
+                                  sz_substrings_engine_t const &engine, sz_size_t count)
         : overflow(1, STRINGZILLA_SIZE_MAX, pinned_alloc_<sz_size_t>(runtime)) {
         unified_alloc<char> const allocator(runtime.device, runtime.stream);
-        expect_equal(sz_substrings_workspace(&engine, count, 0, &bytes, runtime.stream), sz_success_k);
+        expect_equal(sizing(&engine, count, 0, &bytes, runtime.stream), sz_success_k);
         if (bytes) block = {allocator.allocate(bytes), {allocator, bytes}};
     }
 };
@@ -1518,7 +1543,8 @@ inline void check_against_serial_(auto const &backend, device_corpus_t &corpus, 
                                   std::vector<std::string> const &haystacks, sz_case_sensitivity_t sensitivity,
                                   sz_substrings_overlap_policy_t policy) {
     substrings_device_engines_t engines(vocabulary, sensitivity, policy, backend);
-    substrings_device_workspace_t workspace(backend.runtime, engines.device, haystacks.size());
+    substrings_device_workspace_t workspace(backend.runtime, backend.substrings_workspace, engines.device,
+                                            haystacks.size());
     substrings_workspace_t host_workspace(sz_substrings_workspace, engines.host, haystacks.size());
     sz_strings_view_t const pinned_tape = corpus.pinned.view().raw, device_tape = corpus.device;
     std::vector<substrings_device_case_t> const expected = substrings_device_matches_host_(&engines.host, &pinned_tape);
@@ -1544,15 +1570,6 @@ inline void check_against_serial_(auto const &backend, device_corpus_t &corpus, 
     for (std::size_t index = 0; index != haystacks.size(); ++index)
         expect_equal(device_counts[index], serial_counts[index]);
 
-    // The dispatched verb picks the same kernel by the engine's recorded capability, so both agree.
-    pinned_vector<sz_size_t> dispatched_counts(haystacks.size(), 0, pinned_alloc_<sz_size_t>(backend.runtime));
-    expect_equal(
-        sz_substrings_counts(&engines.device, &device_tape, dispatched_counts.data(), sizeof(sz_size_t),
-                             workspace.overflow.data(), workspace.block.get(), workspace.bytes, backend.runtime.stream),
-        sz_success_k);
-    join_(backend.runtime, backend.runtime.stream);
-    for (std::size_t index = 0; index != haystacks.size(); ++index)
-        expect_equal(dispatched_counts[index], device_counts[index]);
     {
         sz_size_t counted = 0;
         for (sz_size_t const count : device_counts) counted += count;
@@ -1568,10 +1585,6 @@ inline void check_against_serial_(auto const &backend, device_corpus_t &corpus, 
         check_contains_(backend.runtime, serial_contained, [&](sz_u1x8_t *contained) {
             return backend.substrings_contains(&engines.device, &device_tape, contained, workspace.block.get(),
                                                workspace.bytes, backend.runtime.stream);
-        });
-        check_contains_(backend.runtime, serial_contained, [&](sz_u1x8_t *contained) {
-            return sz_substrings_contains(&engines.device, &device_tape, contained, workspace.block.get(),
-                                          workspace.bytes, backend.runtime.stream);
         });
     }
 
@@ -1633,7 +1646,8 @@ inline void check_against_serial_(auto const &backend, device_corpus_t &corpus, 
 inline void check_bm25_against_serial_(auto const &backend, device_corpus_t &corpus, pinned_strings_t const &vocabulary,
                                        std::vector<std::string> const &haystacks, sz_case_sensitivity_t sensitivity) {
     substrings_device_engines_t engines(vocabulary, sensitivity, sz_substrings_overlapping_k, backend);
-    substrings_device_workspace_t workspace(backend.runtime, engines.device, haystacks.size());
+    substrings_device_workspace_t workspace(backend.runtime, backend.substrings_workspace, engines.device,
+                                            haystacks.size());
     substrings_workspace_t host_workspace(sz_substrings_workspace, engines.host, haystacks.size());
     std::size_t const needles_count = engines.host.needles_count;
     pinned_vector<sz_f32_t> weights(needles_count, pinned_alloc_<sz_f32_t>(backend.runtime)),
@@ -1815,7 +1829,8 @@ inline void check_substrings_device_safety_(auto const &backend) {
     device_corpus_t corpus(backend.runtime, haystacks);
     pinned_strings_t const vocabulary = staged_(backend.runtime, needles);
     substrings_device_engines_t engines(vocabulary, sz_cased_k, sz_substrings_overlapping_k, backend);
-    substrings_device_workspace_t workspace(backend.runtime, engines.device, haystacks.size());
+    substrings_device_workspace_t workspace(backend.runtime, backend.substrings_workspace, engines.device,
+                                            haystacks.size());
     sz_strings_view_t const device_tape = corpus.device;
 
     // A device verb refuses host memory rather than reading it from a kernel, whatever
@@ -1905,7 +1920,7 @@ inline void check_substrings_device_safety_(auto const &backend) {
         sz_strings_view_t const run_tape = run.device, device_replacements = replacement_corpus.device;
         for (sz_size_t const budget : {(sz_size_t)3, (sz_size_t)2}) {
             substrings_device_engines_t covered(pair, sz_cased_k, sz_substrings_leftmost_first_k, backend, budget);
-            substrings_device_workspace_t own(backend.runtime, covered.device, 1);
+            substrings_device_workspace_t own(backend.runtime, backend.substrings_workspace, covered.device, 1);
             sz_size_t const raw_past_budget = 3 - budget;
             pinned_vector<sz_size_t> offsets(2, 0, pinned_alloc_<sz_size_t>(backend.runtime));
             pinned_vector<sz_match_t> matches(2, pinned_alloc_<sz_match_t>(backend.runtime));
@@ -1947,14 +1962,14 @@ inline void check_substrings_device_safety_(auto const &backend) {
         sz_allocator_t pinned = backend.runtime.pinned;
         sz_substrings_engine_t narrow {};
         pinned_vector<sz_size_t> offsets(3, 0, pinned_alloc_<sz_size_t>(backend.runtime));
-        expect_equal(sz_substrings_engine_init(&narrow, &vocabulary_strings, sz_cased_k, sz_substrings_overlapping_k,
-                                               STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO, 0, 1,
-                                               backend.runtime.capabilities, &pinned, backend.runtime.stream),
-                     sz_success_k);
+        expect_equal(
+            backend.substrings_init(&narrow, &vocabulary_strings, sz_cased_k, sz_substrings_overlapping_k,
+                                    STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO, 0, 1, &pinned, backend.runtime.stream),
+            sz_success_k);
         sz_size_t bytes = 0;
-        expect_equal(sz_substrings_workspace(&narrow, 2, 0, &bytes, backend.runtime.stream),
+        expect_equal(backend.substrings_workspace(&narrow, 2, 0, &bytes, backend.runtime.stream),
                      sz_unexpected_dimensions_k);
-        substrings_device_workspace_t single(backend.runtime, narrow, 1);
+        substrings_device_workspace_t single(backend.runtime, backend.substrings_workspace, narrow, 1);
         sz_strings_view_t const pair_tape = pair.device;
         expect_equal(backend.substrings_find(&narrow, &pair_tape, nullptr, 0, offsets.data(), single.overflow.data(),
                                              single.block.get(), single.bytes, backend.runtime.stream),
@@ -1980,8 +1995,9 @@ inline void check_substrings_device_streams_(auto const &backend) {
     device_corpus_t corpus(backend.runtime, haystacks);
     pinned_strings_t const vocabulary = staged_(backend.runtime, std::vector<std::string> {"he", "she", "aa", "hers"});
     substrings_device_engines_t engines(vocabulary, sz_cased_k, sz_substrings_leftmost_longest_k, backend);
-    substrings_device_workspace_t first(backend.runtime, engines.device, haystacks.size()),
-        other(backend.runtime, engines.device, haystacks.size());
+    substrings_device_workspace_t first(backend.runtime, backend.substrings_workspace, engines.device,
+                                        haystacks.size()),
+        other(backend.runtime, backend.substrings_workspace, engines.device, haystacks.size());
     sz_strings_view_t const tape = corpus.device;
     pinned_vector<sz_size_t> offsets(haystacks.size() + 1, 0, pinned_alloc_<sz_size_t>(backend.runtime)),
         other_offsets(haystacks.size() + 1, 0, pinned_alloc_<sz_size_t>(backend.runtime));
@@ -2021,8 +2037,9 @@ inline void check_substrings_device_warmed_(auto const &backend) {
         replacement_corpus(backend.runtime, std::vector<std::string> {"1", "22", "333"});
     pinned_strings_t const vocabulary = staged_(backend.runtime, std::vector<std::string> {"he", "she", "hers"});
     substrings_device_engines_t engines(vocabulary, sz_cased_k, sz_substrings_leftmost_longest_k, backend);
-    substrings_device_workspace_t first(backend.runtime, engines.device, haystacks.size()),
-        other(backend.runtime, engines.device, haystacks.size());
+    substrings_device_workspace_t first(backend.runtime, backend.substrings_workspace, engines.device,
+                                        haystacks.size()),
+        other(backend.runtime, backend.substrings_workspace, engines.device, haystacks.size());
     sz_strings_view_t const tape = corpus.device, replacements = replacement_corpus.device;
     std::size_t const capacity = 1 << 16;
     auto const outputs = [&] {
@@ -2107,8 +2124,7 @@ struct regex_device_engines_t {
         sz_allocator_t pinned = backend.runtime.pinned;
         expect_equal(sz_regex_engine_init_serial(&host, &patterns, sensitivity, nullptr, &heap.allocator, nullptr),
                      sz_success_k);
-        expect_equal(sz_regex_engine_init(&device, &patterns, sensitivity, nullptr, backend.runtime.capabilities,
-                                          &pinned, backend.runtime.stream),
+        expect_equal(backend.regex_init(&device, &patterns, sensitivity, nullptr, &pinned, backend.runtime.stream),
                      sz_success_k);
     }
     regex_device_engines_t(regex_device_engines_t const &) = delete;
@@ -2158,17 +2174,12 @@ inline void check_regex_finds_against_serial_(auto const &backend, device_corpus
             expect_equal(matches[index].haystack_index, STRINGZILLA_SIZE_MAX);
     }
 
-    // The dispatched verb runs the kernel of the capability the engine recorded, so both agree.
-    pinned_vector<sz_size_t> device_counts(count, 0, pinned_alloc_<sz_size_t>(backend.runtime)),
-        dispatched_counts(count, 0, pinned_alloc_<sz_size_t>(backend.runtime));
+    pinned_vector<sz_size_t> device_counts(count, 0, pinned_alloc_<sz_size_t>(backend.runtime));
     expect_equal(backend.regex_counts(&engines.device, &device_tape, device_counts.data(), sizeof(sz_size_t), stream),
-                 sz_success_k);
-    expect_equal(sz_regex_counts(&engines.device, &device_tape, dispatched_counts.data(), sizeof(sz_size_t), stream),
                  sz_success_k);
     join_(backend.runtime, stream);
     for (std::size_t index = 0; index != count; ++index)
-        expect_true(device_counts[index] == serial_offsets[index + 1] - serial_offsets[index] &&
-                    dispatched_counts[index] == device_counts[index]);
+        expect_equal(device_counts[index], serial_offsets[index + 1] - serial_offsets[index]);
 }
 
 /** Where one haystack's single match of the first pattern lies, and its first group, if any. */
@@ -2259,9 +2270,6 @@ inline void check_regex_against_serial_(auto const &backend, std::vector<std::st
                      sz_success_k);
         check_contains_(backend.runtime, serial_contained, [&](sz_u1x8_t *contained) {
             return backend.regex_contains(&engines.device, &device_tape, contained, stream);
-        });
-        check_contains_(backend.runtime, serial_contained, [&](sz_u1x8_t *contained) {
-            return sz_regex_contains(&engines.device, &device_tape, contained, stream);
         });
     }
 
@@ -2697,8 +2705,8 @@ struct subdocuments_device_engines_t {
         expect_equal(sz_subdocuments_engine_init_serial(&host, &paths, format, sz_subdocuments_options_none_k, nullptr,
                                                         &heap.allocator, nullptr),
                      sz_success_k);
-        expect_equal(sz_subdocuments_engine_init(&device, &paths, format, sz_subdocuments_options_none_k, nullptr,
-                                                 backend.runtime.capabilities, &pinned, backend.runtime.stream),
+        expect_equal(backend.subdocuments_init(&device, &paths, format, sz_subdocuments_options_none_k, nullptr,
+                                               &pinned, backend.runtime.stream),
                      sz_success_k);
     }
     subdocuments_device_engines_t(subdocuments_device_engines_t const &) = delete;
@@ -2769,19 +2777,13 @@ inline void check_subdocuments_against_serial_(auto const &backend, std::vector<
             expect_equal(matches[index].haystack_index, STRINGZILLA_SIZE_MAX);
     }
 
-    // The dispatched verb runs the kernel of the capability the engine recorded, so both agree.
-    pinned_vector<sz_size_t> device_counts(count, 0, pinned_alloc_<sz_size_t>(backend.runtime)),
-        dispatched_counts(count, 0, pinned_alloc_<sz_size_t>(backend.runtime));
+    pinned_vector<sz_size_t> device_counts(count, 0, pinned_alloc_<sz_size_t>(backend.runtime));
     expect_equal(backend.subdocuments_counts(&engines.device, &device_tape, device_counts.data(), sizeof(sz_size_t),
                                              &device_malformed, stream),
                  sz_success_k);
-    expect_equal(sz_subdocuments_counts(&engines.device, &device_tape, dispatched_counts.data(), sizeof(sz_size_t),
-                                        &device_malformed, stream),
-                 sz_success_k);
     join_(backend.runtime, stream);
     for (std::size_t index = 0; index != count; ++index)
-        expect_true(device_counts[index] == serial_offsets[index + 1] - serial_offsets[index] &&
-                    dispatched_counts[index] == device_counts[index]);
+        expect_equal(device_counts[index], serial_offsets[index + 1] - serial_offsets[index]);
     if (backend.subdocuments_contains) {
         std::vector<sz_u1x8_t> serial_contained(sz_size_divide_round_up(count, 8), 0);
         expect_equal(sz_subdocuments_contains_serial(&engines.host, &pinned_tape, serial_contained.data(),
@@ -2789,9 +2791,6 @@ inline void check_subdocuments_against_serial_(auto const &backend, std::vector<
                      sz_success_k);
         check_contains_(backend.runtime, serial_contained, [&](sz_u1x8_t *contained) {
             return backend.subdocuments_contains(&engines.device, &device_tape, contained, &device_malformed, stream);
-        });
-        check_contains_(backend.runtime, serial_contained, [&](sz_u1x8_t *contained) {
-            return sz_subdocuments_contains(&engines.device, &device_tape, contained, &device_malformed, stream);
         });
     }
     engines.reset();
@@ -3659,7 +3658,14 @@ inline void test_cross_dispatch_device(device_backend_t const &runtime, auto sha
                                      gpu_best<sz_utf8_uncased_fold_best>(capabilities),
                                      gpu_best<sz_utf8_norm_best>(capabilities),
                                      sha256_multistate_update,
-                                     sha256_multistate_digest};
+                                     sha256_multistate_digest,
+                                     gpu_engine_init<sz_levenshtein_engine_init>(capabilities),
+                                     sz_levenshtein_distances_workspace,
+                                     gpu_engine_init<sz_ngrams_engine_init>(capabilities),
+                                     gpu_engine_init<sz_substrings_engine_init>(capabilities),
+                                     sz_substrings_workspace,
+                                     gpu_engine_init<sz_regex_engine_init>(capabilities),
+                                     gpu_engine_init<sz_subdocuments_engine_init>(capabilities)};
     capability_gate_t const gate(runtime.capabilities, runtime.capabilities);
     check_device_kernels_(gate, dispatched);
     run_test_case("check_levenshtein_device_threads_(dispatched)", gate,

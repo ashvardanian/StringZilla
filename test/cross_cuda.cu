@@ -52,14 +52,12 @@ void test_cross_cuda(std::size_t ordinal) {
     runtime.arena = &arena;
     runtime.init = sz_stream_init_cuda;
     runtime.free = sz_stream_free_cuda;
-    // Each tier's gate narrows the engines its checks build to that tier, as a verb runs the
-    // kernel of the capability its engine records.
+    // Each tier's table builds its engines through that tier's own init, as a verb runs the kernel
+    // of the capability its engine records.
 #if STRINGZILLA_TARGET_CUDA
-    device_backend_t cuda_runtime = runtime;
-    cuda_runtime.capabilities &= sz_cap_cuda_k;
     device_kernels const cuda {
         "cuda",
-        cuda_runtime,
+        runtime,
         sz_levenshtein_distances_cuda,
         sz_ngrams_overlaps_cuda,
         sz_ngrams_sketches_cuda,
@@ -80,6 +78,13 @@ void test_cross_cuda(std::size_t ordinal) {
         sz_utf8_norm_cuda,
         sz_sha256_multistate_update_cuda,
         sz_sha256_multistate_digest_cuda,
+        sz_levenshtein_engine_init_cuda,
+        sz_levenshtein_distances_workspace_cuda,
+        sz_ngrams_engine_init_cuda,
+        sz_substrings_engine_init_cuda,
+        sz_substrings_workspace_cuda,
+        sz_regex_engine_init_cuda,
+        sz_subdocuments_engine_init_cuda,
     };
     capability_gate_t const cuda_gate(sz_cap_cuda_k, runtime.capabilities);
     check_device_kernels_(cuda_gate, cuda);
@@ -90,14 +95,12 @@ void test_cross_cuda(std::size_t ordinal) {
                                           sz_strings_unescape_cuda,
                                           sz_strings_lookup_cuda,
                                           sz_strings_normalize_cuda};
-    check_device_strings_(cuda_gate, cuda_runtime, strings_cuda);
+    check_device_strings_(cuda_gate, runtime, strings_cuda);
 #endif
 #if STRINGZILLA_TARGET_AMPERE
-    device_backend_t ampere_runtime = runtime;
-    ampere_runtime.capabilities &= sz_cap_cuda_k | sz_cap_ampere_k;
     device_kernels const ampere {
         "ampere",
-        ampere_runtime,
+        runtime,
         sz_levenshtein_distances_ampere,
         sz_ngrams_overlaps_ampere,
         sz_ngrams_sketches_ampere,
@@ -118,6 +121,13 @@ void test_cross_cuda(std::size_t ordinal) {
         sz_utf8_norm_cuda,
         sz_sha256_multistate_update_cuda,
         sz_sha256_multistate_digest_cuda,
+        sz_levenshtein_engine_init_ampere,
+        sz_levenshtein_distances_workspace_ampere,
+        sz_ngrams_engine_init_ampere,
+        sz_substrings_engine_init_ampere,
+        sz_substrings_workspace_ampere,
+        sz_regex_engine_init_ampere,
+        sz_subdocuments_engine_init_ampere,
     };
     capability_gate_t const ampere_gate(sz_cap_ampere_k, runtime.capabilities);
     check_device_levenshtein_(ampere_gate, ampere);
@@ -127,11 +137,9 @@ void test_cross_cuda(std::size_t ordinal) {
     check_device_subdocuments_(ampere_gate, ampere);
 #endif
 #if STRINGZILLA_TARGET_HOPPER
-    device_backend_t hopper_runtime = runtime;
-    hopper_runtime.capabilities &= sz_cap_cuda_k | sz_cap_hopper_k;
     device_kernels const hopper {
         "hopper",
-        hopper_runtime,
+        runtime,
         sz_levenshtein_distances_cuda,
         sz_ngrams_overlaps_cuda,
         sz_ngrams_sketches_cuda,
@@ -152,6 +160,13 @@ void test_cross_cuda(std::size_t ordinal) {
         sz_utf8_norm_cuda,
         sz_sha256_multistate_update_cuda,
         sz_sha256_multistate_digest_cuda,
+        sz_levenshtein_engine_init_cuda,
+        sz_levenshtein_distances_workspace_cuda,
+        sz_ngrams_engine_init_cuda,
+        sz_substrings_engine_init_hopper,
+        sz_substrings_workspace_hopper,
+        sz_regex_engine_init_hopper,
+        sz_subdocuments_engine_init_hopper,
     };
     capability_gate_t const hopper_gate(sz_cap_hopper_k, runtime.capabilities);
     check_device_substrings_(hopper_gate, hopper);
@@ -159,11 +174,9 @@ void test_cross_cuda(std::size_t ordinal) {
     check_device_subdocuments_(hopper_gate, hopper);
 #endif
 #if STRINGZILLA_TARGET_BLACKWELL
-    device_backend_t blackwell_runtime = runtime;
-    blackwell_runtime.capabilities &= sz_cap_cuda_k | sz_cap_blackwell_k;
     device_kernels const blackwell {
         "blackwell",
-        blackwell_runtime,
+        runtime,
         sz_levenshtein_distances_blackwell,
         sz_ngrams_overlaps_blackwell,
         sz_ngrams_sketches_blackwell,
@@ -184,6 +197,13 @@ void test_cross_cuda(std::size_t ordinal) {
         sz_utf8_norm_cuda,
         sz_sha256_multistate_update_cuda,
         sz_sha256_multistate_digest_cuda,
+        sz_levenshtein_engine_init_blackwell,
+        sz_levenshtein_distances_workspace_blackwell,
+        sz_ngrams_engine_init_blackwell,
+        sz_substrings_engine_init_cuda,
+        sz_substrings_workspace_cuda,
+        sz_regex_engine_init_cuda,
+        sz_subdocuments_engine_init_cuda,
     };
     capability_gate_t const blackwell_gate(sz_cap_blackwell_k, runtime.capabilities);
     check_device_levenshtein_(blackwell_gate, blackwell);
