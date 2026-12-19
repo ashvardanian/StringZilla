@@ -39,8 +39,9 @@ static sz_status_t subdocuments_engine_init_dispatched_(sz_subdocuments_engine_t
 }
 
 /** The dispatched builder and the verbs that walk whatever capability it compiled for. */
-static subdocuments_tier_t const subdocuments_dispatched {subdocuments_engine_init_dispatched_, sz_subdocuments_counts,
-                                                          sz_subdocuments_find};
+static subdocuments_tier_t const subdocuments_dispatched {subdocuments_engine_init_dispatched_,
+                                                          sz_subdocuments_workspace, sz_subdocuments_counts,
+                                                          sz_subdocuments_find, sz_subdocuments_contains};
 
 #pragma endregion Helpers
 
@@ -67,11 +68,15 @@ void test_subdocuments_unit() {
                      sz_success_k);
         std::vector<sz_size_t> counts(documents.size());
         std::vector<sz_u1x8_t> contained((documents.size() + 7) / 8, 0xFF);
+        subdocuments_workspace_t workspace(sz_subdocuments_workspace, &engine, &document_strings);
         expect_equal(sz_subdocuments_counts(&engine, &document_strings, counts.data(), sizeof(sz_size_t),
-                                            &malformed_index, nullptr),
+                                            &workspace.malformed_index, &workspace.overflow, workspace.data(),
+                                            workspace.bytes, nullptr),
                      sz_success_k);
-        expect_equal(sz_subdocuments_contains(&engine, &document_strings, contained.data(), &malformed_index, nullptr),
+        expect_equal(sz_subdocuments_contains(&engine, &document_strings, contained.data(), &workspace.malformed_index,
+                                              &workspace.overflow, workspace.data(), workspace.bytes, nullptr),
                      sz_success_k);
+        expect_equal(workspace.malformed_index, documents.size());
         for (std::size_t index = 0; index != documents.size(); ++index)
             expect_equal((contained[index >> 3] >> (index & 7) & 1) != 0, counts[index] != 0);
         expect_equal(contained.back() >> (documents.size() & 7), 0);
@@ -81,12 +86,15 @@ void test_subdocuments_unit() {
         std::vector<sz_string_view_t> broken_views;
         sz_strings_view_t const broken_strings = strings_over_(broken, broken_views);
         sz_u1x8_t broken_contained = 0;
-        expect_equal(sz_subdocuments_contains(&engine, &broken_strings, &broken_contained, &malformed_index, nullptr),
+        expect_equal(sz_subdocuments_contains(&engine, &broken_strings, &broken_contained, &workspace.malformed_index,
+                                              &workspace.overflow, workspace.data(), workspace.bytes, nullptr),
                      sz_success_k);
         expect_equal(broken_contained, 1);
         expect_equal(sz_subdocuments_counts(&engine, &broken_strings, counts.data(), sizeof(sz_size_t),
-                                            &malformed_index, nullptr),
+                                            &workspace.malformed_index, &workspace.overflow, workspace.data(),
+                                            workspace.bytes, nullptr),
                      sz_invalid_syntax_k);
+        expect_equal(workspace.malformed_index, 0);
         sz_subdocuments_engine_free(&engine, nullptr);
     }
 
@@ -113,8 +121,10 @@ void test_subdocuments_unit() {
                     sz_subdocuments_engine_init(&engine, &path_strings, sz_subdocuments_json_k, options,
                                                 &malformed_index, sz::default_capabilities(), nullptr, nullptr),
                     sz_success_k);
+                subdocuments_workspace_t workspace(sz_subdocuments_workspace, &engine, &document_strings);
                 expect_equal(sz_subdocuments_counts(&engine, &document_strings, &count, sizeof(sz_size_t),
-                                                    &malformed_index, nullptr),
+                                                    &workspace.malformed_index, &workspace.overflow, workspace.data(),
+                                                    workspace.bytes, nullptr),
                              sz_success_k);
                 expect_equal(count, options == sz_subdocuments_options_none_k ? expected.repeated : expected.first);
                 sz_subdocuments_engine_free(&engine, nullptr);

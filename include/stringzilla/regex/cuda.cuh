@@ -1057,14 +1057,17 @@ STRINGZILLA_INLINE sz_bool_t sz_regex_resident_cuda_(sz_regex_engine_t const *en
 }
 
 /** Bytes of the workspace every verb of @p engine takes for @p haystacks_count haystacks spanning
- *  @p haystacks_bytes bytes together, a slot per byte and per haystack. */
+ *  @p haystacks_bytes bytes together: fastest with a slot per byte and per haystack, smallest with
+ *  a slot per haystack, past which the slots the bytes need count in the overflow word. */
 STRINGZILLA_INLINE sz_status_t sz_regex_workspace_cuda_(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
-                                                        sz_size_t haystacks_bytes, sz_size_t *workspace_bytes) {
+                                                        sz_size_t haystacks_bytes, sz_workspace_t *workspace) {
     sz_size_t const slots_count = haystacks_bytes + haystacks_count;
     if (!engine->memory) return sz_missing_kernel_k;
     if (!sz_memory_accessible_cuda_(engine->memory)) return sz_device_memory_mismatch_k;
     if (slots_count < haystacks_bytes) return sz_unexpected_dimensions_k;
-    *workspace_bytes = sz_regex_arena_sized_cuda_(engine, slots_count).total;
+    workspace->fastest_bytes = sz_regex_arena_sized_cuda_(engine, slots_count).total;
+    workspace->smallest_bytes = sz_regex_arena_sized_cuda_(engine, haystacks_count).total;
+    workspace->bytes_per_slot = 0;
     return sz_success_k;
 }
 
@@ -1714,13 +1717,13 @@ STRINGZILLA_API sz_status_t sz_regex_engine_init_cuda(sz_regex_engine_t *engine,
 }
 
 STRINGZILLA_API sz_status_t sz_regex_workspace_cuda(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
-                                                    sz_size_t haystacks_bytes, sz_size_t *workspace_bytes,
+                                                    sz_size_t haystacks_bytes, sz_workspace_t *workspace,
                                                     sz_stream_t stream) {
     if (engine->capability != sz_cap_cuda_k) return sz_device_code_mismatch_k;
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_regex_workspace_cuda_(engine, haystacks_count, haystacks_bytes, workspace_bytes);
+    status = sz_regex_workspace_cuda_(engine, haystacks_count, haystacks_bytes, workspace);
     sz_device_leave_cuda_(caller);
     return status;
 }

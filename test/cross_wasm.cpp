@@ -99,8 +99,10 @@ void test_cross_wasm() {
 
     constexpr subdocuments_tier_t subdocuments_v128 {
         .init = sz_subdocuments_engine_init_v128,
+        .workspace = sz_subdocuments_workspace_v128,
         .counts = sz_subdocuments_counts_v128,
         .find = sz_subdocuments_find_v128,
+        .contains = sz_subdocuments_contains_v128,
     };
     run_test_case("check_subdocuments_unit_(subdocuments_v128)", v128,
                   [&] { check_subdocuments_unit_(subdocuments_v128); });

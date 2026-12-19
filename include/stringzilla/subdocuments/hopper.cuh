@@ -23,8 +23,8 @@
 #if STRINGZILLA_ARCH_CUDA_HOPPER_
 
 #include "stringzilla/subdocuments/ampere.cuh" // `sz_subdocuments_large_drop_ampere_`
-#include "stringzilla/strings/ampere.cuh" // `sz_block_sum_ampere_`
-#include "stringzilla/strings/hopper.cuh" // `sz_chain_look_back_hopper_`, `sz_chain_tile_hopper_`
+#include "stringzilla/strings/ampere.cuh"      // `sz_block_sum_ampere_`
+#include "stringzilla/strings/hopper.cuh"      // `sz_chain_look_back_hopper_`, `sz_chain_tile_hopper_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -39,6 +39,12 @@ static __global__ void __launch_bounds__(sz_subdocuments_threads_per_block_simt_
                                         sz_subdocuments_round_simt_t round) {
     sz_subdocuments_walk_documents_simt_(&engine, &documents, &round, (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x,
                                          0, 1, (sz_simt_group_t const *)STRINGZILLA_NULL);
+}
+
+static __global__ void __launch_bounds__(sz_subdocuments_threads_per_block_simt_k)
+    sz_subdocuments_publish_hopper_kernel_(sz_subdocuments_header_simt_t const *header, sz_size_t count,
+                                           sz_size_t *malformed_index, sz_size_t *overflow) {
+    sz_subdocuments_publish_simt_(header, count, malformed_index, overflow);
 }
 
 static __global__ void __launch_bounds__(sz_subdocuments_threads_per_block_simt_k)
@@ -178,6 +184,7 @@ static sz_subdocuments_entry_points_cuda_t const sz_subdocuments_entry_points_ho
     (void const *)sz_subdocuments_warp_walk_hopper_kernel_,
     (void const *)sz_subdocuments_warp_walk_dense_hopper_kernel_,
     (void const *)sz_subdocuments_contains_hopper_kernel_,
+    (void const *)sz_subdocuments_publish_hopper_kernel_,
     (void const *)sz_subdocuments_route_hopper_kernel_,
     (void const *)sz_subdocuments_large_lengths_hopper_kernel_,
     (void const *)sz_subdocuments_large_summary_hopper_kernel_,
@@ -213,43 +220,62 @@ STRINGZILLA_API sz_status_t sz_subdocuments_engine_init_hopper(
     return status;
 }
 
-STRINGZILLA_API sz_status_t sz_subdocuments_contains_hopper(sz_subdocuments_engine_t *engine,
-                                                            sz_strings_view_t const *documents, sz_u1x8_t *contained,
-                                                            sz_size_t *malformed_index, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_subdocuments_workspace_hopper(sz_subdocuments_engine_t const *engine,
+                                                             sz_size_t documents_count, sz_size_t documents_bytes,
+                                                             sz_workspace_t *workspace, sz_stream_t stream) {
     if (engine->capability != sz_cap_hopper_k) return sz_device_code_mismatch_k;
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_subdocuments_contains_scoped_cuda_(engine, documents, contained, malformed_index,
-                                                   &sz_subdocuments_entry_points_hopper_, stream);
+    status = sz_subdocuments_workspace_scoped_cuda_(engine, documents_count, documents_bytes, workspace);
     sz_device_leave_cuda_(caller);
     return status;
 }
 
-STRINGZILLA_API sz_status_t sz_subdocuments_counts_hopper(sz_subdocuments_engine_t *engine,
+STRINGZILLA_API sz_status_t sz_subdocuments_contains_hopper(sz_subdocuments_engine_t const *engine,
+                                                            sz_strings_view_t const *documents, sz_u1x8_t *contained,
+                                                            sz_size_t *malformed_index, sz_size_t *overflow,
+                                                            void *workspace, sz_size_t workspace_bytes,
+                                                            sz_stream_t stream) {
+    if (engine->capability != sz_cap_hopper_k) return sz_device_code_mismatch_k;
+    int caller = 0;
+    sz_status_t status = sz_device_enter_cuda_(stream, &caller);
+    if (status != sz_success_k) return status;
+    status = sz_subdocuments_contains_scoped_cuda_(engine, documents, contained, malformed_index, overflow, workspace,
+                                                   workspace_bytes, &sz_subdocuments_entry_points_hopper_, stream);
+    sz_device_leave_cuda_(caller);
+    return status;
+}
+
+STRINGZILLA_API sz_status_t sz_subdocuments_counts_hopper(sz_subdocuments_engine_t const *engine,
                                                           sz_strings_view_t const *documents, sz_size_t *counts,
                                                           sz_size_t counts_stride, sz_size_t *malformed_index,
-                                                          sz_stream_t stream) {
+                                                          sz_size_t *overflow, void *workspace,
+                                                          sz_size_t workspace_bytes, sz_stream_t stream) {
     if (engine->capability != sz_cap_hopper_k) return sz_device_code_mismatch_k;
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_subdocuments_counts_scoped_cuda_(engine, documents, counts, counts_stride, malformed_index,
-                                                 &sz_subdocuments_entry_points_hopper_, stream);
+    status = sz_subdocuments_counts_scoped_cuda_(engine, documents, counts, counts_stride, malformed_index, overflow,
+                                                 workspace, workspace_bytes, &sz_subdocuments_entry_points_hopper_,
+                                                 stream);
     sz_device_leave_cuda_(caller);
     return status;
 }
 
-STRINGZILLA_API sz_status_t sz_subdocuments_find_hopper(sz_subdocuments_engine_t *engine,
+STRINGZILLA_API sz_status_t sz_subdocuments_find_hopper(sz_subdocuments_engine_t const *engine,
                                                         sz_strings_view_t const *documents, sz_match_t *matches,
                                                         sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                        sz_size_t *malformed_index, sz_stream_t stream) {
+                                                        sz_size_t *malformed_index, sz_size_t *overflow,
+                                                        void *workspace, sz_size_t workspace_bytes,
+                                                        sz_stream_t stream) {
     if (engine->capability != sz_cap_hopper_k) return sz_device_code_mismatch_k;
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
     status = sz_subdocuments_find_scoped_cuda_(engine, documents, matches, matches_capacity, matches_offsets,
-                                               malformed_index, &sz_subdocuments_entry_points_hopper_, stream);
+                                               malformed_index, overflow, workspace, workspace_bytes,
+                                               &sz_subdocuments_entry_points_hopper_, stream);
     sz_device_leave_cuda_(caller);
     return status;
 }

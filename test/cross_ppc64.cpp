@@ -108,7 +108,9 @@ void test_cross_ppc64() {
 
     constexpr ngrams_backend_t ngrams_powervsx {"powervsx",
                                                 sz_ngrams_engine_init_powervsx,
+                                                sz_ngrams_overlaps_workspace_powervsx,
                                                 sz_ngrams_overlaps_powervsx,
+                                                sz_ngrams_sketches_workspace_powervsx,
                                                 sz_ngrams_sketches_powervsx,
                                                 sz_ngrams_residues_powervsx,
                                                 sz_ngrams_sketch_powervsx};
@@ -141,6 +143,7 @@ void test_cross_ppc64() {
         .workspace = sz_regex_workspace_powervsx,
         .counts = sz_regex_counts_powervsx,
         .find = sz_regex_find_powervsx,
+        .contains = sz_regex_contains_powervsx,
     };
     constexpr regex_rewriting_t regex_rewriting_powervsx {sz_regex_replace_powervsx, sz_regex_extract_powervsx};
     run_test_case("check_regex_unit_(regex_powervsx, regex_rewriting_powervsx)", powervsx,
@@ -152,8 +155,10 @@ void test_cross_ppc64() {
 
     constexpr subdocuments_tier_t subdocuments_powervsx {
         .init = sz_subdocuments_engine_init_powervsx,
+        .workspace = sz_subdocuments_workspace_powervsx,
         .counts = sz_subdocuments_counts_powervsx,
         .find = sz_subdocuments_find_powervsx,
+        .contains = sz_subdocuments_contains_powervsx,
     };
     run_test_case("check_subdocuments_unit_(subdocuments_powervsx)", powervsx,
                   [&] { check_subdocuments_unit_(subdocuments_powervsx); });

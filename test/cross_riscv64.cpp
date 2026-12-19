@@ -90,8 +90,10 @@ void test_cross_riscv64() {
 
     constexpr subdocuments_tier_t subdocuments_rvv {
         .init = sz_subdocuments_engine_init_rvv,
+        .workspace = sz_subdocuments_workspace_rvv,
         .counts = sz_subdocuments_counts_rvv,
         .find = sz_subdocuments_find_rvv,
+        .contains = sz_subdocuments_contains_rvv,
     };
     run_test_case("check_subdocuments_unit_(subdocuments_rvv)", rvv,
                   [&] { check_subdocuments_unit_(subdocuments_rvv); });

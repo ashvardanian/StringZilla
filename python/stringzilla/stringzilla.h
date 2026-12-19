@@ -705,8 +705,13 @@ extern int sz_py_export_output_buffer(PyObject *object, char const *name, Py_ssi
 extern int sz_py_export_contiguous_buffer(PyObject *object, char const *name, int request, Py_ssize_t itemsize,
                                           sz_size_t count, Py_buffer *view);
 
-/** The bytes that hold @p bytes of word-aligned scratch wherever a buffer starts, saturating. */
+/** The bytes that hold @p bytes of scratch aligned to @c sz_default_alignment_k wherever a buffer
+ *  starts, saturating. */
 extern sz_size_t sz_py_workspace_span(sz_size_t bytes);
+
+/** A new <tt>stringzilla.Workspace</tt> of @p record 's sizes, spanned as
+ *  @c sz_py_workspace_span pads them, or NULL with an exception set. */
+extern PyObject *sz_py_workspace_from_record(sz_workspace_t const *record);
 
 /** A call's scratch: its <tt>workspace=</tt> view, or the block it allocated. */
 typedef struct {

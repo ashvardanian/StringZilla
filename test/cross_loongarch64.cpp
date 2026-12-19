@@ -82,8 +82,10 @@ void test_cross_loongarch64() {
 
     constexpr subdocuments_tier_t subdocuments_loongsonasx {
         .init = sz_subdocuments_engine_init_loongsonasx,
+        .workspace = sz_subdocuments_workspace_loongsonasx,
         .counts = sz_subdocuments_counts_loongsonasx,
         .find = sz_subdocuments_find_loongsonasx,
+        .contains = sz_subdocuments_contains_loongsonasx,
     };
     run_test_case("check_subdocuments_unit_(subdocuments_loongsonasx)", loongsonasx,
                   [&] { check_subdocuments_unit_(subdocuments_loongsonasx); });

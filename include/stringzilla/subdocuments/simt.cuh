@@ -17,8 +17,9 @@
  *  engine the paths embed over the tested string in the same thread.
  *
  *  A thread's stack holds a fixed number of frames. A document needing more is measured instead and
- *  listed, and a second launch walks the listed ones on fewer threads with stacks as deep as the
- *  most any of them needs, so every document is walked exactly however deep it nests.
+ *  listed, and a second launch walks the listed ones on as many threads as the workspace seats with
+ *  stacks as deep as the most any of them needs, so every document is walked exactly however deep
+ *  it nests, or counted as overflow where not one such stack fits.
  *
  *  Under paths without filters, once any JSON document of a batch passes both
  *  @c sz_subdocuments_large_bytes_simt_k and the share of the batch's bytes
@@ -57,8 +58,9 @@
 extern "C" {
 #endif
 
-/*  Plans size a launch from the engine alone, as the host does before it: the shapes a round's
- *  buffers and a walk's stack take, and the records the host reads back. */
+/*  Plans size a call from the engine, the documents' count and the workspace alone, as the host
+ *  does before it: the shapes a round's buffers and a walk's stack take, and the records the
+ *  walks publish for the launches after them. */
 #pragma region Plans
 
 /** Threads every kernel here launches with. */
@@ -70,9 +72,6 @@ enum { sz_subdocuments_frames_simt_k = 16 };
 /** Frames past which a document the cooperative walk takes goes to it rather than to the second
  *  launch, where one stack this deep would crowd the others out of their share. */
 enum { sz_subdocuments_deep_frames_simt_k = 1 << 16 };
-
-/** Bytes the second launch's stacks may grow to, so the listed documents walk side by side. */
-enum { sz_subdocuments_deep_bytes_simt_k = 1 << 30 };
 
 /** Matches each walker of a JSON find stages while its first launch counts, which storing then
  *  moves into place rather than walking those documents again. */
@@ -94,7 +93,7 @@ enum { sz_subdocuments_large_walkers_simt_k = 4 };
 enum { sz_subdocuments_chunk_bytes_simt_k = 256 };
 
 /** Chunks the listed documents span together at most, 4 GiB of text, so 32-bit
- *  numbers address their tokens. */
+ *  numbers address their tokens; a workspace may hold fewer. */
 enum { sz_subdocuments_large_chunks_simt_k = 1 << 24 };
 
 /** Entries of one level of depth minima each entry of the level above summarizes. */
@@ -127,11 +126,15 @@ static sz_u32_t const sz_subdocuments_no_container_simt_k = 0xFFFFFFFFu;
  *  the pyramid finds it. */
 static sz_u32_t const sz_subdocuments_outer_container_simt_k = 0xFFFFFFFEu;
 
-/** What the host reads back after a walk. */
+/** What the walks publish for the launches after them, cleared on the device by every call. */
 typedef struct sz_subdocuments_header_simt_t {
 
-    /** The first malformed document, or the documents' count when none is. */
+    /** The first malformed document, or all ones when none is. */
     sz_u64_t first_malformed;
+
+    /** Bytes past which a document walks over chunks, all ones until the routing launch lowers
+     *  them. */
+    sz_u64_t large_bytes;
 
     /** Documents listed for the second launch. */
     sz_u64_t deep_count;
@@ -151,8 +154,8 @@ typedef struct sz_subdocuments_header_simt_t {
     /** The deepest any byte of them nests, which bounds the rounds of pointer jumping. */
     sz_u64_t deepest;
 
-    /** Bytes past which a document walks over chunks, none until the routing launch lowers it. */
-    sz_u64_t large_bytes;
+    /** Listed documents no stack of the second launch fits. */
+    sz_u64_t overflow;
 } sz_subdocuments_header_simt_t;
 
 /** What one launch reads and writes, every pointer one the device addresses. */
@@ -162,7 +165,7 @@ typedef struct sz_subdocuments_round_simt_t {
     sz_size_t *counted, *counts, *matches_offsets;
     sz_match_t *matches, *staging;
     sz_size_t counts_stride, matches_capacity, items, threads, frames, frame_words, key_bytes, large_bytes;
-    sz_size_t large_shares, staging_capacity;
+    sz_size_t large_shares, staging_capacity, stacks_bytes, large_chunks;
     sz_u32_t listed, storing;
 } sz_subdocuments_round_simt_t;
 
@@ -179,15 +182,20 @@ typedef struct sz_subdocuments_round_simt_t {
  *  range. Live sets are tentative, as the serial walk enters with them, then exact, as it reports
  *  with them, each @c words words per container; the carried ones gather the descendant steps of
  *  ancestors in two buffers that pointer jumping alternates between, as do the jumps.
+ *
+ *  The host lays every array out for the most the workspace holds, @c containers_count containers
+ *  apart; each kernel reads from @c header and the scans how many documents, chunks and containers
+ *  the call really has, as @ref sz_subdocuments_large_settle_simt_ does.
  */
 typedef struct sz_subdocuments_large_simt_t {
+    sz_subdocuments_header_simt_t *header;
     sz_u64_t *list, *firsts, *transfers, *tokens, *opens, *depths, *extremes, *sums, *matches, *tiles, *scanned;
     sz_u32_t *malformed, *starts, *positions, *openers, *closers, *minima, *parents, *elements, *jumps;
     sz_u8_t *keys, *kinds;
     sz_u64_t *offsets, *selectors, *lives, *carried;
-    sz_size_t listed, bound, chunks, containers_count, threads, key_bytes, levels;
+    sz_size_t listed, bound, chunks, containers, containers_count, threads, key_bytes, levels;
     sz_size_t minima_offsets[sz_subdocuments_minima_levels_simt_k + 1];
-    sz_size_t scanned_count, scan_tiles, round;
+    sz_size_t scanned_count, scan_tiles, round, rounds;
     sz_u32_t compose, storing, carried_buffer, descendants;
 } sz_subdocuments_large_simt_t;
 
@@ -206,9 +214,8 @@ STRINGZILLA_INLINE sz_size_t sz_subdocuments_take_simt_(sz_size_t *offset, sz_si
 }
 
 /**
- *  @brief Points @p large into @p region for @p listed documents over @p chunks chunks: the
- *      documents' and the chunks' values, and, once their scans counted them, @p tokens tokens
- *      and @p containers containers.
+ *  @brief Points @p large into @p region for up to @p listed documents over @p chunks chunks: the
+ *      documents' and the chunks' values, @p tokens tokens and @p containers containers.
  *  @return Bytes the region spans.
  */
 STRINGZILLA_INLINE sz_size_t sz_subdocuments_large_layout_simt_(sz_subdocuments_engine_t const *engine, sz_ptr_t region,
@@ -263,16 +270,6 @@ STRINGZILLA_INLINE sz_size_t sz_subdocuments_large_layout_simt_(sz_subdocuments_
     return offset;
 }
 
-/** Steps of the longest path, which bounds how many times live sets advance before they settle. */
-STRINGZILLA_INLINE sz_size_t sz_subdocuments_longest_path_simt_(sz_subdocuments_engine_t const *engine) {
-    sz_size_t longest = 0, first = 0;
-    for (sz_size_t step = 0; step != engine->steps_count; ++step) {
-        if (engine->root_steps[step >> 6] >> (step & 63) & 1) first = step;
-        if (engine->final_steps[step >> 6] >> (step & 63) & 1) longest = sz_max_of_two(longest, step - first + 1);
-    }
-    return longest;
-}
-
 /** Words of one frame of @p engine 's walks: the header, the live set, and in XML the positional
  *  counters, two to a word, as the serial markup walk lays them out. */
 STRINGZILLA_INLINE sz_size_t sz_subdocuments_frame_words_simt_(sz_subdocuments_engine_t const *engine) {
@@ -280,6 +277,86 @@ STRINGZILLA_INLINE sz_size_t sz_subdocuments_frame_words_simt_(sz_subdocuments_e
                                    ? (engine->slices_offsets[engine->steps_count] + 1) / 2
                                    : 0;
     return sz_subdocuments_frame_header_words_simt_k + engine->words_count + counters;
+}
+
+/** Where a call's workspace keeps each part: the header, the per-document arrays, the key buffers
+ *  and the staged matches of @c threads first-launch walkers, the stacks both launches share from
+ *  @c stacks on, and the cooperative walk's arrays for @c chunks chunks from @c region on. */
+typedef struct sz_subdocuments_plan_simt_t {
+    sz_size_t threads, staging_capacity, staging, stacks, stacks_bytes, region, chunks, large_threads, bytes;
+} sz_subdocuments_plan_simt_t;
+
+/**
+ *  @brief Plans a call over up to @p count documents of @p documents_bytes bytes together, walked
+ *      by up to @p walkers walkers at once, the cooperative walk by @p resident_threads threads.
+ *
+ *  The second launch's stacks hold one document as deep as it can nest, a frame per byte, or under
+ *  paths without filters @c sz_subdocuments_deep_frames_simt_k frames, past which a JSON document
+ *  walks over chunks. Those chunks cover every byte, each listed document rounding up its last, and
+ *  as a kept document opens at most one container per two bytes, so do the containers.
+ */
+STRINGZILLA_INLINE sz_subdocuments_plan_simt_t sz_subdocuments_plan_simt_(sz_subdocuments_engine_t const *engine,
+                                                                          sz_size_t count, sz_size_t documents_bytes,
+                                                                          sz_size_t walkers,
+                                                                          sz_size_t resident_threads) {
+    sz_size_t const frame_bytes = sz_subdocuments_frame_words_simt_(engine) * sizeof(sz_u64_t);
+    sz_size_t const key_bytes = sz_subdocuments_key_bytes_(engine);
+    sz_bool_t const cooperative = (sz_bool_t)(engine->format == sz_subdocuments_json_k && !engine->filters_count);
+    sz_size_t const deep_frames = cooperative
+                                      ? sz_min_of_two(documents_bytes, (sz_size_t)sz_subdocuments_deep_frames_simt_k)
+                                      : documents_bytes;
+    sz_subdocuments_plan_simt_t plan;
+    sz_subdocuments_large_simt_t large;
+    plan.threads = sz_min_of_two(count, walkers);
+    plan.staging_capacity = engine->format == sz_subdocuments_json_k ? (sz_size_t)sz_subdocuments_staged_matches_simt_k
+                                                                     : 0;
+    plan.staging = sizeof(sz_subdocuments_header_simt_t) + (5 * count + 1) * sizeof(sz_u64_t) +
+                   plan.threads * key_bytes + sz_chain_tiles_max_k * sizeof(sz_u64_t);
+    plan.stacks = plan.staging + plan.threads * plan.staging_capacity * sizeof(sz_match_t);
+    plan.stacks_bytes = sz_max_of_two(plan.threads * sz_subdocuments_frames_simt_k,
+                                      deep_frames + sz_subdocuments_spare_frames_(engine)) *
+                        frame_bytes;
+    plan.region = sz_size_divide_round_up(plan.stacks + plan.stacks_bytes, 64) * 64;
+    // Frame- and length-routed documents both pass this floor, each rounding up one more chunk.
+    sz_size_t const listed_floor = sz_subdocuments_deep_frames_simt_k - sz_subdocuments_spare_frames_(engine);
+    plan.chunks = cooperative && documents_bytes > listed_floor
+                      ? sz_min_of_two(sz_size_divide_round_up(documents_bytes, sz_subdocuments_chunk_bytes_simt_k) +
+                                          documents_bytes / listed_floor,
+                                      (sz_size_t)sz_subdocuments_large_chunks_simt_k)
+                      : 0;
+    plan.large_threads = sz_min_of_two(resident_threads,
+                                       sz_size_divide_round_up(plan.chunks * sz_subdocuments_chunk_bytes_simt_k / 2,
+                                                               sz_subdocuments_threads_per_block_simt_k) *
+                                           sz_subdocuments_threads_per_block_simt_k);
+    plan.bytes = plan.region;
+    if (plan.chunks)
+        plan.bytes += sz_subdocuments_large_layout_simt_(engine, STRINGZILLA_NULL, count, plan.chunks,
+                                                         plan.large_threads, key_bytes,
+                                                         plan.chunks * sz_subdocuments_chunk_bytes_simt_k,
+                                                         plan.chunks * sz_subdocuments_chunk_bytes_simt_k / 2, &large);
+    return plan;
+}
+
+/** The plan of the most bytes of documents @p workspace_bytes holds for @p count documents, or
+ *  @c sz_unexpected_dimensions_k when it holds not even a plan for empty ones. */
+STRINGZILLA_INLINE sz_status_t sz_subdocuments_plan_fit_simt_(sz_subdocuments_engine_t const *engine, sz_size_t count,
+                                                              sz_size_t workspace_bytes, sz_size_t walkers,
+                                                              sz_size_t resident_threads,
+                                                              sz_subdocuments_plan_simt_t *plan) {
+    sz_bool_t const cooperative = (sz_bool_t)(engine->format == sz_subdocuments_json_k && !engine->filters_count);
+    sz_size_t const frame_bytes = sz_subdocuments_frame_words_simt_(engine) * sizeof(sz_u64_t);
+    // A plan without chunks takes a frame per byte, and one with them caps every part that grows.
+    sz_size_t low = 0, high = cooperative ? workspace_bytes : workspace_bytes / frame_bytes;
+    *plan = sz_subdocuments_plan_simt_(engine, count, 0, walkers, resident_threads);
+    if (plan->bytes > workspace_bytes) return sz_unexpected_dimensions_k;
+    while (low != high) {
+        sz_size_t const middle = high - (high - low) / 2;
+        if (sz_subdocuments_plan_simt_(engine, count, middle, walkers, resident_threads).bytes <= workspace_bytes)
+            low = middle;
+        else high = middle - 1;
+    }
+    *plan = sz_subdocuments_plan_simt_(engine, count, low, walkers, resident_threads);
+    return sz_success_k;
 }
 
 /**
@@ -290,8 +367,8 @@ STRINGZILLA_INLINE sz_size_t sz_subdocuments_frame_words_simt_(sz_subdocuments_e
  *      @c engine->regex.memory, copied, or null for an engine with no patterns.
  *
  *  A product uploads both blocks and makes this one call. A kernel takes the copy by value, as it
- *  takes a compiled engine whose tables it reads in place; @c scratch stays where it is, and the
- *  nested engine moves as @ref sz_regex_engine_rebase_simt_ moves it.
+ *  takes a compiled engine whose tables it reads in place, and the nested engine moves as
+ *  @ref sz_regex_engine_rebase_simt_ moves it.
  */
 STRINGZILLA_INLINE sz_subdocuments_engine_t sz_subdocuments_engine_rebase_simt_(sz_subdocuments_engine_t const *engine,
                                                                                 void *device_block,

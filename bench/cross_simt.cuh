@@ -479,10 +479,11 @@ inline bool substrings_fits_the_device(simt_backend_t const &backend, sz_substri
                                        substrings_corpus_t const &resident, std::size_t emitted) {
     std::size_t const free_bytes = backend.runtime.free_bytes(backend.runtime.stream);
     if (free_bytes == 0) throw std::runtime_error("The device would not report its memory.");
-    sz_size_t workspace_bytes = 0;
-    if (sz_substrings_workspace(&engine, resident.views.size(), resident.bytes(), &workspace_bytes,
-                                backend.runtime.stream) != sz_success_k)
+    sz_workspace_t needed {};
+    if (sz_substrings_workspace(&engine, resident.views.size(), resident.bytes(), &needed, backend.runtime.stream) !=
+        sz_success_k)
         throw std::runtime_error("The workspace could not be sized.");
+    sz_size_t const workspace_bytes = needed.fastest_bytes;
     fmt::println("> Matches: {} against a budget of {}, in a {:.1f} GB workspace and {:.1f} GB free", emitted,
                  (std::size_t)engine.matches_budget, (double)workspace_bytes / (1 << 30),
                  (double)free_bytes / (1 << 30));

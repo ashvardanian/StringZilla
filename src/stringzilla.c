@@ -93,7 +93,9 @@ STRINGZILLA_API sz_status_t sz_find_kernel_punned(sz_kernel_kind_t kind, sz_capa
         return sz_levenshtein_find_kernel(kind, capabilities, kernel, capability);
     case sz_kernel_ngrams_engine_init_k:
     case sz_kernel_ngrams_overlaps_k:
-    case sz_kernel_ngrams_sketches_k: return sz_ngrams_find_kernel(kind, capabilities, kernel, capability);
+    case sz_kernel_ngrams_sketches_k:
+    case sz_kernel_ngrams_overlaps_workspace_k:
+    case sz_kernel_ngrams_sketches_workspace_k: return sz_ngrams_find_kernel(kind, capabilities, kernel, capability);
     case sz_kernel_substrings_engine_init_k:
     case sz_kernel_substrings_contains_k:
     case sz_kernel_substrings_counts_k:
@@ -111,7 +113,8 @@ STRINGZILLA_API sz_status_t sz_find_kernel_punned(sz_kernel_kind_t kind, sz_capa
     case sz_kernel_subdocuments_engine_init_k:
     case sz_kernel_subdocuments_contains_k:
     case sz_kernel_subdocuments_counts_k:
-    case sz_kernel_subdocuments_find_k: return sz_subdocuments_find_kernel(kind, capabilities, kernel, capability);
+    case sz_kernel_subdocuments_find_k:
+    case sz_kernel_subdocuments_workspace_k: return sz_subdocuments_find_kernel(kind, capabilities, kernel, capability);
     default: *kernel = STRINGZILLA_NULL, *capability = 0; return sz_missing_kernel_k;
     }
 }

@@ -592,11 +592,11 @@ STRINGZILLA_API void sz_regex_engine_free(sz_regex_engine_t *engine, sz_stream_t
 }
 
 STRINGZILLA_API sz_status_t sz_regex_workspace(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
-                                               sz_size_t haystacks_bytes, sz_size_t *workspace_bytes,
+                                               sz_size_t haystacks_bytes, sz_workspace_t *workspace,
                                                sz_stream_t stream) {
     sz_capability_kernels_t const *lists = sz_regex_workspace_capabilities();
     sz_kernel_regex_workspace_t const kernel = (sz_kernel_regex_workspace_t)sz_kernel_pick_(engine->capability, lists);
-    return kernel ? kernel(engine, haystacks_count, haystacks_bytes, workspace_bytes, stream) : sz_kernel_miss_(lists);
+    return kernel ? kernel(engine, haystacks_count, haystacks_bytes, workspace, stream) : sz_kernel_miss_(lists);
 }
 
 STRINGZILLA_API sz_status_t sz_regex_contains(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,

@@ -435,12 +435,11 @@ STRINGZILLA_INLINE sz_size_t sz_levenshtein_verticals_bytes_powervsx_(sz_levensh
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace_powervsx(sz_levenshtein_engine_t const *engine,
                                                                         sz_size_t candidates_count,
                                                                         sz_size_t candidates_bytes,
-                                                                        sz_size_t *workspace_bytes,
-                                                                        sz_stream_t stream) {
+                                                                        sz_workspace_t *workspace, sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_powervsx_k) return sz_device_code_mismatch_k;
     return sz_levenshtein_engine_workspace_(engine, sz_levenshtein_verticals_bytes_powervsx_(engine), candidates_count,
-                                            candidates_bytes, workspace_bytes);
+                                            candidates_bytes, workspace);
 }
 
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_powervsx(sz_levenshtein_engine_t const *engine,

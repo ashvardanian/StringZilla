@@ -21,9 +21,9 @@ extern "C" {
  *  sizes; the walks of <tt>subdocuments/simt.cuh</tt> do the walking. */
 #pragma region Kernels
 
-/** Lists @p document of @p length bytes for the cooperative walk, emptying its count, when it is
- *  past @p large_bytes or needs more than @c sz_subdocuments_deep_frames_simt_k of its @p frames,
- *  and the listed chunks stay within @c sz_subdocuments_large_chunks_simt_k; otherwise for the
+/** Empties the count of @p document of @p length bytes and lists it for the cooperative walk when
+ *  it is past @p large_bytes or needs more than @c sz_subdocuments_deep_frames_simt_k of its
+ *  @p frames, and the listed chunks stay within the round's @c large_chunks; otherwise for the
  *  second launch, measuring its frames when @p frames is zero. */
 STRINGZILLA_DEVICE void sz_subdocuments_list_simt_(sz_subdocuments_engine_t const *engine,
                                                    sz_subdocuments_round_simt_t const *round, sz_u8_t const *text,
@@ -31,12 +31,13 @@ STRINGZILLA_DEVICE void sz_subdocuments_list_simt_(sz_subdocuments_engine_t cons
                                                    sz_size_t large_bytes) {
     unsigned long long const chunks = sz_size_divide_round_up(length, sz_subdocuments_chunk_bytes_simt_k);
     unsigned long long *const listed_chunks = (unsigned long long *)&round->header->large_chunks;
+    // A listed document no later walk seats keeps this count, never what an earlier call left.
+    if (round->counted) round->counted[document] = 0;
+    else round->counts[document * round->counts_stride] = 0;
     if (round->large_bytes != STRINGZILLA_SIZE_MAX && length <= 0xFFFFFFFFull &&
         (length > large_bytes || frames > sz_subdocuments_deep_frames_simt_k)) {
-        if (atomicAdd(listed_chunks, chunks) + chunks <= sz_subdocuments_large_chunks_simt_k) {
+        if (atomicAdd(listed_chunks, chunks) + chunks <= round->large_chunks) {
             sz_size_t const slot = (sz_size_t)atomicAdd((unsigned long long *)&round->header->large_count, 1ull);
-            if (round->counted) round->counted[document] = 0;
-            else round->counts[document * round->counts_stride] = 0;
             round->large[2 * slot] = document, round->large[2 * slot + 1] = length;
             return;
         }
@@ -66,28 +67,42 @@ STRINGZILLA_DEVICE void sz_subdocuments_list_simt_(sz_subdocuments_engine_t cons
  *  and empties its count, and storing, which runs out of frames early, leaves its matches to be
  *  written over. A large one the cooperative walk has no room for goes to the second launch, which
  *  alone stores it.
+ *
+ *  The second launch reads from the header how many documents the first listed and how many frames
+ *  the deepest needs, and seats as many walkers as the round's stacks hold, at most its @c threads;
+ *  with none seated, its leader counts every listed document as overflow.
  */
 STRINGZILLA_DEVICE void sz_subdocuments_walk_documents_simt_(sz_subdocuments_engine_t const *engine,
                                                              sz_strings_view_t const *documents,
                                                              sz_subdocuments_round_simt_t const *round,
                                                              sz_size_t walker, sz_size_t lane, sz_size_t lanes,
                                                              sz_simt_group_t const *group) {
-    sz_u64_t *const stack = round->stacks + walker * round->frames * round->frame_words;
+    sz_size_t const items = round->listed ? (sz_size_t)round->header->deep_count : round->items;
+    sz_size_t const frames = round->listed ? (sz_size_t)round->header->frames : round->frames;
+    sz_size_t const frame_bytes = frames * round->frame_words * sizeof(sz_u64_t);
+    sz_size_t const threads = round->listed && frame_bytes
+                                  ? sz_min_of_two(round->threads, round->stacks_bytes / frame_bytes)
+                                  : round->threads;
+    sz_u64_t *const stack = round->stacks + walker * frames * round->frame_words;
     sz_u8_t *const key = (sz_u8_t *)round->keys + walker * round->key_bytes;
     sz_size_t const large_bytes = (sz_size_t)round->header->large_bytes;
     sz_bool_t const leader = (sz_bool_t)(lane == 0), staging = (sz_bool_t)(round->staging_capacity && !round->listed);
     sz_u32_t staged = 0;
+    if (!threads && items && walker == 0 && leader && !round->storing)
+        atomicAdd((unsigned long long *)&round->header->overflow, (unsigned long long)items);
     // Only the walkers the stacks were sized for walk, whatever the grid rounds up to.
-    for (sz_size_t item = walker; walker < round->threads && item < round->items; item += round->threads) {
+    for (sz_size_t item = walker; walker < threads && item < items; item += threads) {
         sz_size_t const document = round->listed ? (sz_size_t)round->deep[item] : item;
         sz_u8_t const *const text = (sz_u8_t const *)sz_strings_start_simt_(*documents, document);
         sz_size_t const length = sz_strings_length_simt_(*documents, document);
         sz_match_t *const matches = round->storing ? round->matches
                                     : staging      ? round->staging + walker * round->staging_capacity + staged
                                                    : (sz_match_t *)STRINGZILLA_NULL;
-        sz_size_t const matches_capacity = round->storing ? round->matches_capacity
-                                           : staging      ? round->staging_capacity - staged
-                                                          : 0;
+        // A document cut short stores no match past its own end, where another document's start.
+        sz_size_t const matches_capacity = round->storing
+                                               ? sz_min_of_two(round->matches_capacity, round->counted[document + 1])
+                                           : staging ? round->staging_capacity - staged
+                                                     : 0;
         sz_size_t emitted = round->storing ? round->counted[document] : 0;
         sz_bool_t const large = (sz_bool_t)(!round->listed && length > large_bytes && length <= 0xFFFFFFFFull);
         sz_status_t status;
@@ -109,12 +124,11 @@ STRINGZILLA_DEVICE void sz_subdocuments_walk_documents_simt_(sz_subdocuments_eng
             if (leader) sz_subdocuments_list_simt_(engine, round, text, document, length, 0, large_bytes);
             continue;
         }
-        status = !group ? sz_subdocuments_walk_markup_simt_(engine, text, length, document, stack, round->frames,
+        status = !group ? sz_subdocuments_walk_markup_simt_(engine, text, length, document, stack, frames,
                                                             round->frame_words, round->key_bytes, matches,
                                                             matches_capacity, &emitted)
-                        : sz_subdocuments_walk_simt_(engine, text, length, document, stack, round->frames,
-                                                     round->frame_words, key, round->key_bytes, matches,
-                                                     matches_capacity, &emitted, group);
+                        : sz_subdocuments_walk_simt_(engine, text, length, document, stack, frames, round->frame_words,
+                                                     key, round->key_bytes, matches, matches_capacity, &emitted, group);
         if (round->storing) continue;
         if (staging) {
             sz_bool_t const kept = (sz_bool_t)(status == sz_success_k && emitted <= round->staging_capacity - staged);
@@ -132,6 +146,28 @@ STRINGZILLA_DEVICE void sz_subdocuments_walk_documents_simt_(sz_subdocuments_eng
             sz_subdocuments_list_simt_(engine, round, text, document, length,
                                        sz_subdocuments_frames_simt_(engine, text, length), large_bytes);
     }
+}
+
+/** Writes the call's verdicts into the caller's words: the first malformed document, or
+ *  @p count when none is, and the listed documents no stack fitted. */
+STRINGZILLA_DEVICE void sz_subdocuments_publish_simt_(sz_subdocuments_header_simt_t const *header, sz_size_t count,
+                                                      sz_size_t *malformed_index, sz_size_t *overflow) {
+    if (blockIdx.x || threadIdx.x) return;
+    *malformed_index = sz_min_of_two((sz_size_t)header->first_malformed, count);
+    *overflow = (sz_size_t)header->overflow;
+}
+
+/** Reads into @p large what the launches before it published: the listed documents and their
+ *  chunks, the first malformed document, the containers the scan of opening brackets numbered once
+ *  it has run, and the rounds of pointer jumping the deepest nesting needs, whose parity names the
+ *  buffer they leave the carried sets in. */
+STRINGZILLA_DEVICE void sz_subdocuments_large_settle_simt_(sz_subdocuments_large_simt_t *large) {
+    sz_subdocuments_header_simt_t const *const header = large->header;
+    sz_size_t rounds = 0;
+    large->listed = (sz_size_t)header->large_count, large->chunks = (sz_size_t)header->large_chunks;
+    large->bound = (sz_size_t)header->first_malformed, large->containers = (sz_size_t)large->opens[large->chunks];
+    while (((sz_u64_t)1 << rounds) < header->deepest) ++rounds;
+    large->rounds = rounds, large->carried_buffer = (sz_u32_t)(rounds & 1);
 }
 
 /** Marks which documents a counting walk found a match in, a lane each, every group of 32 lanes
@@ -263,6 +299,7 @@ STRINGZILLA_DEVICE void sz_subdocuments_route_simt_(sz_strings_view_t documents,
 /** Counts each listed document's chunks into its slot, none for one at or past @c bound,
  *  and clears its verdict. */
 STRINGZILLA_DEVICE void sz_subdocuments_large_lengths_simt_(sz_subdocuments_large_simt_t large) {
+    sz_subdocuments_large_settle_simt_(&large);
     for (sz_size_t slot = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x; slot <= large.listed;
          slot += large.threads) {
         sz_bool_t const kept = (sz_bool_t)(slot != large.listed && large.list[2 * slot] < large.bound);
@@ -276,6 +313,7 @@ STRINGZILLA_DEVICE void sz_subdocuments_large_lengths_simt_(sz_subdocuments_larg
  *  starts with, marking the first of each document. */
 STRINGZILLA_DEVICE void sz_subdocuments_large_summary_simt_(sz_strings_view_t documents,
                                                             sz_subdocuments_large_simt_t large) {
+    sz_subdocuments_large_settle_simt_(&large);
     for (sz_size_t chunk = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x; chunk <= large.chunks;
          chunk += large.threads) {
         sz_subdocuments_place_simt_t const place = sz_subdocuments_place_simt_(&large, chunk);
@@ -303,6 +341,7 @@ STRINGZILLA_DEVICE void sz_subdocuments_large_summary_simt_(sz_strings_view_t do
  *  depth dips and rises, marking its document malformed for a <tt>/</tt> outside strings. */
 STRINGZILLA_DEVICE void sz_subdocuments_large_count_simt_(sz_strings_view_t documents,
                                                           sz_subdocuments_large_simt_t large) {
+    sz_subdocuments_large_settle_simt_(&large);
     for (sz_size_t chunk = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x; chunk <= large.chunks;
          chunk += large.threads) {
         sz_subdocuments_place_simt_t const place = sz_subdocuments_place_simt_(&large, chunk);
@@ -335,6 +374,7 @@ STRINGZILLA_DEVICE void sz_subdocuments_large_count_simt_(sz_strings_view_t docu
  *  ends inside a string, or that the count marked, as no walk accepts one. */
 STRINGZILLA_DEVICE void sz_subdocuments_large_check_simt_(sz_subdocuments_round_simt_t round,
                                                           sz_subdocuments_large_simt_t large) {
+    sz_subdocuments_large_settle_simt_(&large);
     for (sz_size_t chunk = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x; chunk < large.chunks;
          chunk += large.threads) {
         sz_subdocuments_place_simt_t const place = sz_subdocuments_place_simt_(&large, chunk);
@@ -357,6 +397,7 @@ STRINGZILLA_DEVICE void sz_subdocuments_large_check_simt_(sz_subdocuments_round_
  *  too, @c sz_subdocuments_outer_container_simt_k when an earlier one did. */
 STRINGZILLA_DEVICE void sz_subdocuments_large_tokens_simt_(sz_strings_view_t documents,
                                                            sz_subdocuments_large_simt_t large) {
+    sz_subdocuments_large_settle_simt_(&large);
     for (sz_size_t chunk = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x; chunk < large.chunks;
          chunk += large.threads) {
         sz_subdocuments_place_simt_t const place = sz_subdocuments_place_simt_(&large, chunk);
@@ -404,6 +445,7 @@ STRINGZILLA_DEVICE void sz_subdocuments_large_tokens_simt_(sz_strings_view_t doc
 /** Builds level @c round of the depth minima, each entry the least of @c fanout entries
  *  of the level below. */
 STRINGZILLA_DEVICE void sz_subdocuments_large_minima_simt_(sz_subdocuments_large_simt_t large) {
+    sz_subdocuments_large_settle_simt_(&large);
     sz_size_t const below = large.minima_offsets[large.round - 1], above = large.minima_offsets[large.round];
     sz_size_t const count = large.minima_offsets[large.round + 1] - above;
     for (sz_size_t index = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x; index < count; index += large.threads) {
@@ -420,6 +462,7 @@ STRINGZILLA_DEVICE void sz_subdocuments_large_minima_simt_(sz_subdocuments_large
  *  that parent. A kept document's depths start at zero at its root, so no search passes its root
  *  into an earlier document. */
 STRINGZILLA_DEVICE void sz_subdocuments_large_parents_simt_(sz_subdocuments_large_simt_t large) {
+    sz_subdocuments_large_settle_simt_(&large);
     for (sz_size_t chunk = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x; chunk < large.chunks;
          chunk += large.threads) {
         sz_subdocuments_place_simt_t const place = sz_subdocuments_place_simt_(&large, chunk);
@@ -441,6 +484,7 @@ STRINGZILLA_DEVICE void sz_subdocuments_large_parents_simt_(sz_subdocuments_larg
 /** Records where each container closes, and counts the values directly inside it, one atomic per
  *  container a chunk touches. */
 STRINGZILLA_DEVICE void sz_subdocuments_large_closes_simt_(sz_subdocuments_large_simt_t large) {
+    sz_subdocuments_large_settle_simt_(&large);
     for (sz_size_t chunk = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x; chunk < large.chunks;
          chunk += large.threads) {
         sz_size_t const last = large.tokens[chunk + 1];
@@ -464,6 +508,7 @@ STRINGZILLA_DEVICE void sz_subdocuments_large_closes_simt_(sz_subdocuments_large
 /** Sums each chunk's values less the values of the containers it closes, so a scan of the sums
  *  counts, before any token, the values of every container still open there. */
 STRINGZILLA_DEVICE void sz_subdocuments_large_sums_simt_(sz_subdocuments_large_simt_t large) {
+    sz_subdocuments_large_settle_simt_(&large);
     for (sz_size_t chunk = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x; chunk <= large.chunks;
          chunk += large.threads) {
         sz_size_t const last = chunk == large.chunks ? 0 : large.tokens[chunk + 1];
@@ -485,6 +530,7 @@ STRINGZILLA_DEVICE void sz_subdocuments_large_sums_simt_(sz_subdocuments_large_s
 /** Records the scanned count just past each container's opening bracket, from which
  *  its elements' positions count. */
 STRINGZILLA_DEVICE void sz_subdocuments_large_offsets_simt_(sz_subdocuments_large_simt_t large) {
+    sz_subdocuments_large_settle_simt_(&large);
     for (sz_size_t chunk = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x; chunk < large.chunks;
          chunk += large.threads) {
         sz_size_t const last = large.tokens[chunk + 1];
@@ -508,9 +554,10 @@ STRINGZILLA_DEVICE void sz_subdocuments_large_offsets_simt_(sz_subdocuments_larg
 STRINGZILLA_DEVICE void sz_subdocuments_large_selectors_simt_(sz_subdocuments_engine_t engine,
                                                               sz_strings_view_t documents,
                                                               sz_subdocuments_large_simt_t large) {
+    sz_subdocuments_large_settle_simt_(&large);
     sz_size_t const thread = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x, words = engine.words_count;
     sz_u8_t *const key = large.keys + thread * large.key_bytes;
-    for (sz_size_t container = thread; container < large.containers_count; container += large.threads) {
+    for (sz_size_t container = thread; container < large.containers; container += large.threads) {
         sz_u32_t const parent = large.parents[container];
         sz_size_t selector = 0;
         if (parent != sz_subdocuments_no_container_simt_k &&
@@ -535,9 +582,12 @@ STRINGZILLA_DEVICE void sz_subdocuments_large_selectors_simt_(sz_subdocuments_en
  *  buffer into the other. */
 STRINGZILLA_DEVICE void sz_subdocuments_large_jump_simt_(sz_subdocuments_engine_t engine,
                                                          sz_subdocuments_large_simt_t large) {
+    sz_subdocuments_large_settle_simt_(&large);
     sz_size_t const words = engine.words_count, containers = large.containers_count;
     sz_size_t const source = (large.round + 1) & 1, target = large.round & 1;
-    for (sz_size_t container = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x; container < containers;
+    // Rounds past what the deepest nesting needs would only copy what has settled.
+    if (large.round > large.rounds) return;
+    for (sz_size_t container = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x; container < large.containers;
          container += large.threads) {
         sz_u32_t const jump = large.round ? large.jumps[source * containers + container] : large.parents[container];
         large.jumps[target * containers + container] = large.round && jump != sz_subdocuments_no_container_simt_k
@@ -562,8 +612,9 @@ STRINGZILLA_DEVICE void sz_subdocuments_large_jump_simt_(sz_subdocuments_engine_
  *  place: a set read before or after its update only grows towards the settled one. */
 STRINGZILLA_DEVICE void sz_subdocuments_large_advance_simt_(sz_subdocuments_engine_t engine,
                                                             sz_subdocuments_large_simt_t large) {
+    sz_subdocuments_large_settle_simt_(&large);
     sz_size_t const words = engine.words_count;
-    for (sz_size_t container = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x; container < large.containers_count;
+    for (sz_size_t container = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x; container < large.containers;
          container += large.threads) {
         sz_u32_t const parent = large.parents[container];
         sz_bool_t element;
@@ -587,6 +638,7 @@ STRINGZILLA_DEVICE void sz_subdocuments_large_advance_simt_(sz_subdocuments_engi
 STRINGZILLA_DEVICE void sz_subdocuments_large_walk_simt_(sz_subdocuments_engine_t engine, sz_strings_view_t documents,
                                                          sz_subdocuments_round_simt_t round,
                                                          sz_subdocuments_large_simt_t large) {
+    sz_subdocuments_large_settle_simt_(&large);
     sz_size_t const thread = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x, words = engine.words_count;
     sz_u8_t *const key = large.keys + thread * large.key_bytes;
     for (sz_size_t chunk = thread; chunk <= large.chunks; chunk += large.threads) {
@@ -668,6 +720,7 @@ STRINGZILLA_DEVICE void sz_subdocuments_large_walk_simt_(sz_subdocuments_engine_
 /** Writes each listed document's matches, the scanned matches of its chunks, into its count. */
 STRINGZILLA_DEVICE void sz_subdocuments_large_finish_simt_(sz_subdocuments_round_simt_t round,
                                                            sz_subdocuments_large_simt_t large) {
+    sz_subdocuments_large_settle_simt_(&large);
     for (sz_size_t slot = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x; slot < large.listed;
          slot += large.threads) {
         sz_size_t const document = (sz_size_t)large.list[2 * slot];
@@ -681,6 +734,7 @@ STRINGZILLA_DEVICE void sz_subdocuments_large_finish_simt_(sz_subdocuments_round
  *  a chunk per thread, with an atomic per chunk. */
 STRINGZILLA_DEVICE void sz_subdocuments_large_drop_simt_(sz_subdocuments_round_simt_t round,
                                                          sz_subdocuments_large_simt_t large) {
+    sz_subdocuments_large_settle_simt_(&large);
     for (sz_size_t chunk = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x; chunk < large.chunks;
          chunk += large.threads) {
         sz_u32_t const highest = sz_subdocuments_large_drop_chunk_simt_(&large, chunk);

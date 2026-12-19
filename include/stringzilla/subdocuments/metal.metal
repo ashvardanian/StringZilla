@@ -149,9 +149,9 @@ struct sz_subdocuments_large_metal_t {
     ulong firsts, malformed, transfers, tokens, opens, depths, extremes, sums, matches, tiles, scanned;
     ulong starts, positions, openers, closers, minima, parents, elements, jumps;
     ulong keys, kinds, offsets, selectors, lives, carried;
-    ulong listed, bound, chunks, containers_count, threads, key_bytes, levels;
+    ulong listed, bound, chunks, containers, containers_count, threads, key_bytes, levels;
     ulong minima_offsets[8];
-    ulong scanned_count, scan_tiles, round;
+    ulong scanned_count, scan_tiles, round, rounds;
     uint compose, storing, carried_buffer, descendants;
 };
 
@@ -164,7 +164,7 @@ struct sz_subdocuments_arguments_metal_t {
     ulong root_steps, slices, slices_offsets, steps_paths, byte_to_class, forward_rows;
     ulong header, counted, deep, keys, stacks, large_list;
     ulong documents_count, documents_layout, counts_stride, matches_capacity, items, threads, frames, frame_words;
-    ulong key_bytes, large_bytes;
+    ulong key_bytes, large_bytes, stacks_bytes, large_chunks, large_shares;
     uint words_count, names_slots_count, filters_count, format, listed, storing;
     uint forward_start, forward_accepts_begin, classes_count;
     sz_subdocuments_large_metal_t large;
@@ -2125,22 +2125,26 @@ inline ulong sz_subdocuments_frames_metal_(thread sz_subdocuments_engine_metal_t
     return engine.filters_count || relative ? structurals + engine.filters_count + 2 : deepest + 1;
 }
 
-/** Lists @p document of @p length bytes for the cooperative walk or, measuring its frames when
- *  @p frames is zero, for the second walk, through the header words @p header, as
- *  @c sz_subdocuments_list_simt_ does. */
+/** Empties the count of @p document of @p length bytes and lists it for the cooperative walk or,
+ *  measuring its frames when @p frames is zero, for the second walk, through the header words
+ *  @p header, as @c sz_subdocuments_list_simt_ does: the first malformed document, the listed deep
+ *  ones and the frames the deepest needs, the listed large ones and their chunks, the deepest
+ *  nesting, the listed documents no stack fits, and the routed bytes. */
 inline void sz_subdocuments_list_metal_(thread sz_subdocuments_engine_metal_t const &engine,
                                         constant sz_subdocuments_arguments_metal_t &arguments,
                                         device atomic_uint *header, device ulong *large_list, device uint *deep,
                                         device ulong *counted, device ulong *counts, device uchar const *text,
                                         ulong document, ulong length, ulong frames) {
     uint const chunks = uint(sz_size_divide_round_up_metal_<ulong>(length, sz_subdocuments_chunk_bytes_metal_k));
+    ulong const routed = atomic_load_explicit(header + 7, memory_order_relaxed);
+    // A listed document no later walk seats keeps this count, never what an earlier call left.
+    if (counted) counted[document] = 0;
+    else counts[document * arguments.counts_stride] = 0;
     if (arguments.large_bytes != ~0ul && length <= 0xFFFFFFFFul &&
-        (length > arguments.large_bytes || frames > sz_subdocuments_deep_frames_metal_k)) {
+        (length > routed || frames > sz_subdocuments_deep_frames_metal_k)) {
         if (ulong(atomic_fetch_add_explicit(header + 4, chunks, memory_order_relaxed)) + chunks <=
-            sz_subdocuments_large_chunks_metal_k) {
+            arguments.large_chunks) {
             uint const slot = atomic_fetch_add_explicit(header + 3, 1u, memory_order_relaxed);
-            if (counted) counted[document] = 0;
-            else counts[document * arguments.counts_stride] = 0;
             large_list[2 * slot] = document, large_list[2 * slot + 1] = length;
             return;
         }
@@ -2186,14 +2190,15 @@ inline sz_subdocuments_engine_metal_t sz_subdocuments_engine_reach_metal_(
 }
 
 /** Walks every document, or every listed one, one thread each: counting, or storing at the offsets
- *  the counts were scanned into, as @c sz_subdocuments_walk_simt_ does, leaving a document past
- *  @c large_bytes to the cooperative walk while it has room, and to the second walk past that. */
+ *  the counts were scanned into, as @c sz_subdocuments_walk_documents_simt_ does. It leaves a
+ *  document past the routed bytes to the cooperative walk while it has room, and to the second walk
+ *  past that, which reads from the header how many it lists and how deep they nest. */
 kernel void sz_subdocuments_walk_metal_kernel_(
     device uchar *engine_block [[buffer(0)]], device uchar *scratch [[buffer(1)]],
     device uchar const *documents [[buffer(2)]], device uchar const *documents_offsets [[buffer(3)]],
     device sz_match_metal_t *matches [[buffer(4)]], device ulong *matches_offsets [[buffer(5)]],
     device ulong *counts [[buffer(6)]], device uchar *regex_block [[buffer(7)]],
-    constant sz_subdocuments_arguments_metal_t &arguments [[buffer(8)]], uint position [[thread_position_in_grid]]) {
+    constant sz_subdocuments_arguments_metal_t &arguments [[buffer(10)]], uint position [[thread_position_in_grid]]) {
     ulong const scratch_host = arguments.scratch_host;
     sz_subdocuments_engine_metal_t const engine = sz_subdocuments_engine_reach_metal_(engine_block, regex_block,
                                                                                       arguments);
@@ -2203,19 +2208,29 @@ kernel void sz_subdocuments_walk_metal_kernel_(
     device ulong *const counted = arguments.counted ? sz_reach_metal_<ulong>(scratch, scratch_host, arguments.counted)
                                                     : (device ulong *)nullptr;
     device uint *const deep = sz_reach_metal_<uint>(scratch, scratch_host, arguments.deep);
+    ulong const items = arguments.listed ? ulong(atomic_load_explicit(header + 1, memory_order_relaxed))
+                                         : arguments.items;
+    ulong const frames = arguments.listed ? ulong(atomic_load_explicit(header + 2, memory_order_relaxed))
+                                          : arguments.frames;
+    ulong const frame_bytes = frames * arguments.frame_words * sizeof(ulong);
+    ulong const threads = arguments.listed && frame_bytes ? min(arguments.threads, arguments.stacks_bytes / frame_bytes)
+                                                          : arguments.threads;
+    ulong const routed = atomic_load_explicit(header + 7, memory_order_relaxed);
     device ulong *const stack = sz_reach_metal_<ulong>(scratch, scratch_host, arguments.stacks) +
-                                position * arguments.frames * arguments.frame_words;
+                                position * frames * arguments.frame_words;
     device uchar *const key = sz_reach_metal_<uchar>(scratch, scratch_host, arguments.keys) +
                               position * arguments.key_bytes;
     ulong const matches_capacity = arguments.storing ? arguments.matches_capacity : 0;
+    if (!threads && items && position == 0 && !arguments.storing)
+        atomic_fetch_add_explicit(header + 6, uint(items), memory_order_relaxed);
 
     // Only the threads the stacks were sized for walk, whatever the grid rounds up to.
-    for (ulong item = position; position < arguments.threads && item < arguments.items; item += arguments.threads) {
+    for (ulong item = position; position < threads && item < items; item += threads) {
         ulong const document = arguments.listed ? ulong(deep[item]) : item;
         device uchar const *const text = sz_strings_start_metal_(tape, document);
         ulong const length = sz_strings_length_metal_(tape, document);
         ulong emitted = arguments.storing ? counted[document] : 0;
-        bool const large = !arguments.listed && length > arguments.large_bytes && length <= 0xFFFFFFFFul;
+        bool const large = !arguments.listed && length > routed && length <= 0xFFFFFFFFul;
         if (arguments.storing) {
             matches_offsets[document] = emitted;
             if (document + 1 == arguments.documents_count)
@@ -2227,13 +2242,16 @@ kernel void sz_subdocuments_walk_metal_kernel_(
                                         length, 0);
             continue;
         }
+        // A document cut short stores no match past its own end, where another document's start.
+        ulong const ends = arguments.storing && counted[document + 1] < matches_capacity ? counted[document + 1]
+                                                                                         : matches_capacity;
         int const ending = engine.format == sz_subdocuments_xml_metal_k
-                               ? sz_subdocuments_walk_markup_metal_(
-                                     engine, text, length, document, stack, arguments.frames, arguments.frame_words,
-                                     arguments.key_bytes, matches, matches_capacity, emitted)
-                               : sz_subdocuments_walk_metal_(engine, text, length, document, stack, arguments.frames,
+                               ? sz_subdocuments_walk_markup_metal_(engine, text, length, document, stack, frames,
+                                                                    arguments.frame_words, arguments.key_bytes, matches,
+                                                                    ends, emitted)
+                               : sz_subdocuments_walk_metal_(engine, text, length, document, stack, frames,
                                                              arguments.frame_words, key, arguments.key_bytes, matches,
-                                                             matches_capacity, emitted);
+                                                             ends, emitted);
         if (arguments.storing) continue;
         if (ending == sz_subdocuments_walked_metal_k) {
             if (counted) counted[document] = emitted;
@@ -2262,7 +2280,7 @@ kernel void sz_subdocuments_walk_group_metal_kernel_(
     device uchar const *documents [[buffer(2)]], device uchar const *documents_offsets [[buffer(3)]],
     device sz_match_metal_t *matches [[buffer(4)]], device ulong *matches_offsets [[buffer(5)]],
     device ulong *counts [[buffer(6)]], device uchar *regex_block [[buffer(7)]],
-    constant sz_subdocuments_arguments_metal_t &arguments [[buffer(8)]],
+    constant sz_subdocuments_arguments_metal_t &arguments [[buffer(10)]],
     uint group_index [[threadgroup_position_in_grid]], uint simdgroup [[simdgroup_index_in_threadgroup]],
     uint simdgroups [[simdgroups_per_threadgroup]], uint lane [[thread_index_in_simdgroup]],
     uint lanes [[threads_per_simdgroup]]) {
@@ -2276,6 +2294,7 @@ kernel void sz_subdocuments_walk_group_metal_kernel_(
                                                     : (device ulong *)nullptr;
     device uint *const deep = sz_reach_metal_<uint>(scratch, scratch_host, arguments.deep);
     ulong const walker = ulong(group_index) * simdgroups + simdgroup;
+    ulong const routed = atomic_load_explicit(header + 7, memory_order_relaxed);
     device ulong *const stack = sz_reach_metal_<ulong>(scratch, scratch_host, arguments.stacks) +
                                 walker * arguments.frames * arguments.frame_words;
     device uchar *const key = sz_reach_metal_<uchar>(scratch, scratch_host, arguments.keys) +
@@ -2289,7 +2308,7 @@ kernel void sz_subdocuments_walk_group_metal_kernel_(
         device uchar const *const text = sz_strings_start_metal_(tape, document);
         ulong const length = sz_strings_length_metal_(tape, document);
         ulong emitted = arguments.storing ? counted[document] : 0;
-        bool const large = length > arguments.large_bytes && length <= 0xFFFFFFFFul;
+        bool const large = length > routed && length <= 0xFFFFFFFFul;
         if (arguments.storing) {
             if (lane == 0) matches_offsets[document] = emitted;
             if (lane == 0 && document + 1 == arguments.documents_count)
@@ -2302,9 +2321,11 @@ kernel void sz_subdocuments_walk_group_metal_kernel_(
                                             document, length, 0);
             continue;
         }
+        ulong const ends = arguments.storing && counted[document + 1] < matches_capacity ? counted[document + 1]
+                                                                                         : matches_capacity;
         int const ending = sz_subdocuments_walk_group_metal_(engine, text, length, document, stack, arguments.frames,
                                                              arguments.frame_words, key, arguments.key_bytes, matches,
-                                                             matches_capacity, emitted, group);
+                                                             ends, emitted, group);
         if (arguments.storing || lane != 0) continue;
         if (ending == sz_subdocuments_walked_metal_k) {
             if (counted) counted[document] = emitted;
@@ -2323,7 +2344,7 @@ kernel void sz_subdocuments_walk_group_metal_kernel_(
  *  documents, and its first lane stores their four bytes, the tail's bits cleared. */
 kernel void sz_subdocuments_contains_metal_kernel_(device uchar *scratch [[buffer(1)]],
                                                    device uchar *contained [[buffer(6)]],
-                                                   constant sz_subdocuments_arguments_metal_t &arguments [[buffer(8)]],
+                                                   constant sz_subdocuments_arguments_metal_t &arguments [[buffer(10)]],
                                                    uint position [[thread_position_in_grid]],
                                                    uint threads [[threads_per_grid]]) {
     device ulong const *const counted = sz_reach_metal_<ulong>(scratch, arguments.scratch_host, arguments.counted);
@@ -2339,59 +2360,54 @@ kernel void sz_subdocuments_contains_metal_kernel_(device uchar *scratch [[buffe
     }
 }
 
-/**
- *  @brief Marks the JSON documents holding a node some path selects, a SIMD group walking each one
- *      together with @ref sz_subdocuments_walk_group_metal_, as the CUDA tier's warps walk them.
- *
- *  A SIMD group of 32 lanes, as every Apple GPU runs, answers 32 documents at a time, one after
- *  another on its own stack of @c frames frames and its own key buffer, and its first lane stores
- *  their four bytes, the tail's bits cleared. Each walk validates its whole document, as a count
- *  does: a malformed one lowers the header's first word to its index, and one deeper than the stack
- *  sets the second, for the host to walk the call again as the counts do. No group waits on
- *  another, as Apple GPUs promise no forward progress between threadgroups.
- */
-kernel void sz_subdocuments_contains_group_metal_kernel_(
-    device uchar *engine_block [[buffer(0)]], device uchar *scratch [[buffer(1)]],
-    device uchar const *documents [[buffer(2)]], device uchar const *documents_offsets [[buffer(3)]],
-    device uchar *contained [[buffer(6)]], device uchar *regex_block [[buffer(7)]],
-    constant sz_subdocuments_arguments_metal_t &arguments [[buffer(8)]],
-    uint group_index [[threadgroup_position_in_grid]], uint simdgroup [[simdgroup_index_in_threadgroup]],
-    uint simdgroups [[simdgroups_per_threadgroup]], uint lane [[thread_index_in_simdgroup]],
-    uint lanes [[threads_per_simdgroup]]) {
-    ulong const scratch_host = arguments.scratch_host;
-    sz_subdocuments_engine_metal_t const engine = sz_subdocuments_engine_reach_metal_(engine_block, regex_block,
-                                                                                      arguments);
-    sz_strings_tape_metal_t const tape = {documents, documents_offsets, arguments.documents_layout};
-    device atomic_uint *const header = sz_reach_metal_<atomic_uint>(scratch, scratch_host, arguments.header);
-    ulong const walker = ulong(group_index) * simdgroups + simdgroup;
-    device ulong *const stack = sz_reach_metal_<ulong>(scratch, scratch_host, arguments.stacks) +
-                                walker * arguments.frames * arguments.frame_words;
-    device uchar *const key = sz_reach_metal_<uchar>(scratch, scratch_host, arguments.keys) +
-                              walker * arguments.key_bytes;
-    sz_group_metal_t const group = {lanes, lane};
-    ulong const count = arguments.documents_count, bytes = sz_size_divide_round_up_metal_<ulong>(count, 8);
-    ulong const blocks = sz_size_divide_round_up_metal_<ulong>(count, 32);
+/** Clears the header for a call, as the CUDA tier's memsets do: no document malformed and none
+ *  routed, and, for a find, zeroes the total slot its scan of the counts leaves past them, or, for
+ *  a storing find over no documents, its only boundary. */
+kernel void sz_subdocuments_start_metal_kernel_(device uchar *scratch [[buffer(1)]],
+                                                device ulong *matches_offsets [[buffer(5)]],
+                                                constant sz_subdocuments_arguments_metal_t &arguments [[buffer(10)]],
+                                                uint position [[thread_position_in_grid]]) {
+    device uint *const header = sz_reach_metal_<uint>(scratch, arguments.scratch_host, arguments.header);
+    if (position) return;
+    for (uint word = 0; word != 8; ++word) header[word] = word == 0 || word == 7 ? 0xFFFFFFFFu : 0u;
+    if (arguments.storing) matches_offsets[0] = 0;
+    if (!arguments.counted) return;
+    device ulong *const counted = sz_reach_metal_<ulong>(scratch, arguments.scratch_host, arguments.counted);
+    counted[arguments.documents_count] = 0;
+}
 
-    // Only the groups the stacks were sized for walk, whatever the grid rounds up to.
-    for (ulong block = walker; walker < arguments.threads && block < blocks; block += arguments.threads) {
-        uint bits = 0;
-        for (uint member = 0; member != 32 && block * 32 + member < count; ++member) {
-            ulong const document = block * 32 + member;
-            ulong emitted = 0;
-            int const ending = sz_subdocuments_walk_group_metal_(
-                engine, sz_strings_start_metal_(tape, document), sz_strings_length_metal_(tape, document), document,
-                stack, arguments.frames, arguments.frame_words, key, arguments.key_bytes, nullptr, 0, emitted, group);
-            // Every lane walked the same document, so the first one answers for the group.
-            if (lane != 0) continue;
-            if (ending == sz_subdocuments_walked_metal_k) bits |= uint(emitted != 0) << member;
-            else if (ending == sz_subdocuments_malformed_metal_k)
-                atomic_fetch_min_explicit(header, uint(document), memory_order_relaxed);
-            else atomic_store_explicit(header + 1, 1u, memory_order_relaxed);
-        }
-        if (lane != 0) continue;
-        for (ulong byte = block * 4; byte != block * 4 + 4 && byte < bytes; ++byte)
-            contained[byte] = uchar(bits >> (byte - block * 4) * 8);
+/** Lowers the routed bytes to one of @c large_shares of the batch's bytes once any document passes
+ *  both that share and the floor @c large_bytes, as @c sz_subdocuments_route_simt_ does. */
+kernel void sz_subdocuments_route_metal_kernel_(device uchar *scratch [[buffer(1)]],
+                                                device uchar const *documents [[buffer(2)]],
+                                                device uchar const *documents_offsets [[buffer(3)]],
+                                                constant sz_subdocuments_arguments_metal_t &arguments [[buffer(10)]],
+                                                uint position [[thread_position_in_grid]],
+                                                uint threads [[threads_per_grid]]) {
+    device atomic_uint *const header = sz_reach_metal_<atomic_uint>(scratch, arguments.scratch_host, arguments.header);
+    sz_strings_tape_metal_t const tape = {documents, documents_offsets, arguments.documents_layout};
+    ulong const count = arguments.documents_count;
+    ulong const batch = sz_strings_offset_metal_(tape, count) - sz_strings_offset_metal_(tape, 0);
+    ulong const share = batch / arguments.large_shares, floor = max(arguments.large_bytes, share);
+    for (ulong document = position; document < count; document += threads) {
+        ulong const length = sz_strings_length_metal_(tape, document);
+        if (length > floor && length <= 0xFFFFFFFFul)
+            atomic_store_explicit(header + 7, uint(min(share, 0xFFFFFFFFul)), memory_order_relaxed);
     }
+}
+
+/** Writes the call's verdicts into the caller's words, as @c sz_subdocuments_publish_simt_ does:
+ *  the first malformed document, or the documents' count when none is, and how many listed
+ *  documents no stack of the second walk fitted. */
+kernel void sz_subdocuments_publish_metal_kernel_(device uchar *scratch [[buffer(1)]],
+                                                  device ulong *malformed_index [[buffer(8)]],
+                                                  device ulong *overflow [[buffer(9)]],
+                                                  constant sz_subdocuments_arguments_metal_t &arguments [[buffer(10)]],
+                                                  uint position [[thread_position_in_grid]]) {
+    device uint const *const header = sz_reach_metal_<uint const>(scratch, arguments.scratch_host, arguments.header);
+    if (position) return;
+    *malformed_index = min(ulong(header[0]), arguments.documents_count);
+    *overflow = header[6];
 }
 
 /** Entries of one level of depth minima each entry of the level above summarizes. */
@@ -2506,8 +2522,8 @@ inline ulong sz_subdocuments_block_scan_metal_(ulong value, threadgroup ulong *s
 /** The listed document holding item @p index, numbered per chunk by @p numbered or, when that is
  *  null, chunk @p index itself, as @c sz_subdocuments_slot_simt_ finds it. */
 inline ulong sz_subdocuments_slot_metal_(thread sz_subdocuments_view_metal_t const &view,
-                                         constant sz_subdocuments_large_metal_t &large, device ulong const *numbered,
-                                         ulong index) {
+                                         thread sz_subdocuments_large_metal_t const &large,
+                                         device ulong const *numbered, ulong index) {
     ulong low = 0, high = large.listed;
     while (low != high) {
         ulong const middle = high - (high - low) / 2, first = view.firsts[middle];
@@ -2519,7 +2535,7 @@ inline ulong sz_subdocuments_slot_metal_(thread sz_subdocuments_view_metal_t con
 
 /** Where chunk @p chunk lies, as @c sz_subdocuments_place_simt_ finds it. */
 inline sz_subdocuments_place_metal_t sz_subdocuments_place_metal_(thread sz_subdocuments_view_metal_t const &view,
-                                                                  constant sz_subdocuments_large_metal_t &large,
+                                                                  thread sz_subdocuments_large_metal_t const &large,
                                                                   ulong chunk) {
     ulong const slot = sz_subdocuments_slot_metal_(view, large, nullptr, chunk);
     bool const listed = slot != large.listed;
@@ -2560,7 +2576,8 @@ inline ulong sz_subdocuments_scalar_end_metal_(device uchar const *text, ulong s
  *  @c sz_subdocuments_no_container_metal_k, over the pyramid of minima, as
  *  @c sz_subdocuments_shallower_simt_ finds it. */
 inline uint sz_subdocuments_shallower_metal_(thread sz_subdocuments_view_metal_t const &view,
-                                             constant sz_subdocuments_large_metal_t &large, ulong index, uint depth) {
+                                             thread sz_subdocuments_large_metal_t const &large, ulong index,
+                                             uint depth) {
     ulong const fanout = sz_subdocuments_minima_fanout_metal_k;
     ulong level = 0, position = index, found = 0;
     bool hit = false;
@@ -2594,14 +2611,14 @@ inline bool sz_subdocuments_token_value_metal_(thread sz_subdocuments_view_metal
 /** Live set @p mode of @p container, zero tentative and one exact, and the descendant steps its
  *  ancestors carry into it, null without descendant segments. */
 inline device ulong *sz_subdocuments_live_metal_(thread sz_subdocuments_view_metal_t const &view,
-                                                 constant sz_subdocuments_large_metal_t &large, ulong words, ulong mode,
-                                                 ulong container) {
+                                                 thread sz_subdocuments_large_metal_t const &large, ulong words,
+                                                 ulong mode, ulong container) {
     return view.lives + (mode * large.containers_count + container) * words;
 }
 
 inline device ulong const *sz_subdocuments_carried_metal_(thread sz_subdocuments_view_metal_t const &view,
-                                                          constant sz_subdocuments_large_metal_t &large, ulong words,
-                                                          ulong mode, ulong container) {
+                                                          thread sz_subdocuments_large_metal_t const &large,
+                                                          ulong words, ulong mode, ulong container) {
     if (!large.descendants) return nullptr;
     return view.carried + ((large.carried_buffer * 2 + mode) * large.containers_count + container) * words;
 }
@@ -2619,8 +2636,8 @@ inline bool sz_subdocuments_continues_metal_(thread sz_subdocuments_engine_metal
  *  @c sz_subdocuments_member_name_simt_ finds it. */
 inline ulong sz_subdocuments_member_name_metal_(thread sz_subdocuments_engine_metal_t const &engine,
                                                 thread sz_subdocuments_view_metal_t const &view,
-                                                constant sz_subdocuments_large_metal_t &large, device uchar const *text,
-                                                ulong value, device uchar *key) {
+                                                thread sz_subdocuments_large_metal_t const &large,
+                                                device uchar const *text, ulong value, device uchar *key) {
     // A member's value follows its key's two quotes and a colon.
     if (!engine.names_slots_count || value < 3 || view.kinds[value - 1] != sz_subdocuments_token_colon_metal_k ||
         view.kinds[value - 3] != sz_subdocuments_token_quote_metal_k)
@@ -2664,8 +2681,9 @@ inline uint sz_subdocuments_token_expect_metal_(thread sz_subdocuments_view_meta
  *  @c sz_subdocuments_token_valid_simt_ decides it. */
 inline bool sz_subdocuments_token_valid_metal_(thread sz_subdocuments_engine_metal_t const &engine,
                                                thread sz_subdocuments_view_metal_t const &view,
-                                               constant sz_subdocuments_large_metal_t &large, device uchar const *text,
-                                               ulong length, ulong begin, ulong end, ulong token, uint current) {
+                                               thread sz_subdocuments_large_metal_t const &large,
+                                               device uchar const *text, ulong length, ulong begin, ulong end,
+                                               ulong token, uint current) {
     uint const expect = sz_subdocuments_token_expect_metal_(view, begin, token, current);
     uchar const kind = view.kinds[token];
     ulong const position = view.positions[token];
@@ -2706,13 +2724,31 @@ inline ulong sz_subdocuments_token_length_metal_(thread sz_subdocuments_view_met
     return sz_subdocuments_scalar_length_metal_(text, position, length);
 }
 
+/** The cooperative walk's record with what the dispatches before it published, as
+ *  @c sz_subdocuments_large_settle_simt_ reads it: the listed documents and their chunks, the first
+ *  malformed document, the containers numbered by the scan of opening brackets once it has run, and
+ *  the rounds of pointer jumping the deepest nesting needs, whose parity names the buffer holding
+ *  the carried sets. */
+inline sz_subdocuments_large_metal_t sz_subdocuments_large_settle_metal_(
+    device uchar *scratch, constant sz_subdocuments_arguments_metal_t &arguments) {
+    device uint const *const header = sz_reach_metal_<uint const>(scratch, arguments.scratch_host, arguments.header);
+    sz_subdocuments_large_metal_t large = arguments.large;
+    ulong rounds = 0;
+    large.listed = header[3], large.chunks = header[4], large.bound = header[0];
+    device ulong const *const opens = sz_reach_metal_<ulong const>(scratch, arguments.scratch_host, large.opens);
+    large.containers = opens[large.chunks];
+    while ((1ul << rounds) < ulong(header[5])) ++rounds;
+    large.rounds = rounds, large.carried_buffer = uint(rounds & 1);
+    return large;
+}
+
 /** Counts each listed document's chunks, none for one at or past @c bound, and clears its verdict,
  *  as @c sz_subdocuments_large_lengths_simt_ does. */
 kernel void sz_subdocuments_large_lengths_metal_kernel_(device uchar *scratch [[buffer(1)]],
                                                         constant sz_subdocuments_arguments_metal_t &arguments
-                                                        [[buffer(8)]],
+                                                        [[buffer(10)]],
                                                         uint position [[thread_position_in_grid]]) {
-    constant sz_subdocuments_large_metal_t &large = arguments.large;
+    sz_subdocuments_large_metal_t const large = sz_subdocuments_large_settle_metal_(scratch, arguments);
     sz_subdocuments_view_metal_t const view = sz_subdocuments_view_metal_(scratch, arguments);
     for (ulong slot = position; slot <= large.listed; slot += large.threads) {
         bool const kept = slot != large.listed && view.list[2 * slot] < large.bound;
@@ -2729,9 +2765,9 @@ kernel void sz_subdocuments_large_summary_metal_kernel_(device uchar *scratch [[
                                                         device uchar const *documents [[buffer(2)]],
                                                         device uchar const *documents_offsets [[buffer(3)]],
                                                         constant sz_subdocuments_arguments_metal_t &arguments
-                                                        [[buffer(8)]],
+                                                        [[buffer(10)]],
                                                         uint position [[thread_position_in_grid]]) {
-    constant sz_subdocuments_large_metal_t &large = arguments.large;
+    sz_subdocuments_large_metal_t const large = sz_subdocuments_large_settle_metal_(scratch, arguments);
     sz_subdocuments_view_metal_t const view = sz_subdocuments_view_metal_(scratch, arguments);
     sz_strings_tape_metal_t const tape = {documents, documents_offsets, arguments.documents_layout};
     for (ulong chunk = position; chunk <= large.chunks; chunk += large.threads) {
@@ -2760,7 +2796,7 @@ kernel void sz_subdocuments_large_summary_metal_kernel_(device uchar *scratch [[
  *  a scan's three dispatches. */
 kernel void sz_subdocuments_large_reduce_metal_kernel_(device uchar *scratch [[buffer(1)]],
                                                        constant sz_subdocuments_arguments_metal_t &arguments
-                                                       [[buffer(8)]],
+                                                       [[buffer(10)]],
                                                        uint group [[threadgroup_position_in_grid]],
                                                        uint lane [[thread_index_in_threadgroup]],
                                                        uint width [[threads_per_threadgroup]]) {
@@ -2782,7 +2818,7 @@ kernel void sz_subdocuments_large_reduce_metal_kernel_(device uchar *scratch [[b
 /** Scans @c tiles in place on one threadgroup, the second of a scan's three dispatches. */
 kernel void sz_subdocuments_large_carry_metal_kernel_(device uchar *scratch [[buffer(1)]],
                                                       constant sz_subdocuments_arguments_metal_t &arguments
-                                                      [[buffer(8)]],
+                                                      [[buffer(10)]],
                                                       uint lane [[thread_index_in_threadgroup]],
                                                       uint width [[threads_per_threadgroup]]) {
     threadgroup ulong shared[sz_subdocuments_threads_per_group_metal_k];
@@ -2803,7 +2839,7 @@ kernel void sz_subdocuments_large_carry_metal_kernel_(device uchar *scratch [[bu
  *  last of three dispatches. */
 kernel void sz_subdocuments_large_apply_metal_kernel_(device uchar *scratch [[buffer(1)]],
                                                       constant sz_subdocuments_arguments_metal_t &arguments
-                                                      [[buffer(8)]],
+                                                      [[buffer(10)]],
                                                       uint group [[threadgroup_position_in_grid]],
                                                       uint lane [[thread_index_in_threadgroup]],
                                                       uint width [[threads_per_threadgroup]]) {
@@ -2828,9 +2864,9 @@ kernel void sz_subdocuments_large_count_metal_kernel_(device uchar *scratch [[bu
                                                       device uchar const *documents [[buffer(2)]],
                                                       device uchar const *documents_offsets [[buffer(3)]],
                                                       constant sz_subdocuments_arguments_metal_t &arguments
-                                                      [[buffer(8)]],
+                                                      [[buffer(10)]],
                                                       uint position [[thread_position_in_grid]]) {
-    constant sz_subdocuments_large_metal_t &large = arguments.large;
+    sz_subdocuments_large_metal_t const large = sz_subdocuments_large_settle_metal_(scratch, arguments);
     sz_subdocuments_view_metal_t const view = sz_subdocuments_view_metal_(scratch, arguments);
     sz_strings_tape_metal_t const tape = {documents, documents_offsets, arguments.documents_layout};
     for (ulong chunk = position; chunk <= large.chunks; chunk += large.threads) {
@@ -2864,9 +2900,9 @@ kernel void sz_subdocuments_large_count_metal_kernel_(device uchar *scratch [[bu
  *  the CUDA and ROCm walks. */
 kernel void sz_subdocuments_large_check_metal_kernel_(device uchar *scratch [[buffer(1)]],
                                                       constant sz_subdocuments_arguments_metal_t &arguments
-                                                      [[buffer(8)]],
+                                                      [[buffer(10)]],
                                                       uint position [[thread_position_in_grid]]) {
-    constant sz_subdocuments_large_metal_t &large = arguments.large;
+    sz_subdocuments_large_metal_t const large = sz_subdocuments_large_settle_metal_(scratch, arguments);
     sz_subdocuments_view_metal_t const view = sz_subdocuments_view_metal_(scratch, arguments);
     device atomic_uint *const header = sz_reach_metal_<atomic_uint>(scratch, arguments.scratch_host, arguments.header);
     for (ulong chunk = position; chunk < large.chunks; chunk += large.threads) {
@@ -2889,9 +2925,9 @@ kernel void sz_subdocuments_large_check_metal_kernel_(device uchar *scratch [[bu
  *  @c sz_subdocuments_large_drop_simt_ does. */
 kernel void sz_subdocuments_large_drop_metal_kernel_(device uchar *scratch [[buffer(1)]],
                                                      constant sz_subdocuments_arguments_metal_t &arguments
-                                                     [[buffer(8)]],
+                                                     [[buffer(10)]],
                                                      uint position [[thread_position_in_grid]]) {
-    constant sz_subdocuments_large_metal_t &large = arguments.large;
+    sz_subdocuments_large_metal_t const large = sz_subdocuments_large_settle_metal_(scratch, arguments);
     sz_subdocuments_view_metal_t const view = sz_subdocuments_view_metal_(scratch, arguments);
     device atomic_uint *const header = sz_reach_metal_<atomic_uint>(scratch, arguments.scratch_host, arguments.header);
     for (ulong chunk = position; chunk < large.chunks; chunk += large.threads) {
@@ -2912,9 +2948,9 @@ kernel void sz_subdocuments_large_tokens_metal_kernel_(device uchar *scratch [[b
                                                        device uchar const *documents [[buffer(2)]],
                                                        device uchar const *documents_offsets [[buffer(3)]],
                                                        constant sz_subdocuments_arguments_metal_t &arguments
-                                                       [[buffer(8)]],
+                                                       [[buffer(10)]],
                                                        uint position [[thread_position_in_grid]]) {
-    constant sz_subdocuments_large_metal_t &large = arguments.large;
+    sz_subdocuments_large_metal_t const large = sz_subdocuments_large_settle_metal_(scratch, arguments);
     sz_subdocuments_view_metal_t const view = sz_subdocuments_view_metal_(scratch, arguments);
     sz_strings_tape_metal_t const tape = {documents, documents_offsets, arguments.documents_layout};
     for (ulong chunk = position; chunk < large.chunks; chunk += large.threads) {
@@ -2966,9 +3002,9 @@ kernel void sz_subdocuments_large_tokens_metal_kernel_(device uchar *scratch [[b
 /** Builds level @c round of the depth minima from the level below it. */
 kernel void sz_subdocuments_large_minima_metal_kernel_(device uchar *scratch [[buffer(1)]],
                                                        constant sz_subdocuments_arguments_metal_t &arguments
-                                                       [[buffer(8)]],
+                                                       [[buffer(10)]],
                                                        uint position [[thread_position_in_grid]]) {
-    constant sz_subdocuments_large_metal_t &large = arguments.large;
+    sz_subdocuments_large_metal_t const large = sz_subdocuments_large_settle_metal_(scratch, arguments);
     sz_subdocuments_view_metal_t const view = sz_subdocuments_view_metal_(scratch, arguments);
     ulong const below = large.minima_offsets[large.round - 1], above = large.minima_offsets[large.round];
     ulong const count = large.minima_offsets[large.round + 1] - above;
@@ -2985,9 +3021,9 @@ kernel void sz_subdocuments_large_minima_metal_kernel_(device uchar *scratch [[b
  *  @c sz_subdocuments_large_parents_simt_ does. */
 kernel void sz_subdocuments_large_parents_metal_kernel_(device uchar *scratch [[buffer(1)]],
                                                         constant sz_subdocuments_arguments_metal_t &arguments
-                                                        [[buffer(8)]],
+                                                        [[buffer(10)]],
                                                         uint position [[thread_position_in_grid]]) {
-    constant sz_subdocuments_large_metal_t &large = arguments.large;
+    sz_subdocuments_large_metal_t const large = sz_subdocuments_large_settle_metal_(scratch, arguments);
     sz_subdocuments_view_metal_t const view = sz_subdocuments_view_metal_(scratch, arguments);
     for (ulong chunk = position; chunk < large.chunks; chunk += large.threads) {
         sz_subdocuments_place_metal_t const place = sz_subdocuments_place_metal_(view, large, chunk);
@@ -3010,9 +3046,9 @@ kernel void sz_subdocuments_large_parents_metal_kernel_(device uchar *scratch [[
  *  @c sz_subdocuments_large_closes_simt_ does. */
 kernel void sz_subdocuments_large_closes_metal_kernel_(device uchar *scratch [[buffer(1)]],
                                                        constant sz_subdocuments_arguments_metal_t &arguments
-                                                       [[buffer(8)]],
+                                                       [[buffer(10)]],
                                                        uint position [[thread_position_in_grid]]) {
-    constant sz_subdocuments_large_metal_t &large = arguments.large;
+    sz_subdocuments_large_metal_t const large = sz_subdocuments_large_settle_metal_(scratch, arguments);
     sz_subdocuments_view_metal_t const view = sz_subdocuments_view_metal_(scratch, arguments);
     device atomic_uint *const elements = (device atomic_uint *)view.elements;
     for (ulong chunk = position; chunk < large.chunks; chunk += large.threads) {
@@ -3039,9 +3075,9 @@ kernel void sz_subdocuments_large_closes_metal_kernel_(device uchar *scratch [[b
 /** Sums each chunk's values less the values of the containers it closes. */
 kernel void sz_subdocuments_large_sums_metal_kernel_(device uchar *scratch [[buffer(1)]],
                                                      constant sz_subdocuments_arguments_metal_t &arguments
-                                                     [[buffer(8)]],
+                                                     [[buffer(10)]],
                                                      uint position [[thread_position_in_grid]]) {
-    constant sz_subdocuments_large_metal_t &large = arguments.large;
+    sz_subdocuments_large_metal_t const large = sz_subdocuments_large_settle_metal_(scratch, arguments);
     sz_subdocuments_view_metal_t const view = sz_subdocuments_view_metal_(scratch, arguments);
     for (ulong chunk = position; chunk <= large.chunks; chunk += large.threads) {
         ulong const last = chunk == large.chunks ? 0 : view.tokens[chunk + 1];
@@ -3062,9 +3098,9 @@ kernel void sz_subdocuments_large_sums_metal_kernel_(device uchar *scratch [[buf
 /** Records the scanned count just past each container's opening bracket. */
 kernel void sz_subdocuments_large_offsets_metal_kernel_(device uchar *scratch [[buffer(1)]],
                                                         constant sz_subdocuments_arguments_metal_t &arguments
-                                                        [[buffer(8)]],
+                                                        [[buffer(10)]],
                                                         uint position [[thread_position_in_grid]]) {
-    constant sz_subdocuments_large_metal_t &large = arguments.large;
+    sz_subdocuments_large_metal_t const large = sz_subdocuments_large_settle_metal_(scratch, arguments);
     sz_subdocuments_view_metal_t const view = sz_subdocuments_view_metal_(scratch, arguments);
     for (ulong chunk = position; chunk < large.chunks; chunk += large.threads) {
         ulong const last = view.tokens[chunk + 1];
@@ -3087,16 +3123,16 @@ kernel void sz_subdocuments_large_offsets_metal_kernel_(device uchar *scratch [[
 kernel void sz_subdocuments_large_selectors_metal_kernel_(
     device uchar *engine_block [[buffer(0)]], device uchar *scratch [[buffer(1)]],
     device uchar const *documents [[buffer(2)]], device uchar const *documents_offsets [[buffer(3)]],
-    device uchar *regex_block [[buffer(7)]], constant sz_subdocuments_arguments_metal_t &arguments [[buffer(8)]],
+    device uchar *regex_block [[buffer(7)]], constant sz_subdocuments_arguments_metal_t &arguments [[buffer(10)]],
     uint position [[thread_position_in_grid]]) {
-    constant sz_subdocuments_large_metal_t &large = arguments.large;
+    sz_subdocuments_large_metal_t const large = sz_subdocuments_large_settle_metal_(scratch, arguments);
     sz_subdocuments_engine_metal_t const engine = sz_subdocuments_engine_reach_metal_(engine_block, regex_block,
                                                                                       arguments);
     sz_subdocuments_view_metal_t const view = sz_subdocuments_view_metal_(scratch, arguments);
     sz_strings_tape_metal_t const tape = {documents, documents_offsets, arguments.documents_layout};
     device uchar *const key = view.keys + position * large.key_bytes;
     ulong const words = engine.words_count;
-    for (ulong container = position; container < large.containers_count; container += large.threads) {
+    for (ulong container = position; container < large.containers; container += large.threads) {
         uint const parent = view.parents[container];
         ulong selector = 0;
         if (parent != sz_subdocuments_no_container_metal_k &&
@@ -3122,15 +3158,17 @@ kernel void sz_subdocuments_large_jump_metal_kernel_(device uchar *engine_block 
                                                      device uchar *scratch [[buffer(1)]],
                                                      device uchar *regex_block [[buffer(7)]],
                                                      constant sz_subdocuments_arguments_metal_t &arguments
-                                                     [[buffer(8)]],
+                                                     [[buffer(10)]],
                                                      uint position [[thread_position_in_grid]]) {
-    constant sz_subdocuments_large_metal_t &large = arguments.large;
+    sz_subdocuments_large_metal_t const large = sz_subdocuments_large_settle_metal_(scratch, arguments);
     sz_subdocuments_engine_metal_t const engine = sz_subdocuments_engine_reach_metal_(engine_block, regex_block,
                                                                                       arguments);
     sz_subdocuments_view_metal_t const view = sz_subdocuments_view_metal_(scratch, arguments);
     ulong const words = engine.words_count, containers = large.containers_count;
     ulong const source = (large.round + 1) & 1, target = large.round & 1;
-    for (ulong container = position; container < containers; container += large.threads) {
+    // Rounds past what the deepest nesting needs would only copy what has settled.
+    if (large.round > large.rounds) return;
+    for (ulong container = position; container < large.containers; container += large.threads) {
         uint const jump = large.round ? view.jumps[source * containers + container] : view.parents[container];
         view.jumps[target * containers + container] = large.round && jump != sz_subdocuments_no_container_metal_k
                                                           ? view.jumps[source * containers + jump]
@@ -3155,14 +3193,14 @@ kernel void sz_subdocuments_large_advance_metal_kernel_(device uchar *engine_blo
                                                         device uchar *scratch [[buffer(1)]],
                                                         device uchar *regex_block [[buffer(7)]],
                                                         constant sz_subdocuments_arguments_metal_t &arguments
-                                                        [[buffer(8)]],
+                                                        [[buffer(10)]],
                                                         uint position [[thread_position_in_grid]]) {
-    constant sz_subdocuments_large_metal_t &large = arguments.large;
+    sz_subdocuments_large_metal_t const large = sz_subdocuments_large_settle_metal_(scratch, arguments);
     sz_subdocuments_engine_metal_t const engine = sz_subdocuments_engine_reach_metal_(engine_block, regex_block,
                                                                                       arguments);
     sz_subdocuments_view_metal_t const view = sz_subdocuments_view_metal_(scratch, arguments);
     ulong const words = engine.words_count;
-    for (ulong container = position; container < large.containers_count; container += large.threads) {
+    for (ulong container = position; container < large.containers; container += large.threads) {
         uint const parent = view.parents[container];
         if (parent == sz_subdocuments_no_container_metal_k) continue;
         sz_subdocuments_child_metal_t const child = view.kinds[view.openers[parent]] ==
@@ -3188,8 +3226,8 @@ kernel void sz_subdocuments_large_walk_metal_kernel_(
     device uchar *engine_block [[buffer(0)]], device uchar *scratch [[buffer(1)]],
     device uchar const *documents [[buffer(2)]], device uchar const *documents_offsets [[buffer(3)]],
     device sz_match_metal_t *matches [[buffer(4)]], device uchar *regex_block [[buffer(7)]],
-    constant sz_subdocuments_arguments_metal_t &arguments [[buffer(8)]], uint position [[thread_position_in_grid]]) {
-    constant sz_subdocuments_large_metal_t &large = arguments.large;
+    constant sz_subdocuments_arguments_metal_t &arguments [[buffer(10)]], uint position [[thread_position_in_grid]]) {
+    sz_subdocuments_large_metal_t const large = sz_subdocuments_large_settle_metal_(scratch, arguments);
     sz_subdocuments_engine_metal_t const engine = sz_subdocuments_engine_reach_metal_(engine_block, regex_block,
                                                                                       arguments);
     sz_subdocuments_view_metal_t const view = sz_subdocuments_view_metal_(scratch, arguments);
@@ -3272,9 +3310,9 @@ kernel void sz_subdocuments_large_walk_metal_kernel_(
 kernel void sz_subdocuments_large_finish_metal_kernel_(device uchar *scratch [[buffer(1)]],
                                                        device ulong *counts [[buffer(6)]],
                                                        constant sz_subdocuments_arguments_metal_t &arguments
-                                                       [[buffer(8)]],
+                                                       [[buffer(10)]],
                                                        uint position [[thread_position_in_grid]]) {
-    constant sz_subdocuments_large_metal_t &large = arguments.large;
+    sz_subdocuments_large_metal_t const large = sz_subdocuments_large_settle_metal_(scratch, arguments);
     sz_subdocuments_view_metal_t const view = sz_subdocuments_view_metal_(scratch, arguments);
     device ulong *const counted = arguments.counted
                                       ? sz_reach_metal_<ulong>(scratch, arguments.scratch_host, arguments.counted)

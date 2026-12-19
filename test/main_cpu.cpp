@@ -85,7 +85,7 @@ void test_find_kernel_unit() {
     sz_kernel_punned_t const poison = reinterpret_cast<sz_kernel_punned_t>(&test_find_kernel_unit);
     sz_capability_t enabled = 0;
     sz_unused_(sz_capabilities_enabled_cpu(&enabled));
-    for (int kind = sz_kernel_unknown_k; kind <= sz_kernel_subdocuments_find_k; ++kind) {
+    for (int kind = sz_kernel_unknown_k; kind <= sz_kernel_subdocuments_workspace_k; ++kind) {
         sz_kernel_kind_t const kernel_kind = static_cast<sz_kernel_kind_t>(kind);
         sz_kernel_punned_t expected_kernel = poison;
         sz_capability_t expected_capability = sz_cap_serial_k;

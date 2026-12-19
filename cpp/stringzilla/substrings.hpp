@@ -24,7 +24,7 @@ namespace stringzilla {
  *  @brief A vocabulary of needles compiled once, then streamed over any number of haystack batches.
  *
  *  No verb writes the engine, so any number of threads or streams may run rounds at once, each in
- *  its own workspace of @ref workspace_bytes.
+ *  its own workspace of @ref workspace.
  *
  *  @sa sz_substrings_engine_init, sz_substrings_workspace, sz_substrings_contains,
  *      sz_substrings_counts, sz_substrings_find, sz_substrings_replace, sz_substrings_bm25_scores
@@ -78,11 +78,11 @@ class substrings_engine_t {
     /** The C engine, for a caller that runs one kernel of its own choice over it. */
     sz_substrings_engine_t const &raw() const noexcept { return raw_; }
 
-    /** Bytes of the workspace every verb takes for up to @p haystacks_count haystacks of
+    /** The workspace every verb takes for up to @p haystacks_count haystacks of
      *  @p haystacks_bytes bytes together, from those sizes alone, never joining @p stream. */
-    expected<std::size_t> workspace_bytes(std::size_t haystacks_count, std::size_t haystacks_bytes,
-                                          sz_stream_t stream = nullptr) const noexcept {
-        expected<std::size_t> sized {0, status_t::success_k};
+    expected<sz_workspace_t> workspace(std::size_t haystacks_count, std::size_t haystacks_bytes,
+                                       sz_stream_t stream = nullptr) const noexcept {
+        expected<sz_workspace_t> sized {{}, status_t::success_k};
         sized.status = static_cast<status_t>(
             sz_substrings_workspace(&raw_, haystacks_count, haystacks_bytes, &sized.value, stream));
         return sized;
@@ -92,8 +92,8 @@ class substrings_engine_t {
      *  @brief Marks which haystacks hold any match, one bit each, the lowest bit first.
      *  @param[in] haystacks The texts to search.
      *  @param[out] contained At least one bit per haystack.
-     *  @param[in] workspace At least @ref workspace_bytes for these haystacks, reachable by the
-     *      engine's device, which no other call touches until this one is done.
+     *  @param[in] workspace At least the @c smallest_bytes of @ref workspace for these haystacks,
+     *      reachable by the engine's device, which no other call touches until this one is done.
      *  @param[in] stream Null on the CPU, or the stream of the engine's device.
      *
      *  @par Statuses:
@@ -115,8 +115,8 @@ class substrings_engine_t {
      *  @param[in] counts_stride Bytes from one haystack's count to the next.
      *  @param[out] overflow Matches past the engine's budget before any cover, zero when all fit,
      *      device-reachable on a device and written in stream order.
-     *  @param[in] workspace At least @ref workspace_bytes for these haystacks, reachable by the
-     *      engine's device, which no other call touches until this one is done.
+     *  @param[in] workspace At least the @c smallest_bytes of @ref workspace for these haystacks,
+     *      reachable by the engine's device, which no other call touches until this one is done.
      *  @param[in] stream Null on the CPU, or the stream of the engine's device.
      *
      *  @par Statuses:

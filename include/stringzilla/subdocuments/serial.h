@@ -17,7 +17,8 @@
 
 #include "stringzilla/types.h"             // `sz_size_t`
 #include "stringzilla/capabilities.h"      // `sz_cap_serial_k`, `sz_cap_cpus_k`
-#include "stringzilla/regex.h"             // `sz_regex_engine_init`, `sz_regex_counts`
+#include "stringzilla/regex.h"             // `sz_regex_engine_free`
+#include "stringzilla/regex/serial.h"      // `sz_regex_counts_with_`
 #include "stringzilla/find/serial.h"       // `sz_find_byte_serial_`
 #include "stringzilla/utf8_runes/serial.h" // `sz_rune_encode`
 
@@ -1210,15 +1211,14 @@ STRINGZILLA_INLINE sz_size_t sz_subdocuments_translate_pattern_(sz_cptr_t patter
 
 /**
  *  @brief Compiles the pattern of every <tt>match()</tt> and <tt>search()</tt> of @p instructions into @p regex,
- *      each behind its tag, for the capabilities in @p capabilities.
+ *      each behind its tag, as @c sz_regex_engine_init_serial would, which every tier's walk reads.
  *  @param[out] malformed_pattern The refused pattern, when @c sz_invalid_syntax_k is returned.
  */
 STRINGZILLA_INLINE sz_status_t sz_subdocuments_compile_patterns_(sz_regex_engine_t *regex,
                                                                  sz_subdocuments_instruction_t const *instructions,
                                                                  sz_size_t instructions_count, sz_cptr_t strings_data,
-                                                                 sz_size_t patterns_count, sz_capability_t capabilities,
-                                                                 sz_allocator_t *allocator, sz_stream_t stream,
-                                                                 sz_size_t *malformed_pattern) {
+                                                                 sz_size_t patterns_count, sz_allocator_t *allocator,
+                                                                 sz_stream_t stream, sz_size_t *malformed_pattern) {
     sz_size_t bytes = sz_size_saturating_mul(patterns_count + 1, sizeof(sz_u32_t)), written = 0, index;
     sz_strings_view_t view;
     sz_u32_t *offsets;
@@ -1246,19 +1246,18 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_compile_patterns_(sz_regex_engine
     }
     view.layout = sz_strings_u32_tape_k, view.count = patterns_count;
     view.data.u32_tape.data = data, view.data.u32_tape.offsets = offsets;
-    status = sz_regex_engine_init(regex, &view, sz_cased_k, malformed_pattern, 0, capabilities, allocator, stream);
+    status = sz_regex_engine_compile_(regex, &view, sz_cased_k, malformed_pattern, sz_cap_serial_k, allocator,
+                                      sz_regex_reverse_budget_k, sz_regex_forward_budget_k, 0, 0, stream);
     allocator->free(offsets, bytes, allocator->handle, stream);
     return status;
 }
 
-/** Zeroes @p engine 's arrays and returns both its blocks to the allocator that built them. */
+/** Zeroes @p engine 's arrays and returns its block to the allocator that built it. */
 STRINGZILLA_INLINE void sz_subdocuments_engine_free_(sz_subdocuments_engine_t *engine, sz_stream_t stream) {
     sz_allocator_t *const allocator = &engine->allocator;
     if (engine->memory) allocator->free(engine->memory, engine->memory_bytes, allocator->handle, stream);
-    if (engine->scratch) allocator->free(engine->scratch, engine->scratch_bytes, allocator->handle, stream);
     if (engine->patterns_count) sz_regex_engine_free(&engine->regex, stream);
     engine->memory = STRINGZILLA_NULL, engine->memory_bytes = 0;
-    engine->scratch = STRINGZILLA_NULL, engine->scratch_bytes = 0;
     engine->names_data = STRINGZILLA_NULL, engine->names_offsets = STRINGZILLA_NULL;
     engine->names_slots = STRINGZILLA_NULL, engine->names_steps = STRINGZILLA_NULL;
     engine->wildcard_steps = STRINGZILLA_NULL, engine->descendant_steps = STRINGZILLA_NULL;
@@ -1399,9 +1398,9 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_engine_compile_(
 
     if (builder.patterns_count) {
         sz_size_t malformed_pattern = 0;
-        status = sz_subdocuments_compile_patterns_(
-            &regex, builder.instructions, builder.instructions_count, builder.strings_data, builder.patterns_count,
-            capability | (capability - 1), &allocator, stream, &malformed_pattern);
+        status = sz_subdocuments_compile_patterns_(&regex, builder.instructions, builder.instructions_count,
+                                                   builder.strings_data, builder.patterns_count, &allocator, stream,
+                                                   &malformed_pattern);
         if (status != sz_success_k) {
             // Blame the path whose filter spells the refused pattern.
             for (index = 0; status == sz_invalid_syntax_k && index != builder.instructions_count; ++index)
@@ -1452,8 +1451,6 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_engine_compile_(
     engine->allocator = allocator;
     engine->memory = block;
     engine->memory_bytes = total_bytes;
-    engine->scratch = STRINGZILLA_NULL;
-    engine->scratch_bytes = 0;
     return sz_success_k;
 }
 
@@ -1916,20 +1913,6 @@ STRINGZILLA_INLINE sz_size_t sz_subdocuments_names_words_(sz_subdocuments_engine
                : 0;
 }
 
-/** Grows @p engine 's depth stack to at least @p bytes, keeping the frames it holds. */
-STRINGZILLA_INLINE sz_status_t sz_subdocuments_engine_scratch_(sz_subdocuments_engine_t *engine, sz_size_t bytes) {
-    sz_u64_t *grown, *const kept = (sz_u64_t *)engine->scratch;
-    sz_size_t index;
-    if (engine->scratch_bytes >= bytes) return sz_success_k;
-    bytes = sz_max_of_two(bytes, engine->scratch_bytes * 2);
-    grown = (sz_u64_t *)engine->allocator.allocate(bytes, engine->allocator.handle, STRINGZILLA_NULL);
-    if (!grown) return sz_bad_alloc_k;
-    for (index = 0; index != engine->scratch_bytes / sizeof(sz_u64_t); ++index) grown[index] = kept[index];
-    if (kept) engine->allocator.free(kept, engine->scratch_bytes, engine->allocator.handle, STRINGZILLA_NULL);
-    engine->scratch = grown, engine->scratch_bytes = bytes;
-    return sz_success_k;
-}
-
 /** Bytes the walk unescapes a key or a compared string into: past the longest name, as a longer key
  *  matches none, and past the longest string literal, as a string ordering against one needs at
  *  most one byte more of the other. */
@@ -2249,9 +2232,12 @@ STRINGZILLA_INLINE sz_subdocuments_value_t sz_subdocuments_length_(sz_subdocumen
  *  all of it for <tt>match()</tt>, some of it for <tt>search()</tt>; any other value matches nothing. The
  *  string is copied behind the pattern's tag into @p buffer, which the walk sizes past its
  *  document and the longest tag, then the regex workspace for it. */
-STRINGZILLA_INLINE sz_status_t sz_subdocuments_regex_test_(sz_subdocuments_engine_t *engine,
-                                                           sz_subdocuments_value_t const *value, sz_size_t pattern,
-                                                           sz_ptr_t buffer, sz_bool_t *matched) {
+STRINGZILLA_INLINE sz_status_t sz_subdocuments_regex_test_(
+    sz_subdocuments_engine_t const *engine, sz_cptr_t (*rfind_live)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
+    sz_cptr_t (*find_escape)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
+    sz_cptr_t (*find_prefixes)(sz_cptr_t, sz_size_t, sz_regex_prefixes_t const *),
+    void (*fill_looks)(sz_cptr_t, sz_size_t, sz_u32_t const *, sz_u32_t, sz_u32_t *),
+    sz_subdocuments_value_t const *value, sz_size_t pattern, sz_ptr_t buffer, sz_bool_t *matched) {
     sz_size_t tagged = 0, power, count = 0, overflow = 0, workspace_bytes = 0;
     sz_string_view_t haystack;
     sz_strings_view_t haystacks;
@@ -2272,11 +2258,10 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_regex_test_(sz_subdocuments_engin
     }
     haystack.start = buffer, haystack.length = tagged;
     sz_strings_from_string_views(&haystack, 1, &haystacks);
-    status = sz_regex_workspace(&engine->regex, 1, tagged, &workspace_bytes, STRINGZILLA_NULL);
-    if (status == sz_success_k)
-        status = sz_regex_counts(&engine->regex, &haystacks, &count, sizeof(count), &overflow,
-                                 buffer + sz_size_divide_round_up(tagged, sizeof(sz_u64_t)) * sizeof(sz_u64_t),
-                                 workspace_bytes, STRINGZILLA_NULL);
+    workspace_bytes = sz_regex_workspace_bytes_(&engine->regex, tagged);
+    status = sz_regex_counts_with_(
+        &engine->regex, &haystacks, &count, sizeof(count), rfind_live, find_escape, find_prefixes, fill_looks,
+        &overflow, buffer + sz_size_divide_round_up(tagged, sizeof(sz_u64_t)) * sizeof(sz_u64_t), workspace_bytes);
     *matched = count ? sz_true_k : sz_false_k;
     return status;
 }
@@ -2284,10 +2269,13 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_regex_test_(sz_subdocuments_engin
 /** Runs filter @p filter for the node in slot @p node, over the slots <tt>[node, end)</tt> its subtree
  *  holds, whose live sets a replay from the filter's query roots left: a query selects the nodes
  *  where its final step is live. */
-STRINGZILLA_INLINE sz_status_t sz_subdocuments_filter_holds_(sz_subdocuments_engine_t *engine, sz_u8_t const *text,
-                                                             sz_u64_t const *stack, sz_size_t node, sz_size_t end,
-                                                             sz_subdocuments_filter_t const *filter, sz_ptr_t buffer,
-                                                             sz_size_t capacity, sz_bool_t *holds) {
+STRINGZILLA_INLINE sz_status_t sz_subdocuments_filter_holds_(
+    sz_subdocuments_engine_t const *engine, sz_cptr_t (*rfind_live)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
+    sz_cptr_t (*find_escape)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
+    sz_cptr_t (*find_prefixes)(sz_cptr_t, sz_size_t, sz_regex_prefixes_t const *),
+    void (*fill_looks)(sz_cptr_t, sz_size_t, sz_u32_t const *, sz_u32_t, sz_u32_t *), sz_u8_t const *text,
+    sz_u64_t const *stack, sz_size_t node, sz_size_t end, sz_subdocuments_filter_t const *filter, sz_ptr_t buffer,
+    sz_size_t capacity, sz_bool_t *holds) {
     sz_size_t const header_words = sz_subdocuments_frame_header_words_(), words_count = engine->words_count;
     sz_size_t const frame_words = header_words + words_count + sz_subdocuments_names_words_(engine);
     sz_subdocuments_value_t values[sz_subdocuments_filter_depth_k];
@@ -2332,7 +2320,8 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_filter_holds_(sz_subdocuments_eng
         case sz_subdocuments_operation_match_k:
         case sz_subdocuments_operation_search_k: {
             sz_bool_t matched;
-            status = sz_subdocuments_regex_test_(engine, &values[depth - 1], instruction->operand, buffer, &matched);
+            status = sz_subdocuments_regex_test_(engine, rfind_live, find_escape, find_prefixes, fill_looks,
+                                                 &values[depth - 1], instruction->operand, buffer, &matched);
             values[depth - 1].kind = sz_subdocuments_kind_logical_k, values[depth - 1].number = matched == sz_true_k;
             break;
         }
@@ -2366,11 +2355,13 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_filter_holds_(sz_subdocuments_eng
  *      levels take the next ones.
  *  @param[in,out] emitted Matches so far, or null for a filter's replay.
  */
-STRINGZILLA_OUTLINED sz_status_t sz_subdocuments_replay_(sz_subdocuments_engine_t *engine, sz_u8_t const *text,
-                                                         sz_u64_t *stack, sz_size_t begin, sz_size_t end,
-                                                         sz_size_t spare, sz_ptr_t buffer, sz_size_t capacity,
-                                                         sz_size_t document_index, sz_match_t *matches,
-                                                         sz_size_t matches_capacity, sz_size_t *emitted) {
+STRINGZILLA_OUTLINED sz_status_t sz_subdocuments_replay_(
+    sz_subdocuments_engine_t const *engine, sz_cptr_t (*rfind_live)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
+    sz_cptr_t (*find_escape)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
+    sz_cptr_t (*find_prefixes)(sz_cptr_t, sz_size_t, sz_regex_prefixes_t const *),
+    void (*fill_looks)(sz_cptr_t, sz_size_t, sz_u32_t const *, sz_u32_t, sz_u32_t *), sz_u8_t const *text,
+    sz_u64_t *stack, sz_size_t begin, sz_size_t end, sz_size_t spare, sz_ptr_t buffer, sz_size_t capacity,
+    sz_size_t document_index, sz_match_t *matches, sz_size_t matches_capacity, sz_size_t *emitted) {
     sz_size_t const header_words = sz_subdocuments_frame_header_words_(), words_count = engine->words_count;
     sz_size_t const frame_words = header_words + words_count + sz_subdocuments_names_words_(engine);
     sz_u64_t *const results = stack + spare * frame_words;
@@ -2401,12 +2392,13 @@ STRINGZILLA_OUTLINED sz_status_t sz_subdocuments_replay_(sz_subdocuments_engine_
                     continue;
                 for (word = 0; word != words_count; ++word)
                     live[word] = engine->filters_roots[filter * words_count + word];
-                status = sz_subdocuments_replay_(engine, text, stack, slot + 1, subtree_end, spare + 1, buffer,
-                                                 capacity, document_index, matches, matches_capacity,
+                status = sz_subdocuments_replay_(engine, rfind_live, find_escape, find_prefixes, fill_looks, text,
+                                                 stack, slot + 1, subtree_end, spare + 1, buffer, capacity,
+                                                 document_index, matches, matches_capacity,
                                                  (sz_size_t *)STRINGZILLA_NULL);
-                if (status == sz_success_k)
-                    status = sz_subdocuments_filter_holds_(engine, text, stack, slot, subtree_end, candidate, buffer,
-                                                           capacity, &holds);
+                if (status != sz_success_k) return status;
+                status = sz_subdocuments_filter_holds_(engine, rfind_live, find_escape, find_prefixes, fill_looks, text,
+                                                       stack, slot, subtree_end, candidate, buffer, capacity, &holds);
                 if (status != sz_success_k) return status;
                 if (holds == sz_true_k) results[step >> 6] |= (sz_u64_t)1 << (step & 63);
             }
@@ -2429,20 +2421,17 @@ STRINGZILLA_OUTLINED sz_status_t sz_subdocuments_replay_(sz_subdocuments_engine_
 }
 
 /** Settles the pending run that opened at slot @p run and holds the slots up to @p top, its
- *  container just closed: every kept subtree's end, then the replay reporting its matches. */
-STRINGZILLA_INLINE sz_status_t sz_subdocuments_replay_run_(sz_subdocuments_engine_t *engine, sz_u8_t const *text,
-                                                           sz_size_t run, sz_size_t top, sz_size_t key_bytes,
-                                                           sz_size_t frame_words, sz_size_t document_index,
-                                                           sz_match_t *matches, sz_size_t matches_capacity,
-                                                           sz_size_t *emitted) {
-    sz_size_t const key_words = key_bytes / sizeof(sz_u64_t);
-    sz_u64_t *stack;
+ *  container just closed: every kept subtree's end, then the replay reporting its matches, with
+ *  the key buffer leading @p workspace and the stack after it. */
+STRINGZILLA_INLINE sz_status_t sz_subdocuments_replay_run_(
+    sz_subdocuments_engine_t const *engine, sz_cptr_t (*rfind_live)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
+    sz_cptr_t (*find_escape)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
+    sz_cptr_t (*find_prefixes)(sz_cptr_t, sz_size_t, sz_regex_prefixes_t const *),
+    void (*fill_looks)(sz_cptr_t, sz_size_t, sz_u32_t const *, sz_u32_t, sz_u32_t *), sz_u8_t const *text,
+    sz_u64_t *workspace, sz_size_t run, sz_size_t top, sz_size_t key_bytes, sz_size_t frame_words,
+    sz_size_t document_index, sz_match_t *matches, sz_size_t matches_capacity, sz_size_t *emitted) {
+    sz_u64_t *const stack = workspace + key_bytes / sizeof(sz_u64_t);
     sz_size_t slot;
-    // Filters replay at one spare slot per nesting level past the kept ones.
-    sz_status_t const status = sz_subdocuments_engine_scratch_(
-        engine, (key_words + (top + engine->filters_count + 2) * frame_words) * sizeof(sz_u64_t));
-    if (status != sz_success_k) return status;
-    stack = (sz_u64_t *)engine->scratch + key_words;
     // Kept slots are in document order, so a subtree ends one
     // past its last descendant.
     for (slot = run + 1; slot != top; ++slot)
@@ -2452,8 +2441,9 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_replay_run_(sz_subdocuments_engin
         sz_subdocuments_frame_t *const holder = (sz_subdocuments_frame_t *)(stack + node->parent * frame_words);
         if (node->parent != run) holder->subtree_end = sz_max_of_two(holder->subtree_end, node->subtree_end);
     }
-    return sz_subdocuments_replay_(engine, text, stack, run + 1, top, top, (sz_ptr_t)engine->scratch, key_bytes,
-                                   document_index, matches, matches_capacity, emitted);
+    return sz_subdocuments_replay_(engine, rfind_live, find_escape, find_prefixes, fill_looks, text, stack, run + 1,
+                                   top, top, (sz_ptr_t)workspace, key_bytes, document_index, matches, matches_capacity,
+                                   emitted);
 }
 
 /**
@@ -2472,33 +2462,37 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_replay_run_(sz_subdocuments_engin
  *      batch specializes the walk for one word, so no loop over words remains.
  *  @param[in] names_lengths The lengths of the names, as @ref sz_subdocuments_names_lengths_ sets
  *      them for the batch.
+ *  @param[in] workspace The key buffer of @p key_bytes, then the depth stack of @p frames frames,
+ *      at least @ref sz_subdocuments_spare_frames_.
  *  @param[in] stop_after The matches count at which the walk returns, leaving the rest unread.
  *  @param[in,out] matches_count Matches reported before this document, then after it; only those
  *      below @p matches_capacity are written.
  *  @return @c sz_success_k, @c sz_invalid_syntax_k for a malformed document, or @c sz_bad_alloc_k
- *      when the depth stack cannot grow.
+ *      when it needs more than @p frames frames, as the device walks do.
  */
-STRINGZILLA_INLINE sz_status_t sz_subdocuments_walk_(sz_subdocuments_engine_t *engine,
-                                                     sz_subdocuments_classify_t classify,
-                                                     sz_subdocuments_classify_t skim, sz_size_t words_count,
-                                                     sz_cptr_t document, sz_size_t length, sz_size_t document_index,
-                                                     sz_size_t key_bytes, sz_u64_t names_lengths, sz_match_t *matches,
-                                                     sz_size_t matches_capacity, sz_size_t stop_after,
-                                                     sz_size_t *matches_count) {
+STRINGZILLA_INLINE sz_status_t sz_subdocuments_walk_(
+    sz_subdocuments_engine_t const *engine, sz_subdocuments_classify_t classify, sz_subdocuments_classify_t skim,
+    sz_cptr_t (*rfind_live)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
+    sz_cptr_t (*find_escape)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
+    sz_cptr_t (*find_prefixes)(sz_cptr_t, sz_size_t, sz_regex_prefixes_t const *),
+    void (*fill_looks)(sz_cptr_t, sz_size_t, sz_u32_t const *, sz_u32_t, sz_u32_t *), sz_size_t words_count,
+    sz_cptr_t document, sz_size_t length, sz_size_t document_index, sz_u64_t *workspace, sz_size_t key_bytes,
+    sz_size_t frames, sz_u64_t names_lengths, sz_match_t *matches, sz_size_t matches_capacity, sz_size_t stop_after,
+    sz_size_t *matches_count) {
     sz_u64_t const *const final_steps = engine->final_steps, *const relative_steps = engine->relative_steps;
     sz_size_t const header_words = sz_subdocuments_frame_header_words_();
     sz_size_t const names_words = sz_subdocuments_names_words_(engine);
-    sz_size_t const frame_words = header_words + words_count + names_words, key_words = key_bytes / sizeof(sz_u64_t);
+    sz_size_t const frame_words = header_words + words_count + names_words;
     sz_bool_t const held = sz_subdocuments_holds_root_(engine);
     sz_u8_t const *const text = (sz_u8_t const *)document;
     sz_subdocuments_expect_t expect = sz_subdocuments_expect_value_k;
     sz_size_t top = 0, current = sz_subdocuments_no_slot_k, run = sz_subdocuments_no_slot_k;
     sz_size_t position, closing, word, emitted = *matches_count;
     sz_subdocuments_cursor_t cursor;
-    sz_u64_t *stack, *live, carried;
-    sz_status_t status = sz_subdocuments_engine_scratch_(engine, (key_words + 3 * frame_words) * sizeof(sz_u64_t));
-    if (status != sz_success_k) return status;
-    stack = (sz_u64_t *)engine->scratch + key_words;
+    sz_u64_t *const stack = workspace + key_bytes / sizeof(sz_u64_t);
+    sz_ptr_t const unescaped = (sz_ptr_t)workspace;
+    sz_u64_t *live, carried;
+    sz_status_t status;
 
     if (held == sz_true_k) {
         sz_subdocuments_frame_t *const holder = (sz_subdocuments_frame_t *)stack;
@@ -2545,25 +2539,22 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_walk_(sz_subdocuments_engine_t *e
                     (byte == '}' ? sz_subdocuments_expect_key_or_close_k : sz_subdocuments_expect_value_or_close_k))
                 return sz_invalid_syntax_k;
             parent->byte_length = position + 1 - parent->byte_offset;
-            // The replay may grow the stack, so the grandparent is read while `parent`
-            // still points into it.
             closing = parent->parent;
-            if (run == sz_subdocuments_no_slot_k || run == current) {
+            if (run == sz_subdocuments_no_slot_k || run == current)
                 sz_subdocuments_close_matches_(matches, matches_capacity, parent->matches_begin, parent->matches_end,
                                                position + 1);
-                if (run == current) {
-                    status = sz_subdocuments_replay_run_(engine, text, run, top, key_bytes, frame_words, document_index,
-                                                         matches, matches_capacity, &emitted);
-                    if (status != sz_success_k) return status;
-                    stack = (sz_u64_t *)engine->scratch + key_words;
-                    if (emitted >= stop_after) {
-                        *matches_count = emitted;
-                        return sz_success_k;
-                    }
-                    run = sz_subdocuments_no_slot_k;
-                }
-                top = current;
+            if (run == current) {
+                // Filters replay at one spare slot per nesting level past the kept ones.
+                if (top + engine->filters_count + 2 > frames) return sz_bad_alloc_k;
+                status = sz_subdocuments_replay_run_(engine, rfind_live, find_escape, find_prefixes, fill_looks, text,
+                                                     workspace, run, top, key_bytes, frame_words, document_index,
+                                                     matches, matches_capacity, &emitted);
+                if (status != sz_success_k) return status;
+                *matches_count = emitted;
+                if (emitted >= stop_after) return sz_success_k;
+                run = sz_subdocuments_no_slot_k;
             }
+            if (run == sz_subdocuments_no_slot_k) top = current;
             current = closing;
             expect = current != sz_subdocuments_no_slot_k ? sz_subdocuments_expect_comma_or_close_k
                                                           : sz_subdocuments_expect_end_k;
@@ -2596,7 +2587,6 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_walk_(sz_subdocuments_engine_t *e
                             key, key_length, length - position - 1)];
                 }
                 else {
-                    sz_ptr_t const unescaped = (sz_ptr_t)engine->scratch;
                     key_length = sz_subdocuments_unescape_(key, key_length, '"', unescaped, key_bytes);
                     if (key_length == STRINGZILLA_SIZE_MAX) return sz_invalid_syntax_k;
                     if (key_length <= key_bytes)
@@ -2654,9 +2644,8 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_walk_(sz_subdocuments_engine_t *e
                 if (waiting) run = top;
             }
             current = top++;
-            status = sz_subdocuments_engine_scratch_(engine, (key_words + (top + 1) * frame_words) * sizeof(sz_u64_t));
-            if (status != sz_success_k) return status;
-            stack = (sz_u64_t *)engine->scratch + key_words;
+            // The next value's live set takes the slot past the last, so that one must fit as well.
+            if (top + 1 > frames) return sz_bad_alloc_k;
             if (names_words && byte == '{')
                 for (word = 0; word != names_words; ++word)
                     stack[current * frame_words + header_words + words_count + word] = 0;
@@ -2685,17 +2674,16 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_walk_(sz_subdocuments_engine_t *e
         else if (reported) {
             frame->parent = current, frame->byte_offset = position, frame->byte_length = end - position;
             frame->closer = 0;
-            ++top;
-            status = sz_subdocuments_engine_scratch_(engine, (key_words + (top + 1) * frame_words) * sizeof(sz_u64_t));
-            if (status != sz_success_k) return status;
-            stack = (sz_u64_t *)engine->scratch + key_words;
+            if (++top + 1 > frames) return sz_bad_alloc_k;
         }
         expect = current != sz_subdocuments_no_slot_k ? sz_subdocuments_expect_comma_or_close_k
                                                       : sz_subdocuments_expect_end_k;
     }
     if (held == sz_true_k) {
         if (current != 0 || expect != sz_subdocuments_expect_comma_or_close_k) return sz_invalid_syntax_k;
-        status = sz_subdocuments_replay_run_(engine, text, 0, top, key_bytes, frame_words, document_index, matches,
+        if (top + engine->filters_count + 2 > frames) return sz_bad_alloc_k;
+        status = sz_subdocuments_replay_run_(engine, rfind_live, find_escape, find_prefixes, fill_looks, text,
+                                             workspace, 0, top, key_bytes, frame_words, document_index, matches,
                                              matches_capacity, &emitted);
         if (status != sz_success_k) return status;
         current = sz_subdocuments_no_slot_k, expect = sz_subdocuments_expect_end_k;
@@ -2825,30 +2813,30 @@ STRINGZILLA_INLINE sz_size_t sz_subdocuments_markup_name_(sz_subdocuments_engine
  *  names byte by byte. An element no live step advances from is lexed to its end tag without a
  *  slot, so what it holds is not validated beyond its nesting.
  *
+ *  @param[in] workspace The key buffer of @p key_bytes, then the depth stack of @p frames frames,
+ *      as @ref sz_subdocuments_walk_ takes them.
  *  @param[in] stop_after The matches count at which the walk returns, leaving the rest unread.
- *  @return @c sz_success_k, @c sz_invalid_syntax_k for a malformed document or a DOCTYPE with an
- *      internal subset, or @c sz_bad_alloc_k when the depth stack cannot grow.
+ *  @return @c sz_success_k, @c sz_invalid_syntax_k for a malformed document or for a DOCTYPE that
+ *      declares an internal subset, or @c sz_bad_alloc_k when it needs more than @p frames frames.
  */
-STRINGZILLA_INLINE sz_status_t sz_subdocuments_walk_markup_(sz_subdocuments_engine_t *engine,
+STRINGZILLA_INLINE sz_status_t sz_subdocuments_walk_markup_(sz_subdocuments_engine_t const *engine,
                                                             sz_subdocuments_find_byte_t find_byte, sz_cptr_t document,
                                                             sz_size_t length, sz_size_t document_index,
-                                                            sz_size_t key_bytes, sz_match_t *matches,
-                                                            sz_size_t matches_capacity, sz_size_t stop_after,
-                                                            sz_size_t *matches_count) {
+                                                            sz_u64_t *workspace, sz_size_t key_bytes, sz_size_t frames,
+                                                            sz_match_t *matches, sz_size_t matches_capacity,
+                                                            sz_size_t stop_after, sz_size_t *matches_count) {
     sz_u64_t const *const final_steps = engine->final_steps;
     sz_size_t const words_count = engine->words_count, header_words = sz_subdocuments_frame_header_words_();
     sz_size_t const counter_words = (engine->slices_offsets[engine->steps_count] + 1) / 2;
-    sz_size_t const frame_words = header_words + words_count + counter_words, key_words = key_bytes / sizeof(sz_u64_t);
+    sz_size_t const frame_words = header_words + words_count + counter_words;
     sz_u8_t const *const text = (sz_u8_t const *)document;
     sz_size_t top = 1, current = 0, position = 0, text_begin = 0, skipped_depth = 0, skipped_begin = 0;
     sz_size_t skipped_end = 0, skipped_opening = 0, opening, tag_end, word, emitted = *matches_count;
     sz_bool_t rooted = sz_false_k;
     sz_subdocuments_frame_t *frame;
-    sz_u64_t *stack, *live;
-    // Past the document node, one slot for the next element and one for an attribute's live set.
-    sz_status_t status = sz_subdocuments_engine_scratch_(engine, (key_words + 3 * frame_words) * sizeof(sz_u64_t));
-    if (status != sz_success_k) return status;
-    stack = (sz_u64_t *)engine->scratch + key_words;
+    // Past the open elements, one slot for the next element and one for an attribute's live set.
+    sz_u64_t *const stack = workspace + key_bytes / sizeof(sz_u64_t);
+    sz_u64_t *live;
 
     frame = (sz_subdocuments_frame_t *)stack, frame->parent = sz_subdocuments_no_slot_k;
     live = stack + header_words;
@@ -3019,10 +3007,8 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_walk_markup_(sz_subdocuments_engi
                                                tag_end + 1);
             else if (continuing) {
                 current = top++;
-                status = sz_subdocuments_engine_scratch_(engine,
-                                                         (key_words + (top + 2) * frame_words) * sizeof(sz_u64_t));
-                if (status != sz_success_k) return status;
-                stack = (sz_u64_t *)engine->scratch + key_words;
+                // The next element and an attribute's live set take the two slots past the last.
+                if (top + 2 > frames) return sz_bad_alloc_k;
             }
             else
                 skipped_depth = 1, skipped_opening = opening, skipped_begin = matches_begin,
@@ -3039,54 +3025,142 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_walk_markup_(sz_subdocuments_engi
 
 #pragma region Batches
 
-/** Bytes of the key buffer for a document of @p length bytes: @p key_bytes, or past the document
- *  and the longest pattern tag when <tt>match()</tt> or <tt>search()</tt> may copy one of its strings there,
- *  and the regex workspace for that string. */
+/** Bytes of the key buffer for a document of @p length bytes, in whole words, as the stack starts
+ *  past them: @p key_bytes, or room for the document and the longest pattern tag and the regex
+ *  workspace for that string, when <tt>match()</tt> or <tt>search()</tt> may copy one there. */
 STRINGZILLA_INLINE sz_size_t sz_subdocuments_buffer_bytes_(sz_subdocuments_engine_t const *engine, sz_size_t key_bytes,
                                                            sz_size_t length) {
     sz_size_t const tagged_bytes = sz_size_divide_round_up(length + 24, sizeof(sz_u64_t)) * sizeof(sz_u64_t);
-    sz_size_t workspace_bytes = 0;
     if (!engine->patterns_count) return key_bytes;
-    // An engine that sizes no workspace leaves the search to refuse the short one it gets.
-    if (sz_regex_workspace(&engine->regex, 1, tagged_bytes, &workspace_bytes, STRINGZILLA_NULL) != sz_success_k)
-        workspace_bytes = 0;
-    return sz_max_of_two(key_bytes, tagged_bytes + workspace_bytes);
+    sz_size_t const regex_bytes = sz_regex_workspace_bytes_(&engine->regex, tagged_bytes);
+    return sz_max_of_two(key_bytes,
+                         tagged_bytes + sz_size_divide_round_up(regex_bytes, sizeof(sz_u64_t)) * sizeof(sz_u64_t));
+}
+
+/** Words of one frame of @p engine 's walks: the header, the live set, then the names a JSON
+ *  object met or the positional counters of an XML element, two to a word. */
+STRINGZILLA_INLINE sz_size_t sz_subdocuments_frame_words_(sz_subdocuments_engine_t const *engine) {
+    sz_size_t const tail = engine->format == sz_subdocuments_xml_k
+                               ? (engine->slices_offsets[engine->steps_count] + 1) / 2
+                               : sz_subdocuments_names_words_(engine);
+    return sz_subdocuments_frame_header_words_() + engine->words_count + tail;
+}
+
+/** Steps of the longest path, which bounds how many times live sets advance before they settle. */
+STRINGZILLA_INLINE sz_size_t sz_subdocuments_longest_path_(sz_subdocuments_engine_t const *engine) {
+    sz_size_t longest = 0, first = 0;
+    for (sz_size_t step = 0; step != engine->steps_count; ++step) {
+        if (engine->root_steps[step >> 6] >> (step & 63) & 1) first = step;
+        if (engine->final_steps[step >> 6] >> (step & 63) & 1) longest = sz_max_of_two(longest, step - first + 1);
+    }
+    return longest;
+}
+
+/** Frames a CPU walk takes past the open containers: the holder, the next value's slot and the
+ *  spare slots the filters replay in. */
+STRINGZILLA_INLINE sz_size_t sz_subdocuments_spare_frames_(sz_subdocuments_engine_t const *engine) {
+    return engine->filters_count + 3;
+}
+
+/** Bytes of the workspace a CPU walk of a document of @p length bytes takes at full depth: its key
+ *  buffer, then the spare frames and a frame per byte, as every slot opens at a byte of its own. */
+STRINGZILLA_INLINE sz_size_t sz_subdocuments_workspace_bytes_(sz_subdocuments_engine_t const *engine,
+                                                              sz_size_t length) {
+    sz_size_t const frames = length + sz_subdocuments_spare_frames_(engine);
+    return sz_subdocuments_buffer_bytes_(engine, sz_subdocuments_key_bytes_(engine), length) +
+           frames * sz_subdocuments_frame_words_(engine) * sizeof(sz_u64_t);
+}
+
+/** The least workspace a CPU walk of a document of @p length bytes takes: its key buffer, then a
+ *  frame per step of the longest path past the spare frames, which walks whole every document a
+ *  path without descendant steps, filters, negative indices or backward slices reads, as only a
+ *  step a live set advances into opens a container's slot, while those keep pending elements. */
+STRINGZILLA_INLINE sz_size_t sz_subdocuments_smallest_bytes_(sz_subdocuments_engine_t const *engine, sz_size_t length) {
+    sz_size_t const frames = sz_min_of_two(sz_subdocuments_longest_path_(engine), length) +
+                             sz_subdocuments_spare_frames_(engine);
+    return sz_subdocuments_buffer_bytes_(engine, sz_subdocuments_key_bytes_(engine), length) +
+           frames * sz_subdocuments_frame_words_(engine) * sizeof(sz_u64_t);
+}
+
+/** Refuses null output words and a @p workspace null, misaligned or below the smallest for the
+ *  longest of @p documents, then clears @p overflow and marks no document malformed. */
+STRINGZILLA_INLINE sz_status_t sz_subdocuments_workspace_open_(sz_subdocuments_engine_t const *engine,
+                                                               sz_strings_view_t const *documents,
+                                                               sz_size_t *malformed_index, sz_size_t *overflow,
+                                                               void *workspace, sz_size_t workspace_bytes) {
+    sz_string_view_t views[sz_strings_block_views_k];
+    sz_size_t longest = 0;
+    if (!malformed_index || !overflow || !workspace || (sz_size_t)workspace % sizeof(sz_u64_t))
+        return sz_unexpected_dimensions_k;
+    for (sz_size_t document_index = 0; document_index != documents->count; ++document_index) {
+        if (document_index % sz_strings_block_views_k == 0) sz_strings_get_block_(documents, document_index, views);
+        longest = sz_max_of_two(longest, views[document_index % sz_strings_block_views_k].length);
+    }
+    if (workspace_bytes < sz_subdocuments_smallest_bytes_(engine, longest)) return sz_unexpected_dimensions_k;
+    *overflow = 0, *malformed_index = documents->count;
+    return sz_success_k;
+}
+
+/** Walks one document through a tier's classifiers in the @p workspace_bytes of @p workspace, the
+ *  XML walk or the JSON one, which most vocabularies specialize for steps fitting one word, so it
+ *  loops over none; @c sz_bad_alloc_k when its key buffer and spare frames do not fit, or its
+ *  nesting needs more frames than the rest holds. */
+STRINGZILLA_INLINE sz_status_t sz_subdocuments_walk_document_(
+    sz_subdocuments_engine_t const *engine, sz_subdocuments_classify_t classify, sz_subdocuments_classify_t skim,
+    sz_subdocuments_find_byte_t find_byte, sz_cptr_t (*rfind_live)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
+    sz_cptr_t (*find_escape)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
+    sz_cptr_t (*find_prefixes)(sz_cptr_t, sz_size_t, sz_regex_prefixes_t const *),
+    void (*fill_looks)(sz_cptr_t, sz_size_t, sz_u32_t const *, sz_u32_t, sz_u32_t *), sz_string_view_t document,
+    sz_size_t document_index, sz_u64_t *workspace, sz_size_t workspace_bytes, sz_size_t key_bytes,
+    sz_u64_t names_lengths, sz_match_t *matches, sz_size_t matches_capacity, sz_size_t stop_after,
+    sz_size_t *matches_count) {
+    sz_size_t const buffer_bytes = engine->format == sz_subdocuments_xml_k
+                                       ? key_bytes
+                                       : sz_subdocuments_buffer_bytes_(engine, key_bytes, document.length);
+    sz_size_t const frame_bytes = sz_subdocuments_frame_words_(engine) * sizeof(sz_u64_t);
+    sz_size_t const frames = workspace_bytes > buffer_bytes ? (workspace_bytes - buffer_bytes) / frame_bytes : 0;
+    if (frames < sz_subdocuments_spare_frames_(engine)) return sz_bad_alloc_k;
+    if (engine->format == sz_subdocuments_xml_k)
+        return sz_subdocuments_walk_markup_(engine, find_byte, document.start, document.length, document_index,
+                                            workspace, key_bytes, frames, matches, matches_capacity, stop_after,
+                                            matches_count);
+    if (engine->words_count == 1)
+        return sz_subdocuments_walk_(engine, classify, skim, rfind_live, find_escape, find_prefixes, fill_looks, 1,
+                                     document.start, document.length, document_index, workspace, buffer_bytes, frames,
+                                     names_lengths, matches, matches_capacity, stop_after, matches_count);
+    return sz_subdocuments_walk_(engine, classify, skim, rfind_live, find_escape, find_prefixes, fill_looks,
+                                 engine->words_count, document.start, document.length, document_index, workspace,
+                                 buffer_bytes, frames, names_lengths, matches, matches_capacity, stop_after,
+                                 matches_count);
 }
 
 /** Per-document containment through a tier's classifiers, each walk stopping at its first match,
  *  which is every CPU tier's containment verb. */
-STRINGZILLA_INLINE sz_status_t sz_subdocuments_contains_with_(sz_subdocuments_engine_t *engine,
-                                                              sz_subdocuments_classify_t classify,
-                                                              sz_subdocuments_classify_t skim,
-                                                              sz_subdocuments_find_byte_t find_byte,
-                                                              sz_strings_view_t const *documents, sz_u1x8_t *contained,
-                                                              sz_size_t *malformed_index) {
+STRINGZILLA_INLINE sz_status_t sz_subdocuments_contains_with_(
+    sz_subdocuments_engine_t const *engine, sz_subdocuments_classify_t classify, sz_subdocuments_classify_t skim,
+    sz_subdocuments_find_byte_t find_byte, sz_cptr_t (*rfind_live)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
+    sz_cptr_t (*find_escape)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
+    sz_cptr_t (*find_prefixes)(sz_cptr_t, sz_size_t, sz_regex_prefixes_t const *),
+    void (*fill_looks)(sz_cptr_t, sz_size_t, sz_u32_t const *, sz_u32_t, sz_u32_t *),
+    sz_strings_view_t const *documents, sz_u1x8_t *contained, sz_size_t *malformed_index, sz_size_t *overflow,
+    void *workspace, sz_size_t workspace_bytes) {
     sz_size_t const key_bytes = sz_subdocuments_key_bytes_(engine);
     sz_u64_t const names_lengths = sz_subdocuments_names_lengths_(engine);
     sz_string_view_t views[sz_strings_block_views_k];
-    sz_size_t document_index;
+    sz_status_t status;
     if (!engine->steps_count) return sz_missing_kernel_k;
-    for (document_index = 0; document_index != documents->count; ++document_index) {
+    status = sz_subdocuments_workspace_open_(engine, documents, malformed_index, overflow, workspace, workspace_bytes);
+    if (status != sz_success_k) return status;
+    for (sz_size_t document_index = 0; document_index != documents->count; ++document_index) {
         sz_size_t counted = 0;
-        sz_status_t status;
         if (document_index % sz_strings_block_views_k == 0) sz_strings_get_block_(documents, document_index, views);
-        {
-            sz_cptr_t const document = views[document_index % sz_strings_block_views_k].start;
-            sz_size_t const length = views[document_index % sz_strings_block_views_k].length;
-            sz_size_t const buffer_bytes = sz_subdocuments_buffer_bytes_(engine, key_bytes, length);
-            if (engine->format == sz_subdocuments_xml_k)
-                status = sz_subdocuments_walk_markup_(engine, find_byte, document, length, document_index, key_bytes,
-                                                      (sz_match_t *)STRINGZILLA_NULL, 0, 1, &counted);
-            else if (engine->words_count == 1)
-                status = sz_subdocuments_walk_(engine, classify, skim, 1, document, length, document_index,
-                                               buffer_bytes, names_lengths, (sz_match_t *)STRINGZILLA_NULL, 0, 1,
-                                               &counted);
-            else
-                status = sz_subdocuments_walk_(engine, classify, skim, engine->words_count, document, length,
-                                               document_index, buffer_bytes, names_lengths,
-                                               (sz_match_t *)STRINGZILLA_NULL, 0, 1, &counted);
-        }
+        status = sz_subdocuments_walk_document_(
+            engine, classify, skim, find_byte, rfind_live, find_escape, find_prefixes, fill_looks,
+            views[document_index % sz_strings_block_views_k], document_index, (sz_u64_t *)workspace, workspace_bytes,
+            key_bytes, names_lengths, (sz_match_t *)STRINGZILLA_NULL, 0, 1, &counted);
         if (status == sz_invalid_syntax_k) *malformed_index = document_index;
+        // A document nesting deeper than the workspace seats is skipped, as a device skips it.
+        if (status == sz_bad_alloc_k) ++*overflow, counted = 0, status = sz_success_k;
         if (status != sz_success_k) return status;
         if ((document_index & 7) == 0) contained[document_index >> 3] = 0;
         if (counted) contained[document_index >> 3] |= (sz_u1x8_t)(1u << (document_index & 7));
@@ -3095,43 +3169,32 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_contains_with_(sz_subdocuments_en
 }
 
 /** Per-document counts through a tier's classifiers, which is every CPU tier's counting verb. */
-STRINGZILLA_INLINE sz_status_t sz_subdocuments_counts_with_(sz_subdocuments_engine_t *engine,
-                                                            sz_subdocuments_classify_t classify,
-                                                            sz_subdocuments_classify_t skim,
-                                                            sz_subdocuments_find_byte_t find_byte,
-                                                            sz_strings_view_t const *documents, sz_size_t *counts,
-                                                            sz_size_t counts_stride, sz_size_t *malformed_index) {
+STRINGZILLA_INLINE sz_status_t sz_subdocuments_counts_with_(
+    sz_subdocuments_engine_t const *engine, sz_subdocuments_classify_t classify, sz_subdocuments_classify_t skim,
+    sz_subdocuments_find_byte_t find_byte, sz_cptr_t (*rfind_live)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
+    sz_cptr_t (*find_escape)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
+    sz_cptr_t (*find_prefixes)(sz_cptr_t, sz_size_t, sz_regex_prefixes_t const *),
+    void (*fill_looks)(sz_cptr_t, sz_size_t, sz_u32_t const *, sz_u32_t, sz_u32_t *),
+    sz_strings_view_t const *documents, sz_size_t *counts, sz_size_t counts_stride, sz_size_t *malformed_index,
+    sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes) {
     sz_size_t const key_bytes = sz_subdocuments_key_bytes_(engine);
     sz_u64_t const names_lengths = sz_subdocuments_names_lengths_(engine);
     sz_string_view_t views[sz_strings_block_views_k];
-    sz_size_t document_index;
-    if (!engine->steps_count) return sz_missing_kernel_k;
     sz_size_t counts_stride_entries;
-    sz_status_t const strided = sz_stride_entries_(counts_stride, sizeof(sz_size_t), 1, &counts_stride_entries);
-    if (strided != sz_success_k) return strided;
-    for (document_index = 0; document_index != documents->count; ++document_index) {
+    sz_status_t status = sz_stride_entries_(counts_stride, sizeof(sz_size_t), 1, &counts_stride_entries);
+    if (status != sz_success_k) return status;
+    if (!engine->steps_count) return sz_missing_kernel_k;
+    status = sz_subdocuments_workspace_open_(engine, documents, malformed_index, overflow, workspace, workspace_bytes);
+    if (status != sz_success_k) return status;
+    for (sz_size_t document_index = 0; document_index != documents->count; ++document_index) {
         sz_size_t counted = 0;
-        sz_status_t status;
         if (document_index % sz_strings_block_views_k == 0) sz_strings_get_block_(documents, document_index, views);
-        {
-            sz_cptr_t const document = views[document_index % sz_strings_block_views_k].start;
-            sz_size_t const length = views[document_index % sz_strings_block_views_k].length;
-            sz_size_t const buffer_bytes = sz_subdocuments_buffer_bytes_(engine, key_bytes, length);
-            // Most vocabularies fit their steps in one word, where the walk loops over none.
-            if (engine->format == sz_subdocuments_xml_k)
-                status = sz_subdocuments_walk_markup_(engine, find_byte, document, length, document_index, key_bytes,
-                                                      (sz_match_t *)STRINGZILLA_NULL, 0, STRINGZILLA_SIZE_MAX,
-                                                      &counted);
-            else if (engine->words_count == 1)
-                status = sz_subdocuments_walk_(engine, classify, skim, 1, document, length, document_index,
-                                               buffer_bytes, names_lengths, (sz_match_t *)STRINGZILLA_NULL, 0,
-                                               STRINGZILLA_SIZE_MAX, &counted);
-            else
-                status = sz_subdocuments_walk_(engine, classify, skim, engine->words_count, document, length,
-                                               document_index, buffer_bytes, names_lengths,
-                                               (sz_match_t *)STRINGZILLA_NULL, 0, STRINGZILLA_SIZE_MAX, &counted);
-        }
+        status = sz_subdocuments_walk_document_(
+            engine, classify, skim, find_byte, rfind_live, find_escape, find_prefixes, fill_looks,
+            views[document_index % sz_strings_block_views_k], document_index, (sz_u64_t *)workspace, workspace_bytes,
+            key_bytes, names_lengths, (sz_match_t *)STRINGZILLA_NULL, 0, STRINGZILLA_SIZE_MAX, &counted);
         if (status == sz_invalid_syntax_k) *malformed_index = document_index;
+        if (status == sz_bad_alloc_k) ++*overflow, counted = 0, status = sz_success_k;
         if (status != sz_success_k) return status;
         counts[document_index * counts_stride_entries] = counted;
     }
@@ -3140,39 +3203,46 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_counts_with_(sz_subdocuments_engi
 
 /** Every match through a tier's classifiers, which is every CPU tier's locating verb. */
 STRINGZILLA_INLINE sz_status_t sz_subdocuments_find_with_(
-    sz_subdocuments_engine_t *engine, sz_subdocuments_classify_t classify, sz_subdocuments_classify_t skim,
-    sz_subdocuments_find_byte_t find_byte, sz_strings_view_t const *documents, sz_match_t *matches,
-    sz_size_t matches_capacity, sz_size_t *matches_offsets, sz_size_t *malformed_index) {
+    sz_subdocuments_engine_t const *engine, sz_subdocuments_classify_t classify, sz_subdocuments_classify_t skim,
+    sz_subdocuments_find_byte_t find_byte, sz_cptr_t (*rfind_live)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
+    sz_cptr_t (*find_escape)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
+    sz_cptr_t (*find_prefixes)(sz_cptr_t, sz_size_t, sz_regex_prefixes_t const *),
+    void (*fill_looks)(sz_cptr_t, sz_size_t, sz_u32_t const *, sz_u32_t, sz_u32_t *),
+    sz_strings_view_t const *documents, sz_match_t *matches, sz_size_t matches_capacity, sz_size_t *matches_offsets,
+    sz_size_t *malformed_index, sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes) {
     sz_size_t const key_bytes = sz_subdocuments_key_bytes_(engine);
     sz_u64_t const names_lengths = sz_subdocuments_names_lengths_(engine);
     sz_string_view_t views[sz_strings_block_views_k];
-    sz_size_t document_index, emitted = 0;
+    sz_size_t emitted = 0;
+    sz_status_t status;
     if (!engine->steps_count) return sz_missing_kernel_k;
-    for (document_index = 0; document_index != documents->count; ++document_index) {
-        sz_status_t status;
+    status = sz_subdocuments_workspace_open_(engine, documents, malformed_index, overflow, workspace, workspace_bytes);
+    if (status != sz_success_k) return status;
+    for (sz_size_t document_index = 0; document_index != documents->count; ++document_index) {
         if (document_index % sz_strings_block_views_k == 0) sz_strings_get_block_(documents, document_index, views);
         matches_offsets[document_index] = emitted;
-        {
-            sz_cptr_t const document = views[document_index % sz_strings_block_views_k].start;
-            sz_size_t const length = views[document_index % sz_strings_block_views_k].length;
-            sz_size_t const buffer_bytes = sz_subdocuments_buffer_bytes_(engine, key_bytes, length);
-            // Most vocabularies fit their steps in one word, where the walk loops over none.
-            if (engine->format == sz_subdocuments_xml_k)
-                status = sz_subdocuments_walk_markup_(engine, find_byte, document, length, document_index, key_bytes,
-                                                      matches, matches_capacity, STRINGZILLA_SIZE_MAX, &emitted);
-            else if (engine->words_count == 1)
-                status = sz_subdocuments_walk_(engine, classify, skim, 1, document, length, document_index,
-                                               buffer_bytes, names_lengths, matches, matches_capacity,
-                                               STRINGZILLA_SIZE_MAX, &emitted);
-            else
-                status = sz_subdocuments_walk_(engine, classify, skim, engine->words_count, document, length,
-                                               document_index, buffer_bytes, names_lengths, matches, matches_capacity,
-                                               STRINGZILLA_SIZE_MAX, &emitted);
-        }
+        status = sz_subdocuments_walk_document_(
+            engine, classify, skim, find_byte, rfind_live, find_escape, find_prefixes, fill_looks,
+            views[document_index % sz_strings_block_views_k], document_index, (sz_u64_t *)workspace, workspace_bytes,
+            key_bytes, names_lengths, matches, matches_capacity, STRINGZILLA_SIZE_MAX, &emitted);
         if (status == sz_invalid_syntax_k) *malformed_index = document_index;
+        if (status == sz_bad_alloc_k) ++*overflow, emitted = matches_offsets[document_index], status = sz_success_k;
         if (status != sz_success_k) return status;
     }
     matches_offsets[documents->count] = emitted;
+    return sz_success_k;
+}
+
+/** The workspace query of every CPU tier, sized for one document spanning all the bytes. */
+STRINGZILLA_INLINE sz_status_t sz_subdocuments_workspace_with_(sz_subdocuments_engine_t const *engine,
+                                                               sz_capability_t capability, sz_size_t documents_bytes,
+                                                               sz_workspace_t *workspace, sz_stream_t stream) {
+    if (stream) return sz_device_memory_mismatch_k;
+    if (engine->capability != capability) return sz_device_code_mismatch_k;
+    if (!engine->steps_count) return sz_missing_kernel_k;
+    workspace->fastest_bytes = sz_subdocuments_workspace_bytes_(engine, documents_bytes);
+    workspace->smallest_bytes = sz_subdocuments_smallest_bytes_(engine, documents_bytes);
+    workspace->bytes_per_slot = 0;
     return sz_success_k;
 }
 
@@ -3190,34 +3260,51 @@ STRINGZILLA_API sz_status_t sz_subdocuments_engine_init_serial(
                                            stream);
 }
 
-STRINGZILLA_API sz_status_t sz_subdocuments_contains_serial(sz_subdocuments_engine_t *engine,
+STRINGZILLA_API sz_status_t sz_subdocuments_workspace_serial(sz_subdocuments_engine_t const *engine,
+                                                             sz_size_t documents_count, sz_size_t documents_bytes,
+                                                             sz_workspace_t *workspace, sz_stream_t stream) {
+    sz_unused_(documents_count);
+    return sz_subdocuments_workspace_with_(engine, sz_cap_serial_k, documents_bytes, workspace, stream);
+}
+
+STRINGZILLA_API sz_status_t sz_subdocuments_contains_serial(sz_subdocuments_engine_t const *engine,
                                                             sz_strings_view_t const *documents, sz_u1x8_t *contained,
-                                                            sz_size_t *malformed_index, sz_stream_t stream) {
+                                                            sz_size_t *malformed_index, sz_size_t *overflow,
+                                                            void *workspace, sz_size_t workspace_bytes,
+                                                            sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
     return sz_subdocuments_contains_with_(engine, &sz_subdocuments_classify_serial_, &sz_subdocuments_skim_serial_,
-                                          &sz_find_byte_serial_, documents, contained, malformed_index);
+                                          &sz_find_byte_serial_, &sz_rfind_byteset_serial_, STRINGZILLA_NULL,
+                                          &sz_regex_find_prefixes_serial_, &sz_regex_fill_looks_serial_, documents,
+                                          contained, malformed_index, overflow, workspace, workspace_bytes);
 }
 
-STRINGZILLA_API sz_status_t sz_subdocuments_counts_serial(sz_subdocuments_engine_t *engine,
+STRINGZILLA_API sz_status_t sz_subdocuments_counts_serial(sz_subdocuments_engine_t const *engine,
                                                           sz_strings_view_t const *documents, sz_size_t *counts,
                                                           sz_size_t counts_stride, sz_size_t *malformed_index,
-                                                          sz_stream_t stream) {
+                                                          sz_size_t *overflow, void *workspace,
+                                                          sz_size_t workspace_bytes, sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
     return sz_subdocuments_counts_with_(engine, &sz_subdocuments_classify_serial_, &sz_subdocuments_skim_serial_,
-                                        &sz_find_byte_serial_, documents, counts, counts_stride, malformed_index);
+                                        &sz_find_byte_serial_, &sz_rfind_byteset_serial_, STRINGZILLA_NULL,
+                                        &sz_regex_find_prefixes_serial_, &sz_regex_fill_looks_serial_, documents,
+                                        counts, counts_stride, malformed_index, overflow, workspace, workspace_bytes);
 }
 
-STRINGZILLA_API sz_status_t sz_subdocuments_find_serial(sz_subdocuments_engine_t *engine,
+STRINGZILLA_API sz_status_t sz_subdocuments_find_serial(sz_subdocuments_engine_t const *engine,
                                                         sz_strings_view_t const *documents, sz_match_t *matches,
                                                         sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                        sz_size_t *malformed_index, sz_stream_t stream) {
+                                                        sz_size_t *malformed_index, sz_size_t *overflow,
+                                                        void *workspace, sz_size_t workspace_bytes,
+                                                        sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
-    return sz_subdocuments_find_with_(engine, &sz_subdocuments_classify_serial_, &sz_subdocuments_skim_serial_,
-                                      &sz_find_byte_serial_, documents, matches, matches_capacity, matches_offsets,
-                                      malformed_index);
+    return sz_subdocuments_find_with_(
+        engine, &sz_subdocuments_classify_serial_, &sz_subdocuments_skim_serial_, &sz_find_byte_serial_,
+        &sz_rfind_byteset_serial_, STRINGZILLA_NULL, &sz_regex_find_prefixes_serial_, &sz_regex_fill_looks_serial_,
+        documents, matches, matches_capacity, matches_offsets, malformed_index, overflow, workspace, workspace_bytes);
 }
 #endif // STRINGZILLA_FAMILY_SUBDOCUMENTS
 

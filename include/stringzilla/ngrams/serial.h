@@ -326,33 +326,18 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_engine_open_(sz_strings_view_t const *q
     engine->capability = 0;
     engine->allocator = *allocator;
     engine->memory = allocation, engine->memory_bytes = total_bytes;
-    engine->scratch = STRINGZILLA_NULL, engine->scratch_bytes = 0;
     return sz_success_k;
 }
 
-/** Grows @p engine 's scratch block to @p bytes on the device of @p stream, keeping whatever it
- *  already holds when that is enough. */
-STRINGZILLA_INLINE sz_status_t sz_ngrams_engine_grow_(sz_ngrams_engine_t *engine, sz_size_t bytes, sz_stream_t stream) {
-    if (engine->scratch_bytes >= bytes) return sz_success_k;
-    if (engine->scratch)
-        engine->allocator.free(engine->scratch, engine->scratch_bytes, engine->allocator.handle, stream);
-    engine->scratch = engine->allocator.allocate(bytes, engine->allocator.handle, stream);
-    engine->scratch_bytes = engine->scratch ? bytes : 0;
-    return engine->scratch ? sz_success_k : sz_bad_alloc_k;
-}
-
-/** Returns both of @p engine 's blocks to the allocator they were built with, once the work queued
- *  on @p stream is done with them, and leaves it empty. */
+/** Returns @p engine 's block to the allocator it was built with, once the work queued on @p stream
+ *  is done with it, and leaves it empty. */
 STRINGZILLA_INLINE void sz_ngrams_engine_close_(sz_ngrams_engine_t *engine, sz_stream_t stream) {
-    if (engine->scratch)
-        engine->allocator.free(engine->scratch, engine->scratch_bytes, engine->allocator.handle, stream);
     if (engine->memory) engine->allocator.free(engine->memory, engine->memory_bytes, engine->allocator.handle, stream);
     engine->slots = STRINGZILLA_NULL, engine->slots_offsets = STRINGZILLA_NULL, engine->filters = STRINGZILLA_NULL;
     engine->distinct_counts = STRINGZILLA_NULL;
     engine->widths = STRINGZILLA_NULL, engine->powers = STRINGZILLA_NULL, engine->lengths = STRINGZILLA_NULL;
     engine->count = 0, engine->widths_count = 0, engine->capability = 0;
     engine->memory = STRINGZILLA_NULL, engine->memory_bytes = 0;
-    engine->scratch = STRINGZILLA_NULL, engine->scratch_bytes = 0;
 }
 
 /** Opens @p engine for the host from @p allocator, or from the heap when it is null. */
@@ -370,24 +355,26 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_engine_open_host_(sz_strings_view_t con
 }
 
 /**
- *  @brief Grows @p engine 's scratch for the residues of its longest query on the host.
+ *  @brief Takes a block for the residues of @p engine 's longest query on the host, which the init
+ *      returns once every query is filed.
  *  @param[out] prefixes The @b [longest+1] prefix residues, at the head of the block.
  *  @param[out] residues The longest query's N-gram residues at every width, after them.
+ *  @param[out] bytes Bytes of the block.
  *  @return @c sz_success_k or @c sz_bad_alloc_k, having closed @p engine.
  */
 STRINGZILLA_INLINE sz_status_t sz_ngrams_engine_query_scratch_(sz_ngrams_engine_t *engine, sz_stream_t stream,
-                                                               sz_f64_t **prefixes, sz_u32_t **residues) {
+                                                               sz_f64_t **prefixes, sz_u32_t **residues,
+                                                               sz_size_t *bytes) {
     sz_size_t longest_query = 0;
     for (sz_size_t index = 0; index != engine->count; ++index)
         longest_query = sz_max_of_two(longest_query, (sz_size_t)engine->lengths[index]);
     sz_size_t const ngrams = sz_ngrams_count(longest_query, engine->widths, engine->widths_count);
-    sz_status_t const grown = sz_ngrams_engine_grow_(
-        engine, (longest_query + 1) * sizeof(sz_f64_t) + (ngrams + 1) * sizeof(sz_u32_t), stream);
-    if (grown != sz_success_k) {
+    *bytes = (longest_query + 1) * sizeof(sz_f64_t) + (ngrams + 1) * sizeof(sz_u32_t);
+    *prefixes = (sz_f64_t *)engine->allocator.allocate(*bytes, engine->allocator.handle, stream);
+    if (!*prefixes) {
         sz_ngrams_engine_close_(engine, stream);
-        return grown;
+        return sz_bad_alloc_k;
     }
-    *prefixes = (sz_f64_t *)engine->scratch;
     *residues = (sz_u32_t *)(*prefixes + longest_query + 1);
     return sz_success_k;
 }
@@ -514,6 +501,9 @@ typedef struct sz_ngrams_round_t {
     /** The misses the radius allows, as @c sz_ngrams_misses_bound_ rounds it. */
     sz_u32_t misses_bound;
 
+    /** The interleaved chains' prefix residues, then one candidate's window residues. */
+    sz_f64_t *prefixes;
+
     /** One pair's hit words, as many as the widest query's N-grams in bits. */
     sz_u64_t *hit_words;
 
@@ -549,54 +539,68 @@ STRINGZILLA_INLINE void sz_ngrams_round_score_(sz_ngrams_engine_t const *engine,
     }
 }
 
+/** Bytes of the workspace a CPU overlaps call takes for @p candidates_count candidates of
+ *  @p candidates_bytes bytes in all, the longest of them at most all of those bytes. */
+STRINGZILLA_INLINE sz_size_t sz_ngrams_overlaps_workspace_bytes_(sz_ngrams_engine_t const *engine,
+                                                                 sz_size_t candidates_count,
+                                                                 sz_size_t candidates_bytes) {
+    return sz_ngrams_engine_round_bytes_(engine, candidates_bytes, sz_ngrams_interleaved_chains_k,
+                                         3 * candidates_count);
+}
+
 /**
- *  @brief Grows @p engine 's scratch for the cross product of @p candidates and lays out a
+ *  @brief Carves the cross product of @p candidates out of @p workspace and lays out a
  *      @p round that hashes them ascending by length, so the chains one group interleaves end
  *      together and no long remainder steps alone.
  *  @param[out] longest_candidate The longest of @p candidates, which strides the chains.
  *  @param[in] counts Where the counts go, or null; @p shares likewise, at the same byte strides.
- *  @return @c sz_success_k, with an empty @p round when either batch is empty; @c sz_bad_alloc_k;
- *      or @c sz_unexpected_dimensions_k when either stride is under the axis it spans.
+ *  @return @c sz_success_k, with an empty @p round when either batch is empty; or
+ *      @c sz_unexpected_dimensions_k when either stride is under the axis it spans, or the
+ *      workspace is null, misaligned or short of what the longest candidate needs, which an
+ *      empty batch is refused for too.
  */
-STRINGZILLA_INLINE sz_status_t sz_ngrams_overlaps_round_(sz_ngrams_engine_t *engine,
+STRINGZILLA_INLINE sz_status_t sz_ngrams_overlaps_round_(sz_ngrams_engine_t const *engine,
                                                          sz_strings_view_t const *candidates, sz_f32_t radius,
                                                          sz_u32_t *counts, sz_f32_t *shares, sz_size_t query_stride,
-                                                         sz_size_t candidate_stride, sz_size_t chains,
-                                                         sz_stream_t stream, sz_ngrams_round_t *round,
+                                                         sz_size_t candidate_stride, sz_size_t chains, void *workspace,
+                                                         sz_size_t workspace_bytes, sz_ngrams_round_t *round,
                                                          sz_size_t *longest_candidate) {
     sz_size_t query_stride_entries, candidate_stride_entries;
     sz_status_t const dimensions = sz_ngrams_engine_strides_(engine, candidates->count, query_stride, candidate_stride,
                                                              &query_stride_entries, &candidate_stride_entries);
     if (dimensions != sz_success_k) return dimensions;
     round->count = 0;
-    if (!candidates->count || !engine->count) return sz_success_k;
     *longest_candidate = sz_ngrams_longest_(candidates);
+    if (!workspace || (sz_size_t)workspace % sizeof(sz_u64_t) ||
+        workspace_bytes < sz_ngrams_engine_round_bytes_(engine, *longest_candidate, chains, 3 * candidates->count))
+        return sz_unexpected_dimensions_k;
+    if (!candidates->count || !engine->count) return sz_success_k;
     sz_size_t const round_bytes = sz_ngrams_engine_round_bytes_(engine, *longest_candidate, chains, 0);
     sz_size_t const hit_words_offset =
         round_bytes - sz_size_divide_round_up(sz_ngrams_engine_widest_ngrams_(engine), 64) * sizeof(sz_u64_t);
-    sz_status_t const grown = sz_ngrams_engine_grow_(
-        engine, sz_ngrams_engine_round_bytes_(engine, *longest_candidate, chains, 3 * candidates->count), stream);
-    if (grown != sz_success_k) return grown;
-    sz_size_t *const area = (sz_size_t *)((sz_ptr_t)engine->scratch + round_bytes);
+    sz_size_t *const area = (sz_size_t *)((sz_ptr_t)workspace + round_bytes);
     round->order = sz_strings_order_by_length_(candidates, area);
+    round->prefixes = (sz_f64_t *)workspace;
     round->count = candidates->count;
     round->misses_bound = sz_ngrams_misses_bound_(radius);
-    round->hit_words = (sz_u64_t *)((sz_ptr_t)engine->scratch + hit_words_offset);
+    round->hit_words = (sz_u64_t *)((sz_ptr_t)workspace + hit_words_offset);
     round->counts = counts, round->shares = shares;
     round->query_stride = query_stride_entries, round->candidate_stride = candidate_stride_entries;
     return sz_success_k;
 }
 
-/** Refuses a sketch batch whose stride is under its slots, then grows @p engine 's scratch for the
- *  ranks of @p slots slots, 4 bytes a slot. */
-STRINGZILLA_INLINE sz_status_t sz_ngrams_sketches_scratch_(sz_ngrams_engine_t *engine, sz_size_t slots,
-                                                           sz_size_t sketches_stride, sz_u32_t **ranks) {
+/** Refuses a sketch batch whose stride is under its slots, or whose @p workspace is null,
+ *  misaligned or short of the ranks of @p slots slots, 4 bytes a slot. */
+STRINGZILLA_INLINE sz_status_t sz_ngrams_sketches_ranks_(sz_ngrams_engine_t const *engine, sz_size_t slots,
+                                                         sz_size_t sketches_stride, void *workspace,
+                                                         sz_size_t workspace_bytes, sz_u32_t **ranks) {
     sz_status_t const dimensions = sz_ngrams_sketch_dimensions_(engine->widths, engine->widths_count, slots);
     if (dimensions != sz_success_k) return dimensions;
     if (sketches_stride < slots) return sz_unexpected_dimensions_k;
-    sz_status_t const grown = sz_ngrams_engine_grow_(engine, slots * sizeof(sz_u32_t), STRINGZILLA_NULL);
-    *ranks = (sz_u32_t *)engine->scratch;
-    return grown;
+    if (!workspace || (sz_size_t)workspace % sizeof(sz_u32_t) || workspace_bytes / sizeof(sz_u32_t) < slots)
+        return sz_unexpected_dimensions_k;
+    *ranks = (sz_u32_t *)workspace;
+    return sz_success_k;
 }
 
 #pragma endregion Engine
@@ -737,11 +741,11 @@ STRINGZILLA_INLINE void sz_ngrams_sketch_segment_serial_(sz_size_t first, sz_siz
 }
 
 /** Hashes the candidates of @p round, four chains at a time, and scores each as @p round says. */
-STRINGZILLA_INLINE void sz_ngrams_round_serial_(sz_ngrams_engine_t *engine, sz_strings_view_t const *candidates,
+STRINGZILLA_INLINE void sz_ngrams_round_serial_(sz_ngrams_engine_t const *engine, sz_strings_view_t const *candidates,
                                                 sz_size_t longest_candidate, sz_ngrams_round_t const *round) {
     sz_size_t const chains = sz_ngrams_interleaved_chains_k;
     sz_size_t const chain_stride = longest_candidate + 1;
-    sz_f64_t *const prefixes = (sz_f64_t *)engine->scratch;
+    sz_f64_t *const prefixes = round->prefixes;
     sz_u32_t *const residues = (sz_u32_t *)(prefixes + chain_stride * chains);
 
     // One chain per candidate, not one per candidate per width, and four chains at a time: each
@@ -794,15 +798,16 @@ STRINGZILLA_INLINE void sz_ngrams_round_serial_(sz_ngrams_engine_t *engine, sz_s
 
 /** Counts what @ref sz_ngrams_overlaps_serial shares: each query's distinct N-grams each candidate
  *  holds, at every width, @p counts_query_stride and @p counts_candidate_stride bytes apart. */
-STRINGZILLA_OUTLINED sz_status_t sz_ngrams_overlap_counts_serial_(sz_ngrams_engine_t *engine,
+STRINGZILLA_OUTLINED sz_status_t sz_ngrams_overlap_counts_serial_(sz_ngrams_engine_t const *engine,
                                                                   sz_strings_view_t const *candidates, sz_f32_t radius,
                                                                   sz_u32_t *counts, sz_size_t counts_query_stride,
-                                                                  sz_size_t counts_candidate_stride) {
+                                                                  sz_size_t counts_candidate_stride, void *workspace,
+                                                                  sz_size_t workspace_bytes) {
     sz_ngrams_round_t round;
     sz_size_t longest_candidate = 0;
     sz_status_t const prepared = sz_ngrams_overlaps_round_(
         engine, candidates, radius, counts, STRINGZILLA_NULL, counts_query_stride, counts_candidate_stride,
-        sz_ngrams_interleaved_chains_k, STRINGZILLA_NULL, &round, &longest_candidate);
+        sz_ngrams_interleaved_chains_k, workspace, workspace_bytes, &round, &longest_candidate);
     if (prepared != sz_success_k) return prepared;
     sz_ngrams_round_serial_(engine, candidates, longest_candidate, &round);
     return sz_success_k;
@@ -827,23 +832,48 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_serial(sz_ngrams_engine_t *eng
     if (opened != sz_success_k) return opened;
     sz_f64_t *prefixes;
     sz_u32_t *residues;
-    sz_status_t const grown = sz_ngrams_engine_query_scratch_(engine, stream, &prefixes, &residues);
+    sz_size_t residues_bytes;
+    sz_status_t const grown = sz_ngrams_engine_query_scratch_(engine, stream, &prefixes, &residues, &residues_bytes);
     if (grown != sz_success_k) return grown;
     sz_ngrams_engine_fill_serial_(engine, queries, prefixes, residues);
+    engine->allocator.free(prefixes, residues_bytes, engine->allocator.handle, stream);
     engine->capability = sz_cap_serial_k;
     return sz_success_k;
 }
 
-STRINGZILLA_API sz_status_t sz_ngrams_overlaps_serial(sz_ngrams_engine_t *engine, sz_strings_view_t const *candidates,
-                                                      sz_f32_t radius, sz_f32_t *shares, sz_size_t shares_query_stride,
-                                                      sz_size_t shares_candidate_stride, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace_serial(sz_ngrams_engine_t const *engine,
+                                                                sz_size_t candidates_count, sz_size_t candidates_bytes,
+                                                                sz_workspace_t *workspace, sz_stream_t stream) {
+    if (stream) return sz_device_memory_mismatch_k;
+    if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
+    sz_size_t const bytes = sz_ngrams_overlaps_workspace_bytes_(engine, candidates_count, candidates_bytes);
+    workspace->fastest_bytes = bytes, workspace->smallest_bytes = bytes, workspace->bytes_per_slot = 0;
+    return sz_success_k;
+}
+
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_workspace_serial(sz_ngrams_engine_t const *engine, sz_size_t texts_count,
+                                                                sz_size_t texts_bytes, sz_size_t slots,
+                                                                sz_workspace_t *workspace, sz_stream_t stream) {
+    sz_unused_(texts_count), sz_unused_(texts_bytes);
+    if (stream) return sz_device_memory_mismatch_k;
+    if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
+    sz_size_t const bytes = slots * sizeof(sz_u32_t);
+    workspace->fastest_bytes = bytes, workspace->smallest_bytes = bytes, workspace->bytes_per_slot = 0;
+    return sz_success_k;
+}
+
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_serial(sz_ngrams_engine_t const *engine,
+                                                      sz_strings_view_t const *candidates, sz_f32_t radius,
+                                                      sz_f32_t *shares, sz_size_t shares_query_stride,
+                                                      sz_size_t shares_candidate_stride, void *workspace,
+                                                      sz_size_t workspace_bytes, sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
     sz_ngrams_round_t round;
     sz_size_t longest_candidate = 0;
     sz_status_t const prepared = sz_ngrams_overlaps_round_(
         engine, candidates, radius, STRINGZILLA_NULL, shares, shares_query_stride, shares_candidate_stride,
-        sz_ngrams_interleaved_chains_k, stream, &round, &longest_candidate);
+        sz_ngrams_interleaved_chains_k, workspace, workspace_bytes, &round, &longest_candidate);
     if (prepared != sz_success_k) return prepared;
     sz_ngrams_round_serial_(engine, candidates, longest_candidate, &round);
     return sz_success_k;
@@ -891,13 +921,14 @@ STRINGZILLA_API sz_status_t sz_ngrams_sketch_serial(sz_cptr_t text, sz_size_t le
     return sz_success_k;
 }
 
-STRINGZILLA_API sz_status_t sz_ngrams_sketches_serial(sz_ngrams_engine_t *engine, sz_strings_view_t const *texts,
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_serial(sz_ngrams_engine_t const *engine, sz_strings_view_t const *texts,
                                                       sz_size_t slots, sz_u8_t *sketches, sz_size_t sketches_stride,
-                                                      sz_stream_t stream) {
+                                                      void *workspace, sz_size_t workspace_bytes, sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
     sz_u32_t *ranks;
-    sz_status_t const prepared = sz_ngrams_sketches_scratch_(engine, slots, sketches_stride, &ranks);
+    sz_status_t const prepared = sz_ngrams_sketches_ranks_(engine, slots, sketches_stride, workspace, workspace_bytes,
+                                                           &ranks);
     if (prepared != sz_success_k) return prepared;
     sz_string_view_t views[sz_strings_block_views_k];
     for (sz_size_t block_start = 0; block_start < texts->count; block_start += sz_strings_block_views_k) {

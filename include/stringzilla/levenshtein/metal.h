@@ -614,12 +614,15 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_distances_metal_(sz_levenshtein_en
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace_metal(sz_levenshtein_engine_t const *engine,
                                                                      sz_size_t candidates_count,
                                                                      sz_size_t candidates_bytes,
-                                                                     sz_size_t *workspace_bytes, sz_stream_t stream) {
+                                                                     sz_workspace_t *workspace, sz_stream_t stream) {
     if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     sz_unused_(candidates_bytes);
     if (!sz_metal_context_(stream)) return sz_missing_gpu_k;
-    sz_size_t order_bytes;
-    return sz_levenshtein_workspace_metal_(engine, candidates_count, &order_bytes, workspace_bytes);
+    sz_size_t order_bytes, bytes;
+    sz_status_t const status = sz_levenshtein_workspace_metal_(engine, candidates_count, &order_bytes, &bytes);
+    if (status == sz_success_k)
+        workspace->fastest_bytes = bytes, workspace->smallest_bytes = bytes, workspace->bytes_per_slot = 0;
+    return status;
 }
 
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_metal(sz_levenshtein_engine_t const *engine,

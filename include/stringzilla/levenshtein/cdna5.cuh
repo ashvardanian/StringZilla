@@ -603,10 +603,10 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_cdna5(sz_levenshtein_engi
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace_cdna5(sz_levenshtein_engine_t const *engine,
                                                                      sz_size_t candidates_count,
                                                                      sz_size_t candidates_bytes,
-                                                                     sz_size_t *workspace_bytes, sz_stream_t stream) {
+                                                                     sz_workspace_t *workspace, sz_stream_t stream) {
     if (engine->capability != sz_cap_cdna5_k) return sz_device_code_mismatch_k;
     sz_unused_(candidates_bytes);
-    return sz_levenshtein_distances_workspace_scoped_rocm_(engine, candidates_count, workspace_bytes, stream);
+    return sz_levenshtein_distances_workspace_scoped_rocm_(engine, candidates_count, workspace, stream);
 }
 
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_cdna5(sz_levenshtein_engine_t const *engine,

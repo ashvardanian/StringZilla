@@ -132,8 +132,8 @@ STRINGZILLA_API sz_status_t sz_regex_engine_init(sz_regex_engine_t *engine, sz_s
 STRINGZILLA_API void sz_regex_engine_free(sz_regex_engine_t *engine, sz_stream_t stream);
 
 /**
- *  @brief Bytes of the workspace every verb of @p engine takes for up to @p haystacks_count
- *      haystacks of @p haystacks_bytes bytes together, from those sizes alone.
+ *  @brief The workspace every verb of @p engine takes for up to @p haystacks_count haystacks of
+ *      @p haystacks_bytes bytes together, from those sizes alone.
  *
  *  One size serves every verb, so one workspace runs any sequence of calls, one at a time. A device
  *  call walks the corpus in segments of its resident threads, as many as its workspace holds, and a
@@ -144,7 +144,7 @@ STRINGZILLA_API void sz_regex_engine_free(sz_regex_engine_t *engine, sz_stream_t
  *  @param[in] haystacks_count The most haystacks one call will carry.
  *  @param[in] haystacks_bytes The most bytes they will span together, the last offset of a tape;
  *      a CPU sizes its walk for one haystack this long.
- *  @param[out] workspace_bytes The bytes to pass.
+ *  @param[out] workspace The bytes to pass, its fastest and smallest sizes alike.
  *  @param[in] stream Null on the CPU, or the GPU stream naming the device, which is never joined.
  *
  *  @note Reads no text and never joins.
@@ -156,7 +156,7 @@ STRINGZILLA_API void sz_regex_engine_free(sz_regex_engine_t *engine, sz_stream_t
  *    of @p stream cannot use.
  */
 STRINGZILLA_API sz_status_t sz_regex_workspace(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
-                                               sz_size_t haystacks_bytes, sz_size_t *workspace_bytes,
+                                               sz_size_t haystacks_bytes, sz_workspace_t *workspace,
                                                sz_stream_t stream);
 
 /**
@@ -206,9 +206,9 @@ STRINGZILLA_API sz_status_t sz_regex_contains(sz_regex_engine_t const *engine, s
  *      @b [haystacks, vocabularies] counts.
  *  @param[out] overflow Zero when the call ran whole; written in stream order, device-reachable on
  *      a device, and always zero on the CPU.
- *  @param[in] workspace Scratch of at least the bytes @ref sz_regex_workspace reports for these
- *      haystacks, aligned to @c sizeof(sz_size_t), host memory on the CPU and device-reachable on a
- *      device, untouched by anything else until the call is done.
+ *  @param[in] workspace Scratch of at least the @c smallest_bytes @ref sz_regex_workspace reports
+ *      for these haystacks, aligned to @c sizeof(sz_size_t), host memory on the CPU and
+ *      device-reachable on a device, untouched by anything else until the call is done.
  *  @param[in] workspace_bytes Bytes of @p workspace.
  *  @param[in] stream Null on the CPU, or the device stream the call is enqueued on.
  *
@@ -354,7 +354,7 @@ STRINGZILLA_API sz_status_t sz_regex_engine_init_serial(sz_regex_engine_t *engin
                                                         sz_allocator_t *allocator, sz_stream_t stream);
 /** @copydoc sz_regex_workspace */
 STRINGZILLA_API sz_status_t sz_regex_workspace_serial(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
-                                                      sz_size_t haystacks_bytes, sz_size_t *workspace_bytes,
+                                                      sz_size_t haystacks_bytes, sz_workspace_t *workspace,
                                                       sz_stream_t stream);
 /** @copydoc sz_regex_contains */
 STRINGZILLA_API sz_status_t sz_regex_contains_serial(sz_regex_engine_t const *engine,
@@ -390,7 +390,7 @@ STRINGZILLA_API sz_status_t sz_regex_engine_init_haswell(sz_regex_engine_t *engi
                                                          sz_allocator_t *allocator, sz_stream_t stream);
 /** @copydoc sz_regex_workspace */
 STRINGZILLA_API sz_status_t sz_regex_workspace_haswell(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
-                                                       sz_size_t haystacks_bytes, sz_size_t *workspace_bytes,
+                                                       sz_size_t haystacks_bytes, sz_workspace_t *workspace,
                                                        sz_stream_t stream);
 /** @copydoc sz_regex_contains */
 STRINGZILLA_API sz_status_t sz_regex_contains_haswell(sz_regex_engine_t const *engine,
@@ -428,7 +428,7 @@ STRINGZILLA_API sz_status_t sz_regex_engine_init_icelake(sz_regex_engine_t *engi
                                                          sz_allocator_t *allocator, sz_stream_t stream);
 /** @copydoc sz_regex_workspace */
 STRINGZILLA_API sz_status_t sz_regex_workspace_icelake(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
-                                                       sz_size_t haystacks_bytes, sz_size_t *workspace_bytes,
+                                                       sz_size_t haystacks_bytes, sz_workspace_t *workspace,
                                                        sz_stream_t stream);
 /** @copydoc sz_regex_contains */
 STRINGZILLA_API sz_status_t sz_regex_contains_icelake(sz_regex_engine_t const *engine,
@@ -466,7 +466,7 @@ STRINGZILLA_API sz_status_t sz_regex_engine_init_neon(sz_regex_engine_t *engine,
                                                       sz_allocator_t *allocator, sz_stream_t stream);
 /** @copydoc sz_regex_workspace */
 STRINGZILLA_API sz_status_t sz_regex_workspace_neon(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
-                                                    sz_size_t haystacks_bytes, sz_size_t *workspace_bytes,
+                                                    sz_size_t haystacks_bytes, sz_workspace_t *workspace,
                                                     sz_stream_t stream);
 /** @copydoc sz_regex_contains */
 STRINGZILLA_API sz_status_t sz_regex_contains_neon(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
@@ -502,7 +502,7 @@ STRINGZILLA_API sz_status_t sz_regex_engine_init_powervsx(sz_regex_engine_t *eng
                                                           sz_allocator_t *allocator, sz_stream_t stream);
 /** @copydoc sz_regex_workspace */
 STRINGZILLA_API sz_status_t sz_regex_workspace_powervsx(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
-                                                        sz_size_t haystacks_bytes, sz_size_t *workspace_bytes,
+                                                        sz_size_t haystacks_bytes, sz_workspace_t *workspace,
                                                         sz_stream_t stream);
 /** @copydoc sz_regex_contains */
 STRINGZILLA_API sz_status_t sz_regex_contains_powervsx(sz_regex_engine_t const *engine,
@@ -542,7 +542,7 @@ STRINGZILLA_API sz_status_t sz_regex_engine_init_cuda(sz_regex_engine_t *engine,
                                                       sz_allocator_t *allocator, sz_stream_t stream);
 /** @copydoc sz_regex_workspace */
 STRINGZILLA_API sz_status_t sz_regex_workspace_cuda(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
-                                                    sz_size_t haystacks_bytes, sz_size_t *workspace_bytes,
+                                                    sz_size_t haystacks_bytes, sz_workspace_t *workspace,
                                                     sz_stream_t stream);
 /** @copydoc sz_regex_contains */
 STRINGZILLA_API sz_status_t sz_regex_contains_cuda(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
@@ -578,7 +578,7 @@ STRINGZILLA_API sz_status_t sz_regex_engine_init_ampere(sz_regex_engine_t *engin
                                                         sz_allocator_t *allocator, sz_stream_t stream);
 /** @copydoc sz_regex_workspace */
 STRINGZILLA_API sz_status_t sz_regex_workspace_ampere(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
-                                                      sz_size_t haystacks_bytes, sz_size_t *workspace_bytes,
+                                                      sz_size_t haystacks_bytes, sz_workspace_t *workspace,
                                                       sz_stream_t stream);
 /** @copydoc sz_regex_contains */
 STRINGZILLA_API sz_status_t sz_regex_contains_ampere(sz_regex_engine_t const *engine,
@@ -615,7 +615,7 @@ STRINGZILLA_API sz_status_t sz_regex_engine_init_hopper(sz_regex_engine_t *engin
                                                         sz_allocator_t *allocator, sz_stream_t stream);
 /** @copydoc sz_regex_workspace */
 STRINGZILLA_API sz_status_t sz_regex_workspace_hopper(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
-                                                      sz_size_t haystacks_bytes, sz_size_t *workspace_bytes,
+                                                      sz_size_t haystacks_bytes, sz_workspace_t *workspace,
                                                       sz_stream_t stream);
 /** @copydoc sz_regex_contains */
 STRINGZILLA_API sz_status_t sz_regex_contains_hopper(sz_regex_engine_t const *engine,
@@ -652,7 +652,7 @@ STRINGZILLA_API sz_status_t sz_regex_engine_init_rocm(sz_regex_engine_t *engine,
                                                       sz_allocator_t *allocator, sz_stream_t stream);
 /** @copydoc sz_regex_workspace */
 STRINGZILLA_API sz_status_t sz_regex_workspace_rocm(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
-                                                    sz_size_t haystacks_bytes, sz_size_t *workspace_bytes,
+                                                    sz_size_t haystacks_bytes, sz_workspace_t *workspace,
                                                     sz_stream_t stream);
 /** @copydoc sz_regex_contains */
 STRINGZILLA_API sz_status_t sz_regex_contains_rocm(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
@@ -688,7 +688,7 @@ STRINGZILLA_API sz_status_t sz_regex_engine_init_metal(sz_regex_engine_t *engine
                                                        sz_allocator_t *allocator, sz_stream_t stream);
 /** @copydoc sz_regex_workspace */
 STRINGZILLA_API sz_status_t sz_regex_workspace_metal(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
-                                                     sz_size_t haystacks_bytes, sz_size_t *workspace_bytes,
+                                                     sz_size_t haystacks_bytes, sz_workspace_t *workspace,
                                                      sz_stream_t stream);
 /** @copydoc sz_regex_contains */
 STRINGZILLA_API sz_status_t sz_regex_contains_metal(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
@@ -759,7 +759,7 @@ STRINGZILLA_API void sz_regex_engine_free(sz_regex_engine_t *engine, sz_stream_t
 }
 
 STRINGZILLA_API sz_status_t sz_regex_workspace(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
-                                               sz_size_t haystacks_bytes, sz_size_t *workspace_bytes,
+                                               sz_size_t haystacks_bytes, sz_workspace_t *workspace,
                                                sz_stream_t stream) {
     sz_unused_(engine), sz_unused_(haystacks_count), sz_unused_(haystacks_bytes), sz_unused_(workspace_bytes),
         sz_unused_(stream);

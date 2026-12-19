@@ -14,7 +14,7 @@ void test_cross_serial() {
     capability_gate_t const serial(sz_cap_serial_k);
 
     run_test_case("sz_kernel_named", serial, [] {
-        for (int kind = sz_kernel_unknown_k; kind <= sz_kernel_subdocuments_find_k; ++kind) {
+        for (int kind = sz_kernel_unknown_k; kind <= sz_kernel_subdocuments_workspace_k; ++kind) {
             char const *name = sz_kernel_name(static_cast<sz_kernel_kind_t>(kind));
             expect_equal(sz_kernel_named(name, std::strlen(name)), static_cast<sz_kernel_kind_t>(kind));
         }
@@ -108,12 +108,7 @@ void test_cross_serial() {
     run_test_case("check_levenshtein_safety_(levenshtein_serial)", serial,
                   [&] { check_levenshtein_safety_(levenshtein_serial); });
 
-    constexpr ngrams_backend_t ngrams_serial {"serial",
-                                              sz_ngrams_engine_init_serial,
-                                              sz_ngrams_overlaps_serial,
-                                              sz_ngrams_sketches_serial,
-                                              sz_ngrams_residues_serial,
-                                              sz_ngrams_sketch_serial};
+    ngrams_backend_t const &ngrams_serial = ngrams_serial_;
     run_test_case("check_ngrams_overlaps_(ngrams_serial)", serial,
                   [&](split_mix_generator_t &generator) { check_ngrams_overlaps_(generator, ngrams_serial); });
     run_test_case("check_ngrams_residues_(ngrams_serial)", serial,

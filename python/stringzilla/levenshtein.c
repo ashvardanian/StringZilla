@@ -6,18 +6,13 @@
  */
 #include "stringzilla.h" // `sz_status_t`, `sz_py_workspace_t`
 
-/** A batch of queries prepared once, scored against a fresh collection of candidates each round. */
+/** A batch of queries prepared once and never written again, scored against any number of candidate
+ *  collections from any number of threads, each round in its own workspace. */
 typedef struct {
     PyObject ob_base;
 
-    /** Owned; freed in @c tp_dealloc, rebuilt by a second @c __init__. */
+    /** Owned; freed in @c tp_dealloc; a second @c __init__ is refused. */
     sz_levenshtein_engine_t engine;
-
-    /** Rounds scoring the engine now, each on its own workspace, which a rebuild must wait out. */
-    sz_size_t rounds;
-
-    /** Guards @c engine against a rebuild and @c rounds. */
-    sz_py_mutex_t mutex;
 } LevenshteinEngine;
 
 #pragma region Construction
@@ -46,11 +41,15 @@ static int parse_levenshtein_symbol_(PyObject *symbol_obj, sz_levenshtein_symbol
 
 static void LevenshteinEngine_dealloc(LevenshteinEngine *self) {
     sz_levenshtein_engine_free(&self->engine, STRINGZILLA_NULL);
-    sz_py_mutex_close_(&self->mutex);
     sz_py_free_(self);
 }
 
 static int LevenshteinEngine_init(LevenshteinEngine *self, PyObject *args, PyObject *kwargs) {
+    // Rounds hold the engine without a lock, so rebuilding it under them is refused.
+    if (self->engine.memory) {
+        PyErr_SetString(PyExc_RuntimeError, "LevenshteinEngine() is already initialized");
+        return -1;
+    }
     Py_ssize_t const positional_count = args ? PyTuple_Size(args) : 0;
     if (positional_count < 1 || positional_count > 2) {
         PyErr_Format(PyExc_TypeError, "LevenshteinEngine() takes 1 to 2 positional arguments, got %zd",
@@ -87,23 +86,11 @@ static int LevenshteinEngine_init(LevenshteinEngine *self, PyObject *args, PyObj
     if (sz_py_export_strings(queries_obj, "queries", &queries) != 0) return -1;
     if (parse_levenshtein_symbol_(symbol_obj, &symbol) != 0) return -1;
     if (sz_py_export_engine_placement(capabilities_object, stream_object, &capabilities, &stream) != 0) return -1;
-    if (sz_py_mutex_open_(&self->mutex) != 0) return -1;
 
-    sz_status_t status = sz_success_k;
-    sz_size_t busy;
+    sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
-    sz_py_mutex_lock_(&self->mutex);
-    busy = self->rounds;
-    if (!busy) {
-        sz_levenshtein_engine_free(&self->engine, STRINGZILLA_NULL);
-        status = sz_levenshtein_engine_init(&self->engine, &queries, symbol, capabilities, STRINGZILLA_NULL, stream);
-    }
-    sz_py_mutex_unlock_(&self->mutex);
+    status = sz_levenshtein_engine_init(&self->engine, &queries, symbol, capabilities, STRINGZILLA_NULL, stream);
     Py_END_ALLOW_THREADS;
-    if (busy) {
-        PyErr_SetString(PyExc_RuntimeError, "LevenshteinEngine() cannot rebuild while another thread scores it");
-        return -1;
-    }
     if (status != sz_success_k) {
         sz_py_raise_status(status, "LevenshteinEngine()");
         return -1;
@@ -115,21 +102,21 @@ static int LevenshteinEngine_init(LevenshteinEngine *self, PyObject *args, PyObj
 
 #pragma region Operations
 
-static char const doc_LevenshteinEngine_workspace_bytes[] =                                          //
-    "workspace_bytes(candidates_count, candidates_bytes=0, *, stream=None) -> int\n"                 //
-    "\n"                                                                                             //
-    "Bytes of the `workspace=` that `distances` takes for up to that many candidates of that many\n" //
-    "bytes together, from those sizes alone. A device engine ignores the bytes and never joins.\n"   //
-    "\n"                                                                                             //
-    "Example:\n"                                                                                     //
-    "  >>> engine = sz.LevenshteinEngine(sz.Strings(['hello']))\n"                                   //
-    "  >>> engine.workspace_bytes(2, 9) > 0\n"                                                       //
+static char const doc_LevenshteinEngine_distances_workspace[] =                                   //
+    "distances_workspace(candidates_count, candidates_bytes=0, *, stream=None) -> Workspace\n"    //
+    "\n"                                                                                          //
+    "The `workspace=` that `distances` takes for up to that many candidates of that many bytes\n" //
+    "together, from those sizes alone. A device engine ignores the bytes and never joins.\n"      //
+    "\n"                                                                                          //
+    "Example:\n"                                                                                  //
+    "  >>> engine = sz.LevenshteinEngine(sz.Strings(['hello']))\n"                                //
+    "  >>> engine.distances_workspace(2, 9).fastest_bytes > 0\n"                                  //
     "  True";
 
-static PyObject *LevenshteinEngine_workspace_bytes(LevenshteinEngine *self, PyObject *const *args,
-                                                   Py_ssize_t positional_args_count, PyObject *args_names_tuple) {
+static PyObject *LevenshteinEngine_distances_workspace(LevenshteinEngine *self, PyObject *const *args,
+                                                       Py_ssize_t positional_args_count, PyObject *args_names_tuple) {
     if (positional_args_count < 1 || positional_args_count > 2) {
-        PyErr_Format(PyExc_TypeError, "workspace_bytes() takes 1 to 2 positional arguments, got %zd",
+        PyErr_Format(PyExc_TypeError, "distances_workspace() takes 1 to 2 positional arguments, got %zd",
                      positional_args_count);
         return NULL;
     }
@@ -143,29 +130,28 @@ static PyObject *LevenshteinEngine_workspace_bytes(LevenshteinEngine *self, PyOb
         if (PyUnicode_CompareWithASCIIString(key, "candidates_bytes") == 0) { bytes_object = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "stream") == 0) { stream_object = value; }
         else {
-            PyErr_Format(PyExc_TypeError, "workspace_bytes() got an unexpected keyword argument '%U'", key);
+            PyErr_Format(PyExc_TypeError, "distances_workspace() got an unexpected keyword argument '%U'", key);
             return NULL;
         }
     }
-    sz_size_t candidates_count = 0, candidates_bytes = 0, workspace_bytes = 0;
+    sz_size_t candidates_count = 0, candidates_bytes = 0;
+    sz_workspace_t needed;
     sz_stream_t stream = NULL;
     if (!sz_py_export_optional_size(count_object, "candidates_count", 0, &candidates_count)) return NULL;
     if (!sz_py_export_optional_size(bytes_object, "candidates_bytes", 0, &candidates_bytes)) return NULL;
     if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
-    sz_status_t status;
-    sz_py_mutex_lock_(&self->mutex);
-    status = sz_levenshtein_distances_workspace(&self->engine, candidates_count, candidates_bytes, &workspace_bytes,
-                                                stream);
-    sz_py_mutex_unlock_(&self->mutex);
+    sz_status_t const status = sz_levenshtein_distances_workspace(&self->engine, candidates_count, candidates_bytes,
+                                                                  &needed, stream);
     if (status != sz_success_k) {
-        sz_py_raise_status(status, "workspace_bytes()");
+        sz_py_raise_status(status, "distances_workspace()");
         return NULL;
     }
-    return PyLong_FromSize_t(sz_py_workspace_span(workspace_bytes));
+    return sz_py_workspace_from_record(&needed);
 }
 
 static char const doc_LevenshteinEngine_distances[] =                                               //
-    "distances(candidates, out, *, bound=None, stream=None, workspace=None) -> None\n"              //
+    "distances(candidates, out, *, symbol_counts=None, order=None, bound=None, stream=None,\n"      //
+    "          workspace=None) -> None\n"                                                           //
     "\n"                                                                                            //
     "Score every prepared query against every candidate, into `out`.\n"                             //
     "\n"                                                                                            //
@@ -173,19 +159,25 @@ static char const doc_LevenshteinEngine_distances[] =                           
     "  candidates (Strings): Texts forming the matrix columns, from `Strings.copy` on a GPU.\n"     //
     "  out (buffer): Writable 2-D buffer of pointer-width unsigned integers like numpy.uintp,\n"    //
     "    at least (len(queries), len(candidates)), contiguous along its candidate axis.\n"          //
+    "  symbol_counts (buffer, optional): Each candidate's exact length in the engine's symbols,\n"  //
+    "    as pointer-width unsigned integers, which a host round reads instead of counting.\n"       //
+    "  order (buffer, optional): A permutation of the candidate indices, as pointer-width\n"        //
+    "    unsigned integers, to visit them in, grouping similar lengths so a host round runs\n"      //
+    "    shorter. A GPU engine reads neither hint.\n"                                               //
     "  bound (int, optional): The largest distance reported exactly. A candidate past it reports\n" //
     "    exactly bound + 1, and None keeps every distance exact.\n"                                 //
     "  stream (int, optional): A stream of the engine's device as an integer, or None for the\n"    //
     "    default. A device engine enqueues there, so `out` must be device-reachable; a host\n"      //
     "    engine raises BufferError.\n"                                                              //
     "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"   //
-    "    least `workspace_bytes(len(candidates), candidates_bytes)` for the candidates' total\n"    //
-    "    bytes. With it the call allocates nothing and, on a GPU, enqueues and returns; without\n"  //
-    "    it the call allocates that much itself, and on a GPU waits on the device to free it.\n"    //
+    "    least the `smallest_bytes` of `distances_workspace(len(candidates), candidates_bytes)`\n"  //
+    "    for the candidates' total bytes. With it the call allocates nothing and, on a GPU,\n"      //
+    "    enqueues and returns; without it the call allocates `fastest_bytes` itself, and on a\n"    //
+    "    GPU waits on the device to free it.\n"                                                     //
     "Example:\n"                                                                                    //
     "  >>> engine = sz.LevenshteinEngine(sz.Strings(['hello', 'world']))\n"                         //
     "  >>> out = memoryview(bytearray(32)).cast('Q', (2, 2))\n"                                     //
-    "  >>> workspace = bytearray(engine.workspace_bytes(2, 9))\n"                                   //
+    "  >>> workspace = bytearray(engine.distances_workspace(2, 9).fastest_bytes)\n"                 //
     "  >>> engine.distances(sz.Strings(['hallo', 'word']), out, workspace=workspace)\n"             //
     "  >>> out[0, 0]\n"                                                                             //
     "  1";
@@ -199,6 +191,7 @@ static PyObject *LevenshteinEngine_distances(LevenshteinEngine *self, PyObject *
     PyObject *const candidates_obj = args[0];
     PyObject *out_obj = positional_args_count > 1 ? args[1] : NULL;
     PyObject *bound_object = NULL, *stream_object = NULL, *workspace_object = NULL;
+    PyObject *symbol_counts_object = NULL, *order_object = NULL;
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
         PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
@@ -210,6 +203,8 @@ static PyObject *LevenshteinEngine_distances(LevenshteinEngine *self, PyObject *
             }
             out_obj = value;
         }
+        else if (PyUnicode_CompareWithASCIIString(key, "symbol_counts") == 0) { symbol_counts_object = value; }
+        else if (PyUnicode_CompareWithASCIIString(key, "order") == 0) { order_object = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "bound") == 0) { bound_object = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "stream") == 0) { stream_object = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "workspace") == 0) { workspace_object = value; }
@@ -245,8 +240,30 @@ static PyObject *LevenshteinEngine_distances(LevenshteinEngine *self, PyObject *
         PyBuffer_Release(&out_view);
         return NULL;
     }
+    Py_buffer hint_views[2] = {{0}, {0}};
+    PyObject *const hint_objects[2] = {symbol_counts_object, order_object};
+    char const *const hint_names[2] = {"symbol_counts", "order"};
+    for (int hint = 0; hint != 2; ++hint) {
+        if (!hint_objects[hint] || hint_objects[hint] == Py_None) continue;
+        if (sz_py_export_contiguous_buffer(hint_objects[hint], hint_names[hint], PyBUF_CONTIG_RO,
+                                           (Py_ssize_t)sizeof(sz_size_t), candidates.count, &hint_views[hint]) != 0) {
+            if (hint) PyBuffer_Release(&hint_views[0]);
+            PyBuffer_Release(&out_view);
+            return NULL;
+        }
+    }
+    sz_size_t const *const symbol_counts = (sz_size_t const *)hint_views[0].buf,
+                           *const order = (sz_size_t const *)hint_views[1].buf;
+    for (sz_size_t rank = 0; order && rank != candidates.count; ++rank)
+        if (order[rank] >= candidates.count) {
+            PyErr_Format(PyExc_ValueError, "order holds index %zu past the %zu candidates", (size_t)order[rank],
+                         (size_t)candidates.count);
+            PyBuffer_Release(&hint_views[0]), PyBuffer_Release(&hint_views[1]), PyBuffer_Release(&out_view);
+            return NULL;
+        }
     // A host round decodes rune candidates into its workspace, so their bytes size it.
-    sz_size_t candidates_bytes = 0, needed = 0;
+    sz_size_t candidates_bytes = 0;
+    sz_workspace_t needed = {0, 0, 0};
     if (capability <= sz_cap_cpus_k) {
         sz_string_view_t views[sz_strings_block_views_k];
         for (sz_size_t index = 0; index != candidates.count; ++index) {
@@ -254,42 +271,24 @@ static PyObject *LevenshteinEngine_distances(LevenshteinEngine *self, PyObject *
             candidates_bytes += views[index % sz_strings_block_views_k].length;
         }
     }
-    sz_py_mutex_lock_(&self->mutex);
     sz_status_t status = sz_levenshtein_distances_workspace(&self->engine, candidates.count, candidates_bytes, &needed,
                                                             stream);
-    sz_py_mutex_unlock_(&self->mutex);
     sz_py_workspace_t scratch;
-    if (!sz_py_workspace_open(&scratch, workspace_object, sz_py_workspace_span(needed), capability)) {
-        PyBuffer_Release(&out_view);
+    if (!sz_py_workspace_open(&scratch, workspace_object, sz_py_workspace_span(needed.smallest_bytes), capability)) {
+        PyBuffer_Release(&hint_views[0]), PyBuffer_Release(&hint_views[1]), PyBuffer_Release(&out_view);
         return NULL;
     }
 
     sz_size_t *const distances = (sz_size_t *)out_view.buf;
-    sz_levenshtein_engine_t engine;
-    sz_bool_t counted = sz_false_k;
     Py_BEGIN_ALLOW_THREADS;
-    sz_py_mutex_lock_(&self->mutex);
-    // Another thread may have rebuilt the engine for another vendor or shape meanwhile.
-    if (status == sz_success_k && stream && sz_py_vendor_(self->engine.capability) != sz_py_vendor_(capability))
-        status = sz_device_code_mismatch_k;
-    else if (status == sz_success_k && self->engine.count != extents[0]) status = sz_unexpected_dimensions_k;
-    engine = self->engine;
-    counted = status == sz_success_k ? sz_true_k : sz_false_k;
-    self->rounds += counted;
-    sz_py_mutex_unlock_(&self->mutex);
-    if (status == sz_success_k) status = sz_py_workspace_begin(&scratch, needed, engine.capability, stream);
+    if (status == sz_success_k) status = sz_py_workspace_begin(&scratch, needed.fastest_bytes, capability, stream);
     if (status == sz_success_k)
-        status = sz_levenshtein_distances(&engine, &candidates, STRINGZILLA_NULL, STRINGZILLA_NULL, bound, distances,
+        status = sz_levenshtein_distances(&self->engine, &candidates, symbol_counts, order, bound, distances,
                                           strides[0], scratch.data, scratch.bytes, stream);
     sz_py_workspace_end(&scratch, stream);
-    if (counted) {
-        sz_py_mutex_lock_(&self->mutex);
-        --self->rounds;
-        sz_py_mutex_unlock_(&self->mutex);
-    }
     Py_END_ALLOW_THREADS;
     sz_py_workspace_close(&scratch);
-    PyBuffer_Release(&out_view);
+    PyBuffer_Release(&hint_views[0]), PyBuffer_Release(&hint_views[1]), PyBuffer_Release(&out_view);
     if (status != sz_success_k) {
         sz_py_raise_status(status, "distances()");
         return NULL;
@@ -325,8 +324,8 @@ static char const doc_LevenshteinEngine[] =                                     
 
 static PyMethodDef LevenshteinEngine_methods[] = {
     {"distances", (PyCFunction)LevenshteinEngine_distances, STRINGZILLA_METHOD_FLAGS, doc_LevenshteinEngine_distances},
-    {"workspace_bytes", (PyCFunction)LevenshteinEngine_workspace_bytes, STRINGZILLA_METHOD_FLAGS,
-     doc_LevenshteinEngine_workspace_bytes},
+    {"distances_workspace", (PyCFunction)LevenshteinEngine_distances_workspace, STRINGZILLA_METHOD_FLAGS,
+     doc_LevenshteinEngine_distances_workspace},
     {NULL, NULL, 0, NULL},
 };
 

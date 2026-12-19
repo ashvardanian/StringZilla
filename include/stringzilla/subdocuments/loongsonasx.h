@@ -19,7 +19,7 @@
 #if STRINGZILLA_ARCH_LOONGARCH64_
 #if STRINGZILLA_ARCH_LOONGARCH64_LOONGSONASX_
 
-#include "stringzilla/find/loongsonasx.h" // `sz_find_byte_loongsonasx_`, `sz_xvmovemask_b_find_loongsonasx_`
+#include "stringzilla/find/loongsonasx.h"    // `sz_find_byte_loongsonasx_`, `sz_xvmovemask_b_find_loongsonasx_`
 #include "stringzilla/subdocuments/serial.h" // `sz_subdocuments_carry_t`
 
 #if defined(__cplusplus)
@@ -92,37 +92,53 @@ STRINGZILLA_API sz_status_t sz_subdocuments_engine_init_loongsonasx(
                                            allocator, stream);
 }
 
-STRINGZILLA_API sz_status_t sz_subdocuments_contains_loongsonasx(sz_subdocuments_engine_t *engine,
-                                                                 sz_strings_view_t const *documents,
-                                                                 sz_u1x8_t *contained, sz_size_t *malformed_index,
-                                                                 sz_stream_t stream) {
-    if (stream) return sz_device_memory_mismatch_k;
-    if (engine->capability != sz_cap_loongsonasx_k) return sz_device_code_mismatch_k;
-    return sz_subdocuments_contains_with_(engine, &sz_subdocuments_classify_loongsonasx_,
-                                          &sz_subdocuments_classify_loongsonasx_, &sz_find_byte_loongsonasx_, documents,
-                                          contained, malformed_index);
+STRINGZILLA_API sz_status_t sz_subdocuments_workspace_loongsonasx(sz_subdocuments_engine_t const *engine,
+                                                                  sz_size_t documents_count, sz_size_t documents_bytes,
+                                                                  sz_workspace_t *workspace, sz_stream_t stream) {
+    sz_unused_(documents_count);
+    return sz_subdocuments_workspace_with_(engine, sz_cap_loongsonasx_k, documents_bytes, workspace, stream);
 }
 
-STRINGZILLA_API sz_status_t sz_subdocuments_counts_loongsonasx(sz_subdocuments_engine_t *engine,
+STRINGZILLA_API sz_status_t sz_subdocuments_contains_loongsonasx(sz_subdocuments_engine_t const *engine,
+                                                                 sz_strings_view_t const *documents,
+                                                                 sz_u1x8_t *contained, sz_size_t *malformed_index,
+                                                                 sz_size_t *overflow, void *workspace,
+                                                                 sz_size_t workspace_bytes, sz_stream_t stream) {
+    if (stream) return sz_device_memory_mismatch_k;
+    if (engine->capability != sz_cap_loongsonasx_k) return sz_device_code_mismatch_k;
+    return sz_subdocuments_contains_with_(
+        engine, &sz_subdocuments_classify_loongsonasx_, &sz_subdocuments_classify_loongsonasx_,
+        &sz_find_byte_loongsonasx_, &sz_rfind_byteset_serial_, STRINGZILLA_NULL, &sz_regex_find_prefixes_serial_,
+        &sz_regex_fill_looks_serial_, documents, contained, malformed_index, overflow, workspace, workspace_bytes);
+}
+
+STRINGZILLA_API sz_status_t sz_subdocuments_counts_loongsonasx(sz_subdocuments_engine_t const *engine,
                                                                sz_strings_view_t const *documents, sz_size_t *counts,
                                                                sz_size_t counts_stride, sz_size_t *malformed_index,
-                                                               sz_stream_t stream) {
+                                                               sz_size_t *overflow, void *workspace,
+                                                               sz_size_t workspace_bytes, sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_loongsonasx_k) return sz_device_code_mismatch_k;
     return sz_subdocuments_counts_with_(engine, &sz_subdocuments_classify_loongsonasx_,
-                                        &sz_subdocuments_classify_loongsonasx_, &sz_find_byte_loongsonasx_, documents,
-                                        counts, counts_stride, malformed_index);
+                                        &sz_subdocuments_classify_loongsonasx_, &sz_find_byte_loongsonasx_,
+                                        &sz_rfind_byteset_serial_, STRINGZILLA_NULL, &sz_regex_find_prefixes_serial_,
+                                        &sz_regex_fill_looks_serial_, documents, counts, counts_stride, malformed_index,
+                                        overflow, workspace, workspace_bytes);
 }
 
-STRINGZILLA_API sz_status_t sz_subdocuments_find_loongsonasx(sz_subdocuments_engine_t *engine,
+STRINGZILLA_API sz_status_t sz_subdocuments_find_loongsonasx(sz_subdocuments_engine_t const *engine,
                                                              sz_strings_view_t const *documents, sz_match_t *matches,
                                                              sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                             sz_size_t *malformed_index, sz_stream_t stream) {
+                                                             sz_size_t *malformed_index, sz_size_t *overflow,
+                                                             void *workspace, sz_size_t workspace_bytes,
+                                                             sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_loongsonasx_k) return sz_device_code_mismatch_k;
     return sz_subdocuments_find_with_(engine, &sz_subdocuments_classify_loongsonasx_,
-                                      &sz_subdocuments_classify_loongsonasx_, &sz_find_byte_loongsonasx_, documents,
-                                      matches, matches_capacity, matches_offsets, malformed_index);
+                                      &sz_subdocuments_classify_loongsonasx_, &sz_find_byte_loongsonasx_,
+                                      &sz_rfind_byteset_serial_, STRINGZILLA_NULL, &sz_regex_find_prefixes_serial_,
+                                      &sz_regex_fill_looks_serial_, documents, matches, matches_capacity,
+                                      matches_offsets, malformed_index, overflow, workspace, workspace_bytes);
 }
 
 #pragma endregion LASX

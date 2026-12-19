@@ -697,11 +697,11 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_blackwell(sz_levenshtein_
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace_blackwell(sz_levenshtein_engine_t const *engine,
                                                                          sz_size_t candidates_count,
                                                                          sz_size_t candidates_bytes,
-                                                                         sz_size_t *workspace_bytes,
+                                                                         sz_workspace_t *workspace,
                                                                          sz_stream_t stream) {
     if (engine->capability != sz_cap_blackwell_k) return sz_device_code_mismatch_k;
     sz_unused_(candidates_bytes);
-    return sz_levenshtein_distances_workspace_scoped_cuda_(engine, candidates_count, workspace_bytes, stream);
+    return sz_levenshtein_distances_workspace_scoped_cuda_(engine, candidates_count, workspace, stream);
 }
 
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_blackwell(sz_levenshtein_engine_t const *engine,

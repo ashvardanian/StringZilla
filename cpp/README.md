@@ -435,10 +435,10 @@ Edit distances from every query to every candidate land in a `[queries, candidat
 sz::string_view_t const queries[] {"kitten", "flaw"}, candidates[] {"sitting", "lawn"};
 auto [engine, status] = sz::levenshtein_engine_t::make(sz::strings_view_t(queries), sz_levenshtein_bytes_k);
 // A workspace for rounds of up to 2 candidates of 11 bytes together, sized once and reused.
-auto [workspace_bytes, sized] = engine.workspace_bytes(2, 11);
-std::vector<sz::byte_t> workspace(workspace_bytes);
+auto [needed, sized] = engine.distances_workspace(2, 11);
+std::vector<sz::byte_t> workspace(needed.fastest_bytes);
 std::size_t distances[4];
-status = engine.distances(sz::strings_view_t(candidates), SIZE_MAX, distances, 2 * sizeof(std::size_t), workspace);
+status = engine.distances(sz::strings_view_t(candidates), {}, {}, SIZE_MAX, distances, 2 * sizeof(std::size_t), workspace);
 assert(distances[0] == 3 && distances[3] == 2);
 ```
 
@@ -462,8 +462,8 @@ auto [engine, status] = sz::substrings_engine_t::make(sz::strings_view_t(needles
                                                       sz_substrings_overlapping_k,
                                                       STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO, 0, 0);
 // One workspace serves every verb for up to 2 haystacks of 10 bytes together.
-auto [workspace_bytes, sized] = engine.workspace_bytes(2, 10);
-std::vector<sz::byte_t> workspace(workspace_bytes);
+auto [needed, sized] = engine.workspace(2, 10);
+std::vector<sz::byte_t> workspace(needed.fastest_bytes);
 std::size_t counts[2], overflow; // matches past a device's budget, zero when every one fit
 status = engine.counts(sz::strings_view_t(haystacks), counts, sizeof(std::size_t), overflow, workspace); // {2, 0}
 sz_match_t matches[2];
@@ -489,8 +489,8 @@ sz::string_view_t const patterns[] {"[0-9]+"}, haystacks[] {"a1b22", "none"}, re
 std::size_t malformed_index = 0;
 auto [engine, status] = sz::regex_engine_t::make(sz::strings_view_t(patterns), sz_cased_k, malformed_index);
 // One workspace serves every verb for up to 2 haystacks of 9 bytes together.
-auto [workspace_bytes, sized] = engine.workspace_bytes(2, 9);
-std::vector<sz::byte_t> workspace(workspace_bytes);
+auto [needed, sized] = engine.workspace(2, 9);
+std::vector<sz::byte_t> workspace(needed.fastest_bytes);
 char target[16];
 std::size_t offsets[3], overflow; // slots or starts past a device's workspace or budget, zero when all fit
 status = engine.replace(sz::strings_view_t(haystacks), sz::strings_view_t(replacements), target, offsets, overflow,

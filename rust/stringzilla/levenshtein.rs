@@ -40,18 +40,18 @@ pub enum LevenshteinSymbol {
 /// let cpu = Stream::default(Capabilities::enabled_cpu());
 /// let engine = LevenshteinEngine::new(&["kitten", "saturday"], LevenshteinSymbol::Bytes, &cpu).unwrap();
 /// let candidates = StringsView::from_slices(&["sitting", "sunday"]);
-/// let bytes = engine.workspace_bytes(candidates.len(), "sittingsunday".len(), &cpu).unwrap();
+/// let bytes = engine.distances_workspace(candidates.len(), "sittingsunday".len(), &cpu).unwrap().fastest_bytes;
 /// let mut workspace = vec![0u8; bytes];
 ///
 /// // A `[queries, candidates]` block.
 /// let mut storage = [0usize; 4];
 /// let mut distances = MatrixSpan::from_slice(&mut storage, [2, 2]).unwrap();
-/// cpu.scope(|scope| engine.distances(scope, candidates, None, &mut distances, &mut workspace)).unwrap();
+/// cpu.scope(|scope| engine.distances(scope, candidates, None, None, None, &mut distances, &mut workspace)).unwrap();
 /// assert_eq!(storage, [3, 6, 6, 3]); // kitten vs sitting, saturday vs sunday
 ///
 /// // A candidate past a bound of 1 reports exactly 2.
 /// let mut distances = MatrixSpan::from_slice(&mut storage, [2, 2]).unwrap();
-/// cpu.scope(|scope| engine.distances(scope, candidates, Some(1), &mut distances, &mut workspace)).unwrap();
+/// cpu.scope(|scope| engine.distances(scope, candidates, None, None, Some(1), &mut distances, &mut workspace)).unwrap();
 /// assert_eq!(storage, [2, 2, 2, 2]);
 /// ```
 #[repr(C)]
@@ -111,21 +111,27 @@ impl LevenshteinEngine {
         self.symbol
     }
 
-    /// Bytes of the workspace [`LevenshteinEngine::distances`] takes for up to `candidates_count`
+    /// The workspace [`LevenshteinEngine::distances`] takes for up to `candidates_count`
     /// candidates of `candidates_bytes` bytes together, from those sizes alone, on the device of
     /// `stream`, which is never joined. A GPU engine ignores `candidates_bytes`.
-    pub fn workspace_bytes(
+    pub fn distances_workspace(
         &self,
         candidates_count: usize,
         candidates_bytes: usize,
         stream: &Stream,
-    ) -> Result<usize, Status> {
-        let mut bytes = 0;
+    ) -> Result<Workspace, Status> {
+        let mut workspace = Workspace::default();
         unsafe {
-            sz_levenshtein_distances_workspace(self, candidates_count, candidates_bytes, &mut bytes, stream.as_raw())
+            sz_levenshtein_distances_workspace(
+                self,
+                candidates_count,
+                candidates_bytes,
+                &mut workspace,
+                stream.as_raw(),
+            )
         }
         .check()?;
-        Ok(bytes)
+        Ok(workspace)
     }
 
     /// Queues on the stream of `scope` the edit distances from every prepared query to every
@@ -133,9 +139,18 @@ impl LevenshteinEngine {
     ///
     /// `distances` is a `[queries, candidates]` block, query `q` against candidate `c` landing at
     /// its entry `[q, c]`, and any other shape is refused with [`Status::UnexpectedDimensions`].
-    /// `workspace` holds at least [`LevenshteinEngine::workspace_bytes`] for these candidates, in
-    /// memory the engine's device reaches, like a `Vec` in a [`UnifiedAllocator`], and a shorter
-    /// one is refused with [`Status::UnexpectedDimensions`] before anything is queued.
+    /// `workspace` holds at least the `smallest_bytes` of
+    /// [`LevenshteinEngine::distances_workspace`] for these candidates, in memory the engine's
+    /// device reaches, like a `Vec` in a [`UnifiedAllocator`], and a shorter one is refused with
+    /// [`Status::UnexpectedDimensions`] before anything is queued.
+    ///
+    /// `symbol_counts` holds each candidate's exact length in the engine's symbols, as
+    /// [`utf8_count`](StringsView::utf8_count) counts runes, which a host sweep trusts, so a wrong
+    /// one yields a wrong distance, as against an empty query, whose distance is that count.
+    /// `order` holds a permutation of the candidate indices to visit them in, grouping similar
+    /// lengths so a host sweep runs shorter, and changes no distance. A GPU engine reads neither,
+    /// and `None` lets the round count and order them itself; one whose length is not the
+    /// candidates' count, or an index past them, is refused with [`Status::UnexpectedDimensions`].
     ///
     /// A `bound` of `Some(limit)` keeps a distance exact up to `limit` and reports `limit + 1` for
     /// every candidate past it, on every backend, which lets a round stop early. `None` keeps every
@@ -143,24 +158,31 @@ impl LevenshteinEngine {
     ///
     /// A stream of another group than the engine's is refused with
     /// [`Status::DeviceCodeMismatch`].
+    #[allow(clippy::too_many_arguments)]
     pub fn distances<'scope>(
         &'scope self,
         scope: &'scope Scope<'scope, '_>,
         candidates: StringsView<'scope>,
+        symbol_counts: Option<&'scope [usize]>,
+        order: Option<&'scope [usize]>,
         bound: Option<usize>,
         distances: &'scope mut MatrixSpan<'_, usize>,
         workspace: &'scope mut [u8],
     ) -> Result<(), Status> {
         let stream = scope.stream_for(self.capability)?;
-        if distances.shape() != [self.count, candidates.len()] {
+        let count = candidates.len();
+        if distances.shape() != [self.count, count]
+            || symbol_counts.is_some_and(|counts| counts.len() != count)
+            || order.is_some_and(|order| order.len() != count || order.iter().any(|&index| index >= count))
+        {
             return Err(Status::UnexpectedDimensions);
         }
         unsafe {
             sz_levenshtein_distances(
                 self,
                 &candidates.view,
-                core::ptr::null(),
-                core::ptr::null(),
+                symbol_counts.map_or(core::ptr::null(), <[usize]>::as_ptr),
+                order.map_or(core::ptr::null(), <[usize]>::as_ptr),
                 bound.unwrap_or(usize::MAX),
                 distances.as_mut_ptr(),
                 distances.stride_bytes(0) as usize,
@@ -189,12 +211,13 @@ mod tests {
         let cpu = Stream::default(Capabilities::enabled_cpu());
         let engine = LevenshteinEngine::new(&["kitten"], LevenshteinSymbol::Bytes, &cpu).unwrap();
         let candidates = StringsView::from_slices(&["kitten", "mitten", "mittens", "sitting"]);
-        let bytes = engine.workspace_bytes(candidates.len(), 26, &cpu).unwrap();
+        let bytes = engine.distances_workspace(candidates.len(), 26, &cpu).unwrap().fastest_bytes;
         let mut workspace = vec![0u8; bytes];
         let mut distances_for = |bound: Option<usize>| {
             let mut storage = [0usize; 4];
             let mut distances = MatrixSpan::from_slice(&mut storage, [1, 4]).unwrap();
-            cpu.scope(|scope| engine.distances(scope, candidates, bound, &mut distances, &mut workspace)).unwrap();
+            cpu.scope(|scope| engine.distances(scope, candidates, None, None, bound, &mut distances, &mut workspace))
+                .unwrap();
             storage
         };
         let exact = [0, 1, 2, 3];
@@ -212,12 +235,13 @@ mod tests {
         let cpu = Stream::default(Capabilities::enabled_cpu());
         let engine = LevenshteinEngine::new(&["kitten", "saturday"], LevenshteinSymbol::Bytes, &cpu).unwrap();
         let candidates = StringsView::from_slices(&["sitting", "sunday"]);
-        let mut workspace = vec![0u8; engine.workspace_bytes(2, 13, &cpu).unwrap()];
+        let mut workspace = vec![0u8; engine.distances_workspace(2, 13, &cpu).unwrap().fastest_bytes];
         let entry_bytes = size_of::<usize>() as isize;
         let mut storage = [usize::MAX; 6];
         let mut distances =
             MatrixSpan::from_slice_strided(&mut storage, [2, 2], [3 * entry_bytes, entry_bytes]).unwrap();
-        cpu.scope(|scope| engine.distances(scope, candidates, None, &mut distances, &mut workspace)).unwrap();
+        cpu.scope(|scope| engine.distances(scope, candidates, None, None, None, &mut distances, &mut workspace))
+            .unwrap();
         assert_eq!(storage, [3, 6, usize::MAX, 6, 3, usize::MAX]);
     }
 }

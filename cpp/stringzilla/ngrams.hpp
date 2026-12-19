@@ -25,7 +25,12 @@ namespace stringzilla {
 /**
  *  @brief Queries filed at one or more N-gram widths, overlapped with any number of candidate
  *      batches, and sketching any batch of texts at those widths.
- *  @sa sz_ngrams_engine_init, sz_ngrams_overlaps, sz_ngrams_sketches
+ *
+ *  The engine is never written once made, so any number of threads and streams share it, each verb
+ *  running in a workspace of its own of the bytes its sizing query reports.
+ *
+ *  @sa sz_ngrams_engine_init, sz_ngrams_overlaps_workspace, sz_ngrams_overlaps,
+ *      sz_ngrams_sketches_workspace, sz_ngrams_sketches
  */
 class ngrams_engine_t {
     sz_ngrams_engine_t raw_ {};
@@ -69,6 +74,26 @@ class ngrams_engine_t {
     /** Window widths, the last axis of every overlap output. */
     std::size_t widths_count() const noexcept { return raw_.widths_count; }
 
+    /** The workspace @ref overlaps takes for up to @p candidates_count candidates of
+     *  @p candidates_bytes bytes together, from those sizes alone. */
+    expected<sz_workspace_t> overlaps_workspace(std::size_t candidates_count, std::size_t candidates_bytes,
+                                                sz_stream_t stream = nullptr) const noexcept {
+        expected<sz_workspace_t> sized {{}, status_t::success_k};
+        sized.status = static_cast<status_t>(
+            sz_ngrams_overlaps_workspace(&raw_, candidates_count, candidates_bytes, &sized.value, stream));
+        return sized;
+    }
+
+    /** The workspace @ref sketches takes for up to @p texts_count texts of @p texts_bytes
+     *  bytes together, at @p slots slots a sketch. */
+    expected<sz_workspace_t> sketches_workspace(std::size_t texts_count, std::size_t texts_bytes, std::size_t slots,
+                                                sz_stream_t stream = nullptr) const noexcept {
+        expected<sz_workspace_t> sized {{}, status_t::success_k};
+        sized.status = static_cast<status_t>(
+            sz_ngrams_sketches_workspace(&raw_, texts_count, texts_bytes, slots, &sized.value, stream));
+        return sized;
+    }
+
     /**
      *  @brief Shares of every query's distinct N-grams each candidate holds, per width, into a
      *      @b [queries, candidates, widths] block with a unit-strided width axis.
@@ -77,19 +102,23 @@ class ngrams_engine_t {
      *  @param[out] shares The block, device-reachable on a device.
      *  @param[in] shares_query_stride Bytes from one query's plane to the next.
      *  @param[in] shares_candidate_stride Bytes from one candidate's row to the next.
+     *  @param[in] workspace At least the @c smallest_bytes of @ref overlaps_workspace for these
+     *      candidates, 8-byte aligned, device-reachable on a device.
      *  @param[in] stream Null on the CPU, or the stream of the engine's device.
      *
      *  @par Statuses:
-     *  - @c unexpected_dimensions_k @p shares is shorter than the block.
+     *  - @c unexpected_dimensions_k @p shares is shorter than the block, or a short @p workspace.
      */
     status_t overlaps(strings_view_t candidates, float radius, std::span<float> shares, std::size_t shares_query_stride,
-                      std::size_t shares_candidate_stride, sz_stream_t stream = nullptr) noexcept {
+                      std::size_t shares_candidate_stride, std::span<byte_t> workspace,
+                      sz_stream_t stream = nullptr) const noexcept {
         std::size_t const row_bytes = strided_bytes_(raw_.widths_count, sizeof(float), sizeof(float));
         std::size_t const plane_bytes = strided_bytes_(candidates.size(), shares_candidate_stride, row_bytes);
         if (shares.size_bytes() < strided_bytes_(raw_.count, shares_query_stride, plane_bytes))
             return status_t::unexpected_dimensions_k;
         return static_cast<status_t>(sz_ngrams_overlaps(&raw_, &candidates.raw, radius, shares.data(),
-                                                        shares_query_stride, shares_candidate_stride, stream));
+                                                        shares_query_stride, shares_candidate_stride, workspace.data(),
+                                                        workspace.size_bytes(), stream));
     }
 
     /**
@@ -98,17 +127,20 @@ class ngrams_engine_t {
      *  @param[in] slots Bytes of one sketch.
      *  @param[out] sketches The sketches, device-reachable on a device.
      *  @param[in] sketches_stride Bytes from one sketch to the next.
+     *  @param[in] workspace At least the @c smallest_bytes of @ref sketches_workspace, aligned to
+     *      4 bytes and device-reachable on a device.
      *  @param[in] stream Null on the CPU, or the stream of the engine's device.
      *
      *  @par Statuses:
-     *  - @c unexpected_dimensions_k @p sketches is shorter than the sketches.
+     *  - @c unexpected_dimensions_k @p sketches or @p workspace is shorter than this call needs.
      */
     status_t sketches(strings_view_t texts, std::size_t slots, std::span<std::uint8_t> sketches,
-                      std::size_t sketches_stride, sz_stream_t stream = nullptr) noexcept {
+                      std::size_t sketches_stride, std::span<byte_t> workspace,
+                      sz_stream_t stream = nullptr) const noexcept {
         if (sketches.size_bytes() < strided_bytes_(texts.size(), sketches_stride, slots))
             return status_t::unexpected_dimensions_k;
-        return static_cast<status_t>(
-            sz_ngrams_sketches(&raw_, &texts.raw, slots, sketches.data(), sketches_stride, stream));
+        return static_cast<status_t>(sz_ngrams_sketches(&raw_, &texts.raw, slots, sketches.data(), sketches_stride,
+                                                        workspace.data(), workspace.size_bytes(), stream));
     }
 };
 

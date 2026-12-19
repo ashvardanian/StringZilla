@@ -1789,6 +1789,22 @@ typedef struct sz_allocator_t {
     void *handle;
 } sz_allocator_t;
 
+/** The scratch a call can use. It accepts @c smallest_bytes, any size from @c fastest_bytes up,
+ *  and, when @c bytes_per_slot is not zero, every size between them, running one more unit of
+ *  work at once per @c bytes_per_slot above @c smallest_bytes. Allocating @c fastest_bytes runs
+ *  at full speed. */
+typedef struct sz_workspace_t {
+
+    /** The default to allocate; 0 when the call never takes scratch. */
+    sz_size_t fastest_bytes;
+
+    /** The least accepted; 0 when a slower path runs without scratch. */
+    sz_size_t smallest_bytes;
+
+    /** Bytes per additional unit of concurrent work, or 0 for fixed scratch sizes. */
+    sz_size_t bytes_per_slot;
+} sz_workspace_t;
+
 /**
  *  @brief Initializes a memory allocator to use the system default @c malloc and @c free.
  *  @param[out] allocator Memory allocator to initialize.
@@ -2784,7 +2800,7 @@ typedef struct sz_ngrams_engine_t {
     /** The capability whose init kernel prepared the engine, which picks every verb's kernel. */
     sz_capability_t capability;
 
-    /** What built both blocks below and what grows the second. */
+    /** What built the block below. */
     sz_allocator_t allocator;
 
     /** The tables' block, fixed for the engine's life, its head tier-private. */
@@ -2792,12 +2808,6 @@ typedef struct sz_ngrams_engine_t {
 
     /** Bytes of that block. */
     sz_size_t memory_bytes;
-
-    /** A round's chains, residues and hit words, or a sketch's ranks, grown and never shrunk. */
-    void *scratch;
-
-    /** Bytes of that block, zero until a verb sizes it. */
-    sz_size_t scratch_bytes;
 } sz_ngrams_engine_t;
 
 /** The distinct N-grams query @p index of @p engine holds over every width. */
@@ -3473,7 +3483,7 @@ typedef struct sz_subdocuments_engine_t {
     /** The capability that compiled the paths. */
     sz_capability_t capability;
 
-    /** What built both blocks below. */
+    /** What built the block below. */
     sz_allocator_t allocator;
 
     /** The compiled paths. */
@@ -3481,13 +3491,6 @@ typedef struct sz_subdocuments_engine_t {
 
     /** Bytes of that block. */
     sz_size_t memory_bytes;
-
-    /** The host depth stack of live sets and the nodes of a pending run, grown on demand
-     *  through the engine's allocator. */
-    void *scratch;
-
-    /** Bytes of that block. */
-    sz_size_t scratch_bytes;
 } sz_subdocuments_engine_t;
 
 #pragma endregion

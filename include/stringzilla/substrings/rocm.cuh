@@ -1037,15 +1037,18 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_bm25_scores_rocm_(
 /*  Each launcher makes the engine's device current around its helper, and restores the caller's. */
 
 STRINGZILLA_INLINE sz_status_t sz_substrings_workspace_scoped_rocm_(
-    sz_substrings_engine_t const *engine, sz_size_t haystacks_count, sz_size_t *workspace_bytes,
+    sz_substrings_engine_t const *engine, sz_size_t haystacks_count, sz_workspace_t *workspace,
     sz_substrings_entry_points_rocm_t const *entry_points, sz_stream_t stream) {
     int caller = 0;
+    sz_size_t bytes;
     sz_status_t status = sz_device_enter_rocm_(stream, &caller);
     if (status != sz_success_k) return status;
     status = sz_memory_accessible_rocm_(engine->base)
-                 ? sz_substrings_workspace_rocm_(engine, haystacks_count, workspace_bytes, entry_points)
+                 ? sz_substrings_workspace_rocm_(engine, haystacks_count, &bytes, entry_points)
                  : sz_device_memory_mismatch_k;
     sz_device_leave_rocm_(caller);
+    if (status == sz_success_k)
+        workspace->fastest_bytes = bytes, workspace->smallest_bytes = bytes, workspace->bytes_per_slot = 0;
     return status;
 }
 
@@ -1379,11 +1382,11 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_rocm(
 
 STRINGZILLA_API sz_status_t sz_substrings_workspace_rocm(sz_substrings_engine_t const *engine,
                                                          sz_size_t haystacks_count, sz_size_t haystacks_bytes,
-                                                         sz_size_t *workspace_bytes, sz_stream_t stream) {
+                                                         sz_workspace_t *workspace, sz_stream_t stream) {
     if (engine->capability != sz_cap_rocm_k) return sz_device_code_mismatch_k;
     sz_unused_(haystacks_bytes);
-    return sz_substrings_workspace_scoped_rocm_(engine, haystacks_count, workspace_bytes,
-                                                &sz_substrings_entry_points_rocm_, stream);
+    return sz_substrings_workspace_scoped_rocm_(engine, haystacks_count, workspace, &sz_substrings_entry_points_rocm_,
+                                                stream);
 }
 
 STRINGZILLA_API sz_status_t sz_substrings_contains_rocm(sz_substrings_engine_t const *engine,

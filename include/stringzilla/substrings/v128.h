@@ -82,9 +82,9 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_v128(
 
 STRINGZILLA_API sz_status_t sz_substrings_workspace_v128(sz_substrings_engine_t const *engine,
                                                          sz_size_t haystacks_count, sz_size_t haystacks_bytes,
-                                                         sz_size_t *workspace_bytes, sz_stream_t stream) {
+                                                         sz_workspace_t *workspace, sz_stream_t stream) {
     sz_unused_(haystacks_count), sz_unused_(haystacks_bytes);
-    return sz_substrings_workspace_cpu_(engine, sz_cap_v128_k, workspace_bytes, stream);
+    return sz_substrings_workspace_cpu_(engine, sz_cap_v128_k, workspace, stream);
 }
 
 STRINGZILLA_API sz_status_t sz_substrings_contains_v128(sz_substrings_engine_t const *engine,

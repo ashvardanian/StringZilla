@@ -22,8 +22,12 @@ namespace stringzilla {
 
 /**
  *  @brief A vocabulary of JSON or XML paths compiled once, then walked over document batches.
- *  @sa sz_subdocuments_engine_init, sz_subdocuments_contains, sz_subdocuments_counts,
- *      sz_subdocuments_find
+ *
+ *  The engine is never written once made, so any number of threads and streams share it, each
+ *  call running in a workspace of its own, sized by @ref workspace.
+ *
+ *  @sa sz_subdocuments_engine_init, sz_subdocuments_workspace, sz_subdocuments_contains,
+ *      sz_subdocuments_counts, sz_subdocuments_find
  */
 class subdocuments_engine_t {
     sz_subdocuments_engine_t raw_ {};
@@ -44,7 +48,7 @@ class subdocuments_engine_t {
      *  @param[in] format The grammar of the documents every verb reads.
      *  @param[in] options How JSON walks read what RFC 8259 leaves open.
      *  @param[out] malformed_index The first path breaking the grammar or the subset, on failure.
-     *  @param[in] allocator Source of the engine's blocks, kept until it is destroyed, or null for
+     *  @param[in] allocator Source of the engine's block, kept until it is destroyed, or null for
      *      the unified allocator of @p capabilities.
      *  @param[in] capabilities Capabilities to pick from.
      *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
@@ -67,45 +71,68 @@ class subdocuments_engine_t {
     sz_subdocuments_format_t format() const noexcept { return raw_.format; }
 
     /** The C engine, for a caller that runs one kernel of its own choice over it. */
-    sz_subdocuments_engine_t &raw() noexcept { return raw_; }
+    sz_subdocuments_engine_t const &raw() const noexcept { return raw_; }
+
+    /** The workspace every verb takes for up to @p documents_count documents of
+     *  @p documents_bytes bytes together, from those sizes alone. */
+    expected<sz_workspace_t> workspace(std::size_t documents_count, std::size_t documents_bytes,
+                                       sz_stream_t stream = nullptr) const noexcept {
+        expected<sz_workspace_t> sized {{}, status_t::success_k};
+        sized.status = static_cast<status_t>(
+            sz_subdocuments_workspace(&raw_, documents_count, documents_bytes, &sized.value, stream));
+        return sized;
+    }
 
     /**
      *  @brief Marks which documents hold a node some path selects, one bit each, lowest first.
      *  @param[in] documents One document per string.
      *  @param[out] contained At least one bit per document.
-     *  @param[out] malformed_index The first malformed document, on @c invalid_syntax_k.
+     *  @param[out] malformed_index As @ref counts takes it.
+     *  @param[out] overflow As @ref counts takes it.
+     *  @param[in] workspace As @ref counts takes it.
      *  @param[in] stream Null on the CPU, or the stream of the engine's device.
      *
      *  @par Statuses:
-     *  - @c unexpected_dimensions_k @p contained holds fewer bits than documents.
+     *  - @c unexpected_dimensions_k @p contained holds fewer bits than there are documents, or
+     *    @p workspace is short.
      */
     status_t contains(strings_view_t documents, std::span<sz_u1x8_t> contained, std::size_t &malformed_index,
-                      sz_stream_t stream = nullptr) noexcept {
+                      std::size_t &overflow, std::span<byte_t> workspace, sz_stream_t stream = nullptr) const noexcept {
         if (contained.size() < documents.size() / 8 + (documents.size() % 8 != 0))
             return status_t::unexpected_dimensions_k;
-        return static_cast<status_t>(
-            sz_subdocuments_contains(&raw_, &documents.raw, contained.data(), &malformed_index, stream));
+        return static_cast<status_t>(sz_subdocuments_contains(&raw_, &documents.raw, contained.data(), &malformed_index,
+                                                              &overflow, workspace.data(), workspace.size_bytes(),
+                                                              stream));
     }
 
     /**
      *  @brief Counts every document's selected nodes, once per path, document @c d starting
      *      @c d * @p counts_stride bytes into @p counts.
      *  @param[in] documents One document per string.
-     *  @param[out] counts The per-document counts.
+     *  @param[out] counts The per-document counts, written in stream order, readable once the
+     *      stream is joined.
      *  @param[in] counts_stride Bytes from one document's count to the next.
-     *  @param[out] malformed_index The first malformed document, on @c invalid_syntax_k.
+     *  @param[out] malformed_index The first malformed document, or the documents' count when none
+     *      is; on a device, written once the stream is joined.
+     *  @param[out] overflow Zero when the call ran whole, else the documents nesting deeper than
+     *      the workspace seats, whose outputs are undefined.
+     *  @param[in] workspace At least the @c smallest_bytes of @ref workspace for these documents,
+     *      in memory the engine's device reaches.
      *  @param[in] stream Null on the CPU, or the stream of the engine's device.
      *
      *  @par Statuses:
-     *  - @c unexpected_dimensions_k @p counts is shorter than the strided column, or the stride is
-     *    zero or not a whole number of entries.
+     *  - @c invalid_syntax_k On the CPU, a malformed document.
+     *  - @c unexpected_dimensions_k @p counts is shorter than the strided column, the stride is
+     *    zero or not a whole number of entries, or a short @p workspace.
      */
     status_t counts(strings_view_t documents, std::span<std::size_t> counts, std::size_t counts_stride,
-                    std::size_t &malformed_index, sz_stream_t stream = nullptr) noexcept {
+                    std::size_t &malformed_index, std::size_t &overflow, std::span<byte_t> workspace,
+                    sz_stream_t stream = nullptr) const noexcept {
         if (counts.size_bytes() < strided_bytes_(documents.size(), counts_stride, sizeof(std::size_t)))
             return status_t::unexpected_dimensions_k;
-        return static_cast<status_t>(
-            sz_subdocuments_counts(&raw_, &documents.raw, counts.data(), counts_stride, &malformed_index, stream));
+        return static_cast<status_t>(sz_subdocuments_counts(&raw_, &documents.raw, counts.data(), counts_stride,
+                                                            &malformed_index, &overflow, workspace.data(),
+                                                            workspace.size_bytes(), stream));
     }
 
     /**
@@ -114,17 +141,22 @@ class subdocuments_engine_t {
      *  @param[out] matches Room for the matches; an empty span sizes only.
      *  @param[out] matches_offsets One boundary per document plus one, the last the total, filled
      *      whether or not the matches fit.
-     *  @param[out] malformed_index The first malformed document, on @c invalid_syntax_k.
+     *  @param[out] malformed_index As @ref counts takes it.
+     *  @param[out] overflow As @ref counts takes it.
+     *  @param[in] workspace As @ref counts takes it.
      *  @param[in] stream Null on the CPU, or the stream of the engine's device.
      *
      *  @par Statuses:
-     *  - @c unexpected_dimensions_k @p matches_offsets holds no more boundaries than documents.
+     *  - @c unexpected_dimensions_k @p matches_offsets holds no more boundaries than documents, or
+     *    @p workspace is short.
      */
     status_t find(strings_view_t documents, std::span<sz_match_t> matches, std::span<std::size_t> matches_offsets,
-                  std::size_t &malformed_index, sz_stream_t stream = nullptr) noexcept {
+                  std::size_t &malformed_index, std::size_t &overflow, std::span<byte_t> workspace,
+                  sz_stream_t stream = nullptr) const noexcept {
         if (matches_offsets.size() <= documents.size()) return status_t::unexpected_dimensions_k;
         return static_cast<status_t>(sz_subdocuments_find(&raw_, &documents.raw, matches.data(), matches.size(),
-                                                          matches_offsets.data(), &malformed_index, stream));
+                                                          matches_offsets.data(), &malformed_index, &overflow,
+                                                          workspace.data(), workspace.size_bytes(), stream));
     }
 };
 

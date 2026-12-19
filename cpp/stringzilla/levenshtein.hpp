@@ -65,11 +65,11 @@ class levenshtein_engine_t {
     /** The C engine, for a caller that runs one kernel of its own choice over it. */
     sz_levenshtein_engine_t const &raw() const noexcept { return raw_; }
 
-    /** Bytes of the workspace @ref distances takes for up to @p candidates_count candidates of
+    /** The workspace @ref distances takes for up to @p candidates_count candidates of
      *  @p candidates_bytes bytes together, from those sizes alone, never joining @p stream. */
-    expected<std::size_t> workspace_bytes(std::size_t candidates_count, std::size_t candidates_bytes,
-                                          sz_stream_t stream = nullptr) const noexcept {
-        expected<std::size_t> sized {0, status_t::success_k};
+    expected<sz_workspace_t> distances_workspace(std::size_t candidates_count, std::size_t candidates_bytes,
+                                                 sz_stream_t stream = nullptr) const noexcept {
+        expected<sz_workspace_t> sized {{}, status_t::success_k};
         sized.status = static_cast<status_t>(
             sz_levenshtein_distances_workspace(&raw_, candidates_count, candidates_bytes, &sized.value, stream));
         return sized;
@@ -78,28 +78,39 @@ class levenshtein_engine_t {
     /**
      *  @brief Distances into a @b [queries, candidates] block, rows a stride apart.
      *  @param[in] candidates The texts every query is scored against.
+     *  @param[in] symbol_counts Empty, or each candidate's exact length in the engine's symbols,
+     *      which a host sweep reads instead of counting; a device reads none.
+     *  @param[in] order Empty, or a permutation of the candidate indices to visit them in,
+     *      grouping similar lengths so a host sweep runs shorter; a device reads none.
      *  @param[in] bound The largest distance reported exactly; a candidate past it reports
      *      @p bound + 1. @c SIZE_MAX keeps every distance exact.
      *  @param[out] distances The block, device-reachable on a device.
      *  @param[in] distances_stride Bytes from one query's row to the next.
-     *  @param[in] workspace At least @ref workspace_bytes for these candidates, device-reachable on
-     *      a device, which no other call touches until this one is done.
+     *  @param[in] workspace At least the @c smallest_bytes of @ref distances_workspace for these
+     *      candidates, device-reachable on a device, untouched by other calls until this one ends.
      *  @param[in] stream Null on the CPU, or the stream of the engine's device.
      *
      *  @par Statuses:
-     *  - @c unexpected_dimensions_k A stride under one row, @p distances shorter than the block, or
-     *    a short @p workspace.
+     *  - @c unexpected_dimensions_k A stride under one row, @p distances shorter than the block,
+     *    hints not one per candidate, an @p order index past them, or a short @p workspace.
      */
-    status_t distances(strings_view_t candidates, std::size_t bound, std::span<std::size_t> distances,
+    status_t distances(strings_view_t candidates, std::span<std::size_t const> symbol_counts,
+                       std::span<std::size_t const> order, std::size_t bound, std::span<std::size_t> distances,
                        std::size_t distances_stride, std::span<byte_t> workspace,
                        sz_stream_t stream = nullptr) const noexcept {
-        std::size_t const row_bytes = strided_bytes_(candidates.size(), sizeof(std::size_t), sizeof(std::size_t));
+        std::size_t const count = candidates.size();
+        std::size_t const row_bytes = strided_bytes_(count, sizeof(std::size_t), sizeof(std::size_t));
         if (distances_stride < row_bytes) return status_t::unexpected_dimensions_k;
         if (distances.size_bytes() < strided_bytes_(raw_.count, distances_stride, row_bytes))
             return status_t::unexpected_dimensions_k;
-        return static_cast<status_t>(sz_levenshtein_distances(&raw_, &candidates.raw, nullptr, nullptr, bound,
-                                                              distances.data(), distances_stride, workspace.data(),
-                                                              workspace.size_bytes(), stream));
+        if ((!symbol_counts.empty() && symbol_counts.size() != count) || (!order.empty() && order.size() != count))
+            return status_t::unexpected_dimensions_k;
+        for (std::size_t const index : order)
+            if (index >= count) return status_t::unexpected_dimensions_k;
+        return static_cast<status_t>(
+            sz_levenshtein_distances(&raw_, &candidates.raw, symbol_counts.empty() ? nullptr : symbol_counts.data(),
+                                     order.empty() ? nullptr : order.data(), bound, distances.data(), distances_stride,
+                                     workspace.data(), workspace.size_bytes(), stream));
     }
 };
 

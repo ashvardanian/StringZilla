@@ -499,18 +499,18 @@ static char const doc_copy[] =                                                  
     "    >>> bytes(sz.copy(b'kitten', sz.capabilities_enabled_cpu()))\n"                               //
     "    b'kitten'\n\n"                                                                                //
     "Signature:\n"                                                                                     //
-    "    >>> def copy(buffer, capabilities, stream=None) -> sz.UnifiedBuffer: ...";
+    "    >>> def copy(buffer, capabilities, *, stream=None) -> sz.UnifiedBuffer: ...";
 
 static PyObject *module_copy(PyObject *unused_module, PyObject *const *args, Py_ssize_t positional_args_count,
                              PyObject *args_names_tuple) {
     sz_unused_(unused_module);
-    if (positional_args_count > 3) {
-        PyErr_Format(PyExc_TypeError, "copy() takes at most 3 positional arguments, got %zd", positional_args_count);
+    if (positional_args_count > 2) {
+        PyErr_Format(PyExc_TypeError, "copy() takes at most 2 positional arguments, got %zd", positional_args_count);
         return NULL;
     }
     PyObject *buffer_object = positional_args_count > 0 ? args[0] : NULL;
     PyObject *capabilities_object = positional_args_count > 1 ? args[1] : NULL;
-    PyObject *stream_object = positional_args_count > 2 ? args[2] : NULL;
+    PyObject *stream_object = NULL;
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
         PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
@@ -726,8 +726,39 @@ int sz_py_export_contiguous_buffer(PyObject *object, char const *name, int reque
 
 sz_size_t sz_py_workspace_span(sz_size_t bytes) {
     if (!bytes) return 0;
-    return bytes > STRINGZILLA_SIZE_MAX - (sizeof(sz_size_t) - 1) ? STRINGZILLA_SIZE_MAX
-                                                                  : bytes + sizeof(sz_size_t) - 1;
+    if (bytes > STRINGZILLA_SIZE_MAX - 2 * (sz_default_alignment_k - 1)) return STRINGZILLA_SIZE_MAX;
+    return sz_size_divide_round_up(bytes, sz_default_alignment_k) * sz_default_alignment_k + sz_default_alignment_k - 1;
+}
+
+/** The <tt>stringzilla.Workspace</tt> named tuple of @c sz_workspace_t fields, built at import. */
+static PyTypeObject *WorkspaceType = NULL;
+
+static PyStructSequence_Field workspace_fields[] = {
+    {"fastest_bytes", "The default to allocate, 0 when the call never takes scratch."},
+    {"smallest_bytes", "The least accepted, 0 when a slower path runs without scratch."},
+    {"bytes_per_slot", "Bytes per additional unit of concurrent work, or 0 for fixed scratch sizes."},
+    {NULL, NULL},
+};
+
+static PyStructSequence_Desc workspace_description = {
+    "stringzilla.Workspace",
+    "The scratch a call accepts: `smallest_bytes`, any size from `fastest_bytes` up, and, when\n"   //
+    "`bytes_per_slot` is not 0, every size between them. Allocating `fastest_bytes` runs at full\n" //
+    "speed. Both sizes already hold the alignment slack of a buffer starting anywhere.",
+    workspace_fields,
+    3,
+};
+
+PyObject *sz_py_workspace_from_record(sz_workspace_t const *record) {
+    sz_size_t const fields[3] = {sz_py_workspace_span(record->fastest_bytes),
+                                 sz_py_workspace_span(record->smallest_bytes), record->bytes_per_slot};
+    PyObject *workspace = PyStructSequence_New(WorkspaceType);
+    for (Py_ssize_t index = 0; workspace && index != 3; ++index) {
+        PyObject *const size = PyLong_FromSize_t(fields[index]);
+        if (size) PyStructSequence_SetItem(workspace, index, size);
+        else Py_CLEAR(workspace);
+    }
+    return workspace;
 }
 
 int sz_py_workspace_open(sz_py_workspace_t *workspace, PyObject *object, sz_size_t needed, sz_capability_t capability) {
@@ -773,8 +804,10 @@ sz_status_t sz_py_workspace_begin(sz_py_workspace_t *workspace, sz_size_t bytes,
         workspace->data = workspace->allocated, workspace->bytes = workspace->allocated_bytes = bytes;
         return sz_success_k;
     }
-    sz_size_t const padding = (sizeof(sz_size_t) - (sz_size_t)workspace->data % sizeof(sz_size_t)) % sizeof(sz_size_t);
-    workspace->data = (sz_ptr_t)workspace->data + padding, workspace->bytes -= padding;
+    sz_size_t const padding = (sz_default_alignment_k - (sz_size_t)workspace->data % sz_default_alignment_k) %
+                              sz_default_alignment_k;
+    sz_size_t const usable = workspace->bytes > padding ? workspace->bytes - padding : 0;
+    workspace->data = (sz_ptr_t)workspace->data + padding, workspace->bytes = usable;
     return sz_success_k;
 }
 
@@ -989,6 +1022,14 @@ PyMODINIT_FUNC PyInit_stringzilla(void) {
         char version_str[50];
         sprintf(version_str, "%d.%d.%d", sz_version_major(), sz_version_minor(), sz_version_patch());
         PyModule_AddStringConstant(m, "__version__", version_str);
+    }
+
+    if (!WorkspaceType) WorkspaceType = PyStructSequence_NewType(&workspace_description);
+    if (!WorkspaceType) goto failed;
+    Py_INCREF(WorkspaceType);
+    if (PyModule_AddObject(m, "Workspace", (PyObject *)WorkspaceType) < 0) {
+        Py_DECREF(WorkspaceType);
+        goto failed;
     }
 
     capability_type = capability_type_new_();

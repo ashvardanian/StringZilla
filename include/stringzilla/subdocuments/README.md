@@ -1,7 +1,7 @@
 # Subdocuments: Path Queries Without a Tree
 
 This directory holds the kernels behind `sz_subdocuments_engine_init`, `sz_subdocuments_counts` and `sz_subdocuments_find`.
-One engine owns a compiled vocabulary of paths and the depth stack its walks grow, and pulls every value those paths select out of a batch of documents in one pass per document, whatever the path count.
+One immutable engine owns a compiled vocabulary of paths, and every call walks out of a workspace the caller sizes with `sz_subdocuments_workspace`, pulling every value those paths select out of a batch of documents in one pass per document, whatever the path count.
 A match is the subdocument's exact bytes inside its document: in JSON a string with its quotes, a number or literal without the blank space around it, or an object or array through its closing bracket; in XML an element, an attribute's value or a text node, as [XML and XPath](#xml-and-xpath) defines them.
 
 Nothing is copied or decoded, so a caller reads a match in place, hands it to another parser, or unescapes a string body with `sz_strings_unescape_best` and `sz_escape_json_k`.
@@ -25,7 +25,7 @@ A value whose set holds a final step is a match, once per path, however many rou
 A key is looked up once per member in an open-addressed table of every name the paths spell, hashed with one multiply and shift per 8 bytes, and confirmed against the stored bytes; a key holding escapes is unescaped first, and a key longer than every name matches none.
 Keys are short and many: `sz_hash`, whose AES rounds the serial tier emulates, would take a third of the NEON walk's time.
 So the hash and the comparisons read a word at a time, a key no name matches in length is never hashed, and a key the classified block holds whole is known free of escapes from the block's mask of backslashes.
-Since the set of a node depends only on its ancestors' keys and positions, the walk needs one live set per open container and nothing else, kept on a stack that grows on demand.
+Since the set of a node depends only on its ancestors' keys and positions, the walk needs one live set per open container and nothing else, kept on a stack in the caller's workspace, whose size bounds the nesting a document may reach before it counts as overflow.
 A vocabulary of at most 64 steps, nearly every one, runs a walk specialized for a single word, where no loop over words remains.
 
 ## Pending Runs

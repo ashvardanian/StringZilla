@@ -3594,21 +3594,25 @@ struct levenshtein_prepared_t {
     ~levenshtein_prepared_t() noexcept { sz_levenshtein_engine_free(&raw, nullptr); }
 };
 
-/** Scores @p candidates through @p backend in a workspace of exactly the bytes its sizing verb
- *  reports for them, after checking that a null one, a misaligned one and, as the sizing assumes
- *  the round orders the candidates itself, without an @p order a byte less are refused. */
+/** Scores @p candidates through @p backend in a workspace of exactly the smallest bytes its sizing
+ *  verb reports for them, after checking that a null one, a misaligned one and, as the sizing
+ *  assumes the round orders the candidates itself, without an @p order a byte less are refused. */
 inline sz_status_t levenshtein_scored_(levenshtein_backend_t const &backend, sz_levenshtein_engine_t const *engine,
                                        sz_strings_view_t const *candidates, sz_size_t const *symbol_counts,
                                        sz_size_t const *order, sz_size_t bound, sz_size_t *distances,
                                        sz_size_t distances_stride) {
-    sz_size_t candidates_bytes = 0, workspace_bytes = 0;
+    sz_size_t candidates_bytes = 0;
+    sz_workspace_t needed {};
     sz_string_view_t views[sz_strings_block_views_k];
     for (sz_size_t index = 0; index != candidates->count; ++index) {
         if (index % sz_strings_block_views_k == 0) sz_strings_get_block_(candidates, index, views);
         candidates_bytes += views[index % sz_strings_block_views_k].length;
     }
-    if (backend.workspace(engine, candidates->count, candidates_bytes, &workspace_bytes, nullptr) != sz_success_k)
+    if (backend.workspace(engine, candidates->count, candidates_bytes, &needed, nullptr) != sz_success_k)
         fail_backend_(backend.name, "the workspace of a well-formed batch could not be sized");
+    if (needed.smallest_bytes > needed.fastest_bytes)
+        fail_backend_(backend.name, "the smallest workspace exceeds the fastest");
+    sz_size_t const workspace_bytes = needed.smallest_bytes;
     std::vector<sz_byte_t> workspace(workspace_bytes + 4);
     if (engine->count && candidates->count && distances_stride >= candidates->count * sizeof(sz_size_t)) {
         sz_byte_t *const misaligned = workspace.data() + 4;
@@ -3949,12 +3953,14 @@ inline void check_levenshtein_equivalence_(split_mix_generator_t &generator, lev
 
 #pragma region Ngrams
 
-/** One backend's N-grams kernels: the engine constructor, its two verbs, and the per-text residues
- *  and sketch kernels, null at a dispatch point. */
+/** One backend's N-grams kernels: the engine constructor, its two verbs each beside its workspace
+ *  query, and the per-text residues and sketch kernels, null at a dispatch point. */
 struct ngrams_backend_t {
     char const *name;
     sz_kernel_ngrams_engine_init_t init;
+    sz_kernel_ngrams_overlaps_workspace_t overlaps_workspace;
     sz_kernel_ngrams_overlaps_t overlaps;
+    sz_kernel_ngrams_sketches_workspace_t sketches_workspace;
     sz_kernel_ngrams_sketches_t sketches;
     void (*residues)(sz_cptr_t, sz_size_t, sz_size_t const *, sz_size_t, sz_f64_t *, sz_u32_t *);
     sz_status_t (*sketch)(sz_cptr_t, sz_size_t, sz_size_t const *, sz_size_t, sz_u32_t *, sz_size_t, sz_u8_t *);
@@ -4044,6 +4050,79 @@ inline ngrams_case_t ngrams_past_query_case_() {
     return {{"ab", "abc"}, {"\0\0ab"s, "\0\0bc"s, "\0abc"s, "abc", ""}, {2, 4}};
 }
 
+/** Bytes of every string of @p strings, which every workspace query sizes from. */
+inline sz_size_t strings_bytes_(sz_strings_view_t const *strings) {
+    sz_size_t bytes = 0;
+    sz_string_view_t views[sz_strings_block_views_k];
+    for (sz_size_t index = 0; index != strings->count; ++index) {
+        if (index % sz_strings_block_views_k == 0) sz_strings_get_block_(strings, index, views);
+        bytes += views[index % sz_strings_block_views_k].length;
+    }
+    return bytes;
+}
+
+/** Scores @p candidates through @p backend in a workspace of exactly the smallest bytes its sizing
+ *  verb reports for them, after checking that a null and a misaligned one are refused, and one a
+ *  byte short for at most one candidate, whose length is all the bytes the query sized from. */
+inline sz_status_t ngrams_overlapped_(ngrams_backend_t const &backend, sz_ngrams_engine_t const *engine,
+                                      sz_strings_view_t const *candidates, sz_f32_t radius, sz_f32_t *shares,
+                                      sz_size_t shares_query_stride, sz_size_t shares_candidate_stride) {
+    sz_workspace_t needed {};
+    if (backend.overlaps_workspace(engine, candidates->count, strings_bytes_(candidates), &needed, nullptr) !=
+        sz_success_k)
+        fail_backend_(backend.name, "the workspace of a well-formed batch could not be sized");
+    if (needed.smallest_bytes > needed.fastest_bytes)
+        fail_backend_(backend.name, "the smallest workspace exceeds the fastest");
+    sz_size_t const workspace_bytes = needed.smallest_bytes;
+    std::vector<sz_u64_t> workspace(sz_size_divide_round_up(workspace_bytes, sizeof(sz_u64_t)) + 1);
+    sz_byte_t *const misaligned = reinterpret_cast<sz_byte_t *>(workspace.data()) + 4;
+    if (workspace_bytes)
+        for (auto const &[pointer, bytes] :
+             {std::pair<void *, sz_size_t> {workspace.data(), candidates->count <= 1 ? workspace_bytes - 1 : 0},
+              std::pair<void *, sz_size_t> {nullptr, workspace_bytes},
+              std::pair<void *, sz_size_t> {misaligned, workspace_bytes}})
+            if (backend.overlaps(engine, candidates, radius, shares, shares_query_stride, shares_candidate_stride,
+                                 pointer, bytes, nullptr) != sz_unexpected_dimensions_k)
+                fail_backend_(backend.name, "a null, misaligned or short workspace was not refused");
+    return backend.overlaps(engine, candidates, radius, shares, shares_query_stride, shares_candidate_stride,
+                            workspace.data(), workspace_bytes, nullptr);
+}
+
+/** Sketches @p texts through @p backend in a workspace of exactly the smallest bytes its sizing
+ *  verb reports, after checking that a null, a misaligned and a one byte short one are refused. */
+inline sz_status_t ngrams_sketched_(ngrams_backend_t const &backend, sz_ngrams_engine_t const *engine,
+                                    sz_strings_view_t const *texts, sz_size_t slots, sz_u8_t *sketches,
+                                    sz_size_t sketches_stride) {
+    sz_workspace_t needed {};
+    if (backend.sketches_workspace(engine, texts->count, strings_bytes_(texts), slots, &needed, nullptr) !=
+        sz_success_k)
+        fail_backend_(backend.name, "the workspace of a well-formed batch could not be sized");
+    if (needed.smallest_bytes > needed.fastest_bytes)
+        fail_backend_(backend.name, "the smallest workspace exceeds the fastest");
+    sz_size_t const workspace_bytes = needed.smallest_bytes;
+    std::vector<sz_u64_t> workspace(sz_size_divide_round_up(workspace_bytes, sizeof(sz_u64_t)) + 1);
+    sz_byte_t *const misaligned = reinterpret_cast<sz_byte_t *>(workspace.data()) + 2;
+    if (workspace_bytes)
+        for (auto const &[pointer, bytes] : {std::pair<void *, sz_size_t> {workspace.data(), workspace_bytes - 1},
+                                             std::pair<void *, sz_size_t> {nullptr, workspace_bytes},
+                                             std::pair<void *, sz_size_t> {misaligned, workspace_bytes}})
+            if (backend.sketches(engine, texts, slots, sketches, sketches_stride, pointer, bytes, nullptr) !=
+                sz_unexpected_dimensions_k)
+                fail_backend_(backend.name, "a null, misaligned or short workspace was not refused");
+    return backend.sketches(engine, texts, slots, sketches, sketches_stride, workspace.data(), workspace_bytes,
+                            nullptr);
+}
+
+/** The serial kernels, which every other backend is held to. */
+inline constexpr ngrams_backend_t ngrams_serial_ {"serial",
+                                                  sz_ngrams_engine_init_serial,
+                                                  sz_ngrams_overlaps_workspace_serial,
+                                                  sz_ngrams_overlaps_serial,
+                                                  sz_ngrams_sketches_workspace_serial,
+                                                  sz_ngrams_sketches_serial,
+                                                  sz_ngrams_residues_serial,
+                                                  sz_ngrams_sketch_serial};
+
 /** The shares of every query, candidate and width @p backend scores within @p radius, into
  *  @p shares, one per triple, queries outermost and widths innermost. */
 inline void ngrams_overlaps_tensor_(ngrams_backend_t const &backend, std::vector<std::string> const &queries,
@@ -4058,9 +4137,9 @@ inline void ngrams_overlaps_tensor_(ngrams_backend_t const &backend, std::vector
         fail_backend_(backend.name, "the engine refused a well-formed batch of queries");
     // An empty span may be null, which `memset` rejects.
     std::fill_n(shares.data(), shares.size(), std::numeric_limits<sz_f32_t>::quiet_NaN());
-    if (backend.overlaps(&engine, &candidate_strings, radius, shares.data(),
-                         candidates.size() * widths.size() * sizeof(sz_f32_t), widths.size() * sizeof(sz_f32_t),
-                         nullptr) != sz_success_k)
+    if (ngrams_overlapped_(backend, &engine, &candidate_strings, radius, shares.data(),
+                           candidates.size() * widths.size() * sizeof(sz_f32_t),
+                           widths.size() * sizeof(sz_f32_t)) != sz_success_k)
         fail_backend_(backend.name, "the engine refused a well-formed batch of candidates");
     sz_ngrams_engine_free(&engine, nullptr);
     expect_equal(heap.live_allocations, 0);
@@ -4159,12 +4238,6 @@ inline void check_ngrams_overlaps_(split_mix_generator_t &generator, ngrams_back
         }
     }
 
-    ngrams_backend_t const reference {"serial",
-                                      sz_ngrams_engine_init_serial,
-                                      sz_ngrams_overlaps_serial,
-                                      sz_ngrams_sketches_serial,
-                                      sz_ngrams_residues_serial,
-                                      sz_ngrams_sketch_serial};
     std::vector<std::string> candidates;
     for (std::size_t round = 0; round != scaled_iterations(8); ++round) {
         std::string query(std::uniform_int_distribution<std::size_t>(0, 700)(generator), '\0');
@@ -4188,7 +4261,7 @@ inline void check_ngrams_overlaps_(split_mix_generator_t &generator, ngrams_back
 
         from_reference.resize(queries.size() * candidates.size() * widths.size());
         from_candidate.resize(from_reference.size());
-        ngrams_overlaps_tensor_(reference, queries, candidates, widths, 1.0f, from_reference);
+        ngrams_overlaps_tensor_(ngrams_serial_, queries, candidates, widths, 1.0f, from_reference);
         ngrams_overlaps_tensor_(backend, queries, candidates, widths, 1.0f, from_candidate);
         if (std::memcmp(from_reference.data(), from_candidate.data(), from_reference.size() * sizeof(sz_f32_t)) != 0)
             fail_backend_(backend.name, "the engine's shares disagreed with serial");
@@ -4231,7 +4304,7 @@ inline std::vector<sz_u8_t> ngrams_sketches_(ngrams_backend_t const &backend, st
     if (backend.init(&engine, nullptr, widths.data(), widths.size(), 0, &heap.allocator, nullptr) != sz_success_k)
         fail_backend_(backend.name, "an engine of no queries was refused");
     std::vector<sz_u8_t> sketches(texts.size() * stride, 0x55);
-    if (backend.sketches(&engine, &strings, slots, sketches.data(), stride, nullptr) != sz_success_k)
+    if (ngrams_sketched_(backend, &engine, &strings, slots, sketches.data(), stride) != sz_success_k)
         fail_backend_(backend.name, "a well-formed batch of texts was refused");
     sz_ngrams_engine_free(&engine, nullptr);
     expect_equal(heap.live_allocations, 0);
@@ -4408,28 +4481,28 @@ inline void check_ngrams_safety_(ngrams_backend_t const &backend) {
     sz_size_t const candidate_stride = widths.size() * sizeof(sz_f32_t);
     sz_size_t const query_stride = words.size() * candidate_stride;
     sz_f32_t refused[4] = {unwritten, unwritten, unwritten, unwritten};
-    if (backend.overlaps(&engine, &words_strings, 1.0f, refused, query_stride, candidate_stride - sizeof(sz_f32_t),
-                         nullptr) != sz_unexpected_dimensions_k)
+    if (ngrams_overlapped_(backend, &engine, &words_strings, 1.0f, refused, query_stride,
+                           candidate_stride - sizeof(sz_f32_t)) != sz_unexpected_dimensions_k)
         fail_backend_(backend.name, "the engine accepted a candidate stride under its widths");
-    if (backend.overlaps(&engine, &words_strings, 1.0f, refused, query_stride - sizeof(sz_f32_t), candidate_stride,
-                         nullptr) != sz_unexpected_dimensions_k)
+    if (ngrams_overlapped_(backend, &engine, &words_strings, 1.0f, refused, query_stride - sizeof(sz_f32_t),
+                           candidate_stride) != sz_unexpected_dimensions_k)
         fail_backend_(backend.name, "the engine accepted a query stride under its candidates");
 
     // "sitting" holds one of the four distinct N-grams of "kitten" at width three, "itt", so it
     // misses three of four, and "kitten" misses none of its four; no text holds a window of eight.
     sz_f32_t const three_quarters = 0.75f;
     sz_f32_t bounded[4] = {unwritten, unwritten, unwritten, unwritten};
-    expect_equal(backend.overlaps(&engine, &words_strings, 0.0f, bounded, query_stride, candidate_stride, nullptr),
+    expect_equal(ngrams_overlapped_(backend, &engine, &words_strings, 0.0f, bounded, query_stride, candidate_stride),
                  sz_success_k);
     if (bounded[0] != 0.0f || bounded[1] != 0.0f || bounded[2] != 1.0f || bounded[3] != 0.0f)
         fail_backend_(backend.name, "a zero radius kept a pair past it or dropped an identical one");
-    expect_equal(backend.overlaps(&engine, &words_strings, std::nextafter(three_quarters, 0.0f), bounded, query_stride,
-                                  candidate_stride, nullptr),
+    expect_equal(ngrams_overlapped_(backend, &engine, &words_strings, std::nextafter(three_quarters, 0.0f), bounded,
+                                    query_stride, candidate_stride),
                  sz_success_k);
     if (bounded[0] != 0.0f || bounded[1] != 0.0f || bounded[2] != 1.0f || bounded[3] != 0.0f)
         fail_backend_(backend.name, "a radius just short of three quarters kept a pair missing three of four");
     expect_equal(
-        backend.overlaps(&engine, &words_strings, three_quarters, bounded, query_stride, candidate_stride, nullptr),
+        ngrams_overlapped_(backend, &engine, &words_strings, three_quarters, bounded, query_stride, candidate_stride),
         sz_success_k);
     if (bounded[0] != 0.25f || bounded[1] != 0.0f || bounded[2] != 1.0f || bounded[3] != 0.0f)
         fail_backend_(backend.name, "a radius of three quarters dropped a pair missing three of four");
@@ -4442,11 +4515,11 @@ inline void check_ngrams_safety_(ngrams_backend_t const &backend) {
     std::size_t const slots = 64;
     std::vector<sz_u8_t> untouched(words.size() * slots, 0x55);
     sz_strings_view_t const none_strings = strings_from_(none);
-    if (backend.sketches(&engine, &none_strings, slots, untouched.data(), slots, nullptr) != sz_success_k)
+    if (ngrams_sketched_(backend, &engine, &none_strings, slots, untouched.data(), slots) != sz_success_k)
         fail_backend_(backend.name, "an empty batch was refused");
-    if (backend.sketches(&engine, &words_strings, 0, untouched.data(), slots, nullptr) != sz_unexpected_dimensions_k)
+    if (ngrams_sketched_(backend, &engine, &words_strings, 0, untouched.data(), slots) != sz_unexpected_dimensions_k)
         fail_backend_(backend.name, "a sketch of no slots was accepted");
-    if (backend.sketches(&engine, &words_strings, slots, untouched.data(), slots - 1, nullptr) !=
+    if (ngrams_sketched_(backend, &engine, &words_strings, slots, untouched.data(), slots - 1) !=
         sz_unexpected_dimensions_k)
         fail_backend_(backend.name, "a stride under the slots was accepted");
     sz_ngrams_engine_free(&engine, nullptr);
@@ -4517,17 +4590,18 @@ inline constexpr substrings_tier_t substrings_serial {
     .workspace = sz_substrings_workspace_serial,
 };
 
-/** The host workspace @p sizing reports for @p engine, in 64-bit words so every verb finds it
- *  aligned, and the overflow word the emitting verbs write beside it. */
+/** The smallest host workspace @p sizing reports for @p engine, in 64-bit words so every verb finds
+ *  it aligned, and the overflow word the emitting verbs write beside it. */
 struct substrings_workspace_t {
     std::vector<sz_u64_t> words;
     sz_size_t overflow = STRINGZILLA_SIZE_MAX;
 
     substrings_workspace_t(sz_kernel_substrings_workspace_t sizing, sz_substrings_engine_t const &engine,
                            sz_size_t haystacks_count) {
-        sz_size_t bytes = 0;
-        expect_equal(sizing(&engine, haystacks_count, 0, &bytes, nullptr), sz_success_k);
-        words.resize(sz_size_divide_round_up(bytes, sizeof(sz_u64_t)));
+        sz_workspace_t needed {};
+        expect_equal(sizing(&engine, haystacks_count, 0, &needed, nullptr), sz_success_k);
+        expect_true(needed.smallest_bytes <= needed.fastest_bytes);
+        words.resize(sz_size_divide_round_up(needed.smallest_bytes, sizeof(sz_u64_t)));
     }
     void *data() noexcept { return words.data(); }
     sz_size_t bytes() const noexcept { return words.size() * sizeof(sz_u64_t); }
@@ -5096,20 +5170,23 @@ struct regex_tier_t {
     sz_kernel_regex_workspace_t workspace;
     sz_kernel_regex_counts_t counts;
     sz_kernel_regex_find_t find;
+    sz_kernel_regex_contains_t contains;
 };
 
-/** The workspace @p sizing reports for the haystacks of @p views, and the overflow word every verb
- *  writes, which a CPU tier always clears. */
+/** The smallest workspace @p sizing reports for the haystacks of @p views, and the overflow word
+ *  every verb writes, which a CPU tier always clears. */
 struct regex_workspace_t {
     std::vector<sz_byte_t> block;
     sz_size_t overflow = STRINGZILLA_SIZE_MAX;
 
     regex_workspace_t(sz_kernel_regex_workspace_t sizing, sz_regex_engine_t const *engine,
                       std::vector<sz_string_view_t> const &views) {
-        sz_size_t haystacks_bytes = 0, bytes = 0;
+        sz_size_t haystacks_bytes = 0;
+        sz_workspace_t needed {};
         for (sz_string_view_t const &view : views) haystacks_bytes += view.length;
-        expect_equal(sizing(engine, views.size(), haystacks_bytes, &bytes, nullptr), sz_success_k);
-        block.resize(bytes);
+        expect_equal(sizing(engine, views.size(), haystacks_bytes, &needed, nullptr), sz_success_k);
+        expect_true(needed.smallest_bytes <= needed.fastest_bytes);
+        block.resize(needed.smallest_bytes);
     }
     void *data() noexcept { return block.data(); }
     sz_size_t bytes() const noexcept { return block.size(); }
@@ -5123,7 +5200,7 @@ struct regex_rewriting_t {
 
 /** The serial tier and its rewriting verbs, which every other tier is held to. */
 inline regex_tier_t const regex_serial_ {sz_regex_engine_init_serial, sz_regex_workspace_serial, sz_regex_counts_serial,
-                                         sz_regex_find_serial};
+                                         sz_regex_find_serial, sz_regex_contains_serial};
 inline regex_rewriting_t const regex_serial_rewriting_ {sz_regex_replace_serial, sz_regex_extract_serial};
 
 /** A pattern no haystack matches whose start-finding automaton outgrows any budget, tracking every
@@ -5851,10 +5928,36 @@ inline void check_regex_equivalence_(split_mix_generator_t &generator, regex_tie
 
 #pragma region Subdocuments
 
+/** A tier's engine builder, workspace sizer and the verbs it answers, so each compiled tier meets
+ *  the serial one. */
 struct subdocuments_tier_t {
     sz_kernel_subdocuments_engine_init_t init;
+    sz_kernel_subdocuments_workspace_t workspace;
     sz_kernel_subdocuments_counts_t counts;
     sz_kernel_subdocuments_find_t find;
+    sz_kernel_subdocuments_contains_t contains;
+};
+
+/** The serial tier, which every other tier is held to. */
+inline subdocuments_tier_t const subdocuments_serial_ {sz_subdocuments_engine_init_serial,
+                                                       sz_subdocuments_workspace_serial, sz_subdocuments_counts_serial,
+                                                       sz_subdocuments_find_serial, sz_subdocuments_contains_serial};
+
+/** The fastest workspace @p sizing reports for @p documents, which walks every one whole, and the
+ *  two words every verb writes. */
+struct subdocuments_workspace_t {
+    std::vector<sz_u64_t> words;
+    sz_workspace_t needed {};
+    sz_size_t bytes = 0, malformed_index = STRINGZILLA_SIZE_MAX, overflow = STRINGZILLA_SIZE_MAX;
+
+    subdocuments_workspace_t(sz_kernel_subdocuments_workspace_t sizing, sz_subdocuments_engine_t const *engine,
+                             sz_strings_view_t const *documents) {
+        expect_equal(sizing(engine, documents->count, strings_bytes_(documents), &needed, nullptr), sz_success_k);
+        expect_true(needed.smallest_bytes <= needed.fastest_bytes);
+        bytes = needed.fastest_bytes;
+        words.resize(sz_size_divide_round_up(bytes, sizeof(sz_u64_t)) + 1);
+    }
+    void *data() noexcept { return words.data(); }
 };
 
 /** What a tier reports over a batch: its status, the first malformed document, and every match. */
@@ -5875,28 +5978,45 @@ inline sz_status_t subdocuments_compile_(subdocuments_tier_t const &tier, sz_sub
                      nullptr);
 }
 
-/** Every match @p engine reports over @p documents: a sizing call, then a filling one that must
- *  agree with it and with the counts. A malformed batch stops after the sizing call. */
-inline subdocuments_found_t subdocuments_find_(subdocuments_tier_t const &tier, sz_subdocuments_engine_t *engine,
+/** Every match @p engine reports over @p documents in a workspace of exactly the bytes the tier's
+ *  sizing verb reports: a sizing call, then a filling one that must agree with it and with the
+ *  counts. Null verdict words and a null, misaligned or, for at most one document, one byte short
+ *  workspace are refused first. A malformed batch stops after the sizing call. */
+inline subdocuments_found_t subdocuments_find_(subdocuments_tier_t const &tier, sz_subdocuments_engine_t const *engine,
                                                std::vector<std::string> const &documents) {
     std::vector<sz_string_view_t> views;
     sz_strings_view_t const document_strings = strings_over_(documents, views);
+    subdocuments_workspace_t workspace(tier.workspace, engine, &document_strings);
     subdocuments_found_t found;
+    sz_byte_t *const misaligned = reinterpret_cast<sz_byte_t *>(workspace.data()) + 4;
     found.offsets.assign(documents.size() + 1, 0);
+    for (auto const &[pointer, bytes] :
+         {std::pair<void *, sz_size_t> {workspace.data(),
+                                        documents.size() <= 1 ? workspace.needed.smallest_bytes - 1 : 0},
+          std::pair<void *, sz_size_t> {nullptr, workspace.bytes},
+          std::pair<void *, sz_size_t> {misaligned, workspace.bytes}})
+        expect_equal(tier.find(engine, &document_strings, nullptr, 0, found.offsets.data(), &found.malformed_index,
+                               &workspace.overflow, pointer, bytes, nullptr),
+                     sz_unexpected_dimensions_k);
+    expect_equal(tier.find(engine, &document_strings, nullptr, 0, found.offsets.data(), nullptr, &workspace.overflow,
+                           workspace.data(), workspace.bytes, nullptr),
+                 sz_unexpected_dimensions_k);
     found.status = tier.find(engine, &document_strings, nullptr, 0, found.offsets.data(), &found.malformed_index,
-                             nullptr);
+                             &workspace.overflow, workspace.data(), workspace.bytes, nullptr);
     if (found.status != sz_success_k) return found;
+    expect_equal(found.malformed_index, documents.size());
+    expect_equal(workspace.overflow, 0);
 
     std::vector<sz_size_t> const sized = found.offsets;
     std::vector<sz_size_t> counts(documents.size(), 0);
     found.matches.resize(sized.back());
     expect_equal(tier.find(engine, &document_strings, found.matches.data(), found.matches.size(), found.offsets.data(),
-                           &found.malformed_index, nullptr),
+                           &found.malformed_index, &workspace.overflow, workspace.data(), workspace.bytes, nullptr),
                  sz_success_k);
     expect_equal(found.offsets, sized);
-    expect_equal(
-        tier.counts(engine, &document_strings, counts.data(), sizeof(sz_size_t), &found.malformed_index, nullptr),
-        sz_success_k);
+    expect_equal(tier.counts(engine, &document_strings, counts.data(), sizeof(sz_size_t), &found.malformed_index,
+                             &workspace.overflow, workspace.data(), workspace.bytes, nullptr),
+                 sz_success_k);
     for (std::size_t index = 0; index != documents.size(); ++index)
         expect_equal(counts[index], sized[index + 1] - sized[index]);
     return found;
@@ -5932,11 +6052,9 @@ inline void check_subdocuments_values_(subdocuments_tier_t const &tier, std::str
                                        std::vector<std::string> const &paths, std::vector<std::string> const &expected,
                                        sz_subdocuments_format_t format = sz_subdocuments_json_k) {
     handle_checked_heap_t heap;
-    sz_subdocuments_engine_t engine {};
+    sz_subdocuments_engine_t engine;
     sz_size_t malformed_index = 0;
     sz_status_t const status = subdocuments_compile_(tier, &engine, paths, format, &malformed_index, &heap.allocator);
-    // A header-only build links no regex dispatch, so `match()` and `search()` need the library.
-    if (STRINGZILLA_HEADER_ONLY && status == sz_missing_library_k) return;
     if (!expect_equal(status, sz_success_k)) return;
     subdocuments_found_t const found = subdocuments_find_(tier, &engine, {document});
     expect_equal(found.status, sz_success_k);
@@ -6119,14 +6237,16 @@ inline void check_subdocuments_unit_(subdocuments_tier_t const &tier) {
         sz_subdocuments_engine_t engine;
         expect_equal(subdocuments_compile_(tier, &engine, paths, format, &malformed_index, nullptr), sz_success_k);
         subdocuments_found_t const full = subdocuments_find_(tier, &engine, documents);
+        subdocuments_workspace_t workspace(tier.workspace, &engine, &document_strings);
         sz_size_t const total = full.offsets.back();
         for (sz_size_t capacity : {sz_size_t(1), sz_size_t(63), sz_size_t(65), total - 1, total}) {
             sz_match_t const sentinel {111, 222, 333, 444};
             std::vector<sz_match_t> matches(capacity + 1, sentinel);
             std::vector<sz_size_t> offsets(documents.size() + 1, 999);
-            expect_equal(tier.find(&engine, &document_strings, matches.data(), capacity, offsets.data(),
-                                   &malformed_index, nullptr),
-                         sz_success_k);
+            expect_equal(
+                tier.find(&engine, &document_strings, matches.data(), capacity, offsets.data(),
+                          &workspace.malformed_index, &workspace.overflow, workspace.data(), workspace.bytes, nullptr),
+                sz_success_k);
             expect_equal(offsets, full.offsets);
             expect_equal(std::memcmp(matches.data(), full.matches.data(), capacity * sizeof(sz_match_t)), 0);
             expect_equal(std::memcmp(&matches[capacity], &sentinel, sizeof(sz_match_t)), 0);
@@ -6134,7 +6254,8 @@ inline void check_subdocuments_unit_(subdocuments_tier_t const &tier) {
         // A strided count leaves the entries between its own alone.
         std::vector<sz_size_t> counts(documents.size() * 2, 7);
         expect_equal(
-            tier.counts(&engine, &document_strings, counts.data(), 2 * sizeof(sz_size_t), &malformed_index, nullptr),
+            tier.counts(&engine, &document_strings, counts.data(), 2 * sizeof(sz_size_t), &workspace.malformed_index,
+                        &workspace.overflow, workspace.data(), workspace.bytes, nullptr),
             sz_success_k);
         for (std::size_t index = 0; index != documents.size(); ++index) {
             expect_equal(counts[index * 2], full.offsets[index + 1] - full.offsets[index]);
@@ -6236,14 +6357,15 @@ inline void check_subdocuments_safety_(subdocuments_tier_t const &tier) {
         sz_subdocuments_engine_t engine;
         sz_size_t count = 7;
         expect_equal(subdocuments_compile_(tier, &engine, {"$"}, json, &malformed_index, nullptr), sz_success_k);
-        expect_equal(tier.counts(&engine, &document_strings, &count, 0, &malformed_index, nullptr),
+        subdocuments_workspace_t workspace(tier.workspace, &engine, &document_strings);
+        expect_equal(tier.counts(&engine, &document_strings, &count, 0, &workspace.malformed_index, &workspace.overflow,
+                                 workspace.data(), workspace.bytes, nullptr),
                      sz_unexpected_dimensions_k);
         expect_equal(count, 7);
         sz_subdocuments_engine_free(&engine, nullptr);
     }
 
-    // Every allocation refused in turn, the regex engine's too where a library compiles one,
-    // returns all before it.
+    // Every allocation refused in turn, the regex engine's too, returns all before it.
     auto const check_refusals = [&](std::vector<std::string> const &paths, std::vector<std::string> const &documents,
                                     sz_subdocuments_format_t format) {
         for (std::size_t growths = 0;; ++growths) {
@@ -6262,15 +6384,14 @@ inline void check_subdocuments_safety_(subdocuments_tier_t const &tier) {
             expect_equal(status, sz_bad_alloc_k);
         }
     };
-    std::vector<std::string> json_paths {"$..a", "$['c']..d", "$..[-1]", "$..[?@.a > 0]"};
-    if (!STRINGZILLA_HEADER_ONLY) json_paths.push_back("$..[?search(@, 'x')]");
+    std::vector<std::string> json_paths {"$..a", "$['c']..d", "$..[-1]", "$..[?@.a > 0]", "$..[?search(@, 'x')]"};
     check_refusals(json_paths, {std::string(1000, '[') + std::string(1000, ']'), R"({"a":"x"})"}, json);
     std::string deep_markup;
     for (std::size_t level = 0; level != 1000; ++level) deep_markup += "<a>";
     for (std::size_t level = 0; level != 1000; ++level) deep_markup += "</a>";
     check_refusals({"//a", "/a/b[2]", "//@x"}, {deep_markup, R"(<a x="1"/>)"}, xml);
 
-    // The depth stack lives on the heap rather than in recursion,
+    // The depth stack lives in the workspace rather than in recursion,
     // so a hundred thousand levels walk like one.
     std::size_t const levels = 100000;
     sz_subdocuments_engine_t engine;
@@ -6294,6 +6415,55 @@ inline void check_subdocuments_safety_(subdocuments_tier_t const &tier) {
     subdocuments_found_t const nested_markup = subdocuments_find_(tier, &engine, {deep_markup});
     expect_equal(nested_markup.status, sz_success_k);
     expect_equal(nested_markup.offsets.back(), levels + (levels - 3));
+    sz_subdocuments_engine_free(&engine, nullptr);
+
+    // The smallest workspace walks the shallow document alike and skips both deep ones under a
+    // filter, a frame per structural byte, counting them as the device tiers do.
+    std::string const deep = std::string(40, '[') + "1" + std::string(40, ']');
+    std::vector<std::string> const shallow_and_deep {deep, "[[1]]", deep};
+    std::vector<sz_string_view_t> views;
+    sz_strings_view_t const document_strings = strings_over_(shallow_and_deep, views);
+    expect_equal(subdocuments_compile_(tier, &engine, {"$..[?@ == 1]"}, json, &malformed_index, nullptr), sz_success_k);
+    subdocuments_workspace_t workspace(tier.workspace, &engine, &document_strings);
+    subdocuments_found_t const whole = subdocuments_find_(tier, &engine, shallow_and_deep);
+    std::vector<sz_size_t> counts(shallow_and_deep.size(), STRINGZILLA_SIZE_MAX);
+    expect_equal(tier.counts(&engine, &document_strings, counts.data(), sizeof(sz_size_t), &workspace.malformed_index,
+                             &workspace.overflow, workspace.data(), workspace.needed.smallest_bytes, nullptr),
+                 sz_success_k);
+    expect_equal(workspace.overflow, 2);
+    expect_equal(workspace.malformed_index, shallow_and_deep.size());
+    expect_equal(counts[1], whole.offsets[2] - whole.offsets[1]);
+    std::vector<sz_size_t> offsets(shallow_and_deep.size() + 1, STRINGZILLA_SIZE_MAX);
+    std::vector<sz_match_t> matches(whole.matches.size());
+    expect_equal(tier.find(&engine, &document_strings, matches.data(), matches.size(), offsets.data(),
+                           &workspace.malformed_index, &workspace.overflow, workspace.data(),
+                           workspace.needed.smallest_bytes, nullptr),
+                 sz_success_k);
+    expect_equal(workspace.overflow, 2);
+    expect_equal(offsets[1], 0);
+    expect_equal(offsets[2] - offsets[1], counts[1]);
+    expect_equal(offsets[3], offsets[2]);
+    for (sz_size_t index = 0; index != counts[1]; ++index)
+        expect_equal(matches[index].byte_offset, whole.matches[whole.offsets[1] + index].byte_offset);
+    sz_u1x8_t contained = 0xFF;
+    expect_equal(tier.contains(&engine, &document_strings, &contained, &workspace.malformed_index, &workspace.overflow,
+                               workspace.data(), workspace.needed.smallest_bytes, nullptr),
+                 sz_success_k);
+    expect_equal(workspace.overflow, 2);
+    expect_equal(contained & 7u, 2u);
+    sz_subdocuments_engine_free(&engine, nullptr);
+
+    // A negative index keeps a slot per pending element, past what the path's one step seats.
+    std::vector<std::string> const flat {"[1,2,3,4]"};
+    sz_strings_view_t const flat_strings = strings_over_(flat, views);
+    expect_equal(subdocuments_compile_(tier, &engine, {"$[-1]"}, json, &malformed_index, nullptr), sz_success_k);
+    subdocuments_workspace_t flat_workspace(tier.workspace, &engine, &flat_strings);
+    expect_equal(
+        tier.counts(&engine, &flat_strings, counts.data(), sizeof(sz_size_t), &flat_workspace.malformed_index,
+                    &flat_workspace.overflow, flat_workspace.data(), flat_workspace.needed.smallest_bytes, nullptr),
+        sz_success_k);
+    expect_equal(flat_workspace.overflow, 1);
+    expect_equal(counts[0], 0);
     sz_subdocuments_engine_free(&engine, nullptr);
 }
 
@@ -6371,8 +6541,7 @@ inline void check_subdocuments_equivalence_(split_mix_generator_t &generator, su
                                            "[?length(@) > 1]"};
     static char const *const steps[] = {"/a", "/b", "//a", "//p:a", "/*", "//*", "/a[1]", "//*[2]"};
     static char const *const ends[] = {"", "", "/text()", "//text()", "/@k", "//@*", "/@p:k"};
-    subdocuments_tier_t const serial {sz_subdocuments_engine_init_serial, sz_subdocuments_counts_serial,
-                                      sz_subdocuments_find_serial};
+    subdocuments_tier_t const &serial = subdocuments_serial_;
 
     auto const check_batch = [&](std::vector<std::string> const &paths, std::vector<std::string> const &documents,
                                  sz_subdocuments_format_t format) {

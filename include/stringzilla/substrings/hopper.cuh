@@ -399,11 +399,11 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_hopper(
 
 STRINGZILLA_API sz_status_t sz_substrings_workspace_hopper(sz_substrings_engine_t const *engine,
                                                            sz_size_t haystacks_count, sz_size_t haystacks_bytes,
-                                                           sz_size_t *workspace_bytes, sz_stream_t stream) {
+                                                           sz_workspace_t *workspace, sz_stream_t stream) {
     if (engine->capability != sz_cap_hopper_k) return sz_device_code_mismatch_k;
     sz_unused_(haystacks_bytes);
-    return sz_substrings_workspace_scoped_cuda_(engine, haystacks_count, workspace_bytes,
-                                                &sz_substrings_entry_points_hopper_, stream);
+    return sz_substrings_workspace_scoped_cuda_(engine, haystacks_count, workspace, &sz_substrings_entry_points_hopper_,
+                                                stream);
 }
 
 STRINGZILLA_API sz_status_t sz_substrings_contains_hopper(sz_substrings_engine_t const *engine,

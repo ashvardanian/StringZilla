@@ -78,7 +78,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init(sz_levenshtein_engine_t *
 STRINGZILLA_API void sz_levenshtein_engine_free(sz_levenshtein_engine_t *engine, sz_stream_t stream);
 
 /**
- *  @brief Bytes of the workspace @ref sz_levenshtein_distances takes for up to @p candidates_count
+ *  @brief The workspace @ref sz_levenshtein_distances takes for up to @p candidates_count
  *      candidates of @p candidates_bytes bytes together, from those sizes alone.
  *
  *  @param[in] engine The prepared batch, which the workspace is sized for.
@@ -86,7 +86,8 @@ STRINGZILLA_API void sz_levenshtein_engine_free(sz_levenshtein_engine_t *engine,
  *  @param[in] candidates_bytes The most bytes they will span together, the last offset of a tape.
  *      A host engine decodes rune candidates into the workspace, so it needs this; a device engine
  *      sizes from the engine, the count and the device alone and ignores it.
- *  @param[out] workspace_bytes The bytes to pass, possibly zero on a device.
+ *  @param[out] workspace The bytes to pass, its fastest and smallest sizes alike, possibly zero
+ *      on a device.
  *  @param[in] stream Null on the CPU, or the GPU stream naming the device, which is never joined.
  *
  *  @note Reads no text and never joins.
@@ -100,7 +101,7 @@ STRINGZILLA_API void sz_levenshtein_engine_free(sz_levenshtein_engine_t *engine,
  */
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace(sz_levenshtein_engine_t const *engine,
                                                                sz_size_t candidates_count, sz_size_t candidates_bytes,
-                                                               sz_size_t *workspace_bytes, sz_stream_t stream);
+                                                               sz_workspace_t *workspace, sz_stream_t stream);
 
 /**
  *  @brief Edit distances from every prepared query to every candidate, by the kernel of the
@@ -126,9 +127,10 @@ STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace(sz_levenshtein_en
  *      @c q * @p distances_stride bytes past @p distances, device-reachable on a device.
  *  @param[in] distances_stride Bytes from one query's row to the next, a multiple of
  *      @c sizeof(sz_size_t) and at least the candidates' bytes.
- *  @param[in] workspace Scratch of at least the bytes @ref sz_levenshtein_distances_workspace
- *      reports for these candidates, aligned to @c sizeof(sz_size_t), host memory on the CPU and
- *      device-reachable on a device, untouched by anything else until the round is done.
+ *  @param[in] workspace Scratch of at least the @c smallest_bytes
+ *      @ref sz_levenshtein_distances_workspace reports for these candidates, aligned to
+ *      @c sizeof(sz_size_t), host memory on the CPU and device-reachable on a device, untouched by
+ *      anything else until the round is done.
  *  @param[in] workspace_bytes Bytes of @p workspace.
  *  @param[in] stream Null on the CPU. On a GPU, the stream to queue on, which also names the device
  *      the round runs on; null for the default.
@@ -176,7 +178,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_serial(sz_levenshtein_eng
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace_serial(sz_levenshtein_engine_t const *engine,
                                                                       sz_size_t candidates_count,
                                                                       sz_size_t candidates_bytes,
-                                                                      sz_size_t *workspace_bytes, sz_stream_t stream);
+                                                                      sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_levenshtein_distances */
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_serial(sz_levenshtein_engine_t const *engine,
                                                             sz_strings_view_t const *candidates,
@@ -195,7 +197,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_haswell(sz_levenshtein_en
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace_haswell(sz_levenshtein_engine_t const *engine,
                                                                        sz_size_t candidates_count,
                                                                        sz_size_t candidates_bytes,
-                                                                       sz_size_t *workspace_bytes, sz_stream_t stream);
+                                                                       sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_levenshtein_distances */
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_haswell(sz_levenshtein_engine_t const *engine,
                                                              sz_strings_view_t const *candidates,
@@ -215,7 +217,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_skylake(sz_levenshtein_en
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace_skylake(sz_levenshtein_engine_t const *engine,
                                                                        sz_size_t candidates_count,
                                                                        sz_size_t candidates_bytes,
-                                                                       sz_size_t *workspace_bytes, sz_stream_t stream);
+                                                                       sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_levenshtein_distances */
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_skylake(sz_levenshtein_engine_t const *engine,
                                                              sz_strings_view_t const *candidates,
@@ -235,7 +237,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_icelake(sz_levenshtein_en
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace_icelake(sz_levenshtein_engine_t const *engine,
                                                                        sz_size_t candidates_count,
                                                                        sz_size_t candidates_bytes,
-                                                                       sz_size_t *workspace_bytes, sz_stream_t stream);
+                                                                       sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_levenshtein_distances */
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_icelake(sz_levenshtein_engine_t const *engine,
                                                              sz_strings_view_t const *candidates,
@@ -255,7 +257,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_neon(sz_levenshtein_engin
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace_neon(sz_levenshtein_engine_t const *engine,
                                                                     sz_size_t candidates_count,
                                                                     sz_size_t candidates_bytes,
-                                                                    sz_size_t *workspace_bytes, sz_stream_t stream);
+                                                                    sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_levenshtein_distances */
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_neon(sz_levenshtein_engine_t const *engine,
                                                           sz_strings_view_t const *candidates,
@@ -275,7 +277,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_rvv(sz_levenshtein_engine
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace_rvv(sz_levenshtein_engine_t const *engine,
                                                                    sz_size_t candidates_count,
                                                                    sz_size_t candidates_bytes,
-                                                                   sz_size_t *workspace_bytes, sz_stream_t stream);
+                                                                   sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_levenshtein_distances */
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_rvv(sz_levenshtein_engine_t const *engine,
                                                          sz_strings_view_t const *candidates,
@@ -295,7 +297,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_powervsx(sz_levenshtein_e
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace_powervsx(sz_levenshtein_engine_t const *engine,
                                                                         sz_size_t candidates_count,
                                                                         sz_size_t candidates_bytes,
-                                                                        sz_size_t *workspace_bytes, sz_stream_t stream);
+                                                                        sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_levenshtein_distances */
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_powervsx(sz_levenshtein_engine_t const *engine,
                                                               sz_strings_view_t const *candidates,
@@ -315,7 +317,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_cuda(sz_levenshtein_engin
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace_cuda(sz_levenshtein_engine_t const *engine,
                                                                     sz_size_t candidates_count,
                                                                     sz_size_t candidates_bytes,
-                                                                    sz_size_t *workspace_bytes, sz_stream_t stream);
+                                                                    sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_levenshtein_distances */
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_cuda(sz_levenshtein_engine_t const *engine,
                                                           sz_strings_view_t const *candidates,
@@ -335,7 +337,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_ampere(sz_levenshtein_eng
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace_ampere(sz_levenshtein_engine_t const *engine,
                                                                       sz_size_t candidates_count,
                                                                       sz_size_t candidates_bytes,
-                                                                      sz_size_t *workspace_bytes, sz_stream_t stream);
+                                                                      sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_levenshtein_distances */
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_ampere(sz_levenshtein_engine_t const *engine,
                                                             sz_strings_view_t const *candidates,
@@ -355,8 +357,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_blackwell(sz_levenshtein_
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace_blackwell(sz_levenshtein_engine_t const *engine,
                                                                          sz_size_t candidates_count,
                                                                          sz_size_t candidates_bytes,
-                                                                         sz_size_t *workspace_bytes,
-                                                                         sz_stream_t stream);
+                                                                         sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_levenshtein_distances */
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_blackwell(sz_levenshtein_engine_t const *engine,
                                                                sz_strings_view_t const *candidates,
@@ -376,7 +377,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_rocm(sz_levenshtein_engin
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace_rocm(sz_levenshtein_engine_t const *engine,
                                                                     sz_size_t candidates_count,
                                                                     sz_size_t candidates_bytes,
-                                                                    sz_size_t *workspace_bytes, sz_stream_t stream);
+                                                                    sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_levenshtein_distances */
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_rocm(sz_levenshtein_engine_t const *engine,
                                                           sz_strings_view_t const *candidates,
@@ -396,7 +397,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_cdna3(sz_levenshtein_engi
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace_cdna3(sz_levenshtein_engine_t const *engine,
                                                                      sz_size_t candidates_count,
                                                                      sz_size_t candidates_bytes,
-                                                                     sz_size_t *workspace_bytes, sz_stream_t stream);
+                                                                     sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_levenshtein_distances */
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_cdna3(sz_levenshtein_engine_t const *engine,
                                                            sz_strings_view_t const *candidates,
@@ -416,7 +417,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_cdna4(sz_levenshtein_engi
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace_cdna4(sz_levenshtein_engine_t const *engine,
                                                                      sz_size_t candidates_count,
                                                                      sz_size_t candidates_bytes,
-                                                                     sz_size_t *workspace_bytes, sz_stream_t stream);
+                                                                     sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_levenshtein_distances */
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_cdna4(sz_levenshtein_engine_t const *engine,
                                                            sz_strings_view_t const *candidates,
@@ -436,7 +437,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_cdna5(sz_levenshtein_engi
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace_cdna5(sz_levenshtein_engine_t const *engine,
                                                                      sz_size_t candidates_count,
                                                                      sz_size_t candidates_bytes,
-                                                                     sz_size_t *workspace_bytes, sz_stream_t stream);
+                                                                     sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_levenshtein_distances */
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_cdna5(sz_levenshtein_engine_t const *engine,
                                                            sz_strings_view_t const *candidates,
@@ -456,7 +457,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_metal(sz_levenshtein_engi
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace_metal(sz_levenshtein_engine_t const *engine,
                                                                      sz_size_t candidates_count,
                                                                      sz_size_t candidates_bytes,
-                                                                     sz_size_t *workspace_bytes, sz_stream_t stream);
+                                                                     sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_levenshtein_distances */
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_metal(sz_levenshtein_engine_t const *engine,
                                                            sz_strings_view_t const *candidates,
@@ -513,7 +514,7 @@ STRINGZILLA_API void sz_levenshtein_engine_free(sz_levenshtein_engine_t *engine,
 
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace(sz_levenshtein_engine_t const *engine,
                                                                sz_size_t candidates_count, sz_size_t candidates_bytes,
-                                                               sz_size_t *workspace_bytes, sz_stream_t stream) {
+                                                               sz_workspace_t *workspace, sz_stream_t stream) {
     sz_unused_(engine), sz_unused_(candidates_count), sz_unused_(candidates_bytes), sz_unused_(workspace_bytes),
         sz_unused_(stream);
     return sz_missing_library_k;

@@ -676,8 +676,7 @@ STRINGZILLA_CONSTEXPR sz_size_t sz_levenshtein_engine_round_bytes_(sz_size_t ver
  *  of its own, and on a rune engine the candidates decoded. */
 STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_workspace_(sz_levenshtein_engine_t const *engine,
                                                                 sz_size_t verticals_bytes, sz_size_t candidates_count,
-                                                                sz_size_t candidates_bytes,
-                                                                sz_size_t *workspace_bytes) {
+                                                                sz_size_t candidates_bytes, sz_workspace_t *workspace) {
     if (candidates_count > STRINGZILLA_SIZE_MAX / sizeof(sz_u64_t) / 3 - 1) return sz_unexpected_dimensions_k;
     sz_size_t bytes = sz_levenshtein_align64_(verticals_bytes);
     if (3 * candidates_count * sizeof(sz_size_t) > STRINGZILLA_SIZE_MAX - bytes) return sz_unexpected_dimensions_k;
@@ -690,7 +689,7 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_workspace_(sz_levenshtein_e
         if (candidates_bytes * sizeof(sz_rune_t) > STRINGZILLA_SIZE_MAX - bytes) return sz_unexpected_dimensions_k;
         bytes += candidates_bytes * sizeof(sz_rune_t);
     }
-    *workspace_bytes = bytes;
+    workspace->fastest_bytes = bytes, workspace->smallest_bytes = bytes, workspace->bytes_per_slot = 0;
     return sz_success_k;
 }
 
@@ -1361,11 +1360,11 @@ STRINGZILLA_INLINE sz_size_t sz_levenshtein_verticals_bytes_serial_(sz_levenshte
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace_serial(sz_levenshtein_engine_t const *engine,
                                                                       sz_size_t candidates_count,
                                                                       sz_size_t candidates_bytes,
-                                                                      sz_size_t *workspace_bytes, sz_stream_t stream) {
+                                                                      sz_workspace_t *workspace, sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
     return sz_levenshtein_engine_workspace_(engine, sz_levenshtein_verticals_bytes_serial_(engine), candidates_count,
-                                            candidates_bytes, workspace_bytes);
+                                            candidates_bytes, workspace);
 }
 
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_serial(sz_levenshtein_engine_t const *engine,

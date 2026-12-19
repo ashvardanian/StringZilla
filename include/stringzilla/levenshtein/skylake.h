@@ -614,11 +614,11 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_skylake(sz_levenshtein_en
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace_skylake(sz_levenshtein_engine_t const *engine,
                                                                        sz_size_t candidates_count,
                                                                        sz_size_t candidates_bytes,
-                                                                       sz_size_t *workspace_bytes, sz_stream_t stream) {
+                                                                       sz_workspace_t *workspace, sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_skylake_k) return sz_device_code_mismatch_k;
     return sz_levenshtein_engine_workspace_(engine, sz_levenshtein_verticals_bytes_skylake_(engine), candidates_count,
-                                            candidates_bytes, workspace_bytes);
+                                            candidates_bytes, workspace);
 }
 
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_skylake(sz_levenshtein_engine_t const *engine,

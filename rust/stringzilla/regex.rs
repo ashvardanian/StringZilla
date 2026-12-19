@@ -25,7 +25,7 @@ unsafe extern "C" {
         engine: *const RegexEngine,
         haystacks_count: sz_size_t,
         haystacks_bytes: sz_size_t,
-        workspace_bytes: *mut sz_size_t,
+        workspace: *mut Workspace,
         stream: sz_stream_t,
     ) -> sz_status_t;
     fn sz_regex_contains(
@@ -94,7 +94,7 @@ unsafe extern "C" {
 /// The fields mirror `sz_regex_engine_t` one for one and only `patterns_count` is read from Rust,
 /// so the layout is load-bearing and the engine travels to C by pointer. No verb writes the engine,
 /// so any number of threads or streams may run calls at once, each in its own workspace of
-/// [`RegexEngine::workspace_bytes`].
+/// [`RegexEngine::workspace`].
 ///
 /// # Examples
 ///
@@ -105,7 +105,7 @@ unsafe extern "C" {
 /// let engine = RegexEngine::new(&["[0-9]+", "[a-z]+"], CaseSensitivity::Cased, 0, &cpu).unwrap();
 ///
 /// let documents = StringsView::from_slices(&["abc 123 de", "!"]);
-/// let mut workspace = vec![0u8; engine.workspace_bytes(2, 11, &cpu).unwrap()];
+/// let mut workspace = vec![0u8; engine.workspace(2, 11, &cpu).unwrap().fastest_bytes];
 /// let (mut matches, mut offsets, mut overflow) = ([Match::default(); 4], [0usize; 3], 0usize);
 /// cpu.scope(|scope| engine.find(scope, documents, &mut matches, &mut offsets, &mut overflow, &mut workspace)).unwrap();
 /// assert_eq!(offsets, [0, 3, 3]);
@@ -173,8 +173,8 @@ impl RegexEngine {
     ///
     /// `matches_budget` is read by a device kernel alone: the candidate starts one segment of a
     /// device call may mark before every later kernel retires, zero asking for a default, so a
-    /// host engine takes zero. [`RegexEngine::workspace_bytes`] sizes the workspace by it, and
-    /// starts past it surface as a nonzero `overflow`.
+    /// host engine takes zero. [`RegexEngine::workspace`] sizes the workspace by it, and starts
+    /// past it surface as a nonzero `overflow`.
     pub fn new<Pattern>(
         patterns: &[Pattern],
         case_sensitivity: CaseSensitivity,
@@ -210,34 +210,35 @@ impl RegexEngine {
         self.patterns_count as usize
     }
 
-    /// Bytes of the workspace every verb below takes for up to `haystacks_count` haystacks of
+    /// The workspace every verb below takes for up to `haystacks_count` haystacks of
     /// `haystacks_bytes` bytes together, from those sizes alone, on the device of `stream`, which
     /// is never joined. One size serves every verb, so one workspace runs any sequence of calls.
-    pub fn workspace_bytes(
+    pub fn workspace(
         &self,
         haystacks_count: usize,
         haystacks_bytes: usize,
         stream: &Stream,
-    ) -> Result<usize, Status> {
-        let mut bytes = 0;
-        unsafe { sz_regex_workspace(self, haystacks_count, haystacks_bytes, &mut bytes, stream.as_raw()) }.check()?;
-        Ok(bytes)
+    ) -> Result<Workspace, Status> {
+        let mut workspace = Workspace::default();
+        unsafe { sz_regex_workspace(self, haystacks_count, haystacks_bytes, &mut workspace, stream.as_raw()) }
+            .check()?;
+        Ok(workspace)
     }
 
     /// Queues on the stream of `scope` one bit per haystack, eight to a byte and lowest first, set
     /// when that haystack holds a match, stopping each walk at its first match.
     ///
-    /// `contained` holds `haystacks.len().div_ceil(8)` bytes, refused with
+    /// `contained` holds at least `haystacks.len().div_ceil(8)` bytes, refused with
     /// [`Status::UnexpectedDimensions`] otherwise. A stream of another group than the engine's is
     /// refused with [`Status::DeviceCodeMismatch`], here and by every verb below.
     ///
-    /// `workspace` holds at least [`RegexEngine::workspace_bytes`] for these haystacks, in memory
-    /// the engine's device reaches, like a `Vec` in a [`UnifiedAllocator`], and a shorter one is
-    /// refused with [`Status::UnexpectedDimensions`] before anything is queued, here and by every
-    /// verb below. Once the scope joins, `overflow` is zero when the call ran whole; a device call
-    /// whose corpus passes the workspace or whose segment marks more starts than the engine's
-    /// `matches_budget` writes how many, leaving the outputs undefined. On a device it is memory
-    /// the device reaches, like `workspace`.
+    /// `workspace` holds at least the `smallest_bytes` of [`RegexEngine::workspace`] for these
+    /// haystacks, in memory the engine's device reaches, like a `Vec` in a [`UnifiedAllocator`],
+    /// and a shorter one is refused with [`Status::UnexpectedDimensions`] before anything is
+    /// queued, here and by every verb below. Once the scope joins, `overflow` is zero when the call
+    /// ran whole; a device call whose corpus passes the workspace or whose segment marks more
+    /// starts than the engine's `matches_budget` writes how many, leaving the outputs undefined.
+    /// On a device it is memory the device reaches, like `workspace`.
     pub fn contains<'scope>(
         &'scope self,
         scope: &'scope Scope<'scope, '_>,
@@ -247,7 +248,7 @@ impl RegexEngine {
         workspace: &'scope mut [u8],
     ) -> Result<(), Status> {
         let stream = scope.stream_for(self.capability)?;
-        if contained.len() != haystacks.len().div_ceil(8) {
+        if contained.len() < haystacks.len().div_ceil(8) {
             return Err(Status::UnexpectedDimensions);
         }
         let (scratch, scratch_bytes) = (workspace.as_mut_ptr().cast(), workspace.len());
@@ -393,7 +394,7 @@ impl RegexEngine {
     /// let engine = RegexEngine::new(&["(\\d+)-(\\d+)"], CaseSensitivity::Cased, 0, &cpu).unwrap();
     ///
     /// let documents = StringsView::from_slices(&["a 12-34", "none"]);
-    /// let mut workspace = vec![0u8; engine.workspace_bytes(2, 11, &cpu).unwrap()];
+    /// let mut workspace = vec![0u8; engine.workspace(2, 11, &cpu).unwrap().fastest_bytes];
     /// let (mut groups, mut offsets, mut overflow) = ([Match::default(); 3], [0usize; 3], 0usize);
     /// cpu.scope(|scope| engine.extract(scope, documents, 0, &mut groups, &mut offsets, &mut overflow, &mut workspace))
     ///     .unwrap();

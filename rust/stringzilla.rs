@@ -99,6 +99,14 @@ unsafe extern "C" {
         allocator: *mut sz_allocator_t,
         capabilities: sz_capability_t,
     ) -> sz_status_t;
+    pub(crate) fn sz_allocator_init_device_best(
+        allocator: *mut sz_allocator_t,
+        capabilities: sz_capability_t,
+    ) -> sz_status_t;
+    pub(crate) fn sz_allocator_init_pinned_best(
+        allocator: *mut sz_allocator_t,
+        capabilities: sz_capability_t,
+    ) -> sz_status_t;
     pub(crate) fn sz_stream_synchronize_best(capabilities: sz_capability_t, stream: sz_stream_t) -> sz_status_t;
 
     pub(crate) fn sz_fill_random_best(
@@ -649,7 +657,7 @@ unsafe extern "C" {
         engine: *const LevenshteinEngine,
         candidates_count: sz_size_t,
         candidates_bytes: sz_size_t,
-        workspace_bytes: *mut sz_size_t,
+        workspace: *mut Workspace,
         stream: sz_stream_t,
     ) -> sz_status_t;
     pub(crate) fn sz_levenshtein_distances(
@@ -676,21 +684,40 @@ unsafe extern "C" {
         stream: sz_stream_t,
     ) -> sz_status_t;
     pub(crate) fn sz_ngrams_engine_free(engine: *mut NgramsEngine, stream: sz_stream_t);
+    pub(crate) fn sz_ngrams_overlaps_workspace(
+        engine: *const NgramsEngine,
+        candidates_count: sz_size_t,
+        candidates_bytes: sz_size_t,
+        workspace: *mut Workspace,
+        stream: sz_stream_t,
+    ) -> sz_status_t;
     pub(crate) fn sz_ngrams_overlaps(
-        engine: *mut NgramsEngine,
+        engine: *const NgramsEngine,
         candidates: *const sz_strings_view_t,
         radius: f32,
         shares: *mut f32,
         shares_query_stride: sz_size_t,
         shares_candidate_stride: sz_size_t,
+        workspace: *mut c_void,
+        workspace_bytes: sz_size_t,
+        stream: sz_stream_t,
+    ) -> sz_status_t;
+    pub(crate) fn sz_ngrams_sketches_workspace(
+        engine: *const NgramsEngine,
+        texts_count: sz_size_t,
+        texts_bytes: sz_size_t,
+        slots: sz_size_t,
+        workspace: *mut Workspace,
         stream: sz_stream_t,
     ) -> sz_status_t;
     pub(crate) fn sz_ngrams_sketches(
-        engine: *mut NgramsEngine,
+        engine: *const NgramsEngine,
         texts: *const sz_strings_view_t,
         slots: sz_size_t,
         sketches: *mut u8,
         sketches_stride: sz_size_t,
+        workspace: *mut c_void,
+        workspace_bytes: sz_size_t,
         stream: sz_stream_t,
     ) -> sz_status_t;
 
@@ -711,7 +738,7 @@ unsafe extern "C" {
         engine: *const SubstringsEngine,
         haystacks_count: sz_size_t,
         haystacks_bytes: sz_size_t,
-        workspace_bytes: *mut sz_size_t,
+        workspace: *mut Workspace,
         stream: sz_stream_t,
     ) -> sz_status_t;
     pub(crate) fn sz_substrings_contains(

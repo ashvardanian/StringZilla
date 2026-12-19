@@ -206,9 +206,9 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_engine_init_scoped_cuda_(
 
 /** Enqueues one round of the tier's @p kernel on the device the caller already made current,
  *  which is every step of @ref sz_ngrams_overlaps_scoped_cuda_ but the device scope. */
-STRINGZILLA_INLINE sz_status_t sz_ngrams_overlaps_cuda_(sz_ngrams_engine_t *engine, sz_strings_view_t const *candidates,
-                                                        sz_f32_t radius, sz_f32_t *shares,
-                                                        sz_size_t shares_query_stride,
+STRINGZILLA_INLINE sz_status_t sz_ngrams_overlaps_cuda_(sz_ngrams_engine_t const *engine,
+                                                        sz_strings_view_t const *candidates, sz_f32_t radius,
+                                                        sz_f32_t *shares, sz_size_t shares_query_stride,
                                                         sz_size_t shares_candidate_stride, void const *kernel,
                                                         sz_stream_t stream) {
     sz_size_t query_stride_entries, candidate_stride_entries;
@@ -237,7 +237,6 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_overlaps_cuda_(sz_ngrams_engine_t *engi
     launched_engine.allocator.free = STRINGZILLA_NULL;
     launched_engine.allocator.handle = STRINGZILLA_NULL;
     launched_engine.memory = STRINGZILLA_NULL, launched_engine.memory_bytes = 0;
-    launched_engine.scratch = STRINGZILLA_NULL, launched_engine.scratch_bytes = 0;
 
     sz_strings_view_t launched_candidates = *candidates;
     dim3 grid, block;
@@ -262,7 +261,7 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_overlaps_cuda_(sz_ngrams_engine_t *engi
  *      when the launch itself is refused.
  *  @note Enqueues on @p stream and returns; the caller joins it before reading @p shares .
  */
-STRINGZILLA_INLINE sz_status_t sz_ngrams_overlaps_scoped_cuda_(sz_ngrams_engine_t *engine,
+STRINGZILLA_INLINE sz_status_t sz_ngrams_overlaps_scoped_cuda_(sz_ngrams_engine_t const *engine,
                                                                sz_strings_view_t const *candidates, sz_f32_t radius,
                                                                sz_f32_t *shares, sz_size_t shares_query_stride,
                                                                sz_size_t shares_candidate_stride, void const *kernel,
@@ -278,8 +277,9 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_overlaps_scoped_cuda_(sz_ngrams_engine_
 
 /** Enqueues one sketching round of the tier's @p kernel on the device the caller already made
  *  current, which is every step of @ref sz_ngrams_sketches_scoped_cuda_ but the device scope. */
-STRINGZILLA_INLINE sz_status_t sz_ngrams_sketches_cuda_(sz_ngrams_engine_t *engine, sz_strings_view_t const *texts,
-                                                        sz_size_t slots, sz_u8_t *sketches, sz_size_t sketches_stride,
+STRINGZILLA_INLINE sz_status_t sz_ngrams_sketches_cuda_(sz_ngrams_engine_t const *engine,
+                                                        sz_strings_view_t const *texts, sz_size_t slots,
+                                                        sz_u8_t *sketches, sz_size_t sketches_stride,
                                                         void const *kernel, sz_stream_t stream) {
     sz_status_t const dimensions = sz_ngrams_sketch_dimensions_(engine->widths, engine->widths_count, slots);
     if (dimensions != sz_success_k) return dimensions;
@@ -319,7 +319,7 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_sketches_cuda_(sz_ngrams_engine_t *engi
  *      @c sz_device_code_mismatch_k when the launch itself is refused.
  *  @note Enqueues on @p stream and returns; the caller joins it before reading @p sketches .
  */
-STRINGZILLA_INLINE sz_status_t sz_ngrams_sketches_scoped_cuda_(sz_ngrams_engine_t *engine,
+STRINGZILLA_INLINE sz_status_t sz_ngrams_sketches_scoped_cuda_(sz_ngrams_engine_t const *engine,
                                                                sz_strings_view_t const *texts, sz_size_t slots,
                                                                sz_u8_t *sketches, sz_size_t sketches_stride,
                                                                void const *kernel, sz_stream_t stream) {
@@ -370,18 +370,40 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_cuda(sz_ngrams_engine_t *engin
                                               stream);
 }
 
-STRINGZILLA_API sz_status_t sz_ngrams_overlaps_cuda(sz_ngrams_engine_t *engine, sz_strings_view_t const *candidates,
-                                                    sz_f32_t radius, sz_f32_t *shares, sz_size_t shares_query_stride,
-                                                    sz_size_t shares_candidate_stride, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace_cuda(sz_ngrams_engine_t const *engine,
+                                                              sz_size_t candidates_count, sz_size_t candidates_bytes,
+                                                              sz_workspace_t *workspace, sz_stream_t stream) {
+    sz_unused_(candidates_count), sz_unused_(candidates_bytes), sz_unused_(stream);
+    if (engine->capability != sz_cap_cuda_k) return sz_device_code_mismatch_k;
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    return sz_success_k;
+}
+
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_workspace_cuda(sz_ngrams_engine_t const *engine, sz_size_t texts_count,
+                                                              sz_size_t texts_bytes, sz_size_t slots,
+                                                              sz_workspace_t *workspace, sz_stream_t stream) {
+    sz_unused_(texts_count), sz_unused_(texts_bytes), sz_unused_(slots), sz_unused_(stream);
+    if (engine->capability != sz_cap_cuda_k) return sz_device_code_mismatch_k;
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    return sz_success_k;
+}
+
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_cuda(sz_ngrams_engine_t const *engine,
+                                                    sz_strings_view_t const *candidates, sz_f32_t radius,
+                                                    sz_f32_t *shares, sz_size_t shares_query_stride,
+                                                    sz_size_t shares_candidate_stride, void *workspace,
+                                                    sz_size_t workspace_bytes, sz_stream_t stream) {
+    sz_unused_(workspace), sz_unused_(workspace_bytes);
     if (engine->capability != sz_cap_cuda_k) return sz_device_code_mismatch_k;
     return sz_ngrams_overlaps_scoped_cuda_(engine, candidates, radius, shares, shares_query_stride,
                                            shares_candidate_stride, (void const *)sz_ngrams_overlaps_cuda_kernel_,
                                            stream);
 }
 
-STRINGZILLA_API sz_status_t sz_ngrams_sketches_cuda(sz_ngrams_engine_t *engine, sz_strings_view_t const *texts,
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_cuda(sz_ngrams_engine_t const *engine, sz_strings_view_t const *texts,
                                                     sz_size_t slots, sz_u8_t *sketches, sz_size_t sketches_stride,
-                                                    sz_stream_t stream) {
+                                                    void *workspace, sz_size_t workspace_bytes, sz_stream_t stream) {
+    sz_unused_(workspace), sz_unused_(workspace_bytes);
     if (engine->capability != sz_cap_cuda_k) return sz_device_code_mismatch_k;
     return sz_ngrams_sketches_scoped_cuda_(engine, texts, slots, sketches, sketches_stride,
                                            (void const *)sz_ngrams_sketches_cuda_kernel_, stream);

@@ -206,6 +206,10 @@ def test_cpu_copies_of_buffers_are_writable_bytes():
         sz.copy(b"kitten")
     with pytest.raises(TypeError):
         sz.copy("kitten", capabilities)
+    with pytest.raises(TypeError, match="at most 2 positional"):
+        sz.copy(b"kitten", capabilities, None)
+    with pytest.raises(TypeError, match="at most 1 positional"):
+        sz.Strings(texts).copy(capabilities, None)
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")
@@ -239,6 +243,15 @@ def test_levenshtein_bound_clips_distances_past_it():
         distances_for(bound="1")
     with pytest.raises(OverflowError):
         distances_for(bound=-1)
+    hints = {"symbol_counts": memoryview(bytearray(32)).cast("Q"), "order": memoryview(bytearray(32)).cast("Q")}
+    for index, (count, rank) in enumerate(zip((6, 6, 7, 7), (3, 1, 0, 2))):
+        hints["symbol_counts"][index], hints["order"][index] = count, rank
+    assert distances_for(**hints) == exact
+    hints["order"][0] = 4
+    with pytest.raises(ValueError, match="order holds index 4"):
+        distances_for(**hints)
+    with pytest.raises(ValueError, match="symbol_counts holds 1 entries"):
+        distances_for(symbol_counts=memoryview(bytearray(8)).cast("Q"))
 
 
 def test_ngrams_radius_zeroes_pairs_past_it():
@@ -268,16 +281,27 @@ def test_ngrams_radius_zeroes_pairs_past_it():
     with pytest.raises(ValueError, match="radius must be a share"):
         overlaps_for(radius=-0.5)
 
+    # A workspace of exactly the reported bytes scores alike, a byte less is refused, and the engine
+    # is never rebuilt under the calls that share it.
+    needed = engine.overlaps_workspace(len(candidates), 24).smallest_bytes
+    assert overlaps_for(workspace=bytearray(needed)) == exact
+    with pytest.raises(ValueError, match="workspace needs at least"):
+        overlaps_for(workspace=bytearray(needed - 1))
+    with pytest.raises(RuntimeError, match="already initialized"):
+        engine.__init__(sz.Strings(["abc"]), [3])
+    assert overlaps_for() == exact
+
 
 def test_ngrams_sketches_agree_on_shared_ngrams():
     """Equal texts sketch alike, a near text agrees at more slots than a far one, a short one is 0x4A, the output's
     width sets the slots, and an engine of no queries sketches as one of many does."""
     texts = sz.Strings(["Hello, world", "Hello, world", "Hello, word", "Привет, мир", "Hi"])
 
-    def sketches_for(widths=(5, 8), queries=(), slots=512, **kwargs):
+    def sketches_for(widths=(5, 8), queries=(), slots=512, sized=False, **kwargs):
         engine = sz.NgramsEngine(sz.Strings(list(queries)), widths, **kwargs)
         sketches = memoryview(bytearray(len(texts) * slots)).cast("B", (len(texts), slots))
-        engine.sketches(texts, sketches)
+        workspace = bytearray(engine.sketches_workspace(len(texts), 0, slots).smallest_bytes) if sized else None
+        engine.sketches(texts, sketches, workspace=workspace)
         return sketches.tolist()
 
     def agreements(first, second):
@@ -291,6 +315,7 @@ def test_ngrams_sketches_agree_on_shared_ngrams():
             assert rows[4] == [0x4A] * slots
     assert sketches_for(capabilities=sz.Capability.SERIAL) == sketches_for()
     assert sketches_for(queries=["kitten", "sitting"]) == sketches_for()
+    assert sketches_for(sized=True) == sketches_for()
     with pytest.raises(ValueError, match="disagree on shape"):
         sketches_for(widths=[3, 0])
     with pytest.raises(TypeError):
@@ -308,7 +333,8 @@ def test_ngrams_sketches_agree_on_shared_ngrams():
 
 
 def test_engine_calls_from_many_threads_agree():
-    """Threads scoring through one shared engine and through engines of their own all get the one-thread answer."""
+    """Threads scoring through one shared engine and through engines of their own all get the one-thread answer,
+    and an engine refuses to be rebuilt under them."""
     queries = sz.Strings(["kitten", "saturday", "sunday"])
     candidates = sz.Strings(["sitting", "sunday", "monday", "", "kitten"] * 64)
 
@@ -323,11 +349,14 @@ def test_engine_calls_from_many_threads_agree():
     engines = [shared] * 4 + [sz.LevenshteinEngine(queries) for _ in range(4)]
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(engines)) as pool:
         assert all(result == expected for result in pool.map(score, engines))
+    for engine in (shared, sz.RegexEngine(sz.Strings(["kit"])), sz.SubstringsEngine(sz.Strings(["kit"]))):
+        with pytest.raises(RuntimeError, match="already initialized"):
+            engine.__init__(queries)
 
 
 @pytest.mark.thread_unsafe  # Times one call against a spinning thread, which other test threads would slow down.
 def test_engine_verbs_release_the_gil(rng):
-    """Another Python thread keeps running through a long engine call, which only holds the engine's own lock."""
+    """Another Python thread keeps running through a long engine call, which holds no lock."""
     queries = sz.Strings([get_random_string(rng, 60, alphabet="acgt") for _ in range(scaled_iterations(64))])
     candidates = sz.Strings([get_random_string(rng, 60, alphabet="acgt") for _ in range(scaled_iterations(8192))])
     engine = sz.LevenshteinEngine(queries)
@@ -398,9 +427,48 @@ def test_gpu_engine_reads_gpu_tapes(cudart: ctypes.CDLL):
 
 def regex_scratch(engine: sz.RegexEngine, texts: list, gpu) -> dict:
     """The `workspace=` and `overflow=` a GPU regex call over `texts` takes, as `sz.copy` buffers."""
-    workspace_bytes = engine.workspace_bytes(len(texts), sum(len(text) for text in texts))
+    needed = engine.workspace(len(texts), sum(len(text) for text in texts))
+    assert needed.smallest_bytes <= needed.fastest_bytes
     overflow = memoryview(sz.copy(bytearray(8), gpu)).cast("Q")
-    return {"workspace": sz.copy(bytearray(workspace_bytes), gpu), "overflow": overflow}
+    return {"workspace": sz.copy(bytearray(needed.smallest_bytes), gpu), "overflow": overflow}
+
+
+def subdocuments_scratch(engine: sz.SubdocumentsEngine, documents: list, gpu) -> dict:
+    """The `workspace=`, `malformed=` and `overflow=` a GPU subdocuments call over `documents` takes."""
+    needed = engine.workspace(len(documents), sum(len(document) for document in documents))
+    assert needed.smallest_bytes <= needed.fastest_bytes
+    malformed, overflow = (
+        memoryview(sz.copy(bytearray(8), gpu)).cast("Q"),
+        memoryview(sz.copy(bytearray(8), gpu)).cast("Q"),
+    )
+    return {"workspace": sz.copy(bytearray(needed.fastest_bytes), gpu), "malformed": malformed, "overflow": overflow}
+
+
+def test_subdocuments_workspace_and_malformed_word():
+    """A CPU call runs in a workspace of exactly the fastest bytes and names no malformed document by the count,
+    the smallest skips a document nesting deeper than it seats and counts it, a byte less is refused, a malformed
+    document raises, and the engine is never rebuilt under its calls."""
+    documents = ['{"name": "a"}', '{"b": {"name": "c"}}']
+    engine = sz.SubdocumentsEngine(sz.Strings(["$..name"]))
+    counts = memoryview(bytearray(16)).cast("Q")
+    malformed, overflow = memoryview(bytearray(8)).cast("Q"), memoryview(bytearray(8)).cast("Q")
+    needed = engine.workspace(len(documents), sum(len(document) for document in documents))
+    engine.counts(
+        sz.Strings(documents), counts, workspace=bytearray(needed.fastest_bytes), malformed=malformed, overflow=overflow
+    )
+    assert counts.tolist() == [1, 1] and malformed[0] == 2 and overflow[0] == 0
+    deep = ["[" * 40 + '{"name": "a"}' + "]" * 40, documents[0]]
+    smallest = engine.workspace(len(deep), sum(len(document) for document in deep)).smallest_bytes
+    engine.counts(sz.Strings(deep), counts, workspace=bytearray(smallest), malformed=malformed, overflow=overflow)
+    assert counts[1] == 1 and overflow[0] == 1
+    with pytest.raises(RuntimeError, match="past its workspace"):
+        engine.counts(sz.Strings(deep), counts, workspace=bytearray(smallest))
+    with pytest.raises(ValueError, match="workspace needs at least"):
+        engine.counts(sz.Strings(documents), counts, workspace=bytearray(8))
+    with pytest.raises(ValueError, match="document 1"):
+        engine.counts(sz.Strings(["{}", "{"]), counts)
+    with pytest.raises(RuntimeError, match="already initialized"):
+        engine.__init__(sz.Strings(["$.a"]))
 
 
 @pytest.mark.parametrize("vendor", enabled_gpus)
@@ -417,15 +485,19 @@ def test_gpu_engines_mark_and_rewrite_on_a_stream(vendor: str):
         expected, marked = bytearray(1), sz.copy(bytearray(1), gpu)
         engine_type(sz.Strings(needles)).contains(sz.Strings(haystacks), expected)
         engine = engine_type(sz.Strings(needles), capabilities=gpu, stream=stream)
-        scratch = regex_scratch(engine, haystacks, gpu) if engine_type is sz.RegexEngine else {}
-        engine.contains(sz.Strings(haystacks).copy(gpu, stream), marked, stream=stream, **scratch)
+        scratch = {sz.RegexEngine: regex_scratch, sz.SubdocumentsEngine: subdocuments_scratch}.get(
+            engine_type, lambda *_: {}
+        )(engine, haystacks, gpu)
+        engine.contains(sz.Strings(haystacks).copy(gpu, stream=stream), marked, stream=stream, **scratch)
         sz.synchronize(gpu, stream)
         assert bytes(marked) == bytes(expected) == bytes([0b101 if haystacks is texts else 0b001])
+        assert "malformed" not in scratch or scratch["malformed"][0] == len(haystacks)
 
     regex = sz.RegexEngine(sz.Strings(["(\\w+)@(\\w+)"]), capabilities=gpu, stream=stream)
     target, offsets = sz.copy(bytearray(32), gpu), memoryview(sz.copy(bytearray(4 * 8), gpu)).cast("Q")
-    haystacks, replacements = sz.Strings(texts).copy(gpu, stream), sz.Strings(["$2/$1"]).copy(gpu, stream)
-    with pytest.raises(TypeError, match="workspace_bytes"):
+    haystacks = sz.Strings(texts).copy(gpu, stream=stream)
+    replacements = sz.Strings(["$2/$1"]).copy(gpu, stream=stream)
+    with pytest.raises(TypeError, match="workspace="):
         regex.replace(haystacks, replacements, target, offsets, stream=stream)
     scratch = regex_scratch(regex, texts, gpu)
     regex.replace(haystacks, replacements, target, offsets, stream=stream, **scratch)

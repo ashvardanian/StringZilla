@@ -583,7 +583,9 @@ Scores, counts, sketches and the `contains` bits, one per haystack and eight to 
 | `SubdocumentsEngine` | JSONPath or XPath queries and a format         | `contains`, `counts` and `find` over JSON or XML        |
 
 Queries, candidates, and haystacks all arrive as `sz.Strings`, and every output buffer is any writable object supporting the buffer protocol — a NumPy array, an `array.array`, or a plain `memoryview`.
-Engine calls release the GIL, and calls into one engine take turns on its lock, so build one engine per thread to score in parallel.
+Engine calls release the GIL.
+No engine is written once built, so any number of threads share one, each bringing its own `workspace=`.
+A call without `workspace=` allocates its scratch on every call, so a hot loop passes one sized once by the engine's workspace method.
 
 ### Edit Distances
 
@@ -666,7 +668,7 @@ Five verbs share the compiled automaton:
 
 A capacity too small is not an error for `find` or `replace`: the leading matches or bytes are written, and the boundaries are filled either way, their last the total after the cover, which is what sizes the next call.
 Passing `None` for `matches` or `target` makes the call a pure size query.
-Every verb takes a keyword-only `workspace=` of at least `engine.workspace_bytes(haystacks_count, haystacks_bytes)`, one size for every verb, and allocates its own when given none.
+Every verb takes a keyword-only `workspace=` of at least `engine.workspace(haystacks_count, haystacks_bytes).smallest_bytes`, one size for every verb, and allocates its own when given none.
 `counts`, `find` and `replace` also take `overflow=`, one pointer-width word receiving the matches a device round found past `matches_budget`, zero when all fit.
 A nonzero overflow leaves the counts and boundaries undefined, so without an `overflow=` word the call raises `RuntimeError` instead, while a host engine has no budget and never overflows.
 
@@ -676,7 +678,7 @@ import stringzilla as sz
 engine = sz.SubstringsEngine(sz.Strings(["he", "she", "his", "hers"]))
 haystacks = sz.Strings(["ushers", "hershey"])
 
-workspace = bytearray(engine.workspace_bytes(len(haystacks), 13))
+workspace = bytearray(engine.workspace(len(haystacks), 13).fastest_bytes)
 counts = memoryview(bytearray(2 * 8)).cast("Q")
 engine.counts(haystacks, counts, workspace=workspace)
 assert counts[0] + counts[1] == 7
@@ -719,7 +721,7 @@ A substrings workspace is sized from those budgets and a round past its budget i
 Every verb then takes its own keyword-only `stream`, so one engine can be scored from several streams.
 `LevenshteinEngine` and `NgramsEngine` keep no round state on the device, so their rounds may run on any number of streams at once.
 `SubstringsEngine` keeps its round state in each call's workspace, so its rounds may too, each with a workspace of its own.
-`RegexEngine` keeps its round state there as well, and on a device every call needs its `workspace=` of `engine.workspace_bytes(haystacks_count, haystacks_bytes)` and an `overflow=` word, as sizing one would read the haystacks on the host.
+`RegexEngine` keeps its round state there as well, and on a device every call needs its `workspace=` of at least `engine.workspace(haystacks_count, haystacks_bytes).smallest_bytes` and an `overflow=` word, as sizing one would read the haystacks on the host.
 
 A device engine reads its inputs in place, so they come from `sz.Strings(texts).copy(gpu)`, and a host `Strings` raises `BufferError`, while a host engine reads a copy made for any capabilities.
 `sz.stream_init_cuda(ordinal)` makes a stream on any device, and `sz.stream_free_cuda(stream)` frees it once synchronized, with `_rocm` and `_metal` twins.
@@ -730,8 +732,8 @@ import stringzilla as sz
 gpu = sz.capabilities_enabled_cuda(0)
 stream = sz.stream_init_cuda(0)
 engine = sz.LevenshteinEngine(sz.Strings(["kitten", "saturday"]), capabilities=gpu, stream=stream)
-candidates = sz.Strings(["sitting", "sunday"]).copy(gpu, stream)
-unified_out = sz.copy(bytearray(2 * 2 * 8), gpu, stream)
+candidates = sz.Strings(["sitting", "sunday"]).copy(gpu, stream=stream)
+unified_out = sz.copy(bytearray(2 * 2 * 8), gpu, stream=stream)
 engine.distances(candidates, memoryview(unified_out).cast("Q", (2, 2)), stream=stream)
 sz.synchronize(gpu, stream)  # before `unified_out` is read or `candidates` dropped
 sz.stream_free_cuda(stream)

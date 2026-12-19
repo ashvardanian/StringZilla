@@ -24,7 +24,7 @@ namespace stringzilla {
  *  @brief A vocabulary of patterns compiled once, then matched over any number of haystack batches.
  *
  *  No verb writes the engine, so any number of threads or streams may run calls at once, each in
- *  its own workspace of @ref workspace_bytes.
+ *  its own workspace of @ref workspace.
  *
  *  @sa sz_regex_engine_init, sz_regex_workspace, sz_regex_contains, sz_regex_counts,
  *      sz_regex_find, sz_regex_replace, sz_regex_extract
@@ -71,11 +71,11 @@ class regex_engine_t {
     /** The C engine, for a caller that runs one kernel of its own choice over it. */
     sz_regex_engine_t const &raw() const noexcept { return raw_; }
 
-    /** Bytes of the workspace every verb takes for up to @p haystacks_count haystacks of
+    /** The workspace every verb takes for up to @p haystacks_count haystacks of
      *  @p haystacks_bytes bytes together, from those sizes alone, never joining @p stream. */
-    expected<std::size_t> workspace_bytes(std::size_t haystacks_count, std::size_t haystacks_bytes,
-                                          sz_stream_t stream = nullptr) const noexcept {
-        expected<std::size_t> sized {0, status_t::success_k};
+    expected<sz_workspace_t> workspace(std::size_t haystacks_count, std::size_t haystacks_bytes,
+                                       sz_stream_t stream = nullptr) const noexcept {
+        expected<sz_workspace_t> sized {{}, status_t::success_k};
         sized.status = static_cast<status_t>(
             sz_regex_workspace(&raw_, haystacks_count, haystacks_bytes, &sized.value, stream));
         return sized;
@@ -107,8 +107,8 @@ class regex_engine_t {
      *  @param[out] counts The per-haystack counts.
      *  @param[in] counts_stride Bytes from one haystack's count to the next.
      *  @param[out] overflow Zero when the call ran whole; else the outputs are undefined.
-     *  @param[in] workspace At least @ref workspace_bytes for these haystacks, reachable by the
-     *      engine's device, which no other call touches until this one is done.
+     *  @param[in] workspace At least the @c smallest_bytes of @ref workspace for these haystacks,
+     *      reachable by the engine's device, which no other call touches until this one is done.
      *  @param[in] stream Null on the CPU, or the stream of the engine's device.
      *
      *  @par Statuses:

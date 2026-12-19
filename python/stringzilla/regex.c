@@ -4,17 +4,15 @@
  *  @date October 13, 2026
  *  @brief Multi-pattern regular expressions over one compiled vocabulary.
  */
-#include "stringzilla.h" // `sz_py_export_strings`, `sz_py_mutex_t`
+#include "stringzilla.h" // `sz_py_export_strings`, `sz_py_workspace_t`
 
-/** A vocabulary compiled once into two automata, streamed over many collections of haystacks. */
+/** A vocabulary compiled once into two automata and never written again, streamed over any number
+ *  of haystack collections from any number of threads, each call in its own workspace. */
 typedef struct {
     PyObject ob_base;
 
-    /** Owned; freed in @c tp_dealloc, rebuilt by a second @c __init__. */
+    /** Owned; freed in @c tp_dealloc; a second @c __init__ is refused. */
     sz_regex_engine_t engine;
-
-    /** Guards the engine against a second @c __init__ rebuilding it under a running call. */
-    sz_py_mutex_t mutex;
 } RegexEngine;
 
 #pragma region Construction
@@ -43,11 +41,15 @@ static int parse_case_sensitivity_(PyObject *sensitivity_obj, sz_case_sensitivit
 
 static void RegexEngine_dealloc(RegexEngine *self) {
     sz_regex_engine_free(&self->engine, STRINGZILLA_NULL);
-    sz_py_mutex_close_(&self->mutex);
     sz_py_free_(self);
 }
 
 static int RegexEngine_init(RegexEngine *self, PyObject *args, PyObject *kwargs) {
+    // Calls hold the engine without a lock, so rebuilding it under them is refused.
+    if (self->engine.memory) {
+        PyErr_SetString(PyExc_RuntimeError, "RegexEngine() is already initialized");
+        return -1;
+    }
     Py_ssize_t const positional_count = args ? PyTuple_Size(args) : 0;
     if (positional_count < 1 || positional_count > 2) {
         PyErr_Format(PyExc_TypeError, "RegexEngine() takes 1 to 2 positional arguments, got %zd", positional_count);
@@ -87,16 +89,12 @@ static int RegexEngine_init(RegexEngine *self, PyObject *args, PyObject *kwargs)
     if (sz_py_export_strings(patterns_object, "patterns", &patterns) != 0) return -1;
     if (parse_case_sensitivity_(case_sensitivity_obj, &case_sensitivity) != 0) return -1;
     if (sz_py_export_engine_placement(capabilities_object, stream_object, &capabilities, &stream) != 0) return -1;
-    if (sz_py_mutex_open_(&self->mutex) != 0) return -1;
 
     sz_size_t malformed_index = 0;
     sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
-    sz_py_mutex_lock_(&self->mutex);
-    sz_regex_engine_free(&self->engine, STRINGZILLA_NULL);
     status = sz_regex_engine_init(&self->engine, &patterns, case_sensitivity, &malformed_index, matches_budget,
                                   capabilities, STRINGZILLA_NULL, stream);
-    sz_py_mutex_unlock_(&self->mutex);
     Py_END_ALLOW_THREADS;
     if (status == sz_invalid_syntax_k) {
         PyErr_Format(PyExc_ValueError, "RegexEngine() refused pattern %zu, which breaks the supported syntax",
@@ -142,8 +140,8 @@ static sz_size_t RegexEngine_haystacks_bytes_(sz_strings_view_t const *haystacks
 typedef struct {
     sz_py_workspace_t scratch;
 
-    /** Bytes the call's workspace takes, before the helper aligns it. */
-    sz_size_t needed;
+    /** The workspace the call takes, before the helper aligns it. */
+    sz_workspace_t needed;
 
     Py_buffer overflow_view;
 
@@ -166,24 +164,22 @@ static int RegexRound_open_(RegexRound *round, RegexEngine *self, PyObject *work
     memset(round, 0, sizeof(*round));
     round->overflow = &round->read;
     if (!has_workspace && capability > sz_cap_cpus_k) {
-        PyErr_SetString(
-            PyExc_TypeError,
-            "a device call needs a `workspace=` of `workspace_bytes(count, bytes)` and an `overflow=` word");
+        PyErr_SetString(PyExc_TypeError,
+                        "a device call needs a `workspace=` of `workspace(count, bytes)` and an `overflow=` word");
         return -1;
     }
     if (!has_overflow && capability > sz_cap_cpus_k) {
         PyErr_SetString(PyExc_TypeError, "a device call given a `workspace` needs an `overflow` word as well");
         return -1;
     }
-    sz_py_mutex_lock_(&self->mutex);
     status = sz_regex_workspace(&self->engine, haystacks->count,
                                 has_workspace ? 0 : RegexEngine_haystacks_bytes_(haystacks), &round->needed, stream);
-    sz_py_mutex_unlock_(&self->mutex);
     if (status != sz_success_k) {
         sz_py_raise_status(status, "workspace");
         return -1;
     }
-    if (!sz_py_workspace_open(&round->scratch, workspace_object, sz_py_workspace_span(round->needed), capability))
+    if (!sz_py_workspace_open(&round->scratch, workspace_object, sz_py_workspace_span(round->needed.smallest_bytes),
+                              capability))
         return -1;
     if (has_overflow && sz_py_export_contiguous_buffer(overflow_object, "overflow", PyBUF_CONTIG,
                                                        (Py_ssize_t)sizeof(sz_size_t), 1, &round->overflow_view) != 0)
@@ -198,7 +194,7 @@ static int RegexRound_open_(RegexRound *round, RegexEngine *self, PyObject *work
 
 /** Takes the call's workspace from the helper. Called without the GIL. */
 static sz_status_t RegexRound_begin_(RegexRound *round, sz_capability_t capability, sz_stream_t stream) {
-    return sz_py_workspace_begin(&round->scratch, round->needed, capability, stream);
+    return sz_py_workspace_begin(&round->scratch, round->needed.fastest_bytes, capability, stream);
 }
 
 /** Returns what the call took to the helper. Called without the GIL. */
@@ -225,22 +221,21 @@ static int RegexRound_close_(RegexRound *round, sz_status_t status, char const *
     return -1;
 }
 
-static char const doc_RegexEngine_workspace_bytes[] =                                              //
-    "workspace_bytes(haystacks_count, haystacks_bytes=0, *, stream=None) -> int\n"                 //
-    "\n"                                                                                           //
-    "Bytes of the `workspace=` that every verb takes for up to that many haystacks of that many\n" //
-    "bytes together, from those sizes alone. One size serves every verb, and no call joins.\n"     //
-    "\n"                                                                                           //
-    "Example:\n"                                                                                   //
-    "  >>> engine = sz.RegexEngine(sz.Strings(['[0-9]+']))\n"                                      //
-    "  >>> engine.workspace_bytes(2, 9) > 0\n"                                                     //
+static char const doc_RegexEngine_workspace[] =                                                 //
+    "workspace(haystacks_count, haystacks_bytes=0, *, stream=None) -> Workspace\n"              //
+    "\n"                                                                                        //
+    "The `workspace=` that every verb takes for up to that many haystacks of that many bytes\n" //
+    "together, from those sizes alone. One size serves every verb, and no call joins.\n"        //
+    "\n"                                                                                        //
+    "Example:\n"                                                                                //
+    "  >>> engine = sz.RegexEngine(sz.Strings(['[0-9]+']))\n"                                   //
+    "  >>> engine.workspace(2, 9).fastest_bytes > 0\n"                                          //
     "  True";
 
-static PyObject *RegexEngine_workspace_bytes(RegexEngine *self, PyObject *const *args, Py_ssize_t positional_args_count,
-                                             PyObject *args_names_tuple) {
+static PyObject *RegexEngine_workspace(RegexEngine *self, PyObject *const *args, Py_ssize_t positional_args_count,
+                                       PyObject *args_names_tuple) {
     if (positional_args_count < 1 || positional_args_count > 2) {
-        PyErr_Format(PyExc_TypeError, "workspace_bytes() takes 1 to 2 positional arguments, got %zd",
-                     positional_args_count);
+        PyErr_Format(PyExc_TypeError, "workspace() takes 1 to 2 positional arguments, got %zd", positional_args_count);
         return NULL;
     }
     PyObject *const count_object = args[0];
@@ -253,25 +248,23 @@ static PyObject *RegexEngine_workspace_bytes(RegexEngine *self, PyObject *const 
         if (PyUnicode_CompareWithASCIIString(key, "haystacks_bytes") == 0) { bytes_object = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "stream") == 0) { stream_object = value; }
         else {
-            PyErr_Format(PyExc_TypeError, "workspace_bytes() got an unexpected keyword argument '%U'", key);
+            PyErr_Format(PyExc_TypeError, "workspace() got an unexpected keyword argument '%U'", key);
             return NULL;
         }
     }
     if (RegexEngine_ready_(self) != 0) return NULL;
-    sz_size_t haystacks_count = 0, haystacks_bytes = 0, workspace_bytes = 0;
+    sz_size_t haystacks_count = 0, haystacks_bytes = 0;
+    sz_workspace_t needed;
     sz_stream_t stream = NULL;
     if (!sz_py_export_optional_size(count_object, "haystacks_count", 0, &haystacks_count)) return NULL;
     if (!sz_py_export_optional_size(bytes_object, "haystacks_bytes", 0, &haystacks_bytes)) return NULL;
     if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
-    sz_status_t status;
-    sz_py_mutex_lock_(&self->mutex);
-    status = sz_regex_workspace(&self->engine, haystacks_count, haystacks_bytes, &workspace_bytes, stream);
-    sz_py_mutex_unlock_(&self->mutex);
+    sz_status_t const status = sz_regex_workspace(&self->engine, haystacks_count, haystacks_bytes, &needed, stream);
     if (status != sz_success_k) {
-        sz_py_raise_status(status, "workspace_bytes()");
+        sz_py_raise_status(status, "workspace()");
         return NULL;
     }
-    return PyLong_FromSize_t(sz_py_workspace_span(workspace_bytes));
+    return sz_py_workspace_from_record(&needed);
 }
 
 static char const doc_RegexEngine_contains[] =                                                       //
@@ -284,8 +277,8 @@ static char const doc_RegexEngine_contains[] =                                  
     "  haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.\n"                        //
     "  out (buffer): Writable 1-D buffer of (len(haystacks) + 7) // 8 bytes.\n"                      //
     "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"            //
-    "  workspace (buffer, optional): At least `workspace_bytes` for these haystacks, which the\n"    //
-    "    engine's device reaches; required on a GPU, allocated per call on a CPU.\n"                 //
+    "  workspace (buffer, optional): At least `workspace().smallest_bytes` for these haystacks,\n"   //
+    "    which the engine's device reaches; required on a GPU, allocated per call on a CPU.\n"       //
     "  overflow (buffer, optional): One pointer-width word the call writes in stream order,\n"       //
     "    nonzero when it left slots or starts past the workspace or `matches_budget`; without it,\n" //
     "    that raises RuntimeError, and a GPU call needs it.\n"                                       //
@@ -348,16 +341,11 @@ static PyObject *RegexEngine_contains(RegexEngine *self, PyObject *const *args, 
         return NULL;
     }
     Py_BEGIN_ALLOW_THREADS;
-    sz_py_mutex_lock_(&self->mutex);
-    // Another thread may have rebuilt the engine for another vendor since this call began.
-    if (stream && sz_py_vendor_(self->engine.capability) != sz_py_vendor_(capability))
-        status = sz_device_code_mismatch_k;
-    else status = RegexRound_begin_(&round, capability, stream);
+    status = RegexRound_begin_(&round, capability, stream);
     if (status == sz_success_k)
         status = sz_regex_contains(&self->engine, &haystacks, (sz_u1x8_t *)out_view.buf, round.overflow,
                                    round.scratch.data, round.scratch.bytes, stream);
     status = RegexRound_end_(&round, stream, status);
-    sz_py_mutex_unlock_(&self->mutex);
     Py_END_ALLOW_THREADS;
     PyBuffer_Release(&out_view);
     if (RegexRound_close_(&round, status, "contains()") != 0) return NULL;
@@ -374,8 +362,8 @@ static char const doc_RegexEngine_counts[] =                                    
     "  haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.\n"                        //
     "  out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per haystack.\n"    //
     "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"            //
-    "  workspace (buffer, optional): At least `workspace_bytes` for these haystacks, which the\n"    //
-    "    engine's device reaches; required on a GPU, allocated per call on a CPU.\n"                 //
+    "  workspace (buffer, optional): At least `workspace().smallest_bytes` for these haystacks,\n"   //
+    "    which the engine's device reaches; required on a GPU, allocated per call on a CPU.\n"       //
     "  overflow (buffer, optional): One pointer-width word the call writes in stream order,\n"       //
     "    nonzero when it left slots or starts past the workspace or `matches_budget`; without it,\n" //
     "    that raises RuntimeError, and a GPU call needs it.\n"                                       //
@@ -440,16 +428,11 @@ static PyObject *RegexEngine_counts(RegexEngine *self, PyObject *const *args, Py
         return NULL;
     }
     Py_BEGIN_ALLOW_THREADS;
-    sz_py_mutex_lock_(&self->mutex);
-    // Another thread may have rebuilt the engine for another vendor since this call began.
-    if (stream && sz_py_vendor_(self->engine.capability) != sz_py_vendor_(capability))
-        status = sz_device_code_mismatch_k;
-    else status = RegexRound_begin_(&round, capability, stream);
+    status = RegexRound_begin_(&round, capability, stream);
     if (status == sz_success_k)
         status = sz_regex_counts(&self->engine, &haystacks, counts, strides[0], round.overflow, round.scratch.data,
                                  round.scratch.bytes, stream);
     status = RegexRound_end_(&round, stream, status);
-    sz_py_mutex_unlock_(&self->mutex);
     Py_END_ALLOW_THREADS;
     PyBuffer_Release(&out_view);
     if (RegexRound_close_(&round, status, "counts()") != 0) return NULL;
@@ -472,8 +455,8 @@ static char const doc_RegexEngine_find[] =                                      
     "  offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding\n"   //
     "    len(haystacks) + 1 boundaries into `matches`, the last being the total.\n"                      //
     "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"                //
-    "  workspace (buffer, optional): At least `workspace_bytes` for these haystacks, which the\n"        //
-    "    engine's device reaches; required on a GPU, allocated per call on a CPU.\n"                     //
+    "  workspace (buffer, optional): At least `workspace().smallest_bytes` for these haystacks,\n"       //
+    "    which the engine's device reaches; required on a GPU, allocated per call on a CPU.\n"           //
     "  overflow (buffer, optional): One pointer-width word the call writes in stream order,\n"           //
     "    nonzero when it left slots or starts past the workspace or `matches_budget`; without it,\n"     //
     "    that raises RuntimeError, and a GPU call needs it.\n"                                           //
@@ -578,16 +561,11 @@ static PyObject *RegexEngine_find(RegexEngine *self, PyObject *const *args, Py_s
         return NULL;
     }
     Py_BEGIN_ALLOW_THREADS;
-    sz_py_mutex_lock_(&self->mutex);
-    // Another thread may have rebuilt the engine for another vendor since this call began.
-    if (stream && sz_py_vendor_(self->engine.capability) != sz_py_vendor_(capability))
-        status = sz_device_code_mismatch_k;
-    else status = RegexRound_begin_(&round, capability, stream);
+    status = RegexRound_begin_(&round, capability, stream);
     if (status == sz_success_k)
         status = sz_regex_find(&self->engine, &haystacks, matches, matches_capacity, offsets, round.overflow,
                                round.scratch.data, round.scratch.bytes, stream);
     status = RegexRound_end_(&round, stream, status);
-    sz_py_mutex_unlock_(&self->mutex);
     Py_END_ALLOW_THREADS;
     PyBuffer_Release(&offsets_view);
     if (have_matches) PyBuffer_Release(&matches_view);
@@ -611,8 +589,8 @@ static char const doc_RegexEngine_replace[] =                                   
     "  offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding\n" //
     "    len(haystacks) + 1 rewritten boundaries, the last being the total.\n"                         //
     "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"              //
-    "  workspace (buffer, optional): At least `workspace_bytes` for these haystacks, which the\n"      //
-    "    engine's device reaches; required on a GPU, allocated per call on a CPU.\n"                   //
+    "  workspace (buffer, optional): At least `workspace().smallest_bytes` for these haystacks,\n"     //
+    "    which the engine's device reaches; required on a GPU, allocated per call on a CPU.\n"         //
     "  overflow (buffer, optional): One pointer-width word the call writes in stream order,\n"         //
     "    nonzero when it left slots or starts past the workspace or `matches_budget`; without it,\n"   //
     "    that raises RuntimeError, and a GPU call needs it.\n"                                         //
@@ -718,16 +696,11 @@ static PyObject *RegexEngine_replace(RegexEngine *self, PyObject *const *args, P
         return NULL;
     }
     Py_BEGIN_ALLOW_THREADS;
-    sz_py_mutex_lock_(&self->mutex);
-    // Another thread may have rebuilt the engine for another vendor since this call began.
-    if (stream && sz_py_vendor_(self->engine.capability) != sz_py_vendor_(capability))
-        status = sz_device_code_mismatch_k;
-    else status = RegexRound_begin_(&round, capability, stream);
+    status = RegexRound_begin_(&round, capability, stream);
     if (status == sz_success_k)
         status = sz_regex_replace(&self->engine, &haystacks, &replacements, target, target_capacity, offsets,
                                   round.overflow, round.scratch.data, round.scratch.bytes, stream);
     status = RegexRound_end_(&round, stream, status);
-    sz_py_mutex_unlock_(&self->mutex);
     Py_END_ALLOW_THREADS;
     PyBuffer_Release(&offsets_view);
     if (have_target) PyBuffer_Release(&target_view);
@@ -755,8 +728,8 @@ static char const doc_RegexEngine_extract[] =                                   
     "  offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding\n"     //
     "    len(haystacks) + 1 boundaries into `groups`, the last being the total.\n"                         //
     "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"                  //
-    "  workspace (buffer, optional): At least `workspace_bytes` for these haystacks, which the\n"          //
-    "    engine's device reaches; required on a GPU, allocated per call on a CPU.\n"                       //
+    "  workspace (buffer, optional): At least `workspace().smallest_bytes` for these haystacks,\n"         //
+    "    which the engine's device reaches; required on a GPU, allocated per call on a CPU.\n"             //
     "  overflow (buffer, optional): One pointer-width word the call writes in stream order,\n"             //
     "    nonzero when it left slots or starts past the workspace or `matches_budget`; without it,\n"       //
     "    that raises RuntimeError, and a GPU call needs it.\n"                                             //
@@ -868,16 +841,11 @@ static PyObject *RegexEngine_extract(RegexEngine *self, PyObject *const *args, P
         return NULL;
     }
     Py_BEGIN_ALLOW_THREADS;
-    sz_py_mutex_lock_(&self->mutex);
-    // Another thread may have rebuilt the engine for another vendor since this call began.
-    if (stream && sz_py_vendor_(self->engine.capability) != sz_py_vendor_(capability))
-        status = sz_device_code_mismatch_k;
-    else status = RegexRound_begin_(&round, capability, stream);
+    status = RegexRound_begin_(&round, capability, stream);
     if (status == sz_success_k)
         status = sz_regex_extract(&self->engine, &haystacks, (sz_size_t)pattern_index, groups, groups_capacity, offsets,
                                   round.overflow, round.scratch.data, round.scratch.bytes, stream);
     status = RegexRound_end_(&round, stream, status);
-    sz_py_mutex_unlock_(&self->mutex);
     Py_END_ALLOW_THREADS;
     PyBuffer_Release(&offsets_view);
     if (have_groups) PyBuffer_Release(&groups_view);
@@ -911,8 +879,7 @@ static char const doc_RegexEngine[] =                                           
     "  3";
 
 static PyMethodDef RegexEngine_methods[] = {
-    {"workspace_bytes", (PyCFunction)RegexEngine_workspace_bytes, STRINGZILLA_METHOD_FLAGS,
-     doc_RegexEngine_workspace_bytes},
+    {"workspace", (PyCFunction)RegexEngine_workspace, STRINGZILLA_METHOD_FLAGS, doc_RegexEngine_workspace},
     {"contains", (PyCFunction)RegexEngine_contains, STRINGZILLA_METHOD_FLAGS, doc_RegexEngine_contains},
     {"counts", (PyCFunction)RegexEngine_counts, STRINGZILLA_METHOD_FLAGS, doc_RegexEngine_counts},
     {"find", (PyCFunction)RegexEngine_find, STRINGZILLA_METHOD_FLAGS, doc_RegexEngine_find},

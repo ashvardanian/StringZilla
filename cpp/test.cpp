@@ -200,23 +200,34 @@ static void test_levenshtein_engine() noexcept {
     sz::string_view_t const queries[] {"kitten", "flaw"}, candidates[] {"sitting", "lawn"};
     auto [engine, status] = sz::levenshtein_engine_t::make(sz::strings_view_t(queries), sz_levenshtein_bytes_k);
     if (!expect_true(sz::succeeded(status) && engine.queries_count() == 2)) return;
-    auto const [workspace_bytes, sized] = engine.workspace_bytes(2, 11);
-    if (!expect_true(sz::succeeded(sized))) return;
+    auto const [needed, sized] = engine.distances_workspace(2, 11);
+    if (!expect_true(sz::succeeded(sized) && needed.smallest_bytes <= needed.fastest_bytes)) return;
+    std::size_t const workspace_bytes = needed.fastest_bytes;
     std::vector<sz::byte_t> workspace(workspace_bytes);
     std::size_t distances[5] {};
-    expect_true(sz::succeeded(
-        engine.distances(sz::strings_view_t(candidates), SIZE_MAX, distances, 3 * sizeof(std::size_t), workspace)));
+    expect_true(sz::succeeded(engine.distances(sz::strings_view_t(candidates), {}, {}, SIZE_MAX, distances,
+                                               3 * sizeof(std::size_t), workspace)));
     expect_true(distances[0] == 3 && distances[1] == 5 && distances[3] == 7 && distances[4] == 2);
-    expect_true(engine.distances(sz::strings_view_t(candidates), SIZE_MAX, {distances, 4}, 3 * sizeof(std::size_t),
-                                 workspace) == sz::status_t::unexpected_dimensions_k);
-    expect_true(engine.distances(sz::strings_view_t(candidates), SIZE_MAX, distances, 3 * sizeof(std::size_t),
+    expect_true(engine.distances(sz::strings_view_t(candidates), {}, {}, SIZE_MAX, {distances, 4},
+                                 3 * sizeof(std::size_t), workspace) == sz::status_t::unexpected_dimensions_k);
+    expect_true(engine.distances(sz::strings_view_t(candidates), {}, {}, SIZE_MAX, distances, 3 * sizeof(std::size_t),
                                  {workspace.data(), workspace_bytes - 1}) == sz::status_t::unexpected_dimensions_k);
 
     std::size_t tight_distances[4] {};
-    expect_true(sz::succeeded(engine.distances(sz::strings_view_t(candidates), SIZE_MAX, tight_distances,
+    expect_true(sz::succeeded(engine.distances(sz::strings_view_t(candidates), {}, {}, SIZE_MAX, tight_distances,
                                                2 * sizeof(std::size_t), workspace)));
     expect_true(tight_distances[0] == 3 && tight_distances[1] == 5 && tight_distances[2] == 7 &&
                 tight_distances[3] == 2);
+
+    std::size_t const symbol_counts[] {7, 4}, order[] {1, 0}, past[] {2, 0};
+    std::size_t hinted[4] {};
+    expect_true(sz::succeeded(engine.distances(sz::strings_view_t(candidates), symbol_counts, order, SIZE_MAX, hinted,
+                                               2 * sizeof(std::size_t), workspace)));
+    expect_true(std::equal(hinted, hinted + 4, tight_distances));
+    expect_true(engine.distances(sz::strings_view_t(candidates), {symbol_counts, 1}, {}, SIZE_MAX, hinted,
+                                 2 * sizeof(std::size_t), workspace) == sz::status_t::unexpected_dimensions_k);
+    expect_true(engine.distances(sz::strings_view_t(candidates), {}, past, SIZE_MAX, hinted, 2 * sizeof(std::size_t),
+                                 workspace) == sz::status_t::unexpected_dimensions_k);
 }
 
 /** The share of a query's bigrams each candidate holds, and equal sketches of equal texts. */
@@ -225,18 +236,32 @@ static void test_ngrams_engine() noexcept {
     std::size_t const widths[] {2};
     auto [engine, status] = sz::ngrams_engine_t::make(sz::strings_view_t(queries), widths, 0);
     if (!expect_true(sz::succeeded(status) && engine.queries_count() == 1 && engine.widths_count() == 1)) return;
+    auto const [overlaps_needed, overlaps_sized] = engine.overlaps_workspace(2, 9);
+    if (!expect_true(sz::succeeded(overlaps_sized) && overlaps_needed.smallest_bytes <= overlaps_needed.fastest_bytes))
+        return;
+    std::size_t const overlaps_bytes = overlaps_needed.fastest_bytes;
+    std::vector<std::uint64_t> overlaps_words(sz_size_divide_round_up(overlaps_bytes, sizeof(std::uint64_t)));
+    std::span<sz::byte_t> const overlaps_workspace {reinterpret_cast<sz::byte_t *>(overlaps_words.data()),
+                                                    overlaps_bytes};
     float shares[2] {-1.0f, -1.0f};
-    expect_true(
-        sz::succeeded(engine.overlaps(sz::strings_view_t(candidates), 1.0f, shares, 2 * sizeof(float), sizeof(float))));
+    expect_true(sz::succeeded(engine.overlaps(sz::strings_view_t(candidates), 1.0f, shares, 2 * sizeof(float),
+                                              sizeof(float), overlaps_workspace)));
     expect_true(shares[0] == 1.0f && shares[1] == 0.0f);
-    expect_true(engine.overlaps(sz::strings_view_t(candidates), 1.0f, {shares, 1}, 2 * sizeof(float), sizeof(float)) ==
-                sz::status_t::unexpected_dimensions_k);
+    expect_true(engine.overlaps(sz::strings_view_t(candidates), 1.0f, {shares, 1}, 2 * sizeof(float), sizeof(float),
+                                overlaps_workspace) == sz::status_t::unexpected_dimensions_k);
 
     sz::string_view_t const texts[] {"the same text", "the same text"};
+    auto const [sketches_needed, sketches_sized] = engine.sketches_workspace(2, 26, 8);
+    if (!expect_true(sz::succeeded(sketches_sized) && sketches_needed.smallest_bytes <= sketches_needed.fastest_bytes))
+        return;
+    std::size_t const sketches_bytes = sketches_needed.fastest_bytes;
+    std::vector<std::uint64_t> sketches_words(sz_size_divide_round_up(sketches_bytes, sizeof(std::uint64_t)));
+    std::span<sz::byte_t> const sketches_workspace {reinterpret_cast<sz::byte_t *>(sketches_words.data()),
+                                                    sketches_bytes};
     std::uint8_t sketches[16] {};
-    expect_true(sz::succeeded(engine.sketches(sz::strings_view_t(texts), 8, sketches, 8)));
+    expect_true(sz::succeeded(engine.sketches(sz::strings_view_t(texts), 8, sketches, 8, sketches_workspace)));
     expect_true(std::equal(sketches, sketches + 8, sketches + 8));
-    expect_true(engine.sketches(sz::strings_view_t(texts), 8, {sketches, 15}, 8) ==
+    expect_true(engine.sketches(sz::strings_view_t(texts), 8, {sketches, 15}, 8, sketches_workspace) ==
                 sz::status_t::unexpected_dimensions_k);
 }
 
@@ -247,8 +272,9 @@ static void test_substrings_engine() noexcept {
                                                           sz_substrings_overlapping_k,
                                                           STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO, 0, 0);
     if (!expect_true(sz::succeeded(status) && engine.needles_count() == 2)) return;
-    auto const [workspace_bytes, sized] = engine.workspace_bytes(2, 10);
-    if (!expect_true(sz::succeeded(sized))) return;
+    auto const [needed, sized] = engine.workspace(2, 10);
+    if (!expect_true(sz::succeeded(sized) && needed.smallest_bytes <= needed.fastest_bytes)) return;
+    std::size_t const workspace_bytes = needed.fastest_bytes;
     std::vector<sz::byte_t> workspace(workspace_bytes);
     sz_u1x8_t contained[1] {};
     expect_true(sz::succeeded(engine.contains(sz::strings_view_t(haystacks), contained, workspace)) &&
@@ -267,19 +293,27 @@ static void test_substrings_engine() noexcept {
                             {workspace.data(), workspace_bytes - 1}) == sz::status_t::unexpected_dimensions_k);
 }
 
-/** One JSON path counted in a document holding it and in one without. */
+/** One JSON path counted in a document holding it and in one without, then in a malformed one. */
 static void test_subdocuments_engine() noexcept {
-    sz::string_view_t const paths[] {"$.a"}, documents[] {R"({"a": 1})", R"({"b": 2})"};
+    sz::string_view_t const paths[] {"$.a"}, documents[] {R"({"a": 1})", R"({"b": 2})"}, broken[] {"{}", "{"};
     std::size_t malformed_index = 0;
     auto [engine, status] = sz::subdocuments_engine_t::make(sz::strings_view_t(paths), sz_subdocuments_json_k,
                                                             sz_subdocuments_options_none_k, malformed_index);
     if (!expect_true(sz::succeeded(status) && engine.paths_count() == 1)) return;
-    std::size_t counts[2] {};
-    expect_true(
-        sz::succeeded(engine.counts(sz::strings_view_t(documents), counts, sizeof(std::size_t), malformed_index)));
-    expect_true(counts[0] == 1 && counts[1] == 0);
-    expect_true(engine.counts(sz::strings_view_t(documents), {counts, 1}, sizeof(std::size_t), malformed_index) ==
-                sz::status_t::unexpected_dimensions_k);
+    auto const [needed, sized] = engine.workspace(2, 16);
+    if (!expect_true(sz::succeeded(sized) && needed.smallest_bytes <= needed.fastest_bytes)) return;
+    std::size_t const workspace_bytes = needed.fastest_bytes;
+    std::vector<std::uint64_t> words(sz_size_divide_round_up(workspace_bytes, sizeof(std::uint64_t)));
+    std::span<sz::byte_t> const workspace {reinterpret_cast<sz::byte_t *>(words.data()), workspace_bytes};
+    std::size_t counts[2] {}, overflow = 1;
+    expect_true(sz::succeeded(engine.counts(sz::strings_view_t(documents), counts, sizeof(std::size_t), malformed_index,
+                                            overflow, workspace)));
+    expect_true(counts[0] == 1 && counts[1] == 0 && malformed_index == 2 && overflow == 0);
+    expect_true(engine.counts(sz::strings_view_t(documents), {counts, 1}, sizeof(std::size_t), malformed_index,
+                              overflow, workspace) == sz::status_t::unexpected_dimensions_k);
+    expect_true(engine.counts(sz::strings_view_t(broken), counts, sizeof(std::size_t), malformed_index, overflow,
+                              workspace) == sz::status_t::invalid_syntax_k &&
+                malformed_index == 1);
 }
 
 /** Runs of digits counted and rewritten, and a malformed pattern named by its index. */
@@ -288,8 +322,9 @@ static void test_regex_engine() noexcept {
     std::size_t malformed_index = 0;
     auto [engine, status] = sz::regex_engine_t::make(sz::strings_view_t(patterns), sz_cased_k, malformed_index);
     if (!expect_true(sz::succeeded(status) && engine.patterns_count() == 1)) return;
-    auto const [workspace_bytes, sized] = engine.workspace_bytes(2, 9);
-    if (!expect_true(sz::succeeded(sized))) return;
+    auto const [needed, sized] = engine.workspace(2, 9);
+    if (!expect_true(sz::succeeded(sized) && needed.smallest_bytes <= needed.fastest_bytes)) return;
+    std::size_t const workspace_bytes = needed.fastest_bytes;
     std::vector<sz::byte_t> workspace(workspace_bytes);
     std::size_t counts[2] {}, overflow = 1;
     expect_true(

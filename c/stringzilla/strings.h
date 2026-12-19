@@ -1053,8 +1053,9 @@ STRINGZILLA_API sz_status_t sz_allocator_init_unified_best(sz_allocator_t *alloc
  *  from the build return @c sz_missing_gpu_k. */
 STRINGZILLA_API sz_status_t sz_allocator_init_device_best(sz_allocator_t *allocator, sz_capability_t capabilities);
 
-/** Initializes page-locked CUDA or ROCm host storage, using each callback's stream.
- *  CPU and Metal return @c sz_missing_kernel_k; unbuilt GPU vendors return @c sz_missing_gpu_k. */
+/** Initializes page-locked CUDA or ROCm host storage, or shared storage on Metal, using each
+ *  callback's stream. CPU returns @c sz_missing_kernel_k; unbuilt GPU vendors return
+ *  @c sz_missing_gpu_k. */
 STRINGZILLA_API sz_status_t sz_allocator_init_pinned_best(sz_allocator_t *allocator, sz_capability_t capabilities);
 
 /** @copydoc sz_allocator_init_unified_best */

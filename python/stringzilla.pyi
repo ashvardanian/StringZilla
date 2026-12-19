@@ -1662,7 +1662,7 @@ class UnifiedBuffer:
 
     def __buffer__(self, flags: int, /) -> memoryview: ...
 
-def copy(buffer: _Buffer, capabilities: Capability, stream: int | None = None) -> UnifiedBuffer:
+def copy(buffer: _Buffer, capabilities: Capability, *, stream: int | None = None) -> UnifiedBuffer:
     """Copy any buffer into a new block of the unified memory of `capabilities`, in C order.
 
     No verb allocates, so this is where memory a GPU engine reads or writes comes from: the host
@@ -1686,7 +1686,7 @@ def copy(buffer: _Buffer, capabilities: Capability, stream: int | None = None) -
         b'kitten'
 
     Signature:
-        >>> def copy(buffer, capabilities, stream=None) -> sz.UnifiedBuffer: ...
+        >>> def copy(buffer, capabilities, *, stream=None) -> sz.UnifiedBuffer: ...
     """
 
 # endregion Runtime Dispatch
@@ -2424,6 +2424,30 @@ class Sha256s:
 # region Edit Distances and Overlaps
 
 @final
+class Workspace(tuple[int, int, int]):
+    """The scratch a call accepts, as returned by every workspace query.
+
+    A call takes `smallest_bytes`, any size from `fastest_bytes` up, and, when `bytes_per_slot` is not
+    0, every size between them. Allocating `fastest_bytes` runs at full speed. Both sizes already hold
+    the alignment slack of a buffer starting anywhere.
+    """
+
+    @property
+    def fastest_bytes(self) -> int:
+        """The default to allocate; 0 when the call never takes scratch."""
+        ...
+
+    @property
+    def smallest_bytes(self) -> int:
+        """The least accepted; 0 when a slower path runs without scratch."""
+        ...
+
+    @property
+    def bytes_per_slot(self) -> int:
+        """Bytes per additional unit of concurrent work, or 0 for fixed scratch sizes."""
+        ...
+
+@final
 class LevenshteinEngine:
     """LevenshteinEngine(queries, symbol='bytes', *, capabilities=None, stream=None)
 
@@ -2456,22 +2480,22 @@ class LevenshteinEngine:
         capabilities: Capability | None = None,
         stream: int | None = None,
     ) -> None: ...
-    def workspace_bytes(
+    def distances_workspace(
         self,
         candidates_count: int,
         candidates_bytes: int = 0,
         /,
         *,
         stream: int | None = None,
-    ) -> int:
-        """workspace_bytes(candidates_count, candidates_bytes=0, *, stream=None) -> int
+    ) -> Workspace:
+        """distances_workspace(candidates_count, candidates_bytes=0, *, stream=None) -> Workspace
 
-        Bytes of the `workspace=` that `distances` takes for up to that many candidates of that many
-        bytes together, from those sizes alone. A device engine ignores the bytes and never joins.
+        The `workspace=` that `distances` takes for up to that many candidates of that many bytes
+        together, from those sizes alone. A device engine ignores the bytes and never joins.
 
         Example:
           >>> engine = sz.LevenshteinEngine(sz.Strings(['hello']))
-          >>> engine.workspace_bytes(2, 9) > 0
+          >>> engine.distances_workspace(2, 9).fastest_bytes > 0
           True
         """
     def distances(
@@ -2480,11 +2504,14 @@ class LevenshteinEngine:
         /,
         out: _Buffer,
         *,
+        symbol_counts: _Buffer | None = None,
+        order: _Buffer | None = None,
         bound: int | None = None,
         stream: int | None = None,
         workspace: _Buffer | None = None,
     ) -> None:
-        """distances(candidates, out, *, bound=None, stream=None, workspace=None) -> None
+        """distances(candidates, out, *, symbol_counts=None, order=None, bound=None, stream=None,
+                  workspace=None) -> None
 
         Score every prepared query against every candidate, into `out`.
 
@@ -2492,19 +2519,25 @@ class LevenshteinEngine:
           candidates (Strings): Texts forming the matrix columns, from `Strings.copy` on a GPU.
           out (buffer): Writable 2-D buffer of pointer-width unsigned integers like numpy.uintp,
             at least (len(queries), len(candidates)), contiguous along its candidate axis.
+          symbol_counts (buffer, optional): Each candidate's exact length in the engine's symbols,
+            as pointer-width unsigned integers, which a host round reads instead of counting.
+          order (buffer, optional): A permutation of the candidate indices, as pointer-width
+            unsigned integers, to visit them in, grouping similar lengths so a host round runs
+            shorter. A GPU engine reads neither hint.
           bound (int, optional): The largest distance reported exactly. A candidate past it reports
             exactly bound + 1, and None keeps every distance exact.
           stream (int, optional): A stream of the engine's device as an integer, or None for the
             default. A device engine enqueues there, so `out` must be device-reachable; a host
             engine raises BufferError.
           workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at
-            least `workspace_bytes(len(candidates), candidates_bytes)` for the candidates' total
-            bytes. With it the call allocates nothing and, on a GPU, enqueues and returns; without
-            it the call allocates that much itself, and on a GPU waits on the device to free it.
+            least the `smallest_bytes` of `distances_workspace(len(candidates), candidates_bytes)`
+            for the candidates' total bytes. With it the call allocates nothing and, on a GPU,
+            enqueues and returns; without it the call allocates `fastest_bytes` itself, and on a
+            GPU waits on the device to free it.
         Example:
           >>> engine = sz.LevenshteinEngine(sz.Strings(['hello', 'world']))
           >>> out = memoryview(bytearray(32)).cast('Q', (2, 2))
-          >>> workspace = bytearray(engine.workspace_bytes(2, 9))
+          >>> workspace = bytearray(engine.distances_workspace(2, 9).fastest_bytes)
           >>> engine.distances(sz.Strings(['hallo', 'word']), out, workspace=workspace)
           >>> out[0, 0]
           1
@@ -2549,10 +2582,30 @@ class NgramsEngine:
         capabilities: Capability | None = None,
         stream: int | None = None,
     ) -> None: ...
+    def overlaps_workspace(
+        self, candidates_count: int, candidates_bytes: int = 0, /, *, stream: int | None = None
+    ) -> Workspace:
+        """overlaps_workspace(candidates_count, candidates_bytes=0, *, stream=None) -> Workspace
+
+        The `workspace=` that `overlaps` takes for up to that many candidates of that many
+        bytes together, from those sizes alone; zero on a GPU.
+
+        Example:
+          >>> engine = sz.NgramsEngine(sz.Strings(['abcdef']), [3])
+          >>> engine.overlaps_workspace(2, 9).fastest_bytes > 0
+          True
+        """
     def overlaps(
-        self, candidates: Strings, /, out: _Buffer, *, radius: float | None = None, stream: int | None = None
+        self,
+        candidates: Strings,
+        /,
+        out: _Buffer,
+        *,
+        radius: float | None = None,
+        stream: int | None = None,
+        workspace: _Buffer | None = None,
     ) -> None:
-        """overlaps(candidates, out, *, radius=None, stream=None) -> None
+        """overlaps(candidates, out, *, radius=None, stream=None, workspace=None) -> None
 
         Score every prepared query against every candidate: the share of the query's distinct
         N-grams that the candidate holds, per width, in [0, 1].
@@ -2569,6 +2622,8 @@ class NgramsEngine:
             A pair past it scores 0.0 at every width, and None or 1.0 keep every score exact.
           stream (int, optional): A stream of the engine's device as an integer, or None for the
             default. A device engine joins it before returning; a host engine raises BufferError.
+          workspace (buffer, optional): At least `overlaps_workspace(...).smallest_bytes` for these
+            candidates, which the call writes; without it a CPU call takes one of its own.
         Example:
           >>> engine = sz.NgramsEngine(sz.Strings(['abcdef']), [3])
           >>> out = memoryview(bytearray(4)).cast('f', (1, 1, 1))
@@ -2576,8 +2631,23 @@ class NgramsEngine:
           >>> out[0, 0, 0]
           1.0
         """
-    def sketches(self, texts: Strings, /, out: _Buffer, *, stream: int | None = None) -> None:
-        """sketches(texts, out, *, stream=None) -> None
+    def sketches_workspace(
+        self, texts_count: int, texts_bytes: int, slots: int, /, *, stream: int | None = None
+    ) -> Workspace:
+        """sketches_workspace(texts_count, texts_bytes, slots, *, stream=None) -> Workspace
+
+        The `workspace=` that `sketches` takes for up to that many texts of that many bytes
+        together at that many slots a sketch: 4 bytes a slot on the CPU, zero on a GPU.
+
+        Example:
+          >>> engine = sz.NgramsEngine(sz.Strings([]), [4])
+          >>> engine.sketches_workspace(2, 22, 512).fastest_bytes >= 2048
+          True
+        """
+    def sketches(
+        self, texts: Strings, /, out: _Buffer, *, stream: int | None = None, workspace: _Buffer | None = None
+    ) -> None:
+        """sketches(texts, out, *, stream=None, workspace=None) -> None
 
         One MinHash sketch per text, summarizing the set of its N-grams at the engine's widths.
 
@@ -2592,6 +2662,8 @@ class NgramsEngine:
             along its column axis; its column count is the number of slots, at least 1.
           stream (int, optional): A stream of the engine's device as an integer, or None for the
             default. A device engine joins it before returning; a host engine raises BufferError.
+          workspace (buffer, optional): At least `sketches_workspace(...).smallest_bytes` for these
+            texts and slots, which the call writes; without it a CPU call takes one of its own.
         Example:
           >>> engine = sz.NgramsEngine(sz.Strings([]), [4])
           >>> out = memoryview(bytearray(2 * 512)).cast('B', (2, 512))
@@ -2819,15 +2891,15 @@ class RegexEngine:
         capabilities: Capability | None = None,
         stream: int | None = None,
     ) -> None: ...
-    def workspace_bytes(self, haystacks_count: int, haystacks_bytes: int = 0, /, *, stream: int | None = None) -> int:
-        """workspace_bytes(haystacks_count, haystacks_bytes=0, *, stream=None) -> int
+    def workspace(self, haystacks_count: int, haystacks_bytes: int = 0, /, *, stream: int | None = None) -> Workspace:
+        """workspace(haystacks_count, haystacks_bytes=0, *, stream=None) -> Workspace
 
-        Bytes of the `workspace=` that every verb takes for up to that many haystacks of that many
-        bytes together, from those sizes alone. One size serves every verb, and no call joins.
+        The `workspace=` that every verb takes for up to that many haystacks of that many bytes
+        together, from those sizes alone. One size serves every verb, and no call joins.
 
         Example:
           >>> engine = sz.RegexEngine(sz.Strings(['[0-9]+']))
-          >>> engine.workspace_bytes(2, 9) > 0
+          >>> engine.workspace(2, 9).fastest_bytes > 0
           True
         """
     def contains(
@@ -2849,7 +2921,7 @@ class RegexEngine:
           haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.
           out (buffer): Writable 1-D buffer of (len(haystacks) + 7) // 8 bytes.
           stream (int, optional): A stream of the engine's device as an integer, or None.
-          workspace (buffer, optional): At least `workspace_bytes` for these haystacks, which the
+          workspace (buffer, optional): At least `workspace().smallest_bytes` for these haystacks, which the
             engine's device reaches; required on a GPU, allocated per call on a CPU.
           overflow (buffer, optional): One pointer-width word the call writes in stream order,
             nonzero when it left slots or starts past the workspace or `matches_budget`; without it,
@@ -2880,7 +2952,7 @@ class RegexEngine:
           haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.
           out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per haystack.
           stream (int, optional): A stream of the engine's device as an integer, or None.
-          workspace (buffer, optional): At least `workspace_bytes` for these haystacks, which the
+          workspace (buffer, optional): At least `workspace().smallest_bytes` for these haystacks, which the
             engine's device reaches; required on a GPU, allocated per call on a CPU.
           overflow (buffer, optional): One pointer-width word the call writes in stream order,
             nonzero when it left slots or starts past the workspace or `matches_budget`; without it,
@@ -2918,7 +2990,7 @@ class RegexEngine:
           offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding
             len(haystacks) + 1 boundaries into `matches`, the last being the total.
           stream (int, optional): A stream of the engine's device as an integer, or None.
-          workspace (buffer, optional): At least `workspace_bytes` for these haystacks, which the
+          workspace (buffer, optional): At least `workspace().smallest_bytes` for these haystacks, which the
             engine's device reaches; required on a GPU, allocated per call on a CPU.
           overflow (buffer, optional): One pointer-width word the call writes in stream order,
             nonzero when it left slots or starts past the workspace or `matches_budget`; without it,
@@ -2958,7 +3030,7 @@ class RegexEngine:
           offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding
             len(haystacks) + 1 rewritten boundaries, the last being the total.
           stream (int, optional): A stream of the engine's device as an integer, or None.
-          workspace (buffer, optional): At least `workspace_bytes` for these haystacks, which the
+          workspace (buffer, optional): At least `workspace().smallest_bytes` for these haystacks, which the
             engine's device reaches; required on a GPU, allocated per call on a CPU.
           overflow (buffer, optional): One pointer-width word the call writes in stream order,
             nonzero when it left slots or starts past the workspace or `matches_budget`; without it,
@@ -3002,7 +3074,7 @@ class RegexEngine:
           offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding
             len(haystacks) + 1 boundaries into `groups`, the last being the total.
           stream (int, optional): A stream of the engine's device as an integer, or None.
-          workspace (buffer, optional): At least `workspace_bytes` for these haystacks, which the
+          workspace (buffer, optional): At least `workspace().smallest_bytes` for these haystacks, which the
             engine's device reaches; required on a GPU, allocated per call on a CPU.
           overflow (buffer, optional): One pointer-width word the call writes in stream order,
             nonzero when it left slots or starts past the workspace or `matches_budget`; without it,
@@ -3054,8 +3126,34 @@ class SubdocumentsEngine:
         capabilities: Capability | None = None,
         stream: int | None = None,
     ) -> None: ...
-    def contains(self, documents: Strings, /, out: _Buffer, *, stream: int | None = None) -> None:
-        """contains(documents, out, *, stream=None) -> None
+    def workspace(
+        self, documents_count: int, documents_bytes: int = 0, /, *, stream: int | None = None
+    ) -> Workspace:
+        """workspace(documents_count, documents_bytes=0, *, stream=None) -> Workspace
+
+        The `workspace=` that every verb takes for up to that many documents of that many bytes
+        together, from those sizes alone. One size serves every verb, and no call joins. The
+        fastest walks every document whole; any size from the smallest walks what fits and counts
+        the documents nesting deeper than it seats in `overflow=`. On a device, which documents
+        count as overflow at such a size can differ between calls.
+
+        Example:
+          >>> engine = sz.SubdocumentsEngine(sz.Strings(['$..name']))
+          >>> engine.workspace(2, 64).fastest_bytes > 0
+          True
+        """
+    def contains(
+        self,
+        documents: Strings,
+        /,
+        out: _Buffer,
+        *,
+        stream: int | None = None,
+        workspace: _Buffer | None = None,
+        malformed: _Buffer | None = None,
+        overflow: _Buffer | None = None,
+    ) -> None:
+        """contains(documents, out, *, stream=None, workspace=None, malformed=None, overflow=None) -> None
 
         Mark which documents hold a node some path selects, one bit per document, eight to a byte,
         the lowest first.
@@ -3064,8 +3162,15 @@ class SubdocumentsEngine:
           documents (Strings): Documents to walk, from `Strings.copy` on a GPU.
           out (buffer): Writable 1-D buffer of (len(documents) + 7) // 8 bytes.
           stream (int, optional): A stream of the engine's device as an integer, or None.
+          workspace (buffer, optional): At least `workspace(...).smallest_bytes` for these documents,
+            which the call writes; without it a CPU call takes one of its own, and a device call
+            refuses.
+          malformed (buffer, optional): One pointer-width word, written with the first malformed
+            document or len(documents) when none is; a device call needs it and only reports there.
+          overflow (buffer, optional): One pointer-width word, zero when the call ran whole; given
+            with `malformed`, and without them the binding raises for an overflow itself.
         Raises:
-          ValueError: Naming the first malformed document.
+          ValueError: Naming the first malformed document, on a CPU.
         Example:
           >>> engine = sz.SubdocumentsEngine(sz.Strings(['$..name']))
           >>> out = bytearray(1)
@@ -3073,8 +3178,18 @@ class SubdocumentsEngine:
           >>> out[0]
           2
         """
-    def counts(self, documents: Strings, /, out: _Buffer, *, stream: int | None = None) -> None:
-        """counts(documents, out, *, stream=None) -> None
+    def counts(
+        self,
+        documents: Strings,
+        /,
+        out: _Buffer,
+        *,
+        stream: int | None = None,
+        workspace: _Buffer | None = None,
+        malformed: _Buffer | None = None,
+        overflow: _Buffer | None = None,
+    ) -> None:
+        """counts(documents, out, *, stream=None, workspace=None, malformed=None, overflow=None) -> None
 
         Count the nodes of every document that some path selects, once per path, into `out`.
 
@@ -3084,8 +3199,15 @@ class SubdocumentsEngine:
           stream (int, optional): A stream of the engine's device as an integer, or None.
             A device engine enqueues there and returns, so `out` must be device-reachable
             and read only after the caller joins the stream; a host engine raises BufferError.
+          workspace (buffer, optional): At least `workspace(...).smallest_bytes` for these documents,
+            which the call writes; without it a CPU call takes one of its own, and a device call
+            refuses.
+          malformed (buffer, optional): One pointer-width word, written with the first malformed
+            document or len(documents) when none is; a device call needs it and only reports there.
+          overflow (buffer, optional): One pointer-width word, zero when the call ran whole; given
+            with `malformed`, and without them the binding raises for an overflow itself.
         Raises:
-          ValueError: Naming the first malformed document.
+          ValueError: Naming the first malformed document, on a CPU.
         Example:
           >>> engine = sz.SubdocumentsEngine(sz.Strings(['$..name']))
           >>> out = memoryview(bytearray(8)).cast('Q')
@@ -3101,8 +3223,11 @@ class SubdocumentsEngine:
         offsets: _Buffer,
         *,
         stream: int | None = None,
+        workspace: _Buffer | None = None,
+        malformed: _Buffer | None = None,
+        overflow: _Buffer | None = None,
     ) -> None:
-        """find(documents, matches, offsets, *, stream=None) -> None
+        """find(documents, matches, offsets, *, stream=None, workspace=None, malformed=None, overflow=None)
 
         Locate every selected node, writing one row per match and one boundary per document.
 
@@ -3120,8 +3245,15 @@ class SubdocumentsEngine:
           stream (int, optional): A stream of the engine's device as an integer, or None.
             A device engine enqueues there and returns, so both buffers must be device-reachable
             and read only after the caller joins the stream; a host engine raises BufferError.
+          workspace (buffer, optional): At least `workspace(...).smallest_bytes` for these documents,
+            which the call writes; without it a CPU call takes one of its own, and a device call
+            refuses.
+          malformed (buffer, optional): One pointer-width word, written with the first malformed
+            document or len(documents) when none is; a device call needs it and only reports there.
+          overflow (buffer, optional): One pointer-width word, zero when the call ran whole; given
+            with `malformed`, and without them the binding raises for an overflow itself.
         Raises:
-          ValueError: Naming the first malformed document.
+          ValueError: Naming the first malformed document, on a CPU.
         Example:
           >>> engine = sz.SubdocumentsEngine(sz.Strings(['/a/b/text()']), format='xml')
           >>> matches = memoryview(bytearray(2 * 4 * 8)).cast('Q', (2, 4))
@@ -3174,22 +3306,22 @@ class SubstringsEngine:
         capabilities: Capability | None = None,
         stream: int | None = None,
     ) -> None: ...
-    def workspace_bytes(
+    def workspace(
         self,
         haystacks_count: int,
         haystacks_bytes: int = 0,
         /,
         *,
         stream: int | None = None,
-    ) -> int:
-        """workspace_bytes(haystacks_count, haystacks_bytes=0, *, stream=None) -> int
+    ) -> Workspace:
+        """workspace(haystacks_count, haystacks_bytes=0, *, stream=None) -> Workspace
 
-        Bytes of the `workspace=` that every verb takes for up to that many haystacks of that many
-        bytes together, from those sizes alone. One size serves every verb, and no call joins.
+        The `workspace=` that every verb takes for up to that many haystacks of that many bytes
+        together, from those sizes alone. One size serves every verb, and no call joins.
 
         Example:
           >>> engine = sz.SubstringsEngine(sz.Strings(['he', 'she']))
-          >>> engine.workspace_bytes(2, 9) > 0
+          >>> engine.workspace(2, 9).fastest_bytes > 0
           True
         """
     def contains(
@@ -3210,9 +3342,9 @@ class SubstringsEngine:
           out (buffer): Writable 1-D buffer of (len(haystacks) + 7) // 8 bytes.
           stream (int, optional): A stream of the engine's device as an integer, or None.
           workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at
-            least `workspace_bytes(len(haystacks))`. With it the call allocates nothing and, on a
-            GPU, enqueues and returns; without it the call allocates that much itself, and on a GPU
-            waits on the device to free it.
+            least `workspace(len(haystacks)).smallest_bytes`. With it the call allocates nothing
+            and, on a GPU, enqueues and returns; without it the call allocates `fastest_bytes`
+            itself, and on a GPU waits on the device to free it.
         Example:
           >>> engine = sz.SubstringsEngine(sz.Strings(['he', 'she']))
           >>> out = bytearray(1)
@@ -3241,9 +3373,9 @@ class SubstringsEngine:
             A device engine enqueues there, so `out` must be device-reachable; a host engine
             raises BufferError.
           workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at
-            least `workspace_bytes(len(haystacks))`. With it the call allocates nothing and, on a
-            GPU, enqueues and returns; without it the call allocates that much itself, and on a GPU
-            waits on the device to free it.
+            least `workspace(len(haystacks)).smallest_bytes`. With it the call allocates nothing
+            and, on a GPU, enqueues and returns; without it the call allocates `fastest_bytes`
+            itself, and on a GPU waits on the device to free it.
           overflow (buffer, optional): Writable 1-D buffer of one pointer-width unsigned integer,
             device-reachable on a device, receiving the matches a device round found past the
             engine's matches_budget, zero when all fit, which leave the outputs undefined. Without
@@ -3251,7 +3383,7 @@ class SubstringsEngine:
         Example:
           >>> engine = sz.SubstringsEngine(sz.Strings(['he', 'she']))
           >>> out = memoryview(bytearray(8)).cast('Q')
-          >>> workspace = bytearray(engine.workspace_bytes(1, 7))
+          >>> workspace = bytearray(engine.workspace(1, 7).fastest_bytes)
           >>> engine.counts(sz.Strings(['hershey']), out, workspace=workspace)
           >>> out[0]
           3
@@ -3285,9 +3417,9 @@ class SubstringsEngine:
             A device engine enqueues there, so both buffers must be device-reachable; a host engine
             raises BufferError.
           workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at
-            least `workspace_bytes(len(haystacks))`. With it the call allocates nothing and, on a
-            GPU, enqueues and returns; without it the call allocates that much itself, and on a GPU
-            waits on the device to free it.
+            least `workspace(len(haystacks)).smallest_bytes`. With it the call allocates nothing
+            and, on a GPU, enqueues and returns; without it the call allocates `fastest_bytes`
+            itself, and on a GPU waits on the device to free it.
           overflow (buffer, optional): Writable 1-D buffer of one pointer-width unsigned integer,
             device-reachable on a device, receiving the matches a device round found past the
             engine's matches_budget, zero when all fit, which leave the outputs undefined. Without
@@ -3331,9 +3463,9 @@ class SubstringsEngine:
             A device engine enqueues there, so both buffers must be device-reachable; a host engine
             raises BufferError.
           workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at
-            least `workspace_bytes(len(haystacks))`. With it the call allocates nothing and, on a
-            GPU, enqueues and returns; without it the call allocates that much itself, and on a GPU
-            waits on the device to free it.
+            least `workspace(len(haystacks)).smallest_bytes`. With it the call allocates nothing
+            and, on a GPU, enqueues and returns; without it the call allocates `fastest_bytes`
+            itself, and on a GPU waits on the device to free it.
           overflow (buffer, optional): Writable 1-D buffer of one pointer-width unsigned integer,
             device-reachable on a device, receiving the matches a device round found past the
             engine's matches_budget, zero when all fit, which leave the outputs undefined. Without
@@ -3382,9 +3514,9 @@ class SubstringsEngine:
             A device engine enqueues there, so `out` must be device-reachable; a host engine
             raises BufferError.
           workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at
-            least `workspace_bytes(len(haystacks))`. With it the call allocates nothing and, on a
-            GPU, enqueues and returns; without it the call allocates that much itself, and on a GPU
-            waits on the device to free it.
+            least `workspace(len(haystacks)).smallest_bytes`. With it the call allocates nothing
+            and, on a GPU, enqueues and returns; without it the call allocates `fastest_bytes`
+            itself, and on a GPU waits on the device to free it.
         Example:
           >>> engine = sz.SubstringsEngine(sz.Strings(['cat', 'dog']))
           >>> weights = memoryview(bytearray(2 * 4)).cast('f')
@@ -3629,8 +3761,8 @@ class Strings:
           >>> sorted(ours)
           [0, 2]
         """
-    def copy(self, capabilities: int, stream: int | None = None) -> Strings:
-        """copy(capabilities, stream=None) -> Strings
+    def copy(self, capabilities: int, *, stream: int | None = None) -> Strings:
+        """copy(capabilities, *, stream=None) -> Strings
 
         Copy the strings into a tape in the unified memory of `capabilities`, which engines of those
         capabilities read in place and the host reads as a normal read-only Strings. A tape an

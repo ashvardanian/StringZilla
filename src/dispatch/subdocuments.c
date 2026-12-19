@@ -19,8 +19,8 @@ static sz_capability_kernels_t const *sz_subdocuments_engine_init_capabilities(v
                    sz_cap_sve2_k * STRINGZILLA_TARGET_SVE2 | sz_cap_rvv_k * STRINGZILLA_TARGET_RVV |
                    sz_cap_v128_k * STRINGZILLA_TARGET_V128 | sz_cap_loongsonasx_k * STRINGZILLA_TARGET_LOONGSONASX |
                    sz_cap_powervsx_k * STRINGZILLA_TARGET_POWERVSX) *
-                      !STRINGZILLA_MULTIVERSIONED |
-                  sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
+            !STRINGZILLA_MULTIVERSIONED |
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
     };
     static sz_kernel_punned_t const cpu[] = {
         STRINGZILLA_NULL,
@@ -59,8 +59,8 @@ static sz_capability_kernels_t const *sz_subdocuments_engine_init_capabilities(v
         cuda_above_k = ((sz_cap_cuda_k * STRINGZILLA_TARGET_CUDA | sz_cap_ampere_k * STRINGZILLA_TARGET_AMPERE |
                          sz_cap_hopper_k * STRINGZILLA_TARGET_HOPPER) *
                         !STRINGZILLA_MULTIVERSIONED) >>
-                           48 |
-                       sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
+            48 |
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
     };
     static sz_kernel_punned_t const cuda[] = {
         STRINGZILLA_NULL,
@@ -81,8 +81,8 @@ static sz_capability_kernels_t const *sz_subdocuments_engine_init_capabilities(v
         rocm_above_k = ((sz_cap_rocm_k * STRINGZILLA_TARGET_ROCM | sz_cap_cdna3_k * STRINGZILLA_TARGET_CDNA3 |
                          sz_cap_cdna4_k * STRINGZILLA_TARGET_CDNA4 | sz_cap_cdna5_k * STRINGZILLA_TARGET_CDNA5) *
                         !STRINGZILLA_MULTIVERSIONED) >>
-                           48 |
-                       sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
+            48 |
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
     };
     static sz_kernel_punned_t const rocm[] = {
         STRINGZILLA_NULL,
@@ -105,13 +105,132 @@ static sz_capability_kernels_t const *sz_subdocuments_engine_init_capabilities(v
     };
     enum {
         metal_above_k = ((sz_cap_metal_k * STRINGZILLA_TARGET_METAL) * !STRINGZILLA_MULTIVERSIONED) >> 48 |
-                        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
     };
     static sz_kernel_punned_t const metal[] = {
         STRINGZILLA_NULL,
 #if STRINGZILLA_TARGET_METAL
         metal_above_k & ~((sz_cap_metal_k >> 48) * 2 - 1) ? STRINGZILLA_NULL
                                                           : (sz_kernel_punned_t)&sz_subdocuments_engine_init_metal,
+#endif
+    };
+    static sz_capability_kernels_t const lists[sz_capability_groups_k] = {
+        {sz_cap_serial_k | sz_cap_haswell_k * STRINGZILLA_TARGET_HASWELL |
+             sz_cap_icelake_k * STRINGZILLA_TARGET_ICELAKE | sz_cap_neon_k * STRINGZILLA_TARGET_NEON |
+             sz_cap_sve2_k * STRINGZILLA_TARGET_SVE2 | sz_cap_rvv_k * STRINGZILLA_TARGET_RVV |
+             sz_cap_v128_k * STRINGZILLA_TARGET_V128 | sz_cap_loongsonasx_k * STRINGZILLA_TARGET_LOONGSONASX |
+             sz_cap_powervsx_k * STRINGZILLA_TARGET_POWERVSX,
+         cpu},
+        {sz_cap_cuda_k * STRINGZILLA_TARGET_CUDA | sz_cap_ampere_k * STRINGZILLA_TARGET_AMPERE |
+             sz_cap_hopper_k * STRINGZILLA_TARGET_HOPPER,
+         cuda},
+        {sz_cap_rocm_k * STRINGZILLA_TARGET_ROCM | sz_cap_cdna3_k * STRINGZILLA_TARGET_CDNA3 |
+             sz_cap_cdna4_k * STRINGZILLA_TARGET_CDNA4 | sz_cap_cdna5_k * STRINGZILLA_TARGET_CDNA5,
+         rocm},
+        {sz_cap_metal_k * STRINGZILLA_TARGET_METAL, metal},
+    };
+    return STRINGZILLA_FAMILY_SUBDOCUMENTS ? lists : sz_left_out_kernels_;
+}
+
+static sz_capability_kernels_t const *sz_subdocuments_workspace_capabilities(void) {
+    enum {
+        above_k = (sz_cap_serial_k | sz_cap_haswell_k * STRINGZILLA_TARGET_HASWELL |
+                   sz_cap_icelake_k * STRINGZILLA_TARGET_ICELAKE | sz_cap_neon_k * STRINGZILLA_TARGET_NEON |
+                   sz_cap_sve2_k * STRINGZILLA_TARGET_SVE2 | sz_cap_rvv_k * STRINGZILLA_TARGET_RVV |
+                   sz_cap_v128_k * STRINGZILLA_TARGET_V128 | sz_cap_loongsonasx_k * STRINGZILLA_TARGET_LOONGSONASX |
+                   sz_cap_powervsx_k * STRINGZILLA_TARGET_POWERVSX) *
+            !STRINGZILLA_MULTIVERSIONED |
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
+    };
+    static sz_kernel_punned_t const cpu[] = {
+        STRINGZILLA_NULL,
+        above_k & ~(sz_cap_serial_k * 2 - 1) ? STRINGZILLA_NULL : (sz_kernel_punned_t)&sz_subdocuments_workspace_serial,
+#if STRINGZILLA_TARGET_HASWELL
+        above_k & ~(sz_cap_haswell_k * 2 - 1) ? STRINGZILLA_NULL
+                                              : (sz_kernel_punned_t)&sz_subdocuments_workspace_haswell,
+#endif
+#if STRINGZILLA_TARGET_ICELAKE
+        above_k & ~(sz_cap_icelake_k * 2 - 1) ? STRINGZILLA_NULL
+                                              : (sz_kernel_punned_t)&sz_subdocuments_workspace_icelake,
+#endif
+#if STRINGZILLA_TARGET_NEON
+        above_k & ~(sz_cap_neon_k * 2 - 1) ? STRINGZILLA_NULL : (sz_kernel_punned_t)&sz_subdocuments_workspace_neon,
+#endif
+#if STRINGZILLA_TARGET_SVE2
+        above_k & ~(sz_cap_sve2_k * 2 - 1) ? STRINGZILLA_NULL : (sz_kernel_punned_t)&sz_subdocuments_workspace_sve2,
+#endif
+#if STRINGZILLA_TARGET_RVV
+        above_k & ~(sz_cap_rvv_k * 2 - 1) ? STRINGZILLA_NULL : (sz_kernel_punned_t)&sz_subdocuments_workspace_rvv,
+#endif
+#if STRINGZILLA_TARGET_V128
+        above_k & ~(sz_cap_v128_k * 2 - 1) ? STRINGZILLA_NULL : (sz_kernel_punned_t)&sz_subdocuments_workspace_v128,
+#endif
+#if STRINGZILLA_TARGET_LOONGSONASX
+        above_k & ~(sz_cap_loongsonasx_k * 2 - 1) ? STRINGZILLA_NULL
+                                                  : (sz_kernel_punned_t)&sz_subdocuments_workspace_loongsonasx,
+#endif
+#if STRINGZILLA_TARGET_POWERVSX
+        above_k & ~(sz_cap_powervsx_k * 2 - 1) ? STRINGZILLA_NULL
+                                               : (sz_kernel_punned_t)&sz_subdocuments_workspace_powervsx,
+#endif
+    };
+    enum {
+        cuda_above_k = ((sz_cap_cuda_k * STRINGZILLA_TARGET_CUDA | sz_cap_ampere_k * STRINGZILLA_TARGET_AMPERE |
+                         sz_cap_hopper_k * STRINGZILLA_TARGET_HOPPER) *
+                        !STRINGZILLA_MULTIVERSIONED) >>
+            48 |
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
+    };
+    static sz_kernel_punned_t const cuda[] = {
+        STRINGZILLA_NULL,
+#if STRINGZILLA_TARGET_CUDA
+        cuda_above_k & ~((sz_cap_cuda_k >> 48) * 2 - 1) ? STRINGZILLA_NULL
+                                                        : (sz_kernel_punned_t)&sz_subdocuments_workspace_cuda,
+#endif
+#if STRINGZILLA_TARGET_AMPERE
+        cuda_above_k & ~((sz_cap_ampere_k >> 48) * 2 - 1) ? STRINGZILLA_NULL
+                                                          : (sz_kernel_punned_t)&sz_subdocuments_workspace_ampere,
+#endif
+#if STRINGZILLA_TARGET_HOPPER
+        cuda_above_k & ~((sz_cap_hopper_k >> 48) * 2 - 1) ? STRINGZILLA_NULL
+                                                          : (sz_kernel_punned_t)&sz_subdocuments_workspace_hopper,
+#endif
+    };
+    enum {
+        rocm_above_k = ((sz_cap_rocm_k * STRINGZILLA_TARGET_ROCM | sz_cap_cdna3_k * STRINGZILLA_TARGET_CDNA3 |
+                         sz_cap_cdna4_k * STRINGZILLA_TARGET_CDNA4 | sz_cap_cdna5_k * STRINGZILLA_TARGET_CDNA5) *
+                        !STRINGZILLA_MULTIVERSIONED) >>
+            48 |
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
+    };
+    static sz_kernel_punned_t const rocm[] = {
+        STRINGZILLA_NULL,
+#if STRINGZILLA_TARGET_ROCM
+        rocm_above_k & ~((sz_cap_rocm_k >> 48) * 2 - 1) ? STRINGZILLA_NULL
+                                                        : (sz_kernel_punned_t)&sz_subdocuments_workspace_rocm,
+#endif
+#if STRINGZILLA_TARGET_CDNA3
+        rocm_above_k & ~((sz_cap_cdna3_k >> 48) * 2 - 1) ? STRINGZILLA_NULL
+                                                         : (sz_kernel_punned_t)&sz_subdocuments_workspace_cdna3,
+#endif
+#if STRINGZILLA_TARGET_CDNA4
+        rocm_above_k & ~((sz_cap_cdna4_k >> 48) * 2 - 1) ? STRINGZILLA_NULL
+                                                         : (sz_kernel_punned_t)&sz_subdocuments_workspace_cdna4,
+#endif
+#if STRINGZILLA_TARGET_CDNA5
+        rocm_above_k & ~((sz_cap_cdna5_k >> 48) * 2 - 1) ? STRINGZILLA_NULL
+                                                         : (sz_kernel_punned_t)&sz_subdocuments_workspace_cdna5,
+#endif
+    };
+    enum {
+        metal_above_k = ((sz_cap_metal_k * STRINGZILLA_TARGET_METAL) * !STRINGZILLA_MULTIVERSIONED) >> 48 |
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
+    };
+    static sz_kernel_punned_t const metal[] = {
+        STRINGZILLA_NULL,
+#if STRINGZILLA_TARGET_METAL
+        metal_above_k & ~((sz_cap_metal_k >> 48) * 2 - 1) ? STRINGZILLA_NULL
+                                                          : (sz_kernel_punned_t)&sz_subdocuments_workspace_metal,
 #endif
     };
     static sz_capability_kernels_t const lists[sz_capability_groups_k] = {
@@ -139,8 +258,8 @@ static sz_capability_kernels_t const *sz_subdocuments_contains_capabilities(void
                    sz_cap_sve2_k * STRINGZILLA_TARGET_SVE2 | sz_cap_rvv_k * STRINGZILLA_TARGET_RVV |
                    sz_cap_v128_k * STRINGZILLA_TARGET_V128 | sz_cap_loongsonasx_k * STRINGZILLA_TARGET_LOONGSONASX |
                    sz_cap_powervsx_k * STRINGZILLA_TARGET_POWERVSX) *
-                      !STRINGZILLA_MULTIVERSIONED |
-                  sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
+            !STRINGZILLA_MULTIVERSIONED |
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
     };
     static sz_kernel_punned_t const cpu[] = {
         STRINGZILLA_NULL,
@@ -178,8 +297,8 @@ static sz_capability_kernels_t const *sz_subdocuments_contains_capabilities(void
         cuda_above_k = ((sz_cap_cuda_k * STRINGZILLA_TARGET_CUDA | sz_cap_ampere_k * STRINGZILLA_TARGET_AMPERE |
                          sz_cap_hopper_k * STRINGZILLA_TARGET_HOPPER) *
                         !STRINGZILLA_MULTIVERSIONED) >>
-                           48 |
-                       sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
+            48 |
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
     };
     static sz_kernel_punned_t const cuda[] = {
         STRINGZILLA_NULL,
@@ -200,8 +319,8 @@ static sz_capability_kernels_t const *sz_subdocuments_contains_capabilities(void
         rocm_above_k = ((sz_cap_rocm_k * STRINGZILLA_TARGET_ROCM | sz_cap_cdna3_k * STRINGZILLA_TARGET_CDNA3 |
                          sz_cap_cdna4_k * STRINGZILLA_TARGET_CDNA4 | sz_cap_cdna5_k * STRINGZILLA_TARGET_CDNA5) *
                         !STRINGZILLA_MULTIVERSIONED) >>
-                           48 |
-                       sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
+            48 |
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
     };
     static sz_kernel_punned_t const rocm[] = {
         STRINGZILLA_NULL,
@@ -224,7 +343,7 @@ static sz_capability_kernels_t const *sz_subdocuments_contains_capabilities(void
     };
     enum {
         metal_above_k = ((sz_cap_metal_k * STRINGZILLA_TARGET_METAL) * !STRINGZILLA_MULTIVERSIONED) >> 48 |
-                        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
     };
     static sz_kernel_punned_t const metal[] = {
         STRINGZILLA_NULL,
@@ -258,8 +377,8 @@ static sz_capability_kernels_t const *sz_subdocuments_counts_capabilities(void) 
                    sz_cap_sve2_k * STRINGZILLA_TARGET_SVE2 | sz_cap_rvv_k * STRINGZILLA_TARGET_RVV |
                    sz_cap_v128_k * STRINGZILLA_TARGET_V128 | sz_cap_loongsonasx_k * STRINGZILLA_TARGET_LOONGSONASX |
                    sz_cap_powervsx_k * STRINGZILLA_TARGET_POWERVSX) *
-                      !STRINGZILLA_MULTIVERSIONED |
-                  sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
+            !STRINGZILLA_MULTIVERSIONED |
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
     };
     static sz_kernel_punned_t const cpu[] = {
         STRINGZILLA_NULL,
@@ -295,8 +414,8 @@ static sz_capability_kernels_t const *sz_subdocuments_counts_capabilities(void) 
         cuda_above_k = ((sz_cap_cuda_k * STRINGZILLA_TARGET_CUDA | sz_cap_ampere_k * STRINGZILLA_TARGET_AMPERE |
                          sz_cap_hopper_k * STRINGZILLA_TARGET_HOPPER) *
                         !STRINGZILLA_MULTIVERSIONED) >>
-                           48 |
-                       sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
+            48 |
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
     };
     static sz_kernel_punned_t const cuda[] = {
         STRINGZILLA_NULL,
@@ -317,8 +436,8 @@ static sz_capability_kernels_t const *sz_subdocuments_counts_capabilities(void) 
         rocm_above_k = ((sz_cap_rocm_k * STRINGZILLA_TARGET_ROCM | sz_cap_cdna3_k * STRINGZILLA_TARGET_CDNA3 |
                          sz_cap_cdna4_k * STRINGZILLA_TARGET_CDNA4 | sz_cap_cdna5_k * STRINGZILLA_TARGET_CDNA5) *
                         !STRINGZILLA_MULTIVERSIONED) >>
-                           48 |
-                       sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
+            48 |
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
     };
     static sz_kernel_punned_t const rocm[] = {
         STRINGZILLA_NULL,
@@ -341,7 +460,7 @@ static sz_capability_kernels_t const *sz_subdocuments_counts_capabilities(void) 
     };
     enum {
         metal_above_k = ((sz_cap_metal_k * STRINGZILLA_TARGET_METAL) * !STRINGZILLA_MULTIVERSIONED) >> 48 |
-                        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
     };
     static sz_kernel_punned_t const metal[] = {
         STRINGZILLA_NULL,
@@ -375,8 +494,8 @@ static sz_capability_kernels_t const *sz_subdocuments_find_capabilities(void) {
                    sz_cap_sve2_k * STRINGZILLA_TARGET_SVE2 | sz_cap_rvv_k * STRINGZILLA_TARGET_RVV |
                    sz_cap_v128_k * STRINGZILLA_TARGET_V128 | sz_cap_loongsonasx_k * STRINGZILLA_TARGET_LOONGSONASX |
                    sz_cap_powervsx_k * STRINGZILLA_TARGET_POWERVSX) *
-                      !STRINGZILLA_MULTIVERSIONED |
-                  sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
+            !STRINGZILLA_MULTIVERSIONED |
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
     };
     static sz_kernel_punned_t const cpu[] = {
         STRINGZILLA_NULL,
@@ -411,8 +530,8 @@ static sz_capability_kernels_t const *sz_subdocuments_find_capabilities(void) {
         cuda_above_k = ((sz_cap_cuda_k * STRINGZILLA_TARGET_CUDA | sz_cap_ampere_k * STRINGZILLA_TARGET_AMPERE |
                          sz_cap_hopper_k * STRINGZILLA_TARGET_HOPPER) *
                         !STRINGZILLA_MULTIVERSIONED) >>
-                           48 |
-                       sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
+            48 |
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
     };
     static sz_kernel_punned_t const cuda[] = {
         STRINGZILLA_NULL,
@@ -433,8 +552,8 @@ static sz_capability_kernels_t const *sz_subdocuments_find_capabilities(void) {
         rocm_above_k = ((sz_cap_rocm_k * STRINGZILLA_TARGET_ROCM | sz_cap_cdna3_k * STRINGZILLA_TARGET_CDNA3 |
                          sz_cap_cdna4_k * STRINGZILLA_TARGET_CDNA4 | sz_cap_cdna5_k * STRINGZILLA_TARGET_CDNA5) *
                         !STRINGZILLA_MULTIVERSIONED) >>
-                           48 |
-                       sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
+            48 |
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
     };
     static sz_kernel_punned_t const rocm[] = {
         STRINGZILLA_NULL,
@@ -457,7 +576,7 @@ static sz_capability_kernels_t const *sz_subdocuments_find_capabilities(void) {
     };
     enum {
         metal_above_k = ((sz_cap_metal_k * STRINGZILLA_TARGET_METAL) * !STRINGZILLA_MULTIVERSIONED) >> 48 |
-                        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SUBDOCUMENTS
     };
     static sz_kernel_punned_t const metal[] = {
         STRINGZILLA_NULL,
@@ -499,32 +618,49 @@ STRINGZILLA_API void sz_subdocuments_engine_free(sz_subdocuments_engine_t *engin
     sz_subdocuments_engine_free_(engine, stream);
 }
 
-STRINGZILLA_API sz_status_t sz_subdocuments_contains(sz_subdocuments_engine_t *engine,
+STRINGZILLA_API sz_status_t sz_subdocuments_workspace(sz_subdocuments_engine_t const *engine, sz_size_t documents_count,
+                                                      sz_size_t documents_bytes, sz_workspace_t *workspace,
+                                                      sz_stream_t stream) {
+    sz_capability_kernels_t const *lists = sz_subdocuments_workspace_capabilities();
+    sz_kernel_subdocuments_workspace_t const kernel = (sz_kernel_subdocuments_workspace_t)sz_kernel_pick_(
+        engine->capability, lists);
+    return kernel ? kernel(engine, documents_count, documents_bytes, workspace, stream) : sz_kernel_miss_(lists);
+}
+
+STRINGZILLA_API sz_status_t sz_subdocuments_contains(sz_subdocuments_engine_t const *engine,
                                                      sz_strings_view_t const *documents, sz_u1x8_t *contained,
-                                                     sz_size_t *malformed_index, sz_stream_t stream) {
+                                                     sz_size_t *malformed_index, sz_size_t *overflow, void *workspace,
+                                                     sz_size_t workspace_bytes, sz_stream_t stream) {
     sz_capability_kernels_t const *lists = sz_subdocuments_contains_capabilities();
     sz_kernel_subdocuments_contains_t const kernel = (sz_kernel_subdocuments_contains_t)sz_kernel_pick_(
         engine->capability, lists);
-    return kernel ? kernel(engine, documents, contained, malformed_index, stream) : sz_kernel_miss_(lists);
+    return kernel ? kernel(engine, documents, contained, malformed_index, overflow, workspace, workspace_bytes, stream)
+                  : sz_kernel_miss_(lists);
 }
 
-STRINGZILLA_API sz_status_t sz_subdocuments_counts(sz_subdocuments_engine_t *engine, sz_strings_view_t const *documents,
-                                                   sz_size_t *counts, sz_size_t counts_stride,
-                                                   sz_size_t *malformed_index, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_subdocuments_counts(sz_subdocuments_engine_t const *engine,
+                                                   sz_strings_view_t const *documents, sz_size_t *counts,
+                                                   sz_size_t counts_stride, sz_size_t *malformed_index,
+                                                   sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
+                                                   sz_stream_t stream) {
     sz_capability_kernels_t const *lists = sz_subdocuments_counts_capabilities();
     sz_kernel_subdocuments_counts_t const kernel = (sz_kernel_subdocuments_counts_t)sz_kernel_pick_(engine->capability,
                                                                                                     lists);
-    return kernel ? kernel(engine, documents, counts, counts_stride, malformed_index, stream) : sz_kernel_miss_(lists);
+    return kernel ? kernel(engine, documents, counts, counts_stride, malformed_index, overflow, workspace,
+                           workspace_bytes, stream)
+                  : sz_kernel_miss_(lists);
 }
 
-STRINGZILLA_API sz_status_t sz_subdocuments_find(sz_subdocuments_engine_t *engine, sz_strings_view_t const *documents,
-                                                 sz_match_t *matches, sz_size_t matches_capacity,
-                                                 sz_size_t *matches_offsets, sz_size_t *malformed_index,
-                                                 sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_subdocuments_find(sz_subdocuments_engine_t const *engine,
+                                                 sz_strings_view_t const *documents, sz_match_t *matches,
+                                                 sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                 sz_size_t *malformed_index, sz_size_t *overflow, void *workspace,
+                                                 sz_size_t workspace_bytes, sz_stream_t stream) {
     sz_capability_kernels_t const *lists = sz_subdocuments_find_capabilities();
     sz_kernel_subdocuments_find_t const kernel = (sz_kernel_subdocuments_find_t)sz_kernel_pick_(engine->capability,
                                                                                                 lists);
-    return kernel ? kernel(engine, documents, matches, matches_capacity, matches_offsets, malformed_index, stream)
+    return kernel ? kernel(engine, documents, matches, matches_capacity, matches_offsets, malformed_index, overflow,
+                           workspace, workspace_bytes, stream)
                   : sz_kernel_miss_(lists);
 }
 
@@ -536,6 +672,7 @@ STRINGZILLA_API sz_status_t sz_subdocuments_find_kernel(sz_kernel_kind_t kind, s
     case sz_kernel_subdocuments_contains_k: lists = sz_subdocuments_contains_capabilities(); break;
     case sz_kernel_subdocuments_counts_k: lists = sz_subdocuments_counts_capabilities(); break;
     case sz_kernel_subdocuments_find_k: lists = sz_subdocuments_find_capabilities(); break;
+    case sz_kernel_subdocuments_workspace_k: lists = sz_subdocuments_workspace_capabilities(); break;
     default: break;
     }
     *kernel = lists ? sz_kernel_pick_(capabilities, lists) : (sz_kernel_punned_t)STRINGZILLA_NULL;

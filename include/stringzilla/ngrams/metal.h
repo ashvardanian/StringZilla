@@ -192,9 +192,30 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_metal(sz_ngrams_engine_t *engi
     return sz_metal_commit_(&call, sz_success_k);
 }
 
-STRINGZILLA_API sz_status_t sz_ngrams_overlaps_metal(sz_ngrams_engine_t *engine, sz_strings_view_t const *candidates,
-                                                     sz_f32_t radius, sz_f32_t *shares, sz_size_t shares_query_stride,
-                                                     sz_size_t shares_candidate_stride, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace_metal(sz_ngrams_engine_t const *engine,
+                                                               sz_size_t candidates_count, sz_size_t candidates_bytes,
+                                                               sz_workspace_t *workspace, sz_stream_t stream) {
+    sz_unused_(candidates_count), sz_unused_(candidates_bytes), sz_unused_(stream);
+    if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    return sz_success_k;
+}
+
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_workspace_metal(sz_ngrams_engine_t const *engine, sz_size_t texts_count,
+                                                               sz_size_t texts_bytes, sz_size_t slots,
+                                                               sz_workspace_t *workspace, sz_stream_t stream) {
+    sz_unused_(texts_count), sz_unused_(texts_bytes), sz_unused_(slots), sz_unused_(stream);
+    if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
+    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    return sz_success_k;
+}
+
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_metal(sz_ngrams_engine_t const *engine,
+                                                     sz_strings_view_t const *candidates, sz_f32_t radius,
+                                                     sz_f32_t *shares, sz_size_t shares_query_stride,
+                                                     sz_size_t shares_candidate_stride, void *workspace,
+                                                     sz_size_t workspace_bytes, sz_stream_t stream) {
+    sz_unused_(workspace), sz_unused_(workspace_bytes);
     if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     sz_size_t query_stride_entries, candidate_stride_entries;
     sz_status_t status = sz_ngrams_engine_strides_(engine, candidates->count, shares_query_stride,
@@ -248,9 +269,10 @@ STRINGZILLA_API sz_status_t sz_ngrams_overlaps_metal(sz_ngrams_engine_t *engine,
     return sz_metal_commit_(&call, sz_success_k);
 }
 
-STRINGZILLA_API sz_status_t sz_ngrams_sketches_metal(sz_ngrams_engine_t *engine, sz_strings_view_t const *texts,
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_metal(sz_ngrams_engine_t const *engine, sz_strings_view_t const *texts,
                                                      sz_size_t slots, sz_u8_t *sketches, sz_size_t sketches_stride,
-                                                     sz_stream_t stream) {
+                                                     void *workspace, sz_size_t workspace_bytes, sz_stream_t stream) {
+    sz_unused_(workspace), sz_unused_(workspace_bytes);
     if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     sz_status_t status = sz_ngrams_sketch_dimensions_(engine->widths, engine->widths_count, slots);
     if (status != sz_success_k) return status;

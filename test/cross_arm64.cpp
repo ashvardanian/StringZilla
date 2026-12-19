@@ -69,7 +69,9 @@ void test_cross_arm64() {
 
     constexpr ngrams_backend_t ngrams_neon {"neon",
                                             sz_ngrams_engine_init_neon,
+                                            sz_ngrams_overlaps_workspace_neon,
                                             sz_ngrams_overlaps_neon,
+                                            sz_ngrams_sketches_workspace_neon,
                                             sz_ngrams_sketches_neon,
                                             sz_ngrams_residues_neon,
                                             sz_ngrams_sketch_neon};
@@ -100,6 +102,7 @@ void test_cross_arm64() {
         .workspace = sz_regex_workspace_neon,
         .counts = sz_regex_counts_neon,
         .find = sz_regex_find_neon,
+        .contains = sz_regex_contains_neon,
     };
     run_test_case("check_regex_unit_(regex_neon)", neon, [&] { check_regex_unit_(regex_neon); });
     run_test_case("check_regex_equivalence_(regex_neon)", neon,
@@ -107,8 +110,10 @@ void test_cross_arm64() {
 
     constexpr subdocuments_tier_t subdocuments_neon {
         .init = sz_subdocuments_engine_init_neon,
+        .workspace = sz_subdocuments_workspace_neon,
         .counts = sz_subdocuments_counts_neon,
         .find = sz_subdocuments_find_neon,
+        .contains = sz_subdocuments_contains_neon,
     };
     run_test_case("check_subdocuments_unit_(subdocuments_neon)", neon,
                   [&] { check_subdocuments_unit_(subdocuments_neon); });
@@ -351,8 +356,10 @@ void test_cross_arm64() {
 
     constexpr subdocuments_tier_t subdocuments_sve2 {
         .init = sz_subdocuments_engine_init_sve2,
+        .workspace = sz_subdocuments_workspace_sve2,
         .counts = sz_subdocuments_counts_sve2,
         .find = sz_subdocuments_find_sve2,
+        .contains = sz_subdocuments_contains_sve2,
     };
     run_test_case("check_subdocuments_unit_(subdocuments_sve2)", sve2,
                   [&] { check_subdocuments_unit_(subdocuments_sve2); });

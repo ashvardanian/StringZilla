@@ -41,7 +41,7 @@ static sz_status_t regex_engine_init_dispatched_(sz_regex_engine_t *engine, sz_s
 
 /** The dispatched builder and the verbs that walk whatever capability it prepared for. */
 static regex_tier_t const regex_dispatched {regex_engine_init_dispatched_, sz_regex_workspace, sz_regex_counts,
-                                            sz_regex_find};
+                                            sz_regex_find, sz_regex_contains};
 
 /** The dispatched rewriting verbs. */
 static regex_rewriting_t const regex_dispatched_rewriting {sz_regex_replace, sz_regex_extract};

@@ -31,8 +31,10 @@
  *
  *  - @ref sz_ngrams_engine_init → prepares a batch of queries, or none for an engine that only
  *    sketches, for the best capability of a mask, on the host or on one device;
+ *  - @ref sz_ngrams_overlaps_workspace → the workspace bytes an overlaps call takes;
  *  - @ref sz_ngrams_overlaps → the @b [queries,candidates,widths] counts of one round;
- *  - @ref sz_ngrams_sketches → the sketch of every text of a batch, ranked in the engine's scratch;
+ *  - @ref sz_ngrams_sketches_workspace → the workspace bytes a sketches call takes;
+ *  - @ref sz_ngrams_sketches → the sketch of every text of a batch, ranked in a caller's workspace;
  *  - @ref sz_ngrams_engine_free → returns the engine's blocks;
  *  - @ref sz_ngrams_find_kernel → the kernel any of them would run, for a caller that keeps it.
  *
@@ -96,21 +98,33 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init(sz_ngrams_engine_t *engine, sz
 STRINGZILLA_API void sz_ngrams_engine_free(sz_ngrams_engine_t *engine, sz_stream_t stream);
 
 /**
+ *  @brief The workspace @ref sz_ngrams_overlaps takes for up to @p candidates_count candidates of
+ *      @p candidates_bytes bytes in all, from those sizes alone.
+ *  @param[out] workspace Its fastest and smallest sizes alike, zero on a device, whose rounds keep
+ *      everything in shared memory.
+ *  @param[in] stream Null on the CPU; on a GPU, the stream naming the device.
+ *
+ *  @par Statuses:
+ *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
+ */
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace(sz_ngrams_engine_t const *engine, sz_size_t candidates_count,
+                                                         sz_size_t candidates_bytes, sz_workspace_t *workspace,
+                                                         sz_stream_t stream);
+
+/**
  *  @brief Shares, per width, the distinct N-grams of every prepared query that every candidate
  *      holds, by the kernel of the capability @p engine was prepared for, exact within @p radius.
  *
  *  A pair's count over the query's distinct N-grams at that width is the overlap, the share of the
  *  query the candidate holds, and a width where the query holds none shares zero. A batch of
- *  queries prepared once scores any number of candidate batches, and a host scratch block only
- *  grows, so a batch within the longest seen allocates nothing. A pair's misses are the query's
- *  distinct N-grams the candidate lacks, summed over every width, and its distance is those misses
- *  over the query's distinct N-grams in all. A pair within @p radius is shared exactly; a pair past
- *  it shares zero at every width, on every backend, or exactly when within rounding of the share,
- *  less than 2⁻²⁴ past it. A candidate with too few N-grams to come within that share is dropped
- *  from the two lengths alone, before a byte is read.
+ *  queries prepared once scores any number of candidate batches and allocates nothing. A pair's
+ *  misses are the query's distinct N-grams the candidate lacks, summed over every width, and its
+ *  distance is those misses over the query's distinct N-grams in all. A pair within @p radius is
+ *  shared exactly; a pair past it shares zero at every width, on every backend, or exactly when
+ *  within rounding of the share, less than 2⁻²⁴ past it. A candidate with too few N-grams to come
+ *  within that share is dropped from the two lengths alone, before a byte is read.
  *
- *  @param[in] engine The prepared tables; a host scratch block grows here and is never shrunk. A
- *      device engine keeps no stream and its rounds keep no state, so any number of streams or
+ *  @param[in] engine The prepared tables, never written, so any number of threads, streams or
  *      queues may score it at once.
  *  @param[in] candidates The texts whose N-grams are probed against the tables, on the residency
  *      the engine was built for: any layout on the CPU, and on a device a tape
@@ -122,6 +136,9 @@ STRINGZILLA_API void sz_ngrams_engine_free(sz_ngrams_engine_t *engine, sz_stream
  *      @c sizeof(sz_f32_t) and at least the candidates times @p shares_candidate_stride.
  *  @param[in] shares_candidate_stride Bytes between candidate rows, a multiple of
  *      @c sizeof(sz_f32_t) and at least the bytes of the widths the engine was prepared at.
+ *  @param[in] workspace At least the @c smallest_bytes of @ref sz_ngrams_overlaps_workspace for
+ *      these candidates, 8-byte aligned; null where that is zero.
+ *  @param[in] workspace_bytes Bytes of @p workspace.
  *  @param[in] stream Null on the CPU. On a GPU, the stream to queue on, which also names the device
  *      the round runs on; null for the default.
  *
@@ -137,15 +154,30 @@ STRINGZILLA_API void sz_ngrams_engine_free(sz_ngrams_engine_t *engine, sz_stream
  *
  *  @par Statuses:
  *  - @c sz_unexpected_dimensions_k Either stride is not a whole number of entries, or under the
- *    axis it spans.
+ *    axis it spans; or a null, misaligned or short workspace.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k On a device, an engine, an output, an accessor, a tape or a
  *    stream the device of @p stream cannot use.
  */
-STRINGZILLA_API sz_status_t sz_ngrams_overlaps(sz_ngrams_engine_t *engine, sz_strings_view_t const *candidates,
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps(sz_ngrams_engine_t const *engine, sz_strings_view_t const *candidates,
                                                sz_f32_t radius, sz_f32_t *shares, sz_size_t shares_query_stride,
-                                               sz_size_t shares_candidate_stride, sz_stream_t stream);
+                                               sz_size_t shares_candidate_stride, void *workspace,
+                                               sz_size_t workspace_bytes, sz_stream_t stream);
+
+/**
+ *  @brief The workspace @ref sz_ngrams_sketches takes for up to @p texts_count texts of
+ *      @p texts_bytes bytes in all, at @p slots slots a sketch: 4 bytes a slot on the CPU.
+ *  @param[out] workspace Its fastest and smallest sizes alike, zero on a device, whose ranks live
+ *      in shared memory.
+ *  @param[in] stream Null on the CPU; on a GPU, the stream naming the device.
+ *
+ *  @par Statuses:
+ *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
+ */
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_workspace(sz_ngrams_engine_t const *engine, sz_size_t texts_count,
+                                                         sz_size_t texts_bytes, sz_size_t slots,
+                                                         sz_workspace_t *workspace, sz_stream_t stream);
 
 /**
  *  @brief One MinHash sketch per text of @p texts, summarizing the set of its N-grams at the widths
@@ -154,29 +186,31 @@ STRINGZILLA_API sz_status_t sz_ngrams_overlaps(sz_ngrams_engine_t *engine, sz_st
  *  The share of positions where two sketches differ estimates one minus the Jaccard similarity of
  *  their N-gram sets, and more slots give a finer estimate. Only same-size sketches compare.
  *
- *  @param[in] engine Any engine, queries or none; its scratch grows to 4 bytes a slot and is never
- *      shrunk, so a slot count within the widest seen allocates nothing.
+ *  @param[in] engine Any engine, queries or none, never written.
  *  @param[in] texts The texts, on the residency the engine was built for: any layout on the CPU,
  *      and on a device a tape @ref sz_strings_to_tape_best wrote into a unified allocator.
  *  @param[in] slots Bytes of one sketch, at least one and below 2³².
  *  @param[out] sketches One sketch per text; sketch @c i starts at
  *      <tt>sketches + i * sketches_stride</tt>.
  *  @param[in] sketches_stride Bytes from one sketch to the next, at least @p slots.
+ *  @param[in] workspace At least the @c smallest_bytes of @ref sz_ngrams_sketches_workspace,
+ *      4-byte aligned; null where that is zero.
+ *  @param[in] workspace_bytes Bytes of @p workspace.
  *  @param[in] stream Null on the CPU. On a GPU, the stream to queue on, also naming the device.
  *
  *  @note On a device, never joins.
  *
  *  @par Statuses:
- *  - @c sz_unexpected_dimensions_k No slots, too many, or a stride under them; on a device, more
- *    slots than one warp's shared memory ranks.
+ *  - @c sz_unexpected_dimensions_k No slots, too many, or a stride under them; a null, misaligned
+ *    or short workspace on the CPU; on a device, more slots than one warp's shared memory ranks.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k On a device, an output, a tape or a stream the device of
  *    @p stream cannot use.
  */
-STRINGZILLA_API sz_status_t sz_ngrams_sketches(sz_ngrams_engine_t *engine, sz_strings_view_t const *texts,
+STRINGZILLA_API sz_status_t sz_ngrams_sketches(sz_ngrams_engine_t const *engine, sz_strings_view_t const *texts,
                                                sz_size_t slots, sz_u8_t *sketches, sz_size_t sketches_stride,
-                                               sz_stream_t stream);
+                                               void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
 
 /**
  *  @brief The residue of every window of one text at every width, width after width in position
@@ -231,14 +265,24 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_serial(sz_ngrams_engine_t *eng
                                                          sz_size_t const *window_widths, sz_size_t window_widths_count,
                                                          sz_size_t candidates_budget, sz_allocator_t *allocator,
                                                          sz_stream_t stream);
+/** @copydoc sz_ngrams_overlaps_workspace */
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace_serial(sz_ngrams_engine_t const *engine,
+                                                                sz_size_t candidates_count, sz_size_t candidates_bytes,
+                                                                sz_workspace_t *workspace, sz_stream_t stream);
+/** @copydoc sz_ngrams_sketches_workspace */
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_workspace_serial(sz_ngrams_engine_t const *engine, sz_size_t texts_count,
+                                                                sz_size_t texts_bytes, sz_size_t slots,
+                                                                sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_ngrams_overlaps */
-STRINGZILLA_API sz_status_t sz_ngrams_overlaps_serial(sz_ngrams_engine_t *engine, sz_strings_view_t const *candidates,
-                                                      sz_f32_t radius, sz_f32_t *shares, sz_size_t shares_query_stride,
-                                                      sz_size_t shares_candidate_stride, sz_stream_t stream);
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_serial(sz_ngrams_engine_t const *engine,
+                                                      sz_strings_view_t const *candidates, sz_f32_t radius,
+                                                      sz_f32_t *shares, sz_size_t shares_query_stride,
+                                                      sz_size_t shares_candidate_stride, void *workspace,
+                                                      sz_size_t workspace_bytes, sz_stream_t stream);
 /** @copydoc sz_ngrams_sketches */
-STRINGZILLA_API sz_status_t sz_ngrams_sketches_serial(sz_ngrams_engine_t *engine, sz_strings_view_t const *texts,
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_serial(sz_ngrams_engine_t const *engine, sz_strings_view_t const *texts,
                                                       sz_size_t slots, sz_u8_t *sketches, sz_size_t sketches_stride,
-                                                      sz_stream_t stream);
+                                                      void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
 
 #if STRINGZILLA_TARGET_HASWELL
 /** @copydoc sz_ngrams_residues_serial */
@@ -253,14 +297,25 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_haswell(sz_ngrams_engine_t *en
                                                           sz_size_t const *window_widths, sz_size_t window_widths_count,
                                                           sz_size_t candidates_budget, sz_allocator_t *allocator,
                                                           sz_stream_t stream);
+/** @copydoc sz_ngrams_overlaps_workspace */
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace_haswell(sz_ngrams_engine_t const *engine,
+                                                                 sz_size_t candidates_count, sz_size_t candidates_bytes,
+                                                                 sz_workspace_t *workspace, sz_stream_t stream);
+/** @copydoc sz_ngrams_sketches_workspace */
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_workspace_haswell(sz_ngrams_engine_t const *engine,
+                                                                 sz_size_t texts_count, sz_size_t texts_bytes,
+                                                                 sz_size_t slots, sz_workspace_t *workspace,
+                                                                 sz_stream_t stream);
 /** @copydoc sz_ngrams_overlaps */
-STRINGZILLA_API sz_status_t sz_ngrams_overlaps_haswell(sz_ngrams_engine_t *engine, sz_strings_view_t const *candidates,
-                                                       sz_f32_t radius, sz_f32_t *shares, sz_size_t shares_query_stride,
-                                                       sz_size_t shares_candidate_stride, sz_stream_t stream);
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_haswell(sz_ngrams_engine_t const *engine,
+                                                       sz_strings_view_t const *candidates, sz_f32_t radius,
+                                                       sz_f32_t *shares, sz_size_t shares_query_stride,
+                                                       sz_size_t shares_candidate_stride, void *workspace,
+                                                       sz_size_t workspace_bytes, sz_stream_t stream);
 /** @copydoc sz_ngrams_sketches */
-STRINGZILLA_API sz_status_t sz_ngrams_sketches_haswell(sz_ngrams_engine_t *engine, sz_strings_view_t const *texts,
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_haswell(sz_ngrams_engine_t const *engine, sz_strings_view_t const *texts,
                                                        sz_size_t slots, sz_u8_t *sketches, sz_size_t sketches_stride,
-                                                       sz_stream_t stream);
+                                                       void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_SKYLAKE
@@ -276,14 +331,25 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_skylake(sz_ngrams_engine_t *en
                                                           sz_size_t const *window_widths, sz_size_t window_widths_count,
                                                           sz_size_t candidates_budget, sz_allocator_t *allocator,
                                                           sz_stream_t stream);
+/** @copydoc sz_ngrams_overlaps_workspace */
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace_skylake(sz_ngrams_engine_t const *engine,
+                                                                 sz_size_t candidates_count, sz_size_t candidates_bytes,
+                                                                 sz_workspace_t *workspace, sz_stream_t stream);
+/** @copydoc sz_ngrams_sketches_workspace */
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_workspace_skylake(sz_ngrams_engine_t const *engine,
+                                                                 sz_size_t texts_count, sz_size_t texts_bytes,
+                                                                 sz_size_t slots, sz_workspace_t *workspace,
+                                                                 sz_stream_t stream);
 /** @copydoc sz_ngrams_overlaps */
-STRINGZILLA_API sz_status_t sz_ngrams_overlaps_skylake(sz_ngrams_engine_t *engine, sz_strings_view_t const *candidates,
-                                                       sz_f32_t radius, sz_f32_t *shares, sz_size_t shares_query_stride,
-                                                       sz_size_t shares_candidate_stride, sz_stream_t stream);
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_skylake(sz_ngrams_engine_t const *engine,
+                                                       sz_strings_view_t const *candidates, sz_f32_t radius,
+                                                       sz_f32_t *shares, sz_size_t shares_query_stride,
+                                                       sz_size_t shares_candidate_stride, void *workspace,
+                                                       sz_size_t workspace_bytes, sz_stream_t stream);
 /** @copydoc sz_ngrams_sketches */
-STRINGZILLA_API sz_status_t sz_ngrams_sketches_skylake(sz_ngrams_engine_t *engine, sz_strings_view_t const *texts,
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_skylake(sz_ngrams_engine_t const *engine, sz_strings_view_t const *texts,
                                                        sz_size_t slots, sz_u8_t *sketches, sz_size_t sketches_stride,
-                                                       sz_stream_t stream);
+                                                       void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_NEON
@@ -299,14 +365,24 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_neon(sz_ngrams_engine_t *engin
                                                        sz_size_t const *window_widths, sz_size_t window_widths_count,
                                                        sz_size_t candidates_budget, sz_allocator_t *allocator,
                                                        sz_stream_t stream);
+/** @copydoc sz_ngrams_overlaps_workspace */
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace_neon(sz_ngrams_engine_t const *engine,
+                                                              sz_size_t candidates_count, sz_size_t candidates_bytes,
+                                                              sz_workspace_t *workspace, sz_stream_t stream);
+/** @copydoc sz_ngrams_sketches_workspace */
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_workspace_neon(sz_ngrams_engine_t const *engine, sz_size_t texts_count,
+                                                              sz_size_t texts_bytes, sz_size_t slots,
+                                                              sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_ngrams_overlaps */
-STRINGZILLA_API sz_status_t sz_ngrams_overlaps_neon(sz_ngrams_engine_t *engine, sz_strings_view_t const *candidates,
-                                                    sz_f32_t radius, sz_f32_t *shares, sz_size_t shares_query_stride,
-                                                    sz_size_t shares_candidate_stride, sz_stream_t stream);
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_neon(sz_ngrams_engine_t const *engine,
+                                                    sz_strings_view_t const *candidates, sz_f32_t radius,
+                                                    sz_f32_t *shares, sz_size_t shares_query_stride,
+                                                    sz_size_t shares_candidate_stride, void *workspace,
+                                                    sz_size_t workspace_bytes, sz_stream_t stream);
 /** @copydoc sz_ngrams_sketches */
-STRINGZILLA_API sz_status_t sz_ngrams_sketches_neon(sz_ngrams_engine_t *engine, sz_strings_view_t const *texts,
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_neon(sz_ngrams_engine_t const *engine, sz_strings_view_t const *texts,
                                                     sz_size_t slots, sz_u8_t *sketches, sz_size_t sketches_stride,
-                                                    sz_stream_t stream);
+                                                    void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_POWERVSX
@@ -322,15 +398,27 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_powervsx(sz_ngrams_engine_t *e
                                                            sz_size_t const *window_widths,
                                                            sz_size_t window_widths_count, sz_size_t candidates_budget,
                                                            sz_allocator_t *allocator, sz_stream_t stream);
+/** @copydoc sz_ngrams_overlaps_workspace */
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace_powervsx(sz_ngrams_engine_t const *engine,
+                                                                  sz_size_t candidates_count,
+                                                                  sz_size_t candidates_bytes, sz_workspace_t *workspace,
+                                                                  sz_stream_t stream);
+/** @copydoc sz_ngrams_sketches_workspace */
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_workspace_powervsx(sz_ngrams_engine_t const *engine,
+                                                                  sz_size_t texts_count, sz_size_t texts_bytes,
+                                                                  sz_size_t slots, sz_workspace_t *workspace,
+                                                                  sz_stream_t stream);
 /** @copydoc sz_ngrams_overlaps */
-STRINGZILLA_API sz_status_t sz_ngrams_overlaps_powervsx(sz_ngrams_engine_t *engine, sz_strings_view_t const *candidates,
-                                                        sz_f32_t radius, sz_f32_t *shares,
-                                                        sz_size_t shares_query_stride,
-                                                        sz_size_t shares_candidate_stride, sz_stream_t stream);
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_powervsx(sz_ngrams_engine_t const *engine,
+                                                        sz_strings_view_t const *candidates, sz_f32_t radius,
+                                                        sz_f32_t *shares, sz_size_t shares_query_stride,
+                                                        sz_size_t shares_candidate_stride, void *workspace,
+                                                        sz_size_t workspace_bytes, sz_stream_t stream);
 /** @copydoc sz_ngrams_sketches */
-STRINGZILLA_API sz_status_t sz_ngrams_sketches_powervsx(sz_ngrams_engine_t *engine, sz_strings_view_t const *texts,
-                                                        sz_size_t slots, sz_u8_t *sketches, sz_size_t sketches_stride,
-                                                        sz_stream_t stream);
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_powervsx(sz_ngrams_engine_t const *engine,
+                                                        sz_strings_view_t const *texts, sz_size_t slots,
+                                                        sz_u8_t *sketches, sz_size_t sketches_stride, void *workspace,
+                                                        sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_CUDA
@@ -339,14 +427,24 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_cuda(sz_ngrams_engine_t *engin
                                                        sz_size_t const *window_widths, sz_size_t window_widths_count,
                                                        sz_size_t candidates_budget, sz_allocator_t *allocator,
                                                        sz_stream_t stream);
+/** @copydoc sz_ngrams_overlaps_workspace */
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace_cuda(sz_ngrams_engine_t const *engine,
+                                                              sz_size_t candidates_count, sz_size_t candidates_bytes,
+                                                              sz_workspace_t *workspace, sz_stream_t stream);
+/** @copydoc sz_ngrams_sketches_workspace */
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_workspace_cuda(sz_ngrams_engine_t const *engine, sz_size_t texts_count,
+                                                              sz_size_t texts_bytes, sz_size_t slots,
+                                                              sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_ngrams_overlaps */
-STRINGZILLA_API sz_status_t sz_ngrams_overlaps_cuda(sz_ngrams_engine_t *engine, sz_strings_view_t const *candidates,
-                                                    sz_f32_t radius, sz_f32_t *shares, sz_size_t shares_query_stride,
-                                                    sz_size_t shares_candidate_stride, sz_stream_t stream);
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_cuda(sz_ngrams_engine_t const *engine,
+                                                    sz_strings_view_t const *candidates, sz_f32_t radius,
+                                                    sz_f32_t *shares, sz_size_t shares_query_stride,
+                                                    sz_size_t shares_candidate_stride, void *workspace,
+                                                    sz_size_t workspace_bytes, sz_stream_t stream);
 /** @copydoc sz_ngrams_sketches */
-STRINGZILLA_API sz_status_t sz_ngrams_sketches_cuda(sz_ngrams_engine_t *engine, sz_strings_view_t const *texts,
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_cuda(sz_ngrams_engine_t const *engine, sz_strings_view_t const *texts,
                                                     sz_size_t slots, sz_u8_t *sketches, sz_size_t sketches_stride,
-                                                    sz_stream_t stream);
+                                                    void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_AMPERE
@@ -355,14 +453,24 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_ampere(sz_ngrams_engine_t *eng
                                                          sz_size_t const *window_widths, sz_size_t window_widths_count,
                                                          sz_size_t candidates_budget, sz_allocator_t *allocator,
                                                          sz_stream_t stream);
+/** @copydoc sz_ngrams_overlaps_workspace */
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace_ampere(sz_ngrams_engine_t const *engine,
+                                                                sz_size_t candidates_count, sz_size_t candidates_bytes,
+                                                                sz_workspace_t *workspace, sz_stream_t stream);
+/** @copydoc sz_ngrams_sketches_workspace */
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_workspace_ampere(sz_ngrams_engine_t const *engine, sz_size_t texts_count,
+                                                                sz_size_t texts_bytes, sz_size_t slots,
+                                                                sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_ngrams_overlaps */
-STRINGZILLA_API sz_status_t sz_ngrams_overlaps_ampere(sz_ngrams_engine_t *engine, sz_strings_view_t const *candidates,
-                                                      sz_f32_t radius, sz_f32_t *shares, sz_size_t shares_query_stride,
-                                                      sz_size_t shares_candidate_stride, sz_stream_t stream);
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_ampere(sz_ngrams_engine_t const *engine,
+                                                      sz_strings_view_t const *candidates, sz_f32_t radius,
+                                                      sz_f32_t *shares, sz_size_t shares_query_stride,
+                                                      sz_size_t shares_candidate_stride, void *workspace,
+                                                      sz_size_t workspace_bytes, sz_stream_t stream);
 /** @copydoc sz_ngrams_sketches */
-STRINGZILLA_API sz_status_t sz_ngrams_sketches_ampere(sz_ngrams_engine_t *engine, sz_strings_view_t const *texts,
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_ampere(sz_ngrams_engine_t const *engine, sz_strings_view_t const *texts,
                                                       sz_size_t slots, sz_u8_t *sketches, sz_size_t sketches_stride,
-                                                      sz_stream_t stream);
+                                                      void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_BLACKWELL
@@ -372,15 +480,27 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_blackwell(sz_ngrams_engine_t *
                                                             sz_size_t const *window_widths,
                                                             sz_size_t window_widths_count, sz_size_t candidates_budget,
                                                             sz_allocator_t *allocator, sz_stream_t stream);
+/** @copydoc sz_ngrams_overlaps_workspace */
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace_blackwell(sz_ngrams_engine_t const *engine,
+                                                                   sz_size_t candidates_count,
+                                                                   sz_size_t candidates_bytes,
+                                                                   sz_workspace_t *workspace, sz_stream_t stream);
+/** @copydoc sz_ngrams_sketches_workspace */
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_workspace_blackwell(sz_ngrams_engine_t const *engine,
+                                                                   sz_size_t texts_count, sz_size_t texts_bytes,
+                                                                   sz_size_t slots, sz_workspace_t *workspace,
+                                                                   sz_stream_t stream);
 /** @copydoc sz_ngrams_overlaps */
-STRINGZILLA_API sz_status_t sz_ngrams_overlaps_blackwell(sz_ngrams_engine_t *engine,
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_blackwell(sz_ngrams_engine_t const *engine,
                                                          sz_strings_view_t const *candidates, sz_f32_t radius,
                                                          sz_f32_t *shares, sz_size_t shares_query_stride,
-                                                         sz_size_t shares_candidate_stride, sz_stream_t stream);
+                                                         sz_size_t shares_candidate_stride, void *workspace,
+                                                         sz_size_t workspace_bytes, sz_stream_t stream);
 /** @copydoc sz_ngrams_sketches */
-STRINGZILLA_API sz_status_t sz_ngrams_sketches_blackwell(sz_ngrams_engine_t *engine, sz_strings_view_t const *texts,
-                                                         sz_size_t slots, sz_u8_t *sketches, sz_size_t sketches_stride,
-                                                         sz_stream_t stream);
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_blackwell(sz_ngrams_engine_t const *engine,
+                                                         sz_strings_view_t const *texts, sz_size_t slots,
+                                                         sz_u8_t *sketches, sz_size_t sketches_stride, void *workspace,
+                                                         sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_ROCM
@@ -389,14 +509,24 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_rocm(sz_ngrams_engine_t *engin
                                                        sz_size_t const *window_widths, sz_size_t window_widths_count,
                                                        sz_size_t candidates_budget, sz_allocator_t *allocator,
                                                        sz_stream_t stream);
+/** @copydoc sz_ngrams_overlaps_workspace */
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace_rocm(sz_ngrams_engine_t const *engine,
+                                                              sz_size_t candidates_count, sz_size_t candidates_bytes,
+                                                              sz_workspace_t *workspace, sz_stream_t stream);
+/** @copydoc sz_ngrams_sketches_workspace */
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_workspace_rocm(sz_ngrams_engine_t const *engine, sz_size_t texts_count,
+                                                              sz_size_t texts_bytes, sz_size_t slots,
+                                                              sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_ngrams_overlaps */
-STRINGZILLA_API sz_status_t sz_ngrams_overlaps_rocm(sz_ngrams_engine_t *engine, sz_strings_view_t const *candidates,
-                                                    sz_f32_t radius, sz_f32_t *shares, sz_size_t shares_query_stride,
-                                                    sz_size_t shares_candidate_stride, sz_stream_t stream);
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_rocm(sz_ngrams_engine_t const *engine,
+                                                    sz_strings_view_t const *candidates, sz_f32_t radius,
+                                                    sz_f32_t *shares, sz_size_t shares_query_stride,
+                                                    sz_size_t shares_candidate_stride, void *workspace,
+                                                    sz_size_t workspace_bytes, sz_stream_t stream);
 /** @copydoc sz_ngrams_sketches */
-STRINGZILLA_API sz_status_t sz_ngrams_sketches_rocm(sz_ngrams_engine_t *engine, sz_strings_view_t const *texts,
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_rocm(sz_ngrams_engine_t const *engine, sz_strings_view_t const *texts,
                                                     sz_size_t slots, sz_u8_t *sketches, sz_size_t sketches_stride,
-                                                    sz_stream_t stream);
+                                                    void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_CDNA3
@@ -405,14 +535,24 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_cdna3(sz_ngrams_engine_t *engi
                                                         sz_size_t const *window_widths, sz_size_t window_widths_count,
                                                         sz_size_t candidates_budget, sz_allocator_t *allocator,
                                                         sz_stream_t stream);
+/** @copydoc sz_ngrams_overlaps_workspace */
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace_cdna3(sz_ngrams_engine_t const *engine,
+                                                               sz_size_t candidates_count, sz_size_t candidates_bytes,
+                                                               sz_workspace_t *workspace, sz_stream_t stream);
+/** @copydoc sz_ngrams_sketches_workspace */
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_workspace_cdna3(sz_ngrams_engine_t const *engine, sz_size_t texts_count,
+                                                               sz_size_t texts_bytes, sz_size_t slots,
+                                                               sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_ngrams_overlaps */
-STRINGZILLA_API sz_status_t sz_ngrams_overlaps_cdna3(sz_ngrams_engine_t *engine, sz_strings_view_t const *candidates,
-                                                     sz_f32_t radius, sz_f32_t *shares, sz_size_t shares_query_stride,
-                                                     sz_size_t shares_candidate_stride, sz_stream_t stream);
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_cdna3(sz_ngrams_engine_t const *engine,
+                                                     sz_strings_view_t const *candidates, sz_f32_t radius,
+                                                     sz_f32_t *shares, sz_size_t shares_query_stride,
+                                                     sz_size_t shares_candidate_stride, void *workspace,
+                                                     sz_size_t workspace_bytes, sz_stream_t stream);
 /** @copydoc sz_ngrams_sketches */
-STRINGZILLA_API sz_status_t sz_ngrams_sketches_cdna3(sz_ngrams_engine_t *engine, sz_strings_view_t const *texts,
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_cdna3(sz_ngrams_engine_t const *engine, sz_strings_view_t const *texts,
                                                      sz_size_t slots, sz_u8_t *sketches, sz_size_t sketches_stride,
-                                                     sz_stream_t stream);
+                                                     void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_CDNA4
@@ -421,14 +561,24 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_cdna4(sz_ngrams_engine_t *engi
                                                         sz_size_t const *window_widths, sz_size_t window_widths_count,
                                                         sz_size_t candidates_budget, sz_allocator_t *allocator,
                                                         sz_stream_t stream);
+/** @copydoc sz_ngrams_overlaps_workspace */
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace_cdna4(sz_ngrams_engine_t const *engine,
+                                                               sz_size_t candidates_count, sz_size_t candidates_bytes,
+                                                               sz_workspace_t *workspace, sz_stream_t stream);
+/** @copydoc sz_ngrams_sketches_workspace */
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_workspace_cdna4(sz_ngrams_engine_t const *engine, sz_size_t texts_count,
+                                                               sz_size_t texts_bytes, sz_size_t slots,
+                                                               sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_ngrams_overlaps */
-STRINGZILLA_API sz_status_t sz_ngrams_overlaps_cdna4(sz_ngrams_engine_t *engine, sz_strings_view_t const *candidates,
-                                                     sz_f32_t radius, sz_f32_t *shares, sz_size_t shares_query_stride,
-                                                     sz_size_t shares_candidate_stride, sz_stream_t stream);
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_cdna4(sz_ngrams_engine_t const *engine,
+                                                     sz_strings_view_t const *candidates, sz_f32_t radius,
+                                                     sz_f32_t *shares, sz_size_t shares_query_stride,
+                                                     sz_size_t shares_candidate_stride, void *workspace,
+                                                     sz_size_t workspace_bytes, sz_stream_t stream);
 /** @copydoc sz_ngrams_sketches */
-STRINGZILLA_API sz_status_t sz_ngrams_sketches_cdna4(sz_ngrams_engine_t *engine, sz_strings_view_t const *texts,
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_cdna4(sz_ngrams_engine_t const *engine, sz_strings_view_t const *texts,
                                                      sz_size_t slots, sz_u8_t *sketches, sz_size_t sketches_stride,
-                                                     sz_stream_t stream);
+                                                     void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_CDNA5
@@ -437,14 +587,24 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_cdna5(sz_ngrams_engine_t *engi
                                                         sz_size_t const *window_widths, sz_size_t window_widths_count,
                                                         sz_size_t candidates_budget, sz_allocator_t *allocator,
                                                         sz_stream_t stream);
+/** @copydoc sz_ngrams_overlaps_workspace */
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace_cdna5(sz_ngrams_engine_t const *engine,
+                                                               sz_size_t candidates_count, sz_size_t candidates_bytes,
+                                                               sz_workspace_t *workspace, sz_stream_t stream);
+/** @copydoc sz_ngrams_sketches_workspace */
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_workspace_cdna5(sz_ngrams_engine_t const *engine, sz_size_t texts_count,
+                                                               sz_size_t texts_bytes, sz_size_t slots,
+                                                               sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_ngrams_overlaps */
-STRINGZILLA_API sz_status_t sz_ngrams_overlaps_cdna5(sz_ngrams_engine_t *engine, sz_strings_view_t const *candidates,
-                                                     sz_f32_t radius, sz_f32_t *shares, sz_size_t shares_query_stride,
-                                                     sz_size_t shares_candidate_stride, sz_stream_t stream);
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_cdna5(sz_ngrams_engine_t const *engine,
+                                                     sz_strings_view_t const *candidates, sz_f32_t radius,
+                                                     sz_f32_t *shares, sz_size_t shares_query_stride,
+                                                     sz_size_t shares_candidate_stride, void *workspace,
+                                                     sz_size_t workspace_bytes, sz_stream_t stream);
 /** @copydoc sz_ngrams_sketches */
-STRINGZILLA_API sz_status_t sz_ngrams_sketches_cdna5(sz_ngrams_engine_t *engine, sz_strings_view_t const *texts,
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_cdna5(sz_ngrams_engine_t const *engine, sz_strings_view_t const *texts,
                                                      sz_size_t slots, sz_u8_t *sketches, sz_size_t sketches_stride,
-                                                     sz_stream_t stream);
+                                                     void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_METAL
@@ -453,19 +613,30 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_metal(sz_ngrams_engine_t *engi
                                                         sz_size_t const *window_widths, sz_size_t window_widths_count,
                                                         sz_size_t candidates_budget, sz_allocator_t *allocator,
                                                         sz_stream_t stream);
+/** @copydoc sz_ngrams_overlaps_workspace */
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace_metal(sz_ngrams_engine_t const *engine,
+                                                               sz_size_t candidates_count, sz_size_t candidates_bytes,
+                                                               sz_workspace_t *workspace, sz_stream_t stream);
+/** @copydoc sz_ngrams_sketches_workspace */
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_workspace_metal(sz_ngrams_engine_t const *engine, sz_size_t texts_count,
+                                                               sz_size_t texts_bytes, sz_size_t slots,
+                                                               sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_ngrams_overlaps */
-STRINGZILLA_API sz_status_t sz_ngrams_overlaps_metal(sz_ngrams_engine_t *engine, sz_strings_view_t const *candidates,
-                                                     sz_f32_t radius, sz_f32_t *shares, sz_size_t shares_query_stride,
-                                                     sz_size_t shares_candidate_stride, sz_stream_t stream);
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_metal(sz_ngrams_engine_t const *engine,
+                                                     sz_strings_view_t const *candidates, sz_f32_t radius,
+                                                     sz_f32_t *shares, sz_size_t shares_query_stride,
+                                                     sz_size_t shares_candidate_stride, void *workspace,
+                                                     sz_size_t workspace_bytes, sz_stream_t stream);
 /** @copydoc sz_ngrams_sketches */
-STRINGZILLA_API sz_status_t sz_ngrams_sketches_metal(sz_ngrams_engine_t *engine, sz_strings_view_t const *texts,
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_metal(sz_ngrams_engine_t const *engine, sz_strings_view_t const *texts,
                                                      sz_size_t slots, sz_u8_t *sketches, sz_size_t sketches_stride,
-                                                     sz_stream_t stream);
+                                                     void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 /**
  *  @brief Finds the N-grams kernel of @p kind, from the best of @p capabilities.
- *  @param[in] kind @c sz_kernel_ngrams_engine_init_k, @c sz_kernel_ngrams_overlaps_k or
+ *  @param[in] kind @c sz_kernel_ngrams_engine_init_k, @c sz_kernel_ngrams_overlaps_workspace_k,
+ *      @c sz_kernel_ngrams_overlaps_k, @c sz_kernel_ngrams_sketches_workspace_k or
  *      @c sz_kernel_ngrams_sketches_k.
  *  @param[in] capabilities The mask to pick the best capability from.
  *  @param[out] kernel The kernel, or null when none of @p capabilities has it.
@@ -507,19 +678,36 @@ STRINGZILLA_API void sz_ngrams_engine_free(sz_ngrams_engine_t *engine, sz_stream
     sz_ngrams_engine_close_(engine, stream);
 }
 
-STRINGZILLA_API sz_status_t sz_ngrams_overlaps(sz_ngrams_engine_t *engine, sz_strings_view_t const *candidates,
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps(sz_ngrams_engine_t const *engine, sz_strings_view_t const *candidates,
                                                sz_f32_t radius, sz_f32_t *shares, sz_size_t shares_query_stride,
-                                               sz_size_t shares_candidate_stride, sz_stream_t stream) {
+                                               sz_size_t shares_candidate_stride, void *workspace,
+                                               sz_size_t workspace_bytes, sz_stream_t stream) {
     sz_unused_(engine), sz_unused_(candidates), sz_unused_(radius), sz_unused_(shares), sz_unused_(shares_query_stride),
-        sz_unused_(shares_candidate_stride), sz_unused_(stream);
+        sz_unused_(shares_candidate_stride), sz_unused_(workspace), sz_unused_(workspace_bytes), sz_unused_(stream);
     return sz_missing_library_k;
 }
 
-STRINGZILLA_API sz_status_t sz_ngrams_sketches(sz_ngrams_engine_t *engine, sz_strings_view_t const *texts,
+STRINGZILLA_API sz_status_t sz_ngrams_sketches(sz_ngrams_engine_t const *engine, sz_strings_view_t const *texts,
                                                sz_size_t slots, sz_u8_t *sketches, sz_size_t sketches_stride,
-                                               sz_stream_t stream) {
+                                               void *workspace, sz_size_t workspace_bytes, sz_stream_t stream) {
     sz_unused_(engine), sz_unused_(texts), sz_unused_(slots), sz_unused_(sketches), sz_unused_(sketches_stride),
+        sz_unused_(workspace), sz_unused_(workspace_bytes), sz_unused_(stream);
+    return sz_missing_library_k;
+}
+
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace(sz_ngrams_engine_t const *engine, sz_size_t candidates_count,
+                                                         sz_size_t candidates_bytes, sz_workspace_t *workspace,
+                                                         sz_stream_t stream) {
+    sz_unused_(engine), sz_unused_(candidates_count), sz_unused_(candidates_bytes), sz_unused_(workspace_bytes),
         sz_unused_(stream);
+    return sz_missing_library_k;
+}
+
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_workspace(sz_ngrams_engine_t const *engine, sz_size_t texts_count,
+                                                         sz_size_t texts_bytes, sz_size_t slots,
+                                                         sz_workspace_t *workspace, sz_stream_t stream) {
+    sz_unused_(engine), sz_unused_(texts_count), sz_unused_(texts_bytes), sz_unused_(slots),
+        sz_unused_(workspace_bytes), sz_unused_(stream);
     return sz_missing_library_k;
 }
 

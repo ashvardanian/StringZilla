@@ -1231,9 +1231,10 @@ STRINGZILLA_INLINE sz_bool_t sz_regex_resident_metal_(sz_regex_engine_t const *e
 }
 
 /** Bytes of the workspace every verb of @p engine takes for @p haystacks_count haystacks spanning
- *  @p haystacks_bytes bytes together, a slot per byte and per haystack. */
+ *  @p haystacks_bytes bytes together: fastest with a slot per byte and per haystack, smallest with
+ *  a slot per haystack, past which the slots the bytes need count in the overflow word. */
 STRINGZILLA_INLINE sz_status_t sz_regex_workspace_metal_(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
-                                                         sz_size_t haystacks_bytes, sz_size_t *workspace_bytes,
+                                                         sz_size_t haystacks_bytes, sz_workspace_t *workspace,
                                                          sz_stream_t stream) {
     sz_size_t const slots_count = haystacks_bytes + haystacks_count;
     sz_metal_context_t *context;
@@ -1243,7 +1244,9 @@ STRINGZILLA_INLINE sz_status_t sz_regex_workspace_metal_(sz_regex_engine_t const
     if (!context) return sz_missing_gpu_k;
     if (!sz_metal_resolve_(context, engine->memory, engine->memory_bytes, &bound)) return sz_device_memory_mismatch_k;
     if (slots_count < haystacks_bytes) return sz_unexpected_dimensions_k;
-    *workspace_bytes = sz_regex_arena_sized_metal_(engine, slots_count).total;
+    workspace->fastest_bytes = sz_regex_arena_sized_metal_(engine, slots_count).total;
+    workspace->smallest_bytes = sz_regex_arena_sized_metal_(engine, haystacks_count).total;
+    workspace->bytes_per_slot = 0;
     return sz_success_k;
 }
 
@@ -1379,10 +1382,10 @@ STRINGZILLA_API sz_status_t sz_regex_engine_init_metal(sz_regex_engine_t *engine
 }
 
 STRINGZILLA_API sz_status_t sz_regex_workspace_metal(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
-                                                     sz_size_t haystacks_bytes, sz_size_t *workspace_bytes,
+                                                     sz_size_t haystacks_bytes, sz_workspace_t *workspace,
                                                      sz_stream_t stream) {
     if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
-    return sz_regex_workspace_metal_(engine, haystacks_count, haystacks_bytes, workspace_bytes, stream);
+    return sz_regex_workspace_metal_(engine, haystacks_count, haystacks_bytes, workspace, stream);
 }
 
 STRINGZILLA_API sz_status_t sz_regex_contains_metal(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,

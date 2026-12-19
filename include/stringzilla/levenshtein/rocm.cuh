@@ -745,16 +745,18 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_distances_rocm_(sz_levenshtein_eng
 /** Sizes a round's workspace on the device @p stream names, which must reach @p engine . */
 STRINGZILLA_INLINE sz_status_t sz_levenshtein_distances_workspace_scoped_rocm_(sz_levenshtein_engine_t const *engine,
                                                                                sz_size_t candidates_count,
-                                                                               sz_size_t *workspace_bytes,
+                                                                               sz_workspace_t *workspace,
                                                                                sz_stream_t stream) {
     int caller = 0;
-    sz_size_t order_bytes;
+    sz_size_t order_bytes, bytes;
     sz_status_t status = sz_device_enter_rocm_(stream, &caller);
     if (status != sz_success_k) return status;
     status = sz_memory_accessible_rocm_(engine->memory)
-                 ? sz_levenshtein_workspace_rocm_(engine, candidates_count, &order_bytes, workspace_bytes)
+                 ? sz_levenshtein_workspace_rocm_(engine, candidates_count, &order_bytes, &bytes)
                  : sz_device_memory_mismatch_k;
     sz_device_leave_rocm_(caller);
+    if (status == sz_success_k)
+        workspace->fastest_bytes = bytes, workspace->smallest_bytes = bytes, workspace->bytes_per_slot = 0;
     return status;
 }
 
@@ -1321,10 +1323,10 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_rocm(sz_levenshtein_engin
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace_rocm(sz_levenshtein_engine_t const *engine,
                                                                     sz_size_t candidates_count,
                                                                     sz_size_t candidates_bytes,
-                                                                    sz_size_t *workspace_bytes, sz_stream_t stream) {
+                                                                    sz_workspace_t *workspace, sz_stream_t stream) {
     if (engine->capability != sz_cap_rocm_k) return sz_device_code_mismatch_k;
     sz_unused_(candidates_bytes);
-    return sz_levenshtein_distances_workspace_scoped_rocm_(engine, candidates_count, workspace_bytes, stream);
+    return sz_levenshtein_distances_workspace_scoped_rocm_(engine, candidates_count, workspace, stream);
 }
 
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_rocm(sz_levenshtein_engine_t const *engine,

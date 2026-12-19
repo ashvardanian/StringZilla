@@ -577,7 +577,7 @@ sz_status_t sz_levenshtein_engine_init(sz_levenshtein_engine_t *engine, sz_strin
                                        sz_levenshtein_symbol_t symbol, sz_capability_t capabilities,
                                        sz_allocator_t *allocator, sz_stream_t stream);
 sz_status_t sz_levenshtein_distances_workspace(sz_levenshtein_engine_t const *engine, sz_size_t candidates_count,
-                                               sz_size_t candidates_bytes, sz_size_t *workspace_bytes,
+                                               sz_size_t candidates_bytes, sz_workspace_t *workspace,
                                                sz_stream_t stream);
 sz_status_t sz_levenshtein_distances(sz_levenshtein_engine_t const *engine, sz_strings_view_t const *candidates,
                                      sz_size_t const *symbol_counts, sz_size_t const *order, sz_size_t bound,
@@ -609,8 +609,9 @@ sz_strings_to_tape_best(&host_candidates, NULL, host_candidates.count, &unified,
 sz_strings_view_t candidates;
 sz_strings_from_span(&tape, &candidates);
 sz_levenshtein_engine_init(&engine, &queries, sz_levenshtein_bytes_k, caps, NULL, stream);
-sz_size_t workspace_bytes = 0;
-sz_levenshtein_distances_workspace(&engine, candidates.count, 0, &workspace_bytes, stream);
+sz_workspace_t needed;
+sz_levenshtein_distances_workspace(&engine, candidates.count, 0, &needed, stream);
+sz_size_t const workspace_bytes = needed.fastest_bytes;
 void *workspace = workspace_bytes ? unified.allocate(workspace_bytes, unified.handle, stream) : NULL;
 sz_levenshtein_distances(&engine, &candidates, NULL, NULL, STRINGZILLA_SIZE_MAX, distances,
                          candidates.count * sizeof(sz_size_t), workspace, workspace_bytes, stream);

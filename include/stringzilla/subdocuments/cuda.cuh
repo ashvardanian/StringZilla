@@ -5,14 +5,15 @@
  *  @brief CUDA host side of path queries: the warp walk, the round block the walks run out of, the
  *      launches, and the @c _cuda exports, over the kernels of <tt>subdocuments/simt.cuh</tt>.
  *
- *  A routing launch settles which documents of the batch are large. Both verbs read back once their
- *  counting walks end, which joins the stream: a malformed document fails the call as it does on
- *  the CPU, and the documents needing more frames than the first launch's stacks hold are counted
- *  again before anything is stored. The scan and the storing walks then run on the stream; a find
- *  stages each warp's matches while counting, so its first storing launch moves them and walks
- *  again only the documents whose matches outgrew the staging. The large documents the counting
- *  walks list then walk over chunks in one pipeline past both launches' stacks, reading back once
- *  all their chunks are counted; storing reruns only its last walk over the arrays it keeps.
+ *  Every verb only enqueues, out of the caller's workspace, which the host splits by the plan the
+ *  workspace holds, never by anything the documents hold. A routing launch settles which documents
+ *  of the batch are large; the first launch counts, listing the documents needing more frames than
+ *  its stacks hold, and a second launch walks the listed ones on as many stacks as fit. The large
+ *  documents the counting walks list then walk over chunks in one pipeline past both launches'
+ *  stacks, every launch spanning the most the workspace holds and reading from the header how much
+ *  the call has. A find stages each walker's matches while counting, so its first storing launch
+ *  moves them, scans the counts, and reruns only the walks it must. The last launch writes the
+ *  first malformed document and the overflow into the caller's words.
  *
  *  @sa include/stringzilla/subdocuments/simt.cuh
  *  @sa include/stringzilla/subdocuments/rocm.cuh
@@ -110,6 +111,10 @@ typedef struct sz_subdocuments_entry_points_cuda_t {
      *  does. */
     void const *contains;
 
+    /** Writes the call's verdicts into the caller's words, as @ref sz_subdocuments_publish_simt_
+     *  does. */
+    void const *publish;
+
     /** Settles the round's @c large_bytes, then the passes over the large documents' chunks in
      *  launch order, each as its @c _simt_ body in <tt>subdocuments/kernels.cuh</tt> runs it. */
     void const *route;
@@ -142,30 +147,34 @@ typedef struct sz_subdocuments_entry_points_cuda_t {
     sz_capability_t capability;
 } sz_subdocuments_entry_points_cuda_t;
 
-/** Blocks every launch of the cooperative walk runs. */
-enum { sz_subdocuments_blocks_cuda_k = 256 };
-
-/** Grows the round block to @p bytes, keeping what it holds. */
-STRINGZILLA_INLINE sz_status_t sz_subdocuments_reserve_cuda_(sz_subdocuments_engine_t *engine, sz_size_t bytes,
-                                                             sz_stream_t stream) {
-    void *grown;
-    if (engine->scratch_bytes >= bytes) return sz_success_k;
-    grown = engine->allocator.reallocate(engine->scratch, engine->scratch_bytes, bytes, engine->allocator.handle,
-                                         stream);
-    if (!grown) return sz_bad_alloc_k;
-    engine->scratch = grown, engine->scratch_bytes = bytes;
-    // The kernels walk the block, so a host-only allocation cannot hold it.
-    return sz_memory_accessible_cuda_(grown) ? sz_success_k : sz_device_memory_mismatch_k;
+/** Threads the current device keeps resident, which every call's walkers and grids scale with. */
+STRINGZILLA_INLINE sz_size_t sz_subdocuments_resident_threads_cuda_(void) {
+    return sz_max_of_two(sz_device_multiprocessors_cuda_(), (sz_size_t)1) *
+           sz_max_of_two(sz_device_threads_per_multiprocessor_cuda_(),
+                         (sz_size_t)sz_subdocuments_threads_per_block_simt_k);
 }
 
-/** Points @p round into the round block: the header, the counts, the list of deep documents, the
- *  list of large ones and where each one's matches are staged among @p count, then the key buffers
- *  of the threads, a word per tile of the matches scan, their staged matches from @p staging on,
- *  and their stacks from @p stacks on. */
-STRINGZILLA_INLINE void sz_subdocuments_round_cuda_(sz_subdocuments_engine_t const *engine, sz_size_t count,
-                                                    sz_size_t staging, sz_size_t stacks,
+/** Walkers the current device keeps resident: a warp each in JSON, a thread each in XML. */
+STRINGZILLA_INLINE sz_size_t sz_subdocuments_walkers_cuda_(sz_subdocuments_engine_t const *engine) {
+    return sz_subdocuments_resident_threads_cuda_() / (engine->format == sz_subdocuments_json_k ? 32 : 1);
+}
+
+/** Blocks of a grid-strided launch over @p items, at most the device's resident ones. */
+STRINGZILLA_INLINE unsigned sz_subdocuments_grid_cuda_(sz_size_t items) {
+    sz_size_t const resident = sz_subdocuments_resident_threads_cuda_() / sz_subdocuments_threads_per_block_simt_k;
+    return (unsigned)sz_min_of_two(
+        sz_max_of_two(sz_size_divide_round_up(items, sz_subdocuments_threads_per_block_simt_k), (sz_size_t)1),
+        resident);
+}
+
+/** Points @p round into @p workspace as @p plan lays it out: the header, the counts, the list of
+ *  deep documents, the list of large ones and where each one's matches are staged among @p count,
+ *  then the key buffers of the threads, a word per tile of the matches scan, their staged matches,
+ *  and their stacks. */
+STRINGZILLA_INLINE void sz_subdocuments_round_cuda_(void *workspace, sz_size_t count,
+                                                    sz_subdocuments_plan_simt_t const *plan,
                                                     sz_subdocuments_round_simt_t *round) {
-    sz_ptr_t const block = (sz_ptr_t)engine->scratch;
+    sz_ptr_t const block = (sz_ptr_t)workspace;
     sz_size_t const counted = sizeof(sz_subdocuments_header_simt_t), deep = counted + (count + 1) * sizeof(sz_size_t);
     sz_size_t const large = deep + count * sizeof(sz_u64_t);
     round->header = (sz_subdocuments_header_simt_t *)block;
@@ -173,8 +182,9 @@ STRINGZILLA_INLINE void sz_subdocuments_round_cuda_(sz_subdocuments_engine_t con
     round->deep = (sz_u64_t *)(block + deep), round->large = (sz_u64_t *)(block + large);
     round->staged = (sz_u64_t *)(block + large + 2 * count * sizeof(sz_u64_t));
     round->keys = (sz_u64_t *)(block + large + 3 * count * sizeof(sz_u64_t));
-    round->states = (sz_u64_t *)(block + staging) - sz_chain_tiles_max_k;
-    round->staging = (sz_match_t *)(block + staging), round->stacks = (sz_u64_t *)(block + stacks);
+    round->states = (sz_u64_t *)(block + plan->staging) - sz_chain_tiles_max_k;
+    round->staging = (sz_match_t *)(block + plan->staging), round->stacks = (sz_u64_t *)(block + plan->stacks);
+    round->stacks_bytes = plan->stacks_bytes, round->large_chunks = plan->chunks;
 }
 
 /** Launches one walk over @p round 's items, a warp each for JSON and a thread each for XML; the
@@ -195,8 +205,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_launch_cuda_(sz_subdocuments_engi
                                                sz_subdocuments_threads_per_block_simt_k);
     grid.y = 1, grid.z = 1;
     block.x = sz_subdocuments_threads_per_block_simt_k, block.y = 1, block.z = 1;
-    sz_bool_t const dense = (sz_bool_t)(round->threads * 32 >= sz_device_multiprocessors_cuda_() *
-                                                                   sz_device_threads_per_multiprocessor_cuda_());
+    sz_bool_t const dense = (sz_bool_t)(round->threads * 32 >= sz_subdocuments_resident_threads_cuda_());
     return sz_launch_cuda_(!warps  ? entry_points->walk
                            : dense ? entry_points->warp_walk_dense
                                    : entry_points->warp_walk,
@@ -213,19 +222,9 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_route_cuda_(sz_strings_view_t con
     void *arguments[2];
     dim3 grid, block;
     arguments[0] = &launched_documents, arguments[1] = &launched_round;
-    grid.x = (unsigned)sz_min_of_two(
-        sz_size_divide_round_up(documents->count, sz_subdocuments_threads_per_block_simt_k),
-        (sz_size_t)sz_subdocuments_blocks_cuda_k);
-    grid.y = 1, grid.z = 1;
+    grid.x = sz_subdocuments_grid_cuda_(documents->count), grid.y = 1, grid.z = 1;
     block.x = sz_subdocuments_threads_per_block_simt_k, block.y = 1, block.z = 1;
     return sz_launch_cuda_(entry_points->route, grid, block, arguments, 0, stream);
-}
-
-/** Copies the header back to @p header, which joins @p stream. */
-STRINGZILLA_INLINE sz_status_t sz_subdocuments_read_cuda_(sz_subdocuments_round_simt_t const *round,
-                                                          sz_subdocuments_header_simt_t *header, sz_stream_t stream) {
-    sz_status_t const status = sz_copy_cuda_(header, round->header, sizeof(*header), stream);
-    return status == sz_success_k ? sz_stream_synchronize_cuda_(stream) : status;
 }
 
 /** Launches cooperative @p kernel over @p blocks blocks with @p arguments. */
@@ -271,38 +270,32 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_large_walk_cuda_(sz_subdocuments_
     void *arguments[4];
     arguments[0] = &launched_engine, arguments[1] = &launched_documents, arguments[2] = &launched_round;
     arguments[3] = &launched_large;
-    return sz_subdocuments_large_launch_cuda_(entry_points->large_walk, sz_subdocuments_blocks_cuda_k, arguments,
-                                              stream);
+    return sz_subdocuments_large_launch_cuda_(
+        entry_points->large_walk, large->threads / sz_subdocuments_threads_per_block_simt_k, arguments, stream);
 }
 
-/** Walks every document @p header lists for chunks, below its first malformed one, as one
- *  pipeline from @p region on in the round block: counts their matches into their counts,
- *  refusing each where the serial walk would, and leaves @p large for a storing walk to rerun.
- *  Reads @p header back once their chunks are counted, which joins the stream, and repoints
- *  @p round as the block grows. */
+/** Walks every document the header lists for chunks, below its first malformed one, as one
+ *  pipeline over the arrays @p plan lays out from its @c region on: counts their matches into
+ *  their counts, refusing each where the serial walk would, and leaves @p large for a storing walk
+ *  to rerun. Every launch spans the most the workspace holds, and each reads from the header and
+ *  the scans how much the call has. */
 STRINGZILLA_INLINE sz_status_t sz_subdocuments_large_cuda_(
-    sz_subdocuments_engine_t *engine, sz_strings_view_t const *documents, sz_subdocuments_round_simt_t *round,
-    sz_size_t count, sz_size_t staging, sz_size_t stacks, sz_size_t region, sz_subdocuments_header_simt_t *header,
+    sz_subdocuments_engine_t const *engine, sz_strings_view_t const *documents,
+    sz_subdocuments_round_simt_t const *round, sz_subdocuments_plan_simt_t const *plan, sz_size_t count,
     sz_subdocuments_large_simt_t *large, sz_subdocuments_entry_points_cuda_t const *entry_points, sz_stream_t stream) {
-    sz_size_t const blocks = sz_subdocuments_blocks_cuda_k, threads = blocks * sz_subdocuments_threads_per_block_simt_k;
-    sz_size_t const iterations = sz_subdocuments_longest_path_simt_(engine);
-    sz_size_t const listed = (sz_size_t)header->large_count, chunks = (sz_size_t)header->large_chunks;
+    sz_size_t const blocks = plan->large_threads / sz_subdocuments_threads_per_block_simt_k;
+    sz_size_t const iterations = sz_subdocuments_longest_path_(engine), chunks = plan->chunks;
+    sz_size_t const containers = chunks * sz_subdocuments_chunk_bytes_simt_k / 2;
     sz_subdocuments_engine_t launched_engine = *engine;
     sz_strings_view_t launched_documents = *documents;
-    sz_subdocuments_round_simt_t launched_round;
+    sz_subdocuments_round_simt_t launched_round = *round;
     void *with_documents[2], *with_round[2], *with_engine[2], *with_text[3], *alone[1];
-    sz_size_t bytes = sz_subdocuments_large_layout_simt_(engine, STRINGZILLA_NULL, listed, chunks, threads,
-                                                         round->key_bytes, 0, 0, large);
     sz_size_t level, iteration, jump, rounds = 0;
-    sz_u64_t tokens = 0, containers = 0;
-    // The caller has just joined the stream, so the block may move.
-    sz_status_t status = sz_subdocuments_reserve_cuda_(engine, region + bytes, stream);
-    if (status != sz_success_k) return status;
-    sz_subdocuments_round_cuda_(engine, count, staging, stacks, round);
-    sz_subdocuments_large_layout_simt_(engine, (sz_ptr_t)engine->scratch + region, listed, chunks, threads,
-                                       round->key_bytes, 0, 0, large);
-    large->list = round->large, large->bound = (sz_size_t)header->first_malformed;
-    large->storing = 0, large->carried_buffer = 0, launched_round = *round;
+    sz_status_t status;
+    sz_subdocuments_large_layout_simt_(engine, (sz_ptr_t)round->header + plan->region, count, chunks,
+                                       plan->large_threads, round->key_bytes,
+                                       chunks * sz_subdocuments_chunk_bytes_simt_k, containers, large);
+    large->header = round->header, large->list = round->large, large->storing = 0, large->carried_buffer = 0;
     with_documents[0] = &launched_documents, with_documents[1] = large;
     with_round[0] = &launched_round, with_round[1] = large;
     with_engine[0] = &launched_engine, with_engine[1] = large;
@@ -313,7 +306,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_large_cuda_(
     // depths, numbered by scans past the documents their depths or quotes refuse.
     status = sz_subdocuments_large_launch_cuda_(entry_points->large_lengths, blocks, alone, stream);
     if (status == sz_success_k)
-        status = sz_subdocuments_large_scan_cuda_(large, large->firsts, listed + 1, 0, entry_points, stream);
+        status = sz_subdocuments_large_scan_cuda_(large, large->firsts, count + 1, 0, entry_points, stream);
     if (status == sz_success_k)
         status = sz_subdocuments_large_launch_cuda_(entry_points->large_summary, blocks, with_documents, stream);
     if (status == sz_success_k)
@@ -330,23 +323,11 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_large_cuda_(
         status = sz_subdocuments_large_scan_cuda_(large, large->tokens, chunks + 1, 0, entry_points, stream);
     if (status == sz_success_k)
         status = sz_subdocuments_large_scan_cuda_(large, large->opens, chunks + 1, 0, entry_points, stream);
-    if (status == sz_success_k) status = sz_copy_cuda_(&tokens, large->tokens + chunks, sizeof(tokens), stream);
-    if (status == sz_success_k) status = sz_copy_cuda_(&containers, large->opens + chunks, sizeof(containers), stream);
-    if (status == sz_success_k) status = sz_subdocuments_read_cuda_(round, header, stream);
-    if (status != sz_success_k) return status;
-
-    bytes = sz_subdocuments_large_layout_simt_(engine, STRINGZILLA_NULL, listed, chunks, threads, round->key_bytes,
-                                               (sz_size_t)tokens, (sz_size_t)containers, large);
-    status = sz_subdocuments_reserve_cuda_(engine, region + bytes, stream);
-    if (status != sz_success_k) return status;
-    sz_subdocuments_round_cuda_(engine, count, staging, stacks, round);
-    sz_subdocuments_large_layout_simt_(engine, (sz_ptr_t)engine->scratch + region, listed, chunks, threads,
-                                       round->key_bytes, (sz_size_t)tokens, (sz_size_t)containers, large);
-    large->list = round->large, launched_round = *round;
 
     // Tokens and containers, the parents the pyramid of minima finds, closes,
     // element counts and positions.
-    status = sz_subdocuments_large_launch_cuda_(entry_points->large_tokens, blocks, with_documents, stream);
+    if (status == sz_success_k)
+        status = sz_subdocuments_large_launch_cuda_(entry_points->large_tokens, blocks, with_documents, stream);
     for (level = 1; status == sz_success_k && level != large->levels; ++level)
         large->round = level,
         status = sz_subdocuments_large_launch_cuda_(entry_points->large_minima, blocks, alone, stream);
@@ -363,14 +344,14 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_large_cuda_(
     if (status == sz_success_k)
         status = sz_subdocuments_large_launch_cuda_(entry_points->large_selectors, blocks, with_text, stream);
 
-    // Live sets advance once per step of the longest path, each time after
-    // gathering what ancestors carry.
-    while ((sz_u64_t)1 << rounds < header->deepest) ++rounds;
+    // Live sets advance once per step of the longest path, each time after gathering what
+    // ancestors carry, in as many rounds as the deepest container the workspace holds needs; the
+    // launches read how deep the call nests and skip the rounds past it.
+    while ((sz_size_t)1 << rounds < containers) ++rounds;
     for (iteration = 0; status == sz_success_k && iteration <= iterations; ++iteration) {
         for (jump = 0; large->descendants && status == sz_success_k && jump <= rounds; ++jump)
             large->round = jump,
             status = sz_subdocuments_large_launch_cuda_(entry_points->large_jump, blocks, with_engine, stream);
-        large->carried_buffer = rounds & 1;
         if (status == sz_success_k && iteration != iterations)
             status = sz_subdocuments_large_launch_cuda_(entry_points->large_advance, blocks, with_engine, stream);
     }
@@ -385,100 +366,83 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_large_cuda_(
     return status;
 }
 
-/** Marks every document holding a match into @p contained, counts every document into @p counts,
- *  or, with both null, finds every match into @p matches and @p matches_offsets; reads back once
- *  the counting walks end, and fails as the serial counts do on the first malformed document. */
+/** Writes the header's verdicts into the caller's @p malformed_index and @p overflow words. */
+STRINGZILLA_INLINE sz_status_t sz_subdocuments_publish_cuda_(sz_subdocuments_round_simt_t const *round, sz_size_t count,
+                                                             sz_size_t *malformed_index, sz_size_t *overflow,
+                                                             sz_subdocuments_entry_points_cuda_t const *entry_points,
+                                                             sz_stream_t stream) {
+    sz_subdocuments_header_simt_t *header = round->header;
+    sz_size_t documents_count = count;
+    void *arguments[4];
+    dim3 grid, block;
+    arguments[0] = &header, arguments[1] = &documents_count, arguments[2] = &malformed_index;
+    arguments[3] = &overflow;
+    grid.x = 1, grid.y = 1, grid.z = 1;
+    block.x = sz_subdocuments_threads_per_block_simt_k, block.y = 1, block.z = 1;
+    return sz_launch_cuda_(entry_points->publish, grid, block, arguments, 0, stream);
+}
+
+/**
+ *  @brief Marks every document holding a match into @p contained, counts every document into
+ *      @p counts, or, with both null, finds every match into @p matches and @p matches_offsets,
+ *      out of @p workspace, enqueueing everything and reading nothing back.
+ *
+ *  The second launch, the cooperative walk and the storing walks run whatever the first finds,
+ *  each reading from the header what it has to do, and the last launch writes the first malformed
+ *  document and the overflow into the caller's words.
+ */
 STRINGZILLA_INLINE sz_status_t sz_subdocuments_walks_cuda_(
-    sz_subdocuments_engine_t *engine, sz_strings_view_t const *documents, sz_u1x8_t *contained, sz_size_t *counts,
+    sz_subdocuments_engine_t const *engine, sz_strings_view_t const *documents, sz_u1x8_t *contained, sz_size_t *counts,
     sz_size_t counts_stride, sz_match_t *matches, sz_size_t matches_capacity, sz_size_t *matches_offsets,
-    sz_size_t *malformed_index, sz_subdocuments_entry_points_cuda_t const *entry_points, sz_stream_t stream) {
-    sz_size_t const count = documents->count, frame_words = sz_subdocuments_frame_words_simt_(engine);
-    sz_size_t const frame_bytes = frame_words * sizeof(sz_u64_t), key_bytes = sz_subdocuments_key_bytes_(engine);
-    // Walkers, each with its own stack: a warp each in JSON, a thread each in XML.
-    sz_size_t const walkers = sz_device_multiprocessors_cuda_() * sz_device_threads_per_multiprocessor_cuda_() /
-                              (engine->format == sz_subdocuments_json_k ? 32 : 1);
-    sz_size_t const threads = sz_min_of_two(count, walkers);
-    // A find stages each warp's matches while counting, so storing moves them rather than walking.
-    sz_size_t const staging_capacity = !contained && !counts && engine->format == sz_subdocuments_json_k
-                                           ? (sz_size_t)sz_subdocuments_staged_matches_simt_k
-                                           : 0;
-    sz_size_t const staging = sizeof(sz_subdocuments_header_simt_t) + (5 * count + 1) * sizeof(sz_u64_t) +
-                              threads * key_bytes + sz_chain_tiles_max_k * sizeof(sz_u64_t);
-    sz_size_t const stacks = staging + threads * staging_capacity * sizeof(sz_match_t);
-    sz_size_t const stacks_bytes = threads * sz_subdocuments_frames_simt_k * frame_bytes;
-    sz_size_t deep_threads = 0, deep_frames = 0;
-    sz_subdocuments_header_simt_t header;
+    sz_size_t *malformed_index, sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
+    sz_subdocuments_entry_points_cuda_t const *entry_points, sz_stream_t stream) {
+    sz_size_t const count = documents->count, resident = sz_subdocuments_resident_threads_cuda_();
+    sz_subdocuments_plan_simt_t plan;
     sz_subdocuments_round_simt_t round;
     sz_subdocuments_large_simt_t large;
-    sz_status_t status = sz_subdocuments_reserve_cuda_(engine, stacks + stacks_bytes, stream);
+    sz_status_t status = sz_subdocuments_plan_fit_simt_(engine, count, workspace_bytes,
+                                                        sz_subdocuments_walkers_cuda_(engine), resident, &plan);
     if (status != sz_success_k) return status;
 
     round.counts = counts, round.counts_stride = counts_stride, round.matches_offsets = matches_offsets;
-    round.matches = matches, round.matches_capacity = matches_capacity, round.key_bytes = key_bytes;
-    round.items = count, round.threads = threads, round.frames = sz_subdocuments_frames_simt_k;
-    round.frame_words = frame_words, round.listed = 0, round.storing = 0;
-    // Filters and XML keep every document on one thread.
-    round.large_bytes = engine->format == sz_subdocuments_json_k && !engine->filters_count
-                            ? (sz_size_t)sz_subdocuments_large_bytes_simt_k
-                            : STRINGZILLA_SIZE_MAX;
-    round.large_shares = sz_max_of_two(walkers / sz_subdocuments_large_walkers_simt_k, (sz_size_t)1);
-    round.staging_capacity = staging_capacity;
-    sz_subdocuments_round_cuda_(engine, count, staging, stacks, &round);
-    header.first_malformed = count, header.deep_count = 0, header.frames = 0, header.chain = 0;
-    header.large_count = 0, header.large_chunks = 0, header.deepest = 0, header.large_bytes = STRINGZILLA_SIZE_MAX;
-    status = sz_copy_cuda_(round.header, &header, sizeof(header), stream);
+    round.matches = matches, round.matches_capacity = matches_capacity;
+    round.key_bytes = sz_subdocuments_key_bytes_(engine), round.items = count, round.threads = plan.threads;
+    round.frames = sz_subdocuments_frames_simt_k, round.frame_words = sz_subdocuments_frame_words_simt_(engine);
+    round.listed = 0, round.storing = 0;
+    // Filters, XML and a workspace holding no chunks keep every document on one walker.
+    round.large_bytes = plan.chunks ? (sz_size_t)sz_subdocuments_large_bytes_simt_k : STRINGZILLA_SIZE_MAX;
+    round.large_shares = sz_max_of_two(sz_subdocuments_walkers_cuda_(engine) / sz_subdocuments_large_walkers_simt_k,
+                                       (sz_size_t)1);
+    // A find stages each warp's matches while counting, so storing moves them, not walking again.
+    round.staging_capacity = !contained && !counts ? plan.staging_capacity : 0;
+    sz_subdocuments_round_cuda_(workspace, count, &plan, &round);
+
+    // The first malformed document and the routing bytes start at all ones, every count at zero.
+    status = sz_fill_cuda_(round.header, sizeof(sz_subdocuments_header_simt_t), 0, stream);
+    if (status == sz_success_k) status = sz_fill_cuda_(round.header, 2 * sizeof(sz_u64_t), 0xFF, stream);
     if (status == sz_success_k && round.large_bytes != STRINGZILLA_SIZE_MAX)
         status = sz_subdocuments_route_cuda_(documents, &round, entry_points, stream);
     if (status == sz_success_k) status = sz_subdocuments_launch_cuda_(engine, documents, &round, entry_points, stream);
-    if (status == sz_success_k) status = sz_subdocuments_read_cuda_(&round, &header, stream);
 
-    // The listed documents walk again side by side, on stacks as deep as the deepest needs, which
-    // grow with how many are listed up to a cap past which they take turns on fewer threads.
-    if (status == sz_success_k && header.deep_count) {
-        sz_size_t needed, budget;
-        deep_frames = (sz_size_t)header.frames;
-        needed = (sz_size_t)header.deep_count * deep_frames * frame_bytes;
-        budget = sz_max_of_two(stacks_bytes, sz_min_of_two(needed, (sz_size_t)sz_subdocuments_deep_bytes_simt_k));
-        deep_threads = sz_min_of_two(sz_min_of_two((sz_size_t)header.deep_count, threads),
-                                     sz_max_of_two(budget / (deep_frames * frame_bytes), (sz_size_t)1));
-        status = sz_subdocuments_reserve_cuda_(engine, stacks + deep_threads * deep_frames * frame_bytes, stream);
-        if (status == sz_success_k) {
-            sz_subdocuments_round_cuda_(engine, count, staging, stacks, &round);
-            round.listed = 1, round.items = (sz_size_t)header.deep_count, round.threads = deep_threads;
-            round.frames = deep_frames;
-            status = sz_subdocuments_launch_cuda_(engine, documents, &round, entry_points, stream);
-        }
-        if (status == sz_success_k) status = sz_subdocuments_read_cuda_(&round, &header, stream);
-    }
+    // The listed documents walk again side by side, on stacks as deep as the deepest needs.
+    round.listed = 1;
+    if (status == sz_success_k) status = sz_subdocuments_launch_cuda_(engine, documents, &round, entry_points, stream);
     // The large documents walk over chunks together, past none already known malformed, after the
     // stacks of both launches, so storing reruns those while keeping their arrays.
-    if (status == sz_success_k && header.large_count) {
-        sz_size_t const stacked = stacks + sz_max_of_two(stacks_bytes, deep_threads * deep_frames * frame_bytes);
-        sz_size_t const region = sz_size_divide_round_up(stacked, 64) * 64;
-        status = sz_subdocuments_large_cuda_(engine, documents, &round, count, staging, stacks, region, &header, &large,
-                                             entry_points, stream);
-        if (status == sz_success_k) status = sz_subdocuments_read_cuda_(&round, &header, stream);
-    }
-    if (status != sz_success_k) return status;
-    if (header.first_malformed < count) {
-        *malformed_index = (sz_size_t)header.first_malformed;
-        return sz_invalid_syntax_k;
-    }
-    if (contained) {
+    if (status == sz_success_k && plan.chunks)
+        status = sz_subdocuments_large_cuda_(engine, documents, &round, &plan, count, &large, entry_points, stream);
+
+    if (status == sz_success_k && contained) {
         sz_size_t documents_count = count;
         void *arguments[3];
         dim3 grid, block;
         arguments[0] = &round.counted, arguments[1] = &contained, arguments[2] = &documents_count;
-        grid.x = (unsigned)sz_min_of_two(sz_size_divide_round_up(count, sz_subdocuments_threads_per_block_simt_k),
-                                         (sz_size_t)sz_subdocuments_blocks_cuda_k);
-        grid.y = 1, grid.z = 1;
+        grid.x = sz_subdocuments_grid_cuda_(count), grid.y = 1, grid.z = 1;
         block.x = sz_subdocuments_threads_per_block_simt_k, block.y = 1, block.z = 1;
-        return sz_launch_cuda_(entry_points->contains, grid, block, arguments, 0, stream);
+        status = sz_launch_cuda_(entry_points->contains, grid, block, arguments, 0, stream);
     }
-    if (counts) return sz_success_k;
-
     // Counts scan into each document's first match, the total after them, and every walk stores.
-    {
+    if (status == sz_success_k && !contained && !counts) {
         sz_size_t const tiles = sz_min_of_two(
             sz_size_divide_round_up(count + 1, sz_subdocuments_threads_per_block_simt_k),
             (sz_size_t)sz_chain_tiles_max_k);
@@ -497,17 +461,18 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_walks_cuda_(
         if (status == sz_success_k)
             status = sz_launch_clustered_cuda_(entry_points->scan, grid, block, arguments, 0,
                                                entry_points->cluster_blocks, stream);
+        round.storing = 1, round.listed = 0;
+        if (status == sz_success_k)
+            status = sz_subdocuments_launch_cuda_(engine, documents, &round, entry_points, stream);
+        round.listed = 1;
+        if (status == sz_success_k)
+            status = sz_subdocuments_launch_cuda_(engine, documents, &round, entry_points, stream);
+        if (status == sz_success_k && plan.chunks)
+            large.storing = 1,
+            status = sz_subdocuments_large_walk_cuda_(engine, documents, &round, &large, entry_points, stream);
     }
-    round.storing = 1, round.listed = 0, round.items = count, round.threads = threads;
-    round.frames = sz_subdocuments_frames_simt_k;
-    if (status == sz_success_k) status = sz_subdocuments_launch_cuda_(engine, documents, &round, entry_points, stream);
-    round.listed = 1, round.items = (sz_size_t)header.deep_count, round.threads = deep_threads,
-    round.frames = deep_frames;
-    if (status == sz_success_k && header.deep_count)
-        status = sz_subdocuments_launch_cuda_(engine, documents, &round, entry_points, stream);
-    if (status == sz_success_k && header.large_count)
-        large.storing = 1,
-        status = sz_subdocuments_large_walk_cuda_(engine, documents, &round, &large, entry_points, stream);
+    if (status == sz_success_k)
+        status = sz_subdocuments_publish_cuda_(&round, count, malformed_index, overflow, entry_points, stream);
     return status;
 }
 
@@ -546,42 +511,95 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_engine_init_scoped_cuda_(
 
 #pragma region Verbs
 
-STRINGZILLA_INLINE sz_status_t sz_subdocuments_contains_scoped_cuda_(
-    sz_subdocuments_engine_t *engine, sz_strings_view_t const *documents, sz_u1x8_t *contained,
-    sz_size_t *malformed_index, sz_subdocuments_entry_points_cuda_t const *entry_points, sz_stream_t stream) {
+/** The workspace of a call over up to @p documents_count documents of @p documents_bytes: the plan
+ *  for them all, and the plan for empty ones, whose stacks seat the first launch alone. */
+STRINGZILLA_INLINE sz_status_t sz_subdocuments_workspace_scoped_cuda_(sz_subdocuments_engine_t const *engine,
+                                                                      sz_size_t documents_count,
+                                                                      sz_size_t documents_bytes,
+                                                                      sz_workspace_t *workspace) {
     if (!engine->steps_count) return sz_missing_kernel_k;
-    if (!documents->count) return sz_success_k;
-    if (!sz_strings_accessible_cuda_(documents) || !sz_memory_accessible_cuda_(contained))
+    sz_size_t const walkers = sz_subdocuments_walkers_cuda_(engine);
+    sz_size_t const resident_threads = sz_subdocuments_resident_threads_cuda_();
+    workspace->fastest_bytes =
+        sz_subdocuments_plan_simt_(engine, documents_count, documents_bytes, walkers, resident_threads).bytes;
+    workspace->smallest_bytes = sz_subdocuments_plan_simt_(engine, documents_count, 0, walkers, resident_threads).bytes;
+    workspace->bytes_per_slot = 0;
+    return sz_success_k;
+}
+
+/** Refuses an empty engine, null or unreachable verdict words, and a null, misaligned, short or
+ *  unreachable workspace, before any launch, even for no documents, as every tier does. */
+STRINGZILLA_INLINE sz_status_t sz_subdocuments_open_cuda_(sz_subdocuments_engine_t const *engine,
+                                                          sz_strings_view_t const *documents,
+                                                          sz_size_t *malformed_index, sz_size_t *overflow,
+                                                          void *workspace, sz_size_t workspace_bytes) {
+    if (!engine->steps_count) return sz_missing_kernel_k;
+    if (!malformed_index || !overflow || !workspace || (sz_size_t)workspace % sizeof(sz_size_t) ||
+        sz_subdocuments_plan_simt_(engine, documents->count, 0, sz_subdocuments_walkers_cuda_(engine),
+                                   sz_subdocuments_resident_threads_cuda_())
+                .bytes > workspace_bytes)
+        return sz_unexpected_dimensions_k;
+    if ((documents->count && !sz_strings_accessible_cuda_(documents)) || !sz_memory_accessible_cuda_(malformed_index) ||
+        !sz_memory_accessible_cuda_(overflow) || !sz_memory_accessible_cuda_(workspace) ||
+        !sz_memory_accessible_cuda_((sz_cptr_t)workspace + workspace_bytes - 1))
         return sz_device_memory_mismatch_k;
+    return sz_success_k;
+}
+
+/** Writes the verdicts of a call over no documents: none malformed, nothing past the workspace. */
+STRINGZILLA_INLINE sz_status_t sz_subdocuments_empty_cuda_(sz_size_t *malformed_index, sz_size_t *overflow,
+                                                           sz_stream_t stream) {
+    sz_status_t const status = sz_fill_cuda_(malformed_index, sizeof(sz_size_t), 0, stream);
+    return status == sz_success_k ? sz_fill_cuda_(overflow, sizeof(sz_size_t), 0, stream) : status;
+}
+
+STRINGZILLA_INLINE sz_status_t sz_subdocuments_contains_scoped_cuda_(
+    sz_subdocuments_engine_t const *engine, sz_strings_view_t const *documents, sz_u1x8_t *contained,
+    sz_size_t *malformed_index, sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
+    sz_subdocuments_entry_points_cuda_t const *entry_points, sz_stream_t stream) {
+    sz_status_t const status = sz_subdocuments_open_cuda_(engine, documents, malformed_index, overflow, workspace,
+                                                          workspace_bytes);
+    if (status != sz_success_k) return status;
+    if (documents->count && !sz_memory_accessible_cuda_(contained)) return sz_device_memory_mismatch_k;
+    if (!documents->count) return sz_subdocuments_empty_cuda_(malformed_index, overflow, stream);
     return sz_subdocuments_walks_cuda_(engine, documents, contained, STRINGZILLA_NULL, 0, STRINGZILLA_NULL, 0,
-                                       STRINGZILLA_NULL, malformed_index, entry_points, stream);
+                                       STRINGZILLA_NULL, malformed_index, overflow, workspace, workspace_bytes,
+                                       entry_points, stream);
 }
 
 STRINGZILLA_INLINE sz_status_t sz_subdocuments_counts_scoped_cuda_(
-    sz_subdocuments_engine_t *engine, sz_strings_view_t const *documents, sz_size_t *counts, sz_size_t counts_stride,
-    sz_size_t *malformed_index, sz_subdocuments_entry_points_cuda_t const *entry_points, sz_stream_t stream) {
-    if (!engine->steps_count) return sz_missing_kernel_k;
+    sz_subdocuments_engine_t const *engine, sz_strings_view_t const *documents, sz_size_t *counts,
+    sz_size_t counts_stride, sz_size_t *malformed_index, sz_size_t *overflow, void *workspace,
+    sz_size_t workspace_bytes, sz_subdocuments_entry_points_cuda_t const *entry_points, sz_stream_t stream) {
     sz_size_t counts_stride_entries;
-    sz_status_t const strided = sz_stride_entries_(counts_stride, sizeof(sz_size_t), 1, &counts_stride_entries);
-    if (strided != sz_success_k) return strided;
-    if (!documents->count) return sz_success_k;
-    if (!sz_strings_accessible_cuda_(documents) || !sz_memory_accessible_cuda_(counts))
-        return sz_device_memory_mismatch_k;
+    sz_status_t status = sz_stride_entries_(counts_stride, sizeof(sz_size_t), 1, &counts_stride_entries);
+    if (status != sz_success_k) return status;
+    status = sz_subdocuments_open_cuda_(engine, documents, malformed_index, overflow, workspace, workspace_bytes);
+    if (status != sz_success_k) return status;
+    if (documents->count && !sz_memory_accessible_cuda_(counts)) return sz_device_memory_mismatch_k;
+    if (!documents->count) return sz_subdocuments_empty_cuda_(malformed_index, overflow, stream);
     return sz_subdocuments_walks_cuda_(engine, documents, STRINGZILLA_NULL, counts, counts_stride_entries,
-                                       STRINGZILLA_NULL, 0, STRINGZILLA_NULL, malformed_index, entry_points, stream);
+                                       STRINGZILLA_NULL, 0, STRINGZILLA_NULL, malformed_index, overflow, workspace,
+                                       workspace_bytes, entry_points, stream);
 }
 
 STRINGZILLA_INLINE sz_status_t sz_subdocuments_find_scoped_cuda_(
-    sz_subdocuments_engine_t *engine, sz_strings_view_t const *documents, sz_match_t *matches,
-    sz_size_t matches_capacity, sz_size_t *matches_offsets, sz_size_t *malformed_index,
-    sz_subdocuments_entry_points_cuda_t const *entry_points, sz_stream_t stream) {
-    if (!engine->steps_count) return sz_missing_kernel_k;
-    if (!sz_strings_accessible_cuda_(documents) || !sz_memory_accessible_cuda_(matches_offsets) ||
-        (matches_capacity && !sz_memory_accessible_cuda_(matches)))
+    sz_subdocuments_engine_t const *engine, sz_strings_view_t const *documents, sz_match_t *matches,
+    sz_size_t matches_capacity, sz_size_t *matches_offsets, sz_size_t *malformed_index, sz_size_t *overflow,
+    void *workspace, sz_size_t workspace_bytes, sz_subdocuments_entry_points_cuda_t const *entry_points,
+    sz_stream_t stream) {
+    sz_status_t status = sz_subdocuments_open_cuda_(engine, documents, malformed_index, overflow, workspace,
+                                                    workspace_bytes);
+    if (status != sz_success_k) return status;
+    if (!sz_memory_accessible_cuda_(matches_offsets) || (matches_capacity && !sz_memory_accessible_cuda_(matches)))
         return sz_device_memory_mismatch_k;
-    if (!documents->count) return sz_fill_cuda_(matches_offsets, sizeof(sz_size_t), 0, stream);
+    if (!documents->count) {
+        status = sz_fill_cuda_(matches_offsets, sizeof(sz_size_t), 0, stream);
+        return status == sz_success_k ? sz_subdocuments_empty_cuda_(malformed_index, overflow, stream) : status;
+    }
     return sz_subdocuments_walks_cuda_(engine, documents, STRINGZILLA_NULL, STRINGZILLA_NULL, 0, matches,
-                                       matches_capacity, matches_offsets, malformed_index, entry_points, stream);
+                                       matches_capacity, matches_offsets, malformed_index, overflow, workspace,
+                                       workspace_bytes, entry_points, stream);
 }
 
 #pragma endregion Verbs
@@ -600,6 +618,12 @@ static __global__ void __launch_bounds__(sz_subdocuments_threads_per_block_simt_
 static __global__ void __launch_bounds__(sz_subdocuments_threads_per_block_simt_k)
     sz_subdocuments_contains_cuda_kernel_(sz_size_t const *counted, sz_u1x8_t *contained, sz_size_t count) {
     sz_subdocuments_contains_simt_(counted, contained, count, sz_lanes_ballot_cuda_);
+}
+
+static __global__ void __launch_bounds__(sz_subdocuments_threads_per_block_simt_k)
+    sz_subdocuments_publish_cuda_kernel_(sz_subdocuments_header_simt_t const *header, sz_size_t count,
+                                         sz_size_t *malformed_index, sz_size_t *overflow) {
+    sz_subdocuments_publish_simt_(header, count, malformed_index, overflow);
 }
 
 static __global__ void __launch_bounds__(sz_subdocuments_threads_per_block_simt_k)
@@ -734,6 +758,7 @@ static sz_subdocuments_entry_points_cuda_t const sz_subdocuments_entry_points_cu
     (void const *)sz_subdocuments_warp_walk_cuda_kernel_,
     (void const *)sz_subdocuments_warp_walk_dense_cuda_kernel_,
     (void const *)sz_subdocuments_contains_cuda_kernel_,
+    (void const *)sz_subdocuments_publish_cuda_kernel_,
     (void const *)sz_subdocuments_route_cuda_kernel_,
     (void const *)sz_subdocuments_large_lengths_cuda_kernel_,
     (void const *)sz_subdocuments_large_summary_cuda_kernel_,
@@ -769,43 +794,61 @@ STRINGZILLA_API sz_status_t sz_subdocuments_engine_init_cuda(
     return status;
 }
 
-STRINGZILLA_API sz_status_t sz_subdocuments_contains_cuda(sz_subdocuments_engine_t *engine,
-                                                          sz_strings_view_t const *documents, sz_u1x8_t *contained,
-                                                          sz_size_t *malformed_index, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_subdocuments_workspace_cuda(sz_subdocuments_engine_t const *engine,
+                                                           sz_size_t documents_count, sz_size_t documents_bytes,
+                                                           sz_workspace_t *workspace, sz_stream_t stream) {
     if (engine->capability != sz_cap_cuda_k) return sz_device_code_mismatch_k;
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_subdocuments_contains_scoped_cuda_(engine, documents, contained, malformed_index,
-                                                   &sz_subdocuments_entry_points_cuda_, stream);
+    status = sz_subdocuments_workspace_scoped_cuda_(engine, documents_count, documents_bytes, workspace);
     sz_device_leave_cuda_(caller);
     return status;
 }
 
-STRINGZILLA_API sz_status_t sz_subdocuments_counts_cuda(sz_subdocuments_engine_t *engine,
+STRINGZILLA_API sz_status_t sz_subdocuments_contains_cuda(sz_subdocuments_engine_t const *engine,
+                                                          sz_strings_view_t const *documents, sz_u1x8_t *contained,
+                                                          sz_size_t *malformed_index, sz_size_t *overflow,
+                                                          void *workspace, sz_size_t workspace_bytes,
+                                                          sz_stream_t stream) {
+    if (engine->capability != sz_cap_cuda_k) return sz_device_code_mismatch_k;
+    int caller = 0;
+    sz_status_t status = sz_device_enter_cuda_(stream, &caller);
+    if (status != sz_success_k) return status;
+    status = sz_subdocuments_contains_scoped_cuda_(engine, documents, contained, malformed_index, overflow, workspace,
+                                                   workspace_bytes, &sz_subdocuments_entry_points_cuda_, stream);
+    sz_device_leave_cuda_(caller);
+    return status;
+}
+
+STRINGZILLA_API sz_status_t sz_subdocuments_counts_cuda(sz_subdocuments_engine_t const *engine,
                                                         sz_strings_view_t const *documents, sz_size_t *counts,
                                                         sz_size_t counts_stride, sz_size_t *malformed_index,
+                                                        sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes,
                                                         sz_stream_t stream) {
     if (engine->capability != sz_cap_cuda_k) return sz_device_code_mismatch_k;
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_subdocuments_counts_scoped_cuda_(engine, documents, counts, counts_stride, malformed_index,
-                                                 &sz_subdocuments_entry_points_cuda_, stream);
+    status = sz_subdocuments_counts_scoped_cuda_(engine, documents, counts, counts_stride, malformed_index, overflow,
+                                                 workspace, workspace_bytes, &sz_subdocuments_entry_points_cuda_,
+                                                 stream);
     sz_device_leave_cuda_(caller);
     return status;
 }
 
-STRINGZILLA_API sz_status_t sz_subdocuments_find_cuda(sz_subdocuments_engine_t *engine,
+STRINGZILLA_API sz_status_t sz_subdocuments_find_cuda(sz_subdocuments_engine_t const *engine,
                                                       sz_strings_view_t const *documents, sz_match_t *matches,
                                                       sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                      sz_size_t *malformed_index, sz_stream_t stream) {
+                                                      sz_size_t *malformed_index, sz_size_t *overflow, void *workspace,
+                                                      sz_size_t workspace_bytes, sz_stream_t stream) {
     if (engine->capability != sz_cap_cuda_k) return sz_device_code_mismatch_k;
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
     status = sz_subdocuments_find_scoped_cuda_(engine, documents, matches, matches_capacity, matches_offsets,
-                                               malformed_index, &sz_subdocuments_entry_points_cuda_, stream);
+                                               malformed_index, overflow, workspace, workspace_bytes,
+                                               &sz_subdocuments_entry_points_cuda_, stream);
     sz_device_leave_cuda_(caller);
     return status;
 }

@@ -614,10 +614,10 @@ unsafe extern "C" fn free_in<A: Allocator>(
 ///
 /// let cpu = Stream::default(Capabilities::enabled_cpu());
 /// let engine = LevenshteinEngine::new(&["kitten"], LevenshteinSymbol::Bytes, &cpu)?;
-/// let mut workspace = vec![0u8; engine.workspace_bytes(2, 13, &cpu)?];
+/// let mut workspace = vec![0u8; engine.distances_workspace(2, 13, &cpu)?.fastest_bytes];
 /// let mut storage = [0usize; 2];
 /// let mut distances = MatrixSpan::from_slice(&mut storage, [1, 2])?;
-/// cpu.scope(|scope| engine.distances(scope, candidates, None, &mut distances, &mut workspace))?;
+/// cpu.scope(|scope| engine.distances(scope, candidates, None, None, None, &mut distances, &mut workspace))?;
 /// assert_eq!(storage, [3, 0]);
 /// # Ok::<(), stringzilla::Status>(())
 /// ```
@@ -1601,11 +1601,12 @@ mod tests {
 
         let engine = sz::LevenshteinEngine::new(&["kitten"], sz::LevenshteinSymbol::Bytes, &gpu).unwrap();
         let mut workspace = Vec::new_in(unified);
-        workspace.resize(engine.workspace_bytes(words.len(), 0, &gpu).unwrap(), 0u8);
+        workspace.resize(engine.distances_workspace(words.len(), 0, &gpu).unwrap().fastest_bytes, 0u8);
         let mut storage = Vec::new_in(unified);
         storage.resize(words.len(), usize::MAX);
         let mut distances = sz::MatrixSpan::from_slice(&mut storage, [1, words.len()]).unwrap();
-        gpu.scope(|scope| engine.distances(scope, device_view, None, &mut distances, &mut workspace)).unwrap();
+        gpu.scope(|scope| engine.distances(scope, device_view, None, None, None, &mut distances, &mut workspace))
+            .unwrap();
         assert_eq!(storage[4], 0);
 
         let patterns = ["(\\w)(\\w+)"];
@@ -1614,9 +1615,9 @@ mod tests {
         let device_regex = sz::RegexEngine::new(&patterns, sz::CaseSensitivity::Cased, 0, &gpu).unwrap();
         let (mut host_target, mut host_offsets, mut host_marks) = (vec![0u8; 64], [0usize; 6], [0xFFu8]);
         let haystacks_bytes = words.iter().map(|word| word.len()).sum::<usize>();
-        let mut host_workspace = vec![0u8; host_regex.workspace_bytes(words.len(), haystacks_bytes, &cpu).unwrap()];
+        let mut host_workspace = vec![0u8; host_regex.workspace(words.len(), haystacks_bytes, &cpu).unwrap().fastest_bytes];
         let mut device_workspace = Vec::new_in(unified);
-        device_workspace.resize(device_regex.workspace_bytes(words.len(), haystacks_bytes, &gpu).unwrap(), 0u8);
+        device_workspace.resize(device_regex.workspace(words.len(), haystacks_bytes, &gpu).unwrap().fastest_bytes, 0u8);
         let mut device_overflow = Vec::new_in(unified);
         device_overflow.resize(1, usize::MAX);
         let mut host_overflow = usize::MAX;

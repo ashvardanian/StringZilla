@@ -1692,14 +1692,14 @@ struct levenshtein_distances_from_sz {
         }
         else
             for (sz_string_view_t const &view : fixed_views) candidates_bytes += view.length;
-        sz_size_t workspace_bytes = 0;
-        if (sz_levenshtein_distances_workspace(&engine.raw(), candidates, candidates_bytes, &workspace_bytes, stream) !=
+        sz_workspace_t needed {};
+        if (sz_levenshtein_distances_workspace(&engine.raw(), candidates, candidates_bytes, &needed, stream) !=
             sz_success_k)
             throw std::runtime_error("The workspace could not be sized.");
         bool const separate = runtime && runtime->get().separate();
         workspace = device_vector<sz_byte_t>(
             device_alloc<sz_byte_t>(separate ? runtime->get().device : allocator, stream));
-        if (workspace.resize_uninitialized(workspace_bytes) != sz::status_t::success_k)
+        if (workspace.resize_uninitialized(needed.fastest_bytes) != sz::status_t::success_k)
             throw std::runtime_error("The workspace could not be allocated.");
     }
 };
@@ -1817,6 +1817,9 @@ struct overlaps_from_sz {
     ngrams_prepared_t engine;
     std::optional<round_output<sz_f32_t>> shares;
 
+    /** The round's workspace, sized once for the widest batch the arm scores. */
+    device_vector<sz_byte_t> workspace;
+
     overlaps_from_sz(sz_kernel_ngrams_engine_init_t init, function_type_ function, corpus_t const &corpus,
                      overlap_query_t const &query, std::size_t candidates)
         : function(function), source(std::cref(corpus)), views(candidates), width(query.width), init(init),
@@ -1843,7 +1846,7 @@ struct overlaps_from_sz {
         }
         else candidates = std::get<sz_strings_view_t>(source);
         if (function(&engine.raw(), &candidates, 1.0f, shares->data(), shares->host.size() * sizeof(sz_f32_t),
-                     sizeof(sz_f32_t), engine.stream) != sz_success_k)
+                     sizeof(sz_f32_t), workspace.data(), workspace.size(), engine.stream) != sz_success_k)
             throw std::runtime_error("The engine's round failed.");
         std::span<sz_f32_t const> const answers = shares->read(engine.raw().capability);
         std::size_t bytes = 0, ngrams = 0;
@@ -1874,6 +1877,23 @@ struct overlaps_from_sz {
         if (init(&engine.raw(), &queries, &width, 1, runtime ? std::get<sz_strings_view_t>(source).count : 0,
                  &allocator, stream) != sz_success_k)
             throw std::runtime_error("The query tables could not be prepared.");
+        // A rolling batch is bounded by its longest tokens, a borrowed one by its own bytes.
+        std::size_t candidates_bytes = 0;
+        if (auto const *rolling = std::get_if<std::reference_wrapper<corpus_t const>>(&source)) {
+            std::size_t longest = 0;
+            for (std::string_view const token : rolling->get().tokens) longest = max_of(longest, token.size());
+            candidates_bytes = longest * candidates;
+        }
+        else
+            for (sz_string_view_t const &view : fixed_views) candidates_bytes += view.length;
+        sz_workspace_t needed {};
+        if (sz_ngrams_overlaps_workspace(&engine.raw(), candidates, candidates_bytes, &needed, stream) != sz_success_k)
+            throw std::runtime_error("The workspace could not be sized.");
+        bool const separate = runtime && runtime->get().separate();
+        workspace = device_vector<sz_byte_t>(
+            device_alloc<sz_byte_t>(separate ? runtime->get().device : allocator, stream));
+        if (workspace.resize_uninitialized(needed.fastest_bytes) != sz::status_t::success_k)
+            throw std::runtime_error("The workspace could not be allocated.");
     }
 };
 
@@ -2077,16 +2097,16 @@ struct regex_round_scratch_t {
                           substrings_corpus_t const &corpus, sz_stream_t stream)
         : workspace(unified_alloc<sz_byte_t>(engine.raw().allocator, stream)),
           overflow(1, 0, unified_alloc<sz_size_t>(engine.raw().allocator, stream)) {
-        sz_size_t bytes = 0;
+        sz_workspace_t needed {};
 #if STRINGZILLA_HEADER_ONLY
         // A header-only build links no dispatch point, and its CPU tiers all size alike.
-        if (!sizing) bytes = sz_regex_workspace_bytes_(&engine.raw(), corpus.bytes());
+        if (!sizing) needed.fastest_bytes = sz_regex_workspace_bytes_(&engine.raw(), corpus.bytes());
         else
 #endif
-            if ((sizing ? sizing : &sz_regex_workspace)(&engine.raw(), corpus.views.size(), corpus.bytes(), &bytes,
+            if ((sizing ? sizing : &sz_regex_workspace)(&engine.raw(), corpus.views.size(), corpus.bytes(), &needed,
                                                         stream) != sz_success_k)
             throw std::runtime_error("The regex workspace could not be sized.");
-        workspace.resize(bytes);
+        workspace.resize(needed.fastest_bytes);
     }
 };
 
@@ -2405,6 +2425,31 @@ inline subdocuments_prepared_t compiled_subdocuments(vocabulary_t const &vocabul
     return engine;
 }
 
+/** The workspace the engine's capability reports for @p corpus, and the malformed-index and
+ *  overflow words every call writes, both where the engine's allocator puts them, so a device
+ *  round reaches them. */
+struct subdocuments_round_scratch_t {
+    unified_vector<sz_byte_t> workspace;
+    unified_vector<sz_size_t> words;
+
+    subdocuments_round_scratch_t(subdocuments_prepared_t &engine, substrings_corpus_t const &corpus, sz_stream_t stream)
+        : workspace(unified_alloc<sz_byte_t>(engine.raw().allocator, stream)),
+          words(2, 0, unified_alloc<sz_size_t>(engine.raw().allocator, stream)) {
+        sz_workspace_t needed {};
+#if STRINGZILLA_HEADER_ONLY
+        // A header-only build links no dispatch point, and its CPU tiers all size alike.
+        needed.fastest_bytes = sz_subdocuments_workspace_bytes_(&engine.raw(), corpus.bytes());
+#else
+        if (sz_subdocuments_workspace(&engine.raw(), corpus.views.size(), corpus.bytes(), &needed, stream) !=
+            sz_success_k)
+            throw std::runtime_error("The subdocuments workspace could not be sized.");
+#endif
+        workspace.resize(needed.fastest_bytes);
+    }
+    sz_size_t *malformed() noexcept { return words.data(); }
+    sz_size_t *overflow() noexcept { return words.data() + 1; }
+};
+
 /** Counts every selected node of every document, one call per round, into counts it owns. */
 template <typename function_type_>
 struct subdocuments_counts_from_sz {
@@ -2420,18 +2465,19 @@ struct subdocuments_counts_from_sz {
 
     /** The stream the engine was compiled on, which every round queues on. */
     sz_stream_t stream;
+    subdocuments_round_scratch_t scratch;
 
     subdocuments_counts_from_sz(function_type_ kernel, subdocuments_prepared_t &engine,
                                 substrings_corpus_t const &corpus, sz_strings_view_t const &documents,
                                 std::optional<std::reference_wrapper<device_backend_t const>> runtime = {})
         : engine(engine), counts_kernel(kernel), corpus(corpus), documents(documents),
           counts(corpus.views.size(), engine.raw().allocator, runtime),
-          stream(runtime ? runtime->get().stream : nullptr) {}
+          stream(runtime ? runtime->get().stream : nullptr), scratch(engine, corpus, stream) {}
 
     call_result_t operator()(std::size_t) {
-        sz_size_t malformed_index = 0;
-        if (counts_kernel(&engine.raw(), &documents, counts.data(), sizeof(sz_size_t), &malformed_index, stream) !=
-            sz_success_k)
+        if (counts_kernel(&engine.raw(), &documents, counts.data(), sizeof(sz_size_t), scratch.malformed(),
+                          scratch.overflow(), scratch.workspace.data(), scratch.workspace.size(),
+                          stream) != sz_success_k)
             throw std::runtime_error("The counting round failed.");
         check_value_t mixed = 0;
         for (sz_size_t const count : counts.read(engine.raw().capability)) mixed = mixed * 31u + (check_value_t)count;
@@ -2457,20 +2503,20 @@ struct subdocuments_find_from_sz {
 
     /** Sized by a size query, so a round never grows it. */
     unified_vector<sz_match_t> matches;
+    subdocuments_round_scratch_t scratch;
     bool sized = false;
 
     subdocuments_find_from_sz(function_type_ kernel, subdocuments_prepared_t &engine, substrings_corpus_t const &corpus,
                               sz_strings_view_t const &documents, sz_stream_t stream = nullptr)
         : engine(engine), find_kernel(kernel), corpus(corpus), documents(documents),
           offsets(corpus.views.size() + 1, unified_alloc<sz_size_t>(engine.raw().allocator, stream)), stream(stream),
-          matches(unified_alloc<sz_match_t>(engine.raw().allocator, stream)) {}
+          matches(unified_alloc<sz_match_t>(engine.raw().allocator, stream)), scratch(engine, corpus, stream) {}
 
     /** The size query, a whole walk, run once the filter keeps the row. */
     void preprocess() {
         if (sized) return;
-        sz_size_t malformed_index = 0;
-        if (find_kernel(&engine.raw(), &documents, nullptr, 0, offsets.data(), &malformed_index, stream) !=
-            sz_success_k)
+        if (find_kernel(&engine.raw(), &documents, nullptr, 0, offsets.data(), scratch.malformed(), scratch.overflow(),
+                        scratch.workspace.data(), scratch.workspace.size(), stream) != sz_success_k)
             throw std::runtime_error("The reporting round could not be sized.");
         join_engine(engine.raw().capability, stream);
         matches.resize(offsets[corpus.views.size()]);
@@ -2478,9 +2524,8 @@ struct subdocuments_find_from_sz {
     }
 
     call_result_t operator()(std::size_t) {
-        sz_size_t malformed_index = 0;
-        if (find_kernel(&engine.raw(), &documents, matches.data(), matches.size(), offsets.data(), &malformed_index,
-                        stream) != sz_success_k)
+        if (find_kernel(&engine.raw(), &documents, matches.data(), matches.size(), offsets.data(), scratch.malformed(),
+                        scratch.overflow(), scratch.workspace.data(), scratch.workspace.size(), stream) != sz_success_k)
             throw std::runtime_error("The reporting round failed.");
         join_engine(engine.raw().capability, stream);
         return corpus.round((check_value_t)offsets[corpus.views.size()]);

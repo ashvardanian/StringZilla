@@ -10,12 +10,11 @@
  *
  *  The verbs keep the serial tier's shape, with an @c id<MTLCommandQueue> as the stream. Every
  *  block the kernels read must come from @c sz_allocator_init_unified_metal on that stream's
- *  device, and documents must be tapes. Every verb waits for its counting walks, as a malformed
- *  document fails the call and the documents needing more frames than the first walk's stacks hold
- *  are counted again; a find then scans the counts on the host, every Metal block being shared, and
- *  leaves its storing walks running. The large documents the counting walks list walk over chunks
- *  in one pipeline past both walks' stacks, as the CUDA tier walks them, waiting once all their
- *  chunks are counted; storing reruns only its last walk.
+ *  device, the caller's workspace and verdict words included, and documents must be tapes. Every
+ *  verb encodes its whole call into one command buffer and commits it without waiting, as the CUDA
+ *  tier enqueues its launches: kernels clear the header, route the batch, walk, walk the listed
+ *  documents again, walk the large ones over chunks, scan the counts and store, and write the
+ *  first malformed document and the overflow into the caller's words.
  */
 #ifndef STRINGZILLA_SUBDOCUMENTS_METAL_H_
 #define STRINGZILLA_SUBDOCUMENTS_METAL_H_
@@ -52,14 +51,15 @@ enum { sz_subdocuments_threads_per_group_metal_k = 256 };
 /** Threads of a SIMD group, 32 on every Apple GPU, which walk one JSON document together. */
 enum { sz_subdocuments_group_lanes_metal_k = 32 };
 
-/** Threads a walk runs at most, which with their stacks bounds the round block. */
+/** Threads a walk runs at most, as Metal reports no resident thread count to size a grid by. */
 enum { sz_subdocuments_threads_metal_k = 32768 };
 
 /** Frames a thread's stack holds in the first walk, past which a document waits for the second. */
 enum { sz_subdocuments_frames_metal_k = 16 };
 
-/** Bytes the second walk's stacks may grow to, so the listed documents walk side by side. */
-enum { sz_subdocuments_deep_bytes_metal_k = 1 << 30 };
+/** Frames past which a document the cooperative walk takes goes to it rather than to the second
+ *  walk, as the kernels' constant of the same name. */
+enum { sz_subdocuments_deep_frames_metal_k = 1 << 16 };
 
 /** Bytes a JSON document under paths without filters must pass for its batch to take the
  *  cooperative walk at all, as a thread may walk a shorter one sooner than its dispatches end. */
@@ -69,11 +69,23 @@ enum { sz_subdocuments_large_bytes_metal_k = 1 << 17 };
  *  takes the cooperative walk, as its one thread would still be walking after the others end. */
 enum { sz_subdocuments_large_walkers_metal_k = 4 };
 
+/** Bytes of each chunk a large document is cut into, as the kernels' constant of the same name. */
+enum { sz_subdocuments_chunk_bytes_metal_k = 256 };
+
+/** Chunks the listed documents span together at most, 4 GiB of text, so 32-bit numbers address
+ *  their tokens; a workspace may hold fewer. */
+enum { sz_subdocuments_large_chunks_metal_k = 1 << 24 };
+
 /** Entries of one level of depth minima each entry of the level above summarizes. */
 enum { sz_subdocuments_minima_fanout_metal_k = 32 };
 
 /** Tiles a cooperative scan cuts its values into at most, one threadgroup each. */
 enum { sz_subdocuments_scan_tiles_metal_k = 1024 };
+
+/** Words of the header the kernels publish through: the first malformed document, the listed deep
+ *  ones and the frames the deepest needs, the listed large ones and their chunks, the deepest
+ *  nesting, the listed documents no stack fits, and the routed bytes. */
+enum { sz_subdocuments_header_words_metal_k = 8 };
 
 /** The buffers a call binds, in the kernels' numbering, the launch record after the last. */
 enum {
@@ -85,12 +97,24 @@ enum {
     sz_subdocuments_matches_offsets_buffer_metal_k,
     sz_subdocuments_counts_buffer_metal_k,
     sz_subdocuments_regex_buffer_metal_k,
+    sz_subdocuments_malformed_buffer_metal_k,
+    sz_subdocuments_overflow_buffer_metal_k,
     sz_subdocuments_buffers_metal_k,
 };
 
 /** The kernels a call dispatches, by their names in the embedded source, as
  *  @c sz_subdocuments_entry_points_cuda_t holds the CUDA tier's. */
 typedef struct sz_subdocuments_entry_points_metal_t {
+
+    /** Clears the header, as @c sz_subdocuments_start_metal_kernel_ does where CUDA memsets it. */
+    char const *start;
+
+    /** Settles the routed bytes, as @c sz_subdocuments_route_metal_kernel_ does. */
+    char const *route;
+
+    /** Writes the call's verdicts into the caller's words, as
+     *  @c sz_subdocuments_publish_metal_kernel_ does. */
+    char const *publish;
 
     /** Drops refused documents' chunks and publishes the deepest nesting, as
      *  @c sz_subdocuments_large_drop_metal_kernel_ does. */
@@ -105,10 +129,8 @@ typedef struct sz_subdocuments_entry_points_metal_t {
     char const *group_walk;
 
     /** Marks the documents a counting walk found a match in, as
-     *  @c sz_subdocuments_contains_metal_kernel_ does, or each JSON document a SIMD group walks, as
-     *  @c sz_subdocuments_contains_group_metal_kernel_ does. */
+     *  @c sz_subdocuments_contains_metal_kernel_ does. */
     char const *contains;
-    char const *group_contains;
 
     /** The passes over the large documents' chunks in dispatch order, each as its
      *  @c _metal_kernel_ runs it. */
@@ -128,7 +150,7 @@ typedef struct sz_subdocuments_entry_points_metal_t {
     char const *large_walk;
     char const *large_finish;
 
-    /** The three dispatches of a scan over the large documents' chunks, as
+    /** The three dispatches of a scan over the large documents' chunks or the counts, as
      *  @c sz_subdocuments_large_reduce_metal_kernel_ and the two after it run them. */
     char const *large_reduce;
     char const *large_carry;
@@ -137,29 +159,30 @@ typedef struct sz_subdocuments_entry_points_metal_t {
 
 /** The Metal tier's entry points. */
 static sz_subdocuments_entry_points_metal_t const sz_subdocuments_entry_points_metal_ = {
-    "sz_subdocuments_large_drop_metal_kernel_",     "sz_subdocuments_walk_metal_kernel_",
-    "sz_subdocuments_walk_group_metal_kernel_",     "sz_subdocuments_contains_metal_kernel_",
-    "sz_subdocuments_contains_group_metal_kernel_", "sz_subdocuments_large_lengths_metal_kernel_",
-    "sz_subdocuments_large_summary_metal_kernel_",  "sz_subdocuments_large_count_metal_kernel_",
-    "sz_subdocuments_large_check_metal_kernel_",    "sz_subdocuments_large_tokens_metal_kernel_",
-    "sz_subdocuments_large_minima_metal_kernel_",   "sz_subdocuments_large_parents_metal_kernel_",
-    "sz_subdocuments_large_closes_metal_kernel_",   "sz_subdocuments_large_sums_metal_kernel_",
-    "sz_subdocuments_large_offsets_metal_kernel_",  "sz_subdocuments_large_selectors_metal_kernel_",
-    "sz_subdocuments_large_jump_metal_kernel_",     "sz_subdocuments_large_advance_metal_kernel_",
-    "sz_subdocuments_large_walk_metal_kernel_",     "sz_subdocuments_large_finish_metal_kernel_",
-    "sz_subdocuments_large_reduce_metal_kernel_",   "sz_subdocuments_large_carry_metal_kernel_",
+    "sz_subdocuments_start_metal_kernel_",         "sz_subdocuments_route_metal_kernel_",
+    "sz_subdocuments_publish_metal_kernel_",       "sz_subdocuments_large_drop_metal_kernel_",
+    "sz_subdocuments_walk_metal_kernel_",          "sz_subdocuments_walk_group_metal_kernel_",
+    "sz_subdocuments_contains_metal_kernel_",      "sz_subdocuments_large_lengths_metal_kernel_",
+    "sz_subdocuments_large_summary_metal_kernel_", "sz_subdocuments_large_count_metal_kernel_",
+    "sz_subdocuments_large_check_metal_kernel_",   "sz_subdocuments_large_tokens_metal_kernel_",
+    "sz_subdocuments_large_minima_metal_kernel_",  "sz_subdocuments_large_parents_metal_kernel_",
+    "sz_subdocuments_large_closes_metal_kernel_",  "sz_subdocuments_large_sums_metal_kernel_",
+    "sz_subdocuments_large_offsets_metal_kernel_", "sz_subdocuments_large_selectors_metal_kernel_",
+    "sz_subdocuments_large_jump_metal_kernel_",    "sz_subdocuments_large_advance_metal_kernel_",
+    "sz_subdocuments_large_walk_metal_kernel_",    "sz_subdocuments_large_finish_metal_kernel_",
+    "sz_subdocuments_large_reduce_metal_kernel_",  "sz_subdocuments_large_carry_metal_kernel_",
     "sz_subdocuments_large_apply_metal_kernel_",
 };
 
-/** The cooperative walk of the listed large documents as host addresses inside the round block and
+/** The cooperative walk of the listed large documents as host addresses inside the workspace and
  *  its shape, laid out as the kernels' record of the same name. */
 typedef struct {
     sz_u64_t firsts, malformed, transfers, tokens, opens, depths, extremes, sums, matches, tiles, scanned;
     sz_u64_t starts, positions, openers, closers, minima, parents, elements, jumps;
     sz_u64_t keys, kinds, offsets, selectors, lives, carried;
-    sz_u64_t listed, bound, chunks, containers_count, threads, key_bytes, levels;
+    sz_u64_t listed, bound, chunks, containers, containers_count, threads, key_bytes, levels;
     sz_u64_t minima_offsets[8];
-    sz_u64_t scanned_count, scan_tiles, round;
+    sz_u64_t scanned_count, scan_tiles, round, rounds;
     sz_u32_t compose, storing, carried_buffer, descendants;
 } sz_subdocuments_large_metal_t;
 
@@ -171,43 +194,32 @@ typedef struct {
     sz_u64_t root_steps, slices, slices_offsets, steps_paths, byte_to_class, forward_rows;
     sz_u64_t header, counted, deep, keys, stacks, large_list;
     sz_u64_t documents_count, documents_layout, counts_stride, matches_capacity, items, threads, frames, frame_words;
-    sz_u64_t key_bytes, large_bytes;
+    sz_u64_t key_bytes, large_bytes, stacks_bytes, large_chunks, large_shares;
     sz_u32_t words_count, names_slots_count, filters_count, format, listed, storing;
     sz_u32_t forward_start, forward_accepts_begin, classes_count;
     sz_subdocuments_large_metal_t large;
 } sz_subdocuments_arguments_metal_t;
 
-/** Grows the round block to @p bytes, keeping what it holds; the move waits for the stream. */
-STRINGZILLA_INLINE sz_status_t sz_subdocuments_reserve_metal_(sz_subdocuments_engine_t *engine, sz_size_t bytes,
-                                                              sz_stream_t stream) {
-    void *grown;
-    if (engine->scratch_bytes >= bytes) return sz_success_k;
-    grown = engine->allocator.reallocate(engine->scratch, engine->scratch_bytes, bytes, engine->allocator.handle,
-                                         stream);
-    if (!grown) return sz_bad_alloc_k;
-    engine->scratch = grown, engine->scratch_bytes = bytes;
-    return sz_success_k;
-}
-
-/** Opens one call on @p stream with every buffer the kernels name bound into @p buffers,
- *  standing the round block in for the outputs a verb has not got; the caller commits the
+/** Opens one call on @p stream with every buffer the kernels name bound into @p buffers, the
+ *  caller's @p workspace standing in for the outputs a verb has not got; the caller commits the
  *  call whatever this returns. */
-STRINGZILLA_INLINE sz_status_t sz_subdocuments_open_metal_(sz_subdocuments_engine_t const *engine,
-                                                           sz_strings_view_t const *documents, sz_size_t *counts,
-                                                           sz_size_t counts_bytes, sz_match_t *matches,
-                                                           sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                           sz_metal_call_t *call, sz_metal_bound_t *buffers,
-                                                           sz_stream_t stream) {
+STRINGZILLA_INLINE sz_status_t sz_subdocuments_open_metal_(
+    sz_subdocuments_engine_t const *engine, sz_strings_view_t const *documents, void *outputs, sz_size_t outputs_bytes,
+    sz_match_t *matches, sz_size_t matches_capacity, sz_size_t *matches_offsets, sz_size_t *malformed_index,
+    sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes, sz_metal_call_t *call, sz_metal_bound_t *buffers,
+    sz_stream_t stream) {
     sz_status_t status = sz_device_enter_metal_(stream, call);
     for (sz_size_t index = 0; index != sz_subdocuments_buffers_metal_k; ++index)
         buffers[index].buffer = STRINGZILLA_NULL, buffers[index].offset = 0;
     if (status != sz_success_k) return status;
     if (!sz_metal_resolve_call_(call, engine->memory, engine->memory_bytes,
                                 buffers + sz_subdocuments_memory_buffer_metal_k) ||
-        !sz_metal_resolve_call_(call, engine->scratch, engine->scratch_bytes,
-                                buffers + sz_subdocuments_scratch_buffer_metal_k) ||
-        (counts &&
-         !sz_metal_resolve_call_(call, counts, counts_bytes, buffers + sz_subdocuments_counts_buffer_metal_k)) ||
+        !sz_metal_resolve_call_(call, workspace, workspace_bytes, buffers + sz_subdocuments_scratch_buffer_metal_k) ||
+        !sz_metal_resolve_call_(call, malformed_index, sizeof(sz_size_t),
+                                buffers + sz_subdocuments_malformed_buffer_metal_k) ||
+        !sz_metal_resolve_call_(call, overflow, sizeof(sz_size_t), buffers + sz_subdocuments_overflow_buffer_metal_k) ||
+        (outputs &&
+         !sz_metal_resolve_call_(call, outputs, outputs_bytes, buffers + sz_subdocuments_counts_buffer_metal_k)) ||
         (matches_offsets && !sz_metal_resolve_call_(call, matches_offsets, (documents->count + 1) * sizeof(sz_size_t),
                                                     buffers + sz_subdocuments_matches_offsets_buffer_metal_k)) ||
         (matches_capacity && !sz_metal_resolve_call_(call, matches, matches_capacity * sizeof(sz_match_t),
@@ -215,9 +227,11 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_open_metal_(sz_subdocuments_engin
         (engine->patterns_count && !sz_metal_resolve_call_(call, engine->regex.memory, engine->regex.memory_bytes,
                                                            buffers + sz_subdocuments_regex_buffer_metal_k)))
         return sz_device_memory_mismatch_k;
-    status = sz_metal_tape_call_(call, documents, buffers + sz_subdocuments_documents_buffer_metal_k,
-                                 buffers + sz_subdocuments_documents_offsets_buffer_metal_k);
-    for (sz_size_t index = sz_subdocuments_matches_buffer_metal_k; index != sz_subdocuments_buffers_metal_k; ++index)
+    // A batch of none reads no tape, which may be the empty view's null offsets.
+    if (documents->count)
+        status = sz_metal_tape_bind_call_(call, documents, buffers + sz_subdocuments_documents_buffer_metal_k,
+                                          buffers + sz_subdocuments_documents_offsets_buffer_metal_k);
+    for (sz_size_t index = sz_subdocuments_documents_buffer_metal_k; index != sz_subdocuments_buffers_metal_k; ++index)
         if (!buffers[index].buffer) buffers[index] = buffers[sz_subdocuments_scratch_buffer_metal_k];
     return status;
 }
@@ -243,48 +257,6 @@ STRINGZILLA_INLINE sz_bool_t sz_subdocuments_grouped_metal_(sz_subdocuments_engi
     return (sz_bool_t)(engine->format == sz_subdocuments_json_k && !engine->filters_count && !relative);
 }
 
-#if STRINGZILLA_FAMILY_SUBDOCUMENTS
-/** Encodes one walk dispatch per record of @p arguments into one call, then the cooperative walk of
- *  the first when it stores, and commits it. */
-STRINGZILLA_INLINE sz_status_t sz_subdocuments_call_metal_(sz_subdocuments_engine_t const *engine,
-                                                           sz_strings_view_t const *documents, sz_size_t *counts,
-                                                           sz_size_t counts_bytes, sz_match_t *matches,
-                                                           sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                           sz_subdocuments_arguments_metal_t const *arguments,
-                                                           sz_size_t dispatches, sz_stream_t stream) {
-    sz_metal_bound_t buffers[sz_subdocuments_buffers_metal_k];
-    sz_metal_call_t call;
-    sz_status_t status = sz_subdocuments_open_metal_(engine, documents, counts, counts_bytes, matches, matches_capacity,
-                                                     matches_offsets, &call, buffers, stream);
-    for (sz_size_t index = 0; status == sz_success_k && index != dispatches; ++index) {
-        // Listed documents stay on threads, as a group may need more frames than they measured
-        sz_bool_t const grouped = (sz_bool_t)(!arguments[index].listed && sz_subdocuments_grouped_metal_(engine));
-        sz_size_t const lanes = grouped ? sz_subdocuments_group_lanes_metal_k : 1;
-        status = sz_subdocuments_dispatch_metal_(
-            &call, buffers,
-            grouped ? sz_subdocuments_entry_points_metal_.group_walk : sz_subdocuments_entry_points_metal_.walk,
-            arguments + index,
-            sz_size_divide_round_up((sz_size_t)arguments[index].threads * lanes,
-                                    sz_subdocuments_threads_per_group_metal_k));
-    }
-    if (status == sz_success_k && arguments->large.storing)
-        status = sz_subdocuments_dispatch_metal_(
-            &call, buffers, sz_subdocuments_entry_points_metal_.large_walk, arguments,
-            (sz_size_t)sz_subdocuments_threads_metal_k / sz_subdocuments_threads_per_group_metal_k);
-    return sz_metal_commit_(&call, status);
-}
-#endif // STRINGZILLA_FAMILY_SUBDOCUMENTS
-
-/** Moves every address of @p arguments inside the round block along with it, which growing
- *  it may have moved. */
-STRINGZILLA_INLINE void sz_subdocuments_rebase_metal_(sz_subdocuments_engine_t const *engine,
-                                                      sz_subdocuments_arguments_metal_t *arguments) {
-    sz_u64_t const moved = (sz_u64_t)engine->scratch - arguments->scratch_host;
-    arguments->scratch_host += moved, arguments->header += moved;
-    arguments->counted += arguments->counted ? moved : 0;
-    arguments->deep += moved, arguments->keys += moved, arguments->stacks += moved, arguments->large_list += moved;
-}
-
 /** Takes @p bytes past @p offset, each array 64-byte aligned, and returns where they start. */
 STRINGZILLA_INLINE sz_size_t sz_subdocuments_take_metal_(sz_size_t *offset, sz_size_t bytes) {
     sz_size_t const taken = *offset;
@@ -293,9 +265,9 @@ STRINGZILLA_INLINE sz_size_t sz_subdocuments_take_metal_(sz_size_t *offset, sz_s
 }
 
 /**
- *  @brief Points @p large at host addresses from @p region on for @p listed documents over
- *      @p chunks chunks: the documents' and the chunks' values, and, once their scans counted
- *      them, @p tokens tokens and @p containers containers.
+ *  @brief Points @p large at host addresses from @p region on for up to @p listed documents over
+ *      @p chunks chunks: the values of the documents and the chunks, @p tokens tokens and
+ *      @p containers containers.
  *
  *  The layout is the one @c sz_subdocuments_large_layout_simt_ gives the CUDA walk.
  *
@@ -348,14 +320,81 @@ STRINGZILLA_INLINE sz_size_t sz_subdocuments_large_layout_metal_(sz_subdocuments
     return offset;
 }
 
-/** Steps of the longest path, which bounds how many times live sets advance before they settle. */
-STRINGZILLA_INLINE sz_size_t sz_subdocuments_longest_path_metal_(sz_subdocuments_engine_t const *engine) {
-    sz_size_t longest = 0, first = 0;
-    for (sz_size_t step = 0; step != engine->steps_count; ++step) {
-        if (engine->root_steps[step >> 6] >> (step & 63) & 1) first = step;
-        if (engine->final_steps[step >> 6] >> (step & 63) & 1) longest = sz_max_of_two(longest, step - first + 1);
+/** Words of one frame of the kernels' walks, as @c sz_subdocuments_frame_words_simt_ counts them:
+ *  the header, the live set, and in XML the positional counters, two to a word. */
+STRINGZILLA_INLINE sz_size_t sz_subdocuments_frame_words_metal_(sz_subdocuments_engine_t const *engine) {
+    sz_size_t const counters = engine->format == sz_subdocuments_xml_k
+                                   ? (engine->slices_offsets[engine->steps_count] + 1) / 2
+                                   : 0;
+    return sz_subdocuments_frame_header_words_() + engine->words_count + counters;
+}
+
+/** Where a call's workspace keeps each part, as @c sz_subdocuments_plan_simt_ plans the CUDA
+ *  tier's: the header, the counts, the deep and the large lists, the key buffers and the tiles of
+ *  the counts' scan of @c threads first-walk walkers, the stacks both walks share, and the
+ *  cooperative walk's arrays for @c chunks chunks from @c region on. */
+typedef struct sz_subdocuments_plan_metal_t {
+    sz_size_t threads, counted, deep, large, keys, tiles, stacks, stacks_bytes, region, chunks, bytes;
+} sz_subdocuments_plan_metal_t;
+
+/** Plans a call over up to @p count documents of @p documents_bytes bytes together, with the
+ *  bounds @c sz_subdocuments_plan_simt_ takes. */
+STRINGZILLA_INLINE sz_subdocuments_plan_metal_t sz_subdocuments_plan_metal_(sz_subdocuments_engine_t const *engine,
+                                                                            sz_size_t count,
+                                                                            sz_size_t documents_bytes) {
+    sz_size_t const frame_bytes = sz_subdocuments_frame_words_metal_(engine) * sizeof(sz_u64_t);
+    sz_size_t const key_bytes = sz_subdocuments_key_bytes_(engine);
+    sz_bool_t const cooperative = (sz_bool_t)(engine->format == sz_subdocuments_json_k && !engine->filters_count);
+    sz_size_t const deep_frames = cooperative
+                                      ? sz_min_of_two(documents_bytes, (sz_size_t)sz_subdocuments_deep_frames_metal_k)
+                                      : documents_bytes;
+    sz_subdocuments_plan_metal_t plan;
+    sz_subdocuments_large_metal_t large;
+    plan.threads = sz_min_of_two(count, (sz_size_t)sz_subdocuments_threads_metal_k);
+    plan.counted = sz_subdocuments_header_words_metal_k * sizeof(sz_u32_t);
+    plan.deep = plan.counted + (count + 1) * sizeof(sz_u64_t);
+    plan.large = plan.deep + sz_size_divide_round_up(count, 2) * sizeof(sz_u64_t);
+    plan.keys = plan.large + 2 * count * sizeof(sz_u64_t);
+    plan.tiles = plan.keys + plan.threads * key_bytes;
+    plan.stacks = plan.tiles + sz_subdocuments_scan_tiles_metal_k * sizeof(sz_u64_t);
+    plan.stacks_bytes = sz_max_of_two(plan.threads * sz_subdocuments_frames_metal_k,
+                                      deep_frames + sz_subdocuments_spare_frames_(engine)) *
+                        frame_bytes;
+    plan.region = sz_size_divide_round_up(plan.stacks + plan.stacks_bytes, 64) * 64;
+    // Frame- and length-routed documents both pass this floor, each rounding up one more chunk.
+    sz_size_t const listed_floor = sz_subdocuments_deep_frames_metal_k - sz_subdocuments_spare_frames_(engine);
+    plan.chunks = cooperative && documents_bytes > listed_floor
+                      ? sz_min_of_two(sz_size_divide_round_up(documents_bytes, sz_subdocuments_chunk_bytes_metal_k) +
+                                          documents_bytes / listed_floor,
+                                      (sz_size_t)sz_subdocuments_large_chunks_metal_k)
+                      : 0;
+    plan.bytes = plan.region;
+    if (plan.chunks)
+        plan.bytes += sz_subdocuments_large_layout_metal_(
+            engine, 0, count, plan.chunks, sz_subdocuments_threads_metal_k, key_bytes,
+            plan.chunks * sz_subdocuments_chunk_bytes_metal_k, plan.chunks * sz_subdocuments_chunk_bytes_metal_k / 2,
+            &large);
+    return plan;
+}
+
+/** The plan of the most bytes of documents @p workspace_bytes holds for @p count documents, as
+ *  @c sz_subdocuments_plan_fit_simt_ finds it. */
+STRINGZILLA_INLINE sz_status_t sz_subdocuments_plan_fit_metal_(sz_subdocuments_engine_t const *engine, sz_size_t count,
+                                                               sz_size_t workspace_bytes,
+                                                               sz_subdocuments_plan_metal_t *plan) {
+    sz_bool_t const cooperative = (sz_bool_t)(engine->format == sz_subdocuments_json_k && !engine->filters_count);
+    sz_size_t const frame_bytes = sz_subdocuments_frame_words_metal_(engine) * sizeof(sz_u64_t);
+    // A plan without chunks takes a frame per byte, and one with them caps every part that grows.
+    sz_size_t low = 0, high = cooperative ? workspace_bytes : workspace_bytes / frame_bytes;
+    *plan = sz_subdocuments_plan_metal_(engine, count, 0);
+    if (plan->bytes > workspace_bytes) return sz_unexpected_dimensions_k;
+    while (low != high) {
+        sz_size_t const middle = high - (high - low) / 2;
+        if (sz_subdocuments_plan_metal_(engine, count, middle).bytes <= workspace_bytes) low = middle;
+        else high = middle - 1;
     }
-    return longest;
+    *plan = sz_subdocuments_plan_metal_(engine, count, low);
+    return sz_success_k;
 }
 
 #if STRINGZILLA_FAMILY_SUBDOCUMENTS
@@ -380,178 +419,150 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_large_scan_metal_(sz_metal_call_t
     return status;
 }
 
-/** Walks every document the round block's header lists for chunks, below its first malformed one,
- *  as one pipeline from @p region on in the round block, as @c sz_subdocuments_large_cuda_ does:
- *  counts their matches into their counts, refusing each where the serial walk would, and leaves
- *  the first record of @p arguments for a storing walk to rerun. Waits once their chunks are
- *  counted, and moves both records of @p arguments along with the round block. */
-STRINGZILLA_INLINE sz_status_t sz_subdocuments_large_metal_(sz_subdocuments_engine_t *engine,
-                                                            sz_strings_view_t const *documents, sz_size_t *counts,
-                                                            sz_size_t counts_bytes,
-                                                            sz_subdocuments_arguments_metal_t *arguments,
-                                                            sz_size_t region, sz_stream_t stream) {
+/** Encodes the walk of every document the header lists for chunks, below its first malformed one,
+ *  as one pipeline over the arrays @p plan lays out from its @c region on, as
+ *  @c sz_subdocuments_large_cuda_ does: counts their matches into their counts, refusing each where
+ *  the serial walk would, and leaves the record of @p arguments for a storing walk to rerun. Every
+ *  dispatch spans the most the workspace holds and reads from the header how much the call has. */
+STRINGZILLA_INLINE sz_status_t sz_subdocuments_large_metal_(sz_subdocuments_engine_t const *engine,
+                                                            sz_metal_call_t *call, sz_metal_bound_t const *buffers,
+                                                            sz_subdocuments_plan_metal_t const *plan, sz_size_t count,
+                                                            sz_subdocuments_arguments_metal_t *arguments) {
     sz_size_t const threads = sz_subdocuments_threads_metal_k;
     sz_size_t const groups = threads / sz_subdocuments_threads_per_group_metal_k;
-    sz_size_t const iterations = sz_subdocuments_longest_path_metal_(engine);
-    sz_u32_t const *header = (sz_u32_t const *)engine->scratch;
-    sz_size_t const listed = header[3], chunks = header[4];
+    sz_size_t const iterations = sz_subdocuments_longest_path_(engine), chunks = plan->chunks;
+    sz_size_t const containers = chunks * sz_subdocuments_chunk_bytes_metal_k / 2;
     sz_subdocuments_large_metal_t *const large = &arguments->large;
-    sz_size_t bytes = sz_subdocuments_large_layout_metal_(engine, 0, listed, chunks, threads, arguments->key_bytes, 0,
-                                                          0, large);
-    sz_size_t level, iteration, jump, rounds = 0, tokens, containers;
-    sz_metal_bound_t buffers[sz_subdocuments_buffers_metal_k];
-    sz_metal_call_t call;
-    sz_status_t status = sz_subdocuments_reserve_metal_(engine, region + bytes, stream);
-    if (status != sz_success_k) return status;
-    sz_subdocuments_rebase_metal_(engine, arguments), sz_subdocuments_rebase_metal_(engine, arguments + 1);
-    header = (sz_u32_t const *)engine->scratch;
-    sz_subdocuments_large_layout_metal_(engine, arguments->scratch_host + region, listed, chunks, threads,
-                                        arguments->key_bytes, 0, 0, large);
-    large->bound = header[0], large->storing = 0, large->carried_buffer = 0;
+    sz_size_t level, iteration, jump, rounds = 0;
+    sz_status_t status;
+    sz_subdocuments_large_layout_metal_(engine, arguments->scratch_host + plan->region, count, chunks, threads,
+                                        arguments->key_bytes, chunks * sz_subdocuments_chunk_bytes_metal_k, containers,
+                                        large);
+    large->storing = 0, large->carried_buffer = 0;
 
     // Each document's first chunk and the chunks' carries, then their tokens, containers and
     // depths, numbered by scans past the documents their depths or quotes refuse.
-    status = sz_subdocuments_open_metal_(engine, documents, counts, counts_bytes, STRINGZILLA_NULL, 0, STRINGZILLA_NULL,
-                                         &call, buffers, stream);
+    status = sz_subdocuments_dispatch_metal_(call, buffers, sz_subdocuments_entry_points_metal_.large_lengths,
+                                             arguments, groups);
     if (status == sz_success_k)
-        status = sz_subdocuments_dispatch_metal_(&call, buffers, sz_subdocuments_entry_points_metal_.large_lengths,
+        status = sz_subdocuments_large_scan_metal_(call, buffers, arguments, large->firsts, count + 1, 0);
+    if (status == sz_success_k)
+        status = sz_subdocuments_dispatch_metal_(call, buffers, sz_subdocuments_entry_points_metal_.large_summary,
                                                  arguments, groups);
     if (status == sz_success_k)
-        status = sz_subdocuments_large_scan_metal_(&call, buffers, arguments, large->firsts, listed + 1, 0);
+        status = sz_subdocuments_large_scan_metal_(call, buffers, arguments, large->transfers, chunks + 1, 1);
     if (status == sz_success_k)
-        status = sz_subdocuments_dispatch_metal_(&call, buffers, sz_subdocuments_entry_points_metal_.large_summary,
+        status = sz_subdocuments_dispatch_metal_(call, buffers, sz_subdocuments_entry_points_metal_.large_count,
                                                  arguments, groups);
     if (status == sz_success_k)
-        status = sz_subdocuments_large_scan_metal_(&call, buffers, arguments, large->transfers, chunks + 1, 1);
+        status = sz_subdocuments_large_scan_metal_(call, buffers, arguments, large->depths, chunks + 1, 0);
     if (status == sz_success_k)
-        status = sz_subdocuments_dispatch_metal_(&call, buffers, sz_subdocuments_entry_points_metal_.large_count,
+        status = sz_subdocuments_dispatch_metal_(call, buffers, sz_subdocuments_entry_points_metal_.large_check,
                                                  arguments, groups);
     if (status == sz_success_k)
-        status = sz_subdocuments_large_scan_metal_(&call, buffers, arguments, large->depths, chunks + 1, 0);
-    if (status == sz_success_k)
-        status = sz_subdocuments_dispatch_metal_(&call, buffers, sz_subdocuments_entry_points_metal_.large_check,
+        status = sz_subdocuments_dispatch_metal_(call, buffers, sz_subdocuments_entry_points_metal_.large_drop,
                                                  arguments, groups);
     if (status == sz_success_k)
-        status = sz_subdocuments_dispatch_metal_(&call, buffers, sz_subdocuments_entry_points_metal_.large_drop,
-                                                 arguments, groups);
+        status = sz_subdocuments_large_scan_metal_(call, buffers, arguments, large->tokens, chunks + 1, 0);
     if (status == sz_success_k)
-        status = sz_subdocuments_large_scan_metal_(&call, buffers, arguments, large->tokens, chunks + 1, 0);
-    if (status == sz_success_k)
-        status = sz_subdocuments_large_scan_metal_(&call, buffers, arguments, large->opens, chunks + 1, 0);
-    status = sz_metal_commit_(&call, status);
-    if (status == sz_success_k) status = sz_stream_synchronize_metal_(stream);
-    if (status != sz_success_k) return status;
-    sz_u64_t const *const token_starts = (sz_u64_t const *)large->tokens;
-    sz_u64_t const *const container_starts = (sz_u64_t const *)large->opens;
-    tokens = (sz_size_t)token_starts[chunks];
-    containers = (sz_size_t)container_starts[chunks];
-
-    bytes = sz_subdocuments_large_layout_metal_(engine, 0, listed, chunks, threads, arguments->key_bytes, tokens,
-                                                containers, large);
-    status = sz_subdocuments_reserve_metal_(engine, region + bytes, stream);
-    if (status != sz_success_k) return status;
-    sz_subdocuments_rebase_metal_(engine, arguments), sz_subdocuments_rebase_metal_(engine, arguments + 1);
-    header = (sz_u32_t const *)engine->scratch;
-    sz_subdocuments_large_layout_metal_(engine, arguments->scratch_host + region, listed, chunks, threads,
-                                        arguments->key_bytes, tokens, containers, large);
+        status = sz_subdocuments_large_scan_metal_(call, buffers, arguments, large->opens, chunks + 1, 0);
 
     // Tokens and containers, the parents the pyramid of minima finds, closes,
     // element counts and positions.
-    status = sz_subdocuments_open_metal_(engine, documents, counts, counts_bytes, STRINGZILLA_NULL, 0, STRINGZILLA_NULL,
-                                         &call, buffers, stream);
     if (status == sz_success_k)
-        status = sz_subdocuments_dispatch_metal_(&call, buffers, sz_subdocuments_entry_points_metal_.large_tokens,
+        status = sz_subdocuments_dispatch_metal_(call, buffers, sz_subdocuments_entry_points_metal_.large_tokens,
                                                  arguments, groups);
     for (level = 1; status == sz_success_k && level != large->levels; ++level)
         large->round = level, status = sz_subdocuments_dispatch_metal_(
-                                  &call, buffers, sz_subdocuments_entry_points_metal_.large_minima, arguments, groups);
+                                  call, buffers, sz_subdocuments_entry_points_metal_.large_minima, arguments, groups);
     if (status == sz_success_k)
-        status = sz_subdocuments_dispatch_metal_(&call, buffers, sz_subdocuments_entry_points_metal_.large_parents,
+        status = sz_subdocuments_dispatch_metal_(call, buffers, sz_subdocuments_entry_points_metal_.large_parents,
                                                  arguments, groups);
     if (status == sz_success_k)
-        status = sz_subdocuments_dispatch_metal_(&call, buffers, sz_subdocuments_entry_points_metal_.large_closes,
+        status = sz_subdocuments_dispatch_metal_(call, buffers, sz_subdocuments_entry_points_metal_.large_closes,
                                                  arguments, groups);
     if (status == sz_success_k)
-        status = sz_subdocuments_dispatch_metal_(&call, buffers, sz_subdocuments_entry_points_metal_.large_sums,
+        status = sz_subdocuments_dispatch_metal_(call, buffers, sz_subdocuments_entry_points_metal_.large_sums,
                                                  arguments, groups);
     if (status == sz_success_k)
-        status = sz_subdocuments_large_scan_metal_(&call, buffers, arguments, large->sums, chunks + 1, 0);
+        status = sz_subdocuments_large_scan_metal_(call, buffers, arguments, large->sums, chunks + 1, 0);
     if (status == sz_success_k)
-        status = sz_subdocuments_dispatch_metal_(&call, buffers, sz_subdocuments_entry_points_metal_.large_offsets,
+        status = sz_subdocuments_dispatch_metal_(call, buffers, sz_subdocuments_entry_points_metal_.large_offsets,
                                                  arguments, groups);
     if (status == sz_success_k)
-        status = sz_subdocuments_dispatch_metal_(&call, buffers, sz_subdocuments_entry_points_metal_.large_selectors,
+        status = sz_subdocuments_dispatch_metal_(call, buffers, sz_subdocuments_entry_points_metal_.large_selectors,
                                                  arguments, groups);
 
-    // Live sets advance once per step of the longest path, each time after
-    // gathering what ancestors carry.
-    while ((sz_size_t)1 << rounds < header[5]) ++rounds;
+    // Live sets advance once per step of the longest path, each time after gathering what
+    // ancestors carry, in as many rounds as the deepest container the workspace holds needs; the
+    // dispatches read how deep the call nests and skip the rounds past it.
+    while ((sz_size_t)1 << rounds < containers) ++rounds;
     for (iteration = 0; status == sz_success_k && iteration <= iterations; ++iteration) {
         for (jump = 0; large->descendants && status == sz_success_k && jump <= rounds; ++jump)
             large->round = jump, status = sz_subdocuments_dispatch_metal_(
-                                     &call, buffers, sz_subdocuments_entry_points_metal_.large_jump, arguments, groups);
-        large->carried_buffer = rounds & 1;
+                                     call, buffers, sz_subdocuments_entry_points_metal_.large_jump, arguments, groups);
         if (status == sz_success_k && iteration != iterations)
-            status = sz_subdocuments_dispatch_metal_(&call, buffers, sz_subdocuments_entry_points_metal_.large_advance,
+            status = sz_subdocuments_dispatch_metal_(call, buffers, sz_subdocuments_entry_points_metal_.large_advance,
                                                      arguments, groups);
     }
 
     // Counting checks every token and scans the matches, from which storing walks again.
     if (status == sz_success_k)
-        status = sz_subdocuments_dispatch_metal_(&call, buffers, sz_subdocuments_entry_points_metal_.large_walk,
+        status = sz_subdocuments_dispatch_metal_(call, buffers, sz_subdocuments_entry_points_metal_.large_walk,
                                                  arguments, groups);
     if (status == sz_success_k)
-        status = sz_subdocuments_large_scan_metal_(&call, buffers, arguments, large->matches, chunks + 1, 0);
+        status = sz_subdocuments_large_scan_metal_(call, buffers, arguments, large->matches, chunks + 1, 0);
     if (status == sz_success_k)
-        status = sz_subdocuments_dispatch_metal_(&call, buffers, sz_subdocuments_entry_points_metal_.large_finish,
+        status = sz_subdocuments_dispatch_metal_(call, buffers, sz_subdocuments_entry_points_metal_.large_finish,
                                                  arguments, groups);
-    return sz_metal_commit_(&call, status);
+    return status;
+}
+
+/** Encodes one walk over the documents @p arguments names, a SIMD group each in the first walk of
+ *  a grouped engine and a thread each otherwise. */
+STRINGZILLA_INLINE sz_status_t sz_subdocuments_walk_dispatch_metal_(
+    sz_subdocuments_engine_t const *engine, sz_metal_call_t *call, sz_metal_bound_t const *buffers,
+    sz_subdocuments_arguments_metal_t const *arguments) {
+    // Listed documents stay on threads, as a group may need more frames than they measured.
+    sz_bool_t const grouped = (sz_bool_t)(!arguments->listed && sz_subdocuments_grouped_metal_(engine));
+    sz_size_t const lanes = grouped ? sz_subdocuments_group_lanes_metal_k : 1;
+    return sz_subdocuments_dispatch_metal_(
+        call, buffers,
+        grouped ? sz_subdocuments_entry_points_metal_.group_walk : sz_subdocuments_entry_points_metal_.walk, arguments,
+        sz_size_divide_round_up((sz_size_t)arguments->threads * lanes, sz_subdocuments_threads_per_group_metal_k));
 }
 
 /**
  *  @brief Marks every document holding a match into @p contained, counts every document into
- *      @p counts, or, with both null, finds every match into @p matches and @p matches_offsets.
- *
- *  It waits for the counting walks and fails on the first malformed document, as serial does.
+ *      @p counts, or, with both null, finds every match into @p matches and @p matches_offsets,
+ *      out of @p workspace, as @c sz_subdocuments_walks_cuda_ does: one command buffer, committed
+ *      and never waited for, whose last dispatch writes the verdicts into the caller's words.
  *
  *  Over JSON without filters or relative paths, the first walk takes each document a SIMD group,
- *  as the CUDA tier walks it with a warp, on the threads' stacks; the listed second walk stays on
- *  threads. A contains call there first marks each document from a group's walk alone, and only
- *  where one is deeper than its stack walks the call again as the counts do, marking from them.
+ *  as the CUDA tier walks it with a warp, on the stacks of the threads, while the listed second
+ *  walk stays on threads.
  */
-STRINGZILLA_INLINE sz_status_t sz_subdocuments_walks_metal_(sz_subdocuments_engine_t *engine,
-                                                            sz_strings_view_t const *documents, sz_u1x8_t *contained,
-                                                            sz_size_t *counts, sz_size_t counts_stride,
-                                                            sz_match_t *matches, sz_size_t matches_capacity,
-                                                            sz_size_t *matches_offsets, sz_size_t *malformed_index,
-                                                            sz_stream_t stream) {
-    sz_size_t const count = documents->count, words = engine->words_count;
-    // An XML frame's positional counters follow its live set, two to a word, as the serial
-    // markup walk keeps them.
-    sz_size_t const counter_words = engine->format == sz_subdocuments_xml_k
-                                        ? (engine->slices_offsets[engine->steps_count] + 1) / 2
-                                        : 0;
-    sz_size_t const frame_words = sz_subdocuments_frame_header_words_() + words + counter_words;
-    sz_size_t const frame_bytes = frame_words * sizeof(sz_u64_t), key_bytes = sz_subdocuments_key_bytes_(engine);
-    sz_size_t const threads = sz_min_of_two(count, (sz_size_t)sz_subdocuments_threads_metal_k);
-    sz_size_t const counts_bytes = counts ? ((count - 1) * counts_stride + 1) * sizeof(sz_size_t) : 0;
-    // The header's six 32-bit words, the counts, the deep and the large documents, the
-    // key buffers, the stacks.
-    sz_size_t const counted = 6 * sizeof(sz_u32_t), deep = counted + (count + 1) * sizeof(sz_u64_t);
-    sz_size_t const large = deep + sz_size_divide_round_up(count, 2) * sizeof(sz_u64_t);
-    sz_size_t const keys = large + 2 * count * sizeof(sz_u64_t);
-    sz_size_t const stacks = keys + threads * key_bytes;
-    sz_size_t const stacks_bytes = threads * sz_subdocuments_frames_metal_k * frame_bytes;
+STRINGZILLA_INLINE sz_status_t sz_subdocuments_walks_metal_(
+    sz_subdocuments_engine_t const *engine, sz_strings_view_t const *documents, sz_u1x8_t *contained, sz_size_t *counts,
+    sz_size_t counts_stride, sz_match_t *matches, sz_size_t matches_capacity, sz_size_t *matches_offsets,
+    sz_size_t *malformed_index, sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes, sz_stream_t stream) {
+    sz_size_t const count = documents->count;
+    sz_u64_t const block = (sz_u64_t)workspace;
+    void *const outputs = contained ? (void *)contained : (void *)counts;
+    sz_size_t const outputs_bytes = contained ? sz_size_divide_round_up(count, 8)
+                                    : counts  ? ((count - 1) * counts_stride + 1) * sizeof(sz_size_t)
+                                              : 0;
     sz_subdocuments_arguments_metal_t arguments[2];
-    sz_u32_t *header;
-    sz_size_t larges = 0, deep_stacks_bytes = 0;
+    sz_subdocuments_plan_metal_t plan;
+    sz_metal_bound_t buffers[sz_subdocuments_buffers_metal_k];
+    sz_metal_call_t call;
     sz_status_t status;
     if (count >> 32) return sz_unexpected_dimensions_k;
-    status = sz_subdocuments_reserve_metal_(engine, stacks + stacks_bytes, stream);
+    status = sz_subdocuments_plan_fit_metal_(engine, count, workspace_bytes, &plan);
     if (status != sz_success_k) return status;
 
     memset(arguments, 0, sizeof(arguments));
-    arguments[0].engine_host = (sz_u64_t)engine->memory, arguments[0].scratch_host = (sz_u64_t)engine->scratch;
+    arguments[0].engine_host = (sz_u64_t)engine->memory, arguments[0].scratch_host = block;
     arguments[0].names_data = (sz_u64_t)engine->names_data,
     arguments[0].names_offsets = (sz_u64_t)engine->names_offsets;
     arguments[0].names_slots = (sz_u64_t)engine->names_slots, arguments[0].names_steps = (sz_u64_t)engine->names_steps;
@@ -574,144 +585,72 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_walks_metal_(sz_subdocuments_engi
         arguments[0].forward_accepts_begin = engine->regex.forward_accepts_begin;
         arguments[0].classes_count = engine->regex.classes_count;
     }
-    arguments[0].header = (sz_u64_t)engine->scratch;
-    arguments[0].counted = counts ? 0 : (sz_u64_t)engine->scratch + counted;
-    arguments[0].deep = (sz_u64_t)engine->scratch + deep, arguments[0].keys = (sz_u64_t)engine->scratch + keys;
-    arguments[0].stacks = (sz_u64_t)engine->scratch + stacks,
-    arguments[0].large_list = (sz_u64_t)engine->scratch + large;
-    // Filters and XML keep every document on one thread.
-    arguments[0].large_bytes = engine->format == sz_subdocuments_json_k && !engine->filters_count
-                                   ? (sz_u64_t)sz_subdocuments_large_bytes_metal_k
-                                   : (sz_u64_t)STRINGZILLA_SIZE_MAX;
-    // Once one passes the floor too, all documents past their share walk over chunks, else none.
-    if (arguments[0].large_bytes != (sz_u64_t)STRINGZILLA_SIZE_MAX) {
-        sz_size_t const batch = sz_strings_view_offset_(documents, count) - sz_strings_view_offset_(documents, 0);
-        sz_size_t const share = batch / (sz_subdocuments_threads_metal_k / sz_subdocuments_large_walkers_metal_k);
-        sz_size_t const floor = sz_max_of_two((sz_size_t)arguments[0].large_bytes, share);
-        sz_size_t longest = 0;
-        sz_bool_t routed = sz_false_k;
-        for (sz_size_t index = 0; index != count; ++index) {
-            sz_size_t const length = sz_strings_view_offset_(documents, index + 1) -
-                                     sz_strings_view_offset_(documents, index);
-            longest = sz_max_of_two(longest, length);
-            if (length > floor && length <= 0xFFFFFFFFull) routed = sz_true_k;
-        }
-        arguments[0].large_bytes = routed ? share : longest;
-    }
+    arguments[0].header = block, arguments[0].counted = counts ? 0 : block + plan.counted;
+    arguments[0].deep = block + plan.deep, arguments[0].keys = block + plan.keys;
+    arguments[0].stacks = block + plan.stacks, arguments[0].large_list = block + plan.large;
+    // Filters, XML and a workspace holding no chunks keep every document on one walker.
+    arguments[0].large_bytes = plan.chunks ? (sz_u64_t)sz_subdocuments_large_bytes_metal_k
+                                           : (sz_u64_t)STRINGZILLA_SIZE_MAX;
+    arguments[0].large_shares = sz_subdocuments_threads_metal_k / sz_subdocuments_large_walkers_metal_k;
+    arguments[0].stacks_bytes = plan.stacks_bytes, arguments[0].large_chunks = plan.chunks;
     arguments[0].documents_count = count, arguments[0].documents_layout = (sz_u64_t)documents->layout;
     arguments[0].counts_stride = counts_stride, arguments[0].matches_capacity = matches_capacity;
-    arguments[0].items = count, arguments[0].threads = threads, arguments[0].frames = sz_subdocuments_frames_metal_k;
-    arguments[0].frame_words = frame_words, arguments[0].key_bytes = key_bytes;
-    arguments[0].words_count = (sz_u32_t)words, arguments[0].names_slots_count = engine->names_slots_count;
+    arguments[0].items = count, arguments[0].threads = plan.threads;
+    arguments[0].frames = sz_subdocuments_frames_metal_k;
+    arguments[0].frame_words = sz_subdocuments_frame_words_metal_(engine);
+    arguments[0].key_bytes = sz_subdocuments_key_bytes_(engine);
+    arguments[0].words_count = (sz_u32_t)engine->words_count;
+    arguments[0].names_slots_count = engine->names_slots_count;
     arguments[0].filters_count = engine->filters_count, arguments[0].format = (sz_u32_t)engine->format;
+    arguments[0].large.tiles = block + plan.tiles;
+    // A find over no documents stores only its boundary, which the start kernel writes in order.
+    arguments[0].storing = !count && !contained && !counts;
 
-    // The groups take the first walk's key buffers and stacks, a group to at most a ballot's
-    // documents, so they hold as many as its threads do.
-    if (contained && sz_subdocuments_grouped_metal_(engine)) {
-        sz_subdocuments_arguments_metal_t grouped = arguments[0];
-        sz_metal_bound_t buffers[sz_subdocuments_buffers_metal_k];
-        sz_metal_call_t call;
-        grouped.threads = sz_min_of_two(
-            sz_size_divide_round_up(count, sz_subdocuments_group_lanes_metal_k),
-            (sz_size_t)sz_subdocuments_threads_metal_k / sz_subdocuments_group_lanes_metal_k);
-        header = (sz_u32_t *)engine->scratch;
-        header[0] = (sz_u32_t)count, header[1] = 0;
-        status = sz_subdocuments_open_metal_(engine, documents, STRINGZILLA_NULL, 0, STRINGZILLA_NULL, 0,
-                                             STRINGZILLA_NULL, &call, buffers, stream);
-        if (status == sz_success_k && !sz_metal_resolve_call_(&call, contained, sz_size_divide_round_up(count, 8),
-                                                              buffers + sz_subdocuments_counts_buffer_metal_k))
-            status = sz_device_memory_mismatch_k;
-        if (status == sz_success_k)
-            status = sz_subdocuments_dispatch_metal_(
-                &call, buffers, sz_subdocuments_entry_points_metal_.group_contains, &grouped,
-                sz_size_divide_round_up((sz_size_t)grouped.threads * sz_subdocuments_group_lanes_metal_k,
-                                        sz_subdocuments_threads_per_group_metal_k));
-        status = sz_metal_commit_(&call, status);
-        if (status == sz_success_k) status = sz_stream_synchronize_metal_(stream);
-        if (status != sz_success_k) return status;
-        if (!header[1] && header[0] != count) {
-            *malformed_index = header[0];
-            return sz_invalid_syntax_k;
-        }
-        if (!header[1]) return sz_success_k;
-    }
+    status = sz_subdocuments_open_metal_(engine, documents, outputs, outputs_bytes, matches, matches_capacity,
+                                         matches_offsets, malformed_index, overflow, workspace, workspace_bytes, &call,
+                                         buffers, stream);
+    // A compute encoder runs no memset, so a kernel clears the header.
+    if (status == sz_success_k)
+        status = sz_subdocuments_dispatch_metal_(&call, buffers, sz_subdocuments_entry_points_metal_.start, arguments,
+                                                 1);
+    if (status == sz_success_k && count && arguments[0].large_bytes != (sz_u64_t)STRINGZILLA_SIZE_MAX)
+        status = sz_subdocuments_dispatch_metal_(
+            &call, buffers, sz_subdocuments_entry_points_metal_.route, arguments,
+            sz_min_of_two(sz_size_divide_round_up(count, sz_subdocuments_threads_per_group_metal_k),
+                          (sz_size_t)sz_subdocuments_threads_metal_k / sz_subdocuments_threads_per_group_metal_k));
+    if (status == sz_success_k && count)
+        status = sz_subdocuments_walk_dispatch_metal_(engine, &call, buffers, arguments);
+
+    // The listed documents walk again side by side, on stacks as deep as the deepest needs.
     arguments[1] = arguments[0], arguments[1].listed = 1;
-
-    // The stream is joined after every counting walk, so no queued dispatch still reads the header.
-    header = (sz_u32_t *)engine->scratch;
-    header[0] = (sz_u32_t)count, header[1] = 0, header[2] = 0, header[3] = 0, header[4] = 0, header[5] = 0;
-    status = sz_subdocuments_call_metal_(engine, documents, counts, counts_bytes, STRINGZILLA_NULL, 0, STRINGZILLA_NULL,
-                                         arguments, 1, stream);
-    if (status == sz_success_k) status = sz_stream_synchronize_metal_(stream);
-
-    // The listed documents walk again side by side, on stacks as deep as the deepest needs, which
-    // grow with how many are listed up to a cap past which they take turns on fewer threads.
-    if (status == sz_success_k && header[1]) {
-        sz_size_t const frames = (sz_size_t)header[2], needed = (sz_size_t)header[1] * frames * frame_bytes;
-        sz_size_t const budget = sz_max_of_two(stacks_bytes,
-                                               sz_min_of_two(needed, (sz_size_t)sz_subdocuments_deep_bytes_metal_k));
-        sz_size_t const deep_threads = sz_min_of_two(sz_min_of_two((sz_size_t)header[1], threads),
-                                                     sz_max_of_two(budget / (frames * frame_bytes), (sz_size_t)1));
-        arguments[1].items = header[1], arguments[1].threads = deep_threads, arguments[1].frames = frames;
-        deep_stacks_bytes = deep_threads * frames * frame_bytes;
-        status = sz_subdocuments_reserve_metal_(engine, stacks + deep_stacks_bytes, stream);
-        // A grown block moved, and every address inside it with it.
-        if (status == sz_success_k)
-            sz_subdocuments_rebase_metal_(engine, arguments), sz_subdocuments_rebase_metal_(engine, arguments + 1);
-        header = (sz_u32_t *)engine->scratch;
-        if (status == sz_success_k)
-            status = sz_subdocuments_call_metal_(engine, documents, counts, counts_bytes, STRINGZILLA_NULL, 0,
-                                                 STRINGZILLA_NULL, arguments + 1, 1, stream);
-        if (status == sz_success_k) status = sz_stream_synchronize_metal_(stream);
-    }
-
+    if (status == sz_success_k && count)
+        status = sz_subdocuments_walk_dispatch_metal_(engine, &call, buffers, arguments + 1);
     // The large documents walk over chunks together, past none already known malformed, after the
     // stacks of both walks, so storing reruns those while keeping their arrays.
-    larges = header[3];
-    if (status == sz_success_k && larges) {
-        sz_size_t const stacked = stacks + sz_max_of_two(stacks_bytes, deep_stacks_bytes);
-        sz_size_t const region = sz_size_divide_round_up(stacked, 64) * 64;
-        status = sz_subdocuments_large_metal_(engine, documents, counts, counts_bytes, arguments, region, stream);
-        if (status == sz_success_k) status = sz_stream_synchronize_metal_(stream);
-        header = (sz_u32_t *)engine->scratch;
-    }
-    if (status != sz_success_k) return status;
-    if (header[0] != count) {
-        *malformed_index = header[0];
-        return sz_invalid_syntax_k;
-    }
-    if (counts) return sz_success_k;
+    if (status == sz_success_k && count && plan.chunks)
+        status = sz_subdocuments_large_metal_(engine, &call, buffers, &plan, count, arguments);
 
-    // A contains call marks from the counts the walks left in the round block.
-    if (contained) {
-        sz_metal_bound_t buffers[sz_subdocuments_buffers_metal_k];
-        sz_metal_call_t call;
-        status = sz_subdocuments_open_metal_(engine, documents, STRINGZILLA_NULL, 0, STRINGZILLA_NULL, 0,
-                                             STRINGZILLA_NULL, &call, buffers, stream);
-        if (status == sz_success_k && !sz_metal_resolve_call_(&call, contained, sz_size_divide_round_up(count, 8),
-                                                              buffers + sz_subdocuments_counts_buffer_metal_k))
-            status = sz_device_memory_mismatch_k;
+    if (status == sz_success_k && count && contained)
+        status = sz_subdocuments_dispatch_metal_(
+            &call, buffers, sz_subdocuments_entry_points_metal_.contains, arguments,
+            sz_size_divide_round_up(count, sz_subdocuments_threads_per_group_metal_k));
+    // Counts become each document's first match, the total after them, and every walk stores.
+    if (status == sz_success_k && count && !contained && !counts) {
+        status = sz_subdocuments_large_scan_metal_(&call, buffers, arguments, arguments[0].counted, count + 1, 0);
+        arguments[0].storing = 1, arguments[1].storing = 1;
+        if (status == sz_success_k) status = sz_subdocuments_walk_dispatch_metal_(engine, &call, buffers, arguments);
         if (status == sz_success_k)
+            status = sz_subdocuments_walk_dispatch_metal_(engine, &call, buffers, arguments + 1);
+        arguments[0].large.storing = 1;
+        if (status == sz_success_k && plan.chunks)
             status = sz_subdocuments_dispatch_metal_(
-                &call, buffers, sz_subdocuments_entry_points_metal_.contains, arguments,
-                sz_size_divide_round_up(count, sz_subdocuments_threads_per_group_metal_k));
-        return sz_metal_commit_(&call, status);
+                &call, buffers, sz_subdocuments_entry_points_metal_.large_walk, arguments,
+                (sz_size_t)sz_subdocuments_threads_metal_k / sz_subdocuments_threads_per_group_metal_k);
     }
-
-    // Each document's count becomes its first match, the total after the last, and every walk
-    // stores in one call.
-    {
-        sz_size_t *const values = (sz_size_t *)((sz_ptr_t)engine->scratch + counted);
-        sz_size_t running = 0;
-        for (sz_size_t index = 0; index != count; ++index) {
-            sz_size_t const value = values[index];
-            values[index] = running, running += value;
-        }
-        values[count] = running;
-    }
-    arguments[0].storing = 1, arguments[1].storing = 1, arguments[0].large.storing = larges != 0;
-    return sz_subdocuments_call_metal_(engine, documents, STRINGZILLA_NULL, 0, matches, matches_capacity,
-                                       matches_offsets, arguments, header[1] ? 2 : 1, stream);
+    if (status == sz_success_k)
+        status = sz_subdocuments_dispatch_metal_(&call, buffers, sz_subdocuments_entry_points_metal_.publish, arguments,
+                                                 1);
+    return sz_metal_commit_(&call, status);
 }
 
 STRINGZILLA_API sz_status_t sz_subdocuments_engine_init_metal(
@@ -743,52 +682,69 @@ STRINGZILLA_API sz_status_t sz_subdocuments_engine_init_metal(
     return status;
 }
 
-STRINGZILLA_API sz_status_t sz_subdocuments_contains_metal(sz_subdocuments_engine_t *engine,
-                                                           sz_strings_view_t const *documents, sz_u1x8_t *contained,
-                                                           sz_size_t *malformed_index, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_subdocuments_workspace_metal(sz_subdocuments_engine_t const *engine,
+                                                            sz_size_t documents_count, sz_size_t documents_bytes,
+                                                            sz_workspace_t *workspace, sz_stream_t stream) {
+    sz_unused_(stream);
     if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
-    sz_metal_context_t *context;
-    sz_metal_bound_t bound;
     if (!engine->steps_count) return sz_missing_kernel_k;
-    if (!documents->count) return sz_success_k;
-    if (documents->layout == sz_strings_accessor_k) return sz_device_memory_mismatch_k;
-    // The bitmap is checked before any walk, so a refused output fails ahead of any document.
-    context = sz_metal_context_(stream);
-    if (!context) return sz_missing_gpu_k;
-    if (!sz_metal_resolve_(context, contained, sz_size_divide_round_up(documents->count, 8), &bound))
-        return sz_device_memory_mismatch_k;
-    return sz_subdocuments_walks_metal_(engine, documents, contained, STRINGZILLA_NULL, 0, STRINGZILLA_NULL, 0,
-                                        STRINGZILLA_NULL, malformed_index, stream);
+    workspace->fastest_bytes = sz_subdocuments_plan_metal_(engine, documents_count, documents_bytes).bytes;
+    workspace->smallest_bytes = sz_subdocuments_plan_metal_(engine, documents_count, 0).bytes;
+    workspace->bytes_per_slot = 0;
+    return sz_success_k;
 }
 
-STRINGZILLA_API sz_status_t sz_subdocuments_counts_metal(sz_subdocuments_engine_t *engine,
+/** Refuses an empty engine, null verdict words and a null or misaligned workspace before any
+ *  dispatch; the plan refuses a short one, and the call's binding one the device cannot reach. */
+STRINGZILLA_INLINE sz_status_t sz_subdocuments_check_metal_(sz_subdocuments_engine_t const *engine,
+                                                            sz_strings_view_t const *documents,
+                                                            sz_size_t *malformed_index, sz_size_t *overflow,
+                                                            void *workspace) {
+    if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
+    if (!engine->steps_count) return sz_missing_kernel_k;
+    if (!malformed_index || !overflow || !workspace || (sz_size_t)workspace % sizeof(sz_size_t))
+        return sz_unexpected_dimensions_k;
+    if (documents->count && documents->layout == sz_strings_accessor_k) return sz_device_memory_mismatch_k;
+    return sz_success_k;
+}
+
+STRINGZILLA_API sz_status_t sz_subdocuments_contains_metal(sz_subdocuments_engine_t const *engine,
+                                                           sz_strings_view_t const *documents, sz_u1x8_t *contained,
+                                                           sz_size_t *malformed_index, sz_size_t *overflow,
+                                                           void *workspace, sz_size_t workspace_bytes,
+                                                           sz_stream_t stream) {
+    sz_status_t const status = sz_subdocuments_check_metal_(engine, documents, malformed_index, overflow, workspace);
+    if (status != sz_success_k) return status;
+    return sz_subdocuments_walks_metal_(engine, documents, documents->count ? contained : STRINGZILLA_NULL,
+                                        STRINGZILLA_NULL, 0, STRINGZILLA_NULL, 0, STRINGZILLA_NULL, malformed_index,
+                                        overflow, workspace, workspace_bytes, stream);
+}
+
+STRINGZILLA_API sz_status_t sz_subdocuments_counts_metal(sz_subdocuments_engine_t const *engine,
                                                          sz_strings_view_t const *documents, sz_size_t *counts,
                                                          sz_size_t counts_stride, sz_size_t *malformed_index,
-                                                         sz_stream_t stream) {
-    if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
-    if (!engine->steps_count) return sz_missing_kernel_k;
+                                                         sz_size_t *overflow, void *workspace,
+                                                         sz_size_t workspace_bytes, sz_stream_t stream) {
     sz_size_t counts_stride_entries;
-    sz_status_t const strided = sz_stride_entries_(counts_stride, sizeof(sz_size_t), 1, &counts_stride_entries);
-    if (strided != sz_success_k) return strided;
-    if (!documents->count) return sz_success_k;
-    if (documents->layout == sz_strings_accessor_k) return sz_device_memory_mismatch_k;
-    return sz_subdocuments_walks_metal_(engine, documents, STRINGZILLA_NULL, counts, counts_stride_entries,
-                                        STRINGZILLA_NULL, 0, STRINGZILLA_NULL, malformed_index, stream);
+    sz_status_t status = sz_stride_entries_(counts_stride, sizeof(sz_size_t), 1, &counts_stride_entries);
+    if (status != sz_success_k) return status;
+    status = sz_subdocuments_check_metal_(engine, documents, malformed_index, overflow, workspace);
+    if (status != sz_success_k) return status;
+    return sz_subdocuments_walks_metal_(
+        engine, documents, STRINGZILLA_NULL, documents->count ? counts : STRINGZILLA_NULL, counts_stride_entries,
+        STRINGZILLA_NULL, 0, STRINGZILLA_NULL, malformed_index, overflow, workspace, workspace_bytes, stream);
 }
 
-STRINGZILLA_API sz_status_t sz_subdocuments_find_metal(sz_subdocuments_engine_t *engine,
+STRINGZILLA_API sz_status_t sz_subdocuments_find_metal(sz_subdocuments_engine_t const *engine,
                                                        sz_strings_view_t const *documents, sz_match_t *matches,
                                                        sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                       sz_size_t *malformed_index, sz_stream_t stream) {
-    if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
-    if (!engine->steps_count) return sz_missing_kernel_k;
-    if (documents->layout == sz_strings_accessor_k) return sz_device_memory_mismatch_k;
-    if (!documents->count) {
-        matches_offsets[0] = 0;
-        return sz_success_k;
-    }
+                                                       sz_size_t *malformed_index, sz_size_t *overflow, void *workspace,
+                                                       sz_size_t workspace_bytes, sz_stream_t stream) {
+    sz_status_t const status = sz_subdocuments_check_metal_(engine, documents, malformed_index, overflow, workspace);
+    if (status != sz_success_k) return status;
     return sz_subdocuments_walks_metal_(engine, documents, STRINGZILLA_NULL, STRINGZILLA_NULL, 0, matches,
-                                        matches_capacity, matches_offsets, malformed_index, stream);
+                                        matches_capacity, matches_offsets, malformed_index, overflow, workspace,
+                                        workspace_bytes, stream);
 }
 #endif // STRINGZILLA_FAMILY_SUBDOCUMENTS
 

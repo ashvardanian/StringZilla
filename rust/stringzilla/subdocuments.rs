@@ -23,28 +23,44 @@ unsafe extern "C" {
         stream: sz_stream_t,
     ) -> sz_status_t;
     fn sz_subdocuments_engine_free(engine: *mut SubdocumentsEngine, stream: sz_stream_t);
+    fn sz_subdocuments_workspace(
+        engine: *const SubdocumentsEngine,
+        documents_count: sz_size_t,
+        documents_bytes: sz_size_t,
+        workspace: *mut Workspace,
+        stream: sz_stream_t,
+    ) -> sz_status_t;
     fn sz_subdocuments_contains(
-        engine: *mut SubdocumentsEngine,
+        engine: *const SubdocumentsEngine,
         documents: *const sz_strings_view_t,
         contained: *mut u8,
         malformed_index: *mut sz_size_t,
+        overflow: *mut sz_size_t,
+        workspace: *mut c_void,
+        workspace_bytes: sz_size_t,
         stream: sz_stream_t,
     ) -> sz_status_t;
     fn sz_subdocuments_counts(
-        engine: *mut SubdocumentsEngine,
+        engine: *const SubdocumentsEngine,
         documents: *const sz_strings_view_t,
         counts: *mut sz_size_t,
         counts_stride: sz_size_t,
         malformed_index: *mut sz_size_t,
+        overflow: *mut sz_size_t,
+        workspace: *mut c_void,
+        workspace_bytes: sz_size_t,
         stream: sz_stream_t,
     ) -> sz_status_t;
     fn sz_subdocuments_find(
-        engine: *mut SubdocumentsEngine,
+        engine: *const SubdocumentsEngine,
         documents: *const sz_strings_view_t,
         matches: *mut Match,
         matches_capacity: sz_size_t,
         matches_offsets: *mut sz_size_t,
         malformed_index: *mut sz_size_t,
+        overflow: *mut sz_size_t,
+        workspace: *mut c_void,
+        workspace_bytes: sz_size_t,
         stream: sz_stream_t,
     ) -> sz_status_t;
 }
@@ -76,7 +92,9 @@ pub enum SubdocumentsFormat {
 /// The fields mirror `sz_subdocuments_engine_t` one for one and only `paths_count` and `format` are
 /// read from Rust, so the layout is load-bearing and the engine travels to C by pointer. The regex
 /// engine of `match()` and `search()` filters is embedded by value and freed by the C side, hence
-/// `ManuallyDrop`. Every verb grows the engine's depth stack, so it takes `&mut self`.
+/// `ManuallyDrop`. No verb writes the engine, so every verb takes `&self` and any number of threads
+/// or streams may run calls at once, each in its own workspace, sized by
+/// [`SubdocumentsEngine::workspace`].
 ///
 /// # Examples
 ///
@@ -85,14 +103,19 @@ pub enum SubdocumentsFormat {
 ///
 /// let cpu = Stream::default(Capabilities::enabled_cpu());
 /// let paths = ["$.store.book[?@.price < 10].title"];
-/// let mut engine = SubdocumentsEngine::new(&paths, SubdocumentsFormat::Json, &cpu).unwrap();
+/// let engine = SubdocumentsEngine::new(&paths, SubdocumentsFormat::Json, &cpu).unwrap();
 ///
 /// let document = r#"{"store": {"book": [{"title": "A", "price": 8}, {"title": "B", "price": 12}]}}"#;
 /// let documents = [document];
 /// let documents = StringsView::from_slices(&documents);
-/// let (mut matches, mut offsets, mut malformed_index) = ([Match::default(); 4], [0usize; 2], 0);
-/// cpu.scope(|scope| engine.find(scope, documents, &mut matches, &mut offsets, &mut malformed_index)).unwrap();
-/// assert_eq!(offsets[1], 1);
+/// let mut workspace = vec![0u8; engine.workspace(1, document.len(), &cpu).unwrap().fastest_bytes];
+/// let (mut matches, mut offsets) = ([Match::default(); 4], [0usize; 2]);
+/// let (mut malformed_index, mut overflow) = (0usize, 0usize);
+/// cpu.scope(|scope| {
+///     engine.find(scope, documents, &mut matches, &mut offsets, &mut malformed_index, &mut overflow, &mut workspace)
+/// })
+/// .unwrap();
+/// assert_eq!((offsets[1], malformed_index, overflow), (1, 1, 0));
 /// let title = &matches[0];
 /// assert_eq!(&document[title.byte_offset..title.byte_offset + title.byte_length], "\"A\"");
 /// ```
@@ -132,8 +155,6 @@ pub struct SubdocumentsEngine {
     allocator: sz_allocator_t,
     memory: *mut c_void,
     memory_bytes: usize,
-    scratch: *mut c_void,
-    scratch_bytes: usize,
 }
 
 impl SubdocumentsEngine {
@@ -179,47 +200,99 @@ impl SubdocumentsEngine {
         self.format
     }
 
+    /// The workspace every verb below takes for up to `documents_count` documents of
+    /// `documents_bytes` bytes together, from those sizes alone, on the device `stream` names,
+    /// which is never joined. One size serves every verb, so one workspace runs any sequence of
+    /// calls. The fastest walks every document whole; any size from the smallest walks what fits
+    /// and counts the documents nesting deeper than it seats in `overflow`. On a device, which
+    /// documents count as overflow at such a size can differ between calls.
+    pub fn workspace(
+        &self,
+        documents_count: usize,
+        documents_bytes: usize,
+        stream: &Stream,
+    ) -> Result<Workspace, Status> {
+        let mut workspace = Workspace::default();
+        unsafe { sz_subdocuments_workspace(self, documents_count, documents_bytes, &mut workspace, stream.as_raw()) }
+            .check()?;
+        Ok(workspace)
+    }
+
     /// Queues on the stream of `scope` one bit per document, eight to a byte and lowest first, set
     /// when some path selects a node of that document.
     ///
-    /// `contained` holds `documents.len().div_ceil(8)` bytes, refused with
-    /// [`Status::UnexpectedDimensions`] otherwise. A malformed document fails the call, and
-    /// `malformed_index` then names the first one once the scope joins.
+    /// `contained` holds at least `documents.len().div_ceil(8)` bytes, refused with
+    /// [`Status::UnexpectedDimensions`] otherwise. `malformed_index`, `overflow` and `workspace`
+    /// are as [`SubdocumentsEngine::counts`] takes them.
     pub fn contains<'scope>(
-        &'scope mut self,
+        &'scope self,
         scope: &'scope Scope<'scope, '_>,
         documents: StringsView<'scope>,
         contained: &'scope mut [u8],
         malformed_index: &'scope mut usize,
+        overflow: &'scope mut usize,
+        workspace: &'scope mut [u8],
     ) -> Result<(), Status> {
         let stream = scope.stream_for(self.capability)?;
-        if contained.len() != documents.len().div_ceil(8) {
+        if contained.len() < documents.len().div_ceil(8) {
             return Err(Status::UnexpectedDimensions);
         }
-        let output = contained.as_mut_ptr();
-        unsafe { sz_subdocuments_contains(self, &documents.view, output, malformed_index, stream.as_raw()) }.check()
+        let (scratch, scratch_bytes) = (workspace.as_mut_ptr().cast(), workspace.len());
+        unsafe {
+            sz_subdocuments_contains(
+                self,
+                &documents.view,
+                contained.as_mut_ptr(),
+                malformed_index,
+                overflow,
+                scratch,
+                scratch_bytes,
+                stream.as_raw(),
+            )
+        }
+        .check()
     }
 
     /// Queues on the stream of `scope` the count of every document's nodes that some path selects,
     /// once per path, one count per document.
     ///
     /// `counts` holds one entry per document, refused with [`Status::UnexpectedDimensions`]
-    /// otherwise. A malformed document fails the call, and `malformed_index` then names the first
-    /// one once the scope joins.
+    /// otherwise. `workspace` holds at least the `smallest_bytes` of
+    /// [`SubdocumentsEngine::workspace`] for these documents, in memory the engine's device
+    /// reaches. Once the scope joins, `malformed_index` names the first malformed document, or is
+    /// the documents' count when none is, and `overflow` is zero when the call ran whole; a call
+    /// whose documents nest deeper than its workspace seats counts them there and leaves their
+    /// outputs undefined. A host call refuses a malformed document with [`Status::InvalidSyntax`]
+    /// as well; a device one only reports it.
     pub fn counts<'scope>(
-        &'scope mut self,
+        &'scope self,
         scope: &'scope Scope<'scope, '_>,
         documents: StringsView<'scope>,
         counts: &'scope mut VectorSpan<'_, usize>,
         malformed_index: &'scope mut usize,
+        overflow: &'scope mut usize,
+        workspace: &'scope mut [u8],
     ) -> Result<(), Status> {
         let stream = scope.stream_for(self.capability)?;
         if counts.dims() != documents.len() {
             return Err(Status::UnexpectedDimensions);
         }
-        let (output, stride) = (counts.as_mut_ptr(), counts.stride_bytes() as usize);
-        unsafe { sz_subdocuments_counts(self, &documents.view, output, stride, malformed_index, stream.as_raw()) }
-            .check()
+        let stride = counts.stride_bytes() as usize;
+        let (scratch, scratch_bytes) = (workspace.as_mut_ptr().cast(), workspace.len());
+        unsafe {
+            sz_subdocuments_counts(
+                self,
+                &documents.view,
+                counts.as_mut_ptr(),
+                stride,
+                malformed_index,
+                overflow,
+                scratch,
+                scratch_bytes,
+                stream.as_raw(),
+            )
+        }
+        .check()
     }
 
     /// Queues on the stream of `scope` a report of every node of every document that some path
@@ -228,15 +301,17 @@ impl SubdocumentsEngine {
     ///
     /// `matches_offsets` holds one boundary per document plus a final total, and is filled whether
     /// or not the matches fit, which is what sizes the next call; an empty `matches` makes the call
-    /// a pure size query. A malformed document fails the call, and `malformed_index` then names the
-    /// first one once the scope joins.
+    /// a pure size query. `malformed_index`, `overflow` and `workspace` are as
+    /// [`SubdocumentsEngine::counts`] takes them.
     pub fn find<'scope>(
-        &'scope mut self,
+        &'scope self,
         scope: &'scope Scope<'scope, '_>,
         documents: StringsView<'scope>,
         matches: &'scope mut [Match],
         matches_offsets: &'scope mut [usize],
         malformed_index: &'scope mut usize,
+        overflow: &'scope mut usize,
+        workspace: &'scope mut [u8],
     ) -> Result<(), Status> {
         let stream = scope.stream_for(self.capability)?;
         if matches_offsets.len() < documents.len() + 1 {
@@ -244,9 +319,20 @@ impl SubdocumentsEngine {
         }
         let capacity = matches.len();
         let output = optional_mut_ptr(matches);
-        let offsets = matches_offsets.as_mut_ptr();
+        let (scratch, scratch_bytes) = (workspace.as_mut_ptr().cast(), workspace.len());
         unsafe {
-            sz_subdocuments_find(self, &documents.view, output, capacity, offsets, malformed_index, stream.as_raw())
+            sz_subdocuments_find(
+                self,
+                &documents.view,
+                output,
+                capacity,
+                matches_offsets.as_mut_ptr(),
+                malformed_index,
+                overflow,
+                scratch,
+                scratch_bytes,
+                stream.as_raw(),
+            )
         }
         .check()
     }

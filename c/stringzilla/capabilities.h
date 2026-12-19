@@ -405,6 +405,12 @@ typedef enum sz_kernel_kind_t {
     /** MinHash sketches of a batch of texts. */
     sz_kernel_ngrams_sketches_k,
 
+    /** Workspace bytes of an N-gram overlaps round, from sizes alone. */
+    sz_kernel_ngrams_overlaps_workspace_k,
+
+    /** Workspace bytes of a sketches batch, from sizes alone. */
+    sz_kernel_ngrams_sketches_workspace_k,
+
     /** Substrings engine preparation. */
     sz_kernel_substrings_engine_init_k,
 
@@ -458,6 +464,9 @@ typedef enum sz_kernel_kind_t {
 
     /** Matches of the prepared paths. */
     sz_kernel_subdocuments_find_k,
+
+    /** Workspace bytes of any subdocuments call, from sizes alone. */
+    sz_kernel_subdocuments_workspace_k,
 } sz_kernel_kind_t;
 
 /** Canonical name of a kernel kind - the spelling bindings parse and interchange formats carry;
@@ -536,6 +545,8 @@ STRINGZILLA_CONSTEXPR char const *sz_kernel_name(sz_kernel_kind_t kind) {
     case sz_kernel_ngrams_engine_init_k: return "ngrams_engine_init";
     case sz_kernel_ngrams_overlaps_k: return "ngrams_overlaps";
     case sz_kernel_ngrams_sketches_k: return "ngrams_sketches";
+    case sz_kernel_ngrams_overlaps_workspace_k: return "ngrams_overlaps_workspace";
+    case sz_kernel_ngrams_sketches_workspace_k: return "ngrams_sketches_workspace";
     case sz_kernel_substrings_engine_init_k: return "substrings_engine_init";
     case sz_kernel_substrings_contains_k: return "substrings_contains";
     case sz_kernel_substrings_counts_k: return "substrings_counts";
@@ -554,6 +565,7 @@ STRINGZILLA_CONSTEXPR char const *sz_kernel_name(sz_kernel_kind_t kind) {
     case sz_kernel_subdocuments_contains_k: return "subdocuments_contains";
     case sz_kernel_subdocuments_counts_k: return "subdocuments_counts";
     case sz_kernel_subdocuments_find_k: return "subdocuments_find";
+    case sz_kernel_subdocuments_workspace_k: return "subdocuments_workspace";
     default: return "unknown";
     }
 }
@@ -636,6 +648,8 @@ STRINGZILLA_CONSTEXPR sz_kernel_kind_t sz_kernel_named(char const *name, sz_size
     if (sz_same_literal_(name, length, "ngrams_engine_init")) return sz_kernel_ngrams_engine_init_k;
     if (sz_same_literal_(name, length, "ngrams_overlaps")) return sz_kernel_ngrams_overlaps_k;
     if (sz_same_literal_(name, length, "ngrams_sketches")) return sz_kernel_ngrams_sketches_k;
+    if (sz_same_literal_(name, length, "ngrams_overlaps_workspace")) return sz_kernel_ngrams_overlaps_workspace_k;
+    if (sz_same_literal_(name, length, "ngrams_sketches_workspace")) return sz_kernel_ngrams_sketches_workspace_k;
     if (sz_same_literal_(name, length, "substrings_engine_init")) return sz_kernel_substrings_engine_init_k;
     if (sz_same_literal_(name, length, "substrings_contains")) return sz_kernel_substrings_contains_k;
     if (sz_same_literal_(name, length, "substrings_counts")) return sz_kernel_substrings_counts_k;
@@ -654,6 +668,7 @@ STRINGZILLA_CONSTEXPR sz_kernel_kind_t sz_kernel_named(char const *name, sz_size
     if (sz_same_literal_(name, length, "subdocuments_contains")) return sz_kernel_subdocuments_contains_k;
     if (sz_same_literal_(name, length, "subdocuments_counts")) return sz_kernel_subdocuments_counts_k;
     if (sz_same_literal_(name, length, "subdocuments_find")) return sz_kernel_subdocuments_find_k;
+    if (sz_same_literal_(name, length, "subdocuments_workspace")) return sz_kernel_subdocuments_workspace_k;
     return sz_kernel_unknown_k;
 }
 
@@ -888,7 +903,7 @@ typedef sz_status_t (*sz_kernel_levenshtein_distances_t)(struct sz_levenshtein_e
 
 /** Signature of every @c sz_levenshtein_distances_workspace kernel. */
 typedef sz_status_t (*sz_kernel_levenshtein_distances_workspace_t)(struct sz_levenshtein_engine_t const *, sz_size_t,
-                                                                   sz_size_t, sz_size_t *, sz_stream_t);
+                                                                   sz_size_t, sz_workspace_t *, sz_stream_t);
 
 /** Signature of every @c sz_ngrams_engine_init kernel. */
 typedef sz_status_t (*sz_kernel_ngrams_engine_init_t)(struct sz_ngrams_engine_t *, sz_strings_view_t const *,
@@ -896,12 +911,21 @@ typedef sz_status_t (*sz_kernel_ngrams_engine_init_t)(struct sz_ngrams_engine_t 
                                                       sz_stream_t);
 
 /** Signature of every @c sz_ngrams_overlaps kernel. */
-typedef sz_status_t (*sz_kernel_ngrams_overlaps_t)(struct sz_ngrams_engine_t *, sz_strings_view_t const *, sz_f32_t,
-                                                   sz_f32_t *, sz_size_t, sz_size_t, sz_stream_t);
+typedef sz_status_t (*sz_kernel_ngrams_overlaps_t)(struct sz_ngrams_engine_t const *, sz_strings_view_t const *,
+                                                   sz_f32_t, sz_f32_t *, sz_size_t, sz_size_t, void *, sz_size_t,
+                                                   sz_stream_t);
 
 /** Signature of every @c sz_ngrams_sketches kernel. */
-typedef sz_status_t (*sz_kernel_ngrams_sketches_t)(struct sz_ngrams_engine_t *, sz_strings_view_t const *, sz_size_t,
-                                                   sz_u8_t *, sz_size_t, sz_stream_t);
+typedef sz_status_t (*sz_kernel_ngrams_sketches_t)(struct sz_ngrams_engine_t const *, sz_strings_view_t const *,
+                                                   sz_size_t, sz_u8_t *, sz_size_t, void *, sz_size_t, sz_stream_t);
+
+/** Signature of every @c sz_ngrams_overlaps_workspace kernel. */
+typedef sz_status_t (*sz_kernel_ngrams_overlaps_workspace_t)(struct sz_ngrams_engine_t const *, sz_size_t, sz_size_t,
+                                                             sz_workspace_t *, sz_stream_t);
+
+/** Signature of every @c sz_ngrams_sketches_workspace kernel. */
+typedef sz_status_t (*sz_kernel_ngrams_sketches_workspace_t)(struct sz_ngrams_engine_t const *, sz_size_t, sz_size_t,
+                                                             sz_size_t, sz_workspace_t *, sz_stream_t);
 
 /** Signature of every @c sz_substrings_engine_init kernel. */
 typedef sz_status_t (*sz_kernel_substrings_engine_init_t)(struct sz_substrings_engine_t *, sz_strings_view_t const *,
@@ -936,7 +960,7 @@ typedef sz_status_t (*sz_kernel_substrings_bm25_scores_t)(struct sz_substrings_e
 
 /** Signature of every @c sz_substrings_workspace kernel. */
 typedef sz_status_t (*sz_kernel_substrings_workspace_t)(struct sz_substrings_engine_t const *, sz_size_t, sz_size_t,
-                                                        sz_size_t *, sz_stream_t);
+                                                        sz_workspace_t *, sz_stream_t);
 
 /** Signature of every @c sz_regex_engine_init kernel. */
 typedef sz_status_t (*sz_kernel_regex_engine_init_t)(struct sz_regex_engine_t *, sz_strings_view_t const *,
@@ -944,8 +968,8 @@ typedef sz_status_t (*sz_kernel_regex_engine_init_t)(struct sz_regex_engine_t *,
                                                      sz_stream_t);
 
 /** Signature of every @c sz_regex_workspace kernel. */
-typedef sz_status_t (*sz_kernel_regex_workspace_t)(struct sz_regex_engine_t const *, sz_size_t, sz_size_t, sz_size_t *,
-                                                   sz_stream_t);
+typedef sz_status_t (*sz_kernel_regex_workspace_t)(struct sz_regex_engine_t const *, sz_size_t, sz_size_t,
+                                                   sz_workspace_t *, sz_stream_t);
 
 /** Signature of every @c sz_regex_contains kernel. */
 typedef sz_status_t (*sz_kernel_regex_contains_t)(struct sz_regex_engine_t const *, sz_strings_view_t const *,
@@ -975,17 +999,24 @@ typedef sz_status_t (*sz_kernel_subdocuments_engine_init_t)(struct sz_subdocumen
                                                             sz_subdocuments_options_t, sz_size_t *, sz_allocator_t *,
                                                             sz_stream_t);
 
+/** Signature of every @c sz_subdocuments_workspace kernel. */
+typedef sz_status_t (*sz_kernel_subdocuments_workspace_t)(struct sz_subdocuments_engine_t const *, sz_size_t, sz_size_t,
+                                                          sz_workspace_t *, sz_stream_t);
+
 /** Signature of every @c sz_subdocuments_contains kernel. */
-typedef sz_status_t (*sz_kernel_subdocuments_contains_t)(struct sz_subdocuments_engine_t *, sz_strings_view_t const *,
-                                                         sz_u1x8_t *, sz_size_t *, sz_stream_t);
+typedef sz_status_t (*sz_kernel_subdocuments_contains_t)(struct sz_subdocuments_engine_t const *,
+                                                         sz_strings_view_t const *, sz_u1x8_t *, sz_size_t *,
+                                                         sz_size_t *, void *, sz_size_t, sz_stream_t);
 
 /** Signature of every @c sz_subdocuments_counts kernel. */
-typedef sz_status_t (*sz_kernel_subdocuments_counts_t)(struct sz_subdocuments_engine_t *, sz_strings_view_t const *,
-                                                       sz_size_t *, sz_size_t, sz_size_t *, sz_stream_t);
+typedef sz_status_t (*sz_kernel_subdocuments_counts_t)(struct sz_subdocuments_engine_t const *,
+                                                       sz_strings_view_t const *, sz_size_t *, sz_size_t, sz_size_t *,
+                                                       sz_size_t *, void *, sz_size_t, sz_stream_t);
 
 /** Signature of every @c sz_subdocuments_find kernel. */
-typedef sz_status_t (*sz_kernel_subdocuments_find_t)(struct sz_subdocuments_engine_t *, sz_strings_view_t const *,
-                                                     sz_match_t *, sz_size_t, sz_size_t *, sz_size_t *, sz_stream_t);
+typedef sz_status_t (*sz_kernel_subdocuments_find_t)(struct sz_subdocuments_engine_t const *, sz_strings_view_t const *,
+                                                     sz_match_t *, sz_size_t, sz_size_t *, sz_size_t *, sz_size_t *,
+                                                     void *, sz_size_t, sz_stream_t);
 
 /** Any kernel, cast back to its signature before the call. */
 typedef void (*sz_kernel_punned_t)(void);

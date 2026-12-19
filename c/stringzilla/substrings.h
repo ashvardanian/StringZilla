@@ -99,8 +99,8 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init(sz_substrings_engine_t *en
 STRINGZILLA_API void sz_substrings_engine_free(sz_substrings_engine_t *engine, sz_stream_t stream);
 
 /**
- *  @brief Bytes of the workspace every verb of @p engine takes for up to @p haystacks_count
- *      haystacks of @p haystacks_bytes bytes together, from those sizes alone.
+ *  @brief The workspace every verb of @p engine takes for up to @p haystacks_count haystacks of
+ *      @p haystacks_bytes bytes together, from those sizes alone.
  *
  *  One size serves every verb, so one workspace runs any sequence of rounds, one at a time.
  *
@@ -108,7 +108,7 @@ STRINGZILLA_API void sz_substrings_engine_free(sz_substrings_engine_t *engine, s
  *  @param[in] haystacks_count The most haystacks one round will carry.
  *  @param[in] haystacks_bytes The most bytes they will span together, the last offset of a tape;
  *      no tier sizes by it today, as a device derives its chunk width on the device.
- *  @param[out] workspace_bytes The bytes to pass.
+ *  @param[out] workspace The bytes to pass, its fastest and smallest sizes alike.
  *  @param[in] stream Null on the CPU, or the GPU stream naming the device, which is never joined.
  *
  *  @note Reads no text and never joins.
@@ -121,7 +121,7 @@ STRINGZILLA_API void sz_substrings_engine_free(sz_substrings_engine_t *engine, s
  *    of @p stream cannot use.
  */
 STRINGZILLA_API sz_status_t sz_substrings_workspace(sz_substrings_engine_t const *engine, sz_size_t haystacks_count,
-                                                    sz_size_t haystacks_bytes, sz_size_t *workspace_bytes,
+                                                    sz_size_t haystacks_bytes, sz_workspace_t *workspace,
                                                     sz_stream_t stream);
 
 /**
@@ -169,8 +169,8 @@ STRINGZILLA_API sz_status_t sz_substrings_contains(sz_substrings_engine_t const 
  *      @b [haystacks, vocabularies] counts.
  *  @param[out] overflow Matches the walk found past the engine's match budget, before any cover,
  *      and zero when every match fit it; written in stream order, device-reachable on a device.
- *  @param[in] workspace Scratch of at least the bytes @ref sz_substrings_workspace reports for
- *      these haystacks, aligned to @c sizeof(sz_size_t), host memory on the CPU and
+ *  @param[in] workspace Scratch of at least the @c smallest_bytes @ref sz_substrings_workspace
+ *      reports for these haystacks, aligned to @c sizeof(sz_size_t), host memory on the CPU and
  *      device-reachable on a device, untouched by anything else until the round is done.
  *  @param[in] workspace_bytes Bytes of @p workspace.
  *  @param[in] stream Null on the CPU. On a GPU, the stream to queue on, which also names the device
@@ -328,7 +328,7 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_serial(
 /** @copydoc sz_substrings_workspace */
 STRINGZILLA_API sz_status_t sz_substrings_workspace_serial(sz_substrings_engine_t const *engine,
                                                            sz_size_t haystacks_count, sz_size_t haystacks_bytes,
-                                                           sz_size_t *workspace_bytes, sz_stream_t stream);
+                                                           sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_substrings_contains */
 STRINGZILLA_API sz_status_t sz_substrings_contains_serial(sz_substrings_engine_t const *engine,
                                                           sz_strings_view_t const *haystacks, sz_u1x8_t *contained,
@@ -367,7 +367,7 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_haswell(
 /** @copydoc sz_substrings_workspace */
 STRINGZILLA_API sz_status_t sz_substrings_workspace_haswell(sz_substrings_engine_t const *engine,
                                                             sz_size_t haystacks_count, sz_size_t haystacks_bytes,
-                                                            sz_size_t *workspace_bytes, sz_stream_t stream);
+                                                            sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_substrings_contains */
 STRINGZILLA_API sz_status_t sz_substrings_contains_haswell(sz_substrings_engine_t const *engine,
                                                            sz_strings_view_t const *haystacks, sz_u1x8_t *contained,
@@ -407,7 +407,7 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_icelake(
 /** @copydoc sz_substrings_workspace */
 STRINGZILLA_API sz_status_t sz_substrings_workspace_icelake(sz_substrings_engine_t const *engine,
                                                             sz_size_t haystacks_count, sz_size_t haystacks_bytes,
-                                                            sz_size_t *workspace_bytes, sz_stream_t stream);
+                                                            sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_substrings_contains */
 STRINGZILLA_API sz_status_t sz_substrings_contains_icelake(sz_substrings_engine_t const *engine,
                                                            sz_strings_view_t const *haystacks, sz_u1x8_t *contained,
@@ -447,7 +447,7 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_neon(
 /** @copydoc sz_substrings_workspace */
 STRINGZILLA_API sz_status_t sz_substrings_workspace_neon(sz_substrings_engine_t const *engine,
                                                          sz_size_t haystacks_count, sz_size_t haystacks_bytes,
-                                                         sz_size_t *workspace_bytes, sz_stream_t stream);
+                                                         sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_substrings_contains */
 STRINGZILLA_API sz_status_t sz_substrings_contains_neon(sz_substrings_engine_t const *engine,
                                                         sz_strings_view_t const *haystacks, sz_u1x8_t *contained,
@@ -486,7 +486,7 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_sve2(
 /** @copydoc sz_substrings_workspace */
 STRINGZILLA_API sz_status_t sz_substrings_workspace_sve2(sz_substrings_engine_t const *engine,
                                                          sz_size_t haystacks_count, sz_size_t haystacks_bytes,
-                                                         sz_size_t *workspace_bytes, sz_stream_t stream);
+                                                         sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_substrings_contains */
 STRINGZILLA_API sz_status_t sz_substrings_contains_sve2(sz_substrings_engine_t const *engine,
                                                         sz_strings_view_t const *haystacks, sz_u1x8_t *contained,
@@ -524,7 +524,7 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_rvv(
     sz_size_t haystacks_budget, sz_allocator_t *allocator, sz_stream_t stream);
 /** @copydoc sz_substrings_workspace */
 STRINGZILLA_API sz_status_t sz_substrings_workspace_rvv(sz_substrings_engine_t const *engine, sz_size_t haystacks_count,
-                                                        sz_size_t haystacks_bytes, sz_size_t *workspace_bytes,
+                                                        sz_size_t haystacks_bytes, sz_workspace_t *workspace,
                                                         sz_stream_t stream);
 /** @copydoc sz_substrings_contains */
 STRINGZILLA_API sz_status_t sz_substrings_contains_rvv(sz_substrings_engine_t const *engine,
@@ -564,7 +564,7 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_v128(
 /** @copydoc sz_substrings_workspace */
 STRINGZILLA_API sz_status_t sz_substrings_workspace_v128(sz_substrings_engine_t const *engine,
                                                          sz_size_t haystacks_count, sz_size_t haystacks_bytes,
-                                                         sz_size_t *workspace_bytes, sz_stream_t stream);
+                                                         sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_substrings_contains */
 STRINGZILLA_API sz_status_t sz_substrings_contains_v128(sz_substrings_engine_t const *engine,
                                                         sz_strings_view_t const *haystacks, sz_u1x8_t *contained,
@@ -603,7 +603,7 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_loongsonasx(
 /** @copydoc sz_substrings_workspace */
 STRINGZILLA_API sz_status_t sz_substrings_workspace_loongsonasx(sz_substrings_engine_t const *engine,
                                                                 sz_size_t haystacks_count, sz_size_t haystacks_bytes,
-                                                                sz_size_t *workspace_bytes, sz_stream_t stream);
+                                                                sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_substrings_contains */
 STRINGZILLA_API sz_status_t sz_substrings_contains_loongsonasx(sz_substrings_engine_t const *engine,
                                                                sz_strings_view_t const *haystacks, sz_u1x8_t *contained,
@@ -644,7 +644,7 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_powervsx(
 /** @copydoc sz_substrings_workspace */
 STRINGZILLA_API sz_status_t sz_substrings_workspace_powervsx(sz_substrings_engine_t const *engine,
                                                              sz_size_t haystacks_count, sz_size_t haystacks_bytes,
-                                                             sz_size_t *workspace_bytes, sz_stream_t stream);
+                                                             sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_substrings_contains */
 STRINGZILLA_API sz_status_t sz_substrings_contains_powervsx(sz_substrings_engine_t const *engine,
                                                             sz_strings_view_t const *haystacks, sz_u1x8_t *contained,
@@ -684,7 +684,7 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_cuda(
 /** @copydoc sz_substrings_workspace */
 STRINGZILLA_API sz_status_t sz_substrings_workspace_cuda(sz_substrings_engine_t const *engine,
                                                          sz_size_t haystacks_count, sz_size_t haystacks_bytes,
-                                                         sz_size_t *workspace_bytes, sz_stream_t stream);
+                                                         sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_substrings_contains */
 STRINGZILLA_API sz_status_t sz_substrings_contains_cuda(sz_substrings_engine_t const *engine,
                                                         sz_strings_view_t const *haystacks, sz_u1x8_t *contained,
@@ -723,7 +723,7 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_ampere(
 /** @copydoc sz_substrings_workspace */
 STRINGZILLA_API sz_status_t sz_substrings_workspace_ampere(sz_substrings_engine_t const *engine,
                                                            sz_size_t haystacks_count, sz_size_t haystacks_bytes,
-                                                           sz_size_t *workspace_bytes, sz_stream_t stream);
+                                                           sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_substrings_contains */
 STRINGZILLA_API sz_status_t sz_substrings_contains_ampere(sz_substrings_engine_t const *engine,
                                                           sz_strings_view_t const *haystacks, sz_u1x8_t *contained,
@@ -763,7 +763,7 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_hopper(
 /** @copydoc sz_substrings_workspace */
 STRINGZILLA_API sz_status_t sz_substrings_workspace_hopper(sz_substrings_engine_t const *engine,
                                                            sz_size_t haystacks_count, sz_size_t haystacks_bytes,
-                                                           sz_size_t *workspace_bytes, sz_stream_t stream);
+                                                           sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_substrings_contains */
 STRINGZILLA_API sz_status_t sz_substrings_contains_hopper(sz_substrings_engine_t const *engine,
                                                           sz_strings_view_t const *haystacks, sz_u1x8_t *contained,
@@ -803,7 +803,7 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_rocm(
 /** @copydoc sz_substrings_workspace */
 STRINGZILLA_API sz_status_t sz_substrings_workspace_rocm(sz_substrings_engine_t const *engine,
                                                          sz_size_t haystacks_count, sz_size_t haystacks_bytes,
-                                                         sz_size_t *workspace_bytes, sz_stream_t stream);
+                                                         sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_substrings_contains */
 STRINGZILLA_API sz_status_t sz_substrings_contains_rocm(sz_substrings_engine_t const *engine,
                                                         sz_strings_view_t const *haystacks, sz_u1x8_t *contained,
@@ -842,7 +842,7 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_cdna3(
 /** @copydoc sz_substrings_workspace */
 STRINGZILLA_API sz_status_t sz_substrings_workspace_cdna3(sz_substrings_engine_t const *engine,
                                                           sz_size_t haystacks_count, sz_size_t haystacks_bytes,
-                                                          sz_size_t *workspace_bytes, sz_stream_t stream);
+                                                          sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_substrings_contains */
 STRINGZILLA_API sz_status_t sz_substrings_contains_cdna3(sz_substrings_engine_t const *engine,
                                                          sz_strings_view_t const *haystacks, sz_u1x8_t *contained,
@@ -882,7 +882,7 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_cdna4(
 /** @copydoc sz_substrings_workspace */
 STRINGZILLA_API sz_status_t sz_substrings_workspace_cdna4(sz_substrings_engine_t const *engine,
                                                           sz_size_t haystacks_count, sz_size_t haystacks_bytes,
-                                                          sz_size_t *workspace_bytes, sz_stream_t stream);
+                                                          sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_substrings_contains */
 STRINGZILLA_API sz_status_t sz_substrings_contains_cdna4(sz_substrings_engine_t const *engine,
                                                          sz_strings_view_t const *haystacks, sz_u1x8_t *contained,
@@ -922,7 +922,7 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_cdna5(
 /** @copydoc sz_substrings_workspace */
 STRINGZILLA_API sz_status_t sz_substrings_workspace_cdna5(sz_substrings_engine_t const *engine,
                                                           sz_size_t haystacks_count, sz_size_t haystacks_bytes,
-                                                          sz_size_t *workspace_bytes, sz_stream_t stream);
+                                                          sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_substrings_contains */
 STRINGZILLA_API sz_status_t sz_substrings_contains_cdna5(sz_substrings_engine_t const *engine,
                                                          sz_strings_view_t const *haystacks, sz_u1x8_t *contained,
@@ -962,7 +962,7 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_metal(
 /** @copydoc sz_substrings_workspace */
 STRINGZILLA_API sz_status_t sz_substrings_workspace_metal(sz_substrings_engine_t const *engine,
                                                           sz_size_t haystacks_count, sz_size_t haystacks_bytes,
-                                                          sz_size_t *workspace_bytes, sz_stream_t stream);
+                                                          sz_workspace_t *workspace, sz_stream_t stream);
 /** @copydoc sz_substrings_contains */
 STRINGZILLA_API sz_status_t sz_substrings_contains_metal(sz_substrings_engine_t const *engine,
                                                          sz_strings_view_t const *haystacks, sz_u1x8_t *contained,
@@ -1044,7 +1044,7 @@ STRINGZILLA_API void sz_substrings_engine_free(sz_substrings_engine_t *engine, s
 }
 
 STRINGZILLA_API sz_status_t sz_substrings_workspace(sz_substrings_engine_t const *engine, sz_size_t haystacks_count,
-                                                    sz_size_t haystacks_bytes, sz_size_t *workspace_bytes,
+                                                    sz_size_t haystacks_bytes, sz_workspace_t *workspace,
                                                     sz_stream_t stream) {
     sz_unused_(engine), sz_unused_(haystacks_count), sz_unused_(haystacks_bytes), sz_unused_(workspace_bytes),
         sz_unused_(stream);

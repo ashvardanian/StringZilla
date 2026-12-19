@@ -764,10 +764,10 @@ STRINGZILLA_API sz_status_t sz_allocator_init_device_best(sz_allocator_t *alloca
 
 STRINGZILLA_API sz_status_t sz_allocator_init_pinned_best(sz_allocator_t *allocator, sz_capability_t capabilities) {
     switch (sz_capability_group_of_(capabilities)) {
-    case sz_capability_group_cpu_k:
-    case sz_capability_group_metal_k: return sz_missing_kernel_k;
+    case sz_capability_group_cpu_k: return sz_missing_kernel_k;
     case sz_capability_group_cuda_k: return sz_allocator_init_pinned_cuda(allocator);
     case sz_capability_group_rocm_k: return sz_allocator_init_pinned_rocm(allocator);
+    case sz_capability_group_metal_k: return sz_allocator_init_unified_metal(allocator);
     default: return sz_missing_gpu_k;
     }
 }

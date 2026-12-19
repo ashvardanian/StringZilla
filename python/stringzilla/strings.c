@@ -1058,7 +1058,7 @@ static void sz_py_placement_free_(void *pointer, sz_size_t bytes, void *handle, 
 }
 
 static char const doc_Strings_copy[] =                                                                 //
-    "copy(capabilities, stream=None) -> Strings\n"                                                     //
+    "copy(capabilities, *, stream=None) -> Strings\n"                                                  //
     "\n"                                                                                               //
     "Copy the strings into a tape in the unified memory of `capabilities`, which engines of those\n"   //
     "capabilities read in place and the host reads as a normal read-only Strings. A tape an\n"         //
@@ -1077,12 +1077,12 @@ static char const doc_Strings_copy[] =                                          
 
 static PyObject *Strings_copy(Strings *self, PyObject *const *args, Py_ssize_t positional_args_count,
                               PyObject *args_names_tuple) {
-    if (positional_args_count > 2) {
-        PyErr_Format(PyExc_TypeError, "copy() takes at most 2 positional arguments, got %zd", positional_args_count);
+    if (positional_args_count > 1) {
+        PyErr_Format(PyExc_TypeError, "copy() takes at most 1 positional argument, got %zd", positional_args_count);
         return NULL;
     }
     PyObject *capabilities_object = positional_args_count > 0 ? args[0] : NULL;
-    PyObject *stream_object = positional_args_count > 1 ? args[1] : NULL;
+    PyObject *stream_object = NULL;
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
         PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);

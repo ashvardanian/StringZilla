@@ -58,7 +58,8 @@ void test_cross_metal(std::size_t ordinal) {
         expect_equal(sz_allocator_init_device_best(&device, sz_cap_metal_k), sz_success_k);
         expect_true(device.allocate == runtime.pinned.allocate && device.free == runtime.pinned.free &&
                     device.handle == runtime.pinned.handle);
-        expect_equal(sz_allocator_init_pinned_best(&device, sz_cap_metal_k), sz_missing_kernel_k);
+        device = sz_allocator_t {};
+        expect_equal(sz_allocator_init_pinned_best(&device, sz_cap_metal_k), sz_success_k);
         expect_true(device.allocate == runtime.pinned.allocate && device.free == runtime.pinned.free &&
                     device.handle == runtime.pinned.handle);
     });
@@ -89,11 +90,14 @@ void test_cross_metal(std::size_t ordinal) {
         sz_levenshtein_engine_init_metal,
         sz_levenshtein_distances_workspace_metal,
         sz_ngrams_engine_init_metal,
+        sz_ngrams_overlaps_workspace_metal,
+        sz_ngrams_sketches_workspace_metal,
         sz_substrings_engine_init_metal,
         sz_substrings_workspace_metal,
         sz_regex_engine_init_metal,
         sz_regex_workspace_metal,
         sz_subdocuments_engine_init_metal,
+        sz_subdocuments_workspace_metal,
     };
     check_device_kernels_(metal_gate, metal);
     strings_backend_t const strings_metal {"metal",

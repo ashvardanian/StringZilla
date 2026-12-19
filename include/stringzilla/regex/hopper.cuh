@@ -508,13 +508,13 @@ STRINGZILLA_API sz_status_t sz_regex_engine_init_hopper(sz_regex_engine_t *engin
 }
 
 STRINGZILLA_API sz_status_t sz_regex_workspace_hopper(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
-                                                      sz_size_t haystacks_bytes, sz_size_t *workspace_bytes,
+                                                      sz_size_t haystacks_bytes, sz_workspace_t *workspace,
                                                       sz_stream_t stream) {
     if (engine->capability != sz_cap_hopper_k) return sz_device_code_mismatch_k;
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_regex_workspace_cuda_(engine, haystacks_count, haystacks_bytes, workspace_bytes);
+    status = sz_regex_workspace_cuda_(engine, haystacks_count, haystacks_bytes, workspace);
     sz_device_leave_cuda_(caller);
     return status;
 }

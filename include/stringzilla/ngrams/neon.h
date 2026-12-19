@@ -252,7 +252,8 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_neon(sz_ngrams_engine_t *engin
     if (opened != sz_success_k) return opened;
     sz_f64_t *prefixes;
     sz_u32_t *residues;
-    sz_status_t const grown = sz_ngrams_engine_query_scratch_(engine, stream, &prefixes, &residues);
+    sz_size_t residues_bytes;
+    sz_status_t const grown = sz_ngrams_engine_query_scratch_(engine, stream, &prefixes, &residues, &residues_bytes);
     if (grown != sz_success_k) return grown;
     sz_string_view_t views[sz_strings_block_views_k];
     for (sz_size_t index = 0; index != engine->count; ++index) {
@@ -261,6 +262,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_neon(sz_ngrams_engine_t *engin
                                 engine->widths_count, prefixes, residues);
         sz_ngrams_engine_fill_row_(engine, index, residues);
     }
+    engine->allocator.free(prefixes, residues_bytes, engine->allocator.handle, stream);
     engine->capability = sz_cap_neon_k;
     return sz_success_k;
 }
@@ -268,12 +270,12 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_neon(sz_ngrams_engine_t *engin
 /** Hashes the candidates of @p round four at a time.
  *  The prepared round selects the N-gram widths and which overlap counts
  *  to accumulate from each candidate's hashes. */
-STRINGZILLA_INLINE void sz_ngrams_round_neon_(sz_ngrams_engine_t *engine, sz_strings_view_t const *candidates,
+STRINGZILLA_INLINE void sz_ngrams_round_neon_(sz_ngrams_engine_t const *engine, sz_strings_view_t const *candidates,
                                               sz_size_t longest_candidate, sz_ngrams_round_t const *round) {
     sz_size_t const step = sz_ngrams_f64x2_positions_per_step_neon_k;
     sz_size_t const chains = sz_ngrams_interleaved_chains_k;
     sz_size_t const chain_stride = longest_candidate + 1;
-    sz_f64_t *const prefixes = (sz_f64_t *)engine->scratch;
+    sz_f64_t *const prefixes = round->prefixes;
     sz_u32_t *const residues = (sz_u32_t *)(prefixes + chain_stride * chains);
 
     // Four candidates' chains advance together, each carrying its own prior, so their latency-bound
@@ -321,16 +323,39 @@ STRINGZILLA_INLINE void sz_ngrams_round_neon_(sz_ngrams_engine_t *engine, sz_str
     }
 }
 
-STRINGZILLA_API sz_status_t sz_ngrams_overlaps_neon(sz_ngrams_engine_t *engine, sz_strings_view_t const *candidates,
-                                                    sz_f32_t radius, sz_f32_t *shares, sz_size_t shares_query_stride,
-                                                    sz_size_t shares_candidate_stride, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace_neon(sz_ngrams_engine_t const *engine,
+                                                              sz_size_t candidates_count, sz_size_t candidates_bytes,
+                                                              sz_workspace_t *workspace, sz_stream_t stream) {
+    if (stream) return sz_device_memory_mismatch_k;
+    if (engine->capability != sz_cap_neon_k) return sz_device_code_mismatch_k;
+    sz_size_t const bytes = sz_ngrams_overlaps_workspace_bytes_(engine, candidates_count, candidates_bytes);
+    workspace->fastest_bytes = bytes, workspace->smallest_bytes = bytes, workspace->bytes_per_slot = 0;
+    return sz_success_k;
+}
+
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_workspace_neon(sz_ngrams_engine_t const *engine, sz_size_t texts_count,
+                                                              sz_size_t texts_bytes, sz_size_t slots,
+                                                              sz_workspace_t *workspace, sz_stream_t stream) {
+    sz_unused_(texts_count), sz_unused_(texts_bytes);
+    if (stream) return sz_device_memory_mismatch_k;
+    if (engine->capability != sz_cap_neon_k) return sz_device_code_mismatch_k;
+    sz_size_t const bytes = slots * sizeof(sz_u32_t);
+    workspace->fastest_bytes = bytes, workspace->smallest_bytes = bytes, workspace->bytes_per_slot = 0;
+    return sz_success_k;
+}
+
+STRINGZILLA_API sz_status_t sz_ngrams_overlaps_neon(sz_ngrams_engine_t const *engine,
+                                                    sz_strings_view_t const *candidates, sz_f32_t radius,
+                                                    sz_f32_t *shares, sz_size_t shares_query_stride,
+                                                    sz_size_t shares_candidate_stride, void *workspace,
+                                                    sz_size_t workspace_bytes, sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_neon_k) return sz_device_code_mismatch_k;
     sz_ngrams_round_t round;
     sz_size_t longest_candidate = 0;
     sz_status_t const prepared = sz_ngrams_overlaps_round_(
         engine, candidates, radius, STRINGZILLA_NULL, shares, shares_query_stride, shares_candidate_stride,
-        sz_ngrams_interleaved_chains_k, stream, &round, &longest_candidate);
+        sz_ngrams_interleaved_chains_k, workspace, workspace_bytes, &round, &longest_candidate);
     if (prepared != sz_success_k) return prepared;
     sz_ngrams_round_neon_(engine, candidates, longest_candidate, &round);
     return sz_success_k;
@@ -340,15 +365,16 @@ STRINGZILLA_API sz_status_t sz_ngrams_overlaps_neon(sz_ngrams_engine_t *engine, 
  *  Each pair counts distinct N-grams independently at every width.
  *  The query stride @p counts_query_stride is measured in bytes.
  *  The candidate stride @p counts_candidate_stride is also measured in bytes. */
-STRINGZILLA_OUTLINED sz_status_t sz_ngrams_overlap_counts_neon_(sz_ngrams_engine_t *engine,
+STRINGZILLA_OUTLINED sz_status_t sz_ngrams_overlap_counts_neon_(sz_ngrams_engine_t const *engine,
                                                                 sz_strings_view_t const *candidates, sz_f32_t radius,
                                                                 sz_u32_t *counts, sz_size_t counts_query_stride,
-                                                                sz_size_t counts_candidate_stride) {
+                                                                sz_size_t counts_candidate_stride, void *workspace,
+                                                                sz_size_t workspace_bytes) {
     sz_ngrams_round_t round;
     sz_size_t longest_candidate = 0;
     sz_status_t const prepared = sz_ngrams_overlaps_round_(
         engine, candidates, radius, counts, STRINGZILLA_NULL, counts_query_stride, counts_candidate_stride,
-        sz_ngrams_interleaved_chains_k, STRINGZILLA_NULL, &round, &longest_candidate);
+        sz_ngrams_interleaved_chains_k, workspace, workspace_bytes, &round, &longest_candidate);
     if (prepared != sz_success_k) return prepared;
     sz_ngrams_round_neon_(engine, candidates, longest_candidate, &round);
     return sz_success_k;
@@ -396,13 +422,14 @@ STRINGZILLA_API sz_status_t sz_ngrams_sketch_neon(sz_cptr_t text, sz_size_t leng
     return sz_success_k;
 }
 
-STRINGZILLA_API sz_status_t sz_ngrams_sketches_neon(sz_ngrams_engine_t *engine, sz_strings_view_t const *texts,
+STRINGZILLA_API sz_status_t sz_ngrams_sketches_neon(sz_ngrams_engine_t const *engine, sz_strings_view_t const *texts,
                                                     sz_size_t slots, sz_u8_t *sketches, sz_size_t sketches_stride,
-                                                    sz_stream_t stream) {
+                                                    void *workspace, sz_size_t workspace_bytes, sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_neon_k) return sz_device_code_mismatch_k;
     sz_u32_t *ranks;
-    sz_status_t const prepared = sz_ngrams_sketches_scratch_(engine, slots, sketches_stride, &ranks);
+    sz_status_t const prepared = sz_ngrams_sketches_ranks_(engine, slots, sketches_stride, workspace, workspace_bytes,
+                                                           &ranks);
     if (prepared != sz_success_k) return prepared;
     sz_string_view_t views[sz_strings_block_views_k];
     for (sz_size_t block_start = 0; block_start < texts->count; block_start += sz_strings_block_views_k) {

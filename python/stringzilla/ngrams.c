@@ -5,18 +5,15 @@
  *  @brief N-gram overlap of one prepared batch of queries with many collections of candidates, and
  *      MinHash sketches of any texts over the same N-grams.
  */
-#include "stringzilla.h" // `sz_status_t`, `sz_py_mutex_t`
+#include "stringzilla.h" // `sz_status_t`, `sz_py_workspace_t`
 
-/** Hash tables of a batch of queries' N-grams built once, probed by a fresh collection of
- *  candidates each round, beside the sketch state every sketching call reuses. */
+/** Hash tables of a batch of queries' N-grams built once and never written again, probed by any
+ *  number of candidate collections from any number of threads, each call in its own workspace. */
 typedef struct {
     PyObject ob_base;
 
-    /** Owned; freed in @c tp_dealloc, rebuilt by a second @c __init__. */
+    /** Owned; freed in @c tp_dealloc; a second @c __init__ is refused. */
     sz_ngrams_engine_t engine;
-
-    /** Guards the round scratch a call grows. */
-    sz_py_mutex_t mutex;
 } NgramsEngine;
 
 #pragma region Construction
@@ -60,11 +57,15 @@ static sz_size_t *parse_window_widths_(PyObject *widths_object, sz_size_t *count
 
 static void NgramsEngine_dealloc(NgramsEngine *self) {
     sz_ngrams_engine_free(&self->engine, STRINGZILLA_NULL);
-    sz_py_mutex_close_(&self->mutex);
     sz_py_free_(self);
 }
 
 static int NgramsEngine_init(NgramsEngine *self, PyObject *args, PyObject *kwargs) {
+    // Calls hold the engine without a lock, so rebuilding it under them is refused.
+    if (self->engine.widths_count) {
+        PyErr_SetString(PyExc_RuntimeError, "NgramsEngine() is already initialized");
+        return -1;
+    }
     Py_ssize_t const positional_count = args ? PyTuple_Size(args) : 0;
     if (positional_count < 1 || positional_count > 2) {
         PyErr_Format(PyExc_TypeError, "NgramsEngine() takes 1 to 2 positional arguments, got %zd", positional_count);
@@ -113,18 +114,11 @@ static int NgramsEngine_init(NgramsEngine *self, PyObject *args, PyObject *kwarg
     sz_size_t widths_count = 0;
     sz_size_t *const widths = parse_window_widths_(widths_object, &widths_count);
     if (!widths) return -1;
-    if (sz_py_mutex_open_(&self->mutex) != 0) {
-        free(widths);
-        return -1;
-    }
 
     sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
-    sz_py_mutex_lock_(&self->mutex);
-    sz_ngrams_engine_free(&self->engine, STRINGZILLA_NULL);
     status = sz_ngrams_engine_init(&self->engine, &queries, widths, widths_count, candidates_budget, capabilities,
                                    STRINGZILLA_NULL, stream);
-    sz_py_mutex_unlock_(&self->mutex);
     Py_END_ALLOW_THREADS;
     free(widths);
     if (status != sz_success_k) {
@@ -138,8 +132,110 @@ static int NgramsEngine_init(NgramsEngine *self, PyObject *args, PyObject *kwarg
 
 #pragma region Operations
 
+/** Bytes @p strings span together, which sizes a host call's workspace. */
+static sz_size_t NgramsEngine_strings_bytes_(sz_strings_view_t const *strings) {
+    sz_string_view_t views[sz_strings_block_views_k];
+    sz_size_t bytes = 0;
+    for (sz_size_t index = 0; index != strings->count; ++index) {
+        if (index % sz_strings_block_views_k == 0) sz_strings_get_block_(strings, index, views);
+        bytes += views[index % sz_strings_block_views_k].length;
+    }
+    return bytes;
+}
+
+static char const doc_NgramsEngine_overlaps_workspace[] =                                     //
+    "overlaps_workspace(candidates_count, candidates_bytes=0, *, stream=None) -> Workspace\n" //
+    "\n"                                                                                      //
+    "The `workspace=` that `overlaps` takes for up to that many candidates of that many\n"    //
+    "bytes together, from those sizes alone; zero on a GPU.\n"                                //
+    "\n"                                                                                      //
+    "Example:\n"                                                                              //
+    "  >>> engine = sz.NgramsEngine(sz.Strings(['abcdef']), [3])\n"                           //
+    "  >>> engine.overlaps_workspace(2, 9).fastest_bytes > 0\n"                               //
+    "  True";
+
+static PyObject *NgramsEngine_overlaps_workspace(NgramsEngine *self, PyObject *const *args,
+                                                 Py_ssize_t positional_args_count, PyObject *args_names_tuple) {
+    if (positional_args_count < 1 || positional_args_count > 2) {
+        PyErr_Format(PyExc_TypeError, "overlaps_workspace() takes 1 to 2 positional arguments, got %zd",
+                     positional_args_count);
+        return NULL;
+    }
+    PyObject *const count_object = args[0];
+    PyObject *bytes_object = positional_args_count > 1 ? args[1] : NULL, *stream_object = NULL;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
+    for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
+        PyObject *const value = args[positional_args_count + keyword_index];
+        if (PyUnicode_CompareWithASCIIString(key, "candidates_bytes") == 0) { bytes_object = value; }
+        else if (PyUnicode_CompareWithASCIIString(key, "stream") == 0) { stream_object = value; }
+        else {
+            PyErr_Format(PyExc_TypeError, "overlaps_workspace() got an unexpected keyword argument '%U'", key);
+            return NULL;
+        }
+    }
+    sz_size_t candidates_count = 0, candidates_bytes = 0;
+    sz_workspace_t needed;
+    sz_stream_t stream = NULL;
+    if (!sz_py_export_optional_size(count_object, "candidates_count", 0, &candidates_count)) return NULL;
+    if (!sz_py_export_optional_size(bytes_object, "candidates_bytes", 0, &candidates_bytes)) return NULL;
+    if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
+    sz_status_t const status = sz_ngrams_overlaps_workspace(&self->engine, candidates_count, candidates_bytes, &needed,
+                                                            stream);
+    if (status != sz_success_k) {
+        sz_py_raise_status(status, "overlaps_workspace()");
+        return NULL;
+    }
+    return sz_py_workspace_from_record(&needed);
+}
+
+static char const doc_NgramsEngine_sketches_workspace[] =                                   //
+    "sketches_workspace(texts_count, texts_bytes, slots, *, stream=None) -> Workspace\n"    //
+    "\n"                                                                                    //
+    "The `workspace=` that `sketches` takes for up to that many texts of that many bytes\n" //
+    "together at that many slots a sketch: 4 bytes a slot on the CPU, zero on a GPU.\n"     //
+    "\n"                                                                                    //
+    "Example:\n"                                                                            //
+    "  >>> engine = sz.NgramsEngine(sz.Strings([]), [4])\n"                                 //
+    "  >>> engine.sketches_workspace(2, 22, 512).fastest_bytes >= 2048\n"                   //
+    "  True";
+
+static PyObject *NgramsEngine_sketches_workspace(NgramsEngine *self, PyObject *const *args,
+                                                 Py_ssize_t positional_args_count, PyObject *args_names_tuple) {
+    if (positional_args_count != 3) {
+        PyErr_Format(PyExc_TypeError, "sketches_workspace() takes 3 positional arguments, got %zd",
+                     positional_args_count);
+        return NULL;
+    }
+    PyObject *stream_object = NULL;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
+    for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
+        PyObject *const value = args[positional_args_count + keyword_index];
+        if (PyUnicode_CompareWithASCIIString(key, "stream") == 0) { stream_object = value; }
+        else {
+            PyErr_Format(PyExc_TypeError, "sketches_workspace() got an unexpected keyword argument '%U'", key);
+            return NULL;
+        }
+    }
+    sz_size_t texts_count = 0, texts_bytes = 0, slots = 0;
+    sz_workspace_t needed;
+    sz_stream_t stream = NULL;
+    if (!sz_py_export_optional_size(args[0], "texts_count", 0, &texts_count)) return NULL;
+    if (!sz_py_export_optional_size(args[1], "texts_bytes", 0, &texts_bytes)) return NULL;
+    if (!sz_py_export_optional_size(args[2], "slots", 0, &slots)) return NULL;
+    if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
+    sz_status_t const status = sz_ngrams_sketches_workspace(&self->engine, texts_count, texts_bytes, slots, &needed,
+                                                            stream);
+    if (status != sz_success_k) {
+        sz_py_raise_status(status, "sketches_workspace()");
+        return NULL;
+    }
+    return sz_py_workspace_from_record(&needed);
+}
+
 static char const doc_NgramsEngine_overlaps[] =                                                      //
-    "overlaps(candidates, out, *, radius=None, stream=None) -> None\n"                               //
+    "overlaps(candidates, out, *, radius=None, stream=None, workspace=None) -> None\n"               //
     "\n"                                                                                             //
     "Score every prepared query against every candidate: the share of the query's distinct\n"        //
     "N-grams that the candidate holds, per width, in [0, 1].\n"                                      //
@@ -156,6 +252,8 @@ static char const doc_NgramsEngine_overlaps[] =                                 
     "    A pair past it scores 0.0 at every width, and None or 1.0 keep every score exact.\n"        //
     "  stream (int, optional): A stream of the engine's device as an integer, or None for the\n"     //
     "    default. A device engine joins it before returning; a host engine raises BufferError.\n"    //
+    "  workspace (buffer, optional): At least `overlaps_workspace(...).smallest_bytes` for these\n"  //
+    "    candidates, which the call writes; without it a CPU call takes one of its own.\n"           //
     "Example:\n"                                                                                     //
     "  >>> engine = sz.NgramsEngine(sz.Strings(['abcdef']), [3])\n"                                  //
     "  >>> out = memoryview(bytearray(4)).cast('f', (1, 1, 1))\n"                                    //
@@ -171,8 +269,7 @@ static PyObject *NgramsEngine_overlaps(NgramsEngine *self, PyObject *const *args
     }
     PyObject *const candidates_object = args[0];
     PyObject *out_object = positional_args_count > 1 ? args[1] : NULL;
-    PyObject *radius_object = NULL;
-    PyObject *stream_object = NULL;
+    PyObject *radius_object = NULL, *stream_object = NULL, *workspace_object = NULL;
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
         PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
@@ -186,6 +283,7 @@ static PyObject *NgramsEngine_overlaps(NgramsEngine *self, PyObject *const *args
         }
         else if (PyUnicode_CompareWithASCIIString(key, "radius") == 0) { radius_object = value; }
         else if (PyUnicode_CompareWithASCIIString(key, "stream") == 0) { stream_object = value; }
+        else if (PyUnicode_CompareWithASCIIString(key, "workspace") == 0) { workspace_object = value; }
         else {
             PyErr_Format(PyExc_TypeError, "overlaps() got an unexpected keyword argument '%U'", key);
             return NULL;
@@ -227,23 +325,28 @@ static PyObject *NgramsEngine_overlaps(NgramsEngine *self, PyObject *const *args
         PyBuffer_Release(&out_view);
         return NULL;
     }
-
-    sz_status_t status;
-    Py_BEGIN_ALLOW_THREADS;
-    sz_py_mutex_lock_(&self->mutex);
-    // Another thread may have rebuilt the engine for another vendor or shape meanwhile.
-    if (stream && sz_py_vendor_(self->engine.capability) != sz_py_vendor_(capability))
-        status = sz_device_code_mismatch_k;
-    else if (self->engine.count != extents[0] || self->engine.widths_count != extents[2])
-        status = sz_unexpected_dimensions_k;
-    else {
-        status = sz_ngrams_overlaps(&self->engine, &candidates, radius, (sz_f32_t *)out_view.buf, strides[0],
-                                    strides[1], stream);
-        if (status == sz_success_k && (capability & sz_cap_gpus_k))
-            status = sz_stream_synchronize_best(capability, stream);
+    sz_workspace_t needed;
+    ;
+    // A host round strides its chains by the longest candidate, so their bytes size it; a device
+    // round takes none, and summing a device tape's lengths here would pull its pages to the host.
+    sz_size_t const candidates_bytes = capability <= sz_cap_cpus_k ? NgramsEngine_strings_bytes_(&candidates) : 0;
+    sz_status_t status = sz_ngrams_overlaps_workspace(&self->engine, candidates.count, candidates_bytes, &needed,
+                                                      stream);
+    sz_py_workspace_t scratch;
+    if (!sz_py_workspace_open(&scratch, workspace_object, sz_py_workspace_span(needed.smallest_bytes), capability)) {
+        PyBuffer_Release(&out_view);
+        return NULL;
     }
-    sz_py_mutex_unlock_(&self->mutex);
+
+    Py_BEGIN_ALLOW_THREADS;
+    if (status == sz_success_k) status = sz_py_workspace_begin(&scratch, needed.fastest_bytes, capability, stream);
+    if (status == sz_success_k)
+        status = sz_ngrams_overlaps(&self->engine, &candidates, radius, (sz_f32_t *)out_view.buf, strides[0],
+                                    strides[1], scratch.data, scratch.bytes, stream);
+    if (status == sz_success_k && (capability & sz_cap_gpus_k)) status = sz_stream_synchronize_best(capability, stream);
+    sz_py_workspace_end(&scratch, stream);
     Py_END_ALLOW_THREADS;
+    sz_py_workspace_close(&scratch);
     PyBuffer_Release(&out_view);
     if (status != sz_success_k) {
         sz_py_raise_status(status, "overlaps()");
@@ -253,7 +356,7 @@ static PyObject *NgramsEngine_overlaps(NgramsEngine *self, PyObject *const *args
 }
 
 static char const doc_NgramsEngine_sketches[] =                                                     //
-    "sketches(texts, out, *, stream=None) -> None\n"                                                //
+    "sketches(texts, out, *, stream=None, workspace=None) -> None\n"                                //
     "\n"                                                                                            //
     "One MinHash sketch per text, summarizing the set of its N-grams at the engine's widths.\n"     //
     "\n"                                                                                            //
@@ -268,6 +371,8 @@ static char const doc_NgramsEngine_sketches[] =                                 
     "    along its column axis; its column count is the number of slots, at least 1.\n"             //
     "  stream (int, optional): A stream of the engine's device as an integer, or None for the\n"    //
     "    default. A device engine joins it before returning; a host engine raises BufferError.\n"   //
+    "  workspace (buffer, optional): At least `sketches_workspace(...).smallest_bytes` for these\n" //
+    "    texts and slots, which the call writes; without it a CPU call takes one of its own.\n"     //
     "Example:\n"                                                                                    //
     "  >>> engine = sz.NgramsEngine(sz.Strings([]), [4])\n"                                         //
     "  >>> out = memoryview(bytearray(2 * 512)).cast('B', (2, 512))\n"                              //
@@ -284,7 +389,7 @@ static PyObject *NgramsEngine_sketches(NgramsEngine *self, PyObject *const *args
     }
     PyObject *const texts_object = args[0];
     PyObject *out_object = positional_args_count > 1 ? args[1] : NULL;
-    PyObject *stream_object = NULL;
+    PyObject *stream_object = NULL, *workspace_object = NULL;
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
         PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
@@ -297,6 +402,7 @@ static PyObject *NgramsEngine_sketches(NgramsEngine *self, PyObject *const *args
             out_object = value;
         }
         else if (PyUnicode_CompareWithASCIIString(key, "stream") == 0) { stream_object = value; }
+        else if (PyUnicode_CompareWithASCIIString(key, "workspace") == 0) { workspace_object = value; }
         else {
             PyErr_Format(PyExc_TypeError, "sketches() got an unexpected keyword argument '%U'", key);
             return NULL;
@@ -328,20 +434,25 @@ static PyObject *NgramsEngine_sketches(NgramsEngine *self, PyObject *const *args
         return NULL;
     }
     sz_size_t const slots = (sz_size_t)out_view.shape[1];
-
-    sz_status_t status;
-    Py_BEGIN_ALLOW_THREADS;
-    sz_py_mutex_lock_(&self->mutex);
-    // Another thread may have rebuilt the engine for another vendor since this call began.
-    if (stream && sz_py_vendor_(self->engine.capability) != sz_py_vendor_(capability))
-        status = sz_device_code_mismatch_k;
-    else {
-        status = sz_ngrams_sketches(&self->engine, &texts, slots, (sz_u8_t *)out_view.buf, strides[0], stream);
-        if (status == sz_success_k && (capability & sz_cap_gpus_k))
-            status = sz_stream_synchronize_best(capability, stream);
+    sz_workspace_t needed;
+    ;
+    sz_size_t const texts_bytes = capability <= sz_cap_cpus_k ? NgramsEngine_strings_bytes_(&texts) : 0;
+    sz_status_t status = sz_ngrams_sketches_workspace(&self->engine, texts.count, texts_bytes, slots, &needed, stream);
+    sz_py_workspace_t scratch;
+    if (!sz_py_workspace_open(&scratch, workspace_object, sz_py_workspace_span(needed.smallest_bytes), capability)) {
+        PyBuffer_Release(&out_view);
+        return NULL;
     }
-    sz_py_mutex_unlock_(&self->mutex);
+
+    Py_BEGIN_ALLOW_THREADS;
+    if (status == sz_success_k) status = sz_py_workspace_begin(&scratch, needed.fastest_bytes, capability, stream);
+    if (status == sz_success_k)
+        status = sz_ngrams_sketches(&self->engine, &texts, slots, (sz_u8_t *)out_view.buf, strides[0], scratch.data,
+                                    scratch.bytes, stream);
+    if (status == sz_success_k && (capability & sz_cap_gpus_k)) status = sz_stream_synchronize_best(capability, stream);
+    sz_py_workspace_end(&scratch, stream);
     Py_END_ALLOW_THREADS;
+    sz_py_workspace_close(&scratch);
     PyBuffer_Release(&out_view);
     if (status != sz_success_k) {
         sz_py_raise_status(status, "sketches()");
@@ -382,7 +493,11 @@ static char const doc_NgramsEngine[] =                                          
     "  True";
 
 static PyMethodDef NgramsEngine_methods[] = {
+    {"overlaps_workspace", (PyCFunction)NgramsEngine_overlaps_workspace, STRINGZILLA_METHOD_FLAGS,
+     doc_NgramsEngine_overlaps_workspace},
     {"overlaps", (PyCFunction)NgramsEngine_overlaps, STRINGZILLA_METHOD_FLAGS, doc_NgramsEngine_overlaps},
+    {"sketches_workspace", (PyCFunction)NgramsEngine_sketches_workspace, STRINGZILLA_METHOD_FLAGS,
+     doc_NgramsEngine_sketches_workspace},
     {"sketches", (PyCFunction)NgramsEngine_sketches, STRINGZILLA_METHOD_FLAGS, doc_NgramsEngine_sketches},
     {NULL, NULL, 0, NULL},
 };

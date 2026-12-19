@@ -79,11 +79,14 @@ void test_cross_rocm(std::size_t ordinal) {
         sz_levenshtein_engine_init_rocm,
         sz_levenshtein_distances_workspace_rocm,
         sz_ngrams_engine_init_rocm,
+        sz_ngrams_overlaps_workspace_rocm,
+        sz_ngrams_sketches_workspace_rocm,
         sz_substrings_engine_init_rocm,
         sz_substrings_workspace_rocm,
         sz_regex_engine_init_rocm,
         sz_regex_workspace_rocm,
         sz_subdocuments_engine_init_rocm,
+        sz_subdocuments_workspace_rocm,
     };
     capability_gate_t const rocm_gate(sz_cap_rocm_k, runtime.capabilities);
     check_device_kernels_(rocm_gate, rocm);
@@ -123,11 +126,14 @@ void test_cross_rocm(std::size_t ordinal) {
         sz_levenshtein_engine_init_cdna3,
         sz_levenshtein_distances_workspace_cdna3,
         sz_ngrams_engine_init_cdna3,
+        sz_ngrams_overlaps_workspace_cdna3,
+        sz_ngrams_sketches_workspace_cdna3,
         sz_substrings_engine_init_rocm,
         sz_substrings_workspace_rocm,
         sz_regex_engine_init_rocm,
         sz_regex_workspace_rocm,
         sz_subdocuments_engine_init_rocm,
+        sz_subdocuments_workspace_rocm,
     };
     capability_gate_t const cdna3_gate(sz_cap_cdna3_k, runtime.capabilities);
     check_device_levenshtein_(cdna3_gate, cdna3);
@@ -160,11 +166,14 @@ void test_cross_rocm(std::size_t ordinal) {
         sz_levenshtein_engine_init_cdna4,
         sz_levenshtein_distances_workspace_cdna4,
         sz_ngrams_engine_init_cdna4,
+        sz_ngrams_overlaps_workspace_cdna4,
+        sz_ngrams_sketches_workspace_cdna4,
         sz_substrings_engine_init_rocm,
         sz_substrings_workspace_rocm,
         sz_regex_engine_init_rocm,
         sz_regex_workspace_rocm,
         sz_subdocuments_engine_init_rocm,
+        sz_subdocuments_workspace_rocm,
     };
     capability_gate_t const cdna4_gate(sz_cap_cdna4_k, runtime.capabilities);
     check_device_levenshtein_(cdna4_gate, cdna4);
@@ -197,11 +206,14 @@ void test_cross_rocm(std::size_t ordinal) {
         sz_levenshtein_engine_init_cdna5,
         sz_levenshtein_distances_workspace_cdna5,
         sz_ngrams_engine_init_cdna5,
+        sz_ngrams_overlaps_workspace_cdna5,
+        sz_ngrams_sketches_workspace_cdna5,
         sz_substrings_engine_init_rocm,
         sz_substrings_workspace_rocm,
         sz_regex_engine_init_rocm,
         sz_regex_workspace_rocm,
         sz_subdocuments_engine_init_rocm,
+        sz_subdocuments_workspace_rocm,
     };
     capability_gate_t const cdna5_gate(sz_cap_cdna5_k, runtime.capabilities);
     check_device_levenshtein_(cdna5_gate, cdna5);

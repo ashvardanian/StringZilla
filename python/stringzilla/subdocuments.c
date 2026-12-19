@@ -4,18 +4,16 @@
  *  @date October 13, 2026
  *  @brief JSONPath and XPath extraction over one compiled vocabulary of paths.
  */
-#include "stringzilla.h" // `sz_status_t`, `sz_py_mutex_t`
+#include "stringzilla.h" // `sz_status_t`, `sz_py_workspace_t`
 
-/** A vocabulary of paths compiled once, pulling what they select out of
- *  many collections of documents. */
+/** A vocabulary of paths compiled once and never written again, pulling what they select out of
+ *  any number of document collections from any number of threads, each call in its own workspace,
+ *  so no lock guards it. */
 typedef struct {
     PyObject ob_base;
 
-    /** Owned; freed in @c tp_dealloc, rebuilt by a second @c __init__. */
+    /** Owned; freed in @c tp_dealloc; a second @c __init__ is refused. */
     sz_subdocuments_engine_t engine;
-
-    /** Guards the depth stack every call grows. */
-    sz_py_mutex_t mutex;
 } SubdocumentsEngine;
 
 /** Raises for @p status, naming the path or document at @p malformed_index
@@ -54,11 +52,15 @@ static int parse_format_(PyObject *format_object, sz_subdocuments_format_t *resu
 
 static void SubdocumentsEngine_dealloc(SubdocumentsEngine *self) {
     sz_subdocuments_engine_free(&self->engine, STRINGZILLA_NULL);
-    sz_py_mutex_close_(&self->mutex);
     sz_py_free_(self);
 }
 
 static int SubdocumentsEngine_init(SubdocumentsEngine *self, PyObject *args, PyObject *kwargs) {
+    // Calls hold the engine without a lock, so rebuilding it under them is refused.
+    if (self->engine.memory) {
+        PyErr_SetString(PyExc_RuntimeError, "SubdocumentsEngine() is already initialized");
+        return -1;
+    }
     Py_ssize_t const positional_count = args ? PyTuple_Size(args) : 0;
     if (positional_count < 1 || positional_count > 2) {
         PyErr_Format(PyExc_TypeError, "SubdocumentsEngine() takes 1 to 2 positional arguments, got %zd",
@@ -96,15 +98,11 @@ static int SubdocumentsEngine_init(SubdocumentsEngine *self, PyObject *args, PyO
     if (sz_py_export_strings(paths_object, "paths", &paths) != 0) return -1;
     if (parse_format_(format_object, &format) != 0) return -1;
     if (sz_py_export_engine_placement(capabilities_object, stream_object, &capabilities, &stream) != 0) return -1;
-    if (sz_py_mutex_open_(&self->mutex) != 0) return -1;
 
     sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
-    sz_py_mutex_lock_(&self->mutex);
-    sz_subdocuments_engine_free(&self->engine, STRINGZILLA_NULL);
     status = sz_subdocuments_engine_init(&self->engine, &paths, format, sz_subdocuments_options_none_k,
                                          &malformed_index, capabilities, STRINGZILLA_NULL, stream);
-    sz_py_mutex_unlock_(&self->mutex);
     Py_END_ALLOW_THREADS;
     if (status != sz_success_k) {
         SubdocumentsEngine_raise_(status, "SubdocumentsEngine()", "path", malformed_index);
@@ -124,23 +122,173 @@ static int SubdocumentsEngine_ready_(SubdocumentsEngine *self) {
     return -1;
 }
 
-static char const doc_SubdocumentsEngine_contains[] =                                              //
-    "contains(documents, out, *, stream=None) -> None\n"                                           //
-    "\n"                                                                                           //
-    "Mark which documents hold a node some path selects, one bit per document, eight to a byte,\n" //
-    "the lowest first.\n"                                                                          //
-    "\n"                                                                                           //
-    "Args:\n"                                                                                      //
-    "  documents (Strings): Documents to walk, from `Strings.copy` on a GPU.\n"                    //
-    "  out (buffer): Writable 1-D buffer of (len(documents) + 7) // 8 bytes.\n"                    //
-    "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"          //
-    "Raises:\n"                                                                                    //
-    "  ValueError: Naming the first malformed document.\n"                                         //
-    "Example:\n"                                                                                   //
-    "  >>> engine = sz.SubdocumentsEngine(sz.Strings(['$..name']))\n"                              //
-    "  >>> out = bytearray(1)\n"                                                                   //
-    "  >>> engine.contains(sz.Strings(['{\"id\": 1}', '{\"b\": {\"name\": \"c\"}}']), out)\n"      //
-    "  >>> out[0]\n"                                                                               //
+/** Bytes the documents span together, which sizes a host call's workspace. */
+static sz_size_t SubdocumentsEngine_documents_bytes_(sz_strings_view_t const *documents) {
+    sz_string_view_t views[sz_strings_block_views_k];
+    sz_size_t bytes = 0;
+    for (sz_size_t index = 0; index != documents->count; ++index) {
+        if (index % sz_strings_block_views_k == 0) sz_strings_get_block_(documents, index, views);
+        bytes += views[index % sz_strings_block_views_k].length;
+    }
+    return bytes;
+}
+
+/** One call's workspace and its two verdict words: the caller's, or, on a CPU, ones the binding
+ *  takes and reads itself. */
+typedef struct {
+    sz_py_workspace_t scratch;
+
+    /** The workspace the call takes, before the helper aligns it. */
+    sz_workspace_t needed;
+
+    Py_buffer malformed_view, overflow_view;
+
+    /** Where the call writes its verdicts: the caller's words, or @c read. */
+    sz_size_t *malformed, *overflow;
+
+    /** The verdicts a CPU call writes when the caller passed no words. */
+    sz_size_t read[2];
+    sz_bool_t caller_words;
+} SubdocumentsRound;
+
+/** Binds a verb's optional @p workspace_object, @p malformed_object and @p overflow_object for
+ *  @p documents, refusing a short workspace, and a device call without all three, as sizing a
+ *  workspace would read the documents on the host and a device call reports by its words alone.
+ *  Holds the GIL. */
+static int SubdocumentsRound_open_(SubdocumentsRound *round, SubdocumentsEngine *self, PyObject *workspace_object,
+                                   PyObject *malformed_object, PyObject *overflow_object,
+                                   sz_strings_view_t const *documents, sz_stream_t stream) {
+    sz_capability_t const capability = self->engine.capability;
+    sz_bool_t const has_workspace = (sz_bool_t)(workspace_object && workspace_object != Py_None);
+    sz_bool_t const has_malformed = (sz_bool_t)(malformed_object && malformed_object != Py_None);
+    sz_bool_t const has_overflow = (sz_bool_t)(overflow_object && overflow_object != Py_None);
+    sz_status_t status;
+    memset(round, 0, sizeof(*round));
+    round->malformed = &round->read[0], round->overflow = &round->read[1];
+    if (has_malformed != has_overflow || (capability > sz_cap_cpus_k && (!has_workspace || !has_malformed))) {
+        PyErr_SetString(PyExc_TypeError,
+                        "a device call needs a `workspace=` of `workspace(count, bytes)`, and any call given " //
+                        "a `malformed=` word needs an `overflow=` word too");
+        return -1;
+    }
+    // Only a workspace the binding allocates sums the documents' bytes; C refuses a short one.
+    status = sz_subdocuments_workspace(&self->engine, documents->count,
+                                       has_workspace ? 0 : SubdocumentsEngine_documents_bytes_(documents),
+                                       &round->needed, stream);
+    if (status != sz_success_k) {
+        sz_py_raise_status(status, "workspace");
+        return -1;
+    }
+    if (!sz_py_workspace_open(&round->scratch, workspace_object, sz_py_workspace_span(round->needed.smallest_bytes),
+                              capability))
+        return -1;
+    if (!has_malformed) return 0;
+    if (sz_py_export_contiguous_buffer(malformed_object, "malformed", PyBUF_CONTIG, (Py_ssize_t)sizeof(sz_size_t), 1,
+                                       &round->malformed_view) == 0) {
+        if (sz_py_export_contiguous_buffer(overflow_object, "overflow", PyBUF_CONTIG, (Py_ssize_t)sizeof(sz_size_t), 1,
+                                           &round->overflow_view) == 0) {
+            round->malformed = (sz_size_t *)round->malformed_view.buf;
+            round->overflow = (sz_size_t *)round->overflow_view.buf, round->caller_words = sz_true_k;
+            return 0;
+        }
+        PyBuffer_Release(&round->malformed_view);
+    }
+    sz_py_workspace_close(&round->scratch);
+    return -1;
+}
+
+/** Takes the call's workspace from the helper. Called without the GIL. */
+static sz_status_t SubdocumentsRound_begin_(SubdocumentsRound *round, sz_capability_t capability, sz_stream_t stream) {
+    return sz_py_workspace_begin(&round->scratch, round->needed.fastest_bytes, capability, stream);
+}
+
+/** Releases the call's buffers and raises for a failed @p status, naming a malformed document, or
+ *  for an overflow the binding read itself, which leaves the outputs undefined. Holds the GIL. */
+static int SubdocumentsRound_close_(SubdocumentsRound *round, sz_status_t status, char const *context) {
+    // Only a finished CPU walk returns this status, so the words a device stream fills stay unread.
+    sz_size_t const malformed_index = status == sz_invalid_syntax_k ? *round->malformed : 0;
+    sz_py_workspace_close(&round->scratch);
+    if (round->caller_words) PyBuffer_Release(&round->malformed_view), PyBuffer_Release(&round->overflow_view);
+    if (status != sz_success_k) {
+        SubdocumentsEngine_raise_(status, context, "document", malformed_index);
+        return -1;
+    }
+    if (round->caller_words || !round->read[1]) return 0;
+    PyErr_Format(PyExc_RuntimeError, "%s left %zu documents past its workspace, so its outputs are undefined", context,
+                 (size_t)round->read[1]);
+    return -1;
+}
+
+static char const doc_SubdocumentsEngine_workspace[] =                                         //
+    "workspace(documents_count, documents_bytes=0, *, stream=None) -> Workspace\n"             //
+    "\n"                                                                                       //
+    "The `workspace=` that every verb takes for up to that many documents of that many\n"      //
+    "bytes together, from those sizes alone. One size serves every verb, and no call joins.\n" //
+    "\n"                                                                                       //
+    "Example:\n"                                                                               //
+    "  >>> engine = sz.SubdocumentsEngine(sz.Strings(['$..name']))\n"                          //
+    "  >>> engine.workspace(2, 64).fastest_bytes > 0\n"                                        //
+    "  True";
+
+static PyObject *SubdocumentsEngine_workspace(SubdocumentsEngine *self, PyObject *const *args,
+                                              Py_ssize_t positional_args_count, PyObject *args_names_tuple) {
+    if (positional_args_count < 1 || positional_args_count > 2) {
+        PyErr_Format(PyExc_TypeError, "workspace() takes 1 to 2 positional arguments, got %zd", positional_args_count);
+        return NULL;
+    }
+    PyObject *const count_object = args[0];
+    PyObject *bytes_object = positional_args_count > 1 ? args[1] : NULL, *stream_object = NULL;
+    Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
+    for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
+        PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
+        PyObject *const value = args[positional_args_count + keyword_index];
+        if (PyUnicode_CompareWithASCIIString(key, "documents_bytes") == 0) { bytes_object = value; }
+        else if (PyUnicode_CompareWithASCIIString(key, "stream") == 0) { stream_object = value; }
+        else {
+            PyErr_Format(PyExc_TypeError, "workspace() got an unexpected keyword argument '%U'", key);
+            return NULL;
+        }
+    }
+    if (SubdocumentsEngine_ready_(self) != 0) return NULL;
+    sz_size_t documents_count = 0, documents_bytes = 0;
+    sz_workspace_t needed;
+    sz_stream_t stream = NULL;
+    if (!sz_py_export_optional_size(count_object, "documents_count", 0, &documents_count)) return NULL;
+    if (!sz_py_export_optional_size(bytes_object, "documents_bytes", 0, &documents_bytes)) return NULL;
+    if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
+    sz_status_t const status = sz_subdocuments_workspace(&self->engine, documents_count, documents_bytes, &needed,
+                                                         stream);
+    if (status != sz_success_k) {
+        sz_py_raise_status(status, "workspace()");
+        return NULL;
+    }
+    return sz_py_workspace_from_record(&needed);
+}
+
+static char const doc_SubdocumentsEngine_contains[] =                                                   //
+    "contains(documents, out, *, stream=None, workspace=None, malformed=None, overflow=None) -> None\n" //
+    "\n"                                                                                                //
+    "Mark which documents hold a node some path selects, one bit per document, eight to a byte,\n"      //
+    "the lowest first.\n"                                                                               //
+    "\n"                                                                                                //
+    "Args:\n"                                                                                           //
+    "  documents (Strings): Documents to walk, from `Strings.copy` on a GPU.\n"                         //
+    "  out (buffer): Writable 1-D buffer of (len(documents) + 7) // 8 bytes.\n"                         //
+    "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"               //
+    "  workspace (buffer, optional): At least `workspace(...).smallest_bytes` for these documents,\n"   //
+    "    which the call writes; without it a CPU call takes one of its own, and a device call\n"        //
+    "    refuses.\n"                                                                                    //
+    "  malformed (buffer, optional): One pointer-width word, written with the first malformed\n"        //
+    "    document or len(documents) when none is; a device call needs it and only reports there.\n"     //
+    "  overflow (buffer, optional): One pointer-width word, zero when the call ran whole; given\n"      //
+    "    with `malformed`, and without them the binding raises for an overflow itself.\n"               //
+    "Raises:\n"                                                                                         //
+    "  ValueError: Naming the first malformed document, on a CPU.\n"                                    //
+    "Example:\n"                                                                                        //
+    "  >>> engine = sz.SubdocumentsEngine(sz.Strings(['$..name']))\n"                                   //
+    "  >>> out = bytearray(1)\n"                                                                        //
+    "  >>> engine.contains(sz.Strings(['{\"id\": 1}', '{\"b\": {\"name\": \"c\"}}']), out)\n"           //
+    "  >>> out[0]\n"                                                                                    //
     "  2";
 
 static PyObject *SubdocumentsEngine_contains(SubdocumentsEngine *self, PyObject *const *args,
@@ -151,7 +299,7 @@ static PyObject *SubdocumentsEngine_contains(SubdocumentsEngine *self, PyObject 
     }
     PyObject *const documents_object = args[0];
     PyObject *out_object = positional_args_count > 1 ? args[1] : NULL;
-    PyObject *stream_object = NULL;
+    PyObject *stream_object = NULL, *workspace_object = NULL, *malformed_object = NULL, *overflow_object = NULL;
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
         PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
@@ -164,6 +312,9 @@ static PyObject *SubdocumentsEngine_contains(SubdocumentsEngine *self, PyObject 
             out_object = value;
         }
         else if (PyUnicode_CompareWithASCIIString(key, "stream") == 0) { stream_object = value; }
+        else if (PyUnicode_CompareWithASCIIString(key, "workspace") == 0) { workspace_object = value; }
+        else if (PyUnicode_CompareWithASCIIString(key, "malformed") == 0) { malformed_object = value; }
+        else if (PyUnicode_CompareWithASCIIString(key, "overflow") == 0) { overflow_object = value; }
         else {
             PyErr_Format(PyExc_TypeError, "contains() got an unexpected keyword argument '%U'", key);
             return NULL;
@@ -176,6 +327,7 @@ static PyObject *SubdocumentsEngine_contains(SubdocumentsEngine *self, PyObject 
     if (SubdocumentsEngine_ready_(self) != 0) return NULL;
 
     sz_capability_t const capability = self->engine.capability;
+    SubdocumentsRound round;
     sz_strings_view_t documents;
     sz_stream_t stream = NULL;
     if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
@@ -186,44 +338,49 @@ static PyObject *SubdocumentsEngine_contains(SubdocumentsEngine *self, PyObject 
                                        &out_view) != 0)
         return NULL;
 
-    sz_size_t malformed_index = 0;
-    sz_status_t status;
-    Py_BEGIN_ALLOW_THREADS;
-    sz_py_mutex_lock_(&self->mutex);
-    // Another thread may have rebuilt the engine for another vendor since this call began.
-    if (stream && sz_py_vendor_(self->engine.capability) != sz_py_vendor_(capability))
-        status = sz_device_code_mismatch_k;
-    else
-        status = sz_subdocuments_contains(&self->engine, &documents, (sz_u1x8_t *)out_view.buf, &malformed_index,
-                                          stream);
-    sz_py_mutex_unlock_(&self->mutex);
-    Py_END_ALLOW_THREADS;
-    PyBuffer_Release(&out_view);
-    if (status != sz_success_k) {
-        SubdocumentsEngine_raise_(status, "contains()", "document", malformed_index);
+    if (SubdocumentsRound_open_(&round, self, workspace_object, malformed_object, overflow_object, &documents,
+                                stream) != 0) {
+        PyBuffer_Release(&out_view);
         return NULL;
     }
+    sz_status_t status;
+    Py_BEGIN_ALLOW_THREADS;
+    status = SubdocumentsRound_begin_(&round, capability, stream);
+    if (status == sz_success_k)
+        status = sz_subdocuments_contains(&self->engine, &documents, (sz_u1x8_t *)out_view.buf, round.malformed,
+                                          round.overflow, round.scratch.data, round.scratch.bytes, stream);
+    sz_py_workspace_end(&round.scratch, stream);
+    Py_END_ALLOW_THREADS;
+    PyBuffer_Release(&out_view);
+    if (SubdocumentsRound_close_(&round, status, "contains()") != 0) return NULL;
     Py_RETURN_NONE;
 }
 
-static char const doc_SubdocumentsEngine_counts[] =                                               //
-    "counts(documents, out, *, stream=None) -> None\n"                                            //
-    "\n"                                                                                          //
-    "Count the nodes of every document that some path selects, once per path, into `out`.\n"      //
-    "\n"                                                                                          //
-    "Args:\n"                                                                                     //
-    "  documents (Strings): Documents to walk, from `Strings.copy` on a GPU.\n"                   //
-    "  out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per document.\n" //
-    "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"         //
-    "    A device engine enqueues there and returns, so `out` must be device-reachable\n"         //
-    "    and read only after the caller joins the stream; a host engine raises BufferError.\n"    //
-    "Raises:\n"                                                                                   //
-    "  ValueError: Naming the first malformed document.\n"                                        //
-    "Example:\n"                                                                                  //
-    "  >>> engine = sz.SubdocumentsEngine(sz.Strings(['$..name']))\n"                             //
-    "  >>> out = memoryview(bytearray(8)).cast('Q')\n"                                            //
-    "  >>> engine.counts(sz.Strings(['{\"name\": \"a\", \"b\": {\"name\": \"c\"}}']), out)\n"     //
-    "  >>> out[0]\n"                                                                              //
+static char const doc_SubdocumentsEngine_counts[] =                                                   //
+    "counts(documents, out, *, stream=None, workspace=None, malformed=None, overflow=None) -> None\n" //
+    "\n"                                                                                              //
+    "Count the nodes of every document that some path selects, once per path, into `out`.\n"          //
+    "\n"                                                                                              //
+    "Args:\n"                                                                                         //
+    "  documents (Strings): Documents to walk, from `Strings.copy` on a GPU.\n"                       //
+    "  out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per document.\n"     //
+    "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"             //
+    "    A device engine enqueues there and returns, so `out` must be device-reachable\n"             //
+    "    and read only after the caller joins the stream; a host engine raises BufferError.\n"        //
+    "  workspace (buffer, optional): At least `workspace(...).smallest_bytes` for these documents,\n" //
+    "    which the call writes; without it a CPU call takes one of its own, and a device call\n"      //
+    "    refuses.\n"                                                                                  //
+    "  malformed (buffer, optional): One pointer-width word, written with the first malformed\n"      //
+    "    document or len(documents) when none is; a device call needs it and only reports there.\n"   //
+    "  overflow (buffer, optional): One pointer-width word, zero when the call ran whole; given\n"    //
+    "    with `malformed`, and without them the binding raises for an overflow itself.\n"             //
+    "Raises:\n"                                                                                       //
+    "  ValueError: Naming the first malformed document, on a CPU.\n"                                  //
+    "Example:\n"                                                                                      //
+    "  >>> engine = sz.SubdocumentsEngine(sz.Strings(['$..name']))\n"                                 //
+    "  >>> out = memoryview(bytearray(8)).cast('Q')\n"                                                //
+    "  >>> engine.counts(sz.Strings(['{\"name\": \"a\", \"b\": {\"name\": \"c\"}}']), out)\n"         //
+    "  >>> out[0]\n"                                                                                  //
     "  2";
 
 static PyObject *SubdocumentsEngine_counts(SubdocumentsEngine *self, PyObject *const *args,
@@ -234,7 +391,7 @@ static PyObject *SubdocumentsEngine_counts(SubdocumentsEngine *self, PyObject *c
     }
     PyObject *const documents_object = args[0];
     PyObject *out_object = positional_args_count > 1 ? args[1] : NULL;
-    PyObject *stream_object = NULL;
+    PyObject *stream_object = NULL, *workspace_object = NULL, *malformed_object = NULL, *overflow_object = NULL;
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
         PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
@@ -247,6 +404,9 @@ static PyObject *SubdocumentsEngine_counts(SubdocumentsEngine *self, PyObject *c
             out_object = value;
         }
         else if (PyUnicode_CompareWithASCIIString(key, "stream") == 0) { stream_object = value; }
+        else if (PyUnicode_CompareWithASCIIString(key, "workspace") == 0) { workspace_object = value; }
+        else if (PyUnicode_CompareWithASCIIString(key, "malformed") == 0) { malformed_object = value; }
+        else if (PyUnicode_CompareWithASCIIString(key, "overflow") == 0) { overflow_object = value; }
         else {
             PyErr_Format(PyExc_TypeError, "counts() got an unexpected keyword argument '%U'", key);
             return NULL;
@@ -259,6 +419,7 @@ static PyObject *SubdocumentsEngine_counts(SubdocumentsEngine *self, PyObject *c
     if (SubdocumentsEngine_ready_(self) != 0) return NULL;
 
     sz_capability_t const capability = self->engine.capability;
+    SubdocumentsRound round;
     sz_strings_view_t documents;
     sz_stream_t stream = NULL;
     if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
@@ -272,26 +433,26 @@ static PyObject *SubdocumentsEngine_counts(SubdocumentsEngine *self, PyObject *c
         return NULL;
 
     sz_size_t *const counts = (sz_size_t *)out_view.buf;
-    sz_size_t malformed_index = 0;
-    sz_status_t status;
-    Py_BEGIN_ALLOW_THREADS;
-    sz_py_mutex_lock_(&self->mutex);
-    // Another thread may have rebuilt the engine for another vendor since this call began.
-    if (stream && sz_py_vendor_(self->engine.capability) != sz_py_vendor_(capability))
-        status = sz_device_code_mismatch_k;
-    else status = sz_subdocuments_counts(&self->engine, &documents, counts, strides[0], &malformed_index, stream);
-    sz_py_mutex_unlock_(&self->mutex);
-    Py_END_ALLOW_THREADS;
-    PyBuffer_Release(&out_view);
-    if (status != sz_success_k) {
-        SubdocumentsEngine_raise_(status, "counts()", "document", malformed_index);
+    if (SubdocumentsRound_open_(&round, self, workspace_object, malformed_object, overflow_object, &documents,
+                                stream) != 0) {
+        PyBuffer_Release(&out_view);
         return NULL;
     }
+    sz_status_t status;
+    Py_BEGIN_ALLOW_THREADS;
+    status = SubdocumentsRound_begin_(&round, capability, stream);
+    if (status == sz_success_k)
+        status = sz_subdocuments_counts(&self->engine, &documents, counts, strides[0], round.malformed, round.overflow,
+                                        round.scratch.data, round.scratch.bytes, stream);
+    sz_py_workspace_end(&round.scratch, stream);
+    Py_END_ALLOW_THREADS;
+    PyBuffer_Release(&out_view);
+    if (SubdocumentsRound_close_(&round, status, "counts()") != 0) return NULL;
     Py_RETURN_NONE;
 }
 
 static char const doc_SubdocumentsEngine_find[] =                                                          //
-    "find(documents, matches, offsets, *, stream=None) -> None\n"                                          //
+    "find(documents, matches, offsets, *, stream=None, workspace=None, malformed=None, overflow=None)\n"   //
     "\n"                                                                                                   //
     "Locate every selected node, writing one row per match and one boundary per document.\n"               //
     "\n"                                                                                                   //
@@ -309,8 +470,15 @@ static char const doc_SubdocumentsEngine_find[] =                               
     "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"                  //
     "    A device engine enqueues there and returns, so both buffers must be device-reachable\n"           //
     "    and read only after the caller joins the stream; a host engine raises BufferError.\n"             //
+    "  workspace (buffer, optional): At least `workspace(...).smallest_bytes` for these documents,\n"      //
+    "    which the call writes; without it a CPU call takes one of its own, and a device call\n"           //
+    "    refuses.\n"                                                                                       //
+    "  malformed (buffer, optional): One pointer-width word, written with the first malformed\n"           //
+    "    document or len(documents) when none is; a device call needs it and only reports there.\n"        //
+    "  overflow (buffer, optional): One pointer-width word, zero when the call ran whole; given\n"         //
+    "    with `malformed`, and without them the binding raises for an overflow itself.\n"                  //
     "Raises:\n"                                                                                            //
-    "  ValueError: Naming the first malformed document.\n"                                                 //
+    "  ValueError: Naming the first malformed document, on a CPU.\n"                                       //
     "Example:\n"                                                                                           //
     "  >>> engine = sz.SubdocumentsEngine(sz.Strings(['/a/b/text()']), format='xml')\n"                    //
     "  >>> matches = memoryview(bytearray(2 * 4 * 8)).cast('Q', (2, 4))\n"                                 //
@@ -328,7 +496,7 @@ static PyObject *SubdocumentsEngine_find(SubdocumentsEngine *self, PyObject *con
     PyObject *const documents_object = args[0];
     PyObject *matches_object = positional_args_count > 1 ? args[1] : NULL;
     PyObject *offsets_object = positional_args_count > 2 ? args[2] : NULL;
-    PyObject *stream_object = NULL;
+    PyObject *stream_object = NULL, *workspace_object = NULL, *malformed_object = NULL, *overflow_object = NULL;
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
         PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
@@ -348,6 +516,9 @@ static PyObject *SubdocumentsEngine_find(SubdocumentsEngine *self, PyObject *con
             offsets_object = value;
         }
         else if (PyUnicode_CompareWithASCIIString(key, "stream") == 0) { stream_object = value; }
+        else if (PyUnicode_CompareWithASCIIString(key, "workspace") == 0) { workspace_object = value; }
+        else if (PyUnicode_CompareWithASCIIString(key, "malformed") == 0) { malformed_object = value; }
+        else if (PyUnicode_CompareWithASCIIString(key, "overflow") == 0) { overflow_object = value; }
         else {
             PyErr_Format(PyExc_TypeError, "find() got an unexpected keyword argument '%U'", key);
             return NULL;
@@ -360,6 +531,7 @@ static PyObject *SubdocumentsEngine_find(SubdocumentsEngine *self, PyObject *con
     if (SubdocumentsEngine_ready_(self) != 0) return NULL;
 
     sz_capability_t const capability = self->engine.capability;
+    SubdocumentsRound round;
     sz_strings_view_t documents;
     sz_stream_t stream = NULL;
     if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
@@ -402,24 +574,23 @@ static PyObject *SubdocumentsEngine_find(SubdocumentsEngine *self, PyObject *con
     }
 
     sz_size_t *const offsets = (sz_size_t *)offsets_view.buf;
-    sz_size_t malformed_index = 0;
+    if (SubdocumentsRound_open_(&round, self, workspace_object, malformed_object, overflow_object, &documents,
+                                stream) != 0) {
+        PyBuffer_Release(&offsets_view);
+        if (have_matches) PyBuffer_Release(&matches_view);
+        return NULL;
+    }
     sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
-    sz_py_mutex_lock_(&self->mutex);
-    // Another thread may have rebuilt the engine for another vendor since this call began.
-    if (stream && sz_py_vendor_(self->engine.capability) != sz_py_vendor_(capability))
-        status = sz_device_code_mismatch_k;
-    else
-        status = sz_subdocuments_find(&self->engine, &documents, matches, matches_capacity, offsets, &malformed_index,
-                                      stream);
-    sz_py_mutex_unlock_(&self->mutex);
+    status = SubdocumentsRound_begin_(&round, capability, stream);
+    if (status == sz_success_k)
+        status = sz_subdocuments_find(&self->engine, &documents, matches, matches_capacity, offsets, round.malformed,
+                                      round.overflow, round.scratch.data, round.scratch.bytes, stream);
+    sz_py_workspace_end(&round.scratch, stream);
     Py_END_ALLOW_THREADS;
     PyBuffer_Release(&offsets_view);
     if (have_matches) PyBuffer_Release(&matches_view);
-    if (status != sz_success_k) {
-        SubdocumentsEngine_raise_(status, "find()", "document", malformed_index);
-        return NULL;
-    }
+    if (SubdocumentsRound_close_(&round, status, "find()") != 0) return NULL;
     Py_RETURN_NONE;
 }
 
@@ -454,6 +625,8 @@ static char const doc_SubdocumentsEngine[] =                                    
     "  2";
 
 static PyMethodDef SubdocumentsEngine_methods[] = {
+    {"workspace", (PyCFunction)SubdocumentsEngine_workspace, STRINGZILLA_METHOD_FLAGS,
+     doc_SubdocumentsEngine_workspace},
     {"contains", (PyCFunction)SubdocumentsEngine_contains, STRINGZILLA_METHOD_FLAGS, doc_SubdocumentsEngine_contains},
     {"counts", (PyCFunction)SubdocumentsEngine_counts, STRINGZILLA_METHOD_FLAGS, doc_SubdocumentsEngine_counts},
     {"find", (PyCFunction)SubdocumentsEngine_find, STRINGZILLA_METHOD_FLAGS, doc_SubdocumentsEngine_find},

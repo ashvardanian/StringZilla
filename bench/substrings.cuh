@@ -325,12 +325,13 @@ struct substrings_workspace_t {
                            std::optional<std::reference_wrapper<device_backend_t const>> runtime) {
         sz_stream_t const stream = runtime ? runtime->get().stream : nullptr;
         bool const separate = runtime && runtime->get().separate();
-        sz_size_t bytes = 0;
-        if (sz_substrings_workspace(&engine.raw(), corpus.views.size(), corpus.bytes(), &bytes, stream) != sz_success_k)
+        sz_workspace_t needed {};
+        if (sz_substrings_workspace(&engine.raw(), corpus.views.size(), corpus.bytes(), &needed, stream) !=
+            sz_success_k)
             throw std::runtime_error("The workspace could not be sized.");
         block = device_vector<sz_byte_t>(
             device_alloc<sz_byte_t>(separate ? runtime->get().device : engine.raw().allocator, stream));
-        if (block.resize_uninitialized(bytes) != sz::status_t::success_k)
+        if (block.resize_uninitialized(needed.fastest_bytes) != sz::status_t::success_k)
             throw std::runtime_error("The workspace could not be allocated.");
         overflow = pinned_vector<sz_size_t>(
             1, 0, pinned_alloc<sz_size_t>(separate ? runtime->get().pinned : engine.raw().allocator, stream));

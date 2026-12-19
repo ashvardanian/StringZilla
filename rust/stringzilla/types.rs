@@ -750,11 +750,11 @@ impl Stream {
     ///
     /// let stream = Stream::default(Capabilities::enabled_cpu());
     /// let engine = LevenshteinEngine::new(&["kitten"], LevenshteinSymbol::Bytes, &stream)?;
-    /// let mut workspace = vec![0u8; engine.workspace_bytes(1, 7, &stream)?];
+    /// let mut workspace = vec![0u8; engine.distances_workspace(1, 7, &stream)?.fastest_bytes];
     /// let mut storage = [0usize; 1];
     /// let mut distances = MatrixSpan::from_slice(&mut storage, [1, 1])?;
     /// let candidates = StringsView::from_slices(&["sitting"]);
-    /// stream.scope(|scope| engine.distances(scope, candidates, None, &mut distances, &mut workspace))?;
+    /// stream.scope(|scope| engine.distances(scope, candidates, None, None, None, &mut distances, &mut workspace))?;
     /// assert_eq!(storage[0], 3);
     /// # Ok::<(), stringzilla::Status>(())
     /// ```
@@ -1017,6 +1017,20 @@ impl<'a, Scalar> VectorSpan<'a, Scalar> {
     }
 }
 
+/// The scratch a verb accepts: `smallest_bytes`, any size from `fastest_bytes` up, and, when
+/// `bytes_per_slot` is not 0, every size between them. Allocating `fastest_bytes` runs at full
+/// speed.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Workspace {
+    /// The default to allocate; 0 when the call never takes scratch.
+    pub fastest_bytes: usize,
+    /// The least accepted; 0 when a slower path runs without scratch.
+    pub smallest_bytes: usize,
+    /// Bytes per additional unit of concurrent work, or 0 for fixed scratch sizes.
+    pub bytes_per_slot: usize,
+}
+
 /// Memory the host and the devices of one capability group both address, for the columns and the
 /// outputs of their engines.
 ///
@@ -1043,9 +1057,9 @@ impl<'a, Scalar> VectorSpan<'a, Scalar> {
 ///
 /// let engine = LevenshteinEngine::new(&["kitten"], LevenshteinSymbol::Bytes, &stream)?;
 /// let mut workspace = Vec::new_in(unified);
-/// workspace.resize(engine.workspace_bytes(2, 13, &stream)?, 0u8);
+/// workspace.resize(engine.distances_workspace(2, 13, &stream)?.fastest_bytes, 0u8);
 /// let mut distances = MatrixSpan::from_slice(&mut storage, [1, 2])?;
-/// stream.scope(|scope| engine.distances(scope, candidates.view(), None, &mut distances, &mut workspace))?;
+/// stream.scope(|scope| engine.distances(scope, candidates.view(), None, None, None, &mut distances, &mut workspace))?;
 /// assert_eq!(storage[..], [3, 0]);
 /// # Ok::<(), stringzilla::Status>(())
 /// ```
@@ -1064,40 +1078,121 @@ impl<'stream> UnifiedAllocator<'stream> {
     pub fn capabilities(&self) -> Capabilities {
         self.stream.capabilities
     }
-
-    pub(crate) fn c_allocator(&self) -> Result<sz_allocator_t, Status> {
-        let mut allocator =
-            sz_allocator_t { allocate: None, reallocate: None, free: None, handle: core::ptr::null_mut() };
-        unsafe { sz_allocator_init_unified_best(&mut allocator, self.stream.capabilities.0) }.check()?;
-        Ok(allocator)
-    }
 }
 
 unsafe impl Allocator for UnifiedAllocator<'_> {
     fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
-        if layout.size() == 0 {
-            let dangling = NonNull::new(core::ptr::without_provenance_mut::<u8>(layout.align())).ok_or(AllocError)?;
-            return Ok(NonNull::slice_from_raw_parts(dangling, 0));
-        }
-        let allocator = self.c_allocator().map_err(|_| AllocError)?;
-        let (allocate, free) = allocator.allocate.zip(allocator.free).ok_or(AllocError)?;
-        let block = unsafe { allocate(layout.size(), allocator.handle, self.stream.handle) } as *mut u8;
-        let block = NonNull::new(block).ok_or(AllocError)?;
-        if block.as_ptr().addr() % layout.align() != 0 {
-            unsafe { free(block.as_ptr().cast(), layout.size(), allocator.handle, self.stream.handle) };
-            return Err(AllocError);
-        }
-        Ok(NonNull::slice_from_raw_parts(block, layout.size()))
+        allocate_through(sz_allocator_init_unified_best, self.stream, layout)
     }
 
     unsafe fn deallocate(&self, block: NonNull<u8>, layout: Layout) {
-        if layout.size() == 0 {
-            return;
-        }
-        if let Ok(allocator) = self.c_allocator() {
-            if let Some(free) = allocator.free {
-                unsafe { free(block.as_ptr().cast(), layout.size(), allocator.handle, self.stream.handle) };
-            }
+        unsafe { deallocate_through(sz_allocator_init_unified_best, self.stream, block, layout) }
+    }
+}
+
+/// Page-locked host memory the GPU of one capability group reads over the bus, for tapes the host
+/// rewrites between rounds, as a page the device then reads never migrates back and forth.
+///
+/// It is the C library's `sz_allocator_init_pinned_best` behind the standard
+/// [`Allocator`](core::alloc::Allocator): page-locked host memory on CUDA and ROCm and a shared
+/// buffer on Metal, whose memory is already the host's, while a CPU stream refuses every block
+/// with [`AllocError`].
+#[derive(Clone, Copy, Debug)]
+pub struct PinnedAllocator<'stream> {
+    pub(crate) stream: &'stream Stream,
+}
+
+impl<'stream> PinnedAllocator<'stream> {
+    /// Page-locked host memory the device of `stream` reads.
+    pub const fn new(stream: &'stream Stream) -> Self {
+        PinnedAllocator { stream }
+    }
+
+    /// The capabilities whose memory every block comes from.
+    pub fn capabilities(&self) -> Capabilities {
+        self.stream.capabilities
+    }
+}
+
+unsafe impl Allocator for PinnedAllocator<'_> {
+    fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+        allocate_through(sz_allocator_init_pinned_best, self.stream, layout)
+    }
+
+    unsafe fn deallocate(&self, block: NonNull<u8>, layout: Layout) {
+        unsafe { deallocate_through(sz_allocator_init_pinned_best, self.stream, block, layout) }
+    }
+}
+
+/// Memory only the device of a stream addresses, for outputs and scratch the host never reads.
+///
+/// It is the C library's `sz_allocator_init_device_best` behind the standard
+/// [`Allocator`](core::alloc::Allocator): device memory on CUDA and ROCm and a shared buffer on
+/// Metal, while a CPU stream refuses every block with [`AllocError`].
+#[derive(Clone, Copy, Debug)]
+pub struct DeviceAllocator<'stream> {
+    pub(crate) stream: &'stream Stream,
+}
+
+impl<'stream> DeviceAllocator<'stream> {
+    /// Memory of the device of `stream`.
+    ///
+    /// # Safety
+    ///
+    /// A CUDA or ROCm block is no host memory, so only GPU verbs may read or write it: a container
+    /// over this allocator must never touch its elements on the host, as `Vec::resize` does.
+    pub const unsafe fn new(stream: &'stream Stream) -> Self {
+        DeviceAllocator { stream }
+    }
+
+    /// The capabilities whose memory every block comes from.
+    pub fn capabilities(&self) -> Capabilities {
+        self.stream.capabilities
+    }
+}
+
+unsafe impl Allocator for DeviceAllocator<'_> {
+    fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+        allocate_through(sz_allocator_init_device_best, self.stream, layout)
+    }
+
+    unsafe fn deallocate(&self, block: NonNull<u8>, layout: Layout) {
+        unsafe { deallocate_through(sz_allocator_init_device_best, self.stream, block, layout) }
+    }
+}
+
+/// Signature of the `sz_allocator_init_*_best` initializers the allocators above wrap.
+type AllocatorInit = unsafe extern "C" fn(*mut sz_allocator_t, sz_capability_t) -> sz_status_t;
+
+fn c_allocator_of(init: AllocatorInit, stream: &Stream) -> Result<sz_allocator_t, Status> {
+    let mut allocator = sz_allocator_t { allocate: None, reallocate: None, free: None, handle: core::ptr::null_mut() };
+    unsafe { init(&mut allocator, stream.capabilities.0) }.check()?;
+    Ok(allocator)
+}
+
+fn allocate_through(init: AllocatorInit, stream: &Stream, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+    if layout.size() == 0 {
+        let dangling = NonNull::new(core::ptr::without_provenance_mut::<u8>(layout.align())).ok_or(AllocError)?;
+        return Ok(NonNull::slice_from_raw_parts(dangling, 0));
+    }
+    let allocator = c_allocator_of(init, stream).map_err(|_| AllocError)?;
+    let (allocate, free) = allocator.allocate.zip(allocator.free).ok_or(AllocError)?;
+    let block = unsafe { allocate(layout.size(), allocator.handle, stream.handle) } as *mut u8;
+    let block = NonNull::new(block).ok_or(AllocError)?;
+    if block.as_ptr().addr() % layout.align() != 0 {
+        unsafe { free(block.as_ptr().cast(), layout.size(), allocator.handle, stream.handle) };
+        return Err(AllocError);
+    }
+    Ok(NonNull::slice_from_raw_parts(block, layout.size()))
+}
+
+unsafe fn deallocate_through(init: AllocatorInit, stream: &Stream, block: NonNull<u8>, layout: Layout) {
+    if layout.size() == 0 {
+        return;
+    }
+    if let Ok(allocator) = c_allocator_of(init, stream) {
+        if let Some(free) = allocator.free {
+            unsafe { free(block.as_ptr().cast(), layout.size(), allocator.handle, stream.handle) };
         }
     }
 }
@@ -1403,6 +1498,51 @@ mod tests {
         assert_eq!(empty.as_ptr().cast::<u8>().addr() % 256, 0);
     }
 
+    /// The CPU has no pinned or device memory apart from its heap, so both refuse every block.
+    #[test]
+    fn cpu_streams_refuse_pinned_and_device_blocks() {
+        use core::alloc::{Allocator, Layout};
+
+        let cpu = Stream::default(Capabilities::enabled_cpu());
+        let layout = Layout::from_size_align(64, 8).unwrap();
+        assert!(PinnedAllocator::new(&cpu).allocate(layout).is_err());
+        assert!(unsafe { DeviceAllocator::new(&cpu) }.allocate(layout).is_err());
+    }
+
+    /// A CUDA engine reads a column in pinned host memory as it reads a unified one, and device
+    /// memory hands back aligned blocks.
+    #[cfg(feature = "cuda")]
+    #[test]
+    fn pinned_columns_reach_a_cuda_engine() {
+        extern crate alloc;
+        use alloc::vec::Vec;
+        use core::alloc::{Allocator, Layout};
+
+        let Ok(capabilities) = Capabilities::enabled_cuda(0) else {
+            return crate::testing::skipped("no CUDA device");
+        };
+        let gpu = Stream::new(capabilities, 0).unwrap();
+        let cpu = Stream::default(Capabilities::enabled_cpu());
+        let unified = UnifiedAllocator::new(&gpu);
+        let words = sz::StringsView::from_slices(&["sitting", "sunday", "", "kitten"]);
+        let candidates = sz::Strings::copy_in(words, PinnedAllocator::new(&gpu), &cpu).unwrap();
+        let engine = sz::LevenshteinEngine::new(&["kitten"], sz::LevenshteinSymbol::Bytes, &gpu).unwrap();
+        let mut workspace = Vec::new_in(unified);
+        workspace.resize(engine.distances_workspace(words.len(), 19, &gpu).unwrap().fastest_bytes, 0u8);
+        let mut storage = Vec::new_in(unified);
+        storage.resize(words.len(), usize::MAX);
+        let mut distances = MatrixSpan::from_slice(&mut storage, [1, words.len()]).unwrap();
+        gpu.scope(|scope| engine.distances(scope, candidates.view(), None, None, None, &mut distances, &mut workspace))
+            .unwrap();
+        assert_eq!(storage[..], [3, 6, 6, 0]);
+
+        let device = unsafe { DeviceAllocator::new(&gpu) };
+        let layout = Layout::from_size_align(4096, 256).unwrap();
+        let block = device.allocate(layout).unwrap();
+        assert_eq!(block.as_ptr().cast::<u8>().addr() % 256, 0);
+        unsafe { device.deallocate(block.cast(), layout) };
+    }
+
     /// A column in the CPU's unified memory and a borrowed Arrow tape read like their slices.
     #[test]
     fn cpu_columns_read_like_their_slices() {
@@ -1418,7 +1558,7 @@ mod tests {
         assert!(column.view().iter().eq(slices.iter()) && arrow.iter().eq(slices.iter()));
 
         let engine = sz::LevenshteinEngine::new(&["kitten"], sz::LevenshteinSymbol::Bytes, &cpu).unwrap();
-        let mut workspace = vec![0u8; engine.workspace_bytes(words.len(), 19, &cpu).unwrap()];
+        let mut workspace = vec![0u8; engine.distances_workspace(words.len(), 19, &cpu).unwrap().fastest_bytes];
         let mut from_slices = [0usize; 4];
         let mut from_arrow = [0usize; 4];
         let mut from_column = Vec::new_in(unified);
@@ -1427,7 +1567,8 @@ mod tests {
             [(slices, &mut from_slices[..]), (arrow, &mut from_arrow[..]), (column.view(), &mut from_column[..])]
         {
             let mut distances = MatrixSpan::from_slice(distances, [1, words.len()]).unwrap();
-            cpu.scope(|scope| engine.distances(scope, candidates, None, &mut distances, &mut workspace)).unwrap();
+            cpu.scope(|scope| engine.distances(scope, candidates, None, None, None, &mut distances, &mut workspace))
+                .unwrap();
         }
         assert_eq!(from_arrow, from_slices);
         assert_eq!(from_column[..], from_slices);
@@ -1439,12 +1580,13 @@ mod tests {
     fn scopes_refuse_engines_of_another_group() {
         let cpu = Stream::default(Capabilities::enabled_cpu());
         let engine = sz::LevenshteinEngine::new(&["kitten"], sz::LevenshteinSymbol::Bytes, &cpu).unwrap();
-        let mut workspace = vec![0u8; engine.workspace_bytes(1, 7, &cpu).unwrap()];
+        let mut workspace = vec![0u8; engine.distances_workspace(1, 7, &cpu).unwrap().fastest_bytes];
         let mut storage = [0usize; 1];
         let mut distances = MatrixSpan::from_slice(&mut storage, [1, 1]).unwrap();
         let gpu = Stream::default(Capability::Metal.into());
         let candidates = sz::StringsView::from_slices(&["sitting"]);
-        let refused = gpu.scope(|scope| engine.distances(scope, candidates, None, &mut distances, &mut workspace));
+        let refused =
+            gpu.scope(|scope| engine.distances(scope, candidates, None, None, None, &mut distances, &mut workspace));
         assert_eq!(refused, Err(Status::DeviceCodeMismatch));
     }
 
@@ -1465,9 +1607,11 @@ mod tests {
             storage.resize(2, usize::MAX);
             let engine = sz::LevenshteinEngine::new(&["kitten"], sz::LevenshteinSymbol::Bytes, &stream)?;
             let mut workspace = Vec::new_in(unified);
-            workspace.resize(engine.workspace_bytes(2, 13, &stream)?, 0u8);
+            workspace.resize(engine.distances_workspace(2, 13, &stream)?.fastest_bytes, 0u8);
             let mut distances = MatrixSpan::from_slice(&mut storage, [1, 2])?;
-            stream.scope(|scope| engine.distances(scope, candidates.view(), None, &mut distances, &mut workspace))?;
+            stream.scope(|scope| {
+                engine.distances(scope, candidates.view(), None, None, None, &mut distances, &mut workspace)
+            })?;
             Ok::<[usize; 2], Status>([storage[0], storage[1]])
         });
         assert_eq!(worker.join().unwrap(), Ok([3, 0]));
@@ -1495,25 +1639,28 @@ mod tests {
 
         let shape = [queries.len(), words.len()];
         let host = sz::LevenshteinEngine::new(&queries, sz::LevenshteinSymbol::Bytes, &cpu).unwrap();
-        let mut host_workspace = vec![0u8; host.workspace_bytes(words.len(), 26, &cpu).unwrap()];
+        let mut host_workspace = vec![0u8; host.distances_workspace(words.len(), 26, &cpu).unwrap().fastest_bytes];
         let mut host_distances = [0usize; 15];
         let mut column_distances = [0usize; 15];
         for (candidates, distances) in [(words, &mut host_distances), (candidates.view(), &mut column_distances)] {
             let mut distances = MatrixSpan::from_slice(distances, shape).unwrap();
-            cpu.scope(|scope| host.distances(scope, candidates, None, &mut distances, &mut host_workspace)).unwrap();
+            cpu.scope(|scope| host.distances(scope, candidates, None, None, None, &mut distances, &mut host_workspace))
+                .unwrap();
         }
         assert_eq!(column_distances, host_distances);
 
         let device = sz::LevenshteinEngine::new(&queries, sz::LevenshteinSymbol::Bytes, &gpu).unwrap();
         let mut device_workspace = Vec::new_in(unified);
-        device_workspace.resize(device.workspace_bytes(words.len(), 26, &gpu).unwrap(), 0u8);
+        device_workspace.resize(device.distances_workspace(words.len(), 26, &gpu).unwrap().fastest_bytes, 0u8);
         let mut distances = MatrixSpan::from_slice(&mut device_distances, shape).unwrap();
-        gpu.scope(|scope| device.distances(scope, candidates.view(), None, &mut distances, &mut device_workspace))
-            .unwrap();
+        gpu.scope(|scope| {
+            device.distances(scope, candidates.view(), None, None, None, &mut distances, &mut device_workspace)
+        })
+        .unwrap();
         assert_eq!(device_distances[..], host_distances[..]);
         let mut distances = MatrixSpan::from_slice(&mut device_distances, shape).unwrap();
         assert_eq!(
-            gpu.scope(|scope| device.distances(scope, words, None, &mut distances, &mut device_workspace)),
+            gpu.scope(|scope| device.distances(scope, words, None, None, None, &mut distances, &mut device_workspace)),
             Err(Status::DeviceMemoryMismatch)
         );
 

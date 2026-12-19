@@ -150,7 +150,9 @@ void test_cross_x8664() {
 
     constexpr ngrams_backend_t ngrams_haswell {"haswell",
                                                sz_ngrams_engine_init_haswell,
+                                               sz_ngrams_overlaps_workspace_haswell,
                                                sz_ngrams_overlaps_haswell,
+                                               sz_ngrams_sketches_workspace_haswell,
                                                sz_ngrams_sketches_haswell,
                                                sz_ngrams_residues_haswell,
                                                sz_ngrams_sketch_haswell};
@@ -183,6 +185,7 @@ void test_cross_x8664() {
         .workspace = sz_regex_workspace_haswell,
         .counts = sz_regex_counts_haswell,
         .find = sz_regex_find_haswell,
+        .contains = sz_regex_contains_haswell,
     };
     run_test_case("check_regex_unit_(regex_haswell)", haswell, [&] { check_regex_unit_(regex_haswell); });
     run_test_case("check_regex_equivalence_(regex_haswell)", haswell,
@@ -190,8 +193,10 @@ void test_cross_x8664() {
 
     constexpr subdocuments_tier_t subdocuments_haswell {
         .init = sz_subdocuments_engine_init_haswell,
+        .workspace = sz_subdocuments_workspace_haswell,
         .counts = sz_subdocuments_counts_haswell,
         .find = sz_subdocuments_find_haswell,
+        .contains = sz_subdocuments_contains_haswell,
     };
     run_test_case("check_subdocuments_unit_(subdocuments_haswell)", haswell,
                   [&] { check_subdocuments_unit_(subdocuments_haswell); });
@@ -361,7 +366,9 @@ void test_cross_x8664() {
 
     constexpr ngrams_backend_t ngrams_skylake {"skylake",
                                                sz_ngrams_engine_init_skylake,
+                                               sz_ngrams_overlaps_workspace_skylake,
                                                sz_ngrams_overlaps_skylake,
+                                               sz_ngrams_sketches_workspace_skylake,
                                                sz_ngrams_sketches_skylake,
                                                sz_ngrams_residues_skylake,
                                                sz_ngrams_sketch_skylake};
@@ -485,6 +492,7 @@ void test_cross_x8664() {
         .workspace = sz_regex_workspace_icelake,
         .counts = sz_regex_counts_icelake,
         .find = sz_regex_find_icelake,
+        .contains = sz_regex_contains_icelake,
     };
     run_test_case("check_regex_unit_(regex_icelake)", icelake, [&] { check_regex_unit_(regex_icelake); });
     run_test_case("check_regex_equivalence_(regex_icelake)", icelake,
@@ -492,8 +500,10 @@ void test_cross_x8664() {
 
     constexpr subdocuments_tier_t subdocuments_icelake {
         .init = sz_subdocuments_engine_init_icelake,
+        .workspace = sz_subdocuments_workspace_icelake,
         .counts = sz_subdocuments_counts_icelake,
         .find = sz_subdocuments_find_icelake,
+        .contains = sz_subdocuments_contains_icelake,
     };
     run_test_case("check_subdocuments_unit_(subdocuments_icelake)", icelake,
                   [&] { check_subdocuments_unit_(subdocuments_icelake); });

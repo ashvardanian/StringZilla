@@ -2307,14 +2307,15 @@ STRINGZILLA_INLINE void sz_substrings_ring_bind_(sz_substrings_engine_t const *e
     memset(ring->starts, 0, sz_substrings_ring_bytes_(ring->width));
 }
 
-/** Bytes of the workspace every CPU tier's verbs take, which no haystack size changes. */
+/** The workspace every CPU tier's verbs take, which no haystack size changes. */
 STRINGZILLA_INLINE sz_status_t sz_substrings_workspace_cpu_(sz_substrings_engine_t const *engine,
-                                                            sz_capability_t capability, sz_size_t *workspace_bytes,
+                                                            sz_capability_t capability, sz_workspace_t *workspace,
                                                             sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != capability) return sz_device_code_mismatch_k;
-    *workspace_bytes =
+    sz_size_t const bytes =
         sz_substrings_host_arena_(engine->needles_count, engine->max_source_match_bytes, engine->overlap_policy).total;
+    workspace->fastest_bytes = bytes, workspace->smallest_bytes = bytes, workspace->bytes_per_slot = 0;
     return sz_success_k;
 }
 
@@ -2660,9 +2661,9 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_serial(
 
 STRINGZILLA_API sz_status_t sz_substrings_workspace_serial(sz_substrings_engine_t const *engine,
                                                            sz_size_t haystacks_count, sz_size_t haystacks_bytes,
-                                                           sz_size_t *workspace_bytes, sz_stream_t stream) {
+                                                           sz_workspace_t *workspace, sz_stream_t stream) {
     sz_unused_(haystacks_count), sz_unused_(haystacks_bytes);
-    return sz_substrings_workspace_cpu_(engine, sz_cap_serial_k, workspace_bytes, stream);
+    return sz_substrings_workspace_cpu_(engine, sz_cap_serial_k, workspace, stream);
 }
 
 STRINGZILLA_API sz_status_t sz_substrings_contains_serial(sz_substrings_engine_t const *engine,

@@ -132,7 +132,7 @@ impl Bm25Params {
 /// .unwrap();
 ///
 /// let documents = StringsView::from_slices(&["a catalog of cats", "nothing here"]);
-/// let mut workspace = vec![0u8; engine.workspace_bytes(documents.len(), 29, &cpu).unwrap()];
+/// let mut workspace = vec![0u8; engine.workspace(documents.len(), 29, &cpu).unwrap().fastest_bytes];
 /// let mut storage = [0usize; 2];
 /// let mut overflow = 0usize;
 /// let mut counts = VectorSpan::from_slice(&mut storage).unwrap();
@@ -193,9 +193,8 @@ impl SubstringsEngine {
     /// [`SUBSTRINGS_MATCHES_BUDGET_AUTO`] and zero and walks straight into the caller's output.
     /// `matches_budget` is what a device round may emit before any cover and before every later
     /// kernel retires, and `haystacks_budget` how many haystacks it may carry, zero asking for a
-    /// default; [`SubstringsEngine::workspace_bytes`] sizes the workspace for both, a round
-    /// carrying more haystacks is refused, and matches past the budget surface as a nonzero
-    /// `overflow`.
+    /// default; [`SubstringsEngine::workspace`] sizes the workspace for both, a round carrying
+    /// more haystacks is refused, and matches past the budget surface as a nonzero `overflow`.
     pub fn new<Needle>(
         needles: &[Needle],
         case_sensitivity: CaseSensitivity,
@@ -237,32 +236,32 @@ impl SubstringsEngine {
         self.overlap_policy
     }
 
-    /// Bytes of the workspace every verb below takes for up to `haystacks_count` haystacks of
+    /// The workspace every verb below takes for up to `haystacks_count` haystacks of
     /// `haystacks_bytes` bytes together, from those sizes alone, on the device of `stream`, which
     /// is never joined. One size serves every verb, so one workspace runs any sequence of rounds.
-    pub fn workspace_bytes(
+    pub fn workspace(
         &self,
         haystacks_count: usize,
         haystacks_bytes: usize,
         stream: &Stream,
-    ) -> Result<usize, Status> {
-        let mut bytes = 0;
-        unsafe { sz_substrings_workspace(self, haystacks_count, haystacks_bytes, &mut bytes, stream.as_raw()) }
+    ) -> Result<Workspace, Status> {
+        let mut workspace = Workspace::default();
+        unsafe { sz_substrings_workspace(self, haystacks_count, haystacks_bytes, &mut workspace, stream.as_raw()) }
             .check()?;
-        Ok(bytes)
+        Ok(workspace)
     }
 
     /// Queues on the stream of `scope` one bit per haystack, eight to a byte and lowest first, set
     /// when that haystack holds some needle.
     ///
-    /// `contained` holds `haystacks.len().div_ceil(8)` bytes, refused with
+    /// `contained` holds at least `haystacks.len().div_ceil(8)` bytes, refused with
     /// [`Status::UnexpectedDimensions`] otherwise. A stream of another group than the engine's is
     /// refused with [`Status::DeviceCodeMismatch`], here and by every verb below.
     ///
-    /// `workspace` holds at least [`SubstringsEngine::workspace_bytes`] for these haystacks, in
-    /// memory the engine's device reaches, like a `Vec` in a [`UnifiedAllocator`], and a shorter
-    /// one is refused with [`Status::UnexpectedDimensions`] before anything is queued, here and by
-    /// every verb below.
+    /// `workspace` holds at least the `smallest_bytes` of [`SubstringsEngine::workspace`] for these
+    /// haystacks, in memory the engine's device reaches, like a `Vec` in a [`UnifiedAllocator`],
+    /// and a shorter one is refused with [`Status::UnexpectedDimensions`] before anything is
+    /// queued, here and by every verb below.
     pub fn contains<'scope>(
         &'scope self,
         scope: &'scope Scope<'scope, '_>,
@@ -271,7 +270,7 @@ impl SubstringsEngine {
         workspace: &'scope mut [u8],
     ) -> Result<(), Status> {
         let stream = scope.stream_for(self.capability)?;
-        if contained.len() != haystacks.len().div_ceil(8) {
+        if contained.len() < haystacks.len().div_ceil(8) {
             return Err(Status::UnexpectedDimensions);
         }
         unsafe {
@@ -493,7 +492,7 @@ mod tests {
         )
         .unwrap();
         let haystacks = StringsView::from_slices(&["cat cat", "dog", "cat"]);
-        let mut workspace = vec![0u8; engine.workspace_bytes(haystacks.len(), 13, &cpu).unwrap()];
+        let mut workspace = vec![0u8; engine.workspace(haystacks.len(), 13, &cpu).unwrap().fastest_bytes];
         let mut overflow = usize::MAX;
         let mut storage = [usize::MAX; 5];
         let mut counts = VectorSpan::from_slice_strided(&mut storage, 3, 2 * size_of::<usize>() as isize).unwrap();
@@ -524,7 +523,7 @@ mod tests {
         .unwrap();
         let haystacks = StringsView::from_slices(&["a cat", "cat!"]);
         let replacements = StringsView::from_slices(&["tiger"]);
-        let bytes = engine.workspace_bytes(haystacks.len(), 9, &cpu).unwrap();
+        let bytes = engine.workspace(haystacks.len(), 9, &cpu).unwrap().fastest_bytes;
         let mut workspace = vec![0u8; bytes];
         let mut overflow = usize::MAX;
         let mut offsets = [0usize; 3];

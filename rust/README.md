@@ -702,7 +702,7 @@ assert_eq!(a, b); // identical nonce → identical bytes
 ## Edit Distances
 
 `LevenshteinEngine` prepares a batch of queries once — Myers' bit-parallel masks, the capability, and on a device the launch geometry — then scores as many batches of candidates against it as a caller has.
-Preparation is the expensive half, so a long-lived engine amortizes it across every later round, and the round's scratch grows to fit the widest batch it has seen and is never shrunk.
+Preparation is the expensive half, so a long-lived engine amortizes it across every later round, each round taking its scratch from the caller's `workspace`, sized by `distances_workspace`.
 
 ```rust
 fn new<Q: AsRef<[u8]>>(queries: &[Q], symbol: LevenshteinSymbol,
@@ -727,34 +727,34 @@ use stringzilla::{Capabilities, LevenshteinEngine, LevenshteinSymbol, MatrixSpan
 let cpu = Stream::default(Capabilities::enabled_cpu());
 let engine = LevenshteinEngine::new(&["kitten", "saturday"], LevenshteinSymbol::Bytes, &cpu).unwrap();
 // A workspace for rounds of up to 2 candidates of 13 bytes together, sized once and reused.
-let mut workspace = vec![0u8; engine.workspace_bytes(2, 13, &cpu).unwrap()];
+let mut workspace = vec![0u8; engine.distances_workspace(2, 13, &cpu).unwrap().fastest_bytes];
 
 let mut storage = [0usize; 4];
 let mut distances = MatrixSpan::from_slice(&mut storage, [2, 2]).unwrap();
 let candidates = StringsView::from_slices(&["sitting", "sunday"]);
-cpu.scope(|scope| engine.distances(scope, candidates, None, &mut distances, &mut workspace)).unwrap();
+cpu.scope(|scope| engine.distances(scope, candidates, None, None, None, &mut distances, &mut workspace)).unwrap();
 assert_eq!(storage, [3, 6, 6, 3]); // kitten vs sitting, saturday vs sunday
 
 // The same engine, a second round over an Arrow tape, no preparation repeated.
 let mut distances = MatrixSpan::from_slice(&mut storage, [2, 2]).unwrap();
 let arrow = StringsView::from_u32_tape(b"mittenkitten", &[0, 6, 12]).unwrap();
-cpu.scope(|scope| engine.distances(scope, arrow, None, &mut distances, &mut workspace)).unwrap();
+cpu.scope(|scope| engine.distances(scope, arrow, None, None, None, &mut distances, &mut workspace)).unwrap();
 assert_eq!(storage[..2], [1, 0]); // kitten vs mitten and kitten
 
 // Bounded at 1, into the left column of a `[2, 3]` block, a candidate two edits away reports exactly 2.
 let mut block = [0usize; 6];
 let mut distances = MatrixSpan::from_slice_strided(&mut block, [2, 1], [24, 8]).unwrap();
 let sitting = StringsView::from_slices(&["sitting"]);
-cpu.scope(|scope| engine.distances(scope, sitting, Some(1), &mut distances, &mut workspace)).unwrap();
+cpu.scope(|scope| engine.distances(scope, sitting, None, None, Some(1), &mut distances, &mut workspace)).unwrap();
 assert_eq!(block, [2, 0, 0, 2, 0, 0]); // kitten vs sitting is 3, past the bound
 
 // Runes rather than bytes, for text where a codepoint is the unit.
 let unicode = LevenshteinEngine::new(&["café"], LevenshteinSymbol::Runes, &cpu).unwrap();
-let mut runes_workspace = vec![0u8; unicode.workspace_bytes(1, 4, &cpu).unwrap()];
+let mut runes_workspace = vec![0u8; unicode.distances_workspace(1, 4, &cpu).unwrap().fastest_bytes];
 let mut one = [0usize; 1];
 let mut distances = MatrixSpan::from_slice(&mut one, [1, 1]).unwrap();
 let cafe = StringsView::from_slices(&["cafe"]);
-cpu.scope(|scope| unicode.distances(scope, cafe, None, &mut distances, &mut runes_workspace)).unwrap();
+cpu.scope(|scope| unicode.distances(scope, cafe, None, None, None, &mut distances, &mut runes_workspace)).unwrap();
 assert_eq!(one[0], 1);
 ```
 
@@ -788,24 +788,26 @@ An engine built from no queries only sketches, and sketches of different slot co
 use stringzilla::{Capabilities, MatrixSpan, NgramsEngine, Stream, StringsView, TensorSpan};
 
 let cpu = Stream::default(Capabilities::enabled_cpu());
-let mut engine = NgramsEngine::new(&["the quick brown fox"], &[4, 8], 0, &cpu).unwrap();
+let engine = NgramsEngine::new(&["the quick brown fox"], &[4, 8], 0, &cpu).unwrap();
 
 // 13 of the query's 16 distinct 4-grams and 9 of its 12 8-grams.
 let mut storage = [0.0f32; 2];
 let mut shares = TensorSpan::from_slice(&mut storage, [1, 1, 2]).unwrap();
 let candidates = StringsView::from_slices(&["the quick brown cat"]);
-cpu.scope(|scope| engine.overlaps(scope, candidates, None, &mut shares)).unwrap();
+let mut workspace = vec![0u8; engine.overlaps_workspace(1, 19, &cpu).unwrap().fastest_bytes];
+cpu.scope(|scope| engine.overlaps(scope, candidates, None, &mut shares, &mut workspace)).unwrap();
 assert_eq!(storage, [13.0 / 16.0, 9.0 / 12.0]);
 
 // A pair missing more than a tenth of the query's N-grams scores zero at every width.
 let mut shares = TensorSpan::from_slice(&mut storage, [1, 1, 2]).unwrap();
-cpu.scope(|scope| engine.overlaps(scope, candidates, Some(0.1), &mut shares)).unwrap();
+cpu.scope(|scope| engine.overlaps(scope, candidates, Some(0.1), &mut shares, &mut workspace)).unwrap();
 assert_eq!(storage, [0.0, 0.0]);
 
 let mut storage = [0u8; 2 * 256];
 let mut sketches = MatrixSpan::from_slice(&mut storage, [2, 256]).unwrap();
 let texts = StringsView::from_slices(&["hello world", "hello world"]);
-cpu.scope(|scope| engine.sketches(scope, texts, &mut sketches)).unwrap();
+let mut workspace = vec![0u8; engine.sketches_workspace(2, 22, 256, &cpu).unwrap().fastest_bytes];
+cpu.scope(|scope| engine.sketches(scope, texts, &mut sketches, &mut workspace)).unwrap();
 assert_eq!(storage[..256], storage[256..]);
 ```
 
@@ -819,7 +821,7 @@ fn new<N: AsRef<[u8]>>(needles: &[N], case_sensitivity: CaseSensitivity,
     overlap_policy: SubstringsOverlapPolicy, hot_states: usize, matches_budget: usize,
     haystacks_budget: usize, stream: &Stream) -> Result<SubstringsEngine, Status>;
 
-fn workspace_bytes(&self, haystacks_count: usize, haystacks_bytes: usize, stream: &Stream) -> Result<usize, Status>;
+fn workspace(&self, haystacks_count: usize, haystacks_bytes: usize, stream: &Stream) -> Result<Workspace, Status>;
 
 fn contains<'scope>(&'scope self, scope: &'scope Scope<'scope, '_>,
     haystacks: StringsView<'scope>, contained: &'scope mut [u8],
@@ -843,7 +845,7 @@ fn bm25_scores<'scope>(&'scope self, scope: &'scope Scope<'scope, '_>,
 `contains` writes one bit per haystack, eight to a byte and the lowest first, set when the haystack holds any needle, and `RegexEngine` and `SubdocumentsEngine` take the same verb.
 `hot_states` sizes the automaton's dense tier, or takes `SUBSTRINGS_HOT_STATES_AUTO` to fill a fixed byte budget instead, which holds more states the fewer byte classes the vocabulary spells.
 `matches_budget` bounds what one round may emit before any cover and `haystacks_budget` how many haystacks it may carry, and both are read by a device tier alone, so a host engine takes `SUBSTRINGS_MATCHES_BUDGET_AUTO` and zero and walks straight into the caller's output.
-No verb writes the engine, so it is `Send` and `Sync`, and every verb takes `&self` and a `workspace` of at least `workspace_bytes` for its haystacks, which one size serves for every verb.
+No verb writes the engine, so it is `Send` and `Sync`, and every verb takes `&self` and a `workspace` of at least the `smallest_bytes` of `workspace` for its haystacks, which one size serves for every verb.
 Threads and streams may walk one engine at once, each with a workspace of its own.
 
 `CaseSensitivity::Cased` matches bytes exactly and accepts arbitrary needles, while `CaseSensitivity::Uncased` folds both sides under full Unicode case folding and requires valid UTF-8.
@@ -880,7 +882,7 @@ let engine = SubstringsEngine::new(
 .unwrap();
 
 let documents = StringsView::from_slices(&["a catalog of cats", "nothing here"]);
-let mut workspace = vec![0u8; engine.workspace_bytes(documents.len(), 29, &cpu).unwrap()];
+let mut workspace = vec![0u8; engine.workspace(documents.len(), 29, &cpu).unwrap().fastest_bytes];
 let mut overflow = 0usize;
 let mut storage = [0usize; 2];
 let mut counts = VectorSpan::from_slice(&mut storage).unwrap();
@@ -925,7 +927,7 @@ let engine = SubstringsEngine::new(
 .unwrap();
 
 let documents = StringsView::from_slices(&["cat and dog", "nothing here"]);
-let mut workspace = vec![0u8; engine.workspace_bytes(documents.len(), 23, &cpu).unwrap()];
+let mut workspace = vec![0u8; engine.workspace(documents.len(), 23, &cpu).unwrap().fastest_bytes];
 let mut storage = [0.0f32; 2];
 let mut scores = VectorSpan::from_slice(&mut storage).unwrap();
 let parameters = Bm25Params::normalized(10.0);
@@ -1079,7 +1081,7 @@ The function is idempotent and cheap to call more than once on the same thread.
 
 ### Engines on a GPU
 
-Every engine constructor takes a `Stream`, whose capabilities it is built with, and a GPU stream builds it on that GPU, fixing the launch geometry once and sizing a round's device memory from `candidates_budget` for `NgramsEngine`, while `SubstringsEngine` sizes the caller's workspace from `matches_budget` and the haystacks of a round.
+Every engine constructor takes a `Stream`, whose capabilities it is built with, and a GPU stream builds it on that GPU, fixing the launch geometry once, while `SubstringsEngine` sizes the caller's workspace from `matches_budget` and the haystacks of a round.
 The capabilities name the vendor and the stream names the device: `Stream::default(capabilities)` is the default stream of the default device, while `Stream::new(capabilities, ordinal)` makes one on any device by its ordinal and frees it on drop.
 `Stream::from_raw` borrows a `cudaStream_t`, a `hipStream_t` or an `id<MTLCommandQueue>` the caller made, and is `unsafe` because no type system checks that the handle is live and belongs to the vendor.
 
@@ -1106,9 +1108,9 @@ storage.resize(2, 0usize);
 
 let engine = LevenshteinEngine::new(&["kitten"], LevenshteinSymbol::Bytes, &stream)?;
 let mut workspace = Vec::new_in(unified);
-workspace.resize(engine.workspace_bytes(2, 13, &stream)?, 0u8);
+workspace.resize(engine.distances_workspace(2, 13, &stream)?.fastest_bytes, 0u8);
 let mut distances = MatrixSpan::from_slice(&mut storage, [1, 2])?;
-stream.scope(|scope| engine.distances(scope, candidates.view(), None, &mut distances, &mut workspace))?;
+stream.scope(|scope| engine.distances(scope, candidates.view(), None, None, None, &mut distances, &mut workspace))?;
 assert_eq!(storage[..], [3, 0]);
 ```
 

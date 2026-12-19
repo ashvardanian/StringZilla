@@ -36,8 +36,14 @@ static sz_status_t ngrams_engine_init_dispatched_(sz_ngrams_engine_t *engine, sz
 
 /** The dispatched constructor and the verbs that run whatever capability it prepared for; the
  *  per-text kernels have no dispatch point. */
-static ngrams_backend_t const ngrams_dispatched {
-    "dispatched", ngrams_engine_init_dispatched_, sz_ngrams_overlaps, sz_ngrams_sketches, nullptr, nullptr};
+static ngrams_backend_t const ngrams_dispatched {"dispatched",
+                                                 ngrams_engine_init_dispatched_,
+                                                 sz_ngrams_overlaps_workspace,
+                                                 sz_ngrams_overlaps,
+                                                 sz_ngrams_sketches_workspace,
+                                                 sz_ngrams_sketches,
+                                                 nullptr,
+                                                 nullptr};
 
 /** One pair through the dispatched engine at one width, asserting the literal @p expected share. */
 static void check_ngrams_pair_(std::string const &query, std::string const &candidate, std::size_t width,
@@ -51,8 +57,9 @@ static void check_ngrams_pair_(std::string const &query, std::string const &cand
                                        &heap.allocator, nullptr),
                  sz_success_k);
     sz_f32_t share = -1.0f;
-    expect_equal(sz_ngrams_overlaps(&engine, &candidate_strings, 1.0f, &share, sizeof(share), sizeof(share), nullptr),
-                 sz_success_k);
+    expect_equal(
+        ngrams_overlapped_(ngrams_dispatched, &engine, &candidate_strings, 1.0f, &share, sizeof(share), sizeof(share)),
+        sz_success_k);
     sz_ngrams_engine_free(&engine, nullptr);
     expect_equal(heap.live_allocations, 0);
     expect_equal(share, expected);
@@ -81,8 +88,8 @@ void test_ngrams_unit() {
                       sz_success_k))
         return;
     sz_f32_t shares[4 * 7];
-    if (!expect_equal(sz_ngrams_overlaps(&engine, &candidate_strings, 1.0f, shares, 4 * 7 * sizeof(sz_f32_t),
-                                         7 * sizeof(sz_f32_t), nullptr),
+    if (!expect_equal(ngrams_overlapped_(ngrams_dispatched, &engine, &candidate_strings, 1.0f, shares,
+                                         4 * 7 * sizeof(sz_f32_t), 7 * sizeof(sz_f32_t)),
                       sz_success_k))
         return;
     sz_u32_t const the_counts[7] = {3, 2, 1, 0, 0, 0, 0};
@@ -104,8 +111,8 @@ void test_ngrams_unit() {
     sz_strings_view_t const candidate_tape = strings_tape_from_(candidates, payload, offsets);
     sz_f32_t padded[4 * 9];
     for (sz_f32_t &slot : padded) slot = -1.0f;
-    expect_equal(sz_ngrams_overlaps(&engine, &candidate_tape, 1.0f, padded, 4 * 9 * sizeof(sz_f32_t),
-                                    9 * sizeof(sz_f32_t), nullptr),
+    expect_equal(ngrams_overlapped_(ngrams_dispatched, &engine, &candidate_tape, 1.0f, padded, 4 * 9 * sizeof(sz_f32_t),
+                                    9 * sizeof(sz_f32_t)),
                  sz_success_k);
     for (std::size_t candidate = 0; candidate != candidates.size(); ++candidate) {
         for (std::size_t width_index = 0; width_index != widths.size(); ++width_index)
@@ -182,16 +189,18 @@ void test_ngrams_unit() {
         expect_equal(query.distinct, distinct);
     }
 
-    // An engine of no queries only sketches, and frees what both verbs grew.
+    // An engine of no queries only sketches, and sketches as one with queries does.
     sz_ngrams_engine_t sketching {};
     expect_equal(sz_ngrams_engine_init(&sketching, nullptr, probed_widths.data(), probed_widths.size(), 0,
                                        sz::default_capabilities(), &heap.allocator, nullptr),
                  sz_success_k);
     expect_equal(sketching.count, 0);
     std::vector<sz_u8_t> sketches(repeating.size() * 8);
-    expect_equal(sz_ngrams_sketches(&sketching, &repeating_strings, 8, sketches.data(), 8, nullptr), sz_success_k);
+    expect_equal(ngrams_sketched_(ngrams_dispatched, &sketching, &repeating_strings, 8, sketches.data(), 8),
+                 sz_success_k);
     std::vector<sz_u8_t> from_queries(repeating.size() * 8);
-    expect_equal(sz_ngrams_sketches(&engine, &repeating_strings, 8, from_queries.data(), 8, nullptr), sz_success_k);
+    expect_equal(ngrams_sketched_(ngrams_dispatched, &engine, &repeating_strings, 8, from_queries.data(), 8),
+                 sz_success_k);
     expect_true(sketches == from_queries);
     sz_ngrams_engine_free(&sketching, nullptr);
     sz_ngrams_engine_free(&engine, nullptr);
