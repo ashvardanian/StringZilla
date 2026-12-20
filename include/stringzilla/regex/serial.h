@@ -3983,27 +3983,34 @@ STRINGZILLA_INLINE sz_regex_walk_layout_t sz_regex_walk_layout_(sz_regex_engine_
     layout.stride = words ? words : 1;
     layout.priming = layout.windows > 1 && !words ? engine->reverse_states_count : 0;
     layout.window_words = (chained ? layout.window_bytes : length) / 64 + 2;
-    layout.words_count = 1 + (chained ? sz_regex_chains_serial_k : 1) * layout.window_words +
-                         (layout.windows + 1) * layout.stride + (2 * sz_regex_chains_serial_k + 3) * words;
+    sz_size_t const starts = 1 + (chained ? sz_regex_chains_serial_k : 1) * layout.window_words;
+    sz_size_t const edges = sz_size_saturating_mul(layout.windows + 1, layout.stride);
+    sz_size_t const sets = sz_size_saturating_mul(2 * sz_regex_chains_serial_k + 3, words);
+    layout.words_count = sz_size_saturating_add(starts, sz_size_saturating_add(edges, sets));
     layout.pike_states = !engine->forward_rows || slots_count || engine->lookarounds_count ? engine->nfa_states_count
                                                                                            : 0;
-    layout.pike_entered = layout.pike_states ? engine->nfa_links_count + 1 : 0;
-    layout.pike_slots = (layout.pike_states + layout.pike_entered + 2) * slots_count +
-                        2 * (layout.pike_states + layout.pike_entered);
+    layout.pike_entered = layout.pike_states ? sz_size_saturating_add(engine->nfa_links_count, 1) : 0;
+    sz_size_t const threads = sz_size_saturating_add(layout.pike_states, layout.pike_entered);
+    layout.pike_slots = sz_size_saturating_add(sz_size_saturating_mul(sz_size_saturating_add(threads, 2), slots_count),
+                                               sz_size_saturating_mul(threads, 2));
     layout.looks_count = engine->lookarounds_count ? length + 1 : 0;
-    layout.bytes = layout.words_count * sizeof(sz_u64_t) +
-                   (layout.windows + 1 + layout.pike_slots) * sizeof(sz_size_t) +
-                   sz_regex_checkpoints_k * sizeof(sz_regex_checkpoint_t) +
-                   (2 * layout.priming + 2 * layout.pike_states + layout.pike_entered + layout.looks_count) *
-                       sizeof(sz_u32_t) +
-                   layout.priming;
+    sz_size_t const slots = sz_size_saturating_add(layout.windows + 1, layout.pike_slots);
+    sz_size_t const indices = sz_size_saturating_add(
+        sz_size_saturating_mul(2, sz_size_saturating_add(layout.priming, layout.pike_states)),
+        sz_size_saturating_add(layout.pike_entered, layout.looks_count));
+    layout.bytes = sz_size_saturating_add(sz_size_saturating_mul(layout.words_count, sizeof(sz_u64_t)),
+                                          sz_size_saturating_mul(slots, sizeof(sz_size_t)));
+    layout.bytes = sz_size_saturating_add(layout.bytes, sz_regex_checkpoints_k * sizeof(sz_regex_checkpoint_t));
+    layout.bytes = sz_size_saturating_add(layout.bytes, sz_size_saturating_mul(indices, sizeof(sz_u32_t)));
+    layout.bytes = sz_size_saturating_add(layout.bytes, layout.priming);
     return layout;
 }
 
 /** Bytes of the workspace every CPU verb of @p engine takes for haystacks of @p longest bytes at
  *  most, whichever way their windows split and whichever groups a verb reads. */
 STRINGZILLA_INLINE sz_size_t sz_regex_workspace_bytes_(sz_regex_engine_t const *engine, sz_size_t longest) {
-    sz_size_t const slots_count = 2 * (sz_size_t)engine->groups_most + 2;
+    if (longest == STRINGZILLA_SIZE_MAX) return STRINGZILLA_SIZE_MAX;
+    sz_size_t const slots_count = sz_size_saturating_mul(sz_size_saturating_add(engine->groups_most, 1), 2);
     return sz_max_of_two(sz_regex_walk_layout_(engine, longest, sz_true_k, sz_true_k, slots_count).bytes,
                          sz_regex_walk_layout_(engine, longest, sz_false_k, sz_false_k, slots_count).bytes);
 }
@@ -4021,7 +4028,8 @@ STRINGZILLA_INLINE sz_status_t sz_regex_workspace_open_(sz_regex_engine_t const 
         if (haystack_index % sz_strings_block_views_k == 0) sz_strings_get_block_(haystacks, haystack_index, views);
         longest = sz_max_of_two(longest, views[haystack_index % sz_strings_block_views_k].length);
     }
-    if (workspace_bytes < sz_regex_workspace_bytes_(engine, longest)) return sz_unexpected_dimensions_k;
+    sz_size_t const required = sz_regex_workspace_bytes_(engine, longest);
+    if (required == STRINGZILLA_SIZE_MAX || workspace_bytes < required) return sz_unexpected_dimensions_k;
     memset(workspace, 0, sizeof(sz_u64_t) + sz_regex_checkpoints_k * sizeof(sz_regex_checkpoint_t));
     return sz_success_k;
 }
@@ -5883,6 +5891,7 @@ STRINGZILLA_API sz_status_t sz_regex_workspace_serial(sz_regex_engine_t const *e
     if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
     if (!engine->memory) return sz_missing_kernel_k;
     sz_size_t const bytes = sz_regex_workspace_bytes_(engine, haystacks_bytes);
+    if (bytes == STRINGZILLA_SIZE_MAX) return sz_unexpected_dimensions_k;
     sz_workspace_fill_device_(workspace, bytes, bytes, 0);
     return sz_success_k;
 }

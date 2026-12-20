@@ -106,6 +106,7 @@ STRINGZILLA_API void sz_ngrams_engine_free(sz_ngrams_engine_t *engine, sz_stream
  *  @param[in] stream Null on the CPU; on a GPU, the stream naming the device.
  *
  *  @par Statuses:
+ *  - @c sz_unexpected_dimensions_k The CPU workspace cannot be represented in bytes.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k On a device, an engine the device of @p stream cannot use.
  */

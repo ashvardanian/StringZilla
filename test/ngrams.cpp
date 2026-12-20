@@ -147,8 +147,9 @@ void test_ngrams_unit() {
     for (std::size_t width = 0; width != 70; ++width, power = power * 256 % sz_ngrams_modulus_k)
         expect_equal(sz_ngrams_power(width), power);
     sz_size_t const counted[] = {1, 0, 4, 9};
-    expect_equal(sz_ngrams_count(8, counted, 4), 8 + 5 + 0);
-    expect_equal(sz_ngrams_count(0, counted, 4), 0);
+    expect_equal(sz_ngrams_count(8, counted, std::size(counted)), 8 + 5 + 0);
+    expect_equal(sz_ngrams_count(0, counted, std::size(counted)), 0);
+    expect_equal(sz_ngrams_count(STRINGZILLA_SIZE_MAX, counted, std::size(counted)), STRINGZILLA_SIZE_MAX);
     expect_equal(sz_ngrams_sketch_word_distance(0x11223344u, 0x11223344u), 0);
     expect_equal(sz_ngrams_sketch_word_distance(0x80000001u, 0x00000000u), 2);
     expect_equal(sz_ngrams_sketch_word_distance(0xFF00FF00u, 0x00FF00FFu), 4);

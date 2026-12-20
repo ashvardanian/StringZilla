@@ -332,6 +332,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace_neon(sz_ngrams_engine_t
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_neon_k) return sz_device_code_mismatch_k;
     sz_size_t const bytes = sz_ngrams_overlaps_workspace_bytes_(engine, candidates_count, candidates_bytes);
+    if (bytes == STRINGZILLA_SIZE_MAX) return sz_unexpected_dimensions_k;
     sz_workspace_fill_device_(workspace, bytes, bytes, 0);
     return sz_success_k;
 }

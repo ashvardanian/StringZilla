@@ -2676,13 +2676,8 @@ STRINGZILLA_CONSTEXPR sz_size_t sz_levenshtein_query_words(sz_size_t length) {
 enum { sz_levenshtein_gpu_words_max_k = 256 };
 
 /** N-grams a text of @p length bytes holds, summed over @p widths_count @p widths; a width of zero
- *  or past the text holds none. */
-STRINGZILLA_CONSTEXPR sz_size_t sz_ngrams_count(sz_size_t length, sz_size_t const *widths, sz_size_t widths_count) {
-    sz_size_t ngrams = 0;
-    for (sz_size_t index = 0; index != widths_count; ++index)
-        if (widths[index] && widths[index] <= length) ngrams += length - widths[index] + 1;
-    return ngrams;
-}
+ *  or past the text holds none. A larger count saturates at @c STRINGZILLA_SIZE_MAX. */
+STRINGZILLA_CONSTEXPR sz_size_t sz_ngrams_count(sz_size_t length, sz_size_t const *widths, sz_size_t widths_count);
 
 /** One prepared query's table of distinct N-grams at every width, and what a candidate's share
  *  needs beside it: what @ref sz_ngrams_engine_query reads off an engine, or what a device walk
@@ -3961,9 +3956,9 @@ STRINGZILLA_INLINE sz_size_t sz_size_log2i_nonzero(sz_size_t x) {
 }
 
 /** Computes the ceiling of @p x divided by @p divisor - the number of chunks of that size needed to
- *  cover @p x. Assumes a non-zero @p divisor and no overflow on <tt>x + divisor</tt>. */
+ *  cover @p x. Assumes a non-zero @p divisor. */
 STRINGZILLA_CONSTEXPR sz_size_t sz_size_divide_round_up(sz_size_t x, sz_size_t divisor) {
-    return (x + divisor - 1) / divisor;
+    return x / divisor + (x % divisor != 0);
 }
 
 /** Adds @p a and @p b, saturating at @c STRINGZILLA_SIZE_MAX, so a chain of sizes that would wrap
@@ -4548,6 +4543,14 @@ STRINGZILLA_INLINE void sz_strings_span_free(sz_strings_span_t *span, sz_allocat
     }
     span->layout = sz_strings_u32_tape_k, span->count = 0, span->payload_bytes = 0;
     span->data.u32_tape.data = STRINGZILLA_NULL, span->data.u32_tape.offsets = STRINGZILLA_NULL;
+}
+
+STRINGZILLA_CONSTEXPR sz_size_t sz_ngrams_count(sz_size_t length, sz_size_t const *widths, sz_size_t widths_count) {
+    sz_size_t ngrams = 0;
+    for (sz_size_t index = 0; index != widths_count; ++index)
+        if (widths[index] && widths[index] <= length)
+            ngrams = sz_size_saturating_add(ngrams, length - widths[index] + 1);
+    return ngrams;
 }
 
 #pragma endregion

@@ -151,6 +151,7 @@ STRINGZILLA_API void sz_regex_engine_free(sz_regex_engine_t *engine, sz_stream_t
  *  @note Reads no text and never joins.
  *
  *  @par Statuses:
+ *  - @c sz_unexpected_dimensions_k The CPU workspace or the device slot count overflows.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k A stream on the CPU, or on a device one or an engine the device

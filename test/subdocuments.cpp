@@ -168,6 +168,25 @@ void test_subdocuments_safety() {
         sz_invalid_syntax_k);
     expect_equal(malformed_index, 2);
 
+    sz_subdocuments_engine_t filter {};
+    if (expect_equal(subdocuments_compile_(subdocuments_dispatched, &filter, {"$[?search(@, 'a(?=b)')]"},
+                                           sz_subdocuments_json_k, &malformed_index, nullptr),
+                     sz_success_k)) {
+        sz_workspace_t needed {};
+        expect_equal(sz_subdocuments_workspace(&filter, 1, STRINGZILLA_SIZE_MAX / sizeof(sz_u64_t), &needed, nullptr),
+                     sz_unexpected_dimensions_k);
+        sz_string_view_t const oversized {"", STRINGZILLA_SIZE_MAX};
+        sz_strings_view_t documents {};
+        sz_strings_from_string_views(&oversized, 1, &documents);
+        alignas(sz_default_alignment_k) sz_byte_t scratch[sz_default_alignment_k] {};
+        sz_size_t count = 7, overflow = 9;
+        expect_equal(sz_subdocuments_counts(&filter, &documents, &count, sizeof(count), &malformed_index, &overflow,
+                                            scratch, STRINGZILLA_SIZE_MAX, nullptr),
+                     sz_unexpected_dimensions_k);
+        expect_true(count == 7 && overflow == 9);
+        sz_subdocuments_engine_free(&filter, nullptr);
+    }
+
     // An arena past 4 GiB never comes back short: a 32-bit build refuses it before allocating, and
     // a 64-bit one asks the allocator for all of it, here one that refuses everything.
     std::string deep_path = "$";

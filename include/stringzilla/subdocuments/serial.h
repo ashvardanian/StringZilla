@@ -3061,12 +3061,15 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_walk_markup_(sz_subdocuments_engi
  *  workspace for that string, when <tt>match()</tt> or <tt>search()</tt> may copy one there. */
 STRINGZILLA_INLINE sz_size_t sz_subdocuments_buffer_bytes_(sz_subdocuments_engine_t const *engine, sz_size_t key_bytes,
                                                            sz_size_t length) {
-    sz_size_t const tagged_bytes = sz_size_divide_round_up(length + 24, sizeof(sz_u64_t)) * sizeof(sz_u64_t);
     if (!engine->patterns_count) return key_bytes;
+    sz_size_t const tagged_words = sz_size_divide_round_up(sz_size_saturating_add(length, 24), sizeof(sz_u64_t));
+    sz_size_t const tagged_bytes = sz_size_saturating_mul(tagged_words, sizeof(sz_u64_t));
     sz_size_t const regex_bytes = sz_regex_workspace_bytes_(&engine->regex, tagged_bytes);
-    return sz_max_of_two(key_bytes,
-                         sz_size_divide_round_up(tagged_bytes, sz_default_alignment_k) * sz_default_alignment_k +
-                             sz_size_divide_round_up(regex_bytes, sizeof(sz_u64_t)) * sizeof(sz_u64_t));
+    sz_size_t const aligned = sz_size_saturating_mul(sz_size_divide_round_up(tagged_bytes, sz_default_alignment_k),
+                                                     sz_default_alignment_k);
+    sz_size_t const rounded = sz_size_saturating_mul(sz_size_divide_round_up(regex_bytes, sizeof(sz_u64_t)),
+                                                     sizeof(sz_u64_t));
+    return sz_max_of_two(key_bytes, sz_size_saturating_add(aligned, rounded));
 }
 
 /** Words of one frame of @p engine 's walks: the header, the live set, then the names a JSON
@@ -3098,20 +3101,20 @@ STRINGZILLA_INLINE sz_size_t sz_subdocuments_spare_frames_(sz_subdocuments_engin
  *  buffer, then the spare frames and a frame per byte, as every slot opens at a byte of its own. */
 STRINGZILLA_INLINE sz_size_t sz_subdocuments_workspace_bytes_(sz_subdocuments_engine_t const *engine,
                                                               sz_size_t length) {
-    sz_size_t const frames = length + sz_subdocuments_spare_frames_(engine);
-    return sz_subdocuments_buffer_bytes_(engine, sz_subdocuments_key_bytes_(engine), length) +
-           frames * sz_subdocuments_frame_words_(engine) * sizeof(sz_u64_t);
+    sz_size_t const frames = sz_size_saturating_add(length, sz_subdocuments_spare_frames_(engine));
+    sz_size_t const frame_bytes = sz_size_saturating_mul(sz_subdocuments_frame_words_(engine), sizeof(sz_u64_t));
+    sz_size_t const buffer = sz_subdocuments_buffer_bytes_(engine, sz_subdocuments_key_bytes_(engine), length);
+    return sz_size_saturating_add(buffer, sz_size_saturating_mul(frames, frame_bytes));
 }
 
 /** The least workspace a CPU walk of a document of @p length bytes takes: its key buffer, then a
  *  frame per step of the longest path past the spare frames, which walks whole every document a
  *  path without descendant steps, filters, negative indices or backward slices reads, as only a
  *  step a live set advances into opens a container's slot, while those keep pending elements. */
-STRINGZILLA_INLINE sz_size_t sz_subdocuments_smallest_bytes_(sz_subdocuments_engine_t const *engine, sz_size_t length) {
-    sz_size_t const frames = sz_min_of_two(sz_subdocuments_longest_path_(engine), length) +
-                             sz_subdocuments_spare_frames_(engine);
-    return sz_subdocuments_buffer_bytes_(engine, sz_subdocuments_key_bytes_(engine), length) +
-           frames * sz_subdocuments_frame_words_(engine) * sizeof(sz_u64_t);
+STRINGZILLA_INLINE sz_size_t sz_subdocuments_smallest_bytes_(sz_subdocuments_engine_t const *engine, sz_size_t length,
+                                                             sz_size_t fastest) {
+    sz_size_t const skipped = length - sz_min_of_two(sz_subdocuments_longest_path_(engine), length);
+    return fastest - skipped * sz_subdocuments_frame_words_(engine) * sizeof(sz_u64_t);
 }
 
 /** Refuses null output words and a @p workspace null, misaligned or below the smallest for the
@@ -3128,7 +3131,9 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_workspace_open_(sz_subdocuments_e
         if (document_index % sz_strings_block_views_k == 0) sz_strings_get_block_(documents, document_index, views);
         longest = sz_max_of_two(longest, views[document_index % sz_strings_block_views_k].length);
     }
-    if (workspace_bytes < sz_subdocuments_smallest_bytes_(engine, longest)) return sz_unexpected_dimensions_k;
+    sz_size_t const fastest = sz_subdocuments_workspace_bytes_(engine, longest);
+    if (fastest == STRINGZILLA_SIZE_MAX || workspace_bytes < sz_subdocuments_smallest_bytes_(engine, longest, fastest))
+        return sz_unexpected_dimensions_k;
     *overflow = 0, *malformed_index = documents->count;
     return sz_success_k;
 }
@@ -3272,8 +3277,9 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_workspace_with_(sz_subdocuments_e
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != capability) return sz_device_code_mismatch_k;
     if (!engine->steps_count) return sz_missing_kernel_k;
-    sz_workspace_fill_device_(workspace, sz_subdocuments_workspace_bytes_(engine, documents_bytes),
-                              sz_subdocuments_smallest_bytes_(engine, documents_bytes), 0);
+    sz_size_t const fastest = sz_subdocuments_workspace_bytes_(engine, documents_bytes);
+    if (fastest == STRINGZILLA_SIZE_MAX) return sz_unexpected_dimensions_k;
+    sz_workspace_fill_device_(workspace, fastest, sz_subdocuments_smallest_bytes_(engine, documents_bytes, fastest), 0);
     return sz_success_k;
 }
 

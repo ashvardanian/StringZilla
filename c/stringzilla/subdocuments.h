@@ -133,6 +133,7 @@ STRINGZILLA_API void sz_subdocuments_engine_free(sz_subdocuments_engine_t *engin
  *  @note Reads no document and never joins.
  *
  *  @par Statuses:
+ *  - @c sz_unexpected_dimensions_k The CPU workspace cannot be represented in bytes.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k A stream on the CPU, or on a device an engine the device of

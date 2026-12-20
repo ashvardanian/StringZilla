@@ -418,16 +418,20 @@ STRINGZILLA_INLINE void sz_ngrams_engine_fill_row_(sz_ngrams_engine_t *engine, s
 
 /** Bytes one round's @p chains interleaved chains need over its longest candidate, its window
  *  residues at every width of @p engine, width after width, the hit words of its widest query, and
- *  the @p order_entries entries its hashing order is built in. */
+ *  the ordering storage for @p candidates_count candidates. */
 STRINGZILLA_INLINE sz_size_t sz_ngrams_engine_round_bytes_(sz_ngrams_engine_t const *engine,
                                                            sz_size_t longest_candidate, sz_size_t chains,
-                                                           sz_size_t order_entries) {
-    sz_size_t const residues_bytes = (longest_candidate + 1) * chains * sizeof(sz_f64_t) +
-                                     (sz_ngrams_count(longest_candidate, engine->widths, engine->widths_count) + 1) *
-                                         sizeof(sz_u32_t);
+                                                           sz_size_t candidates_count) {
+    sz_size_t const order_bytes = sz_size_saturating_mul(candidates_count, 3 * sizeof(sz_size_t));
+    sz_size_t const prefix_bytes = sz_size_saturating_mul(
+        sz_size_saturating_mul(sz_size_saturating_add(longest_candidate, 1), chains), sizeof(sz_f64_t));
+    sz_size_t const residues = sz_ngrams_count(longest_candidate, engine->widths, engine->widths_count);
+    sz_size_t const residues_bytes = sz_size_saturating_mul(sz_size_saturating_add(residues, 1), sizeof(sz_u32_t));
+    sz_size_t const words = sz_size_divide_round_up(sz_size_saturating_add(prefix_bytes, residues_bytes),
+                                                    sizeof(sz_u64_t));
     sz_size_t const hit_words = sz_size_divide_round_up(sz_ngrams_engine_widest_ngrams_(engine), 64);
-    return sz_size_divide_round_up(residues_bytes, sizeof(sz_u64_t)) * sizeof(sz_u64_t) + hit_words * sizeof(sz_u64_t) +
-           order_entries * sizeof(sz_size_t);
+    return sz_size_saturating_add(sz_size_saturating_mul(sz_size_saturating_add(words, hit_words), sizeof(sz_u64_t)),
+                                  order_bytes);
 }
 
 /** Turns both byte strides into entries, refusing one under the axis it spans, so no row can be
@@ -440,6 +444,8 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_engine_strides_(sz_ngrams_engine_t cons
     sz_status_t const candidate = sz_stride_entries_(candidate_stride, sizeof(sz_f32_t), engine->widths_count,
                                                      candidate_stride_entries);
     if (candidate != sz_success_k) return candidate;
+    if (candidate_stride && candidates_count > STRINGZILLA_SIZE_MAX / candidate_stride)
+        return sz_unexpected_dimensions_k;
     return sz_stride_entries_(query_stride, sizeof(sz_f32_t), candidates_count * *candidate_stride_entries,
                               query_stride_entries);
 }
@@ -560,8 +566,7 @@ STRINGZILLA_INLINE void sz_ngrams_round_score_(sz_ngrams_engine_t const *engine,
 STRINGZILLA_INLINE sz_size_t sz_ngrams_overlaps_workspace_bytes_(sz_ngrams_engine_t const *engine,
                                                                  sz_size_t candidates_count,
                                                                  sz_size_t candidates_bytes) {
-    return sz_ngrams_engine_round_bytes_(engine, candidates_bytes, sz_ngrams_interleaved_chains_k,
-                                         3 * candidates_count);
+    return sz_ngrams_engine_round_bytes_(engine, candidates_bytes, sz_ngrams_interleaved_chains_k, candidates_count);
 }
 
 /**
@@ -585,11 +590,15 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_overlaps_round_(sz_ngrams_engine_t cons
     sz_status_t const dimensions = sz_ngrams_engine_strides_(engine, candidates->count, query_stride, candidate_stride,
                                                              &query_stride_entries, &candidate_stride_entries);
     if (dimensions != sz_success_k) return dimensions;
+    if (engine->count > 1 && candidates->count &&
+        query_stride > (STRINGZILLA_SIZE_MAX - (candidates->count - 1) * candidate_stride -
+                        engine->widths_count * sizeof(sz_f32_t)) /
+                           (engine->count - 1))
+        return sz_unexpected_dimensions_k;
     round->count = 0;
     *longest_candidate = sz_ngrams_longest_(candidates);
-    if (!workspace ||
-        workspace_bytes < sz_ngrams_engine_round_bytes_(engine, *longest_candidate, chains, 3 * candidates->count))
-        return sz_unexpected_dimensions_k;
+    sz_size_t const required = sz_ngrams_engine_round_bytes_(engine, *longest_candidate, chains, candidates->count);
+    if (!workspace || required == STRINGZILLA_SIZE_MAX || workspace_bytes < required) return sz_unexpected_dimensions_k;
     if ((sz_size_t)workspace % sz_default_alignment_k) return sz_misaligned_k;
     if (!candidates->count || !engine->count) return sz_success_k;
     sz_size_t const round_bytes = sz_ngrams_engine_round_bytes_(engine, *longest_candidate, chains, 0);
@@ -867,6 +876,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace_serial(sz_ngrams_engine
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
     sz_size_t const bytes = sz_ngrams_overlaps_workspace_bytes_(engine, candidates_count, candidates_bytes);
+    if (bytes == STRINGZILLA_SIZE_MAX) return sz_unexpected_dimensions_k;
     sz_workspace_fill_device_(workspace, bytes, bytes, 0);
     return sz_success_k;
 }

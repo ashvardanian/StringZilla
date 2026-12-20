@@ -4497,10 +4497,21 @@ inline void check_ngrams_safety_(ngrams_backend_t const &backend) {
         sz_success_k)
         fail_backend_(backend.name, "the engine refused a well-formed batch of queries");
 
+    sz_workspace_t needed {};
+    expect_equal(backend.overlaps_workspace(&engine, STRINGZILLA_SIZE_MAX / 3 + 1, 0, &needed, nullptr),
+                 sz_unexpected_dimensions_k);
+    expect_equal(backend.overlaps_workspace(&engine, 1, STRINGZILLA_SIZE_MAX, &needed, nullptr),
+                 sz_unexpected_dimensions_k);
+
     sz_f32_t const unwritten = std::numeric_limits<sz_f32_t>::quiet_NaN();
     sz_size_t const candidate_stride = widths.size() * sizeof(sz_f32_t);
     sz_size_t const query_stride = words.size() * candidate_stride;
     sz_f32_t refused[4] = {unwritten, unwritten, unwritten, unwritten};
+    std::vector<std::string> const repeated(2 * sizeof(sz_f32_t), "kitten");
+    sz_strings_view_t const repeated_strings = strings_from_(repeated);
+    expect_equal(ngrams_overlapped_(backend, &engine, &repeated_strings, 1.0f, refused, query_stride,
+                                    STRINGZILLA_SIZE_MAX / 2 + 1),
+                 sz_unexpected_dimensions_k);
     if (ngrams_overlapped_(backend, &engine, &words_strings, 1.0f, refused, query_stride,
                            candidate_stride - sizeof(sz_f32_t)) != sz_unexpected_dimensions_k)
         fail_backend_(backend.name, "the engine accepted a candidate stride under its widths");

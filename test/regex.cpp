@@ -203,6 +203,18 @@ void test_regex_safety() {
         expect_equal(heap.live_allocations, 0);
     }
 
+    sz_regex_engine_t lookaround {};
+    if (expect_equal(regex_compile_(regex_dispatched.init, {}, {"a(?=b)"}, sz_cased_k, nullptr, &lookaround),
+                     sz_success_k)) {
+        sz_workspace_t needed {};
+        sz_size_t const lookaround_limit = STRINGZILLA_SIZE_MAX / sizeof(sz_u32_t) - 1;
+        expect_equal(sz_regex_workspace(&lookaround, 1, lookaround_limit, &needed, nullptr),
+                     sz_unexpected_dimensions_k);
+        expect_equal(sz_regex_workspace(&lookaround, 1, STRINGZILLA_SIZE_MAX, &needed, nullptr),
+                     sz_unexpected_dimensions_k);
+        sz_regex_engine_free(&lookaround, nullptr);
+    }
+
     // A refused allocation is `sz_bad_alloc_k`, from the build.
     {
         sz_allocator_t refusing = refusing_c_allocator();
