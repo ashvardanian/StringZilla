@@ -515,7 +515,7 @@ STRINGZILLA_API void sz_levenshtein_engine_free(sz_levenshtein_engine_t *engine,
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace(sz_levenshtein_engine_t const *engine,
                                                                sz_size_t candidates_count, sz_size_t candidates_bytes,
                                                                sz_workspace_t *workspace, sz_stream_t stream) {
-    sz_unused_(engine), sz_unused_(candidates_count), sz_unused_(candidates_bytes), sz_unused_(workspace_bytes),
+    sz_unused_(engine), sz_unused_(candidates_count), sz_unused_(candidates_bytes), sz_unused_(workspace),
         sz_unused_(stream);
     return sz_missing_library_k;
 }

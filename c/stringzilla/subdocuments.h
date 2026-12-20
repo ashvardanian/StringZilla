@@ -831,7 +831,7 @@ STRINGZILLA_API void sz_subdocuments_engine_free(sz_subdocuments_engine_t *engin
 STRINGZILLA_API sz_status_t sz_subdocuments_workspace(sz_subdocuments_engine_t const *engine, sz_size_t documents_count,
                                                       sz_size_t documents_bytes, sz_workspace_t *workspace,
                                                       sz_stream_t stream) {
-    sz_unused_(engine), sz_unused_(documents_count), sz_unused_(documents_bytes), sz_unused_(workspace_bytes),
+    sz_unused_(engine), sz_unused_(documents_count), sz_unused_(documents_bytes), sz_unused_(workspace),
         sz_unused_(stream);
     return sz_missing_library_k;
 }

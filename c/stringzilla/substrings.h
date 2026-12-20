@@ -1046,7 +1046,7 @@ STRINGZILLA_API void sz_substrings_engine_free(sz_substrings_engine_t *engine, s
 STRINGZILLA_API sz_status_t sz_substrings_workspace(sz_substrings_engine_t const *engine, sz_size_t haystacks_count,
                                                     sz_size_t haystacks_bytes, sz_workspace_t *workspace,
                                                     sz_stream_t stream) {
-    sz_unused_(engine), sz_unused_(haystacks_count), sz_unused_(haystacks_bytes), sz_unused_(workspace_bytes),
+    sz_unused_(engine), sz_unused_(haystacks_count), sz_unused_(haystacks_bytes), sz_unused_(workspace),
         sz_unused_(stream);
     return sz_missing_library_k;
 }

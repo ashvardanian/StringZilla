@@ -698,7 +698,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_sketches(sz_ngrams_engine_t const *engine,
 STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace(sz_ngrams_engine_t const *engine, sz_size_t candidates_count,
                                                          sz_size_t candidates_bytes, sz_workspace_t *workspace,
                                                          sz_stream_t stream) {
-    sz_unused_(engine), sz_unused_(candidates_count), sz_unused_(candidates_bytes), sz_unused_(workspace_bytes),
+    sz_unused_(engine), sz_unused_(candidates_count), sz_unused_(candidates_bytes), sz_unused_(workspace),
         sz_unused_(stream);
     return sz_missing_library_k;
 }
@@ -706,8 +706,8 @@ STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace(sz_ngrams_engine_t cons
 STRINGZILLA_API sz_status_t sz_ngrams_sketches_workspace(sz_ngrams_engine_t const *engine, sz_size_t texts_count,
                                                          sz_size_t texts_bytes, sz_size_t slots,
                                                          sz_workspace_t *workspace, sz_stream_t stream) {
-    sz_unused_(engine), sz_unused_(texts_count), sz_unused_(texts_bytes), sz_unused_(slots),
-        sz_unused_(workspace_bytes), sz_unused_(stream);
+    sz_unused_(engine), sz_unused_(texts_count), sz_unused_(texts_bytes), sz_unused_(slots), sz_unused_(workspace),
+        sz_unused_(stream);
     return sz_missing_library_k;
 }
 
