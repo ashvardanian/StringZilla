@@ -131,7 +131,7 @@ public final class StringZilla {
     private static final int STATUS_MISSING_GPU = -16;
 
     /** {@code sz_missing_kernel_k}, which {@link MissingKernelException} reports. */
-    private static final int STATUS_MISSING_KERNEL = -20;
+    private static final int STATUS_MISSING_KERNEL = -19;
 
     private static final MethodHandle STRINGZILLA_VERSION_MAJOR =
             down("sz_version_major", FunctionDescriptor.of(JAVA_INT));
@@ -749,13 +749,20 @@ public final class StringZilla {
             MemorySegment.copy(source, 0, bytes, JAVA_BYTE, 0, source.length);
             MemorySegment offsets = arena.allocate(JAVA_INT, 2);
             offsets.setAtIndex(JAVA_INT, 1, source.length);
+            // A 40-byte sz_strings_span_t: the layout, the count and the payload size, then the bytes and offsets.
+            MemorySegment tape = arena.allocate(40, 8);
+            tape.set(JAVA_INT, 0, STRINGS_U32_TAPE);
+            tape.set(JAVA_LONG, 8, 1L);
+            tape.set(JAVA_LONG, 16, (long) source.length);
+            tape.set(ADDRESS, 24, bytes);
+            tape.set(ADDRESS, 32, offsets);
             check("sz_strings_lookup_best", (int) STRINGZILLA_STRINGS_LOOKUP.invokeExact(
                     stringsView(arena, STRINGS_U32_TAPE, 1, bytes, offsets),
                     MemorySegment.NULL,
                     1L,
                     MemorySegment.ofArray(lut),
                     MemorySegment.NULL,
-                    stringsView(arena, STRINGS_U32_TAPE, 1, bytes, offsets),
+                    tape,
                     CPUS,
                     MemorySegment.NULL));
             MemorySegment.copy(bytes, JAVA_BYTE, 0, destination, 0, source.length);
@@ -1311,11 +1318,12 @@ public final class StringZilla {
                 case -16 -> "sz_missing_gpu_k";
                 case -17 -> "sz_device_code_mismatch_k";
                 case -18 -> "sz_device_memory_mismatch_k";
-                case -19 -> "sz_authentication_failed_k";
-                case -20 -> "sz_missing_kernel_k";
-                case -21 -> "sz_missing_library_k";
-                case -22 -> "sz_invalid_syntax_k";
+                case -19 -> "sz_missing_kernel_k";
+                case -20 -> "sz_misaligned_k";
+                case -22 -> "sz_missing_library_k";
                 case -23 -> "sz_unsupported_k";
+                case -24 -> "sz_authentication_failed_k";
+                case -25 -> "sz_invalid_syntax_k";
                 default -> "sz_status_unknown_k";
             };
         }
@@ -2066,8 +2074,8 @@ public final class StringZilla {
         }
     }
 
-    /** Writes a 32-byte {@code sz_strings_view_t}, or the {@code sz_strings_span_t} sharing its layout: the layout
-     *  at 0, the count at 8, then a tape's bytes and offsets, or an accessor's {@code get} and {@code handle}. */
+    /** Writes a 32-byte {@code sz_strings_view_t}: the layout at 0, the count at 8, then a tape's bytes and
+     *  offsets, or an accessor's {@code get} and {@code handle}. */
     private static MemorySegment stringsView(
             Arena arena, int layout, long count, MemorySegment first, MemorySegment second) {
         MemorySegment view = arena.allocate(32, 8);

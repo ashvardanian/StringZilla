@@ -93,7 +93,7 @@ STRINGZILLA_API sz_status_t sz_regex_workspace_haswell(sz_regex_engine_t const *
     if (engine->capability != sz_cap_haswell_k) return sz_device_code_mismatch_k;
     if (!engine->memory) return sz_missing_kernel_k;
     sz_size_t const bytes = sz_regex_workspace_bytes_(engine, haystacks_bytes);
-    workspace->fastest_bytes = bytes, workspace->smallest_bytes = bytes, workspace->bytes_per_slot = 0;
+    sz_workspace_fill_device_(workspace, bytes, bytes, 0);
     return sz_success_k;
 }
 

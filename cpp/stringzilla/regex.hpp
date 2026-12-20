@@ -49,7 +49,8 @@ class regex_engine_t {
      *  @param[out] malformed_index The first refused pattern, written on @c invalid_syntax_k.
      *  @param[in] matches_budget Candidate starts each device segment may mark, zero for default.
      *  @param[in] allocator Source of the engine's block, kept until it is destroyed, or null for
-     *      the unified allocator of @p capabilities.
+     *      the heap on the CPU, CUDA and ROCm, whose kernels read a copy queued into the stream's
+     *      device memory, and shared Metal storage on Metal.
      *  @param[in] capabilities Capabilities to pick from.
      *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
      */
@@ -107,8 +108,9 @@ class regex_engine_t {
      *  @param[out] counts The per-haystack counts.
      *  @param[in] counts_stride Bytes from one haystack's count to the next.
      *  @param[out] overflow Zero when the call ran whole; else the outputs are undefined.
-     *  @param[in] workspace At least the @c smallest_bytes of @ref workspace for these haystacks,
-     *      reachable by the engine's device, which no other call touches until this one is done.
+     *  @param[in] workspace At least the @c device.smallest_bytes of @ref workspace for these
+     *      haystacks, reachable by the engine's device, which no other call touches until this
+     *      one is done.
      *  @param[in] stream Null on the CPU, or the stream of the engine's device.
      *
      *  @par Statuses:

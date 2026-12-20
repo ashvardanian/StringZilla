@@ -38,6 +38,7 @@
 
 #include "stringzilla/types.h"        // `sz_size_t`
 #include "stringzilla/capabilities.h" // `sz_kernel_kind_t`, `sz_kernel_punned_t`
+#include "stringzilla/memory.h"       // `sz_engine_release_device_`
 
 #ifdef __cplusplus
 extern "C" {
@@ -55,10 +56,10 @@ extern "C" {
  *  @param[in] symbol Whether a distance counts bytes or UTF-8 runes.
  *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu or
  *      @c sz_capabilities_enabled_cuda report; its group picks the CPU or a GPU vendor.
- *  @param[in] allocator Source of the engine's block, or @c STRINGZILLA_NULL for
- *      @ref sz_allocator_init_unified_best of @p capabilities.
+ *  @param[in] allocator Where the host block comes from, or @c STRINGZILLA_NULL for the heap, or
+ *      Metal shared memory; on CUDA and ROCm kernels read a device copy queued by the init.
  *  @param[in] stream Null on the CPU. On a GPU, the stream to queue on, also naming the device:
- *      a @c cudaStream_t, a @c hipStream_t, or an @c id<MTLCommandQueue>; null for the default.
+ *      a record of @c sz_stream_init_cuda, @c sz_stream_adopt_cuda or their twins, required.
  *
  *  @note May join @p stream.
  *
@@ -127,13 +128,12 @@ STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace(sz_levenshtein_en
  *      @c q * @p distances_stride bytes past @p distances, device-reachable on a device.
  *  @param[in] distances_stride Bytes from one query's row to the next, a multiple of
  *      @c sizeof(sz_size_t) and at least the candidates' bytes.
- *  @param[in] workspace Scratch of at least the @c smallest_bytes
- *      @ref sz_levenshtein_distances_workspace reports for these candidates, aligned to
- *      @c sizeof(sz_size_t), host memory on the CPU and device-reachable on a device, untouched by
- *      anything else until the round is done.
+ *  @param[in] workspace Scratch of at least @c device.smallest_bytes on @c sz_default_alignment_k,
+ *      sized by @ref sz_levenshtein_distances_workspace; host on the CPU and device-reachable on a
+ *      device, untouched until the round is done.
  *  @param[in] workspace_bytes Bytes of @p workspace.
  *  @param[in] stream Null on the CPU. On a GPU, the stream to queue on, which also names the device
- *      the round runs on; null for the default.
+ *      the round runs on, required: a null stream names the CPU.
  *
  *  @note Scoring scratch comes from @p workspace. Metal may allocate host memory for queue
  *      bookkeeping. It waits for earlier StringZilla work on @p stream before reading the final
@@ -142,8 +142,9 @@ STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace(sz_levenshtein_en
  *
  *  @par Statuses:
  *  - @c sz_unexpected_dimensions_k @p distances_stride is not a whole number of entries, or under
- *    the candidates' bytes, or @p workspace is null where bytes are needed, misaligned or short,
- *    all before any launch.
+ *    the candidates' bytes, or @p workspace is null where bytes are needed or short, all before
+ *    any launch.
+ *  - @c sz_misaligned_k @p workspace off @c sz_default_alignment_k where bytes are needed.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k On a device, an engine, an output, a workspace, an accessor, a
@@ -162,8 +163,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_distances(sz_levenshtein_engine_t con
  *  @param[in] queries The patterns every candidate is scored against, in any layout over
  *      host-readable texts, whose symbols and classes size the block.
  *  @param[in] symbol Whether a distance counts bytes or UTF-8 runes.
- *  @param[in] allocator Source of the engine's block, or @c STRINGZILLA_NULL for
- *      @c sz_allocator_init_unified_serial.
+ *  @param[in] allocator Source of the engine's block, or @c STRINGZILLA_NULL for the heap.
  *  @param[in] stream Null on the CPU.
  *
  *  @par Statuses:
@@ -509,6 +509,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init(sz_levenshtein_engine_t *
 }
 
 STRINGZILLA_API void sz_levenshtein_engine_free(sz_levenshtein_engine_t *engine, sz_stream_t stream) {
+    sz_engine_release_device_(engine->memory_device, engine->memory_bytes, engine->capability);
     sz_levenshtein_engine_free_(engine, stream);
 }
 

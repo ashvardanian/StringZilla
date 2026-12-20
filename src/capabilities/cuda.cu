@@ -58,6 +58,7 @@ STRINGZILLA_API sz_status_t sz_capabilities_compiled_cuda(sz_size_t ordinal, sz_
 #define STRINGZILLA_TARGET_HOPPER 0
 #undef STRINGZILLA_TARGET_BLACKWELL
 #define STRINGZILLA_TARGET_BLACKWELL 0
+#include "stringzilla/memory.h"            // `sz_memory_copy_cuda`
 #include "stringzilla/strings.h"           // `sz_strings_to_tape_cuda`
 #include "stringzilla/hash.h"              // `sz_sha256_multistate_update_cuda`
 #include "stringzilla/levenshtein.h"       // `sz_levenshtein_engine_init_cuda`
@@ -88,13 +89,22 @@ STRINGZILLA_API sz_status_t sz_capabilities_detected_cuda(sz_size_t ordinal, sz_
 }
 
 STRINGZILLA_API sz_status_t sz_stream_init_cuda(sz_size_t ordinal, sz_stream_t *stream) {
-    return sz_stream_init_cuda_(ordinal, stream);
+    sz_status_t const status = sz_stream_init_cuda_(ordinal, stream);
+    return status == sz_success_k ? sz_utf8_norm_tables_upload_cuda_(stream) : status;
 }
 
-STRINGZILLA_API sz_status_t sz_stream_free_cuda(sz_stream_t stream) { return sz_stream_free_cuda_(stream); }
+STRINGZILLA_API sz_status_t sz_stream_adopt_cuda(void *vendor_stream, sz_stream_t *stream) {
+    sz_status_t const status = sz_stream_adopt_cuda_(vendor_stream, stream);
+    return status == sz_success_k ? sz_utf8_norm_tables_upload_cuda_(stream) : status;
+}
+
+STRINGZILLA_API void sz_stream_free_cuda(sz_stream_t stream) { sz_stream_free_cuda_(stream); }
 
 STRINGZILLA_API sz_status_t sz_allocator_init_unified_cuda(sz_allocator_t *allocator) {
-    sz_allocator_init_unified_cuda_(allocator);
+    allocator->allocate = sz_allocate_unified_cuda_;
+    allocator->reallocate = sz_reallocate_unified_cuda_;
+    allocator->free = sz_free_device_cuda_;
+    allocator->handle = STRINGZILLA_NULL;
     return sz_success_k;
 }
 
@@ -116,6 +126,15 @@ STRINGZILLA_API sz_status_t sz_allocator_init_pinned_cuda(sz_allocator_t *alloca
 
 STRINGZILLA_API sz_status_t sz_stream_synchronize_cuda(sz_stream_t stream) {
     return sz_stream_synchronize_cuda_(stream);
+}
+
+STRINGZILLA_API sz_status_t sz_memory_copy_cuda(void *target, void const *source, sz_size_t bytes, sz_stream_t stream) {
+    int caller = 0;
+    sz_status_t status = sz_device_enter_cuda_(stream, &caller);
+    if (status != sz_success_k) return status;
+    if (bytes) status = sz_copy_cuda_(target, source, bytes, stream);
+    sz_device_leave_cuda_(caller);
+    return status;
 }
 
 /** The width of this unit's empty probe kernel, which the runtime loads but never launches. */

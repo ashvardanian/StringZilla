@@ -27,15 +27,6 @@ typedef struct sz_capability_kernels_t {
 /** The kernels of a group a dispatch point has none in: only the null slot 0. */
 static sz_kernel_punned_t const sz_no_kernels_[1] = {STRINGZILLA_NULL};
 
-/** The capability groups a binary may hold: its CPU's, and one per GPU vendor it was built for. */
-typedef enum sz_capability_group_t {
-    sz_capability_group_cpu_k,
-    sz_capability_group_cuda_k,
-    sz_capability_group_rocm_k,
-    sz_capability_group_metal_k,
-    sz_capability_groups_k,
-} sz_capability_group_t;
-
 /** The groups of a dispatch point this build leaves out: every one has only the null slot 0. */
 static sz_capability_kernels_t const sz_left_out_kernels_[sz_capability_groups_k] = {
     {0, sz_no_kernels_}, {0, sz_no_kernels_}, {0, sz_no_kernels_}, {0, sz_no_kernels_}};
@@ -49,12 +40,6 @@ STRINGZILLA_INLINE sz_status_t sz_kernel_miss_(sz_capability_kernels_t const gro
 STRINGZILLA_CONSTEXPR sz_u64_t sz_u64_smear_down_(sz_u64_t x) {
     x |= x >> 1, x |= x >> 2, x |= x >> 4, x |= x >> 8, x |= x >> 16, x |= x >> 32;
     return x;
-}
-
-/** The capability group @p capabilities describes: each GPU vendor's bits sit above the CPU's. */
-STRINGZILLA_CONSTEXPR sz_capability_group_t sz_capability_group_of_(sz_capability_t capabilities) {
-    return (sz_capability_group_t)((capabilities >= sz_cap_cuda_k) + (capabilities >= sz_cap_rocm_k) +
-                                   (capabilities >= sz_cap_metal_k));
 }
 
 /** What the CPU runs: serial until the library loads, then what it detects and this library
@@ -78,6 +63,15 @@ STRINGZILLA_INLINE sz_kernel_punned_t sz_kernel_pick_(sz_capability_t capabiliti
     sz_capability_t const clamp = group_index ? ~(sz_capability_t)0 : sz_capabilities_enabled_cpu_;
     sz_u64_t const at_or_below = sz_u64_smear_down_(capabilities & group->capabilities & clamp);
     return group->kernels[sz_u64_popcount(group->capabilities & at_or_below)];
+}
+
+/** Releases an engine's CUDA or ROCm device copy, if it has one, on the device that owns it, so a
+ *  stream of another device cannot leak it. */
+STRINGZILLA_INLINE void sz_engine_release_device_(void *memory_device, sz_size_t memory_bytes,
+                                                  sz_capability_t capability) {
+    sz_allocator_t device;
+    if (!memory_device || sz_allocator_init_device_best(&device, capability) != sz_success_k) return;
+    device.free(memory_device, memory_bytes, device.handle, STRINGZILLA_NULL);
 }
 
 #ifdef __cplusplus

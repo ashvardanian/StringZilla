@@ -194,7 +194,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_launch_cuda_(sz_subdocuments_engi
                                                             sz_subdocuments_round_simt_t const *round,
                                                             sz_subdocuments_entry_points_cuda_t const *entry_points,
                                                             sz_stream_t stream) {
-    sz_subdocuments_engine_t launched_engine = *engine;
+    sz_subdocuments_engine_t launched_engine = sz_subdocuments_engine_on_device_(engine);
     sz_strings_view_t launched_documents = *documents;
     sz_subdocuments_round_simt_t launched_round = *round;
     sz_bool_t const warps = (sz_bool_t)(engine->format == sz_subdocuments_json_k);
@@ -263,7 +263,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_large_walk_cuda_(sz_subdocuments_
                                                                 sz_subdocuments_large_simt_t const *large,
                                                                 sz_subdocuments_entry_points_cuda_t const *entry_points,
                                                                 sz_stream_t stream) {
-    sz_subdocuments_engine_t launched_engine = *engine;
+    sz_subdocuments_engine_t launched_engine = sz_subdocuments_engine_on_device_(engine);
     sz_strings_view_t launched_documents = *documents;
     sz_subdocuments_round_simt_t launched_round = *round;
     sz_subdocuments_large_simt_t launched_large = *large;
@@ -286,7 +286,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_large_cuda_(
     sz_size_t const blocks = plan->large_threads / sz_subdocuments_threads_per_block_simt_k;
     sz_size_t const iterations = sz_subdocuments_longest_path_(engine), chunks = plan->chunks;
     sz_size_t const containers = chunks * sz_subdocuments_chunk_bytes_simt_k / 2;
-    sz_subdocuments_engine_t launched_engine = *engine;
+    sz_subdocuments_engine_t launched_engine = sz_subdocuments_engine_on_device_(engine);
     sz_strings_view_t launched_documents = *documents;
     sz_subdocuments_round_simt_t launched_round = *round;
     void *with_documents[2], *with_round[2], *with_engine[2], *with_text[3], *alone[1];
@@ -486,25 +486,42 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_engine_init_scoped_cuda_(
     sz_subdocuments_engine_t *engine, sz_strings_view_t const *paths, sz_subdocuments_format_t format,
     sz_subdocuments_options_t options, sz_size_t *malformed_index,
     sz_subdocuments_entry_points_cuda_t const *entry_points, sz_allocator_t *allocator, sz_stream_t stream) {
-    sz_allocator_t unified;
+    sz_subdocuments_engine_t built;
+    sz_allocator_t host;
     sz_status_t status;
+    memset(&built, 0, sizeof(built));
     if (!sz_device_multiprocessors_cuda_()) return sz_missing_gpu_k;
-    if (allocator) unified = *allocator;
-    else sz_allocator_init_unified_cuda_(&unified);
-    status = sz_subdocuments_engine_compile_(engine, paths, format, options, malformed_index, entry_points->capability,
-                                             &unified, stream);
+    if (allocator) host = *allocator;
+    else if ((status = sz_allocator_init_heap(&host)) != sz_success_k) return status;
+    status = sz_subdocuments_engine_compile_(&built, paths, format, options, malformed_index, entry_points->capability,
+                                             &host, stream);
     if (status != sz_success_k) return status;
     // `match()` and `search()` walk the forward DFA, which a pattern set past
     // its state budget lacks.
-    if (!sz_memory_accessible_cuda_(engine->memory) || (engine->patterns_count && !engine->regex.forward_rows)) {
-        status = sz_memory_accessible_cuda_(engine->memory) ? sz_device_code_mismatch_k : sz_device_memory_mismatch_k;
-        sz_subdocuments_engine_free_(engine, stream);
-        return status;
+    if (built.patterns_count && !built.regex.forward_rows) {
+        sz_subdocuments_engine_free_(&built, stream);
+        return sz_device_code_mismatch_k;
     }
-    // Every call reads the engine on the host too, which would pull a managed engine's pages off
-    // the device for the next kernel to fault back; read-mostly pages keep a copy on each side.
-    sz_read_mostly_cuda_(engine->names_steps, engine->memory_bytes - sz_engine_page_bytes_k);
-    return sz_success_k;
+    if (built.patterns_count) {
+        sz_regex_engine_t *const regex = &built.regex;
+        sz_regex_body_t bodies[sz_regex_lookarounds_limit_k];
+        status = sz_engine_mirror_cuda_(regex->memory, regex->memory_bytes, &regex->memory_device, stream);
+        // The patterns compile on the host alone, so their device copy is released as this tier's.
+        if (status == sz_success_k) regex->capability = built.capability;
+        // The bodies hold pointers to their rows, so the device copy gets its own moved ones.
+        if (status == sz_success_k && regex->bodies) {
+            status = sz_copy_cuda_((void *)sz_regex_engine_on_device_(regex).bodies, bodies,
+                                   sz_regex_bodies_on_device_(regex, bodies), stream);
+            // The moved bodies live on this frame and a refusal frees the block the mirror reads.
+            sz_status_t const joined = sz_stream_synchronize_cuda_(stream);
+            if (status == sz_success_k) status = joined;
+        }
+    }
+    if (status == sz_success_k)
+        status = sz_engine_mirror_cuda_(built.memory, built.memory_bytes, &built.memory_device, stream);
+    if (status != sz_success_k) sz_subdocuments_engine_free_(&built, stream);
+    else *engine = built;
+    return status;
 }
 
 #pragma endregion Construction
@@ -518,31 +535,36 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_workspace_scoped_cuda_(sz_subdocu
                                                                       sz_size_t documents_bytes,
                                                                       sz_workspace_t *workspace) {
     if (!engine->steps_count) return sz_missing_kernel_k;
+    if (!sz_memory_accessible_cuda_(engine->memory_device, engine->memory_bytes)) return sz_device_memory_mismatch_k;
     sz_size_t const walkers = sz_subdocuments_walkers_cuda_(engine);
     sz_size_t const resident_threads = sz_subdocuments_resident_threads_cuda_();
-    workspace->fastest_bytes =
-        sz_subdocuments_plan_simt_(engine, documents_count, documents_bytes, walkers, resident_threads).bytes;
-    workspace->smallest_bytes = sz_subdocuments_plan_simt_(engine, documents_count, 0, walkers, resident_threads).bytes;
-    workspace->bytes_per_slot = 0;
+    sz_workspace_fill_device_(
+        workspace,
+        sz_subdocuments_plan_simt_(engine, documents_count, documents_bytes, walkers, resident_threads).bytes,
+        sz_subdocuments_plan_simt_(engine, documents_count, 0, walkers, resident_threads).bytes, 0);
     return sz_success_k;
 }
 
-/** Refuses an empty engine, null or unreachable verdict words, and a null, misaligned, short or
- *  unreachable workspace, before any launch, even for no documents, as every tier does. */
+/** Refuses an empty or unreachable engine, null or unreachable verdict words, and a null,
+ *  misaligned, short or unreachable workspace, before any launch, even for no documents, as
+ *  every tier does. */
 STRINGZILLA_INLINE sz_status_t sz_subdocuments_open_cuda_(sz_subdocuments_engine_t const *engine,
                                                           sz_strings_view_t const *documents,
                                                           sz_size_t *malformed_index, sz_size_t *overflow,
                                                           void *workspace, sz_size_t workspace_bytes) {
     if (!engine->steps_count) return sz_missing_kernel_k;
-    if (!malformed_index || !overflow || !workspace || (sz_size_t)workspace % sizeof(sz_size_t) ||
+    if (!malformed_index || !overflow || !workspace ||
         sz_subdocuments_plan_simt_(engine, documents->count, 0, sz_subdocuments_walkers_cuda_(engine),
                                    sz_subdocuments_resident_threads_cuda_())
                 .bytes > workspace_bytes)
         return sz_unexpected_dimensions_k;
-    if ((documents->count && !sz_strings_accessible_cuda_(documents)) || !sz_memory_accessible_cuda_(malformed_index) ||
-        !sz_memory_accessible_cuda_(overflow) || !sz_memory_accessible_cuda_(workspace) ||
-        !sz_memory_accessible_cuda_((sz_cptr_t)workspace + workspace_bytes - 1))
+    if (!sz_memory_accessible_cuda_(engine->memory_device, engine->memory_bytes) ||
+        (documents->count && !sz_strings_accessible_cuda_(documents)) ||
+        !sz_memory_accessible_cuda_(malformed_index, sizeof(sz_size_t)) ||
+        !sz_memory_accessible_cuda_(overflow, sizeof(sz_size_t)) ||
+        !sz_memory_accessible_cuda_(workspace, workspace_bytes))
         return sz_device_memory_mismatch_k;
+    if ((sz_size_t)workspace % sz_default_alignment_k) return sz_misaligned_k;
     return sz_success_k;
 }
 
@@ -560,7 +582,8 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_contains_scoped_cuda_(
     sz_status_t const status = sz_subdocuments_open_cuda_(engine, documents, malformed_index, overflow, workspace,
                                                           workspace_bytes);
     if (status != sz_success_k) return status;
-    if (documents->count && !sz_memory_accessible_cuda_(contained)) return sz_device_memory_mismatch_k;
+    if (documents->count && !sz_memory_accessible_cuda_(contained, sz_size_divide_round_up(documents->count, 8)))
+        return sz_device_memory_mismatch_k;
     if (!documents->count) return sz_subdocuments_empty_cuda_(malformed_index, overflow, stream);
     return sz_subdocuments_walks_cuda_(engine, documents, contained, STRINGZILLA_NULL, 0, STRINGZILLA_NULL, 0,
                                        STRINGZILLA_NULL, malformed_index, overflow, workspace, workspace_bytes,
@@ -576,8 +599,11 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_counts_scoped_cuda_(
     if (status != sz_success_k) return status;
     status = sz_subdocuments_open_cuda_(engine, documents, malformed_index, overflow, workspace, workspace_bytes);
     if (status != sz_success_k) return status;
-    if (documents->count && !sz_memory_accessible_cuda_(counts)) return sz_device_memory_mismatch_k;
     if (!documents->count) return sz_subdocuments_empty_cuda_(malformed_index, overflow, stream);
+    sz_size_t const counts_entries = sz_size_saturating_add(
+        sz_size_saturating_mul(documents->count - 1, counts_stride_entries), 1);
+    if (counts_entries > STRINGZILLA_SIZE_MAX / sizeof(sz_size_t)) return sz_unexpected_dimensions_k;
+    if (!sz_memory_accessible_cuda_(counts, counts_entries * sizeof(sz_size_t))) return sz_device_memory_mismatch_k;
     return sz_subdocuments_walks_cuda_(engine, documents, STRINGZILLA_NULL, counts, counts_stride_entries,
                                        STRINGZILLA_NULL, 0, STRINGZILLA_NULL, malformed_index, overflow, workspace,
                                        workspace_bytes, entry_points, stream);
@@ -591,7 +617,10 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_find_scoped_cuda_(
     sz_status_t status = sz_subdocuments_open_cuda_(engine, documents, malformed_index, overflow, workspace,
                                                     workspace_bytes);
     if (status != sz_success_k) return status;
-    if (!sz_memory_accessible_cuda_(matches_offsets) || (matches_capacity && !sz_memory_accessible_cuda_(matches)))
+    if (!sz_memory_accessible_cuda_(
+            matches_offsets, sz_size_saturating_mul(sz_size_saturating_add(documents->count, 1), sizeof(sz_size_t))) ||
+        (matches_capacity &&
+         !sz_memory_accessible_cuda_(matches, sz_size_saturating_mul(matches_capacity, sizeof(sz_match_t)))))
         return sz_device_memory_mismatch_k;
     if (!documents->count) {
         status = sz_fill_cuda_(matches_offsets, sizeof(sz_size_t), 0, stream);

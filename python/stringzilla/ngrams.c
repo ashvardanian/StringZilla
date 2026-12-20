@@ -151,7 +151,7 @@ static char const doc_NgramsEngine_overlaps_workspace[] =                       
     "\n"                                                                                      //
     "Example:\n"                                                                              //
     "  >>> engine = sz.NgramsEngine(sz.Strings(['abcdef']), [3])\n"                           //
-    "  >>> engine.overlaps_workspace(2, 9).fastest_bytes > 0\n"                               //
+    "  >>> engine.overlaps_workspace(2, 9).device.fastest_bytes > 0\n"                        //
     "  True";
 
 static PyObject *NgramsEngine_overlaps_workspace(NgramsEngine *self, PyObject *const *args,
@@ -197,7 +197,7 @@ static char const doc_NgramsEngine_sketches_workspace[] =                       
     "\n"                                                                                    //
     "Example:\n"                                                                            //
     "  >>> engine = sz.NgramsEngine(sz.Strings([]), [4])\n"                                 //
-    "  >>> engine.sketches_workspace(2, 22, 512).fastest_bytes >= 2048\n"                   //
+    "  >>> engine.sketches_workspace(2, 22, 512).device.fastest_bytes >= 2048\n"            //
     "  True";
 
 static PyObject *NgramsEngine_sketches_workspace(NgramsEngine *self, PyObject *const *args,
@@ -234,31 +234,31 @@ static PyObject *NgramsEngine_sketches_workspace(NgramsEngine *self, PyObject *c
     return sz_py_workspace_from_record(&needed);
 }
 
-static char const doc_NgramsEngine_overlaps[] =                                                      //
-    "overlaps(candidates, out, *, radius=None, stream=None, workspace=None) -> None\n"               //
-    "\n"                                                                                             //
-    "Score every prepared query against every candidate: the share of the query's distinct\n"        //
-    "N-grams that the candidate holds, per width, in [0, 1].\n"                                      //
-    "\n"                                                                                             //
-    "The score is asymmetric, so a candidate holding the whole query scores 1.0 however much\n"      //
-    "more it holds. The share of query q, candidate c and width w lands at out[q, c, w].\n"          //
-    "\n"                                                                                             //
-    "Args:\n"                                                                                        //
-    "  candidates (Strings): Texts scored against the prepared queries.\n"                           //
-    "  out (buffer): Writable 3-D buffer of 32-bit floats, at least\n"                               //
-    "    (len(queries), len(candidates), len(widths)), contiguous along its width axis.\n"           //
-    "  radius (float, optional): The furthest distance a pair may lie at and still score exactly,\n" //
-    "    a distance being the misses over the query's distinct N-grams, summed over every width.\n"  //
-    "    A pair past it scores 0.0 at every width, and None or 1.0 keep every score exact.\n"        //
-    "  stream (int, optional): A stream of the engine's device as an integer, or None for the\n"     //
-    "    default. A device engine joins it before returning; a host engine raises BufferError.\n"    //
-    "  workspace (buffer, optional): At least `overlaps_workspace(...).smallest_bytes` for these\n"  //
-    "    candidates, which the call writes; without it a CPU call takes one of its own.\n"           //
-    "Example:\n"                                                                                     //
-    "  >>> engine = sz.NgramsEngine(sz.Strings(['abcdef']), [3])\n"                                  //
-    "  >>> out = memoryview(bytearray(4)).cast('f', (1, 1, 1))\n"                                    //
-    "  >>> engine.overlaps(sz.Strings(['abcdef']), out)\n"                                           //
-    "  >>> out[0, 0, 0]\n"                                                                           //
+static char const doc_NgramsEngine_overlaps[] =                                                            //
+    "overlaps(candidates, out, *, radius=None, stream=None, workspace=None) -> None\n"                     //
+    "\n"                                                                                                   //
+    "Score every prepared query against every candidate: the share of the query's distinct\n"              //
+    "N-grams that the candidate holds, per width, in [0, 1].\n"                                            //
+    "\n"                                                                                                   //
+    "The score is asymmetric, so a candidate holding the whole query scores 1.0 however much\n"            //
+    "more it holds. The share of query q, candidate c and width w lands at out[q, c, w].\n"                //
+    "\n"                                                                                                   //
+    "Args:\n"                                                                                              //
+    "  candidates (Strings): Texts scored against the prepared queries.\n"                                 //
+    "  out (buffer): Writable 3-D buffer of 32-bit floats, at least\n"                                     //
+    "    (len(queries), len(candidates), len(widths)), contiguous along its width axis.\n"                 //
+    "  radius (float, optional): The furthest distance a pair may lie at and still score exactly,\n"       //
+    "    a distance being the misses over the query's distinct N-grams, summed over every width.\n"        //
+    "    A pair past it scores 0.0 at every width, and None or 1.0 keep every score exact.\n"              //
+    "  stream (int, optional): A stream of the engine's device as an integer, or None on the\n"            //
+    "    CPU. A device engine only enqueues there; a host engine raises BufferError.\n"                    //
+    "  workspace (buffer, optional): At least `overlaps_workspace(...).device.smallest_bytes` for these\n" //
+    "    candidates, which the call writes; without it a CPU call takes one of its own.\n"                 //
+    "Example:\n"                                                                                           //
+    "  >>> engine = sz.NgramsEngine(sz.Strings(['abcdef']), [3])\n"                                        //
+    "  >>> out = memoryview(bytearray(4)).cast('f', (1, 1, 1))\n"                                          //
+    "  >>> engine.overlaps(sz.Strings(['abcdef']), out)\n"                                                 //
+    "  >>> out[0, 0, 0]\n"                                                                                 //
     "  1.0";
 
 static PyObject *NgramsEngine_overlaps(NgramsEngine *self, PyObject *const *args, Py_ssize_t positional_args_count,
@@ -325,25 +325,30 @@ static PyObject *NgramsEngine_overlaps(NgramsEngine *self, PyObject *const *args
         PyBuffer_Release(&out_view);
         return NULL;
     }
-    sz_workspace_t needed;
-    ;
+    sz_workspace_t needed = {0};
     // A host round strides its chains by the longest candidate, so their bytes size it; a device
     // round takes none, and summing a device tape's lengths here would pull its pages to the host.
     sz_size_t const candidates_bytes = capability <= sz_cap_cpus_k ? NgramsEngine_strings_bytes_(&candidates) : 0;
     sz_status_t status = sz_ngrams_overlaps_workspace(&self->engine, candidates.count, candidates_bytes, &needed,
                                                       stream);
+    if (status != sz_success_k) {
+        PyBuffer_Release(&out_view);
+        sz_py_raise_status(status, "overlaps()");
+        return NULL;
+    }
     sz_py_workspace_t scratch;
-    if (!sz_py_workspace_open(&scratch, workspace_object, sz_py_workspace_span(needed.smallest_bytes), capability)) {
+    if (!sz_py_workspace_open(&scratch, workspace_object, sz_py_workspace_span(needed.device.smallest_bytes),
+                              capability)) {
         PyBuffer_Release(&out_view);
         return NULL;
     }
 
     Py_BEGIN_ALLOW_THREADS;
-    if (status == sz_success_k) status = sz_py_workspace_begin(&scratch, needed.fastest_bytes, capability, stream);
+    if (status == sz_success_k)
+        status = sz_py_workspace_begin(&scratch, needed.device.fastest_bytes, capability, stream);
     if (status == sz_success_k)
         status = sz_ngrams_overlaps(&self->engine, &candidates, radius, (sz_f32_t *)out_view.buf, strides[0],
                                     strides[1], scratch.data, scratch.bytes, stream);
-    if (status == sz_success_k && (capability & sz_cap_gpus_k)) status = sz_stream_synchronize_best(capability, stream);
     sz_py_workspace_end(&scratch, stream);
     Py_END_ALLOW_THREADS;
     sz_py_workspace_close(&scratch);
@@ -355,30 +360,30 @@ static PyObject *NgramsEngine_overlaps(NgramsEngine *self, PyObject *const *args
     Py_RETURN_NONE;
 }
 
-static char const doc_NgramsEngine_sketches[] =                                                     //
-    "sketches(texts, out, *, stream=None, workspace=None) -> None\n"                                //
-    "\n"                                                                                            //
-    "One MinHash sketch per text, summarizing the set of its N-grams at the engine's widths.\n"     //
-    "\n"                                                                                            //
-    "The share of positions where two sketches differ estimates one minus the Jaccard\n"            //
-    "similarity of their N-gram sets, and more slots give a finer estimate. Only sketches of\n"     //
-    "one slot count compare. Sketch i fills row out[i], and the column count of `out` is the\n"     //
-    "slot count.\n"                                                                                 //
-    "\n"                                                                                            //
-    "Args:\n"                                                                                       //
-    "  texts (Strings): Texts to sketch.\n"                                                         //
-    "  out (buffer): Writable 2-D buffer of unsigned bytes, at least len(texts) rows, contiguous\n" //
-    "    along its column axis; its column count is the number of slots, at least 1.\n"             //
-    "  stream (int, optional): A stream of the engine's device as an integer, or None for the\n"    //
-    "    default. A device engine joins it before returning; a host engine raises BufferError.\n"   //
-    "  workspace (buffer, optional): At least `sketches_workspace(...).smallest_bytes` for these\n" //
-    "    texts and slots, which the call writes; without it a CPU call takes one of its own.\n"     //
-    "Example:\n"                                                                                    //
-    "  >>> engine = sz.NgramsEngine(sz.Strings([]), [4])\n"                                         //
-    "  >>> out = memoryview(bytearray(2 * 512)).cast('B', (2, 512))\n"                              //
-    "  >>> engine.sketches(sz.Strings(['hello world', 'hello world']), out)\n"                      //
-    "  >>> rows = out.tolist()\n"                                                                   //
-    "  >>> rows[0] == rows[1]\n"                                                                    //
+static char const doc_NgramsEngine_sketches[] =                                                            //
+    "sketches(texts, out, *, stream=None, workspace=None) -> None\n"                                       //
+    "\n"                                                                                                   //
+    "One MinHash sketch per text, summarizing the set of its N-grams at the engine's widths.\n"            //
+    "\n"                                                                                                   //
+    "The share of positions where two sketches differ estimates one minus the Jaccard\n"                   //
+    "similarity of their N-gram sets, and more slots give a finer estimate. Only sketches of\n"            //
+    "one slot count compare. Sketch i fills row out[i], and the column count of `out` is the\n"            //
+    "slot count.\n"                                                                                        //
+    "\n"                                                                                                   //
+    "Args:\n"                                                                                              //
+    "  texts (Strings): Texts to sketch.\n"                                                                //
+    "  out (buffer): Writable 2-D buffer of unsigned bytes, at least len(texts) rows, contiguous\n"        //
+    "    along its column axis; its column count is the number of slots, at least 1.\n"                    //
+    "  stream (int, optional): A stream of the engine's device as an integer, or None on the\n"            //
+    "    CPU. A device engine only enqueues there; a host engine raises BufferError.\n"                    //
+    "  workspace (buffer, optional): At least `sketches_workspace(...).device.smallest_bytes` for these\n" //
+    "    texts and slots, which the call writes; without it a CPU call takes one of its own.\n"            //
+    "Example:\n"                                                                                           //
+    "  >>> engine = sz.NgramsEngine(sz.Strings([]), [4])\n"                                                //
+    "  >>> out = memoryview(bytearray(2 * 512)).cast('B', (2, 512))\n"                                     //
+    "  >>> engine.sketches(sz.Strings(['hello world', 'hello world']), out)\n"                             //
+    "  >>> rows = out.tolist()\n"                                                                          //
+    "  >>> rows[0] == rows[1]\n"                                                                           //
     "  True";
 
 static PyObject *NgramsEngine_sketches(NgramsEngine *self, PyObject *const *args, Py_ssize_t positional_args_count,
@@ -434,22 +439,27 @@ static PyObject *NgramsEngine_sketches(NgramsEngine *self, PyObject *const *args
         return NULL;
     }
     sz_size_t const slots = (sz_size_t)out_view.shape[1];
-    sz_workspace_t needed;
-    ;
+    sz_workspace_t needed = {0};
     sz_size_t const texts_bytes = capability <= sz_cap_cpus_k ? NgramsEngine_strings_bytes_(&texts) : 0;
     sz_status_t status = sz_ngrams_sketches_workspace(&self->engine, texts.count, texts_bytes, slots, &needed, stream);
+    if (status != sz_success_k) {
+        PyBuffer_Release(&out_view);
+        sz_py_raise_status(status, "sketches()");
+        return NULL;
+    }
     sz_py_workspace_t scratch;
-    if (!sz_py_workspace_open(&scratch, workspace_object, sz_py_workspace_span(needed.smallest_bytes), capability)) {
+    if (!sz_py_workspace_open(&scratch, workspace_object, sz_py_workspace_span(needed.device.smallest_bytes),
+                              capability)) {
         PyBuffer_Release(&out_view);
         return NULL;
     }
 
     Py_BEGIN_ALLOW_THREADS;
-    if (status == sz_success_k) status = sz_py_workspace_begin(&scratch, needed.fastest_bytes, capability, stream);
+    if (status == sz_success_k)
+        status = sz_py_workspace_begin(&scratch, needed.device.fastest_bytes, capability, stream);
     if (status == sz_success_k)
         status = sz_ngrams_sketches(&self->engine, &texts, slots, (sz_u8_t *)out_view.buf, strides[0], scratch.data,
                                     scratch.bytes, stream);
-    if (status == sz_success_k && (capability & sz_cap_gpus_k)) status = sz_stream_synchronize_best(capability, stream);
     sz_py_workspace_end(&scratch, stream);
     Py_END_ALLOW_THREADS;
     sz_py_workspace_close(&scratch);
@@ -484,7 +494,7 @@ static char const doc_NgramsEngine[] =                                          
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
     "    defaulting to capabilities_enabled_cpu().\n"                                                //
     "  stream (int, optional): A stream of that vendor as an integer, naming the device, or None\n"  //
-    "    for the default.\n"                                                                         //
+    "    on the CPU.\n"                                                                              //
     "Example:\n"                                                                                     //
     "  >>> engine = sz.NgramsEngine(sz.Strings(['abcdef']), [3, 4])\n"                               //
     "  >>> out = memoryview(bytearray(8)).cast('f', (1, 1, 2))\n"                                    //

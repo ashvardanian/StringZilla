@@ -4,6 +4,7 @@
  *  @date September 29, 2026
  *  @brief The engines' @c metal kernels and the Metal runtime exports, defined once for the library.
  */
+#include "stringzilla/memory.h"            // `sz_memory_copy_metal`
 #include "stringzilla/strings.h"           // `sz_strings_to_tape_metal`
 #include "stringzilla/levenshtein.h"       // `sz_levenshtein_engine_init_metal`
 #include "stringzilla/ngrams.h"            // `sz_ngrams_engine_init_metal`
@@ -21,13 +22,6 @@
 #include "stringzilla/subdocuments/metal.h"      // `sz_subdocuments_engine_init_metal`
 #include "stringzilla/utf8_norm/metal.h"         // `sz_utf8_norm_metal`
 #include "stringzilla/utf8_uncased_fold/metal.h" // `sz_utf8_uncased_fold_metal`
-
-STRINGZILLA_API sz_metal_context_t *sz_metal_contexts_(os_unfair_lock_t *contexts_lock) {
-    static sz_metal_context_t contexts[sz_metal_contexts_max_k];
-    static os_unfair_lock lock;
-    *contexts_lock = &lock;
-    return contexts;
-}
 
 STRINGZILLA_API sz_status_t sz_count_devices_metal(sz_size_t *count) {
     *count = sz_metal_list_devices_();
@@ -50,12 +44,33 @@ STRINGZILLA_API sz_status_t sz_stream_init_metal(sz_size_t ordinal, sz_stream_t 
     return sz_stream_init_metal_(ordinal, stream);
 }
 
-STRINGZILLA_API sz_status_t sz_stream_free_metal(sz_stream_t stream) { return sz_stream_free_metal_(stream); }
+STRINGZILLA_API sz_status_t sz_stream_adopt_metal(void *vendor_stream, sz_stream_t *stream) {
+    return sz_stream_adopt_metal_(vendor_stream, stream);
+}
+
+STRINGZILLA_API void sz_stream_free_metal(sz_stream_t stream) { sz_stream_free_metal_(stream); }
 
 STRINGZILLA_API sz_status_t sz_allocator_init_unified_metal(sz_allocator_t *allocator) {
     return sz_allocator_init_unified_metal_(allocator);
 }
 
+STRINGZILLA_API sz_status_t sz_allocator_init_device_metal(sz_allocator_t *allocator) {
+    allocator->allocate = sz_allocate_device_metal_;
+    allocator->reallocate = sz_reallocate_device_metal_;
+    allocator->free = sz_free_unified_metal_;
+    allocator->handle = STRINGZILLA_NULL;
+    return sz_success_k;
+}
+
+STRINGZILLA_API sz_status_t sz_allocator_init_pinned_metal(sz_allocator_t *allocator) {
+    return sz_allocator_init_unified_metal_(allocator);
+}
+
 STRINGZILLA_API sz_status_t sz_stream_synchronize_metal(sz_stream_t stream) {
     return sz_stream_synchronize_metal_(stream);
+}
+
+STRINGZILLA_API sz_status_t sz_memory_copy_metal(void *target, void const *source, sz_size_t bytes,
+                                                 sz_stream_t stream) {
+    return sz_memory_copy_metal_(target, source, bytes, stream);
 }

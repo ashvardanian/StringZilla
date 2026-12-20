@@ -20,12 +20,16 @@
 #include <source_location> // `std::source_location` - where a check failed
 #include <string>          // `std::string` - the owning temporary the ranges refuse
 #include <string_view>     // `std::string_view` - the borrowed view the ranges accept
+#include <type_traits>     // `std::is_convertible_v`
 #include <vector>          // `std::vector` - the argsort input
 
 #include "stringzilla/stringzilla.h"   // `sz_version_major`, the C ABI the banner reports
 #include "stringzilla/stringzilla.hpp" // `sz::string`, `sz::argsort`, `sz::intersect`, the engines
 
 namespace sz = ashvardanian::stringzilla;
+
+/** Scratch bytes on the default workspace alignment, in device memory or the heap on the CPU. */
+using workspace_bytes_t = sz::vector<sz::byte_t, sz::device_alloc<sz::byte_t>>;
 
 #pragma region Run
 
@@ -85,6 +89,38 @@ static_assert(!a_splittable_haystack<std::string>,
               "A lazy split refuses an STL temporary, which would die before the walk");
 static_assert(!a_splittable_haystack<sz::string_t>,
               "A lazy split refuses a string temporary, which would die before the walk");
+
+/** Whether @p allocator_type_ names the @c value_type that @c std::allocator_traits, and so every
+ *  std container, reads. */
+template <typename allocator_type_>
+concept an_allocator_with_value_type = requires { typename allocator_type_::value_type; };
+
+/** Whether the host indexes, iterates or assigns into @p vector_type_, or assigns from
+ *  @p source_type_, which device storage refuses. */
+template <typename vector_type_>
+concept a_host_indexed_vector = requires(vector_type_ &vector) { vector[0]; };
+template <typename vector_type_>
+concept a_host_iterated_vector = requires(vector_type_ &vector) { vector.begin(), vector.end(); };
+template <typename vector_type_>
+concept a_host_assigned_vector = requires(
+    vector_type_ &vector, std::span<typename vector_type_::value_type const> source) { vector.assign(source); };
+template <typename vector_type_, typename source_type_>
+concept a_host_assigned_from = requires(vector_type_ &vector, source_type_ const &source) { vector.assign(source); };
+
+static_assert(an_allocator_with_value_type<sz::pinned_alloc<char>>, "Pinned host pages serve std containers");
+static_assert(!an_allocator_with_value_type<sz::device_alloc<char>>,
+              "Device memory names no value type, so no std container takes it");
+static_assert(a_host_indexed_vector<sz::vector<char, sz::pinned_alloc<char>>> &&
+                  a_host_iterated_vector<sz::vector<char, sz::pinned_alloc<char>>> &&
+                  a_host_assigned_vector<sz::vector<char, sz::pinned_alloc<char>>> &&
+                  a_host_assigned_from<sz::vector<char>, sz::vector<char, sz::pinned_alloc<char>>>,
+              "A vector in host-reachable memory indexes, iterates and assigns on the host");
+static_assert(!a_host_indexed_vector<workspace_bytes_t> && !a_host_iterated_vector<workspace_bytes_t> &&
+                  !a_host_iterated_vector<workspace_bytes_t const> && !a_host_assigned_vector<workspace_bytes_t> &&
+                  !a_host_assigned_from<sz::vector<sz::byte_t>, workspace_bytes_t> &&
+                  !std::is_convertible_v<workspace_bytes_t &, std::span<sz::byte_t>> &&
+                  !std::is_convertible_v<workspace_bytes_t const &, std::span<sz::byte_t const>>,
+              "A vector in device memory refuses host access and implicit host spans");
 
 #pragma endregion Compile Time Refusals
 
@@ -201,9 +237,13 @@ static void test_levenshtein_engine() noexcept {
     auto [engine, status] = sz::levenshtein_engine_t::make(sz::strings_view_t(queries), sz_levenshtein_bytes_k);
     if (!expect_true(sz::succeeded(status) && engine.queries_count() == 2)) return;
     auto const [needed, sized] = engine.distances_workspace(2, 11);
-    if (!expect_true(sz::succeeded(sized) && needed.smallest_bytes <= needed.fastest_bytes)) return;
-    std::size_t const workspace_bytes = needed.fastest_bytes;
-    std::vector<sz::byte_t> workspace(workspace_bytes);
+    if (!expect_true(sz::succeeded(sized) && needed.device.smallest_bytes <= needed.device.fastest_bytes)) return;
+    std::size_t const workspace_bytes = needed.device.fastest_bytes;
+    auto [workspace_alloc, workspace_alloc_status] = sz::make_device_alloc<sz::byte_t>();
+    if (!expect_true(sz::succeeded(workspace_alloc_status))) return;
+    workspace_bytes_t storage(workspace_alloc);
+    if (!expect_true(sz::succeeded(storage.resize_uninitialized(workspace_bytes)))) return;
+    std::span<sz::byte_t> const workspace {storage.data(), workspace_bytes};
     std::size_t distances[5] {};
     expect_true(sz::succeeded(engine.distances(sz::strings_view_t(candidates), {}, {}, SIZE_MAX, distances,
                                                3 * sizeof(std::size_t), workspace)));
@@ -237,12 +277,15 @@ static void test_ngrams_engine() noexcept {
     auto [engine, status] = sz::ngrams_engine_t::make(sz::strings_view_t(queries), widths, 0);
     if (!expect_true(sz::succeeded(status) && engine.queries_count() == 1 && engine.widths_count() == 1)) return;
     auto const [overlaps_needed, overlaps_sized] = engine.overlaps_workspace(2, 9);
-    if (!expect_true(sz::succeeded(overlaps_sized) && overlaps_needed.smallest_bytes <= overlaps_needed.fastest_bytes))
+    if (!expect_true(sz::succeeded(overlaps_sized) &&
+                     overlaps_needed.device.smallest_bytes <= overlaps_needed.device.fastest_bytes))
         return;
-    std::size_t const overlaps_bytes = overlaps_needed.fastest_bytes;
-    std::vector<std::uint64_t> overlaps_words(sz_size_divide_round_up(overlaps_bytes, sizeof(std::uint64_t)));
-    std::span<sz::byte_t> const overlaps_workspace {reinterpret_cast<sz::byte_t *>(overlaps_words.data()),
-                                                    overlaps_bytes};
+    std::size_t const overlaps_bytes = overlaps_needed.device.fastest_bytes;
+    auto [overlaps_alloc, overlaps_alloc_status] = sz::make_device_alloc<sz::byte_t>();
+    if (!expect_true(sz::succeeded(overlaps_alloc_status))) return;
+    workspace_bytes_t overlaps_storage(overlaps_alloc);
+    if (!expect_true(sz::succeeded(overlaps_storage.resize_uninitialized(overlaps_bytes)))) return;
+    std::span<sz::byte_t> const overlaps_workspace {overlaps_storage.data(), overlaps_bytes};
     float shares[2] {-1.0f, -1.0f};
     expect_true(sz::succeeded(engine.overlaps(sz::strings_view_t(candidates), 1.0f, shares, 2 * sizeof(float),
                                               sizeof(float), overlaps_workspace)));
@@ -252,12 +295,15 @@ static void test_ngrams_engine() noexcept {
 
     sz::string_view_t const texts[] {"the same text", "the same text"};
     auto const [sketches_needed, sketches_sized] = engine.sketches_workspace(2, 26, 8);
-    if (!expect_true(sz::succeeded(sketches_sized) && sketches_needed.smallest_bytes <= sketches_needed.fastest_bytes))
+    if (!expect_true(sz::succeeded(sketches_sized) &&
+                     sketches_needed.device.smallest_bytes <= sketches_needed.device.fastest_bytes))
         return;
-    std::size_t const sketches_bytes = sketches_needed.fastest_bytes;
-    std::vector<std::uint64_t> sketches_words(sz_size_divide_round_up(sketches_bytes, sizeof(std::uint64_t)));
-    std::span<sz::byte_t> const sketches_workspace {reinterpret_cast<sz::byte_t *>(sketches_words.data()),
-                                                    sketches_bytes};
+    std::size_t const sketches_bytes = sketches_needed.device.fastest_bytes;
+    auto [sketches_alloc, sketches_alloc_status] = sz::make_device_alloc<sz::byte_t>();
+    if (!expect_true(sz::succeeded(sketches_alloc_status))) return;
+    workspace_bytes_t sketches_storage(sketches_alloc);
+    if (!expect_true(sz::succeeded(sketches_storage.resize_uninitialized(sketches_bytes)))) return;
+    std::span<sz::byte_t> const sketches_workspace {sketches_storage.data(), sketches_bytes};
     std::uint8_t sketches[16] {};
     expect_true(sz::succeeded(engine.sketches(sz::strings_view_t(texts), 8, sketches, 8, sketches_workspace)));
     expect_true(std::equal(sketches, sketches + 8, sketches + 8));
@@ -273,9 +319,13 @@ static void test_substrings_engine() noexcept {
                                                           STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO, 0, 0);
     if (!expect_true(sz::succeeded(status) && engine.needles_count() == 2)) return;
     auto const [needed, sized] = engine.workspace(2, 10);
-    if (!expect_true(sz::succeeded(sized) && needed.smallest_bytes <= needed.fastest_bytes)) return;
-    std::size_t const workspace_bytes = needed.fastest_bytes;
-    std::vector<sz::byte_t> workspace(workspace_bytes);
+    if (!expect_true(sz::succeeded(sized) && needed.device.smallest_bytes <= needed.device.fastest_bytes)) return;
+    std::size_t const workspace_bytes = needed.device.fastest_bytes;
+    auto [workspace_alloc, workspace_alloc_status] = sz::make_device_alloc<sz::byte_t>();
+    if (!expect_true(sz::succeeded(workspace_alloc_status))) return;
+    workspace_bytes_t storage(workspace_alloc);
+    if (!expect_true(sz::succeeded(storage.resize_uninitialized(workspace_bytes)))) return;
+    std::span<sz::byte_t> const workspace {storage.data(), workspace_bytes};
     sz_u1x8_t contained[1] {};
     expect_true(sz::succeeded(engine.contains(sz::strings_view_t(haystacks), contained, workspace)) &&
                 contained[0] == 1);
@@ -301,10 +351,13 @@ static void test_subdocuments_engine() noexcept {
                                                             sz_subdocuments_options_none_k, malformed_index);
     if (!expect_true(sz::succeeded(status) && engine.paths_count() == 1)) return;
     auto const [needed, sized] = engine.workspace(2, 16);
-    if (!expect_true(sz::succeeded(sized) && needed.smallest_bytes <= needed.fastest_bytes)) return;
-    std::size_t const workspace_bytes = needed.fastest_bytes;
-    std::vector<std::uint64_t> words(sz_size_divide_round_up(workspace_bytes, sizeof(std::uint64_t)));
-    std::span<sz::byte_t> const workspace {reinterpret_cast<sz::byte_t *>(words.data()), workspace_bytes};
+    if (!expect_true(sz::succeeded(sized) && needed.device.smallest_bytes <= needed.device.fastest_bytes)) return;
+    std::size_t const workspace_bytes = needed.device.fastest_bytes;
+    auto [storage_alloc, storage_alloc_status] = sz::make_device_alloc<sz::byte_t>();
+    if (!expect_true(sz::succeeded(storage_alloc_status))) return;
+    workspace_bytes_t storage(storage_alloc);
+    if (!expect_true(sz::succeeded(storage.resize_uninitialized(workspace_bytes)))) return;
+    std::span<sz::byte_t> const workspace {storage.data(), workspace_bytes};
     std::size_t counts[2] {}, overflow = 1;
     expect_true(sz::succeeded(engine.counts(sz::strings_view_t(documents), counts, sizeof(std::size_t), malformed_index,
                                             overflow, workspace)));
@@ -323,9 +376,13 @@ static void test_regex_engine() noexcept {
     auto [engine, status] = sz::regex_engine_t::make(sz::strings_view_t(patterns), sz_cased_k, malformed_index);
     if (!expect_true(sz::succeeded(status) && engine.patterns_count() == 1)) return;
     auto const [needed, sized] = engine.workspace(2, 9);
-    if (!expect_true(sz::succeeded(sized) && needed.smallest_bytes <= needed.fastest_bytes)) return;
-    std::size_t const workspace_bytes = needed.fastest_bytes;
-    std::vector<sz::byte_t> workspace(workspace_bytes);
+    if (!expect_true(sz::succeeded(sized) && needed.device.smallest_bytes <= needed.device.fastest_bytes)) return;
+    std::size_t const workspace_bytes = needed.device.fastest_bytes;
+    auto [workspace_alloc, workspace_alloc_status] = sz::make_device_alloc<sz::byte_t>();
+    if (!expect_true(sz::succeeded(workspace_alloc_status))) return;
+    workspace_bytes_t storage(workspace_alloc);
+    if (!expect_true(sz::succeeded(storage.resize_uninitialized(workspace_bytes)))) return;
+    std::span<sz::byte_t> const workspace {storage.data(), workspace_bytes};
     std::size_t counts[2] {}, overflow = 1;
     expect_true(
         sz::succeeded(engine.counts(sz::strings_view_t(haystacks), counts, sizeof(std::size_t), overflow, workspace)));

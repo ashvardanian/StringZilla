@@ -301,7 +301,7 @@ pub fn sha256_multistate_digest(states: &[Sha256], digests: &mut [Sha256Digest])
 /// the stream before returning.
 ///
 /// On a GPU, `states` and `texts` lie in memory the device reaches, like a `Vec` of a
-/// [`UnifiedAllocator`] and a [`Strings::copy_in`] column, or [`Status::DeviceMemoryMismatch`] is
+/// [`PinnedAllocator`] and a [`Strings::copy_in`] column, or [`Status::DeviceMemoryMismatch`] is
 /// returned.
 pub fn sha256_multistate_update_in(
     states: &mut [Sha256],

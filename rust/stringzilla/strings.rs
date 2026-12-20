@@ -111,6 +111,7 @@ unsafe fn lookup_tape(source: *const u8, target: *mut u8, length: usize, table: 
         let mut tape = sz_strings_span_t {
             layout,
             count: 1,
+            payload_bytes: length,
             tape: sz_strings_tape_t { data: target, offsets: if in_place { source_offsets } else { target_offsets } },
         };
         sz_strings_lookup_best(
@@ -389,7 +390,7 @@ const BLOCK_ALIGNMENT: usize = 16;
 /// use std::alloc::Global;
 /// use stringzilla::{Capabilities, EscapeKind, Stream, Strings, StringsView};
 ///
-/// let cpu = Stream::default(Capabilities::enabled_cpu());
+/// let cpu = Stream::default(Capabilities::enabled_cpu())?;
 /// let names = Strings::copy_in(StringsView::from_slices(&["Ada", "Grace \"Amazing\" Hopper"]), Global, &cpu)?;
 /// let fields = names.view().escape_in(EscapeKind::Csv, Global, &cpu)?;
 /// assert_eq!(fields.view().get(1), Some(&br#""Grace ""Amazing"" Hopper""#[..]));
@@ -426,7 +427,7 @@ impl<A: Allocator> Strings<A> {
     /// use std::alloc::Global;
     /// use stringzilla::{Byteset, Capabilities, SplitKind, Stream, Strings};
     ///
-    /// let cpu = Stream::default(Capabilities::enabled_cpu());
+    /// let cpu = Stream::default(Capabilities::enabled_cpu())?;
     /// let fields = Strings::split_in(b"Ada,,Grace", Byteset::from(","), SplitKind::Each, Global, &cpu)?;
     /// assert!(fields.view().iter().eq([&b"Ada"[..], b"", b"Grace"]));
     /// let words = Strings::split_in(b" Ada  Grace ", Byteset::from(" "), SplitKind::Runs, Global, &cpu)?;
@@ -492,6 +493,7 @@ impl<A: Allocator> Strings<A> {
             span: sz_strings_span_t {
                 layout: sz_strings_layout_t::U32Tape,
                 count: 0,
+                payload_bytes: 0,
                 tape: sz_strings_tape_t { data: core::ptr::null_mut(), offsets: core::ptr::null_mut() },
             },
             allocator,
@@ -514,10 +516,9 @@ impl<A: Allocator> Drop for Strings<A> {
             sz_strings_layout_t::U64Tape => size_of::<u64>(),
             _ => size_of::<u32>(),
         };
-        let payload = self.view().offset(span.count);
         let lent = lend(&self.allocator);
         unsafe {
-            free_in::<A>(span.tape.data.cast(), payload, lent.handle, core::ptr::null_mut());
+            free_in::<A>(span.tape.data.cast(), span.payload_bytes, lent.handle, core::ptr::null_mut());
             free_in::<A>(span.tape.offsets, (span.count + 1) * width, lent.handle, core::ptr::null_mut());
         }
     }
@@ -598,13 +599,16 @@ unsafe extern "C" fn free_in<A: Allocator>(
 /// an accessor.
 ///
 /// Engines and conversions read it where it lies. A GPU reads only tapes in memory it reaches, like
-/// a [`Strings`] from a [`UnifiedAllocator`], refusing any other view, accessors included, with
+/// a [`Strings`] from a [`PinnedAllocator`], refusing any other view, accessors included, with
 /// [`Status::DeviceMemoryMismatch`].
 ///
 /// # Examples
 ///
 /// ```
-/// use stringzilla::{Capabilities, LevenshteinEngine, LevenshteinSymbol, MatrixSpan, Status, Stream, StringsView};
+/// use stringzilla::{
+///     Capabilities, DeviceAllocator, DeviceBuffer, LevenshteinEngine, LevenshteinSymbol, MatrixSpan, Status, Stream,
+///     StringsView,
+/// };
 ///
 /// // An Arrow `String` array sliced from its second element, so its offsets start past zero.
 /// let (data, offsets) = (b"catsittingkitten", [3u32, 10, 16]);
@@ -612,9 +616,10 @@ unsafe extern "C" fn free_in<A: Allocator>(
 /// assert!(candidates.iter().eq([&b"sitting"[..], b"kitten"]));
 /// assert_eq!(StringsView::from_u32_tape(data, &[3, 17]).err(), Some(Status::UnexpectedDimensions));
 ///
-/// let cpu = Stream::default(Capabilities::enabled_cpu());
+/// let cpu = Stream::default(Capabilities::enabled_cpu())?;
 /// let engine = LevenshteinEngine::new(&["kitten"], LevenshteinSymbol::Bytes, &cpu)?;
-/// let mut workspace = vec![0u8; engine.distances_workspace(2, 13, &cpu)?.fastest_bytes];
+/// let workspace_bytes = engine.distances_workspace(2, 13, &cpu)?.device.fastest_bytes;
+/// let mut workspace = DeviceBuffer::<u8>::new_in(workspace_bytes, DeviceAllocator::new(&cpu)?)?;
 /// let mut storage = [0usize; 2];
 /// let mut distances = MatrixSpan::from_slice(&mut storage, [1, 2])?;
 /// cpu.scope(|scope| engine.distances(scope, candidates, None, None, None, &mut distances, &mut workspace))?;
@@ -790,7 +795,7 @@ impl<'a> StringsView<'a> {
     /// use std::alloc::Global;
     /// use stringzilla::{Capabilities, Stream, StringsView};
     ///
-    /// let cpu = Stream::default(Capabilities::enabled_cpu());
+    /// let cpu = Stream::default(Capabilities::enabled_cpu())?;
     /// let names = StringsView::from_slices(&["Ada", "Grace"]);
     /// let years = StringsView::from_u32_tape(b"18151906", &[0, 4, 8])?;
     /// let csv = StringsView::join_columns_in(&[names, years], &[b"", b",", b""], b"\n", Global, &cpu)?;
@@ -843,7 +848,7 @@ impl<'a> StringsView<'a> {
     ///
     /// `rows` holds at least `len() * width` bytes, or [`Status::UnexpectedDimensions`] is
     /// returned, and on a GPU it lies in memory the device reaches, like a `Vec` in a
-    /// [`UnifiedAllocator`].
+    /// [`PinnedAllocator`].
     pub fn to_rows(&self, rows: &mut [u8], width: usize, stream: &Stream) -> Result<usize, Status> {
         let rows_bytes = self.view.count.checked_mul(width).ok_or(Status::OverflowRisk)?;
         if rows.len() < rows_bytes {
@@ -851,9 +856,9 @@ impl<'a> StringsView<'a> {
         }
         let target = sz_strings_rows_t { data: rows.as_mut_ptr(), stride: width, width };
         // A device writes the longest length too, so it lands in memory that device reaches.
-        let unified = UnifiedAllocator::new(stream);
+        let pinned = PinnedAllocator::new(stream)?;
         let layout = Layout::new::<usize>();
-        let longest = unified.allocate(layout).map_err(|_| Status::BadAlloc)?.cast::<usize>();
+        let longest = pinned.allocate(layout).map_err(|_| Status::BadAlloc)?.cast::<usize>();
         let status = unsafe {
             longest.write(0);
             sz_strings_to_rows_best(
@@ -868,7 +873,7 @@ impl<'a> StringsView<'a> {
         };
         let joined = stream.synchronize();
         let result = status.check().and(joined).map(|()| unsafe { longest.read() });
-        unsafe { unified.deallocate(longest.cast(), layout) };
+        unsafe { pinned.deallocate(longest.cast(), layout) };
         result
     }
 
@@ -883,7 +888,7 @@ impl<'a> StringsView<'a> {
     /// ```
     /// use stringzilla::{Capabilities, Stream, StringsView};
     ///
-    /// let cpu = Stream::default(Capabilities::enabled_cpu());
+    /// let cpu = Stream::default(Capabilities::enabled_cpu())?;
     /// let requests = StringsView::from_slices(&["GET /index", "POST /login", "GET /login"]);
     /// let mut positions = [0usize; 3];
     /// requests.find(b"login", &mut positions, &cpu)?;
@@ -919,7 +924,7 @@ impl<'a> StringsView<'a> {
     /// ```
     /// use stringzilla::{self as sz, Capabilities, Stream, StringsView};
     ///
-    /// let cpu = Stream::default(Capabilities::enabled_cpu());
+    /// let cpu = Stream::default(Capabilities::enabled_cpu())?;
     /// let keys = StringsView::from_u32_tape(b"adagrace", &[0, 3, 8])?;
     /// let mut hashes = [0u64; 2];
     /// keys.hashes(42, &mut hashes, &cpu)?;
@@ -1090,7 +1095,7 @@ mod tests {
     ];
 
     fn cpu() -> sz::Stream {
-        sz::Stream::default(sz::Capabilities::enabled_cpu())
+        sz::Stream::default(sz::Capabilities::enabled_cpu()).unwrap()
     }
 
     // region: Buffers
@@ -1555,8 +1560,8 @@ mod tests {
 
     // region: GPU
 
-    /// A column in GPU memory converts on the GPU into what the host writes, and GPU engines read
-    /// it in place, while blocks or views the GPU cannot reach are refused.
+    /// A column in memory the GPU reaches converts on the GPU into what the host writes, GPU
+    /// engines read it in place, and blocks or views the GPU cannot reach are refused.
     #[test]
     fn gpu_columns_convert_like_host_ones() {
         let gpus =
@@ -1566,43 +1571,43 @@ mod tests {
         };
         let gpu = sz::Stream::new(capabilities, 0).unwrap();
         let cpu = cpu();
-        let unified = sz::UnifiedAllocator::new(&gpu);
+        let pinned = sz::PinnedAllocator::new(&gpu).unwrap();
         let words = ["Grace \"Amazing\" Hopper", "", "Stra\u{df}e", "a,b\r\n", "kitten"];
         let slices = StringsView::from_slices(&words);
         // Only the host reads slices, gathering them into blocks the GPU reaches.
-        let device = Strings::copy_in(slices, unified, &cpu).unwrap();
+        let device = Strings::copy_in(slices, pinned, &cpu).unwrap();
         let host = Strings::copy_in(slices, Global, &cpu).unwrap();
         let (device_view, host_view) = (device.view(), host.view());
-        assert!(Strings::copy_in(device_view, unified, &gpu).unwrap().view().iter().eq(slices.iter()));
-        assert_eq!(slices.escape_in(EscapeKind::Json, unified, &gpu).err(), Some(Status::DeviceMemoryMismatch));
+        assert!(Strings::copy_in(device_view, pinned, &gpu).unwrap().view().iter().eq(slices.iter()));
+        assert_eq!(slices.escape_in(EscapeKind::Json, pinned, &gpu).err(), Some(Status::DeviceMemoryMismatch));
         assert_eq!(device_view.escape_in(EscapeKind::Json, Global, &gpu).err(), Some(Status::DeviceMemoryMismatch));
 
         for kind in [EscapeKind::Json, EscapeKind::Csv, EscapeKind::Url] {
-            let device_escaped = device_view.escape_in(kind, unified, &gpu).unwrap();
+            let device_escaped = device_view.escape_in(kind, pinned, &gpu).unwrap();
             let host_escaped = host_view.escape_in(kind, Global, &cpu).unwrap();
             assert!(device_escaped.view().iter().eq(host_escaped.view().iter()), "{kind:?}");
-            let restored = device_escaped.view().unescape_in(kind, unified, &gpu).unwrap();
+            let restored = device_escaped.view().unescape_in(kind, pinned, &gpu).unwrap();
             assert!(restored.view().iter().eq(slices.iter()));
         }
         let upper: [u8; 256] = core::array::from_fn(|byte| (byte as u8).to_ascii_uppercase());
-        let device_upper = device_view.lookup_in(&upper, unified, &gpu).unwrap();
+        let device_upper = device_view.lookup_in(&upper, pinned, &gpu).unwrap();
         let host_upper = host_view.lookup_in(&upper, Global, &cpu).unwrap();
         assert!(device_upper.view().iter().eq(host_upper.view().iter()));
         let form = sz::NormalForm::NfkcCasefold;
-        let device_folded = device_view.normalize_in(form, unified, &gpu).unwrap();
+        let device_folded = device_view.normalize_in(form, pinned, &gpu).unwrap();
         let host_folded = host_view.normalize_in(form, Global, &cpu).unwrap();
         assert!(device_folded.view().iter().eq(host_folded.view().iter()));
 
-        let mut device_rows = Vec::new_in(unified);
+        let mut device_rows = Vec::new_in(pinned);
         device_rows.resize(words.len() * 8, 0xFFu8);
         let mut host_rows = vec![0xFFu8; words.len() * 8];
         assert_eq!(device_view.to_rows(&mut device_rows, 8, &gpu), host_view.to_rows(&mut host_rows, 8, &cpu));
         assert_eq!(device_rows[..], host_rows[..]);
 
         let engine = sz::LevenshteinEngine::new(&["kitten"], sz::LevenshteinSymbol::Bytes, &gpu).unwrap();
-        let mut workspace = Vec::new_in(unified);
-        workspace.resize(engine.distances_workspace(words.len(), 0, &gpu).unwrap().fastest_bytes, 0u8);
-        let mut storage = Vec::new_in(unified);
+        let bytes = engine.distances_workspace(words.len(), 0, &gpu).unwrap().device.fastest_bytes;
+        let mut workspace = sz::DeviceBuffer::<u8>::new_in(bytes, sz::DeviceAllocator::new(&gpu).unwrap()).unwrap();
+        let mut storage = Vec::new_in(pinned);
         storage.resize(words.len(), usize::MAX);
         let mut distances = sz::MatrixSpan::from_slice(&mut storage, [1, words.len()]).unwrap();
         gpu.scope(|scope| engine.distances(scope, device_view, None, None, None, &mut distances, &mut workspace))
@@ -1610,22 +1615,25 @@ mod tests {
         assert_eq!(storage[4], 0);
 
         let patterns = ["(\\w)(\\w+)"];
-        let replacements = Strings::copy_in(StringsView::from_slices(&["$2$1"]), unified, &cpu).unwrap();
+        let replacements = Strings::copy_in(StringsView::from_slices(&["$2$1"]), pinned, &cpu).unwrap();
         let host_regex = sz::RegexEngine::new(&patterns, sz::CaseSensitivity::Cased, 0, &cpu).unwrap();
         let device_regex = sz::RegexEngine::new(&patterns, sz::CaseSensitivity::Cased, 0, &gpu).unwrap();
         let (mut host_target, mut host_offsets, mut host_marks) = (vec![0u8; 64], [0usize; 6], [0xFFu8]);
         let haystacks_bytes = words.iter().map(|word| word.len()).sum::<usize>();
-        let mut host_workspace = vec![0u8; host_regex.workspace(words.len(), haystacks_bytes, &cpu).unwrap().fastest_bytes];
-        let mut device_workspace = Vec::new_in(unified);
-        device_workspace.resize(device_regex.workspace(words.len(), haystacks_bytes, &gpu).unwrap().fastest_bytes, 0u8);
-        let mut device_overflow = Vec::new_in(unified);
+        let host_bytes = host_regex.workspace(words.len(), haystacks_bytes, &cpu).unwrap().device.fastest_bytes;
+        let mut host_workspace =
+            sz::DeviceBuffer::<u8>::new_in(host_bytes, sz::DeviceAllocator::new(&cpu).unwrap()).unwrap();
+        let device_bytes = device_regex.workspace(words.len(), haystacks_bytes, &gpu).unwrap().device.fastest_bytes;
+        let mut device_workspace =
+            sz::DeviceBuffer::<u8>::new_in(device_bytes, sz::DeviceAllocator::new(&gpu).unwrap()).unwrap();
+        let mut device_overflow = Vec::new_in(pinned);
         device_overflow.resize(1, usize::MAX);
         let mut host_overflow = usize::MAX;
-        let mut device_target = Vec::new_in(unified);
+        let mut device_target = Vec::new_in(pinned);
         device_target.resize(64, 0u8);
-        let mut device_offsets = Vec::new_in(unified);
+        let mut device_offsets = Vec::new_in(pinned);
         device_offsets.resize(6, 0usize);
-        let mut device_marks = Vec::new_in(unified);
+        let mut device_marks = Vec::new_in(pinned);
         device_marks.resize(1, 0xFFu8);
         let replaced = replacements.view();
         cpu.scope(|scope| {
@@ -1664,9 +1672,9 @@ mod tests {
         assert_eq!((&device_offsets[..], &device_marks[..]), (&host_offsets[..], &host_marks[..]));
         assert_eq!(device_target[..host_offsets[5]], host_target[..host_offsets[5]]);
 
-        let mut source = Vec::new_in(unified);
+        let mut source = Vec::new_in(pinned);
         source.extend_from_slice("Stra\u{df}e".as_bytes());
-        let mut target = Vec::new_in(unified);
+        let mut target = Vec::new_in(pinned);
         target.resize(source.len() * 18, 0u8);
         let folded = sz::utf8_uncased_fold_in(&source, &mut target, &gpu).unwrap();
         assert_eq!(&target[..folded], b"strasse");

@@ -932,11 +932,12 @@ public enum Status: Int32, Sendable {
     case missingGpu = -16
     case deviceCodeMismatch = -17
     case deviceMemoryMismatch = -18
-    case authenticationFailed = -19
-    case missingKernel = -20
-    case missingLibrary = -21
-    case invalidSyntax = -22
+    case missingKernel = -19
+    case misaligned = -20
+    case missingLibrary = -22
     case unsupported = -23
+    case authenticationFailed = -24
+    case invalidSyntax = -25
     case unknown = -1
 
     /// The C spelling, like "missing_gpu".

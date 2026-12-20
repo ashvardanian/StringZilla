@@ -15,7 +15,8 @@
  *
  *  The verbs, which link the library and mirror the C families, live in <tt>cpp/stringzilla/</tt>:
  *
- *  - <tt>devices.hpp</tt> - @c device_t, @c default_capabilities and @c make_unified_alloc.
+ *  - <tt>devices.hpp</tt> - @c device_t, @c default_capabilities, @c make_unified_alloc,
+ *    @c make_pinned_alloc, @c make_device_alloc and @c copy.
  *  - <tt>compare.hpp</tt> - @c starts_with, @c ends_with, @c remove_prefix and @c remove_suffix.
  *  - <tt>find.hpp</tt> - @c find, @c rfind, the byte-set searches, and the ranges of matches and splits.
  *  - <tt>hash.hpp</tt> - @c hash, @c bytesum, @c fill_random, @c hash_t and @c std::hash.

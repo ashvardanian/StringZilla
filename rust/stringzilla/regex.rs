@@ -99,13 +99,16 @@ unsafe extern "C" {
 /// # Examples
 ///
 /// ```rust
-/// use stringzilla::{Capabilities, CaseSensitivity, Match, RegexEngine, Stream, StringsView};
+/// use stringzilla::{
+///     Capabilities, CaseSensitivity, DeviceAllocator, DeviceBuffer, Match, RegexEngine, Stream, StringsView,
+/// };
 ///
-/// let cpu = Stream::default(Capabilities::enabled_cpu());
+/// let cpu = Stream::default(Capabilities::enabled_cpu()).unwrap();
 /// let engine = RegexEngine::new(&["[0-9]+", "[a-z]+"], CaseSensitivity::Cased, 0, &cpu).unwrap();
 ///
 /// let documents = StringsView::from_slices(&["abc 123 de", "!"]);
-/// let mut workspace = vec![0u8; engine.workspace(2, 11, &cpu).unwrap().fastest_bytes];
+/// let workspace_bytes = engine.workspace(2, 11, &cpu).unwrap().device.fastest_bytes;
+/// let mut workspace = DeviceBuffer::<u8>::new_in(workspace_bytes, DeviceAllocator::new(&cpu).unwrap()).unwrap();
 /// let (mut matches, mut offsets, mut overflow) = ([Match::default(); 4], [0usize; 3], 0usize);
 /// cpu.scope(|scope| engine.find(scope, documents, &mut matches, &mut offsets, &mut overflow, &mut workspace)).unwrap();
 /// assert_eq!(offsets, [0, 3, 3]);
@@ -161,6 +164,7 @@ pub struct RegexEngine {
     allocator: sz_allocator_t,
     memory: *mut c_void,
     memory_bytes: usize,
+    memory_device: *mut c_void,
 }
 
 impl RegexEngine {
@@ -232,12 +236,13 @@ impl RegexEngine {
     /// [`Status::UnexpectedDimensions`] otherwise. A stream of another group than the engine's is
     /// refused with [`Status::DeviceCodeMismatch`], here and by every verb below.
     ///
-    /// `workspace` holds at least the `smallest_bytes` of [`RegexEngine::workspace`] for these
-    /// haystacks, in memory the engine's device reaches, like a `Vec` in a [`UnifiedAllocator`],
-    /// and a shorter one is refused with [`Status::UnexpectedDimensions`] before anything is
-    /// queued, here and by every verb below. Once the scope joins, `overflow` is zero when the call
-    /// ran whole; a device call whose corpus passes the workspace or whose segment marks more
-    /// starts than the engine's `matches_budget` writes how many, leaving the outputs undefined.
+    /// `workspace` holds at least the `device.smallest_bytes` of [`RegexEngine::workspace`] for
+    /// these haystacks, in a [`DeviceBuffer`] on the engine's device, and a shorter one is refused
+    /// with [`Status::UnexpectedDimensions`] before anything is queued, here and by every verb
+    /// below.
+    /// Once the scope joins, `overflow` is zero when the call ran whole; a device call whose corpus
+    /// passes the workspace or whose segment marks more starts than the engine's `matches_budget`
+    /// writes how many, leaving the outputs undefined.
     /// On a device it is memory the device reaches, like `workspace`.
     pub fn contains<'scope>(
         &'scope self,
@@ -245,20 +250,20 @@ impl RegexEngine {
         haystacks: StringsView<'scope>,
         contained: &'scope mut [u8],
         overflow: &'scope mut usize,
-        workspace: &'scope mut [u8],
+        workspace: impl StreamWrite<'scope, u8>,
     ) -> Result<(), Status> {
         let stream = scope.stream_for(self.capability)?;
         if contained.len() < haystacks.len().div_ceil(8) {
             return Err(Status::UnexpectedDimensions);
         }
-        let (scratch, scratch_bytes) = (workspace.as_mut_ptr().cast(), workspace.len());
+        let (scratch, scratch_bytes) = workspace.as_raw_mut(stream)?;
         unsafe {
             sz_regex_contains(
                 self,
                 &haystacks.view,
                 contained.as_mut_ptr(),
                 overflow,
-                scratch,
+                scratch.cast(),
                 scratch_bytes,
                 stream.as_raw(),
             )
@@ -277,14 +282,14 @@ impl RegexEngine {
         haystacks: StringsView<'scope>,
         counts: &'scope mut VectorSpan<'_, usize>,
         overflow: &'scope mut usize,
-        workspace: &'scope mut [u8],
+        workspace: impl StreamWrite<'scope, u8>,
     ) -> Result<(), Status> {
         let stream = scope.stream_for(self.capability)?;
         if counts.dims() != haystacks.len() {
             return Err(Status::UnexpectedDimensions);
         }
         let stride = counts.stride_bytes() as usize;
-        let (scratch, scratch_bytes) = (workspace.as_mut_ptr().cast(), workspace.len());
+        let (scratch, scratch_bytes) = workspace.as_raw_mut(stream)?;
         unsafe {
             sz_regex_counts(
                 self,
@@ -292,7 +297,7 @@ impl RegexEngine {
                 counts.as_mut_ptr(),
                 stride,
                 overflow,
-                scratch,
+                scratch.cast(),
                 scratch_bytes,
                 stream.as_raw(),
             )
@@ -312,7 +317,7 @@ impl RegexEngine {
         matches: &'scope mut [Match],
         matches_offsets: &'scope mut [usize],
         overflow: &'scope mut usize,
-        workspace: &'scope mut [u8],
+        workspace: impl StreamWrite<'scope, u8>,
     ) -> Result<(), Status> {
         let stream = scope.stream_for(self.capability)?;
         if matches_offsets.len() < haystacks.len() + 1 {
@@ -321,7 +326,7 @@ impl RegexEngine {
         let capacity = matches.len();
         let output = optional_mut_ptr(matches);
         let offsets = matches_offsets.as_mut_ptr();
-        let (scratch, scratch_bytes) = (workspace.as_mut_ptr().cast(), workspace.len());
+        let (scratch, scratch_bytes) = workspace.as_raw_mut(stream)?;
         unsafe {
             sz_regex_find(
                 self,
@@ -330,7 +335,7 @@ impl RegexEngine {
                 capacity,
                 offsets,
                 overflow,
-                scratch,
+                scratch.cast(),
                 scratch_bytes,
                 stream.as_raw(),
             )
@@ -353,9 +358,10 @@ impl RegexEngine {
         target: &'scope mut [u8],
         offsets: &'scope mut [usize],
         overflow: &'scope mut usize,
-        workspace: &'scope mut [u8],
+        workspace: impl StreamWrite<'scope, u8>,
     ) -> Result<(), Status> {
         let stream = scope.stream_for(self.capability)?;
+        let (scratch, scratch_bytes) = workspace.as_raw_mut(stream)?;
         if replacements.len() != self.patterns_count() || offsets.len() < haystacks.len() + 1 {
             return Err(Status::UnexpectedDimensions);
         }
@@ -370,8 +376,8 @@ impl RegexEngine {
                 capacity,
                 offsets.as_mut_ptr(),
                 overflow,
-                workspace.as_mut_ptr().cast(),
-                workspace.len(),
+                scratch.cast(),
+                scratch_bytes,
                 stream.as_raw(),
             )
         }
@@ -388,13 +394,16 @@ impl RegexEngine {
     /// the next call; an empty `groups` makes the call a size query.
     ///
     /// ```rust
-    /// use stringzilla::{Capabilities, CaseSensitivity, Match, RegexEngine, Stream, StringsView};
+    /// use stringzilla::{
+    ///     Capabilities, CaseSensitivity, DeviceAllocator, DeviceBuffer, Match, RegexEngine, Stream, StringsView,
+    /// };
     ///
-    /// let cpu = Stream::default(Capabilities::enabled_cpu());
+    /// let cpu = Stream::default(Capabilities::enabled_cpu()).unwrap();
     /// let engine = RegexEngine::new(&["(\\d+)-(\\d+)"], CaseSensitivity::Cased, 0, &cpu).unwrap();
     ///
     /// let documents = StringsView::from_slices(&["a 12-34", "none"]);
-    /// let mut workspace = vec![0u8; engine.workspace(2, 11, &cpu).unwrap().fastest_bytes];
+    /// let workspace_bytes = engine.workspace(2, 11, &cpu).unwrap().device.fastest_bytes;
+    /// let mut workspace = DeviceBuffer::<u8>::new_in(workspace_bytes, DeviceAllocator::new(&cpu).unwrap()).unwrap();
     /// let (mut groups, mut offsets, mut overflow) = ([Match::default(); 3], [0usize; 3], 0usize);
     /// cpu.scope(|scope| engine.extract(scope, documents, 0, &mut groups, &mut offsets, &mut overflow, &mut workspace))
     ///     .unwrap();
@@ -409,7 +418,7 @@ impl RegexEngine {
         groups: &'scope mut [Match],
         groups_offsets: &'scope mut [usize],
         overflow: &'scope mut usize,
-        workspace: &'scope mut [u8],
+        workspace: impl StreamWrite<'scope, u8>,
     ) -> Result<(), Status> {
         let stream = scope.stream_for(self.capability)?;
         if pattern_index >= self.patterns_count() || groups_offsets.len() < haystacks.len() + 1 {
@@ -418,7 +427,7 @@ impl RegexEngine {
         let capacity = groups.len();
         let output = optional_mut_ptr(groups);
         let offsets = groups_offsets.as_mut_ptr();
-        let (scratch, scratch_bytes) = (workspace.as_mut_ptr().cast(), workspace.len());
+        let (scratch, scratch_bytes) = workspace.as_raw_mut(stream)?;
         unsafe {
             sz_regex_extract(
                 self,
@@ -428,7 +437,7 @@ impl RegexEngine {
                 capacity,
                 offsets,
                 overflow,
-                scratch,
+                scratch.cast(),
                 scratch_bytes,
                 stream.as_raw(),
             )

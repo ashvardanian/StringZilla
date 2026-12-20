@@ -248,25 +248,28 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_powervsx(sz_ngrams_engine_t *e
                                                            sz_size_t const *window_widths,
                                                            sz_size_t window_widths_count, sz_size_t candidates_budget,
                                                            sz_allocator_t *allocator, sz_stream_t stream) {
-    sz_assert_(stream == STRINGZILLA_NULL);
+    sz_ngrams_engine_t built;
     sz_unused_(candidates_budget);
+    memset(&built, 0, sizeof(built));
+    if (stream) return sz_device_memory_mismatch_k;
     sz_status_t const opened = sz_ngrams_engine_open_host_(queries, window_widths, window_widths_count, allocator,
-                                                           engine);
+                                                           &built);
     if (opened != sz_success_k) return opened;
     sz_f64_t *prefixes;
     sz_u32_t *residues;
     sz_size_t residues_bytes;
-    sz_status_t const grown = sz_ngrams_engine_query_scratch_(engine, stream, &prefixes, &residues, &residues_bytes);
+    sz_status_t const grown = sz_ngrams_engine_query_scratch_(&built, stream, &prefixes, &residues, &residues_bytes);
     if (grown != sz_success_k) return grown;
     sz_string_view_t views[sz_strings_block_views_k];
-    for (sz_size_t index = 0; index != engine->count; ++index) {
+    for (sz_size_t index = 0; index != built.count; ++index) {
         if (index % sz_strings_block_views_k == 0) sz_strings_get_block_(queries, index, views);
-        sz_ngrams_residues_powervsx(views[index % sz_strings_block_views_k].start, engine->lengths[index],
-                                    engine->widths, engine->widths_count, prefixes, residues);
-        sz_ngrams_engine_fill_row_(engine, index, residues);
+        sz_ngrams_residues_powervsx(views[index % sz_strings_block_views_k].start, built.lengths[index], built.widths,
+                                    built.widths_count, prefixes, residues);
+        sz_ngrams_engine_fill_row_(&built, index, residues);
     }
-    engine->allocator.free(prefixes, residues_bytes, engine->allocator.handle, stream);
-    engine->capability = sz_cap_powervsx_k;
+    built.allocator.free(prefixes, residues_bytes, built.allocator.handle, stream);
+    built.capability = sz_cap_powervsx_k;
+    *engine = built;
     return sz_success_k;
 }
 #endif // STRINGZILLA_FAMILY_NGRAMS
@@ -333,7 +336,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace_powervsx(sz_ngrams_engi
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_powervsx_k) return sz_device_code_mismatch_k;
     sz_size_t const bytes = sz_ngrams_overlaps_workspace_bytes_(engine, candidates_count, candidates_bytes);
-    workspace->fastest_bytes = bytes, workspace->smallest_bytes = bytes, workspace->bytes_per_slot = 0;
+    sz_workspace_fill_device_(workspace, bytes, bytes, 0);
     return sz_success_k;
 }
 
@@ -345,7 +348,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_sketches_workspace_powervsx(sz_ngrams_engi
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_powervsx_k) return sz_device_code_mismatch_k;
     sz_size_t const bytes = slots * sizeof(sz_u32_t);
-    workspace->fastest_bytes = bytes, workspace->smallest_bytes = bytes, workspace->bytes_per_slot = 0;
+    sz_workspace_fill_device_(workspace, bytes, bytes, 0);
     return sz_success_k;
 }
 

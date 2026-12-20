@@ -100,7 +100,7 @@
 #include <fmt/std.h>    // `fmt::formatter<std::optional<T>>`
 
 #include "stringzilla/metal.h"     // `sz_device_enter_metal_`
-#include "stringzilla/strings.hpp" // `strings`, `strings_view_t`, `unified_alloc`
+#include "stringzilla/strings.hpp" // `strings`, `strings_view_t`, `unified_alloc`, `pinned_alloc`, `device_alloc`
 
 #if STRINGZILLA_OS_POSIX_ || STRINGZILLA_OS_WINDOWS_
 #include <csignal> // `std::signal`, `std::raise`, `SIGSEGV`, `SIGABRT`, `SIGTRAP`
@@ -920,38 +920,49 @@ struct device_backend_t {
     device_arena_t *arena = nullptr;
 
     sz_status_t (*init)(sz_size_t, sz_stream_t *) = nullptr;
-    sz_status_t (*free)(sz_stream_t) = nullptr;
+    void (*free)(sz_stream_t) = nullptr;
 };
 
 /** The adapter of a backend's pinned policy, riding its stream. */
 template <typename value_type_>
-unified_alloc<value_type_> pinned_alloc_(device_backend_t const &runtime) {
+pinned_alloc<value_type_> pinned_alloc_(device_backend_t const &runtime) {
     return {runtime.pinned, runtime.stream};
 }
 
 /** Hands an arena's block back to the policy it came from, as a @c std::unique_ptr deleter. */
 struct device_block_release_t {
-    unified_alloc<char> allocator;
+    device_alloc<char> allocator;
     std::size_t bytes = 0;
     void operator()(char *block) const noexcept { allocator.deallocate(block, bytes); }
 };
 
-using pinned_strings_t = strings<unified_alloc<char>>;
+using pinned_strings_t = strings<pinned_alloc<char>>;
 template <typename value_type_>
-using pinned_vector = std::vector<value_type_, unified_alloc<value_type_>>;
+using pinned_vector = std::vector<value_type_, pinned_alloc<value_type_>>;
 
-/** Owns one native stream, released after its dependent allocations and engines. */
+/** The heap policy as a container allocator, on the default alignment every workspace sits on. */
+template <typename value_type_>
+unified_alloc<value_type_> heap_alloc_() noexcept {
+    sz_allocator_t heap {};
+    if (sz_allocator_init_heap(&heap) != sz_success_k) return {};
+    return {heap};
+}
+
+template <typename value_type_>
+using heap_vector = std::vector<value_type_, unified_alloc<value_type_>>;
+
+/** Owns one stream record, released after its dependent allocations and engines. */
 struct stream_t {
     sz_stream_t handle = nullptr;
-    sz_status_t (*release)(sz_stream_t);
+    void (*release)(sz_stream_t);
 
-    stream_t(sz_size_t ordinal, sz_status_t (*init)(sz_size_t, sz_stream_t *), sz_status_t (*release)(sz_stream_t))
+    stream_t(sz_size_t ordinal, sz_status_t (*init)(sz_size_t, sz_stream_t *), void (*release)(sz_stream_t))
         : release(release) {
         expect_equal(init(ordinal, &handle), sz_success_k);
     }
     stream_t(stream_t const &) = delete;
     stream_t &operator=(stream_t const &) = delete;
-    ~stream_t() noexcept { sz_unused_(release(handle)); }
+    ~stream_t() noexcept { release(handle); }
 };
 
 /** The @p step -th value of a rotation over @p count items that also advances a phase each full
@@ -1083,7 +1094,7 @@ inline void with_guarded_span_(std::size_t count, std::size_t payload_bytes, bod
             std::memset(offsets, 0, count * sizeof(sz_u32_t));
             offsets[count] = static_cast<sz_u32_t>(payload_bytes);
             sz_strings_span_t borrowed {};
-            borrowed.layout = sz_strings_u32_tape_k, borrowed.count = count;
+            borrowed.layout = sz_strings_u32_tape_k, borrowed.count = count, borrowed.payload_bytes = payload_bytes;
             borrowed.data.u32_tape.data = payload, borrowed.data.u32_tape.offsets = offsets;
             body(borrowed);
         });

@@ -2,7 +2,7 @@
  *  @file cpp/stringzilla/devices.hpp
  *  @author Ash Vardanian
  *  @date March 28, 2025
- *  @brief Devices, the default capability mask and unified allocators, which link the library.
+ *  @brief Devices, the default capability mask, allocators and queued copies, linking the library.
  */
 #ifndef STRINGZILLA_DEVICES_HPP_
 #define STRINGZILLA_DEVICES_HPP_
@@ -12,7 +12,7 @@
 #endif
 
 #include "stringzilla/capabilities.h" // `sz_capabilities_enabled_cpu`, `sz_count_devices_cuda`
-#include "stringzilla/strings.h"      // `sz_allocator_init_unified_best`
+#include "stringzilla/memory.h"       // `sz_allocator_init_unified_best`, `sz_memory_copy_best`
 
 #include "stringzilla/types.hpp" // `device_kind_t`
 
@@ -117,16 +117,46 @@ value_type_ default_mask_value_(expected<value_type_> const &result) noexcept {
 }
 
 /**
- *  @brief A @c unified_alloc over the unified memory of @p capabilities_, or the heap for serial.
- *  @param[in] stream Null for the vendor's default device, or a stream of the device to serve.
+ *  @brief A @c unified_alloc over the unified memory of @p capabilities_, the heap on the CPU.
+ *  @param[in] stream Null, or a stream of the GPU vendor named by @p capabilities_.
  */
 template <typename value_type_, sz_capability_t capabilities_ = sz_cap_serial_k>
 expected<unified_alloc<value_type_, capabilities_>> make_unified_alloc(sz_stream_t stream = nullptr) noexcept {
     sz_allocator_t policy {};
-    sz_status_t status = sz_success_k;
-    if constexpr (capabilities_ == sz_cap_serial_k) status = sz_allocator_init_heap(&policy);
-    else status = sz_allocator_init_unified_best(&policy, capabilities_);
+    sz_status_t status = stream ? sz_memory_copy_best(nullptr, nullptr, 0, capabilities_, stream) : sz_success_k;
+    if (status == sz_success_k) status = sz_allocator_init_unified_best(&policy, capabilities_);
     return {unified_alloc<value_type_, capabilities_>(policy, stream), static_cast<status_t>(status)};
+}
+
+/** A @c pinned_alloc over page-locked host pages the device of @p capabilities_ reads over the bus,
+ *  for results the host reads; the heap on the CPU, which refuses a stream with
+ *  @c device_memory_mismatch_k. */
+template <typename value_type_, sz_capability_t capabilities_ = sz_cap_serial_k>
+expected<pinned_alloc<value_type_, capabilities_>> make_pinned_alloc(sz_stream_t stream = nullptr) noexcept {
+    sz_allocator_t policy {};
+    sz_status_t status = stream ? sz_memory_copy_best(nullptr, nullptr, 0, capabilities_, stream) : sz_success_k;
+    if (status == sz_success_k) status = sz_allocator_init_pinned_best(&policy, capabilities_);
+    return {pinned_alloc<value_type_, capabilities_>(policy, stream), static_cast<status_t>(status)};
+}
+
+/** A @c device_alloc over memory only the device of @p capabilities_ reads and writes, for
+ *  workspaces and inputs uploaded once; the heap on the CPU. A GPU mask needs the @p stream of its
+ *  device, else @c missing_gpu_k, and a CPU mask refuses one with @c device_memory_mismatch_k. */
+template <typename value_type_, sz_capability_t capabilities_ = sz_cap_serial_k>
+expected<device_alloc<value_type_, capabilities_>> make_device_alloc(sz_stream_t stream = nullptr) noexcept {
+    sz_allocator_t policy {};
+    if ((capabilities_ & sz_cap_gpus_k) && !stream)
+        return {device_alloc<value_type_, capabilities_>(policy, stream), status_t::missing_gpu_k};
+    sz_status_t status = stream ? sz_memory_copy_best(nullptr, nullptr, 0, capabilities_, stream) : sz_success_k;
+    if (status == sz_success_k) status = sz_allocator_init_device_best(&policy, capabilities_);
+    return {device_alloc<value_type_, capabilities_>(policy, stream), static_cast<status_t>(status)};
+}
+
+/** Queues a copy of @p bytes from @p source to @p target on @p stream, each in host or device
+ *  memory of @p capabilities_, with the waits documented by @ref sz_memory_copy_best. */
+template <sz_capability_t capabilities_ = sz_cap_serial_k>
+status_t copy(void *target, void const *source, std::size_t bytes, sz_stream_t stream = nullptr) noexcept {
+    return static_cast<status_t>(sz_memory_copy_best(target, source, bytes, capabilities_, stream));
 }
 
 } // namespace stringzilla

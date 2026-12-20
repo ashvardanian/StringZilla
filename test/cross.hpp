@@ -310,7 +310,7 @@ inline sz_strings_span_t span_from_(std::vector<std::string> const &strings, sz_
     };
     sz_size_t const offsets_count = strings.size() + 1;
     sz_strings_span_t span {};
-    span.layout = layout, span.count = strings.size();
+    span.layout = layout, span.count = strings.size(), span.payload_bytes = payload_bytes;
     if (layout == sz_strings_u32_tape_k)
         span.data.u32_tape.data = data, span.data.u32_tape.offsets = filled(static_cast<sz_u32_t *>(allocator.allocate(
                                             offsets_count * sizeof(sz_u32_t), allocator.handle, nullptr)));
@@ -423,6 +423,7 @@ inline strings_outcome_t strings_outcome_(strings_backend_t const &backend, stri
         expect_equal(tape.count, count);
         expect_true(tape.layout == sz_strings_u32_tape_k && tape.data.u32_tape.offsets != nullptr);
         expect_equal(tape.data.u32_tape.offsets[0], 0);
+        expect_true(tape.payload_bytes == span_offset_(tape, count));
     }
     else expect_true(std::memcmp(&tape, &prior, sizeof(tape)) == 0 && strings_in_(tape) == prior_strings);
     for (sz_size_t index = 0; index < tape.count; ++index)
@@ -523,7 +524,7 @@ inline strings_outcome_t split_outcome_(strings_backend_t const &backend, split_
                          : backend.split(text, length, &delimiters, verb.kind, allocator, &tape, nullptr);
     if (outcome.status == sz_success_k)
         expect_true(tape.layout == sz_strings_u32_tape_k && tape.data.u32_tape.offsets != nullptr &&
-                    tape.data.u32_tape.offsets[0] == 0);
+                    tape.data.u32_tape.offsets[0] == 0 && tape.payload_bytes == span_offset_(tape, tape.count));
     else expect_true(std::memcmp(&tape, &prior, sizeof(tape)) == 0 && strings_in_(tape) == prior_strings);
     for (sz_size_t index = 0; index < tape.count; ++index)
         expect_true(span_offset_(tape, index) <= span_offset_(tape, index + 1));
@@ -562,7 +563,7 @@ inline void check_split_spans_(strings_backend_t const &backend, split_verb_t co
     std::vector<sz_u32_t> offsets(expected.size() + 1, 0);
     offsets.back() = static_cast<sz_u32_t>(payload_bytes);
     sz_strings_span_t borrowed {};
-    borrowed.layout = sz_strings_u32_tape_k, borrowed.count = expected.size();
+    borrowed.layout = sz_strings_u32_tape_k, borrowed.count = expected.size(), borrowed.payload_bytes = payload_bytes;
     borrowed.data.u32_tape.data = payload.data(), borrowed.data.u32_tape.offsets = offsets.data();
     demand("a borrowed span", split_outcome_(backend, verb, text.data(), text.size(), nullptr, borrowed));
     expect_true(borrowed.data.u32_tape.data == payload.data() && borrowed.data.u32_tape.offsets == offsets.data());
@@ -1031,7 +1032,7 @@ inline void check_strings_unit_(strings_backend_t const &backend) {
         std::memcpy(data, "dropkeepsake", 12);
         offsets[0] = 0, offsets[1] = 4, offsets[2] = 8, offsets[3] = 12;
         sz_strings_span_t tape {};
-        tape.layout = sz_strings_u32_tape_k, tape.count = 2;
+        tape.layout = sz_strings_u32_tape_k, tape.count = 2, tape.payload_bytes = 12;
         tape.data.u32_tape.data = data, tape.data.u32_tape.offsets = offsets + 1;
         sz_strings_view_t own;
         sz_strings_from_span(&tape, &own);
@@ -1122,7 +1123,7 @@ inline void check_strings_unit_(strings_backend_t const &backend) {
             sz_u32_t target_offsets[2] = {0, (sz_u32_t)length};
             sz_strings_view_t const source = strings_tape_over_(text.data(), source_offsets);
             sz_strings_span_t borrowed {};
-            borrowed.layout = sz_strings_u32_tape_k, borrowed.count = 1;
+            borrowed.layout = sz_strings_u32_tape_k, borrowed.count = 1, borrowed.payload_bytes = length;
             borrowed.data.u32_tape.data = mapped.data(), borrowed.data.u32_tape.offsets = target_offsets;
             expect_equal(backend.lookup(&source, nullptr, 1, upper_table, nullptr, &borrowed, nullptr), sz_success_k);
             expect_true(mapped == expected && borrowed.data.u32_tape.data == mapped.data());
@@ -1268,7 +1269,7 @@ inline void check_strings_verb_equivalence_(strings_backend_t const &candidate, 
             std::vector<sz_u32_t> offsets(count + 1, 0);
             offsets.back() = static_cast<sz_u32_t>(payload_bytes);
             sz_strings_span_t borrowed {};
-            borrowed.layout = sz_strings_u32_tape_k, borrowed.count = count;
+            borrowed.layout = sz_strings_u32_tape_k, borrowed.count = count, borrowed.payload_bytes = payload_bytes;
             borrowed.data.u32_tape.data = payload.data(), borrowed.data.u32_tape.offsets = offsets.data();
             // Normalizing writes its own blocks before filling these, so it alone needs the heap.
             demand(layout.name, "a borrowed span",
@@ -1482,7 +1483,7 @@ inline void check_strings_lookup_in_place_(strings_backend_t const &backend) {
                 for (sz_size_t index = 0; index != length; ++index) data[index] = static_cast<char>(index * 7);
                 sz_u32_t offsets[2] = {0, static_cast<sz_u32_t>(length)};
                 sz_strings_span_t span {};
-                span.layout = sz_strings_u32_tape_k, span.count = 1;
+                span.layout = sz_strings_u32_tape_k, span.count = 1, span.payload_bytes = length;
                 span.data.u32_tape.data = data, span.data.u32_tape.offsets = offsets;
                 sz_strings_view_t own;
                 sz_strings_from_span(&span, &own);
@@ -3595,8 +3596,9 @@ struct levenshtein_prepared_t {
 };
 
 /** Scores @p candidates through @p backend in a workspace of exactly the smallest bytes its sizing
- *  verb reports for them, after checking that a null one, a misaligned one and, as the sizing
- *  assumes the round orders the candidates itself, without an @p order a byte less are refused. */
+ *  verb reports for them, after checking that a null one, one 8 bytes off the default alignment
+ *  and, as the sizing assumes the round orders the candidates itself, without an @p order a byte
+ *  less are refused. */
 inline sz_status_t levenshtein_scored_(levenshtein_backend_t const &backend, sz_levenshtein_engine_t const *engine,
                                        sz_strings_view_t const *candidates, sz_size_t const *symbol_counts,
                                        sz_size_t const *order, sz_size_t bound, sz_size_t *distances,
@@ -3610,19 +3612,21 @@ inline sz_status_t levenshtein_scored_(levenshtein_backend_t const &backend, sz_
     }
     if (backend.workspace(engine, candidates->count, candidates_bytes, &needed, nullptr) != sz_success_k)
         fail_backend_(backend.name, "the workspace of a well-formed batch could not be sized");
-    if (needed.smallest_bytes > needed.fastest_bytes)
+    if (needed.device.smallest_bytes > needed.device.fastest_bytes)
         fail_backend_(backend.name, "the smallest workspace exceeds the fastest");
-    sz_size_t const workspace_bytes = needed.smallest_bytes;
-    std::vector<sz_byte_t> workspace(workspace_bytes + 4);
+    sz_size_t const workspace_bytes = needed.device.smallest_bytes;
+    heap_vector<sz_byte_t> workspace(workspace_bytes + 8, heap_alloc_<sz_byte_t>());
     if (engine->count && candidates->count && distances_stride >= candidates->count * sizeof(sz_size_t)) {
-        sz_byte_t *const misaligned = workspace.data() + 4;
+        sz_byte_t *const misaligned = workspace.data() + 8;
         for (auto const &[pointer, bytes] :
              {std::pair<void *, sz_size_t> {workspace.data(), order ? 0 : workspace_bytes - 1},
-              std::pair<void *, sz_size_t> {nullptr, workspace_bytes},
-              std::pair<void *, sz_size_t> {misaligned, workspace_bytes}})
+              std::pair<void *, sz_size_t> {nullptr, workspace_bytes}})
             if (backend.distances(engine, candidates, symbol_counts, order, bound, distances, distances_stride, pointer,
                                   bytes, nullptr) != sz_unexpected_dimensions_k)
-                fail_backend_(backend.name, "a null, misaligned or short workspace was not refused");
+                fail_backend_(backend.name, "a null or short workspace was not refused");
+        if (backend.distances(engine, candidates, symbol_counts, order, bound, distances, distances_stride, misaligned,
+                              workspace_bytes, nullptr) != sz_misaligned_k)
+            fail_backend_(backend.name, "a workspace off the default alignment was not refused");
     }
     return backend.distances(engine, candidates, symbol_counts, order, bound, distances, distances_stride,
                              workspace.data(), workspace_bytes, nullptr);
@@ -4061,9 +4065,10 @@ inline sz_size_t strings_bytes_(sz_strings_view_t const *strings) {
     return bytes;
 }
 
-/** Scores @p candidates through @p backend in a workspace of exactly the smallest bytes its sizing
- *  verb reports for them, after checking that a null and a misaligned one are refused, and one a
- *  byte short for at most one candidate, whose length is all the bytes the query sized from. */
+/** Scores @p candidates through @p backend in a workspace of exactly the smallest bytes its
+ *  sizing verb reports for them, after checking that it refuses a null one, one 8 bytes off the
+ *  default alignment, and one a byte short for at most one candidate, whose length is all the
+ *  bytes the query sized from. */
 inline sz_status_t ngrams_overlapped_(ngrams_backend_t const &backend, sz_ngrams_engine_t const *engine,
                                       sz_strings_view_t const *candidates, sz_f32_t radius, sz_f32_t *shares,
                                       sz_size_t shares_query_stride, sz_size_t shares_candidate_stride) {
@@ -4071,25 +4076,34 @@ inline sz_status_t ngrams_overlapped_(ngrams_backend_t const &backend, sz_ngrams
     if (backend.overlaps_workspace(engine, candidates->count, strings_bytes_(candidates), &needed, nullptr) !=
         sz_success_k)
         fail_backend_(backend.name, "the workspace of a well-formed batch could not be sized");
-    if (needed.smallest_bytes > needed.fastest_bytes)
+    if (needed.device.smallest_bytes > needed.device.fastest_bytes)
         fail_backend_(backend.name, "the smallest workspace exceeds the fastest");
-    sz_size_t const workspace_bytes = needed.smallest_bytes;
-    std::vector<sz_u64_t> workspace(sz_size_divide_round_up(workspace_bytes, sizeof(sz_u64_t)) + 1);
-    sz_byte_t *const misaligned = reinterpret_cast<sz_byte_t *>(workspace.data()) + 4;
-    if (workspace_bytes)
+    sz_size_t const workspace_bytes = needed.device.smallest_bytes;
+    heap_vector<sz_byte_t> workspace(workspace_bytes + 8, heap_alloc_<sz_byte_t>());
+    sz_byte_t *const misaligned = workspace.data() + 8;
+    if (workspace_bytes) {
         for (auto const &[pointer, bytes] :
              {std::pair<void *, sz_size_t> {workspace.data(), candidates->count <= 1 ? workspace_bytes - 1 : 0},
-              std::pair<void *, sz_size_t> {nullptr, workspace_bytes},
-              std::pair<void *, sz_size_t> {misaligned, workspace_bytes}})
+              std::pair<void *, sz_size_t> {nullptr, workspace_bytes}})
             if (backend.overlaps(engine, candidates, radius, shares, shares_query_stride, shares_candidate_stride,
                                  pointer, bytes, nullptr) != sz_unexpected_dimensions_k)
-                fail_backend_(backend.name, "a null, misaligned or short workspace was not refused");
-    return backend.overlaps(engine, candidates, radius, shares, shares_query_stride, shares_candidate_stride,
-                            workspace.data(), workspace_bytes, nullptr);
+                fail_backend_(backend.name, "a null or short workspace was not refused");
+    }
+    sz_status_t const off = workspace_bytes
+                                ? backend.overlaps(engine, candidates, radius, shares, shares_query_stride,
+                                                   shares_candidate_stride, misaligned, workspace_bytes, nullptr)
+                                : sz_success_k;
+    sz_status_t const status = backend.overlaps(engine, candidates, radius, shares, shares_query_stride,
+                                                shares_candidate_stride, workspace.data(), workspace_bytes, nullptr);
+    // A call refused for its other arguments is refused for them before its alignment.
+    if (workspace_bytes && off != (status == sz_success_k ? sz_misaligned_k : status))
+        fail_backend_(backend.name, "a workspace off the default alignment was not refused");
+    return status;
 }
 
 /** Sketches @p texts through @p backend in a workspace of exactly the smallest bytes its sizing
- *  verb reports, after checking that a null, a misaligned and a one byte short one are refused. */
+ *  verb reports, after checking that a null, a one byte short and one 8 bytes off the default
+ *  alignment are refused. */
 inline sz_status_t ngrams_sketched_(ngrams_backend_t const &backend, sz_ngrams_engine_t const *engine,
                                     sz_strings_view_t const *texts, sz_size_t slots, sz_u8_t *sketches,
                                     sz_size_t sketches_stride) {
@@ -4097,20 +4111,26 @@ inline sz_status_t ngrams_sketched_(ngrams_backend_t const &backend, sz_ngrams_e
     if (backend.sketches_workspace(engine, texts->count, strings_bytes_(texts), slots, &needed, nullptr) !=
         sz_success_k)
         fail_backend_(backend.name, "the workspace of a well-formed batch could not be sized");
-    if (needed.smallest_bytes > needed.fastest_bytes)
+    if (needed.device.smallest_bytes > needed.device.fastest_bytes)
         fail_backend_(backend.name, "the smallest workspace exceeds the fastest");
-    sz_size_t const workspace_bytes = needed.smallest_bytes;
-    std::vector<sz_u64_t> workspace(sz_size_divide_round_up(workspace_bytes, sizeof(sz_u64_t)) + 1);
-    sz_byte_t *const misaligned = reinterpret_cast<sz_byte_t *>(workspace.data()) + 2;
-    if (workspace_bytes)
+    sz_size_t const workspace_bytes = needed.device.smallest_bytes;
+    heap_vector<sz_byte_t> workspace(workspace_bytes + 8, heap_alloc_<sz_byte_t>());
+    sz_byte_t *const misaligned = workspace.data() + 8;
+    if (workspace_bytes) {
         for (auto const &[pointer, bytes] : {std::pair<void *, sz_size_t> {workspace.data(), workspace_bytes - 1},
-                                             std::pair<void *, sz_size_t> {nullptr, workspace_bytes},
-                                             std::pair<void *, sz_size_t> {misaligned, workspace_bytes}})
+                                             std::pair<void *, sz_size_t> {nullptr, workspace_bytes}})
             if (backend.sketches(engine, texts, slots, sketches, sketches_stride, pointer, bytes, nullptr) !=
                 sz_unexpected_dimensions_k)
-                fail_backend_(backend.name, "a null, misaligned or short workspace was not refused");
-    return backend.sketches(engine, texts, slots, sketches, sketches_stride, workspace.data(), workspace_bytes,
-                            nullptr);
+                fail_backend_(backend.name, "a null or short workspace was not refused");
+    }
+    sz_status_t const off = workspace_bytes ? backend.sketches(engine, texts, slots, sketches, sketches_stride,
+                                                               misaligned, workspace_bytes, nullptr)
+                                            : sz_success_k;
+    sz_status_t const status = backend.sketches(engine, texts, slots, sketches, sketches_stride, workspace.data(),
+                                                workspace_bytes, nullptr);
+    if (workspace_bytes && off != (status == sz_success_k ? sz_misaligned_k : status))
+        fail_backend_(backend.name, "a workspace off the default alignment was not refused");
+    return status;
 }
 
 /** The serial kernels, which every other backend is held to. */
@@ -4590,21 +4610,21 @@ inline constexpr substrings_tier_t substrings_serial {
     .workspace = sz_substrings_workspace_serial,
 };
 
-/** The smallest host workspace @p sizing reports for @p engine, in 64-bit words so every verb finds
- *  it aligned, and the overflow word the emitting verbs write beside it. */
+/** The smallest host workspace @p sizing reports for @p engine, on the default alignment every verb
+ *  checks, and the overflow word the emitting verbs write beside it. */
 struct substrings_workspace_t {
-    std::vector<sz_u64_t> words;
+    heap_vector<sz_byte_t> block {heap_alloc_<sz_byte_t>()};
     sz_size_t overflow = STRINGZILLA_SIZE_MAX;
 
     substrings_workspace_t(sz_kernel_substrings_workspace_t sizing, sz_substrings_engine_t const &engine,
                            sz_size_t haystacks_count) {
         sz_workspace_t needed {};
         expect_equal(sizing(&engine, haystacks_count, 0, &needed, nullptr), sz_success_k);
-        expect_true(needed.smallest_bytes <= needed.fastest_bytes);
-        words.resize(sz_size_divide_round_up(needed.smallest_bytes, sizeof(sz_u64_t)));
+        expect_true(needed.device.smallest_bytes <= needed.device.fastest_bytes);
+        block.resize(needed.device.smallest_bytes);
     }
-    void *data() noexcept { return words.data(); }
-    sz_size_t bytes() const noexcept { return words.size() * sizeof(sz_u64_t); }
+    void *data() noexcept { return block.data(); }
+    sz_size_t bytes() const noexcept { return block.size(); }
 };
 
 /** Binds a collection over a vector of strings through @p views, as every verb here takes one. */
@@ -5176,7 +5196,7 @@ struct regex_tier_t {
 /** The smallest workspace @p sizing reports for the haystacks of @p views, and the overflow word
  *  every verb writes, which a CPU tier always clears. */
 struct regex_workspace_t {
-    std::vector<sz_byte_t> block;
+    heap_vector<sz_byte_t> block {heap_alloc_<sz_byte_t>()};
     sz_size_t overflow = STRINGZILLA_SIZE_MAX;
 
     regex_workspace_t(sz_kernel_regex_workspace_t sizing, sz_regex_engine_t const *engine,
@@ -5185,8 +5205,8 @@ struct regex_workspace_t {
         sz_workspace_t needed {};
         for (sz_string_view_t const &view : views) haystacks_bytes += view.length;
         expect_equal(sizing(engine, views.size(), haystacks_bytes, &needed, nullptr), sz_success_k);
-        expect_true(needed.smallest_bytes <= needed.fastest_bytes);
-        block.resize(needed.smallest_bytes);
+        expect_true(needed.device.smallest_bytes <= needed.device.fastest_bytes);
+        block.resize(needed.device.smallest_bytes);
     }
     void *data() noexcept { return block.data(); }
     sz_size_t bytes() const noexcept { return block.size(); }
@@ -5821,14 +5841,15 @@ inline void check_regex_unit_(regex_tier_t const &tier, regex_rewriting_t const 
                      engine.capability == sz_cap_serial_k ? sz_success_k : sz_device_code_mismatch_k);
 
         // A workspace of the reported size passes; one a byte short of what the longest haystack
-        // needs, null or misaligned, and a null overflow word are refused before counting.
+        // needs, null or 8 bytes off the default alignment, and a null overflow word are refused.
         count = 777;
-        for (std::size_t const shift : {0, 1}) {
-            std::vector<sz_byte_t> padded(workspace.bytes() + sizeof(sz_size_t));
-            expect_equal(tier.counts(&engine, &haystack_strings, &count, sizeof(count), &workspace.overflow,
-                                     padded.data() + shift, workspace.bytes() - 1 + shift, nullptr),
-                         sz_unexpected_dimensions_k);
-        }
+        heap_vector<sz_byte_t> padded(workspace.bytes() + 8, heap_alloc_<sz_byte_t>());
+        expect_equal(tier.counts(&engine, &haystack_strings, &count, sizeof(count), &workspace.overflow, padded.data(),
+                                 workspace.bytes() - 1, nullptr),
+                     sz_unexpected_dimensions_k);
+        expect_equal(tier.counts(&engine, &haystack_strings, &count, sizeof(count), &workspace.overflow,
+                                 padded.data() + 8, workspace.bytes(), nullptr),
+                     sz_misaligned_k);
         expect_equal(tier.counts(&engine, &haystack_strings, &count, sizeof(count), &workspace.overflow, nullptr,
                                  workspace.bytes(), nullptr),
                      sz_unexpected_dimensions_k);
@@ -5946,18 +5967,18 @@ inline subdocuments_tier_t const subdocuments_serial_ {sz_subdocuments_engine_in
 /** The fastest workspace @p sizing reports for @p documents, which walks every one whole, and the
  *  two words every verb writes. */
 struct subdocuments_workspace_t {
-    std::vector<sz_u64_t> words;
+    heap_vector<sz_byte_t> block {heap_alloc_<sz_byte_t>()};
     sz_workspace_t needed {};
     sz_size_t bytes = 0, malformed_index = STRINGZILLA_SIZE_MAX, overflow = STRINGZILLA_SIZE_MAX;
 
     subdocuments_workspace_t(sz_kernel_subdocuments_workspace_t sizing, sz_subdocuments_engine_t const *engine,
                              sz_strings_view_t const *documents) {
         expect_equal(sizing(engine, documents->count, strings_bytes_(documents), &needed, nullptr), sz_success_k);
-        expect_true(needed.smallest_bytes <= needed.fastest_bytes);
-        bytes = needed.fastest_bytes;
-        words.resize(sz_size_divide_round_up(bytes, sizeof(sz_u64_t)) + 1);
+        expect_true(needed.device.smallest_bytes <= needed.device.fastest_bytes);
+        bytes = needed.device.fastest_bytes;
+        block.resize(bytes + 8);
     }
-    void *data() noexcept { return words.data(); }
+    void *data() noexcept { return block.data(); }
 };
 
 /** What a tier reports over a batch: its status, the first malformed document, and every match. */
@@ -5980,24 +6001,27 @@ inline sz_status_t subdocuments_compile_(subdocuments_tier_t const &tier, sz_sub
 
 /** Every match @p engine reports over @p documents in a workspace of exactly the bytes the tier's
  *  sizing verb reports: a sizing call, then a filling one that must agree with it and with the
- *  counts. Null verdict words and a null, misaligned or, for at most one document, one byte short
- *  workspace are refused first. A malformed batch stops after the sizing call. */
+ *  counts. Null verdict words, a workspace 8 bytes off the default alignment, and a null or, for at
+ *  most one document, one byte short workspace are refused first. A malformed batch of documents
+ *  stops after the sizing call. */
 inline subdocuments_found_t subdocuments_find_(subdocuments_tier_t const &tier, sz_subdocuments_engine_t const *engine,
                                                std::vector<std::string> const &documents) {
     std::vector<sz_string_view_t> views;
     sz_strings_view_t const document_strings = strings_over_(documents, views);
     subdocuments_workspace_t workspace(tier.workspace, engine, &document_strings);
     subdocuments_found_t found;
-    sz_byte_t *const misaligned = reinterpret_cast<sz_byte_t *>(workspace.data()) + 4;
+    sz_byte_t *const misaligned = workspace.block.data() + 8;
     found.offsets.assign(documents.size() + 1, 0);
     for (auto const &[pointer, bytes] :
          {std::pair<void *, sz_size_t> {workspace.data(),
-                                        documents.size() <= 1 ? workspace.needed.smallest_bytes - 1 : 0},
-          std::pair<void *, sz_size_t> {nullptr, workspace.bytes},
-          std::pair<void *, sz_size_t> {misaligned, workspace.bytes}})
+                                        documents.size() <= 1 ? workspace.needed.device.smallest_bytes - 1 : 0},
+          std::pair<void *, sz_size_t> {nullptr, workspace.bytes}})
         expect_equal(tier.find(engine, &document_strings, nullptr, 0, found.offsets.data(), &found.malformed_index,
                                &workspace.overflow, pointer, bytes, nullptr),
                      sz_unexpected_dimensions_k);
+    expect_equal(tier.find(engine, &document_strings, nullptr, 0, found.offsets.data(), &found.malformed_index,
+                           &workspace.overflow, misaligned, workspace.bytes, nullptr),
+                 sz_misaligned_k);
     expect_equal(tier.find(engine, &document_strings, nullptr, 0, found.offsets.data(), nullptr, &workspace.overflow,
                            workspace.data(), workspace.bytes, nullptr),
                  sz_unexpected_dimensions_k);
@@ -6369,7 +6393,7 @@ inline void check_subdocuments_safety_(subdocuments_tier_t const &tier) {
     auto const check_refusals = [&](std::vector<std::string> const &paths, std::vector<std::string> const &documents,
                                     sz_subdocuments_format_t format) {
         for (std::size_t growths = 0;; ++growths) {
-            expect_true(growths != 64, "A walk must succeed once the allocator grants it enough");
+            if (!expect_true(growths != 64, "A walk must succeed once the allocator grants it enough")) break;
             sized_heap_t heap;
             heap.growths_left = growths;
             sz_subdocuments_engine_t engine;
@@ -6380,8 +6404,7 @@ inline void check_subdocuments_safety_(subdocuments_tier_t const &tier) {
             }
             expect_true(heap.blocks.empty());
             expect_equal(heap.mismatches, 0);
-            if (status == sz_success_k) break;
-            expect_equal(status, sz_bad_alloc_k);
+            if (status == sz_success_k || !expect_equal(status, sz_bad_alloc_k)) break;
         }
     };
     std::vector<std::string> json_paths {"$..a", "$['c']..d", "$..[-1]", "$..[?@.a > 0]", "$..[?search(@, 'x')]"};
@@ -6428,7 +6451,7 @@ inline void check_subdocuments_safety_(subdocuments_tier_t const &tier) {
     subdocuments_found_t const whole = subdocuments_find_(tier, &engine, shallow_and_deep);
     std::vector<sz_size_t> counts(shallow_and_deep.size(), STRINGZILLA_SIZE_MAX);
     expect_equal(tier.counts(&engine, &document_strings, counts.data(), sizeof(sz_size_t), &workspace.malformed_index,
-                             &workspace.overflow, workspace.data(), workspace.needed.smallest_bytes, nullptr),
+                             &workspace.overflow, workspace.data(), workspace.needed.device.smallest_bytes, nullptr),
                  sz_success_k);
     expect_equal(workspace.overflow, 2);
     expect_equal(workspace.malformed_index, shallow_and_deep.size());
@@ -6437,7 +6460,7 @@ inline void check_subdocuments_safety_(subdocuments_tier_t const &tier) {
     std::vector<sz_match_t> matches(whole.matches.size());
     expect_equal(tier.find(&engine, &document_strings, matches.data(), matches.size(), offsets.data(),
                            &workspace.malformed_index, &workspace.overflow, workspace.data(),
-                           workspace.needed.smallest_bytes, nullptr),
+                           workspace.needed.device.smallest_bytes, nullptr),
                  sz_success_k);
     expect_equal(workspace.overflow, 2);
     expect_equal(offsets[1], 0);
@@ -6447,7 +6470,7 @@ inline void check_subdocuments_safety_(subdocuments_tier_t const &tier) {
         expect_equal(matches[index].byte_offset, whole.matches[whole.offsets[1] + index].byte_offset);
     sz_u1x8_t contained = 0xFF;
     expect_equal(tier.contains(&engine, &document_strings, &contained, &workspace.malformed_index, &workspace.overflow,
-                               workspace.data(), workspace.needed.smallest_bytes, nullptr),
+                               workspace.data(), workspace.needed.device.smallest_bytes, nullptr),
                  sz_success_k);
     expect_equal(workspace.overflow, 2);
     expect_equal(contained & 7u, 2u);
@@ -6458,10 +6481,10 @@ inline void check_subdocuments_safety_(subdocuments_tier_t const &tier) {
     sz_strings_view_t const flat_strings = strings_over_(flat, views);
     expect_equal(subdocuments_compile_(tier, &engine, {"$[-1]"}, json, &malformed_index, nullptr), sz_success_k);
     subdocuments_workspace_t flat_workspace(tier.workspace, &engine, &flat_strings);
-    expect_equal(
-        tier.counts(&engine, &flat_strings, counts.data(), sizeof(sz_size_t), &flat_workspace.malformed_index,
-                    &flat_workspace.overflow, flat_workspace.data(), flat_workspace.needed.smallest_bytes, nullptr),
-        sz_success_k);
+    expect_equal(tier.counts(&engine, &flat_strings, counts.data(), sizeof(sz_size_t), &flat_workspace.malformed_index,
+                             &flat_workspace.overflow, flat_workspace.data(),
+                             flat_workspace.needed.device.smallest_bytes, nullptr),
+                 sz_success_k);
     expect_equal(flat_workspace.overflow, 1);
     expect_equal(counts[0], 0);
     sz_subdocuments_engine_free(&engine, nullptr);

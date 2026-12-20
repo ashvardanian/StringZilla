@@ -566,11 +566,9 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_workspace_check_rocm_(
     sz_size_t required_bytes;
     sz_status_t const status = sz_substrings_workspace_rocm_(engine, haystacks_count, &required_bytes, entry_points);
     if (status != sz_success_k) return status;
-    if (!workspace || (sz_size_t)workspace % sizeof(sz_size_t) || workspace_bytes < required_bytes)
-        return sz_unexpected_dimensions_k;
-    if (!sz_memory_accessible_rocm_(workspace) ||
-        !sz_memory_accessible_rocm_((sz_cptr_t)workspace + workspace_bytes - 1))
-        return sz_device_memory_mismatch_k;
+    if (!workspace || workspace_bytes < required_bytes) return sz_unexpected_dimensions_k;
+    if (!sz_memory_accessible_rocm_(workspace, workspace_bytes)) return sz_device_memory_mismatch_k;
+    if ((sz_size_t)workspace % sz_default_alignment_k) return sz_misaligned_k;
     return sz_success_k;
 }
 
@@ -618,7 +616,7 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_walk_rocm_(
     sz_size_t longest = engine->max_source_match_bytes;
     sz_substrings_overlap_policy_t overlap_policy = engine->overlap_policy;
     sz_strings_view_t launched_haystacks = *haystacks;
-    sz_substrings_engine_t launched_engine = *engine;
+    sz_substrings_engine_t launched_engine = sz_substrings_engine_on_device_(engine);
     void *arguments[10];
     sz_status_t status;
     sz_substrings_round_bind_rocm_(engine, workspace, haystacks->count, round, entry_points);
@@ -703,9 +701,8 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_walk_rocm_(
 /** Whether every argument the device verbs read or write is one a kernel can address. */
 STRINGZILLA_INLINE sz_bool_t sz_substrings_resident_rocm_(sz_substrings_engine_t const *engine,
                                                           sz_strings_view_t const *haystacks) {
-    // An array the kernel dereferences, rather than the owning handle it never touches, so a caller
-    // holding a borrowed view of a resident engine is not refused for a null owner.
-    return (sz_bool_t)(sz_memory_accessible_rocm_(engine->base) && sz_strings_accessible_rocm_(haystacks));
+    return (sz_bool_t)(sz_memory_accessible_rocm_(engine->memory_device, engine->memory_bytes) &&
+                       sz_strings_accessible_rocm_(haystacks));
 }
 
 #pragma endregion Host Plumbing
@@ -714,37 +711,34 @@ STRINGZILLA_INLINE sz_bool_t sz_substrings_resident_rocm_(sz_substrings_engine_t
 
 /** Compiles @p needles on the device the caller already made current, which is every step of
  *  @ref sz_substrings_engine_init_scoped_rocm_ but the device scope; the host compiles the
- *  vocabulary in place, so nothing here is scheduled. */
+ *  vocabulary into a host block and queues one copy of it into the stream's device memory. */
 STRINGZILLA_INLINE sz_status_t sz_substrings_engine_init_rocm_(
     sz_substrings_engine_t *engine, sz_strings_view_t const *needles, sz_case_sensitivity_t case_sensitivity,
     sz_substrings_overlap_policy_t overlap_policy, sz_size_t hot_states, sz_size_t matches_budget,
     sz_size_t haystacks_budget, sz_substrings_entry_points_rocm_t const *entry_points, sz_allocator_t *allocator,
     sz_stream_t stream) {
-    sz_allocator_t unified;
+    sz_allocator_t host;
     sz_size_t staged_bytes;
     sz_status_t status;
     if (!sz_device_multiprocessors_rocm_()) return sz_missing_gpu_k;
     if (!allocator) {
-        sz_allocator_init_unified_rocm_(&unified);
-        allocator = &unified;
+        if ((status = sz_allocator_init_heap(&host)) != sz_success_k) return status;
+        allocator = &host;
     }
     if (!matches_budget) matches_budget = (sz_size_t)sz_substrings_gpu_matches_budget_default_k;
     if (!haystacks_budget) haystacks_budget = (sz_size_t)sz_substrings_gpu_haystacks_budget_default_k;
     status = sz_substrings_engine_compile_(needles, case_sensitivity, overlap_policy, hot_states, matches_budget,
                                            entry_points->capability, allocator, stream, engine);
     if (status != sz_success_k) return status;
-    // The host builder writes the block in place, so a device-only allocation cannot serve as the vocabulary.
-    if (!sz_memory_accessible_rocm_(engine->memory)) {
-        sz_substrings_engine_free_(engine, stream);
-        return sz_device_memory_mismatch_k;
-    }
     staged_bytes = (sz_size_t)sz_substrings_walk_rows_rocm_(engine, entry_points) * engine->classes_count *
                    sizeof(sz_u32_t);
     engine->chunk_budget = sz_substrings_resident_threads_rocm_(
                                sz_substrings_walk_kernel_rocm_(engine, sz_false_k, entry_points), staged_bytes) *
                            sz_substrings_chunks_per_thread_simt_k;
     engine->haystacks_budget = haystacks_budget;
-    return sz_success_k;
+    status = sz_engine_mirror_rocm_(engine->memory, engine->memory_bytes, &engine->memory_device, stream);
+    if (status != sz_success_k) sz_substrings_engine_free_(engine, stream);
+    return status;
 }
 
 STRINGZILLA_INLINE sz_status_t sz_substrings_engine_init_scoped_rocm_(
@@ -753,11 +747,14 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_engine_init_scoped_rocm_(
     sz_size_t haystacks_budget, sz_substrings_entry_points_rocm_t const *entry_points, sz_allocator_t *allocator,
     sz_stream_t stream) {
     int caller = 0;
+    sz_substrings_engine_t built;
+    memset(&built, 0, sizeof(built));
     sz_status_t status = sz_device_enter_rocm_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_substrings_engine_init_rocm_(engine, needles, case_sensitivity, overlap_policy, hot_states,
+    status = sz_substrings_engine_init_rocm_(&built, needles, case_sensitivity, overlap_policy, hot_states,
                                              matches_budget, haystacks_budget, entry_points, allocator, stream);
     sz_device_leave_rocm_(caller);
+    if (status == sz_success_k) *engine = built;
     return status;
 }
 
@@ -783,7 +780,8 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_contains_rocm_(sz_substrings_engine
     sz_status_t status;
     if (!haystacks->count) return sz_success_k;
     if (!sz_substrings_resident_rocm_(engine, haystacks)) return sz_device_memory_mismatch_k;
-    if (!sz_memory_accessible_rocm_(contained)) return sz_device_memory_mismatch_k;
+    if (!sz_memory_accessible_rocm_(contained, sz_size_divide_round_up(haystacks->count, 8)))
+        return sz_device_memory_mismatch_k;
     status = sz_substrings_workspace_check_rocm_(engine, haystacks->count, workspace, workspace_bytes, entry_points);
     if (status != sz_success_k) return status;
 
@@ -810,10 +808,13 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_counts_rocm_(sz_substrings_engine_t
     sz_status_t const strided = sz_substrings_stride_check_(counts_stride, sizeof(sz_size_t), &counts_stride_entries);
     if (strided != sz_success_k) return strided;
     if (!overflow) return sz_unexpected_dimensions_k;
-    if (!sz_memory_accessible_rocm_(overflow)) return sz_device_memory_mismatch_k;
+    if (!sz_memory_accessible_rocm_(overflow, sizeof(sz_size_t))) return sz_device_memory_mismatch_k;
     if (!haystacks->count) return sz_substrings_empty_rocm_(STRINGZILLA_NULL, overflow, stream);
+    sz_size_t const counts_entries = sz_size_saturating_add(
+        sz_size_saturating_mul(haystacks->count - 1, counts_stride_entries), 1);
+    if (counts_entries > STRINGZILLA_SIZE_MAX / sizeof(sz_size_t)) return sz_unexpected_dimensions_k;
     if (!sz_substrings_resident_rocm_(engine, haystacks)) return sz_device_memory_mismatch_k;
-    if (!sz_memory_accessible_rocm_(counts)) return sz_device_memory_mismatch_k;
+    if (!sz_memory_accessible_rocm_(counts, counts_entries * sizeof(sz_size_t))) return sz_device_memory_mismatch_k;
     status = sz_substrings_workspace_check_rocm_(engine, haystacks->count, workspace, workspace_bytes, entry_points);
     if (status != sz_success_k) return status;
 
@@ -838,11 +839,15 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_find_rocm_(sz_substrings_engine_t c
     void *arguments[6];
     sz_status_t status;
     if (!overflow) return sz_unexpected_dimensions_k;
-    if (!sz_memory_accessible_rocm_(overflow)) return sz_device_memory_mismatch_k;
-    if (!sz_memory_accessible_rocm_(matches_offsets)) return sz_device_memory_mismatch_k;
+    if (!sz_memory_accessible_rocm_(overflow, sizeof(sz_size_t))) return sz_device_memory_mismatch_k;
+    if (!sz_memory_accessible_rocm_(
+            matches_offsets, sz_size_saturating_mul(sz_size_saturating_add(haystacks->count, 1), sizeof(sz_size_t))))
+        return sz_device_memory_mismatch_k;
     if (!haystacks->count) return sz_substrings_empty_rocm_(matches_offsets, overflow, stream);
     if (!sz_substrings_resident_rocm_(engine, haystacks)) return sz_device_memory_mismatch_k;
-    if (matches_capacity && !sz_memory_accessible_rocm_(matches)) return sz_device_memory_mismatch_k;
+    if (matches_capacity &&
+        !sz_memory_accessible_rocm_(matches, sz_size_saturating_mul(matches_capacity, sizeof(sz_match_t))))
+        return sz_device_memory_mismatch_k;
     status = sz_substrings_workspace_check_rocm_(engine, haystacks->count, workspace, workspace_bytes, entry_points);
     if (status != sz_success_k) return status;
 
@@ -871,12 +876,14 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_replace_rocm_(
     if (engine->overlap_policy == sz_substrings_overlapping_k) return sz_status_unknown_k;
     if (replacements->count != engine->needles_count) return sz_unexpected_dimensions_k;
     if (!overflow) return sz_unexpected_dimensions_k;
-    if (!sz_memory_accessible_rocm_(overflow)) return sz_device_memory_mismatch_k;
-    if (!sz_memory_accessible_rocm_(offsets)) return sz_device_memory_mismatch_k;
+    if (!sz_memory_accessible_rocm_(overflow, sizeof(sz_size_t))) return sz_device_memory_mismatch_k;
+    if (!sz_memory_accessible_rocm_(
+            offsets, sz_size_saturating_mul(sz_size_saturating_add(haystacks->count, 1), sizeof(sz_size_t))))
+        return sz_device_memory_mismatch_k;
     if (!haystacks->count) return sz_substrings_empty_rocm_(offsets, overflow, stream);
     if (!sz_substrings_resident_rocm_(engine, haystacks)) return sz_device_memory_mismatch_k;
     if (!sz_strings_accessible_rocm_(replacements)) return sz_device_memory_mismatch_k;
-    if (target_capacity && !sz_memory_accessible_rocm_(target)) return sz_device_memory_mismatch_k;
+    if (target_capacity && !sz_memory_accessible_rocm_(target, target_capacity)) return sz_device_memory_mismatch_k;
     status = sz_substrings_workspace_check_rocm_(engine, haystacks->count, workspace, workspace_bytes, entry_points);
     if (status != sz_success_k) return status;
 
@@ -922,7 +929,7 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_bm25_pairs_rocm_(
     sz_u32_t staged_rows = sz_substrings_staged_rows_rocm_(engine, walk, 0, sz_substrings_stage_whole_rocm_k);
     sz_size_t const staged_bytes = (sz_size_t)staged_rows * engine->classes_count * sizeof(sz_u32_t);
     sz_size_t boundaries = haystacks->count + 1;
-    sz_substrings_engine_t launched_engine = *engine;
+    sz_substrings_engine_t launched_engine = sz_substrings_engine_on_device_(engine);
     sz_strings_view_t launched_haystacks = *haystacks;
     sz_substrings_bm25_t launched_parameters = *parameters;
     sz_substrings_round_rocm_t round;
@@ -993,13 +1000,19 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_bm25_scores_rocm_(
     sz_status_t const strided = sz_substrings_stride_check_(scores_stride, sizeof(sz_f32_t), &scores_stride_entries);
     if (strided != sz_success_k) return strided;
     if (!haystacks->count) return sz_success_k;
+    sz_size_t const scores_entries = sz_size_saturating_add(
+        sz_size_saturating_mul(haystacks->count - 1, scores_stride_entries), 1);
+    if (scores_entries > STRINGZILLA_SIZE_MAX / sizeof(sz_f32_t)) return sz_unexpected_dimensions_k;
     if (!sz_substrings_resident_rocm_(engine, haystacks)) return sz_device_memory_mismatch_k;
-    if (!sz_memory_accessible_rocm_(scores)) return sz_device_memory_mismatch_k;
-    if (needles_count && !sz_memory_accessible_rocm_(needle_weights)) return sz_device_memory_mismatch_k;
-    if (document_lengths && !sz_memory_accessible_rocm_(document_lengths)) return sz_device_memory_mismatch_k;
+    if (!sz_memory_accessible_rocm_(scores, scores_entries * sizeof(sz_f32_t))) return sz_device_memory_mismatch_k;
+    if (needles_count && !sz_memory_accessible_rocm_(needle_weights, needles_count * sizeof(sz_f32_t)))
+        return sz_device_memory_mismatch_k;
+    if (document_lengths &&
+        !sz_memory_accessible_rocm_(document_lengths, sz_size_saturating_mul(haystacks->count, sizeof(sz_f32_t))))
+        return sz_device_memory_mismatch_k;
     status = sz_substrings_workspace_check_rocm_(engine, haystacks->count, workspace, workspace_bytes, entry_points);
     if (status != sz_success_k) return status;
-    engine_copy = *engine;
+    engine_copy = sz_substrings_engine_on_device_(engine);
 
     // The acceptance bitmap is read on every step, so it is staged whenever it fits without costing a block.
     if (table_bytes + accepts_bytes <= sz_device_shared_bytes_per_block_rocm_() &&
@@ -1043,12 +1056,11 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_workspace_scoped_rocm_(
     sz_size_t bytes;
     sz_status_t status = sz_device_enter_rocm_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_memory_accessible_rocm_(engine->base)
+    status = sz_memory_accessible_rocm_(engine->memory_device, engine->memory_bytes)
                  ? sz_substrings_workspace_rocm_(engine, haystacks_count, &bytes, entry_points)
                  : sz_device_memory_mismatch_k;
     sz_device_leave_rocm_(caller);
-    if (status == sz_success_k)
-        workspace->fastest_bytes = bytes, workspace->smallest_bytes = bytes, workspace->bytes_per_slot = 0;
+    if (status == sz_success_k) sz_workspace_fill_device_(workspace, bytes, bytes, 0);
     return status;
 }
 

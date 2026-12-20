@@ -1257,7 +1257,7 @@ STRINGZILLA_INLINE void sz_subdocuments_engine_free_(sz_subdocuments_engine_t *e
     sz_allocator_t *const allocator = &engine->allocator;
     if (engine->memory) allocator->free(engine->memory, engine->memory_bytes, allocator->handle, stream);
     if (engine->patterns_count) sz_regex_engine_free(&engine->regex, stream);
-    engine->memory = STRINGZILLA_NULL, engine->memory_bytes = 0;
+    engine->memory = STRINGZILLA_NULL, engine->memory_bytes = 0, engine->memory_device = STRINGZILLA_NULL;
     engine->names_data = STRINGZILLA_NULL, engine->names_offsets = STRINGZILLA_NULL;
     engine->names_slots = STRINGZILLA_NULL, engine->names_steps = STRINGZILLA_NULL;
     engine->wildcard_steps = STRINGZILLA_NULL, engine->descendant_steps = STRINGZILLA_NULL;
@@ -1273,12 +1273,41 @@ STRINGZILLA_INLINE void sz_subdocuments_engine_free_(sz_subdocuments_engine_t *e
     engine->filters_count = 0, engine->patterns_count = 0, engine->capability = 0;
 }
 
+/** @p engine as kernels read it, its block, tables and patterns rebased onto @c memory_device. */
+STRINGZILLA_INLINE sz_subdocuments_engine_t sz_subdocuments_engine_on_device_(sz_subdocuments_engine_t const *engine) {
+    sz_subdocuments_engine_t moved = *engine;
+    sz_size_t const shift = (sz_size_t)engine->memory_device - (sz_size_t)engine->memory;
+    moved.memory = engine->memory_device;
+    if (moved.names_data) moved.names_data = (sz_cptr_t)((sz_size_t)moved.names_data + shift);
+    if (moved.names_offsets) moved.names_offsets = (sz_u32_t const *)((sz_size_t)moved.names_offsets + shift);
+    if (moved.names_slots) moved.names_slots = (sz_u32_t const *)((sz_size_t)moved.names_slots + shift);
+    if (moved.names_steps) moved.names_steps = (sz_u64_t const *)((sz_size_t)moved.names_steps + shift);
+    if (moved.wildcard_steps) moved.wildcard_steps = (sz_u64_t const *)((sz_size_t)moved.wildcard_steps + shift);
+    if (moved.descendant_steps) moved.descendant_steps = (sz_u64_t const *)((sz_size_t)moved.descendant_steps + shift);
+    if (moved.relative_steps) moved.relative_steps = (sz_u64_t const *)((sz_size_t)moved.relative_steps + shift);
+    if (moved.attribute_steps) moved.attribute_steps = (sz_u64_t const *)((sz_size_t)moved.attribute_steps + shift);
+    if (moved.text_steps) moved.text_steps = (sz_u64_t const *)((sz_size_t)moved.text_steps + shift);
+    if (moved.filter_steps) moved.filter_steps = (sz_u64_t const *)((sz_size_t)moved.filter_steps + shift);
+    if (moved.filters_roots) moved.filters_roots = (sz_u64_t const *)((sz_size_t)moved.filters_roots + shift);
+    if (moved.filters) moved.filters = (sz_subdocuments_filter_t const *)((sz_size_t)moved.filters + shift);
+    if (moved.instructions)
+        moved.instructions = (sz_subdocuments_instruction_t const *)((sz_size_t)moved.instructions + shift);
+    if (moved.strings_data) moved.strings_data = (sz_cptr_t)((sz_size_t)moved.strings_data + shift);
+    if (moved.final_steps) moved.final_steps = (sz_u64_t const *)((sz_size_t)moved.final_steps + shift);
+    if (moved.root_steps) moved.root_steps = (sz_u64_t const *)((sz_size_t)moved.root_steps + shift);
+    if (moved.holder_steps) moved.holder_steps = (sz_u64_t const *)((sz_size_t)moved.holder_steps + shift);
+    if (moved.slices) moved.slices = (sz_subdocuments_slice_t const *)((sz_size_t)moved.slices + shift);
+    if (moved.slices_offsets) moved.slices_offsets = (sz_u32_t const *)((sz_size_t)moved.slices_offsets + shift);
+    if (moved.steps_paths) moved.steps_paths = (sz_u32_t const *)((sz_size_t)moved.steps_paths + shift);
+    if (engine->patterns_count) moved.regex = sz_regex_engine_on_device_(&engine->regex);
+    return moved;
+}
+
 /**
  *  @brief Compiles @p paths into one block, parsing them twice: once to size it, once to fill it.
  *
  *  The block is laid out widest element first: the step bitsets, the slices, the 32-bit arrays,
- *  and the name bytes last, so no array needs padding, over whole pages of
- *  @c sz_engine_page_bytes_k from the block's first page boundary on.
+ *  and the name bytes last, so no array needs padding.
  */
 STRINGZILLA_INLINE sz_status_t sz_subdocuments_engine_compile_(
     sz_subdocuments_engine_t *engine, sz_strings_view_t const *paths, sz_subdocuments_format_t format,
@@ -1295,6 +1324,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_engine_compile_(
     sz_status_t (*const parse)(sz_cptr_t, sz_size_t, sz_size_t, sz_subdocuments_builder_t *) =
         format == sz_subdocuments_xml_k ? &sz_subdocuments_parse_xpath_ : &sz_subdocuments_parse_path_;
 
+    if (stream && (capability & sz_cap_cpus_k)) return sz_device_memory_mismatch_k;
     if (format != sz_subdocuments_json_k && format != sz_subdocuments_xml_k) return sz_missing_kernel_k;
     if (paths->count == 0) return sz_unexpected_dimensions_k;
     // Only the host walks read the options and keep the holder a bare filter tests the root under.
@@ -1358,14 +1388,13 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_engine_compile_(
                                          sz_size_saturating_mul(filters_bound, sizeof(sz_subdocuments_filter_t)));
     total_bytes = sz_size_saturating_add(total_bytes,
                                          sz_size_saturating_add(builder.names_bytes, builder.strings_bytes));
-    // A name's last word is read whole, and the block is rounded up to whole pages plus one.
-    total_bytes = sz_size_saturating_add(total_bytes, sizeof(sz_u64_t) + 2 * sz_engine_page_bytes_k - 1);
+    // A name's last word is read whole.
+    total_bytes = sz_size_saturating_add(total_bytes, sizeof(sz_u64_t));
     if (total_bytes == STRINGZILLA_SIZE_MAX) return sz_overflow_risk_k;
-    total_bytes = total_bytes / sz_engine_page_bytes_k * sz_engine_page_bytes_k;
     block = (sz_u8_t *)allocator.allocate(total_bytes, allocator.handle, stream);
     if (!block) return sz_bad_alloc_k;
 
-    builder.names_steps = (sz_u64_t *)sz_engine_page_start_(block);
+    builder.names_steps = (sz_u64_t *)block;
     builder.wildcard_steps = builder.names_steps + names_bound * builder.words_count;
     builder.descendant_steps = builder.wildcard_steps + builder.words_count;
     builder.relative_steps = builder.descendant_steps + builder.words_count;
@@ -1451,6 +1480,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_engine_compile_(
     engine->allocator = allocator;
     engine->memory = block;
     engine->memory_bytes = total_bytes;
+    engine->memory_device = STRINGZILLA_NULL;
     return sz_success_k;
 }
 
@@ -2261,7 +2291,8 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_regex_test_(
     workspace_bytes = sz_regex_workspace_bytes_(&engine->regex, tagged);
     status = sz_regex_counts_with_(
         &engine->regex, &haystacks, &count, sizeof(count), rfind_live, find_escape, find_prefixes, fill_looks,
-        &overflow, buffer + sz_size_divide_round_up(tagged, sizeof(sz_u64_t)) * sizeof(sz_u64_t), workspace_bytes);
+        &overflow, buffer + sz_size_divide_round_up(tagged, sz_default_alignment_k) * sz_default_alignment_k,
+        workspace_bytes);
     *matched = count ? sz_true_k : sz_false_k;
     return status;
 }
@@ -3034,7 +3065,8 @@ STRINGZILLA_INLINE sz_size_t sz_subdocuments_buffer_bytes_(sz_subdocuments_engin
     if (!engine->patterns_count) return key_bytes;
     sz_size_t const regex_bytes = sz_regex_workspace_bytes_(&engine->regex, tagged_bytes);
     return sz_max_of_two(key_bytes,
-                         tagged_bytes + sz_size_divide_round_up(regex_bytes, sizeof(sz_u64_t)) * sizeof(sz_u64_t));
+                         sz_size_divide_round_up(tagged_bytes, sz_default_alignment_k) * sz_default_alignment_k +
+                             sz_size_divide_round_up(regex_bytes, sizeof(sz_u64_t)) * sizeof(sz_u64_t));
 }
 
 /** Words of one frame of @p engine 's walks: the header, the live set, then the names a JSON
@@ -3090,8 +3122,8 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_workspace_open_(sz_subdocuments_e
                                                                void *workspace, sz_size_t workspace_bytes) {
     sz_string_view_t views[sz_strings_block_views_k];
     sz_size_t longest = 0;
-    if (!malformed_index || !overflow || !workspace || (sz_size_t)workspace % sizeof(sz_u64_t))
-        return sz_unexpected_dimensions_k;
+    if (!malformed_index || !overflow || !workspace) return sz_unexpected_dimensions_k;
+    if ((sz_size_t)workspace % sz_default_alignment_k) return sz_misaligned_k;
     for (sz_size_t document_index = 0; document_index != documents->count; ++document_index) {
         if (document_index % sz_strings_block_views_k == 0) sz_strings_get_block_(documents, document_index, views);
         longest = sz_max_of_two(longest, views[document_index % sz_strings_block_views_k].length);
@@ -3240,9 +3272,8 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_workspace_with_(sz_subdocuments_e
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != capability) return sz_device_code_mismatch_k;
     if (!engine->steps_count) return sz_missing_kernel_k;
-    workspace->fastest_bytes = sz_subdocuments_workspace_bytes_(engine, documents_bytes);
-    workspace->smallest_bytes = sz_subdocuments_smallest_bytes_(engine, documents_bytes);
-    workspace->bytes_per_slot = 0;
+    sz_workspace_fill_device_(workspace, sz_subdocuments_workspace_bytes_(engine, documents_bytes),
+                              sz_subdocuments_smallest_bytes_(engine, documents_bytes), 0);
     return sz_success_k;
 }
 

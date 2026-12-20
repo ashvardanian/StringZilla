@@ -588,6 +588,7 @@ STRINGZILLA_API sz_status_t sz_regex_engine_init(sz_regex_engine_t *engine, sz_s
 }
 
 STRINGZILLA_API void sz_regex_engine_free(sz_regex_engine_t *engine, sz_stream_t stream) {
+    sz_engine_release_device_(engine->memory_device, engine->memory_bytes, engine->capability);
     sz_regex_engine_free_(engine, stream);
 }
 

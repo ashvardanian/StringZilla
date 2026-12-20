@@ -428,6 +428,10 @@ int main() {
 Five engines prepare one side of a batch once and then serve any number of batches on the other side: `sz::levenshtein_engine_t`, `sz::ngrams_engine_t`, `sz::substrings_engine_t`, `sz::subdocuments_engine_t` and `sz::regex_engine_t`.
 Each holds only its C struct, is move-only, and comes from `make(...)`, which takes the C initializer's inputs in order, then an optional `sz_allocator_t *`, a capability mask and a stream, and returns an `sz::expected`.
 Every verb forwards to its C twin and writes into spans the caller owns, with output strides in bytes, refusing with `unexpected_dimensions_k` a span shorter than what the call would touch.
+Three allocator types name the three memory kinds, and each is the heap on the CPU.
+`sz::pinned_alloc` and `sz::unified_alloc`, from `sz::make_pinned_alloc` and `sz::make_unified_alloc`, are standard allocators for the results the host reads and for managed memory asked for by name.
+`sz::device_alloc`, from `sz::make_device_alloc<sz::byte_t, capabilities>(stream)` with the verb's stream, holds workspaces on the default alignment.
+It has no `value_type`, so a `std::vector` over CUDA or ROCm device memory does not compile, and an `sz::vector` grows it with `resize_uninitialized`.
 
 Edit distances from every query to every candidate land in a `[queries, candidates]` block:
 
@@ -436,9 +440,11 @@ sz::string_view_t const queries[] {"kitten", "flaw"}, candidates[] {"sitting", "
 auto [engine, status] = sz::levenshtein_engine_t::make(sz::strings_view_t(queries), sz_levenshtein_bytes_k);
 // A workspace for rounds of up to 2 candidates of 11 bytes together, sized once and reused.
 auto [needed, sized] = engine.distances_workspace(2, 11);
-std::vector<sz::byte_t> workspace(needed.fastest_bytes);
+sz::vector<sz::byte_t, sz::device_alloc<sz::byte_t>> workspace(sz::make_device_alloc<sz::byte_t>().value);
+status = workspace.resize_uninitialized(needed.device.fastest_bytes);
 std::size_t distances[4];
-status = engine.distances(sz::strings_view_t(candidates), {}, {}, SIZE_MAX, distances, 2 * sizeof(std::size_t), workspace);
+status = engine.distances(sz::strings_view_t(candidates), {}, {}, SIZE_MAX, distances, 2 * sizeof(std::size_t),
+                          {workspace.data(), workspace.size()});
 assert(distances[0] == 3 && distances[3] == 2);
 ```
 
@@ -448,10 +454,16 @@ N-gram overlaps are the shares of each query's distinct N-grams a candidate hold
 sz::string_view_t const queries[] {"abcd"}, candidates[] {"xabcdx", "zzz"};
 std::size_t const widths[] {2, 3};
 auto [engine, status] = sz::ngrams_engine_t::make(sz::strings_view_t(queries), widths, 0);
+// One workspace for 2 candidates of 9 bytes together, resized for each verb.
+sz::vector<sz::byte_t, sz::device_alloc<sz::byte_t>> workspace(sz::make_device_alloc<sz::byte_t>().value);
+status = workspace.resize_uninitialized(engine.overlaps_workspace(2, 9).value.device.fastest_bytes);
 float shares[4]; // [queries, candidates, widths]
-status = engine.overlaps(sz::strings_view_t(candidates), 1.0f, shares, 4 * sizeof(float), 2 * sizeof(float));
+status = engine.overlaps(sz::strings_view_t(candidates), 1.0f, shares, 4 * sizeof(float), 2 * sizeof(float),
+                         {workspace.data(), workspace.size()});
+status = workspace.resize_uninitialized(engine.sketches_workspace(2, 9, 64).value.device.fastest_bytes);
 std::uint8_t sketches[2][64];
-status = engine.sketches(sz::strings_view_t(candidates), 64, {&sketches[0][0], 128}, 64);
+status = engine.sketches(sz::strings_view_t(candidates), 64, {&sketches[0][0], 128}, 64,
+                         {workspace.data(), workspace.size()});
 ```
 
 A substring vocabulary marks, counts, finds and rewrites matches in many haystacks, and scores them as one BM25 query:
@@ -463,12 +475,14 @@ auto [engine, status] = sz::substrings_engine_t::make(sz::strings_view_t(needles
                                                       STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO, 0, 0);
 // One workspace serves every verb for up to 2 haystacks of 10 bytes together.
 auto [needed, sized] = engine.workspace(2, 10);
-std::vector<sz::byte_t> workspace(needed.fastest_bytes);
+sz::vector<sz::byte_t, sz::device_alloc<sz::byte_t>> workspace(sz::make_device_alloc<sz::byte_t>().value);
+status = workspace.resize_uninitialized(needed.device.fastest_bytes);
 std::size_t counts[2], overflow; // matches past a device's budget, zero when every one fit
-status = engine.counts(sz::strings_view_t(haystacks), counts, sizeof(std::size_t), overflow, workspace); // {2, 0}
+status = engine.counts(sz::strings_view_t(haystacks), counts, sizeof(std::size_t), overflow,
+                       {workspace.data(), workspace.size()}); // {2, 0}
 sz_match_t matches[2];
 std::size_t offsets[3]; // one boundary per haystack, plus the total
-status = engine.find(sz::strings_view_t(haystacks), matches, offsets, overflow, workspace);
+status = engine.find(sz::strings_view_t(haystacks), matches, offsets, overflow, {workspace.data(), workspace.size()});
 ```
 
 JSON or XML paths select nodes in many documents, naming the first malformed path or document on failure:
@@ -478,8 +492,13 @@ sz::string_view_t const paths[] {"$.a"}, documents[] {R"({"a": 1})", R"({"b": 2}
 std::size_t malformed_index = 0;
 auto [engine, status] = sz::subdocuments_engine_t::make(sz::strings_view_t(paths), sz_subdocuments_json_k,
                                                         sz_subdocuments_options_none_k, malformed_index);
-std::size_t counts[2];
-status = engine.counts(sz::strings_view_t(documents), counts, sizeof(std::size_t), malformed_index); // {1, 0}
+// One workspace serves every verb for up to 2 documents of 16 bytes together.
+auto [needed, sized] = engine.workspace(2, 16);
+sz::vector<sz::byte_t, sz::device_alloc<sz::byte_t>> workspace(sz::make_device_alloc<sz::byte_t>().value);
+status = workspace.resize_uninitialized(needed.device.fastest_bytes);
+std::size_t counts[2], overflow; // documents nesting deeper than the workspace seats, zero when all fit
+status = engine.counts(sz::strings_view_t(documents), counts, sizeof(std::size_t), malformed_index, overflow,
+                       {workspace.data(), workspace.size()}); // {1, 0}
 ```
 
 Regular expressions count, find, rewrite and extract groups, with `$N` references in replacements:
@@ -490,11 +509,12 @@ std::size_t malformed_index = 0;
 auto [engine, status] = sz::regex_engine_t::make(sz::strings_view_t(patterns), sz_cased_k, malformed_index);
 // One workspace serves every verb for up to 2 haystacks of 9 bytes together.
 auto [needed, sized] = engine.workspace(2, 9);
-std::vector<sz::byte_t> workspace(needed.fastest_bytes);
+sz::vector<sz::byte_t, sz::device_alloc<sz::byte_t>> workspace(sz::make_device_alloc<sz::byte_t>().value);
+status = workspace.resize_uninitialized(needed.device.fastest_bytes);
 char target[16];
 std::size_t offsets[3], overflow; // slots or starts past a device's workspace or budget, zero when all fit
 status = engine.replace(sz::strings_view_t(haystacks), sz::strings_view_t(replacements), target, offsets, overflow,
-                        workspace);
+                        {workspace.data(), workspace.size()});
 assert(sz::string_view_t(target, offsets[2]) == "a#b#none");
 ```
 

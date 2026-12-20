@@ -89,11 +89,14 @@ unsafe extern "C" {
     -> sz_status_t;
     pub(crate) fn sz_capabilities_enabled_metal(ordinal: sz_size_t, capabilities: *mut sz_capability_t) -> sz_status_t;
     pub(crate) fn sz_stream_init_cuda(ordinal: sz_size_t, stream: *mut sz_stream_t) -> sz_status_t;
-    pub(crate) fn sz_stream_free_cuda(stream: sz_stream_t) -> sz_status_t;
+    pub(crate) fn sz_stream_adopt_cuda(vendor_stream: *mut c_void, stream: *mut sz_stream_t) -> sz_status_t;
+    pub(crate) fn sz_stream_free_cuda(stream: sz_stream_t);
     pub(crate) fn sz_stream_init_rocm(ordinal: sz_size_t, stream: *mut sz_stream_t) -> sz_status_t;
-    pub(crate) fn sz_stream_free_rocm(stream: sz_stream_t) -> sz_status_t;
+    pub(crate) fn sz_stream_adopt_rocm(vendor_stream: *mut c_void, stream: *mut sz_stream_t) -> sz_status_t;
+    pub(crate) fn sz_stream_free_rocm(stream: sz_stream_t);
     pub(crate) fn sz_stream_init_metal(ordinal: sz_size_t, stream: *mut sz_stream_t) -> sz_status_t;
-    pub(crate) fn sz_stream_free_metal(stream: sz_stream_t) -> sz_status_t;
+    pub(crate) fn sz_stream_adopt_metal(vendor_stream: *mut c_void, stream: *mut sz_stream_t) -> sz_status_t;
+    pub(crate) fn sz_stream_free_metal(stream: sz_stream_t);
 
     pub(crate) fn sz_allocator_init_unified_best(
         allocator: *mut sz_allocator_t,
@@ -642,8 +645,9 @@ unsafe extern "C" {
         stream: sz_stream_t,
     ) -> sz_status_t;
 
-    // Cross-product engines. The capability group picks the CPU or one GPU vendor and the stream the
-    // device; a null allocator resolves to the unified one of those capabilities.
+    // Cross-product engines. The capability group picks the CPU or one GPU vendor and the stream
+    // the device; a null allocator means the heap on the CPU, CUDA and ROCm, whose kernels read a
+    // device copy, and shared Metal storage on Metal.
     pub(crate) fn sz_levenshtein_engine_init(
         engine: *mut LevenshteinEngine,
         queries: *const sz_strings_view_t,
@@ -815,7 +819,7 @@ pub(crate) type sz_free_t =
 /// Mirror of `sz_allocator_t`; C selects the allocation policy and each block keeps its allocator.
 #[allow(non_camel_case_types)]
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct sz_allocator_t {
     pub(crate) allocate: Option<sz_allocate_t>,
     pub(crate) reallocate: Option<sz_reallocate_t>,
@@ -897,6 +901,7 @@ pub(crate) struct sz_strings_view_t {
 pub(crate) struct sz_strings_span_t {
     pub(crate) layout: sz_strings_layout_t,
     pub(crate) count: sz_size_t,
+    pub(crate) payload_bytes: sz_size_t,
     pub(crate) tape: sz_strings_tape_t,
 }
 
@@ -909,15 +914,15 @@ pub(crate) struct sz_strings_rows_t {
     pub(crate) width: sz_size_t,
 }
 
-// The C layouts: a 4-byte enum, then the count and two pointers, 32 bytes on 64-bit targets.
+// The C layouts: a 4-byte enum, then the count, a span's payload size and two pointers.
 const _: () = {
     use core::mem::{offset_of, size_of};
 
     let word = size_of::<usize>();
     assert!(size_of::<sz_strings_layout_t>() == 4);
     assert!(offset_of!(sz_strings_view_t, count) == word && offset_of!(sz_strings_view_t, data) == 2 * word);
-    assert!(size_of::<sz_strings_view_t>() == 4 * word && size_of::<sz_strings_span_t>() == 4 * word);
-    assert!(offset_of!(sz_strings_span_t, tape) == 2 * word);
+    assert!(size_of::<sz_strings_view_t>() == 4 * word && size_of::<sz_strings_span_t>() == 5 * word);
+    assert!(offset_of!(sz_strings_span_t, tape) == 3 * word);
     assert!(size_of::<sz_allocator_t>() == 4 * word && size_of::<sz_strings_rows_t>() == 3 * word);
 };
 

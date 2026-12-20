@@ -1,0 +1,253 @@
+/**
+ *  @file c/stringzilla/memory.h
+ *  @author Ash Vardanian
+ *  @date December 19, 2026
+ *  @brief Where the blocks of the verbs come from and how bytes move between the host and a device.
+ *
+ *  - @c sz_allocator_init_unified_best - an allocator of blocks the host and a device share.
+ *  - @c sz_allocator_init_device_best - an allocator of blocks only the device reads and writes.
+ *  - @c sz_allocator_init_pinned_best - an allocator of host pages the device reads over the bus.
+ *  - @c sz_memory_copy_best - a copy queued on a stream, between any two of those blocks.
+ *
+ *  On the CPU every allocator hands out the heap and a copy is a plain one, so code written for a
+ *  GPU runs unchanged on a CPU mask with a null stream.
+ *
+ *  On Metal a block is known only to the library whose allocator made it, so a buffer read by
+ *  StringZilla verbs comes from a StringZilla allocator.
+ */
+#ifndef STRINGZILLA_MEMORY_H_
+#define STRINGZILLA_MEMORY_H_
+
+#include "stringzilla/types.h"        // `sz_allocator_t`, `sz_stream_t`
+#include "stringzilla/capabilities.h" // `sz_capability_t`
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#pragma region Memory Management
+
+/**
+ *  @brief Initializes an allocator whose blocks both the host and the device of @p capabilities
+ *      address: the host heap on the CPU, managed memory on CUDA and ROCm, shared buffers on Metal.
+ *
+ *  The allocator is stateless, its @c handle null, and each call allocates on the device of the
+ *  stream it is given, so one allocator serves every device of its vendor.
+ *
+ *  Pinned and unified blocks are host-visible and may be allocated and freed with a null stream,
+ *  from the CPU: on the current device for CUDA and ROCm, on the system default one for Metal.
+ *  Device blocks need their device stream to allocate, and any block frees with a null stream.
+ *
+ *  @param[out] allocator The allocator to initialize.
+ *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cuda reports;
+ *      its group picks the CPU or a GPU vendor.
+ *
+ *  @par Statuses:
+ *  - @c sz_missing_gpu_k A GPU vendor this library was built without.
+ */
+STRINGZILLA_API sz_status_t sz_allocator_init_unified_best(sz_allocator_t *allocator, sz_capability_t capabilities);
+
+/** Initializes device storage on CUDA and ROCm, shared storage on Metal, or the heap on the CPU.
+ *  Each callback uses its stream's device; GPU vendors omitted from the build return
+ *  @c sz_missing_gpu_k. */
+STRINGZILLA_API sz_status_t sz_allocator_init_device_best(sz_allocator_t *allocator, sz_capability_t capabilities);
+
+/** Initializes page-locked CUDA or ROCm host storage, shared storage on Metal, or the heap on the
+ *  CPU, using each callback's stream; unbuilt GPU vendors return @c sz_missing_gpu_k. */
+STRINGZILLA_API sz_status_t sz_allocator_init_pinned_best(sz_allocator_t *allocator, sz_capability_t capabilities);
+
+/** @copydoc sz_allocator_init_unified_best */
+STRINGZILLA_API sz_status_t sz_allocator_init_unified_cuda(sz_allocator_t *allocator);
+/** @copydoc sz_allocator_init_device_best */
+STRINGZILLA_API sz_status_t sz_allocator_init_device_cuda(sz_allocator_t *allocator);
+/** @copydoc sz_allocator_init_pinned_best */
+STRINGZILLA_API sz_status_t sz_allocator_init_pinned_cuda(sz_allocator_t *allocator);
+
+/** @copydoc sz_allocator_init_unified_best */
+STRINGZILLA_API sz_status_t sz_allocator_init_unified_rocm(sz_allocator_t *allocator);
+/** @copydoc sz_allocator_init_device_best */
+STRINGZILLA_API sz_status_t sz_allocator_init_device_rocm(sz_allocator_t *allocator);
+/** @copydoc sz_allocator_init_pinned_best */
+STRINGZILLA_API sz_status_t sz_allocator_init_pinned_rocm(sz_allocator_t *allocator);
+
+/** @copydoc sz_allocator_init_unified_best */
+STRINGZILLA_API sz_status_t sz_allocator_init_unified_metal(sz_allocator_t *allocator);
+/** @copydoc sz_allocator_init_device_best */
+STRINGZILLA_API sz_status_t sz_allocator_init_device_metal(sz_allocator_t *allocator);
+/** @copydoc sz_allocator_init_pinned_best */
+STRINGZILLA_API sz_status_t sz_allocator_init_pinned_metal(sz_allocator_t *allocator);
+
+#pragma endregion Memory Management
+
+#pragma region Transfers
+
+/**
+ *  @brief Copies @p bytes from @p source to @p target in host or device memory, queued on
+ *      @p stream behind earlier work; a plain copy on the CPU.
+ *
+ *  A copy between pinned and device blocks returns at once, and both stay alive and unchanged until
+ *  the stream is joined. Pageable host memory costs a wait on every vendor: on CUDA and ROCm a copy
+ *  from it returns once the source is staged and one into it once it completes, and on Metal either
+ *  waits for the stream, as does a copy of any block this library's allocators did not make.
+ *
+ *  @param[out] target Where the bytes land, not overlapping @p source.
+ *  @param[in] source Where the bytes come from.
+ *  @param[in] bytes How many bytes to copy; zero queues nothing.
+ *  @param[in] capabilities One device's capabilities; its group picks the runtime that copies.
+ *  @param[in] stream Null on the CPU; on a GPU capability, a stream of that vendor, required.
+ *
+ *  @par Statuses:
+ *  - @c sz_missing_gpu_k A null or wrong-vendor stream on a GPU, or a vendor this build lacks.
+ *  - @c sz_device_memory_mismatch_k On the CPU, any non-null stream, as a plain copy would run
+ *    ahead of it.
+ *  - @c sz_device_code_mismatch_k The runtime refused the copy.
+ */
+STRINGZILLA_API sz_status_t sz_memory_copy_best(void *target, void const *source, sz_size_t bytes,
+                                                sz_capability_t capabilities, sz_stream_t stream);
+
+/** @copydoc sz_memory_copy_best */
+STRINGZILLA_API sz_status_t sz_memory_copy_serial(void *target, void const *source, sz_size_t bytes,
+                                                  sz_stream_t stream);
+
+/** @copydoc sz_memory_copy_best */
+STRINGZILLA_API sz_status_t sz_memory_copy_cuda(void *target, void const *source, sz_size_t bytes, sz_stream_t stream);
+
+/** @copydoc sz_memory_copy_best */
+STRINGZILLA_API sz_status_t sz_memory_copy_rocm(void *target, void const *source, sz_size_t bytes, sz_stream_t stream);
+
+/** @copydoc sz_memory_copy_best */
+STRINGZILLA_API sz_status_t sz_memory_copy_metal(void *target, void const *source, sz_size_t bytes, sz_stream_t stream);
+
+#pragma endregion Transfers
+
+#ifdef __cplusplus
+}
+#endif // __cplusplus
+
+/*  Header-only builds link no library, so their dispatch points only report it missing. */
+#if STRINGZILLA_HEADER_ONLY
+#include "stringzilla/cuda.cuh" // `sz_free_device_cuda_`
+#include "stringzilla/rocm.cuh" // `sz_free_device_rocm_`
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/*  An engine's device copy is the one block a header-only build frees through no allocator, so the
+ *  one vendor it compiles for releases it, on the device that owns it. */
+#if STRINGZILLA_ARCH_CUDA_
+STRINGZILLA_INLINE void sz_engine_release_device_(void *memory_device, sz_size_t memory_bytes,
+                                                  sz_capability_t capability) {
+    if (!memory_device || sz_capability_group_of_(capability) != sz_capability_group_cuda_k) return;
+    sz_free_device_cuda_(memory_device, memory_bytes, STRINGZILLA_NULL, STRINGZILLA_NULL);
+}
+#endif
+#if STRINGZILLA_ARCH_ROCM_
+STRINGZILLA_INLINE void sz_engine_release_device_(void *memory_device, sz_size_t memory_bytes,
+                                                  sz_capability_t capability) {
+    if (!memory_device || sz_capability_group_of_(capability) != sz_capability_group_rocm_k) return;
+    sz_free_device_rocm_(memory_device, memory_bytes, STRINGZILLA_NULL, STRINGZILLA_NULL);
+}
+#endif
+#if !STRINGZILLA_ARCH_CUDA_ && !STRINGZILLA_ARCH_ROCM_
+STRINGZILLA_INLINE void sz_engine_release_device_(void *memory_device, sz_size_t memory_bytes,
+                                                  sz_capability_t capability) {
+    sz_unused_(memory_device), sz_unused_(memory_bytes), sz_unused_(capability);
+}
+#endif
+
+STRINGZILLA_API sz_status_t sz_allocator_init_unified_best(sz_allocator_t *allocator, sz_capability_t capabilities) {
+    sz_unused_(allocator), sz_unused_(capabilities);
+    return sz_missing_library_k;
+}
+
+STRINGZILLA_API sz_status_t sz_allocator_init_device_best(sz_allocator_t *allocator, sz_capability_t capabilities) {
+    sz_unused_(allocator), sz_unused_(capabilities);
+    return sz_missing_library_k;
+}
+
+STRINGZILLA_API sz_status_t sz_allocator_init_pinned_best(sz_allocator_t *allocator, sz_capability_t capabilities) {
+    sz_unused_(allocator), sz_unused_(capabilities);
+    return sz_missing_library_k;
+}
+
+STRINGZILLA_API sz_status_t sz_allocator_init_unified_cuda(sz_allocator_t *allocator) {
+    sz_unused_(allocator);
+    return sz_missing_library_k;
+}
+
+STRINGZILLA_API sz_status_t sz_allocator_init_device_cuda(sz_allocator_t *allocator) {
+    sz_unused_(allocator);
+    return sz_missing_library_k;
+}
+
+STRINGZILLA_API sz_status_t sz_allocator_init_pinned_cuda(sz_allocator_t *allocator) {
+    sz_unused_(allocator);
+    return sz_missing_library_k;
+}
+
+STRINGZILLA_API sz_status_t sz_allocator_init_unified_rocm(sz_allocator_t *allocator) {
+    sz_unused_(allocator);
+    return sz_missing_library_k;
+}
+
+STRINGZILLA_API sz_status_t sz_allocator_init_device_rocm(sz_allocator_t *allocator) {
+    sz_unused_(allocator);
+    return sz_missing_library_k;
+}
+
+STRINGZILLA_API sz_status_t sz_allocator_init_pinned_rocm(sz_allocator_t *allocator) {
+    sz_unused_(allocator);
+    return sz_missing_library_k;
+}
+
+STRINGZILLA_API sz_status_t sz_allocator_init_unified_metal(sz_allocator_t *allocator) {
+    sz_unused_(allocator);
+    return sz_missing_library_k;
+}
+
+STRINGZILLA_API sz_status_t sz_allocator_init_device_metal(sz_allocator_t *allocator) {
+    sz_unused_(allocator);
+    return sz_missing_library_k;
+}
+
+STRINGZILLA_API sz_status_t sz_allocator_init_pinned_metal(sz_allocator_t *allocator) {
+    sz_unused_(allocator);
+    return sz_missing_library_k;
+}
+
+STRINGZILLA_API sz_status_t sz_memory_copy_best(void *target, void const *source, sz_size_t bytes,
+                                                sz_capability_t capabilities, sz_stream_t stream) {
+    sz_unused_(target), sz_unused_(source), sz_unused_(bytes), sz_unused_(capabilities), sz_unused_(stream);
+    return sz_missing_library_k;
+}
+
+STRINGZILLA_API sz_status_t sz_memory_copy_serial(void *target, void const *source, sz_size_t bytes,
+                                                  sz_stream_t stream) {
+    if (stream) return sz_device_memory_mismatch_k;
+    if (bytes) memcpy(target, source, bytes);
+    return sz_success_k;
+}
+
+STRINGZILLA_API sz_status_t sz_memory_copy_cuda(void *target, void const *source, sz_size_t bytes, sz_stream_t stream) {
+    sz_unused_(target), sz_unused_(source), sz_unused_(bytes), sz_unused_(stream);
+    return sz_missing_library_k;
+}
+
+STRINGZILLA_API sz_status_t sz_memory_copy_rocm(void *target, void const *source, sz_size_t bytes, sz_stream_t stream) {
+    sz_unused_(target), sz_unused_(source), sz_unused_(bytes), sz_unused_(stream);
+    return sz_missing_library_k;
+}
+
+STRINGZILLA_API sz_status_t sz_memory_copy_metal(void *target, void const *source, sz_size_t bytes,
+                                                 sz_stream_t stream) {
+    sz_unused_(target), sz_unused_(source), sz_unused_(bytes), sz_unused_(stream);
+    return sz_missing_library_k;
+}
+
+#ifdef __cplusplus
+}
+#endif // __cplusplus
+#endif // STRINGZILLA_HEADER_ONLY
+
+#endif // STRINGZILLA_MEMORY_H_

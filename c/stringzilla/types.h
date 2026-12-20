@@ -1457,20 +1457,23 @@ typedef enum STRINGZILLA_NODISCARD_ sz_status_t {
      *  behind an accessor, which only the host can call. */
     sz_device_memory_mismatch_k = -18,
 
-    /** An authenticated decryption saw a tag that does not match the ciphertext it accompanies. */
-    sz_authentication_failed_k = -19,
-
     /** No capability in the capability mask has this kernel, or the engine is empty. */
-    sz_missing_kernel_k = -20,
+    sz_missing_kernel_k = -19,
+
+    /** A workspace part off @c sz_default_alignment_k. */
+    sz_misaligned_k = -20,
 
     /** A dispatch point or finder called from a header-only build, which links no library. */
-    sz_missing_library_k = -21,
-
-    /** A pattern, path or document breaking its grammar, or using a construct no automaton runs. */
-    sz_invalid_syntax_k = -22,
+    sz_missing_library_k = -22,
 
     /** The build leaves out the kernel's family, through @c STRINGZILLA_FAMILIES. */
     sz_unsupported_k = -23,
+
+    /** An authenticated decryption saw a tag that does not match the ciphertext it accompanies. */
+    sz_authentication_failed_k = -24,
+
+    /** A pattern, path or document breaking its grammar, or using a construct no automaton runs. */
+    sz_invalid_syntax_k = -25,
 
     /** A failure no other status describes, like a rewrite under a policy that leaves no cover. */
     sz_status_unknown_k = -1,
@@ -1488,11 +1491,12 @@ STRINGZILLA_CONSTEXPR char const *sz_status_name_(sz_status_t status) {
     case sz_missing_gpu_k: return "no GPU of this vendor";
     case sz_device_code_mismatch_k: return "no kernel ran on this device";
     case sz_device_memory_mismatch_k: return "memory the device cannot reach";
-    case sz_authentication_failed_k: return "authentication tag mismatch";
     case sz_missing_kernel_k: return "no kernel for these capabilities";
+    case sz_misaligned_k: return "workspace off the default alignment";
     case sz_missing_library_k: return "the StringZilla library is not linked; call a capability's kernel or link it";
-    case sz_invalid_syntax_k: return "pattern, path or document breaks its grammar";
     case sz_unsupported_k: return "the build leaves out this kernel's family";
+    case sz_authentication_failed_k: return "authentication tag mismatch";
+    case sz_invalid_syntax_k: return "pattern, path or document breaks its grammar";
     case sz_status_unknown_k: return "unknown failure";
     }
     return "an unrecognized status";
@@ -1760,9 +1764,8 @@ STRINGZILLA_CONSTEXPR void sz_byteset_invert(sz_byteset_t *s) {
 
 #pragma region Memory Management
 
-/** Native CUDA cudaStream_t, ROCm hipStream_t, or Metal MTLCommandQueue handle.
- *  Null selects the current device's default CUDA/ROCm stream, Metal's default device queue,
- *  or synchronous execution on the CPU. The caller owns the handle. */
+/** A stream the library made with @c sz_stream_init_cuda and its ROCm and Metal twins, or adopted
+ *  from a caller's queue with @c sz_stream_adopt_cuda and its twins; null is the CPU. */
 typedef void *sz_stream_t;
 
 typedef void *(*sz_allocate_t)(sz_size_t bytes, void *handle, sz_stream_t stream);
@@ -1789,21 +1792,38 @@ typedef struct sz_allocator_t {
     void *handle;
 } sz_allocator_t;
 
-/** The scratch a call can use. It accepts @c smallest_bytes, any size from @c fastest_bytes up,
- *  and, when @c bytes_per_slot is not zero, every size between them, running one more unit of
- *  work at once per @c bytes_per_slot above @c smallest_bytes. Allocating @c fastest_bytes runs
- *  at full speed. */
-typedef struct sz_workspace_t {
+/** The sizes one block of scratch accepts: @c smallest_bytes, any size from @c fastest_bytes up,
+ *  and, when @c bytes_per_slot is not zero, every size between them. */
+typedef struct sz_workspace_shape_t {
 
-    /** The default to allocate; 0 when the call never takes scratch. */
+    /** The default to allocate; 0 when the call never takes this block. */
     sz_size_t fastest_bytes;
 
-    /** The least accepted; 0 when a slower path runs without scratch. */
+    /** The least accepted; 0 when a slower path runs without it. */
     sz_size_t smallest_bytes;
 
-    /** Bytes per additional unit of concurrent work, or 0 for fixed scratch sizes. */
+    /** Bytes per additional unit of concurrent work, or 0 for fixed sizes. */
     sz_size_t bytes_per_slot;
+} sz_workspace_shape_t;
+
+/** The scratch a call can use, one shape per side of its stream. */
+typedef struct sz_workspace_t {
+
+    /** Pages the calling thread reads and writes without waiting for the stream. */
+    sz_workspace_shape_t host;
+
+    /** Memory where the stream computes: host pages on the CPU, device memory on a GPU. */
+    sz_workspace_shape_t device;
 } sz_workspace_t;
+
+/** Fills @p workspace with a 0 @c host part and the given @c device part. */
+STRINGZILLA_INLINE void sz_workspace_fill_device_(sz_workspace_t *workspace, sz_size_t fastest_bytes,
+                                                  sz_size_t smallest_bytes, sz_size_t bytes_per_slot) {
+    sz_workspace_shape_t const none = {0, 0, 0};
+    workspace->host = none;
+    workspace->device.fastest_bytes = fastest_bytes, workspace->device.smallest_bytes = smallest_bytes;
+    workspace->device.bytes_per_slot = bytes_per_slot;
+}
 
 /**
  *  @brief Initializes a memory allocator to use the system default @c malloc and @c free.
@@ -2121,7 +2141,8 @@ typedef struct sz_strings_view_t {
  *  @brief A writable tape, the output of every collection conversion, in place or not.
  *
  *  Its payload and offsets are two blocks of exactly the sizes they need, so both sizes follow from
- *  the offsets, which the host can always read. A zeroed span is an empty tape holding no blocks.
+ *  @c payload_bytes and @c count, never from the offsets, which may live where the host cannot read
+ *  them. A zeroed span is an empty tape holding no blocks.
  */
 typedef struct sz_strings_span_t {
 
@@ -2130,6 +2151,10 @@ typedef struct sz_strings_span_t {
 
     /** Number of strings. */
     sz_size_t count;
+
+    /** Bytes of every string together, kept beside the tape so freeing or reusing it never reads
+     *  offsets the host may not reach. */
+    sz_size_t payload_bytes;
 
     /** The tape, read through the member that @c layout names. */
     union {
@@ -2294,7 +2319,7 @@ STRINGZILLA_INLINE void sz_strings_from_span(sz_strings_span_t const *span, sz_s
 
 /**
  *  @brief Returns both blocks of @p span to the @p allocator they came from, leaving it zeroed.
- *  @param[in,out] span The tape to release, whose offsets the host reads to size both blocks.
+ *  @param[in,out] span The tape to release, both blocks sized by its count and payload bytes.
  *  @param[in] allocator The allocator both blocks came from.
  *  @param[in] stream Null on the CPU, or the GPU stream the release waits behind.
  */
@@ -2616,11 +2641,14 @@ typedef struct sz_levenshtein_engine_t {
     /** What built the block below and frees it. */
     sz_allocator_t allocator;
 
-    /** The batch's block, fixed for the engine's life, its head tier-private. */
+    /** The batch's block, fixed for the engine's life, its head tier-private, read by the host. */
     void *memory;
 
     /** Bytes of that block. */
     sz_size_t memory_bytes;
+
+    /** The CUDA or ROCm device copy of @c memory kernels read, null on the CPU and Metal. */
+    void *memory_device;
 } sz_levenshtein_engine_t;
 
 /** Words a query of @p length symbols spans - every class's row holds that many, one
@@ -2803,11 +2831,14 @@ typedef struct sz_ngrams_engine_t {
     /** What built the block below. */
     sz_allocator_t allocator;
 
-    /** The tables' block, fixed for the engine's life, its head tier-private. */
+    /** The tables' block, fixed for the engine's life, its head tier-private, read by the host. */
     void *memory;
 
     /** Bytes of that block. */
     sz_size_t memory_bytes;
+
+    /** The CUDA or ROCm device copy of @c memory kernels read, null on the CPU and Metal. */
+    void *memory_device;
 } sz_ngrams_engine_t;
 
 /** The distinct N-grams query @p index of @p engine holds over every width. */
@@ -2951,11 +2982,14 @@ typedef struct sz_substrings_engine_t {
     /** What built the block below. */
     sz_allocator_t allocator;
 
-    /** The automaton's block, fixed for the engine's life. */
+    /** The automaton's block, fixed for the engine's life, read by the host. */
     void *memory;
 
     /** Bytes of that block. */
     sz_size_t memory_bytes;
+
+    /** The CUDA or ROCm device copy of @c memory kernels read, null on the CPU and Metal. */
+    void *memory_device;
 } sz_substrings_engine_t;
 
 /** BM25's continuous parameters. */
@@ -3313,11 +3347,14 @@ typedef struct sz_regex_engine_t {
     sz_allocator_t allocator;
 
     /** Both automata and their side arrays, and on a device their column images at its end, fixed
-     *  for the engine's life. */
+     *  for the engine's life, read by the host. */
     void *memory;
 
     /** Bytes of that block. */
     sz_size_t memory_bytes;
+
+    /** The CUDA or ROCm device copy of @c memory kernels read, null on the CPU and Metal. */
+    void *memory_device;
 } sz_regex_engine_t;
 
 /** Lookarounds one vocabulary may hold, as many as the look bits past the assertions. */
@@ -3486,11 +3523,14 @@ typedef struct sz_subdocuments_engine_t {
     /** What built the block below. */
     sz_allocator_t allocator;
 
-    /** The compiled paths. */
+    /** The compiled paths, read by the host. */
     void *memory;
 
     /** Bytes of that block. */
     sz_size_t memory_bytes;
+
+    /** The CUDA or ROCm device copy of @c memory kernels read, null on the CPU and Metal. */
+    void *memory_device;
 } sz_subdocuments_engine_t;
 
 #pragma endregion
@@ -3911,17 +3951,6 @@ STRINGZILLA_CONSTEXPR sz_size_t sz_size_divide_round_up(sz_size_t x, sz_size_t d
     return (x + divisor - 1) / divisor;
 }
 
-/** Bytes an engine block the host reads every call is aligned and padded to, so no page of its
- *  tables also holds a buffer a device writes. */
-enum { sz_engine_page_bytes_k = 1 << 16 };
-
-/** The first @c sz_engine_page_bytes_k boundary at or past @p block, where an engine block padded
- *  to whole pages plus one lays out its tables. */
-STRINGZILLA_INLINE sz_u8_t *sz_engine_page_start_(void *block) {
-    return (sz_u8_t *)block +
-           (sz_engine_page_bytes_k - (sz_size_t)block % sz_engine_page_bytes_k) % sz_engine_page_bytes_k;
-}
-
 /** Adds @p a and @p b, saturating at @c STRINGZILLA_SIZE_MAX, so a chain of sizes that would wrap
  *  ends at the maximum instead. */
 STRINGZILLA_CONSTEXPR sz_size_t sz_size_saturating_add(sz_size_t a, sz_size_t b) {
@@ -4184,25 +4213,47 @@ STRINGZILLA_CONSTEXPR void *sz_reallocate_arena_(void *start, sz_size_t old_byte
 
 #if STRINGZILLA_WITH_LIBC
 #include <stdio.h>  // `fprintf`
-#include <stdlib.h> // `malloc`, `EXIT_FAILURE`
+#include <stdlib.h> // `malloc`, `realloc`, `free`, `EXIT_FAILURE`
 
+/** Returns a block on @c sz_default_alignment_k, preceded by its offset into the @c malloc one. */
 STRINGZILLA_INLINE void *sz_allocate_heap_(sz_size_t length, void *handle, sz_stream_t stream) {
     sz_unused_(handle && stream);
-    if (length == 0) return STRINGZILLA_NULL;
-    return malloc(length);
+    sz_size_t const overhead = sz_default_alignment_k + sizeof(sz_size_t) - 1;
+    if (length == 0 || length > STRINGZILLA_SIZE_MAX - overhead) return STRINGZILLA_NULL;
+    sz_u8_t *const block = (sz_u8_t *)malloc(length + overhead);
+    if (!block) return STRINGZILLA_NULL;
+    sz_size_t const first = (sz_size_t)block + sizeof(sz_size_t);
+    sz_size_t const shift = sizeof(sz_size_t) + ((0 - first) & (sz_default_alignment_k - 1));
+    sz_size_t *const header = (sz_size_t *)(block + shift - sizeof(sz_size_t));
+    *header = shift;
+    return block + shift;
 }
 STRINGZILLA_INLINE void sz_free_heap_(void *start, sz_size_t length, void *handle, sz_stream_t stream) {
     sz_unused_(handle && length && stream);
-    free(start);
+    if (!start) return;
+    sz_u8_t *const aligned = (sz_u8_t *)start;
+    sz_size_t const *const header = (sz_size_t const *)(aligned - sizeof(sz_size_t));
+    free(aligned - *header);
 }
 STRINGZILLA_INLINE void *sz_reallocate_heap_(void *start, sz_size_t old_bytes, sz_size_t new_bytes, void *handle,
                                              sz_stream_t stream) {
-    sz_unused_(handle && old_bytes && stream);
-    if (new_bytes == 0) {
-        free(start);
+    if (!new_bytes) {
+        sz_free_heap_(start, old_bytes, handle, stream);
         return STRINGZILLA_NULL;
     }
-    return realloc(start, new_bytes);
+    if (!start) return sz_allocate_heap_(new_bytes, handle, stream);
+    sz_size_t const overhead = sz_default_alignment_k + sizeof(sz_size_t) - 1;
+    if (new_bytes > STRINGZILLA_SIZE_MAX - overhead) return STRINGZILLA_NULL;
+
+    sz_u8_t *const aligned = (sz_u8_t *)start;
+    sz_size_t const old_shift = *(sz_size_t const *)(aligned - sizeof(sz_size_t));
+    sz_u8_t *const block = (sz_u8_t *)realloc(aligned - old_shift, new_bytes + overhead);
+    if (!block) return STRINGZILLA_NULL;
+    sz_size_t const first = (sz_size_t)block + sizeof(sz_size_t);
+    sz_size_t const shift = sizeof(sz_size_t) + ((0 - first) & (sz_default_alignment_k - 1));
+    if (shift != old_shift) memmove(block + shift, block + old_shift, sz_min_of_two(old_bytes, new_bytes));
+    *(sz_size_t *)(block + shift - sizeof(sz_size_t)) = shift;
+    return block + shift;
 }
 
 #endif
@@ -4473,16 +4524,14 @@ STRINGZILLA_INLINE void sz_strings_from_span(sz_strings_span_t const *span, sz_s
 
 STRINGZILLA_INLINE void sz_strings_span_free(sz_strings_span_t *span, sz_allocator_t *allocator, sz_stream_t stream) {
     if (span->layout == sz_strings_u32_tape_k && span->data.u32_tape.offsets) {
-        sz_u32_t *const offsets = span->data.u32_tape.offsets;
-        allocator->free(span->data.u32_tape.data, offsets[span->count], allocator->handle, stream);
-        allocator->free(offsets, (span->count + 1) * sizeof(sz_u32_t), allocator->handle, stream);
+        allocator->free(span->data.u32_tape.data, span->payload_bytes, allocator->handle, stream);
+        allocator->free(span->data.u32_tape.offsets, (span->count + 1) * sizeof(sz_u32_t), allocator->handle, stream);
     }
     else if (span->layout == sz_strings_u64_tape_k && span->data.u64_tape.offsets) {
-        sz_u64_t *const offsets = span->data.u64_tape.offsets;
-        allocator->free(span->data.u64_tape.data, (sz_size_t)offsets[span->count], allocator->handle, stream);
-        allocator->free(offsets, (span->count + 1) * sizeof(sz_u64_t), allocator->handle, stream);
+        allocator->free(span->data.u64_tape.data, span->payload_bytes, allocator->handle, stream);
+        allocator->free(span->data.u64_tape.offsets, (span->count + 1) * sizeof(sz_u64_t), allocator->handle, stream);
     }
-    span->layout = sz_strings_u32_tape_k, span->count = 0;
+    span->layout = sz_strings_u32_tape_k, span->count = 0, span->payload_bytes = 0;
     span->data.u32_tape.data = STRINGZILLA_NULL, span->data.u32_tape.offsets = STRINGZILLA_NULL;
 }
 

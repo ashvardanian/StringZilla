@@ -52,7 +52,6 @@
 #include "stringzilla/types.cuh" // `sz_simt_group_t`
 
 #include "stringzilla/subdocuments/serial.h" // `sz_subdocuments_engine_t`, `sz_subdocuments_frame_t`
-#include "stringzilla/regex/simt.cuh"        // `sz_regex_engine_rebase_simt_`
 
 #ifdef __cplusplus
 extern "C" {
@@ -357,66 +356,6 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_plan_fit_simt_(sz_subdocuments_en
     }
     *plan = sz_subdocuments_plan_simt_(engine, count, low, walkers, resident_threads);
     return sz_success_k;
-}
-
-/**
- *  @brief A copy of @p engine reading its tables from @p device_block and its filters' nested
- *      @c regex from @p regex_device_block, for a product that keeps them in device memory it owns.
- *  @param[in] device_block The @c engine->memory_bytes bytes of @c engine->memory, copied.
- *  @param[in] regex_device_block The @c engine->regex.memory_bytes bytes of
- *      @c engine->regex.memory, copied, or null for an engine with no patterns.
- *
- *  A product uploads both blocks and makes this one call. A kernel takes the copy by value, as it
- *  takes a compiled engine whose tables it reads in place, and the nested engine moves as
- *  @ref sz_regex_engine_rebase_simt_ moves it.
- */
-STRINGZILLA_INLINE sz_subdocuments_engine_t sz_subdocuments_engine_rebase_simt_(sz_subdocuments_engine_t const *engine,
-                                                                                void *device_block,
-                                                                                void *regex_device_block) {
-    sz_subdocuments_engine_t moved = *engine;
-    moved.names_data = (sz_cptr_t)sz_pointer_rebased_(engine->names_data, engine->memory, engine->memory_bytes,
-                                                      device_block);
-    moved.names_offsets = (sz_u32_t const *)sz_pointer_rebased_(engine->names_offsets, engine->memory,
-                                                                engine->memory_bytes, device_block);
-    moved.names_slots = (sz_u32_t const *)sz_pointer_rebased_(engine->names_slots, engine->memory, engine->memory_bytes,
-                                                              device_block);
-    moved.names_steps = (sz_u64_t const *)sz_pointer_rebased_(engine->names_steps, engine->memory, engine->memory_bytes,
-                                                              device_block);
-    moved.wildcard_steps = (sz_u64_t const *)sz_pointer_rebased_(engine->wildcard_steps, engine->memory,
-                                                                 engine->memory_bytes, device_block);
-    moved.descendant_steps = (sz_u64_t const *)sz_pointer_rebased_(engine->descendant_steps, engine->memory,
-                                                                   engine->memory_bytes, device_block);
-    moved.relative_steps = (sz_u64_t const *)sz_pointer_rebased_(engine->relative_steps, engine->memory,
-                                                                 engine->memory_bytes, device_block);
-    moved.attribute_steps = (sz_u64_t const *)sz_pointer_rebased_(engine->attribute_steps, engine->memory,
-                                                                  engine->memory_bytes, device_block);
-    moved.text_steps = (sz_u64_t const *)sz_pointer_rebased_(engine->text_steps, engine->memory, engine->memory_bytes,
-                                                             device_block);
-    moved.filter_steps = (sz_u64_t const *)sz_pointer_rebased_(engine->filter_steps, engine->memory,
-                                                               engine->memory_bytes, device_block);
-    moved.filters_roots = (sz_u64_t const *)sz_pointer_rebased_(engine->filters_roots, engine->memory,
-                                                                engine->memory_bytes, device_block);
-    moved.filters = (sz_subdocuments_filter_t const *)sz_pointer_rebased_(engine->filters, engine->memory,
-                                                                          engine->memory_bytes, device_block);
-    moved.instructions = (sz_subdocuments_instruction_t const *)sz_pointer_rebased_(
-        engine->instructions, engine->memory, engine->memory_bytes, device_block);
-    moved.strings_data = (sz_cptr_t)sz_pointer_rebased_(engine->strings_data, engine->memory, engine->memory_bytes,
-                                                        device_block);
-    moved.final_steps = (sz_u64_t const *)sz_pointer_rebased_(engine->final_steps, engine->memory, engine->memory_bytes,
-                                                              device_block);
-    moved.root_steps = (sz_u64_t const *)sz_pointer_rebased_(engine->root_steps, engine->memory, engine->memory_bytes,
-                                                             device_block);
-    moved.holder_steps = (sz_u64_t const *)sz_pointer_rebased_(engine->holder_steps, engine->memory,
-                                                               engine->memory_bytes, device_block);
-    moved.slices = (sz_subdocuments_slice_t const *)sz_pointer_rebased_(engine->slices, engine->memory,
-                                                                        engine->memory_bytes, device_block);
-    moved.slices_offsets = (sz_u32_t const *)sz_pointer_rebased_(engine->slices_offsets, engine->memory,
-                                                                 engine->memory_bytes, device_block);
-    moved.steps_paths = (sz_u32_t const *)sz_pointer_rebased_(engine->steps_paths, engine->memory, engine->memory_bytes,
-                                                              device_block);
-    if (engine->patterns_count) moved.regex = sz_regex_engine_rebase_simt_(&engine->regex, regex_device_block);
-    moved.memory = device_block;
-    return moved;
 }
 
 #pragma endregion Plans
@@ -2075,14 +2014,14 @@ STRINGZILLA_DEVICE sz_size_t sz_subdocuments_token_length_simt_(sz_subdocuments_
  *  progress carried in and out. A walk reads no @c blockIdx and declares no @c __shared__, so a
  *  product calls it from a kernel of its own under any launch. Its engine is one
  *  @c sz_subdocuments_engine_init_serial compiled into memory the device reads, with a forward DFA
- *  for its filters' patterns, taken by value or rebased onto a device block with
- *  @c sz_subdocuments_engine_rebase_simt_, and every lane of a group passes the same arguments; the
- *  group's @c lanes is a power of two of at most 32, as its @c ballot answers in 32 bits. Each walk
- *  takes a stack of @c frames frames of @ref sz_subdocuments_frame_words_simt_ words, and the JSON
- *  walks a key buffer of @c key_bytes, both its own. A product asking only whether a document holds
- *  a match passes no matches and a zero @c matches_capacity, and reads @c *emitted != 0 once the
- *  walk succeeds; a malformed document answers @c sz_invalid_syntax_k, and one deeper than its
- *  stack @c sz_bad_alloc_k. */
+ *  for its filters' patterns, taken by value or moved by @c sz_subdocuments_engine_on_device_ onto
+ *  the device copies its and its @c regex 's @c memory_device name, and every lane of a group
+ *  passes the same arguments; the group's @c lanes is a power of two of at most 32, as its
+ *  @c ballot answers in 32 bits. Each walk takes a stack of @c frames frames of
+ *  @ref sz_subdocuments_frame_words_simt_ words, and the JSON walks a key buffer of @c key_bytes,
+ *  both its own. A product asking only whether a document holds a match passes no matches and a
+ *  zero @c matches_capacity, and reads @c *emitted != 0 once the walk succeeds; a malformed
+ *  document answers @c sz_invalid_syntax_k, and one deeper than its stack @c sz_bad_alloc_k. */
 #pragma region Walks
 
 /** Where a group's walk of one JSON document stands between two of its chunks, which each lane of

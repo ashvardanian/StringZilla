@@ -13,8 +13,6 @@ Date: August 30, 2025
 from __future__ import annotations
 
 import collections
-import ctypes
-import ctypes.util
 import enum
 import platform
 import random
@@ -151,16 +149,6 @@ def detected_baseline() -> sz.Capability:
     if baseline not in sz.capabilities_detected_cpu():
         pytest.skip(f"this CPU does not report {baseline.name}")
     return baseline
-
-
-@pytest.fixture
-def cudart() -> ctypes.CDLL:
-    """The CUDA runtime library, to allocate managed memory with, skipping the test where it does not load."""
-    library = ctypes.util.find_library("cudart") or "libcudart.so"
-    try:
-        return ctypes.CDLL(library)
-    except OSError:
-        pytest.skip(f"needs the CUDA runtime library {library}")
 
 
 def pytest_itemcollected(item: pytest.Item) -> None:

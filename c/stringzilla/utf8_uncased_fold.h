@@ -58,7 +58,7 @@ extern "C" {
  *  @param[out] target_length Number of bytes written to the target buffer.
  *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU. On a GPU, the stream to queue on, which also names the
- *      device; null for the default.
+ *      device, required: a null stream names the CPU.
  *
  *  @warning The caller must ensure the target buffer is large enough. No bounds checking is
  *      performed. Use <tt>source_length * 3</tt> for safety.

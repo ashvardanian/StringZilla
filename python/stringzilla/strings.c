@@ -1027,12 +1027,12 @@ static int Strings_init(Strings *self, PyObject *args, PyObject *kwargs) {
     return status;
 }
 
-/** The unified allocator of one vendor and the stream naming the device its blocks belong to, which
- *  the host gathers a @c Strings.copy through, since host kernels pass no stream of their own. */
+/** The allocator of one vendor and the stream naming the device its blocks belong to, which the
+ *  host gathers a @c Strings.copy through, since host kernels pass no stream of their own. */
 typedef struct sz_py_placement_t {
 
     /** The allocator of the copy's capabilities, which the copy keeps to free its tape. */
-    sz_allocator_t unified;
+    sz_allocator_t policy;
 
     /** The stream every block is made on and returned behind. */
     sz_stream_t stream;
@@ -1041,38 +1041,40 @@ typedef struct sz_py_placement_t {
 static void *sz_py_placement_allocate_(sz_size_t bytes, void *handle, sz_stream_t stream) {
     sz_py_placement_t const *placement = (sz_py_placement_t const *)handle;
     sz_unused_(stream);
-    return placement->unified.allocate(bytes, placement->unified.handle, placement->stream);
+    return placement->policy.allocate(bytes, placement->policy.handle, placement->stream);
 }
 
 static void *sz_py_placement_reallocate_(void *pointer, sz_size_t old_bytes, sz_size_t new_bytes, void *handle,
                                          sz_stream_t stream) {
     sz_py_placement_t const *placement = (sz_py_placement_t const *)handle;
     sz_unused_(stream);
-    return placement->unified.reallocate(pointer, old_bytes, new_bytes, placement->unified.handle, placement->stream);
+    return placement->policy.reallocate(pointer, old_bytes, new_bytes, placement->policy.handle, placement->stream);
 }
 
 static void sz_py_placement_free_(void *pointer, sz_size_t bytes, void *handle, sz_stream_t stream) {
     sz_py_placement_t const *placement = (sz_py_placement_t const *)handle;
     sz_unused_(stream);
-    placement->unified.free(pointer, bytes, placement->unified.handle, placement->stream);
+    placement->policy.free(pointer, bytes, placement->policy.handle, placement->stream);
 }
 
-static char const doc_Strings_copy[] =                                                                 //
-    "copy(capabilities, *, stream=None) -> Strings\n"                                                  //
-    "\n"                                                                                               //
-    "Copy the strings into a tape in the unified memory of `capabilities`, which engines of those\n"   //
-    "capabilities read in place and the host reads as a normal read-only Strings. A tape an\n"         //
-    "earlier copy placed in that vendor's memory is gathered on the device, any other on the host.\n"  //
-    "\n"                                                                                               //
-    "Args:\n"                                                                                          //
-    "  capabilities (int): A producer's mask, like sz.capabilities_enabled_cuda(0).\n"                 //
-    "  stream (int, optional): A stream of that vendor as an integer, naming the device the tape is\n" //
-    "    made on, or None for the default.\n"                                                          //
-    "Returns:\n"                                                                                       //
-    "  Strings: A tape owning its unified memory, freed with it.\n"                                    //
-    "Example:\n"                                                                                       //
-    "  >>> tape = sz.Strings(['kitten', 'sitting']).copy(sz.capabilities_enabled_cpu())\n"             //
-    "  >>> [str(text) for text in tape]\n"                                                             //
+static char const doc_Strings_copy[] =                                                                   //
+    "copy(capabilities, *, memory='pinned', stream=None) -> Strings\n"                                   //
+    "\n"                                                                                                 //
+    "Copy the strings into a tape in the pinned or unified memory of `capabilities`, which engines of\n" //
+    "those capabilities read in place and the host reads as a normal read-only Strings. A tape an\n"     //
+    "earlier copy placed in that vendor's memory is gathered on the device, any other on the host.\n"    //
+    "\n"                                                                                                 //
+    "Args:\n"                                                                                            //
+    "  capabilities (int): A producer's mask, like sz.capabilities_enabled_cuda(0).\n"                   //
+    "  stream (int, optional): A stream of that vendor as an integer, naming the device the tape is\n"   //
+    "    made on, or None on the CPU.\n"                                                                 //
+    "  memory (str, optional): 'pinned' host pages the device reads, the default, or 'unified'; a\n"     //
+    "    'device' tape is refused, as the host reads every Strings.\n"                                   //
+    "Returns:\n"                                                                                         //
+    "  Strings: A tape owning its memory, freed with it.\n"                                              //
+    "Example:\n"                                                                                         //
+    "  >>> tape = sz.Strings(['kitten', 'sitting']).copy(sz.capabilities_enabled_cpu())\n"               //
+    "  >>> [str(text) for text in tape]\n"                                                               //
     "  ['kitten', 'sitting']";
 
 static PyObject *Strings_copy(Strings *self, PyObject *const *args, Py_ssize_t positional_args_count,
@@ -1082,11 +1084,12 @@ static PyObject *Strings_copy(Strings *self, PyObject *const *args, Py_ssize_t p
         return NULL;
     }
     PyObject *capabilities_object = positional_args_count > 0 ? args[0] : NULL;
-    PyObject *stream_object = NULL;
+    PyObject *stream_object = NULL, *memory_object = NULL;
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     for (Py_ssize_t keyword_index = 0; keyword_index < args_names_count; ++keyword_index) {
         PyObject *const key = PyTuple_GetItem(args_names_tuple, keyword_index);
         PyObject **slot = PyUnicode_CompareWithASCIIString(key, "capabilities") == 0 ? &capabilities_object
+                          : PyUnicode_CompareWithASCIIString(key, "memory") == 0     ? &memory_object
                           : PyUnicode_CompareWithASCIIString(key, "stream") == 0     ? &stream_object
                                                                                      : NULL;
         if (!slot) return PyErr_Format(PyExc_TypeError, "copy() got an unexpected keyword argument '%U'", key);
@@ -1101,6 +1104,20 @@ static PyObject *Strings_copy(Strings *self, PyObject *const *args, Py_ssize_t p
     if (PyErr_Occurred()) return NULL;
     sz_stream_t stream = NULL;
     if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
+    sz_status_t (*init)(sz_allocator_t *, sz_capability_t) = sz_allocator_init_pinned_best;
+    if (memory_object && memory_object != Py_None) {
+        char const *const memory = PyUnicode_Check(memory_object) ? PyUnicode_AsUTF8AndSize(memory_object, NULL) : NULL;
+        if (memory && strcmp(memory, "unified") == 0) init = sz_allocator_init_unified_best;
+        else if (memory && strcmp(memory, "device") == 0)
+            return PyErr_Format(PyExc_ValueError, "copy() makes no device tape, as the host reads every Strings");
+        else if (!memory || strcmp(memory, "pinned") != 0)
+            return PyErr_Format(PyExc_ValueError, "copy() memory must be 'unified' or 'pinned'");
+    }
+
+    if (!(bits & sz_cap_gpus_k) && stream) {
+        sz_py_raise_status(sz_device_memory_mismatch_k, "copy() with a stream on CPU capabilities");
+        return NULL;
+    }
 
     sz_py_placement_t placement;
     placement.stream = stream;
@@ -1111,19 +1128,22 @@ static PyObject *Strings_copy(Strings *self, PyObject *const *args, Py_ssize_t p
     sz_strings_from_span(&self->tape, &source);
     sz_strings_span_t tape = {0};
     sz_capability_t gatherer = sz_cap_cpus_k;
+    sz_allocator_t pinned, unified;
     sz_status_t status, joined;
     Py_BEGIN_ALLOW_THREADS;
-    status = sz_allocator_init_unified_best(&placement.unified, (sz_capability_t)bits);
-    // A device gathers a tape an earlier copy placed in its vendor's memory, and the host the rest.
-    if (status == sz_success_k && (bits & sz_cap_gpus_k) && !self->parent &&
-        self->allocator.free == placement.unified.free)
+    status = init(&placement.policy, (sz_capability_t)bits);
+    // A device gathers a tape in its vendor's pinned or unified memory; the host gathers the rest.
+    if (status == sz_success_k && (bits & sz_cap_gpus_k) && stream && !self->parent &&
+        sz_allocator_init_pinned_best(&pinned, (sz_capability_t)bits) == sz_success_k &&
+        sz_allocator_init_unified_best(&unified, (sz_capability_t)bits) == sz_success_k &&
+        (self->allocator.free == pinned.free || self->allocator.free == unified.free))
         gatherer = (sz_capability_t)bits;
     if (status == sz_success_k)
         status = sz_strings_to_tape_best(&source, NULL, source.count, &placed, &tape, gatherer,
                                          gatherer == sz_cap_cpus_k ? NULL : stream);
     joined = sz_stream_synchronize_best(gatherer, gatherer == sz_cap_cpus_k ? NULL : stream);
     Py_END_ALLOW_THREADS;
-    return Strings_from_tape_(status == sz_success_k ? joined : status, &tape, &placement.unified, "copy()");
+    return Strings_from_tape_(status == sz_success_k ? joined : status, &tape, &placement.policy, "copy()");
 }
 
 static char const doc_Strings_to_rows[] =                                                            //
@@ -1139,7 +1159,7 @@ static char const doc_Strings_to_rows[] =                                       
     "    defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy` and\n"  //
     "    writes into an `out` from `sz.copy`.\n"                                                     //
     "  stream (int, optional): A stream of that vendor as an integer, naming the device, or None\n"  //
-    "    for the default.\n"                                                                         //
+    "    on the CPU.\n"                                                                              //
     "Returns:\n"                                                                                     //
     "  int: The length of the longest string.\n"                                                     //
     "Example:\n"                                                                                     //
@@ -1191,7 +1211,7 @@ static PyObject *Strings_to_rows(Strings *self, PyObject *const *args, Py_ssize_
     sz_status_t status, joined;
     Py_BEGIN_ALLOW_THREADS;
     // A device writes the longest length too, so it lands in memory that device reaches.
-    status = sz_allocator_init_unified_best(&allocator, capabilities);
+    status = sz_allocator_init_pinned_best(&allocator, capabilities);
     if (status == sz_success_k) {
         longest = (sz_size_t *)allocator.allocate(sizeof(sz_size_t), allocator.handle, stream);
         if (!longest) status = sz_bad_alloc_k;
@@ -1360,7 +1380,7 @@ sz_status_t sz_py_lookup(sz_ptr_t target, sz_cptr_t source, sz_size_t length, ch
     sz_bool_t const in_place = (sz_bool_t)(source == target);
     sz_strings_view_t strings;
     sz_strings_span_t tape;
-    strings.count = tape.count = 1;
+    strings.count = tape.count = 1, tape.payload_bytes = length;
     if (length <= 0xFFFFFFFFull) {
         strings.layout = tape.layout = sz_strings_u32_tape_k;
         strings.data.u32_tape.data = source, strings.data.u32_tape.offsets = narrow_source;
@@ -1723,7 +1743,7 @@ char const doc_Strings_translate[] =                                            
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
     "    defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy`.\n"     //
     "  stream (int, optional): A stream of that vendor as an integer, naming the device, or None\n"  //
-    "    for the default.\n"                                                                         //
+    "    on the CPU.\n"                                                                              //
     "Returns:\n"                                                                                     //
     "  Strings: A new collection, each string as long as its source.\n"                              //
     "Raises:\n"                                                                                      //
@@ -1765,7 +1785,7 @@ PyObject *Strings_translate(Strings *self, PyObject *const *args, Py_ssize_t pos
     sz_strings_span_t tape = {0};
     sz_status_t status, joined;
     Py_BEGIN_ALLOW_THREADS;
-    status = sz_allocator_init_unified_best(&allocator, capabilities);
+    status = sz_allocator_init_pinned_best(&allocator, capabilities);
     if (status == sz_success_k)
         status = sz_strings_lookup_best(&strings, NULL, strings.count, look_up_table, &allocator, &tape, capabilities,
                                         stream);
@@ -1825,7 +1845,7 @@ char const doc_Strings_escape[] =                                               
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n"      //
     "    defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy`.\n"          //
     "  stream (int, optional): A stream of that vendor as an integer, naming the device, or None\n"       //
-    "    for the default.\n"                                                                              //
+    "    on the CPU.\n"                                                                                   //
     "Returns:\n"                                                                                          //
     "  Strings: A new collection of the escaped strings.\n"                                               //
     "Example:\n"                                                                                          //
@@ -1861,7 +1881,7 @@ PyObject *Strings_escape(Strings *self, PyObject *const *args, Py_ssize_t positi
     sz_strings_span_t tape = {0};
     sz_status_t status, joined;
     Py_BEGIN_ALLOW_THREADS;
-    status = sz_allocator_init_unified_best(&allocator, capabilities);
+    status = sz_allocator_init_pinned_best(&allocator, capabilities);
     if (status == sz_success_k)
         status = sz_strings_escape_best(&strings, NULL, strings.count, kind, &allocator, &tape, capabilities, stream);
     joined = sz_stream_synchronize_best(capabilities, stream);
@@ -1882,7 +1902,7 @@ char const doc_Strings_unescape[] =                                             
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
     "    defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy`.\n"     //
     "  stream (int, optional): A stream of that vendor as an integer, naming the device, or None\n"  //
-    "    for the default.\n"                                                                         //
+    "    on the CPU.\n"                                                                              //
     "Returns:\n"                                                                                     //
     "  Strings: A new collection of the unescaped strings.\n"                                        //
     "Raises:\n"                                                                                      //
@@ -1921,7 +1941,7 @@ PyObject *Strings_unescape(Strings *self, PyObject *const *args, Py_ssize_t posi
     sz_size_t malformed_index = 0;
     sz_status_t status, joined;
     Py_BEGIN_ALLOW_THREADS;
-    status = sz_allocator_init_unified_best(&allocator, capabilities);
+    status = sz_allocator_init_pinned_best(&allocator, capabilities);
     if (status == sz_success_k)
         status = sz_strings_unescape_best(&strings, NULL, strings.count, kind, &allocator, &tape, &malformed_index,
                                           capabilities, stream);
@@ -1950,7 +1970,7 @@ char const doc_Strings_normalize[] =                                            
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n"     //
     "    defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy`.\n"         //
     "  stream (int, optional): A stream of that vendor as an integer, naming the device, or None\n"      //
-    "    for the default.\n"                                                                             //
+    "    on the CPU.\n"                                                                                  //
     "Returns:\n"                                                                                         //
     "  Strings: A new collection of the normalized strings.\n"                                           //
     "Example:\n"                                                                                         //
@@ -1986,7 +2006,7 @@ PyObject *Strings_normalize(Strings *self, PyObject *const *args, Py_ssize_t pos
     sz_strings_span_t tape = {0};
     sz_status_t status, joined;
     Py_BEGIN_ALLOW_THREADS;
-    status = sz_allocator_init_unified_best(&allocator, capabilities);
+    status = sz_allocator_init_pinned_best(&allocator, capabilities);
     if (status == sz_success_k)
         status = sz_strings_normalize_best(&strings, NULL, strings.count, form, &allocator, &tape, capabilities,
                                            stream);

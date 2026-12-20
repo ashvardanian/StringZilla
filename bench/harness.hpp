@@ -94,7 +94,7 @@
 
 #include "stringzilla/metal.h"       // `sz_device_enter_metal_`
 #include "stringzilla/stringzilla.h" // `sz_stream_t`
-#include "stringzilla/strings.hpp" // `strings`, `strings_view_t`, `unified_alloc`
+#include "stringzilla/strings.hpp"   // `vector`, `unified_alloc`, `pinned_alloc`, `device_alloc`
 
 #if defined(_MSC_VER)
 #include <intrin.h> // `_ReadWriteBarrier`
@@ -404,13 +404,12 @@ struct device_backend_t {
     device_selection_t selected {sz::device_kind_t::cpu_k, 0};
     sz_capability_t capabilities = 0;
     sz_stream_t stream = nullptr;
-    sz_allocator_t unified {}, device {}, pinned {};
+    sz_allocator_t device {}, pinned {};
     std::optional<std::size_t> multiprocessors, threads_per_multiprocessor;
     sz_status_t (*copy)(void *, void const *, sz_size_t, sz_stream_t) = nullptr;
     sz_size_t (*free_bytes)(sz_stream_t) = nullptr;
 
-    /** Whether results live in the device's own memory and come back through @c pinned, as
-     *  Metal's don't. */
+    /** Whether results live in the device's own memory and come back through @c pinned. */
     bool separate() const noexcept { return device.allocate && pinned.allocate && copy; }
 };
 
@@ -439,11 +438,30 @@ using substrings_prepared_t = prepared_engine<sz_substrings_engine_t, sz_substri
 using regex_prepared_t = prepared_engine<sz_regex_engine_t, sz_regex_engine_free>;
 using subdocuments_prepared_t = prepared_engine<sz_subdocuments_engine_t, sz_subdocuments_engine_free>;
 
+/** Where a round's outputs the host reads live: pinned host pages the device of @p capability
+ *  writes, the heap on a CPU mask, as an engine's own allocator names only its host block. */
+inline sz_allocator_t round_policy_(sz_capability_t capability) noexcept {
+    sz_allocator_t policy {};
+    // A header-only build links no dispatch point, and runs only on the CPU.
+    if constexpr (STRINGZILLA_HEADER_ONLY) sz_unused_(sz_allocator_init_heap(&policy));
+    else sz_unused_(sz_allocator_init_pinned_best(&policy, capability));
+    return policy;
+}
+
+/** Where a round's workspace lives: memory where the stream of @p capability computes, the heap on
+ *  a CPU mask. */
+inline sz_allocator_t workspace_policy_(sz_capability_t capability) noexcept {
+    sz_allocator_t policy {};
+    if constexpr (STRINGZILLA_HEADER_ONLY) sz_unused_(sz_allocator_init_heap(&policy));
+    else sz_unused_(sz_allocator_init_device_best(&policy, capability));
+    return policy;
+}
+
 struct stream_t {
     sz_stream_t handle = nullptr;
-    sz_status_t (*release)(sz_stream_t);
+    void (*release)(sz_stream_t);
 
-    stream_t(sz_size_t ordinal, sz_status_t (*init)(sz_size_t, sz_stream_t *), sz_status_t (*release)(sz_stream_t))
+    stream_t(sz_size_t ordinal, sz_status_t (*init)(sz_size_t, sz_stream_t *), void (*release)(sz_stream_t))
         : release(release) {
         if (init(ordinal, &handle) != sz_success_k)
             throw std::runtime_error("The device stream could not be initialized.");
@@ -453,137 +471,67 @@ struct stream_t {
     ~stream_t() noexcept { release(handle); }
 };
 
-using unified_strings_t = strings<unified_alloc<char>>;
+/** The heap policy as a container allocator, on the default alignment every workspace sits on. */
 template <typename value_type_>
-using unified_vector = std::vector<value_type_, unified_alloc<value_type_>>;
-
-/** Gathers @p strings into unified memory and waits until the @p runtime device can read them. */
-inline unified_strings_t resident_strings(device_backend_t const &runtime, sz_strings_view_t strings) {
-    unified_alloc<char> const allocator(runtime.unified, runtime.stream);
-    unified_strings_t gathered(allocator);
-    status_t const gather_status = with_allocator_(gathered.allocator, [&](sz_allocator_t &c_allocator) {
-        return sz_strings_to_tape_best(&strings, nullptr, strings.count, &c_allocator, &gathered.raw,
-                                       runtime.capabilities, runtime.stream);
-    });
-    if (failed(gather_status)) throw std::runtime_error("Unified memory could not hold the tape.");
-    if (sz_stream_synchronize_best(runtime.capabilities, runtime.stream) != sz_success_k)
-        throw std::runtime_error("The tape would not reach the device.");
-    return gathered;
+unified_alloc<value_type_> heap_alloc_() noexcept {
+    sz_allocator_t heap {};
+    if (sz_allocator_init_heap(&heap) != sz_success_k) return {};
+    return {heap};
 }
 
-/**
- *  @brief Allocator over plain @b device memory, which no host code may dereference.
- *
- *  For scratch that only a kernel ever reads or writes, where unified memory would pay page
- *  migration on every access from the wrong side. @ref vector is the only container that grows
- *  it, through @c resize_uninitialized, because moving elements on the host is exactly what
- *  @c host_accessible_k forbids.
- */
 template <typename value_type_>
-struct device_alloc {
-    using value_type = value_type_;
-    using pointer = value_type *;
-    using size_type = std::size_t;
-    using difference_type = std::ptrdiff_t;
-    using propagate_on_container_move_assignment = std::true_type;
-    using propagate_on_container_copy_assignment = std::false_type;
-    using is_always_equal = std::false_type;
+using heap_vector = std::vector<value_type_, unified_alloc<value_type_>>;
 
-    /** Plain device memory: a container must not move elements through it on the host to grow. */
-    static constexpr bool host_accessible_k = false;
-
-    template <typename other_value_type_>
-    struct rebind {
-        using other = device_alloc<other_value_type_>;
-    };
-
-    sz_allocator_t allocator {};
+/** A tape in device memory, which only kernels read, freed on the stream it was gathered on. */
+struct device_strings_t {
+    sz_strings_span_t raw {};
+    sz_allocator_t policy {};
     sz_stream_t stream = nullptr;
 
-    constexpr device_alloc() noexcept = default;
-    constexpr device_alloc(sz_allocator_t const &allocator, sz_stream_t stream = nullptr) noexcept
-        : allocator(allocator), stream(stream) {}
-    template <typename other_value_type_>
-    constexpr device_alloc(device_alloc<other_value_type_> const &other) noexcept
-        : allocator(other.allocator), stream(other.stream) {}
+    device_strings_t() noexcept = default;
+    device_strings_t(sz_allocator_t const &policy, sz_stream_t stream) noexcept : policy(policy), stream(stream) {}
+    device_strings_t(device_strings_t &&other) noexcept
+        : raw(std::exchange(other.raw, {})), policy(other.policy), stream(other.stream) {}
+    device_strings_t &operator=(device_strings_t &&other) noexcept {
+        std::swap(raw, other.raw), std::swap(policy, other.policy), std::swap(stream, other.stream);
+        return *this;
+    }
+    ~device_strings_t() noexcept { sz_strings_span_free(&raw, &policy, stream); }
 
-    value_type *allocate(size_type count) const noexcept {
-        if (count > (std::numeric_limits<size_type>::max)() / sizeof(value_type)) return nullptr;
-        if (!allocator.allocate) return nullptr;
-        pointer result = static_cast<pointer>(allocator.allocate(count * sizeof(value_type), allocator.handle, stream));
-        if (!result || reinterpret_cast<sz_size_t>(result) % alignof(value_type) == 0) return result;
-        allocator.free(result, count * sizeof(value_type), allocator.handle, stream);
-        return nullptr;
-    }
-    void deallocate(pointer start, size_type count) const noexcept {
-        if (!start) return;
-        allocator.free(start, count * sizeof(value_type), allocator.handle, stream);
-    }
-    template <typename other_type_>
-    bool operator==(device_alloc<other_type_> const &other) const noexcept {
-        return allocator.allocate == other.allocator.allocate && allocator.free == other.allocator.free &&
-               allocator.handle == other.allocator.handle && stream == other.stream;
-    }
-    template <typename other_type_>
-    bool operator!=(device_alloc<other_type_> const &other) const noexcept {
-        return !(*this == other);
+    std::size_t size() const noexcept { return raw.count; }
+    sz_strings_view_t view() const noexcept {
+        sz_strings_view_t strings;
+        sz_strings_from_span(&raw, &strings);
+        return strings;
     }
 };
 
-/** Page-locked host storage for transfers to and from the device. */
-template <typename value_type_>
-struct pinned_alloc {
-    using value_type = value_type_;
-    using pointer = value_type *;
-    using size_type = std::size_t;
-    using difference_type = std::ptrdiff_t;
-    using propagate_on_container_move_assignment = std::true_type;
-    using propagate_on_container_copy_assignment = std::false_type;
-    using is_always_equal = std::false_type;
+/** Gathers @p strings on the host into pinned pages, which the @p runtime device gathers its own
+ *  tape from, and waits for it once. */
+inline device_strings_t resident_strings(device_backend_t const &runtime, sz_strings_view_t strings) {
+    // The CPU gather passes its allocator no stream, so pinned pages take the runtime's here.
+    pinned_alloc<char> pinned(runtime.pinned, runtime.stream);
+    device_strings_t resident(runtime.device, runtime.stream);
+    sz_status_t staged_status = sz_success_k, status = sz_success_k;
+    sz_unused_(with_allocator_(pinned, [&](sz_allocator_t &staging) {
+        sz_strings_span_t staged {};
+        staged_status = sz_strings_to_tape_best(&strings, nullptr, strings.count, &staging, &staged,
+                                                cpu_capabilities_enabled(), nullptr);
+        if (staged_status != sz_success_k) return staged_status;
+        sz_strings_view_t staged_view;
+        sz_strings_from_span(&staged, &staged_view);
+        status = sz_strings_to_tape_best(&staged_view, nullptr, staged.count, &resident.policy, &resident.raw,
+                                         runtime.capabilities, runtime.stream);
+        if (status == sz_success_k) status = sz_stream_synchronize_best(runtime.capabilities, runtime.stream);
+        sz_strings_span_free(&staged, &staging, nullptr);
+        return status;
+    }));
+    if (staged_status != sz_success_k) throw std::runtime_error("Pinned memory could not hold the tape.");
+    if (status != sz_success_k) throw std::runtime_error("The tape would not reach the device.");
+    return resident;
+}
 
-    template <typename other_value_type_>
-    struct rebind {
-        using other = pinned_alloc<other_value_type_>;
-    };
-
-    sz_allocator_t allocator {};
-    sz_stream_t stream = nullptr;
-
-    constexpr pinned_alloc() noexcept = default;
-    constexpr pinned_alloc(sz_allocator_t const &allocator, sz_stream_t stream = nullptr) noexcept
-        : allocator(allocator), stream(stream) {}
-    template <typename other_value_type_>
-    constexpr pinned_alloc(pinned_alloc<other_value_type_> const &other) noexcept
-        : allocator(other.allocator), stream(other.stream) {}
-
-    value_type *allocate(size_type count) const {
-        pointer result = nullptr;
-        count = count ? count : 1;
-        if (count > (std::numeric_limits<size_type>::max)() / sizeof(value_type)) goto failed;
-        if (!allocator.allocate) goto failed;
-        result = static_cast<pointer>(allocator.allocate(count * sizeof(value_type), allocator.handle, stream));
-        if (!result) goto failed;
-        if (reinterpret_cast<sz_size_t>(result) % alignof(value_type) == 0) return result;
-        allocator.free(result, count * sizeof(value_type), allocator.handle, stream);
-    failed:
-        throw std::bad_alloc();
-    }
-    void deallocate(pointer start, size_type count) const noexcept {
-        if (!start) return;
-        allocator.free(start, (count ? count : 1) * sizeof(value_type), allocator.handle, stream);
-    }
-    template <typename other_type_>
-    bool operator==(pinned_alloc<other_type_> const &other) const noexcept {
-        return allocator.allocate == other.allocator.allocate && allocator.free == other.allocator.free &&
-               allocator.handle == other.allocator.handle && stream == other.stream;
-    }
-    template <typename other_type_>
-    bool operator!=(pinned_alloc<other_type_> const &other) const noexcept {
-        return !(*this == other);
-    }
-};
-
-/** Page-locked host memory, which the driver reports as host and every engine refuses. */
+/** Page-locked host memory, which the host reads and the device writes over the bus. */
 template <typename value_type_>
 using pinned_vector = std::vector<value_type_, pinned_alloc<value_type_>>;
 
@@ -616,8 +564,8 @@ inline void join_engine(sz_capability_t capability, sz_stream_t stream) {
             throw std::runtime_error("The engine's stream would not synchronize.");
 }
 
-/** What one round writes: in the device's own memory where @p runtime keeps one apart, read back
- *  into pinned host memory, and straight into host memory otherwise, as on Metal and the CPU. */
+/** Writes into host-visible memory on CPU and Metal, or into a device block read back into pinned
+ *  host memory when @p runtime separates the two. */
 template <typename value_type_>
 struct round_output {
     device_backend_t const *runtime = nullptr;

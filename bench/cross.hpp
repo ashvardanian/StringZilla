@@ -1609,7 +1609,7 @@ struct levenshtein_distances_from_sz {
     std::variant<std::reference_wrapper<corpus_t const>, sz_strings_view_t> source;
     std::vector<sz_string_view_t> query_views, views;
 
-    /** Host lengths avoid migrating device tape offsets during the timed readback. */
+    /** Host lengths, as the host never reads a device tape's offsets. */
     std::span<sz_string_view_t const> fixed_views;
     std::optional<std::reference_wrapper<device_backend_t const>> runtime;
     sz_kernel_levenshtein_engine_init_t init;
@@ -1670,9 +1670,8 @@ struct levenshtein_distances_from_sz {
         std::size_t const candidates = std::holds_alternative<sz_strings_view_t>(source)
                                            ? std::get<sz_strings_view_t>(source).count
                                            : views.size();
-        sz_allocator_t allocator;
-        if (runtime) allocator = runtime->get().unified;
-        else if (sz_allocator_init_heap(&allocator) != sz_success_k)
+        sz_allocator_t heap;
+        if (sz_allocator_init_heap(&heap) != sz_success_k)
             throw std::runtime_error("The heap allocator could not be initialized.");
         if (candidates && query_views.size() > (std::numeric_limits<std::size_t>::max)() / candidates)
             throw std::bad_alloc();
@@ -1680,9 +1679,9 @@ struct levenshtein_distances_from_sz {
         sz_strings_view_t queries {};
         sz_strings_from_string_views(query_views.data(), query_views.size(), &queries);
         engine = levenshtein_prepared_t(stream);
-        if (init(&engine.raw(), &queries, symbol, &allocator, stream) != sz_success_k)
+        if (init(&engine.raw(), &queries, symbol, nullptr, stream) != sz_success_k)
             throw std::runtime_error("The engine could not be prepared.");
-        distances.emplace(query_views.size() * candidates, allocator, runtime);
+        distances.emplace(query_views.size() * candidates, heap, runtime);
         // A rolling batch is bounded by its longest tokens, a borrowed one by its own bytes.
         std::size_t candidates_bytes = 0;
         if (auto const *rolling = std::get_if<std::reference_wrapper<corpus_t const>>(&source)) {
@@ -1697,9 +1696,9 @@ struct levenshtein_distances_from_sz {
             sz_success_k)
             throw std::runtime_error("The workspace could not be sized.");
         bool const separate = runtime && runtime->get().separate();
-        workspace = device_vector<sz_byte_t>(
-            device_alloc<sz_byte_t>(separate ? runtime->get().device : allocator, stream));
-        if (workspace.resize_uninitialized(needed.fastest_bytes) != sz::status_t::success_k)
+        sz_allocator_t const scratch = separate ? runtime->get().device : workspace_policy_(engine.raw().capability);
+        workspace = device_vector<sz_byte_t>(device_alloc<sz_byte_t>(scratch, stream));
+        if (workspace.resize_uninitialized(needed.device.fastest_bytes) != sz::status_t::success_k)
             throw std::runtime_error("The workspace could not be allocated.");
     }
 };
@@ -1767,7 +1766,7 @@ struct overlap_query_t {
 
 struct overlap_corpus_t {
     std::vector<sz_string_view_t> views;
-    unified_strings_t candidates;
+    device_strings_t candidates;
 
     overlap_corpus_t(std::span<sz_string_view_t const> views, device_backend_t const &runtime)
         : views(views.begin(), views.end()), candidates(resident_strings(runtime, host_candidates())) {}
@@ -1808,7 +1807,7 @@ struct overlaps_from_sz {
     std::variant<std::reference_wrapper<corpus_t const>, sz_strings_view_t> source;
     std::vector<sz_string_view_t> views;
 
-    /** Host lengths keep timed metrics from migrating device tape offsets. */
+    /** Host lengths, as the host never reads a device tape's offsets. */
     std::span<sz_string_view_t const> fixed_views;
     std::size_t width;
     std::optional<std::reference_wrapper<device_backend_t const>> runtime;
@@ -1864,18 +1863,17 @@ struct overlaps_from_sz {
         std::size_t const candidates = std::holds_alternative<sz_strings_view_t>(source)
                                            ? std::get<sz_strings_view_t>(source).count
                                            : views.size();
-        sz_allocator_t allocator;
-        if (runtime) allocator = runtime->get().unified;
-        else if (sz_allocator_init_heap(&allocator) != sz_success_k)
+        sz_allocator_t heap;
+        if (sz_allocator_init_heap(&heap) != sz_success_k)
             throw std::runtime_error("The heap allocator could not be initialized.");
         sz_string_view_t const view {query.data(), query.size()};
         sz_strings_view_t queries {};
         sz_strings_from_string_views(&view, 1, &queries);
         sz_stream_t const stream = runtime ? runtime->get().stream : nullptr;
-        shares.emplace(candidates, allocator, runtime);
+        shares.emplace(candidates, heap, runtime);
         engine = ngrams_prepared_t(stream);
-        if (init(&engine.raw(), &queries, &width, 1, runtime ? std::get<sz_strings_view_t>(source).count : 0,
-                 &allocator, stream) != sz_success_k)
+        if (init(&engine.raw(), &queries, &width, 1, runtime ? std::get<sz_strings_view_t>(source).count : 0, nullptr,
+                 stream) != sz_success_k)
             throw std::runtime_error("The query tables could not be prepared.");
         // A rolling batch is bounded by its longest tokens, a borrowed one by its own bytes.
         std::size_t candidates_bytes = 0;
@@ -1890,9 +1888,9 @@ struct overlaps_from_sz {
         if (sz_ngrams_overlaps_workspace(&engine.raw(), candidates, candidates_bytes, &needed, stream) != sz_success_k)
             throw std::runtime_error("The workspace could not be sized.");
         bool const separate = runtime && runtime->get().separate();
-        workspace = device_vector<sz_byte_t>(
-            device_alloc<sz_byte_t>(separate ? runtime->get().device : allocator, stream));
-        if (workspace.resize_uninitialized(needed.fastest_bytes) != sz::status_t::success_k)
+        sz_allocator_t const scratch = separate ? runtime->get().device : workspace_policy_(engine.raw().capability);
+        workspace = device_vector<sz_byte_t>(device_alloc<sz_byte_t>(scratch, stream));
+        if (workspace.resize_uninitialized(needed.device.fastest_bytes) != sz::status_t::success_k)
             throw std::runtime_error("The workspace could not be allocated.");
     }
 };
@@ -1928,9 +1926,8 @@ struct substrings_vocabulary_t {
     std::string label;
     substrings_dictionary_t dictionary;
 
-    substrings_vocabulary_t(std::string label, std::vector<std::string> needles, sz_case_sensitivity_t sensitivity,
-                            sz_allocator_t const &allocator)
-        : label(std::move(label)), dictionary(std::move(needles), sensitivity, allocator) {}
+    substrings_vocabulary_t(std::string label, std::vector<std::string> needles, sz_case_sensitivity_t sensitivity)
+        : label(std::move(label)), dictionary(std::move(needles), sensitivity) {}
 };
 
 /**
@@ -1949,15 +1946,11 @@ inline std::deque<substrings_vocabulary_t> substrings_vocabularies(environment_t
         {substrings_slice_t::frequent_k, sz_uncased_k},
         {substrings_slice_t::sampled_k, sz_cased_k},
     };
-    sz_allocator_t allocator;
-    if (sz_allocator_init_heap(&allocator) != sz_success_k)
-        throw std::runtime_error("The heap allocator could not be initialized.");
     std::optional<substrings_ranking_t> ranking;
     for (auto const &[slice, sensitivity] : slices) {
         std::string label = substrings_label(slice, sensitivity);
         if (!substrings_selects(env, kit, label)) continue;
-        vocabularies.emplace_back(std::move(label), substrings_needles(env, corpus, ranking, slice), sensitivity,
-                                  allocator);
+        vocabularies.emplace_back(std::move(label), substrings_needles(env, corpus, ranking, slice), sensitivity);
     }
     return vocabularies;
 }
@@ -2087,26 +2080,27 @@ inline sz_status_t regex_engine_init_cpu_(sz_regex_engine_t *engine, sz_strings_
 }
 
 /** The workspace @p sizing reports for @p engine over @p corpus, or the dispatch point by the
- *  engine's capability without one, and the overflow word every call writes, both where the
- *  engine's allocator puts them, so a device round reaches them. */
+ *  engine's capability without one, in the memory its device computes in, and the overflow word
+ *  every call writes, in host pages the device writes and the host reads after the round. */
 struct regex_round_scratch_t {
-    unified_vector<sz_byte_t> workspace;
-    unified_vector<sz_size_t> overflow;
+    device_vector<sz_byte_t> workspace;
+    pinned_vector<sz_size_t> overflow;
 
     regex_round_scratch_t(sz_kernel_regex_workspace_t sizing, regex_prepared_t &engine,
                           substrings_corpus_t const &corpus, sz_stream_t stream)
-        : workspace(unified_alloc<sz_byte_t>(engine.raw().allocator, stream)),
-          overflow(1, 0, unified_alloc<sz_size_t>(engine.raw().allocator, stream)) {
+        : workspace(device_alloc<sz_byte_t>(workspace_policy_(engine.raw().capability), stream)),
+          overflow(1, 0, pinned_alloc<sz_size_t>(round_policy_(engine.raw().capability), stream)) {
         sz_workspace_t needed {};
 #if STRINGZILLA_HEADER_ONLY
         // A header-only build links no dispatch point, and its CPU tiers all size alike.
-        if (!sizing) needed.fastest_bytes = sz_regex_workspace_bytes_(&engine.raw(), corpus.bytes());
+        if (!sizing) needed.device.fastest_bytes = sz_regex_workspace_bytes_(&engine.raw(), corpus.bytes());
         else
 #endif
             if ((sizing ? sizing : &sz_regex_workspace)(&engine.raw(), corpus.views.size(), corpus.bytes(), &needed,
                                                         stream) != sz_success_k)
             throw std::runtime_error("The regex workspace could not be sized.");
-        workspace.resize(needed.fastest_bytes);
+        if (workspace.resize_uninitialized(needed.device.fastest_bytes) != sz::status_t::success_k)
+            throw std::runtime_error("The regex workspace could not be allocated.");
     }
 };
 
@@ -2142,7 +2136,7 @@ struct regex_counts_from_sz {
                          std::optional<std::reference_wrapper<device_backend_t const>> runtime = {},
                          sz_kernel_regex_workspace_t sizing = nullptr)
         : engine(engine), counts_kernel(kernel), corpus(corpus), haystacks(haystacks),
-          counts(corpus.views.size(), engine.raw().allocator, runtime),
+          counts(corpus.views.size(), round_policy_(engine.raw().capability), runtime),
           stream(runtime ? runtime->get().stream : nullptr), scratch(sizing, engine, corpus, stream) {}
 
     call_result_t operator()(std::size_t) {
@@ -2166,13 +2160,13 @@ struct regex_find_from_sz {
     sz_strings_view_t haystacks;
 
     /** @b [haystacks + 1] boundaries into @c matches. */
-    unified_vector<sz_size_t> offsets;
+    pinned_vector<sz_size_t> offsets;
 
     /** The stream the engine was compiled on, which every round queues on. */
     sz_stream_t stream;
 
     /** Sized by a size query, so a round never grows it. */
-    unified_vector<sz_match_t> matches;
+    pinned_vector<sz_match_t> matches;
     bool sized = false;
     regex_round_scratch_t scratch;
 
@@ -2180,8 +2174,9 @@ struct regex_find_from_sz {
                        sz_strings_view_t const &haystacks, sz_stream_t stream = nullptr,
                        sz_kernel_regex_workspace_t sizing = nullptr)
         : engine(engine), find_kernel(kernel), corpus(corpus), haystacks(haystacks),
-          offsets(corpus.views.size() + 1, unified_alloc<sz_size_t>(engine.raw().allocator, stream)), stream(stream),
-          matches(unified_alloc<sz_match_t>(engine.raw().allocator, stream)), scratch(sizing, engine, corpus, stream) {}
+          offsets(corpus.views.size() + 1, pinned_alloc<sz_size_t>(round_policy_(engine.raw().capability), stream)),
+          stream(stream), matches(pinned_alloc<sz_match_t>(round_policy_(engine.raw().capability), stream)),
+          scratch(sizing, engine, corpus, stream) {}
 
     /** The size query, a whole walk, run once the filter keeps the row. */
     void preprocess() {
@@ -2218,13 +2213,13 @@ struct regex_replace_from_sz {
     sz_strings_view_t replacements;
 
     /** @b [haystacks + 1] rewritten boundaries, the last the total. */
-    unified_vector<sz_size_t> offsets;
+    pinned_vector<sz_size_t> offsets;
 
     /** The stream the engine was compiled on, which every round queues on. */
     sz_stream_t stream;
 
     /** Sized by a size query, so a round never grows it. */
-    unified_vector<char> tape;
+    pinned_vector<char> tape;
     bool sized = false;
     regex_round_scratch_t scratch;
 
@@ -2232,8 +2227,9 @@ struct regex_replace_from_sz {
                           sz_strings_view_t const &haystacks, sz_strings_view_t const &replacements,
                           sz_stream_t stream = nullptr, sz_kernel_regex_workspace_t sizing = nullptr)
         : engine(engine), replace_kernel(kernel), corpus(corpus), haystacks(haystacks), replacements(replacements),
-          offsets(corpus.views.size() + 1, unified_alloc<sz_size_t>(engine.raw().allocator, stream)), stream(stream),
-          tape(unified_alloc<char>(engine.raw().allocator, stream)), scratch(sizing, engine, corpus, stream) {}
+          offsets(corpus.views.size() + 1, pinned_alloc<sz_size_t>(round_policy_(engine.raw().capability), stream)),
+          stream(stream), tape(pinned_alloc<char>(round_policy_(engine.raw().capability), stream)),
+          scratch(sizing, engine, corpus, stream) {}
 
     /** The size query, a whole walk, run once the filter keeps the row. */
     void preprocess() {
@@ -2269,13 +2265,13 @@ struct regex_extract_from_sz {
     sz_strings_view_t haystacks;
 
     /** @b [haystacks + 1] boundaries into @c rows. */
-    unified_vector<sz_size_t> offsets;
+    pinned_vector<sz_size_t> offsets;
 
     /** The stream the engine was compiled on, which every round queues on. */
     sz_stream_t stream;
 
     /** Sized by a size query, so a round never grows it. */
-    unified_vector<sz_match_t> rows;
+    pinned_vector<sz_match_t> rows;
     bool sized = false;
     regex_round_scratch_t scratch;
 
@@ -2283,8 +2279,9 @@ struct regex_extract_from_sz {
                           sz_strings_view_t const &haystacks, sz_stream_t stream = nullptr,
                           sz_kernel_regex_workspace_t sizing = nullptr)
         : engine(engine), extract_kernel(kernel), corpus(corpus), haystacks(haystacks),
-          offsets(corpus.views.size() + 1, unified_alloc<sz_size_t>(engine.raw().allocator, stream)), stream(stream),
-          rows(unified_alloc<sz_match_t>(engine.raw().allocator, stream)), scratch(sizing, engine, corpus, stream) {}
+          offsets(corpus.views.size() + 1, pinned_alloc<sz_size_t>(round_policy_(engine.raw().capability), stream)),
+          stream(stream), rows(pinned_alloc<sz_match_t>(round_policy_(engine.raw().capability), stream)),
+          scratch(sizing, engine, corpus, stream) {}
 
     /** The size query, a whole walk, run once the filter keeps the row. */
     void preprocess() {
@@ -2425,26 +2422,27 @@ inline subdocuments_prepared_t compiled_subdocuments(vocabulary_t const &vocabul
     return engine;
 }
 
-/** The workspace the engine's capability reports for @p corpus, and the malformed-index and
- *  overflow words every call writes, both where the engine's allocator puts them, so a device
- *  round reaches them. */
+/** The workspace the engine's capability reports for @p corpus, in the memory its device computes
+ *  in, and the malformed-index and overflow words every call writes, in host pages the device
+ *  writes and the host reads after the round. */
 struct subdocuments_round_scratch_t {
-    unified_vector<sz_byte_t> workspace;
-    unified_vector<sz_size_t> words;
+    device_vector<sz_byte_t> workspace;
+    pinned_vector<sz_size_t> words;
 
     subdocuments_round_scratch_t(subdocuments_prepared_t &engine, substrings_corpus_t const &corpus, sz_stream_t stream)
-        : workspace(unified_alloc<sz_byte_t>(engine.raw().allocator, stream)),
-          words(2, 0, unified_alloc<sz_size_t>(engine.raw().allocator, stream)) {
+        : workspace(device_alloc<sz_byte_t>(workspace_policy_(engine.raw().capability), stream)),
+          words(2, 0, pinned_alloc<sz_size_t>(round_policy_(engine.raw().capability), stream)) {
         sz_workspace_t needed {};
 #if STRINGZILLA_HEADER_ONLY
         // A header-only build links no dispatch point, and its CPU tiers all size alike.
-        needed.fastest_bytes = sz_subdocuments_workspace_bytes_(&engine.raw(), corpus.bytes());
+        needed.device.fastest_bytes = sz_subdocuments_workspace_bytes_(&engine.raw(), corpus.bytes());
 #else
         if (sz_subdocuments_workspace(&engine.raw(), corpus.views.size(), corpus.bytes(), &needed, stream) !=
             sz_success_k)
             throw std::runtime_error("The subdocuments workspace could not be sized.");
 #endif
-        workspace.resize(needed.fastest_bytes);
+        if (workspace.resize_uninitialized(needed.device.fastest_bytes) != sz::status_t::success_k)
+            throw std::runtime_error("The subdocuments workspace could not be allocated.");
     }
     sz_size_t *malformed() noexcept { return words.data(); }
     sz_size_t *overflow() noexcept { return words.data() + 1; }
@@ -2471,7 +2469,7 @@ struct subdocuments_counts_from_sz {
                                 substrings_corpus_t const &corpus, sz_strings_view_t const &documents,
                                 std::optional<std::reference_wrapper<device_backend_t const>> runtime = {})
         : engine(engine), counts_kernel(kernel), corpus(corpus), documents(documents),
-          counts(corpus.views.size(), engine.raw().allocator, runtime),
+          counts(corpus.views.size(), round_policy_(engine.raw().capability), runtime),
           stream(runtime ? runtime->get().stream : nullptr), scratch(engine, corpus, stream) {}
 
     call_result_t operator()(std::size_t) {
@@ -2496,21 +2494,22 @@ struct subdocuments_find_from_sz {
     sz_strings_view_t documents;
 
     /** @b [documents + 1] boundaries into @c matches. */
-    unified_vector<sz_size_t> offsets;
+    pinned_vector<sz_size_t> offsets;
 
     /** The stream the engine was compiled on, which every round queues on. */
     sz_stream_t stream;
 
     /** Sized by a size query, so a round never grows it. */
-    unified_vector<sz_match_t> matches;
+    pinned_vector<sz_match_t> matches;
     subdocuments_round_scratch_t scratch;
     bool sized = false;
 
     subdocuments_find_from_sz(function_type_ kernel, subdocuments_prepared_t &engine, substrings_corpus_t const &corpus,
                               sz_strings_view_t const &documents, sz_stream_t stream = nullptr)
         : engine(engine), find_kernel(kernel), corpus(corpus), documents(documents),
-          offsets(corpus.views.size() + 1, unified_alloc<sz_size_t>(engine.raw().allocator, stream)), stream(stream),
-          matches(unified_alloc<sz_match_t>(engine.raw().allocator, stream)), scratch(engine, corpus, stream) {}
+          offsets(corpus.views.size() + 1, pinned_alloc<sz_size_t>(round_policy_(engine.raw().capability), stream)),
+          stream(stream), matches(pinned_alloc<sz_match_t>(round_policy_(engine.raw().capability), stream)),
+          scratch(engine, corpus, stream) {}
 
     /** The size query, a whole walk, run once the filter keeps the row. */
     void preprocess() {

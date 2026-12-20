@@ -22,13 +22,7 @@
 #ifndef STRINGZILLA_TYPES_HPP_
 #define STRINGZILLA_TYPES_HPP_
 
-#include "stringzilla/types.h"        // `sz_allocator_t`
-#include "stringzilla/capabilities.h" // `sz_cap_serial_k`
-
-#if STRINGZILLA_CXX_STANDARD_ < 202302L
-#error "StringZilla's C++ interface requires C++23; the C interface in `stringzilla.h` has no such floor."
-#endif
-
+#include <exception>        // `std::terminate`
 #include <initializer_list> // `std::initializer_list` is only ~100 LOC
 #include <iterator>         // `std::random_access_iterator_tag` pulls 20K LOC
 #include <limits>           // `std::numeric_limits`
@@ -37,6 +31,13 @@
 #include <span>             // `std::span`
 #include <type_traits>      // `std::is_const_v`, `std::is_arithmetic_v`, `std::is_trivially_destructible`
 #include <utility>          // `std::move`, `std::in_range`
+
+#include "stringzilla/types.h"        // `sz_allocator_t`
+#include "stringzilla/capabilities.h" // `sz_cap_serial_k`
+
+#if STRINGZILLA_CXX_STANDARD_ < 202302L
+#error "StringZilla's C++ interface requires C++23; the C interface in `stringzilla.h` has no such floor."
+#endif
 
 namespace ashvardanian {
 namespace stringzilla {
@@ -132,20 +133,23 @@ enum class [[nodiscard]] status_t : int {
      *  behind an accessor, which only the host can call. */
     device_memory_mismatch_k = sz_device_memory_mismatch_k,
 
-    /** An authenticated decryption saw a tag that does not match its ciphertext. */
-    authentication_failed_k = sz_authentication_failed_k,
-
     /** No capability in the capability mask has this kernel, or the engine is empty. */
     missing_kernel_k = sz_missing_kernel_k,
+
+    /** A workspace part off @c sz_default_alignment_k. */
+    misaligned_k = sz_misaligned_k,
 
     /** A dispatch point or finder called from a header-only build, which links no library. */
     missing_library_k = sz_missing_library_k,
 
-    /** A pattern, path or document breaking its grammar, or using a construct no automaton runs. */
-    invalid_syntax_k = sz_invalid_syntax_k,
-
     /** The build leaves out the kernel's family, through @c STRINGZILLA_FAMILIES. */
     unsupported_k = sz_unsupported_k,
+
+    /** An authenticated decryption saw a tag that does not match its ciphertext. */
+    authentication_failed_k = sz_authentication_failed_k,
+
+    /** A pattern, path or document breaking its grammar, or using a construct no automaton runs. */
+    invalid_syntax_k = sz_invalid_syntax_k,
 
     /** A failure no other status describes, like a rewrite under a policy that leaves no cover. */
     unknown_k = sz_status_unknown_k,
@@ -377,20 +381,24 @@ struct indexed_container_iterator {
     }
 };
 
+template <typename allocator_type_>
+concept a_nothrow_allocator_ = requires(allocator_type_ &allocator, sz_size_t n) { allocator.allocate_nothrow(n); };
+
 /** Allocates @p n bytes through the C++ allocator behind @p allocator_state, reading its throw as
  *  null, so the C side reports @c bad_alloc_k rather than unwinding through its frames. */
 template <typename allocator_type_>
 inline void *allocate_through_(sz_size_t n, void *allocator_state, void *) noexcept {
+    allocator_type_ &allocator = *static_cast<allocator_type_ *>(allocator_state);
+    if constexpr (a_nothrow_allocator_<allocator_type_>) return allocator.allocate_nothrow(n);
 #if defined(__cpp_exceptions) || defined(__EXCEPTIONS) || defined(_CPPUNWIND)
     try {
-        return std::allocator_traits<allocator_type_>::allocate(*reinterpret_cast<allocator_type_ *>(allocator_state),
-                                                                n);
+        return allocator.allocate(n);
     }
     catch (...) {
         return nullptr;
     }
 #else
-    return std::allocator_traits<allocator_type_>::allocate(*reinterpret_cast<allocator_type_ *>(allocator_state), n);
+    return allocator.allocate(n);
 #endif
 }
 
@@ -506,11 +514,8 @@ class vector {
     using size_type = std::size_t;
     using allocator_type = allocator_type_;
 
-    using allocator_traits = std::allocator_traits<allocator_type>;
-    using allocated_type = typename allocator_traits::value_type;
-    static_assert(sizeof(value_type) == sizeof(allocated_type),
-                  "Capacities count allocator units as elements, so both types must share one size");
-    static_assert(allocator_traits::propagate_on_container_move_assignment::value,
+    // Read without `std::allocator_traits`, which a device allocator with no `value_type` refuses.
+    static_assert(allocator_type::propagate_on_container_move_assignment::value,
                   "Allocator must propagate on move assignment, otherwise the move assignment won't be `noexcept`.");
 
     static_assert(std::is_nothrow_destructible<allocator_type>::value &&
@@ -518,9 +523,8 @@ class vector {
                       std::is_nothrow_copy_constructible<allocator_type>::value &&
                       std::is_nothrow_move_constructible<allocator_type>::value &&
                       std::is_nothrow_move_assignable<allocator_type>::value &&
-                      noexcept(std::declval<allocator_type &>().allocate(size_type {})) &&
                       noexcept(std::declval<allocator_type &>().deallocate(nullptr, size_type {})),
-                  "Vector allocators must return nullptr on failure and never throw");
+                  "Vector allocators must free and move without throwing");
     static_assert(std::is_nothrow_destructible<value_type>::value,
                   "Clearing and destroying run in noexcept code, so elements must destroy without throwing");
 
@@ -530,9 +534,12 @@ class vector {
     size_type capacity_;
     allocator_type alloc_;
 
+    template <typename, typename>
+    friend class vector;
+
     /**
      *  @brief Whether the host may dereference what @ref allocator_type hands out,
-     *      which growing requires.
+     *      which growing, assigning, iterating and element access require.
      *
      *  Growth moves live elements on the host, so an allocator over memory the host cannot touch
      *  opts out with <tt>static constexpr bool host_accessible_k = false</tt> and gets a build error here
@@ -544,12 +551,19 @@ class vector {
         else return true;
     }
 
+    /** Allocates @p count elements, reading a throw of a standard allocator as null. */
+    value_type *allocate_(size_type count) noexcept {
+        return static_cast<value_type *>(allocate_through_<allocator_type>(count, &alloc_, nullptr));
+    }
+
   public:
     vector() noexcept : data_(nullptr), size_(0), capacity_(0), alloc_() {}
     vector(allocator_type allocator) noexcept : data_(nullptr), size_(0), capacity_(0), alloc_(allocator) {}
     ~vector() noexcept { reset(); }
 
-    void clear() noexcept {
+    void clear() noexcept
+        requires(allocator_reachable_from_host_() || std::is_trivially_destructible<value_type>::value)
+    {
         if constexpr (!std::is_trivially_destructible<value_type>::value)
             for (size_type i = 0; i < size_; ++i) data_[i].~value_type();
         size_ = 0;
@@ -557,7 +571,7 @@ class vector {
 
     void reset() noexcept {
         clear();
-        if (data_) alloc_.deallocate((allocated_type *)data_, capacity_);
+        if (data_) alloc_.deallocate(data_, capacity_);
         data_ = nullptr;
         size_ = 0;
         capacity_ = 0;
@@ -579,7 +593,7 @@ class vector {
     vector &operator=(vector &&other) noexcept {
         if (this != &other) {
             clear();
-            if (data_) alloc_.deallocate((allocated_type *)data_, capacity_);
+            if (data_) alloc_.deallocate(data_, capacity_);
             data_ = other.data_;
             size_ = other.size_;
             capacity_ = other.capacity_;
@@ -591,7 +605,9 @@ class vector {
         return *this;
     }
 
-    status_t assign(std::span<value_type const> const other) noexcept {
+    status_t assign(std::span<value_type const> const other) noexcept
+        requires(allocator_reachable_from_host_())
+    {
         static_assert(
             std::is_nothrow_copy_constructible<value_type>::value && std::is_nothrow_copy_assignable<value_type>::value,
             "Assigning copies every element and reports failure by status, so copies must not throw");
@@ -601,7 +617,7 @@ class vector {
 
         // Allocate exact needed capacity
         size_type new_cap = other.size();
-        allocated_type *raw = alloc_.allocate(new_cap);
+        value_type *raw = allocate_(new_cap);
         if (!raw) return status_t::bad_alloc_k;
         data_ = reinterpret_cast<value_type *>(raw);
         capacity_ = new_cap;
@@ -616,9 +632,18 @@ class vector {
     }
 
     template <typename other_allocator_type_>
-    status_t assign(vector<value_type, other_allocator_type_> const &other) noexcept {
+    status_t assign(vector<value_type, other_allocator_type_> const &other) noexcept
+        requires(allocator_reachable_from_host_() &&
+                 vector<value_type, other_allocator_type_>::allocator_reachable_from_host_())
+    {
         return assign(std::span<value_type const>(other.data(), other.size()));
     }
+
+    /** Refuses a device-only source, which would otherwise convert to a span the host reads. */
+    template <typename other_allocator_type_>
+    status_t assign(vector<value_type, other_allocator_type_> const &other) noexcept
+        requires(!vector<value_type, other_allocator_type_>::allocator_reachable_from_host_())
+    = delete;
 
     status_t reserve(size_type new_cap) noexcept {
         static_assert(std::is_nothrow_move_constructible<value_type>::value,
@@ -626,13 +651,13 @@ class vector {
         static_assert(allocator_reachable_from_host_(),
                       "Growing host-moves live elements, so device-only storage must use `resize_uninitialized`");
         if (new_cap <= capacity_) return status_t::success_k;
-        value_type *new_data = (value_type *)alloc_.allocate(new_cap);
+        value_type *new_data = allocate_(new_cap);
         if (!new_data) return status_t::bad_alloc_k;
         for (size_type i = 0; i < size_; ++i) {
             new (new_data + i) value_type(std::move(data_[i]));
             if constexpr (!std::is_trivially_destructible<value_type>::value) data_[i].~value_type();
         }
-        if (data_) alloc_.deallocate((allocated_type *)data_, capacity_);
+        if (data_) alloc_.deallocate(data_, capacity_);
         data_ = new_data;
         capacity_ = new_cap;
         return status_t::success_k;
@@ -668,9 +693,9 @@ class vector {
         static_assert(std::is_trivially_destructible<value_type>::value,
                       "Shrinking drops elements without destroying them, so they must need no destructor");
         if (new_size > capacity_) {
-            value_type *new_data = (value_type *)alloc_.allocate(new_size);
+            value_type *new_data = allocate_(new_size);
             if (!new_data) return status_t::bad_alloc_k;
-            if (data_) alloc_.deallocate((allocated_type *)data_, capacity_);
+            if (data_) alloc_.deallocate(data_, capacity_);
             data_ = new_data;
             capacity_ = new_size;
         }
@@ -716,54 +741,118 @@ class vector {
         return status_t::success_k;
     }
 
-    value_type *begin() noexcept { return data_; }
-    value_type const *begin() const noexcept { return data_; }
-    value_type *end() noexcept { return data_ + size_; }
-    value_type const *end() const noexcept { return data_ + size_; }
-    value_type &operator[](size_type i) noexcept {
+    value_type *begin() noexcept
+        requires(allocator_reachable_from_host_())
+    {
+        return data_;
+    }
+    value_type const *begin() const noexcept
+        requires(allocator_reachable_from_host_())
+    {
+        return data_;
+    }
+    value_type *end() noexcept
+        requires(allocator_reachable_from_host_())
+    {
+        return data_ + size_;
+    }
+    value_type const *end() const noexcept
+        requires(allocator_reachable_from_host_())
+    {
+        return data_ + size_;
+    }
+    value_type &operator[](size_type i) noexcept
+        requires(allocator_reachable_from_host_())
+    {
         sz_assert_(i < size_);
         return data_[i];
     }
-    value_type const &operator[](size_type i) const noexcept {
+    value_type const &operator[](size_type i) const noexcept
+        requires(allocator_reachable_from_host_())
+    {
         sz_assert_(i < size_);
         return data_[i];
     }
     value_type *data() noexcept { return data_; }
     value_type const *data() const noexcept { return data_; }
-    value_type &front() noexcept {
+    value_type &front() noexcept
+        requires(allocator_reachable_from_host_())
+    {
         sz_assert_(size_ != 0);
         return data_[0];
     }
-    value_type const &front() const noexcept {
+    value_type const &front() const noexcept
+        requires(allocator_reachable_from_host_())
+    {
         sz_assert_(size_ != 0);
         return data_[0];
     }
-    value_type &back() noexcept {
+    value_type &back() noexcept
+        requires(allocator_reachable_from_host_())
+    {
         sz_assert_(size_ != 0);
         return data_[size_ - 1];
     }
-    value_type const &back() const noexcept {
+    value_type const &back() const noexcept
+        requires(allocator_reachable_from_host_())
+    {
         sz_assert_(size_ != 0);
         return data_[size_ - 1];
     }
     size_type size() const noexcept { return size_; }
     size_type capacity() const noexcept { return capacity_; }
-    operator std::span<value_type>() noexcept { return {data_, size_}; }
-    operator std::span<value_type const>() const noexcept { return {data_, size_}; }
+    operator std::span<value_type>() noexcept
+        requires(allocator_reachable_from_host_())
+    {
+        return {data_, size_};
+    }
+    operator std::span<value_type const>() const noexcept
+        requires(allocator_reachable_from_host_())
+    {
+        return {data_, size_};
+    }
 };
 
-#pragma region Unified Allocators
+#pragma region Memory Kinds
+
+/** Allocates @p count elements through @p policy on @p stream, freeing a block off the element's
+ *  alignment; null on failure. */
+template <typename value_type_>
+value_type_ *allocate_aligned_(sz_allocator_t const &policy, sz_stream_t stream, std::size_t count) noexcept {
+    count = count ? count : 1;
+    if (!policy.allocate || !policy.free || count > (std::numeric_limits<std::size_t>::max)() / sizeof(value_type_))
+        return nullptr;
+    value_type_ *result = static_cast<value_type_ *>(
+        policy.allocate(count * sizeof(value_type_), policy.handle, stream));
+    if (!result || reinterpret_cast<sz_size_t>(result) % alignof(value_type_) == 0) return result;
+    policy.free(result, count * sizeof(value_type_), policy.handle, stream);
+    return nullptr;
+}
+
+/** @ref allocate_aligned_ as a standard allocator must, never returning null: a throw of
+ *  @c std::bad_alloc on failure, or @c std::terminate in builds without exceptions, as standard
+ *  libraries do. The library's own containers call @c allocate_nothrow instead. */
+template <typename value_type_>
+value_type_ *allocate_or_throw_(sz_allocator_t const &policy, sz_stream_t stream, std::size_t count) {
+    value_type_ *result = allocate_aligned_<value_type_>(policy, stream, count);
+    if (!result) {
+#if defined(__cpp_exceptions) || defined(__EXCEPTIONS) || defined(_CPPUNWIND)
+        throw std::bad_alloc();
+#else
+        std::terminate();
+#endif
+    }
+    return result;
+}
 
 /**
- *  @brief Allocator over the @b unified memory of one device group, which the host and that
- *      group's devices all address.
+ *  @brief Standard allocator over the @b unified memory of one device group, which the host and its
+ *      devices both address; the heap on a CPU mask.
  *
- *  Nullable allocator for @ref strings and @ref vector.
- *  @p capabilities_ picks the default vendor; an initialized C allocator can select it at runtime.
- *  The allocator handle and stream must outlive its allocations; a null stream uses the vendor's
- *  default device. Failure returns null; @c make_unified_alloc reports initialization errors.
+ *  For @ref strings and std containers. Blocks allocate and free without a stream, so equality
+ *  ignores it. @c make_unified_alloc reports initialization errors.
  *
- *  @tparam capabilities_ One device's capabilities, like @c sz_cap_cuda_k.
+ *  @tparam capabilities_ One device's capabilities, like @c sz_cap_cuda_k, kept across rebinding.
  */
 template <typename value_type_, sz_capability_t capabilities_ = sz_cap_serial_k>
 struct unified_alloc {
@@ -773,9 +862,10 @@ struct unified_alloc {
     using difference_type = std::ptrdiff_t;
     using propagate_on_container_move_assignment = std::true_type;
     using propagate_on_container_copy_assignment = std::false_type;
+    using propagate_on_container_swap = std::true_type;
     using is_always_equal = std::false_type;
 
-    sz_allocator_t unified {};
+    sz_allocator_t policy {};
     sz_stream_t stream = nullptr;
 
     template <typename other_value_type_>
@@ -784,37 +874,127 @@ struct unified_alloc {
     };
 
     constexpr unified_alloc() noexcept = default;
-    constexpr unified_alloc(sz_allocator_t const &unified, sz_stream_t stream = nullptr) noexcept
-        : unified(unified), stream(stream) {}
-    template <typename other_value_type_, sz_capability_t other_capabilities_>
-    constexpr unified_alloc(unified_alloc<other_value_type_, other_capabilities_> const &other) noexcept
-        : unified(other.unified), stream(other.stream) {}
+    constexpr unified_alloc(sz_allocator_t const &policy, sz_stream_t stream = nullptr) noexcept
+        : policy(policy), stream(stream) {}
+    template <typename other_value_type_>
+    constexpr unified_alloc(unified_alloc<other_value_type_, capabilities_> const &other) noexcept
+        : policy(other.policy), stream(other.stream) {}
 
-    value_type *allocate(size_type count) const noexcept {
-        count = count ? count : 1;
-        if (!unified.allocate || !unified.free || count > (std::numeric_limits<size_type>::max)() / sizeof(value_type))
-            return nullptr;
-        pointer result = static_cast<pointer>(unified.allocate(count * sizeof(value_type), unified.handle, stream));
-        if (!result || reinterpret_cast<sz_size_t>(result) % alignof(value_type) == 0) return result;
-        unified.free(result, count * sizeof(value_type), unified.handle, stream);
-        return nullptr;
+    value_type *allocate(size_type count) const { return allocate_or_throw_<value_type>(policy, stream, count); }
+
+    /** @ref allocate for the status-returning containers: null on failure, in every build. */
+    value_type *allocate_nothrow(size_type count) const noexcept {
+        return allocate_aligned_<value_type>(policy, stream, count);
     }
     void deallocate(pointer start, size_type count) const noexcept {
         if (!start) return;
-        unified.free(start, (count ? count : 1) * sizeof(value_type), unified.handle, stream);
+        policy.free(start, (count ? count : 1) * sizeof(value_type), policy.handle, nullptr);
     }
-    template <typename other_type_, sz_capability_t other_capabilities_>
-    bool operator==(unified_alloc<other_type_, other_capabilities_> const &other) const noexcept {
-        return unified.allocate == other.unified.allocate && unified.reallocate == other.unified.reallocate &&
-               unified.free == other.unified.free && unified.handle == other.unified.handle && stream == other.stream;
+    template <typename other_type_>
+    bool operator==(unified_alloc<other_type_, capabilities_> const &other) const noexcept {
+        return policy.allocate == other.policy.allocate && policy.free == other.policy.free &&
+               policy.handle == other.policy.handle;
     }
-    template <typename other_type_, sz_capability_t other_capabilities_>
-    bool operator!=(unified_alloc<other_type_, other_capabilities_> const &other) const noexcept {
+    template <typename other_type_>
+    bool operator!=(unified_alloc<other_type_, capabilities_> const &other) const noexcept {
         return !(*this == other);
     }
 };
 
-#pragma endregion Unified Allocators
+/**
+ *  @brief Standard allocator over @b pinned host pages the devices of one group read and write over
+ *      the bus, for results the host reads; the heap on a CPU mask.
+ *
+ *  For @ref strings and std containers. Blocks allocate and free without a stream, so equality
+ *  ignores it. @c make_pinned_alloc reports initialization errors.
+ *
+ *  @tparam capabilities_ One device's capabilities, like @c sz_cap_cuda_k, kept across rebinding.
+ */
+template <typename value_type_, sz_capability_t capabilities_ = sz_cap_serial_k>
+struct pinned_alloc {
+    using value_type = value_type_;
+    using pointer = value_type *;
+    using size_type = std::size_t;
+    using difference_type = std::ptrdiff_t;
+    using propagate_on_container_move_assignment = std::true_type;
+    using propagate_on_container_copy_assignment = std::false_type;
+    using propagate_on_container_swap = std::true_type;
+    using is_always_equal = std::false_type;
+
+    sz_allocator_t policy {};
+    sz_stream_t stream = nullptr;
+
+    template <typename other_value_type_>
+    struct rebind {
+        using other = pinned_alloc<other_value_type_, capabilities_>;
+    };
+
+    constexpr pinned_alloc() noexcept = default;
+    constexpr pinned_alloc(sz_allocator_t const &policy, sz_stream_t stream = nullptr) noexcept
+        : policy(policy), stream(stream) {}
+    template <typename other_value_type_>
+    constexpr pinned_alloc(pinned_alloc<other_value_type_, capabilities_> const &other) noexcept
+        : policy(other.policy), stream(other.stream) {}
+
+    value_type *allocate(size_type count) const { return allocate_or_throw_<value_type>(policy, stream, count); }
+
+    /** @ref allocate for the status-returning containers: null on failure, in every build. */
+    value_type *allocate_nothrow(size_type count) const noexcept {
+        return allocate_aligned_<value_type>(policy, stream, count);
+    }
+    void deallocate(pointer start, size_type count) const noexcept {
+        if (!start) return;
+        policy.free(start, (count ? count : 1) * sizeof(value_type), policy.handle, nullptr);
+    }
+    template <typename other_type_>
+    bool operator==(pinned_alloc<other_type_, capabilities_> const &other) const noexcept {
+        return policy.allocate == other.policy.allocate && policy.free == other.policy.free &&
+               policy.handle == other.policy.handle;
+    }
+    template <typename other_type_>
+    bool operator!=(pinned_alloc<other_type_, capabilities_> const &other) const noexcept {
+        return !(*this == other);
+    }
+};
+
+/**
+ *  @brief Allocator over the @b device memory of one device group, which no host code dereferences;
+ *      the heap on a CPU mask.
+ *
+ *  It has no @c value_type, so @c std::allocator_traits and every std container refuse it, and
+ *  @ref vector grows it only through @c resize_uninitialized. Blocks need the stream of their
+ *  device, so equality compares it too. Failure returns null; @c make_device_alloc reports
+ *  initialization errors.
+ *
+ *  @tparam capabilities_ One device's capabilities, like @c sz_cap_cuda_k.
+ */
+template <typename element_type_, sz_capability_t capabilities_ = sz_cap_serial_k>
+struct device_alloc {
+    static constexpr bool host_accessible_k = false;
+    using propagate_on_container_move_assignment = std::true_type;
+
+    sz_allocator_t policy {};
+    sz_stream_t stream = nullptr;
+
+    constexpr device_alloc() noexcept = default;
+    constexpr device_alloc(sz_allocator_t const &policy, sz_stream_t stream = nullptr) noexcept
+        : policy(policy), stream(stream) {}
+
+    element_type_ *allocate(std::size_t count) const noexcept {
+        return allocate_aligned_<element_type_>(policy, stream, count);
+    }
+    void deallocate(element_type_ *start, std::size_t count) const noexcept {
+        if (!start) return;
+        policy.free(start, (count ? count : 1) * sizeof(element_type_), policy.handle, nullptr);
+    }
+    bool operator==(device_alloc const &other) const noexcept {
+        return policy.allocate == other.policy.allocate && policy.free == other.policy.free &&
+               policy.handle == other.policy.handle && stream == other.stream;
+    }
+    bool operator!=(device_alloc const &other) const noexcept { return !(*this == other); }
+};
+
+#pragma endregion Memory Kinds
 
 } // namespace stringzilla
 } // namespace ashvardanian

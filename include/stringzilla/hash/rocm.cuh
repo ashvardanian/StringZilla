@@ -40,7 +40,9 @@ STRINGZILLA_INLINE sz_status_t sz_sha256_multistate_update_rocm_(sz_sha256_state
                                                                  sz_strings_view_t const *texts, sz_stream_t stream) {
     sz_strings_view_t launched_texts = *texts;
     if (!texts->count) return sz_success_k;
-    if (!sz_strings_accessible_rocm_(texts) || !sz_memory_accessible_rocm_(states)) return sz_device_memory_mismatch_k;
+    if (!sz_strings_accessible_rocm_(texts) ||
+        !sz_memory_accessible_rocm_(states, sz_size_saturating_mul(texts->count, sizeof(sz_sha256_state_t))))
+        return sz_device_memory_mismatch_k;
     void *arguments[] = {&states, &launched_texts};
     dim3 const grid((unsigned)sz_size_divide_round_up(texts->count, sz_sha256_threads_per_block_simt_k));
     return sz_launch_rocm_((void const *)&sz_sha256_multistate_update_rocm_kernel_, grid,
@@ -51,7 +53,9 @@ STRINGZILLA_INLINE sz_status_t sz_sha256_multistate_digest_rocm_(sz_sha256_state
                                                                  sz_size_t states_count, sz_u8_t *digests,
                                                                  sz_stream_t stream) {
     if (!states_count) return sz_success_k;
-    if (!sz_memory_accessible_rocm_(states) || !sz_memory_accessible_rocm_(digests)) return sz_device_memory_mismatch_k;
+    if (!sz_memory_accessible_rocm_(states, sz_size_saturating_mul(states_count, sizeof(sz_sha256_state_t))) ||
+        !sz_memory_accessible_rocm_(digests, sz_size_saturating_mul(states_count, STRINGZILLA_SHA256_DIGEST_LENGTH)))
+        return sz_device_memory_mismatch_k;
     void *arguments[] = {&states, &states_count, &digests};
     dim3 const grid((unsigned)sz_size_divide_round_up(states_count, sz_sha256_threads_per_block_simt_k));
     return sz_launch_rocm_((void const *)&sz_sha256_multistate_digest_rocm_kernel_, grid,

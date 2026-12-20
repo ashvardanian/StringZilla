@@ -6,9 +6,10 @@
  *      boundaries, every thread normalizing one stretch twice, once to measure it and once to
  *      write it where the tiles before it end.
  *
- *  The tables are the serial tier's own: every vendor's call copies them into the device's copies
- *  below before its kernel reads them, so <tt>tables.h</tt> stays their only definition, and the lookups
- *  read them as plain global loads. Two calls on different streams write the same bytes into them.
+ *  The tables are the serial tier's own: each stream record queues one copy per table, straight
+ *  from the host arrays into one block of its device's memory laid out by
+ *  @c sz_utf8_norm_tables_place_simt_, so <tt>tables.h</tt> stays their only definition, and the
+ *  lookups read them as plain global loads through the bundle a kernel takes.
  *
  *  A stretch begins and ends on a safe boundary, a starter whose quick-check is Yes or a malformed
  *  byte, which is where the serial engine splits its dirty regions too, so stretches normalize
@@ -16,8 +17,8 @@
  *  and compose, as in @c sz_utf8_norm_engine_. A tile learns where its output begins through the
  *  @b Chained @b Tiles of <tt>types.cuh</tt>.
  *
- *  Written in C, as every <tt>.cuh</tt> in this library is. Only device code lives here; each vendor
- *  uploads the tables and launches the kernel from its own host side, in <tt>cuda.cuh</tt> and <tt>rocm.cuh</tt>.
+ *  Written in C, as every <tt>.cuh</tt> in this library is. Device code and the tables' layout live
+ *  here; each vendor uploads the tables and launches the kernel from its own host side.
  *
  *  @sa c/stringzilla/utf8_norm.h
  *  @sa include/stringzilla/utf8_norm/cuda.cuh
@@ -54,6 +55,61 @@ typedef struct sz_utf8_norm_tables_simt_t {
     sz_u16_t const *compose_partner;
     sz_rune_t const *compose_value;
 } sz_utf8_norm_tables_simt_t;
+
+/** What a strings normalization kernel takes beside its strings: the form and the tables. */
+typedef struct sz_utf8_norm_launch_simt_t {
+    sz_normal_form_t form;
+    sz_utf8_norm_tables_simt_t tables;
+} sz_utf8_norm_launch_simt_t;
+
+/** One serial table's place in the device block: its source host array, its bytes and offset. */
+typedef struct sz_utf8_norm_table_copy_simt_t {
+    void const *source;
+    sz_size_t bytes;
+    sz_size_t offset;
+} sz_utf8_norm_table_copy_simt_t;
+
+/**
+ *  @brief Lays every table a lookup reads into one block, each on 16 bytes.
+ *  @param[in] block The device block holding the tables, or null; if set, @p tables points into it.
+ *  @param[out] copies The 10 copies that fill the block from the serial tables, or null.
+ *  @return The bytes of the block.
+ */
+STRINGZILLA_INLINE sz_size_t sz_utf8_norm_tables_place_simt_(char const *block, sz_utf8_norm_tables_simt_t *tables,
+                                                             sz_utf8_norm_table_copy_simt_t *copies) {
+    void const *const sources[10] = {
+        sz_utf8_norm_stage1_,        sz_utf8_norm_stage2_,           sz_utf8_norm_stage3_,
+        sz_utf8_norm_props_,         sz_utf8_norm_decomp_,           sz_utf8_norm_pool_,
+        sz_utf8_norm_pool_astral_,   sz_utf8_norm_compose_starters_, sz_utf8_norm_compose_partner_,
+        sz_utf8_norm_compose_value_,
+    };
+    sz_size_t const sizes[10] = {
+        sizeof(sz_utf8_norm_stage1_),          sizeof(sz_utf8_norm_stage2_),
+        sizeof(sz_utf8_norm_stage3_),          sizeof(sz_utf8_norm_props_),
+        sizeof(sz_utf8_norm_decomp_),          sizeof(sz_utf8_norm_pool_),
+        sizeof(sz_utf8_norm_pool_astral_),     sizeof(sz_utf8_norm_compose_starters_),
+        sizeof(sz_utf8_norm_compose_partner_), sizeof(sz_utf8_norm_compose_value_),
+    };
+    sz_size_t offsets[10], bytes = 0;
+    for (sz_size_t index = 0; index != 10; ++index) {
+        offsets[index] = bytes, bytes += (sizes[index] + 15) & ~(sz_size_t)15;
+        if (copies)
+            copies[index].source = sources[index], copies[index].bytes = sizes[index],
+            copies[index].offset = offsets[index];
+    }
+    if (!block) return bytes;
+    tables->stage1 = (sz_u16_t const *)(block + offsets[0]);
+    tables->stage2 = (sz_u16_t const *)(block + offsets[1]);
+    tables->stage3 = (sz_u16_t const *)(block + offsets[2]);
+    tables->props = (sz_utf8_norm_props_t const *)(block + offsets[3]);
+    tables->decomp = (sz_utf8_norm_decomp_t const *)(block + offsets[4]);
+    tables->pool = (sz_u16_t const *)(block + offsets[5]);
+    tables->pool_astral = (sz_rune_t const *)(block + offsets[6]);
+    tables->compose_starters = (sz_utf8_norm_compose_starter_t const *)(block + offsets[7]);
+    tables->compose_partner = (sz_u16_t const *)(block + offsets[8]);
+    tables->compose_value = (sz_rune_t const *)(block + offsets[9]);
+    return bytes;
+}
 
 /** The properties of @p codepoint, @c sz_utf8_norm_lookup_ over the device's copies. */
 STRINGZILLA_DEVICE sz_utf8_norm_props_t sz_utf8_norm_lookup_simt_(sz_utf8_norm_tables_simt_t const *tables,

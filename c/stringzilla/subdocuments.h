@@ -43,6 +43,7 @@
 
 #include "stringzilla/types.h"        // `sz_size_t`
 #include "stringzilla/capabilities.h" // `sz_kernel_kind_t`, `sz_kernel_punned_t`
+#include "stringzilla/memory.h"       // `sz_engine_release_device_`
 
 #ifdef __cplusplus
 extern "C" {
@@ -76,11 +77,11 @@ extern "C" {
  *      @c sz_subdocuments_options_none_k for the default.
  *  @param[out] malformed_index The first path to break the grammar or leave the subset, on failure.
  *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu reports.
- *  @param[in] allocator Where the engine's block comes from, or @c STRINGZILLA_NULL for
- *      @ref sz_allocator_init_unified_best of @p capabilities. Stored by value, so
- *      @ref sz_subdocuments_engine_free needs none and cannot get the wrong one.
+ *  @param[in] allocator Where the host block comes from, or @c STRINGZILLA_NULL for the heap, or
+ *      Metal shared memory; on CUDA and ROCm kernels read a copy queued into device memory.
+ *      Stored by value, so @ref sz_subdocuments_engine_free needs none.
  *  @param[in] stream Null on the CPU. On a GPU, the stream to queue on, which also names the
- *      device; null for the default.
+ *      device, required: a null stream names the CPU.
  *
  *  What no walk evaluates is an absolute query inside a filter, a comparison with no literal,
  *  <tt>length()</tt> or <tt>count()</tt> on either side, a pattern other than a string literal or one the regex
@@ -134,7 +135,8 @@ STRINGZILLA_API void sz_subdocuments_engine_free(sz_subdocuments_engine_t *engin
  *  @par Statuses:
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
- *  - @c sz_device_memory_mismatch_k A stream on the CPU.
+ *  - @c sz_device_memory_mismatch_k A stream on the CPU, or on a device an engine the device of
+ *    @p stream cannot use.
  */
 STRINGZILLA_API sz_status_t sz_subdocuments_workspace(sz_subdocuments_engine_t const *engine, sz_size_t documents_count,
                                                       sz_size_t documents_bytes, sz_workspace_t *workspace,
@@ -157,13 +159,14 @@ STRINGZILLA_API sz_status_t sz_subdocuments_workspace(sz_subdocuments_engine_t c
  *  @param[in] workspace As @ref sz_subdocuments_counts takes it.
  *  @param[in] workspace_bytes Bytes of @p workspace.
  *  @param[in] stream Null on the CPU. On a GPU, the stream to queue on, which also names the
- *      device; null for the default.
+ *      device, required: a null stream names the CPU.
  *
  *  @par Statuses:
  *  - @c sz_invalid_syntax_k On the CPU, a malformed document, as @ref sz_subdocuments_counts
  *    defines it, leaving @p contained unspecified.
- *  - @c sz_unexpected_dimensions_k A null @p malformed_index or @p overflow, or a null, misaligned
- *    or short @p workspace.
+ *  - @c sz_unexpected_dimensions_k A null @p malformed_index or @p overflow, or a null or short
+ *    @p workspace.
+ *  - @c sz_misaligned_k A @p workspace off @c sz_default_alignment_k.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k A @p stream the engine's capability cannot use, or on a device,
@@ -194,12 +197,12 @@ STRINGZILLA_API sz_status_t sz_subdocuments_contains(sz_subdocuments_engine_t co
  *      written in stream order, device-reachable on a device.
  *  @param[out] overflow Zero when the call ran whole, else the documents it skipped; written in
  *      stream order, device-reachable on a device.
- *  @param[in] workspace Scratch of at least the @c smallest_bytes @ref sz_subdocuments_workspace
- *      reports for these documents, aligned to @c sizeof(sz_size_t), host memory on the CPU and
- *      device-reachable on a device, untouched by anything else until the call is done.
+ *  @param[in] workspace Scratch of at least @c device.smallest_bytes on @c sz_default_alignment_k,
+ *      sized by @ref sz_subdocuments_workspace; host on the CPU and device-reachable on a device,
+ *      untouched until the call is done.
  *  @param[in] workspace_bytes Bytes of @p workspace.
  *  @param[in] stream Null on the CPU. On a GPU, the stream to queue on, which also names the
- *      device; null for the default.
+ *      device, required: a null stream names the CPU.
  *
  *  A document is malformed with unbalanced brackets or tags, an unterminated string, attribute
  *  value, comment or CDATA section, a <tt>/</tt> outside the strings of JSON, broken structure where the
@@ -207,18 +210,22 @@ STRINGZILLA_API sz_status_t sz_subdocuments_contains(sz_subdocuments_engine_t co
  *  container or element no live step can enter is skipped by counting its nesting, so nothing else
  *  it holds is validated.
  *
- *  @note Allocates nothing and never joins.
+ *  @note Scratch comes from @p workspace. Metal may allocate host memory for queue bookkeeping, and
+ *      waits for earlier work on @p stream to check that each tape ends inside its block; CUDA and
+ *      ROCm never join.
  *
  *  @par Statuses:
  *  - @c sz_invalid_syntax_k On the CPU, a malformed document; a device reports it in
  *    @p malformed_index alone.
  *  - @c sz_unexpected_dimensions_k @p counts_stride is zero or not a whole number of entries, a
- *    null @p malformed_index or @p overflow, or a null, misaligned or short @p workspace, all
- *    before any launch.
+ *    null @p malformed_index or @p overflow, or a null or short @p workspace, all before any
+ *    launch.
+ *  - @c sz_misaligned_k A @p workspace off @c sz_default_alignment_k.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k A @p stream the engine's capability cannot use, or on a device,
  *    an argument it cannot address, a documents accessor included.
+ *  - @c sz_bad_alloc_k Metal could not allocate host memory for queue bookkeeping.
  */
 STRINGZILLA_API sz_status_t sz_subdocuments_counts(sz_subdocuments_engine_t const *engine,
                                                    sz_strings_view_t const *documents, sz_size_t *counts,
@@ -248,13 +255,14 @@ STRINGZILLA_API sz_status_t sz_subdocuments_counts(sz_subdocuments_engine_t cons
  *  @param[in] workspace As @ref sz_subdocuments_counts takes it.
  *  @param[in] workspace_bytes Bytes of @p workspace.
  *  @param[in] stream Null on the CPU. On a GPU, the stream to queue on, which also names the
- *      device; null for the default.
+ *      device, required: a null stream names the CPU.
  *
  *  @par Statuses:
  *  - @c sz_invalid_syntax_k On the CPU, a malformed document, as @ref sz_subdocuments_counts
  *    defines it, leaving the outputs unspecified.
- *  - @c sz_unexpected_dimensions_k A null @p malformed_index or @p overflow, or a null, misaligned
- *    or short @p workspace.
+ *  - @c sz_unexpected_dimensions_k A null @p malformed_index or @p overflow, or a null or short
+ *    @p workspace.
+ *  - @c sz_misaligned_k A @p workspace off @c sz_default_alignment_k.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k A @p stream the engine's capability cannot use, or on a device,
@@ -275,9 +283,8 @@ STRINGZILLA_API sz_status_t sz_subdocuments_find(sz_subdocuments_engine_t const 
  *  @param[in] options How JSON walks read what RFC 8259 leaves open, or
  *      @c sz_subdocuments_options_none_k for the default.
  *  @param[out] malformed_index The first path to break the grammar or leave the subset, on failure.
- *  @param[in] allocator Where the engine's block comes from, or @c STRINGZILLA_NULL for
- *      @c sz_allocator_init_unified_serial. Stored by value, so
- *      @ref sz_subdocuments_engine_free needs none and cannot get the wrong one.
+ *  @param[in] allocator Where the block comes from, or @c STRINGZILLA_NULL for the heap. Stored by
+ *      value, so @ref sz_subdocuments_engine_free needs none.
  *  @param[in] stream Null on the CPU.
  *
  *  @par Statuses:
@@ -825,6 +832,7 @@ STRINGZILLA_API sz_status_t sz_subdocuments_engine_init(sz_subdocuments_engine_t
 }
 
 STRINGZILLA_API void sz_subdocuments_engine_free(sz_subdocuments_engine_t *engine, sz_stream_t stream) {
+    sz_engine_release_device_(engine->memory_device, engine->memory_bytes, engine->capability);
     sz_subdocuments_engine_free_(engine, stream);
 }
 

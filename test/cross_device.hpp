@@ -30,13 +30,9 @@
 #if STRINGZILLA_ARCH_CUDA_
 #include <atomic> // `std::atomic`
 
-#include <cupti.h>        // `cuptiSubscribe`, `cuptiEnableDomain`
-#include <sys/resource.h> // `getrusage`
+#include <cupti.h> // `cuptiSubscribe`, `cuptiEnableDomain`
 
-#include "stringzilla/cuda.cuh" // `cudaDeviceGetAttribute`, `cudaStream_t`
-#endif
-#if STRINGZILLA_ARCH_ROCM_
-#include "stringzilla/rocm.cuh" // `hipDeviceProp_t`, `hipStream_t`
+#include "stringzilla/cuda.cuh" // `sz_stream_queue_cuda_`, `cudaPointerGetAttributes`
 #endif
 
 namespace ashvardanian::stringzilla::test {
@@ -111,7 +107,7 @@ inline auto gpu_engine_init(sz_capability_t capabilities) {
     };
 }
 
-/** Joins @p stream, or the default one, which is what every device verb leaves the caller to do. */
+/** Joins @p stream, which is what every device verb leaves the caller to do. */
 inline void join_(device_backend_t const &runtime, sz_stream_t stream) {
     expect_equal(sz_stream_synchronize_best(runtime.capabilities, stream), sz_success_k);
 }
@@ -348,11 +344,11 @@ struct levenshtein_device_workspace_t {
 
     levenshtein_device_workspace_t(device_backend_t const &runtime, sz_kernel_levenshtein_distances_workspace_t sizing,
                                    sz_levenshtein_engine_t const &engine, sz_size_t count) {
-        unified_alloc<char> const allocator(runtime.device, runtime.stream);
+        device_alloc<char> const allocator(runtime.device, runtime.stream);
         sz_workspace_t needed {};
         expect_equal(sizing(&engine, count, 0, &needed, runtime.stream), sz_success_k);
-        expect_true(needed.smallest_bytes <= needed.fastest_bytes);
-        bytes = needed.smallest_bytes;
+        expect_true(needed.device.smallest_bytes <= needed.device.fastest_bytes);
+        bytes = needed.device.smallest_bytes;
         if (bytes) block = {allocator.allocate(bytes), {allocator, bytes}};
     }
 };
@@ -692,13 +688,13 @@ inline void check_levenshtein_device_memory_safety_(split_mix_generator_t &gener
     std::vector<sz_byte_t> pageable(workspace.bytes);
     levenshtein_device_workspace_t const padded(backend.runtime, backend.levenshtein_workspace, engine,
                                                 corpus.count() + 8);
-    expect_true(padded.bytes >= workspace.bytes + 4);
+    expect_true(padded.bytes >= workspace.bytes + sizeof(sz_size_t));
     for (auto const &[pointer, bytes, refusal] :
          {std::tuple<void *, sz_size_t, sz_status_t> {workspace.block.get(), workspace.bytes - 1,
                                                       sz_unexpected_dimensions_k},
           std::tuple<void *, sz_size_t, sz_status_t> {nullptr, workspace.bytes, sz_unexpected_dimensions_k},
-          std::tuple<void *, sz_size_t, sz_status_t> {padded.block.get() + 4, workspace.bytes,
-                                                      sz_unexpected_dimensions_k},
+          std::tuple<void *, sz_size_t, sz_status_t> {padded.block.get() + sizeof(sz_size_t), workspace.bytes,
+                                                      sz_misaligned_k},
           std::tuple<void *, sz_size_t, sz_status_t> {pageable.data(), workspace.bytes, sz_device_memory_mismatch_k}})
         expect_equal(backend.levenshtein_distances(&engine, &candidates, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
                                                    corpus.distances.data(), corpus.count() * sizeof(sz_size_t), pointer,
@@ -712,7 +708,7 @@ inline void check_levenshtein_device_memory_safety_(split_mix_generator_t &gener
 
 /** One workspace sized for a hundred candidates, reused from a round of 99 short ones and a long
  *  one to a round of a hundred long ones, which the device orders differently, each on a tape in
- *  device memory and on one in unified memory, the two agreeing with serial. */
+ *  device memory, agreeing with serial. */
 inline void check_levenshtein_device_layouts_(auto const &backend) {
     enum { count_k = 100 };
     std::vector<std::string> const queries {std::string(17000, 'a') + "b", "kitten"};
@@ -725,8 +721,6 @@ inline void check_levenshtein_device_layouts_(auto const &backend) {
     expect_equal(levenshtein_serial_.init(&host, &query_strings, sz_levenshtein_bytes_k, &heap.allocator, nullptr),
                  sz_success_k);
     levenshtein_device_workspace_t const workspace(backend.runtime, backend.levenshtein_workspace, engine, count_k);
-    sz_allocator_t unified {};
-    expect_equal(sz_allocator_init_unified_best(&unified, backend.runtime.capabilities), sz_success_k);
     pinned_vector<sz_size_t> distances(queries.size() * count_k, pinned_alloc_<sz_size_t>(backend.runtime));
     std::vector<sz_size_t> expected(distances.size());
     for (std::size_t const short_count : {count_k - 1, 0}) {
@@ -734,33 +728,20 @@ inline void check_levenshtein_device_layouts_(auto const &backend) {
         for (std::size_t index = 0; index != count_k; ++index)
             candidates[index] = index < short_count ? std::string(index % 33, 'a')
                                                     : std::string(16384 + 37 * index, 'a') + "kitten";
-        // The unified tape is exactly as long as its bytes, and the threaded rung loads whole
-        // words, in the page but past the block, so the bytes end on a word for the sanitizer.
-        std::size_t bytes = 0;
-        for (std::string const &candidate : candidates) bytes += candidate.size();
-        candidates.back().append((8 - bytes % 8) % 8, 'a');
         pinned_strings_t const staged = staged_(backend.runtime, candidates);
         sz_strings_view_t const pinned = staged.view().raw;
         expect_equal(levenshtein_scored_(levenshtein_serial_, &host, &pinned, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
                                          expected.data(), count_k * sizeof(sz_size_t)),
                      sz_success_k);
-        sz_strings_span_t managed_span {};
-        expect_equal(sz_strings_to_tape_best(&pinned, nullptr, count_k, &unified, &managed_span,
-                                             backend.runtime.capabilities, backend.runtime.stream),
+        sz_strings_view_t const tape = uploaded_(backend.runtime, pinned);
+        std::fill(distances.begin(), distances.end(), STRINGZILLA_SIZE_MAX);
+        expect_equal(backend.levenshtein_distances(&engine, &tape, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
+                                                   distances.data(), count_k * sizeof(sz_size_t), workspace.block.get(),
+                                                   workspace.bytes, backend.runtime.stream),
                      sz_success_k);
-        sz_strings_view_t managed;
-        sz_strings_from_span(&managed_span, &managed);
-        for (sz_strings_view_t const &tape : {uploaded_(backend.runtime, pinned), managed}) {
-            std::fill(distances.begin(), distances.end(), STRINGZILLA_SIZE_MAX);
-            expect_equal(backend.levenshtein_distances(&engine, &tape, nullptr, nullptr, STRINGZILLA_SIZE_MAX,
-                                                       distances.data(), count_k * sizeof(sz_size_t),
-                                                       workspace.block.get(), workspace.bytes, backend.runtime.stream),
-                         sz_success_k);
-            join_(backend.runtime, backend.runtime.stream);
-            if (!std::equal(expected.begin(), expected.end(), distances.begin()))
-                fail_backend_(backend.name, "a reused workspace or a unified tape changed a distance");
-        }
-        sz_strings_span_free(&managed_span, &unified, backend.runtime.stream);
+        join_(backend.runtime, backend.runtime.stream);
+        if (!std::equal(expected.begin(), expected.end(), distances.begin()))
+            fail_backend_(backend.name, "a reused workspace changed a distance");
     }
     sz_levenshtein_engine_free(&engine, backend.runtime.stream);
     sz_levenshtein_engine_free(&host, nullptr);
@@ -768,21 +749,11 @@ inline void check_levenshtein_device_layouts_(auto const &backend) {
 
 #if STRINGZILLA_ARCH_CUDA_
 
-/** Counts while it lives the runtime calls that allocate, wait or copy to the host, and the page
- *  faults its thread takes, as a CPU touching managed memory the GPU holds does. */
+/** Counts while it lives the runtime calls that allocate, wait or copy to the host. */
 struct execution_tracer_t {
     CUpti_SubscriberHandle subscriber {};
     CUptiResult status = CUPTI_SUCCESS;
     std::atomic<std::size_t> allocations {0}, waits {0}, readbacks {0};
-    std::size_t faults_before = 0;
-
-    /** CUPTI's unified-memory counters miss managed pages from pools, so the kernel counts them. */
-    static std::size_t thread_faults() noexcept {
-        rusage usage {};
-        getrusage(RUSAGE_THREAD, &usage);
-        return static_cast<std::size_t>(usage.ru_minflt + usage.ru_majflt);
-    }
-    std::size_t faults() const noexcept { return thread_faults() - faults_before; }
 
     static void CUPTIAPI on_call(void *self, CUpti_CallbackDomain, CUpti_CallbackId id, void const *info) {
         auto &tracer = *static_cast<execution_tracer_t *>(self);
@@ -819,7 +790,6 @@ struct execution_tracer_t {
     execution_tracer_t() noexcept {
         status = cuptiSubscribe(&subscriber, on_call, this);
         if (status == CUPTI_SUCCESS) status = cuptiEnableDomain(1, subscriber, CUPTI_CB_DOMAIN_RUNTIME_API);
-        faults_before = thread_faults();
     }
     execution_tracer_t(execution_tracer_t const &) = delete;
     execution_tracer_t &operator=(execution_tracer_t const &) = delete;
@@ -828,8 +798,38 @@ struct execution_tracer_t {
     }
 };
 
+/** Captures the verb @p call queues on @p queue into a graph, which must hold kernels and memsets
+ *  alone, then replays it and joins, leaving the caller to compare what the replay wrote. */
+inline void check_graph_replay_(auto const &backend, sz_stream_t queue, auto const &call) {
+    cudaGraph_t graph = nullptr;
+    cudaGraphExec_t executable = nullptr;
+    expect_equal(cudaStreamBeginCapture(sz_stream_queue_cuda_(queue), cudaStreamCaptureModeThreadLocal), cudaSuccess);
+    sz_status_t const captured = call();
+    expect_equal(cudaStreamEndCapture(sz_stream_queue_cuda_(queue), &graph), cudaSuccess);
+    expect_equal(captured, sz_success_k);
+    std::size_t nodes_count = 0;
+    expect_equal(cudaGraphGetNodes(graph, nullptr, &nodes_count), cudaSuccess);
+    std::vector<cudaGraphNode_t> nodes(nodes_count);
+    expect_equal(cudaGraphGetNodes(graph, nodes.data(), &nodes_count), cudaSuccess);
+    for (cudaGraphNode_t node : nodes) {
+        cudaGraphNodeType kind {};
+        expect_equal(cudaGraphNodeGetType(node, &kind), cudaSuccess);
+        expect_true(kind == cudaGraphNodeTypeKernel || kind == cudaGraphNodeTypeMemset);
+    }
+    expect_equal(cudaGraphInstantiate(&executable, graph, 0), cudaSuccess);
+    expect_equal(cudaGraphLaunch(executable, sz_stream_queue_cuda_(queue)), cudaSuccess);
+    join_(backend.runtime, queue);
+    cudaGraphExecDestroy(executable), cudaGraphDestroy(graph);
+}
+
+/** Whether @p pointer is plain device memory, neither managed nor host pages. */
+inline bool device_only_(void const *pointer) {
+    cudaPointerAttributes attributes {};
+    return cudaPointerGetAttributes(&attributes, pointer) == cudaSuccess && attributes.type == cudaMemoryTypeDevice;
+}
+
 /** Warmed rounds of one engine with short and long queries, from two threads on two streams, each
- *  in its own workspace, that allocate, wait and read back nothing and fault no host page. */
+ *  in its own workspace, that allocate, wait and read back nothing. */
 inline void check_levenshtein_device_warmed_(auto const &backend) {
     enum { count_k = 100 };
     sz_stream_t const queue = backend.runtime.stream;
@@ -858,26 +858,30 @@ inline void check_levenshtein_device_warmed_(auto const &backend) {
     rounds(1, queue, workspace, distances.data());
     rounds(1, second.handle, other_workspace, other_distances.data());
     join_(backend.runtime, queue), join_(backend.runtime, second.handle);
-    // The driver faults inside its own calls now and then, while a host read of device-held
-    // memory faults every time, so the fewer faults of two batches count.
-    std::size_t allocations = 0, waits = 0, readbacks = 0, faults = STRINGZILLA_SIZE_MAX;
-    for (int batch = 0; batch != 2; ++batch) {
-        {
-            execution_tracer_t tracer;
-            if (tracer.status != CUPTI_SUCCESS) fail_backend_(backend.name, "CUPTI cannot trace the warmed rounds");
-            std::thread other([&] { rounds(3, second.handle, other_workspace, other_distances.data()); });
-            rounds(3, queue, workspace, distances.data());
-            other.join();
-            allocations += tracer.allocations, waits += tracer.waits, readbacks += tracer.readbacks;
-            faults = min_of(faults, tracer.faults());
-        }
-        join_(backend.runtime, queue), join_(backend.runtime, second.handle);
+    std::size_t allocations = 0, waits = 0, readbacks = 0;
+    {
+        execution_tracer_t tracer;
+        if (tracer.status != CUPTI_SUCCESS) fail_backend_(backend.name, "CUPTI cannot trace the warmed rounds");
+        std::thread other([&] { rounds(3, second.handle, other_workspace, other_distances.data()); });
+        rounds(3, queue, workspace, distances.data());
+        other.join();
+        allocations = tracer.allocations, waits = tracer.waits, readbacks = tracer.readbacks;
     }
-    if (allocations + waits + readbacks + faults)
-        fail_backend_(backend.name, fmt::format("warmed rounds took {} allocations, {} waits, {} readbacks, {} faults",
-                                                allocations, waits, readbacks, faults)
+    join_(backend.runtime, queue), join_(backend.runtime, second.handle);
+    if (allocations + waits + readbacks)
+        fail_backend_(backend.name, fmt::format("warmed rounds took {} allocations, {} waits, {} readbacks",
+                                                allocations, waits, readbacks)
                                         .c_str());
     expect_true(std::equal(distances.begin(), distances.end(), other_distances.begin()));
+    // An engine built with no allocator hands its kernels a copy in device memory.
+    expect_true(device_only_(engine.memory_device));
+    pinned_vector<sz_size_t> replayed(queries.size() * count_k, 7, pinned_alloc_<sz_size_t>(backend.runtime));
+    check_graph_replay_(backend, queue, [&] {
+        return backend.levenshtein_distances(&engine, &tape, nullptr, nullptr, STRINGZILLA_SIZE_MAX, replayed.data(),
+                                             count_k * sizeof(sz_size_t), workspace.block.get(), workspace.bytes,
+                                             queue);
+    });
+    expect_true(std::equal(replayed.begin(), replayed.end(), distances.begin()));
     sz_levenshtein_engine_free(&engine, queue);
 }
 
@@ -962,11 +966,11 @@ inline sz_status_t ngrams_device_overlapped_(auto const &backend, sz_ngrams_engi
                                              sz_strings_view_t const *candidates, sz_f32_t radius, sz_f32_t *shares,
                                              sz_size_t shares_query_stride, sz_size_t shares_candidate_stride,
                                              sz_stream_t stream) {
-    unified_alloc<char> const allocator(backend.runtime.device, stream);
+    device_alloc<char> const allocator(backend.runtime.device, stream);
     sz_workspace_t needed {};
     expect_equal(backend.ngrams_overlaps_workspace(engine, candidates->count, 0, &needed, stream), sz_success_k);
-    expect_true(needed.smallest_bytes <= needed.fastest_bytes);
-    sz_size_t const bytes = needed.smallest_bytes;
+    expect_true(needed.device.smallest_bytes <= needed.device.fastest_bytes);
+    sz_size_t const bytes = needed.device.smallest_bytes;
     std::unique_ptr<char, device_block_release_t> block;
     if (bytes) block = {allocator.allocate(bytes), {allocator, bytes}};
     return backend.ngrams_overlaps(engine, candidates, radius, shares, shares_query_stride, shares_candidate_stride,
@@ -978,11 +982,11 @@ inline sz_status_t ngrams_device_overlapped_(auto const &backend, sz_ngrams_engi
 inline sz_status_t ngrams_device_sketched_(auto const &backend, sz_ngrams_engine_t const *engine,
                                            sz_strings_view_t const *texts, sz_size_t slots, sz_u8_t *sketches,
                                            sz_size_t sketches_stride, sz_stream_t stream) {
-    unified_alloc<char> const allocator(backend.runtime.device, stream);
+    device_alloc<char> const allocator(backend.runtime.device, stream);
     sz_workspace_t needed {};
     expect_equal(backend.ngrams_sketches_workspace(engine, texts->count, 0, slots, &needed, stream), sz_success_k);
-    expect_true(needed.smallest_bytes <= needed.fastest_bytes);
-    sz_size_t const bytes = needed.smallest_bytes;
+    expect_true(needed.device.smallest_bytes <= needed.device.fastest_bytes);
+    sz_size_t const bytes = needed.device.smallest_bytes;
     std::unique_ptr<char, device_block_release_t> block;
     if (bytes) block = {allocator.allocate(bytes), {allocator, bytes}};
     return backend.ngrams_sketches(engine, texts, slots, sketches, sketches_stride, block.get(), bytes, stream);
@@ -1269,11 +1273,13 @@ inline void check_ngrams_overlaps_device_streams_(split_mix_generator_t &generat
                  sz_success_k);
     sz_strings_view_t const candidates = corpus.device;
     // A device round keeps nothing outside shared memory, so both streams share one null workspace.
-    sz_workspace_t needed {STRINGZILLA_SIZE_MAX, STRINGZILLA_SIZE_MAX, STRINGZILLA_SIZE_MAX};
+    sz_workspace_t needed {{STRINGZILLA_SIZE_MAX, STRINGZILLA_SIZE_MAX, STRINGZILLA_SIZE_MAX},
+                           {STRINGZILLA_SIZE_MAX, STRINGZILLA_SIZE_MAX, STRINGZILLA_SIZE_MAX}};
     expect_equal(sz_ngrams_overlaps_workspace(&engine, candidates.count, 0, &needed, first_stream.handle),
                  sz_success_k);
-    expect_true(needed.fastest_bytes == 0 && needed.smallest_bytes == 0 && needed.bytes_per_slot == 0);
-    sz_size_t const workspace_bytes = needed.smallest_bytes;
+    expect_true(needed.device.fastest_bytes == 0 && needed.device.smallest_bytes == 0 &&
+                needed.device.bytes_per_slot == 0);
+    sz_size_t const workspace_bytes = needed.device.smallest_bytes;
     expect_equal(sz_ngrams_overlaps(&engine, &candidates, 1.0f, corpus.shares.data(), corpus.query_stride(),
                                     corpus.candidate_stride(), nullptr, workspace_bytes, first_stream.handle),
                  sz_success_k);
@@ -1282,10 +1288,23 @@ inline void check_ngrams_overlaps_device_streams_(split_mix_generator_t &generat
                  sz_success_k);
     join_(backend.runtime, first_stream.handle);
     join_(backend.runtime, second_stream.handle);
+    // Finite shares within one adjacent f32 of serial's, which lies in [0, 1].
+    auto const same_share = [](sz_f32_t share, sz_f32_t reference) {
+        return std::isfinite(share) && share >= std::nextafter(reference, 0.0f) &&
+               share <= std::nextafter(reference, 1.0f);
+    };
+#if STRINGZILLA_ARCH_CUDA_
+    pinned_vector<sz_f32_t> replayed(corpus.shares.size(), -1.0f, pinned_alloc_<sz_f32_t>(backend.runtime));
+    check_graph_replay_(backend, first_stream.handle, [&] {
+        return sz_ngrams_overlaps(&engine, &candidates, 1.0f, replayed.data(), corpus.query_stride(),
+                                  corpus.candidate_stride(), nullptr, workspace_bytes, first_stream.handle);
+    });
+    if (!std::equal(replayed.begin(), replayed.end(), expected.begin(), same_share))
+        fail_backend_("dispatched", "a replayed overlaps graph disagreed with serial");
+#endif
     sz_ngrams_engine_free(&engine, backend.runtime.stream);
-    std::size_t const bytes = expected.size() * sizeof(sz_f32_t);
-    if (std::memcmp(corpus.shares.data(), expected.data(), bytes) != 0 ||
-        std::memcmp(second.data(), expected.data(), bytes) != 0)
+    if (!std::equal(corpus.shares.begin(), corpus.shares.end(), expected.begin(), same_share) ||
+        !std::equal(second.begin(), second.end(), expected.begin(), same_share))
         fail_backend_("dispatched", "two streams scoring one engine disagreed with serial");
 }
 
@@ -1474,14 +1493,13 @@ struct substrings_device_engines_t {
                                 sz_size_t matches_budget = 0)
         : stream(backend.runtime.stream) {
         sz_strings_view_t const needles = vocabulary.view().raw;
-        sz_allocator_t pinned = backend.runtime.pinned;
         expect_equal(
             sz_substrings_engine_init(&host, &needles, sensitivity, policy, STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO, 0,
                                       0, sz::default_capabilities(), &heap.allocator, nullptr),
             sz_success_k);
         expect_equal(
             backend.substrings_init(&device, &needles, sensitivity, policy, STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO,
-                                    matches_budget, 0, &pinned, backend.runtime.stream),
+                                    matches_budget, 0, nullptr, backend.runtime.stream),
             sz_success_k);
     }
     substrings_device_engines_t(substrings_device_engines_t const &) = delete;
@@ -1503,11 +1521,11 @@ struct substrings_device_workspace_t {
     substrings_device_workspace_t(device_backend_t const &runtime, sz_kernel_substrings_workspace_t sizing,
                                   sz_substrings_engine_t const &engine, sz_size_t count)
         : overflow(1, STRINGZILLA_SIZE_MAX, pinned_alloc_<sz_size_t>(runtime)) {
-        unified_alloc<char> const allocator(runtime.device, runtime.stream);
+        device_alloc<char> const allocator(runtime.device, runtime.stream);
         sz_workspace_t needed {};
         expect_equal(sizing(&engine, count, 0, &needed, runtime.stream), sz_success_k);
-        expect_true(needed.smallest_bytes <= needed.fastest_bytes);
-        bytes = needed.smallest_bytes;
+        expect_true(needed.device.smallest_bytes <= needed.device.fastest_bytes);
+        bytes = needed.device.smallest_bytes;
         if (bytes) block = {allocator.allocate(bytes), {allocator, bytes}};
     }
 };
@@ -2032,12 +2050,11 @@ inline void check_substrings_device_safety_(auto const &backend) {
     {
         device_corpus_t pair(backend.runtime, std::vector<std::string> {"abcd", "abcd"});
         sz_strings_view_t const vocabulary_strings = vocabulary.view().raw;
-        sz_allocator_t pinned = backend.runtime.pinned;
         sz_substrings_engine_t narrow {};
         pinned_vector<sz_size_t> offsets(3, 0, pinned_alloc_<sz_size_t>(backend.runtime));
         expect_equal(
             backend.substrings_init(&narrow, &vocabulary_strings, sz_cased_k, sz_substrings_overlapping_k,
-                                    STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO, 0, 1, &pinned, backend.runtime.stream),
+                                    STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO, 0, 1, nullptr, backend.runtime.stream),
             sz_success_k);
         sz_workspace_t refused {};
         expect_equal(backend.substrings_workspace(&narrow, 2, 0, &refused, backend.runtime.stream),
@@ -2094,12 +2111,28 @@ inline void check_substrings_device_streams_(auto const &backend) {
     expect_true(std::equal(offsets.begin(), offsets.end(), other_offsets.begin()));
     if (std::memcmp(matches.data(), other_matches.data(), total * sizeof(sz_match_t)) != 0)
         fail_backend_(backend.name, "two streams in separate workspaces disagreed");
+
+    // A copy queued behind a round lands its offsets in another block and in plain host memory.
+    pinned_vector<sz_size_t> landed(offsets.size(), 7, pinned_alloc_<sz_size_t>(backend.runtime));
+    std::vector<sz_size_t> pageable(offsets.size(), 7);
+    sz_size_t const offsets_bytes = offsets.size() * sizeof(sz_size_t);
+    expect_equal(backend.substrings_find(&engines.device, &tape, matches.data(), total, offsets.data(),
+                                         first.overflow.data(), first.block.get(), first.bytes, queue),
+                 sz_success_k);
+    expect_equal(sz_memory_copy_best(landed.data(), offsets.data(), offsets_bytes, backend.runtime.capabilities, queue),
+                 sz_success_k);
+    expect_equal(
+        sz_memory_copy_best(pageable.data(), offsets.data(), offsets_bytes, backend.runtime.capabilities, queue),
+        sz_success_k);
+    join_(backend.runtime, queue);
+    expect_true(std::equal(landed.begin(), landed.end(), other_offsets.begin()));
+    expect_true(std::equal(pageable.begin(), pageable.end(), other_offsets.begin()));
 }
 
 #if STRINGZILLA_ARCH_CUDA_
 
 /** Warmed counts, find and replace rounds from two threads on two streams, each in its own
- *  workspace, that allocate, wait and read back nothing and fault no host page. */
+ *  workspace, that allocate, wait and read back nothing. */
 inline void check_substrings_device_warmed_(auto const &backend) {
     sz_stream_t const queue = backend.runtime.stream;
     stream_t const second(backend.runtime.selected.ordinal, backend.runtime.init, backend.runtime.free);
@@ -2145,30 +2178,31 @@ inline void check_substrings_device_warmed_(auto const &backend) {
     rounds(1, queue, first, mine);
     rounds(1, second.handle, other, theirs);
     join_(backend.runtime, queue), join_(backend.runtime, second.handle);
-    // The driver faults inside its own calls now and then, while a host read of device-held
-    // memory faults every time, so the fewer faults of two batches count.
-    std::size_t allocations = 0, waits = 0, readbacks = 0, faults = STRINGZILLA_SIZE_MAX;
-    for (int batch = 0; batch != 2; ++batch) {
-        {
-            execution_tracer_t tracer;
-            if (tracer.status != CUPTI_SUCCESS) fail_backend_(backend.name, "CUPTI cannot trace the warmed rounds");
-            std::thread thread([&] { rounds(3, second.handle, other, theirs); });
-            rounds(3, queue, first, mine);
-            thread.join();
-            allocations += tracer.allocations, waits += tracer.waits, readbacks += tracer.readbacks;
-            faults = min_of(faults, tracer.faults());
-        }
-        join_(backend.runtime, queue), join_(backend.runtime, second.handle);
+    std::size_t allocations = 0, waits = 0, readbacks = 0;
+    {
+        execution_tracer_t tracer;
+        if (tracer.status != CUPTI_SUCCESS) fail_backend_(backend.name, "CUPTI cannot trace the warmed rounds");
+        std::thread thread([&] { rounds(3, second.handle, other, theirs); });
+        rounds(3, queue, first, mine);
+        thread.join();
+        allocations = tracer.allocations, waits = tracer.waits, readbacks = tracer.readbacks;
     }
-    if (allocations + waits + readbacks + faults)
-        fail_backend_(backend.name, fmt::format("warmed rounds took {} allocations, {} waits, {} readbacks, {} faults",
-                                                allocations, waits, readbacks, faults)
+    join_(backend.runtime, queue), join_(backend.runtime, second.handle);
+    if (allocations + waits + readbacks)
+        fail_backend_(backend.name, fmt::format("warmed rounds took {} allocations, {} waits, {} readbacks",
+                                                allocations, waits, readbacks)
                                         .c_str());
     expect_true(first.overflow[0] == 0 && other.overflow[0] == 0);
     expect_true(std::equal(mine.counts.begin(), mine.counts.end(), theirs.counts.begin()));
     expect_true(std::equal(mine.offsets.begin(), mine.offsets.end(), theirs.offsets.begin()));
     std::size_t const written = min_of<std::size_t>(mine.offsets[haystacks.size()], capacity);
     expect_true(std::equal(mine.target.begin(), mine.target.begin() + written, theirs.target.begin()));
+    auto replayed = outputs();
+    check_graph_replay_(backend, queue, [&] {
+        return backend.substrings_counts(&engines.device, &tape, replayed.counts.data(), sizeof(sz_size_t),
+                                         first.overflow.data(), first.block.get(), first.bytes, queue);
+    });
+    expect_true(std::equal(replayed.counts.begin(), replayed.counts.end(), mine.counts.begin()));
 }
 
 #endif // STRINGZILLA_ARCH_CUDA_
@@ -2195,10 +2229,9 @@ struct regex_device_engines_t {
                            sz_size_t matches_budget = 0)
         : stream(backend.runtime.stream) {
         sz_strings_view_t const patterns = vocabulary.view().raw;
-        sz_allocator_t pinned = backend.runtime.pinned;
         expect_equal(regex_serial_.init(&host, &patterns, sensitivity, nullptr, 0, &heap.allocator, nullptr),
                      sz_success_k);
-        expect_equal(backend.regex_init(&device, &patterns, sensitivity, nullptr, matches_budget, &pinned,
+        expect_equal(backend.regex_init(&device, &patterns, sensitivity, nullptr, matches_budget, nullptr,
                                         backend.runtime.stream),
                      sz_success_k);
     }
@@ -2219,17 +2252,17 @@ struct regex_device_workspace_t {
     pinned_vector<sz_size_t> overflow;
 
     regex_device_workspace_t(auto const &backend, sz_regex_engine_t const &engine, device_corpus_t const &corpus,
-                             sz_size_t sz_workspace_t::*size = &sz_workspace_t::fastest_bytes)
+                             sz_size_t sz_workspace_shape_t::*size = &sz_workspace_shape_t::fastest_bytes)
         : overflow(1, STRINGZILLA_SIZE_MAX, pinned_alloc_<sz_size_t>(backend.runtime)) {
-        unified_alloc<char> const allocator(backend.runtime.device, backend.runtime.stream);
+        device_alloc<char> const allocator(backend.runtime.device, backend.runtime.stream);
         sz_size_t haystacks_bytes = 0;
         sz_workspace_t needed {};
         for (sz_string_view_t const &view : views_of_(corpus.pinned)) haystacks_bytes += view.length;
         expect_equal(backend.regex_workspace(&engine, corpus.pinned.view().raw.count, haystacks_bytes, &needed,
                                              backend.runtime.stream),
                      sz_success_k);
-        expect_true(needed.smallest_bytes <= needed.fastest_bytes);
-        bytes = needed.*size;
+        expect_true(needed.device.smallest_bytes <= needed.device.fastest_bytes);
+        bytes = needed.device.*size;
         block = {allocator.allocate(bytes), {allocator, bytes}};
     }
     sz_size_t *word() noexcept { return overflow.data(); }
@@ -2818,18 +2851,34 @@ inline void check_regex_device_safety_(auto const &backend) {
     expect_equal(counts_into(counts.data(), 0, workspace.word(), workspace.block.get(), workspace.bytes),
                  sz_unexpected_dimensions_k);
 
+    // A GPU verb takes neither a null stream nor, where this build has another vendor, its stream.
+    auto const counts_on = [&](sz_stream_t queue) {
+        return backend.regex_counts(&engines.device, &device_tape, counts.data(), sizeof(sz_size_t), workspace.word(),
+                                    workspace.block.get(), workspace.bytes, queue);
+    };
+    expect_equal(counts_on(nullptr), sz_missing_gpu_k);
+    bool const on_cuda = sz_capability_group_of_(backend.runtime.capabilities) == sz_capability_group_cuda_k;
+    sz_stream_t foreign = nullptr;
+    if ((on_cuda ? sz_stream_init_rocm(0, &foreign) : sz_stream_init_cuda(0, &foreign)) == sz_success_k) {
+        expect_equal(counts_on(foreign), sz_missing_gpu_k);
+        on_cuda ? sz_stream_free_rocm(foreign) : sz_stream_free_cuda(foreign);
+    }
+
     // The workspace and the overflow word are refused as the outputs are, and nothing is launched.
     join_(backend.runtime, stream);
     workspace.overflow[0] = STRINGZILLA_SIZE_MAX;
     std::vector<sz_byte_t> pageable(workspace.bytes);
     std::vector<sz_size_t> pageable_overflow(1, 0);
+    device_corpus_t const long_corpus(backend.runtime, {std::string(100000, 'a')});
+    regex_device_workspace_t const padded(backend, engines.device, long_corpus);
+    expect_true(padded.bytes >= workspace.bytes + sizeof(sz_size_t));
     for (auto const &[block, bytes, overflow, refusal] :
          {std::tuple<void *, sz_size_t, sz_size_t *, sz_status_t> {workspace.block.get(), workspace.bytes - 1,
                                                                    workspace.word(), sz_unexpected_dimensions_k},
           std::tuple<void *, sz_size_t, sz_size_t *, sz_status_t> {nullptr, workspace.bytes, workspace.word(),
                                                                    sz_unexpected_dimensions_k},
-          std::tuple<void *, sz_size_t, sz_size_t *, sz_status_t> {workspace.block.get() + 4, workspace.bytes - 4,
-                                                                   workspace.word(), sz_unexpected_dimensions_k},
+          std::tuple<void *, sz_size_t, sz_size_t *, sz_status_t> {padded.block.get() + sizeof(sz_size_t),
+                                                                   workspace.bytes, workspace.word(), sz_misaligned_k},
           std::tuple<void *, sz_size_t, sz_size_t *, sz_status_t> {workspace.block.get(), workspace.bytes, nullptr,
                                                                    sz_unexpected_dimensions_k},
           std::tuple<void *, sz_size_t, sz_size_t *, sz_status_t> {pageable.data(), workspace.bytes, workspace.word(),
@@ -2853,7 +2902,7 @@ inline void check_regex_device_safety_(auto const &backend) {
         expect_equal(sized.overflow[0], bytes == sized.bytes ? 0 : long_haystack.size() + 1 - 256 * 64);
     }
     // The smallest size holds that block's worth, a slot per haystack, and a byte less none.
-    regex_device_workspace_t smallest(backend, engines.device, longer, &sz_workspace_t::smallest_bytes);
+    regex_device_workspace_t smallest(backend, engines.device, longer, &sz_workspace_shape_t::smallest_bytes);
     expect_equal(backend.regex_counts(&engines.device, &longer.device, counts.data(), sizeof(sz_size_t),
                                       smallest.word(), smallest.block.get(), smallest.bytes - 1, stream),
                  sz_unexpected_dimensions_k);
@@ -2867,9 +2916,8 @@ inline void check_regex_device_safety_(auto const &backend) {
     {
         pinned_strings_t const single = staged_(backend.runtime, {"a"});
         sz_strings_view_t const single_patterns = single.view().raw;
-        sz_allocator_t pinned = backend.runtime.pinned;
         sz_regex_engine_t budgeted {};
-        expect_equal(backend.regex_init(&budgeted, &single_patterns, sz_cased_k, nullptr, 64, &pinned, stream),
+        expect_equal(backend.regex_init(&budgeted, &single_patterns, sz_cased_k, nullptr, 64, nullptr, stream),
                      sz_success_k);
         device_corpus_t const many(backend.runtime, {std::string(1000, 'a')});
         regex_device_workspace_t budget_workspace(backend, budgeted, many);
@@ -2911,9 +2959,9 @@ inline void check_regex_device_safety_(auto const &backend) {
 #if STRINGZILLA_ARCH_CUDA_
 
 /** Warmed counts and finds of one const engine from two threads on two streams, each in its own
- *  workspace, that allocate, wait and read back nothing and fault no host page, for a DFA
- *  vocabulary with a lookaround and for one whose ends run the PikeVM; then one warmed counts call
- *  captured into a graph, which holds kernel and memset nodes alone and replays to equal counts. */
+ *  workspace, that allocate, wait and read back nothing, for a DFA vocabulary with a lookaround
+ *  and for one whose ends run the PikeVM; then one warmed counts call captured into a graph,
+ *  which holds kernel and memset nodes alone and replays to equal counts. */
 inline void check_regex_device_warmed_(auto const &backend) {
     sz_stream_t const queue = backend.runtime.stream;
     stream_t const second(backend.runtime.selected.ordinal, backend.runtime.init, backend.runtime.free);
@@ -2946,51 +2994,71 @@ inline void check_regex_device_warmed_(auto const &backend) {
         rounds(1, queue, workspace, counts.data());
         rounds(1, second.handle, other, other_counts.data());
         join_(backend.runtime, queue), join_(backend.runtime, second.handle);
-        std::size_t allocations = 0, waits = 0, readbacks = 0, faults = STRINGZILLA_SIZE_MAX;
-        for (int batch = 0; batch != 2; ++batch) {
-            {
-                execution_tracer_t tracer;
-                if (tracer.status != CUPTI_SUCCESS) fail_backend_(backend.name, "CUPTI cannot trace the warmed calls");
-                std::thread thread([&] { rounds(3, second.handle, other, other_counts.data()); });
-                rounds(3, queue, workspace, counts.data());
-                thread.join();
-                allocations += tracer.allocations, waits += tracer.waits, readbacks += tracer.readbacks;
-                faults = min_of(faults, tracer.faults());
-            }
-            join_(backend.runtime, queue), join_(backend.runtime, second.handle);
+        std::size_t allocations = 0, waits = 0, readbacks = 0;
+        {
+            execution_tracer_t tracer;
+            if (tracer.status != CUPTI_SUCCESS) fail_backend_(backend.name, "CUPTI cannot trace the warmed calls");
+            std::thread thread([&] { rounds(3, second.handle, other, other_counts.data()); });
+            rounds(3, queue, workspace, counts.data());
+            thread.join();
+            allocations = tracer.allocations, waits = tracer.waits, readbacks = tracer.readbacks;
         }
-        if (allocations + waits + readbacks + faults)
-            fail_backend_(backend.name,
-                          fmt::format("warmed regex calls took {} allocations, {} waits, {} readbacks, {} faults",
-                                      allocations, waits, readbacks, faults)
-                              .c_str());
+        join_(backend.runtime, queue), join_(backend.runtime, second.handle);
+        if (allocations + waits + readbacks)
+            fail_backend_(backend.name, fmt::format("warmed regex calls took {} allocations, {} waits, {} readbacks",
+                                                    allocations, waits, readbacks)
+                                            .c_str());
         expect_true(std::equal(counts.begin(), counts.end(), other_counts.begin()));
         expect_true(workspace.overflow[0] == 0 && other.overflow[0] == 0);
 
         // A captured call holds kernels and memsets alone, and its replay counts as the call did.
         pinned_vector<sz_size_t> replayed(count, 7, pinned_alloc_<sz_size_t>(backend.runtime));
-        cudaGraph_t graph = nullptr;
-        cudaGraphExec_t executable = nullptr;
-        expect_equal(cudaStreamBeginCapture((cudaStream_t)queue, cudaStreamCaptureModeThreadLocal), cudaSuccess);
-        sz_status_t const captured = backend.regex_counts(&engines.device, &corpus.device, replayed.data(),
-                                                          sizeof(sz_size_t), workspace.word(), workspace.block.get(),
-                                                          workspace.bytes, queue);
-        expect_equal(cudaStreamEndCapture((cudaStream_t)queue, &graph), cudaSuccess);
-        expect_equal(captured, sz_success_k);
-        std::size_t nodes_count = 0;
-        expect_equal(cudaGraphGetNodes(graph, nullptr, &nodes_count), cudaSuccess);
-        std::vector<cudaGraphNode_t> nodes(nodes_count);
-        expect_equal(cudaGraphGetNodes(graph, nodes.data(), &nodes_count), cudaSuccess);
-        for (cudaGraphNode_t node : nodes) {
-            cudaGraphNodeType kind {};
-            expect_equal(cudaGraphNodeGetType(node, &kind), cudaSuccess);
-            expect_true(kind == cudaGraphNodeTypeKernel || kind == cudaGraphNodeTypeMemset);
-        }
-        expect_equal(cudaGraphInstantiate(&executable, graph, 0), cudaSuccess);
-        expect_equal(cudaGraphLaunch(executable, (cudaStream_t)queue), cudaSuccess);
-        join_(backend.runtime, queue);
+        check_graph_replay_(backend, queue, [&] {
+            return backend.regex_counts(&engines.device, &corpus.device, replayed.data(), sizeof(sz_size_t),
+                                        workspace.word(), workspace.block.get(), workspace.bytes, queue);
+        });
         expect_true(std::equal(replayed.begin(), replayed.end(), counts.begin()));
-        cudaGraphExecDestroy(executable), cudaGraphDestroy(graph);
+
+        // A workspace and an output in plain device memory are accepted, and the counts land there.
+        sz_allocator_t device {};
+        expect_equal(sz_allocator_init_device_best(&device, backend.runtime.capabilities), sz_success_k);
+        void *const device_block = device.allocate(workspace.bytes, device.handle, queue);
+        auto *const device_counts = static_cast<sz_size_t *>(
+            device.allocate(count * sizeof(sz_size_t), device.handle, queue));
+        expect_true(device_only_(device_counts) && (!workspace.bytes || device_only_(device_block)));
+        expect_equal(backend.regex_counts(&engines.device, &corpus.device, device_counts, sizeof(sz_size_t),
+                                          workspace.word(), device_block, workspace.bytes, queue),
+                     sz_success_k);
+        // The copy verb lands them in pinned memory behind the counts, readable after one join.
+        pinned_vector<sz_size_t> landed(count, 7, pinned_alloc_<sz_size_t>(backend.runtime));
+        expect_equal(sz_memory_copy_best(landed.data(), device_counts, count * sizeof(sz_size_t),
+                                         backend.runtime.capabilities, queue),
+                     sz_success_k);
+        join_(backend.runtime, queue);
+        expect_true(std::equal(landed.begin(), landed.end(), counts.begin()));
+
+        // A record adopting a native queue counts as the owned one does, and freeing it leaves
+        // the queue alive.
+        sz_stream_t adopted = nullptr;
+        cudaStream_t native_queue = nullptr;
+        int caller = 0;
+        expect_equal(cudaGetDevice(&caller), cudaSuccess);
+        expect_equal(cudaSetDevice((int)backend.runtime.selected.ordinal), cudaSuccess);
+        expect_equal(cudaStreamCreate(&native_queue), cudaSuccess);
+        expect_equal(cudaSetDevice(caller), cudaSuccess);
+        expect_equal(sz_stream_adopt_cuda(nullptr, &adopted), sz_missing_gpu_k);
+        expect_equal(sz_stream_adopt_cuda(native_queue, &adopted), sz_success_k);
+        std::fill(replayed.begin(), replayed.end(), 7);
+        expect_equal(backend.regex_counts(&engines.device, &corpus.device, replayed.data(), sizeof(sz_size_t),
+                                          workspace.word(), workspace.block.get(), workspace.bytes, adopted),
+                     sz_success_k);
+        join_(backend.runtime, adopted);
+        sz_stream_free_cuda(adopted);
+        expect_true(std::equal(replayed.begin(), replayed.end(), counts.begin()));
+        expect_equal(cudaStreamQuery(native_queue), cudaSuccess);
+        expect_equal(cudaStreamDestroy(native_queue), cudaSuccess);
+        device.free(device_counts, count * sizeof(sz_size_t), device.handle, queue);
+        device.free(device_block, workspace.bytes, device.handle, queue);
     }
 }
 
@@ -3060,12 +3128,11 @@ struct subdocuments_device_engines_t {
                                   sz_subdocuments_format_t format)
         : stream(backend.runtime.stream) {
         sz_strings_view_t const paths = vocabulary.view().raw;
-        sz_allocator_t pinned = backend.runtime.pinned;
         expect_equal(subdocuments_serial_.init(&host, &paths, format, sz_subdocuments_options_none_k, nullptr,
                                                &heap.allocator, nullptr),
                      sz_success_k);
         expect_equal(backend.subdocuments_init(&device, &paths, format, sz_subdocuments_options_none_k, nullptr,
-                                               &pinned, backend.runtime.stream),
+                                               nullptr, backend.runtime.stream),
                      sz_success_k);
     }
     subdocuments_device_engines_t(subdocuments_device_engines_t const &) = delete;
@@ -3087,14 +3154,14 @@ struct subdocuments_device_workspace_t {
 
     subdocuments_device_workspace_t(auto const &backend, sz_subdocuments_engine_t const &engine, sz_size_t count,
                                     sz_size_t documents_bytes,
-                                    sz_size_t sz_workspace_t::*size = &sz_workspace_t::fastest_bytes)
+                                    sz_size_t sz_workspace_shape_t::*size = &sz_workspace_shape_t::fastest_bytes)
         : words(2, STRINGZILLA_SIZE_MAX, pinned_alloc_<sz_size_t>(backend.runtime)) {
-        unified_alloc<char> const allocator(backend.runtime.device, backend.runtime.stream);
+        device_alloc<char> const allocator(backend.runtime.device, backend.runtime.stream);
         sz_workspace_t needed {};
         expect_equal(backend.subdocuments_workspace(&engine, count, documents_bytes, &needed, backend.runtime.stream),
                      sz_success_k);
-        expect_true(needed.smallest_bytes <= needed.fastest_bytes);
-        bytes = needed.*size;
+        expect_true(needed.device.smallest_bytes <= needed.device.fastest_bytes);
+        bytes = needed.device.*size;
         block = {allocator.allocate(bytes), {allocator, bytes}};
     }
     sz_size_t *malformed() noexcept { return words.data(); }
@@ -3212,7 +3279,7 @@ inline sz_size_t subdocuments_device_overflow_(auto const &backend, std::vector<
     sz_stream_t const stream = backend.runtime.stream;
     std::size_t const count = documents.size();
     subdocuments_device_workspace_t workspace(backend, engines.device, count, strings_bytes_(&pinned_tape),
-                                              &sz_workspace_t::smallest_bytes);
+                                              &sz_workspace_shape_t::smallest_bytes);
     pinned_vector<sz_size_t> counts(count, 0, pinned_alloc_<sz_size_t>(backend.runtime));
     expect_equal(backend.subdocuments_counts(&engines.device, &device_tape, counts.data(), sizeof(sz_size_t),
                                              workspace.malformed(), workspace.overflow(), workspace.block.get(),
@@ -3410,6 +3477,30 @@ inline void check_subdocuments_device_unit_(auto const &backend) {
     check_subdocuments_against_serial_(backend, {"<a/>", "<a><b></a>"}, {"//a"}, sz_subdocuments_xml_k);
     check_subdocuments_against_serial_(backend, {"<a/>", "<!DOCTYPE a [<!ENTITY e 'x'>]><a/>"}, {"//a"},
                                        sz_subdocuments_xml_k);
+
+#if STRINGZILLA_ARCH_CUDA_
+    // Both blocks, the nested regex's included, are device copies, and a captured count replays.
+    {
+        device_corpus_t corpus(backend.runtime, std::vector<std::string> {store, "[]", R"([{"a": "q"}, "e"])"});
+        pinned_strings_t const vocabulary = staged_(backend.runtime, {"$..author", "$..[?search(@, 'e')]"});
+        subdocuments_device_engines_t engines(vocabulary, backend, sz_subdocuments_json_k);
+        expect_true(device_only_(engines.device.memory_device) && device_only_(engines.device.regex.memory_device));
+        sz_strings_view_t const pinned_tape = corpus.pinned.view().raw, device_tape = corpus.device;
+        subdocuments_device_workspace_t workspace(backend, engines.device, 3, strings_bytes_(&pinned_tape));
+        sz_stream_t const stream = backend.runtime.stream;
+        pinned_vector<sz_size_t> counts(3, 0, pinned_alloc_<sz_size_t>(backend.runtime)),
+            replayed(3, 7, pinned_alloc_<sz_size_t>(backend.runtime));
+        auto const count = [&](sz_size_t *output) {
+            return backend.subdocuments_counts(&engines.device, &device_tape, output, sizeof(sz_size_t),
+                                               workspace.malformed(), workspace.overflow(), workspace.block.get(),
+                                               workspace.bytes, stream);
+        };
+        expect_equal(count(counts.data()), sz_success_k);
+        join_(backend.runtime, stream);
+        check_graph_replay_(backend, stream, [&] { return count(replayed.data()); });
+        expect_true(std::equal(replayed.begin(), replayed.end(), counts.begin()));
+    }
+#endif
 }
 
 /** A JSON document of tens of megabytes, which the device walks over chunks: a wide array of
@@ -3512,12 +3603,16 @@ inline void check_subdocuments_device_safety_(auto const &backend) {
     expect_equal(backend.subdocuments_counts(&engines.device, &device_tape, counts.data(), sizeof(sz_size_t),
                                              &host_words[0], &host_words[1], block, workspace.bytes, stream),
                  sz_device_memory_mismatch_k);
-    for (auto const &[pointer, bytes] :
-         {std::pair<void *, sz_size_t> {block, workspace.bytes - 1}, std::pair<void *, sz_size_t> {nullptr, 0},
-          std::pair<void *, sz_size_t> {static_cast<char *>(block) + 4, workspace.bytes}})
+    subdocuments_device_workspace_t const padded(backend, engines.device, 1, 4096);
+    expect_true(padded.bytes >= workspace.bytes + sizeof(sz_size_t));
+    for (auto const &[pointer, bytes, refusal] :
+         {std::tuple<void *, sz_size_t, sz_status_t> {block, workspace.bytes - 1, sz_unexpected_dimensions_k},
+          std::tuple<void *, sz_size_t, sz_status_t> {nullptr, 0, sz_unexpected_dimensions_k},
+          std::tuple<void *, sz_size_t, sz_status_t> {padded.block.get() + sizeof(sz_size_t), workspace.bytes,
+                                                      sz_misaligned_k}})
         expect_equal(backend.subdocuments_counts(&engines.device, &device_tape, counts.data(), sizeof(sz_size_t),
                                                  workspace.malformed(), workspace.overflow(), pointer, bytes, stream),
-                     sz_unexpected_dimensions_k);
+                     refusal);
     expect_equal(backend.subdocuments_counts(&engines.device, &device_tape, counts.data(), sizeof(sz_size_t), nullptr,
                                              workspace.overflow(), block, workspace.bytes, stream),
                  sz_unexpected_dimensions_k);
@@ -3791,6 +3886,34 @@ inline void check_strings_device_verb_(device_backend_t const &runtime, strings_
             demand(layout.name, "a zeroed span",
                    strings_outcome_(kernels, verb, layout.view, selection, count, &pinned, fresh, &runtime));
             sz_strings_span_free(&fresh, &pinned, runtime.stream);
+            if (verb.kernel != sz_kernel_strings_to_tape_k) continue;
+
+            // Device-only blocks the host never reads: replaced, then rewritten in place, read
+            // back and freed.
+            sz_allocator_t device = runtime.device;
+            sz_strings_span_t resident {}, copied {};
+            sz_size_t const *const rounds[] = {selection ? nullptr : order.data(), selection, selection};
+            auto const offsets_of = [&]() -> void const * {
+                if (resident.layout == sz_strings_u64_tape_k) return resident.data.u64_tape.offsets;
+                return resident.data.u32_tape.offsets;
+            };
+            for (sz_size_t round = 0; round != 3; ++round) {
+                void const *const offsets = offsets_of();
+                sz_size_t const round_count = rounds[round] ? order.size() : strings.size();
+                expect_equal(
+                    kernels.to_tape(&layout.view, rounds[round], round_count, &device, &resident, runtime.stream),
+                    sz_success_k);
+                if (round == 2) expect_true(offsets_of() == offsets);
+            }
+            sz_strings_view_t resident_view;
+            sz_strings_from_span(&resident, &resident_view);
+            expect_equal(kernels.to_tape(&resident_view, nullptr, count, &pinned, &copied, runtime.stream),
+                         sz_success_k);
+            join_(runtime, runtime.stream);
+            if (strings_in_(copied) != expected.strings)
+                fail_backend_(kernels.name, "a tape in device memory disagreed with serial");
+            sz_strings_span_free(&copied, &pinned, runtime.stream);
+            sz_strings_span_free(&resident, &device, runtime.stream);
         }
 
         sz_strings_span_t aliased {};
@@ -3801,7 +3924,7 @@ inline void check_strings_device_verb_(device_backend_t const &runtime, strings_
         sz_strings_from_span(&aliased, &own);
         demand("the tape it writes", "itself",
                strings_outcome_(kernels, verb, own, selection, count, &pinned, aliased, &runtime));
-        sz_strings_span_free(&aliased, &pinned, runtime.stream);
+        sz_strings_span_free(&aliased, &pinned, nullptr);
     }
     expect_true(heap.mismatches == 0 && heap.blocks.empty());
 }

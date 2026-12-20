@@ -1799,11 +1799,16 @@ def test_strings_translate_matches_bytes_translate():
     for strings in (Strings(texts), Strings(["skipped"] + texts)[1:]):
         assert [bytes(text) for text in strings.translate(table)] == expected
     assert [str(text) for text in Strings(texts).translate({"a": "A"})] == [text.replace("a", "A") for text in texts]
-    for gpu in enabled_gpus.values():
+    for vendor, gpu in enabled_gpus.items():
+        stream = getattr(sz, f"stream_init_{vendor}")(0)
         # The second copy gathers on the device, from the tape the first placed in its memory.
-        assert [bytes(text) for text in Strings(texts).copy(gpu).copy(gpu).translate(table, capabilities=gpu)] == expected
+        tape = Strings(texts).copy(gpu, stream=stream).copy(gpu, stream=stream)
+        translated = tape.translate(table, capabilities=gpu, stream=stream)
+        sz.synchronize(gpu, stream)
+        assert [bytes(text) for text in translated] == expected
         with pytest.raises(BufferError):
-            Strings(texts).translate(table, capabilities=gpu)
+            Strings(texts).translate(table, capabilities=gpu, stream=stream)
+        getattr(sz, f"stream_free_{vendor}")(stream)
 
 
 COLUMN_TEXTS = ["hello", "", "help yourself", "élan", "yellow", "el", "ab", "cd", "x" * 300 + "el"] + [
@@ -2184,18 +2189,21 @@ def test_escape_and_unescape_agree_across_backends(backend_results, kind: str):
             texts += [special + body, body + special, body[: length // 2] + special + body[length // 2 :]]
     strings = Strings(texts)
 
-    def escape_and_back(capabilities):
-        escaped = strings.copy(capabilities).escape(kind, capabilities=capabilities)
-        unescaped = escaped.unescape(kind, capabilities=capabilities)
+    def escape_and_back(capabilities, stream=None):
+        escaped = strings.copy(capabilities, stream=stream).escape(kind, capabilities=capabilities, stream=stream)
+        unescaped = escaped.unescape(kind, capabilities=capabilities, stream=stream)
+        sz.synchronize(capabilities, stream)
         return [bytes(text) for text in escaped], [str(text) for text in unescaped]
 
     results = backend_results(escape_and_back)
-    results.update((gpu, escape_and_back(gpu)) for gpu in enabled_gpus.values())
+    for vendor, gpu in enabled_gpus.items():
+        stream = getattr(sz, f"stream_init_{vendor}")(0)
+        results[gpu] = escape_and_back(gpu, stream)
+        with pytest.raises(BufferError):
+            strings.escape(kind, capabilities=gpu, stream=stream)
+        getattr(sz, f"stream_free_{vendor}")(stream)
     assert_backends_agree(results)
     assert next(iter(results.values()))[1] == texts
-    for gpu in enabled_gpus.values():
-        with pytest.raises(BufferError):
-            strings.escape(kind, capabilities=gpu)
 
 
 @pytest.mark.parametrize("length", VECTOR_WIDTH_LENGTHS)

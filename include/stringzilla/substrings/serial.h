@@ -1350,7 +1350,7 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_publish_hot_rows_(sz_substrings_bui
 STRINGZILLA_INLINE void sz_substrings_engine_free_(sz_substrings_engine_t *engine, sz_stream_t stream) {
     sz_allocator_t *const allocator = &engine->allocator;
     if (engine->memory) allocator->free(engine->memory, engine->memory_bytes, allocator->handle, stream);
-    engine->memory = STRINGZILLA_NULL, engine->memory_bytes = 0;
+    engine->memory = STRINGZILLA_NULL, engine->memory_bytes = 0, engine->memory_device = STRINGZILLA_NULL;
     engine->hot_rows = STRINGZILLA_NULL, engine->base = STRINGZILLA_NULL, engine->check = STRINGZILLA_NULL,
     engine->fail = STRINGZILLA_NULL;
     engine->byte_to_class = STRINGZILLA_NULL, engine->classes_count = 0;
@@ -1360,7 +1360,24 @@ STRINGZILLA_INLINE void sz_substrings_engine_free_(sz_substrings_engine_t *engin
     engine->hot_count = 0, engine->state_count = 0, engine->root = 0, engine->needles_count = 0;
     engine->max_source_match_bytes = 0, engine->min_source_match_bytes = 0, engine->max_outputs_per_state = 0;
     engine->matches_budget = 0, engine->chunk_budget = 0, engine->haystacks_budget = 0;
-    engine->capability = sz_cap_serial_k;
+    engine->capability = 0;
+}
+
+/** @p engine as kernels read it, with its block and tables rebased onto @c memory_device. */
+STRINGZILLA_INLINE sz_substrings_engine_t sz_substrings_engine_on_device_(sz_substrings_engine_t const *engine) {
+    sz_substrings_engine_t moved = *engine;
+    sz_size_t const shift = (sz_size_t)engine->memory_device - (sz_size_t)engine->memory;
+    moved.memory = engine->memory_device;
+    if (moved.hot_rows) moved.hot_rows = (sz_u32_t const *)((sz_size_t)moved.hot_rows + shift);
+    if (moved.byte_to_class) moved.byte_to_class = (sz_u8_t const *)((sz_size_t)moved.byte_to_class + shift);
+    if (moved.base) moved.base = (sz_u32_t const *)((sz_size_t)moved.base + shift);
+    if (moved.check) moved.check = (sz_u32_t const *)((sz_size_t)moved.check + shift);
+    if (moved.fail) moved.fail = (sz_u32_t const *)((sz_size_t)moved.fail + shift);
+    if (moved.accepts_words) moved.accepts_words = (sz_u32_t const *)((sz_size_t)moved.accepts_words + shift);
+    if (moved.outputs) moved.outputs = (sz_substrings_output_t const *)((sz_size_t)moved.outputs + shift);
+    if (moved.outputs_counts) moved.outputs_counts = (sz_u32_t const *)((sz_size_t)moved.outputs_counts + shift);
+    if (moved.outputs_offsets) moved.outputs_offsets = (sz_size_t const *)((sz_size_t)moved.outputs_offsets + shift);
+    return moved;
 }
 
 /**
@@ -1549,6 +1566,7 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_engine_compile_(sz_strings_view_t c
     engine->allocator = resolved;
     engine->memory = block;
     engine->memory_bytes = layout.total;
+    engine->memory_device = STRINGZILLA_NULL;
     sz_assert_(engine->root == 0 && "The root is the unique shallowest state, so it always sorts first");
     {
         sz_size_t byte;
@@ -2315,7 +2333,7 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_workspace_cpu_(sz_substrings_engine
     if (engine->capability != capability) return sz_device_code_mismatch_k;
     sz_size_t const bytes =
         sz_substrings_host_arena_(engine->needles_count, engine->max_source_match_bytes, engine->overlap_policy).total;
-    workspace->fastest_bytes = bytes, workspace->smallest_bytes = bytes, workspace->bytes_per_slot = 0;
+    sz_workspace_fill_device_(workspace, bytes, bytes, 0);
     return sz_success_k;
 }
 
@@ -2324,8 +2342,8 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_workspace_check_(sz_substrings_engi
                                                               sz_size_t workspace_bytes) {
     sz_substrings_host_arena_t const arena = sz_substrings_host_arena_(
         engine->needles_count, engine->max_source_match_bytes, engine->overlap_policy);
-    if (!workspace || (sz_size_t)workspace % sizeof(sz_size_t) || workspace_bytes < arena.total)
-        return sz_unexpected_dimensions_k;
+    if (!workspace || workspace_bytes < arena.total) return sz_unexpected_dimensions_k;
+    if ((sz_size_t)workspace % sz_default_alignment_k) return sz_misaligned_k;
     return sz_success_k;
 }
 
@@ -2338,7 +2356,7 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_engine_init_cpu_(
     sz_substrings_engine_t *engine, sz_strings_view_t const *needles, sz_case_sensitivity_t case_sensitivity,
     sz_substrings_overlap_policy_t overlap_policy, sz_size_t hot_states, sz_size_t matches_budget,
     sz_capability_t capability, sz_allocator_t *allocator, sz_stream_t stream) {
-    sz_assert_(stream == STRINGZILLA_NULL);
+    if (stream) return sz_device_memory_mismatch_k;
     return sz_substrings_engine_compile_(needles, case_sensitivity, overlap_policy, hot_states, matches_budget,
                                          capability, allocator, stream, engine);
 }

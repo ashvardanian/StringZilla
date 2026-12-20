@@ -136,6 +136,21 @@ extern "C" {
 /** Every CPU capability, the bits below the first GPU vendor's. */
 #define sz_cap_cpus_k (sz_cap_cuda_k - 1)
 
+/** The capability groups a binary may hold: its CPU's, and one per GPU vendor it was built for. */
+typedef enum sz_capability_group_t {
+    sz_capability_group_cpu_k,
+    sz_capability_group_cuda_k,
+    sz_capability_group_rocm_k,
+    sz_capability_group_metal_k,
+    sz_capability_groups_k,
+} sz_capability_group_t;
+
+/** The capability group @p capabilities describes: each GPU vendor's bits sit above the CPU's. */
+STRINGZILLA_CONSTEXPR sz_capability_group_t sz_capability_group_of_(sz_capability_t capabilities) {
+    return (sz_capability_group_t)((capabilities >= sz_cap_cuda_k) + (capabilities >= sz_cap_rocm_k) +
+                                   (capabilities >= sz_cap_metal_k));
+}
+
 /** Every named capability in bit order, as the bindings spell them, then a null name. */
 static struct {
     char const *name;
@@ -1101,15 +1116,14 @@ STRINGZILLA_API sz_status_t sz_find_kernel_punned(sz_kernel_kind_t kind, sz_capa
                                                   sz_kernel_punned_t *kernel, sz_capability_t *capability);
 
 /**
- *  @brief Waits for everything enqueued on @p stream, after which what its rounds wrote is readable
- *      from the host.
+ *  @brief Waits for everything enqueued on @p stream, including writes to host-visible memory.
  *  @param[in] capabilities One device's capabilities; its group picks the runtime that waits.
  *  @param[in] stream Null on the CPU, which has nothing to wait for. On a GPU, the stream to join,
- *      which also names the device, or null for the default stream of the default device.
+ *      required, which also names the device.
  *
  *  @par Statuses:
- *  - @c sz_device_memory_mismatch_k On a device, a @p stream it cannot use.
- *  - @c sz_missing_gpu_k A vendor this build lacks.
+ *  - @c sz_missing_gpu_k A null or wrong-vendor stream on a GPU, or a vendor this build lacks.
+ *  - @c sz_device_memory_mismatch_k On the CPU, any non-null stream, which the host cannot join.
  */
 STRINGZILLA_API sz_status_t sz_stream_synchronize_best(sz_capability_t capabilities, sz_stream_t stream);
 
@@ -1136,8 +1150,8 @@ STRINGZILLA_API sz_status_t sz_stream_synchronize_metal(sz_stream_t stream);
  *
  *  ROCm and Metal have the same four. Nothing is cached, as the runtimes answer from their own
  *  state: ask once per device and keep the mask. Each vendor also makes a stream on one device
- *  with @b sz_stream_init_cuda() and frees it with @b sz_stream_free_cuda(), for a caller without
- *  the vendor's runtime at hand. These are the only functions an ordinal reaches: everything
+ *  with @b sz_stream_init_cuda(), wraps one the caller owns with @b sz_stream_adopt_cuda(), and
+ *  frees either with @b sz_stream_free_cuda(). Only these functions take an ordinal: everything
  *  consuming a mask takes a stream instead, which names its device.
  *
  *  A CUDA or ROCm unit holds code for the architectures CMake compiled it for, and a device runs a
@@ -1188,11 +1202,16 @@ STRINGZILLA_API sz_status_t sz_capabilities_compiled_cuda(sz_size_t ordinal, sz_
  */
 STRINGZILLA_API sz_status_t sz_capabilities_enabled_cuda(sz_size_t ordinal, sz_capability_t *capabilities);
 
-/** Creates a stream on CUDA device @p ordinal with @c cudaStreamCreate. */
+/** Creates a stream on CUDA device @p ordinal with @c cudaStreamCreate, in a record that keeps its
+ *  device and what calls need from it. */
 STRINGZILLA_API sz_status_t sz_stream_init_cuda(sz_size_t ordinal, sz_stream_t *stream);
 
-/** Destroys a stream of @ref sz_stream_init_cuda with @c cudaStreamDestroy, once its work ends. */
-STRINGZILLA_API sz_status_t sz_stream_free_cuda(sz_stream_t stream);
+/** Wraps a @c cudaStream_t the caller owns, which @c sz_stream_free_cuda then leaves alone. */
+STRINGZILLA_API sz_status_t sz_stream_adopt_cuda(void *vendor_stream, sz_stream_t *stream);
+
+/** Releases a stream of @ref sz_stream_init_cuda, destroying its queue once its work ends, or of
+ *  @ref sz_stream_adopt_cuda, whose queue stays the caller's. */
+STRINGZILLA_API void sz_stream_free_cuda(sz_stream_t stream);
 
 /**
  *  @brief Counts the ROCm devices the process sees.
@@ -1233,11 +1252,16 @@ STRINGZILLA_API sz_status_t sz_capabilities_compiled_rocm(sz_size_t ordinal, sz_
  */
 STRINGZILLA_API sz_status_t sz_capabilities_enabled_rocm(sz_size_t ordinal, sz_capability_t *capabilities);
 
-/** Creates a stream on ROCm device @p ordinal with @c hipStreamCreate. */
+/** Creates a stream on ROCm device @p ordinal with @c hipStreamCreate, in a record that keeps its
+ *  device and what calls need from it. */
 STRINGZILLA_API sz_status_t sz_stream_init_rocm(sz_size_t ordinal, sz_stream_t *stream);
 
-/** Destroys a stream of @ref sz_stream_init_rocm with @c hipStreamDestroy, once its work ends. */
-STRINGZILLA_API sz_status_t sz_stream_free_rocm(sz_stream_t stream);
+/** Wraps a @c hipStream_t the caller owns, which @c sz_stream_free_rocm then leaves alone. */
+STRINGZILLA_API sz_status_t sz_stream_adopt_rocm(void *vendor_stream, sz_stream_t *stream);
+
+/** Releases a stream of @ref sz_stream_init_rocm, destroying its queue once its work ends, or of
+ *  @ref sz_stream_adopt_rocm, whose queue stays the caller's. */
+STRINGZILLA_API void sz_stream_free_rocm(sz_stream_t stream);
 
 /**
  *  @brief Counts the Metal devices the system lists.
@@ -1279,19 +1303,25 @@ STRINGZILLA_API sz_status_t sz_capabilities_compiled_metal(sz_size_t ordinal, sz
  */
 STRINGZILLA_API sz_status_t sz_capabilities_enabled_metal(sz_size_t ordinal, sz_capability_t *capabilities);
 
-/** Opens an @c id<MTLCommandQueue> stream on Metal device @p ordinal with @c newCommandQueue. */
+/** Opens an @c id<MTLCommandQueue> stream on Metal device @p ordinal with @c newCommandQueue, in a
+ *  record that keeps the queue's pending work and shares its device's pipelines and blocks. */
 STRINGZILLA_API sz_status_t sz_stream_init_metal(sz_size_t ordinal, sz_stream_t *stream);
 
-/** Waits for a queue of @ref sz_stream_init_metal, then releases it. */
-STRINGZILLA_API sz_status_t sz_stream_free_metal(sz_stream_t stream);
+/** Wraps an @c id<MTLCommandQueue> the caller owns, left alone by @c sz_stream_free_metal. */
+STRINGZILLA_API sz_status_t sz_stream_adopt_metal(void *vendor_stream, sz_stream_t *stream);
+
+/** Waits for a stream of @ref sz_stream_init_metal or @ref sz_stream_adopt_metal, then releases its
+ *  record, and its queue unless the caller adopted it. */
+STRINGZILLA_API void sz_stream_free_metal(sz_stream_t stream);
 
 #ifdef __cplusplus
 } // extern "C"
 #endif
 
-/*  Header-only units define every export here, after the declarations and outside `extern "C"`, as
- *  the runtimes the vendor headers include declare templates. The CPU is asked on every call, and
- *  every GPU query answers `sz_missing_library_k`, as only the library probes devices. */
+/*  Header-only units define their exports here, after the declarations and outside `extern "C"`, as
+ *  the runtimes the vendor headers include declare templates; the CUDA and ROCm stream verbs are
+ *  defined in those headers. The CPU is asked on every call, and every GPU query answers
+ *  `sz_missing_library_k`, as only the library probes devices. */
 #if STRINGZILLA_HEADER_ONLY
 #include "stringzilla/cpu.h"    // `sz_capabilities_detected_cpu_`
 #include "stringzilla/cuda.cuh" // `sz_device_enter_cuda_`, for the header-only kernels
@@ -1351,19 +1381,23 @@ STRINGZILLA_API sz_status_t sz_capabilities_enabled_cuda(sz_size_t ordinal, sz_c
     *capabilities = 0;
     return sz_missing_library_k;
 }
+#if !STRINGZILLA_ARCH_CUDA_
 STRINGZILLA_API sz_status_t sz_stream_init_cuda(sz_size_t ordinal, sz_stream_t *stream) {
     sz_unused_(ordinal);
     *stream = STRINGZILLA_NULL;
     return sz_missing_library_k;
 }
-STRINGZILLA_API sz_status_t sz_stream_free_cuda(sz_stream_t stream) {
-    sz_unused_(stream);
+STRINGZILLA_API sz_status_t sz_stream_adopt_cuda(void *vendor_stream, sz_stream_t *stream) {
+    sz_unused_(vendor_stream);
+    *stream = STRINGZILLA_NULL;
     return sz_missing_library_k;
 }
+STRINGZILLA_API void sz_stream_free_cuda(sz_stream_t stream) { sz_unused_(stream); }
 STRINGZILLA_API sz_status_t sz_stream_synchronize_cuda(sz_stream_t stream) {
     sz_unused_(stream);
     return sz_missing_library_k;
 }
+#endif
 
 STRINGZILLA_API sz_status_t sz_count_devices_rocm(sz_size_t *count) {
     *count = 0;
@@ -1384,19 +1418,23 @@ STRINGZILLA_API sz_status_t sz_capabilities_enabled_rocm(sz_size_t ordinal, sz_c
     *capabilities = 0;
     return sz_missing_library_k;
 }
+#if !STRINGZILLA_ARCH_ROCM_
 STRINGZILLA_API sz_status_t sz_stream_init_rocm(sz_size_t ordinal, sz_stream_t *stream) {
     sz_unused_(ordinal);
     *stream = STRINGZILLA_NULL;
     return sz_missing_library_k;
 }
-STRINGZILLA_API sz_status_t sz_stream_free_rocm(sz_stream_t stream) {
-    sz_unused_(stream);
+STRINGZILLA_API sz_status_t sz_stream_adopt_rocm(void *vendor_stream, sz_stream_t *stream) {
+    sz_unused_(vendor_stream);
+    *stream = STRINGZILLA_NULL;
     return sz_missing_library_k;
 }
+STRINGZILLA_API void sz_stream_free_rocm(sz_stream_t stream) { sz_unused_(stream); }
 STRINGZILLA_API sz_status_t sz_stream_synchronize_rocm(sz_stream_t stream) {
     sz_unused_(stream);
     return sz_missing_library_k;
 }
+#endif
 
 STRINGZILLA_API sz_status_t sz_count_devices_metal(sz_size_t *count) {
     *count = 0;
@@ -1422,10 +1460,12 @@ STRINGZILLA_API sz_status_t sz_stream_init_metal(sz_size_t ordinal, sz_stream_t 
     *stream = STRINGZILLA_NULL;
     return sz_missing_library_k;
 }
-STRINGZILLA_API sz_status_t sz_stream_free_metal(sz_stream_t stream) {
-    sz_unused_(stream);
+STRINGZILLA_API sz_status_t sz_stream_adopt_metal(void *vendor_stream, sz_stream_t *stream) {
+    sz_unused_(vendor_stream);
+    *stream = STRINGZILLA_NULL;
     return sz_missing_library_k;
 }
+STRINGZILLA_API void sz_stream_free_metal(sz_stream_t stream) { sz_unused_(stream); }
 STRINGZILLA_API sz_status_t sz_stream_synchronize_metal(sz_stream_t stream) {
     sz_unused_(stream);
     return sz_missing_library_k;
@@ -1434,6 +1474,10 @@ STRINGZILLA_API sz_status_t sz_stream_synchronize_metal(sz_stream_t stream) {
 STRINGZILLA_API sz_status_t sz_stream_synchronize_best(sz_capability_t capabilities, sz_stream_t stream) {
     sz_unused_(capabilities), sz_unused_(stream);
     return sz_missing_library_k;
+}
+
+STRINGZILLA_API sz_status_t sz_stream_synchronize_serial(sz_stream_t stream) {
+    return stream ? sz_device_memory_mismatch_k : sz_success_k;
 }
 
 #ifdef __cplusplus

@@ -31,6 +31,7 @@ Each family can also be included on its own when you only need a slice of the AP
 #include <stringzilla/compare.h> // `sz_equal_best`, `sz_order_best`
 #include <stringzilla/intersect.h> // `sz_intersect_best`
 #include <stringzilla/strings.h> // `sz_strings_to_tape_best`, `sz_strings_lookup_best`
+#include <stringzilla/memory.h> // `sz_allocator_init_unified_best`, `sz_memory_copy_best`
 #include <stringzilla/small_string.h> // `sz_string_t` SSO container
 #include <stringzilla/levenshtein.h> // `sz_levenshtein_engine_init`, `sz_levenshtein_distances`
 #include <stringzilla/ngrams.h> // `sz_ngrams_engine_init`, `sz_ngrams_overlaps`, `sz_ngrams_sketches`
@@ -468,7 +469,7 @@ int main(void) {
     char buffer[3] = {'A', 'B', 'C'};
     sz_u32_t offsets[2] = {0, 3};
     sz_strings_span_t tape;
-    tape.layout = sz_strings_u32_tape_k, tape.count = 1;
+    tape.layout = sz_strings_u32_tape_k, tape.count = 1, tape.payload_bytes = 3;
     tape.data.u32_tape.data = buffer, tape.data.u32_tape.offsets = offsets;
     sz_strings_view_t strings;
     sz_strings_from_span(&tape, &strings);
@@ -594,34 +595,48 @@ The last boundary of `matches_offsets` or of the rewrite's `offsets` is the auth
 
 Their per-tier building blocks and their design notes live beside the kernels, in [`levenshtein/README.md`](../include/stringzilla/levenshtein/README.md), [`ngrams/README.md`](../include/stringzilla/ngrams/README.md), [`substrings/README.md`](../include/stringzilla/substrings/README.md), [`regex/README.md`](../include/stringzilla/regex/README.md), and [`subdocuments/README.md`](../include/stringzilla/subdocuments/README.md).
 
-A device round reads memory the device reaches, and strings only as a tape, never through an accessor, which is host code. `strings.h` declares allocation and gathering into tapes; `capabilities.h` declares stream creation, synchronization and release. Their `_best` dispatch points take a mask, with `_serial`, `_cuda`, `_rocm` and `_metal` twins, the GPU ones exported only where built:
+A device round reads memory the device reaches, and strings only as a tape, never through an accessor, which is host code.
+`memory.h` declares allocation and queued copies, `strings.h` gathering into tapes, and `capabilities.h` stream creation, synchronization and release.
+Their `_best` dispatch points take a mask, with `_serial`, `_cuda`, `_rocm` and `_metal` twins, the GPU ones exported only where built:
 
 - `sz_allocator_init_unified_best` fills a stateless `sz_allocator_t` whose blocks the host and the device share: the heap on the CPU, managed memory on CUDA and ROCm, shared buffers on Metal, each made on the device of the stream it is called with.
+  The library allocates managed memory only when a caller names this allocator.
+- `sz_allocator_init_device_best` and `sz_allocator_init_pinned_best` fill the same record for device memory and for page-locked host pages, both the heap on the CPU and shared buffers on Metal.
+  Pinned and unified blocks also allocate with a null stream, so a CPU verb can fill them, while device blocks need the stream of their device, and any block frees with a null stream.
+- `sz_memory_copy_best` queues one copy between any two of those blocks on a stream, a plain copy on the CPU.
 - `sz_strings_to_tape_best` gathers strings of any layout into a `sz_strings_span_t` tape of payload and offsets, two blocks from the allocator it is given, and `sz_strings_span_free` returns both.
-- `sz_stream_synchronize_best` waits for one stream, after which what a round wrote is readable from the host.
+- `sz_stream_synchronize_best` waits for one stream, including any copies into host-readable memory.
+
+Every `sz_workspace_t` holds one `sz_workspace_shape_t` per side: `host`, pages the calling thread reads and writes without waiting for the stream, and `device`, memory where the stream computes.
+Scratch is device memory, and results the host reads are pinned, or land there through one queued copy.
 
 ```c
 sz_capabilities_enabled_cuda(0, &caps);
 sz_capabilities_enabled_cpu(&cpu_caps);
-sz_allocator_init_unified_best(&unified, caps);
+sz_allocator_init_pinned_best(&pinned, caps);
 sz_strings_span_t tape = {0};
-sz_strings_to_tape_best(&host_candidates, NULL, host_candidates.count, &unified, &tape, cpu_caps, NULL);
+sz_strings_to_tape_best(&host_candidates, NULL, host_candidates.count, &pinned, &tape, cpu_caps, NULL);
+sz_stream_t stream;
+sz_stream_init_cuda(0, &stream);
 sz_strings_view_t candidates;
 sz_strings_from_span(&tape, &candidates);
 sz_levenshtein_engine_init(&engine, &queries, sz_levenshtein_bytes_k, caps, NULL, stream);
 sz_workspace_t needed;
 sz_levenshtein_distances_workspace(&engine, candidates.count, 0, &needed, stream);
-sz_size_t const workspace_bytes = needed.fastest_bytes;
-void *workspace = workspace_bytes ? unified.allocate(workspace_bytes, unified.handle, stream) : NULL;
+sz_allocator_init_device_best(&device, caps);
+sz_size_t const workspace_bytes = needed.device.fastest_bytes;
+void *workspace = workspace_bytes ? device.allocate(workspace_bytes, device.handle, stream) : NULL;
 sz_levenshtein_distances(&engine, &candidates, NULL, NULL, STRINGZILLA_SIZE_MAX, distances,
                          candidates.count * sizeof(sz_size_t), workspace, workspace_bytes, stream);
 sz_stream_synchronize_best(caps, stream);
-if (workspace) unified.free(workspace, workspace_bytes, unified.handle, stream);
+if (workspace) device.free(workspace, workspace_bytes, device.handle, stream);
 sz_levenshtein_engine_free(&engine, stream);
-sz_strings_span_free(&tape, &unified, stream);
+sz_strings_span_free(&tape, &pinned, NULL);
+sz_stream_free_cuda(stream);
 ```
 
-A null stream is the default stream of the default device, and a vendor's devices are only numbered by its producers, like `sz_capabilities_enabled_cuda(ordinal, &caps)`.
+A null stream names the CPU, so a GPU capability needs a stream from `sz_stream_init_<vendor>` or `sz_stream_adopt_<vendor>`, which names its device.
+A vendor's devices are only numbered by its producers, like `sz_capabilities_enabled_cuda(ordinal, &caps)`.
 
 ## Runtime Dispatch
 

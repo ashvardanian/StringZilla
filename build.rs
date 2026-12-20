@@ -97,6 +97,10 @@ fn main() {
     if enabled("METAL") {
         println!("cargo:rustc-link-lib=framework=Metal");
         println!("cargo:rustc-link-lib=framework=Foundation");
+        if env::var("CARGO_CFG_TARGET_OS").unwrap() == "macos" {
+            println!("cargo:rustc-link-lib=framework=IOKit");
+            println!("cargo:rustc-link-lib=framework=CoreFoundation");
+        }
     }
 }
 

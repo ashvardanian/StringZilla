@@ -44,7 +44,7 @@ void test_cross_cuda(std::size_t ordinal) {
     if (!expect_equal(sz_allocator_init_device_cuda(&runtime.device), sz_success_k)) return;
     // Every device tape a case gathers is carved from one block, which the case rewinds when done.
     std::size_t const arena_bytes = (std::size_t)512 << 20;
-    unified_alloc<char> const arena_allocator(runtime.device, runtime.stream);
+    device_alloc<char> const arena_allocator(runtime.device, runtime.stream);
     std::unique_ptr<char, device_block_release_t> const arena_block(arena_allocator.allocate(arena_bytes),
                                                                     {arena_allocator, arena_bytes});
     if (!expect_true(arena_block != nullptr)) return;

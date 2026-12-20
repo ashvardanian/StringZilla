@@ -5,8 +5,7 @@
  *  @brief Collection dispatch points, @c sz_strings_to_tape_best, @c sz_strings_to_rows_best,
  *      @c sz_strings_escape_best, @c sz_strings_unescape_best, @c sz_strings_lookup_best,
  *      @c sz_strings_normalize_best, @c sz_strings_split_best, @c sz_strings_split_lines_best and
- *      @c sz_strings_join_best, and their finder, then the allocators each capability group answers
- *      once, like @c sz_allocator_init_unified_best.
+ *      @c sz_strings_join_best, and their finder.
  */
 #include "stringzilla/strings.h" // `sz_strings_find_kernel`
 
@@ -740,34 +739,4 @@ STRINGZILLA_API sz_status_t sz_strings_find_kernel(sz_kernel_kind_t kind, sz_cap
     *kernel = lists ? sz_kernel_pick_(capabilities, lists) : (sz_kernel_punned_t)STRINGZILLA_NULL;
     *capability = *kernel ? sz_capability_pick_(capabilities, lists) : 0;
     return *kernel ? sz_success_k : lists ? sz_kernel_miss_(lists) : sz_missing_kernel_k;
-}
-
-STRINGZILLA_API sz_status_t sz_allocator_init_unified_best(sz_allocator_t *allocator, sz_capability_t capabilities) {
-    switch (sz_capability_group_of_(capabilities)) {
-    case sz_capability_group_cpu_k: return sz_allocator_init_unified_serial(allocator);
-    case sz_capability_group_cuda_k: return sz_allocator_init_unified_cuda(allocator);
-    case sz_capability_group_rocm_k: return sz_allocator_init_unified_rocm(allocator);
-    case sz_capability_group_metal_k: return sz_allocator_init_unified_metal(allocator);
-    default: return sz_missing_gpu_k;
-    }
-}
-
-STRINGZILLA_API sz_status_t sz_allocator_init_device_best(sz_allocator_t *allocator, sz_capability_t capabilities) {
-    switch (sz_capability_group_of_(capabilities)) {
-    case sz_capability_group_cpu_k: return sz_missing_kernel_k;
-    case sz_capability_group_cuda_k: return sz_allocator_init_device_cuda(allocator);
-    case sz_capability_group_rocm_k: return sz_allocator_init_device_rocm(allocator);
-    case sz_capability_group_metal_k: return sz_allocator_init_unified_metal(allocator);
-    default: return sz_missing_gpu_k;
-    }
-}
-
-STRINGZILLA_API sz_status_t sz_allocator_init_pinned_best(sz_allocator_t *allocator, sz_capability_t capabilities) {
-    switch (sz_capability_group_of_(capabilities)) {
-    case sz_capability_group_cpu_k: return sz_missing_kernel_k;
-    case sz_capability_group_cuda_k: return sz_allocator_init_pinned_cuda(allocator);
-    case sz_capability_group_rocm_k: return sz_allocator_init_pinned_rocm(allocator);
-    case sz_capability_group_metal_k: return sz_allocator_init_unified_metal(allocator);
-    default: return sz_missing_gpu_k;
-    }
 }

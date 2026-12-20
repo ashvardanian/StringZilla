@@ -182,6 +182,7 @@ int main(int argc, char **argv) {
                   test_missing_library<sz_allocator_init_device_best>);
     run_test_case("test_missing_library<sz_allocator_init_pinned_best>",
                   test_missing_library<sz_allocator_init_pinned_best>);
+    run_test_case("test_missing_library<sz_memory_copy_best>", test_missing_library<sz_memory_copy_best>);
     run_test_case("test_missing_library<sz_find_byte_best>", test_missing_library<sz_find_byte_best>);
     run_test_case("test_missing_library<sz_rfind_byte_best>", test_missing_library<sz_rfind_byte_best>);
     run_test_case("test_missing_library<sz_find_best>", test_missing_library<sz_find_best>);

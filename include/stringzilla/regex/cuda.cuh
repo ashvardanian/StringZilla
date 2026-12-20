@@ -468,7 +468,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_flow_cuda_(sz_regex_engine_t const *engi
     // A body's DFA steps rows staged as the automata's are.
     sz_size_t const shared_bytes = dfa ? sz_regex_staged_bytes_simt_(engine, round->staged_cells) : 0;
     sz_size_t set = positions ? 0 : 2 * level - (flow == sz_regex_flow_behind_simt_k);
-    sz_regex_engine_t launched_engine = *engine;
+    sz_regex_engine_t launched_engine = sz_regex_engine_on_device_(engine);
     sz_strings_view_t launched_haystacks = *haystacks;
     void *walk_arguments[3], *round_arguments[1];
     sz_status_t status;
@@ -544,7 +544,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_looks_cuda_(sz_regex_engine_t const *eng
                                                     sz_regex_round_simt_t *round, sz_regex_arena_cuda_t const *arena,
                                                     sz_u32_t levels, sz_regex_entry_points_cuda_t const *entry_points,
                                                     sz_stream_t stream) {
-    sz_regex_engine_t launched_engine = *engine;
+    sz_regex_engine_t launched_engine = sz_regex_engine_on_device_(engine);
     sz_strings_view_t launched_haystacks = *haystacks;
     void *arguments[3];
     sz_u32_t level;
@@ -573,7 +573,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_looks_cuda_(sz_regex_engine_t const *eng
 STRINGZILLA_INLINE sz_status_t sz_regex_prime_segment_cuda_(
     sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks, sz_regex_round_simt_t *round,
     sz_regex_arena_cuda_t const *arena, sz_regex_entry_points_cuda_t const *entry_points, sz_stream_t stream) {
-    sz_regex_engine_t launched_engine = *engine;
+    sz_regex_engine_t launched_engine = sz_regex_engine_on_device_(engine);
     sz_strings_view_t launched_haystacks = *haystacks;
     sz_size_t const shared_bytes = sz_regex_staged_bytes_simt_(engine, round->staged_cells);
     unsigned const grid = sz_regex_grid_cuda_(arena->chunks);
@@ -605,7 +605,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_retries_cuda_(sz_regex_engine_t const *e
                                                       sz_regex_arena_cuda_t const *arena,
                                                       sz_regex_entry_points_cuda_t const *entry_points,
                                                       sz_stream_t stream) {
-    sz_regex_engine_t launched_engine = *engine;
+    sz_regex_engine_t launched_engine = sz_regex_engine_on_device_(engine);
     sz_strings_view_t launched_haystacks = *haystacks;
     void *walk_arguments[3], *round_arguments[1];
     sz_size_t const shared_bytes = sz_regex_staged_bytes_simt_(engine, round->staged_cells);
@@ -638,7 +638,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_captures_cuda_(sz_regex_engine_t const *
                                                        sz_regex_arena_cuda_t const *arena,
                                                        sz_regex_entry_points_cuda_t const *entry_points,
                                                        sz_stream_t stream) {
-    sz_regex_engine_t launched_engine = *engine;
+    sz_regex_engine_t launched_engine = sz_regex_engine_on_device_(engine);
     sz_strings_view_t launched_haystacks = *haystacks;
     sz_size_t const pike_slots = arena->pike_slots;
     sz_size_t const entries = round->captures_entries;
@@ -690,7 +690,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_ends_pike_slides_cuda_(sz_regex_engine_t
                                                                sz_regex_arena_cuda_t const *arena, sz_size_t pike_walks,
                                                                sz_regex_entry_points_cuda_t const *entry_points,
                                                                sz_stream_t stream) {
-    sz_regex_engine_t launched_engine = *engine;
+    sz_regex_engine_t launched_engine = sz_regex_engine_on_device_(engine);
     sz_strings_view_t launched_haystacks = *haystacks;
     sz_size_t const span = 2 * arena->segment_slots;
     sz_size_t const windows = sz_size_divide_round_up(arena->segments - round->segment, 2);
@@ -845,8 +845,8 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_cuda_(sz_regex_engine_t const *en
                                           ? sz_min_of_two(walks_bytes / arena.positions_bytes, arena.chunks)
                                           : arena.chunks;
     sz_size_t const stride = sz_regex_stride_(engine->classes_count, engine->lookarounds_count);
-    sz_u32_t const *const images = sz_regex_images_cuda_(engine);
-    sz_regex_engine_t launched_engine = *engine;
+    sz_regex_engine_t launched_engine = sz_regex_engine_on_device_(engine);
+    sz_u32_t const *const images = sz_regex_images_cuda_(&launched_engine);
     sz_strings_view_t launched_haystacks = *haystacks;
     sz_size_t segment, step, shared_bytes, segment_slots = slots, segments_count = segments;
     sz_size_t *overflow = round->overflow;
@@ -1053,7 +1053,8 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_cuda_(sz_regex_engine_t const *en
 /** Whether the engine and the haystacks the device verbs read are ones a kernel can address. */
 STRINGZILLA_INLINE sz_bool_t sz_regex_resident_cuda_(sz_regex_engine_t const *engine,
                                                      sz_strings_view_t const *haystacks) {
-    return (sz_bool_t)(sz_memory_accessible_cuda_(engine->memory) && sz_strings_accessible_cuda_(haystacks));
+    return (sz_bool_t)(sz_memory_accessible_cuda_(engine->memory_device, engine->memory_bytes) &&
+                       sz_strings_accessible_cuda_(haystacks));
 }
 
 /** Bytes of the workspace every verb of @p engine takes for @p haystacks_count haystacks spanning
@@ -1063,11 +1064,10 @@ STRINGZILLA_INLINE sz_status_t sz_regex_workspace_cuda_(sz_regex_engine_t const 
                                                         sz_size_t haystacks_bytes, sz_workspace_t *workspace) {
     sz_size_t const slots_count = haystacks_bytes + haystacks_count;
     if (!engine->memory) return sz_missing_kernel_k;
-    if (!sz_memory_accessible_cuda_(engine->memory)) return sz_device_memory_mismatch_k;
+    if (!sz_memory_accessible_cuda_(engine->memory_device, engine->memory_bytes)) return sz_device_memory_mismatch_k;
     if (slots_count < haystacks_bytes) return sz_unexpected_dimensions_k;
-    workspace->fastest_bytes = sz_regex_arena_sized_cuda_(engine, slots_count).total;
-    workspace->smallest_bytes = sz_regex_arena_sized_cuda_(engine, haystacks_count).total;
-    workspace->bytes_per_slot = 0;
+    sz_workspace_fill_device_(workspace, sz_regex_arena_sized_cuda_(engine, slots_count).total,
+                              sz_regex_arena_sized_cuda_(engine, haystacks_count).total, 0);
     return sz_success_k;
 }
 
@@ -1078,13 +1078,14 @@ STRINGZILLA_INLINE sz_status_t sz_regex_workspace_check_cuda_(sz_regex_engine_t 
                                                               void *workspace, sz_size_t workspace_bytes) {
     if (!engine->memory) return sz_missing_kernel_k;
     sz_regex_arena_cuda_t arena;
-    if (!overflow || !workspace || (sz_size_t)workspace % sizeof(sz_size_t)) return sz_unexpected_dimensions_k;
+    if (!overflow || !workspace) return sz_unexpected_dimensions_k;
     arena = sz_regex_arena_fit_cuda_(engine, workspace_bytes);
     if (arena.chunks * arena.segments * sz_regex_chunk_slots_simt_k < haystacks->count)
         return sz_unexpected_dimensions_k;
-    if (!sz_memory_accessible_cuda_(overflow) || !sz_memory_accessible_cuda_(workspace) ||
-        !sz_memory_accessible_cuda_((sz_cptr_t)workspace + workspace_bytes - 1))
+    if (!sz_memory_accessible_cuda_(overflow, sizeof(sz_size_t)) ||
+        !sz_memory_accessible_cuda_(workspace, workspace_bytes))
         return sz_device_memory_mismatch_k;
+    if ((sz_size_t)workspace % sz_default_alignment_k) return sz_misaligned_k;
     return sz_success_k;
 }
 
@@ -1099,26 +1100,34 @@ STRINGZILLA_INLINE sz_status_t sz_regex_engine_init_scoped_cuda_(sz_regex_engine
                                                                  sz_size_t *malformed_index, sz_size_t matches_budget,
                                                                  sz_regex_entry_points_cuda_t const *entry_points,
                                                                  sz_allocator_t *allocator, sz_stream_t stream) {
-    sz_allocator_t unified;
+    sz_regex_engine_t built;
+    sz_allocator_t host;
     sz_status_t status;
+    memset(&built, 0, sizeof(built));
     if (!sz_device_multiprocessors_cuda_()) return sz_missing_gpu_k;
-    if (allocator) unified = *allocator;
-    else sz_allocator_init_unified_cuda_(&unified);
-    status = sz_regex_engine_compile_(engine, patterns, case_sensitivity, malformed_index, entry_points->capability,
-                                      &unified, sz_regex_reverse_budget_k, sz_regex_forward_budget_k,
+    if (allocator) host = *allocator;
+    else if ((status = sz_allocator_init_heap(&host)) != sz_success_k) return status;
+    status = sz_regex_engine_compile_(&built, patterns, case_sensitivity, malformed_index, entry_points->capability,
+                                      &host, sz_regex_reverse_budget_k, sz_regex_forward_budget_k,
                                       1 + sz_regex_priming_states_simt_k,
                                       matches_budget ? matches_budget : sz_regex_gpu_matches_budget_default_k, stream);
     if (status != sz_success_k) return status;
-    // The host builder writes the block in place, so a device-only allocation cannot serve
-    // as the vocabulary.
-    if (!sz_memory_accessible_cuda_(engine->memory)) {
-        sz_regex_engine_free_(engine, stream);
-        return sz_device_memory_mismatch_k;
+    sz_regex_images_write_cuda_(&built);
+    status = sz_engine_mirror_cuda_(built.memory, built.memory_bytes, &built.memory_device, stream);
+    if (status == sz_success_k && built.bodies) {
+        // The bodies hold pointers to their rows, so the device copy gets its own moved ones.
+        sz_regex_body_t bodies[sz_regex_lookarounds_limit_k];
+        status = sz_copy_cuda_((void *)sz_regex_engine_on_device_(&built).bodies, bodies,
+                               sz_regex_bodies_on_device_(&built, bodies), stream);
+        // The moved bodies live on this frame and a refusal frees the block the mirror reads.
+        sz_status_t const joined = sz_stream_synchronize_cuda_(stream);
+        if (status == sz_success_k) status = joined;
+        if (status != sz_success_k)
+            sz_free_device_cuda_(built.memory_device, built.memory_bytes, STRINGZILLA_NULL, stream);
     }
-    sz_regex_images_write_cuda_(engine);
-    // The host reads the tables every call, so read-mostly pages keep a copy on each side.
-    sz_read_mostly_cuda_(sz_engine_page_start_(engine->memory), engine->memory_bytes - sz_engine_page_bytes_k);
-    return sz_success_k;
+    if (status != sz_success_k) sz_regex_engine_free_(&built, stream);
+    else *engine = built;
+    return status;
 }
 
 #pragma endregion Construction
@@ -1139,7 +1148,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_contains_scoped_cuda_(
     if (status != sz_success_k) return status;
     if (!haystacks->count) return sz_fill_cuda_(overflow, sizeof(sz_size_t), 0, stream);
     if (haystacks->layout == sz_strings_accessor_k || !sz_regex_resident_cuda_(engine, haystacks) ||
-        !sz_memory_accessible_cuda_(contained))
+        !sz_memory_accessible_cuda_(contained, sz_size_divide_round_up(haystacks->count, 8)))
         return sz_device_memory_mismatch_k;
     // The storing sweep only ever sets bits, so the bitmap starts clear, its tail bits included.
     status = sz_fill_cuda_(contained, sz_size_divide_round_up(haystacks->count, 8), 0, stream);
@@ -1166,8 +1175,11 @@ STRINGZILLA_INLINE sz_status_t sz_regex_counts_scoped_cuda_(sz_regex_engine_t co
     status = sz_regex_workspace_check_cuda_(engine, haystacks, overflow, workspace, workspace_bytes);
     if (status != sz_success_k) return status;
     if (!haystacks->count) return sz_fill_cuda_(overflow, sizeof(sz_size_t), 0, stream);
+    sz_size_t const counts_entries = sz_size_saturating_add(
+        sz_size_saturating_mul(haystacks->count - 1, counts_stride_entries), 1);
+    if (counts_entries > STRINGZILLA_SIZE_MAX / sizeof(sz_size_t)) return sz_unexpected_dimensions_k;
     if (haystacks->layout == sz_strings_accessor_k || !sz_regex_resident_cuda_(engine, haystacks) ||
-        !sz_memory_accessible_cuda_(counts))
+        !sz_memory_accessible_cuda_(counts, counts_entries * sizeof(sz_size_t)))
         return sz_device_memory_mismatch_k;
     sz_regex_round_init_cuda_(&round, overflow);
     round.counts = counts, round.counts_stride = counts_stride_entries;
@@ -1192,7 +1204,10 @@ STRINGZILLA_INLINE sz_status_t sz_regex_find_scoped_cuda_(
     if (status != sz_success_k) return status;
     if (!haystacks->count) return sz_fill_cuda_(overflow, sizeof(sz_size_t), 0, stream);
     if (haystacks->layout == sz_strings_accessor_k || !sz_regex_resident_cuda_(engine, haystacks) ||
-        !sz_memory_accessible_cuda_(matches_offsets) || (matches_capacity && !sz_memory_accessible_cuda_(matches)))
+        !sz_memory_accessible_cuda_(
+            matches_offsets, sz_size_saturating_mul(sz_size_saturating_add(haystacks->count, 1), sizeof(sz_size_t))) ||
+        (matches_capacity &&
+         !sz_memory_accessible_cuda_(matches, sz_size_saturating_mul(matches_capacity, sizeof(sz_match_t)))))
         return sz_device_memory_mismatch_k;
     sz_regex_round_init_cuda_(&round, overflow);
     round.matches = matches, round.matches_capacity = matches_capacity, round.matches_offsets = matches_offsets;
@@ -1212,7 +1227,9 @@ STRINGZILLA_INLINE sz_status_t sz_regex_replace_scoped_cuda_(
     if (!haystacks->count) return sz_fill_cuda_(overflow, sizeof(sz_size_t), 0, stream);
     if (haystacks->layout == sz_strings_accessor_k || replacements->layout == sz_strings_accessor_k ||
         !sz_regex_resident_cuda_(engine, haystacks) || !sz_strings_accessible_cuda_(replacements) ||
-        !sz_memory_accessible_cuda_(offsets) || (target_capacity && !sz_memory_accessible_cuda_(target)))
+        !sz_memory_accessible_cuda_(
+            offsets, sz_size_saturating_mul(sz_size_saturating_add(haystacks->count, 1), sizeof(sz_size_t))) ||
+        (target_capacity && !sz_memory_accessible_cuda_(target, target_capacity)))
         return sz_device_memory_mismatch_k;
     sz_regex_round_init_cuda_(&round, overflow);
     round.replacements = *replacements, round.target = target, round.target_capacity = target_capacity;
@@ -1232,7 +1249,10 @@ STRINGZILLA_INLINE sz_status_t sz_regex_extract_scoped_cuda_(
     if (status != sz_success_k) return status;
     if (!haystacks->count) return sz_fill_cuda_(overflow, sizeof(sz_size_t), 0, stream);
     if (haystacks->layout == sz_strings_accessor_k || !sz_regex_resident_cuda_(engine, haystacks) ||
-        !sz_memory_accessible_cuda_(groups_offsets) || (groups_capacity && !sz_memory_accessible_cuda_(groups)))
+        !sz_memory_accessible_cuda_(
+            groups_offsets, sz_size_saturating_mul(sz_size_saturating_add(haystacks->count, 1), sizeof(sz_size_t))) ||
+        (groups_capacity &&
+         !sz_memory_accessible_cuda_(groups, sz_size_saturating_mul(groups_capacity, sizeof(sz_match_t)))))
         return sz_device_memory_mismatch_k;
     sz_regex_round_init_cuda_(&round, overflow);
     round.pattern_index = pattern_index, round.rows = groups, round.rows_capacity = groups_capacity;

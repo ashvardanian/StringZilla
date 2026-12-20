@@ -21,6 +21,7 @@
  *    CPU and GPU detection.
  *  - @c types.h - integers, runes, views, tapes, allocators, engines and the statuses of every
  *    call.
+ *  - @c memory.h - unified, device and pinned allocators, and copies queued on a stream.
  *  - @c compare.h - byte-level comparison functions.
  *  - @c strings.h - conversions and byte transforms over strings and tapes, on a CPU or GPU.
  *  - @c hash.h - hash functions and checksum algorithms, with batches of SHA-256 on a CPU or GPU.
@@ -100,6 +101,7 @@
 
 #include "stringzilla/types.h"        // `sz_size_t`, `sz_bool_t`, `sz_ordering_t`, `STRINGZILLA_VERSION_MAJOR`
 #include "stringzilla/capabilities.h" // `sz_capability_t`, `sz_capabilities_enabled_cpu`, `sz_capabilities_name`
+#include "stringzilla/memory.h"       // `sz_allocator_init_unified_best`, `sz_memory_copy_best`
 #include "stringzilla/compare.h"      // `sz_equal_best`, `sz_order_best`
 #include "stringzilla/strings.h"      // `sz_strings_to_tape_best`, `sz_strings_escape_best`
 #include "stringzilla/hash.h"         // `sz_bytesum_best`, `sz_hash_best`, `sz_hash_state_init_best`

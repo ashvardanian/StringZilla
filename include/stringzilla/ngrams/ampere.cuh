@@ -71,19 +71,17 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_ampere(sz_ngrams_engine_t *eng
 STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace_ampere(sz_ngrams_engine_t const *engine,
                                                                 sz_size_t candidates_count, sz_size_t candidates_bytes,
                                                                 sz_workspace_t *workspace, sz_stream_t stream) {
-    sz_unused_(candidates_count), sz_unused_(candidates_bytes), sz_unused_(stream);
+    sz_unused_(candidates_count), sz_unused_(candidates_bytes);
     if (engine->capability != sz_cap_ampere_k) return sz_device_code_mismatch_k;
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
-    return sz_success_k;
+    return sz_ngrams_workspace_scoped_cuda_(engine, workspace, stream);
 }
 
 STRINGZILLA_API sz_status_t sz_ngrams_sketches_workspace_ampere(sz_ngrams_engine_t const *engine, sz_size_t texts_count,
                                                                 sz_size_t texts_bytes, sz_size_t slots,
                                                                 sz_workspace_t *workspace, sz_stream_t stream) {
-    sz_unused_(texts_count), sz_unused_(texts_bytes), sz_unused_(slots), sz_unused_(stream);
+    sz_unused_(texts_count), sz_unused_(texts_bytes), sz_unused_(slots);
     if (engine->capability != sz_cap_ampere_k) return sz_device_code_mismatch_k;
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
-    return sz_success_k;
+    return sz_ngrams_workspace_scoped_cuda_(engine, workspace, stream);
 }
 
 STRINGZILLA_API sz_status_t sz_ngrams_overlaps_ampere(sz_ngrams_engine_t const *engine,

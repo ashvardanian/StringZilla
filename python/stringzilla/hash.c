@@ -1516,7 +1516,7 @@ PyType_Spec Sha256Type_spec = {
 typedef struct {
     PyObject ob_base;
 
-    /** In the unified memory @c placement lends, which the host and its device both reach. */
+    /** In the pinned memory @c placement lends, which the host and its device both reach. */
     sz_sha256_state_t *states;
 
     /** Reused across @c update calls, so streaming never allocates. */
@@ -1524,7 +1524,7 @@ typedef struct {
 
     sz_size_t lanes_count;
 
-    /** The unified allocator of the capabilities the lanes were placed for, which frees them. */
+    /** The pinned allocator of the capabilities the lanes were placed for, which frees them. */
     sz_allocator_t placement;
 } Sha256s;
 
@@ -1587,7 +1587,7 @@ static int Sha256s_init(Sha256s *self, PyObject *args, PyObject *kwargs) {
     sz_stream_t stream;
     sz_allocator_t allocator;
     if (sz_py_export_engine_placement(capabilities_object, stream_object, &capabilities, &stream) != 0) return -1;
-    sz_status_t status = sz_allocator_init_unified_best(&allocator, capabilities);
+    sz_status_t status = sz_allocator_init_pinned_best(&allocator, capabilities);
     if (status != sz_success_k) {
         sz_py_raise_status(status, "Sha256s()");
         return -1;
@@ -1839,9 +1839,9 @@ static char const doc_Sha256s[] =                                               
     "Args:\n"                                                                                        //
     "  lanes (int): How many independent messages to advance together.\n"                            //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
-    "    defaulting to capabilities_enabled_cpu(); a GPU's lanes live in its unified memory.\n"      //
+    "    defaulting to capabilities_enabled_cpu(); a GPU's lanes live in its pinned memory.\n"       //
     "  stream (int, optional): A stream of that vendor as an integer, naming the device, or None\n"  //
-    "    for the default. `update` and `digest` take their own capabilities and stream.\n"           //
+    "    on the CPU. `update` and `digest` take their own capabilities and stream.\n"                //
     "Example:\n"                                                                                     //
     "  >>> lanes = sz.Sha256s(2)\n"                                                                  //
     "  >>> _ = lanes.update([b'Hello, ', b'Goodbye, '])\n"                                           //

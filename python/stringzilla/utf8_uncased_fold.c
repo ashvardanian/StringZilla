@@ -97,7 +97,7 @@ PyObject *String_like_utf8_uncased_fold(PyObject *self, PyObject *const *args, P
         sz_status_t status, joined;
         Py_BEGIN_ALLOW_THREADS;
         // A device writes the length too, so it lands in memory that device reaches.
-        status = sz_allocator_init_unified_best(&allocator, capabilities);
+        status = sz_allocator_init_pinned_best(&allocator, capabilities);
         if (status == sz_success_k) {
             written = (sz_size_t *)allocator.allocate(sizeof(sz_size_t), allocator.handle, stream);
             if (!written) status = sz_bad_alloc_k;

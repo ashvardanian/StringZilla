@@ -221,39 +221,6 @@ STRINGZILLA_CONSTEXPR sz_size_t sz_substrings_chunk_bytes_simt_(sz_substrings_en
     return sz_max_of_two(4 * (sz_size_t)engine->max_source_match_bytes, (sz_size_t)1);
 }
 
-/**
- *  @brief A copy of @p engine reading its tables from @p device_block, for a product that keeps
- *      them in device memory it owns.
- *  @param[in] device_block The @c engine->memory_bytes bytes of @c engine->memory, copied.
- *
- *  A kernel takes the copy by value, as it takes a compiled engine whose tables it reads in place;
- *  @c scratch and @c report stay where they are.
- */
-STRINGZILLA_INLINE sz_substrings_engine_t sz_substrings_engine_rebase_simt_(sz_substrings_engine_t const *engine,
-                                                                            void *device_block) {
-    sz_substrings_engine_t moved = *engine;
-    moved.hot_rows = (sz_u32_t const *)sz_pointer_rebased_(engine->hot_rows, engine->memory, engine->memory_bytes,
-                                                           device_block);
-    moved.byte_to_class = (sz_u8_t const *)sz_pointer_rebased_(engine->byte_to_class, engine->memory,
-                                                               engine->memory_bytes, device_block);
-    moved.base = (sz_u32_t const *)sz_pointer_rebased_(engine->base, engine->memory, engine->memory_bytes,
-                                                       device_block);
-    moved.check = (sz_u32_t const *)sz_pointer_rebased_(engine->check, engine->memory, engine->memory_bytes,
-                                                        device_block);
-    moved.fail = (sz_u32_t const *)sz_pointer_rebased_(engine->fail, engine->memory, engine->memory_bytes,
-                                                       device_block);
-    moved.accepts_words = (sz_u32_t const *)sz_pointer_rebased_(engine->accepts_words, engine->memory,
-                                                                engine->memory_bytes, device_block);
-    moved.outputs = (sz_substrings_output_t const *)sz_pointer_rebased_(engine->outputs, engine->memory,
-                                                                        engine->memory_bytes, device_block);
-    moved.outputs_counts = (sz_u32_t const *)sz_pointer_rebased_(engine->outputs_counts, engine->memory,
-                                                                 engine->memory_bytes, device_block);
-    moved.outputs_offsets = (sz_size_t const *)sz_pointer_rebased_(engine->outputs_offsets, engine->memory,
-                                                                   engine->memory_bytes, device_block);
-    moved.memory = device_block;
-    return moved;
-}
-
 #pragma endregion Plans
 
 #if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
@@ -706,8 +673,9 @@ STRINGZILLA_DEVICE void sz_substrings_copy_clipped_simt_(sz_ptr_t output, sz_siz
  *  kernel of its own under any launch, having staged the engine with @c sz_substrings_stage_simt_
  *  into @c sz_substrings_staged_bytes_simt_ bytes. Its engine is one
  *  @c sz_substrings_engine_init_serial compiled into memory the host writes and the device reads,
- *  taken by value with its tables read where they were compiled, or rebased onto a device block
- *  with @c sz_substrings_engine_rebase_simt_; the @c first walks take a byte-exact one. */
+ *  taken by value with its tables read where they were compiled, or moved by
+ *  @c sz_substrings_engine_on_device_ onto the device copy its @c memory_device names; the @c first
+ *  walks take a byte-exact one. */
 #pragma region Walks
 
 /**

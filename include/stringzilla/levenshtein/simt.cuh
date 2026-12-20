@@ -28,9 +28,9 @@
  *
  *  A batch is bucketed by rung key when each vendor's engine init runs, so one launch carries only
  *  queries that share an entry point, and the occupancy walk each of those entry points needs is
- *  paid there rather than once per round. The byte planes are built by a kernel from the queries
- *  staged into device-reachable memory; the rune planes are built on the host, an init being
- *  allowed to join where a round is not.
+ *  paid there rather than once per round. Kernels read the engine's device copy: the byte planes
+ *  are built there by a kernel from the queries staged into device memory; the rune planes are
+ *  built on the host before the copy, an init being allowed to join where a round is not.
  *
  *  @sa c/stringzilla/levenshtein.h
  */

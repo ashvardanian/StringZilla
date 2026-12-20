@@ -74,7 +74,7 @@ struct levenshtein_pair_from_sz {
         sz_size_t distance = 0;
         sz_workspace_t needed {};
         sz_status_t status = sz_levenshtein_distances_workspace(&engine, 1, candidate.size(), &needed, nullptr);
-        std::vector<sz_byte_t> workspace(needed.fastest_bytes);
+        heap_vector<sz_byte_t> workspace(needed.device.fastest_bytes, heap_alloc_<sz_byte_t>());
         if (status == sz_success_k)
             status = sz_levenshtein_distances(&engine, &candidates, nullptr, nullptr, STRINGZILLA_SIZE_MAX, &distance,
                                               sizeof(distance), workspace.data(), workspace.size(), nullptr);

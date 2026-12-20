@@ -490,67 +490,6 @@ STRINGZILLA_CONSTEXPR void sz_regex_column_image_simt_(sz_regex_engine_t const *
     images[column] = count;
 }
 
-/**
- *  @brief A copy of @p engine reading its tables from @p device_block, for a product that keeps
- *      them in device memory it owns.
- *  @param[in] device_block The @c engine->memory_bytes bytes of @c engine->memory, copied.
- *
- *  A kernel takes the copy by value, as it takes a compiled engine whose tables it reads in place;
- *  @c scratch stays where it is, and each lookaround body's rows, reached through @c bodies, keep
- *  pointing into @c engine->memory, as no walk reads them. The group names move as the u32 tape the
- *  engine always compiles them into.
- */
-STRINGZILLA_INLINE sz_regex_engine_t sz_regex_engine_rebase_simt_(sz_regex_engine_t const *engine, void *device_block) {
-    sz_regex_engine_t moved = *engine;
-    moved.byte_to_class = (sz_u8_t const *)sz_pointer_rebased_(engine->byte_to_class, engine->memory,
-                                                               engine->memory_bytes, device_block);
-    moved.reverse_rows = (sz_u32_t const *)sz_pointer_rebased_(engine->reverse_rows, engine->memory,
-                                                               engine->memory_bytes, device_block);
-    moved.forward_rows = (sz_u32_t const *)sz_pointer_rebased_(engine->forward_rows, engine->memory,
-                                                               engine->memory_bytes, device_block);
-    moved.forward_patterns = (sz_u32_t const *)sz_pointer_rebased_(engine->forward_patterns, engine->memory,
-                                                                   engine->memory_bytes, device_block);
-    moved.forward_escapes = (sz_byteset_t const *)sz_pointer_rebased_(engine->forward_escapes, engine->memory,
-                                                                      engine->memory_bytes, device_block);
-    moved.prefixes = (sz_regex_prefixes_t const *)sz_pointer_rebased_(engine->prefixes, engine->memory,
-                                                                      engine->memory_bytes, device_block);
-    moved.positions_reach = (sz_u64_t const *)sz_pointer_rebased_(engine->positions_reach, engine->memory,
-                                                                  engine->memory_bytes, device_block);
-    moved.positions_shifts = (sz_u64_t const *)sz_pointer_rebased_(engine->positions_shifts, engine->memory,
-                                                                   engine->memory_bytes, device_block);
-    moved.positions_groups = (sz_u64_t const *)sz_pointer_rebased_(engine->positions_groups, engine->memory,
-                                                                   engine->memory_bytes, device_block);
-    moved.positions_all = (sz_u64_t const *)sz_pointer_rebased_(engine->positions_all, engine->memory,
-                                                                engine->memory_bytes, device_block);
-    moved.positions_initial = (sz_u64_t const *)sz_pointer_rebased_(engine->positions_initial, engine->memory,
-                                                                    engine->memory_bytes, device_block);
-    moved.positions_ascii = (sz_u32_t const *)sz_pointer_rebased_(engine->positions_ascii, engine->memory,
-                                                                  engine->memory_bytes, device_block);
-    moved.positions_ranges = (sz_u32_t const *)sz_pointer_rebased_(engine->positions_ranges, engine->memory,
-                                                                   engine->memory_bytes, device_block);
-    moved.nfa_states = (sz_regex_nfa_state_t const *)sz_pointer_rebased_(engine->nfa_states, engine->memory,
-                                                                         engine->memory_bytes, device_block);
-    moved.nfa_links = (sz_regex_nfa_link_t const *)sz_pointer_rebased_(engine->nfa_links, engine->memory,
-                                                                       engine->memory_bytes, device_block);
-    moved.patterns_starts = (sz_u32_t const *)sz_pointer_rebased_(engine->patterns_starts, engine->memory,
-                                                                  engine->memory_bytes, device_block);
-    moved.patterns_groups = (sz_u32_t const *)sz_pointer_rebased_(engine->patterns_groups, engine->memory,
-                                                                  engine->memory_bytes, device_block);
-    moved.lookarounds = (sz_regex_lookaround_t const *)sz_pointer_rebased_(engine->lookarounds, engine->memory,
-                                                                           engine->memory_bytes, device_block);
-    moved.bodies = (sz_regex_body_t const *)sz_pointer_rebased_(engine->bodies, engine->memory, engine->memory_bytes,
-                                                                device_block);
-    moved.looks_bytes = (sz_u32_t const *)sz_pointer_rebased_(engine->looks_bytes, engine->memory, engine->memory_bytes,
-                                                              device_block);
-    sz_assert_(engine->groups_names.layout == sz_strings_u32_tape_k);
-    moved.groups_names.data.u32_tape.data = (sz_cptr_t)sz_pointer_rebased_(
-        engine->groups_names.data.u32_tape.data, engine->memory, engine->memory_bytes, device_block);
-    moved.groups_names.data.u32_tape.offsets = (sz_u32_t const *)sz_pointer_rebased_(
-        engine->groups_names.data.u32_tape.offsets, engine->memory, engine->memory_bytes, device_block);
-    moved.memory = device_block;
-    return moved;
-}
-
 #pragma endregion Plans
 
 #if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
@@ -2177,9 +2116,9 @@ STRINGZILLA_DEVICE void sz_regex_compose_exits_simt_(sz_regex_exits_simt_t *left
  *  calls it from a kernel of its own under any launch, having staged @c reverse_rows with
  *  @c sz_regex_stage_table_simt_ into @c sz_regex_staged_bytes_simt_ bytes. Its engine is one
  *  @c sz_regex_engine_init_serial compiled into memory the host writes and the device reads, taken
- *  by value with its tables read where they were compiled, or rebased onto a device block with
- *  @c sz_regex_engine_rebase_simt_; the @c first walks take a byte-exact engine whose
- *  @c reverse_rows exist and which holds no lookarounds. */
+ *  by value with its tables read where they were compiled, or moved onto the device copy that its
+ *  @c memory_device names by @c sz_regex_engine_on_device_; the @c first walks take a byte-exact
+ *  engine whose @c reverse_rows exist and which holds no lookarounds. */
 #pragma region Walks
 
 /**

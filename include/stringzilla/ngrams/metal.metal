@@ -347,7 +347,7 @@ inline uint sz_ngrams_query_prepare_metal(device uchar const *text, ulong length
 
 /** Whether @p predicate holds on any lane of this lane's aligned group of @p lanes, read as
  *  nonzero, which other groups of the simdgroup may have left: the votes meet by halves, never past
- *  the group, as @c sz_group_any_cuda_ votes. */
+ *  the group, so no other group's lanes sway it. */
 inline bool sz_ngrams_group_any_metal_(int predicate, uint lanes) {
     if (lanes == 32) return simd_any(predicate != 0);
     uint votes = predicate != 0 ? 1u : 0u;

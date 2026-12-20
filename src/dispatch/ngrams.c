@@ -522,6 +522,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init(sz_ngrams_engine_t *engine, sz
 }
 
 STRINGZILLA_API void sz_ngrams_engine_free(sz_ngrams_engine_t *engine, sz_stream_t stream) {
+    sz_engine_release_device_(engine->memory_device, engine->memory_bytes, engine->capability);
     sz_ngrams_engine_close_(engine, stream);
 }
 

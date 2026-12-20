@@ -677,7 +677,7 @@ extern void sz_py_raise_status(sz_status_t status, char const *context);
  *  read only tapes in memory their device reaches, as from @c Strings.copy, and refuse the rest. */
 extern int sz_py_export_strings(PyObject *object, char const *name, sz_strings_view_t *strings);
 
-/** Reads a device stream handle carried as an integer, or @c NULL for the default stream. */
+/** Reads a stream record carried as an integer, or @c NULL on the CPU. */
 extern int sz_py_export_stream(PyObject *stream_object, sz_stream_t *stream);
 
 /**
@@ -719,6 +719,7 @@ typedef struct {
     void *data, *allocated;
     sz_size_t bytes, allocated_bytes;
     sz_allocator_t allocator;
+    sz_bool_t given;
 } sz_py_workspace_t;
 
 /** Takes @p object, or nothing for NULL or None, as a buffer of at least @p needed bytes

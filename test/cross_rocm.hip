@@ -9,6 +9,8 @@
 #include "harness.hpp" // `device_backend_t`, `expect_equal`
 
 #if STRINGZILLA_ARCH_ROCM_
+#include <hip/hip_runtime.h> // `hipGetDeviceProperties`, `hipDeviceProp_t`
+
 #include "cross_device.hpp" // `device_kernels`, `check_device_kernels_`
 #endif
 
@@ -33,6 +35,22 @@ void test_cross_rocm(std::size_t ordinal) {
     });
     device_selection_t const selected {sz::device_kind_t::rocm_k, ordinal};
     if (!expect_equal(check_device(selected), sz_success_k)) return;
+    run_test_case("sz_stream_adopt_rocm", [&] {
+        int caller = 0;
+        if (!expect_equal(hipGetDevice(&caller), hipSuccess)) return;
+        if (!expect_equal(hipSetDevice((int)ordinal), hipSuccess)) return;
+        hipStream_t queue = nullptr;
+        hipError_t const created = hipStreamCreate(&queue);
+        expect_equal(hipSetDevice(caller), hipSuccess);
+        if (!expect_equal(created, hipSuccess)) return;
+        sz_stream_t adopted = nullptr;
+        if (expect_equal(sz_stream_adopt_rocm(queue, &adopted), sz_success_k)) {
+            expect_equal(sz_stream_synchronize_rocm(adopted), sz_success_k);
+            sz_stream_free_rocm(adopted);
+            expect_equal(hipStreamQuery(queue), hipSuccess);
+        }
+        expect_equal(hipStreamDestroy(queue), hipSuccess);
+    });
     stream_t stream(ordinal, sz_stream_init_rocm, sz_stream_free_rocm);
     device_backend_t runtime;
     runtime.selected = selected;
@@ -42,7 +60,7 @@ void test_cross_rocm(std::size_t ordinal) {
     if (!expect_equal(sz_allocator_init_device_rocm(&runtime.device), sz_success_k)) return;
     // Every device tape a case gathers is carved from one block, which the case rewinds when done.
     std::size_t const arena_bytes = (std::size_t)512 << 20;
-    unified_alloc<char> const arena_allocator(runtime.device, runtime.stream);
+    device_alloc<char> const arena_allocator(runtime.device, runtime.stream);
     std::unique_ptr<char, device_block_release_t> const arena_block(arena_allocator.allocate(arena_bytes),
                                                                     {arena_allocator, arena_bytes});
     if (!expect_true(arena_block != nullptr)) return;

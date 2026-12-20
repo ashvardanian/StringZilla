@@ -57,6 +57,7 @@ STRINGZILLA_API sz_status_t sz_capabilities_compiled_rocm(sz_size_t ordinal, sz_
 #define STRINGZILLA_TARGET_CDNA4 0
 #undef STRINGZILLA_TARGET_CDNA5
 #define STRINGZILLA_TARGET_CDNA5 0
+#include "stringzilla/memory.h"            // `sz_memory_copy_rocm`
 #include "stringzilla/strings.h"           // `sz_strings_to_tape_rocm`
 #include "stringzilla/hash.h"              // `sz_sha256_multistate_update_rocm`
 #include "stringzilla/levenshtein.h"       // `sz_levenshtein_engine_init_rocm`
@@ -87,13 +88,22 @@ STRINGZILLA_API sz_status_t sz_capabilities_detected_rocm(sz_size_t ordinal, sz_
 }
 
 STRINGZILLA_API sz_status_t sz_stream_init_rocm(sz_size_t ordinal, sz_stream_t *stream) {
-    return sz_stream_init_rocm_(ordinal, stream);
+    sz_status_t const status = sz_stream_init_rocm_(ordinal, stream);
+    return status == sz_success_k ? sz_utf8_norm_tables_upload_rocm_(stream) : status;
 }
 
-STRINGZILLA_API sz_status_t sz_stream_free_rocm(sz_stream_t stream) { return sz_stream_free_rocm_(stream); }
+STRINGZILLA_API sz_status_t sz_stream_adopt_rocm(void *vendor_stream, sz_stream_t *stream) {
+    sz_status_t const status = sz_stream_adopt_rocm_(vendor_stream, stream);
+    return status == sz_success_k ? sz_utf8_norm_tables_upload_rocm_(stream) : status;
+}
+
+STRINGZILLA_API void sz_stream_free_rocm(sz_stream_t stream) { sz_stream_free_rocm_(stream); }
 
 STRINGZILLA_API sz_status_t sz_allocator_init_unified_rocm(sz_allocator_t *allocator) {
-    sz_allocator_init_unified_rocm_(allocator);
+    allocator->allocate = sz_allocate_unified_rocm_;
+    allocator->reallocate = sz_reallocate_unified_rocm_;
+    allocator->free = sz_free_device_rocm_;
+    allocator->handle = STRINGZILLA_NULL;
     return sz_success_k;
 }
 
@@ -115,6 +125,15 @@ STRINGZILLA_API sz_status_t sz_allocator_init_pinned_rocm(sz_allocator_t *alloca
 
 STRINGZILLA_API sz_status_t sz_stream_synchronize_rocm(sz_stream_t stream) {
     return sz_stream_synchronize_rocm_(stream);
+}
+
+STRINGZILLA_API sz_status_t sz_memory_copy_rocm(void *target, void const *source, sz_size_t bytes, sz_stream_t stream) {
+    int caller = 0;
+    sz_status_t status = sz_device_enter_rocm_(stream, &caller);
+    if (status != sz_success_k) return status;
+    if (bytes) status = sz_copy_rocm_(target, source, bytes, stream);
+    sz_device_leave_rocm_(caller);
+    return status;
 }
 
 /** The width of this unit's empty probe kernel, which the runtime loads but never launches. */

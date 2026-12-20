@@ -5,7 +5,7 @@
  *  @brief Metal host side of the string collection kernels in <tt>strings/metal.metal</tt>: the bindings,
  *      the scratch, the one readback a verb waits for, and the @c _metal exports.
  *
- *  Every block a verb reads or keeps must come from @c sz_allocator_init_unified_metal on the
+ *  Every block a verb reads or keeps must come from a Metal allocator of this library on the
  *  device of its stream, and the strings it reads must be tapes. A verb measures in one command
  *  buffer, waits for it, reads the payload size straight out of the shared scratch, takes the
  *  output's blocks, and writes in a second command buffer, which it leaves running. The output
@@ -136,7 +136,7 @@ STRINGZILLA_INLINE sz_status_t sz_strings_encode_metal_(sz_metal_call_t *call, c
                                                         sz_metal_bound_t const *buffers, sz_size_t buffers_count,
                                                         void const *arguments, sz_size_t arguments_bytes,
                                                         sz_size_t groups) {
-    void *const pipeline = sz_metal_pipeline_(call->context, sz_strings_source_metal_, name);
+    void *const pipeline = sz_metal_pipeline_(call->record, sz_strings_source_metal_, name);
     sz_metal_size_t const grid = {groups, 1, 1}, threads = {sz_strings_threads_metal_k, 1, 1};
     if (!pipeline || sz_metal_count_(pipeline, "maxTotalThreadsPerThreadgroup") < sz_strings_threads_metal_k ||
         sz_metal_count_(pipeline, "threadExecutionWidth") != 32)
@@ -159,10 +159,12 @@ STRINGZILLA_INLINE sz_bool_t sz_strings_bind_metal_(sz_metal_call_t *call, sz_st
     void const *const offsets = wide ? (void const *)strings->data.u64_tape.offsets
                                      : (void const *)strings->data.u32_tape.offsets;
     if (!count) return sz_true_k;
+    if (order && count > STRINGZILLA_SIZE_MAX / sizeof(sz_size_t)) return sz_false_k;
     if (data && !sz_metal_resolve_call_(call, data + first, 0, buffers + sz_strings_data_buffer_metal_k))
         return sz_false_k;
-    if (!sz_metal_resolve_call_(call, offsets, sz_strings_offsets_bytes_(strings->layout, strings->count),
-                                buffers + sz_strings_offsets_buffer_metal_k))
+    sz_size_t const offsets_bytes = sz_size_saturating_mul(sz_size_saturating_add(strings->count, 1),
+                                                           wide ? sizeof(sz_u64_t) : sizeof(sz_u32_t));
+    if (!sz_metal_resolve_call_(call, offsets, offsets_bytes, buffers + sz_strings_offsets_buffer_metal_k))
         return sz_false_k;
     return (sz_bool_t)(!order || sz_metal_resolve_call_(call, order, count * sizeof(sz_size_t),
                                                         buffers + sz_strings_order_buffer_metal_k));
@@ -185,14 +187,17 @@ STRINGZILLA_INLINE sz_bool_t sz_strings_bind_tape_metal_(sz_metal_call_t *call, 
 STRINGZILLA_INLINE sz_status_t sz_strings_check_metal_(sz_strings_view_t const *strings, sz_strings_span_t const *tape,
                                                        sz_stream_t stream) {
     sz_metal_bound_t bound;
-    sz_metal_context_t *const context = sz_metal_context_(stream);
+    sz_stream_metal_t_ *const context = sz_stream_record_metal_(stream);
     void const *const offsets = sz_strings_offsets_block_(tape);
     sz_ptr_t const payload = sz_strings_payload_(tape);
     if (!context) return sz_missing_gpu_k;
     if (strings->layout == sz_strings_accessor_k) return sz_device_memory_mismatch_k;
     if (!offsets) return sz_success_k;
+    sz_size_t const offsets_bytes = sz_size_saturating_mul(
+        sz_size_saturating_add(tape->count, 1),
+        tape->layout == sz_strings_u64_tape_k ? sizeof(sz_u64_t) : sizeof(sz_u32_t));
     return (!payload || sz_metal_resolve_(context, payload, 0, &bound)) &&
-                   sz_metal_resolve_(context, offsets, sz_strings_offsets_bytes_(tape->layout, tape->count), &bound)
+                   sz_metal_resolve_(context, offsets, offsets_bytes, &bound)
                ? sz_success_k
                : sz_device_memory_mismatch_k;
 }
@@ -230,11 +235,12 @@ STRINGZILLA_INLINE sz_status_t sz_strings_measure_metal_(char const *measure,
     sz_status_t status = sz_device_enter_metal_(stream, &call);
     *valid = 0, *payload = 0;
     if (status != sz_success_k) return sz_metal_commit_(&call, status);
+    if (count > STRINGZILLA_SIZE_MAX / (2 * sizeof(sz_u64_t))) return sz_metal_commit_(&call, sz_bad_alloc_k);
     if (!sz_strings_bind_metal_(&call, strings, order, count, 0, buffers))
         return sz_metal_commit_(&call, sz_device_memory_mismatch_k);
     if (count) {
         *scratch = ((void *(*)(void *, SEL, sz_size_t, sz_size_t))objc_msgSend)(
-            call.context->device, sel_registerName("newBufferWithLength:options:"),
+            call.record->state->device, sel_registerName("newBufferWithLength:options:"),
             (count + 1 + 2 * tiles) * sizeof(sz_u64_t), (sz_size_t)0);
         if (!*scratch) return sz_metal_commit_(&call, sz_bad_alloc_k);
         sz_u64_t *const words = (sz_u64_t *)sz_metal_get_(*scratch, "contents");
@@ -297,12 +303,13 @@ STRINGZILLA_INLINE sz_status_t sz_strings_rewrite_metal_(char const *measure, ch
         status = sz_strings_measure_metal_(measure, &arguments, strings, order, &scratch, &valid, &payload, stream);
     if (status == sz_success_k && valid != count) *malformed_index = valid, status = sz_invalid_utf8_k;
     if (status == sz_success_k) status = sz_strings_acquire_(strings, tape, count, payload, allocator, &output, stream);
+    if (status == sz_success_k) status = sz_strings_check_metal_(strings, &output, stream);
     if (status == sz_success_k) sz_strings_offset_set_(&output, 0, 0), arguments.target_layout = output.layout;
     if (status == sz_success_k && count)
         status = sz_strings_write_metal_(write, arguments.tiles, &arguments, strings, order, scratch, &output, payload,
                                          stream);
     if (status == sz_success_k) sz_strings_commit_(tape, &output, allocator, stream);
-    else sz_strings_release_(tape, &output, payload, allocator, stream);
+    else sz_strings_release_(tape, &output, allocator, stream);
     if (scratch) sz_metal_do_(scratch, "release");
     return status;
 }
@@ -332,13 +339,14 @@ STRINGZILLA_INLINE sz_status_t sz_strings_map_metal_(sz_strings_view_t const *st
         if (scratch) sz_metal_do_(scratch, "release");
         return status;
     }
-    sz_strings_offset_set_(&output, 0, 0);
+    status = sz_strings_check_metal_(strings, &output, stream);
+    if (status == sz_success_k) sz_strings_offset_set_(&output, 0, 0);
     arguments.target_layout = output.layout, arguments.length = payload;
-    if (order && count)
+    if (status == sz_success_k && order && count)
         status = sz_strings_write_metal_("sz_strings_gather_metal_kernel_",
                                          sz_size_divide_round_up(count, (sz_size_t)sz_strings_simdgroups_metal_k),
                                          &arguments, strings, order, scratch, &output, payload, stream);
-    else if (count) {
+    else if (status == sz_success_k && count) {
         status = sz_device_enter_metal_(stream, &call);
         if (status == sz_success_k && (!sz_strings_bind_metal_(&call, strings, order, count, first, buffers) ||
                                        !sz_strings_bind_tape_metal_(&call, &output, payload, buffers)))
@@ -356,18 +364,27 @@ STRINGZILLA_INLINE sz_status_t sz_strings_map_metal_(sz_strings_view_t const *st
         status = sz_metal_commit_(&call, status);
     }
     if (status == sz_success_k) sz_strings_commit_(tape, &output, allocator, stream);
-    else sz_strings_release_(tape, &output, payload, allocator, stream);
+    else sz_strings_release_(tape, &output, allocator, stream);
     if (scratch) sz_metal_do_(scratch, "release");
     return status;
 }
 #endif // STRINGZILLA_FAMILY_STRINGS
 
-/** Reads offsets <tt>[0]</tt> and <tt>[count]</tt> of the tape @p strings views, once @p stream drains. */
+/** Reads offsets <tt>[0]</tt> and <tt>[count]</tt> of the tape @p strings views, once @p stream drains,
+ *  refusing offsets outside the blocks the device of @p stream registered. */
 STRINGZILLA_INLINE sz_status_t sz_strings_bounds_metal_(sz_strings_view_t const *strings, sz_size_t count,
                                                         sz_size_t *first, sz_size_t *end, sz_stream_t stream) {
     sz_bool_t const wide = (sz_bool_t)(strings->layout == sz_strings_u64_tape_k);
-    sz_status_t const status = sz_stream_synchronize_metal_(stream);
+    void const *const offsets = wide ? (void const *)strings->data.u64_tape.offsets
+                                     : (void const *)strings->data.u32_tape.offsets;
+    sz_stream_metal_t_ *const record = sz_stream_record_metal_(stream);
+    sz_metal_bound_t bound;
     *first = *end = 0;
+    if (!record) return sz_missing_gpu_k;
+    sz_size_t const offsets_bytes = sz_size_saturating_mul(sz_size_saturating_add(count, 1),
+                                                           wide ? sizeof(sz_u64_t) : sizeof(sz_u32_t));
+    if (count && !sz_metal_resolve_(record, offsets, offsets_bytes, &bound)) return sz_device_memory_mismatch_k;
+    sz_status_t const status = sz_stream_synchronize_metal_(stream);
     if (status != sz_success_k || !count) return status;
     *first = wide ? (sz_size_t)strings->data.u64_tape.offsets[0] : strings->data.u32_tape.offsets[0];
     *end = wide ? (sz_size_t)strings->data.u64_tape.offsets[count] : strings->data.u32_tape.offsets[count];
@@ -426,6 +443,8 @@ STRINGZILLA_API sz_status_t sz_strings_to_rows_metal(sz_strings_view_t const *st
     sz_metal_call_t call;
     void *scratch = STRINGZILLA_NULL;
     if (strings->layout == sz_strings_accessor_k) return sz_device_memory_mismatch_k;
+    if (count > 1 && rows->width && rows->stride > (STRINGZILLA_SIZE_MAX - rows->width) / (count - 1))
+        return sz_unexpected_dimensions_k;
     memset(&arguments, 0, sizeof(arguments));
     arguments.count = count, arguments.order = (sz_u64_t)order, arguments.layout = strings->layout;
     arguments.width = rows->width, arguments.stride = rows->stride;
@@ -441,7 +460,7 @@ STRINGZILLA_API sz_status_t sz_strings_to_rows_metal(sz_strings_view_t const *st
         return sz_metal_commit_(&call, sz_device_memory_mismatch_k);
     if (count) {
         scratch = ((void *(*)(void *, SEL, sz_size_t, sz_size_t))objc_msgSend)(
-            call.context->device, sel_registerName("newBufferWithLength:options:"),
+            call.record->state->device, sel_registerName("newBufferWithLength:options:"),
             (sz_size_t)arguments.tiles * sizeof(sz_u64_t), (sz_size_t)32);
         if (!scratch) return sz_metal_commit_(&call, sz_bad_alloc_k);
         buffers[sz_strings_scratch_buffer_metal_k].buffer = scratch;

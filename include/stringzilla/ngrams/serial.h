@@ -325,7 +325,7 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_engine_open_(sz_strings_view_t const *q
     engine->count = count, engine->widths_count = window_widths_count;
     engine->capability = 0;
     engine->allocator = *allocator;
-    engine->memory = allocation, engine->memory_bytes = total_bytes;
+    engine->memory = allocation, engine->memory_bytes = total_bytes, engine->memory_device = STRINGZILLA_NULL;
     return sz_success_k;
 }
 
@@ -337,7 +337,23 @@ STRINGZILLA_INLINE void sz_ngrams_engine_close_(sz_ngrams_engine_t *engine, sz_s
     engine->distinct_counts = STRINGZILLA_NULL;
     engine->widths = STRINGZILLA_NULL, engine->powers = STRINGZILLA_NULL, engine->lengths = STRINGZILLA_NULL;
     engine->count = 0, engine->widths_count = 0, engine->capability = 0;
-    engine->memory = STRINGZILLA_NULL, engine->memory_bytes = 0;
+    engine->memory = STRINGZILLA_NULL, engine->memory_bytes = 0, engine->memory_device = STRINGZILLA_NULL;
+}
+
+/** @p engine with @c memory and every table moved onto the device copy @c memory_device names. */
+STRINGZILLA_INLINE sz_ngrams_engine_t sz_ngrams_engine_on_device_(sz_ngrams_engine_t const *engine) {
+    sz_ngrams_engine_t moved = *engine;
+    sz_size_t const shift = (sz_size_t)engine->memory_device - (sz_size_t)engine->memory;
+    if (!engine->memory) return moved;
+    moved.slots = (sz_u64_t const *)((sz_size_t)engine->slots + shift);
+    moved.slots_offsets = (sz_size_t const *)((sz_size_t)engine->slots_offsets + shift);
+    moved.filters = (sz_u32_t const *)((sz_size_t)engine->filters + shift);
+    moved.distinct_counts = (sz_u32_t const *)((sz_size_t)engine->distinct_counts + shift);
+    moved.widths = (sz_size_t const *)((sz_size_t)engine->widths + shift);
+    moved.powers = (sz_u32_t const *)((sz_size_t)engine->powers + shift);
+    moved.lengths = (sz_u32_t const *)((sz_size_t)engine->lengths + shift);
+    moved.memory = engine->memory_device;
+    return moved;
 }
 
 /** Opens @p engine for the host from @p allocator, or from the heap when it is null. */
@@ -556,8 +572,8 @@ STRINGZILLA_INLINE sz_size_t sz_ngrams_overlaps_workspace_bytes_(sz_ngrams_engin
  *  @param[in] counts Where the counts go, or null; @p shares likewise, at the same byte strides.
  *  @return @c sz_success_k, with an empty @p round when either batch is empty; or
  *      @c sz_unexpected_dimensions_k when either stride is under the axis it spans, or the
- *      workspace is null, misaligned or short of what the longest candidate needs, which an
- *      empty batch is refused for too.
+ *      workspace is null or short of what the longest candidate needs, which an empty batch is
+ *      refused for too; or @c sz_misaligned_k for a workspace off @c sz_default_alignment_k.
  */
 STRINGZILLA_INLINE sz_status_t sz_ngrams_overlaps_round_(sz_ngrams_engine_t const *engine,
                                                          sz_strings_view_t const *candidates, sz_f32_t radius,
@@ -571,9 +587,10 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_overlaps_round_(sz_ngrams_engine_t cons
     if (dimensions != sz_success_k) return dimensions;
     round->count = 0;
     *longest_candidate = sz_ngrams_longest_(candidates);
-    if (!workspace || (sz_size_t)workspace % sizeof(sz_u64_t) ||
+    if (!workspace ||
         workspace_bytes < sz_ngrams_engine_round_bytes_(engine, *longest_candidate, chains, 3 * candidates->count))
         return sz_unexpected_dimensions_k;
+    if ((sz_size_t)workspace % sz_default_alignment_k) return sz_misaligned_k;
     if (!candidates->count || !engine->count) return sz_success_k;
     sz_size_t const round_bytes = sz_ngrams_engine_round_bytes_(engine, *longest_candidate, chains, 0);
     sz_size_t const hit_words_offset =
@@ -590,15 +607,15 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_overlaps_round_(sz_ngrams_engine_t cons
 }
 
 /** Refuses a sketch batch whose stride is under its slots, or whose @p workspace is null,
- *  misaligned or short of the ranks of @p slots slots, 4 bytes a slot. */
+ *  off @c sz_default_alignment_k or short of the ranks of @p slots slots, 4 bytes a slot. */
 STRINGZILLA_INLINE sz_status_t sz_ngrams_sketches_ranks_(sz_ngrams_engine_t const *engine, sz_size_t slots,
                                                          sz_size_t sketches_stride, void *workspace,
                                                          sz_size_t workspace_bytes, sz_u32_t **ranks) {
     sz_status_t const dimensions = sz_ngrams_sketch_dimensions_(engine->widths, engine->widths_count, slots);
     if (dimensions != sz_success_k) return dimensions;
     if (sketches_stride < slots) return sz_unexpected_dimensions_k;
-    if (!workspace || (sz_size_t)workspace % sizeof(sz_u32_t) || workspace_bytes / sizeof(sz_u32_t) < slots)
-        return sz_unexpected_dimensions_k;
+    if (!workspace || workspace_bytes / sizeof(sz_u32_t) < slots) return sz_unexpected_dimensions_k;
+    if ((sz_size_t)workspace % sz_default_alignment_k) return sz_misaligned_k;
     *ranks = (sz_u32_t *)workspace;
     return sz_success_k;
 }
@@ -825,19 +842,22 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_serial(sz_ngrams_engine_t *eng
                                                          sz_size_t const *window_widths, sz_size_t window_widths_count,
                                                          sz_size_t candidates_budget, sz_allocator_t *allocator,
                                                          sz_stream_t stream) {
-    sz_assert_(stream == STRINGZILLA_NULL);
+    sz_ngrams_engine_t built;
     sz_unused_(candidates_budget);
+    memset(&built, 0, sizeof(built));
+    if (stream) return sz_device_memory_mismatch_k;
     sz_status_t const opened = sz_ngrams_engine_open_host_(queries, window_widths, window_widths_count, allocator,
-                                                           engine);
+                                                           &built);
     if (opened != sz_success_k) return opened;
     sz_f64_t *prefixes;
     sz_u32_t *residues;
     sz_size_t residues_bytes;
-    sz_status_t const grown = sz_ngrams_engine_query_scratch_(engine, stream, &prefixes, &residues, &residues_bytes);
+    sz_status_t const grown = sz_ngrams_engine_query_scratch_(&built, stream, &prefixes, &residues, &residues_bytes);
     if (grown != sz_success_k) return grown;
-    sz_ngrams_engine_fill_serial_(engine, queries, prefixes, residues);
-    engine->allocator.free(prefixes, residues_bytes, engine->allocator.handle, stream);
-    engine->capability = sz_cap_serial_k;
+    sz_ngrams_engine_fill_serial_(&built, queries, prefixes, residues);
+    built.allocator.free(prefixes, residues_bytes, built.allocator.handle, stream);
+    built.capability = sz_cap_serial_k;
+    *engine = built;
     return sz_success_k;
 }
 
@@ -847,7 +867,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace_serial(sz_ngrams_engine
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
     sz_size_t const bytes = sz_ngrams_overlaps_workspace_bytes_(engine, candidates_count, candidates_bytes);
-    workspace->fastest_bytes = bytes, workspace->smallest_bytes = bytes, workspace->bytes_per_slot = 0;
+    sz_workspace_fill_device_(workspace, bytes, bytes, 0);
     return sz_success_k;
 }
 
@@ -858,7 +878,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_sketches_workspace_serial(sz_ngrams_engine
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
     sz_size_t const bytes = slots * sizeof(sz_u32_t);
-    workspace->fastest_bytes = bytes, workspace->smallest_bytes = bytes, workspace->bytes_per_slot = 0;
+    sz_workspace_fill_device_(workspace, bytes, bytes, 0);
     return sz_success_k;
 }
 

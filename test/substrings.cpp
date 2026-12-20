@@ -204,11 +204,16 @@ void test_substrings_safety() {
         std::vector<sz_size_t> offsets(haystacks.size() + 1, STRINGZILLA_SIZE_MAX);
         char *const block = static_cast<char *>(workspace.data());
         for (auto [start, bytes] : {std::pair<char *, sz_size_t> {nullptr, workspace.bytes()},
-                                    std::pair<char *, sz_size_t> {block + 1, workspace.bytes() - 1},
                                     std::pair<char *, sz_size_t> {block, workspace.bytes() - 1}})
             expect_equal(sz_substrings_find(&engine, &haystack_strings, nullptr, 0, offsets.data(), &workspace.overflow,
                                             start, bytes, nullptr),
                          sz_unexpected_dimensions_k);
+        std::vector<sz_u64_t> padded((workspace.bytes() + sz_default_alignment_k) / sizeof(sz_u64_t) + 1);
+        sz_size_t const padding = (0 - reinterpret_cast<sz_size_t>(padded.data())) & (sz_default_alignment_k - 1);
+        char *const misaligned = reinterpret_cast<char *>(padded.data()) + padding + sizeof(sz_u64_t);
+        expect_equal(sz_substrings_find(&engine, &haystack_strings, nullptr, 0, offsets.data(), &workspace.overflow,
+                                        misaligned, workspace.bytes(), nullptr),
+                     sz_misaligned_k);
         expect_equal(sz_substrings_find(&engine, &haystack_strings, nullptr, 0, offsets.data(), nullptr,
                                         workspace.data(), workspace.bytes(), nullptr),
                      sz_unexpected_dimensions_k);

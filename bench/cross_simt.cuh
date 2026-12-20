@@ -15,15 +15,15 @@
  *  dispatched CPU entry, the widest tier this machine runs, which a dispatch decision turns on.
  *
  *  Levenshtein is compute-bound, Myers costing one word-step per query word per candidate byte.
- *  The candidates sit in unified tapes the host never touches again, so their pages migrate once,
- *  during the warm-up, and results come back through pinned memory. A warp's lanes that start
- *  together finish apart, so each device arm runs over the same views in corpus order and sorted
- *  by length, and over as many spans of the same tape with lengths log-uniform from one byte up,
- *  and the gaps between `:shuffled`, `:sorted` and `:skewed` measure how well a round balances
- *  them. Throughput is Cell Updates Per Second, as the CPU benchmark reports it.
+ *  The candidates sit in device tapes gathered once before timing, and results come back through
+ *  pinned memory. A warp's lanes that start together finish apart, so each device arm runs over
+ *  the same views in corpus order and sorted by length, and over as many spans of the same tape
+ *  with lengths log-uniform from one byte up, and the gaps between <tt>:shuffled</tt>, <tt>:sorted</tt> and
+ *  <tt>:skewed</tt> measure how well a round balances them. Throughput is Cell Updates Per Second, as the
+ *  CPU benchmark reports it.
  *
  *  Overlap is compute-bound too: every candidate byte costs a modular multiply-add per width and
- *  a hash-table probe, over candidates the unified dataset already makes device-reachable.
+ *  a hash-table probe, over candidates gathered into a device tape once.
  *
  *  Substrings is memory-bound: every haystack byte is one data-dependent load into the automaton,
  *  and the device fills by haystack chunks rather than haystacks. A corpus that cuts into fewer
@@ -152,7 +152,7 @@ struct levenshtein_simt_corpus_t {
     std::vector<char> host_tape;
 
     /** The candidates in corpus order, in length descending order, and as skewed spans. */
-    unified_strings_t shuffled_tape, sorted_tape, skewed_tape;
+    device_strings_t shuffled_tape, sorted_tape, skewed_tape;
 
     /** Dataset views the CPU arms read, corpus order. */
     std::vector<sz_string_view_t> host_views;
@@ -205,9 +205,9 @@ struct levenshtein_simt_corpus_t {
 
     /** The device tape of one ordering of the texts. */
     sz_strings_view_t device_candidates(levenshtein_simt_order_t order) const {
-        return order == levenshtein_simt_order_t::sorted_k   ? sorted_tape.view().raw
-               : order == levenshtein_simt_order_t::skewed_k ? skewed_tape.view().raw
-                                                             : shuffled_tape.view().raw;
+        return order == levenshtein_simt_order_t::sorted_k   ? sorted_tape.view()
+               : order == levenshtein_simt_order_t::skewed_k ? skewed_tape.view()
+                                                             : shuffled_tape.view();
     }
 
     /** The host views of one ordering of the texts. */
@@ -232,8 +232,8 @@ struct levenshtein_simt_corpus_t {
  *  would leave the widest arms running at whatever length the token happened to have - a different
  *  rung per call, under a name that claims one width. The window is corpus text either way.
  *
- *  The windows are managed dataset memory, which the host reads to count symbols and classes and
- *  the device builder then reads from the copies the init stages for it.
+ *  The windows are host dataset memory, which the init reads to count symbols and classes and
+ *  compile the block it copies to the device.
  */
 inline std::vector<sz_string_view_t> levenshtein_simt_queries(corpus_t const &corpus, std::size_t query_bytes) {
     std::vector<sz_string_view_t> views(4);
@@ -409,7 +409,7 @@ inline void bench_ngrams_overlaps(simt_backend_t const &backend, environment_t c
                                                       {device_name}, dispatched);
     print(bench_unary(env, corpus, device_name, validator,
                       overlaps_from_sz {backend.ngrams_engine_init, backend.ngrams_overlaps, query, width,
-                                        resident.candidates.view().raw, resident.views, std::cref(backend.runtime)}),
+                                        resident.candidates.view(), resident.views, std::cref(backend.runtime)}),
           base);
 }
 
@@ -463,8 +463,8 @@ inline bool substrings_fills_a_wave(sz_substrings_engine_t const &engine, substr
 inline std::size_t substrings_matches_emitted(simt_backend_t const &backend, substrings_prepared_t &engine,
                                               substrings_corpus_t const &resident,
                                               sz_strings_view_t const &device_haystacks) {
-    unified_vector<sz_size_t> offsets(resident.views.size() + 1, 0,
-                                      unified_alloc<sz_size_t>(backend.runtime.unified, backend.runtime.stream));
+    pinned_vector<sz_size_t> offsets(resident.views.size() + 1, 0,
+                                     pinned_alloc<sz_size_t>(backend.runtime.pinned, backend.runtime.stream));
     substrings_workspace_t workspace(engine, resident, std::cref(backend.runtime));
     if (backend.substrings_find(&engine.raw(), &device_haystacks, nullptr, 0, offsets.data(), workspace.overflow.data(),
                                 workspace.block.data(), workspace.block.size(), backend.runtime.stream) != sz_success_k)
@@ -483,7 +483,7 @@ inline bool substrings_fits_the_device(simt_backend_t const &backend, sz_substri
     if (sz_substrings_workspace(&engine, resident.views.size(), resident.bytes(), &needed, backend.runtime.stream) !=
         sz_success_k)
         throw std::runtime_error("The workspace could not be sized.");
-    sz_size_t const workspace_bytes = needed.fastest_bytes;
+    sz_size_t const workspace_bytes = needed.device.fastest_bytes;
     fmt::println("> Matches: {} against a budget of {}, in a {:.1f} GB workspace and {:.1f} GB free", emitted,
                  (std::size_t)engine.matches_budget, (double)workspace_bytes / (1 << 30),
                  (double)free_bytes / (1 << 30));
@@ -573,9 +573,7 @@ inline void bench_substrings_slice(simt_backend_t const &backend, environment_t 
                                    sz_case_sensitivity_t sensitivity) {
     std::string const suffix = substrings_label(slice, sensitivity);
     if (!substrings_selects(env, simt_arm(backend, ""), suffix)) return;
-    sz_allocator_t const allocator = backend.runtime.unified;
-    substrings_dictionary_t dictionary(substrings_needles(env, corpus, ranking, slice), sensitivity, allocator,
-                                       backend.runtime.stream);
+    substrings_dictionary_t dictionary(substrings_needles(env, corpus, ranking, slice), sensitivity);
     std::size_t matches_budget = 0;
     sz_allocator_t heap;
     if (sz_allocator_init_heap(&heap) != sz_success_k)
@@ -586,7 +584,7 @@ inline void bench_substrings_slice(simt_backend_t const &backend, environment_t 
     }
     {
         substrings_prepared_t probe = compiled_substrings(dictionary, sz_substrings_overlapping_k,
-                                                          backend.substrings_engine_init, allocator, matches_budget,
+                                                          backend.substrings_engine_init, heap, matches_budget,
                                                           resident.views.size(), backend.runtime.stream);
         fmt::println("Vocabulary {} holds {} needles over {} states, {} of them hot.", suffix.c_str(),
                      dictionary.needles.size(), probe.raw().state_count, probe.raw().hot_count);
@@ -595,17 +593,17 @@ inline void bench_substrings_slice(simt_backend_t const &backend, environment_t 
         std::size_t const emitted = substrings_matches_emitted(backend, probe, resident, device_haystacks);
         if (emitted > probe.raw().matches_budget) matches_budget = emitted;
         substrings_prepared_t sized = compiled_substrings(dictionary, sz_substrings_overlapping_k,
-                                                          backend.substrings_engine_init, allocator, matches_budget,
+                                                          backend.substrings_engine_init, heap, matches_budget,
                                                           resident.views.size(), backend.runtime.stream);
         if (!substrings_fits_the_device(backend, sized.raw(), resident, emitted)) return;
     }
 
-    unified_strings_t const replacements_tape = resident_strings(backend.runtime, dictionary.replacements());
-    sz_strings_view_t const device_replacements = replacements_tape.view().raw;
+    device_strings_t const replacements_tape = resident_strings(backend.runtime, dictionary.replacements());
+    sz_strings_view_t const device_replacements = replacements_tape.view();
     for (sz_substrings_overlap_policy_t const policy : substrings_policies_k) {
         substrings_prepared_t host = compiled_substrings(dictionary, policy, substrings_engine_init_cpu_, heap);
-        substrings_prepared_t device = compiled_substrings(dictionary, policy, backend.substrings_engine_init,
-                                                           allocator, matches_budget, resident.views.size(),
+        substrings_prepared_t device = compiled_substrings(dictionary, policy, backend.substrings_engine_init, heap,
+                                                           matches_budget, resident.views.size(),
                                                            backend.runtime.stream);
         std::string const cover = suffix + substrings_policy_name(policy);
         bench_substrings_counts(backend, env, corpus, host, device, resident, device_haystacks, cover);
@@ -613,8 +611,8 @@ inline void bench_substrings_slice(simt_backend_t const &backend, environment_t 
     }
     for (sz_substrings_overlap_policy_t const policy : substrings_leftmost_policies_k) {
         substrings_prepared_t host = compiled_substrings(dictionary, policy, substrings_engine_init_cpu_, heap);
-        substrings_prepared_t device = compiled_substrings(dictionary, policy, backend.substrings_engine_init,
-                                                           allocator, matches_budget, resident.views.size(),
+        substrings_prepared_t device = compiled_substrings(dictionary, policy, backend.substrings_engine_init, heap,
+                                                           matches_budget, resident.views.size(),
                                                            backend.runtime.stream);
         bench_substrings_replace(backend, env, corpus, host, device, dictionary, resident, device_haystacks,
                                  device_replacements, suffix + substrings_policy_name(policy));
@@ -623,7 +621,7 @@ inline void bench_substrings_slice(simt_backend_t const &backend, environment_t 
         substrings_prepared_t host = compiled_substrings(dictionary, sz_substrings_overlapping_k,
                                                          substrings_engine_init_cpu_, heap);
         substrings_prepared_t device = compiled_substrings(dictionary, sz_substrings_overlapping_k,
-                                                           backend.substrings_engine_init, allocator, matches_budget,
+                                                           backend.substrings_engine_init, heap, matches_budget,
                                                            resident.views.size(), backend.runtime.stream);
         bench_substrings_bm25(backend, env, corpus, host, device, resident, device_haystacks, suffix);
     }
@@ -641,21 +639,19 @@ inline void bench_substrings_small_batch(simt_backend_t const &backend, environm
     if (sz_allocator_init_heap(&heap) != sz_success_k)
         throw std::runtime_error("The heap allocator could not be initialized.");
     std::size_t matches_budget = 0;
-    sz_allocator_t const allocator = backend.runtime.unified;
     substrings_corpus_t const resident(corpus, substrings_small_batch_haystacks_k);
     std::string const suffix = substrings_label(substrings_slice_t::sampled_k, sz_cased_k) + ":h" +
                                std::to_string(resident.views.size());
     if (!substrings_selects(env, simt_arm(backend, ""), suffix)) return;
-    substrings_dictionary_t const dictionary(substrings_sampled(env, corpus), sz_cased_k, allocator,
-                                             backend.runtime.stream);
+    substrings_dictionary_t const dictionary(substrings_sampled(env, corpus), sz_cased_k);
     if (dictionary.needles.empty()) return;
-    unified_strings_t const haystacks_tape = resident_strings(backend.runtime, resident.haystacks());
-    sz_strings_view_t const device_haystacks = haystacks_tape.view().raw;
+    device_strings_t const haystacks_tape = resident_strings(backend.runtime, resident.haystacks());
+    sz_strings_view_t const device_haystacks = haystacks_tape.view();
     for (sz_substrings_overlap_policy_t const policy :
          {sz_substrings_overlapping_k, sz_substrings_leftmost_longest_k}) {
         substrings_prepared_t host = compiled_substrings(dictionary, policy, substrings_engine_init_cpu_, heap);
-        substrings_prepared_t device = compiled_substrings(dictionary, policy, backend.substrings_engine_init,
-                                                           allocator, matches_budget, resident.views.size(),
+        substrings_prepared_t device = compiled_substrings(dictionary, policy, backend.substrings_engine_init, heap,
+                                                           matches_budget, resident.views.size(),
                                                            backend.runtime.stream);
         std::string const cover = suffix + substrings_policy_name(policy);
         bench_substrings_counts(backend, env, corpus, host, device, resident, device_haystacks, cover);
@@ -674,12 +670,10 @@ inline void bench_substrings_documents(simt_backend_t const &backend, environmen
     if (sz_allocator_init_heap(&heap) != sz_success_k)
         throw std::runtime_error("The heap allocator could not be initialized.");
     std::size_t matches_budget = 0;
-    sz_allocator_t const allocator = backend.runtime.unified;
     std::string const suffix = substrings_label(substrings_slice_t::sampled_k, sz_cased_k) + ":d" +
                                std::to_string((std::size_t)substrings_documents_k);
     if (!substrings_selects(env, simt_arm(backend, ""), suffix)) return;
-    substrings_dictionary_t const dictionary(substrings_sampled(env, corpus), sz_cased_k, allocator,
-                                             backend.runtime.stream);
+    substrings_dictionary_t const dictionary(substrings_sampled(env, corpus), sz_cased_k);
     if (dictionary.needles.empty()) return;
     char const *const first = corpus.tokens.front().data();
     std::size_t const bytes = (std::size_t)(corpus.tokens.back().data() + corpus.tokens.back().size() - first);
@@ -689,12 +683,12 @@ inline void bench_substrings_documents(simt_backend_t const &backend, environmen
         documents[index] = {first + begin, end - begin};
     }
     substrings_corpus_t const resident(documents);
-    unified_strings_t const haystacks_tape = resident_strings(backend.runtime, resident.haystacks());
-    sz_strings_view_t const device_haystacks = haystacks_tape.view().raw;
+    device_strings_t const haystacks_tape = resident_strings(backend.runtime, resident.haystacks());
+    sz_strings_view_t const device_haystacks = haystacks_tape.view();
     substrings_prepared_t host = compiled_substrings(dictionary, sz_substrings_overlapping_k,
                                                      substrings_engine_init_cpu_, heap);
     substrings_prepared_t device = compiled_substrings(dictionary, sz_substrings_overlapping_k,
-                                                       backend.substrings_engine_init, allocator, matches_budget,
+                                                       backend.substrings_engine_init, heap, matches_budget,
                                                        resident.views.size(), backend.runtime.stream);
     bench_substrings_bm25(backend, env, corpus, host, device, resident, device_haystacks, suffix);
 }
@@ -713,8 +707,8 @@ inline void bench_substrings_simt(simt_backend_t const &backend, environment_t c
             return substrings_selects(env, simt_arm(backend, ""), substrings_label(slice.first, slice.second));
         })) {
         substrings_corpus_t const resident(corpus);
-        unified_strings_t const haystacks_tape = resident_strings(backend.runtime, resident.haystacks());
-        sz_strings_view_t const device_haystacks = haystacks_tape.view().raw;
+        device_strings_t const haystacks_tape = resident_strings(backend.runtime, resident.haystacks());
+        sz_strings_view_t const device_haystacks = haystacks_tape.view();
         fmt::println("Starting multi-pattern search benchmarks...");
         std::optional<substrings_ranking_t> ranking;
         for (auto const &[slice, sensitivity] : slices)
@@ -752,15 +746,14 @@ inline void bench_regex_simt(simt_backend_t const &backend, environment_t const 
     if (sz_allocator_init_heap(&heap) != sz_success_k)
         throw std::runtime_error("The heap allocator could not be initialized.");
     substrings_corpus_t const resident(corpus);
-    unified_strings_t const haystacks_tape = resident_strings(backend.runtime, resident.haystacks());
-    sz_strings_view_t const device_haystacks = haystacks_tape.view().raw;
+    device_strings_t const haystacks_tape = resident_strings(backend.runtime, resident.haystacks());
+    sz_strings_view_t const device_haystacks = haystacks_tape.view();
     fmt::println("Starting regex benchmarks over {} resident haystacks...", resident.views.size());
     for (vocabulary_t const &vocabulary : regex_vocabularies_k) {
         if (!selects(vocabulary)) continue;
         regex_prepared_t host = compiled_regex(vocabulary, regex_engine_init_cpu_, heap);
-        regex_prepared_t device = compiled_regex(vocabulary, backend.regex_engine_init, backend.runtime.unified,
-                                                 backend.runtime.stream);
-        unified_strings_t const replacements_tape = resident_strings(backend.runtime, regex_replacements(vocabulary));
+        regex_prepared_t device = compiled_regex(vocabulary, backend.regex_engine_init, heap, backend.runtime.stream);
+        device_strings_t const replacements_tape = resident_strings(backend.runtime, regex_replacements(vocabulary));
         std::string const label = vocabulary.label;
         bench_simt_against_cpu(backend, env, corpus, "sz_regex_counts", label,
                                regex_counts_from_sz {sz_regex_counts, host, resident, resident.haystacks()},
@@ -774,13 +767,12 @@ inline void bench_regex_simt(simt_backend_t const &backend, environment_t const 
             backend, env, corpus, "sz_regex_replace", label,
             regex_replace_from_sz {sz_regex_replace, host, resident, resident.haystacks(),
                                    regex_replacements(vocabulary)},
-            regex_replace_from_sz {backend.regex_replace, device, resident, device_haystacks,
-                                   replacements_tape.view().raw, backend.runtime.stream, backend.regex_workspace});
+            regex_replace_from_sz {backend.regex_replace, device, resident, device_haystacks, replacements_tape.view(),
+                                   backend.runtime.stream, backend.regex_workspace});
     }
     if (!selects(regex_date_k)) return;
     regex_prepared_t host = compiled_regex(regex_date_k, regex_engine_init_cpu_, heap);
-    regex_prepared_t device = compiled_regex(regex_date_k, backend.regex_engine_init, backend.runtime.unified,
-                                             backend.runtime.stream);
+    regex_prepared_t device = compiled_regex(regex_date_k, backend.regex_engine_init, heap, backend.runtime.stream);
     bench_simt_against_cpu(backend, env, corpus, "sz_regex_extract", regex_date_k.label,
                            regex_extract_from_sz {sz_regex_extract, host, resident, resident.haystacks()},
                            regex_extract_from_sz {backend.regex_extract, device, resident, device_haystacks,
@@ -797,13 +789,13 @@ inline void bench_subdocuments_simt(simt_backend_t const &backend, environment_t
     corpus_t const &corpus = env.corpora.documents();
     sz_subdocuments_format_t const format = subdocuments_format(corpus);
     substrings_corpus_t const resident(subdocuments_documents(corpus));
-    unified_strings_t const documents_tape = resident_strings(backend.runtime, resident.haystacks());
-    sz_strings_view_t const device_documents = documents_tape.view().raw;
+    device_strings_t const documents_tape = resident_strings(backend.runtime, resident.haystacks());
+    sz_strings_view_t const device_documents = documents_tape.view();
     fmt::println("Starting path query benchmarks over {} resident documents...", resident.views.size());
     for (vocabulary_t const &vocabulary : subdocuments_vocabularies(format)) {
         subdocuments_prepared_t host = compiled_subdocuments(vocabulary, format, subdocuments_engine_init_cpu_, heap);
         subdocuments_prepared_t device = compiled_subdocuments(vocabulary, format, backend.subdocuments_engine_init,
-                                                               backend.runtime.unified, backend.runtime.stream);
+                                                               heap, backend.runtime.stream);
         std::string const label = vocabulary.label;
         bench_simt_against_cpu(
             backend, env, corpus, "sz_subdocuments_counts", label,
@@ -856,20 +848,20 @@ struct sha256_multistate_tape_from_sz_t {
     sz_kernel_sha256_multistate_update_t update;
     sz_kernel_sha256_multistate_digest_t digest;
     device_backend_t const &runtime;
-    unified_strings_t texts;
+    device_strings_t texts;
     std::size_t texts_bytes = 0;
-    unified_vector<sz_sha256_state_t> states;
-    unified_vector<sz_u8_t> digests;
+    device_vector<sz_sha256_state_t> states;
+    pinned_vector<sz_u8_t> digests;
 
     sha256_multistate_tape_from_sz_t(corpus_t const &corpus, sz_kernel_sha256_multistate_update_t update,
                                      sz_kernel_sha256_multistate_digest_t digest, device_backend_t const &runtime)
         : corpus(corpus), update(update), digest(digest), runtime(runtime),
-          states(unified_alloc<sz_sha256_state_t>(runtime.unified, runtime.stream)),
-          digests(unified_alloc<sz_u8_t>(runtime.unified, runtime.stream)) {}
+          states(device_alloc<sz_sha256_state_t>(runtime.device, runtime.stream)),
+          digests(pinned_alloc<sz_u8_t>(runtime.pinned, runtime.stream)) {}
 
-    /** Stages the corpus as one tape and its fresh states, once the filter keeps the row. */
+    /** Uploads the corpus as one tape and its fresh states, once the filter keeps the row. */
     void preprocess() {
-        if (!states.empty()) return;
+        if (states.size()) return;
         std::vector<sz_string_view_t> views(corpus.tokens.size());
         for (std::size_t index = 0; index != views.size(); ++index) {
             views[index] = {corpus.tokens[index].data(), corpus.tokens[index].size()};
@@ -878,13 +870,18 @@ struct sha256_multistate_tape_from_sz_t {
         sz_strings_view_t strings {};
         sz_strings_from_string_views(views.data(), views.size(), &strings);
         texts = resident_strings(runtime, strings);
-        states.resize(views.size());
+        std::vector<sz_sha256_state_t> fresh(views.size());
+        for (sz_sha256_state_t &state : fresh) sz_sha256_state_init_best(&state, cpu_capabilities_enabled(), nullptr);
         digests.resize(views.size() * STRINGZILLA_SHA256_DIGEST_LENGTH);
-        for (sz_sha256_state_t &state : states) sz_sha256_state_init_serial(&state, nullptr);
+        if (states.resize_uninitialized(fresh.size()) != sz::status_t::success_k ||
+            runtime.copy(states.data(), fresh.data(), fresh.size() * sizeof(sz_sha256_state_t), runtime.stream) !=
+                sz_success_k ||
+            sz_stream_synchronize_best(runtime.capabilities, runtime.stream) != sz_success_k)
+            throw std::runtime_error("The states would not reach the device.");
     }
 
     call_result_t operator()(std::size_t) {
-        sz_strings_view_t const strings = texts.view().raw;
+        sz_strings_view_t const strings = texts.view();
         if (update(states.data(), &strings, runtime.stream) != sz_success_k ||
             digest(states.data(), states.size(), digests.data(), runtime.stream) != sz_success_k ||
             sz_stream_synchronize_best(runtime.capabilities, runtime.stream) != sz_success_k)

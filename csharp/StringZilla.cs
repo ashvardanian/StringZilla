@@ -398,7 +398,8 @@ public static unsafe class Sz {
         fixed (byte* s = source)
         fixed (byte* l = lut) {
             SzStringsView strings = SzStringsView.U32Tape(s, offsets, 1);
-            SzStringsView tape = SzStringsView.U32Tape(d, d == s ? offsets : offsets + 2, 1);
+            SzStringsSpan tape = new() {
+                Layout = 0, Count = 1, PayloadBytes = (nuint)source.Length, Data = d, Offsets = d == s ? offsets : offsets + 2 };
             Check("sz_strings_lookup_best", Native.sz_strings_lookup_best(
                 &strings, null, 1, l, nint.Zero, &tape, Cpus, nint.Zero));
         }
@@ -1253,7 +1254,7 @@ public unsafe ref struct UncasedMatchEnumerator {
 
 /// <summary>A native call returned a non-success <c>sz_status_t</c>, kept in <see cref="Status"/>.</summary>
 public class StatusException : InvalidOperationException {
-    private protected const int MissingKernel = -20; // `sz_missing_kernel_k`
+    private protected const int MissingKernel = -19; // `sz_missing_kernel_k`
 
     /// <summary>The raw <c>sz_status_t</c> code, e.g. -10 for <c>sz_bad_alloc_k</c>.</summary>
     public int Status { get; }
@@ -1278,11 +1279,12 @@ public class StatusException : InvalidOperationException {
             -16 => "sz_missing_gpu_k",
             -17 => "sz_device_code_mismatch_k",
             -18 => "sz_device_memory_mismatch_k",
-            -19 => "sz_authentication_failed_k",
-            -20 => "sz_missing_kernel_k",
-            -21 => "sz_missing_library_k",
-            -22 => "sz_invalid_syntax_k",
+            -19 => "sz_missing_kernel_k",
+            -20 => "sz_misaligned_k",
+            -22 => "sz_missing_library_k",
             -23 => "sz_unsupported_k",
+            -24 => "sz_authentication_failed_k",
+            -25 => "sz_invalid_syntax_k",
             _ => "sz_status_unknown_k",
         };
 }
@@ -1585,7 +1587,7 @@ internal static unsafe partial class Native {
     [LibraryImport(Lib)] internal static partial int sz_sha256_state_update_best(nint state, nint data, nuint len, ulong caps, nint stream);
     [LibraryImport(Lib)] internal static partial int sz_sha256_state_digest_best(nint state, nint digest, ulong caps, nint stream);
     [LibraryImport(Lib)] internal static partial int sz_fill_random_best(nint text, nuint len, ulong nonce, ulong caps, nint stream);
-    [LibraryImport(Lib)] internal static partial int sz_strings_lookup_best(SzStringsView* strings, nuint* order, nuint count, byte* lut, nint allocator, SzStringsView* tape, ulong caps, nint stream);
+    [LibraryImport(Lib)] internal static partial int sz_strings_lookup_best(SzStringsView* strings, nuint* order, nuint count, byte* lut, nint allocator, SzStringsSpan* tape, ulong caps, nint stream);
 
     #endregion
 
@@ -1610,9 +1612,8 @@ internal unsafe struct SzStringView {
     public nuint Length;
 }
 
-/// <summary>Mirrors C <c>sz_strings_view_t</c> and the <c>sz_strings_span_t</c> sharing its layout: a 4-byte
-/// layout, the count, then a tape's bytes and offsets, or an accessor's <c>get</c> and <c>handle</c>, 32 bytes
-/// on 64-bit targets.</summary>
+/// <summary>Mirrors C <c>sz_strings_view_t</c>: a 4-byte layout, the count, then a tape's bytes and offsets, or an
+/// accessor's <c>get</c> and <c>handle</c>, 32 bytes on 64-bit targets.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct SzStringsView {
     public int Layout;
@@ -1629,6 +1630,17 @@ internal unsafe struct SzStringsView {
     public static SzStringsView Accessor(
         delegate* unmanaged<void*, nuint*, nuint, SzStringView*, void> get, void* handle, nuint count) =>
         new() { Layout = 2, Count = count, First = get, Second = handle };
+}
+
+/// <summary>Mirrors C <c>sz_strings_span_t</c>, a writable tape: the layout, the count, the bytes of every string
+/// together, then the bytes and the offsets.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct SzStringsSpan {
+    public int Layout;
+    public nuint Count;
+    public nuint PayloadBytes;
+    public byte* Data;
+    public uint* Offsets;
 }
 
 /// <summary>Backs a <see cref="SzStringsView"/> accessor over (start, length) ranges into one caller-pinned

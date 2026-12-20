@@ -110,7 +110,7 @@ static char const doc_LevenshteinEngine_distances_workspace[] =                 
     "\n"                                                                                          //
     "Example:\n"                                                                                  //
     "  >>> engine = sz.LevenshteinEngine(sz.Strings(['hello']))\n"                                //
-    "  >>> engine.distances_workspace(2, 9).fastest_bytes > 0\n"                                  //
+    "  >>> engine.distances_workspace(2, 9).device.fastest_bytes > 0\n"                           //
     "  True";
 
 static PyObject *LevenshteinEngine_distances_workspace(LevenshteinEngine *self, PyObject *const *args,
@@ -149,37 +149,37 @@ static PyObject *LevenshteinEngine_distances_workspace(LevenshteinEngine *self, 
     return sz_py_workspace_from_record(&needed);
 }
 
-static char const doc_LevenshteinEngine_distances[] =                                               //
-    "distances(candidates, out, *, symbol_counts=None, order=None, bound=None, stream=None,\n"      //
-    "          workspace=None) -> None\n"                                                           //
-    "\n"                                                                                            //
-    "Score every prepared query against every candidate, into `out`.\n"                             //
-    "\n"                                                                                            //
-    "Args:\n"                                                                                       //
-    "  candidates (Strings): Texts forming the matrix columns, from `Strings.copy` on a GPU.\n"     //
-    "  out (buffer): Writable 2-D buffer of pointer-width unsigned integers like numpy.uintp,\n"    //
-    "    at least (len(queries), len(candidates)), contiguous along its candidate axis.\n"          //
-    "  symbol_counts (buffer, optional): Each candidate's exact length in the engine's symbols,\n"  //
-    "    as pointer-width unsigned integers, which a host round reads instead of counting.\n"       //
-    "  order (buffer, optional): A permutation of the candidate indices, as pointer-width\n"        //
-    "    unsigned integers, to visit them in, grouping similar lengths so a host round runs\n"      //
-    "    shorter. A GPU engine reads neither hint.\n"                                               //
-    "  bound (int, optional): The largest distance reported exactly. A candidate past it reports\n" //
-    "    exactly bound + 1, and None keeps every distance exact.\n"                                 //
-    "  stream (int, optional): A stream of the engine's device as an integer, or None for the\n"    //
-    "    default. A device engine enqueues there, so `out` must be device-reachable; a host\n"      //
-    "    engine raises BufferError.\n"                                                              //
-    "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"   //
-    "    least the `smallest_bytes` of `distances_workspace(len(candidates), candidates_bytes)`\n"  //
-    "    for the candidates' total bytes. With it the call allocates nothing and, on a GPU,\n"      //
-    "    enqueues and returns; without it the call allocates `fastest_bytes` itself, and on a\n"    //
-    "    GPU waits on the device to free it.\n"                                                     //
-    "Example:\n"                                                                                    //
-    "  >>> engine = sz.LevenshteinEngine(sz.Strings(['hello', 'world']))\n"                         //
-    "  >>> out = memoryview(bytearray(32)).cast('Q', (2, 2))\n"                                     //
-    "  >>> workspace = bytearray(engine.distances_workspace(2, 9).fastest_bytes)\n"                 //
-    "  >>> engine.distances(sz.Strings(['hallo', 'word']), out, workspace=workspace)\n"             //
-    "  >>> out[0, 0]\n"                                                                             //
+static char const doc_LevenshteinEngine_distances[] =                                                     //
+    "distances(candidates, out, *, symbol_counts=None, order=None, bound=None, stream=None,\n"            //
+    "          workspace=None) -> None\n"                                                                 //
+    "\n"                                                                                                  //
+    "Score every prepared query against every candidate, into `out`.\n"                                   //
+    "\n"                                                                                                  //
+    "Args:\n"                                                                                             //
+    "  candidates (Strings): Texts forming the matrix columns, from `Strings.copy` on a GPU.\n"           //
+    "  out (buffer): Writable 2-D buffer of pointer-width unsigned integers like numpy.uintp,\n"          //
+    "    at least (len(queries), len(candidates)), contiguous along its candidate axis.\n"                //
+    "  symbol_counts (buffer, optional): Each candidate's exact length in the engine's symbols,\n"        //
+    "    as pointer-width unsigned integers, which a host round reads instead of counting.\n"             //
+    "  order (buffer, optional): A permutation of the candidate indices, as pointer-width\n"              //
+    "    unsigned integers, to visit them in, grouping similar lengths so a host round runs\n"            //
+    "    shorter. A GPU engine reads neither hint.\n"                                                     //
+    "  bound (int, optional): The largest distance reported exactly. A candidate past it reports\n"       //
+    "    exactly bound + 1, and None keeps every distance exact.\n"                                       //
+    "  stream (int, optional): A stream of the engine's device as an integer, or None on the\n"           //
+    "    CPU. A device engine enqueues there, so `out` must be device-reachable; a host\n"                //
+    "    engine raises BufferError.\n"                                                                    //
+    "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"         //
+    "    least the `device.smallest_bytes` of `distances_workspace(len(candidates), candidates_bytes)`\n" //
+    "    for the candidates' total bytes. With it the call allocates nothing and, on a GPU,\n"            //
+    "    enqueues and returns; without it the call allocates `device.fastest_bytes` itself, and on a\n"   //
+    "    GPU waits on the device to free it.\n"                                                           //
+    "Example:\n"                                                                                          //
+    "  >>> engine = sz.LevenshteinEngine(sz.Strings(['hello', 'world']))\n"                               //
+    "  >>> out = memoryview(bytearray(32)).cast('Q', (2, 2))\n"                                           //
+    "  >>> workspace = bytearray(engine.distances_workspace(2, 9).device.fastest_bytes)\n"                //
+    "  >>> engine.distances(sz.Strings(['hallo', 'word']), out, workspace=workspace)\n"                   //
+    "  >>> out[0, 0]\n"                                                                                   //
     "  1";
 
 static PyObject *LevenshteinEngine_distances(LevenshteinEngine *self, PyObject *const *args,
@@ -263,7 +263,7 @@ static PyObject *LevenshteinEngine_distances(LevenshteinEngine *self, PyObject *
         }
     // A host round decodes rune candidates into its workspace, so their bytes size it.
     sz_size_t candidates_bytes = 0;
-    sz_workspace_t needed = {0, 0, 0};
+    sz_workspace_t needed = {0};
     if (capability <= sz_cap_cpus_k) {
         sz_string_view_t views[sz_strings_block_views_k];
         for (sz_size_t index = 0; index != candidates.count; ++index) {
@@ -273,15 +273,22 @@ static PyObject *LevenshteinEngine_distances(LevenshteinEngine *self, PyObject *
     }
     sz_status_t status = sz_levenshtein_distances_workspace(&self->engine, candidates.count, candidates_bytes, &needed,
                                                             stream);
+    if (status != sz_success_k) {
+        PyBuffer_Release(&hint_views[0]), PyBuffer_Release(&hint_views[1]), PyBuffer_Release(&out_view);
+        sz_py_raise_status(status, "distances()");
+        return NULL;
+    }
     sz_py_workspace_t scratch;
-    if (!sz_py_workspace_open(&scratch, workspace_object, sz_py_workspace_span(needed.smallest_bytes), capability)) {
+    if (!sz_py_workspace_open(&scratch, workspace_object, sz_py_workspace_span(needed.device.smallest_bytes),
+                              capability)) {
         PyBuffer_Release(&hint_views[0]), PyBuffer_Release(&hint_views[1]), PyBuffer_Release(&out_view);
         return NULL;
     }
 
     sz_size_t *const distances = (sz_size_t *)out_view.buf;
     Py_BEGIN_ALLOW_THREADS;
-    if (status == sz_success_k) status = sz_py_workspace_begin(&scratch, needed.fastest_bytes, capability, stream);
+    if (status == sz_success_k)
+        status = sz_py_workspace_begin(&scratch, needed.device.fastest_bytes, capability, stream);
     if (status == sz_success_k)
         status = sz_levenshtein_distances(&self->engine, &candidates, symbol_counts, order, bound, distances,
                                           strides[0], scratch.data, scratch.bytes, stream);
@@ -314,7 +321,7 @@ static char const doc_LevenshteinEngine[] =                                     
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
     "    defaulting to capabilities_enabled_cpu().\n"                                                //
     "  stream (int, optional): A stream of that vendor as an integer, naming the device, or None\n"  //
-    "    for the default.\n"                                                                         //
+    "    on the CPU.\n"                                                                              //
     "Example:\n"                                                                                     //
     "  >>> engine = sz.LevenshteinEngine(sz.Strings(['hello']), symbol='bytes')\n"                   //
     "  >>> out = memoryview(bytearray(8)).cast('Q', (1, 1))\n"                                       //

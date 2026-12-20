@@ -216,9 +216,13 @@ def test_sha256_lanes_strings(lanes_count: int, rng: Random):
     for texts in (sz.Strings(messages), sz.Strings([""] + messages)[1:]):
         expected = [hashlib.sha256(str(text).encode()).digest() for text in texts]
         assert sz.Sha256s(lanes_count).update(texts).digest() == expected
-    for gpu in enabled_gpus.values():
-        lanes = sz.Sha256s(lanes_count, capabilities=gpu).update(sz.Strings(messages).copy(gpu), capabilities=gpu)
-        assert lanes.hexdigest(capabilities=gpu) == [digest.hex() for digest in expected]
+    for vendor, gpu in enabled_gpus.items():
+        stream = getattr(sz, f"stream_init_{vendor}")(0)
+        tape = sz.Strings(messages).copy(gpu, stream=stream)
+        lanes = sz.Sha256s(lanes_count, capabilities=gpu, stream=stream).update(tape, capabilities=gpu, stream=stream)
+        assert lanes.hexdigest(capabilities=gpu, stream=stream) == [digest.hex() for digest in expected]
+        sz.synchronize(gpu, stream)
+        getattr(sz, f"stream_free_{vendor}")(stream)
 
 
 @pytest.mark.skipif(not numpy_available, reason="NumPy is not installed")

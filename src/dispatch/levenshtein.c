@@ -364,6 +364,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init(sz_levenshtein_engine_t *
 }
 
 STRINGZILLA_API void sz_levenshtein_engine_free(sz_levenshtein_engine_t *engine, sz_stream_t stream) {
+    sz_engine_release_device_(engine->memory_device, engine->memory_bytes, engine->capability);
     sz_levenshtein_engine_free_(engine, stream);
 }
 

@@ -42,7 +42,8 @@ class levenshtein_engine_t {
      *  @param[in] queries The patterns every candidate is scored against.
      *  @param[in] symbol Whether a distance counts bytes or UTF-8 runes.
      *  @param[in] allocator Source of the engine's block, kept until it is destroyed, or null for
-     *      the unified allocator of @p capabilities.
+     *      the heap on the CPU, CUDA and ROCm, whose kernels read a copy queued into the stream's
+     *      device memory, and shared Metal storage on Metal.
      *  @param[in] capabilities Capabilities to pick from.
      *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
      */
@@ -86,8 +87,9 @@ class levenshtein_engine_t {
      *      @p bound + 1. @c SIZE_MAX keeps every distance exact.
      *  @param[out] distances The block, device-reachable on a device.
      *  @param[in] distances_stride Bytes from one query's row to the next.
-     *  @param[in] workspace At least the @c smallest_bytes of @ref distances_workspace for these
-     *      candidates, device-reachable on a device, untouched by other calls until this one ends.
+     *  @param[in] workspace At least the @c device.smallest_bytes of @ref distances_workspace
+     *      for these candidates, device-reachable on a device, untouched by other calls until
+     *      this one ends.
      *  @param[in] stream Null on the CPU, or the stream of the engine's device.
      *
      *  @par Statuses:

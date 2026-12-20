@@ -623,6 +623,7 @@ if (STRINGZILLA_METAL_ARCH)
     stringzilla_add_gpu_unit(
         src/capabilities/metal.c "${stringzilla_metal_resolved_architectures_}"
         stringzilla_metal_capabilities_compiled_ "-framework Metal" "-framework Foundation"
+        "$<$<PLATFORM_ID:Darwin>:-framework IOKit>" "$<$<PLATFORM_ID:Darwin>:-framework CoreFoundation>"
     )
     target_compile_options(stringzilla_metal_ PRIVATE ${stringzilla_embed_options_})
     foreach (library_ IN LISTS stringzilla_libraries_)

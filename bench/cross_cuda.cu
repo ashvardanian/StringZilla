@@ -25,13 +25,11 @@ void bench_cross_cuda(environment_t &env, std::size_t ordinal) {
     runtime.stream = stream.handle;
     if (sz_capabilities_detected_cuda(ordinal, &runtime.capabilities) != sz_success_k)
         throw std::runtime_error("Device capabilities could not be queried.");
-    if (sz_allocator_init_unified_cuda(&runtime.unified) != sz_success_k)
-        throw std::runtime_error("The unified allocator could not be initialized.");
     if (sz_allocator_init_device_cuda(&runtime.device) != sz_success_k)
         throw std::runtime_error("The device allocator could not be initialized.");
     if (sz_allocator_init_pinned_cuda(&runtime.pinned) != sz_success_k)
         throw std::runtime_error("The pinned allocator could not be initialized.");
-    runtime.copy = sz_copy_cuda_;
+    runtime.copy = sz_memory_copy_cuda;
     runtime.free_bytes = [](sz_stream_t stream) -> sz_size_t {
         int caller = 0;
         if (sz_device_enter_cuda_(stream, &caller) != sz_success_k) return 0;

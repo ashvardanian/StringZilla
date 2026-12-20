@@ -40,11 +40,11 @@ void test_cross_metal(std::size_t ordinal) {
         run_test_case("test_cross_metal", [] { return case_result_t::skipped("the device is below Apple7"); });
         return;
     }
-    if (!expect_equal(sz_allocator_init_unified_metal(&runtime.pinned), sz_success_k)) return;
-    runtime.device = runtime.pinned;
+    if (!expect_equal(sz_allocator_init_pinned_metal(&runtime.pinned), sz_success_k)) return;
+    if (!expect_equal(sz_allocator_init_device_metal(&runtime.device), sz_success_k)) return;
     // Every device tape a case gathers is carved from one block, which the case rewinds when done.
     std::size_t const arena_bytes = (std::size_t)512 << 20;
-    unified_alloc<char> const arena_allocator(runtime.device, runtime.stream);
+    device_alloc<char> const arena_allocator(runtime.device, runtime.stream);
     std::unique_ptr<char, device_block_release_t> const arena_block(arena_allocator.allocate(arena_bytes),
                                                                     {arena_allocator, arena_bytes});
     if (!expect_true(arena_block != nullptr)) return;
@@ -55,13 +55,17 @@ void test_cross_metal(std::size_t ordinal) {
     capability_gate_t const metal_gate(sz_cap_metal_k, runtime.capabilities);
     run_test_case("sz_allocator_init_device_best(sz_cap_metal_k)", metal_gate, [&] {
         sz_allocator_t device {};
-        expect_equal(sz_allocator_init_device_best(&device, sz_cap_metal_k), sz_success_k);
-        expect_true(device.allocate == runtime.pinned.allocate && device.free == runtime.pinned.free &&
-                    device.handle == runtime.pinned.handle);
-        device = sz_allocator_t {};
-        expect_equal(sz_allocator_init_pinned_best(&device, sz_cap_metal_k), sz_success_k);
-        expect_true(device.allocate == runtime.pinned.allocate && device.free == runtime.pinned.free &&
-                    device.handle == runtime.pinned.handle);
+        if (!expect_equal(sz_allocator_init_device_best(&device, sz_cap_metal_k), sz_success_k)) return;
+        void *const refused = device.allocate(1, device.handle, nullptr);
+        expect_true(refused == nullptr);
+        if (refused) device.free(refused, 1, device.handle, nullptr);
+        void *const device_block = device.allocate(1, device.handle, runtime.stream);
+        if (expect_true(device_block != nullptr)) device.free(device_block, 1, device.handle, nullptr);
+
+        sz_allocator_t pinned {};
+        if (!expect_equal(sz_allocator_init_pinned_best(&pinned, sz_cap_metal_k), sz_success_k)) return;
+        void *const pinned_block = pinned.allocate(1, pinned.handle, nullptr);
+        if (expect_true(pinned_block != nullptr)) pinned.free(pinned_block, 1, pinned.handle, nullptr);
     });
 #if STRINGZILLA_TARGET_METAL
     device_kernels const metal {

@@ -681,7 +681,7 @@ The libraries compile every one of them the toolchain builds, as one probe per k
 GPUs add `cuda` with its `ampere`, `hopper` and `blackwell` tiers, `rocm` with its `cdna3`, `cdna4` and `cdna5` tiers, and `metal`, which `sz_capabilities_enabled_cuda` and its ROCm and Metal twins report for one device, named by that runtime's ordinal.
 In C, `sz_capabilities_detected_cpu` reports what the CPU runs as a bitmask, `sz_capabilities_compiled_cpu` what the binary holds kernels for, and `sz_capabilities_enabled_cpu` both at once, while `sz_capabilities_name` spells any mask into a buffer of `STRINGZILLA_CAPABILITIES_NAME_CAPACITY` bytes.
 Every verb has a dispatch point, like `sz_find_best`, which takes such a mask and a stream, and runs the best capability the mask shares with the verb's list, `serial` first on the CPU.
-The stream is null on the CPU, and on a GPU names the device, null meaning the default one, while `sz_stream_init_cuda(ordinal, &stream)` and its ROCm and Metal twins make one on any other.
+The stream is null on the CPU, and on a GPU names the device, a record from `sz_stream_init_cuda(ordinal, &stream)` or `sz_stream_adopt_cuda` and their ROCm and Metal twins.
 Every dispatch point returns a status, `sz_missing_kernel_k` when no capability in the mask has the kernel.
 
 ```c

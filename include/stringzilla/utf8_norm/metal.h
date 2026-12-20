@@ -51,7 +51,7 @@ STRINGZILLA_API sz_status_t sz_utf8_norm_metal(sz_cptr_t source, sz_size_t sourc
     sz_size_t const chunks = sz_size_divide_round_up(source_length, (sz_size_t)64);
     sz_utf8_norm_arguments_metal_t const arguments = {source_length, (sz_u64_t)form, chunks};
     if (source_length <= 16384) {
-        void *const pipeline = sz_metal_pipeline_(call.context, sz_utf8_norm_source_metal_,
+        void *const pipeline = sz_metal_pipeline_(call.record, sz_utf8_norm_source_metal_,
                                                   "sz_utf8_norm_metal_kernel_");
         sz_size_t const ceiling = pipeline ? sz_metal_count_(pipeline, "maxTotalThreadsPerThreadgroup") : 0;
         if (!ceiling) return sz_metal_commit_(&call, sz_device_code_mismatch_k);
@@ -64,12 +64,10 @@ STRINGZILLA_API sz_status_t sz_utf8_norm_metal(sz_cptr_t source, sz_size_t sourc
     }
     sz_size_t const groups = sz_size_divide_round_up(chunks, (sz_size_t)32);
     if (groups > 0xFFFFFFFFu) return sz_metal_commit_(&call, sz_unexpected_dimensions_k);
-    void *const count = sz_metal_pipeline_(call.context, sz_utf8_norm_source_metal_,
-                                           "sz_utf8_norm_count_metal_kernel_");
-    void *const offsets = sz_metal_pipeline_(call.context, sz_utf8_norm_source_metal_,
+    void *const count = sz_metal_pipeline_(call.record, sz_utf8_norm_source_metal_, "sz_utf8_norm_count_metal_kernel_");
+    void *const offsets = sz_metal_pipeline_(call.record, sz_utf8_norm_source_metal_,
                                              "sz_utf8_norm_offsets_metal_kernel_");
-    void *const write = sz_metal_pipeline_(call.context, sz_utf8_norm_source_metal_,
-                                           "sz_utf8_norm_write_metal_kernel_");
+    void *const write = sz_metal_pipeline_(call.record, sz_utf8_norm_source_metal_, "sz_utf8_norm_write_metal_kernel_");
     if (!count || !offsets || !write || sz_metal_count_(count, "threadExecutionWidth") != 32 ||
         sz_metal_count_(offsets, "threadExecutionWidth") != 32 ||
         sz_metal_count_(count, "maxTotalThreadsPerThreadgroup") < 32 ||
@@ -79,7 +77,7 @@ STRINGZILLA_API sz_status_t sz_utf8_norm_metal(sz_cptr_t source, sz_size_t sourc
     sz_size_t const spans_bytes = chunks * 3 * sizeof(sz_u64_t);
     sz_size_t const blocks_bytes = groups * sizeof(sz_u64_t);
     void *const scratch = ((void *(*)(void *, SEL, sz_size_t, sz_size_t))objc_msgSend)(
-        call.context->device, sel_registerName("newBufferWithLength:options:"), spans_bytes + blocks_bytes,
+        call.record->state->device, sel_registerName("newBufferWithLength:options:"), spans_bytes + blocks_bytes,
         (sz_size_t)32);
     if (!scratch) return sz_metal_commit_(&call, sz_bad_alloc_k);
     buffers[3] = (sz_metal_bound_t) {scratch, 0};

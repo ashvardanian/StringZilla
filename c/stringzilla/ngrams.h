@@ -49,6 +49,7 @@
 
 #include "stringzilla/types.h"        // `sz_size_t`
 #include "stringzilla/capabilities.h" // `sz_kernel_kind_t`, `sz_kernel_punned_t`
+#include "stringzilla/memory.h"       // `sz_engine_release_device_`
 
 #ifdef __cplusplus
 extern "C" {
@@ -74,13 +75,13 @@ extern "C" {
  *      state per candidate, zero asking for its default; one that keeps none ignores it.
  *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu or
  *      @c sz_capabilities_enabled_metal report; its group picks the CPU or a GPU vendor.
- *  @param[in] allocator Source of the engine's blocks, or @c STRINGZILLA_NULL for
- *      @ref sz_allocator_init_unified_best of @p capabilities; stored by value, so
- *      @ref sz_ngrams_engine_free needs no allocator of its own.
+ *  @param[in] allocator Where the host block comes from, or @c STRINGZILLA_NULL for the heap, or
+ *      Metal shared memory; on CUDA and ROCm kernels read a copy queued into device memory.
+ *      Stored by value, so @ref sz_ngrams_engine_free needs none.
  *  @param[in] stream Null on the CPU. On a GPU, the stream to queue on, also naming the device:
- *      a @c cudaStream_t, a @c hipStream_t, or an @c id<MTLCommandQueue>; null for the default.
+ *      a record of @c sz_stream_init_cuda, @c sz_stream_adopt_cuda or their twins, required.
  *
- *  @note May join @p stream; no other verb ever does.
+ *  @note May join @p stream.
  *
  *  @par Statuses:
  *  - @c sz_missing_kernel_k No capability of the mask has an init.
@@ -106,6 +107,7 @@ STRINGZILLA_API void sz_ngrams_engine_free(sz_ngrams_engine_t *engine, sz_stream
  *
  *  @par Statuses:
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
+ *  - @c sz_device_memory_mismatch_k On a device, an engine the device of @p stream cannot use.
  */
 STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace(sz_ngrams_engine_t const *engine, sz_size_t candidates_count,
                                                          sz_size_t candidates_bytes, sz_workspace_t *workspace,
@@ -127,8 +129,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace(sz_ngrams_engine_t cons
  *  @param[in] engine The prepared tables, never written, so any number of threads, streams or
  *      queues may score it at once.
  *  @param[in] candidates The texts whose N-grams are probed against the tables, on the residency
- *      the engine was built for: any layout on the CPU, and on a device a tape
- *      @ref sz_strings_to_tape_best wrote into a unified allocator.
+ *      the engine was built for: any layout on the CPU, and on a device a tape the device reaches.
  *  @param[in] radius The share of the query's distinct N-grams a pair may miss, in [0, 1]; 1 or
  *      more keeps every share exact.
  *  @param[out] shares Shares in [0, 1] with a unit-strided width axis, laid out as shown below.
@@ -136,11 +137,11 @@ STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace(sz_ngrams_engine_t cons
  *      @c sizeof(sz_f32_t) and at least the candidates times @p shares_candidate_stride.
  *  @param[in] shares_candidate_stride Bytes between candidate rows, a multiple of
  *      @c sizeof(sz_f32_t) and at least the bytes of the widths the engine was prepared at.
- *  @param[in] workspace At least the @c smallest_bytes of @ref sz_ngrams_overlaps_workspace for
- *      these candidates, 8-byte aligned; null where that is zero.
+ *  @param[in] workspace At least the @c device.smallest_bytes of @ref sz_ngrams_overlaps_workspace
+ *      for these candidates, aligned to @c sz_default_alignment_k; null where that is zero.
  *  @param[in] workspace_bytes Bytes of @p workspace.
  *  @param[in] stream Null on the CPU. On a GPU, the stream to queue on, which also names the device
- *      the round runs on; null for the default.
+ *      the round runs on, required: a null stream names the CPU.
  *
  *  @note Asymmetric: a candidate holding the whole query shares all of it however much more it
  *      holds, so swapping sides changes the share.
@@ -154,7 +155,8 @@ STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace(sz_ngrams_engine_t cons
  *
  *  @par Statuses:
  *  - @c sz_unexpected_dimensions_k Either stride is not a whole number of entries, or under the
- *    axis it spans; or a null, misaligned or short workspace.
+ *    axis it spans; or a null or short workspace.
+ *  - @c sz_misaligned_k A workspace off @c sz_default_alignment_k.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k On a device, an engine, an output, an accessor, a tape or a
@@ -174,6 +176,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_overlaps(sz_ngrams_engine_t const *engine,
  *
  *  @par Statuses:
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
+ *  - @c sz_device_memory_mismatch_k On a device, an engine the device of @p stream cannot use.
  */
 STRINGZILLA_API sz_status_t sz_ngrams_sketches_workspace(sz_ngrams_engine_t const *engine, sz_size_t texts_count,
                                                          sz_size_t texts_bytes, sz_size_t slots,
@@ -188,25 +191,28 @@ STRINGZILLA_API sz_status_t sz_ngrams_sketches_workspace(sz_ngrams_engine_t cons
  *
  *  @param[in] engine Any engine, queries or none, never written.
  *  @param[in] texts The texts, on the residency the engine was built for: any layout on the CPU,
- *      and on a device a tape @ref sz_strings_to_tape_best wrote into a unified allocator.
+ *      and on a device a tape the device reaches.
  *  @param[in] slots Bytes of one sketch, at least one and below 2³².
  *  @param[out] sketches One sketch per text; sketch @c i starts at
  *      <tt>sketches + i * sketches_stride</tt>.
  *  @param[in] sketches_stride Bytes from one sketch to the next, at least @p slots.
- *  @param[in] workspace At least the @c smallest_bytes of @ref sz_ngrams_sketches_workspace,
- *      4-byte aligned; null where that is zero.
+ *  @param[in] workspace At least the @c device.smallest_bytes of @ref sz_ngrams_sketches_workspace,
+ *      aligned to @c sz_default_alignment_k; null where that is zero.
  *  @param[in] workspace_bytes Bytes of @p workspace.
  *  @param[in] stream Null on the CPU. On a GPU, the stream to queue on, also naming the device.
  *
- *  @note On a device, never joins.
+ *  @note Metal may allocate host memory for queue bookkeeping, and waits for earlier work on
+ *      @p stream to check that each tape ends inside its block; CUDA and ROCm never join.
  *
  *  @par Statuses:
- *  - @c sz_unexpected_dimensions_k No slots, too many, or a stride under them; a null, misaligned
- *    or short workspace on the CPU; on a device, more slots than one warp's shared memory ranks.
+ *  - @c sz_unexpected_dimensions_k No slots, too many, or a stride under them; a null or short
+ *    workspace on the CPU; on a device, more slots than one warp's shared memory ranks.
+ *  - @c sz_misaligned_k A workspace off @c sz_default_alignment_k on the CPU.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k On a device, an output, a tape or a stream the device of
  *    @p stream cannot use.
+ *  - @c sz_bad_alloc_k Metal could not allocate host memory for queue bookkeeping.
  */
 STRINGZILLA_API sz_status_t sz_ngrams_sketches(sz_ngrams_engine_t const *engine, sz_strings_view_t const *texts,
                                                sz_size_t slots, sz_u8_t *sketches, sz_size_t sketches_stride,
@@ -675,6 +681,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init(sz_ngrams_engine_t *engine, sz
 }
 
 STRINGZILLA_API void sz_ngrams_engine_free(sz_ngrams_engine_t *engine, sz_stream_t stream) {
+    sz_engine_release_device_(engine->memory_device, engine->memory_bytes, engine->capability);
     sz_ngrams_engine_close_(engine, stream);
 }
 

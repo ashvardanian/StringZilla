@@ -52,7 +52,8 @@ class substrings_engine_t {
      *  @param[in] matches_budget Matches one device round may emit, zero asking for a default.
      *  @param[in] haystacks_budget Haystacks one device round may carry, zero asking for a default.
      *  @param[in] allocator Source of the engine's block, kept until it is destroyed, or null for
-     *      the unified allocator of @p capabilities.
+     *      the heap on the CPU, CUDA and ROCm, whose kernels read a copy queued into the stream's
+     *      device memory, and shared Metal storage on Metal.
      *  @param[in] capabilities Capabilities to pick from.
      *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
      */
@@ -92,8 +93,9 @@ class substrings_engine_t {
      *  @brief Marks which haystacks hold any match, one bit each, the lowest bit first.
      *  @param[in] haystacks The texts to search.
      *  @param[out] contained At least one bit per haystack.
-     *  @param[in] workspace At least the @c smallest_bytes of @ref workspace for these haystacks,
-     *      reachable by the engine's device, which no other call touches until this one is done.
+     *  @param[in] workspace At least the @c device.smallest_bytes of @ref workspace for these
+     *      haystacks, reachable by the engine's device, which no other call touches until this
+     *      one is done.
      *  @param[in] stream Null on the CPU, or the stream of the engine's device.
      *
      *  @par Statuses:
@@ -115,8 +117,9 @@ class substrings_engine_t {
      *  @param[in] counts_stride Bytes from one haystack's count to the next.
      *  @param[out] overflow Matches past the engine's budget before any cover, zero when all fit,
      *      device-reachable on a device and written in stream order.
-     *  @param[in] workspace At least the @c smallest_bytes of @ref workspace for these haystacks,
-     *      reachable by the engine's device, which no other call touches until this one is done.
+     *  @param[in] workspace At least the @c device.smallest_bytes of @ref workspace for these
+     *      haystacks, reachable by the engine's device, which no other call touches until this
+     *      one is done.
      *  @param[in] stream Null on the CPU, or the stream of the engine's device.
      *
      *  @par Statuses:

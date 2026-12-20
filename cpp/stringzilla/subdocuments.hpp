@@ -49,7 +49,8 @@ class subdocuments_engine_t {
      *  @param[in] options How JSON walks read what RFC 8259 leaves open.
      *  @param[out] malformed_index The first path breaking the grammar or the subset, on failure.
      *  @param[in] allocator Source of the engine's block, kept until it is destroyed, or null for
-     *      the unified allocator of @p capabilities.
+     *      the heap on the CPU, CUDA and ROCm, whose kernels read a copy queued into the stream's
+     *      device memory, and shared Metal storage on Metal.
      *  @param[in] capabilities Capabilities to pick from.
      *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
      */
@@ -116,8 +117,8 @@ class subdocuments_engine_t {
      *      is; on a device, written once the stream is joined.
      *  @param[out] overflow Zero when the call ran whole, else the documents nesting deeper than
      *      the workspace seats, whose outputs are undefined.
-     *  @param[in] workspace At least the @c smallest_bytes of @ref workspace for these documents,
-     *      in memory the engine's device reaches.
+     *  @param[in] workspace At least the @c device.smallest_bytes of @ref workspace for these
+     *      documents, in memory the engine's device reaches.
      *  @param[in] stream Null on the CPU, or the stream of the engine's device.
      *
      *  @par Statuses:

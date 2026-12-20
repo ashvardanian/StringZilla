@@ -124,7 +124,9 @@ STRINGZILLA_INLINE sz_bool_t sz_strings_shares_(sz_strings_view_t const *strings
     void const *const strings_offsets = strings->layout == sz_strings_u64_tape_k
                                             ? (void const *)strings->data.u64_tape.offsets
                                             : (void const *)strings->data.u32_tape.offsets;
-    return (sz_bool_t)((data && data == sz_strings_payload_(tape)) || strings_offsets == offsets);
+    sz_size_t const offset = (sz_size_t)strings_offsets - (sz_size_t)offsets;
+    return (sz_bool_t)((data && data == sz_strings_payload_(tape)) ||
+                       offset < sz_strings_offsets_bytes_(tape->layout, tape->count));
 }
 
 /** Whether @p strings is the very tape @p tape holds: the same layout, payload and offsets. */
@@ -166,7 +168,7 @@ STRINGZILLA_INLINE sz_bool_t sz_strings_reusable_(sz_strings_view_t const *strin
                                                   sz_size_t count, sz_size_t payload) {
     return (sz_bool_t)(sz_strings_offsets_block_(tape) && !sz_strings_shares_(strings, tape) &&
                        tape->layout == sz_strings_layout_for_(payload) && tape->count == count &&
-                       sz_strings_offset_(tape, count) == payload);
+                       tape->payload_bytes == payload);
 }
 
 /**
@@ -178,7 +180,7 @@ STRINGZILLA_INLINE sz_status_t sz_strings_acquire_(sz_strings_view_t const *stri
                                                    sz_size_t count, sz_size_t payload, sz_allocator_t *allocator,
                                                    sz_strings_span_t *output, sz_stream_t stream) {
     if (count >= STRINGZILLA_SIZE_MAX / sizeof(sz_u64_t)) return sz_bad_alloc_k;
-    output->layout = sz_strings_layout_for_(payload), output->count = count;
+    output->layout = sz_strings_layout_for_(payload), output->count = count, output->payload_bytes = payload;
     if (sz_strings_reusable_(strings, tape, count, payload)) {
         *output = *tape;
         return sz_success_k;
@@ -204,13 +206,14 @@ STRINGZILLA_INLINE void sz_strings_commit_(sz_strings_span_t *tape, sz_strings_s
     *tape = *output;
 }
 
-/** Frees the blocks a failed call acquired into @p output, @p payload bytes of them, unless it
- *  holds none, as when acquiring failed or never ran, or the very blocks @p tape holds. */
+/** Frees the blocks a failed call acquired into @p output, unless it holds none, as when acquiring
+ *  failed or never ran, or the very blocks @p tape holds. */
 STRINGZILLA_INLINE void sz_strings_release_(sz_strings_span_t const *tape, sz_strings_span_t const *output,
-                                            sz_size_t payload, sz_allocator_t *allocator, sz_stream_t stream) {
+                                            sz_allocator_t *allocator, sz_stream_t stream) {
     void *const offsets = sz_strings_offsets_block_(output);
     if (!offsets || offsets == sz_strings_offsets_block_(tape)) return;
-    if (sz_strings_payload_(output)) allocator->free(sz_strings_payload_(output), payload, allocator->handle, stream);
+    if (sz_strings_payload_(output))
+        allocator->free(sz_strings_payload_(output), output->payload_bytes, allocator->handle, stream);
     allocator->free(offsets, sz_strings_offsets_bytes_(output->layout, output->count), allocator->handle, stream);
 }
 
@@ -766,7 +769,7 @@ STRINGZILLA_INLINE sz_bool_t sz_strings_escapes_in_place_(sz_strings_view_t cons
                                                           sz_strings_span_t const *tape, sz_size_t count,
                                                           sz_size_t payload) {
     return (sz_bool_t)(sz_strings_aliases_(strings, tape) && count == tape->count &&
-                       sz_strings_layout_for_(payload) == tape->layout && payload >= sz_strings_offset_(tape, count));
+                       sz_strings_layout_for_(payload) == tape->layout && payload >= tape->payload_bytes);
 }
 
 /** Grows the payload block of @p tape to @p payload bytes, no fewer than it holds, and moves its
@@ -777,8 +780,10 @@ STRINGZILLA_INLINE sz_status_t sz_strings_escape_grow_(sz_strings_span_t *tape, 
                                                        sz_cptr_t *reader) {
     sz_size_t const first = sz_strings_offset_(tape, 0), end = sz_strings_offset_(tape, tape->count);
     void *data = sz_strings_payload_(tape);
-    if (!sz_strings_resize_(data, end, payload, allocator, STRINGZILLA_NULL, &data)) return sz_bad_alloc_k;
+    if (!sz_strings_resize_(data, tape->payload_bytes, payload, allocator, STRINGZILLA_NULL, &data))
+        return sz_bad_alloc_k;
     sz_strings_point_(tape, data, sz_strings_offsets_block_(tape));
+    tape->payload_bytes = payload;
     sz_ptr_t const bytes = (sz_ptr_t)data;
     if (end != first) memmove(bytes + payload - (end - first), bytes + first, end - first);
     *reader = bytes + payload - (end - first), *output = *tape;
@@ -938,7 +943,7 @@ STRINGZILLA_INLINE sz_bool_t sz_strings_grow_(sz_strings_span_t *output, sz_size
     void *data = sz_strings_payload_(output);
     if (!sz_strings_resize_(data, *capacity, grown, allocator, STRINGZILLA_NULL, &data)) return sz_false_k;
     sz_strings_point_(output, data, sz_strings_offsets_block_(output));
-    *capacity = grown;
+    *capacity = output->payload_bytes = grown;
     return sz_true_k;
 }
 
@@ -1004,7 +1009,7 @@ STRINGZILLA_INLINE sz_status_t sz_strings_normalize_with_(sz_strings_view_t cons
     if (status == sz_success_k) {
         if (sz_strings_resize_(data, capacity, cursor, allocator, STRINGZILLA_NULL, &data)) {
             sz_strings_point_(&output, data, sz_strings_offsets_block_(&output));
-            capacity = cursor;
+            capacity = output.payload_bytes = cursor;
             if (output.layout != sz_strings_layout_for_(cursor) &&
                 !sz_strings_relayout_(&output, count + 1, sz_strings_layout_for_(cursor), allocator))
                 status = sz_bad_alloc_k;
@@ -1012,7 +1017,7 @@ STRINGZILLA_INLINE sz_status_t sz_strings_normalize_with_(sz_strings_view_t cons
         else status = sz_bad_alloc_k;
     }
     if (status != sz_success_k) {
-        sz_strings_release_(&none, &output, capacity, allocator, STRINGZILLA_NULL);
+        sz_strings_release_(&none, &output, allocator, STRINGZILLA_NULL);
         return status;
     }
     // Blocks of exactly the final sizes, like a borrowed span's, are filled rather than replaced.
@@ -1020,7 +1025,7 @@ STRINGZILLA_INLINE sz_status_t sz_strings_normalize_with_(sz_strings_view_t cons
         if (cursor) memcpy(sz_strings_payload_(tape), sz_strings_payload_(&output), cursor);
         memcpy(sz_strings_offsets_block_(tape), sz_strings_offsets_block_(&output),
                sz_strings_offsets_bytes_(output.layout, count));
-        sz_strings_release_(&none, &output, cursor, allocator, STRINGZILLA_NULL);
+        sz_strings_release_(&none, &output, allocator, STRINGZILLA_NULL);
         return sz_success_k;
     }
     sz_strings_commit_(tape, &output, allocator, STRINGZILLA_NULL);
@@ -1033,7 +1038,7 @@ STRINGZILLA_INLINE sz_bool_t sz_strings_holds_(sz_strings_span_t const *tape, sz
     if (!offsets || !length) return sz_false_k;
     sz_size_t const start = (sz_size_t)text, end = start + length;
     sz_size_t const payload = (sz_size_t)sz_strings_payload_(tape), offsets_start = (sz_size_t)offsets;
-    sz_size_t const payload_end = payload + sz_strings_offset_(tape, tape->count);
+    sz_size_t const payload_end = payload + tape->payload_bytes;
     sz_size_t const offsets_end = offsets_start + sz_strings_offsets_bytes_(tape->layout, tape->count);
     return (sz_bool_t)((start < payload_end && payload < end) || (start < offsets_end && offsets_start < end));
 }
@@ -1233,15 +1238,6 @@ STRINGZILLA_API sz_status_t sz_strings_join_serial(sz_strings_view_t const *colu
     return sz_strings_join_rows_serial_(columns, columns_count, rows, frames, between, output);
 }
 #endif // STRINGZILLA_FAMILY_STRINGS
-
-STRINGZILLA_API sz_status_t sz_allocator_init_unified_serial(sz_allocator_t *allocator) {
-    return sz_allocator_init_heap(allocator);
-}
-
-STRINGZILLA_API sz_status_t sz_stream_synchronize_serial(sz_stream_t stream) {
-    sz_assert_(stream == STRINGZILLA_NULL);
-    return sz_success_k;
-}
 
 #endif // STRINGZILLA_TARGET_SERIAL
 

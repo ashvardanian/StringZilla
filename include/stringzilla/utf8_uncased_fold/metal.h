@@ -55,7 +55,7 @@ STRINGZILLA_API sz_status_t sz_utf8_uncased_fold_metal(sz_cptr_t source, sz_size
     }
     sz_metal_size_t const threads = {256, 1, 1};
     if (source_length <= 16384) {
-        void *const pipeline = sz_metal_pipeline_(call.context, sz_utf8_uncased_fold_source_metal_,
+        void *const pipeline = sz_metal_pipeline_(call.record, sz_utf8_uncased_fold_source_metal_,
                                                   "sz_utf8_uncased_fold_metal_kernel_");
         if (!pipeline || sz_metal_count_(pipeline, "threadExecutionWidth") != 32 ||
             sz_metal_count_(pipeline, "maxTotalThreadsPerThreadgroup") < threads.width)
@@ -73,14 +73,14 @@ STRINGZILLA_API sz_status_t sz_utf8_uncased_fold_metal(sz_cptr_t source, sz_size
                                  "sz_utf8_uncased_fold_write_metal_kernel_"};
     void *pipelines[3];
     for (sz_size_t index = 0; index != 3; ++index) {
-        pipelines[index] = sz_metal_pipeline_(call.context, sz_utf8_uncased_fold_source_metal_, names[index]);
+        pipelines[index] = sz_metal_pipeline_(call.record, sz_utf8_uncased_fold_source_metal_, names[index]);
         if (!pipelines[index] || sz_metal_count_(pipelines[index], "threadExecutionWidth") != 32 ||
             sz_metal_count_(pipelines[index], "maxTotalThreadsPerThreadgroup") < threads.width)
             return sz_metal_commit_(&call, sz_device_code_mismatch_k);
     }
     sz_size_t const scratch_bytes = args.groups * (sizeof(sz_u64_t) + 256 * sizeof(sz_u32_t));
     void *const scratch = ((void *(*)(void *, SEL, sz_size_t, sz_size_t))objc_msgSend)(
-        call.context->device, sel_registerName("newBufferWithLength:options:"), scratch_bytes, (sz_size_t)32);
+        call.record->state->device, sel_registerName("newBufferWithLength:options:"), scratch_bytes, (sz_size_t)32);
     if (!scratch) return sz_metal_commit_(&call, sz_bad_alloc_k);
     sz_metal_bound_t parallel_buffers[4] = {buffers[0], buffers[1], buffers[2], {scratch, 0}};
     sz_metal_size_t const groups = {(sz_size_t)args.groups, 1, 1};

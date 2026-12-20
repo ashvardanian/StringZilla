@@ -44,6 +44,7 @@
 
 #include "stringzilla/types.h"        // `sz_size_t`
 #include "stringzilla/capabilities.h" // `sz_kernel_kind_t`, `sz_kernel_punned_t`
+#include "stringzilla/memory.h"       // `sz_engine_release_device_`
 
 #ifdef __cplusplus
 extern "C" {
@@ -71,14 +72,13 @@ extern "C" {
  *      @c sz_unexpected_dimensions_k.
  *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu or
  *      @c sz_capabilities_enabled_cuda report; its group picks the CPU or a GPU vendor.
- *  @param[in] allocator Where the automaton's block comes from, or @c STRINGZILLA_NULL for
- *      @ref sz_allocator_init_unified_best of @p capabilities. Stored by value, so
- *      @ref sz_substrings_engine_free needs none and cannot get the wrong one; on a device it must
- *      be host-writable, as the host writes the automaton there.
+ *  @param[in] allocator Where the host block comes from, or @c STRINGZILLA_NULL for the heap, or
+ *      Metal shared memory; on CUDA and ROCm kernels read a copy queued into device memory.
+ *      Stored by value, so @ref sz_substrings_engine_free needs none.
  *  @param[in] stream Null on the CPU. On a GPU, the stream to queue on, also naming the device:
- *      a @c cudaStream_t, a @c hipStream_t, or an @c id<MTLCommandQueue>; null for the default.
+ *      a record of @c sz_stream_init_cuda, @c sz_stream_adopt_cuda or their twins, required.
  *
- *  @note May join @p stream; no compute verb ever does.
+ *  @note May join @p stream.
  *
  *  @par Statuses:
  *  - @c sz_missing_kernel_k No capability of the mask has an init.
@@ -137,8 +137,9 @@ STRINGZILLA_API sz_status_t sz_substrings_workspace(sz_substrings_engine_t const
  *  @param[in] stream As @ref sz_substrings_counts takes it.
  *
  *  @par Statuses:
- *  - @c sz_unexpected_dimensions_k A null, misaligned or short @p workspace, or on a device, more
- *    haystacks than its budget.
+ *  - @c sz_unexpected_dimensions_k A null or short @p workspace, or on a device, more haystacks
+ *    than its budget.
+ *  - @c sz_misaligned_k A @p workspace off @c sz_default_alignment_k.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k A device got an argument or a @p stream that it has no
@@ -160,8 +161,7 @@ STRINGZILLA_API sz_status_t sz_substrings_contains(sz_substrings_engine_t const 
  *  @param[in] engine A compiled vocabulary, whose @c overlap_policy decides whether matches sharing
  *      bytes are all counted or thinned to a leftmost run.
  *  @param[in] haystacks The texts to search; their bytes are read in place and never copied. Any
- *      layout on the CPU, and on a device a tape @ref sz_strings_to_tape_best wrote into a unified
- *      allocator, as every verb takes its haystacks and replacements.
+ *      layout on the CPU, and on a device a tape it reaches, as every verb takes its haystacks.
  *  @param[out] counts The per-haystack counts, haystack h starting @c h * @p counts_stride bytes
  *      past @p counts.
  *  @param[in] counts_stride Bytes from one haystack's count to the next, a nonzero multiple of
@@ -169,22 +169,26 @@ STRINGZILLA_API sz_status_t sz_substrings_contains(sz_substrings_engine_t const 
  *      @b [haystacks, vocabularies] counts.
  *  @param[out] overflow Matches the walk found past the engine's match budget, before any cover,
  *      and zero when every match fit it; written in stream order, device-reachable on a device.
- *  @param[in] workspace Scratch of at least the @c smallest_bytes @ref sz_substrings_workspace
- *      reports for these haystacks, aligned to @c sizeof(sz_size_t), host memory on the CPU and
- *      device-reachable on a device, untouched by anything else until the round is done.
+ *  @param[in] workspace Scratch of at least @c device.smallest_bytes on @c sz_default_alignment_k,
+ *      sized by @ref sz_substrings_workspace; host on the CPU and device-reachable on a device,
+ *      untouched until the round is done.
  *  @param[in] workspace_bytes Bytes of @p workspace.
  *  @param[in] stream Null on the CPU. On a GPU, the stream to queue on, which also names the device
- *      the round runs on; null for the default.
+ *      the round runs on, required: a null stream names the CPU.
  *
- *  @note Allocates nothing and never joins.
+ *  @note Scratch comes from @p workspace. Metal may allocate host memory for queue bookkeeping, and
+ *      waits for earlier work on @p stream to check that each tape ends inside its block; CUDA and
+ *      ROCm never join.
  *
  *  @par Statuses:
  *  - @c sz_unexpected_dimensions_k @p counts_stride is zero or not a whole number of entries, a
- *    null @p overflow, a null, misaligned or short @p workspace, or more haystacks than a device
- *    engine's budget, all before any launch.
+ *    null @p overflow, a null or short @p workspace, or more haystacks than a device engine's
+ *    budget, all before any launch.
+ *  - @c sz_misaligned_k A @p workspace off @c sz_default_alignment_k.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k A device got an argument or a @p stream it cannot use.
+ *  - @c sz_bad_alloc_k Metal could not allocate host memory for queue bookkeeping.
  */
 STRINGZILLA_API sz_status_t sz_substrings_counts(sz_substrings_engine_t const *engine,
                                                  sz_strings_view_t const *haystacks, sz_size_t *counts,
@@ -282,11 +286,12 @@ STRINGZILLA_API sz_status_t sz_substrings_replace(sz_substrings_engine_t const *
  *
  *  The arguments are invalid when @p needle_weights is @c STRINGZILLA_NULL, @p scores_stride is
  *  zero or not a whole number of entries, @c length_normalization is positive while
- *  @c average_document_length is not, or @p workspace is null, misaligned or short.
+ *  @c average_document_length is not, or @p workspace is null or short.
  *
  *  @par Statuses:
  *  - @c sz_unexpected_dimensions_k Invalid arguments, as above, or on a device, more haystacks than
  *    its budget.
+ *  - @c sz_misaligned_k A @p workspace off @c sz_default_alignment_k.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k An argument or a workspace a device cannot address.
@@ -311,9 +316,8 @@ STRINGZILLA_API sz_status_t sz_substrings_bm25_scores(
  *      walk goes straight into the caller's output and ignores it.
  *  @param[in] haystacks_budget Haystacks one round may carry, read by a device tier only; the
  *      serial walk ignores it.
- *  @param[in] allocator Where the automaton's block comes from, or @c STRINGZILLA_NULL for
- *      @c sz_allocator_init_unified_serial. Stored by value, so
- *      @ref sz_substrings_engine_free needs none and cannot get the wrong one.
+ *  @param[in] allocator Where the block comes from, or @c STRINGZILLA_NULL for the heap. Stored by
+ *      value, so @ref sz_substrings_engine_free needs none.
  *  @param[in] stream Null on the CPU.
  *
  *  @par Statuses:
@@ -1040,6 +1044,7 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init(sz_substrings_engine_t *en
 }
 
 STRINGZILLA_API void sz_substrings_engine_free(sz_substrings_engine_t *engine, sz_stream_t stream) {
+    sz_engine_release_device_(engine->memory_device, engine->memory_bytes, engine->capability);
     sz_substrings_engine_free_(engine, stream);
 }
 

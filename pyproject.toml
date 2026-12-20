@@ -89,7 +89,7 @@ xfail_strict = true
 # aarch64, ppc64le and s390x, where a missing wheel means compiling the oracle's own C under emulation.
 # `pycryptodome` and `pyahocorasick` each ship their own C, so they are independent witnesses to the
 # OpenSSL and the multi-pattern walk the C++ suite already compares against. `cupy` is not an oracle but
-# a producer, sourcing `__cuda_array_interface__` buffers that are not the module's own `unified_array`.
+# a producer, sourcing `__cuda_array_interface__` buffers that are not the module's own `Buffer`.
 [dependency-groups]
 lint = ["ruff>=0.15.8"]
 test = ["numpy>=1.21", "pytest>=8", "pytest-repeat>=0.9.4"]

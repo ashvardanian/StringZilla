@@ -103,26 +103,16 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_engine_init_cuda_(sz_ngrams_engine_t *e
                                                            sz_stream_t stream) {
     if (!sz_device_multiprocessors_cuda_()) return sz_missing_gpu_k;
 
-    sz_allocator_t unified;
-    if (allocator) unified = *allocator;
-    else sz_allocator_init_unified_cuda_(&unified);
-    sz_status_t const opened = sz_ngrams_engine_open_(queries, window_widths, window_widths_count,
-                                                      sizeof(sz_ngrams_geometry_cuda_t), &unified, stream, engine);
-    if (opened != sz_success_k) return opened;
-    if (!sz_memory_accessible_cuda_(engine->memory)) {
-        sz_ngrams_engine_close_(engine, stream);
-        return sz_device_memory_mismatch_k;
-    }
+    sz_allocator_t host;
+    sz_status_t status = sz_allocator_init_heap(&host);
+    if (status != sz_success_k) return status;
+    status = sz_ngrams_engine_open_(queries, window_widths, window_widths_count, sizeof(sz_ngrams_geometry_cuda_t),
+                                    allocator ? allocator : &host, stream, engine);
+    if (status != sz_success_k) return status;
 
     sz_size_t longest_query = 0;
     for (sz_size_t index = 0; index != engine->count; ++index)
         longest_query = sz_max_of_two(longest_query, (sz_size_t)engine->lengths[index]);
-    sz_allocator_t host;
-    sz_status_t const status = sz_allocator_init_heap(&host);
-    if (status != sz_success_k) {
-        sz_ngrams_engine_close_(engine, stream);
-        return status;
-    }
     sz_size_t const prefixes_bytes = (longest_query + 1) * sizeof(sz_f64_t) +
                                      (sz_ngrams_count(longest_query, engine->widths, engine->widths_count) + 1) *
                                          sizeof(sz_u32_t);
@@ -167,7 +157,9 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_engine_init_cuda_(sz_ngrams_engine_t *e
                                                                  geometry->candidates_per_block, hit_words));
 
     engine->capability = capability;
-    return sz_success_k;
+    status = sz_engine_mirror_cuda_(engine->memory, engine->memory_bytes, &engine->memory_device, stream);
+    if (status != sz_success_k) sz_ngrams_engine_close_(engine, stream);
+    return status;
 }
 
 /**
@@ -182,12 +174,12 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_engine_init_cuda_(sz_ngrams_engine_t *e
  *  @param[in] candidates_budget Ignored, as rounds keep no per-candidate state on this backend.
  *  @param[in] kernel The tier's overlaps kernel, which the launch geometry is resolved for.
  *  @param[in] capability The tier's capability, which the engine records.
- *  @param[in] allocator Device-reachable, or @c STRINGZILLA_NULL for unified memory of @p stream .
- *  @param[in] stream Names the device; the host fills the tables, so the call schedules nothing.
+ *  @param[in] allocator Source of the block the host fills, or @c STRINGZILLA_NULL for the heap.
+ *  @param[in] stream Names the device; the host fills the tables and the call queues their copy
+ *      into the stream's device memory, which the kernels read.
  *  @return @c sz_success_k , @c sz_unexpected_dimensions_k for widths the host refuses or a query
- *      whose hit words outgrow a warp's shared memory, @c sz_device_memory_mismatch_k when
- *      @p allocator hands back memory the device cannot reach or @p stream is one the runtime
- *      cannot place, or @c sz_missing_gpu_k without a device.
+ *      whose hit words outgrow a warp's shared memory, @c sz_bad_alloc_k when either block cannot
+ *      be taken, or @c sz_missing_gpu_k for a missing device or a stream not of this vendor.
  *  @sa sz_ngrams_engine_init
  */
 STRINGZILLA_INLINE sz_status_t sz_ngrams_engine_init_scoped_cuda_(
@@ -195,12 +187,15 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_engine_init_scoped_cuda_(
     sz_size_t window_widths_count, sz_size_t candidates_budget, void const *kernel, sz_capability_t capability,
     sz_allocator_t *allocator, sz_stream_t stream) {
     int caller = 0;
+    sz_ngrams_engine_t built;
     sz_unused_(candidates_budget);
+    memset(&built, 0, sizeof(built));
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_ngrams_engine_init_cuda_(engine, queries, window_widths, window_widths_count, kernel, capability,
+    status = sz_ngrams_engine_init_cuda_(&built, queries, window_widths, window_widths_count, kernel, capability,
                                          allocator, stream);
     sz_device_leave_cuda_(caller);
+    if (status == sz_success_k) *engine = built;
     return status;
 }
 
@@ -217,8 +212,13 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_overlaps_cuda_(sz_ngrams_engine_t const
                                                              &candidate_stride_entries);
     if (dimensions != sz_success_k) return dimensions;
     if (!candidates->count || !engine->count) return sz_success_k;
-    if (!sz_memory_accessible_cuda_(engine->memory)) return sz_device_memory_mismatch_k;
-    if (!sz_memory_accessible_cuda_(shares)) return sz_device_memory_mismatch_k;
+    sz_size_t const shares_entries = sz_size_saturating_add(
+        sz_size_saturating_add(sz_size_saturating_mul(engine->count - 1, query_stride_entries),
+                               sz_size_saturating_mul(candidates->count - 1, candidate_stride_entries)),
+        engine->widths_count);
+    if (shares_entries > STRINGZILLA_SIZE_MAX / sizeof(sz_f32_t)) return sz_unexpected_dimensions_k;
+    if (!sz_memory_accessible_cuda_(engine->memory_device, engine->memory_bytes)) return sz_device_memory_mismatch_k;
+    if (!sz_memory_accessible_cuda_(shares, shares_entries * sizeof(sz_f32_t))) return sz_device_memory_mismatch_k;
     if (!sz_strings_accessible_cuda_(candidates)) return sz_device_memory_mismatch_k;
 
     sz_ngrams_geometry_cuda_t const *const geometry = (sz_ngrams_geometry_cuda_t const *)sz_ngrams_engine_head_(engine);
@@ -231,7 +231,7 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_overlaps_cuda_(sz_ngrams_engine_t const
     sz_size_t staged_slots_count = geometry->staged_slots_count, hit_words_per_warp = geometry->hit_words_per_warp;
     // The engine travels by value with its host-only members cleared: an allocator's function
     // pointers would ride into constant memory on every launch, and no kernel can call them.
-    sz_ngrams_engine_t launched_engine = *engine;
+    sz_ngrams_engine_t launched_engine = sz_ngrams_engine_on_device_(engine);
     launched_engine.allocator.allocate = STRINGZILLA_NULL;
     launched_engine.allocator.reallocate = STRINGZILLA_NULL;
     launched_engine.allocator.free = STRINGZILLA_NULL;
@@ -254,8 +254,7 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_overlaps_cuda_(sz_ngrams_engine_t const
 
 /**
  *  @brief The tier's @p kernel of @ref sz_ngrams_overlaps on the engine's device.
- *  @pre @p candidates is a tape the device reaches, as @ref sz_strings_to_tape_best writes one with
- *      a unified allocator.
+ *  @pre @p candidates is a tape the device reaches.
  *  @return @c sz_success_k , @c sz_device_memory_mismatch_k when the engine, the shares or the
  *      candidates are memory the device of @p stream cannot reach, or @c sz_device_code_mismatch_k
  *      when the launch itself is refused.
@@ -289,15 +288,18 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_sketches_cuda_(sz_ngrams_engine_t const
     sz_size_t const warp_bytes = slots * sizeof(sz_u32_t);
     if (warp_bytes > geometry->shared_bytes_per_block) return sz_unexpected_dimensions_k;
     if (!texts->count) return sz_success_k;
-    if (!sz_memory_accessible_cuda_(engine->memory)) return sz_device_memory_mismatch_k;
-    if (!sz_memory_accessible_cuda_(sketches)) return sz_device_memory_mismatch_k;
+    if (texts->count > 1 && sketches_stride > (STRINGZILLA_SIZE_MAX - slots) / (texts->count - 1))
+        return sz_unexpected_dimensions_k;
+    if (!sz_memory_accessible_cuda_(engine->memory_device, engine->memory_bytes)) return sz_device_memory_mismatch_k;
+    if (!sz_memory_accessible_cuda_(sketches, (texts->count - 1) * sketches_stride + slots))
+        return sz_device_memory_mismatch_k;
     if (!sz_strings_accessible_cuda_(texts)) return sz_device_memory_mismatch_k;
 
     sz_size_t const warps = sz_min_of_two((sz_size_t)sz_ngrams_sketch_threads_per_block_cuda_k / 32,
                                           geometry->shared_bytes_per_block / warp_bytes);
     sz_size_t const blocks = sz_min_of_two(sz_size_divide_round_up(texts->count, warps),
                                            (sz_size_t)sz_ngrams_sketch_blocks_per_grid_cuda_k);
-    sz_size_t const *widths = engine->widths;
+    sz_size_t const *widths = sz_ngrams_engine_on_device_(engine).widths;
     sz_size_t widths_count = engine->widths_count;
     sz_strings_view_t launched_texts = *texts;
     dim3 grid, block;
@@ -311,8 +313,7 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_sketches_cuda_(sz_ngrams_engine_t const
 
 /**
  *  @brief The tier's @p kernel of @ref sz_ngrams_sketches on the engine's device.
- *  @pre @p texts is a tape the device reaches, as @ref sz_strings_to_tape_best writes one with
- *      a unified allocator.
+ *  @pre @p texts is a tape the device reaches.
  *  @return @c sz_success_k , @c sz_unexpected_dimensions_k for no slots, a stride under them or
  *      ranks past one block's shared memory, @c sz_device_memory_mismatch_k when the engine, the
  *      sketches or the texts are memory the device of @p stream cannot reach, or
@@ -328,6 +329,20 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_sketches_scoped_cuda_(sz_ngrams_engine_
     if (status != sz_success_k) return status;
     status = sz_ngrams_sketches_cuda_(engine, texts, slots, sketches, sketches_stride, kernel, stream);
     sz_device_leave_cuda_(caller);
+    return status;
+}
+
+/** Fills @p workspace for either verb of @p engine, which takes none, once the device of @p stream
+ *  reaches the engine's block, as the verbs require. */
+STRINGZILLA_INLINE sz_status_t sz_ngrams_workspace_scoped_cuda_(sz_ngrams_engine_t const *engine,
+                                                                sz_workspace_t *workspace, sz_stream_t stream) {
+    int caller = 0;
+    sz_status_t status = sz_device_enter_cuda_(stream, &caller);
+    if (status != sz_success_k) return status;
+    status = sz_memory_accessible_cuda_(engine->memory_device, engine->memory_bytes) ? sz_success_k
+                                                                                     : sz_device_memory_mismatch_k;
+    sz_device_leave_cuda_(caller);
+    if (status == sz_success_k) sz_workspace_fill_device_(workspace, 0, 0, 0);
     return status;
 }
 
@@ -373,19 +388,17 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_cuda(sz_ngrams_engine_t *engin
 STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace_cuda(sz_ngrams_engine_t const *engine,
                                                               sz_size_t candidates_count, sz_size_t candidates_bytes,
                                                               sz_workspace_t *workspace, sz_stream_t stream) {
-    sz_unused_(candidates_count), sz_unused_(candidates_bytes), sz_unused_(stream);
+    sz_unused_(candidates_count), sz_unused_(candidates_bytes);
     if (engine->capability != sz_cap_cuda_k) return sz_device_code_mismatch_k;
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
-    return sz_success_k;
+    return sz_ngrams_workspace_scoped_cuda_(engine, workspace, stream);
 }
 
 STRINGZILLA_API sz_status_t sz_ngrams_sketches_workspace_cuda(sz_ngrams_engine_t const *engine, sz_size_t texts_count,
                                                               sz_size_t texts_bytes, sz_size_t slots,
                                                               sz_workspace_t *workspace, sz_stream_t stream) {
-    sz_unused_(texts_count), sz_unused_(texts_bytes), sz_unused_(slots), sz_unused_(stream);
+    sz_unused_(texts_count), sz_unused_(texts_bytes), sz_unused_(slots);
     if (engine->capability != sz_cap_cuda_k) return sz_device_code_mismatch_k;
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
-    return sz_success_k;
+    return sz_ngrams_workspace_scoped_cuda_(engine, workspace, stream);
 }
 
 STRINGZILLA_API sz_status_t sz_ngrams_overlaps_cuda(sz_ngrams_engine_t const *engine,

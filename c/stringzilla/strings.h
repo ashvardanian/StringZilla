@@ -17,7 +17,6 @@
  *  - @c sz_strings_split_best - splits a text at the bytes of a set into a tape of its parts.
  *  - @c sz_strings_split_lines_best - splits a text at Unicode line breaks into a tape of lines.
  *  - @c sz_strings_join_best - joins columns of strings into one buffer, framing every row.
- *  - @c sz_allocator_init_unified_best - an allocator of blocks the host and a device share.
  *
  *  Unlike many other libraries focusing on trivial SIMD transformations, like converting lowercase
  *  to uppercase, StringZilla generalizes those to basic lookup table transforms. For typical ASCII
@@ -588,7 +587,7 @@ STRINGZILLA_API sz_status_t sz_strings_unescape_metal(sz_strings_view_t const *s
  *          char buffer[3] = {'A', 'B', 'C'};
  *          sz_u32_t offsets[2] = {0, 3};
  *          sz_strings_span_t tape;
- *          tape.layout = sz_strings_u32_tape_k, tape.count = 1;
+ *          tape.layout = sz_strings_u32_tape_k, tape.count = 1, tape.payload_bytes = 3;
  *          tape.data.u32_tape.data = buffer, tape.data.u32_tape.offsets = offsets;
  *          sz_strings_view_t strings;
  *          sz_strings_from_span(&tape, &strings);
@@ -1030,56 +1029,6 @@ STRINGZILLA_API sz_status_t sz_strings_find_kernel(sz_kernel_kind_t kind, sz_cap
 
 #pragma endregion Core API
 
-#pragma region Memory Management
-
-/**
- *  @brief Initializes an allocator whose blocks both the host and the device of @p capabilities
- *      address: the host heap on the CPU, managed memory on CUDA and ROCm, shared buffers on Metal.
- *
- *  The allocator is stateless, its @c handle null, and each call allocates on the device of the
- *  stream it is given, so one allocator serves every device of its vendor.
- *
- *  @param[out] allocator The allocator to initialize.
- *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cuda reports;
- *      its group picks the CPU or a GPU vendor.
- *
- *  @par Statuses:
- *  - @c sz_missing_gpu_k A GPU vendor this library was built without.
- */
-STRINGZILLA_API sz_status_t sz_allocator_init_unified_best(sz_allocator_t *allocator, sz_capability_t capabilities);
-
-/** Initializes device storage on CUDA and ROCm, or unified storage on Metal.
- *  Each callback uses its stream's device. CPU returns @c sz_missing_kernel_k; GPU vendors omitted
- *  from the build return @c sz_missing_gpu_k. */
-STRINGZILLA_API sz_status_t sz_allocator_init_device_best(sz_allocator_t *allocator, sz_capability_t capabilities);
-
-/** Initializes page-locked CUDA or ROCm host storage, or shared storage on Metal, using each
- *  callback's stream. CPU returns @c sz_missing_kernel_k; unbuilt GPU vendors return
- *  @c sz_missing_gpu_k. */
-STRINGZILLA_API sz_status_t sz_allocator_init_pinned_best(sz_allocator_t *allocator, sz_capability_t capabilities);
-
-/** @copydoc sz_allocator_init_unified_best */
-STRINGZILLA_API sz_status_t sz_allocator_init_unified_serial(sz_allocator_t *allocator);
-
-/** @copydoc sz_allocator_init_unified_best */
-STRINGZILLA_API sz_status_t sz_allocator_init_unified_cuda(sz_allocator_t *allocator);
-/** @copydoc sz_allocator_init_device_best */
-STRINGZILLA_API sz_status_t sz_allocator_init_device_cuda(sz_allocator_t *allocator);
-/** @copydoc sz_allocator_init_pinned_best */
-STRINGZILLA_API sz_status_t sz_allocator_init_pinned_cuda(sz_allocator_t *allocator);
-
-/** @copydoc sz_allocator_init_unified_best */
-STRINGZILLA_API sz_status_t sz_allocator_init_unified_rocm(sz_allocator_t *allocator);
-/** @copydoc sz_allocator_init_device_best */
-STRINGZILLA_API sz_status_t sz_allocator_init_device_rocm(sz_allocator_t *allocator);
-/** @copydoc sz_allocator_init_pinned_best */
-STRINGZILLA_API sz_status_t sz_allocator_init_pinned_rocm(sz_allocator_t *allocator);
-
-/** @copydoc sz_allocator_init_unified_best */
-STRINGZILLA_API sz_status_t sz_allocator_init_unified_metal(sz_allocator_t *allocator);
-
-#pragma endregion Memory Management
-
 #pragma region Helper API
 
 /**
@@ -1257,56 +1206,6 @@ STRINGZILLA_API sz_status_t sz_strings_find_kernel(sz_kernel_kind_t kind, sz_cap
                                                    sz_kernel_punned_t *kernel, sz_capability_t *capability) {
     sz_unused_(kind), sz_unused_(capabilities);
     *kernel = STRINGZILLA_NULL, *capability = 0;
-    return sz_missing_library_k;
-}
-
-STRINGZILLA_API sz_status_t sz_allocator_init_unified_best(sz_allocator_t *allocator, sz_capability_t capabilities) {
-    sz_unused_(allocator), sz_unused_(capabilities);
-    return sz_missing_library_k;
-}
-
-STRINGZILLA_API sz_status_t sz_allocator_init_device_best(sz_allocator_t *allocator, sz_capability_t capabilities) {
-    sz_unused_(allocator), sz_unused_(capabilities);
-    return sz_missing_library_k;
-}
-
-STRINGZILLA_API sz_status_t sz_allocator_init_pinned_best(sz_allocator_t *allocator, sz_capability_t capabilities) {
-    sz_unused_(allocator), sz_unused_(capabilities);
-    return sz_missing_library_k;
-}
-
-STRINGZILLA_API sz_status_t sz_allocator_init_unified_cuda(sz_allocator_t *allocator) {
-    sz_unused_(allocator);
-    return sz_missing_library_k;
-}
-
-STRINGZILLA_API sz_status_t sz_allocator_init_device_cuda(sz_allocator_t *allocator) {
-    sz_unused_(allocator);
-    return sz_missing_library_k;
-}
-
-STRINGZILLA_API sz_status_t sz_allocator_init_pinned_cuda(sz_allocator_t *allocator) {
-    sz_unused_(allocator);
-    return sz_missing_library_k;
-}
-
-STRINGZILLA_API sz_status_t sz_allocator_init_unified_rocm(sz_allocator_t *allocator) {
-    sz_unused_(allocator);
-    return sz_missing_library_k;
-}
-
-STRINGZILLA_API sz_status_t sz_allocator_init_device_rocm(sz_allocator_t *allocator) {
-    sz_unused_(allocator);
-    return sz_missing_library_k;
-}
-
-STRINGZILLA_API sz_status_t sz_allocator_init_pinned_rocm(sz_allocator_t *allocator) {
-    sz_unused_(allocator);
-    return sz_missing_library_k;
-}
-
-STRINGZILLA_API sz_status_t sz_allocator_init_unified_metal(sz_allocator_t *allocator) {
-    sz_unused_(allocator);
     return sz_missing_library_k;
 }
 

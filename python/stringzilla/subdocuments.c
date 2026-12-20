@@ -179,8 +179,8 @@ static int SubdocumentsRound_open_(SubdocumentsRound *round, SubdocumentsEngine 
         sz_py_raise_status(status, "workspace");
         return -1;
     }
-    if (!sz_py_workspace_open(&round->scratch, workspace_object, sz_py_workspace_span(round->needed.smallest_bytes),
-                              capability))
+    if (!sz_py_workspace_open(&round->scratch, workspace_object,
+                              sz_py_workspace_span(round->needed.device.smallest_bytes), capability))
         return -1;
     if (!has_malformed) return 0;
     if (sz_py_export_contiguous_buffer(malformed_object, "malformed", PyBUF_CONTIG, (Py_ssize_t)sizeof(sz_size_t), 1,
@@ -199,7 +199,7 @@ static int SubdocumentsRound_open_(SubdocumentsRound *round, SubdocumentsEngine 
 
 /** Takes the call's workspace from the helper. Called without the GIL. */
 static sz_status_t SubdocumentsRound_begin_(SubdocumentsRound *round, sz_capability_t capability, sz_stream_t stream) {
-    return sz_py_workspace_begin(&round->scratch, round->needed.fastest_bytes, capability, stream);
+    return sz_py_workspace_begin(&round->scratch, round->needed.device.fastest_bytes, capability, stream);
 }
 
 /** Releases the call's buffers and raises for a failed @p status, naming a malformed document, or
@@ -227,7 +227,7 @@ static char const doc_SubdocumentsEngine_workspace[] =                          
     "\n"                                                                                       //
     "Example:\n"                                                                               //
     "  >>> engine = sz.SubdocumentsEngine(sz.Strings(['$..name']))\n"                          //
-    "  >>> engine.workspace(2, 64).fastest_bytes > 0\n"                                        //
+    "  >>> engine.workspace(2, 64).device.fastest_bytes > 0\n"                                 //
     "  True";
 
 static PyObject *SubdocumentsEngine_workspace(SubdocumentsEngine *self, PyObject *const *args,
@@ -275,9 +275,9 @@ static char const doc_SubdocumentsEngine_contains[] =                           
     "  documents (Strings): Documents to walk, from `Strings.copy` on a GPU.\n"                         //
     "  out (buffer): Writable 1-D buffer of (len(documents) + 7) // 8 bytes.\n"                         //
     "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"               //
-    "  workspace (buffer, optional): At least `workspace(...).smallest_bytes` for these documents,\n"   //
-    "    which the call writes; without it a CPU call takes one of its own, and a device call\n"        //
-    "    refuses.\n"                                                                                    //
+    "  workspace (buffer, optional): At least `workspace(...).device.smallest_bytes` for these\n"       //
+    "    documents, which the call writes; a CPU call without one takes its own, a device call\n"       //
+    "    without one refuses.\n"                                                                        //
     "  malformed (buffer, optional): One pointer-width word, written with the first malformed\n"        //
     "    document or len(documents) when none is; a device call needs it and only reports there.\n"     //
     "  overflow (buffer, optional): One pointer-width word, zero when the call ran whole; given\n"      //
@@ -367,9 +367,9 @@ static char const doc_SubdocumentsEngine_counts[] =                             
     "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"             //
     "    A device engine enqueues there and returns, so `out` must be device-reachable\n"             //
     "    and read only after the caller joins the stream; a host engine raises BufferError.\n"        //
-    "  workspace (buffer, optional): At least `workspace(...).smallest_bytes` for these documents,\n" //
-    "    which the call writes; without it a CPU call takes one of its own, and a device call\n"      //
-    "    refuses.\n"                                                                                  //
+    "  workspace (buffer, optional): At least `workspace(...).device.smallest_bytes` for these\n"     //
+    "    documents, which the call writes; a CPU call without one takes its own, a device call\n"     //
+    "    without one refuses.\n"                                                                      //
     "  malformed (buffer, optional): One pointer-width word, written with the first malformed\n"      //
     "    document or len(documents) when none is; a device call needs it and only reports there.\n"   //
     "  overflow (buffer, optional): One pointer-width word, zero when the call ran whole; given\n"    //
@@ -470,9 +470,9 @@ static char const doc_SubdocumentsEngine_find[] =                               
     "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"                  //
     "    A device engine enqueues there and returns, so both buffers must be device-reachable\n"           //
     "    and read only after the caller joins the stream; a host engine raises BufferError.\n"             //
-    "  workspace (buffer, optional): At least `workspace(...).smallest_bytes` for these documents,\n"      //
-    "    which the call writes; without it a CPU call takes one of its own, and a device call\n"           //
-    "    refuses.\n"                                                                                       //
+    "  workspace (buffer, optional): At least `workspace(...).device.smallest_bytes` for these\n"          //
+    "    documents, which the call writes; a CPU call without one takes its own, a device call\n"          //
+    "    without one refuses.\n"                                                                           //
     "  malformed (buffer, optional): One pointer-width word, written with the first malformed\n"           //
     "    document or len(documents) when none is; a device call needs it and only reports there.\n"        //
     "  overflow (buffer, optional): One pointer-width word, zero when the call ran whole; given\n"         //
@@ -614,7 +614,7 @@ static char const doc_SubdocumentsEngine[] =                                    
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n"  //
     "    defaulting to capabilities_enabled_cpu().\n"                                                 //
     "  stream (int, optional): A stream of that vendor as an integer, naming the device, or None\n"   //
-    "    for the default.\n"                                                                          //
+    "    on the CPU.\n"                                                                               //
     "Raises:\n"                                                                                       //
     "  ValueError: Naming the first path that breaks its grammar or leaves the supported subset.\n"   //
     "Example:\n"                                                                                      //

@@ -21,16 +21,19 @@ use super::*;
 /// # Examples
 ///
 /// ```rust
-/// use stringzilla::{Capabilities, MatrixSpan, NgramsEngine, Stream, StringsView, TensorSpan};
+/// use stringzilla::{
+///     Capabilities, DeviceAllocator, DeviceBuffer, MatrixSpan, NgramsEngine, Stream, StringsView, TensorSpan,
+/// };
 ///
-/// let cpu = Stream::default(Capabilities::enabled_cpu());
+/// let cpu = Stream::default(Capabilities::enabled_cpu()).unwrap();
 /// let engine = NgramsEngine::new(&["the quick brown fox"], &[4, 8], 0, &cpu).unwrap();
 ///
 /// // A `[queries, candidates, widths]` block: 13 of the 16 distinct 4-grams, 9 of the 12 8-grams.
 /// let mut storage = [0.0f32; 2];
 /// let mut shares = TensorSpan::from_slice(&mut storage, [1, 1, 2]).unwrap();
 /// let candidates = StringsView::from_slices(&["the quick brown cat"]);
-/// let mut workspace = vec![0u8; engine.overlaps_workspace(1, 19, &cpu).unwrap().fastest_bytes];
+/// let workspace_bytes = engine.overlaps_workspace(1, 19, &cpu).unwrap().device.fastest_bytes;
+/// let mut workspace = DeviceBuffer::<u8>::new_in(workspace_bytes, DeviceAllocator::new(&cpu).unwrap()).unwrap();
 /// cpu.scope(|scope| engine.overlaps(scope, candidates, None, &mut shares, &mut workspace)).unwrap();
 /// assert_eq!(storage, [13.0 / 16.0, 9.0 / 12.0]);
 ///
@@ -38,7 +41,8 @@ use super::*;
 /// let mut storage = [0u8; 2 * 256];
 /// let mut sketches = MatrixSpan::from_slice(&mut storage, [2, 256]).unwrap();
 /// let texts = StringsView::from_slices(&["hello world", "hello world"]);
-/// let mut workspace = vec![0u8; engine.sketches_workspace(2, 22, 256, &cpu).unwrap().fastest_bytes];
+/// let workspace_bytes = engine.sketches_workspace(2, 22, 256, &cpu).unwrap().device.fastest_bytes;
+/// let mut workspace = DeviceBuffer::<u8>::new_in(workspace_bytes, DeviceAllocator::new(&cpu).unwrap()).unwrap();
 /// cpu.scope(|scope| engine.sketches(scope, texts, &mut sketches, &mut workspace)).unwrap();
 /// assert_eq!(storage[..256], storage[256..]);
 /// ```
@@ -60,6 +64,7 @@ pub struct NgramsEngine {
     allocator: sz_allocator_t,
     memory: *mut c_void,
     memory_bytes: usize,
+    memory_device: *mut c_void,
 }
 
 // No verb writes the engine, so threads may score it at once, each with its own workspace, and its
@@ -159,9 +164,10 @@ impl NgramsEngine {
     /// scores `0.0` at every width, which lets a round skip it. `None`, or a share of `1.0` or
     /// more, keeps every score exact.
     ///
-    /// `workspace` holds at least the `smallest_bytes` of [`NgramsEngine::overlaps_workspace`] for
-    /// these candidates, 8-byte aligned, in memory the engine's device reaches, and a shorter one
-    /// is refused with [`Status::UnexpectedDimensions`] before anything is queued.
+    /// `workspace` holds at least the `device.smallest_bytes` of
+    /// [`NgramsEngine::overlaps_workspace`] for these candidates, in memory the engine's device
+    /// reaches; a shorter one is refused with [`Status::UnexpectedDimensions`] and one off the
+    /// default alignment with [`Status::Misaligned`], both before anything is queued.
     ///
     /// A stream of another group than the engine's is refused with
     /// [`Status::DeviceCodeMismatch`].
@@ -171,9 +177,10 @@ impl NgramsEngine {
         candidates: StringsView<'scope>,
         radius: Option<f32>,
         shares: &'scope mut TensorSpan<'_, f32, 3>,
-        workspace: &'scope mut [u8],
+        workspace: impl StreamWrite<'scope, u8>,
     ) -> Result<(), Status> {
         let stream = scope.stream_for(self.capability)?;
+        let (scratch, scratch_bytes) = workspace.as_raw_mut(stream)?;
         if shares.shape() != [self.count, candidates.len(), self.widths_count] {
             return Err(Status::UnexpectedDimensions);
         }
@@ -185,8 +192,8 @@ impl NgramsEngine {
                 shares.as_mut_ptr(),
                 shares.stride_bytes(0) as usize,
                 shares.stride_bytes(1) as usize,
-                workspace.as_mut_ptr().cast(),
-                workspace.len(),
+                scratch.cast(),
+                scratch_bytes,
                 stream.as_raw(),
             )
         }
@@ -200,16 +207,17 @@ impl NgramsEngine {
     /// of their N-gram sets, and more slots give a finer estimate. Only sketches of one slot count
     /// compare. `sketches` is a `[texts, slots]` block of at least one slot, and any other shape is
     /// refused with [`Status::UnexpectedDimensions`]. `workspace` holds at least the
-    /// `smallest_bytes` of [`NgramsEngine::sketches_workspace`], 4-byte aligned, and a shorter one
-    /// is refused the same way.
+    /// `device.smallest_bytes` of [`NgramsEngine::sketches_workspace`], and a shorter one is
+    /// refused the same way, one off the default alignment with [`Status::Misaligned`].
     pub fn sketches<'scope>(
         &'scope self,
         scope: &'scope Scope<'scope, '_>,
         texts: StringsView<'scope>,
         sketches: &'scope mut MatrixSpan<'_, u8>,
-        workspace: &'scope mut [u8],
+        workspace: impl StreamWrite<'scope, u8>,
     ) -> Result<(), Status> {
         let stream = scope.stream_for(self.capability)?;
+        let (scratch, scratch_bytes) = workspace.as_raw_mut(stream)?;
         let [texts_count, slots] = sketches.shape();
         if texts_count != texts.len() || slots == 0 {
             return Err(Status::UnexpectedDimensions);
@@ -222,8 +230,8 @@ impl NgramsEngine {
                 slots,
                 sketches.as_mut_ptr(),
                 stride,
-                workspace.as_mut_ptr().cast(),
-                workspace.len(),
+                scratch.cast(),
+                scratch_bytes,
                 stream.as_raw(),
             )
         }
@@ -251,11 +259,12 @@ mod tests {
     /// and scores zero at every width once they pass it.
     #[test]
     fn radius_zeroes_pairs_past_it() {
-        let cpu = Stream::default(Capabilities::enabled_cpu());
+        let cpu = Stream::default(Capabilities::enabled_cpu()).unwrap();
         let engine = NgramsEngine::new(&["abcdefgh"], &[3, 4], 0, &cpu).unwrap();
         // Misses over the query's eleven distinct N-grams at both widths: none, two, and eight.
         let candidates = StringsView::from_slices(&["abcdefgh", "abcdefgx", "abcdxxxx"]);
-        let mut workspace = vec![0u8; engine.overlaps_workspace(3, 24, &cpu).unwrap().fastest_bytes];
+        let workspace_bytes = engine.overlaps_workspace(3, 24, &cpu).unwrap().device.fastest_bytes;
+        let mut workspace = DeviceBuffer::<u8>::new_in(workspace_bytes, DeviceAllocator::new(&cpu).unwrap()).unwrap();
         let mut overlaps_for = |radius: Option<f32>| {
             let mut storage = [f32::NAN; 6];
             let mut shares = TensorSpan::from_slice(&mut storage, [1, 3, 2]).unwrap();
@@ -279,14 +288,16 @@ mod tests {
     #[test]
     fn sketches_agree_on_shared_ngrams() {
         const STRIDE: usize = SLOTS + 3;
-        let cpu = Stream::default(Capabilities::enabled_cpu());
+        let cpu = Stream::default(Capabilities::enabled_cpu()).unwrap();
         let texts = ["Hello, world", "Hello, world", "Hello, word", "Привет, мир", "Hi"];
         for widths in [&[5, 8][..], &[4], &[3, 5, 8]] {
             let engine = NgramsEngine::new::<&str>(&[], widths, 0, &cpu).unwrap();
             let mut sketches = [0x55u8; 5 * STRIDE];
             let mut span = MatrixSpan::from_slice_strided(&mut sketches, [5, SLOTS], [STRIDE as isize, 1]).unwrap();
             let texts = StringsView::from_slices(&texts);
-            let mut workspace = vec![0u8; engine.sketches_workspace(5, 0, SLOTS, &cpu).unwrap().fastest_bytes];
+            let workspace_bytes = engine.sketches_workspace(5, 0, SLOTS, &cpu).unwrap().device.fastest_bytes;
+            let mut workspace =
+                DeviceBuffer::<u8>::new_in(workspace_bytes, DeviceAllocator::new(&cpu).unwrap()).unwrap();
             cpu.scope(|scope| engine.sketches(scope, texts, &mut span, &mut workspace)).unwrap();
             let row = |index: usize| &sketches[index * STRIDE..index * STRIDE + SLOTS];
             assert_eq!(row(0), row(1));
@@ -299,29 +310,31 @@ mod tests {
     /// No slots, a row per text other than one, and a workspace a byte short are refused.
     #[test]
     fn bad_sketch_shapes_are_refused() {
-        let cpu = Stream::default(Capabilities::enabled_cpu());
+        let cpu = Stream::default(Capabilities::enabled_cpu()).unwrap();
         let engine = NgramsEngine::new(&["kitten"], &[3], 0, &cpu).unwrap();
         let texts = StringsView::from_slices(&["kitten", "sitting"]);
-        let bytes = engine.sketches_workspace(2, 13, SLOTS, &cpu).unwrap().fastest_bytes;
-        let mut workspace = vec![0u8; bytes];
+        let bytes = engine.sketches_workspace(2, 13, SLOTS, &cpu).unwrap().device.fastest_bytes;
+        let mut workspace = DeviceBuffer::<u8>::new_in(bytes, DeviceAllocator::new(&cpu).unwrap()).unwrap();
+        let mut short = DeviceBuffer::<u8>::new_in(bytes - 1, DeviceAllocator::new(&cpu).unwrap()).unwrap();
         let mut sketches = [0u8; 2 * SLOTS];
-        let mut sketch = |shape: [usize; 2], workspace: &mut [u8]| {
+        let mut sketch = |shape: [usize; 2], workspace: &mut DeviceBuffer<'_, u8>| {
             let mut sketches = MatrixSpan::from_slice(&mut sketches[..shape[0] * shape[1]], shape).unwrap();
             cpu.scope(|scope| engine.sketches(scope, texts, &mut sketches, workspace))
         };
         assert_eq!(sketch([2, 0], &mut workspace), Err(Status::UnexpectedDimensions));
         assert_eq!(sketch([1, SLOTS], &mut workspace), Err(Status::UnexpectedDimensions));
-        assert_eq!(sketch([2, SLOTS], &mut workspace[..bytes - 1]), Err(Status::UnexpectedDimensions));
+        assert_eq!(sketch([2, SLOTS], &mut short), Err(Status::UnexpectedDimensions));
         assert_eq!(sketch([2, SLOTS], &mut workspace), Ok(()));
     }
 
     /// A share block whose shape disagrees with the queries, candidates or widths is refused.
     #[test]
     fn overlaps_refuse_mismatched_shapes() {
-        let cpu = Stream::default(Capabilities::enabled_cpu());
+        let cpu = Stream::default(Capabilities::enabled_cpu()).unwrap();
         let engine = NgramsEngine::new(&["kitten"], &[3, 4], 0, &cpu).unwrap();
         let candidates = StringsView::from_slices(&["sitting", "kitten"]);
-        let mut workspace = vec![0u8; engine.overlaps_workspace(2, 13, &cpu).unwrap().fastest_bytes];
+        let workspace_bytes = engine.overlaps_workspace(2, 13, &cpu).unwrap().device.fastest_bytes;
+        let mut workspace = DeviceBuffer::<u8>::new_in(workspace_bytes, DeviceAllocator::new(&cpu).unwrap()).unwrap();
         let mut storage = [0.0f32; 4];
         for shape in [[2, 1, 2], [1, 2, 1]] {
             let mut shares = TensorSpan::from_slice(&mut storage[..shape.iter().product::<usize>()], shape).unwrap();

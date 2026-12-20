@@ -6,8 +6,8 @@
  *      call runs in, the memory both sides address, the launches, the streams and the producers,
  *      and the cross-lane steps its kernels hand the shared walks.
  *
- *  Every call runs on the device of the stream it is given, which @c sz_device_enter_rocm_ makes
- *  current for its duration, and a null stream runs on the caller's current device.
+ *  Every call runs on the device of the stream record it is given, which @c sz_device_enter_rocm_
+ *  makes current for its duration; a null stream names the CPU, so a ROCm call refuses it.
  *
  *  Only hipcc sees past the guard, and nothing here is shared with CUDA, whose twins live in
  *  <tt>cuda.cuh</tt> under their own names. AMD has no clusters and no block stealing, so neither appears
@@ -26,42 +26,80 @@
 #if STRINGZILLA_ARCH_ROCM_
 #include <hip/hip_runtime.h> // `hipLaunchKernel`, `hipMallocManaged`, `hipSetDevice`
 
+#if (STRINGZILLA_HEADER_ONLY || STRINGZILLA_TARGET_ROCM) && (STRINGZILLA_FAMILY_UTF8_NORM || STRINGZILLA_FAMILY_STRINGS)
+#include "stringzilla/utf8_norm/simt.cuh" // `sz_utf8_norm_tables_place_simt_`
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 #pragma region Device Memory
 
+/** A stream this library made or adopted; every vendor's record starts with its capability group.
+ *  Freeing it destroys @c owned_queue, null for an adopted queue, and the normalization tables
+ *  @c utf8_norm_tables uploaded. */
+typedef struct sz_stream_rocm_t_ {
+    sz_capability_group_t vendor;
+    hipStream_t queue;
+    int device;
+    hipStream_t owned_queue;
+    void *utf8_norm_tables;
+} sz_stream_rocm_t_;
+
+/** The @c hipStream_t of a stream record. */
+STRINGZILLA_INLINE hipStream_t sz_stream_queue_rocm_(sz_stream_t stream) {
+    return ((sz_stream_rocm_t_ const *)stream)->queue;
+}
+
 /**
- *  @brief Makes the device @p stream belongs to current for one call, keeping the caller's device
- *      in @p caller.
- *  @param[in] stream The stream the call enqueues on, which names its device, or
- *      @c STRINGZILLA_NULL for the default stream of the caller's current device.
- *  @return @c sz_success_k, @c sz_missing_gpu_k when the runtime has no device to make current, or
- *      @c sz_device_memory_mismatch_k for a stream the runtime cannot place, in which case the
- *      caller's device stays current.
+ *  @brief Makes the device of the record @p stream current for one call, keeping the caller's
+ *      device in @p caller.
+ *  @param[in] stream A @c sz_stream_init_rocm or @c sz_stream_adopt_rocm record naming its device.
+ *  @return @c sz_success_k, or @c sz_missing_gpu_k for a null stream, a record of another vendor,
+ *      or a device the runtime cannot make current, which leaves the caller's device current.
  */
 STRINGZILLA_INLINE sz_status_t sz_device_enter_rocm_(sz_stream_t stream, int *caller) {
-    int device = 0;
+    if (!stream || *(sz_capability_group_t const *)stream != sz_capability_group_rocm_k) return sz_missing_gpu_k;
+    sz_stream_rocm_t_ const *const record = (sz_stream_rocm_t_ const *)stream;
     if (hipGetDevice(caller) != hipSuccess) return sz_missing_gpu_k;
-    if (!stream) return sz_success_k;
-    if (hipStreamGetDevice((hipStream_t)stream, &device) != hipSuccess) return sz_device_memory_mismatch_k;
-    return hipSetDevice(device) == hipSuccess ? sz_success_k : sz_missing_gpu_k;
+    return hipSetDevice(record->device) == hipSuccess ? sz_success_k : sz_missing_gpu_k;
 }
 
 /** Makes @p caller current again, closing the scope @c sz_device_enter_rocm_ opened. */
 STRINGZILLA_INLINE void sz_device_leave_rocm_(int caller) { sz_unused_(hipSetDevice(caller)); }
 
-/** Accepts memory the current device addresses: managed memory, its own allocation, or registered
- *  host memory it reads over the bus, whose device address the driver reports. */
-STRINGZILLA_INLINE sz_bool_t sz_memory_accessible_rocm_(void const *pointer) {
+/** Whether @p address lies in a virtual-memory range another device owns that @p device may read
+ *  and write, as @c hipMemSetAccess grants for peer views. */
+STRINGZILLA_INLINE sz_bool_t sz_mapped_read_write_rocm_(void const *address, int device) {
+    unsigned long long flags = 0;
+    hipMemLocation location;
+    location.type = hipMemLocationTypeDevice, location.id = device;
+    return (sz_bool_t)(hipMemGetAccess(&flags, &location, (void *)address) == hipSuccess &&
+                       flags == hipMemAccessFlagsProtReadWrite);
+}
+
+/** Accepts @p address when the current device addresses it: managed memory, its own allocation, a
+ *  peer's virtual-memory range mapped read-write for it, or registered host memory it reads over
+ *  the bus, whose device address the driver reports. */
+STRINGZILLA_INLINE sz_bool_t sz_address_accessible_rocm_(void const *address) {
     int device = 0;
     hipPointerAttribute_t attributes;
-    if (hipPointerGetAttributes(&attributes, pointer) != hipSuccess || hipGetDevice(&device) != hipSuccess)
+    if (hipPointerGetAttributes(&attributes, address) != hipSuccess || hipGetDevice(&device) != hipSuccess)
         return sz_false_k;
-    if (attributes.type == hipMemoryTypeManaged) return sz_true_k;
+    if (attributes.isManaged || attributes.type == hipMemoryTypeManaged) return sz_true_k;
     if (attributes.type == hipMemoryTypeHost) return (sz_bool_t)(attributes.devicePointer != STRINGZILLA_NULL);
-    return attributes.type == hipMemoryTypeDevice && attributes.device == device ? sz_true_k : sz_false_k;
+    if (attributes.type != hipMemoryTypeDevice) return sz_false_k;
+    return (sz_bool_t)(attributes.device == device || sz_mapped_read_write_rocm_(address, device));
+}
+
+/** Whether the current device reaches both ends of the range, as @c sz_address_accessible_rocm_
+ *  accepts them, refusing a range that wraps past the address space. */
+STRINGZILLA_INLINE sz_bool_t sz_memory_accessible_rocm_(void const *pointer, sz_size_t bytes) {
+    sz_size_t const address = (sz_size_t)pointer;
+    if (bytes > 1 && bytes - 1 > STRINGZILLA_SIZE_MAX - address) return sz_false_k;
+    return (sz_bool_t)(sz_address_accessible_rocm_(pointer) &&
+                       (bytes < 2 || sz_address_accessible_rocm_((void const *)(address + (bytes - 1)))));
 }
 
 /** Whether @p strings is a tape the device reaches, its payload null only when all are empty. */
@@ -70,22 +108,28 @@ STRINGZILLA_INLINE sz_bool_t sz_strings_accessible_rocm_(sz_strings_view_t const
     sz_cptr_t const data = wide ? strings->data.u64_tape.data : strings->data.u32_tape.data;
     void const *const offsets = wide ? (void const *)strings->data.u64_tape.offsets
                                      : (void const *)strings->data.u32_tape.offsets;
-    return (sz_bool_t)(strings->layout != sz_strings_accessor_k && (!data || sz_memory_accessible_rocm_(data)) &&
-                       sz_memory_accessible_rocm_(offsets));
+    sz_size_t const offsets_bytes = sz_size_saturating_mul(sz_size_saturating_add(strings->count, 1),
+                                                           wide ? sizeof(sz_u64_t) : sizeof(sz_u32_t));
+    // The payload's length sits in device-side offsets the host must not read,
+    // so only its start is checked.
+    return (sz_bool_t)(strings->layout != sz_strings_accessor_k && (!data || sz_memory_accessible_rocm_(data, 1)) &&
+                       sz_memory_accessible_rocm_(offsets, offsets_bytes));
 }
 
 /*  Each allocator below is stateless, ignoring @c handle, and works on the device of its stream. */
 
+/** Allocates managed memory on the device of @p stream, or on the current device for a null one. */
 STRINGZILLA_INLINE void *sz_allocate_unified_rocm_(sz_size_t bytes, void *handle, sz_stream_t stream) {
     void *pointer = STRINGZILLA_NULL;
     int caller = 0;
     sz_unused_(handle);
-    if (sz_device_enter_rocm_(stream, &caller) != sz_success_k) return STRINGZILLA_NULL;
+    if (stream && sz_device_enter_rocm_(stream, &caller) != sz_success_k) return STRINGZILLA_NULL;
     if (hipMallocManaged(&pointer, bytes, hipMemAttachGlobal) != hipSuccess) pointer = STRINGZILLA_NULL;
-    sz_device_leave_rocm_(caller);
+    if (stream) sz_device_leave_rocm_(caller);
     return pointer;
 }
 
+/** Allocates device memory on the device of @p stream, refusing a null stream. */
 STRINGZILLA_INLINE void *sz_allocate_device_rocm_(sz_size_t bytes, void *handle, sz_stream_t stream) {
     void *pointer = STRINGZILLA_NULL;
     int caller = 0;
@@ -96,45 +140,91 @@ STRINGZILLA_INLINE void *sz_allocate_device_rocm_(sz_size_t bytes, void *handle,
     return pointer;
 }
 
+/** Allocates host pages every device reads, through the device of @p stream or the current one. */
 STRINGZILLA_INLINE void *sz_allocate_pinned_rocm_(sz_size_t bytes, void *handle, sz_stream_t stream) {
     void *pointer = STRINGZILLA_NULL;
     int caller = 0;
     sz_unused_(handle);
-    if (sz_device_enter_rocm_(stream, &caller) != sz_success_k) return STRINGZILLA_NULL;
-    if (hipHostMalloc(&pointer, bytes, hipHostMallocDefault) != hipSuccess) pointer = STRINGZILLA_NULL;
-    sz_device_leave_rocm_(caller);
+    if (stream && sz_device_enter_rocm_(stream, &caller) != sz_success_k) return STRINGZILLA_NULL;
+    if (hipHostMalloc(&pointer, bytes, hipHostMallocPortable) != hipSuccess) pointer = STRINGZILLA_NULL;
+    if (stream) sz_device_leave_rocm_(caller);
     return pointer;
+}
+
+/**
+ *  @brief Makes current the device the driver says owns @p pointer, so a block outlives its stream
+ *      and a stream of another device cannot leak it.
+ *
+ *  @return Whether to free, false for a pointer the driver does not know.
+ */
+STRINGZILLA_INLINE sz_bool_t sz_free_enter_rocm_(void const *pointer, int *caller) {
+    hipPointerAttribute_t attributes;
+    if (hipGetDevice(caller) != hipSuccess) return sz_false_k;
+    if (hipPointerGetAttributes(&attributes, pointer) != hipSuccess || attributes.type == hipMemoryTypeUnregistered) {
+        sz_unused_(hipGetLastError());
+        return sz_false_k;
+    }
+    if (attributes.device >= 0) sz_unused_(hipSetDevice(attributes.device));
+    return sz_true_k;
+}
+
+/** Allocates @p bytes of device scratch in the order of @p stream, behind the work queued on it. */
+STRINGZILLA_INLINE void *sz_allocate_ordered_rocm_(sz_size_t bytes, sz_stream_t stream) {
+    void *block = STRINGZILLA_NULL;
+    return hipMallocAsync(&block, bytes, sz_stream_queue_rocm_(stream)) == hipSuccess ? block : STRINGZILLA_NULL;
+}
+
+/** Frees a block of @ref sz_allocate_ordered_rocm_ behind the work queued on @p stream. */
+STRINGZILLA_INLINE sz_bool_t sz_free_ordered_rocm_(void *block, sz_stream_t stream) {
+    return (sz_bool_t)(hipFreeAsync(block, sz_stream_queue_rocm_(stream)) == hipSuccess);
 }
 
 /** Frees unified and device blocks alike, once the device is done with everything queued before. */
 STRINGZILLA_INLINE void sz_free_device_rocm_(void *pointer, sz_size_t bytes, void *handle, sz_stream_t stream) {
     int caller = 0;
-    sz_unused_(bytes), sz_unused_(handle);
-    if (!pointer || sz_device_enter_rocm_(stream, &caller) != sz_success_k) return;
+    sz_unused_(bytes), sz_unused_(handle), sz_unused_(stream);
+    if (!pointer || !sz_free_enter_rocm_(pointer, &caller)) return;
     sz_unused_(hipFree(pointer));
     sz_device_leave_rocm_(caller);
 }
 
 STRINGZILLA_INLINE void sz_free_pinned_rocm_(void *pointer, sz_size_t bytes, void *handle, sz_stream_t stream) {
     int caller = 0;
-    sz_unused_(bytes), sz_unused_(handle);
-    if (!pointer || sz_device_enter_rocm_(stream, &caller) != sz_success_k) return;
+    sz_unused_(bytes), sz_unused_(handle), sz_unused_(stream);
+    if (!pointer || !sz_free_enter_rocm_(pointer, &caller)) return;
     sz_unused_(hipHostFree(pointer));
     sz_device_leave_rocm_(caller);
 }
 
-/** Moves a block into a fresh one from @p allocate with a copy on @p stream, then frees the old one
- *  through @p release, which waits for the device. */
+/** Copies @p length bytes of @p source into @p target, each in host or device memory, in order on
+ *  @p stream. */
+STRINGZILLA_INLINE sz_status_t sz_copy_rocm_(void *target, void const *source, sz_size_t length, sz_stream_t stream) {
+    return hipMemcpyAsync(target, source, length, hipMemcpyDefault, sz_stream_queue_rocm_(stream)) == hipSuccess
+               ? sz_success_k
+               : sz_device_code_mismatch_k;
+}
+
+/** Moves a block into a fresh one from @p allocate with a copy on @p stream in its device's scope,
+ *  and waits for that copy before @p release frees the old one, as a pinned free does not wait.
+ *  A null stream copies on the host, as only host-visible blocks allocate without one. */
 STRINGZILLA_INLINE void *sz_reallocate_rocm_(void *pointer, sz_size_t old_bytes, sz_size_t new_bytes, void *handle,
                                              sz_stream_t stream, sz_allocate_t allocate, sz_free_t release) {
+    int caller = 0;
+    sz_status_t status = sz_success_k;
     if (!new_bytes) {
         release(pointer, old_bytes, handle, stream);
         return STRINGZILLA_NULL;
     }
     void *const moved = allocate(new_bytes, handle, stream);
     if (!moved || !pointer) return moved;
-    if (hipMemcpyAsync(moved, pointer, sz_min_of_two(old_bytes, new_bytes), hipMemcpyDefault, (hipStream_t)stream) !=
-        hipSuccess) {
+    if (!stream) memcpy(moved, pointer, sz_min_of_two(old_bytes, new_bytes));
+    else if ((status = sz_device_enter_rocm_(stream, &caller)) == sz_success_k) {
+        status = sz_copy_rocm_(moved, pointer, sz_min_of_two(old_bytes, new_bytes), stream);
+        if (status == sz_success_k && hipStreamSynchronize(sz_stream_queue_rocm_(stream)) != hipSuccess)
+            status = sz_device_code_mismatch_k;
+        sz_device_leave_rocm_(caller);
+    }
+    if (status != sz_success_k) {
         release(moved, new_bytes, handle, stream);
         return STRINGZILLA_NULL;
     }
@@ -158,15 +248,6 @@ STRINGZILLA_INLINE void *sz_reallocate_pinned_rocm_(void *pointer, sz_size_t old
                                                     void *handle, sz_stream_t stream) {
     return sz_reallocate_rocm_(pointer, old_bytes, new_bytes, handle, stream, &sz_allocate_pinned_rocm_,
                                &sz_free_pinned_rocm_);
-}
-
-/** Initializes an allocator handing back memory both the host and the device address, each call
- *  on its stream's device. */
-STRINGZILLA_INLINE void sz_allocator_init_unified_rocm_(sz_allocator_t *allocator) {
-    allocator->allocate = &sz_allocate_unified_rocm_;
-    allocator->reallocate = &sz_reallocate_unified_rocm_;
-    allocator->free = &sz_free_device_rocm_;
-    allocator->handle = STRINGZILLA_NULL;
 }
 
 #pragma endregion Device Memory
@@ -237,32 +318,34 @@ STRINGZILLA_INLINE sz_size_t sz_block_size_rocm_(void const *kernel, sz_size_t s
  *  address. The runtime's own error stays readable through @c hipGetLastError. */
 STRINGZILLA_INLINE sz_status_t sz_launch_rocm_(void const *kernel, dim3 grid, dim3 block, void **arguments,
                                                sz_size_t shared_bytes, sz_stream_t stream) {
-    return hipLaunchKernel(kernel, grid, block, arguments, shared_bytes, (hipStream_t)stream) == hipSuccess
+    hipStream_t const queue = sz_stream_queue_rocm_(stream);
+    return hipLaunchKernel(kernel, grid, block, arguments, shared_bytes, queue) == hipSuccess
                ? sz_success_k
                : sz_device_code_mismatch_k;
 }
 
 /** Sets @p length bytes at device-reachable @p target to @p value, in order on @p stream. */
 STRINGZILLA_INLINE sz_status_t sz_fill_rocm_(void *target, sz_size_t length, sz_u8_t value, sz_stream_t stream) {
-    return hipMemsetAsync(target, value, length, (hipStream_t)stream) == hipSuccess ? sz_success_k
-                                                                                    : sz_device_code_mismatch_k;
-}
-
-/** Copies @p length bytes of @p source into @p target, each in host or device memory, in order on
- *  @p stream. */
-STRINGZILLA_INLINE sz_status_t sz_copy_rocm_(void *target, void const *source, sz_size_t length, sz_stream_t stream) {
-    return hipMemcpyAsync(target, source, length, hipMemcpyDefault, (hipStream_t)stream) == hipSuccess
+    return hipMemsetAsync(target, value, length, sz_stream_queue_rocm_(stream)) == hipSuccess
                ? sz_success_k
                : sz_device_code_mismatch_k;
 }
 
-/** Copies @p bytes of host @p source into the @c __device__ variable at @p symbol, in order on
- *  @p stream. */
-STRINGZILLA_INLINE sz_status_t sz_copy_to_symbol_rocm_(void const *symbol, void const *source, sz_size_t bytes,
-                                                       sz_stream_t stream) {
-    return hipMemcpyToSymbolAsync(symbol, source, bytes, 0, hipMemcpyHostToDevice, (hipStream_t)stream) == hipSuccess
-               ? sz_success_k
-               : sz_device_code_mismatch_k;
+/** Allocates @p memory_bytes of the stream's device memory into @p memory_device and copies the
+ *  host block @p memory into it on @p stream, waiting for the copy so a verb on any stream of the
+ *  device reads it whole. @c sz_free_device_rocm_ releases the copy. */
+STRINGZILLA_INLINE sz_status_t sz_engine_mirror_rocm_(void const *memory, sz_size_t memory_bytes, void **memory_device,
+                                                      sz_stream_t stream) {
+    sz_status_t status;
+    *memory_device = sz_allocate_device_rocm_(memory_bytes, STRINGZILLA_NULL, stream);
+    if (!*memory_device) return sz_bad_alloc_k;
+    status = sz_copy_rocm_(*memory_device, memory, memory_bytes, stream);
+    if (status == sz_success_k && hipStreamSynchronize(sz_stream_queue_rocm_(stream)) != hipSuccess)
+        status = sz_device_code_mismatch_k;
+    if (status == sz_success_k) return status;
+    sz_free_device_rocm_(*memory_device, memory_bytes, STRINGZILLA_NULL, stream);
+    *memory_device = STRINGZILLA_NULL;
+    return status;
 }
 
 /** Waits for @p stream on its own device, leaving the caller's current device as it found it. */
@@ -270,37 +353,27 @@ STRINGZILLA_INLINE sz_status_t sz_stream_synchronize_rocm_(sz_stream_t stream) {
     int caller = 0;
     sz_status_t status = sz_device_enter_rocm_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = hipStreamSynchronize((hipStream_t)stream) == hipSuccess ? sz_success_k : sz_device_code_mismatch_k;
+    status = hipStreamSynchronize(sz_stream_queue_rocm_(stream)) == hipSuccess ? sz_success_k
+                                                                               : sz_device_code_mismatch_k;
     sz_device_leave_rocm_(caller);
     return status;
 }
 
-/** Destroys @p stream once the work queued on it completes; a null stream is the default one. */
-STRINGZILLA_INLINE sz_status_t sz_stream_free_rocm_(sz_stream_t stream) {
-    if (!stream) return sz_success_k;
-    return hipStreamDestroy((hipStream_t)stream) == hipSuccess ? sz_success_k : sz_device_code_mismatch_k;
-}
-
-/** Whether @p stream still has work queued or running; a failed query answers that it has none. */
-STRINGZILLA_INLINE sz_bool_t sz_stream_query_rocm_(sz_stream_t stream) {
-    return hipStreamQuery((hipStream_t)stream) == hipErrorNotReady ? sz_true_k : sz_false_k;
-}
-
-/** Migrates managed @p pointer to the current device on @p stream, so a kernel reading what the
- *  host just filled takes one bulk move rather than a fault per page. */
-STRINGZILLA_INLINE void sz_prefetch_rocm_(void const *pointer, sz_size_t bytes, sz_stream_t stream) {
-    int device = 0;
-    if (hipGetDevice(&device) != hipSuccess) return;
-    sz_unused_(hipMemPrefetchAsync(pointer, bytes, device, (hipStream_t)stream));
-}
-
-/** Marks the page-aligned range at managed @p pointer read-mostly on the device that owns it, so
- *  tables the host reads every call keep a copy on each side rather than migrating per call.
- *  Memory the driver does not manage is left as it is. */
-STRINGZILLA_INLINE void sz_read_mostly_rocm_(void const *pointer, sz_size_t bytes) {
-    hipPointerAttribute_t attributes;
-    if (hipPointerGetAttributes(&attributes, pointer) != hipSuccess || attributes.type != hipMemoryTypeManaged) return;
-    sz_unused_(hipMemAdvise(pointer, bytes, hipMemAdviseSetReadMostly, attributes.device));
+/** Releases the record @p stream and its normalization tables, destroying its queue once
+ *  the work on it completes unless the caller adopted it; a null stream or a record of
+ *  another vendor is left alone. */
+STRINGZILLA_INLINE void sz_stream_free_rocm_(sz_stream_t stream) {
+    if (!stream || *(sz_capability_group_t const *)stream != sz_capability_group_rocm_k) return;
+    sz_stream_rocm_t_ *const record = (sz_stream_rocm_t_ *)stream;
+    sz_allocator_t heap;
+    int caller = 0;
+    if (sz_device_enter_rocm_(stream, &caller) == sz_success_k) {
+        if (record->utf8_norm_tables) sz_unused_(hipFree(record->utf8_norm_tables));
+        if (record->owned_queue) sz_unused_(hipStreamDestroy(record->owned_queue));
+        sz_device_leave_rocm_(caller);
+    }
+    if (sz_allocator_init_heap(&heap) != sz_success_k) return;
+    heap.free(record, sizeof(sz_stream_rocm_t_), heap.handle, STRINGZILLA_NULL);
 }
 
 #pragma endregion Launches
@@ -329,7 +402,21 @@ STRINGZILLA_INLINE sz_status_t sz_capabilities_detected_rocm_(sz_size_t ordinal,
     return sz_success_k;
 }
 
-/** Creates a stream on ROCm device @p ordinal, leaving the caller's current device as it was. */
+/** Fills a record for @p queue on device @p device, which destroys @p owned_queue when freed. */
+STRINGZILLA_INLINE sz_status_t sz_stream_fill_rocm_(hipStream_t queue, int device, hipStream_t owned_queue,
+                                                    sz_stream_t *stream) {
+    sz_allocator_t heap;
+    sz_stream_rocm_t_ *record;
+    if (sz_allocator_init_heap(&heap) != sz_success_k) return sz_bad_alloc_k;
+    record = (sz_stream_rocm_t_ *)heap.allocate(sizeof(sz_stream_rocm_t_), heap.handle, STRINGZILLA_NULL);
+    if (!record) return sz_bad_alloc_k;
+    record->vendor = sz_capability_group_rocm_k, record->queue = queue, record->device = device;
+    record->owned_queue = owned_queue, record->utf8_norm_tables = STRINGZILLA_NULL;
+    *stream = record;
+    return sz_success_k;
+}
+
+/** Creates a stream record on ROCm device @p ordinal, keeping the caller's current device. */
 STRINGZILLA_INLINE sz_status_t sz_stream_init_rocm_(sz_size_t ordinal, sz_stream_t *stream) {
     int caller = 0;
     sz_status_t status = sz_success_k;
@@ -338,10 +425,66 @@ STRINGZILLA_INLINE sz_status_t sz_stream_init_rocm_(sz_size_t ordinal, sz_stream
     if (ordinal >= sz_count_devices_rocm_()) return sz_missing_gpu_k;
     if (hipGetDevice(&caller) != hipSuccess || hipSetDevice((int)ordinal) != hipSuccess) return sz_missing_gpu_k;
     if (hipStreamCreate(&created) != hipSuccess) status = sz_bad_alloc_k;
+    if (status == sz_success_k) status = sz_stream_fill_rocm_(created, (int)ordinal, created, stream);
+    if (status != sz_success_k && created) sz_unused_(hipStreamDestroy(created));
     sz_device_leave_rocm_(caller);
-    *stream = (void *)created;
     return status;
 }
+
+/** Wraps the caller's @c hipStream_t @p vendor_stream in a record on the device it belongs to. */
+STRINGZILLA_INLINE sz_status_t sz_stream_adopt_rocm_(void *vendor_stream, sz_stream_t *stream) {
+    int device = 0;
+    *stream = STRINGZILLA_NULL;
+    if (!vendor_stream) return sz_missing_gpu_k;
+    if (hipStreamGetDevice((hipStream_t)vendor_stream, &device) != hipSuccess) return sz_missing_gpu_k;
+    return sz_stream_fill_rocm_((hipStream_t)vendor_stream, device, STRINGZILLA_NULL, stream);
+}
+
+#if (STRINGZILLA_HEADER_ONLY || STRINGZILLA_TARGET_ROCM) && (STRINGZILLA_FAMILY_UTF8_NORM || STRINGZILLA_FAMILY_STRINGS)
+
+/** Uploads every table the device lookups read into one block of the new record @p stream, one copy
+ *  per table queued on it, so no verb allocates; a refusal frees the record and nulls @p stream. */
+STRINGZILLA_INLINE sz_status_t sz_utf8_norm_tables_upload_rocm_(sz_stream_t *stream) {
+    sz_stream_rocm_t_ *const record = (sz_stream_rocm_t_ *)*stream;
+    sz_utf8_norm_table_copy_simt_t copies[10];
+    sz_size_t const bytes = sz_utf8_norm_tables_place_simt_(STRINGZILLA_NULL, STRINGZILLA_NULL, copies);
+    char *const block = (char *)sz_allocate_device_rocm_(bytes, STRINGZILLA_NULL, *stream);
+    int caller = 0;
+    sz_status_t status = sz_bad_alloc_k;
+    if (block && (status = sz_device_enter_rocm_(*stream, &caller)) == sz_success_k) {
+        // The sources are static tables living as long as the process,
+        // so the queued copies may read them late.
+        for (sz_size_t index = 0; index != 10 && status == sz_success_k; ++index)
+            status = sz_copy_rocm_(block + copies[index].offset, copies[index].source, copies[index].bytes, *stream);
+        sz_device_leave_rocm_(caller);
+    }
+    record->utf8_norm_tables = block;
+    if (status == sz_success_k) return status;
+    sz_stream_free_rocm_(*stream);
+    *stream = STRINGZILLA_NULL;
+    return status;
+}
+#else
+STRINGZILLA_INLINE sz_status_t sz_utf8_norm_tables_upload_rocm_(sz_stream_t *stream) {
+    sz_unused_(stream);
+    return sz_success_k;
+}
+#endif
+
+#if STRINGZILLA_HEADER_ONLY
+STRINGZILLA_API sz_status_t sz_stream_init_rocm(sz_size_t ordinal, sz_stream_t *stream) {
+    sz_status_t const status = sz_stream_init_rocm_(ordinal, stream);
+    return status == sz_success_k ? sz_utf8_norm_tables_upload_rocm_(stream) : status;
+}
+STRINGZILLA_API sz_status_t sz_stream_adopt_rocm(void *vendor_stream, sz_stream_t *stream) {
+    sz_status_t const status = sz_stream_adopt_rocm_(vendor_stream, stream);
+    return status == sz_success_k ? sz_utf8_norm_tables_upload_rocm_(stream) : status;
+}
+STRINGZILLA_API void sz_stream_free_rocm(sz_stream_t stream) { sz_stream_free_rocm_(stream); }
+STRINGZILLA_API sz_status_t sz_stream_synchronize_rocm(sz_stream_t stream) {
+    return sz_stream_synchronize_rocm_(stream);
+}
+#endif
 
 #pragma endregion Devices
 
@@ -369,13 +512,6 @@ STRINGZILLA_DEVICE sz_u32_t sz_group_shuffle_up_rocm_(sz_u32_t value, unsigned d
 /** Lane @p lane 's @p value within this lane's aligned group of @p width lanes. */
 STRINGZILLA_DEVICE sz_u32_t sz_group_shuffle_index_rocm_(sz_u32_t value, unsigned lane, unsigned width) {
     return __shfl(value, (int)lane, (int)width);
-}
-
-/** Whether @p predicate holds on any lane of this lane's aligned group of @p width lanes, at most
- *  32, from the group's bits of a ballot. */
-STRINGZILLA_DEVICE int sz_group_any_rocm_(int predicate, unsigned width) {
-    sz_u64_t const members = ((1ull << width) - 1ull) << (__lane_id() & ~(width - 1u));
-    return (__ballot(predicate) & members) != 0;
 }
 
 /** Lane zero's @p value across this thread's 32 lanes. */

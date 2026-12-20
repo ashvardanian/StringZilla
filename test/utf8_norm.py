@@ -385,10 +385,14 @@ def test_utf8_norm_agrees_across_backends(backend_results, text, form):
     straddling the 16/32/64-byte SIMD lanes."""
     expected = unicodedata.normalize(form, text).encode("utf-8")
     results = backend_results(lambda capabilities: sz.utf8_norm(text, form, capabilities=capabilities))
-    for gpu in enabled_gpus.values():
-        source, out = memoryview(sz.copy(text.encode(), gpu)), sz.copy(bytearray(len(text.encode()) * 18), gpu)
-        length = sz.utf8_norm(source, form, capabilities=gpu, out=out)
+    for vendor, gpu in enabled_gpus.items():
+        stream = getattr(sz, f"stream_init_{vendor}")(0)
+        source = memoryview(sz.copy(text.encode(), gpu, stream=stream))
+        out = sz.copy(len(text.encode()) * 18, gpu, memory="pinned", stream=stream)
+        length = sz.utf8_norm(source, form, capabilities=gpu, out=out, stream=stream)
+        sz.synchronize(gpu, stream)
         results[gpu] = bytes(out)[:length]
+        getattr(sz, f"stream_free_{vendor}")(stream)
     assert_backends_agree(results, oracle=expected, format_inputs=lambda: f"{text!r} form={form}")
 
 
@@ -417,17 +421,22 @@ def test_strings_normalize_agrees_across_backends(backend_results, form: str):
     reference = nfkc_casefold_reference if form == "NFKC_Casefold" else lambda text: unicodedata.normalize(form, text)
     expected = [reference(text) for text in texts]
 
-    def normalize(capabilities):
-        whole = sz.Strings(texts).copy(capabilities).normalize(form, capabilities=capabilities)
-        borrowed = sz.Strings(["skipped"] + texts).copy(capabilities)[1:].normalize(form, capabilities=capabilities)
+    def normalize(capabilities, stream=None):
+        whole = sz.Strings(texts).copy(capabilities, stream=stream)
+        borrowed = sz.Strings(["skipped"] + texts).copy(capabilities, stream=stream)[1:]
+        whole = whole.normalize(form, capabilities=capabilities, stream=stream)
+        borrowed = borrowed.normalize(form, capabilities=capabilities, stream=stream)
+        sz.synchronize(capabilities, stream)
         return [str(text) for text in whole], [str(text) for text in borrowed]
 
     results = backend_results(normalize)
-    results.update((gpu, normalize(gpu)) for gpu in enabled_gpus.values())
-    assert_backends_agree(results, oracle=(expected, expected))
-    for gpu in enabled_gpus.values():
+    for vendor, gpu in enabled_gpus.items():
+        stream = getattr(sz, f"stream_init_{vendor}")(0)
+        results[gpu] = normalize(gpu, stream)
         with pytest.raises(BufferError):
-            sz.Strings(texts).normalize(form, capabilities=gpu)
+            sz.Strings(texts).normalize(form, capabilities=gpu, stream=stream)
+        getattr(sz, f"stream_free_{vendor}")(stream)
+    assert_backends_agree(results, oracle=(expected, expected))
 
 
 # endregion Backend differential

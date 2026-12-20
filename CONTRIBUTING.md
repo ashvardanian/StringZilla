@@ -21,7 +21,7 @@ StringZilla keeps one design language across its kernels, C interface and bindin
 Each line below names a path and the layer or binding it holds:
 
 ```
-c/stringzilla/                 The C interface: one .h per kernel family declaring its dispatch points, kernels and finder, beside types.h and capabilities.h
+c/stringzilla/                 The C interface: one .h per kernel family declaring its dispatch points, kernels and finder, beside types.h, memory.h and capabilities.h
 include/stringzilla/           The GPU runtimes, like cuda.cuh, rocm.cuh and metal.h, the device prelude types.cuh and types.metal, and the CPU detection in cpu.h
 include/stringzilla/*.hpp      The containers of stringzilla::types, beside the small_string.h SSO struct
 include/stringzilla/*/         Kernels, one file per CPU capability — serial, haswell, neon, rvv, etc. — plus the engines' GPU simt.cuh and metal.* sources
@@ -172,7 +172,7 @@ A base's flag also holds wherever a flag built on it holds, so Haswell's buildin
 `STRINGZILLA_TARGET_<CAPABILITY>` says this unit has the capability's kernels, by default a literal from the same detection on the CPU, the vendor flag for `cuda` and `rocm`, and 0 for a GPU generation.
 Every capability header has one shape: its architecture or vendor guard, its `STRINGZILLA_ARCH_<ARCH>_<CAPABILITY>_` guard, its building blocks, then its kernels under `STRINGZILLA_TARGET_<CAPABILITY>`.
 Building blocks, the `STRINGZILLA_DEVICE` steps other families and products call, are `static __forceinline__` device functions, which a device never emits unless a kernel calls them.
-A table one building block alone reads lives inside it, so only units calling the block emit it, and a table only kernels name sits with them and reaches the steps through a pointer, like `sz_utf8_norm_tables_cuda_`.
+A table one building block alone reads lives inside it, so only units calling the block emit it, and a table only kernels read is copied once into device memory the stream record owns and reaches the steps through a pointer, as `sz_utf8_norm_tables_cuda_` places it.
 `STRINGZILLA_TARGET_<CAPABILITY>` guards only what a launch reaches, as a device keeps every kernel a unit defines: kernels, tables only kernels read, entry-point tables, host launchers and `STRINGZILLA_API` entries, in regions after every building block.
 No kernel sits under an `||` of targets: a body several tiers launch is a `STRINGZILLA_DEVICE` building block, in the oldest of their files or in `simt.cuh` and `kernels.cuh` for both vendors, and each tier's file wraps it in its own kernel, like `sz_regex_bound_ampere_kernel_` over `sz_regex_bound_simt_`, which its entry-point table points at.
 Within the guards, `extern "C"` opens after the includes and before the pragma push, which wraps the building blocks and the target region; a header of kernels alone pushes it first inside the target region instead, with a comment on that `#if`, as an empty push region fails under -Werror.
@@ -190,12 +190,14 @@ A function that touches a device is either a producer or a consumer:
 - A __consumer__ takes the `capabilities` it picks from and, where it queues work, a trailing `sz_stream_t stream`, but never an ordinal, since the stream names its device: `sz_stream_synchronize_best(capabilities, stream)`.
   It ends in `best` like any dispatch point, and its twins end in their capability, like `sz_stream_synchronize_cuda(stream)`.
 
-A null stream is the default stream of the default device: the calling thread's current device on CUDA and ROCm, and the system default device on Metal.
-On the CPU the stream must be null.
+A null stream is the CPU's, and a GPU verb refuses it with `sz_missing_gpu_k`, so a GPU caller makes a stream with `sz_stream_init_*` or wraps its own with `sz_stream_adopt_*`.
 
 No verb allocates.
 A GPU verb takes any memory its device reaches, and the runtime checks that per call.
-Unified memory comes only from an explicit `copy`, or from `UnifiedAllocator` in Rust.
+Every buffer has one side: `host`, pages the calling thread reads and writes without waiting for the stream, or `device`, memory where the stream computes.
+A sizing query reports one `sz_workspace_shape_t` per side in its `sz_workspace_t`, and scratch is device memory.
+Results the host reads are pinned, or land there through one `sz_memory_copy_best` queued on the stream.
+Unified memory is only what a caller asks for by name, through `sz_allocator_init_unified_best`, `copy(..., memory="unified")` in Python, or `UnifiedAllocator` in Rust.
 A GPU verb runs the capabilities the caller names.
 
 Each of these words has one meaning across the library:
@@ -206,17 +208,20 @@ Each of these words has one meaning across the library:
 | `simt`                                 | The single C source CUDA and HIP both compile                      | `<family>/simt.cuh`, suffixes like `_simt_`                            |
 | `metal`, as a layer                    | What every Metal tier shares                                       | `<family>/metal.h`, `<family>/metal.metal`, the suffix `_metal_`       |
 | `gpu`                                  | Adjective for every GPU group                                      | `sz_cap_gpus_k`, `sz_missing_gpu_k`, `sz_levenshtein_gpu_warp_lanes_k` |
-| `device`                               | A processor kernels run on, which a stream belongs to              | `sz_count_devices_cuda`, `sz_device_enter_simt_`                       |
+| `device`                               | A processor kernels run on, which a stream belongs to              | `sz_count_devices_cuda`, `sz_device_enter_cuda_`                       |
 | `ordinal`                              | A device's index within its group, as its runtime numbers it       | Producer parameters only                                               |
-| `stream`                               | A vendor queue ², which names its device                           | The trailing `void *stream` of every consumer                          |
+| `stream`                               | A vendor queue ², which names its device                           | The trailing `sz_stream_t stream` of every consumer                    |
 | `queue`                                | A tile work queue, never a stream                                  | `sz_tile_queue_t`                                                      |
 | `unified`                              | Memory both the host and the stream's device address               | `sz_allocator_init_unified_best`                                       |
+| `pinned`                               | Host memory the stream's device also reaches                       | `sz_allocator_init_pinned_best`                                        |
+| `device`, as a memory kind             | Memory where the stream computes ³                                 | `sz_allocator_init_device_best`                                        |
 | `tape`                                 | Strings' bytes back to back, and the `count + 1` offsets into them | What `sz_strings_to_tape_best` writes                                  |
 | A capability, like `haswell` or `cuda` | One bit of a mask                                                  | The last token before the role suffix                                  |
 | `kernel`                               | A GPU entry point                                                  | `_kernel_`, right after the capability                                 |
 
 > ¹ Of device queries, their twins and kernels.
-> ² A `cudaStream_t`, `hipStream_t` or `id<MTLCommandQueue>`.
+> ² A library record that owns or adopts a `cudaStream_t`, `hipStream_t` or `id<MTLCommandQueue>`; a null stream names the CPU.
+> ³ The host may not address it.
 
 For C++ code:
 
@@ -840,8 +845,9 @@ The benchmarks pick theirs the same way, through `STRINGWARS_DEVICES`.
 
 ## CUDA
 
-`STRINGZILLA_CUDA_ARCH` adds `src/capabilities/cuda.cu` to `stringzilla_static` and `stringzilla_shared`: the engines' `cuda` kernels, compiled from each family's `simt.cuh`, and the CUDA device exports: the producers `sz_count_devices_cuda`, `sz_capabilities_detected_cuda` and `sz_stream_init_cuda`, and the twins behind the `_best` dispatch points in `strings.h`, like `sz_allocator_init_unified_cuda` and `sz_strings_to_tape_cuda`.
-Without it, `src/missing/cuda.c` exports the same producers and allocator twins, each answering `sz_missing_gpu_k`, and a header-only unit answers `sz_missing_library_k` from every one, even compiled by nvcc.
+`STRINGZILLA_CUDA_ARCH` adds `src/capabilities/cuda.cu` to `stringzilla_static` and `stringzilla_shared`: the engines' `cuda` kernels, compiled from each family's `simt.cuh`, and the CUDA device exports: the producers `sz_count_devices_cuda`, `sz_capabilities_detected_cuda` and `sz_stream_init_cuda`, and the twins behind the `_best` dispatch points in `memory.h` and `strings.h`, like `sz_allocator_init_device_cuda` and `sz_strings_to_tape_cuda`.
+Without it, `src/missing/cuda.c` provides the device, stream, and allocator stubs.
+A header-only CUDA unit can create, adopt, join, and free streams for its direct kernels.
 `STRINGZILLA_CUDA_ARCH=all` compiles each GPU unit once, as PTX at the lowest code its capability needs: `compute_75` for the CUDA baseline, `compute_80` for Ampere's warp reductions and asynchronous copies, `compute_90` for Hopper's clusters, and `compute_100` for Blackwell's cluster launch control.
 A named code, like `100f`, or `native` compiles as SASS alone.
 `stringzilla_test` includes CUDA checks from `test/cross_cuda.cu` alongside the CPU checks and other enabled vendors:
@@ -933,8 +939,8 @@ Metal unrolls are judged by benchmark only.
 
 ## Metal and ROCm
 
-`STRINGZILLA_METAL_ARCH` adds `src/capabilities/metal.c` to the same libraries on Apple platforms: the engines' `metal` kernels, whose `metal.metal` shaders travel as embedded source and compile on the device at first use, and the Metal device exports, the producers and the `_metal` twins behind the `strings.h` dispatch points, like `sz_stream_synchronize_metal`.
-`STRINGZILLA_ROCM_ARCH` adds `src/capabilities/rocm.hip` the same way, with the `rocm` kernels and the `sz_rocm_*` device exports, and every vendor asked for sits side by side in one library.
+`STRINGZILLA_METAL_ARCH` adds `src/capabilities/metal.c` to the same libraries on Apple platforms: the engines' `metal` kernels, whose `metal.metal` shaders travel as embedded source and compile on the device at first use, and the Metal device exports, the producers and the `_metal` twins behind the `capabilities.h`, `memory.h` and `strings.h` dispatch points, like `sz_stream_synchronize_metal`.
+`STRINGZILLA_ROCM_ARCH` adds `src/capabilities/rocm.hip` the same way, with the `rocm` kernels and the `_rocm` device exports, and every vendor asked for sits side by side in one library.
 A vendor left out gets `src/missing/metal.c` or `src/missing/rocm.c` instead, as CUDA does.
 `src/capabilities/cdna3.hip` joins it where the targets include gfx942, `src/capabilities/cdna4.hip` where they include gfx950, and `src/capabilities/cdna5.hip` where they include gfx1250 or gfx1251, each compiled for those targets alone.
 

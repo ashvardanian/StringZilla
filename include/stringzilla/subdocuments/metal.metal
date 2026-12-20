@@ -51,7 +51,7 @@ enum { sz_subdocuments_filter_depth_metal_k = 32 };
 enum sz_subdocuments_ending_metal_t : int {
     sz_subdocuments_walked_metal_k = 0,
     sz_subdocuments_too_deep_metal_k = -10,
-    sz_subdocuments_malformed_metal_k = -22,
+    sz_subdocuments_malformed_metal_k = -25,
 };
 
 /** Where a walk stands in the grammar, numbered as @c sz_subdocuments_expect_t. */

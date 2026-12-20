@@ -689,7 +689,7 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_workspace_(sz_levenshtein_e
         if (candidates_bytes * sizeof(sz_rune_t) > STRINGZILLA_SIZE_MAX - bytes) return sz_unexpected_dimensions_k;
         bytes += candidates_bytes * sizeof(sz_rune_t);
     }
-    workspace->fastest_bytes = bytes, workspace->smallest_bytes = bytes, workspace->bytes_per_slot = 0;
+    sz_workspace_fill_device_(workspace, bytes, bytes, 0);
     return sz_success_k;
 }
 
@@ -751,7 +751,8 @@ STRINGZILLA_INLINE sz_size_t const *sz_levenshtein_engine_decode_(sz_strings_vie
  *  @param[out] verticals The round's verticals, cache-line aligned inside @p workspace.
  *
  *  @par Statuses:
- *  - @c sz_unexpected_dimensions_k A null, misaligned or short @p workspace.
+ *  - @c sz_unexpected_dimensions_k A null or short @p workspace.
+ *  - @c sz_misaligned_k A @p workspace off @c sz_default_alignment_k.
  */
 STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_round_(sz_levenshtein_engine_t const *engine,
                                                             sz_strings_view_t const *candidates, sz_size_t const *order,
@@ -763,7 +764,8 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_round_(sz_levenshtein_engin
     sz_size_t const decoded_bytes = engine->symbol == sz_levenshtein_runes_k
                                         ? sz_levenshtein_engine_decoded_bytes_(candidates)
                                         : 0;
-    if (!workspace || (sz_size_t)workspace % sizeof(sz_size_t)) return sz_unexpected_dimensions_k;
+    if (!workspace) return sz_unexpected_dimensions_k;
+    if ((sz_size_t)workspace % sz_default_alignment_k) return sz_misaligned_k;
     if (round_bytes > workspace_bytes || decoded_bytes > workspace_bytes - round_bytes)
         return sz_unexpected_dimensions_k;
     *scored = *candidates;
@@ -1017,6 +1019,7 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_build_(sz_strings_view_t co
     engine->allocator = *allocator;
     engine->memory = block;
     engine->memory_bytes = layout.total_bytes;
+    engine->memory_device = STRINGZILLA_NULL;
     sz_levenshtein_engine_bind_(engine, &layout, shapes);
     allocator->free(shapes, shapes_bytes, allocator->handle, stream);
     return sz_success_k;
@@ -1029,7 +1032,7 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_init_cpu_(sz_levenshtein_en
                                                                sz_levenshtein_symbol_t symbol,
                                                                sz_capability_t capability, sz_allocator_t *allocator,
                                                                sz_stream_t stream) {
-    sz_assert_(stream == STRINGZILLA_NULL);
+    if (stream) return sz_device_memory_mismatch_k;
     sz_allocator_t host;
     if (allocator) host = *allocator;
     else {
@@ -1048,8 +1051,21 @@ STRINGZILLA_INLINE void sz_levenshtein_engine_free_(sz_levenshtein_engine_t *eng
     if (engine->memory) engine->allocator.free(engine->memory, engine->memory_bytes, engine->allocator.handle, stream);
     engine->masks = STRINGZILLA_NULL, engine->masks_offsets = STRINGZILLA_NULL;
     engine->symbol_to_class = STRINGZILLA_NULL, engine->lengths = STRINGZILLA_NULL;
-    engine->count = 0;
-    engine->memory = STRINGZILLA_NULL, engine->memory_bytes = 0;
+    engine->count = 0, engine->capability = 0;
+    engine->memory = STRINGZILLA_NULL, engine->memory_bytes = 0, engine->memory_device = STRINGZILLA_NULL;
+}
+
+/** @p engine as kernels read it: @c memory and every table moved onto @c memory_device. */
+STRINGZILLA_INLINE sz_levenshtein_engine_t sz_levenshtein_engine_on_device_(sz_levenshtein_engine_t const *engine) {
+    sz_levenshtein_engine_t moved = *engine;
+    sz_size_t const shift = (sz_size_t)engine->memory_device - (sz_size_t)engine->memory;
+    if (!engine->memory) return moved;
+    moved.memory = engine->memory_device;
+    moved.masks = (sz_u64_t const *)((sz_size_t)engine->masks + shift);
+    moved.masks_offsets = (sz_size_t const *)((sz_size_t)engine->masks_offsets + shift);
+    moved.symbol_to_class = (sz_cptr_t)((sz_size_t)engine->symbol_to_class + shift);
+    moved.lengths = (sz_u32_t const *)((sz_size_t)engine->lengths + shift);
+    return moved;
 }
 
 #pragma endregion Cross Product Engine

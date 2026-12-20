@@ -66,7 +66,7 @@ unsafe extern "C" {
 }
 
 /// `sz_invalid_syntax_k`, the status of a path or a document that breaks its grammar.
-const INVALID_SYNTAX: sz_status_t = -22;
+const INVALID_SYNTAX: sz_status_t = -25;
 
 /// The grammar of every document an engine reads, and the path language that addresses it.
 ///
@@ -99,16 +99,19 @@ pub enum SubdocumentsFormat {
 /// # Examples
 ///
 /// ```rust
-/// use stringzilla::{Capabilities, Match, Stream, StringsView, SubdocumentsEngine, SubdocumentsFormat};
+/// use stringzilla::{
+///     Capabilities, DeviceAllocator, DeviceBuffer, Match, Stream, StringsView, SubdocumentsEngine, SubdocumentsFormat,
+/// };
 ///
-/// let cpu = Stream::default(Capabilities::enabled_cpu());
+/// let cpu = Stream::default(Capabilities::enabled_cpu()).unwrap();
 /// let paths = ["$.store.book[?@.price < 10].title"];
 /// let engine = SubdocumentsEngine::new(&paths, SubdocumentsFormat::Json, &cpu).unwrap();
 ///
 /// let document = r#"{"store": {"book": [{"title": "A", "price": 8}, {"title": "B", "price": 12}]}}"#;
 /// let documents = [document];
 /// let documents = StringsView::from_slices(&documents);
-/// let mut workspace = vec![0u8; engine.workspace(1, document.len(), &cpu).unwrap().fastest_bytes];
+/// let workspace_bytes = engine.workspace(1, document.len(), &cpu).unwrap().device.fastest_bytes;
+/// let mut workspace = DeviceBuffer::<u8>::new_in(workspace_bytes, DeviceAllocator::new(&cpu).unwrap()).unwrap();
 /// let (mut matches, mut offsets) = ([Match::default(); 4], [0usize; 2]);
 /// let (mut malformed_index, mut overflow) = (0usize, 0usize);
 /// cpu.scope(|scope| {
@@ -155,6 +158,7 @@ pub struct SubdocumentsEngine {
     allocator: sz_allocator_t,
     memory: *mut c_void,
     memory_bytes: usize,
+    memory_device: *mut c_void,
 }
 
 impl SubdocumentsEngine {
@@ -231,13 +235,13 @@ impl SubdocumentsEngine {
         contained: &'scope mut [u8],
         malformed_index: &'scope mut usize,
         overflow: &'scope mut usize,
-        workspace: &'scope mut [u8],
+        workspace: impl StreamWrite<'scope, u8>,
     ) -> Result<(), Status> {
         let stream = scope.stream_for(self.capability)?;
         if contained.len() < documents.len().div_ceil(8) {
             return Err(Status::UnexpectedDimensions);
         }
-        let (scratch, scratch_bytes) = (workspace.as_mut_ptr().cast(), workspace.len());
+        let (scratch, scratch_bytes) = workspace.as_raw_mut(stream)?;
         unsafe {
             sz_subdocuments_contains(
                 self,
@@ -245,7 +249,7 @@ impl SubdocumentsEngine {
                 contained.as_mut_ptr(),
                 malformed_index,
                 overflow,
-                scratch,
+                scratch.cast(),
                 scratch_bytes,
                 stream.as_raw(),
             )
@@ -257,7 +261,7 @@ impl SubdocumentsEngine {
     /// once per path, one count per document.
     ///
     /// `counts` holds one entry per document, refused with [`Status::UnexpectedDimensions`]
-    /// otherwise. `workspace` holds at least the `smallest_bytes` of
+    /// otherwise. `workspace` holds at least the `device.smallest_bytes` of
     /// [`SubdocumentsEngine::workspace`] for these documents, in memory the engine's device
     /// reaches. Once the scope joins, `malformed_index` names the first malformed document, or is
     /// the documents' count when none is, and `overflow` is zero when the call ran whole; a call
@@ -271,14 +275,14 @@ impl SubdocumentsEngine {
         counts: &'scope mut VectorSpan<'_, usize>,
         malformed_index: &'scope mut usize,
         overflow: &'scope mut usize,
-        workspace: &'scope mut [u8],
+        workspace: impl StreamWrite<'scope, u8>,
     ) -> Result<(), Status> {
         let stream = scope.stream_for(self.capability)?;
         if counts.dims() != documents.len() {
             return Err(Status::UnexpectedDimensions);
         }
         let stride = counts.stride_bytes() as usize;
-        let (scratch, scratch_bytes) = (workspace.as_mut_ptr().cast(), workspace.len());
+        let (scratch, scratch_bytes) = workspace.as_raw_mut(stream)?;
         unsafe {
             sz_subdocuments_counts(
                 self,
@@ -287,7 +291,7 @@ impl SubdocumentsEngine {
                 stride,
                 malformed_index,
                 overflow,
-                scratch,
+                scratch.cast(),
                 scratch_bytes,
                 stream.as_raw(),
             )
@@ -311,7 +315,7 @@ impl SubdocumentsEngine {
         matches_offsets: &'scope mut [usize],
         malformed_index: &'scope mut usize,
         overflow: &'scope mut usize,
-        workspace: &'scope mut [u8],
+        workspace: impl StreamWrite<'scope, u8>,
     ) -> Result<(), Status> {
         let stream = scope.stream_for(self.capability)?;
         if matches_offsets.len() < documents.len() + 1 {
@@ -319,7 +323,7 @@ impl SubdocumentsEngine {
         }
         let capacity = matches.len();
         let output = optional_mut_ptr(matches);
-        let (scratch, scratch_bytes) = (workspace.as_mut_ptr().cast(), workspace.len());
+        let (scratch, scratch_bytes) = workspace.as_raw_mut(stream)?;
         unsafe {
             sz_subdocuments_find(
                 self,
@@ -329,7 +333,7 @@ impl SubdocumentsEngine {
                 matches_offsets.as_mut_ptr(),
                 malformed_index,
                 overflow,
-                scratch,
+                scratch.cast(),
                 scratch_bytes,
                 stream.as_raw(),
             )

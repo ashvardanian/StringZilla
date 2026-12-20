@@ -9,25 +9,27 @@
  *  @sa include/stringzilla/regex/metal.metal, the kernels this embeds
  *  @sa include/stringzilla/regex/cuda.cuh, the CUDA host side this mirrors helper for helper
  *
- *  The verbs keep the CUDA tier's shape, with an @c id<MTLCommandQueue> as the stream. Every block
- *  the kernels read, the engine, the workspace, the overflow word, the outputs and the tapes, must
- *  come from @c sz_allocator_init_unified_metal on that stream's device, and haystacks and
- *  replacements must be tapes, as @ref sz_strings_to_tape_best writes them with that allocator.
+ *  The verbs keep the CUDA tier's shape, with a record of @c sz_stream_init_metal or
+ *  @c sz_stream_adopt_metal as the stream. Every block the kernels read, the engine, the workspace,
+ *  the overflow word, the outputs and the tapes, must come from a Metal allocator of this library
+ *  on that stream's device, and haystacks and replacements must be tapes, as
+ *  @ref sz_strings_to_tape_best writes them with that allocator.
  *
- *  No verb allocates, waits, reads back or writes the engine: a call encodes into one command
- *  buffer out of the caller's workspace, whose size sets the segments it holds, and commits it. The
- *  device writes the call's plan, the slots its tape spans, which each kernel settles from,
- *  retiring where the corpus is past the capacity, which the overflow word then reports, or where a
- *  PikeVM end pass has nothing waiting or its window no leader walks into. Candidates past the
- *  engine's matches budget and refused walks add to the overflow word too, in stream order.
+ *  Nonempty calls wait once before checking tape extents. Each call encodes into one command buffer
+ *  out of the caller's workspace, whose size sets the segments it holds, and commits it. The device
+ *  writes the call's plan, the slots its tape spans, which each kernel settles from, retiring where
+ *  the corpus is past the capacity, which the overflow word then reports, or where a PikeVM end
+ *  pass has nothing waiting or its window no leader walks into. Candidates past the engine's
+ *  matches budget and refused walks add to the overflow word too, in stream order.
  *
  *  The helpers mirror the CUDA tier's one for one, but where noted here. The call is the device
  *  scope, so the init and the verbs have no separate scoped forms, and the call with the buffers it
  *  binds takes the place of the stream and the entry points, the haystacks being among the buffers
  *  rather than an argument of the helpers that only launch. The launch record plays the round's
  *  part and also carries the engine's arrays and scalars by host address, so the round's init fills
- *  them. Metal reports no resident threads, so a segment spans at most @ref sz_regex_chunks_metal_k
- *  chunks and a grid-strided dispatch at most @ref sz_regex_groups_max_metal_k threadgroups.
+ *  them. A segment spans at most the threads the device keeps resident, as chunks, and a
+ *  grid-strided dispatch the threadgroups it keeps resident, which the device-sized dispatches read
+ *  from the launch record.
  *  Every dispatch carries the staged rows' threadgroup memory, so a launch takes no shared size. A
  *  compute encoder runs no memset, so a clear kernel zeroes words, and a call without haystacks
  *  writes its overflow word with the plan kernel. A scan reduces its tiles, carries their totals on
@@ -78,9 +80,6 @@ static char const sz_regex_source_metal_[] = {
 /** Threads every threadgroup runs, as in the kernels. */
 enum { sz_regex_threads_per_group_metal_k = 256 };
 
-/** Threadgroups a grid-strided dispatch takes at most, past which its threads stride instead. */
-enum { sz_regex_groups_max_metal_k = 1024 };
-
 /** States a priming set holds, as in the kernels. */
 enum { sz_regex_priming_states_metal_k = 16 };
 
@@ -93,10 +92,6 @@ enum { sz_regex_captures_dispatches_metal_k = 8 };
 
 /** Slots one chunk spans, one word of start bits. */
 enum { sz_regex_chunk_slots_metal_k = 64 };
-
-/** Chunks a segment spans at most, enough threads to fill an Apple GPU, as Metal reports no
- *  resident threads. */
-enum { sz_regex_chunks_metal_k = 1 << 16 };
 
 /** Workspace bytes per slot of a segment that PikeVMs and position sets share out,
  *  one share per thread. */
@@ -268,7 +263,7 @@ typedef struct {
     sz_u64_t storing;
     sz_u64_t walks_count, walk_bytes, walk_sets, pike_slots, scan_count, scan_tiles, target, clear_words;
     sz_u64_t looks_begin, looks_end, looks_mask, set_words, bodies_begin, bodies_count;
-    sz_u64_t retries_capacity;
+    sz_u64_t retries_capacity, resident_groups;
     sz_u64_t captures_chunks, captures_entries, captures_window;
     sz_u64_t ends_pike_pass, ends_pike_records, ends_pike_leaders, ends_pike_span;
     sz_u64_t prefixes, looks_bytes, body_rows;
@@ -510,41 +505,6 @@ STRINGZILLA_INLINE sz_regex_arena_metal_t sz_regex_arena_metal_(sz_regex_engine_
     return arena;
 }
 
-/** Chunks a segment spans on the device, the fixed count that fills an Apple GPU. */
-STRINGZILLA_INLINE sz_size_t sz_regex_resident_chunks_metal_(void) { return sz_regex_chunks_metal_k; }
-
-/** The workspace layout of @p engine spanning @p slots_count slots: one segment of the fewest
- *  chunks, a power of two and a threadgroup's worth at least, that hold them, up to the resident
- *  chunks, and as many segments of those as it takes past that. */
-STRINGZILLA_INLINE sz_regex_arena_metal_t sz_regex_arena_sized_metal_(sz_regex_engine_t const *engine,
-                                                                      sz_size_t slots_count) {
-    sz_size_t const resident = sz_regex_resident_chunks_metal_();
-    sz_size_t chunks = sz_regex_threads_per_group_metal_k;
-    while (chunks < resident && chunks * sz_regex_chunk_slots_metal_k < slots_count) chunks *= 2;
-    return sz_regex_arena_metal_(
-        engine, chunks,
-        sz_max_of_two(sz_size_divide_round_up(slots_count, chunks * sz_regex_chunk_slots_metal_k), (sz_size_t)1));
-}
-
-/** The workspace layout of @p engine that @p workspace_bytes hold: the widest segment, a power of
- *  two of chunks up to the resident chunks, then the most segments, at most as many as a segment
- *  has chunks; none where a threadgroup's worth of chunks does not fit. */
-STRINGZILLA_INLINE sz_regex_arena_metal_t sz_regex_arena_fit_metal_(sz_regex_engine_t const *engine,
-                                                                    sz_size_t workspace_bytes) {
-    sz_size_t const resident = sz_regex_resident_chunks_metal_();
-    sz_size_t chunks = sz_regex_threads_per_group_metal_k, segments = 1;
-    sz_regex_arena_metal_t arena = sz_regex_arena_metal_(engine, chunks, 1);
-    if (arena.total > workspace_bytes) {
-        arena.chunks = 0;
-        return arena;
-    }
-    while (chunks < resident && sz_regex_arena_metal_(engine, chunks * 2, 1).total <= workspace_bytes) chunks *= 2;
-    arena = sz_regex_arena_metal_(engine, chunks, 1);
-    if (chunks == resident) segments = sz_min_of_two(1 + (workspace_bytes - arena.total) / arena.segment_bytes, chunks);
-    while (segments > 1 && sz_regex_arena_metal_(engine, chunks, segments).total > workspace_bytes) --segments;
-    return sz_regex_arena_metal_(engine, chunks, segments);
-}
-
 /** The column images of @p engine 's start-finding automaton, then its end-finding one's, at the
  *  end of its block. */
 STRINGZILLA_INLINE sz_u32_t *sz_regex_images_metal_(sz_regex_engine_t const *engine) {
@@ -588,15 +548,6 @@ STRINGZILLA_INLINE void sz_regex_images_write_metal_(sz_regex_engine_t const *en
                                       images + images_words);
 }
 
-/** Threadgroups for a grid-strided dispatch over @p items, at most the tier's cap. */
-STRINGZILLA_INLINE sz_metal_size_t sz_regex_grid_metal_(sz_size_t items) {
-    sz_size_t blocks = sz_size_divide_round_up(items, sz_regex_threads_per_group_metal_k);
-    sz_metal_size_t grid = {1, 1, 1};
-    if (blocks == 0) blocks = 1;
-    grid.width = sz_min_of_two(blocks, (sz_size_t)sz_regex_groups_max_metal_k);
-    return grid;
-}
-
 /** Threadgroups that give each of the @p walks threads of a dispatch its own share of the walks. */
 STRINGZILLA_INLINE sz_metal_size_t sz_regex_walks_grid_metal_(sz_size_t walks) {
     sz_metal_size_t const grid = {sz_size_divide_round_up(walks, sz_regex_threads_per_group_metal_k), 1, 1};
@@ -605,16 +556,79 @@ STRINGZILLA_INLINE sz_metal_size_t sz_regex_walks_grid_metal_(sz_size_t walks) {
 
 #if STRINGZILLA_FAMILY_REGEX
 
-/** Launches kernel @p kernel over @p blocks threadgroups of the tier's width into @p call, with
+/** Launches @p pipeline over @p blocks threadgroups of the tier's width into @p call, with
  *  @p buffers and room for the walks' staged class map, blocks and rows. */
-STRINGZILLA_INLINE sz_status_t sz_regex_launch_metal_(char const *kernel, sz_metal_size_t blocks,
-                                                      sz_regex_arguments_metal_t const *arguments,
-                                                      sz_metal_bound_t const *buffers, sz_metal_call_t *call) {
+STRINGZILLA_INLINE sz_status_t sz_regex_launch_pipeline_metal_(void *pipeline, sz_metal_size_t blocks,
+                                                               sz_regex_arguments_metal_t const *arguments,
+                                                               sz_metal_bound_t const *buffers, sz_metal_call_t *call) {
     sz_metal_size_t const threads = {sz_regex_threads_per_group_metal_k, 1, 1};
     sz_metal_threadgroup_memory_(
         call->encoder, sz_regex_staged_bytes_metal_k + sz_size_divide_round_up(arguments->staged_cells, 4) * 16, 0);
-    return sz_metal_encode_(call, sz_regex_source_metal_, kernel, buffers, sz_regex_buffers_metal_k, arguments,
-                            sizeof(*arguments), blocks, threads);
+    return sz_metal_encode_pipeline_(call, pipeline, buffers, sz_regex_buffers_metal_k, arguments, sizeof(*arguments),
+                                     blocks, threads);
+}
+
+/** Launches kernel @p kernel as @ref sz_regex_launch_pipeline_metal_ does. */
+STRINGZILLA_INLINE sz_status_t sz_regex_launch_metal_(char const *kernel, sz_metal_size_t blocks,
+                                                      sz_regex_arguments_metal_t const *arguments,
+                                                      sz_metal_bound_t const *buffers, sz_metal_call_t *call) {
+    void *const pipeline = sz_metal_pipeline_(call->record, sz_regex_source_metal_, kernel);
+    return sz_regex_launch_pipeline_metal_(pipeline, blocks, arguments, buffers, call);
+}
+
+/** Chunks a segment spans on the device of @p call, its resident threads: the most a power of two
+ *  holds, as @c sz_regex_segment_chunks_simt_ rounds them. */
+STRINGZILLA_INLINE sz_size_t sz_regex_resident_chunks_metal_(sz_metal_call_t const *call) {
+    void *const pipeline = sz_metal_pipeline_(call->record, sz_regex_source_metal_,
+                                              "sz_regex_ends_pike_chunks_metal_kernel_");
+    sz_size_t const groups = sz_resident_groups_metal_(call, pipeline, sz_regex_threads_per_group_metal_k);
+    return (sz_size_t)1 << sz_size_log2i_nonzero(groups * sz_regex_threads_per_group_metal_k);
+}
+
+/** The workspace layout of @p engine spanning @p slots_count slots: one segment of the fewest
+ *  chunks, a power of two and a threadgroup's worth at least, that hold them, up to the resident
+ *  chunks, and as many segments of those as it takes past that. */
+STRINGZILLA_INLINE sz_regex_arena_metal_t sz_regex_arena_sized_metal_(sz_regex_engine_t const *engine,
+                                                                      sz_size_t slots_count,
+                                                                      sz_metal_call_t const *call) {
+    sz_size_t const resident = sz_regex_resident_chunks_metal_(call);
+    sz_size_t chunks = sz_regex_threads_per_group_metal_k;
+    while (chunks < resident && chunks * sz_regex_chunk_slots_metal_k < slots_count) chunks *= 2;
+    return sz_regex_arena_metal_(
+        engine, chunks,
+        sz_max_of_two(sz_size_divide_round_up(slots_count, chunks * sz_regex_chunk_slots_metal_k), (sz_size_t)1));
+}
+
+/** The workspace layout of @p engine that @p workspace_bytes hold: the widest segment, a power of
+ *  two of chunks up to the resident chunks, then the most segments, at most as many as a segment
+ *  has chunks; none where a threadgroup's worth of chunks does not fit. */
+STRINGZILLA_INLINE sz_regex_arena_metal_t sz_regex_arena_fit_metal_(sz_regex_engine_t const *engine,
+                                                                    sz_size_t workspace_bytes,
+                                                                    sz_metal_call_t const *call) {
+    sz_size_t const resident = sz_regex_resident_chunks_metal_(call);
+    sz_size_t chunks = sz_regex_threads_per_group_metal_k, segments = 1;
+    sz_regex_arena_metal_t arena = sz_regex_arena_metal_(engine, chunks, 1);
+    if (arena.total > workspace_bytes) {
+        arena.chunks = 0;
+        return arena;
+    }
+    while (chunks < resident && sz_regex_arena_metal_(engine, chunks * 2, 1).total <= workspace_bytes) chunks *= 2;
+    arena = sz_regex_arena_metal_(engine, chunks, 1);
+    if (chunks == resident) segments = sz_min_of_two(1 + (workspace_bytes - arena.total) / arena.segment_bytes, chunks);
+    while (segments > 1 && sz_regex_arena_metal_(engine, chunks, segments).total > workspace_bytes) --segments;
+    return sz_regex_arena_metal_(engine, chunks, segments);
+}
+
+/** Launches grid-strided kernel @p kernel over @p items, on the threadgroups that cover them or
+ *  that the device keeps resident, whichever is fewer, as @c sz_regex_grid_cuda_ sizes a grid. */
+STRINGZILLA_INLINE sz_status_t sz_regex_launch_strided_metal_(char const *kernel, sz_size_t items,
+                                                              sz_regex_arguments_metal_t const *arguments,
+                                                              sz_metal_bound_t const *buffers, sz_metal_call_t *call) {
+    sz_size_t const groups = sz_size_divide_round_up(items, sz_regex_threads_per_group_metal_k);
+    void *const pipeline = sz_metal_pipeline_(call->record, sz_regex_source_metal_, kernel);
+    sz_size_t const resident = sz_resident_groups_metal_(call, pipeline, sz_regex_threads_per_group_metal_k);
+    sz_metal_size_t const grid = {groups ? sz_min_of_two(groups, resident) : 1, 1, 1};
+    return sz_regex_launch_pipeline_metal_(pipeline, grid, arguments, buffers, call);
 }
 
 /** Launches kernel @p kernel over the threadgroups three words of the workspace at @p dispatch
@@ -624,7 +638,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_launch_indirect_metal_(char const *kerne
                                                                sz_metal_bound_t const *buffers, sz_metal_call_t *call) {
     sz_metal_size_t const threads = {sz_regex_threads_per_group_metal_k, 1, 1};
     sz_metal_bound_t const *const workspace = buffers + sz_regex_scratch_buffer_metal_k;
-    void *const pipeline = sz_metal_pipeline_(call->context, sz_regex_source_metal_, kernel);
+    void *const pipeline = sz_metal_pipeline_(call->record, sz_regex_source_metal_, kernel);
     if (!pipeline || !call->encoder) return sz_device_code_mismatch_k;
     sz_metal_threadgroup_memory_(
         call->encoder, sz_regex_staged_bytes_metal_k + sz_size_divide_round_up(arguments->staged_cells, 4) * 16, 0);
@@ -659,8 +673,8 @@ STRINGZILLA_INLINE sz_status_t sz_regex_clear_metal_(sz_regex_arguments_metal_t 
                                                      sz_size_t bytes, sz_metal_bound_t const *buffers,
                                                      sz_metal_call_t *call) {
     arguments->target = address, arguments->clear_words = bytes / sizeof(sz_u64_t);
-    return sz_regex_launch_metal_("sz_regex_clear_metal_kernel_", sz_regex_grid_metal_(bytes / sizeof(sz_u64_t)),
-                                  arguments, buffers, call);
+    return sz_regex_launch_strided_metal_("sz_regex_clear_metal_kernel_", bytes / sizeof(sz_u64_t), arguments, buffers,
+                                          call);
 }
 
 /** Turns @p count 64-bit values of the workspace at host address @p values into their exclusive
@@ -738,8 +752,8 @@ STRINGZILLA_INLINE sz_status_t sz_regex_flow_metal_(sz_regex_engine_t const *eng
         status = sz_regex_launch_metal_("sz_regex_affine_metal_kernel_", walks_grid, arguments, buffers, call);
     for (step = 0; status == sz_success_k && step != arguments->rounds; ++step) {
         arguments->step = step;
-        status = sz_regex_launch_metal_("sz_regex_affine_double_metal_kernel_", sz_regex_grid_metal_(arena->chunks),
-                                        arguments, buffers, call);
+        status = sz_regex_launch_strided_metal_("sz_regex_affine_double_metal_kernel_", arena->chunks, arguments,
+                                                buffers, call);
     }
     if (status == sz_success_k && recording)
         status = sz_regex_launch_metal_("sz_regex_looks_metal_kernel_", walks_grid, arguments, buffers, call);
@@ -775,8 +789,8 @@ STRINGZILLA_INLINE sz_status_t sz_regex_looks_metal_(sz_regex_engine_t const *en
     sz_status_t status;
     // The one-byte lookarounds fill the table outright, which the passes then add to.
     if (sz_regex_singles_metal_(engine))
-        status = sz_regex_launch_metal_("sz_regex_singles_metal_kernel_", sz_regex_grid_metal_(arena->chunks),
-                                        arguments, buffers, call);
+        status = sz_regex_launch_strided_metal_("sz_regex_singles_metal_kernel_", arena->chunks, arguments, buffers,
+                                                call);
     else
         status = sz_regex_clear_metal_(arguments, arguments->looks + arguments->segment_begin * sizeof(sz_u32_t),
                                        arena->segment_slots * sizeof(sz_u32_t), buffers, call);
@@ -795,20 +809,22 @@ STRINGZILLA_INLINE sz_status_t sz_regex_prime_segment_metal_(sz_regex_engine_t c
                                                              sz_regex_arguments_metal_t *arguments,
                                                              sz_regex_arena_metal_t const *arena,
                                                              sz_metal_bound_t const *buffers, sz_metal_call_t *call) {
-    sz_metal_size_t const grid = sz_regex_grid_metal_(arena->chunks);
     sz_status_t status;
     sz_size_t step;
     if (!engine->reverse_rows)
         return sz_regex_flow_metal_(engine, arguments, arena, sz_regex_flow_positions_metal_k, 0, sz_regex_none_k,
                                     sz_false_k, buffers, call);
-    status = sz_regex_launch_metal_("sz_regex_prime_metal_kernel_", grid, arguments, buffers, call);
+    status = sz_regex_launch_strided_metal_("sz_regex_prime_metal_kernel_", arena->chunks, arguments, buffers, call);
     if (status == sz_success_k)
-        status = sz_regex_launch_metal_("sz_regex_prime_pieces_metal_kernel_", grid, arguments, buffers, call);
+        status = sz_regex_launch_strided_metal_("sz_regex_prime_pieces_metal_kernel_", arena->chunks, arguments,
+                                                buffers, call);
     if (status == sz_success_k)
-        status = sz_regex_launch_metal_("sz_regex_compose_metal_kernel_", grid, arguments, buffers, call);
+        status = sz_regex_launch_strided_metal_("sz_regex_compose_metal_kernel_", arena->chunks, arguments, buffers,
+                                                call);
     for (step = 0; status == sz_success_k && step != arguments->rounds; ++step) {
         arguments->step = step;
-        status = sz_regex_launch_metal_("sz_regex_compose_double_metal_kernel_", grid, arguments, buffers, call);
+        status = sz_regex_launch_strided_metal_("sz_regex_compose_double_metal_kernel_", arena->chunks, arguments,
+                                                buffers, call);
     }
     return status;
 }
@@ -823,14 +839,14 @@ STRINGZILLA_INLINE sz_status_t sz_regex_retries_metal_(sz_regex_engine_t const *
     sz_status_t status;
     sz_unused_(engine);
     arguments->retries_capacity = (arena->links_list - arena->links_next) / sz_regex_retry_bytes_metal_k;
-    status = sz_regex_launch_metal_("sz_regex_retry_folded_metal_kernel_", sz_regex_grid_metal_(arena->segment_slots),
-                                    arguments, buffers, call);
+    status = sz_regex_launch_strided_metal_("sz_regex_retry_folded_metal_kernel_", arena->segment_slots, arguments,
+                                            buffers, call);
     if (status == sz_success_k)
-        status = sz_regex_launch_metal_("sz_regex_retry_resume_metal_kernel_", sz_regex_grid_metal_(arena->chunks),
-                                        arguments, buffers, call);
+        status = sz_regex_launch_strided_metal_("sz_regex_retry_resume_metal_kernel_", arena->chunks, arguments,
+                                                buffers, call);
     if (status != sz_success_k) return status;
-    return sz_regex_launch_metal_("sz_regex_retry_settle_metal_kernel_", sz_regex_grid_metal_(arena->chunks), arguments,
-                                  buffers, call);
+    return sz_regex_launch_strided_metal_("sz_regex_retry_settle_metal_kernel_", arena->chunks, arguments, buffers,
+                                          call);
 }
 
 /**
@@ -868,8 +884,8 @@ STRINGZILLA_INLINE sz_status_t sz_regex_captures_metal_(sz_regex_engine_t const 
         sz_size_divide_round_up(arena->candidates, sz_regex_threads_per_group_metal_k),
         (sz_size_t)sz_regex_scan_tiles_metal_k);
     if (status == sz_success_k)
-        status = sz_regex_launch_metal_("sz_regex_captures_plan_metal_kernel_", sz_regex_grid_metal_(arena->chunks),
-                                        arguments, buffers, call);
+        status = sz_regex_launch_strided_metal_("sz_regex_captures_plan_metal_kernel_", arena->chunks, arguments,
+                                                buffers, call);
     if (status == sz_success_k)
         status = sz_regex_launch_indirect_metal_("sz_regex_scan_reduce_metal_kernel_", dispatches, arguments, buffers,
                                                  call);
@@ -1053,7 +1069,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_metal_(sz_regex_engine_t const *e
                                                       sz_size_t workspace_bytes, sz_metal_bound_t const *buffers,
                                                       sz_metal_call_t *call) {
     sz_u64_t const block = (sz_u64_t)workspace;
-    sz_regex_arena_metal_t arena = sz_regex_arena_fit_metal_(engine, workspace_bytes);
+    sz_regex_arena_metal_t arena = sz_regex_arena_fit_metal_(engine, workspace_bytes, call);
     sz_size_t const segments = arena.segments;
     sz_bool_t const folded = (sz_bool_t)(engine->case_sensitivity != sz_cased_k);
     sz_u32_t const levels = sz_regex_levels_metal_(engine);
@@ -1064,7 +1080,6 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_metal_(sz_regex_engine_t const *e
                                           : arena.chunks;
     sz_bool_t const replacing = (sz_bool_t)(arguments->verb == sz_regex_replacing_metal_k);
     sz_bool_t const extracting = (sz_bool_t)(arguments->verb == sz_regex_extracting_metal_k);
-    sz_metal_size_t const grid = sz_regex_grid_metal_(arena.chunks);
     sz_size_t segment, step;
     sz_u32_t level;
     sz_status_t status;
@@ -1092,6 +1107,10 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_metal_(sz_regex_engine_t const *e
     arguments->candidates = arena.candidates;
     arguments->chunk_width = sz_regex_chunk_slots_metal_k;
     arguments->chunk_shift = sz_size_log2i_nonzero(sz_regex_chunk_slots_metal_k);
+    // One figure for every grid the device sizes, as CUDA has one covering for each grid it sizes.
+    void *const pike = sz_metal_pipeline_(call->record, sz_regex_source_metal_,
+                                          "sz_regex_ends_pike_chunks_metal_kernel_");
+    arguments->resident_groups = sz_resident_groups_metal_(call, pike, sz_regex_threads_per_group_metal_k);
     arguments->step = 0, arguments->storing = 0;
     sz_regex_segment_metal_(arguments, &arena, 0);
 
@@ -1099,8 +1118,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_metal_(sz_regex_engine_t const *e
     status = sz_regex_clear_metal_(arguments, arguments->plan, sz_regex_plan_words_metal_k * sizeof(sz_u64_t), buffers,
                                    call);
     if (status == sz_success_k)
-        status = sz_regex_launch_metal_("sz_regex_plan_metal_kernel_", sz_regex_grid_metal_(segments), arguments,
-                                        buffers, call);
+        status = sz_regex_launch_strided_metal_("sz_regex_plan_metal_kernel_", segments, arguments, buffers, call);
     if (status == sz_success_k)
         status = sz_regex_clear_metal_(arguments, arguments->carry, sz_regex_carry_bytes_metal_k, buffers, call);
 
@@ -1139,11 +1157,12 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_metal_(sz_regex_engine_t const *e
                 sz_regex_walks_grid_metal_(positions_walks), arguments, buffers, call);
         }
         else if (status == sz_success_k && engine->prefixes)
-            status = sz_regex_launch_metal_("sz_regex_mark_prefixes_metal_kernel_", grid, arguments, buffers, call);
+            status = sz_regex_launch_strided_metal_("sz_regex_mark_prefixes_metal_kernel_", arena.chunks, arguments,
+                                                    buffers, call);
         else if (status == sz_success_k)
-            status = sz_regex_launch_metal_(
-                folded ? "sz_regex_mark_folded_metal_kernel_" : "sz_regex_mark_metal_kernel_", grid, arguments, buffers,
-                call);
+            status = sz_regex_launch_strided_metal_(
+                folded ? "sz_regex_mark_folded_metal_kernel_" : "sz_regex_mark_metal_kernel_", arena.chunks, arguments,
+                buffers, call);
         if (status == sz_success_k)
             status = sz_regex_scan_metal_(arguments, arguments->chunk_offsets, arena.chunks + 1, buffers, call);
         // Candidates past the budget overflow, retiring this segment and every later one.
@@ -1151,33 +1170,40 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_metal_(sz_regex_engine_t const *e
             status = sz_regex_launch_one_metal_("sz_regex_budget_metal_kernel_", arguments, buffers, call);
         if (status == sz_success_k && !engine->forward_rows) {
             arguments->walks_count = pike_walks, arguments->walk_bytes = arena.pike_bytes;
-            status = sz_regex_launch_metal_("sz_regex_list_metal_kernel_", grid, arguments, buffers, call);
+            status = sz_regex_launch_strided_metal_("sz_regex_list_metal_kernel_", arena.chunks, arguments, buffers,
+                                                    call);
             if (status == sz_success_k)
                 status = sz_regex_ends_pike_slides_metal_(engine, arguments, &arena, pike_walks, buffers, call);
         }
         else if (status == sz_success_k) {
-            status = sz_regex_launch_metal_("sz_regex_ends_metal_kernel_", grid, arguments, buffers, call);
+            status = sz_regex_launch_strided_metal_("sz_regex_ends_metal_kernel_", arena.chunks, arguments, buffers,
+                                                    call);
             if (status == sz_success_k)
-                status = sz_regex_launch_metal_("sz_regex_links_metal_kernel_", grid, arguments, buffers, call);
+                status = sz_regex_launch_strided_metal_("sz_regex_links_metal_kernel_", arena.chunks, arguments,
+                                                        buffers, call);
             if (status == sz_success_k)
-                status = sz_regex_launch_metal_("sz_regex_continue_metal_kernel_", grid, arguments, buffers, call);
+                status = sz_regex_launch_strided_metal_("sz_regex_continue_metal_kernel_", arena.chunks, arguments,
+                                                        buffers, call);
         }
         for (step = 0; status == sz_success_k && engine->forward_rows && step != arguments->rounds; ++step) {
             arguments->step = step;
-            status = sz_regex_launch_metal_("sz_regex_links_double_metal_kernel_", grid, arguments, buffers, call);
+            status = sz_regex_launch_strided_metal_("sz_regex_links_double_metal_kernel_", arena.chunks, arguments,
+                                                    buffers, call);
         }
         if (status == sz_success_k && engine->forward_rows && folded)
             status = sz_regex_retries_metal_(engine, arguments, &arena, buffers, call);
         if (status == sz_success_k)
-            status = sz_regex_launch_metal_("sz_regex_chain_metal_kernel_", grid, arguments, buffers, call);
+            status = sz_regex_launch_strided_metal_("sz_regex_chain_metal_kernel_", arena.chunks, arguments, buffers,
+                                                    call);
         for (step = 0; status == sz_success_k && step != arguments->rounds; ++step) {
             arguments->step = step;
-            status = sz_regex_launch_metal_("sz_regex_double_metal_kernel_", sz_regex_grid_metal_(arena.candidates),
-                                            arguments, buffers, call);
+            status = sz_regex_launch_strided_metal_("sz_regex_double_metal_kernel_", arena.candidates, arguments,
+                                                    buffers, call);
         }
         arguments->storing = 0;
         if (status == sz_success_k)
-            status = sz_regex_launch_metal_("sz_regex_sweep_metal_kernel_", grid, arguments, buffers, call);
+            status = sz_regex_launch_strided_metal_("sz_regex_sweep_metal_kernel_", arena.chunks, arguments, buffers,
+                                                    call);
         if (status == sz_success_k)
             status = sz_regex_scan_metal_(arguments, arguments->chunk_kept, arena.chunks + 1, buffers, call);
         if (status == sz_success_k && (replacing || extracting))
@@ -1193,7 +1219,8 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_metal_(sz_regex_engine_t const *e
                 status = sz_regex_clear_metal_(arguments, arguments->chunk_covers,
                                                (arena.chunks + 1) * sizeof(sz_u64_t), buffers, call);
             if (status == sz_success_k)
-                status = sz_regex_launch_metal_("sz_regex_drift_metal_kernel_", grid, arguments, buffers, call);
+                status = sz_regex_launch_strided_metal_("sz_regex_drift_metal_kernel_", arena.chunks, arguments,
+                                                        buffers, call);
             if (status == sz_success_k)
                 status = sz_regex_scan_metal_(arguments, arguments->chunk_sums, arena.chunks + 1, buffers, call);
             if (status == sz_success_k)
@@ -1211,13 +1238,13 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_metal_(sz_regex_engine_t const *e
         }
         arguments->storing = 1;
         if (status == sz_success_k)
-            status = sz_regex_launch_metal_("sz_regex_sweep_metal_kernel_", grid, arguments, buffers, call);
+            status = sz_regex_launch_strided_metal_("sz_regex_sweep_metal_kernel_", arena.chunks, arguments, buffers,
+                                                    call);
         if (status == sz_success_k)
             status = sz_regex_launch_one_metal_("sz_regex_carry_metal_kernel_", arguments, buffers, call);
     }
     return status;
 }
-#endif // STRINGZILLA_FAMILY_REGEX
 
 /** Whether the engine and the haystacks the device verbs read are ones a kernel can address, each
  *  then bound into @p buffers. */
@@ -1226,8 +1253,8 @@ STRINGZILLA_INLINE sz_bool_t sz_regex_resident_metal_(sz_regex_engine_t const *e
                                                       sz_metal_call_t *call) {
     return (sz_bool_t)(sz_metal_resolve_call_(call, engine->memory, engine->memory_bytes,
                                               buffers + sz_regex_memory_buffer_metal_k) &&
-                       sz_metal_tape_bind_call_(call, haystacks, buffers + sz_regex_haystacks_buffer_metal_k,
-                                                buffers + sz_regex_haystacks_offsets_buffer_metal_k) == sz_success_k);
+                       sz_metal_tape_call_(call, haystacks, buffers + sz_regex_haystacks_buffer_metal_k,
+                                           buffers + sz_regex_haystacks_offsets_buffer_metal_k) == sz_success_k);
 }
 
 /** Bytes of the workspace every verb of @p engine takes for @p haystacks_count haystacks spanning
@@ -1237,16 +1264,16 @@ STRINGZILLA_INLINE sz_status_t sz_regex_workspace_metal_(sz_regex_engine_t const
                                                          sz_size_t haystacks_bytes, sz_workspace_t *workspace,
                                                          sz_stream_t stream) {
     sz_size_t const slots_count = haystacks_bytes + haystacks_count;
-    sz_metal_context_t *context;
+    sz_metal_call_t call = {STRINGZILLA_NULL, STRINGZILLA_NULL, STRINGZILLA_NULL};
     sz_metal_bound_t bound;
     if (!engine->memory) return sz_missing_kernel_k;
-    context = sz_metal_context_(stream);
-    if (!context) return sz_missing_gpu_k;
-    if (!sz_metal_resolve_(context, engine->memory, engine->memory_bytes, &bound)) return sz_device_memory_mismatch_k;
+    call.record = sz_stream_record_metal_(stream);
+    if (!call.record) return sz_missing_gpu_k;
+    if (!sz_metal_resolve_(call.record, engine->memory, engine->memory_bytes, &bound))
+        return sz_device_memory_mismatch_k;
     if (slots_count < haystacks_bytes) return sz_unexpected_dimensions_k;
-    workspace->fastest_bytes = sz_regex_arena_sized_metal_(engine, slots_count).total;
-    workspace->smallest_bytes = sz_regex_arena_sized_metal_(engine, haystacks_count).total;
-    workspace->bytes_per_slot = 0;
+    sz_workspace_fill_device_(workspace, sz_regex_arena_sized_metal_(engine, slots_count, &call).total,
+                              sz_regex_arena_sized_metal_(engine, haystacks_count, &call).total, 0);
     return sz_success_k;
 }
 
@@ -1259,15 +1286,17 @@ STRINGZILLA_INLINE sz_status_t sz_regex_workspace_check_metal_(sz_regex_engine_t
                                                                sz_metal_bound_t *buffers, sz_metal_call_t *call) {
     if (!engine->memory) return sz_missing_kernel_k;
     sz_regex_arena_metal_t arena;
-    if (!overflow || !workspace || (sz_size_t)workspace % sizeof(sz_size_t)) return sz_unexpected_dimensions_k;
-    arena = sz_regex_arena_fit_metal_(engine, workspace_bytes);
+    if (!overflow || !workspace) return sz_unexpected_dimensions_k;
+    arena = sz_regex_arena_fit_metal_(engine, workspace_bytes, call);
     if (arena.chunks * arena.segments * sz_regex_chunk_slots_metal_k < haystacks->count)
         return sz_unexpected_dimensions_k;
     if (!sz_metal_resolve_call_(call, overflow, sizeof(sz_size_t), buffers + sz_regex_overflow_buffer_metal_k) ||
         !sz_metal_resolve_call_(call, workspace, workspace_bytes, buffers + sz_regex_scratch_buffer_metal_k))
         return sz_device_memory_mismatch_k;
+    if ((sz_size_t)workspace % sz_default_alignment_k) return sz_misaligned_k;
     return sz_success_k;
 }
+#endif // STRINGZILLA_FAMILY_REGEX
 
 /** Points every buffer a call leaves unbound at the workspace, which the kernels naming it never
  *  touch. */
@@ -1348,37 +1377,37 @@ STRINGZILLA_API sz_status_t sz_regex_engine_init_metal(sz_regex_engine_t *engine
                                                        sz_case_sensitivity_t case_sensitivity,
                                                        sz_size_t *malformed_index, sz_size_t matches_budget,
                                                        sz_allocator_t *allocator, sz_stream_t stream) {
+    sz_stream_metal_t_ *const record = sz_stream_record_metal_(stream);
+    sz_regex_engine_t built;
     sz_allocator_t unified;
-    sz_metal_call_t call;
     sz_metal_bound_t bound;
     sz_size_t index;
-    sz_status_t status = sz_device_enter_metal_(stream, &call);
-    if (status == sz_success_k) status = sz_stream_synchronize_metal_(call.queue);
-    if (status != sz_success_k) return sz_metal_commit_(&call, status);
+    if (!record) return sz_missing_gpu_k;
+    sz_status_t status = sz_stream_synchronize_metal_(stream);
+    if (status != sz_success_k) return status;
     if (allocator) unified = *allocator;
     else sz_allocator_init_unified_metal_(&unified);
-    status = sz_regex_engine_compile_(engine, patterns, case_sensitivity, malformed_index, sz_cap_metal_k, &unified,
+    memset(&built, 0, sizeof(built));
+    status = sz_regex_engine_compile_(&built, patterns, case_sensitivity, malformed_index, sz_cap_metal_k, &unified,
                                       sz_regex_reverse_budget_k, sz_regex_forward_budget_k,
                                       1 + sz_regex_priming_states_metal_k,
                                       matches_budget ? matches_budget : sz_regex_gpu_matches_budget_default_k, stream);
-    if (status != sz_success_k) return sz_metal_commit_(&call, status);
+    if (status != sz_success_k) return status;
     // The host builder writes the block in place, so one outside the registry cannot serve.
-    if (!sz_metal_resolve_(call.context, engine->memory, engine->memory_bytes, &bound)) {
-        sz_regex_engine_free_(engine, stream);
-        return sz_metal_commit_(&call, sz_device_memory_mismatch_k);
+    if (!sz_metal_resolve_(record, built.memory, built.memory_bytes, &bound)) {
+        sz_regex_engine_free_(&built, stream);
+        return sz_device_memory_mismatch_k;
     }
-    sz_regex_images_write_metal_(engine);
+    sz_regex_images_write_metal_(&built);
     // Building every pipeline here keeps the compiles out of the calls.
     for (index = 0;
          status == sz_success_k && index != sizeof(sz_regex_kernels_metal_) / sizeof(sz_regex_kernels_metal_[0]);
          ++index)
-        if (!sz_metal_pipeline_(call.context, sz_regex_source_metal_, sz_regex_kernels_metal_[index]))
+        if (!sz_metal_pipeline_(record, sz_regex_source_metal_, sz_regex_kernels_metal_[index]))
             status = sz_device_code_mismatch_k;
-    if (status != sz_success_k) {
-        sz_regex_engine_free_(engine, stream);
-        return sz_metal_commit_(&call, status);
-    }
-    return sz_metal_commit_(&call, sz_success_k);
+    if (status == sz_success_k) *engine = built;
+    else sz_regex_engine_free_(&built, stream);
+    return status;
 }
 
 STRINGZILLA_API sz_status_t sz_regex_workspace_metal(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
@@ -1396,7 +1425,7 @@ STRINGZILLA_API sz_status_t sz_regex_contains_metal(sz_regex_engine_t const *eng
     sz_size_t const bytes = sz_size_divide_round_up(haystacks->count, 8);
     sz_regex_arguments_metal_t arguments;
     sz_metal_call_t call;
-    sz_status_t status = sz_device_enter_metal_(stream, &call);
+    sz_status_t status = sz_device_enter_tape_metal_(stream, haystacks->count, &call);
     if (status == sz_success_k)
         status = sz_regex_workspace_check_metal_(engine, haystacks, overflow, workspace, workspace_bytes, buffers,
                                                  &call);
@@ -1412,13 +1441,13 @@ STRINGZILLA_API sz_status_t sz_regex_contains_metal(sz_regex_engine_t const *eng
     // A byte-exact engine without lookarounds answers from the start-finding walk alone, each
     // haystack's walk stopping at its first match; any other runs the rounds, as the counts do.
     if (engine->case_sensitivity == sz_cased_k && !engine->lookarounds_count && engine->reverse_rows)
-        status = sz_regex_launch_metal_("sz_regex_contains_metal_kernel_",
-                                        sz_regex_grid_metal_(sz_size_divide_round_up(haystacks->count, 32) * 32),
-                                        &arguments, buffers, &call);
+        status = sz_regex_launch_strided_metal_("sz_regex_contains_metal_kernel_",
+                                                sz_size_divide_round_up(haystacks->count, 32) * 32, &arguments, buffers,
+                                                &call);
     else {
         // The storing sweep only sets bits, so the bitmap starts clear, its tail bits included.
-        status = sz_regex_launch_metal_("sz_regex_contained_clear_metal_kernel_", sz_regex_grid_metal_(bytes),
-                                        &arguments, buffers, &call);
+        status = sz_regex_launch_strided_metal_("sz_regex_contained_clear_metal_kernel_", bytes, &arguments, buffers,
+                                                &call);
         if (status == sz_success_k)
             status = sz_regex_rounds_metal_(engine, &arguments, workspace, workspace_bytes, buffers, &call);
     }
@@ -1435,28 +1464,35 @@ STRINGZILLA_API sz_status_t sz_regex_counts_metal(sz_regex_engine_t const *engin
     sz_size_t counts_stride_entries;
     sz_status_t status = sz_stride_entries_(counts_stride, sizeof(sz_size_t), 1, &counts_stride_entries);
     if (status != sz_success_k) return status;
-    status = sz_device_enter_metal_(stream, &call);
+    status = sz_device_enter_tape_metal_(stream, haystacks->count, &call);
     if (status == sz_success_k)
         status = sz_regex_workspace_check_metal_(engine, haystacks, overflow, workspace, workspace_bytes, buffers,
                                                  &call);
     if (status != sz_success_k) return sz_metal_commit_(&call, status);
     sz_regex_round_init_metal_(&arguments, engine, haystacks, sz_regex_counting_metal_k);
     if (!haystacks->count) return sz_metal_commit_(&call, sz_regex_empty_metal_(&arguments, buffers, &call));
+    sz_size_t const counts_entries = sz_size_saturating_add(
+        sz_size_saturating_mul(haystacks->count - 1, counts_stride_entries), 1);
+    if (counts_entries > STRINGZILLA_SIZE_MAX / sizeof(sz_size_t))
+        return sz_metal_commit_(&call, sz_unexpected_dimensions_k);
     if (haystacks->layout == sz_strings_accessor_k || !sz_regex_resident_metal_(engine, haystacks, buffers, &call) ||
-        !sz_metal_resolve_call_(&call, counts, ((haystacks->count - 1) * counts_stride_entries + 1) * sizeof(sz_size_t),
+        !sz_metal_resolve_call_(&call, counts, counts_entries * sizeof(sz_size_t),
                                 buffers + sz_regex_counts_buffer_metal_k))
         return sz_metal_commit_(&call, sz_device_memory_mismatch_k);
     sz_regex_bind_unused_metal_(buffers);
     arguments.counts_stride = counts_stride_entries;
     status = sz_regex_rounds_metal_(engine, &arguments, workspace, workspace_bytes, buffers, &call);
+    if (status != sz_success_k) return sz_metal_commit_(&call, status);
     // The sweeps left running totals, which two launches of one grid difference,
     // the results being dead by now.
+    void *const edges = sz_metal_pipeline_(call.record, sz_regex_source_metal_, "sz_regex_counts_edges_metal_kernel_");
+    sz_metal_size_t const grid = {
+        sz_min_of_two(sz_size_divide_round_up(haystacks->count, sz_regex_threads_per_group_metal_k),
+                      sz_resident_groups_metal_(&call, edges, sz_regex_threads_per_group_metal_k)),
+        1, 1};
+    status = sz_regex_launch_pipeline_metal_(edges, grid, &arguments, buffers, &call);
     if (status == sz_success_k)
-        status = sz_regex_launch_metal_("sz_regex_counts_edges_metal_kernel_", sz_regex_grid_metal_(haystacks->count),
-                                        &arguments, buffers, &call);
-    if (status == sz_success_k)
-        status = sz_regex_launch_metal_("sz_regex_counts_metal_kernel_", sz_regex_grid_metal_(haystacks->count),
-                                        &arguments, buffers, &call);
+        status = sz_regex_launch_metal_("sz_regex_counts_metal_kernel_", grid, &arguments, buffers, &call);
     return sz_metal_commit_(&call, status);
 }
 
@@ -1468,7 +1504,7 @@ STRINGZILLA_API sz_status_t sz_regex_find_metal(sz_regex_engine_t const *engine,
     sz_metal_bound_t buffers[sz_regex_buffers_metal_k] = {{STRINGZILLA_NULL, 0}};
     sz_regex_arguments_metal_t arguments;
     sz_metal_call_t call;
-    sz_status_t status = sz_device_enter_metal_(stream, &call);
+    sz_status_t status = sz_device_enter_tape_metal_(stream, haystacks->count, &call);
     if (status == sz_success_k)
         status = sz_regex_workspace_check_metal_(engine, haystacks, overflow, workspace, workspace_bytes, buffers,
                                                  &call);
@@ -1476,10 +1512,12 @@ STRINGZILLA_API sz_status_t sz_regex_find_metal(sz_regex_engine_t const *engine,
     sz_regex_round_init_metal_(&arguments, engine, haystacks, sz_regex_finding_metal_k);
     if (!haystacks->count) return sz_metal_commit_(&call, sz_regex_empty_metal_(&arguments, buffers, &call));
     if (haystacks->layout == sz_strings_accessor_k || !sz_regex_resident_metal_(engine, haystacks, buffers, &call) ||
-        !sz_metal_resolve_call_(&call, matches_offsets, (haystacks->count + 1) * sizeof(sz_size_t),
+        !sz_metal_resolve_call_(&call, matches_offsets,
+                                sz_size_saturating_mul(sz_size_saturating_add(haystacks->count, 1), sizeof(sz_size_t)),
                                 buffers + sz_regex_matches_offsets_buffer_metal_k) ||
-        (matches_capacity && !sz_metal_resolve_call_(&call, matches, matches_capacity * sizeof(sz_match_t),
-                                                     buffers + sz_regex_matches_buffer_metal_k)))
+        (matches_capacity &&
+         !sz_metal_resolve_call_(&call, matches, sz_size_saturating_mul(matches_capacity, sizeof(sz_match_t)),
+                                 buffers + sz_regex_matches_buffer_metal_k)))
         return sz_metal_commit_(&call, sz_device_memory_mismatch_k);
     sz_regex_bind_unused_metal_(buffers);
     arguments.matches_capacity = matches_capacity;
@@ -1498,7 +1536,7 @@ STRINGZILLA_API sz_status_t sz_regex_replace_metal(sz_regex_engine_t const *engi
     sz_status_t status;
     if (!engine->memory) return sz_missing_kernel_k;
     if (replacements->count != engine->patterns_count) return sz_unexpected_dimensions_k;
-    status = sz_device_enter_metal_(stream, &call);
+    status = sz_device_enter_tape_metal_(stream, haystacks->count, &call);
     if (status == sz_success_k)
         status = sz_regex_workspace_check_metal_(engine, haystacks, overflow, workspace, workspace_bytes, buffers,
                                                  &call);
@@ -1507,9 +1545,10 @@ STRINGZILLA_API sz_status_t sz_regex_replace_metal(sz_regex_engine_t const *engi
     if (!haystacks->count) return sz_metal_commit_(&call, sz_regex_empty_metal_(&arguments, buffers, &call));
     if (haystacks->layout == sz_strings_accessor_k || replacements->layout == sz_strings_accessor_k ||
         !sz_regex_resident_metal_(engine, haystacks, buffers, &call) ||
-        sz_metal_tape_bind_call_(&call, replacements, buffers + sz_regex_replacements_buffer_metal_k,
-                                 buffers + sz_regex_replacements_offsets_buffer_metal_k) != sz_success_k ||
-        !sz_metal_resolve_call_(&call, offsets, (haystacks->count + 1) * sizeof(sz_size_t),
+        sz_metal_tape_call_(&call, replacements, buffers + sz_regex_replacements_buffer_metal_k,
+                            buffers + sz_regex_replacements_offsets_buffer_metal_k) != sz_success_k ||
+        !sz_metal_resolve_call_(&call, offsets,
+                                sz_size_saturating_mul(sz_size_saturating_add(haystacks->count, 1), sizeof(sz_size_t)),
                                 buffers + sz_regex_matches_offsets_buffer_metal_k) ||
         (target_capacity &&
          !sz_metal_resolve_call_(&call, target, target_capacity, buffers + sz_regex_target_buffer_metal_k)))
@@ -1532,7 +1571,7 @@ STRINGZILLA_API sz_status_t sz_regex_extract_metal(sz_regex_engine_t const *engi
     sz_status_t status;
     if (!engine->memory) return sz_missing_kernel_k;
     if (pattern_index >= engine->patterns_count) return sz_unexpected_dimensions_k;
-    status = sz_device_enter_metal_(stream, &call);
+    status = sz_device_enter_tape_metal_(stream, haystacks->count, &call);
     if (status == sz_success_k)
         status = sz_regex_workspace_check_metal_(engine, haystacks, overflow, workspace, workspace_bytes, buffers,
                                                  &call);
@@ -1540,10 +1579,12 @@ STRINGZILLA_API sz_status_t sz_regex_extract_metal(sz_regex_engine_t const *engi
     sz_regex_round_init_metal_(&arguments, engine, haystacks, sz_regex_extracting_metal_k);
     if (!haystacks->count) return sz_metal_commit_(&call, sz_regex_empty_metal_(&arguments, buffers, &call));
     if (haystacks->layout == sz_strings_accessor_k || !sz_regex_resident_metal_(engine, haystacks, buffers, &call) ||
-        !sz_metal_resolve_call_(&call, groups_offsets, (haystacks->count + 1) * sizeof(sz_size_t),
+        !sz_metal_resolve_call_(&call, groups_offsets,
+                                sz_size_saturating_mul(sz_size_saturating_add(haystacks->count, 1), sizeof(sz_size_t)),
                                 buffers + sz_regex_matches_offsets_buffer_metal_k) ||
-        (groups_capacity && !sz_metal_resolve_call_(&call, groups, groups_capacity * sizeof(sz_match_t),
-                                                    buffers + sz_regex_matches_buffer_metal_k)))
+        (groups_capacity &&
+         !sz_metal_resolve_call_(&call, groups, sz_size_saturating_mul(groups_capacity, sizeof(sz_match_t)),
+                                 buffers + sz_regex_matches_buffer_metal_k)))
         return sz_metal_commit_(&call, sz_device_memory_mismatch_k);
     sz_regex_bind_unused_metal_(buffers);
     arguments.pattern_index = pattern_index, arguments.matches_capacity = groups_capacity;

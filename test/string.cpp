@@ -441,13 +441,18 @@ void test_allocator_unit() {
         expect_true(allocator.allocate(1, allocator.handle, nullptr) != nullptr);
     }
     {
-        sz_allocator_t allocator;
-        expect_equal(sz_allocator_init_heap(&allocator), sz_success_k);
-        sz_allocator_t const original = allocator;
-        expect_equal(sz_allocator_init_device_best(&allocator, sz_cap_serial_k), sz_missing_kernel_k);
-        expect_equal(sz_allocator_init_pinned_best(&allocator, sz_cap_serial_k), sz_missing_kernel_k);
-        expect_true(allocator.allocate == original.allocate && allocator.free == original.free &&
-                    allocator.handle == original.handle);
+        // On a CPU mask the device and pinned policies are the heap, handing out plain host memory.
+        sz_allocator_t device, pinned;
+        expect_equal(sz_allocator_init_device_best(&device, sz_cap_serial_k), sz_success_k);
+        expect_equal(sz_allocator_init_pinned_best(&pinned, sz_cap_serial_k), sz_success_k);
+        for (sz_allocator_t const *allocator : {&device, &pinned}) {
+            expect_true(allocator->handle == nullptr);
+            char *const block = static_cast<char *>(allocator->allocate(64, allocator->handle, nullptr));
+            expect_true(block != nullptr && reinterpret_cast<sz_size_t>(block) % sz_default_alignment_k == 0);
+            std::memset(block, 0x5A, 64);
+            expect_true(block[0] == 0x5A && block[63] == 0x5A);
+            allocator->free(block, 64, allocator->handle, nullptr);
+        }
     }
     {
         auto const [allocator, status] = sz::make_unified_alloc<char, sz_cap_serial_k>();
@@ -456,7 +461,14 @@ void test_allocator_unit() {
         expect_true(empty != nullptr);
         allocator.deallocate(empty, 0);
         sz::unified_alloc<sz_size_t, sz_cap_serial_k> words(allocator);
-        expect_equal(words.allocate(STRINGZILLA_SIZE_MAX), nullptr);
+        expect_throws<std::bad_alloc>([&] { return words.allocate(STRINGZILLA_SIZE_MAX); });
+        sz::vector<sz_size_t, sz::unified_alloc<sz_size_t, sz_cap_serial_k>> storage(words);
+        expect_equal(storage.resize_uninitialized(STRINGZILLA_SIZE_MAX), sz::status_t::bad_alloc_k);
+        char const source[6] = {'k', 'i', 't', 't', 'e', 'n'};
+        char target[6] {};
+        expect_equal(sz::copy(target, source, sizeof(source)), sz::status_t::success_k);
+        expect_true(std::memcmp(target, source, sizeof(source)) == 0);
+        expect_equal(sz::copy(target, source, sizeof(source), target), sz::status_t::device_memory_mismatch_k);
     }
 }
 

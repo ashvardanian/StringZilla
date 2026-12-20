@@ -22,7 +22,7 @@
 
 #include "stringzilla/rocm.cuh"           // `sz_device_leave_rocm_`
 #include "stringzilla/strings/simt.cuh"   // `sz_strings_threads_simt_k`, `sz_strings_lut_simt_t`
-#include "stringzilla/utf8_norm/rocm.cuh" // `sz_utf8_norm_upload_rocm_`
+#include "stringzilla/utf8_norm/rocm.cuh" // `sz_utf8_norm_tables_rocm_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -108,15 +108,16 @@ static __global__ void __launch_bounds__(sz_strings_threads_simt_k)
 /** @ref sz_strings_normalize_lengths_simt_ as a ROCM kernel. */
 static __global__ void __launch_bounds__(sz_strings_threads_simt_k)
     sz_strings_normalize_lengths_rocm_kernel_(sz_strings_view_t strings, sz_size_t const *order, sz_size_t count,
-                                              sz_normal_form_t form, sz_u64_t *lengths) {
-    sz_strings_normalize_lengths_simt_(strings, order, count, form, lengths, &sz_utf8_norm_tables_rocm_);
+                                              sz_utf8_norm_launch_simt_t launch, sz_u64_t *lengths) {
+    sz_strings_normalize_lengths_simt_(strings, order, count, launch.form, lengths, &launch.tables);
 }
 
 /** @ref sz_strings_normalize_simt_ as a ROCM kernel. */
 static __global__ void __launch_bounds__(sz_strings_threads_simt_k)
     sz_strings_normalize_rocm_kernel_(sz_strings_view_t strings, sz_size_t const *order, sz_size_t count,
-                                      sz_normal_form_t form, sz_u64_t const *offsets, sz_strings_span_t tape) {
-    sz_strings_normalize_simt_(strings, order, count, form, offsets, tape, &sz_utf8_norm_tables_rocm_);
+                                      sz_utf8_norm_launch_simt_t launch, sz_u64_t const *offsets,
+                                      sz_strings_span_t tape) {
+    sz_strings_normalize_simt_(strings, order, count, launch.form, offsets, tape, &launch.tables);
 }
 
 /** @ref sz_strings_scan_local_simt_ over ROCm's 32-lane halves of wavefronts. */
@@ -139,7 +140,8 @@ STRINGZILLA_INLINE sz_status_t sz_strings_check_rocm_(sz_strings_view_t const *s
                                                       sz_size_t count, sz_strings_span_t const *tape) {
     sz_strings_view_t held;
     if (strings->layout == sz_strings_accessor_k) return sz_device_memory_mismatch_k;
-    if (count && (!sz_strings_accessible_rocm_(strings) || (order && !sz_memory_accessible_rocm_(order))))
+    if (count && (!sz_strings_accessible_rocm_(strings) ||
+                  (order && !sz_memory_accessible_rocm_(order, sz_size_saturating_mul(count, sizeof(sz_size_t))))))
         return sz_device_memory_mismatch_k;
     if (!tape || !sz_strings_offsets_block_(tape)) return sz_success_k;
     sz_strings_from_span(tape, &held);
@@ -161,8 +163,8 @@ STRINGZILLA_INLINE sz_status_t sz_strings_scratch_rocm_(sz_size_t count, sz_u64_
     if (!count) return sz_success_k;
     if (count > STRINGZILLA_SIZE_MAX / (2 * sizeof(sz_u64_t))) return sz_bad_alloc_k;
     sz_size_t const words = count + 3 + sz_size_divide_round_up(count, (sz_size_t)sz_strings_threads_simt_k);
-    if (hipMallocAsync((void **)scratch, words * sizeof(sz_u64_t), (hipStream_t)stream) != hipSuccess)
-        return sz_bad_alloc_k;
+    *scratch = (sz_u64_t *)sz_allocate_ordered_rocm_(words * sizeof(sz_u64_t), stream);
+    if (!*scratch) return sz_bad_alloc_k;
     return sz_fill_rocm_(*scratch + count + 1, sizeof(sz_u64_t), 0xFF, stream);
 }
 
@@ -193,10 +195,8 @@ STRINGZILLA_INLINE sz_status_t sz_strings_measured_rocm_(sz_u64_t *scratch, sz_s
             status = sz_launch_rocm_((void const *)&sz_strings_payload_rocm_kernel_, single,
                                      dim3(sz_strings_payload_threads_simt_k), payload_arguments, 0, stream);
         if (status == sz_success_k) status = sz_copy_rocm_(report, scratch + count + 1, sizeof(report), stream);
+        if (status == sz_success_k) status = sz_stream_synchronize_rocm_(stream);
     }
-    // The host reads the sizes of the output's old blocks next, so the stream drains even for none.
-    if (status == sz_success_k)
-        status = hipStreamSynchronize((hipStream_t)stream) == hipSuccess ? sz_success_k : sz_device_code_mismatch_k;
     *valid = (sz_size_t)sz_min_of_two(report[0], (sz_u64_t)count), *payload = (sz_size_t)report[1];
     return status;
 }
@@ -219,8 +219,7 @@ STRINGZILLA_INLINE sz_status_t sz_strings_bounds_rocm_(sz_strings_view_t const *
         if (status == sz_success_k)
             status = sz_copy_rocm_(narrow_bounds + 1, strings->data.u32_tape.offsets + count, sizeof(sz_u32_t), stream);
     }
-    if (status == sz_success_k)
-        status = hipStreamSynchronize((hipStream_t)stream) == hipSuccess ? sz_success_k : sz_device_code_mismatch_k;
+    if (status == sz_success_k) status = sz_stream_synchronize_rocm_(stream);
     *first = wide ? (sz_size_t)wide_bounds[0] : narrow_bounds[0];
     *end = wide ? (sz_size_t)wide_bounds[1] : narrow_bounds[1];
     return status;
@@ -232,9 +231,11 @@ STRINGZILLA_INLINE sz_status_t sz_strings_open_rocm_(sz_strings_span_t const *ta
 }
 
 #if STRINGZILLA_FAMILY_STRINGS
-/** Rewrites @p count strings into @p tape through the @p measure and @p write kernels, which take
- *  the strings, their order and count, the escape kind or normal form @p mode points at, and a
- *  scratch block, or names the first string @p measure finds malformed in @p malformed_index. */
+
+/** Rewrites @p count strings into @p tape through the @p measure and @p write kernels,
+ *  which take the strings, their order and count, the escape kind or normalization launch
+ *  @p mode points at, and a scratch block, or names the first string @p measure finds
+ *  malformed in @p malformed_index. */
 STRINGZILLA_INLINE sz_status_t sz_strings_rewrite_rocm_(void const *measure, void const *write,
                                                         sz_strings_view_t const *strings, sz_size_t const *order,
                                                         sz_size_t count, void *mode, sz_allocator_t *allocator,
@@ -258,9 +259,16 @@ STRINGZILLA_INLINE sz_status_t sz_strings_rewrite_rocm_(void const *measure, voi
     if (status == sz_success_k) status = sz_strings_open_rocm_(&output, stream);
     if (status == sz_success_k && count)
         status = sz_strings_launch_rocm_(write, count, sz_strings_threads_simt_k, write_arguments, stream);
+    // A block is freed only after the work queued on it: this call's, or earlier unmeasured work.
+    void const *const held = sz_strings_offsets_block_(tape), *const fresh = sz_strings_offsets_block_(&output);
+    if (status == sz_success_k && held && held != fresh && (!count || sz_strings_shares_(strings, tape)))
+        status = sz_stream_synchronize_rocm_(stream);
     if (status == sz_success_k) sz_strings_commit_(tape, &output, allocator, stream);
-    else sz_strings_release_(tape, &output, payload, allocator, stream);
-    if (scratch && hipFreeAsync(scratch, (hipStream_t)stream) != hipSuccess && status == sz_success_k)
+    else {
+        if (fresh && fresh != held) sz_unused_(sz_stream_synchronize_rocm_(stream));
+        sz_strings_release_(tape, &output, allocator, stream);
+    }
+    if (scratch && !sz_free_ordered_rocm_(scratch, stream) && status == sz_success_k)
         status = sz_device_code_mismatch_k;
     return status;
 }
@@ -307,10 +315,17 @@ STRINGZILLA_INLINE sz_status_t sz_strings_map_rocm_(sz_strings_view_t const *str
         if (status == sz_success_k && !order && count)
             status = sz_strings_launch_rocm_((void const *)&sz_strings_rebase_rocm_kernel_, count + 1,
                                              sz_strings_threads_simt_k, rebase_arguments, stream);
+        // As in a rewrite, though reading an unordered gather's bounds waited for earlier work.
+        void const *const held = sz_strings_offsets_block_(tape), *const fresh = sz_strings_offsets_block_(&output);
+        if (status == sz_success_k && held && held != fresh && ((order && !count) || sz_strings_shares_(strings, tape)))
+            status = sz_stream_synchronize_rocm_(stream);
         if (status == sz_success_k) sz_strings_commit_(tape, &output, allocator, stream);
-        else sz_strings_release_(tape, &output, payload, allocator, stream);
+        else {
+            if (fresh && fresh != held) sz_unused_(sz_stream_synchronize_rocm_(stream));
+            sz_strings_release_(tape, &output, allocator, stream);
+        }
     }
-    if (scratch && hipFreeAsync(scratch, (hipStream_t)stream) != hipSuccess && status == sz_success_k)
+    if (scratch && !sz_free_ordered_rocm_(scratch, stream) && status == sz_success_k)
         status = sz_device_code_mismatch_k;
     return status;
 }
@@ -358,7 +373,10 @@ STRINGZILLA_INLINE sz_status_t sz_strings_to_rows_rocm_(sz_strings_view_t const 
     void *arguments[] = {&launch_strings, &order, &launch_count, &launch_rows, &longest};
     sz_status_t status = sz_strings_check_rocm_(strings, order, count, STRINGZILLA_NULL);
     if (status != sz_success_k) return status;
-    if (!sz_memory_accessible_rocm_(longest) || (count && rows->width && !sz_memory_accessible_rocm_(rows->data)))
+    if (count > 1 && rows->width && rows->stride > (STRINGZILLA_SIZE_MAX - rows->width) / (count - 1))
+        return sz_unexpected_dimensions_k;
+    if (!sz_memory_accessible_rocm_(longest, sizeof(sz_size_t)) ||
+        (count && rows->width && !sz_memory_accessible_rocm_(rows->data, (count - 1) * rows->stride + rows->width)))
         return sz_device_memory_mismatch_k;
     status = sz_fill_rocm_(longest, sizeof(sz_size_t), 0, stream);
     if (status == sz_success_k && count)
@@ -434,13 +452,14 @@ STRINGZILLA_API sz_status_t sz_strings_normalize_rocm(sz_strings_view_t const *s
                                                       sz_strings_span_t *tape, sz_stream_t stream) {
     int caller = 0;
     sz_size_t malformed_index = 0;
+    sz_utf8_norm_launch_simt_t launch;
     sz_status_t status = sz_device_enter_rocm_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_utf8_norm_upload_rocm_(stream);
-    if (status == sz_success_k)
-        status = sz_strings_rewrite_rocm_((void const *)&sz_strings_normalize_lengths_rocm_kernel_,
-                                          (void const *)&sz_strings_normalize_rocm_kernel_, strings, order, count,
-                                          &form, allocator, tape, &malformed_index, stream);
+    launch.form = form;
+    sz_utf8_norm_tables_rocm_(stream, &launch.tables);
+    status = sz_strings_rewrite_rocm_((void const *)&sz_strings_normalize_lengths_rocm_kernel_,
+                                      (void const *)&sz_strings_normalize_rocm_kernel_, strings, order, count, &launch,
+                                      allocator, tape, &malformed_index, stream);
     sz_device_leave_rocm_(caller);
     return status;
 }

@@ -96,7 +96,7 @@ struct ngrams_sketches_callable_t {
     std::vector<sz_string_view_t> views;
     std::vector<sz_u8_t> sketches;
     sz_ngrams_engine_t engine {};
-    std::vector<sz_u32_t> ranks;
+    heap_vector<sz_u32_t> ranks {heap_alloc_<sz_u32_t>()};
 
     ngrams_sketches_callable_t(corpus_t const &corpus, sz_capability_t capabilities, std::size_t slots,
                                std::size_t texts)
@@ -109,7 +109,7 @@ struct ngrams_sketches_callable_t {
         sz_workspace_t needed {};
         if (sz_ngrams_sketches_workspace(&engine, texts, 0, slots, &needed, nullptr) != sz_success_k)
             throw std::runtime_error("The workspace could not be sized.");
-        ranks.resize(sz_size_divide_round_up(needed.fastest_bytes, sizeof(sz_u32_t)));
+        ranks.resize(sz_size_divide_round_up(needed.device.fastest_bytes, sizeof(sz_u32_t)));
     }
     ~ngrams_sketches_callable_t() noexcept { sz_ngrams_engine_free(&engine, nullptr); }
     ngrams_sketches_callable_t(ngrams_sketches_callable_t const &) = delete;

@@ -233,9 +233,6 @@ struct sz_regex_extent_metal_t {
  *  host numbers them. */
 constant ulong sz_regex_plan_waiting_metal_k = 0, sz_regex_plan_dispatches_metal_k = 1;
 
-/** Threadgroups a grid-strided dispatch takes at most, as in the host. */
-constant ulong sz_regex_groups_max_metal_k = 1024;
-
 /** What one segment hands the next, as @c sz_regex_carry_simt_t lays it out, the contains bits of
  *  the partial words at either end of the bitmap in two words of their own, the first word's then
  *  the last word's, as MSL has no 64-bit atomic OR. */
@@ -261,7 +258,7 @@ struct sz_regex_arguments_metal_t {
     ulong segment, segment_begin, segment_slots, segments, candidates, chunk_width, chunk_shift, step, rounds, storing;
     ulong walks_count, walk_bytes, walk_sets, pike_slots, scan_count, scan_tiles, target, clear_words;
     ulong looks_begin, looks_end, looks_mask, set_words, bodies_begin, bodies_count;
-    ulong retries_capacity;
+    ulong retries_capacity, resident_groups;
     ulong captures_chunks, captures_entries, captures_window;
     ulong ends_pike_pass, ends_pike_records, ends_pike_leaders, ends_pike_span;
     ulong prefixes, looks_bytes, body_rows;
@@ -1999,11 +1996,11 @@ kernel void sz_regex_budget_metal_kernel_(device uchar *scratch [[buffer(1)]], d
     for (ulong segment = arguments.segment; segment != arguments.segments; ++segment) extents[segment].chunks_count = 0;
 }
 
-/** Threadgroups a grid-strided dispatch over @p items takes, as the host's @c sz_regex_grid_metal_
- *  counts them. */
-inline uint sz_regex_grid_metal_(ulong items) {
+/** Threadgroups a grid-strided dispatch over @p items takes when the device sizes it, at most the
+ *  @c resident_groups the host read off the device. */
+inline uint sz_regex_grid_metal_(constant sz_regex_arguments_metal_t &arguments, ulong items) {
     return uint(min(max(sz_size_divide_round_up_metal_<ulong>(items, sz_regex_threads_metal_k), 1ul),
-                    (ulong)sz_regex_groups_max_metal_k));
+                    arguments.resident_groups));
 }
 
 /** Copies the PikeVM end walks the last pass left waiting into the plan, gating the next pass, and
@@ -2017,8 +2014,9 @@ kernel void sz_regex_gate_metal_kernel_(device uchar *scratch [[buffer(1)]],
     if (arguments.captures_window) {
         uint const sliding = atomic_exchange_explicit(round.counters + sz_regex_captures_paused_counter_metal_k, 0u,
                                                       memory_order_relaxed);
-        dispatches[3 * 2] = sliding ? sz_regex_grid_metal_(arguments.captures_chunks * arguments.captures_entries) : 0;
-        dispatches[3 * 3] = sliding ? sz_regex_grid_metal_(arguments.ends_pike_leaders) : 0;
+        dispatches[3 * 2] =
+            sliding ? sz_regex_grid_metal_(arguments, arguments.captures_chunks * arguments.captures_entries) : 0;
+        dispatches[3 * 3] = sliding ? sz_regex_grid_metal_(arguments, arguments.ends_pike_leaders) : 0;
         return;
     }
     uint const waiting = atomic_load_explicit(round.counters + sz_regex_ends_pike_parked_counter_metal_k,
@@ -2026,11 +2024,11 @@ kernel void sz_regex_gate_metal_kernel_(device uchar *scratch [[buffer(1)]],
     bool const open = !arguments.ends_pike_pass || (waiting && round.extent->chunks_count);
     uint const groups[7] = {
         uint(sz_size_divide_round_up_metal_<ulong>(arguments.walks_count, sz_regex_threads_metal_k)),
-        sz_regex_grid_metal_(arguments.ends_pike_records),
-        sz_regex_grid_metal_(arguments.captures_chunks * arguments.captures_entries),
-        sz_regex_grid_metal_(arguments.ends_pike_leaders),
-        sz_regex_grid_metal_(arguments.ends_pike_records),
-        sz_regex_grid_metal_((arguments.ends_pike_leaders + 1) / 2),
+        sz_regex_grid_metal_(arguments, arguments.ends_pike_records),
+        sz_regex_grid_metal_(arguments, arguments.captures_chunks * arguments.captures_entries),
+        sz_regex_grid_metal_(arguments, arguments.ends_pike_leaders),
+        sz_regex_grid_metal_(arguments, arguments.ends_pike_records),
+        sz_regex_grid_metal_(arguments, (arguments.ends_pike_leaders + 1) / 2),
         1,
     };
     round.plan[sz_regex_plan_waiting_metal_k] = waiting;
@@ -4222,10 +4220,13 @@ kernel void sz_regex_captures_plan_metal_kernel_(device uchar *engine [[buffer(0
         round.drifts[index] = chunks ? chunks | 1ul << 32 : 0;
         if (!chunks) continue;
         // Every long match writes the same groups: the scan's tiles, its carry's one, and the
-        // scan's tiles again for the grid-strided chunks and merge.
+        // grid-strided chunks' and merge's, as the CUDA tier sizes their grids.
+        uint const groups[5] = {uint(arguments.scan_tiles), 1u, uint(arguments.scan_tiles),
+                                sz_regex_grid_metal_(arguments, arguments.captures_chunks * arguments.captures_entries),
+                                sz_regex_grid_metal_(arguments, arguments.scan_count)};
         for (uint dispatch = 0; dispatch != 5; ++dispatch)
-            dispatches[3 * dispatch] = dispatch == 1 ? 1u : uint(arguments.scan_tiles),
-                           dispatches[3 * dispatch + 1] = 1, dispatches[3 * dispatch + 2] = 1;
+            dispatches[3 * dispatch] = groups[dispatch], dispatches[3 * dispatch + 1] = 1,
+                           dispatches[3 * dispatch + 2] = 1;
     }
 }
 

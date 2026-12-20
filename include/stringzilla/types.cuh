@@ -24,10 +24,10 @@
 #include "stringzilla/types.h" // `sz_size_t`
 
 /*  A library holds one unit per vendor it was built for, each compiled for exactly one of them,
- *  and its host units, which list every vendor's kernels, never include a `.cuh`, so the vendor's
- *  switch alone picks the runtime here. */
+ *  and its host units, which list every vendor's kernels, include a `.cuh` only for its plans,
+ *  never its kernels, so the vendor's switch alone picks the runtime here. */
 #if STRINGZILLA_ARCH_CUDA_ + STRINGZILLA_ARCH_ROCM_ > 1
-#error "A .cuh unit compiles for one vendor; host units list every vendor's kernels and never include it"
+#error "A .cuh unit compiles for one vendor; host units include it only for its plans, never its kernels"
 #endif
 #if STRINGZILLA_ARCH_ROCM_
 #include <hip/hip_runtime.h> // `__shfl_up`, `__ballot`, `atomicAdd`
@@ -39,6 +39,20 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/** The bounds of the @b Chained @b Tiles below, outside the device code because the plans of host
+ *  units size their buffers with them too. */
+enum {
+
+    /** Tiles one chain carries at most, which bounds how long the last one waits. */
+    sz_chain_tiles_max_k = 1024,
+
+    /** Where the length slot keeps the tickets handed out while a round runs. */
+    sz_chain_tickets_shift_k = 54,
+
+    /** Where it keeps the tiles chained, above the bytes those produced. */
+    sz_chain_chained_shift_k = 44,
+};
 
 #if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
 
@@ -293,18 +307,6 @@ STRINGZILLA_DEVICE int sz_tile_queue_next_simt_(sz_tile_queue_t *queue, sz_u32_t
  *  slot it reports into, which the last tile overwrites with the length. */
 #pragma region Chained Tiles
 
-enum {
-
-    /** Tiles one chain carries at most, which bounds how long the last one waits. */
-    sz_chain_tiles_max_k = 1024,
-
-    /** Where the length slot keeps the tickets handed out while a round runs. */
-    sz_chain_tickets_shift_k = 54,
-
-    /** Where it keeps the tiles chained, above the bytes those produced. */
-    sz_chain_chained_shift_k = 44,
-};
-
 /** Tiles of at least @p tile_bytes_min a chain cuts @p length bytes into, at most
  *  @c sz_chain_tiles_max_k of them, and the width @p tile_bytes each takes. */
 STRINGZILLA_INLINE sz_size_t sz_chain_tiles_simt_(sz_size_t length, sz_size_t tile_bytes_min, sz_size_t *tile_bytes) {
@@ -419,19 +421,6 @@ STRINGZILLA_DEVICE sz_size_t sz_strings_length_simt_(sz_strings_view_t strings, 
 #pragma endregion Device Tapes
 
 #endif // STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
-
-#pragma region Moved Blocks
-
-/** Where @p pointer lands once the @p bytes at @p from are copied to @p to; null, and a pointer
- *  outside those bytes, stay where they are. */
-STRINGZILLA_INLINE void const *sz_pointer_rebased_(void const *pointer, void const *from, sz_size_t bytes,
-                                                   void const *to) {
-    sz_cptr_t const at = (sz_cptr_t)pointer, begin = (sz_cptr_t)from;
-    if (!pointer || at < begin || at > begin + bytes) return pointer;
-    return (sz_cptr_t)to + (at - begin);
-}
-
-#pragma endregion Moved Blocks
 
 #ifdef __cplusplus
 }

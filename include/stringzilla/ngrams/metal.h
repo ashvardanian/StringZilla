@@ -8,10 +8,10 @@
  *  @sa include/stringzilla/ngrams/metal.metal, the kernels this embeds
  *  @sa include/stringzilla/ngrams/simt.cuh, the CUDA sibling
  *
- *  The verbs keep the CUDA tier's shape, with an @c id<MTLCommandQueue> as the stream. Every block
- *  the kernels read, the tables, the texts' tapes, the shares and the sketches, must come from
- *  @c sz_allocator_init_unified_metal on that stream's device; memory outside the device's registry
- *  draws @c sz_device_memory_mismatch_k.
+ *  The verbs keep the CUDA tier's shape, with a record of @c sz_stream_init_metal or
+ *  @c sz_stream_adopt_metal as the stream. Every block the kernels read, the tables, the texts'
+ *  tapes, the shares and the sketches, must come from a Metal allocator of this library on that
+ *  stream's device; memory outside the device's registry draws @c sz_device_memory_mismatch_k.
  *
  *  The kernels read the tape itself, since Metal has no device function pointers to call an
  *  accessor through, so a round's texts must be a tape, as @ref sz_strings_to_tape_best writes one
@@ -57,18 +57,9 @@ enum { sz_ngrams_candidates_per_group_metal_k = 128 };
  *  hit words keep the rest. */
 enum { sz_ngrams_staged_table_share_metal_k = 2 };
 
-/** Threads an overlaps grid carries before further queries fold into each threadgroup's own loop,
- *  which keeps its simdgroups on one tile for all of them: several times what any Apple GPU keeps
- *  resident, which Metal does not report. */
-enum { sz_ngrams_grid_threads_metal_k = 1 << 20 };
-
 /** Threads one sketching threadgroup runs at most, a simdgroup sketching one text at a time over
  *  its own ranks; fewer where the ranks of four simdgroups outgrow the threadgroup memory. */
 enum { sz_ngrams_sketch_threads_per_group_metal_k = 128 };
-
-/** Threadgroups one sketching grid carries at most; a batch past them is covered by each
- *  simdgroup's own loop. */
-enum { sz_ngrams_sketch_groups_per_grid_metal_k = 0x7FFFFFFF };
 
 /** What @ref sz_ngrams_engine_init_metal resolved once, kept at the head of the engine's block. */
 typedef struct sz_ngrams_geometry_metal_t {
@@ -116,67 +107,68 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_metal(sz_ngrams_engine_t *engi
                                                         sz_size_t candidates_budget, sz_allocator_t *allocator,
                                                         sz_stream_t stream) {
     sz_unused_(candidates_budget);
-    sz_metal_call_t call;
-    sz_status_t const entered = sz_device_enter_metal_(stream, &call);
-    if (entered != sz_success_k) return sz_metal_commit_(&call, entered);
+    sz_ngrams_engine_t built;
+    memset(&built, 0, sizeof(built));
+    sz_stream_metal_t_ *const record = sz_stream_record_metal_(stream);
+    if (!record) return sz_missing_gpu_k;
     // A gather committed earlier on this queue may still be writing the queries read from here on.
-    sz_status_t const drained = sz_stream_synchronize_metal_(call.queue);
-    if (drained != sz_success_k) return sz_metal_commit_(&call, drained);
+    sz_status_t const drained = sz_stream_synchronize_metal_(stream);
+    if (drained != sz_success_k) return drained;
 
     sz_allocator_t unified;
     if (allocator) unified = *allocator;
     else sz_allocator_init_unified_metal_(&unified);
     sz_status_t const opened = sz_ngrams_engine_open_(queries, window_widths, window_widths_count,
-                                                      sizeof(sz_ngrams_geometry_metal_t), &unified, stream, engine);
-    if (opened != sz_success_k) return sz_metal_commit_(&call, opened);
+                                                      sizeof(sz_ngrams_geometry_metal_t), &unified, stream, &built);
+    if (opened != sz_success_k) return opened;
     sz_metal_bound_t bound;
-    if (!sz_metal_resolve_call_(&call, engine->memory, engine->memory_bytes, &bound)) {
-        sz_ngrams_engine_close_(engine, stream);
-        return sz_metal_commit_(&call, sz_device_memory_mismatch_k);
+    if (!sz_metal_resolve_(record, built.memory, built.memory_bytes, &bound)) {
+        sz_ngrams_engine_close_(&built, stream);
+        return sz_device_memory_mismatch_k;
     }
 
     // The prefixes and the N-gram residues are host working space that no kernel reads, so they
     // come from the host.
     sz_size_t longest_query = 0;
-    for (sz_size_t index = 0; index != engine->count; ++index)
-        longest_query = sz_max_of_two(longest_query, (sz_size_t)engine->lengths[index]);
+    for (sz_size_t index = 0; index != built.count; ++index)
+        longest_query = sz_max_of_two(longest_query, (sz_size_t)built.lengths[index]);
     sz_allocator_t host;
     sz_status_t const status = sz_allocator_init_heap(&host);
     if (status != sz_success_k) {
-        sz_ngrams_engine_close_(engine, stream);
-        return sz_metal_commit_(&call, status);
+        sz_ngrams_engine_close_(&built, stream);
+        return status;
     }
     sz_size_t const prefixes_bytes = (longest_query + 1) * sizeof(sz_f64_t) +
-                                     (sz_ngrams_count(longest_query, engine->widths, engine->widths_count) + 1) *
+                                     (sz_ngrams_count(longest_query, built.widths, built.widths_count) + 1) *
                                          sizeof(sz_u32_t);
     sz_f64_t *const prefixes = (sz_f64_t *)host.allocate(prefixes_bytes, host.handle, stream);
     if (!prefixes) {
-        sz_ngrams_engine_close_(engine, stream);
-        return sz_metal_commit_(&call, sz_bad_alloc_k);
+        sz_ngrams_engine_close_(&built, stream);
+        return sz_bad_alloc_k;
     }
-    sz_ngrams_engine_fill_serial_(engine, queries, prefixes, (sz_u32_t *)(prefixes + longest_query + 1));
+    sz_ngrams_engine_fill_serial_(&built, queries, prefixes, (sz_u32_t *)(prefixes + longest_query + 1));
     host.free(prefixes, prefixes_bytes, host.handle, stream);
     sz_size_t widest_slots = 0;
-    for (sz_size_t index = 0; index != engine->count; ++index)
-        widest_slots = sz_max_of_two(widest_slots, engine->slots_offsets[index + 1] - engine->slots_offsets[index]);
+    for (sz_size_t index = 0; index != built.count; ++index)
+        widest_slots = sz_max_of_two(widest_slots, built.slots_offsets[index + 1] - built.slots_offsets[index]);
 
     // Building the pipeline here keeps the compile out of the rounds and names its ceiling. Every
     // threadgroup stages one table and every simdgroup keeps hit words for the widest query, so a
     // query whose words outgrow one simdgroup's share of the threadgroup is refused here rather
     // than at the first round.
-    void *const pipeline = sz_metal_pipeline_(call.context, sz_ngrams_source_metal, "sz_ngrams_overlaps_metal_kernel_");
+    void *const pipeline = sz_metal_pipeline_(record, sz_ngrams_source_metal, "sz_ngrams_overlaps_metal_kernel_");
     if (!pipeline) {
-        sz_ngrams_engine_close_(engine, stream);
-        return sz_metal_commit_(&call, sz_device_code_mismatch_k);
+        sz_ngrams_engine_close_(&built, stream);
+        return sz_device_code_mismatch_k;
     }
     sz_size_t const threads_ceiling = sz_metal_count_(pipeline, "maxTotalThreadsPerThreadgroup") / 32 * 32;
-    sz_size_t const threadgroup_ceiling = sz_metal_count_(call.context->device, "maxThreadgroupMemoryLength");
-    sz_size_t const hit_words = sz_size_divide_round_up(sz_ngrams_engine_widest_ngrams_(engine), 32);
+    sz_size_t const threadgroup_ceiling = sz_metal_count_(record->state->device, "maxThreadgroupMemoryLength");
+    sz_size_t const hit_words = sz_size_divide_round_up(sz_ngrams_engine_widest_ngrams_(&built), 32);
     if (!threads_ceiling || sz_ngrams_threadgroup_bytes_metal_(0, 32, hit_words) > threadgroup_ceiling) {
-        sz_ngrams_engine_close_(engine, stream);
-        return sz_metal_commit_(&call, sz_unexpected_dimensions_k);
+        sz_ngrams_engine_close_(&built, stream);
+        return sz_unexpected_dimensions_k;
     }
-    sz_ngrams_geometry_metal_t *const geometry = (sz_ngrams_geometry_metal_t *)sz_ngrams_engine_head_(engine);
+    sz_ngrams_geometry_metal_t *const geometry = (sz_ngrams_geometry_metal_t *)sz_ngrams_engine_head_(&built);
     sz_size_t widest_group = sz_min_of_two(threads_ceiling, (sz_size_t)sz_ngrams_candidates_per_group_metal_k);
     geometry->threadgroup_bytes = threadgroup_ceiling;
     geometry->hit_words_per_simdgroup = hit_words;
@@ -188,25 +180,34 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_metal(sz_ngrams_engine_t *engi
                                                                    hit_words) > threadgroup_ceiling)
         widest_group /= 2;
     geometry->candidates_per_group = widest_group;
-    engine->capability = sz_cap_metal_k;
-    return sz_metal_commit_(&call, sz_success_k);
+    built.capability = sz_cap_metal_k;
+    *engine = built;
+    return sz_success_k;
 }
 
 STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace_metal(sz_ngrams_engine_t const *engine,
                                                                sz_size_t candidates_count, sz_size_t candidates_bytes,
                                                                sz_workspace_t *workspace, sz_stream_t stream) {
-    sz_unused_(candidates_count), sz_unused_(candidates_bytes), sz_unused_(stream);
+    sz_unused_(candidates_count), sz_unused_(candidates_bytes);
     if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    sz_stream_metal_t_ *const record = sz_stream_record_metal_(stream);
+    sz_metal_bound_t bound;
+    if (!record) return sz_missing_gpu_k;
+    if (!sz_metal_resolve_(record, engine->memory, engine->memory_bytes, &bound)) return sz_device_memory_mismatch_k;
+    sz_workspace_fill_device_(workspace, 0, 0, 0);
     return sz_success_k;
 }
 
 STRINGZILLA_API sz_status_t sz_ngrams_sketches_workspace_metal(sz_ngrams_engine_t const *engine, sz_size_t texts_count,
                                                                sz_size_t texts_bytes, sz_size_t slots,
                                                                sz_workspace_t *workspace, sz_stream_t stream) {
-    sz_unused_(texts_count), sz_unused_(texts_bytes), sz_unused_(slots), sz_unused_(stream);
+    sz_unused_(texts_count), sz_unused_(texts_bytes), sz_unused_(slots);
     if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
-    workspace->fastest_bytes = 0, workspace->smallest_bytes = 0, workspace->bytes_per_slot = 0;
+    sz_stream_metal_t_ *const record = sz_stream_record_metal_(stream);
+    sz_metal_bound_t bound;
+    if (!record) return sz_missing_gpu_k;
+    if (!sz_metal_resolve_(record, engine->memory, engine->memory_bytes, &bound)) return sz_device_memory_mismatch_k;
+    sz_workspace_fill_device_(workspace, 0, 0, 0);
     return sz_success_k;
 }
 
@@ -217,20 +218,24 @@ STRINGZILLA_API sz_status_t sz_ngrams_overlaps_metal(sz_ngrams_engine_t const *e
                                                      sz_size_t workspace_bytes, sz_stream_t stream) {
     sz_unused_(workspace), sz_unused_(workspace_bytes);
     if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
+    if (!sz_stream_record_metal_(stream)) return sz_missing_gpu_k;
     sz_size_t query_stride_entries, candidate_stride_entries;
     sz_status_t status = sz_ngrams_engine_strides_(engine, candidates->count, shares_query_stride,
                                                    shares_candidate_stride, &query_stride_entries,
                                                    &candidate_stride_entries);
     if (status != sz_success_k) return status;
     if (!candidates->count || !engine->count) return sz_success_k;
+    sz_size_t const shares_count = sz_size_saturating_add(
+        sz_size_saturating_add(sz_size_saturating_mul(engine->count - 1, query_stride_entries),
+                               sz_size_saturating_mul(candidates->count - 1, candidate_stride_entries)),
+        engine->widths_count);
+    if (shares_count > STRINGZILLA_SIZE_MAX / sizeof(sz_f32_t)) return sz_unexpected_dimensions_k;
 
     // The tables, the candidates' payload and offsets, and the shares, as the kernel numbers them.
     sz_metal_bound_t buffers[4];
     sz_metal_call_t call;
-    status = sz_device_enter_metal_(stream, &call);
+    status = sz_device_enter_tape_metal_(stream, candidates->count, &call);
     if (status != sz_success_k) return sz_metal_commit_(&call, status);
-    sz_size_t const shares_count = (engine->count - 1) * query_stride_entries +
-                                   (candidates->count - 1) * candidate_stride_entries + engine->widths_count;
     if (!sz_metal_resolve_call_(&call, engine->memory, engine->memory_bytes, &buffers[0]) ||
         !sz_metal_resolve_call_(&call, shares, shares_count * sizeof(sz_f32_t), &buffers[3]))
         return sz_metal_commit_(&call, sz_device_memory_mismatch_k);
@@ -241,9 +246,11 @@ STRINGZILLA_API sz_status_t sz_ngrams_overlaps_metal(sz_ngrams_engine_t const *e
         engine);
     sz_ngrams_overlaps_arguments_metal_t arguments;
     arguments.engine_host = (sz_u64_t)engine->memory;
-    arguments.slots = (sz_u64_t)engine->slots, arguments.slots_offsets = (sz_u64_t)engine->slots_offsets;
+    arguments.slots = (sz_u64_t)engine->slots;
+    arguments.slots_offsets = (sz_u64_t)engine->slots_offsets;
     arguments.filters = (sz_u64_t)engine->filters;
-    arguments.distinct_counts = (sz_u64_t)engine->distinct_counts, arguments.widths = (sz_u64_t)engine->widths;
+    arguments.distinct_counts = (sz_u64_t)engine->distinct_counts;
+    arguments.widths = (sz_u64_t)engine->widths;
     arguments.powers = (sz_u64_t)engine->powers, arguments.lengths = (sz_u64_t)engine->lengths;
     arguments.queries_count = engine->count, arguments.widths_count = engine->widths_count;
     arguments.candidates_count = candidates->count;
@@ -254,13 +261,13 @@ STRINGZILLA_API sz_status_t sz_ngrams_overlaps_metal(sz_ngrams_engine_t const *e
     arguments.candidates_layout = (sz_u64_t)candidates->layout;
     arguments.misses_bound = sz_ngrams_misses_bound_(radius);
 
+    void *const pipeline = sz_metal_pipeline_(call.record, sz_ngrams_source_metal, "sz_ngrams_overlaps_metal_kernel_");
+    if (!pipeline || !call.encoder) return sz_metal_commit_(&call, sz_device_code_mismatch_k);
     sz_size_t const per_group = geometry->candidates_per_group;
     sz_size_t const groups = sz_size_divide_round_up(candidates->count, per_group);
-    sz_size_t const rows = sz_min_of_two(engine->count,
-                                         sz_size_divide_round_up(sz_ngrams_grid_threads_metal_k, groups * per_group));
+    sz_size_t const resident = sz_resident_groups_metal_(&call, pipeline, per_group);
+    sz_size_t const rows = sz_min_of_two(engine->count, sz_size_divide_round_up(resident, groups));
     sz_metal_size_t const grid = {groups, rows, 1}, threads = {per_group, 1, 1};
-    void *const pipeline = sz_metal_pipeline_(call.context, sz_ngrams_source_metal, "sz_ngrams_overlaps_metal_kernel_");
-    if (!pipeline || !call.encoder) return sz_metal_commit_(&call, sz_device_code_mismatch_k);
     sz_metal_threadgroup_memory_(
         call.encoder,
         sz_ngrams_threadgroup_bytes_metal_(geometry->staged_slots_count, per_group, geometry->hit_words_per_simdgroup),
@@ -274,6 +281,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_sketches_metal(sz_ngrams_engine_t const *e
                                                      void *workspace, sz_size_t workspace_bytes, sz_stream_t stream) {
     sz_unused_(workspace), sz_unused_(workspace_bytes);
     if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
+    if (!sz_stream_record_metal_(stream)) return sz_missing_gpu_k;
     sz_status_t status = sz_ngrams_sketch_dimensions_(engine->widths, engine->widths_count, slots);
     if (status != sz_success_k) return status;
     if (sketches_stride < slots) return sz_unexpected_dimensions_k;
@@ -283,14 +291,17 @@ STRINGZILLA_API sz_status_t sz_ngrams_sketches_metal(sz_ngrams_engine_t const *e
     sz_size_t const simdgroup_bytes = slots * sizeof(sz_u32_t);
     if (simdgroup_bytes > geometry->threadgroup_bytes) return sz_unexpected_dimensions_k;
     if (!texts->count) return sz_success_k;
+    if (texts->count > 1 && sketches_stride > (STRINGZILLA_SIZE_MAX - slots) / (texts->count - 1))
+        return sz_unexpected_dimensions_k;
 
     // The texts' payload and offsets, and the sketches, in the kernel's order.
-    sz_metal_bound_t buffers[3];
+    sz_metal_bound_t buffers[3], memory;
     sz_metal_call_t call;
-    status = sz_device_enter_metal_(stream, &call);
+    status = sz_device_enter_tape_metal_(stream, texts->count, &call);
     if (status != sz_success_k) return sz_metal_commit_(&call, status);
     sz_size_t const sketches_bytes = (texts->count - 1) * sketches_stride + slots;
-    if (!sz_metal_resolve_call_(&call, sketches, sketches_bytes, &buffers[2]))
+    if (!sz_metal_resolve_(call.record, engine->memory, engine->memory_bytes, &memory) ||
+        !sz_metal_resolve_call_(&call, sketches, sketches_bytes, &buffers[2]))
         return sz_metal_commit_(&call, sz_device_memory_mismatch_k);
     status = sz_metal_tape_call_(&call, texts, &buffers[0], &buffers[1]);
     if (status != sz_success_k) return sz_metal_commit_(&call, status);
@@ -301,7 +312,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_sketches_metal(sz_ngrams_engine_t const *e
     for (sz_size_t width_index = 0; width_index != sz_ngrams_widths_max_k; ++width_index)
         arguments.widths[width_index] = width_index < engine->widths_count ? (sz_u32_t)engine->widths[width_index] : 0;
 
-    void *const pipeline = sz_metal_pipeline_(call.context, sz_ngrams_source_metal, "sz_ngrams_sketches_metal_kernel_");
+    void *const pipeline = sz_metal_pipeline_(call.record, sz_ngrams_source_metal, "sz_ngrams_sketches_metal_kernel_");
     if (!pipeline || !call.encoder) return sz_metal_commit_(&call, sz_device_code_mismatch_k);
     sz_size_t const simdgroups = sz_min_of_two(sz_min_of_two(sz_metal_count_(pipeline, "maxTotalThreadsPerThreadgroup"),
                                                              (sz_size_t)sz_ngrams_sketch_threads_per_group_metal_k) /
@@ -309,7 +320,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_sketches_metal(sz_ngrams_engine_t const *e
                                                geometry->threadgroup_bytes / simdgroup_bytes);
     if (!simdgroups) return sz_metal_commit_(&call, sz_unexpected_dimensions_k);
     sz_size_t const groups = sz_min_of_two(sz_size_divide_round_up(texts->count, simdgroups),
-                                           (sz_size_t)sz_ngrams_sketch_groups_per_grid_metal_k);
+                                           sz_resident_groups_metal_(&call, pipeline, simdgroups * 32));
     sz_metal_size_t const grid = {groups, 1, 1}, threads = {simdgroups * 32, 1, 1};
     sz_metal_threadgroup_memory_(call.encoder, sz_size_divide_round_up(simdgroups * simdgroup_bytes, 16) * 16, 0);
     sz_metal_enqueue_(call.encoder, pipeline, buffers, 3, &arguments, sizeof(arguments), grid, threads);

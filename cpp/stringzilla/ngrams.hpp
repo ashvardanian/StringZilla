@@ -53,7 +53,8 @@ class ngrams_engine_t {
      *  @param[in] candidates_budget Candidates one round may carry where a backend keeps state per
      *      candidate, zero asking for its default.
      *  @param[in] allocator Source of the engine's blocks, kept until it is destroyed, or null for
-     *      the unified allocator of @p capabilities.
+     *      the heap on the CPU, CUDA and ROCm, whose kernels read a copy queued into the stream's
+     *      device memory, and shared Metal storage on Metal.
      *  @param[in] capabilities Capabilities to pick from.
      *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
      */
@@ -73,6 +74,9 @@ class ngrams_engine_t {
 
     /** Window widths, the last axis of every overlap output. */
     std::size_t widths_count() const noexcept { return raw_.widths_count; }
+
+    /** The C engine, for a caller that runs one kernel of its own choice over it. */
+    sz_ngrams_engine_t const &raw() const noexcept { return raw_; }
 
     /** The workspace @ref overlaps takes for up to @p candidates_count candidates of
      *  @p candidates_bytes bytes together, from those sizes alone. */
@@ -102,8 +106,8 @@ class ngrams_engine_t {
      *  @param[out] shares The block, device-reachable on a device.
      *  @param[in] shares_query_stride Bytes from one query's plane to the next.
      *  @param[in] shares_candidate_stride Bytes from one candidate's row to the next.
-     *  @param[in] workspace At least the @c smallest_bytes of @ref overlaps_workspace for these
-     *      candidates, 8-byte aligned, device-reachable on a device.
+     *  @param[in] workspace At least the @c device.smallest_bytes of @ref overlaps_workspace for
+     *      these candidates, aligned to @c sz_default_alignment_k, device-reachable on a device.
      *  @param[in] stream Null on the CPU, or the stream of the engine's device.
      *
      *  @par Statuses:
@@ -127,8 +131,8 @@ class ngrams_engine_t {
      *  @param[in] slots Bytes of one sketch.
      *  @param[out] sketches The sketches, device-reachable on a device.
      *  @param[in] sketches_stride Bytes from one sketch to the next.
-     *  @param[in] workspace At least the @c smallest_bytes of @ref sketches_workspace, aligned to
-     *      4 bytes and device-reachable on a device.
+     *  @param[in] workspace At least the @c device.smallest_bytes of @ref sketches_workspace,
+     *      aligned to @c sz_default_alignment_k and device-reachable on a device.
      *  @param[in] stream Null on the CPU, or the stream of the engine's device.
      *
      *  @par Statuses:

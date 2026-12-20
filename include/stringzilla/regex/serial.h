@@ -3102,12 +3102,12 @@ STRINGZILLA_INLINE sz_status_t sz_regex_build_records_(sz_regex_builder_t *build
 STRINGZILLA_INLINE void sz_regex_engine_free_(sz_regex_engine_t *engine, sz_stream_t stream) {
     sz_allocator_t *const allocator = &engine->allocator;
     if (engine->memory) allocator->free(engine->memory, engine->memory_bytes, allocator->handle, stream);
-    engine->memory = STRINGZILLA_NULL, engine->memory_bytes = 0;
+    engine->memory = STRINGZILLA_NULL, engine->memory_bytes = 0, engine->memory_device = STRINGZILLA_NULL;
     engine->byte_to_class = STRINGZILLA_NULL, engine->reverse_rows = STRINGZILLA_NULL;
     engine->forward_rows = STRINGZILLA_NULL, engine->forward_patterns = STRINGZILLA_NULL;
     engine->forward_escapes = STRINGZILLA_NULL, engine->prefixes = STRINGZILLA_NULL;
     engine->classes_count = 0, engine->forward_states_count = 0, engine->reverse_states_count = 0;
-    engine->patterns_count = 0, engine->capability = sz_cap_serial_k;
+    engine->patterns_count = 0, engine->capability = 0;
     engine->positions_words = 0, engine->positions_shifts_count = 0, engine->positions_groups_count = 0;
     engine->positions_ranges_count = 0, engine->positions_reach = STRINGZILLA_NULL;
     engine->positions_shifts = STRINGZILLA_NULL, engine->positions_groups = STRINGZILLA_NULL;
@@ -3123,6 +3123,52 @@ STRINGZILLA_INLINE void sz_regex_engine_free_(sz_regex_engine_t *engine, sz_stre
     engine->groups_names.layout = sz_strings_u32_tape_k, engine->groups_names.count = 0;
     engine->groups_names.data.u32_tape.data = STRINGZILLA_NULL,
     engine->groups_names.data.u32_tape.offsets = STRINGZILLA_NULL;
+}
+
+/** @p engine as kernels read it, its block and tables rebased onto @c memory_device;
+ *  @ref sz_regex_bodies_on_device_ moves the rows each of @c bodies names. */
+STRINGZILLA_INLINE sz_regex_engine_t sz_regex_engine_on_device_(sz_regex_engine_t const *engine) {
+    sz_regex_engine_t moved = *engine;
+    sz_size_t const shift = (sz_size_t)engine->memory_device - (sz_size_t)engine->memory;
+    moved.memory = engine->memory_device;
+    if (moved.byte_to_class) moved.byte_to_class = (sz_u8_t const *)((sz_size_t)moved.byte_to_class + shift);
+    if (moved.reverse_rows) moved.reverse_rows = (sz_u32_t const *)((sz_size_t)moved.reverse_rows + shift);
+    if (moved.forward_rows) moved.forward_rows = (sz_u32_t const *)((sz_size_t)moved.forward_rows + shift);
+    if (moved.forward_patterns) moved.forward_patterns = (sz_u32_t const *)((sz_size_t)moved.forward_patterns + shift);
+    if (moved.forward_escapes) moved.forward_escapes = (sz_byteset_t const *)((sz_size_t)moved.forward_escapes + shift);
+    if (moved.prefixes) moved.prefixes = (sz_regex_prefixes_t const *)((sz_size_t)moved.prefixes + shift);
+    if (moved.positions_reach) moved.positions_reach = (sz_u64_t const *)((sz_size_t)moved.positions_reach + shift);
+    if (moved.positions_shifts) moved.positions_shifts = (sz_u64_t const *)((sz_size_t)moved.positions_shifts + shift);
+    if (moved.positions_groups) moved.positions_groups = (sz_u64_t const *)((sz_size_t)moved.positions_groups + shift);
+    if (moved.positions_all) moved.positions_all = (sz_u64_t const *)((sz_size_t)moved.positions_all + shift);
+    if (moved.positions_initial)
+        moved.positions_initial = (sz_u64_t const *)((sz_size_t)moved.positions_initial + shift);
+    if (moved.positions_ascii) moved.positions_ascii = (sz_u32_t const *)((sz_size_t)moved.positions_ascii + shift);
+    if (moved.positions_ranges) moved.positions_ranges = (sz_u32_t const *)((sz_size_t)moved.positions_ranges + shift);
+    if (moved.nfa_states) moved.nfa_states = (sz_regex_nfa_state_t const *)((sz_size_t)moved.nfa_states + shift);
+    if (moved.nfa_links) moved.nfa_links = (sz_regex_nfa_link_t const *)((sz_size_t)moved.nfa_links + shift);
+    if (moved.patterns_starts) moved.patterns_starts = (sz_u32_t const *)((sz_size_t)moved.patterns_starts + shift);
+    if (moved.patterns_groups) moved.patterns_groups = (sz_u32_t const *)((sz_size_t)moved.patterns_groups + shift);
+    if (moved.lookarounds) moved.lookarounds = (sz_regex_lookaround_t const *)((sz_size_t)moved.lookarounds + shift);
+    if (moved.bodies) moved.bodies = (sz_regex_body_t const *)((sz_size_t)moved.bodies + shift);
+    if (moved.looks_bytes) moved.looks_bytes = (sz_u32_t const *)((sz_size_t)moved.looks_bytes + shift);
+    if (moved.groups_names.data.u32_tape.data)
+        moved.groups_names.data.u32_tape.data = (sz_cptr_t)((sz_size_t)moved.groups_names.data.u32_tape.data + shift);
+    if (moved.groups_names.data.u32_tape.offsets)
+        moved.groups_names.data.u32_tape.offsets =
+            (sz_u32_t const *)((sz_size_t)moved.groups_names.data.u32_tape.offsets + shift);
+    return moved;
+}
+
+/** Fills @p bodies with @p engine 's, their rows moved onto @c memory_device, for the GPU inits to
+ *  queue over the device copy's own; returns their bytes. */
+STRINGZILLA_INLINE sz_size_t sz_regex_bodies_on_device_(sz_regex_engine_t const *engine, sz_regex_body_t *bodies) {
+    sz_size_t const shift = (sz_size_t)engine->memory_device - (sz_size_t)engine->memory;
+    for (sz_size_t index = 0; index != engine->lookarounds_count; ++index) {
+        bodies[index] = engine->bodies[index];
+        if (bodies[index].rows) bodies[index].rows = (sz_u32_t const *)((sz_size_t)bodies[index].rows + shift);
+    }
+    return engine->lookarounds_count * sizeof(sz_regex_body_t);
 }
 
 /** Parses every pattern, refusing the first malformed one by index,
@@ -3316,9 +3362,8 @@ STRINGZILLA_INLINE sz_size_t sz_regex_images_bytes_(sz_size_t stride, sz_size_t 
 /** Publishes both automata into the engine's one block: the start pass's records when it runs on
  *  positions, forward rows unless a PikeVM replaces them, reverse rows when it does not, forward
  *  patterns, codepoint classes, the forward NFA with its lookarounds and every pattern's entry and
- *  groups, the byte-to-class map, then the group names, over whole pages of
- *  @c sz_engine_page_bytes_k from the block's first page boundary on, leaving room at its end for
- *  a device's column images of both automata. */
+ *  groups, the byte-to-class map, then the group names, leaving room at its end for a device's
+ *  column images of both automata. */
 STRINGZILLA_INLINE sz_status_t sz_regex_builder_publish_(sz_regex_builder_t *builder, sz_regex_engine_t *engine) {
     sz_allocator_t *const allocator = builder->allocator;
     sz_size_t const unit_columns = builder->classes_count + 1, words = builder->words;
@@ -3358,10 +3403,11 @@ STRINGZILLA_INLINE sz_status_t sz_regex_builder_publish_(sz_regex_builder_t *bui
             lookarounds_count * sizeof(sz_regex_lookaround_t) +
             (2 * patterns_count + groups_count + 2) * sizeof(sz_u32_t) + 256 + builder->groups_names_count +
             2 * sz_regex_images_bytes_(stride, builder->image_words);
-    total = sz_size_divide_round_up(total + sz_engine_page_bytes_k, sz_engine_page_bytes_k) * sz_engine_page_bytes_k;
+    // The column images end the block, so the block ends on the alignment they are read at.
+    total = sz_size_divide_round_up(total, sz_default_alignment_k) * sz_default_alignment_k;
     memory = (sz_u8_t *)allocator->allocate(total, allocator->handle, builder->stream);
     if (!memory) return sz_bad_alloc_k;
-    program = (sz_u64_t *)sz_engine_page_start_(memory);
+    program = (sz_u64_t *)memory;
     escapes = (sz_byteset_t *)(program + program_words);
     bodies = (sz_regex_body_t *)(escapes + builder->forward_dfa.states_count);
     prefixes = (sz_regex_prefixes_t *)(bodies + lookarounds_count);
@@ -3454,7 +3500,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_builder_publish_(sz_regex_builder_t *bui
     engine->positions_initial = words ? engine->positions_all + words : STRINGZILLA_NULL;
     engine->positions_ascii = words ? ascii : STRINGZILLA_NULL;
     engine->positions_ranges = words ? ascii + ascii_count : STRINGZILLA_NULL;
-    engine->memory = memory, engine->memory_bytes = total;
+    engine->memory = memory, engine->memory_bytes = total, engine->memory_device = STRINGZILLA_NULL;
     engine->prefixes = forward_cells && builder->case_sensitivity == sz_cased_k &&
                                sz_regex_prefixes_derive_(engine, prefixes)
                            ? prefixes
@@ -3969,7 +4015,8 @@ STRINGZILLA_INLINE sz_status_t sz_regex_workspace_open_(sz_regex_engine_t const 
                                                         sz_size_t workspace_bytes) {
     sz_string_view_t views[sz_strings_block_views_k];
     sz_size_t longest = 0;
-    if (!workspace || (sz_size_t)workspace % sizeof(sz_size_t)) return sz_unexpected_dimensions_k;
+    if (!workspace) return sz_unexpected_dimensions_k;
+    if ((sz_size_t)workspace % sz_default_alignment_k) return sz_misaligned_k;
     for (sz_size_t haystack_index = 0; haystack_index != haystacks->count; ++haystack_index) {
         if (haystack_index % sz_strings_block_views_k == 0) sz_strings_get_block_(haystacks, haystack_index, views);
         longest = sz_max_of_two(longest, views[haystack_index % sz_strings_block_views_k].length);
@@ -5836,7 +5883,7 @@ STRINGZILLA_API sz_status_t sz_regex_workspace_serial(sz_regex_engine_t const *e
     if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
     if (!engine->memory) return sz_missing_kernel_k;
     sz_size_t const bytes = sz_regex_workspace_bytes_(engine, haystacks_bytes);
-    workspace->fastest_bytes = bytes, workspace->smallest_bytes = bytes, workspace->bytes_per_slot = 0;
+    sz_workspace_fill_device_(workspace, bytes, bytes, 0);
     return sz_success_k;
 }
 

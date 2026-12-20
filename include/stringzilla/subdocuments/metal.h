@@ -8,13 +8,13 @@
  *  @sa include/stringzilla/subdocuments/metal.metal, the kernels this embeds
  *  @sa include/stringzilla/subdocuments/cuda.cuh, the CUDA sibling
  *
- *  The verbs keep the serial tier's shape, with an @c id<MTLCommandQueue> as the stream. Every
- *  block the kernels read must come from @c sz_allocator_init_unified_metal on that stream's
- *  device, the caller's workspace and verdict words included, and documents must be tapes. Every
- *  verb encodes its whole call into one command buffer and commits it without waiting, as the CUDA
- *  tier enqueues its launches: kernels clear the header, route the batch, walk, walk the listed
- *  documents again, walk the large ones over chunks, scan the counts and store, and write the
- *  first malformed document and the overflow into the caller's words.
+ *  The verbs keep the serial tier's shape, with a record of @c sz_stream_init_metal or
+ *  @c sz_stream_adopt_metal as the stream. Every block the kernels read must come from a Metal
+ *  allocator of this library on that stream's device, the caller's workspace and verdict words
+ *  included, and documents must be tapes.
+ *  Nonempty calls wait once before checking tape extents. Kernels clear the header, route the
+ *  batch, walk, walk the listed documents again, walk the large ones over chunks, scan the counts
+ *  and store, and write the first malformed document and the overflow into the caller's words.
  */
 #ifndef STRINGZILLA_SUBDOCUMENTS_METAL_H_
 #define STRINGZILLA_SUBDOCUMENTS_METAL_H_
@@ -50,9 +50,6 @@ enum { sz_subdocuments_threads_per_group_metal_k = 256 };
 
 /** Threads of a SIMD group, 32 on every Apple GPU, which walk one JSON document together. */
 enum { sz_subdocuments_group_lanes_metal_k = 32 };
-
-/** Threads a walk runs at most, as Metal reports no resident thread count to size a grid by. */
-enum { sz_subdocuments_threads_metal_k = 32768 };
 
 /** Frames a thread's stack holds in the first walk, past which a document waits for the second. */
 enum { sz_subdocuments_frames_metal_k = 16 };
@@ -208,7 +205,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_open_metal_(
     sz_match_t *matches, sz_size_t matches_capacity, sz_size_t *matches_offsets, sz_size_t *malformed_index,
     sz_size_t *overflow, void *workspace, sz_size_t workspace_bytes, sz_metal_call_t *call, sz_metal_bound_t *buffers,
     sz_stream_t stream) {
-    sz_status_t status = sz_device_enter_metal_(stream, call);
+    sz_status_t status = sz_device_enter_tape_metal_(stream, documents->count, call);
     for (sz_size_t index = 0; index != sz_subdocuments_buffers_metal_k; ++index)
         buffers[index].buffer = STRINGZILLA_NULL, buffers[index].offset = 0;
     if (status != sz_success_k) return status;
@@ -220,31 +217,44 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_open_metal_(
         !sz_metal_resolve_call_(call, overflow, sizeof(sz_size_t), buffers + sz_subdocuments_overflow_buffer_metal_k) ||
         (outputs &&
          !sz_metal_resolve_call_(call, outputs, outputs_bytes, buffers + sz_subdocuments_counts_buffer_metal_k)) ||
-        (matches_offsets && !sz_metal_resolve_call_(call, matches_offsets, (documents->count + 1) * sizeof(sz_size_t),
-                                                    buffers + sz_subdocuments_matches_offsets_buffer_metal_k)) ||
-        (matches_capacity && !sz_metal_resolve_call_(call, matches, matches_capacity * sizeof(sz_match_t),
-                                                     buffers + sz_subdocuments_matches_buffer_metal_k)) ||
+        (matches_offsets &&
+         !sz_metal_resolve_call_(call, matches_offsets,
+                                 sz_size_saturating_mul(sz_size_saturating_add(documents->count, 1), sizeof(sz_size_t)),
+                                 buffers + sz_subdocuments_matches_offsets_buffer_metal_k)) ||
+        (matches_capacity &&
+         !sz_metal_resolve_call_(call, matches, sz_size_saturating_mul(matches_capacity, sizeof(sz_match_t)),
+                                 buffers + sz_subdocuments_matches_buffer_metal_k)) ||
         (engine->patterns_count && !sz_metal_resolve_call_(call, engine->regex.memory, engine->regex.memory_bytes,
                                                            buffers + sz_subdocuments_regex_buffer_metal_k)))
         return sz_device_memory_mismatch_k;
+    if ((sz_size_t)workspace % sz_default_alignment_k) return sz_misaligned_k;
     // A batch of none reads no tape, which may be the empty view's null offsets.
     if (documents->count)
-        status = sz_metal_tape_bind_call_(call, documents, buffers + sz_subdocuments_documents_buffer_metal_k,
-                                          buffers + sz_subdocuments_documents_offsets_buffer_metal_k);
+        status = sz_metal_tape_call_(call, documents, buffers + sz_subdocuments_documents_buffer_metal_k,
+                                     buffers + sz_subdocuments_documents_offsets_buffer_metal_k);
     for (sz_size_t index = sz_subdocuments_documents_buffer_metal_k; index != sz_subdocuments_buffers_metal_k; ++index)
         if (!buffers[index].buffer) buffers[index] = buffers[sz_subdocuments_scratch_buffer_metal_k];
     return status;
 }
 
 #if STRINGZILLA_FAMILY_SUBDOCUMENTS
-/** Encodes kernel @p name over @p groups threadgroups with @p arguments into @p call. */
+
+/** Encodes @p pipeline over @p groups threadgroups with @p arguments into @p call. */
+STRINGZILLA_INLINE sz_status_t sz_subdocuments_dispatch_pipeline_metal_(
+    sz_metal_call_t *call, sz_metal_bound_t const *buffers, void *pipeline,
+    sz_subdocuments_arguments_metal_t const *arguments, sz_size_t groups) {
+    sz_metal_size_t const grid = {groups, 1, 1}, threads = {sz_subdocuments_threads_per_group_metal_k, 1, 1};
+    return sz_metal_encode_pipeline_(call, pipeline, buffers, sz_subdocuments_buffers_metal_k, arguments,
+                                     sizeof(*arguments), grid, threads);
+}
+
+/** Encodes kernel @p name as @ref sz_subdocuments_dispatch_pipeline_metal_ does. */
 STRINGZILLA_INLINE sz_status_t sz_subdocuments_dispatch_metal_(sz_metal_call_t *call, sz_metal_bound_t const *buffers,
                                                                char const *name,
                                                                sz_subdocuments_arguments_metal_t const *arguments,
                                                                sz_size_t groups) {
-    sz_metal_size_t const grid = {groups, 1, 1}, threads = {sz_subdocuments_threads_per_group_metal_k, 1, 1};
-    return sz_metal_encode_(call, sz_subdocuments_source_metal_, name, buffers, sz_subdocuments_buffers_metal_k,
-                            arguments, sizeof(*arguments), grid, threads);
+    void *const pipeline = sz_metal_pipeline_(call->record, sz_subdocuments_source_metal_, name);
+    return sz_subdocuments_dispatch_pipeline_metal_(call, buffers, pipeline, arguments, groups);
 }
 #endif // STRINGZILLA_FAMILY_SUBDOCUMENTS
 
@@ -256,6 +266,27 @@ STRINGZILLA_INLINE sz_bool_t sz_subdocuments_grouped_metal_(sz_subdocuments_engi
     for (sz_size_t word = 0; word != engine->words_count; ++word) relative |= engine->relative_steps[word];
     return (sz_bool_t)(engine->format == sz_subdocuments_json_k && !engine->filters_count && !relative);
 }
+
+#if STRINGZILLA_FAMILY_SUBDOCUMENTS
+
+/** Threads the device of @p call keeps resident on the first walk of @p engine, which every call's
+ *  walkers and grids scale with, as @c sz_subdocuments_resident_threads_cuda_ counts them. */
+STRINGZILLA_INLINE sz_size_t sz_subdocuments_resident_threads_metal_(sz_subdocuments_engine_t const *engine,
+                                                                     sz_metal_call_t const *call) {
+    char const *const walk = sz_subdocuments_grouped_metal_(engine) ? sz_subdocuments_entry_points_metal_.group_walk
+                                                                    : sz_subdocuments_entry_points_metal_.walk;
+    void *const pipeline = sz_metal_pipeline_(call->record, sz_subdocuments_source_metal_, walk);
+    return sz_resident_groups_metal_(call, pipeline, sz_subdocuments_threads_per_group_metal_k) *
+           sz_subdocuments_threads_per_group_metal_k;
+}
+
+/** Walkers among the @p resident_threads of the first walk of @p engine: a SIMD group each where it
+ *  walks grouped, a thread each otherwise, as @c sz_subdocuments_walkers_cuda_ counts them. */
+STRINGZILLA_INLINE sz_size_t sz_subdocuments_walkers_metal_(sz_subdocuments_engine_t const *engine,
+                                                            sz_size_t resident_threads) {
+    return resident_threads / (sz_subdocuments_grouped_metal_(engine) ? sz_subdocuments_group_lanes_metal_k : 1);
+}
+#endif // STRINGZILLA_FAMILY_SUBDOCUMENTS
 
 /** Takes @p bytes past @p offset, each array 64-byte aligned, and returns where they start. */
 STRINGZILLA_INLINE sz_size_t sz_subdocuments_take_metal_(sz_size_t *offset, sz_size_t bytes) {
@@ -330,18 +361,21 @@ STRINGZILLA_INLINE sz_size_t sz_subdocuments_frame_words_metal_(sz_subdocuments_
 }
 
 /** Where a call's workspace keeps each part, as @c sz_subdocuments_plan_simt_ plans the CUDA
- *  tier's: the header, the counts, the deep and the large lists, the key buffers and the tiles of
- *  the counts' scan of @c threads first-walk walkers, the stacks both walks share, and the
- *  cooperative walk's arrays for @c chunks chunks from @c region on. */
+ *  tier's: the header, the counts, the deep and the large lists, the key buffers and the
+ *  tiles of the counts' scan of @c threads first-walk walkers, the stacks both walks share,
+ *  and the cooperative walk's arrays for @c chunks chunks and @c large_threads threads from
+ *  @c region on. */
 typedef struct sz_subdocuments_plan_metal_t {
-    sz_size_t threads, counted, deep, large, keys, tiles, stacks, stacks_bytes, region, chunks, bytes;
+    sz_size_t threads, counted, deep, large, keys, tiles, stacks, stacks_bytes, region, chunks, large_threads, bytes;
 } sz_subdocuments_plan_metal_t;
 
-/** Plans a call over up to @p count documents of @p documents_bytes bytes together, with the
+/** Plans a call over up to @p count documents of @p documents_bytes bytes together, walked by up
+ *  to @p walkers walkers at once and the cooperative walk by @p resident_threads threads, with the
  *  bounds @c sz_subdocuments_plan_simt_ takes. */
 STRINGZILLA_INLINE sz_subdocuments_plan_metal_t sz_subdocuments_plan_metal_(sz_subdocuments_engine_t const *engine,
-                                                                            sz_size_t count,
-                                                                            sz_size_t documents_bytes) {
+                                                                            sz_size_t count, sz_size_t documents_bytes,
+                                                                            sz_size_t walkers,
+                                                                            sz_size_t resident_threads) {
     sz_size_t const frame_bytes = sz_subdocuments_frame_words_metal_(engine) * sizeof(sz_u64_t);
     sz_size_t const key_bytes = sz_subdocuments_key_bytes_(engine);
     sz_bool_t const cooperative = (sz_bool_t)(engine->format == sz_subdocuments_json_k && !engine->filters_count);
@@ -350,7 +384,7 @@ STRINGZILLA_INLINE sz_subdocuments_plan_metal_t sz_subdocuments_plan_metal_(sz_s
                                       : documents_bytes;
     sz_subdocuments_plan_metal_t plan;
     sz_subdocuments_large_metal_t large;
-    plan.threads = sz_min_of_two(count, (sz_size_t)sz_subdocuments_threads_metal_k);
+    plan.threads = sz_min_of_two(count, walkers);
     plan.counted = sz_subdocuments_header_words_metal_k * sizeof(sz_u32_t);
     plan.deep = plan.counted + (count + 1) * sizeof(sz_u64_t);
     plan.large = plan.deep + sz_size_divide_round_up(count, 2) * sizeof(sz_u64_t);
@@ -368,32 +402,38 @@ STRINGZILLA_INLINE sz_subdocuments_plan_metal_t sz_subdocuments_plan_metal_(sz_s
                                           documents_bytes / listed_floor,
                                       (sz_size_t)sz_subdocuments_large_chunks_metal_k)
                       : 0;
+    plan.large_threads = sz_min_of_two(resident_threads,
+                                       sz_size_divide_round_up(plan.chunks * sz_subdocuments_chunk_bytes_metal_k / 2,
+                                                               sz_subdocuments_threads_per_group_metal_k) *
+                                           sz_subdocuments_threads_per_group_metal_k);
     plan.bytes = plan.region;
     if (plan.chunks)
-        plan.bytes += sz_subdocuments_large_layout_metal_(
-            engine, 0, count, plan.chunks, sz_subdocuments_threads_metal_k, key_bytes,
-            plan.chunks * sz_subdocuments_chunk_bytes_metal_k, plan.chunks * sz_subdocuments_chunk_bytes_metal_k / 2,
-            &large);
+        plan.bytes += sz_subdocuments_large_layout_metal_(engine, 0, count, plan.chunks, plan.large_threads, key_bytes,
+                                                          plan.chunks * sz_subdocuments_chunk_bytes_metal_k,
+                                                          plan.chunks * sz_subdocuments_chunk_bytes_metal_k / 2,
+                                                          &large);
     return plan;
 }
 
 /** The plan of the most bytes of documents @p workspace_bytes holds for @p count documents, as
  *  @c sz_subdocuments_plan_fit_simt_ finds it. */
 STRINGZILLA_INLINE sz_status_t sz_subdocuments_plan_fit_metal_(sz_subdocuments_engine_t const *engine, sz_size_t count,
-                                                               sz_size_t workspace_bytes,
+                                                               sz_size_t workspace_bytes, sz_size_t walkers,
+                                                               sz_size_t resident_threads,
                                                                sz_subdocuments_plan_metal_t *plan) {
     sz_bool_t const cooperative = (sz_bool_t)(engine->format == sz_subdocuments_json_k && !engine->filters_count);
     sz_size_t const frame_bytes = sz_subdocuments_frame_words_metal_(engine) * sizeof(sz_u64_t);
     // A plan without chunks takes a frame per byte, and one with them caps every part that grows.
     sz_size_t low = 0, high = cooperative ? workspace_bytes : workspace_bytes / frame_bytes;
-    *plan = sz_subdocuments_plan_metal_(engine, count, 0);
+    *plan = sz_subdocuments_plan_metal_(engine, count, 0, walkers, resident_threads);
     if (plan->bytes > workspace_bytes) return sz_unexpected_dimensions_k;
     while (low != high) {
         sz_size_t const middle = high - (high - low) / 2;
-        if (sz_subdocuments_plan_metal_(engine, count, middle).bytes <= workspace_bytes) low = middle;
+        if (sz_subdocuments_plan_metal_(engine, count, middle, walkers, resident_threads).bytes <= workspace_bytes)
+            low = middle;
         else high = middle - 1;
     }
-    *plan = sz_subdocuments_plan_metal_(engine, count, low);
+    *plan = sz_subdocuments_plan_metal_(engine, count, low, walkers, resident_threads);
     return sz_success_k;
 }
 
@@ -428,7 +468,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_large_metal_(sz_subdocuments_engi
                                                             sz_metal_call_t *call, sz_metal_bound_t const *buffers,
                                                             sz_subdocuments_plan_metal_t const *plan, sz_size_t count,
                                                             sz_subdocuments_arguments_metal_t *arguments) {
-    sz_size_t const threads = sz_subdocuments_threads_metal_k;
+    sz_size_t const threads = plan->large_threads;
     sz_size_t const groups = threads / sz_subdocuments_threads_per_group_metal_k;
     sz_size_t const iterations = sz_subdocuments_longest_path_(engine), chunks = plan->chunks;
     sz_size_t const containers = chunks * sz_subdocuments_chunk_bytes_metal_k / 2;
@@ -556,9 +596,13 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_walks_metal_(
     sz_subdocuments_plan_metal_t plan;
     sz_metal_bound_t buffers[sz_subdocuments_buffers_metal_k];
     sz_metal_call_t call;
+    sz_metal_call_t const device = {sz_stream_record_metal_(stream), STRINGZILLA_NULL, STRINGZILLA_NULL};
     sz_status_t status;
     if (count >> 32) return sz_unexpected_dimensions_k;
-    status = sz_subdocuments_plan_fit_metal_(engine, count, workspace_bytes, &plan);
+    if (!device.record) return sz_missing_gpu_k;
+    sz_size_t const resident_threads = sz_subdocuments_resident_threads_metal_(engine, &device);
+    sz_size_t const walkers = sz_subdocuments_walkers_metal_(engine, resident_threads);
+    status = sz_subdocuments_plan_fit_metal_(engine, count, workspace_bytes, walkers, resident_threads, &plan);
     if (status != sz_success_k) return status;
 
     memset(arguments, 0, sizeof(arguments));
@@ -591,7 +635,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_walks_metal_(
     // Filters, XML and a workspace holding no chunks keep every document on one walker.
     arguments[0].large_bytes = plan.chunks ? (sz_u64_t)sz_subdocuments_large_bytes_metal_k
                                            : (sz_u64_t)STRINGZILLA_SIZE_MAX;
-    arguments[0].large_shares = sz_subdocuments_threads_metal_k / sz_subdocuments_large_walkers_metal_k;
+    arguments[0].large_shares = sz_max_of_two(walkers / sz_subdocuments_large_walkers_metal_k, (sz_size_t)1);
     arguments[0].stacks_bytes = plan.stacks_bytes, arguments[0].large_chunks = plan.chunks;
     arguments[0].documents_count = count, arguments[0].documents_layout = (sz_u64_t)documents->layout;
     arguments[0].counts_stride = counts_stride, arguments[0].matches_capacity = matches_capacity;
@@ -613,11 +657,14 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_walks_metal_(
     if (status == sz_success_k)
         status = sz_subdocuments_dispatch_metal_(&call, buffers, sz_subdocuments_entry_points_metal_.start, arguments,
                                                  1);
-    if (status == sz_success_k && count && arguments[0].large_bytes != (sz_u64_t)STRINGZILLA_SIZE_MAX)
-        status = sz_subdocuments_dispatch_metal_(
-            &call, buffers, sz_subdocuments_entry_points_metal_.route, arguments,
+    if (status == sz_success_k && count && arguments[0].large_bytes != (sz_u64_t)STRINGZILLA_SIZE_MAX) {
+        void *const route = sz_metal_pipeline_(call.record, sz_subdocuments_source_metal_,
+                                               sz_subdocuments_entry_points_metal_.route);
+        status = sz_subdocuments_dispatch_pipeline_metal_(
+            &call, buffers, route, arguments,
             sz_min_of_two(sz_size_divide_round_up(count, sz_subdocuments_threads_per_group_metal_k),
-                          (sz_size_t)sz_subdocuments_threads_metal_k / sz_subdocuments_threads_per_group_metal_k));
+                          sz_resident_groups_metal_(&call, route, sz_subdocuments_threads_per_group_metal_k)));
+    }
     if (status == sz_success_k && count)
         status = sz_subdocuments_walk_dispatch_metal_(engine, &call, buffers, arguments);
 
@@ -630,10 +677,14 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_walks_metal_(
     if (status == sz_success_k && count && plan.chunks)
         status = sz_subdocuments_large_metal_(engine, &call, buffers, &plan, count, arguments);
 
-    if (status == sz_success_k && count && contained)
-        status = sz_subdocuments_dispatch_metal_(
-            &call, buffers, sz_subdocuments_entry_points_metal_.contains, arguments,
-            sz_size_divide_round_up(count, sz_subdocuments_threads_per_group_metal_k));
+    if (status == sz_success_k && count && contained) {
+        void *const contains = sz_metal_pipeline_(call.record, sz_subdocuments_source_metal_,
+                                                  sz_subdocuments_entry_points_metal_.contains);
+        status = sz_subdocuments_dispatch_pipeline_metal_(
+            &call, buffers, contains, arguments,
+            sz_min_of_two(sz_size_divide_round_up(count, sz_subdocuments_threads_per_group_metal_k),
+                          sz_resident_groups_metal_(&call, contains, sz_subdocuments_threads_per_group_metal_k)));
+    }
     // Counts become each document's first match, the total after them, and every walk stores.
     if (status == sz_success_k && count && !contained && !counts) {
         status = sz_subdocuments_large_scan_metal_(&call, buffers, arguments, arguments[0].counted, count + 1, 0);
@@ -643,9 +694,9 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_walks_metal_(
             status = sz_subdocuments_walk_dispatch_metal_(engine, &call, buffers, arguments + 1);
         arguments[0].large.storing = 1;
         if (status == sz_success_k && plan.chunks)
-            status = sz_subdocuments_dispatch_metal_(
-                &call, buffers, sz_subdocuments_entry_points_metal_.large_walk, arguments,
-                (sz_size_t)sz_subdocuments_threads_metal_k / sz_subdocuments_threads_per_group_metal_k);
+            status = sz_subdocuments_dispatch_metal_(&call, buffers, sz_subdocuments_entry_points_metal_.large_walk,
+                                                     arguments,
+                                                     plan.large_threads / sz_subdocuments_threads_per_group_metal_k);
     }
     if (status == sz_success_k)
         status = sz_subdocuments_dispatch_metal_(&call, buffers, sz_subdocuments_entry_points_metal_.publish, arguments,
@@ -656,7 +707,8 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_walks_metal_(
 STRINGZILLA_API sz_status_t sz_subdocuments_engine_init_metal(
     sz_subdocuments_engine_t *engine, sz_strings_view_t const *paths, sz_subdocuments_format_t format,
     sz_subdocuments_options_t options, sz_size_t *malformed_index, sz_allocator_t *allocator, sz_stream_t stream) {
-    sz_metal_context_t *const context = sz_metal_context_(stream);
+    sz_stream_metal_t_ *const context = sz_stream_record_metal_(stream);
+    sz_subdocuments_engine_t built;
     sz_allocator_t unified;
     sz_metal_bound_t bound;
     sz_status_t status;
@@ -665,45 +717,54 @@ STRINGZILLA_API sz_status_t sz_subdocuments_engine_init_metal(
     if (status != sz_success_k) return status;
     if (allocator) unified = *allocator;
     else sz_allocator_init_unified_metal_(&unified);
-    status = sz_subdocuments_engine_compile_(engine, paths, format, options, malformed_index, sz_cap_metal_k, &unified,
+    memset(&built, 0, sizeof(built));
+    status = sz_subdocuments_engine_compile_(&built, paths, format, options, malformed_index, sz_cap_metal_k, &unified,
                                              stream);
     if (status != sz_success_k) return status;
     // `match()` and `search()` walk the forward DFA, which a pattern set past
     // its state budget lacks.
-    if (engine->patterns_count && !engine->regex.forward_rows) status = sz_device_code_mismatch_k;
-    else if (!sz_metal_resolve_(context, engine->memory, engine->memory_bytes, &bound))
+    if (built.patterns_count && !built.regex.forward_rows) status = sz_device_code_mismatch_k;
+    else if (!sz_metal_resolve_(context, built.memory, built.memory_bytes, &bound))
         status = sz_device_memory_mismatch_k;
     // Building the first walk's pipeline here keeps the compile out of the calls.
     else if (!sz_metal_pipeline_(context, sz_subdocuments_source_metal_,
-                                 sz_subdocuments_grouped_metal_(engine) ? sz_subdocuments_entry_points_metal_.group_walk
+                                 sz_subdocuments_grouped_metal_(&built) ? sz_subdocuments_entry_points_metal_.group_walk
                                                                         : sz_subdocuments_entry_points_metal_.walk))
         status = sz_device_code_mismatch_k;
-    if (status != sz_success_k) sz_subdocuments_engine_free_(engine, stream);
+    if (status == sz_success_k) *engine = built;
+    else sz_subdocuments_engine_free_(&built, stream);
     return status;
 }
 
 STRINGZILLA_API sz_status_t sz_subdocuments_workspace_metal(sz_subdocuments_engine_t const *engine,
                                                             sz_size_t documents_count, sz_size_t documents_bytes,
                                                             sz_workspace_t *workspace, sz_stream_t stream) {
-    sz_unused_(stream);
     if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
+    sz_metal_call_t const call = {sz_stream_record_metal_(stream), STRINGZILLA_NULL, STRINGZILLA_NULL};
+    sz_metal_bound_t bound;
+    if (!call.record) return sz_missing_gpu_k;
     if (!engine->steps_count) return sz_missing_kernel_k;
-    workspace->fastest_bytes = sz_subdocuments_plan_metal_(engine, documents_count, documents_bytes).bytes;
-    workspace->smallest_bytes = sz_subdocuments_plan_metal_(engine, documents_count, 0).bytes;
-    workspace->bytes_per_slot = 0;
+    if (!sz_metal_resolve_(call.record, engine->memory, engine->memory_bytes, &bound))
+        return sz_device_memory_mismatch_k;
+    sz_size_t const resident_threads = sz_subdocuments_resident_threads_metal_(engine, &call);
+    sz_size_t const walkers = sz_subdocuments_walkers_metal_(engine, resident_threads);
+    sz_subdocuments_plan_metal_t const largest = sz_subdocuments_plan_metal_(engine, documents_count, documents_bytes,
+                                                                             walkers, resident_threads);
+    sz_subdocuments_plan_metal_t const smallest = sz_subdocuments_plan_metal_(engine, documents_count, 0, walkers,
+                                                                              resident_threads);
+    sz_workspace_fill_device_(workspace, largest.bytes, smallest.bytes, 0);
     return sz_success_k;
 }
 
-/** Refuses an empty engine, null verdict words and a null or misaligned workspace before any
- *  dispatch; the plan refuses a short one, and the call's binding one the device cannot reach. */
+/** Refuses an empty engine, null verdict words and a null workspace before any dispatch; the plan
+ *  refuses a short one, and the call's binding one the device cannot reach or off the alignment. */
 STRINGZILLA_INLINE sz_status_t sz_subdocuments_check_metal_(sz_subdocuments_engine_t const *engine,
                                                             sz_strings_view_t const *documents,
                                                             sz_size_t *malformed_index, sz_size_t *overflow,
                                                             void *workspace) {
     if (engine->capability != sz_cap_metal_k) return sz_device_code_mismatch_k;
     if (!engine->steps_count) return sz_missing_kernel_k;
-    if (!malformed_index || !overflow || !workspace || (sz_size_t)workspace % sizeof(sz_size_t))
-        return sz_unexpected_dimensions_k;
+    if (!malformed_index || !overflow || !workspace) return sz_unexpected_dimensions_k;
     if (documents->count && documents->layout == sz_strings_accessor_k) return sz_device_memory_mismatch_k;
     return sz_success_k;
 }
@@ -728,6 +789,11 @@ STRINGZILLA_API sz_status_t sz_subdocuments_counts_metal(sz_subdocuments_engine_
     sz_size_t counts_stride_entries;
     sz_status_t status = sz_stride_entries_(counts_stride, sizeof(sz_size_t), 1, &counts_stride_entries);
     if (status != sz_success_k) return status;
+    sz_size_t const counts_entries = documents->count
+                                         ? sz_size_saturating_add(
+                                               sz_size_saturating_mul(documents->count - 1, counts_stride_entries), 1)
+                                         : 0;
+    if (counts_entries > STRINGZILLA_SIZE_MAX / sizeof(sz_size_t)) return sz_unexpected_dimensions_k;
     status = sz_subdocuments_check_metal_(engine, documents, malformed_index, overflow, workspace);
     if (status != sz_success_k) return status;
     return sz_subdocuments_walks_metal_(

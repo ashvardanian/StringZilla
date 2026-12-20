@@ -178,8 +178,8 @@ static int RegexRound_open_(RegexRound *round, RegexEngine *self, PyObject *work
         sz_py_raise_status(status, "workspace");
         return -1;
     }
-    if (!sz_py_workspace_open(&round->scratch, workspace_object, sz_py_workspace_span(round->needed.smallest_bytes),
-                              capability))
+    if (!sz_py_workspace_open(&round->scratch, workspace_object,
+                              sz_py_workspace_span(round->needed.device.smallest_bytes), capability))
         return -1;
     if (has_overflow && sz_py_export_contiguous_buffer(overflow_object, "overflow", PyBUF_CONTIG,
                                                        (Py_ssize_t)sizeof(sz_size_t), 1, &round->overflow_view) != 0)
@@ -194,7 +194,7 @@ static int RegexRound_open_(RegexRound *round, RegexEngine *self, PyObject *work
 
 /** Takes the call's workspace from the helper. Called without the GIL. */
 static sz_status_t RegexRound_begin_(RegexRound *round, sz_capability_t capability, sz_stream_t stream) {
-    return sz_py_workspace_begin(&round->scratch, round->needed.fastest_bytes, capability, stream);
+    return sz_py_workspace_begin(&round->scratch, round->needed.device.fastest_bytes, capability, stream);
 }
 
 /** Returns what the call took to the helper. Called without the GIL. */
@@ -229,7 +229,7 @@ static char const doc_RegexEngine_workspace[] =                                 
     "\n"                                                                                        //
     "Example:\n"                                                                                //
     "  >>> engine = sz.RegexEngine(sz.Strings(['[0-9]+']))\n"                                   //
-    "  >>> engine.workspace(2, 9).fastest_bytes > 0\n"                                          //
+    "  >>> engine.workspace(2, 9).device.fastest_bytes > 0\n"                                   //
     "  True";
 
 static PyObject *RegexEngine_workspace(RegexEngine *self, PyObject *const *args, Py_ssize_t positional_args_count,
@@ -267,26 +267,26 @@ static PyObject *RegexEngine_workspace(RegexEngine *self, PyObject *const *args,
     return sz_py_workspace_from_record(&needed);
 }
 
-static char const doc_RegexEngine_contains[] =                                                       //
-    "contains(haystacks, out, *, stream=None, workspace=None,\n"                                     //
-    "    overflow=None) -> None\n"                                                                   //
-    "\n"                                                                                             //
-    "Mark which haystacks hold a match, one bit per haystack, eight to a byte, the lowest first.\n"  //
-    "\n"                                                                                             //
-    "Args:\n"                                                                                        //
-    "  haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.\n"                        //
-    "  out (buffer): Writable 1-D buffer of (len(haystacks) + 7) // 8 bytes.\n"                      //
-    "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"            //
-    "  workspace (buffer, optional): At least `workspace().smallest_bytes` for these haystacks,\n"   //
-    "    which the engine's device reaches; required on a GPU, allocated per call on a CPU.\n"       //
-    "  overflow (buffer, optional): One pointer-width word the call writes in stream order,\n"       //
-    "    nonzero when it left slots or starts past the workspace or `matches_budget`; without it,\n" //
-    "    that raises RuntimeError, and a GPU call needs it.\n"                                       //
-    "Example:\n"                                                                                     //
-    "  >>> engine = sz.RegexEngine(sz.Strings(['[0-9]+']))\n"                                        //
-    "  >>> out = bytearray(1)\n"                                                                     //
-    "  >>> engine.contains(sz.Strings(['abc', 'a1', '7']), out)\n"                                   //
-    "  >>> out[0]\n"                                                                                 //
+static char const doc_RegexEngine_contains[] =                                                            //
+    "contains(haystacks, out, *, stream=None, workspace=None,\n"                                          //
+    "    overflow=None) -> None\n"                                                                        //
+    "\n"                                                                                                  //
+    "Mark which haystacks hold a match, one bit per haystack, eight to a byte, the lowest first.\n"       //
+    "\n"                                                                                                  //
+    "Args:\n"                                                                                             //
+    "  haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.\n"                             //
+    "  out (buffer): Writable 1-D buffer of (len(haystacks) + 7) // 8 bytes.\n"                           //
+    "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"                 //
+    "  workspace (buffer, optional): At least `workspace().device.smallest_bytes` for these haystacks,\n" //
+    "    which the engine's device reaches; required on a GPU, allocated per call on a CPU.\n"            //
+    "  overflow (buffer, optional): One pointer-width word the call writes in stream order,\n"            //
+    "    nonzero when it left slots or starts past the workspace or `matches_budget`; without it,\n"      //
+    "    that raises RuntimeError, and a GPU call needs it.\n"                                            //
+    "Example:\n"                                                                                          //
+    "  >>> engine = sz.RegexEngine(sz.Strings(['[0-9]+']))\n"                                             //
+    "  >>> out = bytearray(1)\n"                                                                          //
+    "  >>> engine.contains(sz.Strings(['abc', 'a1', '7']), out)\n"                                        //
+    "  >>> out[0]\n"                                                                                      //
     "  6";
 
 static PyObject *RegexEngine_contains(RegexEngine *self, PyObject *const *args, Py_ssize_t positional_args_count,
@@ -352,26 +352,26 @@ static PyObject *RegexEngine_contains(RegexEngine *self, PyObject *const *args, 
     Py_RETURN_NONE;
 }
 
-static char const doc_RegexEngine_counts[] =                                                         //
-    "counts(haystacks, out, *, stream=None, workspace=None,\n"                                       //
-    "    overflow=None) -> None\n"                                                                   //
-    "\n"                                                                                             //
-    "Count the leftmost-first matches of the vocabulary in every haystack, into `out`.\n"            //
-    "\n"                                                                                             //
-    "Args:\n"                                                                                        //
-    "  haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.\n"                        //
-    "  out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per haystack.\n"    //
-    "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"            //
-    "  workspace (buffer, optional): At least `workspace().smallest_bytes` for these haystacks,\n"   //
-    "    which the engine's device reaches; required on a GPU, allocated per call on a CPU.\n"       //
-    "  overflow (buffer, optional): One pointer-width word the call writes in stream order,\n"       //
-    "    nonzero when it left slots or starts past the workspace or `matches_budget`; without it,\n" //
-    "    that raises RuntimeError, and a GPU call needs it.\n"                                       //
-    "Example:\n"                                                                                     //
-    "  >>> engine = sz.RegexEngine(sz.Strings(['[0-9]+', '[a-z]+']))\n"                              //
-    "  >>> out = memoryview(bytearray(8)).cast('Q')\n"                                               //
-    "  >>> engine.counts(sz.Strings(['abc 123 de']), out)\n"                                         //
-    "  >>> out[0]\n"                                                                                 //
+static char const doc_RegexEngine_counts[] =                                                              //
+    "counts(haystacks, out, *, stream=None, workspace=None,\n"                                            //
+    "    overflow=None) -> None\n"                                                                        //
+    "\n"                                                                                                  //
+    "Count the leftmost-first matches of the vocabulary in every haystack, into `out`.\n"                 //
+    "\n"                                                                                                  //
+    "Args:\n"                                                                                             //
+    "  haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.\n"                             //
+    "  out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per haystack.\n"         //
+    "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"                 //
+    "  workspace (buffer, optional): At least `workspace().device.smallest_bytes` for these haystacks,\n" //
+    "    which the engine's device reaches; required on a GPU, allocated per call on a CPU.\n"            //
+    "  overflow (buffer, optional): One pointer-width word the call writes in stream order,\n"            //
+    "    nonzero when it left slots or starts past the workspace or `matches_budget`; without it,\n"      //
+    "    that raises RuntimeError, and a GPU call needs it.\n"                                            //
+    "Example:\n"                                                                                          //
+    "  >>> engine = sz.RegexEngine(sz.Strings(['[0-9]+', '[a-z]+']))\n"                                   //
+    "  >>> out = memoryview(bytearray(8)).cast('Q')\n"                                                    //
+    "  >>> engine.counts(sz.Strings(['abc 123 de']), out)\n"                                              //
+    "  >>> out[0]\n"                                                                                      //
     "  3";
 
 static PyObject *RegexEngine_counts(RegexEngine *self, PyObject *const *args, Py_ssize_t positional_args_count,
@@ -439,33 +439,33 @@ static PyObject *RegexEngine_counts(RegexEngine *self, PyObject *const *args, Py
     Py_RETURN_NONE;
 }
 
-static char const doc_RegexEngine_find[] =                                                               //
-    "find(haystacks, matches, offsets, *, stream=None, workspace=None,\n"                                //
-    "    overflow=None) -> None\n"                                                                       //
-    "\n"                                                                                                 //
-    "Locate every leftmost-first match, writing one row per match and one boundary per haystack.\n"      //
-    "\n"                                                                                                 //
-    "A capacity too small is not an error: `offsets` is filled either way, which sizes the next call.\n" //
-    "\n"                                                                                                 //
-    "Args:\n"                                                                                            //
-    "  haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.\n"                            //
-    "  matches (buffer or None): Writable, fully contiguous 2-D buffer of pointer-width unsigned\n"      //
-    "    integers, shaped `(capacity, 4)` - haystack index, pattern index, byte offset, byte length.\n"  //
-    "    None makes the call a pure size query.\n"                                                       //
-    "  offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding\n"   //
-    "    len(haystacks) + 1 boundaries into `matches`, the last being the total.\n"                      //
-    "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"                //
-    "  workspace (buffer, optional): At least `workspace().smallest_bytes` for these haystacks,\n"       //
-    "    which the engine's device reaches; required on a GPU, allocated per call on a CPU.\n"           //
-    "  overflow (buffer, optional): One pointer-width word the call writes in stream order,\n"           //
-    "    nonzero when it left slots or starts past the workspace or `matches_budget`; without it,\n"     //
-    "    that raises RuntimeError, and a GPU call needs it.\n"                                           //
-    "Example:\n"                                                                                         //
-    "  >>> engine = sz.RegexEngine(sz.Strings(['[0-9]+']))\n"                                            //
-    "  >>> matches = memoryview(bytearray(2 * 4 * 8)).cast('Q', (2, 4))\n"                               //
-    "  >>> offsets = memoryview(bytearray(2 * 8)).cast('Q')\n"                                           //
-    "  >>> engine.find(sz.Strings(['a 12 b 345']), matches, offsets)\n"                                  //
-    "  >>> matches[1, 2], matches[1, 3]\n"                                                               //
+static char const doc_RegexEngine_find[] =                                                                //
+    "find(haystacks, matches, offsets, *, stream=None, workspace=None,\n"                                 //
+    "    overflow=None) -> None\n"                                                                        //
+    "\n"                                                                                                  //
+    "Locate every leftmost-first match, writing one row per match and one boundary per haystack.\n"       //
+    "\n"                                                                                                  //
+    "A capacity too small is not an error: `offsets` is filled either way, which sizes the next call.\n"  //
+    "\n"                                                                                                  //
+    "Args:\n"                                                                                             //
+    "  haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.\n"                             //
+    "  matches (buffer or None): Writable, fully contiguous 2-D buffer of pointer-width unsigned\n"       //
+    "    integers, shaped `(capacity, 4)` - haystack index, pattern index, byte offset, byte length.\n"   //
+    "    None makes the call a pure size query.\n"                                                        //
+    "  offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding\n"    //
+    "    len(haystacks) + 1 boundaries into `matches`, the last being the total.\n"                       //
+    "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"                 //
+    "  workspace (buffer, optional): At least `workspace().device.smallest_bytes` for these haystacks,\n" //
+    "    which the engine's device reaches; required on a GPU, allocated per call on a CPU.\n"            //
+    "  overflow (buffer, optional): One pointer-width word the call writes in stream order,\n"            //
+    "    nonzero when it left slots or starts past the workspace or `matches_budget`; without it,\n"      //
+    "    that raises RuntimeError, and a GPU call needs it.\n"                                            //
+    "Example:\n"                                                                                          //
+    "  >>> engine = sz.RegexEngine(sz.Strings(['[0-9]+']))\n"                                             //
+    "  >>> matches = memoryview(bytearray(2 * 4 * 8)).cast('Q', (2, 4))\n"                                //
+    "  >>> offsets = memoryview(bytearray(2 * 8)).cast('Q')\n"                                            //
+    "  >>> engine.find(sz.Strings(['a 12 b 345']), matches, offsets)\n"                                   //
+    "  >>> matches[1, 2], matches[1, 3]\n"                                                                //
     "  (7, 3)";
 
 static PyObject *RegexEngine_find(RegexEngine *self, PyObject *const *args, Py_ssize_t positional_args_count,
@@ -573,33 +573,33 @@ static PyObject *RegexEngine_find(RegexEngine *self, PyObject *const *args, Py_s
     Py_RETURN_NONE;
 }
 
-static char const doc_RegexEngine_replace[] =                                                          //
-    "replace(haystacks, replacements, target, offsets, *, stream=None, workspace=None,\n"              //
-    "    overflow=None) -> None\n"                                                                     //
-    "\n"                                                                                               //
-    "Rewrite every haystack into one target buffer, one replacement per pattern.\n"                    //
-    "\n"                                                                                               //
-    "A replacement names groups as `$1`, `${1}` or `${name}`, `$0` being the whole match and `$$`\n"   //
-    "one dollar. A target too small is not an error: `offsets` is filled either way.\n"                //
-    "\n"                                                                                               //
-    "Args:\n"                                                                                          //
-    "  haystacks (Strings): Texts to rewrite.\n"                                                       //
-    "  replacements (Strings): One replacement per pattern; an empty one deletes the match.\n"         //
-    "  target (buffer or None): Writable, contiguous byte buffer; None makes the call a size query.\n" //
-    "  offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding\n" //
-    "    len(haystacks) + 1 rewritten boundaries, the last being the total.\n"                         //
-    "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"              //
-    "  workspace (buffer, optional): At least `workspace().smallest_bytes` for these haystacks,\n"     //
-    "    which the engine's device reaches; required on a GPU, allocated per call on a CPU.\n"         //
-    "  overflow (buffer, optional): One pointer-width word the call writes in stream order,\n"         //
-    "    nonzero when it left slots or starts past the workspace or `matches_budget`; without it,\n"   //
-    "    that raises RuntimeError, and a GPU call needs it.\n"                                         //
-    "Example:\n"                                                                                       //
-    "  >>> engine = sz.RegexEngine(sz.Strings(['(\\\\w+)@(\\\\w+)']))\n"                               //
-    "  >>> target = memoryview(bytearray(16))\n"                                                       //
-    "  >>> offsets = memoryview(bytearray(2 * 8)).cast('Q')\n"                                         //
-    "  >>> engine.replace(sz.Strings(['bob@host']), sz.Strings(['$2/$1']), target, offsets)\n"         //
-    "  >>> bytes(target[offsets[0]:offsets[1]])\n"                                                     //
+static char const doc_RegexEngine_replace[] =                                                             //
+    "replace(haystacks, replacements, target, offsets, *, stream=None, workspace=None,\n"                 //
+    "    overflow=None) -> None\n"                                                                        //
+    "\n"                                                                                                  //
+    "Rewrite every haystack into one target buffer, one replacement per pattern.\n"                       //
+    "\n"                                                                                                  //
+    "A replacement names groups as `$1`, `${1}` or `${name}`, `$0` being the whole match and `$$`\n"      //
+    "one dollar. A target too small is not an error: `offsets` is filled either way.\n"                   //
+    "\n"                                                                                                  //
+    "Args:\n"                                                                                             //
+    "  haystacks (Strings): Texts to rewrite.\n"                                                          //
+    "  replacements (Strings): One replacement per pattern; an empty one deletes the match.\n"            //
+    "  target (buffer or None): Writable, contiguous byte buffer; None makes the call a size query.\n"    //
+    "  offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding\n"    //
+    "    len(haystacks) + 1 rewritten boundaries, the last being the total.\n"                            //
+    "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"                 //
+    "  workspace (buffer, optional): At least `workspace().device.smallest_bytes` for these haystacks,\n" //
+    "    which the engine's device reaches; required on a GPU, allocated per call on a CPU.\n"            //
+    "  overflow (buffer, optional): One pointer-width word the call writes in stream order,\n"            //
+    "    nonzero when it left slots or starts past the workspace or `matches_budget`; without it,\n"      //
+    "    that raises RuntimeError, and a GPU call needs it.\n"                                            //
+    "Example:\n"                                                                                          //
+    "  >>> engine = sz.RegexEngine(sz.Strings(['(\\\\w+)@(\\\\w+)']))\n"                                  //
+    "  >>> target = memoryview(bytearray(16))\n"                                                          //
+    "  >>> offsets = memoryview(bytearray(2 * 8)).cast('Q')\n"                                            //
+    "  >>> engine.replace(sz.Strings(['bob@host']), sz.Strings(['$2/$1']), target, offsets)\n"            //
+    "  >>> bytes(target[offsets[0]:offsets[1]])\n"                                                        //
     "  b'host/bob'";
 
 static PyObject *RegexEngine_replace(RegexEngine *self, PyObject *const *args, Py_ssize_t positional_args_count,
@@ -728,7 +728,7 @@ static char const doc_RegexEngine_extract[] =                                   
     "  offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding\n"     //
     "    len(haystacks) + 1 boundaries into `groups`, the last being the total.\n"                         //
     "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"                  //
-    "  workspace (buffer, optional): At least `workspace().smallest_bytes` for these haystacks,\n"         //
+    "  workspace (buffer, optional): At least `workspace().device.smallest_bytes` for these haystacks,\n"  //
     "    which the engine's device reaches; required on a GPU, allocated per call on a CPU.\n"             //
     "  overflow (buffer, optional): One pointer-width word the call writes in stream order,\n"             //
     "    nonzero when it left slots or starts past the workspace or `matches_budget`; without it,\n"       //
@@ -870,7 +870,7 @@ static char const doc_RegexEngine[] =                                           
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n"   //
     "    defaulting to capabilities_enabled_cpu().\n"                                                  //
     "  stream (int, optional): A stream of that vendor as an integer, naming the device, or None\n"    //
-    "    for the default.\n"                                                                           //
+    "    on the CPU.\n"                                                                                //
     "Example:\n"                                                                                       //
     "  >>> engine = sz.RegexEngine(sz.Strings(['[0-9]+', '[a-z]+']))\n"                                //
     "  >>> out = memoryview(bytearray(8)).cast('Q')\n"                                                 //

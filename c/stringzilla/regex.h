@@ -88,6 +88,7 @@
 
 #include "stringzilla/types.h"        // `sz_size_t`
 #include "stringzilla/capabilities.h" // `sz_kernel_kind_t`, `sz_kernel_punned_t`
+#include "stringzilla/memory.h"       // `sz_engine_release_device_`
 
 #ifdef __cplusplus
 extern "C" {
@@ -108,9 +109,9 @@ extern "C" {
  *  @param[in] matches_budget Candidate starts a segment of a device call may mark, or zero for a
  *      default; a host tier ignores it.
  *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu reports.
- *  @param[in] allocator Where the engine's block comes from, or @c STRINGZILLA_NULL for
- *      @ref sz_allocator_init_unified_best of @p capabilities. Stored by value, so
- *      @ref sz_regex_engine_free needs none and cannot get the wrong one.
+ *  @param[in] allocator Where the host block comes from, or @c STRINGZILLA_NULL for the heap, or
+ *      Metal shared memory; on CUDA and ROCm kernels read a copy queued into device memory.
+ *      Stored by value, so @ref sz_regex_engine_free needs none.
  *  @param[in] stream Null on the CPU, or the device stream the call is enqueued on.
  *
  *  A device tier sizes the workspace by the matches budget, and a segment marking more candidate
@@ -177,7 +178,8 @@ STRINGZILLA_API sz_status_t sz_regex_workspace(sz_regex_engine_t const *engine, 
  *  @param[in] stream Null on the CPU, or the device stream the call is enqueued on.
  *
  *  @par Statuses:
- *  - @c sz_unexpected_dimensions_k A null @p overflow, or a null, misaligned or short @p workspace.
+ *  - @c sz_unexpected_dimensions_k A null @p overflow, or a null or short @p workspace.
+ *  - @c sz_misaligned_k A @p workspace off @c sz_default_alignment_k.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k A @p stream the engine's capability cannot use, or on a device,
@@ -206,21 +208,25 @@ STRINGZILLA_API sz_status_t sz_regex_contains(sz_regex_engine_t const *engine, s
  *      @b [haystacks, vocabularies] counts.
  *  @param[out] overflow Zero when the call ran whole; written in stream order, device-reachable on
  *      a device, and always zero on the CPU.
- *  @param[in] workspace Scratch of at least the @c smallest_bytes @ref sz_regex_workspace reports
- *      for these haystacks, aligned to @c sizeof(sz_size_t), host memory on the CPU and
- *      device-reachable on a device, untouched by anything else until the call is done.
+ *  @param[in] workspace Scratch of at least @c device.smallest_bytes on @c sz_default_alignment_k,
+ *      sized by @ref sz_regex_workspace; host memory on the CPU and device-reachable on a device,
+ *      untouched until the call is done.
  *  @param[in] workspace_bytes Bytes of @p workspace.
  *  @param[in] stream Null on the CPU, or the device stream the call is enqueued on.
  *
- *  @note Allocates nothing and never joins.
+ *  @note Scratch comes from @p workspace. Metal may allocate host memory for queue bookkeeping, and
+ *      waits for earlier work on @p stream to check that each tape ends inside its block; CUDA and
+ *      ROCm never join.
  *
  *  @par Statuses:
  *  - @c sz_unexpected_dimensions_k @p counts_stride is zero or not a whole number of entries, a
- *    null @p overflow, or a null, misaligned or short @p workspace, all before any launch.
+ *    null @p overflow, or a null or short @p workspace, all before any launch.
+ *  - @c sz_misaligned_k A @p workspace off @c sz_default_alignment_k.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k A @p stream the engine's capability cannot use, or on a device,
  *    an argument it cannot address, a haystacks accessor included.
+ *  - @c sz_bad_alloc_k Metal could not allocate host memory for queue bookkeeping.
  */
 STRINGZILLA_API sz_status_t sz_regex_counts(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
                                             sz_size_t *counts, sz_size_t counts_stride, sz_size_t *overflow,
@@ -246,7 +252,8 @@ STRINGZILLA_API sz_status_t sz_regex_counts(sz_regex_engine_t const *engine, sz_
  *  @param[in] stream Null on the CPU, or the device stream the call is enqueued on.
  *
  *  @par Statuses:
- *  - @c sz_unexpected_dimensions_k A null @p overflow, or a null, misaligned or short @p workspace.
+ *  - @c sz_unexpected_dimensions_k A null @p overflow, or a null or short @p workspace.
+ *  - @c sz_misaligned_k A @p workspace off @c sz_default_alignment_k.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k A @p stream the engine's capability cannot use, or on a device,
@@ -282,7 +289,8 @@ STRINGZILLA_API sz_status_t sz_regex_find(sz_regex_engine_t const *engine, sz_st
  *
  *  @par Statuses:
  *  - @c sz_unexpected_dimensions_k @p replacements lacks one entry per pattern, a null @p overflow,
- *    or a null, misaligned or short @p workspace.
+ *    or a null or short @p workspace.
+ *  - @c sz_misaligned_k A @p workspace off @c sz_default_alignment_k.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k A @p stream the engine's capability cannot use, or on a device,
@@ -317,7 +325,8 @@ STRINGZILLA_API sz_status_t sz_regex_replace(sz_regex_engine_t const *engine, sz
  *
  *  @par Statuses:
  *  - @c sz_unexpected_dimensions_k @p pattern_index is past the vocabulary, a null @p overflow, or
- *    a null, misaligned or short @p workspace.
+ *    a null or short @p workspace.
+ *  - @c sz_misaligned_k A @p workspace off @c sz_default_alignment_k.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k A @p stream the engine's capability cannot use, or on a device,
@@ -339,9 +348,8 @@ STRINGZILLA_API sz_status_t sz_regex_extract(sz_regex_engine_t const *engine, sz
  *      the call returns @c sz_invalid_syntax_k; may be @c STRINGZILLA_NULL.
  *  @param[in] matches_budget Candidate starts a segment of a device call may mark, or zero for a
  *      default; a host tier ignores it.
- *  @param[in] allocator Where the engine's block comes from, or @c STRINGZILLA_NULL for
- *      @c sz_allocator_init_unified_serial. Stored by value, so @ref sz_regex_engine_free needs
- *      none and cannot get the wrong one.
+ *  @param[in] allocator Where the engine's block comes from, or @c STRINGZILLA_NULL for the heap.
+ *      Stored by value, so @ref sz_regex_engine_free needs none and cannot get the wrong one.
  *  @param[in] stream Null on the CPU.
  *
  *  @par Statuses:
@@ -755,6 +763,7 @@ STRINGZILLA_API sz_status_t sz_regex_engine_init(sz_regex_engine_t *engine, sz_s
 }
 
 STRINGZILLA_API void sz_regex_engine_free(sz_regex_engine_t *engine, sz_stream_t stream) {
+    sz_engine_release_device_(engine->memory_device, engine->memory_bytes, engine->capability);
     sz_regex_engine_free_(engine, stream);
 }
 

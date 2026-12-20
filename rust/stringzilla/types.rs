@@ -12,9 +12,10 @@
 //!   at once, which the library clamps every CPU mask to
 //!
 //! ROCm and Metal have the same three. Reach for the enabled set unless you specifically mean one
-//! of the raw axes. Every consumer, an engine, a [`StringsView`] conversion or a
-//! [`UnifiedAllocator`], takes a [`Stream`] of that mask, which names the device it queues work on:
-//! [`Stream::default`] for the default one, or [`Stream::new`] on any device by its ordinal.
+//! of the raw axes. Every consumer, an engine, a [`StringsView`] conversion or an allocator, takes
+//! a [`Stream`] of that mask, which names the device it queues work on: [`Stream::default`] on the
+//! CPU, and on a GPU [`Stream::new`] on any device by its ordinal or [`Stream::adopt`] over a
+//! vendor stream.
 //!
 //! File: rust/stringzilla/types.rs
 //! Author: Ash Vardanian
@@ -78,19 +79,21 @@ pub enum Status {
     DeviceCodeMismatch = -17,
     /// `sz_device_memory_mismatch_k`: an operand lies in memory the device cannot address.
     DeviceMemoryMismatch = -18,
-    /// `sz_authentication_failed_k`: a tag does not match the ciphertext it accompanies.
-    AuthenticationFailed = -19,
     /// `sz_missing_kernel_k`: no capability in the mask the call dispatched on has its kernel.
-    MissingKernel = -20,
+    MissingKernel = -19,
+    /// `sz_misaligned_k`: a workspace part off [`DEFAULT_ALIGNMENT`].
+    Misaligned = -20,
     /// `sz_missing_library_k`: a dispatch point reached from a header-only build, which links no
     /// library.
-    MissingLibrary = -21,
-    /// `sz_invalid_syntax_k`: a pattern, path or document that breaks its grammar, or needs a
-    /// construct no automaton runs.
-    InvalidSyntax = -22,
+    MissingLibrary = -22,
     /// `sz_unsupported_k`: the build leaves out the kernel's family, through
     /// `STRINGZILLA_FAMILIES`.
     Unsupported = -23,
+    /// `sz_authentication_failed_k`: a tag does not match the ciphertext it accompanies.
+    AuthenticationFailed = -24,
+    /// `sz_invalid_syntax_k`: a pattern, path or document that breaks its grammar, or needs a
+    /// construct no automaton runs.
+    InvalidSyntax = -25,
     /// `sz_status_unknown_k`: a failure the C core has no specific code for.
     Unknown = -1,
     /// A code outside this list, which only a library built from another header returns.
@@ -99,7 +102,7 @@ pub enum Status {
 
 impl Status {
     /// Every variant C defines, which a raw code is matched against.
-    const LISTED: [Status; 14] = [
+    const LISTED: [Status; 15] = [
         Status::BadAlloc,
         Status::InvalidUtf8,
         Status::ContainsDuplicates,
@@ -108,11 +111,12 @@ impl Status {
         Status::MissingGpu,
         Status::DeviceCodeMismatch,
         Status::DeviceMemoryMismatch,
-        Status::AuthenticationFailed,
         Status::MissingKernel,
+        Status::Misaligned,
         Status::MissingLibrary,
-        Status::InvalidSyntax,
         Status::Unsupported,
+        Status::AuthenticationFailed,
+        Status::InvalidSyntax,
         Status::Unknown,
     ];
 
@@ -523,18 +527,19 @@ pub(crate) fn match_offset<T>(result: *const T, haystack_pointer: *const T) -> u
     (unsafe { result.offset_from(haystack_pointer) }) as usize
 }
 
-/// One GPU vendor's stream producer and the release of what it made.
+/// One GPU vendor's stream producer, its adopter of a vendor stream, and the release of either.
 type StreamProducers = (
     unsafe extern "C" fn(sz_size_t, *mut sz_stream_t) -> sz_status_t,
-    unsafe extern "C" fn(sz_stream_t) -> sz_status_t,
+    unsafe extern "C" fn(*mut c_void, *mut sz_stream_t) -> sz_status_t,
+    unsafe extern "C" fn(sz_stream_t),
 );
 
 /// The stream producers of the vendor `capabilities` belong to, none for the CPU's.
 fn stream_producers(capabilities: Capabilities) -> Option<StreamProducers> {
     match capabilities.vendor() {
-        Some(Capability::Cuda) => Some((sz_stream_init_cuda, sz_stream_free_cuda)),
-        Some(Capability::Rocm) => Some((sz_stream_init_rocm, sz_stream_free_rocm)),
-        Some(Capability::Metal) => Some((sz_stream_init_metal, sz_stream_free_metal)),
+        Some(Capability::Cuda) => Some((sz_stream_init_cuda, sz_stream_adopt_cuda, sz_stream_free_cuda)),
+        Some(Capability::Rocm) => Some((sz_stream_init_rocm, sz_stream_adopt_rocm, sz_stream_free_rocm)),
+        Some(Capability::Metal) => Some((sz_stream_init_metal, sz_stream_adopt_metal, sz_stream_free_metal)),
         _ => None,
     }
 }
@@ -660,18 +665,21 @@ impl Capabilities {
 }
 
 /// A stream of one capability group's device, where engines, [`StringsView`] conversions and
-/// [`UnifiedAllocator`] blocks queue work: a vendor's default when null, the CPU's always null.
+/// allocator blocks queue work: a library record on a GPU, made by [`Stream::new`] or
+/// [`Stream::adopt`], and null on the CPU.
 ///
 /// The verbs of an engine on a GPU stream take every input and output, weights and lengths
-/// included, in memory its device reaches, such as a [`Strings`] and a span over a `Vec` in a
-/// [`UnifiedAllocator`].
+/// included, in memory its device reaches: a workspace in a [`DeviceBuffer`], and outputs and
+/// verdict words in a [`PinnedAllocator`]. A CPU stream also takes any `&mut [u8]` workspace on
+/// [`DEFAULT_ALIGNMENT`]. Inputs and outputs in device memory are not expressible in this crate
+/// version.
 ///
 /// # Examples
 ///
 /// ```
 /// use stringzilla::{Capabilities, Stream};
 ///
-/// let cpu = Stream::default(Capabilities::enabled_cpu());
+/// let cpu = Stream::default(Capabilities::enabled_cpu())?;
 /// assert!(cpu.as_raw().is_null());
 ///
 /// // A vendor with no devices fails with `Status::MissingGpu`.
@@ -688,35 +696,63 @@ pub struct Stream {
     owned: bool,
 }
 
-// C calls enter the device the handle names, or the caller's for null (`sz_device_enter_cuda_`).
+// C calls enter the device the record names (`sz_device_enter_cuda_`).
 unsafe impl Send for Stream {}
 
 impl Stream {
-    /// The default stream of the default device of the group `capabilities` name, which on CUDA and
-    /// ROCm is the device current on the thread that queues on it.
-    pub fn default(capabilities: Capabilities) -> Self {
-        Stream { capabilities, handle: core::ptr::null_mut(), owned: false }
+    /// The null stream, which is the CPU's. GPU capabilities fail with [`Status::MissingGpu`] and
+    /// take a stream from [`Stream::new`] or [`Stream::adopt`].
+    pub fn default(capabilities: Capabilities) -> Result<Self, Status> {
+        if capabilities.0 & Capabilities::GPUS.0 != 0 {
+            return Err(Status::MissingGpu);
+        }
+        Ok(Stream { capabilities, handle: core::ptr::null_mut(), owned: false })
     }
 
-    /// A new stream on device `ordinal` of the vendor `capabilities` name, a `cudaStream_t`, a
-    /// `hipStream_t` or an `id<MTLCommandQueue>`, freed on drop. The CPU gets [`Stream::default`].
+    /// A new stream on device `ordinal` of the vendor `capabilities` name, a library record over a
+    /// `cudaStream_t`, a `hipStream_t` or an `id<MTLCommandQueue>`, freed on drop. The CPU gets
+    /// [`Stream::default`].
     ///
     /// Fails with [`Status::MissingGpu`] past the last device or where this build lacks the vendor.
     pub fn new(capabilities: Capabilities, ordinal: usize) -> Result<Self, Status> {
-        let Some((init, _)) = stream_producers(capabilities) else {
-            return Ok(Self::default(capabilities));
+        let Some((init, _, _)) = stream_producers(capabilities) else {
+            return Self::default(capabilities);
         };
         let mut handle = core::ptr::null_mut();
         unsafe { init(ordinal, &mut handle) }.check()?;
         Ok(Stream { capabilities, handle, owned: true })
     }
 
-    /// Borrows a stream the caller made and keeps owning, which is never freed here.
+    /// Wraps `vendor_stream`, a `cudaStream_t`, a `hipStream_t` or an `id<MTLCommandQueue>` the
+    /// caller made and keeps owning; the drop frees the wrapping record and leaves the vendor
+    /// stream alone. The CPU gets [`Stream::default`] for a null `vendor_stream` and refuses any
+    /// other with [`Status::DeviceMemoryMismatch`].
+    ///
+    /// A null `vendor_stream` on a GPU goes to the vendor as is, which decides its meaning.
     ///
     /// # Safety
     ///
-    /// `handle` must be null or a live stream of the vendor `capabilities` name, a `cudaStream_t`,
-    /// a `hipStream_t` or an `id<MTLCommandQueue>`, null on the CPU, and outlive the result.
+    /// `vendor_stream` must be a live stream of the vendor `capabilities` name and outlive the
+    /// result.
+    pub unsafe fn adopt(capabilities: Capabilities, vendor_stream: *mut c_void) -> Result<Self, Status> {
+        let Some((_, adopt, _)) = stream_producers(capabilities) else {
+            if !vendor_stream.is_null() {
+                return Err(Status::DeviceMemoryMismatch);
+            }
+            return Self::default(capabilities);
+        };
+        let mut handle = core::ptr::null_mut();
+        unsafe { adopt(vendor_stream, &mut handle) }.check()?;
+        Ok(Stream { capabilities, handle, owned: true })
+    }
+
+    /// Borrows the stream record of another [`Stream`], or one made outside this crate, which is
+    /// never freed here.
+    ///
+    /// # Safety
+    ///
+    /// `handle` must be a live record, as [`Stream::new`] or [`Stream::adopt`] make, for the vendor
+    /// `capabilities` name, null on the CPU, and outlive the result.
     pub unsafe fn from_raw(capabilities: Capabilities, handle: sz_stream_t) -> Self {
         Stream { capabilities, handle, owned: false }
     }
@@ -726,31 +762,36 @@ impl Stream {
         self.capabilities
     }
 
-    /// The vendor's handle, null for a default stream.
+    /// The library record, null on the CPU.
     pub fn as_raw(&self) -> sz_stream_t {
         self.handle
     }
 
-    /// Waits for everything queued on this stream, after which whatever its rounds wrote is
-    /// readable from the host. The CPU has nothing to wait for.
+    /// Waits for everything queued on this stream, including writes to host-visible memory.
+    /// The CPU has nothing to wait for.
     pub fn synchronize(&self) -> Result<(), Status> {
         unsafe { sz_stream_synchronize_best(self.capabilities.0, self.handle) }.check()
     }
 
     /// Runs `body`, whose engine verbs queue on this stream, then joins the stream, even when
-    /// `body` fails or unwinds, and reports the first failure, the body's or the join's.
+    /// `body` fails or unwinds, and reports the body's failure.
     ///
     /// A verb borrows its engine, inputs and outputs for the whole scope, so none of them can be
     /// touched before the join, and an engine runs one verb per scope.
+    /// A join that fails aborts the process, as the device may still write what the scope borrowed.
     ///
     /// # Examples
     ///
     /// ```
-    /// use stringzilla::{Capabilities, LevenshteinEngine, LevenshteinSymbol, MatrixSpan, Stream, StringsView};
+    /// use stringzilla::{
+    ///     Capabilities, DeviceAllocator, DeviceBuffer, LevenshteinEngine, LevenshteinSymbol, MatrixSpan, Stream,
+    ///     StringsView,
+    /// };
     ///
-    /// let stream = Stream::default(Capabilities::enabled_cpu());
+    /// let stream = Stream::default(Capabilities::enabled_cpu())?;
     /// let engine = LevenshteinEngine::new(&["kitten"], LevenshteinSymbol::Bytes, &stream)?;
-    /// let mut workspace = vec![0u8; engine.distances_workspace(1, 7, &stream)?.fastest_bytes];
+    /// let workspace_bytes = engine.distances_workspace(1, 7, &stream)?.device.fastest_bytes;
+    /// let mut workspace = DeviceBuffer::<u8>::new_in(workspace_bytes, DeviceAllocator::new(&stream)?)?;
     /// let mut storage = [0usize; 1];
     /// let mut distances = MatrixSpan::from_slice(&mut storage, [1, 1])?;
     /// let candidates = StringsView::from_slices(&["sitting"]);
@@ -762,30 +803,31 @@ impl Stream {
         &'env self,
         body: impl for<'scope> FnOnce(&'scope Scope<'scope, 'env>) -> Result<Output, Status>,
     ) -> Result<Output, Status> {
-        let join_on_unwind = JoinOnUnwind(self);
+        let join = JoinOnDrop(self);
         let output = body(&Scope { stream: self, scope: PhantomData });
-        core::mem::forget(join_on_unwind);
-        let joined = self.synchronize();
-        let output = output?;
-        joined.map(|()| output)
+        drop(join);
+        output
     }
 }
 
 impl Drop for Stream {
     fn drop(&mut self) {
-        if let Some((_, free)) = stream_producers(self.capabilities).filter(|_| self.owned) {
-            // A drop has nowhere to report a failed release.
-            let _ = unsafe { free(self.handle) }.check();
+        if let Some((_, _, free)) = stream_producers(self.capabilities).filter(|_| self.owned) {
+            unsafe { free(self.handle) };
         }
     }
 }
 
-/// Joins a stream when dropped, which a [`Stream::scope`] body lets happen only by unwinding.
-struct JoinOnUnwind<'stream>(&'stream Stream);
+/// Joins a stream when dropped, at the end of a [`Stream::scope`] or while its body unwinds.
+struct JoinOnDrop<'stream>(&'stream Stream);
 
-impl Drop for JoinOnUnwind<'_> {
+impl Drop for JoinOnDrop<'_> {
     fn drop(&mut self) {
-        let _ = self.0.synchronize();
+        // Only builds with `std` reach a GPU, the one place a join can fail with work in flight.
+        if self.0.synchronize().is_err() {
+            #[cfg(feature = "std")]
+            std::process::abort();
+        }
     }
 }
 
@@ -1017,61 +1059,61 @@ impl<'a, Scalar> VectorSpan<'a, Scalar> {
     }
 }
 
-/// The scratch a verb accepts: `smallest_bytes`, any size from `fastest_bytes` up, and, when
-/// `bytes_per_slot` is not 0, every size between them. Allocating `fastest_bytes` runs at full
-/// speed.
+/// Byte boundary every workspace starts on for this target; a verb refuses a workspace off it with
+/// [`Status::Misaligned`].
+#[cfg(target_arch = "s390x")]
+pub const DEFAULT_ALIGNMENT: usize = 256;
+/// Byte boundary every workspace starts on for this target; a verb refuses a workspace off it with
+/// [`Status::Misaligned`].
+#[cfg(target_family = "wasm")]
+pub const DEFAULT_ALIGNMENT: usize = 64;
+/// Byte boundary every workspace starts on for this target; a verb refuses a workspace off it with
+/// [`Status::Misaligned`].
+#[cfg(not(any(target_arch = "s390x", target_family = "wasm")))]
+pub const DEFAULT_ALIGNMENT: usize = 128;
+
+/// The sizes one block of scratch accepts: `smallest_bytes`, any size from `fastest_bytes` up, and,
+/// when `bytes_per_slot` is not 0, every size between them.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Workspace {
-    /// The default to allocate; 0 when the call never takes scratch.
+pub struct WorkspaceShape {
+    /// The default to allocate; 0 when the call never takes this block.
     pub fastest_bytes: usize,
-    /// The least accepted; 0 when a slower path runs without scratch.
+    /// The least accepted; 0 when a slower path runs without it.
     pub smallest_bytes: usize,
-    /// Bytes per additional unit of concurrent work, or 0 for fixed scratch sizes.
+    /// Bytes per additional unit of concurrent work, or 0 for fixed sizes.
     pub bytes_per_slot: usize,
 }
 
-/// Memory the host and the devices of one capability group both address, for the columns and the
-/// outputs of their engines.
+/// The scratch a verb can use, one shape per side of its stream.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Workspace {
+    /// Pages the calling thread reads and writes without waiting for the stream.
+    pub host: WorkspaceShape,
+    /// Memory where the stream computes: host pages on the CPU, a [`DeviceBuffer`] on a GPU.
+    pub device: WorkspaceShape,
+}
+
+/// Memory the host and the devices of one capability group both address, which the library
+/// allocates only when a caller names this allocator.
 ///
-/// It is the C library's `sz_allocator_init_unified_best` behind the standard
-/// [`Allocator`](core::alloc::Allocator), so `Vec::new_in`, a [`Strings`] and every other
-/// allocator-aware collection places its contents there. Every block lands on the device of the
-/// stream it borrows, the host heap for a CPU stream, and a block aligned less strictly than its
-/// layout asks is refused.
-///
-/// # Examples
-///
-/// ```no_run
-/// use stringzilla::{
-///     Capabilities, LevenshteinEngine, LevenshteinSymbol, MatrixSpan, Stream, Strings, StringsView, UnifiedAllocator,
-/// };
-///
-/// let cpu = Stream::default(Capabilities::enabled_cpu());
-/// let stream = Stream::new(Capabilities::enabled_cuda(0)?, 0)?;
-/// let unified = UnifiedAllocator::new(&stream);
-/// // The host gathers the slices, which a GPU cannot read, into memory the GPU reaches.
-/// let candidates = Strings::copy_in(StringsView::from_slices(&["sitting", "kitten"]), unified, &cpu)?;
-/// let mut storage = Vec::new_in(unified);
-/// storage.resize(2, 0usize);
-///
-/// let engine = LevenshteinEngine::new(&["kitten"], LevenshteinSymbol::Bytes, &stream)?;
-/// let mut workspace = Vec::new_in(unified);
-/// workspace.resize(engine.distances_workspace(2, 13, &stream)?.fastest_bytes, 0u8);
-/// let mut distances = MatrixSpan::from_slice(&mut storage, [1, 2])?;
-/// stream.scope(|scope| engine.distances(scope, candidates.view(), None, None, None, &mut distances, &mut workspace))?;
-/// assert_eq!(storage[..], [3, 0]);
-/// # Ok::<(), stringzilla::Status>(())
-/// ```
+/// It implements the standard [`Allocator`](core::alloc::Allocator), so `Vec::new_in`, a
+/// [`Strings`] and every other allocator-aware collection places its contents there. Every block
+/// lands on the device of the stream it borrows, the host heap for a CPU stream, and a layout
+/// aligned more strictly than the library's blocks is refused. Workspaces belong in a
+/// [`DeviceBuffer`], and outputs and verdict words the host reads in a [`PinnedAllocator`].
 #[derive(Clone, Copy, Debug)]
 pub struct UnifiedAllocator<'stream> {
     pub(crate) stream: &'stream Stream,
+    pub(crate) policy: sz_allocator_t,
 }
 
 impl<'stream> UnifiedAllocator<'stream> {
-    /// Unified memory on the device of `stream`, the host heap for a CPU stream.
-    pub const fn new(stream: &'stream Stream) -> Self {
-        UnifiedAllocator { stream }
+    /// Unified memory on the device of `stream`, the host heap for a CPU stream; fails with
+    /// [`Status::MissingGpu`] where this build lacks the vendor.
+    pub fn new(stream: &'stream Stream) -> Result<Self, Status> {
+        Ok(UnifiedAllocator { stream, policy: c_allocator_of(sz_allocator_init_unified_best, stream)? })
     }
 
     /// The capabilities whose memory every block comes from.
@@ -1082,30 +1124,32 @@ impl<'stream> UnifiedAllocator<'stream> {
 
 unsafe impl Allocator for UnifiedAllocator<'_> {
     fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
-        allocate_through(sz_allocator_init_unified_best, self.stream, layout)
+        allocate_through(&self.policy, self.stream, layout)
     }
 
     unsafe fn deallocate(&self, block: NonNull<u8>, layout: Layout) {
-        unsafe { deallocate_through(sz_allocator_init_unified_best, self.stream, block, layout) }
+        unsafe { deallocate_through(&self.policy, self.stream, block, layout) }
     }
 }
 
-/// Page-locked host memory the GPU of one capability group reads over the bus, for tapes the host
-/// rewrites between rounds, as a page the device then reads never migrates back and forth.
+/// Page-locked host memory the GPU of one capability group reads over the bus, for outputs and
+/// verdict words the host reads and tapes it rewrites between rounds, as such a page never
+/// migrates back and forth.
 ///
-/// It is the C library's `sz_allocator_init_pinned_best` behind the standard
-/// [`Allocator`](core::alloc::Allocator): page-locked host memory on CUDA and ROCm and a shared
-/// buffer on Metal, whose memory is already the host's, while a CPU stream refuses every block
-/// with [`AllocError`].
+/// It implements the standard [`Allocator`](core::alloc::Allocator): page-locked host memory on
+/// CUDA and ROCm, a shared buffer on Metal, whose memory is already the host's, and the heap on a
+/// CPU stream. A layout aligned more strictly than the library's blocks is refused.
 #[derive(Clone, Copy, Debug)]
 pub struct PinnedAllocator<'stream> {
     pub(crate) stream: &'stream Stream,
+    pub(crate) policy: sz_allocator_t,
 }
 
 impl<'stream> PinnedAllocator<'stream> {
-    /// Page-locked host memory the device of `stream` reads.
-    pub const fn new(stream: &'stream Stream) -> Self {
-        PinnedAllocator { stream }
+    /// Page-locked host memory the device of `stream` reads, the host heap for a CPU stream; fails
+    /// with [`Status::MissingGpu`] where this build lacks the vendor.
+    pub fn new(stream: &'stream Stream) -> Result<Self, Status> {
+        Ok(PinnedAllocator { stream, policy: c_allocator_of(sz_allocator_init_pinned_best, stream)? })
     }
 
     /// The capabilities whose memory every block comes from.
@@ -1116,33 +1160,31 @@ impl<'stream> PinnedAllocator<'stream> {
 
 unsafe impl Allocator for PinnedAllocator<'_> {
     fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
-        allocate_through(sz_allocator_init_pinned_best, self.stream, layout)
+        allocate_through(&self.policy, self.stream, layout)
     }
 
     unsafe fn deallocate(&self, block: NonNull<u8>, layout: Layout) {
-        unsafe { deallocate_through(sz_allocator_init_pinned_best, self.stream, block, layout) }
+        unsafe { deallocate_through(&self.policy, self.stream, block, layout) }
     }
 }
 
-/// Memory only the device of a stream addresses, for outputs and scratch the host never reads.
+/// Memory where the stream computes, held by a [`DeviceBuffer`], which the host never
+/// dereferences: device memory on CUDA and ROCm, a shared buffer on Metal, and the heap on a CPU
+/// stream.
 ///
-/// It is the C library's `sz_allocator_init_device_best` behind the standard
-/// [`Allocator`](core::alloc::Allocator): device memory on CUDA and ROCm and a shared buffer on
-/// Metal, while a CPU stream refuses every block with [`AllocError`].
+/// It implements no standard [`Allocator`](core::alloc::Allocator), whose blocks the host may
+/// read and write.
 #[derive(Clone, Copy, Debug)]
 pub struct DeviceAllocator<'stream> {
     pub(crate) stream: &'stream Stream,
+    pub(crate) policy: sz_allocator_t,
 }
 
 impl<'stream> DeviceAllocator<'stream> {
-    /// Memory of the device of `stream`.
-    ///
-    /// # Safety
-    ///
-    /// A CUDA or ROCm block is no host memory, so only GPU verbs may read or write it: a container
-    /// over this allocator must never touch its elements on the host, as `Vec::resize` does.
-    pub const unsafe fn new(stream: &'stream Stream) -> Self {
-        DeviceAllocator { stream }
+    /// Memory of the device of `stream`, the host heap for a CPU stream; fails with
+    /// [`Status::MissingGpu`] where this build lacks the vendor.
+    pub fn new(stream: &'stream Stream) -> Result<Self, Status> {
+        Ok(DeviceAllocator { stream, policy: c_allocator_of(sz_allocator_init_device_best, stream)? })
     }
 
     /// The capabilities whose memory every block comes from.
@@ -1151,13 +1193,100 @@ impl<'stream> DeviceAllocator<'stream> {
     }
 }
 
-unsafe impl Allocator for DeviceAllocator<'_> {
-    fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
-        allocate_through(sz_allocator_init_device_best, self.stream, layout)
+/// A block of device memory for scratch and uploaded inputs: no `Deref`, no indexing, no
+/// iteration, as only the verbs of its stream read and write it.
+///
+/// It starts uninitialized and lands on [`DEFAULT_ALIGNMENT`], which every workspace needs.
+///
+/// # Examples
+///
+/// ```no_run
+/// use stringzilla::{
+///     Capabilities, DeviceAllocator, DeviceBuffer, LevenshteinEngine, LevenshteinSymbol, MatrixSpan, PinnedAllocator,
+///     Stream, Strings, StringsView,
+/// };
+///
+/// let cpu = Stream::default(Capabilities::enabled_cpu())?;
+/// let stream = Stream::new(Capabilities::enabled_cuda(0)?, 0)?;
+/// let pinned = PinnedAllocator::new(&stream)?;
+/// // The host gathers the slices, which a GPU cannot read, into memory the GPU reaches.
+/// let candidates = Strings::copy_in(StringsView::from_slices(&["sitting", "kitten"]), pinned, &cpu)?;
+/// let mut storage = Vec::new_in(pinned);
+/// storage.resize(2, 0usize);
+///
+/// let engine = LevenshteinEngine::new(&["kitten"], LevenshteinSymbol::Bytes, &stream)?;
+/// let bytes = engine.distances_workspace(2, 13, &stream)?.device.fastest_bytes;
+/// let mut workspace = DeviceBuffer::<u8>::new_in(bytes, DeviceAllocator::new(&stream)?)?;
+/// let mut distances = MatrixSpan::from_slice(&mut storage, [1, 2])?;
+/// stream.scope(|scope| engine.distances(scope, candidates.view(), None, None, None, &mut distances, &mut workspace))?;
+/// assert_eq!(storage[..], [3, 0]);
+/// # Ok::<(), stringzilla::Status>(())
+/// ```
+#[derive(Debug)]
+pub struct DeviceBuffer<'stream, Scalar: Copy> {
+    start: NonNull<Scalar>,
+    count: usize,
+    layout: Layout,
+    allocator: DeviceAllocator<'stream>,
+}
+
+impl<'stream, Scalar: Copy> DeviceBuffer<'stream, Scalar> {
+    /// `count` scalars from `allocator`; fails with [`Status::OverflowRisk`] past the address
+    /// space and with [`Status::BadAlloc`] when the device has no room.
+    pub fn new_in(count: usize, allocator: DeviceAllocator<'stream>) -> Result<Self, Status> {
+        let layout = Layout::array::<Scalar>(count)
+            .and_then(|layout| layout.align_to(DEFAULT_ALIGNMENT))
+            .map_err(|_| Status::OverflowRisk)?;
+        let block = allocate_through(&allocator.policy, allocator.stream, layout).map_err(|_| Status::BadAlloc)?;
+        Ok(DeviceBuffer { start: block.cast(), count, layout, allocator })
     }
 
-    unsafe fn deallocate(&self, block: NonNull<u8>, layout: Layout) {
-        unsafe { deallocate_through(sz_allocator_init_device_best, self.stream, block, layout) }
+    /// The scalars it holds.
+    pub fn len(&self) -> usize {
+        self.count
+    }
+
+    /// Whether it holds no scalars.
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    pub(crate) fn as_mut_ptr(&mut self) -> *mut Scalar {
+        self.start.as_ptr()
+    }
+}
+
+impl<Scalar: Copy> Drop for DeviceBuffer<'_, Scalar> {
+    fn drop(&mut self) {
+        unsafe { deallocate_through(&self.allocator.policy, self.allocator.stream, self.start.cast(), self.layout) }
+    }
+}
+
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// Memory a verb on a stream writes until the scope joins: a [`DeviceBuffer`] of that same stream,
+/// refused on another with [`Status::DeviceMemoryMismatch`], or a host slice a CPU stream writes.
+pub trait StreamWrite<'scope, Scalar: Copy>: sealed::Sealed {
+    #[doc(hidden)]
+    fn as_raw_mut(self, stream: &Stream) -> Result<(*mut Scalar, usize), Status>;
+}
+
+impl<Scalar: Copy> sealed::Sealed for &mut [Scalar] {}
+impl<'scope, Scalar: Copy> StreamWrite<'scope, Scalar> for &'scope mut [Scalar] {
+    fn as_raw_mut(self, _: &Stream) -> Result<(*mut Scalar, usize), Status> {
+        Ok((self.as_mut_ptr(), self.len()))
+    }
+}
+
+impl<Scalar: Copy> sealed::Sealed for &mut DeviceBuffer<'_, Scalar> {}
+impl<'scope, Scalar: Copy> StreamWrite<'scope, Scalar> for &'scope mut DeviceBuffer<'_, Scalar> {
+    fn as_raw_mut(self, stream: &Stream) -> Result<(*mut Scalar, usize), Status> {
+        if !core::ptr::eq(self.allocator.stream, stream) {
+            return Err(Status::DeviceMemoryMismatch);
+        }
+        Ok((self.as_mut_ptr(), self.count))
     }
 }
 
@@ -1170,30 +1299,27 @@ fn c_allocator_of(init: AllocatorInit, stream: &Stream) -> Result<sz_allocator_t
     Ok(allocator)
 }
 
-fn allocate_through(init: AllocatorInit, stream: &Stream, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+fn allocate_through(policy: &sz_allocator_t, stream: &Stream, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
     if layout.size() == 0 {
         let dangling = NonNull::new(core::ptr::without_provenance_mut::<u8>(layout.align())).ok_or(AllocError)?;
         return Ok(NonNull::slice_from_raw_parts(dangling, 0));
     }
-    let allocator = c_allocator_of(init, stream).map_err(|_| AllocError)?;
-    let (allocate, free) = allocator.allocate.zip(allocator.free).ok_or(AllocError)?;
-    let block = unsafe { allocate(layout.size(), allocator.handle, stream.handle) } as *mut u8;
+    let (allocate, free) = policy.allocate.zip(policy.free).ok_or(AllocError)?;
+    let block = unsafe { allocate(layout.size(), policy.handle, stream.handle) } as *mut u8;
     let block = NonNull::new(block).ok_or(AllocError)?;
     if block.as_ptr().addr() % layout.align() != 0 {
-        unsafe { free(block.as_ptr().cast(), layout.size(), allocator.handle, stream.handle) };
+        unsafe { free(block.as_ptr().cast(), layout.size(), policy.handle, stream.handle) };
         return Err(AllocError);
     }
     Ok(NonNull::slice_from_raw_parts(block, layout.size()))
 }
 
-unsafe fn deallocate_through(init: AllocatorInit, stream: &Stream, block: NonNull<u8>, layout: Layout) {
+unsafe fn deallocate_through(policy: &sz_allocator_t, stream: &Stream, block: NonNull<u8>, layout: Layout) {
     if layout.size() == 0 {
         return;
     }
-    if let Ok(allocator) = c_allocator_of(init, stream) {
-        if let Some(free) = allocator.free {
-            unsafe { free(block.as_ptr().cast(), layout.size(), allocator.handle, stream.handle) };
-        }
+    if let Some(free) = policy.free {
+        unsafe { free(block.as_ptr().cast(), layout.size(), policy.handle, stream.handle) };
     }
 }
 
@@ -1409,7 +1535,7 @@ mod tests {
 
     #[test]
     fn statuses_read_their_c_codes() {
-        let (success, missing_kernel): (sz_status_t, sz_status_t) = (0, -20);
+        let (success, missing_kernel): (sz_status_t, sz_status_t) = (0, -19);
         assert_eq!(success.check(), Ok(()));
         assert_eq!(missing_kernel.check(), Err(Status::MissingKernel));
         assert_eq!(Status::MissingKernel.to_string(), "no kernel for these capabilities");
@@ -1492,55 +1618,92 @@ mod tests {
     fn unified_allocator_aligns_an_empty_layout() {
         use core::alloc::{Allocator, Layout};
 
-        let cpu = Stream::default(Capabilities::enabled_cpu());
-        let unified = UnifiedAllocator::new(&cpu);
+        let cpu = Stream::default(Capabilities::enabled_cpu()).unwrap();
+        let unified = UnifiedAllocator::new(&cpu).unwrap();
         let empty = unified.allocate(Layout::from_size_align(0, 256).unwrap()).unwrap();
         assert_eq!(empty.as_ptr().cast::<u8>().addr() % 256, 0);
     }
 
-    /// The CPU has no pinned or device memory apart from its heap, so both refuse every block.
+    /// A pinned block comes zeroed when asked, the host reads what it writes, and a vector in it
+    /// keeps its bytes as it grows and shrinks.
     #[test]
-    fn cpu_streams_refuse_pinned_and_device_blocks() {
+    fn pinned_allocator_blocks_are_host_readable_and_zeroable() {
+        extern crate alloc;
         use core::alloc::{Allocator, Layout};
 
-        let cpu = Stream::default(Capabilities::enabled_cpu());
+        let cpu = Stream::default(Capabilities::enabled_cpu()).unwrap();
+        let pinned = PinnedAllocator::new(&cpu).unwrap();
         let layout = Layout::from_size_align(64, 8).unwrap();
-        assert!(PinnedAllocator::new(&cpu).allocate(layout).is_err());
-        assert!(unsafe { DeviceAllocator::new(&cpu) }.allocate(layout).is_err());
+        let block = pinned.allocate_zeroed(layout).unwrap();
+        let bytes = unsafe { core::slice::from_raw_parts_mut(block.cast::<u8>().as_ptr(), 64) };
+        assert!(bytes.iter().all(|&byte| byte == 0));
+        bytes[63] = 0x5A;
+        assert_eq!(bytes[63], 0x5A);
+        unsafe { pinned.deallocate(block.cast(), layout) };
+
+        let mut grown = alloc::vec::Vec::new_in(pinned);
+        grown.extend_from_slice(b"kitten");
+        grown.reserve_exact(4096);
+        grown.extend_from_slice(b"sitting");
+        grown.shrink_to_fit();
+        assert_eq!(grown[..], *b"kittensitting");
     }
 
-    /// A CUDA engine reads a column in pinned host memory as it reads a unified one, and device
-    /// memory hands back aligned blocks.
+    /// On a CPU stream a device buffer is heap memory on the default alignment, an empty one
+    /// included, freed on drop.
+    #[test]
+    fn device_allocator_buffers_allocate_and_free_on_a_cpu_stream() {
+        let cpu = Stream::default(Capabilities::enabled_cpu()).unwrap();
+        let device = DeviceAllocator::new(&cpu).unwrap();
+        let mut words = DeviceBuffer::<u64>::new_in(100, device).unwrap();
+        let mut empty = DeviceBuffer::<u8>::new_in(0, device).unwrap();
+        assert!(words.len() == 100 && !words.is_empty() && empty.is_empty());
+        assert_eq!(words.as_mut_ptr().addr() % DEFAULT_ALIGNMENT, 0);
+        assert_eq!(empty.as_mut_ptr().addr() % DEFAULT_ALIGNMENT, 0);
+    }
+
+    /// The null stream holds no GPU, a device buffer refuses a size past the address space, and a
+    /// device allocator refuses a vendor this build lacks.
+    #[test]
+    fn default_streams_and_device_allocators_refuse_what_they_cannot_hold() {
+        for gpu in Capabilities::GPUS.iter() {
+            assert_eq!(Stream::default(gpu.into()).err(), Some(Status::MissingGpu));
+        }
+        let cpu = Stream::default(Capabilities::enabled_cpu()).unwrap();
+        let device = DeviceAllocator::new(&cpu).unwrap();
+        assert_eq!(DeviceBuffer::<u64>::new_in(usize::MAX, device).err(), Some(Status::OverflowRisk));
+        if !cfg!(feature = "cuda") {
+            let cuda = unsafe { Stream::from_raw(Capability::Cuda.into(), core::ptr::null_mut()) };
+            assert_eq!(DeviceAllocator::new(&cuda).err(), Some(Status::MissingGpu));
+        }
+    }
+
+    /// A CUDA engine reads a column in pinned host memory and writes its distances there, and a
+    /// device buffer lands on the default alignment.
     #[cfg(feature = "cuda")]
     #[test]
     fn pinned_columns_reach_a_cuda_engine() {
         extern crate alloc;
         use alloc::vec::Vec;
-        use core::alloc::{Allocator, Layout};
 
         let Ok(capabilities) = Capabilities::enabled_cuda(0) else {
             return crate::testing::skipped("no CUDA device");
         };
         let gpu = Stream::new(capabilities, 0).unwrap();
-        let cpu = Stream::default(Capabilities::enabled_cpu());
-        let unified = UnifiedAllocator::new(&gpu);
+        let cpu = Stream::default(Capabilities::enabled_cpu()).unwrap();
+        let pinned = PinnedAllocator::new(&gpu).unwrap();
         let words = sz::StringsView::from_slices(&["sitting", "sunday", "", "kitten"]);
-        let candidates = sz::Strings::copy_in(words, PinnedAllocator::new(&gpu), &cpu).unwrap();
+        let candidates = sz::Strings::copy_in(words, pinned, &cpu).unwrap();
         let engine = sz::LevenshteinEngine::new(&["kitten"], sz::LevenshteinSymbol::Bytes, &gpu).unwrap();
-        let mut workspace = Vec::new_in(unified);
-        workspace.resize(engine.distances_workspace(words.len(), 19, &gpu).unwrap().fastest_bytes, 0u8);
-        let mut storage = Vec::new_in(unified);
+        let bytes = engine.distances_workspace(words.len(), 19, &gpu).unwrap().device.fastest_bytes;
+        let mut workspace = DeviceBuffer::<u8>::new_in(bytes, DeviceAllocator::new(&gpu).unwrap()).unwrap();
+        assert_eq!(workspace.as_mut_ptr().addr() % DEFAULT_ALIGNMENT, 0);
+        let mut storage = Vec::new_in(pinned);
         storage.resize(words.len(), usize::MAX);
         let mut distances = MatrixSpan::from_slice(&mut storage, [1, words.len()]).unwrap();
         gpu.scope(|scope| engine.distances(scope, candidates.view(), None, None, None, &mut distances, &mut workspace))
             .unwrap();
         assert_eq!(storage[..], [3, 6, 6, 0]);
-
-        let device = unsafe { DeviceAllocator::new(&gpu) };
-        let layout = Layout::from_size_align(4096, 256).unwrap();
-        let block = device.allocate(layout).unwrap();
-        assert_eq!(block.as_ptr().cast::<u8>().addr() % 256, 0);
-        unsafe { device.deallocate(block.cast(), layout) };
     }
 
     /// A column in the CPU's unified memory and a borrowed Arrow tape read like their slices.
@@ -1549,8 +1712,8 @@ mod tests {
         extern crate alloc;
         use alloc::vec::Vec;
 
-        let cpu = Stream::default(Capabilities::enabled_cpu());
-        let unified = UnifiedAllocator::new(&cpu);
+        let cpu = Stream::default(Capabilities::enabled_cpu()).unwrap();
+        let unified = UnifiedAllocator::new(&cpu).unwrap();
         let words = ["sitting", "sunday", "", "kitten"];
         let slices = sz::StringsView::from_slices(&words);
         let column = sz::Strings::copy_in(slices, unified, &cpu).unwrap();
@@ -1558,7 +1721,8 @@ mod tests {
         assert!(column.view().iter().eq(slices.iter()) && arrow.iter().eq(slices.iter()));
 
         let engine = sz::LevenshteinEngine::new(&["kitten"], sz::LevenshteinSymbol::Bytes, &cpu).unwrap();
-        let mut workspace = vec![0u8; engine.distances_workspace(words.len(), 19, &cpu).unwrap().fastest_bytes];
+        let workspace_bytes = engine.distances_workspace(words.len(), 19, &cpu).unwrap().device.fastest_bytes;
+        let mut workspace = DeviceBuffer::<u8>::new_in(workspace_bytes, DeviceAllocator::new(&cpu).unwrap()).unwrap();
         let mut from_slices = [0usize; 4];
         let mut from_arrow = [0usize; 4];
         let mut from_column = Vec::new_in(unified);
@@ -1574,20 +1738,30 @@ mod tests {
         assert_eq!(from_column[..], from_slices);
     }
 
-    /// A verb refuses a stream of another group before queuing anything, and its scope reports that
-    /// ahead of its own join, which fails where this build lacks the vendor.
+    /// A verb refuses a stream of another group, or a device buffer of another stream, before
+    /// queuing anything, and its scope reports that ahead of its own join.
     #[test]
     fn scopes_refuse_engines_of_another_group() {
-        let cpu = Stream::default(Capabilities::enabled_cpu());
+        let gpus = [Capabilities::enabled_cuda, Capabilities::enabled_rocm, Capabilities::enabled_metal];
+        let Some(gpu) = gpus.into_iter().find_map(|enabled| Stream::new(enabled(0).ok()?, 0).ok()) else {
+            return crate::testing::skipped("no GPU device");
+        };
+        let cpu = Stream::default(Capabilities::enabled_cpu()).unwrap();
         let engine = sz::LevenshteinEngine::new(&["kitten"], sz::LevenshteinSymbol::Bytes, &cpu).unwrap();
-        let mut workspace = vec![0u8; engine.distances_workspace(1, 7, &cpu).unwrap().fastest_bytes];
+        let workspace_bytes = engine.distances_workspace(1, 7, &cpu).unwrap().device.fastest_bytes;
+        let mut workspace = DeviceBuffer::<u8>::new_in(workspace_bytes, DeviceAllocator::new(&cpu).unwrap()).unwrap();
         let mut storage = [0usize; 1];
         let mut distances = MatrixSpan::from_slice(&mut storage, [1, 1]).unwrap();
-        let gpu = Stream::default(Capability::Metal.into());
         let candidates = sz::StringsView::from_slices(&["sitting"]);
         let refused =
             gpu.scope(|scope| engine.distances(scope, candidates, None, None, None, &mut distances, &mut workspace));
         assert_eq!(refused, Err(Status::DeviceCodeMismatch));
+        let mut device_workspace =
+            DeviceBuffer::<u8>::new_in(workspace_bytes, DeviceAllocator::new(&gpu).unwrap()).unwrap();
+        let refused = cpu.scope(|scope| {
+            engine.distances(scope, candidates, None, None, None, &mut distances, &mut device_workspace)
+        });
+        assert_eq!(refused, Err(Status::DeviceMemoryMismatch));
     }
 
     /// A stream moved into a spawned thread runs a verb there and is freed there.
@@ -1599,15 +1773,15 @@ mod tests {
         let capabilities = Capabilities::enabled_cuda(0).unwrap_or(Capabilities::enabled_cpu());
         let stream = Stream::new(capabilities, 0).unwrap();
         let worker = std::thread::spawn(move || {
-            let cpu = Stream::default(Capabilities::enabled_cpu());
-            let unified = UnifiedAllocator::new(&stream);
+            let cpu = Stream::default(Capabilities::enabled_cpu()).unwrap();
+            let pinned = PinnedAllocator::new(&stream)?;
             let words = sz::StringsView::from_slices(&["sitting", "kitten"]);
-            let candidates = sz::Strings::copy_in(words, unified, &cpu)?;
-            let mut storage = Vec::new_in(unified);
+            let candidates = sz::Strings::copy_in(words, pinned, &cpu)?;
+            let mut storage = Vec::new_in(pinned);
             storage.resize(2, usize::MAX);
             let engine = sz::LevenshteinEngine::new(&["kitten"], sz::LevenshteinSymbol::Bytes, &stream)?;
-            let mut workspace = Vec::new_in(unified);
-            workspace.resize(engine.distances_workspace(2, 13, &stream)?.fastest_bytes, 0u8);
+            let bytes = engine.distances_workspace(2, 13, &stream)?.device.fastest_bytes;
+            let mut workspace = DeviceBuffer::<u8>::new_in(bytes, DeviceAllocator::new(&stream)?)?;
             let mut distances = MatrixSpan::from_slice(&mut storage, [1, 2])?;
             stream.scope(|scope| {
                 engine.distances(scope, candidates.view(), None, None, None, &mut distances, &mut workspace)
@@ -1629,8 +1803,8 @@ mod tests {
             return crate::testing::skipped("no CUDA device");
         };
         let gpu = Stream::new(capabilities, 0).unwrap();
-        let cpu = Stream::default(Capabilities::enabled_cpu());
-        let unified = UnifiedAllocator::new(&gpu);
+        let cpu = Stream::default(Capabilities::enabled_cpu()).unwrap();
+        let unified = UnifiedAllocator::new(&gpu).unwrap();
         let queries = ["kitten", "saturday", "Straße"];
         let words = sz::StringsView::from_slices(&["sitting", "sunday", "strasse", "", "kitten"]);
         let candidates = sz::Strings::copy_in(words, unified, &cpu).unwrap();
@@ -1639,7 +1813,9 @@ mod tests {
 
         let shape = [queries.len(), words.len()];
         let host = sz::LevenshteinEngine::new(&queries, sz::LevenshteinSymbol::Bytes, &cpu).unwrap();
-        let mut host_workspace = vec![0u8; host.distances_workspace(words.len(), 26, &cpu).unwrap().fastest_bytes];
+        let host_workspace_bytes = host.distances_workspace(words.len(), 26, &cpu).unwrap().device.fastest_bytes;
+        let mut host_workspace =
+            DeviceBuffer::<u8>::new_in(host_workspace_bytes, DeviceAllocator::new(&cpu).unwrap()).unwrap();
         let mut host_distances = [0usize; 15];
         let mut column_distances = [0usize; 15];
         for (candidates, distances) in [(words, &mut host_distances), (candidates.view(), &mut column_distances)] {
@@ -1650,8 +1826,9 @@ mod tests {
         assert_eq!(column_distances, host_distances);
 
         let device = sz::LevenshteinEngine::new(&queries, sz::LevenshteinSymbol::Bytes, &gpu).unwrap();
-        let mut device_workspace = Vec::new_in(unified);
-        device_workspace.resize(device.distances_workspace(words.len(), 26, &gpu).unwrap().fastest_bytes, 0u8);
+        let device_bytes = device.distances_workspace(words.len(), 26, &gpu).unwrap().device.fastest_bytes;
+        let mut device_workspace =
+            DeviceBuffer::<u8>::new_in(device_bytes, DeviceAllocator::new(&gpu).unwrap()).unwrap();
         let mut distances = MatrixSpan::from_slice(&mut device_distances, shape).unwrap();
         gpu.scope(|scope| {
             device.distances(scope, candidates.view(), None, None, None, &mut distances, &mut device_workspace)

@@ -115,11 +115,11 @@ impl Bm25Params {
 ///
 /// ```rust
 /// use stringzilla::{
-///     Capabilities, CaseSensitivity, Stream, StringsView, SubstringsEngine, SubstringsOverlapPolicy, VectorSpan,
-///     SUBSTRINGS_HOT_STATES_AUTO, SUBSTRINGS_MATCHES_BUDGET_AUTO,
+///     Capabilities, CaseSensitivity, DeviceAllocator, DeviceBuffer, Stream, StringsView, SubstringsEngine,
+///     SubstringsOverlapPolicy, VectorSpan, SUBSTRINGS_HOT_STATES_AUTO, SUBSTRINGS_MATCHES_BUDGET_AUTO,
 /// };
 ///
-/// let cpu = Stream::default(Capabilities::enabled_cpu());
+/// let cpu = Stream::default(Capabilities::enabled_cpu()).unwrap();
 /// let engine = SubstringsEngine::new(
 ///     &["cat", "catalog"],
 ///     CaseSensitivity::Cased,
@@ -132,7 +132,8 @@ impl Bm25Params {
 /// .unwrap();
 ///
 /// let documents = StringsView::from_slices(&["a catalog of cats", "nothing here"]);
-/// let mut workspace = vec![0u8; engine.workspace(documents.len(), 29, &cpu).unwrap().fastest_bytes];
+/// let workspace_bytes = engine.workspace(documents.len(), 29, &cpu).unwrap().device.fastest_bytes;
+/// let mut workspace = DeviceBuffer::<u8>::new_in(workspace_bytes, DeviceAllocator::new(&cpu).unwrap()).unwrap();
 /// let mut storage = [0usize; 2];
 /// let mut overflow = 0usize;
 /// let mut counts = VectorSpan::from_slice(&mut storage).unwrap();
@@ -172,6 +173,7 @@ pub struct SubstringsEngine {
     allocator: sz_allocator_t,
     memory: *mut c_void,
     memory_bytes: usize,
+    memory_device: *mut c_void,
 }
 
 // No round writes the engine, so threads may walk it at once, each with its own workspace, and its
@@ -258,18 +260,19 @@ impl SubstringsEngine {
     /// [`Status::UnexpectedDimensions`] otherwise. A stream of another group than the engine's is
     /// refused with [`Status::DeviceCodeMismatch`], here and by every verb below.
     ///
-    /// `workspace` holds at least the `smallest_bytes` of [`SubstringsEngine::workspace`] for these
-    /// haystacks, in memory the engine's device reaches, like a `Vec` in a [`UnifiedAllocator`],
-    /// and a shorter one is refused with [`Status::UnexpectedDimensions`] before anything is
-    /// queued, here and by every verb below.
+    /// `workspace` holds at least the `device.smallest_bytes` of [`SubstringsEngine::workspace`]
+    /// for these haystacks, in a [`DeviceBuffer`] on the engine's device, and a shorter one is
+    /// refused with [`Status::UnexpectedDimensions`] before anything is queued, here and by every
+    /// verb below.
     pub fn contains<'scope>(
         &'scope self,
         scope: &'scope Scope<'scope, '_>,
         haystacks: StringsView<'scope>,
         contained: &'scope mut [u8],
-        workspace: &'scope mut [u8],
+        workspace: impl StreamWrite<'scope, u8>,
     ) -> Result<(), Status> {
         let stream = scope.stream_for(self.capability)?;
+        let (scratch, scratch_bytes) = workspace.as_raw_mut(stream)?;
         if contained.len() < haystacks.len().div_ceil(8) {
             return Err(Status::UnexpectedDimensions);
         }
@@ -278,8 +281,8 @@ impl SubstringsEngine {
                 self,
                 &haystacks.view,
                 contained.as_mut_ptr(),
-                workspace.as_mut_ptr().cast(),
-                workspace.len(),
+                scratch.cast(),
+                scratch_bytes,
                 stream.as_raw(),
             )
         }
@@ -304,9 +307,10 @@ impl SubstringsEngine {
         haystacks: StringsView<'scope>,
         counts: &'scope mut VectorSpan<'_, usize>,
         overflow: &'scope mut usize,
-        workspace: &'scope mut [u8],
+        workspace: impl StreamWrite<'scope, u8>,
     ) -> Result<(), Status> {
         let stream = scope.stream_for(self.capability)?;
+        let (scratch, scratch_bytes) = workspace.as_raw_mut(stream)?;
         if counts.dims() != haystacks.len() {
             return Err(Status::UnexpectedDimensions);
         }
@@ -317,8 +321,8 @@ impl SubstringsEngine {
                 counts.as_mut_ptr(),
                 counts.stride_bytes() as usize,
                 overflow,
-                workspace.as_mut_ptr().cast(),
-                workspace.len(),
+                scratch.cast(),
+                scratch_bytes,
                 stream.as_raw(),
             )
         }
@@ -340,9 +344,10 @@ impl SubstringsEngine {
         matches: &'scope mut [Match],
         matches_offsets: &'scope mut [usize],
         overflow: &'scope mut usize,
-        workspace: &'scope mut [u8],
+        workspace: impl StreamWrite<'scope, u8>,
     ) -> Result<(), Status> {
         let stream = scope.stream_for(self.capability)?;
+        let (scratch, scratch_bytes) = workspace.as_raw_mut(stream)?;
         if matches_offsets.len() < haystacks.len() + 1 {
             return Err(Status::UnexpectedDimensions);
         }
@@ -355,8 +360,8 @@ impl SubstringsEngine {
                 capacity,
                 matches_offsets.as_mut_ptr(),
                 overflow,
-                workspace.as_mut_ptr().cast(),
-                workspace.len(),
+                scratch.cast(),
+                scratch_bytes,
                 stream.as_raw(),
             )
         }
@@ -384,9 +389,10 @@ impl SubstringsEngine {
         target: &'scope mut [u8],
         offsets: &'scope mut [usize],
         overflow: &'scope mut usize,
-        workspace: &'scope mut [u8],
+        workspace: impl StreamWrite<'scope, u8>,
     ) -> Result<(), Status> {
         let stream = scope.stream_for(self.capability)?;
+        let (scratch, scratch_bytes) = workspace.as_raw_mut(stream)?;
         if replacements.len() != self.needles_count() || offsets.len() < haystacks.len() + 1 {
             return Err(Status::UnexpectedDimensions);
         }
@@ -401,8 +407,8 @@ impl SubstringsEngine {
                 capacity,
                 offsets.as_mut_ptr(),
                 overflow,
-                workspace.as_mut_ptr().cast(),
-                workspace.len(),
+                scratch.cast(),
+                scratch_bytes,
                 stream.as_raw(),
             )
         }
@@ -429,12 +435,13 @@ impl SubstringsEngine {
         parameters: &'scope Bm25Params,
         needle_weights: &'scope [f32],
         scores: &'scope mut VectorSpan<'_, f32>,
-        workspace: &'scope mut [u8],
+        workspace: impl StreamWrite<'scope, u8>,
     ) -> Result<(), Status> {
         if needle_weights.len() < self.needles_count() {
             return Err(Status::UnexpectedDimensions);
         }
         let stream = scope.stream_for(self.capability)?;
+        let (scratch, scratch_bytes) = workspace.as_raw_mut(stream)?;
         if scores.dims() != haystacks.len() {
             return Err(Status::UnexpectedDimensions);
         }
@@ -452,8 +459,8 @@ impl SubstringsEngine {
                 needle_weights.as_ptr(),
                 scores.as_mut_ptr(),
                 scores.stride_bytes() as usize,
-                workspace.as_mut_ptr().cast(),
-                workspace.len(),
+                scratch.cast(),
+                scratch_bytes,
                 stream.as_raw(),
             )
         }
@@ -480,7 +487,7 @@ mod tests {
     /// Counts fill a strided column, one entry per haystack, and refuse a column of another length.
     #[test]
     fn counts_fill_a_strided_column() {
-        let cpu = Stream::default(Capabilities::enabled_cpu());
+        let cpu = Stream::default(Capabilities::enabled_cpu()).unwrap();
         let engine = SubstringsEngine::new(
             &["cat"],
             CaseSensitivity::Cased,
@@ -492,7 +499,8 @@ mod tests {
         )
         .unwrap();
         let haystacks = StringsView::from_slices(&["cat cat", "dog", "cat"]);
-        let mut workspace = vec![0u8; engine.workspace(haystacks.len(), 13, &cpu).unwrap().fastest_bytes];
+        let workspace_bytes = engine.workspace(haystacks.len(), 13, &cpu).unwrap().device.fastest_bytes;
+        let mut workspace = DeviceBuffer::<u8>::new_in(workspace_bytes, DeviceAllocator::new(&cpu).unwrap()).unwrap();
         let mut overflow = usize::MAX;
         let mut storage = [usize::MAX; 5];
         let mut counts = VectorSpan::from_slice_strided(&mut storage, 3, 2 * size_of::<usize>() as isize).unwrap();
@@ -510,7 +518,7 @@ mod tests {
     /// the whole, and a workspace shorter than the sizing verb's answer is refused.
     #[test]
     fn replace_writes_the_fitting_prefix() {
-        let cpu = Stream::default(Capabilities::enabled_cpu());
+        let cpu = Stream::default(Capabilities::enabled_cpu()).unwrap();
         let engine = SubstringsEngine::new(
             &["cat"],
             CaseSensitivity::Cased,
@@ -523,8 +531,8 @@ mod tests {
         .unwrap();
         let haystacks = StringsView::from_slices(&["a cat", "cat!"]);
         let replacements = StringsView::from_slices(&["tiger"]);
-        let bytes = engine.workspace(haystacks.len(), 9, &cpu).unwrap().fastest_bytes;
-        let mut workspace = vec![0u8; bytes];
+        let bytes = engine.workspace(haystacks.len(), 9, &cpu).unwrap().device.fastest_bytes;
+        let mut workspace = DeviceBuffer::<u8>::new_in(bytes, DeviceAllocator::new(&cpu).unwrap()).unwrap();
         let mut overflow = usize::MAX;
         let mut offsets = [0usize; 3];
         let mut target = [0u8; 9];
@@ -534,7 +542,7 @@ mod tests {
         .unwrap();
         assert_eq!((offsets, overflow), ([0, 7, 13], 0));
         assert_eq!(&target, b"a tigerti");
-        let mut short = vec![0u8; bytes - 1];
+        let mut short = DeviceBuffer::<u8>::new_in(bytes - 1, DeviceAllocator::new(&cpu).unwrap()).unwrap();
         assert_eq!(
             cpu.scope(|scope| {
                 engine.replace(scope, haystacks, replacements, &mut target, &mut offsets, &mut overflow, &mut short)

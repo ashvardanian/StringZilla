@@ -6,8 +6,8 @@
  *      call runs in, the memory both sides address, the launches, the streams and the producers,
  *      and the cross-lane steps its kernels hand the shared walks.
  *
- *  Every call runs on the device of the stream it is given, which @c sz_device_enter_cuda_ makes
- *  current for its duration, and a null stream runs on the caller's current device.
+ *  Every call runs on the device of the stream record it is given, which @c sz_device_enter_cuda_
+ *  makes current for its duration; a null stream names the CPU, so a CUDA call refuses it.
  *
  *  Only nvcc sees past the guard, and nothing here is shared with ROCm, whose twins live in
  *  <tt>rocm.cuh</tt> under their own names, so a library holding both vendors links one body per name.
@@ -24,7 +24,12 @@
 #include "stringzilla/capabilities.h" // `sz_cap_cuda_k`, `sz_cap_ampere_k`
 
 #if STRINGZILLA_ARCH_CUDA_
+#include <cuda.h>         // `CUmemLocation`, `CU_MEM_ACCESS_FLAGS_PROT_READWRITE`
 #include <cuda_runtime.h> // `cudaLaunchKernel`, `cudaMallocManaged`, `cudaSetDevice`
+
+#if (STRINGZILLA_HEADER_ONLY || STRINGZILLA_TARGET_CUDA) && (STRINGZILLA_FAMILY_UTF8_NORM || STRINGZILLA_FAMILY_STRINGS)
+#include "stringzilla/utf8_norm/simt.cuh" // `sz_utf8_norm_tables_place_simt_`
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -32,40 +37,88 @@ extern "C" {
 
 #pragma region Device Memory
 
+/** A stream this library made or adopted; every vendor's record starts with its capability group.
+ *  Freeing it destroys @c owned_queue, null for an adopted queue, and the normalization tables
+ *  @c utf8_norm_tables uploaded. */
+typedef struct sz_stream_cuda_t_ {
+    sz_capability_group_t vendor;
+    cudaStream_t queue;
+    int device;
+    cudaStream_t owned_queue;
+    void *utf8_norm_tables;
+} sz_stream_cuda_t_;
+
+/** The @c cudaStream_t of a stream record. */
+STRINGZILLA_INLINE cudaStream_t sz_stream_queue_cuda_(sz_stream_t stream) {
+    return ((sz_stream_cuda_t_ const *)stream)->queue;
+}
+
 /**
- *  @brief Makes the device @p stream belongs to current for one call, keeping the caller's device
- *      in @p caller.
+ *  @brief Makes the device of the record @p stream current for one call, keeping the caller's
+ *      device in @p caller.
  *
  *  The runtime keeps each device's primary context from its first use, so switching is two runtime
  *  calls and the thread's device is restored by @ref sz_device_leave_cuda_ rather than left behind.
  *
- *  @param[in] stream The stream the call enqueues on, which names its device, or
- *      @c STRINGZILLA_NULL for the default stream of the caller's current device.
- *  @return @c sz_success_k, @c sz_missing_gpu_k when the runtime has no device to make current, or
- *      @c sz_device_memory_mismatch_k for a stream the runtime cannot place, in which case the
- *      caller's device stays current.
+ *  @param[in] stream A @c sz_stream_init_cuda or @c sz_stream_adopt_cuda record naming its device.
+ *  @return @c sz_success_k, or @c sz_missing_gpu_k for a null stream, a record of another vendor,
+ *      or a device the runtime cannot make current, which leaves the caller's device current.
  */
 STRINGZILLA_INLINE sz_status_t sz_device_enter_cuda_(sz_stream_t stream, int *caller) {
-    int device = 0;
+    if (!stream || *(sz_capability_group_t const *)stream != sz_capability_group_cuda_k) return sz_missing_gpu_k;
+    sz_stream_cuda_t_ const *const record = (sz_stream_cuda_t_ const *)stream;
     if (cudaGetDevice(caller) != cudaSuccess) return sz_missing_gpu_k;
-    if (!stream) return sz_success_k;
-    if (cudaStreamGetDevice((cudaStream_t)stream, &device) != cudaSuccess) return sz_device_memory_mismatch_k;
-    return cudaSetDevice(device) == cudaSuccess ? sz_success_k : sz_missing_gpu_k;
+    return cudaSetDevice(record->device) == cudaSuccess ? sz_success_k : sz_missing_gpu_k;
 }
 
 /** Makes @p caller current again, closing the scope @c sz_device_enter_cuda_ opened. */
 STRINGZILLA_INLINE void sz_device_leave_cuda_(int caller) { sz_unused_(cudaSetDevice(caller)); }
 
-/** Accepts memory the current device addresses: managed memory, its own allocation, or registered
- *  host memory it reads over the bus, whose device address the driver reports. */
-STRINGZILLA_INLINE sz_bool_t sz_memory_accessible_cuda_(void const *pointer) {
+typedef CUresult (*sz_memory_access_cuda_t)(unsigned long long *, CUmemLocation const *, CUdeviceptr);
+
+/** The driver's @c cuMemGetAccess, resolved through the runtime so nothing links against the driver
+ *  library, or null when the driver lacks it. */
+STRINGZILLA_INLINE sz_memory_access_cuda_t sz_memory_access_resolve_cuda_(void) {
+    void *entry = STRINGZILLA_NULL;
+    enum cudaDriverEntryPointQueryResult found;
+    if (cudaGetDriverEntryPointByVersion("cuMemGetAccess", &entry, 12000, cudaEnableDefault, &found) != cudaSuccess ||
+        found != cudaDriverEntryPointSuccess)
+        return STRINGZILLA_NULL;
+    return (sz_memory_access_cuda_t)entry;
+}
+
+/** Whether @p address lies in a virtual-memory range another device owns that @p device may read
+ *  and write, as @c cuMemSetAccess grants for peer views. */
+STRINGZILLA_INLINE sz_bool_t sz_mapped_read_write_cuda_(void const *address, int device) {
+    sz_memory_access_cuda_t const access = sz_memory_access_resolve_cuda_();
+    unsigned long long flags = 0;
+    CUmemLocation location;
+    location.type = CU_MEM_LOCATION_TYPE_DEVICE, location.id = device;
+    return (sz_bool_t)(access && access(&flags, &location, (CUdeviceptr)address) == CUDA_SUCCESS &&
+                       flags == CU_MEM_ACCESS_FLAGS_PROT_READWRITE);
+}
+
+/** Accepts @p address when the current device addresses it: managed memory, its own allocation, a
+ *  peer's virtual-memory range mapped read-write for it, or registered host memory it reads over
+ *  the bus, whose device address the driver reports. */
+STRINGZILLA_INLINE sz_bool_t sz_address_accessible_cuda_(void const *address) {
     int device = 0;
     cudaPointerAttributes attributes;
-    if (cudaPointerGetAttributes(&attributes, pointer) != cudaSuccess || cudaGetDevice(&device) != cudaSuccess)
+    if (cudaPointerGetAttributes(&attributes, address) != cudaSuccess || cudaGetDevice(&device) != cudaSuccess)
         return sz_false_k;
     if (attributes.type == cudaMemoryTypeManaged) return sz_true_k;
     if (attributes.type == cudaMemoryTypeHost) return (sz_bool_t)(attributes.devicePointer != STRINGZILLA_NULL);
-    return attributes.type == cudaMemoryTypeDevice && attributes.device == device ? sz_true_k : sz_false_k;
+    if (attributes.type != cudaMemoryTypeDevice) return sz_false_k;
+    return (sz_bool_t)(attributes.device == device || sz_mapped_read_write_cuda_(address, device));
+}
+
+/** Whether the current device reaches both ends of the range, as @c sz_address_accessible_cuda_
+ *  accepts them, refusing a range that wraps past the address space. */
+STRINGZILLA_INLINE sz_bool_t sz_memory_accessible_cuda_(void const *pointer, sz_size_t bytes) {
+    sz_size_t const address = (sz_size_t)pointer;
+    if (bytes > 1 && bytes - 1 > STRINGZILLA_SIZE_MAX - address) return sz_false_k;
+    return (sz_bool_t)(sz_address_accessible_cuda_(pointer) &&
+                       (bytes < 2 || sz_address_accessible_cuda_((void const *)(address + (bytes - 1)))));
 }
 
 /** Whether @p strings is a tape the device reaches, its payload null only when all are empty. */
@@ -74,22 +127,28 @@ STRINGZILLA_INLINE sz_bool_t sz_strings_accessible_cuda_(sz_strings_view_t const
     sz_cptr_t const data = wide ? strings->data.u64_tape.data : strings->data.u32_tape.data;
     void const *const offsets = wide ? (void const *)strings->data.u64_tape.offsets
                                      : (void const *)strings->data.u32_tape.offsets;
-    return (sz_bool_t)(strings->layout != sz_strings_accessor_k && (!data || sz_memory_accessible_cuda_(data)) &&
-                       sz_memory_accessible_cuda_(offsets));
+    sz_size_t const offsets_bytes = sz_size_saturating_mul(sz_size_saturating_add(strings->count, 1),
+                                                           wide ? sizeof(sz_u64_t) : sizeof(sz_u32_t));
+    // The payload's length sits in device-side offsets the host must not read,
+    // so only its start is checked.
+    return (sz_bool_t)(strings->layout != sz_strings_accessor_k && (!data || sz_memory_accessible_cuda_(data, 1)) &&
+                       sz_memory_accessible_cuda_(offsets, offsets_bytes));
 }
 
 /*  Each allocator below is stateless, ignoring @c handle, and works on the device of its stream. */
 
+/** Allocates managed memory on the device of @p stream, or on the current device for a null one. */
 STRINGZILLA_INLINE void *sz_allocate_unified_cuda_(sz_size_t bytes, void *handle, sz_stream_t stream) {
     void *pointer = STRINGZILLA_NULL;
     int caller = 0;
     sz_unused_(handle);
-    if (sz_device_enter_cuda_(stream, &caller) != sz_success_k) return STRINGZILLA_NULL;
+    if (stream && sz_device_enter_cuda_(stream, &caller) != sz_success_k) return STRINGZILLA_NULL;
     if (cudaMallocManaged(&pointer, bytes, cudaMemAttachGlobal) != cudaSuccess) pointer = STRINGZILLA_NULL;
-    sz_device_leave_cuda_(caller);
+    if (stream) sz_device_leave_cuda_(caller);
     return pointer;
 }
 
+/** Allocates device memory on the device of @p stream, refusing a null stream. */
 STRINGZILLA_INLINE void *sz_allocate_device_cuda_(sz_size_t bytes, void *handle, sz_stream_t stream) {
     void *pointer = STRINGZILLA_NULL;
     int caller = 0;
@@ -100,45 +159,92 @@ STRINGZILLA_INLINE void *sz_allocate_device_cuda_(sz_size_t bytes, void *handle,
     return pointer;
 }
 
+/** Allocates host pages every device reads, through the device of @p stream or the current one. */
 STRINGZILLA_INLINE void *sz_allocate_pinned_cuda_(sz_size_t bytes, void *handle, sz_stream_t stream) {
     void *pointer = STRINGZILLA_NULL;
     int caller = 0;
     sz_unused_(handle);
-    if (sz_device_enter_cuda_(stream, &caller) != sz_success_k) return STRINGZILLA_NULL;
-    if (cudaHostAlloc(&pointer, bytes, cudaHostAllocDefault) != cudaSuccess) pointer = STRINGZILLA_NULL;
-    sz_device_leave_cuda_(caller);
+    if (stream && sz_device_enter_cuda_(stream, &caller) != sz_success_k) return STRINGZILLA_NULL;
+    if (cudaHostAlloc(&pointer, bytes, cudaHostAllocPortable) != cudaSuccess) pointer = STRINGZILLA_NULL;
+    if (stream) sz_device_leave_cuda_(caller);
     return pointer;
+}
+
+/**
+ *  @brief Makes current the device the driver says owns @p pointer, so a block outlives its stream
+ *      and a stream of another device cannot leak it.
+ *
+ *  @return Whether to free, false for a pointer the driver does not know.
+ */
+STRINGZILLA_INLINE sz_bool_t sz_free_enter_cuda_(void const *pointer, int *caller) {
+    cudaPointerAttributes attributes;
+    if (cudaGetDevice(caller) != cudaSuccess) return sz_false_k;
+    if (cudaPointerGetAttributes(&attributes, pointer) != cudaSuccess ||
+        attributes.type == cudaMemoryTypeUnregistered) {
+        sz_unused_(cudaGetLastError());
+        return sz_false_k;
+    }
+    if (attributes.device >= 0) sz_unused_(cudaSetDevice(attributes.device));
+    return sz_true_k;
+}
+
+/** Allocates @p bytes of device scratch in the order of @p stream, behind the work queued on it. */
+STRINGZILLA_INLINE void *sz_allocate_ordered_cuda_(sz_size_t bytes, sz_stream_t stream) {
+    void *block = STRINGZILLA_NULL;
+    return cudaMallocAsync(&block, bytes, sz_stream_queue_cuda_(stream)) == cudaSuccess ? block : STRINGZILLA_NULL;
+}
+
+/** Frees a block of @ref sz_allocate_ordered_cuda_ behind the work queued on @p stream. */
+STRINGZILLA_INLINE sz_bool_t sz_free_ordered_cuda_(void *block, sz_stream_t stream) {
+    return (sz_bool_t)(cudaFreeAsync(block, sz_stream_queue_cuda_(stream)) == cudaSuccess);
 }
 
 /** Frees unified and device blocks alike, once the device is done with everything queued before. */
 STRINGZILLA_INLINE void sz_free_device_cuda_(void *pointer, sz_size_t bytes, void *handle, sz_stream_t stream) {
     int caller = 0;
-    sz_unused_(bytes), sz_unused_(handle);
-    if (!pointer || sz_device_enter_cuda_(stream, &caller) != sz_success_k) return;
+    sz_unused_(bytes), sz_unused_(handle), sz_unused_(stream);
+    if (!pointer || !sz_free_enter_cuda_(pointer, &caller)) return;
     sz_unused_(cudaFree(pointer));
     sz_device_leave_cuda_(caller);
 }
 
 STRINGZILLA_INLINE void sz_free_pinned_cuda_(void *pointer, sz_size_t bytes, void *handle, sz_stream_t stream) {
     int caller = 0;
-    sz_unused_(bytes), sz_unused_(handle);
-    if (!pointer || sz_device_enter_cuda_(stream, &caller) != sz_success_k) return;
+    sz_unused_(bytes), sz_unused_(handle), sz_unused_(stream);
+    if (!pointer || !sz_free_enter_cuda_(pointer, &caller)) return;
     sz_unused_(cudaFreeHost(pointer));
     sz_device_leave_cuda_(caller);
 }
 
-/** Moves a block into a fresh one from @p allocate with a copy on @p stream, then frees the old one
- *  through @p release, which waits for the device. */
+/** Copies @p length bytes of @p source into @p target, each in host or device memory, in order on
+ *  @p stream. */
+STRINGZILLA_INLINE sz_status_t sz_copy_cuda_(void *target, void const *source, sz_size_t length, sz_stream_t stream) {
+    return cudaMemcpyAsync(target, source, length, cudaMemcpyDefault, sz_stream_queue_cuda_(stream)) == cudaSuccess
+               ? sz_success_k
+               : sz_device_code_mismatch_k;
+}
+
+/** Moves a block into a fresh one from @p allocate with a copy on @p stream in its device's scope,
+ *  and waits for that copy before @p release frees the old one, as a pinned free does not wait.
+ *  A null stream copies on the host, as only host-visible blocks allocate without one. */
 STRINGZILLA_INLINE void *sz_reallocate_cuda_(void *pointer, sz_size_t old_bytes, sz_size_t new_bytes, void *handle,
                                              sz_stream_t stream, sz_allocate_t allocate, sz_free_t release) {
+    int caller = 0;
+    sz_status_t status = sz_success_k;
     if (!new_bytes) {
         release(pointer, old_bytes, handle, stream);
         return STRINGZILLA_NULL;
     }
     void *const moved = allocate(new_bytes, handle, stream);
     if (!moved || !pointer) return moved;
-    if (cudaMemcpyAsync(moved, pointer, sz_min_of_two(old_bytes, new_bytes), cudaMemcpyDefault, (cudaStream_t)stream) !=
-        cudaSuccess) {
+    if (!stream) memcpy(moved, pointer, sz_min_of_two(old_bytes, new_bytes));
+    else if ((status = sz_device_enter_cuda_(stream, &caller)) == sz_success_k) {
+        status = sz_copy_cuda_(moved, pointer, sz_min_of_two(old_bytes, new_bytes), stream);
+        if (status == sz_success_k && cudaStreamSynchronize(sz_stream_queue_cuda_(stream)) != cudaSuccess)
+            status = sz_device_code_mismatch_k;
+        sz_device_leave_cuda_(caller);
+    }
+    if (status != sz_success_k) {
         release(moved, new_bytes, handle, stream);
         return STRINGZILLA_NULL;
     }
@@ -162,23 +268,6 @@ STRINGZILLA_INLINE void *sz_reallocate_pinned_cuda_(void *pointer, sz_size_t old
                                                     void *handle, sz_stream_t stream) {
     return sz_reallocate_cuda_(pointer, old_bytes, new_bytes, handle, stream, &sz_allocate_pinned_cuda_,
                                &sz_free_pinned_cuda_);
-}
-
-/**
- *  @brief Initializes an allocator handing back memory both the host and the device address.
- *
- *  What a family's scratch needs when the host prepares it and a kernel reads it - a prepared
- *  query's window table, a Myers mask table - and what the convenience verbs stage a host-resident
- *  caller's arguments into.
- *
- *  @param[out] allocator The stateless allocator to initialize, each call on its stream's device.
- *  @sa sz_allocator_init_heap
- */
-STRINGZILLA_INLINE void sz_allocator_init_unified_cuda_(sz_allocator_t *allocator) {
-    allocator->allocate = &sz_allocate_unified_cuda_;
-    allocator->reallocate = &sz_reallocate_unified_cuda_;
-    allocator->free = &sz_free_device_cuda_;
-    allocator->handle = STRINGZILLA_NULL;
 }
 
 #pragma endregion Device Memory
@@ -248,7 +337,8 @@ STRINGZILLA_INLINE sz_size_t sz_block_size_cuda_(void const *kernel, sz_size_t s
  *  address. The runtime's own error stays readable through @c cudaGetLastError. */
 STRINGZILLA_INLINE sz_status_t sz_launch_cuda_(void const *kernel, dim3 grid, dim3 block, void **arguments,
                                                sz_size_t shared_bytes, sz_stream_t stream) {
-    return cudaLaunchKernel(kernel, grid, block, arguments, shared_bytes, (cudaStream_t)stream) == cudaSuccess
+    cudaStream_t const queue = sz_stream_queue_cuda_(stream);
+    return cudaLaunchKernel(kernel, grid, block, arguments, shared_bytes, queue) == cudaSuccess
                ? sz_success_k
                : sz_device_code_mismatch_k;
 }
@@ -282,7 +372,7 @@ STRINGZILLA_INLINE sz_status_t sz_launch_clustered_cuda_(void const *kernel, dim
     cudaLaunchAttribute attribute;
     if (cluster_blocks <= 1) return sz_launch_cuda_(kernel, grid, block, arguments, shared_bytes, stream);
     config.gridDim = grid, config.blockDim = block, config.dynamicSmemBytes = shared_bytes;
-    config.stream = (cudaStream_t)stream;
+    config.stream = sz_stream_queue_cuda_(stream);
     attribute.id = cudaLaunchAttributeClusterDimension;
     attribute.val.clusterDim.x = (unsigned)cluster_blocks, attribute.val.clusterDim.y = 1;
     attribute.val.clusterDim.z = 1;
@@ -292,26 +382,26 @@ STRINGZILLA_INLINE sz_status_t sz_launch_clustered_cuda_(void const *kernel, dim
 
 /** Sets @p length bytes at device-reachable @p target to @p value, in order on @p stream. */
 STRINGZILLA_INLINE sz_status_t sz_fill_cuda_(void *target, sz_size_t length, sz_u8_t value, sz_stream_t stream) {
-    return cudaMemsetAsync(target, value, length, (cudaStream_t)stream) == cudaSuccess ? sz_success_k
-                                                                                       : sz_device_code_mismatch_k;
-}
-
-/** Copies @p length bytes of @p source into @p target, each in host or device memory, in order on
- *  @p stream. */
-STRINGZILLA_INLINE sz_status_t sz_copy_cuda_(void *target, void const *source, sz_size_t length, sz_stream_t stream) {
-    return cudaMemcpyAsync(target, source, length, cudaMemcpyDefault, (cudaStream_t)stream) == cudaSuccess
+    return cudaMemsetAsync(target, value, length, sz_stream_queue_cuda_(stream)) == cudaSuccess
                ? sz_success_k
                : sz_device_code_mismatch_k;
 }
 
-/** Copies @p bytes of host @p source into the @c __device__ variable at @p symbol, in order on
- *  @p stream; from pageable memory the runtime stages the copy before returning. */
-STRINGZILLA_INLINE sz_status_t sz_copy_to_symbol_cuda_(void const *symbol, void const *source, sz_size_t bytes,
-                                                       sz_stream_t stream) {
-    return cudaMemcpyToSymbolAsync(symbol, source, bytes, 0, cudaMemcpyHostToDevice, (cudaStream_t)stream) ==
-                   cudaSuccess
-               ? sz_success_k
-               : sz_device_code_mismatch_k;
+/** Allocates @p memory_bytes of the stream's device memory into @p memory_device and copies the
+ *  host block @p memory into it on @p stream, waiting for the copy so a verb on any stream of the
+ *  device reads it whole. @c sz_free_device_cuda_ releases the copy. */
+STRINGZILLA_INLINE sz_status_t sz_engine_mirror_cuda_(void const *memory, sz_size_t memory_bytes, void **memory_device,
+                                                      sz_stream_t stream) {
+    sz_status_t status;
+    *memory_device = sz_allocate_device_cuda_(memory_bytes, STRINGZILLA_NULL, stream);
+    if (!*memory_device) return sz_bad_alloc_k;
+    status = sz_copy_cuda_(*memory_device, memory, memory_bytes, stream);
+    if (status == sz_success_k && cudaStreamSynchronize(sz_stream_queue_cuda_(stream)) != cudaSuccess)
+        status = sz_device_code_mismatch_k;
+    if (status == sz_success_k) return status;
+    sz_free_device_cuda_(*memory_device, memory_bytes, STRINGZILLA_NULL, stream);
+    *memory_device = STRINGZILLA_NULL;
+    return status;
 }
 
 /** Waits for @p stream on its own device, leaving the caller's current device as it found it. */
@@ -319,44 +409,27 @@ STRINGZILLA_INLINE sz_status_t sz_stream_synchronize_cuda_(sz_stream_t stream) {
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = cudaStreamSynchronize((cudaStream_t)stream) == cudaSuccess ? sz_success_k : sz_device_code_mismatch_k;
+    status = cudaStreamSynchronize(sz_stream_queue_cuda_(stream)) == cudaSuccess ? sz_success_k
+                                                                                 : sz_device_code_mismatch_k;
     sz_device_leave_cuda_(caller);
     return status;
 }
 
-/** Destroys @p stream once the work queued on it completes; a null stream is the default one. */
-STRINGZILLA_INLINE sz_status_t sz_stream_free_cuda_(sz_stream_t stream) {
-    if (!stream) return sz_success_k;
-    return cudaStreamDestroy((cudaStream_t)stream) == cudaSuccess ? sz_success_k : sz_device_code_mismatch_k;
-}
-
-/** Whether @p stream still has work queued or running; a failed query answers that it has none. */
-STRINGZILLA_INLINE sz_bool_t sz_stream_query_cuda_(sz_stream_t stream) {
-    return cudaStreamQuery((cudaStream_t)stream) == cudaErrorNotReady ? sz_true_k : sz_false_k;
-}
-
-/** Migrates managed @p pointer to the current device on @p stream, so a kernel reading what the
- *  host just filled takes one bulk move rather than a fault per page. Memory the driver does not
- *  manage reports as much, which is not an error. */
-STRINGZILLA_INLINE void sz_prefetch_cuda_(void const *pointer, sz_size_t bytes, sz_stream_t stream) {
-    int device = 0;
-    cudaMemLocation where;
-    if (cudaGetDevice(&device) != cudaSuccess) return;
-    where.type = cudaMemLocationTypeDevice;
-    where.id = device;
-    sz_unused_(cudaMemPrefetchAsync(pointer, bytes, where, 0, (cudaStream_t)stream));
-}
-
-/** Marks the page-aligned range at managed @p pointer read-mostly on the device that owns it, so
- *  tables the host reads every call keep a copy on each side rather than migrating per call.
- *  Memory the driver does not manage is left as it is. */
-STRINGZILLA_INLINE void sz_read_mostly_cuda_(void const *pointer, sz_size_t bytes) {
-    cudaPointerAttributes attributes;
-    cudaMemLocation where;
-    if (cudaPointerGetAttributes(&attributes, pointer) != cudaSuccess || attributes.type != cudaMemoryTypeManaged)
-        return;
-    where.type = cudaMemLocationTypeDevice, where.id = attributes.device;
-    sz_unused_(cudaMemAdvise(pointer, bytes, cudaMemAdviseSetReadMostly, where));
+/** Releases the record @p stream and its normalization tables, destroying its queue once
+ *  the work on it completes unless the caller adopted it; a null stream or a record of
+ *  another vendor is left alone. */
+STRINGZILLA_INLINE void sz_stream_free_cuda_(sz_stream_t stream) {
+    if (!stream || *(sz_capability_group_t const *)stream != sz_capability_group_cuda_k) return;
+    sz_stream_cuda_t_ *const record = (sz_stream_cuda_t_ *)stream;
+    sz_allocator_t heap;
+    int caller = 0;
+    if (sz_device_enter_cuda_(stream, &caller) == sz_success_k) {
+        if (record->utf8_norm_tables) sz_unused_(cudaFree(record->utf8_norm_tables));
+        if (record->owned_queue) sz_unused_(cudaStreamDestroy(record->owned_queue));
+        sz_device_leave_cuda_(caller);
+    }
+    if (sz_allocator_init_heap(&heap) != sz_success_k) return;
+    heap.free(record, sizeof(sz_stream_cuda_t_), heap.handle, STRINGZILLA_NULL);
 }
 
 #pragma endregion Launches
@@ -386,7 +459,21 @@ STRINGZILLA_INLINE sz_status_t sz_capabilities_detected_cuda_(sz_size_t ordinal,
     return sz_success_k;
 }
 
-/** Creates a stream on CUDA device @p ordinal, leaving the caller's current device as it was. */
+/** Fills a record for @p queue on device @p device, which destroys @p owned_queue when freed. */
+STRINGZILLA_INLINE sz_status_t sz_stream_fill_cuda_(cudaStream_t queue, int device, cudaStream_t owned_queue,
+                                                    sz_stream_t *stream) {
+    sz_allocator_t heap;
+    sz_stream_cuda_t_ *record;
+    if (sz_allocator_init_heap(&heap) != sz_success_k) return sz_bad_alloc_k;
+    record = (sz_stream_cuda_t_ *)heap.allocate(sizeof(sz_stream_cuda_t_), heap.handle, STRINGZILLA_NULL);
+    if (!record) return sz_bad_alloc_k;
+    record->vendor = sz_capability_group_cuda_k, record->queue = queue, record->device = device;
+    record->owned_queue = owned_queue, record->utf8_norm_tables = STRINGZILLA_NULL;
+    *stream = record;
+    return sz_success_k;
+}
+
+/** Creates a stream record on CUDA device @p ordinal, keeping the caller's current device. */
 STRINGZILLA_INLINE sz_status_t sz_stream_init_cuda_(sz_size_t ordinal, sz_stream_t *stream) {
     int caller = 0;
     sz_status_t status = sz_success_k;
@@ -395,10 +482,66 @@ STRINGZILLA_INLINE sz_status_t sz_stream_init_cuda_(sz_size_t ordinal, sz_stream
     if (ordinal >= sz_count_devices_cuda_()) return sz_missing_gpu_k;
     if (cudaGetDevice(&caller) != cudaSuccess || cudaSetDevice((int)ordinal) != cudaSuccess) return sz_missing_gpu_k;
     if (cudaStreamCreate(&created) != cudaSuccess) status = sz_bad_alloc_k;
+    if (status == sz_success_k) status = sz_stream_fill_cuda_(created, (int)ordinal, created, stream);
+    if (status != sz_success_k && created) sz_unused_(cudaStreamDestroy(created));
     sz_device_leave_cuda_(caller);
-    *stream = (void *)created;
     return status;
 }
+
+/** Wraps the caller's @c cudaStream_t @p vendor_stream in a record on the device it belongs to. */
+STRINGZILLA_INLINE sz_status_t sz_stream_adopt_cuda_(void *vendor_stream, sz_stream_t *stream) {
+    int device = 0;
+    *stream = STRINGZILLA_NULL;
+    if (!vendor_stream) return sz_missing_gpu_k;
+    if (cudaStreamGetDevice((cudaStream_t)vendor_stream, &device) != cudaSuccess) return sz_missing_gpu_k;
+    return sz_stream_fill_cuda_((cudaStream_t)vendor_stream, device, STRINGZILLA_NULL, stream);
+}
+
+#if (STRINGZILLA_HEADER_ONLY || STRINGZILLA_TARGET_CUDA) && (STRINGZILLA_FAMILY_UTF8_NORM || STRINGZILLA_FAMILY_STRINGS)
+
+/** Uploads every table the device lookups read into one block of the new record @p stream, one copy
+ *  per table queued on it, so no verb allocates; a refusal frees the record and nulls @p stream. */
+STRINGZILLA_INLINE sz_status_t sz_utf8_norm_tables_upload_cuda_(sz_stream_t *stream) {
+    sz_stream_cuda_t_ *const record = (sz_stream_cuda_t_ *)*stream;
+    sz_utf8_norm_table_copy_simt_t copies[10];
+    sz_size_t const bytes = sz_utf8_norm_tables_place_simt_(STRINGZILLA_NULL, STRINGZILLA_NULL, copies);
+    char *const block = (char *)sz_allocate_device_cuda_(bytes, STRINGZILLA_NULL, *stream);
+    int caller = 0;
+    sz_status_t status = sz_bad_alloc_k;
+    if (block && (status = sz_device_enter_cuda_(*stream, &caller)) == sz_success_k) {
+        // The sources are static tables living as long as the process,
+        // so the queued copies may read them late.
+        for (sz_size_t index = 0; index != 10 && status == sz_success_k; ++index)
+            status = sz_copy_cuda_(block + copies[index].offset, copies[index].source, copies[index].bytes, *stream);
+        sz_device_leave_cuda_(caller);
+    }
+    record->utf8_norm_tables = block;
+    if (status == sz_success_k) return status;
+    sz_stream_free_cuda_(*stream);
+    *stream = STRINGZILLA_NULL;
+    return status;
+}
+#else
+STRINGZILLA_INLINE sz_status_t sz_utf8_norm_tables_upload_cuda_(sz_stream_t *stream) {
+    sz_unused_(stream);
+    return sz_success_k;
+}
+#endif
+
+#if STRINGZILLA_HEADER_ONLY
+STRINGZILLA_API sz_status_t sz_stream_init_cuda(sz_size_t ordinal, sz_stream_t *stream) {
+    sz_status_t const status = sz_stream_init_cuda_(ordinal, stream);
+    return status == sz_success_k ? sz_utf8_norm_tables_upload_cuda_(stream) : status;
+}
+STRINGZILLA_API sz_status_t sz_stream_adopt_cuda(void *vendor_stream, sz_stream_t *stream) {
+    sz_status_t const status = sz_stream_adopt_cuda_(vendor_stream, stream);
+    return status == sz_success_k ? sz_utf8_norm_tables_upload_cuda_(stream) : status;
+}
+STRINGZILLA_API void sz_stream_free_cuda(sz_stream_t stream) { sz_stream_free_cuda_(stream); }
+STRINGZILLA_API sz_status_t sz_stream_synchronize_cuda(sz_stream_t stream) {
+    return sz_stream_synchronize_cuda_(stream);
+}
+#endif
 
 #pragma endregion Devices
 
@@ -434,12 +577,6 @@ STRINGZILLA_DEVICE sz_u32_t sz_group_shuffle_up_cuda_(sz_u32_t value, unsigned d
  *  @c shfl.sync.idx ; groups may diverge from one another. */
 STRINGZILLA_DEVICE sz_u32_t sz_group_shuffle_index_cuda_(sz_u32_t value, unsigned lane, unsigned width) {
     return __shfl_sync(sz_group_members_cuda_(width), value, (int)lane, (int)width);
-}
-
-/** Whether @p predicate holds on any lane of this lane's aligned group of @p width lanes, with
- *  @c vote.sync.any ; groups may diverge from one another. */
-STRINGZILLA_DEVICE int sz_group_any_cuda_(int predicate, unsigned width) {
-    return __any_sync(sz_group_members_cuda_(width), predicate) != 0;
 }
 
 /** Lane zero's @p value across the warp, with @c shfl.sync.idx . */
