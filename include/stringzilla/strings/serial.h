@@ -20,7 +20,7 @@
 #include "stringzilla/capabilities.h"      // `sz_kernel_utf8_norm_t`
 #include "stringzilla/find/serial.h"       // `sz_find_byteset_serial_`, `sz_equal_serial_`
 #include "stringzilla/utf8_runes/serial.h" // `sz_rune_decode`, `sz_rune_encode`
-#include "stringzilla/utf8_norm/serial.h"  // `sz_utf8_norm_serial`, `sz_utf8_norm_decomp_max_k`
+#include "stringzilla/utf8_norm/serial.h"  // `sz_utf8_norm_serial`
 
 #ifdef __cplusplus
 extern "C" {
@@ -887,8 +887,8 @@ STRINGZILLA_INLINE sz_status_t sz_strings_unescape_with_(sz_strings_view_t const
     return sz_success_k;
 }
 
-/** Normalizes one string into @p target, which has room for @c sz_utf8_norm_decomp_max_k bytes per
- *  byte of it or exactly for the length measured for it, and returns the bytes it wrote. */
+/** Normalizes one string into @p target, which has room for @c sz_utf8_norm_target_capacity bytes
+ *  or exactly for the length measured for it, and returns the bytes it wrote. */
 STRINGZILLA_INLINE sz_size_t sz_strings_normalize_one_(sz_cptr_t source, sz_size_t length, sz_normal_form_t form,
                                                        sz_ptr_t target, sz_kernel_utf8_norm_t normalize) {
     sz_size_t written = 0;
@@ -910,14 +910,15 @@ typedef struct sz_strings_scratch_t {
     sz_size_t heap_bytes;
 
     /** The stack's part, for the worst case of 256 flagged bytes. */
-    char stack[256 * sz_utf8_norm_decomp_max_k];
+    char stack[256 * sz_utf8_norm_compatibility_growth_k];
 } sz_strings_scratch_t;
 
 /** Points into @p scratch with room to normalize @p length bytes in the worst case, or returns null
  *  when it cannot grow to them. */
-STRINGZILLA_INLINE sz_ptr_t sz_strings_scratch_reserve_(sz_strings_scratch_t *scratch, sz_size_t length) {
-    if (length > STRINGZILLA_SIZE_MAX / (2 * sz_utf8_norm_decomp_max_k)) return STRINGZILLA_NULL;
-    sz_size_t const bound = length * sz_utf8_norm_decomp_max_k;
+STRINGZILLA_INLINE sz_ptr_t sz_strings_scratch_reserve_(sz_strings_scratch_t *scratch, sz_size_t length,
+                                                        sz_normal_form_t form) {
+    sz_size_t const bound = sz_utf8_norm_target_capacity(length, form);
+    if (bound > STRINGZILLA_SIZE_MAX / 2) return STRINGZILLA_NULL;
     if (bound <= sizeof(scratch->stack)) return scratch->stack;
     if (bound > scratch->heap_bytes) {
         sz_size_t const grown = sz_max_of_two(bound, scratch->heap_bytes * 2);
@@ -952,7 +953,7 @@ STRINGZILLA_INLINE sz_bool_t sz_strings_grow_(sz_strings_span_t *output, sz_size
  *
  *  Writes into blocks of its own, never the ones @p tape holds, as they grow while being written:
  *  a payload that starts at the total input length takes a string straight while it has room for
- *  the worst case of @c sz_utf8_norm_decomp_max_k bytes per byte, and through scratch otherwise,
+ *  the worst case of @c sz_utf8_norm_target_capacity bytes, and through scratch otherwise,
  *  growing only when even the normalized string does not fit. Fitted to its exact size, the
  *  payload is handed to @p tape last, so a failure leaves @p tape as it was.
  */
@@ -983,10 +984,11 @@ STRINGZILLA_INLINE sz_status_t sz_strings_normalize_with_(sz_strings_view_t cons
             sz_cptr_t const source = views[position].start;
             sz_size_t const length = views[position].length;
             sz_ptr_t const data = sz_strings_payload_(&output);
-            if (length && length <= (capacity - cursor) / sz_utf8_norm_decomp_max_k)
+            sz_size_t const bound = sz_utf8_norm_target_capacity(length, form);
+            if (length && bound < STRINGZILLA_SIZE_MAX && bound <= capacity - cursor)
                 cursor += sz_strings_normalize_one_(source, length, form, data + cursor, normalize);
             else if (length) {
-                sz_ptr_t const normalized = sz_strings_scratch_reserve_(&scratch, length);
+                sz_ptr_t const normalized = sz_strings_scratch_reserve_(&scratch, length, form);
                 sz_size_t const written = normalized
                                               ? sz_strings_normalize_one_(source, length, form, normalized, normalize)
                                               : 0;

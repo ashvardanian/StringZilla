@@ -381,8 +381,8 @@ extension StringZillaViewable {
     }
 
     /// Produces the UTF-8 bytes of the receiver after applying a Unicode normalization form.
-    /// The output may be longer than the input; the worst-case expansion is 18× per source
-    /// byte, under NFKD.
+    /// The output may be longer than the input; the worst-case expansion is 3× per source
+    /// byte under NFD and NFC, and 11× under the other forms.
     /// - Parameter form: The normalization form to apply, defaulting to `.nfc`.
     /// - Returns: The normalized UTF-8 bytes.
     public func utf8Normalized(_ form: StringZillaNormalizationForm = .nfc) -> [UInt8] {
@@ -392,7 +392,7 @@ extension StringZillaViewable {
                 normalized = []
                 return
             }
-            let capacity = Int(length) * 18
+            let capacity = Int(sz_utf8_norm_target_capacity(length, form.rawValue))
             var destination = [UInt8](repeating: 0, count: capacity)
             var outLen: sz_size_t = 0
             destination.withUnsafeMutableBufferPointer { bufferPointer in

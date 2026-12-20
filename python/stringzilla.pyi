@@ -4954,8 +4954,9 @@ class String:
             capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
                 by default capabilities_enabled_cpu(); a GPU's reads a string over a
                 memoryview of `sz.copy`.
-            out (buffer, optional): Writable bytes, 18 times as long as the string, from `sz.copy` on a
-                GPU; the call writes into it and returns the written length.
+            out (buffer, optional): Writable bytes, 3 times as long as the string for NFD and NFC and
+                11 times for the others, from `sz.copy` on a GPU; the call writes into it and returns
+                the written length.
             stream (int, optional): A stream of that vendor as an integer, naming the device, or None.
 
         Returns:

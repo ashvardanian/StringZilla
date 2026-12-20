@@ -800,11 +800,15 @@ public final class StringZilla {
         };
     }
 
-    /** Normalizes into the caller's {@code destination} (must hold ≥ text.length*18 bytes) and returns
-     *  the bytes written. Allocation-free. */
+    private static int growth(NormalForm form) {
+        return form == NormalForm.NFD || form == NormalForm.NFC ? 3 : 11;
+    }
+
+    /** Normalizes into the caller's {@code destination} (must hold ≥ text.length*3 bytes for NFD and NFC,
+     *  text.length*11 for the others) and returns the bytes written. Allocation-free. */
     public static int normalize(byte[] text, NormalForm form, byte[] destination) {
-        if (destination.length < (long) text.length * 18)
-            throw new IllegalArgumentException("destination must hold at least text.length*18 bytes");
+        if (destination.length < (long) text.length * growth(form))
+            throw new IllegalArgumentException("destination must hold at least text.length*" + growth(form) + " bytes");
         try {
             long[] written = new long[1];
             check("sz_utf8_norm_best", (int) STRINGZILLA_UTF8_NORM.invokeExact(
@@ -826,7 +830,7 @@ public final class StringZilla {
      *  under {@code NFC} (and back under {@code NFD}); the ligature "ﬁ" expands into "fi" under {@code NFKC}. */
     public static byte[] normalize(byte[] text, NormalForm form) {
         if (text.length == 0) return new byte[0];
-        byte[] dst = new byte[Math.multiplyExact(text.length, 18)]; // worst-case per-codepoint expansion
+        byte[] dst = new byte[Math.multiplyExact(text.length, growth(form))];
         return java.util.Arrays.copyOf(dst, normalize(text, form, dst));
     }
 

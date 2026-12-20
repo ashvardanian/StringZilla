@@ -54,7 +54,8 @@ bool is_normalized(text_type_ const &text, sz_normal_form_t form) noexcept {
 }
 
 /**
- *  @brief Brings @p text @b in-place into the normalization @p form, which may grow it up to 18×.
+ *  @brief Brings @p text @b in-place into the normalization @p form, which may grow it up to
+ *      @c sz_utf8_norm_target_capacity bytes.
  *  @sa sz_utf8_norm_best
  */
 template <typename allocator_type_>
@@ -63,9 +64,9 @@ status_t utf8_normalize(string<allocator_type_> &text, sz_normal_form_t form,
     string_view_t const source = text.view();
     string<allocator_type_> result(text.get_allocator());
     status_t status = status_t::success_k;
-    if (source.size() > result.max_size() / sz_utf8_norm_decomp_max_k) return status_t::overflow_risk_k;
+    std::size_t const capacity = sz_utf8_norm_target_capacity(source.size(), form);
     status_t const resized = result.resize_and_overwrite(
-        source.size() * sz_utf8_norm_decomp_max_k, [&](char *output, std::size_t) -> std::size_t {
+        capacity, [&](char *output, std::size_t) -> std::size_t {
             sz_size_t length = 0;
             status = static_cast<status_t>(
                 sz_utf8_norm_best(source.data(), source.size(), form, output, &length, capabilities, stream));

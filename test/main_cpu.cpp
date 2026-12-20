@@ -348,6 +348,7 @@ int main(int argc, char **argv) {
     run_test_case("test_utf8_delimiters_all", test_utf8_delimiters_all);
 
     run_test_case("test_utf8_norm_unit", test_utf8_norm_unit);
+    run_test_case("test_utf8_norm_capacity", test_utf8_norm_capacity);
     run_test_case("test_utf8_norm_safety", test_utf8_norm_safety);
     run_test_case("test_utf8_norm_all", test_utf8_norm_all);
     run_test_case("test_utf8_uncased_unit", test_utf8_uncased_unit);

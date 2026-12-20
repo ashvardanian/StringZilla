@@ -1379,6 +1379,7 @@ void test_utf8_linebreaks_rules();
 void test_utf8_linebreaks_safety();
 void test_utf8_linebreaks_all();
 void test_utf8_norm_unit();
+void test_utf8_norm_capacity();
 void test_utf8_norm_safety();
 void test_utf8_norm_all();
 void test_utf8_delimiters_unit();

@@ -40,7 +40,7 @@
 
 #include <fmt/format.h> // `fmt::format`
 
-#include "stringzilla/utf8_norm.h" // `sz_utf8_norm_decomp_max_k`
+#include "stringzilla/utf8_norm.h" // `sz_utf8_norm_target_capacity`
 
 #include "cross.hpp" // `strings_input_t`
 
@@ -205,7 +205,7 @@ void bench_strings_normalize(environment_t const &env, corpus_t const &corpus, s
         strings_from_sz_t best {strings_normalize_call(cpu_best<sz_strings_normalize_best>, form), lines, batch};
         auto const normalize_alone = [form, scratch = std::string()](std::string &output,
                                                                      std::string_view line) mutable {
-            scratch.resize(max_of(scratch.size(), line.size() * sz_utf8_norm_decomp_max_k));
+            scratch.resize(max_of(scratch.size(), sz_utf8_norm_target_capacity(line.size(), form)));
             sz_size_t written = 0;
             if (sz_utf8_norm_best(line.data(), line.size(), form, scratch.data(), &written, cpu_capabilities_enabled(),
                                   nullptr) != sz_success_k)

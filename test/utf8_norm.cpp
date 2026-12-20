@@ -68,6 +68,32 @@ void test_utf8_norm_unit() {
     expect_true(sz::contains(fi_str, 'i'));
 }
 
+/** Each scalar value alone fits @c sz_utf8_norm_target_capacity in every form; one reaches it. */
+void test_utf8_norm_capacity() {
+    for (sz_normal_form_t const form : normal_forms_) {
+        sz_size_t const growth = form == sz_normal_form_nfd_k || form == sz_normal_form_nfc_k ? 3 : 11;
+        sz_size_t const limit = STRINGZILLA_SIZE_MAX / growth;
+        expect_equal(sz_utf8_norm_target_capacity(limit, form), limit * growth);
+        expect_equal(sz_utf8_norm_target_capacity(limit + 1, form), STRINGZILLA_SIZE_MAX);
+
+        bool reached = false;
+        for (sz_rune_t rune = 0; rune <= 0x10FFFF; ++rune) {
+            if (rune >= 0xD800 && rune <= 0xDFFF) continue;
+            char source[4], target[64];
+            sz_size_t const length = (sz_size_t)sz_rune_encode(rune, (sz_u8_t *)source);
+            sz_size_t const capacity = length * growth;
+            expect_equal(sz_utf8_norm_target_capacity(length, form), capacity);
+            std::fill_n(target, sizeof(target), char(0x5A));
+            sz_size_t const written = kernel_result<sz_size_t>(utf8_norm_dispatched.norm, source, length, form, target);
+            expect_true(written <= capacity, "A codepoint outgrew the per-form normalization bound");
+            expect_true(std::all_of(target + capacity, target + sizeof(target), [](char byte) { return byte == 0x5A; }),
+                        "A codepoint wrote past the per-form normalization bound");
+            reached = reached || written == capacity;
+        }
+        expect_true(reached, "No codepoint reaches the per-form normalization bound");
+    }
+}
+
 /** Malformed-input normalization safety probe through the dispatch points. */
 void test_utf8_norm_safety() {
     split_mix_generator_t generator {case_stream_key()};

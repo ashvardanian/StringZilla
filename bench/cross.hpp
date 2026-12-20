@@ -2833,7 +2833,7 @@ struct utf8_norm_from_sz {
     device_vector<char> device_text, device_output;
     device_vector<sz_size_t> device_length;
 
-    /** Room for the worst single-codepoint decomposition, 18 times the longest token. */
+    /** Room for the worst NFC growth, @c sz_utf8_norm_canonical_growth_k bytes per token byte. */
     pinned_vector<char> output;
     sz_kernel_bytesum_t checksum = output_checksum_kernel();
 
@@ -2846,7 +2846,8 @@ struct utf8_norm_from_sz {
     /** Sizes the output and stages the corpus on the device, once the filter keeps the row. */
     void preprocess() {
         if (!output.empty() || device_text.size() != 0) return;
-        utf8_outputs_prepare_(corpus, runtime, 18, output, device_text, device_output, device_length);
+        utf8_outputs_prepare_(corpus, runtime, sz_utf8_norm_canonical_growth_k, output, device_text, device_output,
+                              device_length);
     }
 
     call_result_t operator()(std::size_t token_index) {

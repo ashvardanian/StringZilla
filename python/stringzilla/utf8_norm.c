@@ -45,8 +45,9 @@ char const doc_utf8_norm[] =                                                    
     "    capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
     "        by default capabilities_enabled_cpu(); a GPU's reads `text` as a\n"                       //
     "        memoryview of `sz.copy`.\n"                                                               //
-    "    out (buffer, optional): Writable bytes, 18 times as long as `text`, from `sz.copy` on a\n"    //
-    "        GPU; the call writes into it and returns the written length.\n"                           //
+    "    out (buffer, optional): Writable bytes, 3 times as long as `text` for NFD and NFC and 11\n"   //
+    "        times for the others, from `sz.copy` on a GPU; the call writes into it and returns the\n" //
+    "        written length.\n"                                                                        //
     "    stream (int, optional): A stream of that vendor as an integer, naming the device, or None.\n" //
     "\n"                                                                                               //
     "Returns:\n"                                                                                       //
@@ -136,8 +137,11 @@ PyObject *String_like_utf8_norm(PyObject *self, PyObject *const *args, Py_ssize_
         return NULL;
     }
 
-    // Worst-case: each byte can expand by 18x (compatibility decomposition of single codepoints)
-    sz_size_t max_result_length = str.length * 18;
+    sz_size_t const max_result_length = sz_utf8_norm_target_capacity(str.length, form);
+    if (max_result_length > (sz_size_t)PY_SSIZE_T_MAX) {
+        sz_py_raise_status(sz_overflow_risk_k, "utf8_norm()");
+        return NULL;
+    }
     if (out_object) {
         Py_buffer out_view;
         if (sz_py_export_contiguous_buffer(out_object, "out", PyBUF_CONTIG, 1, max_result_length, &out_view) != 0)

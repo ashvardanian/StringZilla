@@ -388,7 +388,8 @@ def test_utf8_norm_agrees_across_backends(backend_results, text, form):
     for vendor, gpu in enabled_gpus.items():
         stream = getattr(sz, f"stream_init_{vendor}")(0)
         source = memoryview(sz.copy(text.encode(), gpu, stream=stream))
-        out = sz.copy(len(text.encode()) * 18, gpu, memory="pinned", stream=stream)
+        growth = 3 if form in ("NFD", "NFC") else 11
+        out = sz.copy(len(text.encode()) * growth, gpu, memory="pinned", stream=stream)
         length = sz.utf8_norm(source, form, capabilities=gpu, out=out, stream=stream)
         sz.synchronize(gpu, stream)
         results[gpu] = bytes(out)[:length]

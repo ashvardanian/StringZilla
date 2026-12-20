@@ -190,10 +190,10 @@ inline std::vector<strings_verb_t> strings_verbs_() {
 inline std::vector<std::string> normalized_alone_(std::vector<std::string> const &strings, sz_normal_form_t form) {
     std::vector<std::string> normalized;
     for (std::string const &string : strings) {
-        std::string output((string.size() + 1) * sz_utf8_norm_decomp_max_k, '\0');
+        std::string output(sz_utf8_norm_target_capacity(string.size() + 1, form), '\0');
         sz_size_t const length = kernel_result<sz_size_t>(sz_utf8_norm_serial, string.data(), string.size(), form,
                                                           output.data());
-        expect_true(length <= string.size() * sz_utf8_norm_decomp_max_k);
+        expect_true(length <= sz_utf8_norm_target_capacity(string.size(), form));
         output.resize(length);
         normalized.push_back(std::move(output));
     }
@@ -8538,23 +8538,15 @@ inline void check_utf8_norm_equivalence_(split_mix_generator_t &generator, kerne
  *  `[text, text + length]`. The normalizer instead documents a valid-UTF-8 precondition (the
  *  decoder "performs no validity checks") and asserts internally on garbage, so it only faces the
  *  @c sz_utf8_find_malformed subset of the same adversarial shapes - its output must stay within
- *  the documented 18× bound, and @c with_guarded_buffer_ brackets the destination with canaries and
- *  asserts they survive, like @c check_utf8_uncased_safety_.
+ *  @c sz_utf8_norm_target_capacity, and @c with_guarded_buffer_ brackets the destination with
+ *  canaries and asserts they survive, like @c check_utf8_uncased_safety_.
  */
 inline void check_utf8_norm_safety_(split_mix_generator_t &generator, utf8_norm_kernels_t kernels) {
-
-    std::size_t const max_input_length = utf8_unit_capacity_k;
-    // The normalizer's documented worst case is 18x the input for a single-codepoint compatibility
-    // decomposition (see `utf8_norm.h`), and a truncated trailing sequence may add one extra rune.
-    std::size_t const norm_bound = max_input_length * 18 + 18;
-
-    static sz_normal_form_t const norm_forms[4] = {sz_normal_form_nfd_k, sz_normal_form_nfc_k, sz_normal_form_nfkd_k,
-                                                   sz_normal_form_nfkc_k};
 
     auto check = [&](char const *input, std::size_t input_length) {
         // The bounds-safe violation finder only has to survive and keep any returned pointer
         // inside the input, on every malformed shape, not just valid UTF-8.
-        for (sz_normal_form_t normal_form : norm_forms) {
+        for (sz_normal_form_t normal_form : normal_forms_) {
             sz_cptr_t const found = kernel_result<sz_cptr_t>(kernels.find_denormalized, input, (sz_size_t)input_length,
                                                              normal_form);
             if (found == STRINGZILLA_NULL_CHAR) continue;
@@ -8568,16 +8560,19 @@ inline void check_utf8_norm_safety_(split_mix_generator_t &generator, utf8_norm_
         // The normalizer asserts internally on malformed bytes, so it only sees inputs that pass
         // `sz_utf8_find_malformed`, and its output must still stay within the bound.
         if (sz_utf8_find_malformed(input, (sz_size_t)input_length) == STRINGZILLA_NULL_CHAR) {
-            with_guarded_buffer_(norm_bound, [&](sz_ptr_t output, std::size_t) {
-                sz_size_t const normalized = kernel_result<sz_size_t>(kernels.norm, input, (sz_size_t)input_length,
-                                                                      sz_normal_form_nfkd_k, output);
-                if (normalized > norm_bound) {
-                    fmt::println(stderr, "Norm of invalid input returned {} bytes for {} input bytes (bound {})",
-                                 (std::size_t)normalized, input_length, norm_bound);
-                    print_utf8_test_bytes_("input", {input, input_length});
-                    expect_true(false, "Normalizer output must stay within the documented bound");
-                }
-            });
+            for (sz_normal_form_t normal_form : normal_forms_) {
+                std::size_t const bound = sz_utf8_norm_target_capacity(input_length, normal_form);
+                with_guarded_buffer_(bound, [&](sz_ptr_t output, std::size_t) {
+                    sz_size_t const normalized = kernel_result<sz_size_t>(kernels.norm, input, (sz_size_t)input_length,
+                                                                          normal_form, output);
+                    if (normalized > bound) {
+                        fmt::println(stderr, "Norm returned {} bytes for {} input bytes (form={}, bound {})",
+                                     (std::size_t)normalized, input_length, (int)normal_form, bound);
+                        print_utf8_test_bytes_("input", {input, input_length});
+                        expect_true(false, "Normalizer output must stay within the documented bound");
+                    }
+                });
+            }
         }
     };
 

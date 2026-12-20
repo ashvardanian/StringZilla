@@ -32,11 +32,8 @@ extern "C" {
  *
  *  @section utf8_norm_buffer_sizing Buffer Sizing
  *
- *  Decomposition forms (NFD, NFKD) can expand the input; the target must hold up to
- *  <tt>source_length * sz_utf8_norm_decomp_max_k</tt> bytes for the worst single-codepoint compatibility
- *  decomposition. The composing forms (NFC, NFKC) never exceed the decomposed length, so the same
- *  bound is safe.
- *  NFKC_Casefold grows a byte into 11 at most, for U+FDFA, within the same bound.
+ *  The target must hold @ref sz_utf8_norm_target_capacity bytes for @p source_length and @p form:
+ *  NFD and NFC grow a byte into 3 at most, NFKD, NFKC and NFKC_Casefold into 11, for U+FDFA.
  *
  *  Malformed UTF-8 is handled losslessly: any byte that does not begin a well-formed codepoint is
  *  an opaque 1-byte barrier - it is passed through unchanged, does not decompose, compose, or take

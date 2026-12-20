@@ -1675,7 +1675,7 @@ mod tests {
         let mut source = Vec::new_in(pinned);
         source.extend_from_slice("Stra\u{df}e".as_bytes());
         let mut target = Vec::new_in(pinned);
-        target.resize(source.len() * 18, 0u8);
+        target.resize(source.len() * 11, 0u8);
         let folded = sz::utf8_uncased_fold_in(&source, &mut target, &gpu).unwrap();
         assert_eq!(&target[..folded], b"strasse");
         let normalized = sz::utf8_norm_in(&source, form, &mut target, &gpu).unwrap();

@@ -1341,8 +1341,23 @@ typedef enum sz_normal_form_t {
     sz_normal_form_nfkc_casefold_k = 4,
 } sz_normal_form_t;
 
-/** Longest single-codepoint decomposition in the UCD, and the target bytes per source byte. */
+/** Most codepoints one codepoint decomposes into in the UCD, sizing per-codepoint scratch. */
 enum { sz_utf8_norm_decomp_max_k = 18 };
+
+/** Most target bytes per source byte of NFD and NFC, reached by U+0390 and U+1D160. */
+enum { sz_utf8_norm_canonical_growth_k = 3 };
+
+/** Most target bytes per source byte of NFKD, NFKC and NFKC_Casefold, reached by U+FDFA. */
+enum { sz_utf8_norm_compatibility_growth_k = 11 };
+
+/** Bytes a target needs to normalize @p source_length bytes into @p form, saturating at
+ *  @c STRINGZILLA_SIZE_MAX. */
+STRINGZILLA_CONSTEXPR sz_size_t sz_utf8_norm_target_capacity(sz_size_t source_length, sz_normal_form_t form) {
+    sz_size_t const growth = form == sz_normal_form_nfd_k || form == sz_normal_form_nfc_k
+                                 ? (sz_size_t)sz_utf8_norm_canonical_growth_k
+                                 : (sz_size_t)sz_utf8_norm_compatibility_growth_k;
+    return source_length > STRINGZILLA_SIZE_MAX / growth ? STRINGZILLA_SIZE_MAX : source_length * growth;
+}
 
 /** Which symbols a batch counts, as the alphabet picks the transpose and the mask layout alike. */
 typedef enum sz_levenshtein_symbol_t {

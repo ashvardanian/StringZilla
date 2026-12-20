@@ -3718,15 +3718,16 @@ inline auto utf8_norm_staged_(auto const &backend) {
     return [&backend](sz_cptr_t source, sz_size_t length, sz_normal_form_t form, sz_ptr_t target,
                       sz_size_t *target_length, sz_stream_t) -> sz_status_t {
         pinned_vector<char> staged_source(source, source + length, pinned_alloc_<char>(backend.runtime)),
-            staged_target(length * 18 + 4, char(0x5A), pinned_alloc_<char>(backend.runtime));
+            staged_target(sz_utf8_norm_target_capacity(length, form) + 4, char(0x5A),
+                          pinned_alloc_<char>(backend.runtime));
         pinned_vector<sz_size_t> staged_length(1, 0, pinned_alloc_<sz_size_t>(backend.runtime));
         sz_status_t const status = backend.utf8_norm(staged_source.data(), length, form, staged_target.data(),
                                                      staged_length.data(), backend.runtime.stream);
         if (status != sz_success_k) return status;
         join_(backend.runtime, backend.runtime.stream);
-        expect_true(staged_length[0] <= length * 18);
-        expect_true(std::all_of(staged_target.begin() + length * 18, staged_target.end(),
-                                [](char byte) { return byte == char(0x5A); }));
+        expect_true(staged_length[0] <= sz_utf8_norm_target_capacity(length, form));
+        expect_true(
+            std::all_of(staged_target.end() - 4, staged_target.end(), [](char byte) { return byte == char(0x5A); }));
         std::copy(staged_target.begin(), staged_target.begin() + staged_length[0], target);
         *target_length = staged_length[0];
         return status;
@@ -3740,13 +3741,12 @@ inline void check_utf8_norm_device_equivalence_(split_mix_generator_t &generator
 
 /** Adversarial inputs and bulk boundaries against serial, plus inaccessible-memory refusals. */
 inline void check_utf8_norm_device_safety_(split_mix_generator_t &generator, auto const &backend) {
-    static sz_normal_form_t const norm_forms[4] = {sz_normal_form_nfd_k, sz_normal_form_nfc_k, sz_normal_form_nfkd_k,
-                                                   sz_normal_form_nfkc_k};
     auto const staged = utf8_norm_staged_(backend);
     std::vector<char> expected, produced;
     auto const compare = [&](char const *input, std::size_t length) {
-        expected.resize(length * 18 + 18), produced.resize(length * 18 + 18);
-        for (sz_normal_form_t form : norm_forms) {
+        std::size_t const capacity = sz_utf8_norm_target_capacity(length, sz_normal_form_nfkd_k);
+        expected.resize(capacity), produced.resize(capacity);
+        for (sz_normal_form_t form : normal_forms_) {
             sz_size_t const expected_length = kernel_result<sz_size_t>(sz_utf8_norm_serial, input, length, form,
                                                                        expected.data());
             sz_size_t const produced_length = kernel_result<sz_size_t>(staged, input, length, form, produced.data());
@@ -3773,9 +3773,10 @@ inline void check_utf8_norm_device_safety_(split_mix_generator_t &generator, aut
 
     std::string const host_source = "caf\xC3\xA9";
     pinned_vector<char> source(host_source.begin(), host_source.end(), pinned_alloc_<char>(backend.runtime)),
-        target(host_source.size() * 18, pinned_alloc_<char>(backend.runtime));
+        target(sz_utf8_norm_target_capacity(host_source.size(), sz_normal_form_nfd_k),
+               pinned_alloc_<char>(backend.runtime));
     pinned_vector<sz_size_t> target_length(1, 0, pinned_alloc_<sz_size_t>(backend.runtime));
-    std::vector<char> host_target(host_source.size() * 18);
+    std::vector<char> host_target(sz_utf8_norm_target_capacity(host_source.size(), sz_normal_form_nfd_k));
     sz_size_t host_length = 0;
     if (backend.utf8_norm(host_source.data(), host_source.size(), sz_normal_form_nfd_k, target.data(),
                           target_length.data(), backend.runtime.stream) != sz_device_memory_mismatch_k ||
@@ -3784,6 +3785,10 @@ inline void check_utf8_norm_device_safety_(split_mix_generator_t &generator, aut
         backend.utf8_norm(source.data(), source.size(), sz_normal_form_nfd_k, target.data(), &host_length,
                           backend.runtime.stream) != sz_device_memory_mismatch_k)
         fail_backend_(backend.name, "a normalization of memory the device cannot reach was not refused");
+    for (sz_normal_form_t form : normal_forms_)
+        if (backend.utf8_norm(source.data(), STRINGZILLA_SIZE_MAX, form, target.data(), target_length.data(),
+                              backend.runtime.stream) != sz_unexpected_dimensions_k)
+            fail_backend_(backend.name, "an overflowing normalization length was not refused");
 }
 
 #pragma endregion UTF8 Norm Checks

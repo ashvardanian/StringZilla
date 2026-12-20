@@ -323,9 +323,9 @@ public class StringZillaTests {
 
     [Fact]
     public void Normalize_RejectsTextWhoseBoundOverflowsInt() {
-        byte[] text = new byte[int.MaxValue / 18 + 1]; // text.Length * 18 wraps past int.MaxValue
-        Assert.Throws<ArgumentException>(() => Sz.Normalize(text, Sz.NormalForm.Nfc, new byte[16]));
-        Assert.Throws<OverflowException>(() => Sz.Normalize(text, Sz.NormalForm.Nfc));
+        byte[] text = new byte[int.MaxValue / 11 + 1]; // text.Length * 11 wraps past int.MaxValue
+        Assert.Throws<ArgumentException>(() => Sz.Normalize(text, Sz.NormalForm.Nfkd, new byte[16]));
+        Assert.Throws<OverflowException>(() => Sz.Normalize(text, Sz.NormalForm.Nfkd));
     }
 
     #endregion

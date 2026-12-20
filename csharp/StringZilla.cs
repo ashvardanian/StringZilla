@@ -413,12 +413,16 @@ public static unsafe class Sz {
     /// without default-ignorable codepoints, the Unicode toNFKC_Casefold that caseless keys match on.</summary>
     public enum NormalForm { Nfd = 0, Nfc = 1, Nfkd = 2, Nfkc = 3, NfkcCasefold = 4 }
 
-    /// <summary>Normalizes into the caller's <paramref name="destination"/> (must hold ≥ text.Length*18
-    /// bytes) and returns the bytes written. Allocation-free.</summary>
+    private static int Growth(NormalForm form) => form is NormalForm.Nfd or NormalForm.Nfc ? 3 : 11;
+
+    /// <summary>Normalizes into the caller's <paramref name="destination"/> (must hold ≥ text.Length*3
+    /// bytes for NFD and NFC, text.Length*11 for the others) and returns the bytes written.
+    /// Allocation-free.</summary>
     public static int Normalize(ReadOnlySpan<byte> text, NormalForm form, Span<byte> destination) {
         if (text.Length == 0) return 0;
-        if (destination.Length < (long)text.Length * 18)
-            throw new ArgumentException("destination must hold at least text.Length*18 bytes", nameof(destination));
+        if (destination.Length < (long)text.Length * Growth(form))
+            throw new ArgumentException($"destination must hold at least text.Length*{Growth(form)} bytes",
+                nameof(destination));
         nuint written;
         fixed (byte* s = text)
         fixed (byte* d = destination)
@@ -434,7 +438,7 @@ public static unsafe class Sz {
     /// <see cref="NormalForm.Nfd"/>); expands the ligature "ﬁ" into "fi" under <see cref="NormalForm.Nfkc"/>.</example>
     public static byte[] Normalize(ReadOnlySpan<byte> text, NormalForm form) {
         if (text.Length == 0) return Array.Empty<byte>();
-        byte[] rent = ArrayPool<byte>.Shared.Rent(checked(text.Length * 18)); // worst-case per-codepoint expansion
+        byte[] rent = ArrayPool<byte>.Shared.Rent(checked(text.Length * Growth(form)));
         try {
             fixed (byte* s = text)
             fixed (byte* d = rent) {

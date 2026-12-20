@@ -319,8 +319,11 @@ napi_value utf8NormAPI(napi_env env, napi_callback_info info) {
         return NULL;
     }
 
-    // A single-codepoint compatibility decomposition expands up to 18×, per `sz_utf8_norm_best`.
-    size_t capacity = source_length * 18;
+    size_t const capacity = sz_utf8_norm_target_capacity(source_length, form);
+    if (capacity > (sz_size_t)STRINGZILLA_SSIZE_MAX) {
+        napi_throw_range_error(env, NULL, "Normalization target capacity overflows");
+        return NULL;
+    }
     void *destination = capacity ? malloc(capacity) : NULL;
     if (capacity && !destination) {
         napi_throw_error(env, NULL, "Memory allocation failed");

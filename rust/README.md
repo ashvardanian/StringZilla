@@ -377,12 +377,12 @@ assert_eq!(&dest[..len], b"hello world");
 assert!(sz::utf8_find_denormalized("cafe\u{0301}", NormalForm::Nfc).is_some());
 assert!(sz::utf8_find_denormalized("caf\u{00E9}", NormalForm::Nfc).is_none());
 
-let mut out = vec![0u8; "cafe\u{0301}".len() * 18];
+let mut out = vec![0u8; "cafe\u{0301}".len() * 3];
 let n = sz::utf8_norm("cafe\u{0301}", NormalForm::Nfc, &mut out).unwrap();
 assert_eq!(&out[..n], "caf\u{00E9}".as_bytes());
 ```
 
-The C kernels write without a capacity, so target buffers must hold the worst-case expansion whatever the input: `source.len() * 3` for folding and `source.len() * 18` for normalization.
+The C kernels write without a capacity, so target buffers must hold the worst-case expansion whatever the input: `source.len() * 3` for folding, NFD and NFC, and `source.len() * 11` for NFKD, NFKC and NFKC_Casefold.
 A shorter one is refused with `Status::UnexpectedDimensions` before anything is written.
 
 ### Splitting, Joining, Escaping, Mapping and Normalizing Collections

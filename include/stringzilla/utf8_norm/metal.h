@@ -36,7 +36,8 @@ typedef struct sz_utf8_norm_arguments_metal_t {
 
 STRINGZILLA_API sz_status_t sz_utf8_norm_metal(sz_cptr_t source, sz_size_t source_length, sz_normal_form_t form,
                                                sz_ptr_t target, sz_size_t *target_length, sz_stream_t stream) {
-    if (source_length > (sz_size_t)-1 / sz_utf8_norm_decomp_max_k) return sz_unexpected_dimensions_k;
+    sz_size_t const capacity = sz_utf8_norm_target_capacity(source_length, form);
+    if (capacity == STRINGZILLA_SIZE_MAX) return sz_unexpected_dimensions_k;
     sz_metal_call_t call;
     sz_status_t status = sz_device_enter_metal_(stream, &call);
     if (status != sz_success_k) return sz_metal_commit_(&call, status);
@@ -44,9 +45,8 @@ STRINGZILLA_API sz_status_t sz_utf8_norm_metal(sz_cptr_t source, sz_size_t sourc
     if (!sz_metal_resolve_call_(&call, target_length, sizeof(*target_length), buffers + 2))
         return sz_metal_commit_(&call, sz_device_memory_mismatch_k);
     buffers[0] = buffers[1] = buffers[2];
-    if (source_length &&
-        (!sz_metal_resolve_call_(&call, source, source_length, buffers) ||
-         !sz_metal_resolve_call_(&call, target, source_length * sz_utf8_norm_decomp_max_k, buffers + 1)))
+    if (source_length && (!sz_metal_resolve_call_(&call, source, source_length, buffers) ||
+                          !sz_metal_resolve_call_(&call, target, capacity, buffers + 1)))
         return sz_metal_commit_(&call, sz_device_memory_mismatch_k);
     sz_size_t const chunks = sz_size_divide_round_up(source_length, (sz_size_t)64);
     sz_utf8_norm_arguments_metal_t const arguments = {source_length, (sz_u64_t)form, chunks};

@@ -74,14 +74,13 @@ const (
 )
 
 // Utf8Normalize returns the string normalized to the requested Unicode form.
-// Malformed bytes pass through unchanged. The destination is sized for the worst-case
-// compatibility decomposition (18x); composing forms never exceed that bound.
+// Malformed bytes pass through unchanged. The destination is sized for the form's worst case.
 func Utf8Normalize(str string, form NormalForm) string {
 	if len(str) == 0 {
 		return ""
 	}
 	srcPtr := (*C.char)(unsafe.Pointer(unsafe.StringData(str)))
-	dst := make([]byte, len(str)*18)
+	dst := make([]byte, C.sz_utf8_norm_target_capacity(C.sz_size_t(len(str)), C.sz_normal_form_t(form)))
 	var outLen C.sz_size_t
 	check(C.sz_utf8_norm_best(srcPtr, C.sz_size_t(len(str)), C.sz_normal_form_t(form),
 		(*C.char)(unsafe.Pointer(&dst[0])), &outLen, C.sz_cap_cpus_k, nil))

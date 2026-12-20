@@ -332,11 +332,11 @@ class StringZillaTest {
 
     @Test
     void normalize_rejectsTextWhoseBoundOverflowsInt() {
-        byte[] text = new byte[Integer.MAX_VALUE / 18 + 1]; // text.length * 18 wraps past Integer.MAX_VALUE
+        byte[] text = new byte[Integer.MAX_VALUE / 11 + 1]; // text.length * 11 wraps past Integer.MAX_VALUE
         assertThrows(
                 IllegalArgumentException.class,
-                () -> StringZilla.normalize(text, StringZilla.NormalForm.NFC, new byte[16]));
-        assertThrows(ArithmeticException.class, () -> StringZilla.normalize(text, StringZilla.NormalForm.NFC));
+                () -> StringZilla.normalize(text, StringZilla.NormalForm.NFKD, new byte[16]));
+        assertThrows(ArithmeticException.class, () -> StringZilla.normalize(text, StringZilla.NormalForm.NFKD));
     }
 
     @Test
