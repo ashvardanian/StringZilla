@@ -237,7 +237,7 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_bind_head_metal_(sz_levenshtein_en
         void *const pipeline = sz_metal_pipeline_(context, sz_levenshtein_source_metal_, name);
         if (!pipeline || sz_metal_count_(pipeline, "maxTotalThreadsPerThreadgroup") < 32)
             return sz_device_code_mismatch_k;
-        head->long_resident = sz_resident_groups_metal_(&device, pipeline, 32);
+        head->long_resident = sz_resident_groups_metal_(&device, 32);
     }
     head->tiled_per_group = 0;
     if (engine->symbol == sz_levenshtein_bytes_k &&
@@ -249,7 +249,7 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_bind_head_metal_(sz_levenshtein_en
             return sz_device_code_mismatch_k;
         head->tiled_per_group = sz_min_of_two(ceiling, (sz_size_t)sz_levenshtein_tiled_threads_per_group_max_metal_k) /
                                 32 * 32;
-        head->tiled_resident = sz_resident_groups_metal_(&device, pipeline, head->tiled_per_group);
+        head->tiled_resident = sz_resident_groups_metal_(&device, head->tiled_per_group);
     }
     // The order's scan assumes simdgroups of 32 filling a threadgroup as wide as the length keys.
     char const *const names[] = {
@@ -389,22 +389,16 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_order_longest_metal_(sz_strings_vi
     sz_metal_size_t const single = {1, 1, 1}, block = {sz_levenshtein_length_keys_metal_k, 1, 1};
     // One resident wave of threadgroups walks the batch, as wider grids only add tallies to merge.
     sz_size_t const groups = sz_size_divide_round_up(candidates.count, sz_levenshtein_length_keys_metal_k);
-    void *const counts = sz_metal_pipeline_(call->record, sz_levenshtein_source_metal_,
-                                            "sz_levenshtein_length_counts_metal_kernel_");
     sz_metal_size_t const grid = {
-        sz_min_of_two(groups, sz_resident_groups_metal_(call, counts, sz_levenshtein_length_keys_metal_k)), 1, 1};
+        sz_min_of_two(groups, sz_resident_groups_metal_(call, sz_levenshtein_length_keys_metal_k)), 1, 1};
     char const *const kernels[] = {
         "sz_levenshtein_length_clear_metal_kernel_", "sz_levenshtein_length_counts_metal_kernel_",
         "sz_levenshtein_length_offsets_metal_kernel_", "sz_levenshtein_length_scatter_metal_kernel_"};
     sz_metal_size_t const grids[] = {single, grid, single, grid};
     sz_status_t status = sz_success_k;
-    for (sz_size_t pass = 0; pass != 4 && status == sz_success_k; ++pass) {
-        void *const pipeline = pass == 1
-                                   ? counts
-                                   : sz_metal_pipeline_(call->record, sz_levenshtein_source_metal_, kernels[pass]);
-        status = sz_metal_encode_pipeline_(call, pipeline, buffers, 3, &arguments, sizeof(arguments), grids[pass],
-                                           block);
-    }
+    for (sz_size_t pass = 0; pass != 4 && status == sz_success_k; ++pass)
+        status = sz_metal_encode_(call, sz_levenshtein_source_metal_, kernels[pass], buffers, 3, &arguments,
+                                  sizeof(arguments), grids[pass], block);
     return status;
 }
 

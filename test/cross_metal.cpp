@@ -145,6 +145,20 @@ void test_cross_metal(std::size_t ordinal) {
         sz_subdocuments_engine_init_metal,
         sz_subdocuments_workspace_metal,
     };
+    run_test_case("check_ngrams_sketches_device_grid_(metal)", metal_gate,
+                  rewound_(runtime, [&](split_mix_generator_t &generator) {
+                      sz_metal_call_t const call {sz_stream_record_metal_(runtime.stream), nullptr, nullptr};
+                      // Using over half the memory leaves room for one SIMD group.
+                      sz_size_t const bytes = sz_metal_count_(call.record->state->device, "maxThreadgroupMemoryLength");
+                      sz_size_t const slots = bytes / (2 * sizeof(sz_u32_t)) + 1;
+                      sz_size_t const groups = sz_resident_groups_metal_(&call, 32);
+                      std::vector<sz_size_t> const widths {5, 8};
+                      std::vector<std::size_t> lengths = ngrams_sketches_lengths_(groups + 1);
+                      // Both rows of the first group hash, so the second clears the first.
+                      lengths.front() = 8 * widths.back(), lengths.back() = widths.back();
+                      ngrams_sketches_corpus_t corpus(runtime, generator, lengths, slots);
+                      check_ngrams_sketches_device_round_(metal, corpus, widths);
+                  }));
     check_device_kernels_(metal_gate, metal);
     strings_backend_t const strings_metal {"metal",
                                            sz_strings_to_tape_metal,

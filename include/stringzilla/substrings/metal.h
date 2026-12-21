@@ -144,18 +144,12 @@ typedef struct {
 
 #if STRINGZILLA_FAMILY_SUBSTRINGS
 
-/** Threadgroups of the tier's width kernel @p name keeps resident across the device of @p call. */
-STRINGZILLA_INLINE sz_size_t sz_substrings_resident_groups_metal_(sz_metal_call_t const *call, char const *name) {
-    void *const pipeline = sz_metal_pipeline_(call->record, sz_substrings_source_metal_, name);
-    return sz_resident_groups_metal_(call, pipeline, sz_substrings_threads_per_group_metal_k);
-}
-
 /** Overflow rows a hashed BM25 tally spills into, one per threadgroup the device of @p call keeps
  *  resident, as @c sz_substrings_bm25_rows_cuda_ counts them; none where the tally fits. */
 STRINGZILLA_INLINE sz_size_t sz_substrings_bm25_rows_metal_(sz_substrings_engine_t const *engine,
                                                             sz_metal_call_t const *call) {
     if (engine->needles_count <= sz_substrings_tally_slots_metal_k) return 0;
-    return sz_substrings_resident_groups_metal_(call, "sz_substrings_bm25_metal_kernel_");
+    return sz_resident_groups_metal_(call, sz_substrings_threads_per_group_metal_k);
 }
 
 /** Byte offsets of the workspace every round runs out of, as the CUDA tier lays it out. */
@@ -201,23 +195,14 @@ STRINGZILLA_INLINE sz_substrings_arena_metal_t sz_substrings_arena_metal_(sz_sub
     return arena;
 }
 
-/** Encodes @p pipeline over @p groups of the tier's width, with the round's @p buffers. */
-STRINGZILLA_INLINE sz_status_t sz_substrings_encode_pipeline_metal_(sz_metal_call_t *call,
-                                                                    sz_metal_bound_t const *buffers, void *pipeline,
-                                                                    sz_substrings_arguments_metal_t const *arguments,
-                                                                    sz_metal_size_t groups) {
-    sz_metal_size_t const threads = {sz_substrings_threads_per_group_metal_k, 1, 1};
-    return sz_metal_encode_pipeline_(call, pipeline, buffers, sz_substrings_buffers_metal_k, arguments,
-                                     sizeof(*arguments), groups, threads);
-}
-
-/** Encodes kernel @p name as @ref sz_substrings_encode_pipeline_metal_ does. */
+/** Encodes kernel @p name over @p groups of the tier's width, with the round's @p buffers. */
 STRINGZILLA_INLINE sz_status_t sz_substrings_encode_metal_(sz_metal_call_t *call, sz_metal_bound_t const *buffers,
                                                            char const *name,
                                                            sz_substrings_arguments_metal_t const *arguments,
                                                            sz_metal_size_t groups) {
-    void *const pipeline = sz_metal_pipeline_(call->record, sz_substrings_source_metal_, name);
-    return sz_substrings_encode_pipeline_metal_(call, buffers, pipeline, arguments, groups);
+    sz_metal_size_t const threads = {sz_substrings_threads_per_group_metal_k, 1, 1};
+    return sz_metal_encode_(call, sz_substrings_source_metal_, name, buffers, sz_substrings_buffers_metal_k, arguments,
+                            sizeof(*arguments), groups, threads);
 }
 
 /** Encodes grid-strided kernel @p name over @p items, on the threadgroups that cover them or that
@@ -227,10 +212,9 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_encode_strided_metal_(sz_metal_call
                                                                    sz_substrings_arguments_metal_t const *arguments,
                                                                    sz_size_t items) {
     sz_size_t const groups = sz_size_divide_round_up(items, sz_substrings_threads_per_group_metal_k);
-    void *const pipeline = sz_metal_pipeline_(call->record, sz_substrings_source_metal_, name);
-    sz_size_t const resident = sz_resident_groups_metal_(call, pipeline, sz_substrings_threads_per_group_metal_k);
+    sz_size_t const resident = sz_resident_groups_metal_(call, sz_substrings_threads_per_group_metal_k);
     sz_metal_size_t const grid = {groups ? sz_min_of_two(groups, resident) : 1, 1, 1};
-    return sz_substrings_encode_pipeline_metal_(call, buffers, pipeline, arguments, grid);
+    return sz_substrings_encode_metal_(call, buffers, name, arguments, grid);
 }
 
 /** Zeroes @p bytes, a whole number of words, from @p begin. */
@@ -470,7 +454,7 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_metal(
             status = sz_device_code_mismatch_k;
     if (status == sz_success_k) {
         sz_metal_call_t const device = {record, STRINGZILLA_NULL, STRINGZILLA_NULL};
-        built.chunk_budget = sz_substrings_resident_groups_metal_(&device, "sz_substrings_walk_metal_kernel_") *
+        built.chunk_budget = sz_resident_groups_metal_(&device, sz_substrings_threads_per_group_metal_k) *
                              sz_substrings_threads_per_group_metal_k * sz_substrings_chunks_per_thread_metal_k;
         *engine = built;
     }
@@ -638,25 +622,22 @@ STRINGZILLA_API sz_status_t sz_substrings_replace_metal(sz_substrings_engine_t c
     // One threadgroup per haystack, so the drift scan a rewrite needs stays inside
     // one threadgroup's carry.
     if (status == sz_success_k) {
-        void *const rewrite = sz_metal_pipeline_(call.record, sz_substrings_source_metal_,
-                                                 "sz_substrings_rewrite_offsets_metal_kernel_");
         sz_metal_size_t const haystack_groups = {
-            sz_min_of_two(haystacks->count,
-                          sz_resident_groups_metal_(&call, rewrite, sz_substrings_threads_per_group_metal_k)),
+            sz_min_of_two(haystacks->count, sz_resident_groups_metal_(&call, sz_substrings_threads_per_group_metal_k)),
             1, 1};
-        status = sz_substrings_encode_pipeline_metal_(&call, buffers, rewrite, &arguments, haystack_groups);
+        status = sz_substrings_encode_metal_(&call, buffers, "sz_substrings_rewrite_offsets_metal_kernel_", &arguments,
+                                             haystack_groups);
     }
     if (status == sz_success_k)
         status = sz_substrings_scan_metal_(&call, buffers, &arguments, offsets, boundaries, sz_false_k);
     // The copy's grid comes from the caller's own capacity, the last host number a rewrite needs.
     if (status == sz_success_k) {
-        void *const copy = sz_metal_pipeline_(call.record, sz_substrings_source_metal_,
-                                              "sz_substrings_rewrite_copy_metal_kernel_");
         copy_groups.width = sz_min_of_two(
             sz_max_of_two(sz_size_divide_round_up(target_capacity, sz_substrings_gpu_rewrite_tile_bytes_k),
                           (sz_size_t)1),
-            sz_resident_groups_metal_(&call, copy, sz_substrings_threads_per_group_metal_k));
-        status = sz_substrings_encode_pipeline_metal_(&call, buffers, copy, &arguments, copy_groups);
+            sz_resident_groups_metal_(&call, sz_substrings_threads_per_group_metal_k));
+        status = sz_substrings_encode_metal_(&call, buffers, "sz_substrings_rewrite_copy_metal_kernel_", &arguments,
+                                             copy_groups);
     }
     return sz_metal_commit_(&call, status);
 }
@@ -710,10 +691,9 @@ STRINGZILLA_API sz_status_t sz_substrings_bm25_scores_metal(
         status = sz_substrings_clear_metal_(&call, buffers, &arguments, (char *)workspace + arena.overflow_rows,
                                             arena.total - arena.overflow_rows);
     if (status != sz_success_k) return sz_metal_commit_(&call, status);
-    void *const bm25 = sz_metal_pipeline_(call.record, sz_substrings_source_metal_, "sz_substrings_bm25_metal_kernel_");
     groups.width = sz_min_of_two(haystacks->count,
-                                 sz_resident_groups_metal_(&call, bm25, sz_substrings_threads_per_group_metal_k));
-    status = sz_substrings_encode_pipeline_metal_(&call, buffers, bm25, &arguments, groups);
+                                 sz_resident_groups_metal_(&call, sz_substrings_threads_per_group_metal_k));
+    status = sz_substrings_encode_metal_(&call, buffers, "sz_substrings_bm25_metal_kernel_", &arguments, groups);
     return sz_metal_commit_(&call, status);
 }
 #endif // STRINGZILLA_FAMILY_SUBSTRINGS

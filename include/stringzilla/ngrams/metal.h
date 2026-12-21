@@ -265,7 +265,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_overlaps_metal(sz_ngrams_engine_t const *e
     if (!pipeline || !call.encoder) return sz_metal_commit_(&call, sz_device_code_mismatch_k);
     sz_size_t const per_group = geometry->candidates_per_group;
     sz_size_t const groups = sz_size_divide_round_up(candidates->count, per_group);
-    sz_size_t const resident = sz_resident_groups_metal_(&call, pipeline, per_group);
+    sz_size_t const resident = sz_resident_groups_metal_(&call, per_group);
     sz_size_t const rows = sz_min_of_two(engine->count, sz_size_divide_round_up(resident, groups));
     sz_metal_size_t const grid = {groups, rows, 1}, threads = {per_group, 1, 1};
     sz_metal_threadgroup_memory_(
@@ -320,7 +320,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_sketches_metal(sz_ngrams_engine_t const *e
                                                geometry->threadgroup_bytes / simdgroup_bytes);
     if (!simdgroups) return sz_metal_commit_(&call, sz_unexpected_dimensions_k);
     sz_size_t const groups = sz_min_of_two(sz_size_divide_round_up(texts->count, simdgroups),
-                                           sz_resident_groups_metal_(&call, pipeline, simdgroups * 32));
+                                           sz_resident_groups_metal_(&call, simdgroups * 32));
     sz_metal_size_t const grid = {groups, 1, 1}, threads = {simdgroups * 32, 1, 1};
     sz_metal_threadgroup_memory_(call.encoder, sz_size_divide_round_up(simdgroups * simdgroup_bytes, 16) * 16, 0);
     sz_metal_enqueue_(call.encoder, pipeline, buffers, 3, &arguments, sizeof(arguments), grid, threads);

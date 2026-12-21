@@ -549,32 +549,22 @@ STRINGZILLA_INLINE sz_metal_size_t sz_regex_walks_grid_metal_(sz_size_t walks) {
 
 #if STRINGZILLA_FAMILY_REGEX
 
-/** Launches @p pipeline over @p blocks threadgroups of the tier's width into @p call, with
+/** Launches kernel @p kernel over @p blocks threadgroups of the tier's width into @p call, with
  *  @p buffers and room for the walks' staged class map, blocks and rows. */
-STRINGZILLA_INLINE sz_status_t sz_regex_launch_pipeline_metal_(void *pipeline, sz_metal_size_t blocks,
-                                                               sz_regex_arguments_metal_t const *arguments,
-                                                               sz_metal_bound_t const *buffers, sz_metal_call_t *call) {
-    sz_metal_size_t const threads = {sz_regex_threads_per_group_metal_k, 1, 1};
-    sz_metal_threadgroup_memory_(
-        call->encoder, sz_regex_staged_bytes_metal_k + sz_size_divide_round_up(arguments->staged_cells, 4) * 16, 0);
-    return sz_metal_encode_pipeline_(call, pipeline, buffers, sz_regex_buffers_metal_k, arguments, sizeof(*arguments),
-                                     blocks, threads);
-}
-
-/** Launches kernel @p kernel as @ref sz_regex_launch_pipeline_metal_ does. */
 STRINGZILLA_INLINE sz_status_t sz_regex_launch_metal_(char const *kernel, sz_metal_size_t blocks,
                                                       sz_regex_arguments_metal_t const *arguments,
                                                       sz_metal_bound_t const *buffers, sz_metal_call_t *call) {
-    void *const pipeline = sz_metal_pipeline_(call->record, sz_regex_source_metal_, kernel);
-    return sz_regex_launch_pipeline_metal_(pipeline, blocks, arguments, buffers, call);
+    sz_metal_size_t const threads = {sz_regex_threads_per_group_metal_k, 1, 1};
+    sz_metal_threadgroup_memory_(
+        call->encoder, sz_regex_staged_bytes_metal_k + sz_size_divide_round_up(arguments->staged_cells, 4) * 16, 0);
+    return sz_metal_encode_(call, sz_regex_source_metal_, kernel, buffers, sz_regex_buffers_metal_k, arguments,
+                            sizeof(*arguments), blocks, threads);
 }
 
 /** Chunks a segment spans on the device of @p call, its resident threads: the most a power of two
  *  holds, as @c sz_regex_segment_chunks_simt_ rounds them. */
 STRINGZILLA_INLINE sz_size_t sz_regex_resident_chunks_metal_(sz_metal_call_t const *call) {
-    void *const pipeline = sz_metal_pipeline_(call->record, sz_regex_source_metal_,
-                                              "sz_regex_ends_pike_chunks_metal_kernel_");
-    sz_size_t const groups = sz_resident_groups_metal_(call, pipeline, sz_regex_threads_per_group_metal_k);
+    sz_size_t const groups = sz_resident_groups_metal_(call, sz_regex_threads_per_group_metal_k);
     return (sz_size_t)1 << sz_size_log2i_nonzero(groups * sz_regex_threads_per_group_metal_k);
 }
 
@@ -619,10 +609,9 @@ STRINGZILLA_INLINE sz_status_t sz_regex_launch_strided_metal_(char const *kernel
                                                               sz_regex_arguments_metal_t const *arguments,
                                                               sz_metal_bound_t const *buffers, sz_metal_call_t *call) {
     sz_size_t const groups = sz_size_divide_round_up(items, sz_regex_threads_per_group_metal_k);
-    void *const pipeline = sz_metal_pipeline_(call->record, sz_regex_source_metal_, kernel);
-    sz_size_t const resident = sz_resident_groups_metal_(call, pipeline, sz_regex_threads_per_group_metal_k);
+    sz_size_t const resident = sz_resident_groups_metal_(call, sz_regex_threads_per_group_metal_k);
     sz_metal_size_t const grid = {groups ? sz_min_of_two(groups, resident) : 1, 1, 1};
-    return sz_regex_launch_pipeline_metal_(pipeline, grid, arguments, buffers, call);
+    return sz_regex_launch_metal_(kernel, grid, arguments, buffers, call);
 }
 
 /** Launches kernel @p kernel over the threadgroups three words of the workspace at @p dispatch
@@ -1095,9 +1084,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_metal_(sz_regex_engine_t const *e
     arguments->chunk_width = sz_regex_positions_per_chunk_k;
     arguments->chunk_shift = sz_size_log2i_nonzero(sz_regex_positions_per_chunk_k);
     // One figure for every grid the device sizes, as CUDA has one covering for each grid it sizes.
-    void *const pike = sz_metal_pipeline_(call->record, sz_regex_source_metal_,
-                                          "sz_regex_ends_pike_chunks_metal_kernel_");
-    arguments->resident_groups = sz_resident_groups_metal_(call, pike, sz_regex_threads_per_group_metal_k);
+    arguments->resident_groups = sz_resident_groups_metal_(call, sz_regex_threads_per_group_metal_k);
     arguments->step = 0, arguments->storing = 0;
     sz_regex_segment_metal_(arguments, &arena, 0);
 
@@ -1472,12 +1459,11 @@ STRINGZILLA_API sz_status_t sz_regex_counts_metal(sz_regex_engine_t const *engin
     if (status != sz_success_k) return sz_metal_commit_(&call, status);
     // The sweeps left running totals, which two launches of one grid difference,
     // the results being dead by now.
-    void *const edges = sz_metal_pipeline_(call.record, sz_regex_source_metal_, "sz_regex_counts_edges_metal_kernel_");
     sz_metal_size_t const grid = {
         sz_min_of_two(sz_size_divide_round_up(haystacks->count, sz_regex_threads_per_group_metal_k),
-                      sz_resident_groups_metal_(&call, edges, sz_regex_threads_per_group_metal_k)),
+                      sz_resident_groups_metal_(&call, sz_regex_threads_per_group_metal_k)),
         1, 1};
-    status = sz_regex_launch_pipeline_metal_(edges, grid, &arguments, buffers, &call);
+    status = sz_regex_launch_metal_("sz_regex_counts_edges_metal_kernel_", grid, &arguments, buffers, &call);
     if (status == sz_success_k)
         status = sz_regex_launch_metal_("sz_regex_counts_metal_kernel_", grid, &arguments, buffers, &call);
     return sz_metal_commit_(&call, status);

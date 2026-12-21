@@ -639,10 +639,14 @@ STRINGZILLA_INLINE void *sz_metal_pipeline_(sz_stream_metal_t_ *record, char con
     return pipeline;
 }
 
-/** Threadgroups of @p threads running @p pipeline that stay resident across the device of @p call:
- *  its cores times the groups a core holds, as CUDA's multiprocessors times blocks per SM. */
-STRINGZILLA_INLINE sz_size_t sz_resident_groups_metal_(sz_metal_call_t const *call, void *pipeline, sz_size_t threads) {
-    sz_size_t const per_core = sz_metal_count_(pipeline, "maxTotalThreadsPerThreadgroup") / threads;
+/** Threads a GPU core keeps live, as CUDA's maxThreadsPerMultiProcessor: live threadgroups times
+ *  their threads, counted on an Apple10 M5 Pro and taken to hold on Apple7 through Apple9. */
+enum { sz_threads_per_core_metal_k = 2048 };
+
+/** Threadgroups of @p threads that stay resident across the device of @p call: its cores times the
+ *  groups of @p threads a core keeps live, as CUDA's multiprocessors times blocks per SM. */
+STRINGZILLA_INLINE sz_size_t sz_resident_groups_metal_(sz_metal_call_t const *call, sz_size_t threads) {
+    sz_size_t const per_core = sz_threads_per_core_metal_k / threads;
     return call->record->state->cores * sz_max_of_two(per_core, (sz_size_t)1);
 }
 
@@ -676,27 +680,18 @@ STRINGZILLA_INLINE void sz_metal_enqueue_(void *encoder, void *pipeline, sz_meta
 }
 
 /**
- *  @brief Encodes @p pipeline into @p call, as @ref sz_metal_enqueue_ does.
+ *  @brief Encodes kernel @p name of @p source into @p call, as @ref sz_metal_enqueue_ does.
  *  @return @c sz_success_k, or @c sz_device_code_mismatch_k for a kernel or encoder that fails.
  */
-STRINGZILLA_INLINE sz_status_t sz_metal_encode_pipeline_(sz_metal_call_t *call, void *pipeline,
-                                                         sz_metal_bound_t const *buffers, sz_size_t buffers_count,
-                                                         void const *arguments, sz_size_t arguments_bytes,
-                                                         sz_metal_size_t groups, sz_metal_size_t threads) {
-    void *const encoder = pipeline ? call->encoder : STRINGZILLA_NULL;
-    if (!encoder) return sz_device_code_mismatch_k;
-    sz_metal_enqueue_(encoder, pipeline, buffers, buffers_count, arguments, arguments_bytes, groups, threads);
-    return sz_success_k;
-}
-
-/** Encodes kernel @p name of @p source into @p call, as @ref sz_metal_encode_pipeline_ does. */
 STRINGZILLA_INLINE sz_status_t sz_metal_encode_(sz_metal_call_t *call, char const *source, char const *name,
                                                 sz_metal_bound_t const *buffers, sz_size_t buffers_count,
                                                 void const *arguments, sz_size_t arguments_bytes,
                                                 sz_metal_size_t groups, sz_metal_size_t threads) {
     void *const pipeline = sz_metal_pipeline_(call->record, source, name);
-    return sz_metal_encode_pipeline_(call, pipeline, buffers, buffers_count, arguments, arguments_bytes, groups,
-                                     threads);
+    void *const encoder = pipeline ? call->encoder : STRINGZILLA_NULL;
+    if (!encoder) return sz_device_code_mismatch_k;
+    sz_metal_enqueue_(encoder, pipeline, buffers, buffers_count, arguments, arguments_bytes, groups, threads);
+    return sz_success_k;
 }
 
 /**
