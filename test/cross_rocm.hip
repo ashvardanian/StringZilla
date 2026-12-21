@@ -35,22 +35,6 @@ void test_cross_rocm(std::size_t ordinal) {
     });
     device_selection_t const selected {sz::device_kind_t::rocm_k, ordinal};
     if (!expect_equal(check_device(selected), sz_success_k)) return;
-    run_test_case("sz_stream_adopt_rocm", [&] {
-        int caller = 0;
-        if (!expect_equal(hipGetDevice(&caller), hipSuccess)) return;
-        if (!expect_equal(hipSetDevice((int)ordinal), hipSuccess)) return;
-        hipStream_t queue = nullptr;
-        hipError_t const created = hipStreamCreate(&queue);
-        expect_equal(hipSetDevice(caller), hipSuccess);
-        if (!expect_equal(created, hipSuccess)) return;
-        sz_stream_t adopted = nullptr;
-        if (expect_equal(sz_stream_adopt_rocm(queue, &adopted), sz_success_k)) {
-            expect_equal(sz_stream_synchronize_rocm(adopted), sz_success_k);
-            sz_stream_free_rocm(adopted);
-            expect_equal(hipStreamQuery(queue), hipSuccess);
-        }
-        expect_equal(hipStreamDestroy(queue), hipSuccess);
-    });
     stream_t stream(ordinal, sz_stream_init_rocm, sz_stream_free_rocm);
     device_backend_t runtime;
     runtime.selected = selected;
@@ -68,6 +52,19 @@ void test_cross_rocm(std::size_t ordinal) {
     runtime.arena = &arena;
     runtime.init = sz_stream_init_rocm;
     runtime.free = sz_stream_free_rocm;
+    run_test_case("sz_stream_adopt_rocm", [&] {
+        int caller = 0;
+        if (!expect_equal(hipGetDevice(&caller), hipSuccess)) return;
+        if (!expect_equal(hipSetDevice((int)ordinal), hipSuccess)) return;
+        hipStream_t queue = nullptr;
+        if (expect_equal(hipStreamCreate(&queue), hipSuccess)) {
+            check_stream_adopt_(runtime, queue, sz_stream_adopt_rocm);
+            expect_equal(hipMemsetAsync(runtime.arena->block, 0, 1, queue), hipSuccess);
+            expect_equal(hipStreamSynchronize(queue), hipSuccess);
+            expect_equal(hipStreamDestroy(queue), hipSuccess);
+        }
+        expect_equal(hipSetDevice(caller), hipSuccess);
+    });
     // Each tier's table builds its engines through that tier's own init, as a verb runs the kernel
     // of the capability its engine records.
 #if STRINGZILLA_TARGET_ROCM

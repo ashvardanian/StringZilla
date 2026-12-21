@@ -112,6 +112,24 @@ inline void join_(device_backend_t const &runtime, sz_stream_t stream) {
     expect_equal(sz_stream_synchronize_best(runtime.capabilities, stream), sz_success_k);
 }
 
+inline void check_stream_adopt_(device_backend_t const &runtime, void *queue,
+                                sz_status_t (*adopt)(void *, sz_stream_t *)) {
+    pinned_vector<sz_size_t> const source(1, 42, pinned_alloc_<sz_size_t>(runtime));
+    pinned_vector<sz_size_t> target(1, 0, pinned_alloc_<sz_size_t>(runtime));
+    sz_stream_t adopted = nullptr;
+    expect_equal(adopt(nullptr, &adopted), sz_missing_gpu_k);
+    if (!expect_equal(adopt(queue, &adopted), sz_success_k)) return;
+    expect_equal(
+        sz_memory_copy_best(runtime.arena->block, source.data(), sizeof(sz_size_t), runtime.capabilities, adopted),
+        sz_success_k);
+    expect_equal(
+        sz_memory_copy_best(target.data(), runtime.arena->block, sizeof(sz_size_t), runtime.capabilities, adopted),
+        sz_success_k);
+    join_(runtime, adopted);
+    expect_equal(target.front(), source.front());
+    runtime.free(adopted);
+}
+
 /** @p strings as one tape in pinned memory, gathered on the host, which the serial oracle walks and
  *  the device gathers its own copy from. */
 inline pinned_strings_t staged_(device_backend_t const &runtime, sz_strings_view_t const &strings) {
@@ -3067,8 +3085,7 @@ inline void check_regex_device_warmed_(auto const &backend) {
         join_(backend.runtime, queue);
         expect_true(std::equal(landed.begin(), landed.end(), counts.begin()));
 
-        // A record adopting a native queue counts as the owned one does, and freeing it leaves
-        // the queue alive.
+        // The adopted stream must see the same engine, corpus and workspace as the owned one.
         sz_stream_t adopted = nullptr;
         cudaStream_t native_queue = nullptr;
         int caller = 0;
@@ -3076,7 +3093,6 @@ inline void check_regex_device_warmed_(auto const &backend) {
         expect_equal(cudaSetDevice((int)backend.runtime.selected.ordinal), cudaSuccess);
         expect_equal(cudaStreamCreate(&native_queue), cudaSuccess);
         expect_equal(cudaSetDevice(caller), cudaSuccess);
-        expect_equal(sz_stream_adopt_cuda(nullptr, &adopted), sz_missing_gpu_k);
         expect_equal(sz_stream_adopt_cuda(native_queue, &adopted), sz_success_k);
         std::fill(replayed.begin(), replayed.end(), 7);
         expect_equal(backend.regex_counts(&engines.device, &corpus.device, replayed.data(), sizeof(sz_size_t),
@@ -3085,7 +3101,6 @@ inline void check_regex_device_warmed_(auto const &backend) {
         join_(backend.runtime, adopted);
         sz_stream_free_cuda(adopted);
         expect_true(std::equal(replayed.begin(), replayed.end(), counts.begin()));
-        expect_equal(cudaStreamQuery(native_queue), cudaSuccess);
         expect_equal(cudaStreamDestroy(native_queue), cudaSuccess);
         device.free(device_counts, count * sizeof(sz_size_t), device.handle, queue);
         device.free(device_block, workspace.bytes, device.handle, queue);

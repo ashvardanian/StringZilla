@@ -196,6 +196,9 @@ typedef struct sz_stream_metal_t_ {
 
     /** Joins still reading the statuses, and how many leading buffers they found completed. */
     sz_size_t commands_waiters, commands_drained;
+
+    /** Status of completed commands released before the next join. */
+    sz_status_t commands_status;
 } sz_stream_metal_t_;
 
 /** Where a host pointer lies for a kernel: the buffer holding it and its offset there. */
@@ -449,12 +452,12 @@ STRINGZILLA_INLINE void sz_free_unified_metal_(void *pointer, sz_size_t bytes, v
 STRINGZILLA_INLINE sz_status_t sz_stream_synchronize_metal_(sz_stream_t stream) {
     sz_stream_metal_t_ *const record = sz_stream_record_metal_(stream);
     if (!record) return sz_missing_gpu_k;
-    sz_status_t status = sz_success_k;
     // A queue completes command buffers in commit order, so an empty one committed last drains it.
     void *const pool = objc_autoreleasePoolPush();
     void *const marker = sz_metal_get_(record->queue, "commandBuffer");
     os_unfair_lock_lock(&record->commands_lock);
     sz_size_t const count = record->commands_count;
+    sz_status_t status = record->commands_status;
     ++record->commands_waiters;
     if (marker) sz_metal_do_(marker, "commit");
     os_unfair_lock_unlock(&record->commands_lock);
@@ -477,7 +480,9 @@ STRINGZILLA_INLINE sz_status_t sz_stream_synchronize_metal_(sz_stream_t stream) 
     for (sz_size_t index = 0; index != count; ++index)
         if (sz_metal_count_(record->commands[index], "status") != 4) status = sz_device_code_mismatch_k;
     record->commands_drained = sz_max_of_two(record->commands_drained, count);
-    if (--record->commands_waiters == 0 && record->commands_drained) {
+    --record->commands_waiters;
+    if (!record->commands_waiters) record->commands_status = sz_success_k;
+    if (!record->commands_waiters && record->commands_drained) {
         sz_size_t const drained = record->commands_drained;
         for (sz_size_t index = 0; index != drained; ++index) sz_metal_do_(record->commands[index], "release");
         record->commands_count -= drained;
@@ -705,6 +710,20 @@ STRINGZILLA_INLINE sz_status_t sz_metal_commit_(sz_metal_call_t *call, sz_status
         sz_stream_metal_t_ *const record = call->record;
         sz_bool_t tracked = sz_false_k;
         os_unfair_lock_lock(&record->commands_lock);
+        // A join's snapshot still names the completed prefix until its last reader leaves.
+        sz_size_t const reclaimable = !record->commands_waiters && record->commands_count == record->commands_capacity
+                                          ? record->commands_count
+                                          : 0;
+        sz_size_t finished = 0;
+        for (; finished != reclaimable; ++finished) {
+            sz_size_t const state = sz_metal_count_(record->commands[finished], "status");
+            if (state < 4) break; // MTLCommandBufferStatusCompleted, then Error
+            if (state != 4) record->commands_status = sz_device_code_mismatch_k;
+            sz_metal_do_(record->commands[finished], "release");
+        }
+        record->commands_count -= finished;
+        if (finished && record->commands_count)
+            memmove(record->commands, record->commands + finished, record->commands_count * sizeof(void *));
         void **const grown = status == sz_success_k
                                  ? (void **)sz_metal_reserve_(record->commands, record->commands_count,
                                                               &record->commands_capacity, sizeof(void *))

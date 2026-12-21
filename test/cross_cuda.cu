@@ -52,6 +52,19 @@ void test_cross_cuda(std::size_t ordinal) {
     runtime.arena = &arena;
     runtime.init = sz_stream_init_cuda;
     runtime.free = sz_stream_free_cuda;
+    run_test_case("sz_stream_adopt_cuda", [&] {
+        int caller = 0;
+        if (!expect_equal(cudaGetDevice(&caller), cudaSuccess)) return;
+        if (!expect_equal(cudaSetDevice((int)ordinal), cudaSuccess)) return;
+        cudaStream_t queue = nullptr;
+        if (expect_equal(cudaStreamCreate(&queue), cudaSuccess)) {
+            check_stream_adopt_(runtime, queue, sz_stream_adopt_cuda);
+            expect_equal(cudaMemsetAsync(runtime.arena->block, 0, 1, queue), cudaSuccess);
+            expect_equal(cudaStreamSynchronize(queue), cudaSuccess);
+            expect_equal(cudaStreamDestroy(queue), cudaSuccess);
+        }
+        expect_equal(cudaSetDevice(caller), cudaSuccess);
+    });
     // Each tier's table builds its engines through that tier's own init, as a verb runs the kernel
     // of the capability its engine records.
 #if STRINGZILLA_TARGET_CUDA

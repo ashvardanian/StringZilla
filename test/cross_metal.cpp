@@ -67,6 +67,48 @@ void test_cross_metal(std::size_t ordinal) {
         void *const pinned_block = pinned.allocate(1, pinned.handle, nullptr);
         if (expect_true(pinned_block != nullptr)) pinned.free(pinned_block, 1, pinned.handle, nullptr);
     });
+    run_test_case("sz_stream_adopt_metal", metal_gate, [&] {
+        void *const device = sz_metal_device_(ordinal);
+        void *const queue = sz_metal_get_(device, "newCommandQueue");
+        sz_metal_do_(device, "release");
+        if (!expect_true(queue != nullptr)) return;
+        check_stream_adopt_(runtime, queue, sz_stream_adopt_metal);
+        void *const pool = objc_autoreleasePoolPush();
+        void *const commands = sz_metal_get_(queue, "commandBuffer");
+        sz_metal_do_(commands, "commit");
+        sz_metal_do_(commands, "waitUntilCompleted");
+        sz_size_t const completed = 4; // `MTLCommandBufferStatusCompleted`
+        expect_equal(sz_metal_count_(commands, "status"), completed);
+        objc_autoreleasePoolPop(pool);
+        sz_metal_do_(queue, "release");
+    });
+    run_test_case("sz_stream_synchronize_metal", metal_gate, [&] {
+        std::string_view const text = "a queue can release completed copies before the next join";
+        pinned_vector<char> const source(text.begin(), text.end(), pinned_alloc_<char>(runtime));
+        pinned_vector<char> target(text.size(), '#', pinned_alloc_<char>(runtime));
+        sz_stream_metal_t_ *const record = sz_stream_record_metal_(runtime.stream);
+        expect_equal(sz_memory_copy_metal(target.data(), source.data(), text.size(), runtime.stream), sz_success_k);
+        sz_size_t const capacity = record->commands_capacity;
+        for (sz_size_t index = 1; index < capacity; ++index)
+            expect_equal(sz_memory_copy_metal(target.data(), source.data(), text.size(), runtime.stream), sz_success_k);
+        if (record->commands_count) sz_metal_do_(record->commands[record->commands_count - 1], "waitUntilCompleted");
+        expect_equal(sz_memory_copy_metal(target.data(), source.data(), text.size(), runtime.stream), sz_success_k);
+        expect_equal(record->commands_count, 1u);
+        expect_equal(record->commands_capacity, capacity);
+
+        // Hold a join's snapshot open after a failed command has left the tracking array.
+        record->commands_status = sz_device_code_mismatch_k;
+        ++record->commands_waiters;
+        for (sz_size_t index = 0; index != capacity; ++index)
+            expect_equal(sz_memory_copy_metal(target.data(), source.data(), text.size(), runtime.stream), sz_success_k);
+        expect_true(record->commands_capacity > capacity);
+        expect_equal(sz_stream_synchronize_metal(runtime.stream), sz_device_code_mismatch_k);
+        --record->commands_waiters;
+        expect_equal(sz_stream_synchronize_metal(runtime.stream), sz_device_code_mismatch_k);
+        expect_equal(sz_memory_copy_metal(target.data(), source.data(), text.size(), runtime.stream), sz_success_k);
+        expect_equal(sz_stream_synchronize_metal(runtime.stream), sz_success_k);
+        expect_true(std::equal(target.begin(), target.end(), text.begin()));
+    });
 #if STRINGZILLA_TARGET_METAL
     device_kernels const metal {
         "metal",
