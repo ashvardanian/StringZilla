@@ -208,7 +208,7 @@ STRINGZILLA_INLINE sz_utf8_rune_window_t sz_utf8_rune_decode_window_icelake_( //
 STRINGZILLA_INLINE __m512i sz_utf8_rune_gather_byte_(sz_u8_t const *table, int count, __m512i indices_u16x32) {
     __m512i const within_u16x32 = _mm512_and_si512(indices_u16x32, _mm512_set1_epi16(0x7F));
     __m512i const page_u16x32 = _mm512_srli_epi16(indices_u16x32, 7);
-    int const page_count = (count + 127) / 128;
+    int const page_count = (int)sz_size_divide_round_up((sz_size_t)count, 128);
     // Visit only the distinct 128-byte pages present across the lanes (real text targets ~1-3 of up to ~20), not the
     // whole table: the present-page set is a `1 << page` OR-reduction; an absent page is bit-exact to skip (its
     // `mask_mov` selects no lane).
@@ -288,7 +288,7 @@ STRINGZILLA_INLINE __m512i sz_utf8_rune_lut_cascade_icelake_(sz_u8_t const *tabl
     __m512i const within_u32x16 = _mm512_and_si512(index_dwords_u32x16, _mm512_set1_epi32(0x7F));
     __m512i const selector_u32x16 = _mm512_srli_epi32(index_dwords_u32x16, 7);
     __m512i result_u32x16 = _mm512_setzero_si512();
-    int const pairs = (tile_count + 1) / 2;
+    int const pairs = (int)sz_size_divide_round_up((sz_size_t)tile_count, 2);
     for (int pair = 0; pair < pairs; ++pair) {
         __m512i const low_tile_u8x64 = _mm512_load_si512((void const *)(table + (pair * 2) * 64));
         __m512i const high_tile_u8x64 = (pair * 2 + 1 < tile_count)

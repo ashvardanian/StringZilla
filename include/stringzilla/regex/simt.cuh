@@ -377,7 +377,8 @@ STRINGZILLA_INLINE sz_u32_t sz_regex_levels_simt_(sz_regex_engine_t const *engin
 /** Words of a lookaround pass's set: a bit per body state, then a bit per lookaround to record. */
 STRINGZILLA_INLINE sz_size_t sz_regex_looks_words_simt_(sz_regex_engine_t const *engine) {
     if (!engine->lookarounds_count) return 0;
-    return ((sz_size_t)engine->nfa_states_count - engine->bodies_begin + engine->lookarounds_count + 63) / 64;
+    return sz_size_divide_round_up(
+        (sz_size_t)engine->nfa_states_count - engine->bodies_begin + engine->lookarounds_count, 64);
 }
 
 /** The look bits of the lookarounds of @p level whose bodies look behind when @p behind, else
@@ -1562,7 +1563,7 @@ STRINGZILLA_DEVICE sz_u32_t sz_regex_looks_step_simt_(sz_regex_engine_t const *e
     sz_regex_nfa_state_t const *const states = engine->nfa_states;
     sz_regex_nfa_link_t const *const links = engine->nfa_links;
     sz_size_t const bodies = round->bodies_begin, count = round->bodies_count;
-    sz_size_t const words = (count + engine->lookarounds_count + 63) / 64;
+    sz_size_t const words = sz_size_divide_round_up(count + engine->lookarounds_count, 64);
     sz_u32_t matched = 0, lookaround, link;
     sz_size_t word, index;
     sz_u64_t bits;
@@ -1730,7 +1731,7 @@ STRINGZILLA_DEVICE sz_u64_t *sz_regex_body_walk_simt_(sz_regex_engine_t const *e
                                                       sz_regex_haystack_simt_t const *haystack, sz_size_t from,
                                                       sz_size_t to, sz_u64_t *state, sz_bool_t recording) {
     sz_u32_t const accepts = engine->bodies[round->body].accepts_begin;
-    sz_u32_t const columns = engine->classes_count + 1, words = (round->body_states + 63) / 64;
+    sz_u32_t const columns = engine->classes_count + 1, words = sz_u32_divide_round_up(round->body_states, 64);
     sz_bool_t const behind = (sz_bool_t)(round->flow == sz_regex_flow_behind_simt_k);
     sz_u8_t const *const text = haystack->text, *const classes = table->classes;
     sz_size_t const length = haystack->length;
@@ -1768,8 +1769,8 @@ STRINGZILLA_DEVICE sz_u64_t *sz_regex_body_walk_simt_(sz_regex_engine_t const *e
 STRINGZILLA_DEVICE sz_size_t sz_regex_flow_words_simt_(sz_regex_engine_t const *engine,
                                                        sz_regex_round_simt_t const *round) {
     if (round->flow == sz_regex_flow_positions_simt_k) return engine->positions_words;
-    if (round->body != sz_regex_none_simt_k) return (round->body_states + 63) / 64;
-    return (round->bodies_count + engine->lookarounds_count + 63) / 64;
+    if (round->body != sz_regex_none_simt_k) return sz_size_divide_round_up(round->body_states, 64);
+    return sz_size_divide_round_up(round->bodies_count + engine->lookarounds_count, 64);
 }
 
 /** The first position at or past @p position where the round's flow hands sets across: a unit

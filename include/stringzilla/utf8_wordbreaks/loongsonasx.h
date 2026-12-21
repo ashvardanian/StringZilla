@@ -144,7 +144,7 @@ STRINGZILLA_INLINE void sz_utf8_word_break_bmp_compact_loongsonasx_( //
         }
 
     sz_u8_t class_bytes[64];
-    sz_size_t const populated_halves = (dense_index + 31) / 32;
+    sz_size_t const populated_halves = sz_size_divide_round_up(dense_index, 32);
     for (sz_size_t half = 0; half < populated_halves; ++half) {
         __m256i const dense_class_u8x32 = sz_utf8_word_break_bmp_class_loongsonasx_(
             __lasx_xvld(dense_high + half * 32, 0), __lasx_xvld(dense_low + half * 32, 0));

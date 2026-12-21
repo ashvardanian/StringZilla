@@ -163,7 +163,7 @@ STRINGZILLA_INLINE void sz_utf8_word_break_bmp_compact_powervsx_(sz_u64_t bmp_st
     }
 
     sz_u8_t class_bytes[64];
-    int const populated_quarters = (int)((dense_count + 15) / 16);
+    int const populated_quarters = (int)sz_size_divide_round_up(dense_count, 16);
     for (int quarter = 0; quarter < populated_quarters; ++quarter) {
         __vector unsigned char const dense_class_u8x16 = sz_utf8_word_break_bmp_class_powervsx_(
             vec_xl(0, dense_high + quarter * 16), vec_xl(0, dense_low + quarter * 16));

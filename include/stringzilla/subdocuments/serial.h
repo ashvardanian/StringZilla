@@ -2858,7 +2858,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_walk_markup_(sz_subdocuments_engi
                                                             sz_size_t stop_after, sz_size_t *matches_count) {
     sz_u64_t const *const final_steps = engine->final_steps;
     sz_size_t const words_count = engine->words_count, header_words = sz_subdocuments_frame_header_words_();
-    sz_size_t const counter_words = (engine->slices_offsets[engine->steps_count] + 1) / 2;
+    sz_size_t const counter_words = sz_size_divide_round_up(engine->slices_offsets[engine->steps_count], 2);
     sz_size_t const frame_words = header_words + words_count + counter_words;
     sz_u8_t const *const text = (sz_u8_t const *)document;
     sz_size_t top = 1, current = 0, position = 0, text_begin = 0, skipped_depth = 0, skipped_begin = 0;
@@ -3076,7 +3076,7 @@ STRINGZILLA_INLINE sz_size_t sz_subdocuments_buffer_bytes_(sz_subdocuments_engin
  *  object met or the positional counters of an XML element, two to a word. */
 STRINGZILLA_INLINE sz_size_t sz_subdocuments_frame_words_(sz_subdocuments_engine_t const *engine) {
     sz_size_t const tail = engine->format == sz_subdocuments_xml_k
-                               ? (engine->slices_offsets[engine->steps_count] + 1) / 2
+                               ? sz_size_divide_round_up(engine->slices_offsets[engine->steps_count], 2)
                                : sz_subdocuments_names_words_(engine);
     return sz_subdocuments_frame_header_words_() + engine->words_count + tail;
 }

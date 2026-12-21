@@ -91,7 +91,7 @@ void test_regex_unit() {
         expect_equal(regex_dispatched.init(&engine, &pattern_strings, sz_cased_k, nullptr, 0, nullptr, nullptr),
                      sz_success_k);
         std::vector<sz_size_t> counts(haystacks.size());
-        std::vector<sz_u1x8_t> contained((haystacks.size() + 7) / 8, 0xFF);
+        std::vector<sz_u1x8_t> contained(sz_size_divide_round_up(haystacks.size(), 8), 0xFF);
         regex_workspace_t workspace(sz_regex_workspace, &engine, haystack_views);
         expect_equal(sz_regex_counts(&engine, &haystack_strings, counts.data(), sizeof(sz_size_t), &workspace.overflow,
                                      workspace.data(), workspace.bytes(), nullptr),

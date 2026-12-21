@@ -153,7 +153,7 @@ STRINGZILLA_INLINE void sz_utf8_word_break_bmp_compact_neon_(sz_u64_t bmp_starts
     }
 
     sz_u8_t class_bytes[64];
-    int const populated_quarters = (int)((dense_index + 15) / 16);
+    int const populated_quarters = (int)sz_size_divide_round_up(dense_index, 16);
     for (int quarter = 0; quarter < populated_quarters; ++quarter) {
         uint8x16_t const dense_class_u8x16 = sz_utf8_word_break_bmp_class_neon_(vld1q_u8(dense_high + quarter * 16),
                                                                                 vld1q_u8(dense_low + quarter * 16));

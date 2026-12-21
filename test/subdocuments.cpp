@@ -67,7 +67,7 @@ void test_subdocuments_unit() {
                                            &malformed_index, nullptr),
                      sz_success_k);
         std::vector<sz_size_t> counts(documents.size());
-        std::vector<sz_u1x8_t> contained((documents.size() + 7) / 8, 0xFF);
+        std::vector<sz_u1x8_t> contained(sz_size_divide_round_up(documents.size(), 8), 0xFF);
         subdocuments_workspace_t workspace(sz_subdocuments_workspace, &engine, &document_strings);
         expect_equal(sz_subdocuments_counts(&engine, &document_strings, counts.data(), sizeof(sz_size_t),
                                             &workspace.malformed_index, &workspace.overflow, workspace.data(),

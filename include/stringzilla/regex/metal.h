@@ -333,7 +333,8 @@ STRINGZILLA_INLINE sz_u32_t sz_regex_levels_metal_(sz_regex_engine_t const *engi
  *  then a bit per lookaround still to record. */
 STRINGZILLA_INLINE sz_size_t sz_regex_looks_words_metal_(sz_regex_engine_t const *engine) {
     if (!engine->lookarounds_count) return 0;
-    return ((sz_size_t)engine->nfa_states_count - engine->bodies_begin + engine->lookarounds_count + 63) / 64;
+    return sz_size_divide_round_up(
+        (sz_size_t)engine->nfa_states_count - engine->bodies_begin + engine->lookarounds_count, 64);
 }
 
 /** The look bits of the lookarounds of @p level whose bodies look behind when @p behind, else
@@ -431,8 +432,8 @@ STRINGZILLA_INLINE sz_regex_arena_metal_t sz_regex_arena_metal_(sz_regex_engine_
     for (index = 0; index != engine->lookarounds_count; ++index)
         if (dfas & (sz_u32_t)sz_regex_look_lookaround_k << index)
             set_words = sz_max_of_two(
-                set_words,
-                (sz_size_t)(sz_regex_body_reach_metal_(engine, (sz_u32_t)index, STRINGZILLA_NULL) + 63) / 64);
+                set_words, sz_size_divide_round_up(
+                               (sz_size_t)sz_regex_body_reach_metal_(engine, (sz_u32_t)index, STRINGZILLA_NULL), 64));
     sets = set_words ? chunks : 0;
     flows = 1 + 2 * (sz_size_t)sz_regex_levels_metal_(engine) + (sz_size_t)sz_u32_popcount(dfas);
     arena.block = STRINGZILLA_NULL, arena.chunks = chunks, arena.segments = segments;

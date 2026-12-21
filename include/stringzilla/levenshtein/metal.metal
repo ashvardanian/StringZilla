@@ -82,7 +82,7 @@ inline sz_levenshtein_query_metal_t sz_levenshtein_row_metal_(device uchar *engi
     sz_levenshtein_query_metal_t query;
     query.masks = sz_reach_metal_<ulong>(engine, engine_host, arguments.masks) + offsets[index];
     query.length = lengths[index];
-    query.stride = ((query.length + 63) / 64 + sz_levenshtein_words_stride_metal_k - 1) &
+    query.stride = (sz_size_divide_round_up_metal_(query.length, 64ul) + sz_levenshtein_words_stride_metal_k - 1) &
                    ~(sz_levenshtein_words_stride_metal_k - 1);
     query.byte_to_class = classes + index * sz_levenshtein_byte_classes_metal_k;
     if (symbol_ == sz_levenshtein_runes_metal_k) {
@@ -852,7 +852,7 @@ kernel void sz_levenshtein_long_metal_kernel_(device uchar *engine [[buffer(0)]]
     ulong const candidate = candidate_order[arguments.candidate_first + position.x];
     sz_levenshtein_query_metal_t const query = sz_levenshtein_row_metal_<symbol_>(engine, arguments.common,
                                                                                   query_index);
-    ulong const words = (query.length + 63) / 64;
+    ulong const words = sz_size_divide_round_up_metal_(query.length, 64ul);
     sz_strings_tape_metal_t const tape = {candidates, candidates_offsets, arguments.common.candidates_layout};
     device uchar const *text = sz_strings_start_metal_(tape, candidate);
     ulong const text_length = sz_strings_length_metal_(tape, candidate);
@@ -1056,10 +1056,10 @@ kernel void sz_levenshtein_tiled_metal_kernel_(
     device uchar const *query_text = engine + batch.query_text + offsets[query_index];
     device uchar const *text = sz_strings_start_metal_(tape, candidate);
     bool const query_shorter = query_length <= text_length;
-    sz_levenshtein_tiled_arguments_metal_t arguments = {uint(min(ulong(query_length), text_length)),
-                                                        uint(max(ulong(query_length), text_length)),
-                                                        uint((min(ulong(query_length), text_length) + 127) / 128), 0};
-    uint const tile_columns = (arguments.longer_length + 127) / 128;
+    sz_levenshtein_tiled_arguments_metal_t arguments = {
+        uint(min(ulong(query_length), text_length)), uint(max(ulong(query_length), text_length)),
+        uint(sz_size_divide_round_up_metal_(min(ulong(query_length), text_length), 128ul)), 0};
+    uint const tile_columns = sz_size_divide_round_up_metal_(arguments.longer_length, 128u);
     device uchar *scratch = workspace + pair * batch.scratch_stride;
     device ulong *distance = distances + query_index * batch.common.distances_stride + candidate;
     for (; arguments.diagonal + 1 < arguments.tile_rows + tile_columns; ++arguments.diagonal) {

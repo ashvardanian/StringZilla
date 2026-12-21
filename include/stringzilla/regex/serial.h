@@ -3647,7 +3647,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_engine_compile_(sz_regex_engine_t *engin
         if (status == sz_success_k) {
             status = sz_regex_determinize_(&builder, &builder.reverse, &builder.reverse_dfa, sz_regex_all_matches_k);
             if (status == sz_overflow_risk_k) {
-                builder.words = (builder.positions_count + 63) / 64;
+                builder.words = sz_size_divide_round_up(builder.positions_count, 64);
                 status = sz_regex_collect_follows_(&builder);
                 if (status == sz_success_k) status = sz_regex_partition_codepoints_(&builder);
                 if (status == sz_success_k) status = sz_regex_build_records_(&builder);

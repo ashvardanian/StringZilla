@@ -273,7 +273,7 @@ STRINGZILLA_INLINE sz_size_t sz_subdocuments_large_layout_simt_(sz_subdocuments_
  *  counters, two to a word, as the serial markup walk lays them out. */
 STRINGZILLA_INLINE sz_size_t sz_subdocuments_frame_words_simt_(sz_subdocuments_engine_t const *engine) {
     sz_size_t const counters = engine->format == sz_subdocuments_xml_k
-                                   ? (engine->slices_offsets[engine->steps_count] + 1) / 2
+                                   ? sz_size_divide_round_up(engine->slices_offsets[engine->steps_count], 2)
                                    : 0;
     return sz_subdocuments_frame_header_words_simt_k + engine->words_count + counters;
 }

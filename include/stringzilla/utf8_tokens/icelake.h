@@ -338,12 +338,13 @@ STRINGZILLA_INLINE __mmask64 sz_delimiter_astral_membership_icelake_(__m512i win
             _mm512_or_si512(_mm512_slli_epi32(c2_u32x16, 6), c3_u32x16));
         __m512i const offset_u32x16 = _mm512_sub_epi32(codepoint_u32x16, _mm512_set1_epi32(0x10000));
         __m512i const super_u32x16 = _mm512_and_si512(_mm512_srli_epi32(offset_u32x16, 16), _mm512_set1_epi32(0x0F));
-        __m512i const group_u32x16 = sz_utf8_rune_lut_cascade_icelake_(sz_utf8_delimiter_astral_l1_, (16 + 63) / 64,
-                                                                       super_u32x16);
+        __m512i const group_u32x16 = sz_utf8_rune_lut_cascade_icelake_(
+            sz_utf8_delimiter_astral_l1_, (int)sz_size_divide_round_up(16, 64), super_u32x16);
         __m512i const sub_u32x16 = _mm512_and_si512(_mm512_srli_epi32(offset_u32x16, 8), _mm512_set1_epi32(0xFF));
         __m512i const l2_index_u32x16 = _mm512_add_epi32(_mm512_slli_epi32(group_u32x16, 8), sub_u32x16);
         __m512i const row_u32x16 = sz_utf8_rune_lut_cascade_icelake_(
-            sz_utf8_delimiter_astral_l2_, (sz_utf8_delimiter_astral_groups_count_k * 256 + 63) / 64, l2_index_u32x16);
+            sz_utf8_delimiter_astral_l2_,
+            (int)sz_size_divide_round_up(sz_utf8_delimiter_astral_groups_count_k * 256, 64), l2_index_u32x16);
         __m512i const low8_u32x16 = _mm512_and_si512(offset_u32x16, _mm512_set1_epi32(0xFF));
         __m128i const row_packed_u8x16 = _mm512_cvtepi32_epi8(row_u32x16);
         __m128i const low_packed_u8x16 = _mm512_cvtepi32_epi8(low8_u32x16);

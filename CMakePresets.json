@@ -254,7 +254,6 @@
         "CMAKE_C_COMPILER": "cl",
         "CMAKE_CXX_COMPILER": "cl",
         "STRINGZILLA_BUILD_BENCH": "OFF",
-        "STRINGZILLA_BUILD_SHARED": "ON",
         "STRINGZILLA_CUDA_ARCH": "native"
       }
     },

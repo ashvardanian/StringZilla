@@ -1097,7 +1097,7 @@ STRINGZILLA_DEVICE sz_regex_ends_pike_simt_t sz_regex_ends_pike_view_simt_(sz_re
     parked.header = (sz_size_t *)round->links_next, parked.reach = (sz_u32_t *)(parked.header + 2);
     parked.records = parked.header + 2 + sz_size_divide_round_up(engine->nfa_states_count, 64);
     parked.owners = (sz_u32_t *)(parked.records + round->ends_pike_records * parked.record_words);
-    parked.leaders = (sz_size_t *)parked.owners + (round->ends_pike_leaders + 1) / 2;
+    parked.leaders = (sz_size_t *)parked.owners + sz_size_divide_round_up(round->ends_pike_leaders, 2);
     return parked;
 }
 
@@ -1223,7 +1223,7 @@ STRINGZILLA_DEVICE void sz_regex_ends_simt_(sz_regex_engine_t engine, sz_strings
         haystack_index = sz_regex_haystack_at_simt_(haystacks, high - 1, round.chunk_haystacks[chunk]);
         haystack = sz_regex_haystack_simt_(haystacks, haystack_index);
 
-        for (word = (high - low + 63) / 64; word-- != 0;) {
+        for (word = sz_size_divide_round_up(high - low, 64); word-- != 0;) {
             sz_u64_t bits = round.starts[(low - begin) / 64 + word];
             while (bits) {
                 sz_u32_t const bit = (sz_u32_t)sz_size_log2i_nonzero_simt_(bits);

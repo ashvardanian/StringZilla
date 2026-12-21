@@ -135,7 +135,7 @@ void test_substrings_unit() {
                      sz_success_k);
         substrings_workspace_t workspace(substrings_dispatched.workspace, engine, haystacks.size());
         std::vector<sz_size_t> counts(haystacks.size());
-        std::vector<sz_u1x8_t> contained((haystacks.size() + 7) / 8, 0xFF);
+        std::vector<sz_u1x8_t> contained(sz_size_divide_round_up(haystacks.size(), 8), 0xFF);
         expect_equal(sz_substrings_counts(&engine, &haystack_strings, counts.data(), sizeof(sz_size_t),
                                           &workspace.overflow, workspace.data(), workspace.bytes(), nullptr),
                      sz_success_k);

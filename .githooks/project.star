@@ -3,7 +3,7 @@
 # The library is C, CUDA tiers included: every include/stringzilla `.cuh` is C with `extern "C"` linkage.
 
 settings(
-    shared_sha256 = "b23b303a32223c54ba5581b2176886a5a52fbed37f68bfd8bdeb9631a6e9402b",
+    shared_sha256 = "8e8298b7509586725835b62c43c46aef4c13a4cbfe1938dc0e2af66836010c3e",
     project_name = "StringZilla",
     project_namespace = "ashvardanian::stringzilla",
     project_include_prefix = "stringzilla",
@@ -21,7 +21,8 @@ settings(
     # Names the word lists above let pass: spellings of the languages and libraries called, qualified as `fu::pool_t`
     # or ending in `*` for a prefix.
     identifier_words_exempt = [],
-    # Name prefixes of third-party APIs the code calls, whose abbreviations are not this project's to spell out.
+    # Patterns that start the names of the third-party APIs the code calls: no vocabulary check judges such a name, nor
+    # a member of a value declared with its type.
     third_party_identifier_prefixes = ["vec_", "c_str", "Py_"],
     rustfmt_command = "cargo +stable fmt",
     std_collections_baseline_paths = [],
@@ -767,36 +768,88 @@ example(accepts = "include_guards_internal", path = "include/stringzilla/probe.h
 #endif // STRINGZILLA_PROBE_H_
 """))
 
+def _literal_ceiling(text):
+    """Whether `text` rounds up by a literal one below its divisor, as `(bytes + 15) / 16`, inside a group of its own:
+    not a call such as `probe(n + 1) / 2` or `min_of<T>(a, n + 1) / 2`, nor a product such as `n * (n + 1) / 2`."""
+    for found in re.finditer(r"\+\s*(\d+)[uUlL]*\s*\)\s*/\s*(\d+)[uUlL]*(?![0-9'.A-Za-z_])", text):
+        divisor = int(found.group(2))
+        if divisor < 2 or int(found.group(1)) + 1 != divisor:
+            continue
+        depth, opening = 0, -1
+        for index in reversed(range(found.start() + found.group(0).index(")"))):
+            if text[index] == ")":
+                depth += 1
+            elif text[index] == "(":
+                if not depth:
+                    opening = index
+                    break
+                depth -= 1
+            elif text[index] == "," and not depth:
+                break
+        called = opening > 0 and (text[opening - 1].isalnum() or text[opening - 1] == "_")
+        before = text[:opening].rstrip()
+        if opening >= 0 and not called and not (before and before[-1] in "*/%"):
+            return True
+    return False
+
+_CEILING_PATTERN = r"\(([^()]|\([^()]*\))+\+([^()]|\([^()]*\))+-\s*1[uUlL]*\s*\)\s*/"
+
 def _ceiling_divisions_use_helpers(c):
+    """Judges each line with both its strings and its comments blanked: the check's view blanks the one, the code view the
+    other, and both keep columns."""
+    code = c.lines(view = "code")
     ceilings = []
     helper = False
-    for number, line in _hit_texts(c, ["helper", "closer", "ceiling"]).items():
+    for number, line in _hit_texts(c, ["helper", "closer", "ceiling", "literal_ceiling"]).items():
         if c.has("helper", number):
-            helper = True
+            helper = "}" not in line
             continue
         if helper:
             if c.has("closer", number):
                 helper = False
             continue
-        if c.is_added(number) and c.has("ceiling", number):
+        if not c.is_added(number) or c.has("enumerator", number):
+            continue
+        other = code[number - 1]
+        both = "".join([line[index] if line[index] == other[index] else " " for index in range(min(len(line), len(other)))])
+        if re.search(_CEILING_PATTERN, both) or _literal_ceiling(both):
             ceilings.append("line %d: %s" % (number, line))
     if not ceilings:
         return []
     return [c.deny(ceilings, "%s hand-rolls a ceiling division; write sz_size_divide_round_up(value, divisor) in C,\n" % c.path() +
                              "            divide_round_up(value, divisor) in C++, or sz_size_divide_round_up_metal_(value, divisor) in Metal:")]
 
-check("ceiling_divisions_use_helpers", _ceiling_divisions_use_helpers, paths = C_SOURCES, unless = ["helper", "closer"],
+# Enumerators stay exempt, because a C constant expression cannot call the helper.
+check("ceiling_divisions_use_helpers", _ceiling_divisions_use_helpers, paths = C_SOURCES, view = "prose",
+      unless = ["helper", "closer", "enumerator"],
       patterns = {"helper": r"^(STRINGZILLA_CONSTEXPR|constexpr)[^(]*\s(sz_[a-z0-9]+_)?divide_round_up(_[a-z0-9]+)?_?\(", "closer": "^}",
-                  "ceiling": r"\(([^()]|\([^()]*\))+\+([^()]|\([^()]*\))+-\s*1[uUlL]*\s*\)\s*/"})
+                  "ceiling": _CEILING_PATTERN,
+                  "literal_ceiling": r"\+\s*\d+[uUlL]*\s*\)\s*/\s*\d+",
+                  "enumerator": r"^\s*(enum\s*\{|[a-z][a-z0-9_]*_k\s*=)"})
 example(rejects = "ceiling_divisions_use_helpers", path = "include/stringzilla/probe.h", text = source_file("include/stringzilla/probe.h", r"""static sz_size_t probe(sz_size_t count) { return (count + 16 - 1) / 16; }
 """))
 example(rejects = "ceiling_divisions_use_helpers", path = "include/stringzilla/probe.cuh", text = _guarded_source("include/stringzilla/probe.cuh", r"""static sz_u32_t probe(sz_u32_t count, sz_u32_t first) { return (count + (count - first) - 1u) / (count - first); }
+"""))
+example(rejects = "ceiling_divisions_use_helpers", path = "include/stringzilla/probe.h", text = source_file("include/stringzilla/probe.h", r"""static sz_size_t probe(sz_size_t bytes) { return (bytes + 15) / 16 * 16; }
+"""))
+example(rejects = "ceiling_divisions_use_helpers", path = "include/stringzilla/probe.h", text = source_file("include/stringzilla/probe.h", r"""static sz_size_t probe(sz_size_t a, sz_size_t b) { return (a + 1) / 3 + (b + 15) / 16; }
 """))
 example(accepts = "ceiling_divisions_use_helpers", path = "include/stringzilla/probe.h", text = source_file("include/stringzilla/probe.h", r"""/* Spelled `(number + divisor - 1) / divisor` only inside the helper. */
 STRINGZILLA_CONSTEXPR sz_u32_t sz_u32_divide_round_up(sz_u32_t number, sz_u32_t divisor) {
     return (number + divisor - 1) / divisor;
 }
 static sz_size_t probe(sz_size_t count) { return sz_size_divide_round_up(count, 16); }
+"""))
+example(accepts = "ceiling_divisions_use_helpers", path = "include/stringzilla/probe.h", text = source_file("include/stringzilla/probe.h", r"""enum {
+    sz_probe_words_k = (256 + 63) / 64,
+    probe_words_k = (256 + 63) / 64,
+};
+static char const probe_note[] = "(bytes + 15) / 16"; /* Each of the (bytes + 15) / 16 rows. */
+STRINGZILLA_CONSTEXPR sz_size_t sz_probe_divide_round_up(sz_size_t x, sz_size_t divisor) { return (x + divisor - 1) / divisor; }
+static sz_size_t probe(sz_size_t bytes) {
+    return (bytes + 15) / 8 + (bytes + 7) / 8'192 + (sz_size_t)((bytes + 15) / 16.0f) + bytes * (bytes + 1) / 2 +
+           probe(bytes + 1) / 2 + sz_min_of_two<sz_size_t>(bytes, bytes + 1) / 2 + (bytes + 0) / 1;
+}
 """))
 
 check("cpython_format_shortcuts_absent", paths = ["python/*.c", "python/*.h"],

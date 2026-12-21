@@ -274,7 +274,7 @@ STRINGZILLA_INLINE void sz_levenshtein_u64x2_sweep_neon_(sz_levenshtein_query_t 
     sz_size_t cursors[candidates_per_position_k] = {0};
     sz_u64_t unread = ((sz_u64_t)1 << sweep_count) - 1;
     // Registers through the highest one holding an unread candidate, all stepped by every run.
-    sz_size_t registers = (sweep_count + 1) / 2;
+    sz_size_t registers = sz_size_divide_round_up(sweep_count, 2);
     sz_levenshtein_u64x2_state_neon_t states[registers_k];
     for (sz_size_t reg = 0; reg != registers_k; ++reg)
         sz_levenshtein_u64x2_init_neon_(&states[reg], verticals + reg * words, words, query);

@@ -281,7 +281,8 @@ STRINGZILLA_INLINE sz_regex_arena_cuda_t sz_regex_arena_cuda_(sz_regex_engine_t 
     for (index = 0; index != engine->lookarounds_count; ++index)
         if (dfas & (sz_u32_t)sz_regex_look_lookaround_k << index)
             set_words = sz_max_of_two(
-                set_words, (sz_size_t)(sz_regex_body_reach_simt_(engine, (sz_u32_t)index, STRINGZILLA_NULL) + 63) / 64);
+                set_words, sz_size_divide_round_up(
+                               (sz_size_t)sz_regex_body_reach_simt_(engine, (sz_u32_t)index, STRINGZILLA_NULL), 64));
     sets = set_words ? chunks : 0;
     flows = 1 + 2 * (sz_size_t)sz_regex_levels_simt_(engine) + (sz_size_t)sz_u32_popcount(dfas);
     arena.block = STRINGZILLA_NULL, arena.chunks = chunks, arena.segments = segments;

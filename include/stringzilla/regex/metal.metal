@@ -1478,7 +1478,7 @@ inline uint sz_regex_looks_step_metal_(thread sz_regex_automata_metal_t const &a
                                        thread sz_regex_pike_metal_t &pike, device ulong const *state,
                                        device ulong *next, uint have, uint after) {
     ulong const bodies = arguments.bodies_begin, count = arguments.bodies_count;
-    ulong const words = (count + arguments.lookarounds_count + 63) / 64;
+    ulong const words = sz_size_divide_round_up_metal_(count + arguments.lookarounds_count, 64ul);
     uint matched = 0;
     pike.count = 0;
     for (ulong word = 0; word != words; ++word)
@@ -1600,8 +1600,8 @@ inline device ulong *sz_regex_ahead_walk_metal_(thread sz_regex_automata_metal_t
 /** Words of the sets the round's flow walks. */
 inline ulong sz_regex_flow_words_metal_(constant sz_regex_arguments_metal_t &arguments) {
     if (arguments.flow == sz_regex_flow_positions_metal_k) return arguments.positions_words;
-    if (arguments.body != sz_regex_none_metal_k) return (arguments.body_states + 63) / 64;
-    return (arguments.bodies_count + arguments.lookarounds_count + 63) / 64;
+    if (arguments.body != sz_regex_none_metal_k) return sz_size_divide_round_up_metal_(arguments.body_states, 64u);
+    return sz_size_divide_round_up_metal_(arguments.bodies_count + arguments.lookarounds_count, 64ul);
 }
 
 /** The first position at or past @p position where the round's flow hands sets across, as
@@ -1675,7 +1675,8 @@ inline device ulong *sz_regex_body_walk_metal_(thread sz_regex_automata_metal_t 
                                                constant sz_regex_arguments_metal_t &arguments, device uint *looks,
                                                thread sz_regex_haystack_metal_t const &haystack, ulong from, ulong to,
                                                device ulong *state, sz_regex_recording_metal_t recording) {
-    uint const columns = arguments.classes_count + 1, words = (arguments.body_states + 63) / 64;
+    uint const columns = arguments.classes_count + 1,
+               words = sz_size_divide_round_up_metal_(arguments.body_states, 64u);
     bool const behind = arguments.flow == sz_regex_flow_behind_metal_k;
     device uchar const *text = haystack.text;
     ulong const length = haystack.length;
@@ -2020,7 +2021,7 @@ kernel void sz_regex_gate_metal_kernel_(device uchar *scratch [[buffer(1)]],
         sz_regex_grid_metal_(arguments, arguments.captures_chunks * arguments.captures_entries),
         sz_regex_grid_metal_(arguments, arguments.ends_pike_leaders),
         sz_regex_grid_metal_(arguments, arguments.ends_pike_records),
-        sz_regex_grid_metal_(arguments, (arguments.ends_pike_leaders + 1) / 2),
+        sz_regex_grid_metal_(arguments, sz_size_divide_round_up_metal_(arguments.ends_pike_leaders, 2ul)),
         1,
     };
     round.plan[sz_regex_plan_waiting_metal_k] = waiting;
@@ -2896,9 +2897,9 @@ inline sz_regex_ends_pike_metal_t sz_regex_ends_pike_metal_(thread sz_regex_roun
     sz_regex_ends_pike_metal_t parked;
     parked.record_words = 7 + arguments.captures_entries, parked.leader_words = 6 + 2 * arguments.captures_entries;
     parked.header = (device ulong *)round.links_next, parked.reach = (device uint *)(parked.header + 2);
-    parked.records = parked.header + 2 + (ulong(arguments.nfa_states_count) + 63) / 64;
+    parked.records = parked.header + 2 + sz_size_divide_round_up_metal_(ulong(arguments.nfa_states_count), 64ul);
     parked.owners = (device atomic_uint *)(parked.records + arguments.ends_pike_records * parked.record_words);
-    parked.leaders = (device ulong *)parked.owners + (arguments.ends_pike_leaders + 1) / 2;
+    parked.leaders = (device ulong *)parked.owners + sz_size_divide_round_up_metal_(arguments.ends_pike_leaders, 2ul);
     return parked;
 }
 
@@ -3079,7 +3080,7 @@ kernel void sz_regex_ends_metal_kernel_(device uchar *engine [[buffer(0)]], devi
         ulong haystack_index = sz_regex_haystack_at_metal_(corpus, high - 1, round.chunk_haystacks[chunk]);
         sz_regex_haystack_metal_t haystack = sz_regex_haystack_metal_(corpus, haystack_index);
 
-        for (ulong word = (high - low + 63) / 64; word-- != 0;) {
+        for (ulong word = sz_size_divide_round_up_metal_(high - low, 64ul); word-- != 0;) {
             ulong bits = round.starts[(low - begin) / 64 + word];
             while (bits) {
                 uint const bit = 63 - uint(clz(bits));
@@ -4505,7 +4506,8 @@ kernel void sz_regex_ends_pike_reach_metal_kernel_(device uchar *engine [[buffer
     if (!sz_regex_round_live_metal_(round)) return;
     sz_regex_ends_pike_metal_t const parked = sz_regex_ends_pike_metal_(round, arguments);
     uint const states_count = arguments.nfa_states_count;
-    for (uint word = 0; word != (ulong(states_count) + 31) / 32; ++word) parked.reach[word] = 0;
+    for (uint word = 0; word != sz_size_divide_round_up_metal_(ulong(states_count), 32ul); ++word)
+        parked.reach[word] = 0;
     // Every record lists the threads of its leader, if it has one.
     for (ulong index = 0; index != parked.header[0]; ++index) {
         device ulong const *record = parked.records + index * parked.record_words;

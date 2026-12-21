@@ -355,7 +355,7 @@ STRINGZILLA_INLINE sz_size_t sz_subdocuments_large_layout_metal_(sz_subdocuments
  *  the header, the live set, and in XML the positional counters, two to a word. */
 STRINGZILLA_INLINE sz_size_t sz_subdocuments_frame_words_metal_(sz_subdocuments_engine_t const *engine) {
     sz_size_t const counters = engine->format == sz_subdocuments_xml_k
-                                   ? (engine->slices_offsets[engine->steps_count] + 1) / 2
+                                   ? sz_size_divide_round_up(engine->slices_offsets[engine->steps_count], 2)
                                    : 0;
     return sz_subdocuments_frame_header_words_() + engine->words_count + counters;
 }
