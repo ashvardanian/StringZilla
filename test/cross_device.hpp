@@ -30,9 +30,11 @@
 #if STRINGZILLA_ARCH_CUDA_
 #include <atomic> // `std::atomic`
 
-#include <cupti.h> // `cuptiSubscribe`, `cuptiEnableDomain`
-
-#include "stringzilla/cuda.cuh" // `sz_stream_queue_cuda_`, `cudaPointerGetAttributes`
+#include <cupti.h>        // `cuptiSubscribe`, `cuptiEnableDomain`
+#include <cuda_runtime.h> // `cudaStreamBeginCapture`, `cudaPointerGetAttributes`
+#endif
+#if STRINGZILLA_ARCH_ROCM_
+#include <hip/hip_runtime.h> // `hipStreamBeginCapture`, `hipPointerGetAttributes`
 #endif
 
 namespace ashvardanian::stringzilla::test {
@@ -816,28 +818,51 @@ struct execution_tracer_t {
     }
 };
 
-/** Captures the verb @p call queues on @p queue into a graph, which must hold kernels and memsets
- *  alone, then replays it and joins, leaving the caller to compare what the replay wrote. */
-inline void check_graph_replay_(auto const &backend, sz_stream_t queue, auto const &call) {
-    cudaGraph_t graph = nullptr;
-    cudaGraphExec_t executable = nullptr;
-    expect_equal(cudaStreamBeginCapture(sz_stream_queue_cuda_(queue), cudaStreamCaptureModeThreadLocal), cudaSuccess);
-    sz_status_t const captured = call();
-    expect_equal(cudaStreamEndCapture(sz_stream_queue_cuda_(queue), &graph), cudaSuccess);
-    expect_equal(captured, sz_success_k);
-    std::size_t nodes_count = 0;
-    expect_equal(cudaGraphGetNodes(graph, nullptr, &nodes_count), cudaSuccess);
-    std::vector<cudaGraphNode_t> nodes(nodes_count);
-    expect_equal(cudaGraphGetNodes(graph, nodes.data(), &nodes_count), cudaSuccess);
-    for (cudaGraphNode_t node : nodes) {
-        cudaGraphNodeType kind {};
-        expect_equal(cudaGraphNodeGetType(node, &kind), cudaSuccess);
-        expect_true(kind == cudaGraphNodeTypeKernel || kind == cudaGraphNodeTypeMemset);
+/** Runs @p call on a caller-owned CUDA queue, passing its adopted stream beside it. */
+inline void with_adopted_queue_(device_backend_t const &runtime, auto const &call) {
+    int caller = 0;
+    if (!expect_equal(cudaGetDevice(&caller), cudaSuccess)) return;
+    if (!expect_equal(cudaSetDevice((int)runtime.selected.ordinal), cudaSuccess)) return;
+    cudaStream_t native = nullptr;
+    if (expect_equal(cudaStreamCreate(&native), cudaSuccess)) {
+        sz_stream_t adopted = nullptr;
+        if (expect_equal(sz_stream_adopt_cuda(native, &adopted), sz_success_k)) {
+            call(native, adopted);
+            sz_stream_free_cuda(adopted);
+        }
+        expect_equal(cudaStreamDestroy(native), cudaSuccess);
     }
-    expect_equal(cudaGraphInstantiate(&executable, graph, 0), cudaSuccess);
-    expect_equal(cudaGraphLaunch(executable, sz_stream_queue_cuda_(queue)), cudaSuccess);
-    join_(backend.runtime, queue);
-    cudaGraphExecDestroy(executable), cudaGraphDestroy(graph);
+    expect_equal(cudaSetDevice(caller), cudaSuccess);
+}
+
+/** Captures @p call through the adopted stream and replays it on the native queue. */
+inline void check_graph_replay_(device_backend_t const &runtime, auto const &call) {
+    with_adopted_queue_(runtime, [&](cudaStream_t native, sz_stream_t adopted) {
+        cudaGraph_t graph = nullptr;
+        if (!expect_equal(cudaStreamBeginCapture(native, cudaStreamCaptureModeThreadLocal), cudaSuccess)) return;
+        sz_status_t const captured = call(adopted);
+        if (!expect_equal(cudaStreamEndCapture(native, &graph), cudaSuccess)) return;
+        std::size_t nodes_count = 0;
+        if (expect_equal(captured, sz_success_k) &&
+            expect_equal(cudaGraphGetNodes(graph, nullptr, &nodes_count), cudaSuccess) &&
+            expect_true(nodes_count != 0)) {
+            std::vector<cudaGraphNode_t> nodes(nodes_count);
+            auto const allowed = [](cudaGraphNode_t node) {
+                cudaGraphNodeType kind {};
+                return expect_equal(cudaGraphNodeGetType(node, &kind), cudaSuccess) &&
+                       expect_true(kind == cudaGraphNodeTypeKernel || kind == cudaGraphNodeTypeMemset);
+            };
+            cudaGraphExec_t executable = nullptr;
+            if (expect_equal(cudaGraphGetNodes(graph, nodes.data(), &nodes_count), cudaSuccess) &&
+                std::all_of(nodes.begin(), nodes.end(), allowed) &&
+                expect_equal(cudaGraphInstantiate(&executable, graph, 0), cudaSuccess)) {
+                expect_equal(cudaGraphLaunch(executable, native), cudaSuccess);
+                join_(runtime, adopted);
+                expect_equal(cudaGraphExecDestroy(executable), cudaSuccess);
+            }
+        }
+        expect_equal(cudaGraphDestroy(graph), cudaSuccess);
+    });
 }
 
 /** Whether @p pointer is plain device memory, neither managed nor host pages. */
@@ -845,6 +870,67 @@ inline bool device_only_(void const *pointer) {
     cudaPointerAttributes attributes {};
     return cudaPointerGetAttributes(&attributes, pointer) == cudaSuccess && attributes.type == cudaMemoryTypeDevice;
 }
+
+#endif // STRINGZILLA_ARCH_CUDA_
+
+#if STRINGZILLA_ARCH_ROCM_
+
+/** Runs @p call on a caller-owned HIP queue, passing its adopted stream beside it. */
+inline void with_adopted_queue_(device_backend_t const &runtime, auto const &call) {
+    int caller = 0;
+    if (!expect_equal(hipGetDevice(&caller), hipSuccess)) return;
+    if (!expect_equal(hipSetDevice((int)runtime.selected.ordinal), hipSuccess)) return;
+    hipStream_t native = nullptr;
+    if (expect_equal(hipStreamCreate(&native), hipSuccess)) {
+        sz_stream_t adopted = nullptr;
+        if (expect_equal(sz_stream_adopt_rocm(native, &adopted), sz_success_k)) {
+            call(native, adopted);
+            sz_stream_free_rocm(adopted);
+        }
+        expect_equal(hipStreamDestroy(native), hipSuccess);
+    }
+    expect_equal(hipSetDevice(caller), hipSuccess);
+}
+
+/** Captures @p call through the adopted stream and replays it on the native queue. */
+inline void check_graph_replay_(device_backend_t const &runtime, auto const &call) {
+    with_adopted_queue_(runtime, [&](hipStream_t native, sz_stream_t adopted) {
+        hipGraph_t graph = nullptr;
+        if (!expect_equal(hipStreamBeginCapture(native, hipStreamCaptureModeThreadLocal), hipSuccess)) return;
+        sz_status_t const captured = call(adopted);
+        if (!expect_equal(hipStreamEndCapture(native, &graph), hipSuccess)) return;
+        std::size_t nodes_count = 0;
+        if (expect_equal(captured, sz_success_k) &&
+            expect_equal(hipGraphGetNodes(graph, nullptr, &nodes_count), hipSuccess) && expect_true(nodes_count != 0)) {
+            std::vector<hipGraphNode_t> nodes(nodes_count);
+            auto const allowed = [](hipGraphNode_t node) {
+                hipGraphNodeType kind {};
+                return expect_equal(hipGraphNodeGetType(node, &kind), hipSuccess) &&
+                       expect_true(kind == hipGraphNodeTypeKernel || kind == hipGraphNodeTypeMemset);
+            };
+            hipGraphExec_t executable = nullptr;
+            if (expect_equal(hipGraphGetNodes(graph, nodes.data(), &nodes_count), hipSuccess) &&
+                std::all_of(nodes.begin(), nodes.end(), allowed) &&
+                expect_equal(hipGraphInstantiate(&executable, graph, nullptr, nullptr, 0), hipSuccess)) {
+                expect_equal(hipGraphLaunch(executable, native), hipSuccess);
+                join_(runtime, adopted);
+                expect_equal(hipGraphExecDestroy(executable), hipSuccess);
+            }
+        }
+        expect_equal(hipGraphDestroy(graph), hipSuccess);
+    });
+}
+
+/** Whether @p pointer is plain device memory, neither managed nor host pages. */
+inline bool device_only_(void const *pointer) {
+    hipPointerAttribute_t attributes {};
+    return hipPointerGetAttributes(&attributes, pointer) == hipSuccess && !attributes.isManaged &&
+           attributes.type == hipMemoryTypeDevice;
+}
+
+#endif // STRINGZILLA_ARCH_ROCM_
+
+#if STRINGZILLA_ARCH_CUDA_
 
 /** Warmed rounds of one engine with short and long queries, from two threads on two streams, each
  *  in its own workspace, that allocate, wait and read back nothing. */
@@ -893,17 +979,44 @@ inline void check_levenshtein_device_warmed_(auto const &backend) {
     expect_true(std::equal(distances.begin(), distances.end(), other_distances.begin()));
     // An engine built with no allocator hands its kernels a copy in device memory.
     expect_true(device_only_(engine.memory_device));
-    pinned_vector<sz_size_t> replayed(queries.size() * count_k, 7, pinned_alloc_<sz_size_t>(backend.runtime));
-    check_graph_replay_(backend, queue, [&] {
-        return backend.levenshtein_distances(&engine, &tape, nullptr, nullptr, STRINGZILLA_SIZE_MAX, replayed.data(),
-                                             count_k * sizeof(sz_size_t), workspace.block.get(), workspace.bytes,
-                                             queue);
-    });
-    expect_true(std::equal(replayed.begin(), replayed.end(), distances.begin()));
     sz_levenshtein_engine_free(&engine, queue);
 }
 
 #endif // STRINGZILLA_ARCH_CUDA_
+
+#if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
+
+/** One distances call captured on a caller-owned queue, which holds kernels and memsets alone and
+ *  replays to the distances a plain call writes. */
+inline void check_levenshtein_device_replay_(auto const &backend) {
+    enum { count_k = 100 };
+    sz_stream_t const queue = backend.runtime.stream;
+    std::vector<std::string> const queries {std::string(17000, 'a') + "b", "kitten", std::string(200, 'c')};
+    std::vector<std::string> candidates(count_k);
+    for (std::size_t index = 0; index != count_k; ++index)
+        candidates[index] = index % 10 ? std::string(index % 33, 'a') : std::string(16384 + 37 * index, 'a');
+    sz_strings_view_t const query_strings = strings_from_(queries);
+    pinned_strings_t const staged = staged_(backend.runtime, candidates);
+    sz_strings_view_t const tape = uploaded_(backend.runtime, staged.view().raw);
+    sz_levenshtein_engine_t engine {};
+    expect_equal(backend.levenshtein_init(&engine, &query_strings, sz_levenshtein_bytes_k, nullptr, queue),
+                 sz_success_k);
+    levenshtein_device_workspace_t const workspace(backend.runtime, backend.levenshtein_workspace, engine, count_k);
+    pinned_vector<sz_size_t> distances(queries.size() * count_k, pinned_alloc_<sz_size_t>(backend.runtime)),
+        replayed(queries.size() * count_k, 7, pinned_alloc_<sz_size_t>(backend.runtime));
+    auto const distances_on = [&](sz_size_t *output, sz_stream_t stream) {
+        return backend.levenshtein_distances(&engine, &tape, nullptr, nullptr, STRINGZILLA_SIZE_MAX, output,
+                                             count_k * sizeof(sz_size_t), workspace.block.get(), workspace.bytes,
+                                             stream);
+    };
+    expect_equal(distances_on(distances.data(), queue), sz_success_k);
+    join_(backend.runtime, queue);
+    check_graph_replay_(backend.runtime, [&](sz_stream_t adopted) { return distances_on(replayed.data(), adopted); });
+    expect_true(std::equal(replayed.begin(), replayed.end(), distances.begin()));
+    sz_levenshtein_engine_free(&engine, queue);
+}
+
+#endif
 
 /** Two threads scoring on two queues of one device at once, each in its own workspace and joining
  *  only its own queue: encoders live per call, and the device's shared state is locked. */
@@ -1311,11 +1424,11 @@ inline void check_ngrams_overlaps_device_streams_(split_mix_generator_t &generat
         return std::isfinite(share) && share >= std::nextafter(reference, 0.0f) &&
                share <= std::nextafter(reference, 1.0f);
     };
-#if STRINGZILLA_ARCH_CUDA_
+#if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
     pinned_vector<sz_f32_t> replayed(corpus.shares.size(), -1.0f, pinned_alloc_<sz_f32_t>(backend.runtime));
-    check_graph_replay_(backend, first_stream.handle, [&] {
+    check_graph_replay_(backend.runtime, [&](sz_stream_t adopted) {
         return sz_ngrams_overlaps(&engine, &candidates, 1.0f, replayed.data(), corpus.query_stride(),
-                                  corpus.candidate_stride(), nullptr, workspace_bytes, first_stream.handle);
+                                  corpus.candidate_stride(), nullptr, workspace_bytes, adopted);
     });
     if (!std::equal(replayed.begin(), replayed.end(), expected.begin(), same_share))
         fail_backend_("dispatched", "a replayed overlaps graph disagreed with serial");
@@ -2215,15 +2328,41 @@ inline void check_substrings_device_warmed_(auto const &backend) {
     expect_true(std::equal(mine.offsets.begin(), mine.offsets.end(), theirs.offsets.begin()));
     std::size_t const written = min_of<std::size_t>(mine.offsets[haystacks.size()], capacity);
     expect_true(std::equal(mine.target.begin(), mine.target.begin() + written, theirs.target.begin()));
-    auto replayed = outputs();
-    check_graph_replay_(backend, queue, [&] {
-        return backend.substrings_counts(&engines.device, &tape, replayed.counts.data(), sizeof(sz_size_t),
-                                         first.overflow.data(), first.block.get(), first.bytes, queue);
-    });
-    expect_true(std::equal(replayed.counts.begin(), replayed.counts.end(), mine.counts.begin()));
 }
 
 #endif // STRINGZILLA_ARCH_CUDA_
+
+#if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
+
+/** One counts call captured on a caller-owned queue, which holds kernels and memsets alone and
+ *  replays to the counts a plain call writes. */
+inline void check_substrings_device_replay_(auto const &backend) {
+    sz_stream_t const queue = backend.runtime.stream;
+    std::vector<std::string> haystacks;
+    for (std::size_t index = 0; index != 32; ++index)
+        haystacks.push_back(std::string(2048 + index * 61, 'x') + "ushers" + std::string(index, 'h'));
+    device_corpus_t corpus(backend.runtime, haystacks);
+    pinned_strings_t const vocabulary = staged_(backend.runtime, std::vector<std::string> {"he", "she", "hers"});
+    substrings_device_engines_t engines(vocabulary, sz_cased_k, sz_substrings_leftmost_longest_k, backend);
+    substrings_device_workspace_t workspace(backend.runtime, backend.substrings_workspace, engines.device,
+                                            haystacks.size());
+    sz_strings_view_t const tape = corpus.device;
+    pinned_vector<sz_size_t> counts(haystacks.size(), 0, pinned_alloc_<sz_size_t>(backend.runtime)),
+        replayed(haystacks.size(), 7, pinned_alloc_<sz_size_t>(backend.runtime));
+    auto const count_on = [&](sz_size_t *output, sz_stream_t stream) {
+        return backend.substrings_counts(&engines.device, &tape, output, sizeof(sz_size_t), workspace.overflow.data(),
+                                         workspace.block.get(), workspace.bytes, stream);
+    };
+    expect_equal(count_on(counts.data(), queue), sz_success_k);
+    join_(backend.runtime, queue);
+    expect_equal(workspace.overflow[0], 0);
+    workspace.overflow[0] = STRINGZILLA_SIZE_MAX;
+    check_graph_replay_(backend.runtime, [&](sz_stream_t adopted) { return count_on(replayed.data(), adopted); });
+    expect_equal(workspace.overflow[0], 0);
+    expect_true(std::equal(replayed.begin(), replayed.end(), counts.begin()));
+}
+
+#endif
 
 #pragma endregion Substrings Checks
 
@@ -3008,8 +3147,8 @@ inline void check_regex_device_safety_(auto const &backend) {
 
 /** Warmed counts and finds of one const engine from two threads on two streams, each in its own
  *  workspace, that allocate, wait and read back nothing, for a DFA vocabulary with a lookaround
- *  and for one whose ends run the PikeVM; then one warmed counts call captured into a graph,
- *  which holds kernel and memset nodes alone and replays to equal counts. */
+ *  and for one whose ends run the PikeVM, then counts written to plain device memory and counts
+ *  written through a queue the caller owns. */
 inline void check_regex_device_warmed_(auto const &backend) {
     sz_stream_t const queue = backend.runtime.stream;
     stream_t const second(backend.runtime.selected.ordinal, backend.runtime.init, backend.runtime.free);
@@ -3027,27 +3166,28 @@ inline void check_regex_device_warmed_(auto const &backend) {
         regex_device_workspace_t workspace(backend, engines.device, corpus), other(backend, engines.device, corpus);
         pinned_vector<sz_size_t> counts(count, 0, pinned_alloc_<sz_size_t>(backend.runtime)),
             other_counts(count, 1, pinned_alloc_<sz_size_t>(backend.runtime)),
-            offsets(count + 1, 0, pinned_alloc_<sz_size_t>(backend.runtime));
+            offsets(count + 1, 0, pinned_alloc_<sz_size_t>(backend.runtime)),
+            other_offsets(count + 1, 1, pinned_alloc_<sz_size_t>(backend.runtime));
         auto const rounds = [&](std::size_t repeats, sz_stream_t stream, regex_device_workspace_t &own,
-                                sz_size_t *output) {
+                                std::span<sz_size_t> output, std::span<sz_size_t> boundaries) {
             for (std::size_t round = 0; round != repeats; ++round) {
-                expect_equal(backend.regex_counts(&engines.device, &corpus.device, output, sizeof(sz_size_t),
+                expect_equal(backend.regex_counts(&engines.device, &corpus.device, output.data(), sizeof(sz_size_t),
                                                   own.word(), own.block.get(), own.bytes, stream),
                              sz_success_k);
-                expect_equal(backend.regex_find(&engines.device, &corpus.device, nullptr, 0, offsets.data(), own.word(),
-                                                own.block.get(), own.bytes, stream),
+                expect_equal(backend.regex_find(&engines.device, &corpus.device, nullptr, 0, boundaries.data(),
+                                                own.word(), own.block.get(), own.bytes, stream),
                              sz_success_k);
             }
         };
-        rounds(1, queue, workspace, counts.data());
-        rounds(1, second.handle, other, other_counts.data());
+        rounds(1, queue, workspace, counts, offsets);
+        rounds(1, second.handle, other, other_counts, other_offsets);
         join_(backend.runtime, queue), join_(backend.runtime, second.handle);
         std::size_t allocations = 0, waits = 0, readbacks = 0;
         {
             execution_tracer_t tracer;
             if (tracer.status != CUPTI_SUCCESS) fail_backend_(backend.name, "CUPTI cannot trace the warmed calls");
-            std::thread thread([&] { rounds(3, second.handle, other, other_counts.data()); });
-            rounds(3, queue, workspace, counts.data());
+            std::thread thread([&] { rounds(3, second.handle, other, other_counts, other_offsets); });
+            rounds(3, queue, workspace, counts, offsets);
             thread.join();
             allocations = tracer.allocations, waits = tracer.waits, readbacks = tracer.readbacks;
         }
@@ -3057,15 +3197,8 @@ inline void check_regex_device_warmed_(auto const &backend) {
                                                     allocations, waits, readbacks)
                                             .c_str());
         expect_true(std::equal(counts.begin(), counts.end(), other_counts.begin()));
+        expect_true(std::equal(offsets.begin(), offsets.end(), other_offsets.begin()));
         expect_true(workspace.overflow[0] == 0 && other.overflow[0] == 0);
-
-        // A captured call holds kernels and memsets alone, and its replay counts as the call did.
-        pinned_vector<sz_size_t> replayed(count, 7, pinned_alloc_<sz_size_t>(backend.runtime));
-        check_graph_replay_(backend, queue, [&] {
-            return backend.regex_counts(&engines.device, &corpus.device, replayed.data(), sizeof(sz_size_t),
-                                        workspace.word(), workspace.block.get(), workspace.bytes, queue);
-        });
-        expect_true(std::equal(replayed.begin(), replayed.end(), counts.begin()));
 
         // A workspace and an output in plain device memory are accepted, and the counts land there.
         sz_allocator_t device {};
@@ -3085,29 +3218,56 @@ inline void check_regex_device_warmed_(auto const &backend) {
         join_(backend.runtime, queue);
         expect_true(std::equal(landed.begin(), landed.end(), counts.begin()));
 
-        // The adopted stream must see the same engine, corpus and workspace as the owned one.
-        sz_stream_t adopted = nullptr;
-        cudaStream_t native_queue = nullptr;
-        int caller = 0;
-        expect_equal(cudaGetDevice(&caller), cudaSuccess);
-        expect_equal(cudaSetDevice((int)backend.runtime.selected.ordinal), cudaSuccess);
-        expect_equal(cudaStreamCreate(&native_queue), cudaSuccess);
-        expect_equal(cudaSetDevice(caller), cudaSuccess);
-        expect_equal(sz_stream_adopt_cuda(native_queue, &adopted), sz_success_k);
-        std::fill(replayed.begin(), replayed.end(), 7);
-        expect_equal(backend.regex_counts(&engines.device, &corpus.device, replayed.data(), sizeof(sz_size_t),
-                                          workspace.word(), workspace.block.get(), workspace.bytes, adopted),
-                     sz_success_k);
-        join_(backend.runtime, adopted);
-        sz_stream_free_cuda(adopted);
-        expect_true(std::equal(replayed.begin(), replayed.end(), counts.begin()));
-        expect_equal(cudaStreamDestroy(native_queue), cudaSuccess);
+        pinned_vector<sz_size_t> adopted_counts(count, 7, pinned_alloc_<sz_size_t>(backend.runtime));
+        with_adopted_queue_(backend.runtime, [&](cudaStream_t, sz_stream_t adopted) {
+            expect_equal(backend.regex_counts(&engines.device, &corpus.device, adopted_counts.data(), sizeof(sz_size_t),
+                                              workspace.word(), workspace.block.get(), workspace.bytes, adopted),
+                         sz_success_k);
+            join_(backend.runtime, adopted);
+        });
+        expect_true(std::equal(adopted_counts.begin(), adopted_counts.end(), counts.begin()));
         device.free(device_counts, count * sizeof(sz_size_t), device.handle, queue);
         device.free(device_block, workspace.bytes, device.handle, queue);
     }
 }
 
 #endif // STRINGZILLA_ARCH_CUDA_
+
+#if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
+
+/** One counts call per vocabulary captured on a caller-owned queue, which holds kernels and
+ *  memsets alone and replays to the counts a plain call writes. */
+inline void check_regex_device_replay_(auto const &backend) {
+    sz_stream_t const queue = backend.runtime.stream;
+    std::vector<std::string> haystacks;
+    for (std::size_t index = 0; index != 300; ++index)
+        haystacks.push_back(index % 50 ? "Hello World $42 and 7 q" + std::to_string(index)
+                                       : std::string(70000 + index, 'a') + " $123 Tail");
+    device_corpus_t const corpus(backend.runtime, haystacks);
+    std::size_t const count = haystacks.size();
+    for (std::vector<std::string> const &patterns :
+         std::vector<std::vector<std::string>> {{"[0-9]+", "\\b[A-Z][a-z]+\\b", "(?<=\\$)[0-9]+"},
+                                                {regex_past_forward_budget_k, "q[0-9]+", "(?<=\\$)[0-9]+"}}) {
+        pinned_strings_t const vocabulary = staged_(backend.runtime, patterns);
+        regex_device_engines_t engines(vocabulary, backend, sz_cased_k);
+        regex_device_workspace_t workspace(backend, engines.device, corpus);
+        pinned_vector<sz_size_t> counts(count, 0, pinned_alloc_<sz_size_t>(backend.runtime)),
+            replayed(count, 7, pinned_alloc_<sz_size_t>(backend.runtime));
+        auto const count_on = [&](sz_size_t *output, sz_stream_t stream) {
+            return backend.regex_counts(&engines.device, &corpus.device, output, sizeof(sz_size_t), workspace.word(),
+                                        workspace.block.get(), workspace.bytes, stream);
+        };
+        expect_equal(count_on(counts.data(), queue), sz_success_k);
+        join_(backend.runtime, queue);
+        expect_equal(workspace.overflow[0], 0);
+        workspace.overflow[0] = STRINGZILLA_SIZE_MAX;
+        check_graph_replay_(backend.runtime, [&](sz_stream_t adopted) { return count_on(replayed.data(), adopted); });
+        expect_equal(workspace.overflow[0], 0);
+        expect_true(std::equal(replayed.begin(), replayed.end(), counts.begin()));
+    }
+}
+
+#endif
 
 /** Two threads counting on two queues of one device at once with one const engine, each in its own
  *  workspace and joining only its own queue, against serial. */
@@ -3523,7 +3683,7 @@ inline void check_subdocuments_device_unit_(auto const &backend) {
     check_subdocuments_against_serial_(backend, {"<a/>", "<!DOCTYPE a [<!ENTITY e 'x'>]><a/>"}, {"//a"},
                                        sz_subdocuments_xml_k);
 
-#if STRINGZILLA_ARCH_CUDA_
+#if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
     // Both blocks, the nested regex's included, are device copies, and a captured count replays.
     {
         device_corpus_t corpus(backend.runtime, std::vector<std::string> {store, "[]", R"([{"a": "q"}, "e"])"});
@@ -3535,14 +3695,17 @@ inline void check_subdocuments_device_unit_(auto const &backend) {
         sz_stream_t const stream = backend.runtime.stream;
         pinned_vector<sz_size_t> counts(3, 0, pinned_alloc_<sz_size_t>(backend.runtime)),
             replayed(3, 7, pinned_alloc_<sz_size_t>(backend.runtime));
-        auto const count = [&](sz_size_t *output) {
+        auto const count = [&](sz_size_t *output, sz_stream_t queue) {
             return backend.subdocuments_counts(&engines.device, &device_tape, output, sizeof(sz_size_t),
                                                workspace.malformed(), workspace.overflow(), workspace.block.get(),
-                                               workspace.bytes, stream);
+                                               workspace.bytes, queue);
         };
-        expect_equal(count(counts.data()), sz_success_k);
+        expect_equal(count(counts.data(), stream), sz_success_k);
         join_(backend.runtime, stream);
-        check_graph_replay_(backend, stream, [&] { return count(replayed.data()); });
+        expect_equal(*workspace.overflow(), 0);
+        *workspace.overflow() = STRINGZILLA_SIZE_MAX;
+        check_graph_replay_(backend.runtime, [&](sz_stream_t adopted) { return count(replayed.data(), adopted); });
+        expect_equal(*workspace.overflow(), 0);
         expect_true(std::equal(replayed.begin(), replayed.end(), counts.begin()));
     }
 #endif
@@ -4105,6 +4268,10 @@ inline void check_device_levenshtein_(capability_gate_t const &gate, auto const 
     run_test_case(("check_levenshtein_device_warmed_(" + suffix + ")").c_str(), gate,
                   rewound_(backend.runtime, [&] { check_levenshtein_device_warmed_(backend); }));
 #endif
+#if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
+    run_test_case(("check_levenshtein_device_replay_(" + suffix + ")").c_str(), gate,
+                  rewound_(backend.runtime, [&] { check_levenshtein_device_replay_(backend); }));
+#endif
     run_test_case(("check_levenshtein_device_memory_safety_(" + suffix + ")").c_str(), gate,
                   rewound_(backend.runtime, [&](split_mix_generator_t &generator) {
                       check_levenshtein_device_memory_safety_(generator, backend);
@@ -4157,6 +4324,10 @@ inline void check_device_substrings_(capability_gate_t const &gate, auto const &
     run_test_case(("check_substrings_device_warmed_(" + suffix + ")").c_str(), gate,
                   rewound_(backend.runtime, [&] { check_substrings_device_warmed_(backend); }));
 #endif
+#if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
+    run_test_case(("check_substrings_device_replay_(" + suffix + ")").c_str(), gate,
+                  rewound_(backend.runtime, [&] { check_substrings_device_replay_(backend); }));
+#endif
 }
 
 /** Registers the regex checks of one vendor's kernels, or of the dispatch points, behind
@@ -4197,6 +4368,10 @@ inline void check_device_regex_(capability_gate_t const &gate, auto const &backe
 #if STRINGZILLA_ARCH_CUDA_
     run_test_case(("check_regex_device_warmed_(" + suffix + ")").c_str(), gate,
                   rewound_(backend.runtime, [&] { check_regex_device_warmed_(backend); }));
+#endif
+#if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
+    run_test_case(("check_regex_device_replay_(" + suffix + ")").c_str(), gate,
+                  rewound_(backend.runtime, [&] { check_regex_device_replay_(backend); }));
 #endif
 }
 
