@@ -100,6 +100,7 @@ struct accounting_allocator_t {
     }
 
     void deallocate(char *block, std::size_t count) {
+        expect_true(block != nullptr, "Deallocated a block that was never allocated");
         expect_true(count <= *live_bytes, "Deallocated more bytes than were tracked as allocated");
         *live_bytes -= count;
         std::allocator<char> {}.deallocate(block, count);
@@ -231,6 +232,15 @@ void test_strings_view_unit() {
         expect_equal(strings.count, 4);
         expect_true(string_at(strings, 0).empty() && string_at(strings, 3).empty());
         expect_true(string_at(strings, 1) == "apple"_sv && string_at(strings, 2) == "apple"_sv);
+    }
+    {
+        sz_u64_t const offsets[] = {0, 0};
+        sz::strings_view_t const empty(nullptr, offsets, 1);
+        sz_match_t const match {};
+        sz_string_view_t view {};
+        sz_strings_view_t strings;
+        sz_strings_from_matches(&empty.raw, &match, 1, &view, &strings);
+        expect_true(view.start == nullptr && string_at(strings, 0).empty());
     }
     // An array of views and a tape over the same strings read back alike, block after block.
     {
@@ -388,6 +398,22 @@ void test_strings_columns_unit() {
             expect_true(second.size() == 3 && second[2] == "gamma"_sv);
         }
         expect_equal(state.live_bytes, 0);
+    }
+
+    // A column of empty strings holds no payload block, so releasing it frees only its offsets.
+    {
+        std::size_t live_bytes = 0;
+        {
+            std::array<sz::string_view_t, 1> const empty {""_sv};
+            auto const [escaped, escape_status] = sz::escape(sz::strings_view_t(empty), sz_escape_json_k,
+                                                             accounting_allocator_t {&live_bytes});
+            expect_true(escape_status == sz::status_t::success_k && escaped.size() == 1 && escaped[0].empty());
+            auto const [empty_lines, split_status] = sz::split_lines("\n"_sv, accounting_allocator_t {&live_bytes});
+            expect_true(split_status == sz::status_t::success_k && empty_lines.size() == 1 && empty_lines[0].empty());
+            expect_true(!escaped.raw.data.u32_tape.data && !empty_lines.raw.data.u32_tape.data);
+            expect_equal(live_bytes, 4 * sizeof(sz_u32_t));
+        }
+        expect_equal(live_bytes, 0);
     }
 }
 

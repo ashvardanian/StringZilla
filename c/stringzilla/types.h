@@ -4309,25 +4309,30 @@ STRINGZILLA_CONSTEXPR sz_bool_t sz_allocator_equal(sz_allocator_t const *a, sz_a
                : sz_false_k;
 }
 
+/** Offset @p index of the tape @p strings views, which is never an accessor. */
+STRINGZILLA_INLINE sz_size_t sz_strings_view_offset_(sz_strings_view_t const *strings, sz_size_t index) {
+    return strings->layout == sz_strings_u64_tape_k ? (sz_size_t)strings->data.u64_tape.offsets[index]
+                                                    : (sz_size_t)strings->data.u32_tape.offsets[index];
+}
+
+/** The payload of the tape @p strings views, which is never an accessor. */
+STRINGZILLA_INLINE sz_cptr_t sz_strings_view_data_(sz_strings_view_t const *strings) {
+    return strings->layout == sz_strings_u64_tape_k ? strings->data.u64_tape.data : strings->data.u32_tape.data;
+}
+
 /** Writes the views of the strings @p indices of @p strings, in any of its three layouts. */
 STRINGZILLA_INLINE void sz_strings_get_(sz_strings_view_t const *strings, sz_size_t const *indices, sz_size_t count,
                                         sz_string_view_t *views) {
-    switch (strings->layout) {
-    case sz_strings_accessor_k: strings->data.accessor.get(strings->data.accessor.handle, indices, count, views); break;
-    case sz_strings_u32_tape_k:
-        for (sz_size_t position = 0; position != count; ++position) {
-            sz_u32_t const *offsets = strings->data.u32_tape.offsets + indices[position];
-            views[position].start = strings->data.u32_tape.data + offsets[0];
-            views[position].length = offsets[1] - offsets[0];
-        }
-        break;
-    case sz_strings_u64_tape_k:
-        for (sz_size_t position = 0; position != count; ++position) {
-            sz_u64_t const *offsets = strings->data.u64_tape.offsets + indices[position];
-            views[position].start = strings->data.u64_tape.data + offsets[0];
-            views[position].length = (sz_size_t)(offsets[1] - offsets[0]);
-        }
-        break;
+    if (strings->layout == sz_strings_accessor_k) {
+        strings->data.accessor.get(strings->data.accessor.handle, indices, count, views);
+        return;
+    }
+    sz_cptr_t const payload = sz_strings_view_data_(strings);
+    for (sz_size_t position = 0; position != count; ++position) {
+        sz_size_t const index = indices[position];
+        sz_size_t const start = sz_strings_view_offset_(strings, index);
+        views[position].start = start ? payload + start : payload;
+        views[position].length = sz_strings_view_offset_(strings, index + 1) - start;
     }
 }
 
@@ -4376,17 +4381,6 @@ STRINGZILLA_INLINE sz_size_t const *sz_strings_order_by_length_(sz_strings_view_
             scratch[block_start + position] = views[position].length;
     }
     return sz_keys_order_(scratch, strings->count);
-}
-
-/** Offset @p index of the tape @p strings views, which is never an accessor. */
-STRINGZILLA_INLINE sz_size_t sz_strings_view_offset_(sz_strings_view_t const *strings, sz_size_t index) {
-    return strings->layout == sz_strings_u64_tape_k ? (sz_size_t)strings->data.u64_tape.offsets[index]
-                                                    : (sz_size_t)strings->data.u32_tape.offsets[index];
-}
-
-/** The payload of the tape @p strings views, which is never an accessor. */
-STRINGZILLA_INLINE sz_cptr_t sz_strings_view_data_(sz_strings_view_t const *strings) {
-    return strings->layout == sz_strings_u64_tape_k ? strings->data.u64_tape.data : strings->data.u32_tape.data;
 }
 
 STRINGZILLA_INLINE void sz_strings_from_null_terminated_strings_get_(void const *handle, sz_size_t const *indices,
@@ -4514,8 +4508,10 @@ STRINGZILLA_INLINE void sz_strings_from_matches(sz_strings_view_t const *haystac
             indices[position] = matches[block_start + position].haystack_index;
         sz_strings_get_(haystacks, indices, block_count, views + block_start);
         for (sz_size_t position = 0; position != block_count; ++position) {
-            views[block_start + position].start += matches[block_start + position].byte_offset;
-            views[block_start + position].length = matches[block_start + position].byte_length;
+            sz_string_view_t *const view = views + block_start + position;
+            sz_match_t const *const match = matches + block_start + position;
+            view->start = match->byte_offset ? view->start + match->byte_offset : view->start;
+            view->length = match->byte_length;
         }
     }
     sz_strings_from_string_views(views, count, strings);
@@ -4534,11 +4530,13 @@ STRINGZILLA_INLINE void sz_strings_from_span(sz_strings_span_t const *span, sz_s
 
 STRINGZILLA_INLINE void sz_strings_span_free(sz_strings_span_t *span, sz_allocator_t *allocator, sz_stream_t stream) {
     if (span->layout == sz_strings_u32_tape_k && span->data.u32_tape.offsets) {
-        allocator->free(span->data.u32_tape.data, span->payload_bytes, allocator->handle, stream);
+        if (span->data.u32_tape.data)
+            allocator->free(span->data.u32_tape.data, span->payload_bytes, allocator->handle, stream);
         allocator->free(span->data.u32_tape.offsets, (span->count + 1) * sizeof(sz_u32_t), allocator->handle, stream);
     }
     else if (span->layout == sz_strings_u64_tape_k && span->data.u64_tape.offsets) {
-        allocator->free(span->data.u64_tape.data, span->payload_bytes, allocator->handle, stream);
+        if (span->data.u64_tape.data)
+            allocator->free(span->data.u64_tape.data, span->payload_bytes, allocator->handle, stream);
         allocator->free(span->data.u64_tape.offsets, (span->count + 1) * sizeof(sz_u64_t), allocator->handle, stream);
     }
     span->layout = sz_strings_u32_tape_k, span->count = 0, span->payload_bytes = 0;
