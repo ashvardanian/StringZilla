@@ -508,7 +508,9 @@
 #endif
 
 /*  The headers needed for the @c sz_assert_failure_ function. */
-#if STRINGZILLA_DEBUG && STRINGZILLA_WITH_LIBC
+#if STRINGZILLA_DEBUG && defined(__HIP_DEVICE_COMPILE__)
+#include <hip/hip_runtime.h> // device `printf`
+#elif STRINGZILLA_DEBUG && STRINGZILLA_WITH_LIBC
 #include <stdio.h>  // `fprintf`, `stderr`
 #include <stdlib.h> // `abort`
 #endif
@@ -3576,20 +3578,29 @@ STRINGZILLA_CONSTEXPR sz_ssize_t sz_ssize_max_(void) { return STRINGZILLA_SSIZE_
  *      builds, aborting on failure; in release it type-checks the condition without evaluating it.
  *  @note If you want to catch it, put a breakpoint at @c abort.
  */
-#if STRINGZILLA_DEBUG && (defined(__CUDA_ARCH__) || defined(__HIP_DEVICE_COMPILE__)) // ? CUDA or HIP code for GPUs
-STRINGZILLA_DEVICE_NOINLINE void sz_assert_cuda_failure_(char const *condition, char const *file, int line) {
+#if STRINGZILLA_DEBUG && defined(__CUDA_ARCH__)
+static __host__ STRINGZILLA_DEVICE_NOINLINE void sz_assert_failure_(char const *condition, char const *file, int line) {
+    printf("Assertion failed: %s, in file %s, line %d\n", condition, file, line);
+    __trap();
+}
+#elif STRINGZILLA_DEBUG && defined(__HIP_DEVICE_COMPILE__)
+static __host__ STRINGZILLA_DEVICE_NOINLINE void sz_assert_failure_(char const *condition, char const *file, int line) {
     printf("Assertion failed: %s, in file %s, line %d\n", condition, file, line);
     __builtin_trap();
 }
-#define sz_assert_(condition)                                                          \
-    do {                                                                               \
-        if (!(condition)) { sz_assert_cuda_failure_(#condition, __FILE__, __LINE__); } \
-    } while (0)
-#elif STRINGZILLA_DEBUG && STRINGZILLA_WITH_LIBC // ? CPU code with LibC, PIC included
+#elif STRINGZILLA_DEBUG && STRINGZILLA_WITH_LIBC && defined(__HIP__)
+static __host__ STRINGZILLA_DEVICE_NOINLINE void sz_assert_failure_(char const *condition, char const *file, int line) {
+    fprintf(stderr, "Assertion failed: %s, in file %s, line %d\n", condition, file, line);
+    abort();
+}
+#elif STRINGZILLA_DEBUG && STRINGZILLA_WITH_LIBC
 STRINGZILLA_OUTLINED void sz_assert_failure_(char const *condition, char const *file, int line) {
     fprintf(stderr, "Assertion failed: %s, in file %s, line %d\n", condition, file, line);
     abort();
 }
+#endif
+
+#if STRINGZILLA_DEBUG && (STRINGZILLA_WITH_LIBC || defined(__CUDA_ARCH__) || defined(__HIP_DEVICE_COMPILE__))
 #define sz_assert_(condition)                                                     \
     do {                                                                          \
         if (!(condition)) { sz_assert_failure_(#condition, __FILE__, __LINE__); } \
