@@ -27,7 +27,7 @@ Look-behind is settled by the start state, one per kind of byte before the walk:
 
 ## The Walks
 
-A haystack splits into equal windows of at most 256 KB, eight to a batch, left to right.
+On the CPU a haystack splits into equal windows of at most 256 KiB, eight to a batch, left to right.
 The search marks a whole batch at once: eight start-finding walks step right to left in lockstep, one per window, each from the state at its window's right edge, so their dependent loads overlap.
 A DFA chain gathers its start bits in a register, 64 steps at a time; position sets walk four at a time, as each step holds many more values.
 A cased DFA walk finds those states almost for free, as the section on speculation below tells, so its windows can be as short as 128 bytes; uncased and position walks prime every window, and a haystack too short for a batch of their 4 KB windows is one window, walked alone.
@@ -49,7 +49,9 @@ Where every match starts with a few literal bytes, as keywords do, the search sk
 The end-finding DFA's first steps, from every start state under every lookaround block, give the paths of classes the first bytes of a match follow, up to three bytes deep and eight paths wide, each path one bucket.
 A search jumps to the next position whose bytes keep some bucket at every offset, testing both nibbles of every byte against per-offset bucket tables, and the end walk from there settles whether a match starts there, so a false candidate costs a walk that dies within a step or two.
 The paths must pass few positions, judged with every byte at least a sixteenth as frequent as any, as text is: two literal bytes pass, a single byte or a wide class like `[0-9]` does not, and neither does a vocabulary that can match empty.
-GPUs mark such candidates a slot per thread from the bucket tables, in place of the start-finding walk and its priming, and their end walks settle them as they settle any start.
+GPUs mark such candidates from the bucket tables, in place of the start-finding walk and its priming, and their end walks settle them as they settle any start.
+Each GPU thread walks a chunk of 64 input positions, one per bit of a word, counting one position per byte and one per haystack end, and a segment holds one chunk per resident thread, rounded down to a power of two.
+The walks share 16 bytes per position, but never less than one group of threads needs, up to a walk for every chunk of a segment.
 On NVIDIA the `ampere` tier, in `ampere.cuh`, stages each tile of text for the start-finding walk with `cp.async`, every warp finding the tile's first haystack itself, so a tile takes two barriers rather than three.
 The `hopper` tier, in `hopper.cuh`, keeps that walk and launches the scans in clusters of eight blocks, whose first block takes one ticket for all of them and looks back once over their aggregate.
 
@@ -117,7 +119,7 @@ Extraction writes `find`'s rows: one for the whole match, `needle_index` zero, t
 Plain and named groups capture, numbered from one per pattern by their opening parenthesis.
 A replacement names them as `$N`, `${N}` or `${name}`, `$0` being the whole match and `$$` one dollar; a group that took no part or does not exist is empty, and a dollar starting no reference stands for itself, so `$1a` is group one and an `a`.
 
-Neither automaton tracks groups, so the engine keeps the forward Thompson NFA, whose capture states are empty states carrying slots, with one entry state per pattern.
+Neither automaton tracks groups, so the engine keeps the forward Thompson NFA, whose capture states are empty states carrying slots, two per group for its start and its end, with one entry state per pattern.
 A match's groups come from a PikeVM entered at its pattern's entry and run over the match's own span only, which reproduces the thread the leftmost-first union picked, and only for matches whose replacement names a group or that extraction reads.
 
 ## Lookarounds
@@ -129,7 +131,7 @@ Bodies nest, so lookarounds are computed level by level, innermost first, each l
 A body nesting no lookaround gets a DFA of its own, unanchored and keeping every match as the start-finding one, and fills its bits a byte per step; nested bodies and those past the start-finding budget step the PikeVM.
 Over a cased haystack of a kilobyte or more, a body's DFA walks four stretches in lockstep, each guessing its entry from the 16 bytes before it and settled against the stretch before it as the start pass's windows are.
 A cased body of one byte from a set, asserting nothing, needs no walk at all: the byte before a position decides a lookbehind and the byte at it a lookahead, so one table per side fills all of them in one pass, which also marks every negated lookaround a DFA walks as holding until its body flips it.
-GPUs fill the same tables a slot per thread, and step a body's DFA over each chunk as a set of its states, which crosses chunk edges the way the position sets do; a chunk that every state leaves in one state hands that one on.
+GPUs fill the same tables one input position per thread, and step a body's DFA over each chunk as a set of its states, which crosses chunk edges the way the position sets do; a chunk that every state leaves in one state hands that one on.
 The PikeVM adds a position's bits to the assertions it crosses there, and the position automaton tests them beside the boundary kinds of its groups, the loop's follows across a lookaround joining the groups too.
 Both DFAs read the bits as columns: a vocabulary of at most six lookarounds, nested ones included, widens every row to one block per set of them, and a step takes the block of the lookarounds holding at the boundary it crosses, the one before its byte left to right and the one after it right to left.
 Such a step first closes its state's threads under the assertions the state knows and the block's lookarounds, then consumes the byte, so a lookaround ending a pattern resolves one byte late like `$`, and each block's edge column settles the haystack's edges.
@@ -158,8 +160,10 @@ A negated class gains them before it complements, so `(?i)[^k]` matches none of 
 Each automaton gives way to its fallback past its budget or past 32-bit state ids, so only an NFA past 32-bit state ids is refused with `sz_overflow_risk_k`, the same and only ceiling `substrings` has.
 The end-finding automaton is anchored, so it grows linearly with a bounded gap, but not with a gap under an unbounded repetition: `(?:[a-c ]{1,14}.{0,13}\s)*a` would take 1.3 million end-finding states and 4.7 s to compile.
 So its subset construction also stops at 16,384 states, and end walks then run a PikeVM over the forward Thompson NFA, with threads in leftmost-first priority over the candidate's span only; that vocabulary compiles in about 45 ms.
+On GPUs that PikeVM splits each span across chunks when the workspace holds a walk and a result for every state a chunk can be entered in, first over up to two segments and then over the rest of the one haystack that crosses them, and otherwise one thread follows each candidate to its end.
 Either construction also gives way once its steps have walked 2^25 NFA states and links, about what the start-finding one walks to its full budget over ASCII classes, as wide Unicode classes like `\p{L}` reach that within a few hundred states.
 No vocabulary is refused for size below the 32-bit ceiling, and device backends run the same fallbacks.
+Workers may share an engine and divide a batch between whole haystacks, each with its own workspace, outputs and overflow word, but never cut one haystack: `(?s)q.*(?<=\d)` can match from a `q` before any cut to the last digit far beyond it.
 
 ## Methodology
 

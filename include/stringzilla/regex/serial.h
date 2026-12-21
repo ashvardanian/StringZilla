@@ -4006,11 +4006,73 @@ STRINGZILLA_INLINE sz_regex_walk_layout_t sz_regex_walk_layout_(sz_regex_engine_
     return layout;
 }
 
+/** Each group and the whole match keep a start and an end. */
+STRINGZILLA_INLINE sz_size_t sz_regex_capture_slots_(sz_regex_engine_t const *engine) {
+    return sz_size_saturating_mul(sz_size_saturating_add(engine->groups_most, 1), 2);
+}
+
+/** One bit per input position in a GPU chunk's word of start bits. */
+enum { sz_regex_positions_per_chunk_k = 8 * sizeof(sz_u64_t) };
+
+/** A segment starts with one group of threads and grows to one chunk per resident thread. */
+STRINGZILLA_INLINE sz_size_t sz_regex_device_chunks_(sz_size_t positions, sz_size_t threads_per_group,
+                                                     sz_size_t resident_chunks) {
+    sz_size_t chunks = threads_per_group;
+    while (chunks < resident_chunks && chunks * sz_regex_positions_per_chunk_k < positions) chunks *= 2;
+    return chunks;
+}
+
+/** The workspace fit admits at most as many segments as one segment has chunks. */
+STRINGZILLA_INLINE sz_size_t sz_regex_device_segments_(sz_size_t positions, sz_size_t chunks) {
+    sz_size_t const positions_per_segment = chunks * sz_regex_positions_per_chunk_k;
+    sz_size_t const segments = sz_size_divide_round_up(positions, positions_per_segment);
+    return sz_max_of_two((sz_size_t)1, sz_min_of_two(segments, chunks));
+}
+
+/** The walk budget grows by 16 bytes per input position until every chunk has a walk.
+ *  Segments reuse the walks, keeping at least one segment's budget and one group of threads. */
+STRINGZILLA_INLINE sz_size_t sz_regex_device_walks_bytes_(sz_size_t chunks, sz_size_t segments,
+                                                          sz_size_t threads_per_group, sz_size_t bytes_per_thread) {
+    sz_size_t const budget_per_position = 16;
+    sz_size_t const segment_bytes = chunks * sz_regex_positions_per_chunk_k * budget_per_position;
+    sz_size_t const corpus_bytes = sz_size_saturating_mul(segments, segment_bytes);
+    return sz_max_of_two(sz_max_of_two(segment_bytes, sz_size_saturating_mul(threads_per_group, bytes_per_thread)),
+                         sz_min_of_two(corpus_bytes, sz_size_saturating_mul(chunks, bytes_per_thread)));
+}
+
+/** The second links buffer holds parked PikeVM records in one half and leaders in the other. */
+typedef struct sz_regex_ends_pike_layout_t {
+    sz_size_t links_bytes, records, owners_offset, leaders, chunk_bytes;
+} sz_regex_ends_pike_layout_t;
+
+/** A pass must fit at least one parked walk and its leader, even for one candidate. */
+STRINGZILLA_INLINE sz_regex_ends_pike_layout_t sz_regex_ends_pike_layout_(sz_regex_engine_t const *engine,
+                                                                          sz_size_t links_bytes, sz_size_t pike_bytes) {
+    sz_regex_ends_pike_layout_t layout = {links_bytes, 0, 0, 0, 0};
+    if (engine->forward_rows) return layout;
+
+    sz_size_t const entries = engine->captures_entries;
+    sz_size_t const reach_bytes = (2 + sz_size_divide_round_up(engine->nfa_states_count, 64)) * sizeof(sz_u64_t);
+    sz_size_t const record_bytes = (7 + entries) * sizeof(sz_u64_t);
+    sz_size_t const leader_bytes = (6 + 2 * entries) * sizeof(sz_u64_t) + sizeof(sz_u32_t);
+    // The owners are 32-bit indices followed by the leaders on a 64-bit boundary.
+    sz_size_t const minimum_half = sz_max_of_two(reach_bytes + record_bytes, sizeof(sz_u64_t) + leader_bytes);
+    sz_size_t const half = sz_max_of_two(links_bytes / 2,
+                                         sz_size_divide_round_up(minimum_half, sizeof(sz_u64_t)) * sizeof(sz_u64_t));
+    layout.links_bytes = 2 * half;
+    layout.records = (half - reach_bytes) / record_bytes;
+    layout.owners_offset = reach_bytes + layout.records * record_bytes;
+    layout.leaders = (half - sizeof(sz_u64_t)) / leader_bytes;
+    layout.chunk_bytes = sz_size_saturating_mul(entries,
+                                                sz_size_saturating_add(pike_bytes, (4 + entries) * sizeof(sz_u64_t)));
+    return layout;
+}
+
 /** Bytes of the workspace every CPU verb of @p engine takes for haystacks of @p longest bytes at
  *  most, whichever way their windows split and whichever groups a verb reads. */
 STRINGZILLA_INLINE sz_size_t sz_regex_workspace_bytes_(sz_regex_engine_t const *engine, sz_size_t longest) {
     if (longest == STRINGZILLA_SIZE_MAX) return STRINGZILLA_SIZE_MAX;
-    sz_size_t const slots_count = sz_size_saturating_mul(sz_size_saturating_add(engine->groups_most, 1), 2);
+    sz_size_t const slots_count = sz_regex_capture_slots_(engine);
     return sz_max_of_two(sz_regex_walk_layout_(engine, longest, sz_true_k, sz_true_k, slots_count).bytes,
                          sz_regex_walk_layout_(engine, longest, sz_false_k, sz_false_k, slots_count).bytes);
 }
@@ -5777,7 +5839,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_replace_with_(
     opened = sz_regex_workspace_open_(engine, haystacks, workspace, workspace_bytes);
     if (opened != sz_success_k) return opened;
     *overflow = 0;
-    slots_count = 2 * (sz_size_t)engine->groups_most + 2;
+    slots_count = sz_regex_capture_slots_(engine);
     for (sz_size_t haystack_index = 0; haystack_index != haystacks->count; ++haystack_index) {
         sz_regex_walk_t walk;
         sz_size_t cursor = 0, found = 0, start, end, offset, length;

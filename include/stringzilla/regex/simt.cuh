@@ -6,20 +6,13 @@
  *      corpus marks the starts and walks the ends, and pointer doubling settles every chain that
  *      crosses a chunk's edge.
  *
- *  A haystack owns one slot per byte and one more ahead of them: a haystack with first slot @c V
- *  marks a match starting at byte @c p in slot <tt>V + p</tt>, which is also the slot of byte <tt>p - 1</tt>. The
- *  corpus spans the tape's bytes plus its count in slots, chunks cut that span evenly, so one long
- *  haystack and a million short ones fill the device alike, and a slot finds its haystack by binary
- *  search over the tape offsets. A round covers one segment of slots at a time, which bounds the
- *  candidates it holds by the segment's width. Where every match starts with a few literal bytes, a
- *  thread per slot marks the candidates from their bucket tables instead of the start-finding walk.
+ *  Input positions run from byte offset zero through the haystack's end, inclusive. A haystack
+ *  starting at position @c V marks a match at byte offset @c p in bit <tt>V + p</tt>. Each chunk holds
+ *  one word of start bits. A search over the tape offsets finds which haystack owns a position.
+ *  Each round handles one segment of chunks, bounding the number of candidate starts it stores.
  *
- *  Three things cross a chunk's edge, and each crosses it by pointer doubling rather than by one
- *  thread walking on: what the start-finding walk holds where a chunk ends, when priming does not
- *  collapse within a few bytes; the end walks that reach the edge; and the leftmost-first chain,
- *  whose first candidate in every chunk is found from the chunk before it. A link that outlives one
- *  thread's share of bytes is walked on by a whole warp, each lane a piece, which takes its
- *  cross-lane steps as parameters each vendor's kernel binds, as <tt>levenshtein/simt.cuh</tt> does.
+ *  Pointer doubling carries start states, DFA end walks and the leftmost-first chain across
+ *  chunk boundaries. A long link can use a whole warp, with each lane walking part of it.
  *
  *  A DFA, cased or folded, settles a chunk's edge as a choice among a few states. The position
  *  automaton that replaces an exploding start-finding DFA, and the lookaround passes that fill the
@@ -32,13 +25,9 @@
  *  settles is wide, and one walk settles the run of unsettled chunks around it from the nearest
  *  exact edge inside the segment.
  *
- *  Both DFAs test up to six lookarounds through blocks of columns, a step picking its block from
- *  the table of where they hold, a ring of the segment and the next. A DFA end walk whose next step
- *  would read past that window pauses there, grouped with the others in its state, and the host
- *  slides the window on until the groups end, so no DFA walk is cut short. The PikeVM that replaces
- *  an exploding end-finding DFA walks every candidate to its end without links, the fallback kept
- *  exact rather than fast, and refuses the call rather than read past the window; its lists and the
- *  sets live in the round block, one share per thread of a launch sized to them.
+ *  The lookaround table covers the whole corpus. Without a forward DFA, a PikeVM pass finds
+ *  match ends over up to two segments first. An unfinished walk continues through the rest of
+ *  its own haystack, reusing the same chunk grid for this second range.
  *
  *  StringZilla's own kernels over the steps and walks here live in <tt>regex/kernels.cuh</tt>, which
  *  <tt>regex/cuda.cuh</tt> and <tt>regex/rocm.cuh</tt> size and launch; a product including only this header
@@ -65,12 +54,6 @@ extern "C" {
 
 /** Threads every kernel here launches with but the carry, which runs on one. */
 enum { sz_regex_threads_per_block_simt_k = 256, sz_regex_carry_threads_per_block_simt_k = 1 };
-
-/** Slots one chunk spans, one word of start bits. */
-enum { sz_regex_chunk_slots_simt_k = 64 };
-
-/** Round-block bytes per segment slot PikeVMs and position sets share out, one share per thread. */
-enum { sz_regex_walk_slot_bytes_simt_k = 16 };
 
 /** States a priming set holds; a column whose image is wider starts none. */
 enum { sz_regex_priming_states_simt_k = 16 };
@@ -350,7 +333,7 @@ typedef struct sz_regex_exits_simt_t {
  *  and the alignment of its first granule, in rows of 64 bytes padded by one word, so lanes a chunk
  *  apart read distinct banks. */
 enum {
-    sz_regex_tile_bytes_simt_k = (int)sz_regex_threads_per_block_simt_k * (int)sz_regex_chunk_slots_simt_k + 17,
+    sz_regex_tile_bytes_simt_k = (int)sz_regex_threads_per_block_simt_k * (int)sz_regex_positions_per_chunk_k + 17,
     sz_regex_staged_text_bytes_simt_k = (sz_regex_tile_bytes_simt_k + 63) / 64 * 68,
 };
 
@@ -466,7 +449,7 @@ enum { sz_regex_prefix_slots_simt_k = 8 };
 /** Chunks of one tile of the prefixes mark kernel. */
 enum {
     sz_regex_prefix_chunks_simt_k = (int)sz_regex_threads_per_block_simt_k * (int)sz_regex_prefix_slots_simt_k /
-        (int)sz_regex_chunk_slots_simt_k,
+        (int)sz_regex_positions_per_chunk_k,
 };
 
 /** Writes column @p column of @p rows' images: the distinct live states any of its @p states_count

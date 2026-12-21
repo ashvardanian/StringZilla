@@ -2704,15 +2704,22 @@ inline void check_regex_device_uncased_spans_(auto const &backend) {
                        {{100, spanning.size() - 109, 101, spanning.size() - 110}, {0, 2, 1, 1}});
 }
 
-/** End walks of an engine without forward rows past every backend's window, which park at the
- *  chunk grid's edges and slide on as leaders, among lookarounds the PikeVM alone runs. */
+/** End walks of an engine without forward rows past every backend's first window, which park at
+ *  the chunk grid's edges and walk on as leaders over the rest of their haystack, among
+ *  lookarounds the PikeVM alone runs. */
 inline void check_regex_device_pike_ends_(auto const &backend) {
-    device_corpus_t const corpus(backend.runtime, {regex_spanning_haystack_(), "q1 xq"});
+    // A haystack ahead of the long one, which the second window's lookup must skip.
+    device_corpus_t const corpus(backend.runtime, {"q2", regex_spanning_haystack_(), "q1 xq"});
     pinned_strings_t const vocabulary = staged_(
         backend.runtime, {"(?s)q.*(?<=\\d)", "(?<=#)\\w+", "\\w+(?=:)", "(?<=\")[^\"]+(?=\")", "(?<=\\$)[0-9]+",
                           "[0-9]+(?=%)", "(?<![A-Za-z])[A-Z]{2,}(?![a-z])"});
     regex_device_engines_t engines(vocabulary, backend, sz_cased_k);
     check_regex_finds_against_serial_(backend, corpus, engines);
+
+    // A single start still needs space to park its walk and resume it at a chunk boundary.
+    device_corpus_t const single(backend.runtime, {"q" + std::string(8192, 'a') + "7"});
+    regex_device_engines_t budgeted(vocabulary, backend, sz_cased_k, 1);
+    check_regex_finds_against_serial_(backend, single, budgeted);
 }
 
 /** A haystack of words, at least @p length bytes, quoted from a quarter of it to three quarters,
@@ -2756,7 +2763,7 @@ inline std::vector<std::string> regex_unbalanced_haystacks_(split_mix_generator_
  *  @c check_regex_device_pike_batch_ takes the PikeVM for the ends. The serial walks that check
  *  them cost most of the time, so the haystack crosses a segment only from a scale of 8 on Metal
  *  and 32 on an H100. A last batch holds a haystack of 9 MiB per unit of scale, whose end walks
- *  outlive the lookaround table's window of two segments and slide past it: on Metal at the default
+ *  outlive their first window of two segments and finish in the second: on Metal at the default
  *  scale, on an H100 from a scale of 4.
  */
 inline void check_regex_device_unbalanced_(split_mix_generator_t &generator, auto const &backend) {
@@ -2890,18 +2897,26 @@ inline void check_regex_device_safety_(auto const &backend) {
     expect_equal(counts[0], STRINGZILLA_SIZE_MAX);
     expect_equal(workspace.overflow[0], STRINGZILLA_SIZE_MAX);
 
-    // The reported size runs whole, and a byte less spans a block's worth of chunks fewer.
+    // A byte less than the fastest size fits only the first block of chunks.
     std::string const long_haystack(20000, 'a');
     device_corpus_t const longer(backend.runtime, {long_haystack});
     regex_device_workspace_t sized(backend, engines.device, longer);
+    sz_size_t missing_positions = 0;
     for (sz_size_t const bytes : {sized.bytes, sized.bytes - 1}) {
         expect_equal(backend.regex_counts(&engines.device, &longer.device, counts.data(), sizeof(sz_size_t),
                                           sized.word(), sized.block.get(), bytes, stream),
                      sz_success_k);
         join_(backend.runtime, stream);
-        expect_equal(sized.overflow[0], bytes == sized.bytes ? 0 : long_haystack.size() + 1 - 256 * 64);
+        if (bytes == sized.bytes) expect_equal(sized.overflow[0], 0u);
+        else missing_positions = sized.overflow[0];
     }
-    // The smallest size holds that block's worth, a slot per haystack, and a byte less none.
+    expect_true(missing_positions > 0 && missing_positions <= long_haystack.size());
+    sz_size_t const block_positions = long_haystack.size() + 1 - missing_positions;
+
+    // The end of one haystack takes the last position in the block.
+    sz_workspace_t full {}, larger {};
+    expect_equal(backend.regex_workspace(&engines.device, 1, block_positions - 1, &full, stream), sz_success_k);
+    expect_equal(backend.regex_workspace(&engines.device, 1, block_positions, &larger, stream), sz_success_k);
     regex_device_workspace_t smallest(backend, engines.device, longer, &sz_workspace_shape_t::smallest_bytes);
     expect_equal(backend.regex_counts(&engines.device, &longer.device, counts.data(), sizeof(sz_size_t),
                                       smallest.word(), smallest.block.get(), smallest.bytes - 1, stream),
@@ -2910,7 +2925,22 @@ inline void check_regex_device_safety_(auto const &backend) {
                                       smallest.word(), smallest.block.get(), smallest.bytes, stream),
                  sz_success_k);
     join_(backend.runtime, stream);
-    expect_equal(smallest.overflow[0], long_haystack.size() + 1 - 256 * 64);
+    expect_equal(smallest.overflow[0], missing_positions);
+    expect_equal(full.device.fastest_bytes, smallest.bytes);
+    expect_equal(larger.device.fastest_bytes, sized.bytes);
+
+    sz_strings_view_t const empty {};
+    expect_equal(backend.regex_counts(&engines.device, &empty, nullptr, sizeof(sz_size_t), smallest.word(),
+                                      smallest.block.get(), smallest.bytes - 1, stream),
+                 sz_unexpected_dimensions_k);
+
+    // Leave room for the haystack end when testing lengths past the segment limit.
+    sz_size_t const maximum_bytes = STRINGZILLA_SIZE_MAX - 1;
+    sz_workspace_t capped {}, beyond {};
+    expect_equal(backend.regex_workspace(&engines.device, 1, maximum_bytes / 2, &capped, stream), sz_success_k);
+    expect_equal(backend.regex_workspace(&engines.device, 1, maximum_bytes, &beyond, stream), sz_success_k);
+    expect_true(capped.device.fastest_bytes > sized.bytes);
+    expect_equal(beyond.device.fastest_bytes, capped.device.fastest_bytes);
 
     // An engine whose matches budget holds fewer starts than a segment marks overflows by the rest.
     {

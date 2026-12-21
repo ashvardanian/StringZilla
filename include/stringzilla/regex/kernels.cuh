@@ -74,7 +74,7 @@ STRINGZILLA_DEVICE void sz_regex_plan_simt_(sz_strings_view_t haystacks, sz_rege
                                   ? begin
                                   : sz_max_of_two(sz_min_of_two(begin + segment_slots, slots_count), begin);
         extents[segment].slots_count = slots_count, extents[segment].segment_end = end;
-        extents[segment].chunks_count = sz_size_divide_round_up(end - begin, sz_regex_chunk_slots_simt_k);
+        extents[segment].chunks_count = sz_size_divide_round_up(end - begin, sz_regex_positions_per_chunk_k);
         extents[segment].rounds = sz_regex_rounds_count_simt_(extents[segment].chunks_count);
     }
 }
@@ -94,8 +94,8 @@ STRINGZILLA_DEVICE sz_size_t sz_regex_window_simt_(sz_regex_round_simt_t const *
     return window;
 }
 
-/** The window the PikeVM end walks of @p round split into chunks: the captures' one, at most the
- *  span the host slides them by, so no walk runs a chunk far alone. */
+/** The first window the PikeVM end walks of @p round split into chunks, from the segment's start:
+ *  the captures' one, at most the span the host sets, so no walk runs a chunk far alone. */
 STRINGZILLA_DEVICE sz_size_t sz_regex_ends_pike_window_simt_(sz_regex_round_simt_t const *round) {
     return sz_min_of_two(sz_regex_window_simt_(round), round->ends_pike_span);
 }
@@ -952,9 +952,9 @@ STRINGZILLA_DEVICE void sz_regex_mark_prefixes_simt_(sz_regex_engine_t engine, s
     __shared__ sz_u64_t words[sz_regex_prefix_chunks_simt_k];
     __shared__ sz_size_t indices[sz_regex_prefix_chunks_simt_k];
     __shared__ sz_regex_haystack_simt_t heads[sz_regex_prefix_chunks_simt_k];
-    sz_size_t const tile_slots = (sz_size_t)sz_regex_prefix_chunks_simt_k * sz_regex_chunk_slots_simt_k;
+    sz_size_t const tile_slots = (sz_size_t)sz_regex_prefix_chunks_simt_k * sz_regex_positions_per_chunk_k;
     sz_size_t const chunks = sz_size_divide_round_up(round.extent->chunks_count, gridDim.x);
-    sz_size_t const share = sz_size_divide_round_up(chunks * sz_regex_chunk_slots_simt_k, tile_slots) * tile_slots;
+    sz_size_t const share = sz_size_divide_round_up(chunks * sz_regex_positions_per_chunk_k, tile_slots) * tile_slots;
     sz_size_t const low = round.segment_begin + blockIdx.x * share;
     sz_size_t const high = sz_min_of_two(low + share, round.extent->segment_end);
     sz_u32_t const depth = engine.prefixes->depth;
@@ -965,22 +965,22 @@ STRINGZILLA_DEVICE void sz_regex_mark_prefixes_simt_(sz_regex_engine_t engine, s
     for (tile = low; tile < high; tile += tile_slots) {
         __syncthreads();
         if (threadIdx.x < sz_regex_prefix_chunks_simt_k) {
-            sz_size_t const first = tile + threadIdx.x * sz_regex_chunk_slots_simt_k;
+            sz_size_t const first = tile + threadIdx.x * sz_regex_positions_per_chunk_k;
             words[threadIdx.x] = 0;
             if (first < high) {
                 indices[threadIdx.x] = sz_regex_haystack_at_simt_(haystacks, first, last);
                 heads[threadIdx.x] = sz_regex_haystack_simt_(haystacks, indices[threadIdx.x]);
-                round.chunk_haystacks[(first - round.segment_begin) / sz_regex_chunk_slots_simt_k] =
+                round.chunk_haystacks[(first - round.segment_begin) / sz_regex_positions_per_chunk_k] =
                     indices[threadIdx.x];
             }
         }
         __syncthreads();
-        last = indices[sz_min_of_two((high - tile - 1) / sz_regex_chunk_slots_simt_k,
+        last = indices[sz_min_of_two((high - tile - 1) / sz_regex_positions_per_chunk_k,
                                      (sz_size_t)sz_regex_prefix_chunks_simt_k - 1)];
         // Each thread tests a run of consecutive slots, so the haystack it holds serves them all.
         {
             sz_size_t const run = tile + threadIdx.x * sz_regex_prefix_slots_simt_k;
-            sz_size_t const chunk = threadIdx.x * sz_regex_prefix_slots_simt_k / sz_regex_chunk_slots_simt_k;
+            sz_size_t const chunk = threadIdx.x * sz_regex_prefix_slots_simt_k / sz_regex_positions_per_chunk_k;
             sz_regex_haystack_simt_t haystack = heads[chunk];
             sz_size_t haystack_index = indices[chunk], slot, position, offset;
             sz_u64_t marks = 0;
@@ -997,12 +997,12 @@ STRINGZILLA_DEVICE void sz_regex_mark_prefixes_simt_(sz_regex_engine_t engine, s
             }
             if (marks)
                 atomicOr((unsigned long long *)words + chunk,
-                         (unsigned long long)(marks << (run - tile) % sz_regex_chunk_slots_simt_k));
+                         (unsigned long long)(marks << (run - tile) % sz_regex_positions_per_chunk_k));
         }
         __syncthreads();
         for (index = threadIdx.x; index < sz_regex_prefix_chunks_simt_k && tile + index * 64 < high;
              index += blockDim.x) {
-            sz_size_t const chunk = (tile - round.segment_begin) / sz_regex_chunk_slots_simt_k + index;
+            sz_size_t const chunk = (tile - round.segment_begin) / sz_regex_positions_per_chunk_k + index;
             round.starts[chunk] = words[index];
             round.chunk_offsets[chunk] = (sz_size_t)sz_u64_popcount_simt_(words[index]);
         }
@@ -1095,7 +1095,7 @@ STRINGZILLA_DEVICE sz_regex_ends_pike_simt_t sz_regex_ends_pike_view_simt_(sz_re
     sz_regex_ends_pike_simt_t parked;
     parked.record_words = 7 + round->captures_entries, parked.leader_words = 6 + 2 * round->captures_entries;
     parked.header = (sz_size_t *)round->links_next, parked.reach = (sz_u32_t *)(parked.header + 2);
-    parked.records = parked.header + 2 + (engine->nfa_states_count + 63) / 64;
+    parked.records = parked.header + 2 + sz_size_divide_round_up(engine->nfa_states_count, 64);
     parked.owners = (sz_u32_t *)(parked.records + round->ends_pike_records * parked.record_words);
     parked.leaders = (sz_size_t *)parked.owners + (round->ends_pike_leaders + 1) / 2;
     return parked;
@@ -1807,7 +1807,7 @@ STRINGZILLA_DEVICE void sz_regex_ends_pike_reach_simt_(sz_regex_engine_t engine,
     sz_bool_t grown = sz_true_k;
     sz_unused_(haystacks);
     if (blockIdx.x || threadIdx.x) return;
-    for (word = 0; word != (states_count + 31) / 32; ++word) parked.reach[word] = 0;
+    for (word = 0; word != sz_size_divide_round_up(states_count, 32); ++word) parked.reach[word] = 0;
     // Every record lists the threads of its leader, if it has one.
     for (index = 0; index != parked.header[0]; ++index) {
         sz_size_t const *const record = parked.records + index * parked.record_words;
@@ -1831,6 +1831,22 @@ STRINGZILLA_DEVICE void sz_regex_ends_pike_reach_simt_(sz_regex_engine_t engine,
     }
 }
 
+/** The first slot of the current window of the PikeVM end walks of @p round, @p span taking its
+ *  slots: the first window, then the rest of the one haystack every leader walking past it is in,
+ *  as @c sz_regex_ends_pike_origin_metal_ finds them. */
+STRINGZILLA_DEVICE sz_size_t sz_regex_ends_pike_origin_simt_(sz_strings_view_t haystacks,
+                                                             sz_regex_round_simt_t const *round, sz_size_t *span) {
+    sz_regex_haystack_simt_t haystack;
+    sz_size_t origin, end;
+    *span = sz_regex_ends_pike_window_simt_(round);
+    if (!round->captures_window) return round->segment_begin;
+    origin = round->segment_begin + *span;
+    haystack = sz_regex_haystack_simt_(haystacks, sz_regex_haystack_at_simt_(haystacks, origin, 0));
+    end = haystack.first + haystack.length + 1;
+    *span = end > origin ? end - origin : 0;
+    return origin;
+}
+
 /**
  *  @brief Walks every chunk of the current window's grid from each NFA state the leaders reach that
  *      it may enter in, one thread per chunk and entry, as
@@ -1844,8 +1860,9 @@ STRINGZILLA_DEVICE void sz_regex_ends_pike_chunks_simt_(sz_regex_engine_t engine
     sz_regex_ends_pike_simt_t const parked = sz_regex_ends_pike_view_simt_(&engine, &round);
     sz_bool_t const folded = (sz_bool_t)(engine.case_sensitivity != sz_cased_k);
     sz_size_t const entries = round.captures_entries, words = 4 + entries, items = round.captures_chunks * entries;
-    sz_size_t const span = sz_regex_ends_pike_window_simt_(&round), width = span / round.captures_chunks;
-    sz_size_t const origin = round.segment_begin + round.captures_window * span;
+    sz_size_t span;
+    sz_size_t const origin = sz_regex_ends_pike_origin_simt_(haystacks, &round, &span);
+    sz_size_t const width = sz_size_divide_round_up(span, round.captures_chunks);
     sz_size_t const thread = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x,
                     stride = (sz_size_t)gridDim.x * blockDim.x;
     sz_size_t *const records = (sz_size_t *)(round.walks + items * round.walk_bytes);
@@ -1862,7 +1879,7 @@ STRINGZILLA_DEVICE void sz_regex_ends_pike_chunks_simt_(sz_regex_engine_t engine
         sz_u32_t before, entry;
         sz_bool_t last;
         record[0] = sz_regex_none_simt_k;
-        if (begin_slot >= round.extent->slots_count) continue;
+        if (begin_slot >= sz_min_of_two(end_slot, round.extent->slots_count)) continue;
         haystack = sz_regex_haystack_simt_(haystacks, sz_regex_haystack_at_simt_(haystacks, begin_slot, 0));
         length = haystack.length, begin = begin_slot - haystack.first, stop = end_slot - haystack.first;
         last = (sz_bool_t)(haystack.first + length < end_slot);
@@ -1884,8 +1901,9 @@ STRINGZILLA_DEVICE void sz_regex_ends_pike_compose_simt_(sz_regex_engine_t engin
                                                          sz_regex_round_simt_t round) {
     sz_regex_ends_pike_simt_t const parked = sz_regex_ends_pike_view_simt_(&engine, &round);
     sz_size_t const entries = round.captures_entries, words = 4 + entries, items = round.captures_chunks * entries;
-    sz_size_t const span = sz_regex_ends_pike_window_simt_(&round), width = span / round.captures_chunks;
-    sz_size_t const origin = round.segment_begin + round.captures_window * span;
+    sz_size_t span;
+    sz_size_t const origin = sz_regex_ends_pike_origin_simt_(haystacks, &round, &span);
+    sz_size_t const width = sz_size_divide_round_up(span, round.captures_chunks);
     sz_size_t const *const records = (sz_size_t const *)(round.walks + items * round.walk_bytes);
     sz_size_t const stride = (sz_size_t)gridDim.x * blockDim.x;
     sz_size_t slot = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x;

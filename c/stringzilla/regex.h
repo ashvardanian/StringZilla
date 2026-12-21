@@ -34,8 +34,9 @@
  *  - @ref sz_regex_extract → the groups of each haystack's first match of one pattern, as matches;
  *  - @ref sz_regex_find_kernel → the kernel any of them would run, for a caller that keeps it.
  *
- *  Every verb reads a const engine, so threads and streams share one, and runs out of a workspace
- *  the caller owns: a device verb only enqueues, allocating, joining and reading back nothing.
+ *  Every verb reads a const engine, so threads and streams share one, each with a workspace of its
+ *  own, and split a batch between haystacks, never within one, as a match can cross any cut. A
+ *  device verb only enqueues, but on Metal it first waits once to check nonempty tape extents.
  *
  *  @section regex_syntax Syntax
  *
@@ -136,22 +137,27 @@ STRINGZILLA_API void sz_regex_engine_free(sz_regex_engine_t *engine, sz_stream_t
  *  @brief The workspace every verb of @p engine takes for up to @p haystacks_count haystacks of
  *      @p haystacks_bytes bytes together, from those sizes alone.
  *
- *  One size serves every verb, so one workspace runs any sequence of calls, one at a time. A device
- *  call walks the corpus in segments of its resident threads, as many as its workspace holds, and a
- *  segment past the corpus retires on the device, so a workspace larger than reported costs empty
- *  launches in proportion to the excess: some 45 us per extra segment of 2^24 slots on 188 SMs.
+ *  One workspace serves every verb, one call at a time. A CPU reuses it for each haystack.
+ *  A GPU counts one input position per byte and one more at the end of each haystack. The fastest
+ *  size budgets for all positions and the smallest for the ends alone. Capture slots hold the start
+ *  and end of each group separately.
+ *
+ *  A GPU segment holds one chunk of 64 positions per thread, up to the device's resident threads.
+ *  Both sizes stop growing when the segment count reaches the chunks per segment. On 188 SMs that
+ *  covers 2^42 positions. Matching refuses more haystacks regardless of workspace size. Extra space
+ *  can cost empty launches, some 45 us per extra segment of 2^24 positions on 188 SMs.
  *
  *  @param[in] engine The compiled vocabulary, which the workspace is sized for.
  *  @param[in] haystacks_count The most haystacks one call will carry.
  *  @param[in] haystacks_bytes The most bytes they will span together, the last offset of a tape;
  *      a CPU sizes its walk for one haystack this long.
- *  @param[out] workspace The bytes to pass, its fastest and smallest sizes alike.
+ *  @param[out] workspace The fastest and smallest sizes in @c device, equal on the CPU.
  *  @param[in] stream Null on the CPU, or the GPU stream naming the device, which is never joined.
  *
  *  @note Reads no text and never joins.
  *
  *  @par Statuses:
- *  - @c sz_unexpected_dimensions_k The CPU workspace or the device slot count overflows.
+ *  - @c sz_unexpected_dimensions_k The workspace size or the device position count overflows.
  *  - @c sz_missing_kernel_k An empty engine.
  *  - @c sz_device_code_mismatch_k One tier's own export given an engine another tier built.
  *  - @c sz_device_memory_mismatch_k A stream on the CPU, or on a device one or an engine the device
@@ -195,7 +201,7 @@ STRINGZILLA_API sz_status_t sz_regex_contains(sz_regex_engine_t const *engine, s
  *
  *  Every verb runs the kernel of the capability @p engine was compiled for. A device one enqueues
  *  on @p stream and returns, so the caller joins @p stream before reading any output, @p overflow
- *  included, or reusing @p workspace. A device call whose corpus passes the slots its workspace
+ *  included, or reusing @p workspace. A device call whose input exceeds the positions its workspace
  *  spans, or whose segment marks more candidate starts than the engine's matches budget, writes how
  *  many to @p overflow, leaving its outputs undefined: grow the workspace or the matches budget.
  *

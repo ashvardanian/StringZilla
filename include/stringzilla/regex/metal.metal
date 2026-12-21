@@ -11,25 +11,17 @@
  *  @sa include/stringzilla/types.metal, the prelude compiled ahead of this source
  *  @sa include/stringzilla/utf8_uncased_fold/metal.metal, the folding steps embedded ahead of it
  *
- *  A haystack owns one slot per byte and one more ahead of them: a haystack with first slot @c V
- *  marks a match starting at byte @c p in slot <tt>V + p</tt>, which is also the slot of byte <tt>p - 1</tt>. The
- *  corpus spans the tape's bytes plus its count in slots, chunks cut that span evenly, so one long
- *  haystack and a million short ones fill the device alike, and a slot finds its haystack by binary
- *  search over the tape offsets. A round covers one segment of slots at a time, whose sizes each
- *  kernel reads from the extent the plan kernel wrote, retiring where it spans no chunk.
+ *  Input positions run from byte offset zero through the haystack's end, inclusive. A haystack
+ *  starting at position @c V marks a match at byte offset @c p in bit <tt>V + p</tt>. Each chunk holds
+ *  one word of start bits. A search over the tape offsets finds which haystack owns a position.
+ *  Each round handles one segment of chunks, bounding the number of candidate starts it stores.
  *
- *  Three things cross a chunk's edge, and each crosses it by pointer doubling rather than by one
- *  thread walking on: what the start-finding walk holds where a chunk ends, when priming does not
- *  collapse within a few bytes; the end walks that reach the edge; and the leftmost-first chain,
- *  whose first candidate in every chunk is found from the chunk before it. Position sets and
- *  lookaround passes hand sets across chunk edges as affine maps of the undecided elements, which
- *  compose by pointer doubling too, as <tt>regex/simt.cuh</tt> describes. The PikeVM walks every candidate
- *  without links instead. A chunk whose priming or flow stays wide past a few kilobytes is settled
- *  by one walk from the nearest exact state upstream, never past its segment.
+ *  Pointer doubling carries start states, DFA end walks and the leftmost-first chain across
+ *  chunk boundaries. Position sets and lookarounds compose as in <tt>regex/simt.cuh</tt>.
  *
- *  Up to six lookarounds become columns of both DFAs, a block of columns per set of them that may
- *  hold, picked from a table of what holds at every slot, a window over the whole corpus that no
- *  walk runs past.
+ *  The lookaround table covers the whole corpus. Without a forward DFA, a PikeVM pass finds
+ *  match ends over up to two segments first. An unfinished walk continues through the rest of
+ *  its own haystack, reusing the same chunk grid for this second range.
  *
  *  The automata and the round block each point inside themselves by host address, turned into the
  *  kernel's own by @ref sz_reach_metal_ against the block's host address. Candidate indices, slots
@@ -391,8 +383,8 @@ inline ulong sz_regex_window_metal_(thread sz_regex_round_metal_t const &round,
     return window;
 }
 
-/** The window the PikeVM end walks of @p round split into chunks, as
- *  @c sz_regex_ends_pike_window_simt_ finds it. */
+/** The first window the PikeVM end walks of @p round split into chunks, from the segment's start,
+ *  as @c sz_regex_ends_pike_window_simt_ finds it. */
 inline ulong sz_regex_ends_pike_window_metal_(thread sz_regex_round_metal_t const &round,
                                               constant sz_regex_arguments_metal_t &arguments) {
     return min(sz_regex_window_metal_(round, arguments), ulong(arguments.ends_pike_span));
@@ -2904,7 +2896,7 @@ inline sz_regex_ends_pike_metal_t sz_regex_ends_pike_metal_(thread sz_regex_roun
     sz_regex_ends_pike_metal_t parked;
     parked.record_words = 7 + arguments.captures_entries, parked.leader_words = 6 + 2 * arguments.captures_entries;
     parked.header = (device ulong *)round.links_next, parked.reach = (device uint *)(parked.header + 2);
-    parked.records = parked.header + 2 + (arguments.nfa_states_count + 63) / 64;
+    parked.records = parked.header + 2 + (ulong(arguments.nfa_states_count) + 63) / 64;
     parked.owners = (device atomic_uint *)(parked.records + arguments.ends_pike_records * parked.record_words);
     parked.leaders = (device ulong *)parked.owners + (arguments.ends_pike_leaders + 1) / 2;
     return parked;
@@ -4513,7 +4505,7 @@ kernel void sz_regex_ends_pike_reach_metal_kernel_(device uchar *engine [[buffer
     if (!sz_regex_round_live_metal_(round)) return;
     sz_regex_ends_pike_metal_t const parked = sz_regex_ends_pike_metal_(round, arguments);
     uint const states_count = arguments.nfa_states_count;
-    for (uint word = 0; word != (states_count + 31) / 32; ++word) parked.reach[word] = 0;
+    for (uint word = 0; word != (ulong(states_count) + 31) / 32; ++word) parked.reach[word] = 0;
     // Every record lists the threads of its leader, if it has one.
     for (ulong index = 0; index != parked.header[0]; ++index) {
         device ulong const *record = parked.records + index * parked.record_words;
@@ -4534,6 +4526,22 @@ kernel void sz_regex_ends_pike_reach_metal_kernel_(device uchar *engine [[buffer
                 grown = sz_regex_ends_pike_mark_metal_(parked.reach, automata.links[link].target) || grown;
         }
     }
+}
+
+/** The first slot of the current window of the PikeVM end walks of @p round, @p span taking its
+ *  slots: the first window, then the rest of the one haystack every leader walking past it is in,
+ *  as @c sz_regex_ends_pike_origin_simt_ finds them. */
+inline ulong sz_regex_ends_pike_origin_metal_(thread sz_regex_round_metal_t const &round,
+                                              constant sz_regex_arguments_metal_t &arguments,
+                                              sz_regex_corpus_metal_t corpus, thread ulong &span) {
+    span = sz_regex_ends_pike_window_metal_(round, arguments);
+    if (!arguments.captures_window) return arguments.segment_begin;
+    ulong const origin = arguments.segment_begin + span;
+    sz_regex_haystack_metal_t const haystack = sz_regex_haystack_metal_(corpus,
+                                                                        sz_regex_haystack_at_metal_(corpus, origin, 0));
+    ulong const end = haystack.first + haystack.length + 1;
+    span = end > origin ? end - origin : 0;
+    return origin;
 }
 
 /**
@@ -4557,8 +4565,9 @@ kernel void sz_regex_ends_pike_chunks_metal_kernel_(device uchar *engine [[buffe
     sz_regex_ends_pike_metal_t const parked = sz_regex_ends_pike_metal_(round, arguments);
     sz_regex_folding_metal_t const folded = sz_regex_folding_metal_t(arguments.case_sensitivity != 0);
     ulong const entries = arguments.captures_entries, words = 4 + entries, items = arguments.captures_chunks * entries;
-    ulong const span = sz_regex_ends_pike_window_metal_(round, arguments), width = span / arguments.captures_chunks;
-    ulong const origin = arguments.segment_begin + arguments.captures_window * span;
+    ulong span;
+    ulong const origin = sz_regex_ends_pike_origin_metal_(round, arguments, corpus, span);
+    ulong const width = sz_size_divide_round_up_metal_<ulong>(span, arguments.captures_chunks);
     device ulong *records = (device ulong *)(round.walks + items * arguments.walk_bytes);
     if (!parked.header[0]) return;
     sz_regex_pike_metal_t pike = sz_regex_pike_carve_metal_(round, arguments, position);
@@ -4567,7 +4576,7 @@ kernel void sz_regex_ends_pike_chunks_metal_kernel_(device uchar *engine [[buffe
         ulong const end_slot = min(begin_slot + width, origin + span);
         device ulong *record = records + item * words;
         record[0] = sz_regex_none_metal_k;
-        if (begin_slot >= round.extent->slots_count) continue;
+        if (begin_slot >= min(end_slot, round.extent->slots_count)) continue;
         sz_regex_haystack_metal_t const haystack = sz_regex_haystack_metal_(
             corpus, sz_regex_haystack_at_metal_(corpus, begin_slot, 0));
         ulong const length = haystack.length;
@@ -4598,8 +4607,9 @@ kernel void sz_regex_ends_pike_compose_metal_kernel_(device uchar *scratch [[buf
     if (!sz_regex_round_live_metal_(round)) return;
     sz_regex_ends_pike_metal_t const parked = sz_regex_ends_pike_metal_(round, arguments);
     ulong const entries = arguments.captures_entries, words = 4 + entries, items = arguments.captures_chunks * entries;
-    ulong const span = sz_regex_ends_pike_window_metal_(round, arguments), width = span / arguments.captures_chunks;
-    ulong const origin = arguments.segment_begin + arguments.captures_window * span;
+    ulong span;
+    ulong const origin = sz_regex_ends_pike_origin_metal_(round, arguments, corpus, span);
+    ulong const width = sz_size_divide_round_up_metal_<ulong>(span, arguments.captures_chunks);
     device ulong const *records = (device ulong const *)(round.walks + items * arguments.walk_bytes);
     for (ulong slot = position; slot < arguments.ends_pike_leaders; slot += threads) {
         if (!atomic_load_explicit(parked.owners + slot, memory_order_relaxed)) continue;

@@ -8,11 +8,9 @@
  *
  *  No verb allocates, joins, reads back or writes the engine: a call runs out of the caller's
  *  workspace, whose size sets the segments it holds, each a power of two of chunks. The host fills
- *  every size from that capacity and the device writes the call's plan, the slots its tape spans,
- *  which each kernel settles from, retiring where the corpus is past the capacity, which the
- *  overflow word then reports, or where a PikeVM end pass has nothing waiting or its window no
- *  leader walks into. The lookaround passes sweep the segments first, then priming, marking,
- *  walking, the chain and the sweeps run over each segment in turn.
+ *  every size from that capacity and the device writes the input position count to the plan.
+ *  The overflow word reports any positions beyond that capacity. A PikeVM pass with no pending
+ *  candidates skips its walks. Lookarounds sweep the segments before matching begins.
  *
  *  @sa include/stringzilla/regex/simt.cuh
  *  @sa include/stringzilla/regex/rocm.cuh
@@ -250,7 +248,9 @@ typedef struct sz_regex_entry_points_cuda_t {
  *  the arrays every segment reuses first, then each segment's own block of arrays it keeps. */
 typedef struct sz_regex_arena_cuda_t {
     sz_ptr_t block;
-    sz_size_t chunks, segments, segment_slots, candidates, pike_slots, pike_bytes, positions_bytes, passes_bytes;
+    sz_regex_ends_pike_layout_t pike_ends;
+    sz_size_t chunks, segments, positions_per_segment, candidates;
+    sz_size_t pike_slots, pike_bytes, positions_bytes, passes_bytes;
     sz_size_t set_words;
     sz_size_t edges, extents, carry, plan, counters, flags, scan_chain, scan_states;
     sz_size_t handoffs, handoff_edges, undecided, affines, affines_next, looks, looks_mask;
@@ -266,18 +266,15 @@ STRINGZILLA_INLINE sz_size_t sz_regex_aligned_cuda_(sz_size_t bytes) { return (b
 /**
  *  @brief Lays the workspace of @p engine out for @p segments segments of @p chunks chunks each.
  *
- *  The arrays every segment reuses come first: the edges and extents, one per segment, the sets
- *  handed across them per flow: positions, then each level behind and ahead, then each body a DFA
- *  walks, the lookaround table over the whole corpus, the arrays of a segment's candidates, as many
- *  as the engine's matches budget or the segment's slots, whichever is fewer, and the walks, which
- *  hold one PikeVM, two position sets, or a PikeVM and two lookaround sets per thread of a launch,
- *  at least a block's worth. Each segment's own block follows: the entries, the per-chunk arrays,
- *  the frontiers and compositions priming leaves, the start bits and the checkpoints.
+ *  Segments share the walks, the lookaround table and space for one segment's candidates.
+ *  Each segment keeps its own start bits, checkpoints and states at chunk boundaries.
  */
 STRINGZILLA_INLINE sz_regex_arena_cuda_t sz_regex_arena_cuda_(sz_regex_engine_t const *engine, sz_size_t chunks,
                                                               sz_size_t segments) {
-    sz_size_t const slots = chunks * sz_regex_chunk_slots_simt_k, looks_words = sz_regex_looks_words_simt_(engine);
-    sz_size_t const capacity = segments * slots, candidates = sz_min_of_two(engine->matches_budget, slots);
+    sz_size_t const positions_per_segment = chunks * sz_regex_positions_per_chunk_k;
+    sz_size_t const capacity = segments * positions_per_segment;
+    sz_size_t const candidates = sz_min_of_two(engine->matches_budget, positions_per_segment);
+    sz_size_t const looks_words = sz_regex_looks_words_simt_(engine);
     sz_u32_t const dfas = sz_regex_body_dfas_simt_(engine);
     sz_size_t set_words = sz_max_of_two((sz_size_t)engine->positions_words, looks_words), sets, flows, index;
     sz_regex_arena_cuda_t arena;
@@ -288,10 +285,10 @@ STRINGZILLA_INLINE sz_regex_arena_cuda_t sz_regex_arena_cuda_(sz_regex_engine_t 
     sets = set_words ? chunks : 0;
     flows = 1 + 2 * (sz_size_t)sz_regex_levels_simt_(engine) + (sz_size_t)sz_u32_popcount(dfas);
     arena.block = STRINGZILLA_NULL, arena.chunks = chunks, arena.segments = segments;
-    arena.segment_slots = slots, arena.candidates = candidates, arena.set_words = set_words;
+    arena.positions_per_segment = positions_per_segment, arena.candidates = candidates, arena.set_words = set_words;
     // The window spans a power of two past the corpus, whose chunk grids the PikeVM walks divide.
     for (arena.looks_mask = 1; arena.looks_mask <= capacity; arena.looks_mask = arena.looks_mask * 2 + 1) {}
-    arena.pike_slots = 2 * (sz_size_t)engine->groups_most + 2;
+    arena.pike_slots = sz_regex_capture_slots_(engine);
     arena.pike_bytes = sz_regex_pike_bytes_simt_(engine, arena.pike_slots);
     arena.positions_bytes = sz_regex_aligned_cuda_(2 * (sz_size_t)engine->positions_words * sizeof(sz_u64_t));
     arena.passes_bytes = looks_words ? arena.pike_bytes + 2 * looks_words * sizeof(sz_u64_t) : 0;
@@ -321,14 +318,16 @@ STRINGZILLA_INLINE sz_regex_arena_cuda_t sz_regex_arena_cuda_(sz_regex_engine_t 
     arena.exits = arena.nexts + sz_regex_aligned_cuda_(candidates * sizeof(sz_u32_t));
     arena.exits_next = arena.exits + sz_regex_aligned_cuda_(candidates * sizeof(sz_u32_t));
     arena.keep = arena.exits_next + sz_regex_aligned_cuda_(candidates * sizeof(sz_u32_t));
-    arena.links_list = arena.links_next + sz_max_of_two((candidates + 1) * sizeof(sz_regex_result_simt_t),
-                                                        4 * sz_regex_aligned_cuda_(candidates * sizeof(sz_u32_t)));
+    sz_size_t const links_bytes = sz_max_of_two((candidates + 1) * sizeof(sz_regex_result_simt_t),
+                                                4 * sz_regex_aligned_cuda_(candidates * sizeof(sz_u32_t)));
+    arena.pike_ends = sz_regex_ends_pike_layout_(engine, links_bytes, arena.pike_bytes);
+    arena.links_list = arena.links_next + arena.pike_ends.links_bytes;
     arena.walks = arena.links_list + sz_regex_aligned_cuda_(candidates * sizeof(sz_u32_t));
-    arena.segment_blocks = arena.walks +
-                           sz_max_of_two(slots * sz_regex_walk_slot_bytes_simt_k,
-                                         sz_regex_threads_per_block_simt_k *
-                                             sz_max_of_two(sz_max_of_two(arena.pike_bytes, arena.positions_bytes),
-                                                           arena.passes_bytes));
+    sz_size_t const bytes_per_thread = sz_max_of_two(sz_max_of_two(arena.pike_bytes, arena.positions_bytes),
+                                                     arena.passes_bytes);
+    sz_size_t const walks_bytes = sz_regex_device_walks_bytes_(chunks, segments, sz_regex_threads_per_block_simt_k,
+                                                               bytes_per_thread);
+    arena.segment_blocks = sz_size_saturating_add(arena.walks, walks_bytes);
     // Offsets within each segment's own block.
     arena.entries = 0;
     arena.chunk_offsets = arena.entries + sz_regex_aligned_cuda_(chunks * sizeof(sz_u32_t));
@@ -340,10 +339,11 @@ STRINGZILLA_INLINE sz_regex_arena_cuda_t sz_regex_arena_cuda_(sz_regex_engine_t 
     arena.compositions = arena.frontiers + sz_regex_aligned_cuda_(chunks * sizeof(sz_regex_frontier_simt_t));
     arena.compositions_next = arena.compositions + sz_regex_aligned_cuda_(chunks * sizeof(sz_regex_composition_simt_t));
     arena.starts = arena.compositions_next + sz_regex_aligned_cuda_(chunks * sizeof(sz_regex_composition_simt_t));
-    arena.checkpoints = arena.starts + slots / 8;
-    arena.checkpoints_bytes = (slots / sz_regex_checkpoint_slots_simt_k + 1) * sizeof(sz_regex_checkpoint_simt_t);
+    arena.checkpoints = arena.starts + positions_per_segment / 8;
+    arena.checkpoints_bytes = (positions_per_segment / sz_regex_checkpoint_slots_simt_k + 1) *
+                              sizeof(sz_regex_checkpoint_simt_t);
     arena.segment_bytes = sz_regex_aligned_cuda_(arena.checkpoints + arena.checkpoints_bytes);
-    arena.total = arena.segment_blocks + segments * arena.segment_bytes;
+    arena.total = sz_size_saturating_add(arena.segment_blocks, sz_size_saturating_mul(segments, arena.segment_bytes));
     return arena;
 }
 
@@ -353,36 +353,37 @@ STRINGZILLA_INLINE sz_size_t sz_regex_resident_chunks_cuda_(void) {
                                          sz_device_threads_per_multiprocessor_cuda_());
 }
 
-/** The workspace layout of @p engine spanning @p slots_count slots: one segment of the fewest
- *  chunks, a power of two and a block's worth at least, that hold them, up to the device's resident
- *  threads, and as many segments of those as it takes past that. */
+/** Workspace for @p positions input positions, including one end per haystack. */
 STRINGZILLA_INLINE sz_regex_arena_cuda_t sz_regex_arena_sized_cuda_(sz_regex_engine_t const *engine,
-                                                                    sz_size_t slots_count) {
-    sz_size_t const resident = sz_regex_resident_chunks_cuda_();
-    sz_size_t chunks = sz_regex_threads_per_block_simt_k;
-    while (chunks < resident && chunks * sz_regex_chunk_slots_simt_k < slots_count) chunks *= 2;
-    return sz_regex_arena_cuda_(
-        engine, chunks,
-        sz_max_of_two(sz_size_divide_round_up(slots_count, chunks * sz_regex_chunk_slots_simt_k), (sz_size_t)1));
+                                                                    sz_size_t positions) {
+    sz_size_t const resident_chunks = sz_regex_resident_chunks_cuda_();
+    sz_size_t const chunks = sz_regex_device_chunks_(positions, sz_regex_threads_per_block_simt_k, resident_chunks);
+    return sz_regex_arena_cuda_(engine, chunks, sz_regex_device_segments_(positions, chunks));
 }
 
-/** The workspace layout of @p engine that @p workspace_bytes hold: the widest segment, a power of
- *  two of chunks up to the device's resident threads, then the most segments, at most as many as a
- *  segment has chunks; none where a block's worth of chunks does not fit. */
+/** Fit the widest segment first, then as many segments as the workspace holds. */
 STRINGZILLA_INLINE sz_regex_arena_cuda_t sz_regex_arena_fit_cuda_(sz_regex_engine_t const *engine,
                                                                   sz_size_t workspace_bytes) {
-    sz_size_t const resident = sz_regex_resident_chunks_cuda_();
-    sz_size_t chunks = sz_regex_threads_per_block_simt_k, segments = 1;
-    sz_regex_arena_cuda_t arena = sz_regex_arena_cuda_(engine, chunks, 1);
-    if (arena.total > workspace_bytes) {
+    sz_size_t const resident_chunks = sz_regex_resident_chunks_cuda_();
+    sz_regex_arena_cuda_t arena = sz_regex_arena_cuda_(engine, sz_regex_threads_per_block_simt_k, 1);
+    if (arena.total == STRINGZILLA_SIZE_MAX || arena.total > workspace_bytes) {
         arena.chunks = 0;
         return arena;
     }
-    while (chunks < resident && sz_regex_arena_cuda_(engine, chunks * 2, 1).total <= workspace_bytes) chunks *= 2;
-    arena = sz_regex_arena_cuda_(engine, chunks, 1);
-    if (chunks == resident) segments = sz_min_of_two(1 + (workspace_bytes - arena.total) / arena.segment_bytes, chunks);
-    while (segments > 1 && sz_regex_arena_cuda_(engine, chunks, segments).total > workspace_bytes) --segments;
-    return sz_regex_arena_cuda_(engine, chunks, segments);
+    while (arena.chunks < resident_chunks) {
+        sz_regex_arena_cuda_t const candidate = sz_regex_arena_cuda_(engine, arena.chunks * 2, 1);
+        if (candidate.total == STRINGZILLA_SIZE_MAX || candidate.total > workspace_bytes) return arena;
+        arena = candidate;
+    }
+    // Each extra segment takes at least its own block, even where the shared walks also grow.
+    sz_size_t maximum_segments = sz_min_of_two(1 + (workspace_bytes - arena.total) / arena.segment_bytes, arena.chunks);
+    while (arena.segments < maximum_segments) {
+        sz_size_t const segments = maximum_segments - (maximum_segments - arena.segments) / 2;
+        sz_regex_arena_cuda_t const candidate = sz_regex_arena_cuda_(engine, arena.chunks, segments);
+        if (candidate.total != STRINGZILLA_SIZE_MAX && candidate.total <= workspace_bytes) arena = candidate;
+        else maximum_segments = segments - 1;
+    }
+    return arena;
 }
 
 /** The column images of @p engine 's start-finding automaton, then its end-finding one's, at the
@@ -552,11 +553,11 @@ STRINGZILLA_INLINE sz_status_t sz_regex_looks_cuda_(sz_regex_engine_t const *eng
     arguments[0] = &launched_engine, arguments[1] = &launched_haystacks, arguments[2] = round;
     // The one-byte lookarounds fill the table outright, which the passes then add to.
     if (sz_regex_singles_simt_(engine))
-        status = sz_regex_launch_cuda_(entry_points->singles, sz_regex_grid_cuda_(arena->segment_slots), arguments, 0,
-                                       stream);
+        status = sz_regex_launch_cuda_(entry_points->singles, sz_regex_grid_cuda_(arena->positions_per_segment),
+                                       arguments, 0, stream);
     else
-        status = sz_fill_cuda_(round->looks.table + round->segment_begin, arena->segment_slots * sizeof(sz_u32_t), 0,
-                               stream);
+        status = sz_fill_cuda_(round->looks.table + round->segment_begin,
+                               arena->positions_per_segment * sizeof(sz_u32_t), 0, stream);
     for (level = 1; status == sz_success_k && level <= levels; ++level) {
         status = sz_regex_passes_cuda_(engine, haystacks, round, arena, level, sz_true_k, sz_true_k, entry_points,
                                        stream);
@@ -613,7 +614,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_retries_cuda_(sz_regex_engine_t const *e
     walk_arguments[0] = &launched_engine, walk_arguments[1] = &launched_haystacks, walk_arguments[2] = round;
     round_arguments[0] = round;
     round->retries_capacity = (arena->links_list - arena->links_next) / sizeof(sz_regex_retry_simt_t);
-    status = sz_regex_launch_cuda_(entry_points->retry_folded, sz_regex_grid_cuda_(arena->segment_slots),
+    status = sz_regex_launch_cuda_(entry_points->retry_folded, sz_regex_grid_cuda_(arena->positions_per_segment),
                                    walk_arguments, shared_bytes, stream);
     if (status == sz_success_k)
         status = sz_regex_launch_cuda_(entry_points->retry_resume, sz_regex_grid_cuda_(arena->chunks), walk_arguments,
@@ -678,11 +679,11 @@ STRINGZILLA_INLINE sz_status_t sz_regex_captures_cuda_(sz_regex_engine_t const *
  *  Each pass walks the candidates not yet settled, the first pass all of them. A walk past a
  *  chunk's width parks at the next edge of the window's chunk grid, and the parked ones sharing an
  *  edge and an ordered list of threads share one leader. The window's chunks then walk from each
- *  state the leaders reach and the leaders compose over them, the window sliding a span of two
- *  segments at a time while a leader walks on past it, as far as the workspace reaches, and each
- *  parked candidate settles; one left out waits for the next pass. Every pass takes at least as
- *  many records as fit both the records and the leaders a step of a rune further, so the passes a
- *  corpus can need are bounded, and a pass the last left nothing waiting for retires on the device.
+ *  state the leaders reach and the leaders compose over them, over two segments' span first, then
+ *  over the rest of the one haystack every leader still walking past it is in, and each parked
+ *  candidate settles; one left out waits for the next pass. Every pass takes at least as many
+ *  records as fit both the records and the leaders a step of a rune further, so the passes a corpus
+ *  can need are bounded, and a pass the last left nothing waiting for retires on the device.
  */
 STRINGZILLA_INLINE sz_status_t sz_regex_ends_pike_slides_cuda_(sz_regex_engine_t const *engine,
                                                                sz_strings_view_t const *haystacks,
@@ -692,29 +693,20 @@ STRINGZILLA_INLINE sz_status_t sz_regex_ends_pike_slides_cuda_(sz_regex_engine_t
                                                                sz_stream_t stream) {
     sz_regex_engine_t launched_engine = sz_regex_engine_on_device_(engine);
     sz_strings_view_t launched_haystacks = *haystacks;
-    sz_size_t const span = 2 * arena->segment_slots;
-    sz_size_t const windows = sz_size_divide_round_up(arena->segments - round->segment, 2);
-    sz_size_t const entries = round->captures_entries, region = arena->links_list - arena->links_next;
-    sz_size_t const reach_bytes = (2 + (engine->nfa_states_count + 63) / 64) * sizeof(sz_size_t);
-    sz_size_t const records = (region / 2 - reach_bytes) / ((7 + entries) * sizeof(sz_size_t));
-    sz_size_t const leaders = (region / 2 - sizeof(sz_size_t)) /
-                              ((6 + 2 * entries) * sizeof(sz_size_t) + sizeof(sz_u32_t));
-    sz_size_t const fitting = (arena->segment_blocks - arena->walks) /
-                              (entries * (arena->pike_bytes + (4 + entries) * sizeof(sz_size_t)));
-    // A power of two of chunks divides the window, a power of two of slots, so its edges end it.
+    sz_size_t const entries = round->captures_entries;
+    sz_size_t const records = arena->pike_ends.records, leaders = arena->pike_ends.leaders;
+    sz_size_t const fitting = (arena->segment_blocks - arena->walks) / arena->pike_ends.chunk_bytes;
+    // Without room for a continuation, one walk covers its whole haystack.
+    sz_size_t const span = fitting ? 2 * arena->positions_per_segment : arena->looks_mask + 1;
     sz_size_t const chunks = fitting ? (sz_size_t)1 << sz_size_log2i_nonzero(sz_min_of_two(fitting, span)) : 1;
     // A folded unit's walks step up to three runes, each a pass at most once its record settles.
     sz_size_t const runes = engine->case_sensitivity != sz_cased_k ? 3 : 1;
-    sz_size_t const passes = runes *
-                                 sz_size_divide_round_up(arena->candidates,
-                                                         sz_max_of_two(sz_min_of_two(records, leaders), (sz_size_t)1)) +
-                             1;
-    sz_u32_t *const owners = (sz_u32_t *)((char *)round->links_next + reach_bytes +
-                                          records * (7 + entries) * sizeof(sz_size_t));
+    sz_size_t const passes = runes * sz_size_divide_round_up(arena->candidates, sz_min_of_two(records, leaders)) + 1;
+    sz_u32_t *const owners = (sz_u32_t *)((char *)round->links_next + arena->pike_ends.owners_offset);
     sz_size_t *const waiting = round->plan + sz_regex_plan_waiting_simt_k;
     sz_size_t *const sliding = round->plan + sz_regex_plan_sliding_simt_k;
     void *walk_arguments[3], *round_arguments[1];
-    sz_size_t pass, window;
+    sz_size_t pass;
     sz_status_t status = sz_success_k;
     walk_arguments[0] = &launched_engine, walk_arguments[1] = &launched_haystacks, walk_arguments[2] = round;
     round_arguments[0] = round;
@@ -736,6 +728,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_ends_pike_slides_cuda_(sz_regex_engine_t
                 entry_points->ends_pike,
                 (unsigned)sz_size_divide_round_up(pike_walks, sz_regex_threads_per_block_simt_k), walk_arguments, 0,
                 stream);
+        if (!fitting) break;
         if (status == sz_success_k)
             status = sz_regex_launch_cuda_(entry_points->ends_pike_intern, sz_regex_grid_cuda_(records), walk_arguments,
                                            0, stream);
@@ -747,8 +740,9 @@ STRINGZILLA_INLINE sz_status_t sz_regex_ends_pike_slides_cuda_(sz_regex_engine_t
         if (status == sz_success_k)
             status = sz_regex_launch_cuda_(entry_points->ends_pike_compose, sz_regex_grid_cuda_(leaders),
                                            walk_arguments, 0, stream);
-        for (window = 1; status == sz_success_k && window != windows; ++window) {
-            round->captures_window = window;
+        // The first window ends short of the capacity only where more than two segments are left.
+        if (status == sz_success_k && arena->segments - round->segment > 2) {
+            round->captures_window = 1;
             status = sz_regex_launch_cuda_(entry_points->gate, 1, round_arguments, 0, stream);
             round->gate = sliding;
             if (status == sz_success_k)
@@ -774,12 +768,12 @@ STRINGZILLA_INLINE sz_status_t sz_regex_ends_pike_slides_cuda_(sz_regex_engine_t
     return status;
 }
 
-/** Points @p round at segment @p segment of the workspace @p arena lays out: its slots, the extent
+/** Points @p round at segment @p segment of the workspace @p arena lays out: its span, the extent
  *  the plan kernel settles them to, and its own block of arrays. */
 STRINGZILLA_INLINE void sz_regex_segment_cuda_(sz_regex_round_simt_t *round, sz_regex_arena_cuda_t const *arena,
                                                sz_size_t segment) {
     sz_ptr_t const own = arena->block + arena->segment_blocks + segment * arena->segment_bytes;
-    round->segment = segment, round->segment_begin = segment * arena->segment_slots;
+    round->segment = segment, round->segment_begin = segment * arena->positions_per_segment;
     round->extent = (sz_regex_extent_simt_t const *)(arena->block + arena->extents) + segment;
     round->rounds = sz_regex_rounds_count_simt_(arena->chunks);
     round->entries = (sz_u32_t *)(own + arena->entries);
@@ -836,7 +830,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_cuda_(sz_regex_engine_t const *en
                                                      sz_stream_t stream) {
     sz_ptr_t const block = (sz_ptr_t)workspace;
     sz_regex_arena_cuda_t arena = sz_regex_arena_fit_cuda_(engine, workspace_bytes);
-    sz_size_t const slots = arena.segment_slots, segments = arena.segments;
+    sz_size_t const segments = arena.segments;
     sz_bool_t const folded = (sz_bool_t)(engine->case_sensitivity != sz_cased_k);
     sz_u32_t const levels = sz_regex_levels_simt_(engine);
     sz_size_t const walks_bytes = arena.segment_blocks - arena.walks;
@@ -848,7 +842,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_cuda_(sz_regex_engine_t const *en
     sz_regex_engine_t launched_engine = sz_regex_engine_on_device_(engine);
     sz_u32_t const *const images = sz_regex_images_cuda_(&launched_engine);
     sz_strings_view_t launched_haystacks = *haystacks;
-    sz_size_t segment, step, shared_bytes, segment_slots = slots, segments_count = segments;
+    sz_size_t segment, step, shared_bytes;
     sz_size_t *overflow = round->overflow;
     sz_regex_extent_simt_t *extents = (sz_regex_extent_simt_t *)(block + arena.extents);
     void *round_arguments[1], *walk_arguments[3], *chain_arguments[2], *plan_arguments[5], *budget_arguments[4];
@@ -889,7 +883,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_cuda_(sz_regex_engine_t const *en
     round->links_next = (sz_regex_result_simt_t *)(block + arena.links_next);
     round->walks = (sz_u8_t *)(block + arena.walks), round->pike_slots = arena.pike_slots;
     // The host fills every size from the capacity, which each kernel settles from the plan.
-    round->chunk_shift = sz_size_log2i_nonzero(sz_regex_chunk_slots_simt_k);
+    round->chunk_shift = sz_size_log2i_nonzero(sz_regex_positions_per_chunk_k);
     round->step = 0, round->storing = 0;
     round->forward_cells = engine->forward_states_count * (sz_u32_t)stride;
     round->reverse_cells = engine->reverse_states_count * (sz_u32_t)stride;
@@ -903,9 +897,10 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_cuda_(sz_regex_engine_t const *en
     walk_arguments[0] = &launched_engine, walk_arguments[1] = &launched_haystacks, walk_arguments[2] = round;
     chain_arguments[0] = &launched_haystacks, chain_arguments[1] = round;
     round_arguments[0] = round;
-    plan_arguments[0] = &launched_haystacks, plan_arguments[1] = &extents, plan_arguments[2] = &segment_slots;
-    plan_arguments[3] = &segments_count, plan_arguments[4] = &overflow;
-    budget_arguments[0] = round, budget_arguments[1] = &extents, budget_arguments[2] = &segments_count;
+    plan_arguments[0] = &launched_haystacks, plan_arguments[1] = &extents,
+    plan_arguments[2] = &arena.positions_per_segment;
+    plan_arguments[3] = &arena.segments, plan_arguments[4] = &overflow;
+    budget_arguments[0] = round, budget_arguments[1] = &extents, budget_arguments[2] = &arena.segments;
     budget_arguments[3] = &candidates;
     sz_regex_segment_cuda_(round, &arena, 0);
 
@@ -1057,22 +1052,21 @@ STRINGZILLA_INLINE sz_bool_t sz_regex_resident_cuda_(sz_regex_engine_t const *en
                        sz_strings_accessible_cuda_(haystacks));
 }
 
-/** Bytes of the workspace every verb of @p engine takes for @p haystacks_count haystacks spanning
- *  @p haystacks_bytes bytes together: fastest with a slot per byte and per haystack, smallest with
- *  a slot per haystack, past which the slots the bytes need count in the overflow word. */
+/** The fastest size covers every byte and haystack end. The smallest covers only the ends. */
 STRINGZILLA_INLINE sz_status_t sz_regex_workspace_cuda_(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
                                                         sz_size_t haystacks_bytes, sz_workspace_t *workspace) {
-    sz_size_t const slots_count = haystacks_bytes + haystacks_count;
+    sz_size_t const positions = haystacks_bytes + haystacks_count;
     if (!engine->memory) return sz_missing_kernel_k;
     if (!sz_memory_accessible_cuda_(engine->memory_device, engine->memory_bytes)) return sz_device_memory_mismatch_k;
-    if (slots_count < haystacks_bytes) return sz_unexpected_dimensions_k;
-    sz_workspace_fill_device_(workspace, sz_regex_arena_sized_cuda_(engine, slots_count).total,
-                              sz_regex_arena_sized_cuda_(engine, haystacks_count).total, 0);
+    if (positions < haystacks_bytes) return sz_unexpected_dimensions_k;
+    sz_size_t const fastest_bytes = sz_regex_arena_sized_cuda_(engine, positions).total;
+    if (fastest_bytes == STRINGZILLA_SIZE_MAX) return sz_unexpected_dimensions_k;
+    sz_workspace_fill_device_(workspace, fastest_bytes, sz_regex_arena_sized_cuda_(engine, haystacks_count).total, 0);
     return sz_success_k;
 }
 
 /** Refuses, before any launch, a null @p overflow, or a @p workspace null, misaligned or too short
- *  for a slot per haystack, and either of them where the device cannot reach it. */
+ *  for one position per haystack, and either of them where the device cannot reach it. */
 STRINGZILLA_INLINE sz_status_t sz_regex_workspace_check_cuda_(sz_regex_engine_t const *engine,
                                                               sz_strings_view_t const *haystacks, sz_size_t *overflow,
                                                               void *workspace, sz_size_t workspace_bytes) {
@@ -1080,7 +1074,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_workspace_check_cuda_(sz_regex_engine_t 
     sz_regex_arena_cuda_t arena;
     if (!overflow || !workspace) return sz_unexpected_dimensions_k;
     arena = sz_regex_arena_fit_cuda_(engine, workspace_bytes);
-    if (arena.chunks * arena.segments * sz_regex_chunk_slots_simt_k < haystacks->count)
+    if (!arena.chunks || arena.positions_per_segment * arena.segments < haystacks->count)
         return sz_unexpected_dimensions_k;
     if (!sz_memory_accessible_cuda_(overflow, sizeof(sz_size_t)) ||
         !sz_memory_accessible_cuda_(workspace, workspace_bytes))
