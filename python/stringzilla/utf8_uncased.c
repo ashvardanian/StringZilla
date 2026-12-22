@@ -213,13 +213,37 @@ PyObject *String_like_utf8_uncased_search(PyObject *self, PyObject *const *args,
     // Empty haystack (after slicing) can't contain non-empty needle
     if (haystack.length == 0) { return PyLong_FromSsize_t(-1); }
 
+    int const allow_threads = sz_py_buffer_is_immutable_(haystack_obj) && sz_py_buffer_is_immutable_(needle_obj);
+
     // Validate UTF-8 input only if requested
     if (validate) {
-        if (sz_utf8_find_malformed(haystack.start, haystack.length) != STRINGZILLA_NULL_CHAR) {
+        sz_cptr_t malformed_haystack = STRINGZILLA_NULL_CHAR;
+        sz_cptr_t malformed_needle = STRINGZILLA_NULL_CHAR;
+        if (allow_threads && haystack.length >= sz_py_gil_release_threshold_k) {
+            Py_BEGIN_ALLOW_THREADS;
+            status = sz_utf8_find_malformed_best(haystack.start, haystack.length, &malformed_haystack, capabilities,
+                                                 NULL);
+            if (status == sz_success_k && malformed_haystack == STRINGZILLA_NULL_CHAR)
+                status = sz_utf8_find_malformed_best(needle.start, needle.length, &malformed_needle, capabilities,
+                                                     NULL);
+            Py_END_ALLOW_THREADS;
+        }
+        else {
+            status = sz_utf8_find_malformed_best(haystack.start, haystack.length, &malformed_haystack, capabilities,
+                                                 NULL);
+            if (status == sz_success_k && malformed_haystack == STRINGZILLA_NULL_CHAR)
+                status = sz_utf8_find_malformed_best(needle.start, needle.length, &malformed_needle, capabilities,
+                                                     NULL);
+        }
+        if (status != sz_success_k) {
+            sz_py_raise_status(status, "utf8_uncased_search()");
+            return NULL;
+        }
+        if (malformed_haystack != STRINGZILLA_NULL_CHAR) {
             PyErr_SetString(PyExc_ValueError, "Haystack is not valid UTF-8");
             return NULL;
         }
-        if (sz_utf8_find_malformed(needle.start, needle.length) != STRINGZILLA_NULL_CHAR) {
+        if (malformed_needle != STRINGZILLA_NULL_CHAR) {
             PyErr_SetString(PyExc_ValueError, "Needle is not valid UTF-8");
             return NULL;
         }
@@ -228,10 +252,20 @@ PyObject *String_like_utf8_uncased_search(PyObject *self, PyObject *const *args,
     sz_size_t match_length = 0;
     sz_utf8_uncased_needle_t prepared;
     sz_cptr_t result = NULL;
-    status = sz_utf8_uncased_needle_init_best(needle.start, needle.length, &prepared, capabilities, NULL);
-    if (status == sz_success_k)
-        status = sz_utf8_uncased_search_best(haystack.start, haystack.length, &prepared, &result, &match_length,
-                                             capabilities, NULL);
+    if (allow_threads && haystack.length >= sz_py_gil_release_threshold_k) {
+        Py_BEGIN_ALLOW_THREADS;
+        status = sz_utf8_uncased_needle_init_best(needle.start, needle.length, &prepared, capabilities, NULL);
+        if (status == sz_success_k)
+            status = sz_utf8_uncased_search_best(haystack.start, haystack.length, &prepared, &result, &match_length,
+                                                 capabilities, NULL);
+        Py_END_ALLOW_THREADS;
+    }
+    else {
+        status = sz_utf8_uncased_needle_init_best(needle.start, needle.length, &prepared, capabilities, NULL);
+        if (status == sz_success_k)
+            status = sz_utf8_uncased_search_best(haystack.start, haystack.length, &prepared, &result, &match_length,
+                                                 capabilities, NULL);
+    }
     if (status != sz_success_k) {
         sz_py_raise_status(status, "utf8_uncased_search()");
         return NULL;
@@ -245,8 +279,16 @@ PyObject *String_like_utf8_uncased_search(PyObject *self, PyObject *const *args,
     if (is_unicode) {
         // For str: return codepoint offset
         sz_size_t result_codepoint_offset = 0;
-        status = sz_utf8_count_best(haystack_full.start, result_byte_offset, &result_codepoint_offset, capabilities,
-                                    NULL);
+        if (allow_threads && result_byte_offset >= sz_py_gil_release_threshold_k) {
+            Py_BEGIN_ALLOW_THREADS;
+            status = sz_utf8_count_best(haystack_full.start, result_byte_offset, &result_codepoint_offset, capabilities,
+                                        NULL);
+            Py_END_ALLOW_THREADS;
+        }
+        else {
+            status = sz_utf8_count_best(haystack_full.start, result_byte_offset, &result_codepoint_offset, capabilities,
+                                        NULL);
+        }
         if (status != sz_success_k) {
             sz_py_raise_status(status, "utf8_uncased_search()");
             return NULL;
@@ -327,21 +369,51 @@ PyObject *String_like_utf8_uncased_order(PyObject *self, PyObject *const *args, 
         return NULL;
     }
 
+    int const allow_threads = (a.length >= sz_py_gil_release_threshold_k ||
+                               b.length >= sz_py_gil_release_threshold_k) &&
+                              sz_py_buffer_is_immutable_(a_obj) && sz_py_buffer_is_immutable_(b_obj);
+
     // Validate UTF-8 input only if requested
     if (validate) {
-        if (sz_utf8_find_malformed(a.start, a.length) != STRINGZILLA_NULL_CHAR) {
+        sz_cptr_t malformed_first = STRINGZILLA_NULL_CHAR;
+        sz_cptr_t malformed_second = STRINGZILLA_NULL_CHAR;
+        sz_status_t validation_status = sz_success_k;
+        if (allow_threads) {
+            Py_BEGIN_ALLOW_THREADS;
+            validation_status = sz_utf8_find_malformed_best(a.start, a.length, &malformed_first, capabilities, NULL);
+            if (validation_status == sz_success_k && malformed_first == STRINGZILLA_NULL_CHAR)
+                validation_status = sz_utf8_find_malformed_best(b.start, b.length, &malformed_second, capabilities,
+                                                                NULL);
+            Py_END_ALLOW_THREADS;
+        }
+        else {
+            validation_status = sz_utf8_find_malformed_best(a.start, a.length, &malformed_first, capabilities, NULL);
+            if (validation_status == sz_success_k && malformed_first == STRINGZILLA_NULL_CHAR)
+                validation_status = sz_utf8_find_malformed_best(b.start, b.length, &malformed_second, capabilities,
+                                                                NULL);
+        }
+        if (validation_status != sz_success_k) {
+            sz_py_raise_status(validation_status, "utf8_uncased_order()");
+            return NULL;
+        }
+        if (malformed_first != STRINGZILLA_NULL_CHAR) {
             PyErr_SetString(PyExc_ValueError, "First argument is not valid UTF-8");
             return NULL;
         }
-        if (sz_utf8_find_malformed(b.start, b.length) != STRINGZILLA_NULL_CHAR) {
+        if (malformed_second != STRINGZILLA_NULL_CHAR) {
             PyErr_SetString(PyExc_ValueError, "Second argument is not valid UTF-8");
             return NULL;
         }
     }
 
     sz_ordering_t order = sz_equal_k;
-    sz_status_t const status = sz_utf8_uncased_order_best(a.start, a.length, b.start, b.length, &order, capabilities,
-                                                          NULL);
+    sz_status_t status = sz_success_k;
+    if (allow_threads) {
+        Py_BEGIN_ALLOW_THREADS;
+        status = sz_utf8_uncased_order_best(a.start, a.length, b.start, b.length, &order, capabilities, NULL);
+        Py_END_ALLOW_THREADS;
+    }
+    else { status = sz_utf8_uncased_order_best(a.start, a.length, b.start, b.length, &order, capabilities, NULL); }
     if (status != sz_success_k) {
         sz_py_raise_status(status, "utf8_uncased_order()");
         return NULL;

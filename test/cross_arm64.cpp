@@ -124,7 +124,7 @@ void test_cross_arm64() {
     });
 
     constexpr utf8_runes_backend_t utf8_runes_neon {"neon", sz_utf8_count_neon, sz_utf8_seek_neon, sz_utf8_decode_neon,
-                                                    sz_utf8_count_strings_neon};
+                                                    sz_utf8_count_strings_neon, sz_utf8_find_malformed_neon};
     run_test_case("check_utf8_runes_unit_(utf8_runes_neon)", neon, [&] { check_utf8_runes_unit_(utf8_runes_neon); });
     run_test_case("check_utf8_runes_safety_(utf8_runes_neon)", neon,
                   [&](split_mix_generator_t &generator) { check_utf8_runes_safety_(generator, utf8_runes_neon); });
