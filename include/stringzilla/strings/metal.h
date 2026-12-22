@@ -241,7 +241,7 @@ STRINGZILLA_INLINE sz_status_t sz_strings_measure_metal_(char const *measure,
     if (count) {
         *scratch = ((void *(*)(void *, SEL, sz_size_t, sz_size_t))objc_msgSend)(
             call.record->state->device, sel_registerName("newBufferWithLength:options:"),
-            (count + 1 + 2 * tiles) * sizeof(sz_u64_t), (sz_size_t)0);
+            (count + 1 + 2 * tiles) * sizeof(sz_u64_t), (sz_size_t)sz_metal_storage_shared_k);
         if (!*scratch) return sz_metal_commit_(&call, sz_bad_alloc_k);
         sz_u64_t *const words = (sz_u64_t *)sz_metal_get_(*scratch, "contents");
         memset(words + count + 1 + tiles, 0xFF, tiles * sizeof(sz_u64_t));
@@ -461,7 +461,7 @@ STRINGZILLA_API sz_status_t sz_strings_to_rows_metal(sz_strings_view_t const *st
     if (count) {
         scratch = ((void *(*)(void *, SEL, sz_size_t, sz_size_t))objc_msgSend)(
             call.record->state->device, sel_registerName("newBufferWithLength:options:"),
-            (sz_size_t)arguments.tiles * sizeof(sz_u64_t), (sz_size_t)32);
+            (sz_size_t)arguments.tiles * sizeof(sz_u64_t), (sz_size_t)sz_metal_storage_private_k);
         if (!scratch) return sz_metal_commit_(&call, sz_bad_alloc_k);
         buffers[sz_strings_scratch_buffer_metal_k].buffer = scratch;
         status = sz_strings_encode_metal_(&call, "sz_strings_to_rows_metal_kernel_", buffers,

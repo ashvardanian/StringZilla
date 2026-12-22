@@ -80,7 +80,8 @@ STRINGZILLA_API sz_status_t sz_utf8_uncased_fold_metal(sz_cptr_t source, sz_size
     }
     sz_size_t const scratch_bytes = args.groups * (sizeof(sz_u64_t) + 256 * sizeof(sz_u32_t));
     void *const scratch = ((void *(*)(void *, SEL, sz_size_t, sz_size_t))objc_msgSend)(
-        call.record->state->device, sel_registerName("newBufferWithLength:options:"), scratch_bytes, (sz_size_t)32);
+        call.record->state->device, sel_registerName("newBufferWithLength:options:"), scratch_bytes,
+        (sz_size_t)sz_metal_storage_private_k);
     if (!scratch) return sz_metal_commit_(&call, sz_bad_alloc_k);
     sz_metal_bound_t parallel_buffers[4] = {buffers[0], buffers[1], buffers[2], {scratch, 0}};
     sz_metal_size_t const groups = {(sz_size_t)args.groups, 1, 1};

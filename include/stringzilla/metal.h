@@ -237,6 +237,27 @@ STRINGZILLA_INLINE sz_device_metal_t_ *sz_device_find_metal_(void *device) {
 /** The fewest cores of any Apple GPU that runs Metal 3, the A13's. */
 enum { sz_cores_min_metal_k = 4 };
 
+/** The Metal enum values these headers pass and compare, as Metal's @c MTLResource.h,
+ *  @c MTLCommandBuffer.h and @c MTLDevice.h declare them; a C header cannot include those. */
+enum {
+
+    /** @c MTLResourceStorageModeShift: the bit where @c MTLResourceOptions keeps a storage mode. */
+    sz_metal_storage_shift_k = 4,
+
+    /** @c MTLResourceStorageModeShared: pages both the host and the device address. */
+    sz_metal_storage_shared_k = 0 << sz_metal_storage_shift_k,
+
+    /** @c MTLResourceStorageModePrivate, @c MTLStorageModePrivate shifted: memory only the device
+     *  addresses. */
+    sz_metal_storage_private_k = 2 << sz_metal_storage_shift_k,
+
+    /** @c MTLCommandBufferStatusCompleted, after which a status only moves on to an error. */
+    sz_metal_commands_completed_k = 4,
+
+    /** @c MTLGPUFamilyApple7, the first GPU family whose SIMD-group functions the kernels call. */
+    sz_metal_family_apple7_k = 1007,
+};
+
 /** The GPU cores of @p device from the IORegistry, else @ref sz_cores_min_metal_k, as off macOS. */
 STRINGZILLA_INLINE sz_size_t sz_cores_metal_(void *device) {
 #if TARGET_OS_OSX
@@ -379,10 +400,9 @@ STRINGZILLA_INLINE void *sz_allocate_unified_metal_(sz_size_t bytes, void *handl
                                              : (created ? sz_device_state_metal_(created) : STRINGZILLA_NULL);
     // A buffer holds at least one byte, so an empty request still gets a block to free.
     bytes = bytes ? bytes : 1;
-    sz_size_t const shared_storage = 0; // `MTLResourceStorageModeShared`
     void *const buffer = state ? ((void *(*)(void *, SEL, sz_size_t, sz_size_t))objc_msgSend)(
                                      state->device, sel_registerName("newBufferWithLength:options:"), bytes,
-                                     shared_storage)
+                                     (sz_size_t)sz_metal_storage_shared_k)
                                : STRINGZILLA_NULL;
     // The buffer keeps its device alive, and with it the state, so the created reference goes.
     if (created) sz_metal_do_(created, "release");
@@ -463,7 +483,7 @@ STRINGZILLA_INLINE sz_status_t sz_stream_synchronize_metal_(sz_stream_t stream) 
     os_unfair_lock_unlock(&record->commands_lock);
 
     if (marker) sz_metal_do_(marker, "waitUntilCompleted");
-    if (!marker || sz_metal_count_(marker, "status") != 4) {
+    if (!marker || sz_metal_count_(marker, "status") != sz_metal_commands_completed_k) {
         // Without a completed marker only the tracked buffers can still be waited for.
         status = sz_device_code_mismatch_k;
         for (sz_size_t index = 0; index != count; ++index) {
@@ -478,7 +498,8 @@ STRINGZILLA_INLINE sz_status_t sz_stream_synchronize_metal_(sz_stream_t stream) 
     // Keep the statuses until every join that took a snapshot has read them.
     os_unfair_lock_lock(&record->commands_lock);
     for (sz_size_t index = 0; index != count; ++index)
-        if (sz_metal_count_(record->commands[index], "status") != 4) status = sz_device_code_mismatch_k;
+        if (sz_metal_count_(record->commands[index], "status") != sz_metal_commands_completed_k)
+            status = sz_device_code_mismatch_k;
     record->commands_drained = sz_max_of_two(record->commands_drained, count);
     --record->commands_waiters;
     if (!record->commands_waiters) record->commands_status = sz_success_k;
@@ -712,8 +733,8 @@ STRINGZILLA_INLINE sz_status_t sz_metal_commit_(sz_metal_call_t *call, sz_status
         sz_size_t finished = 0;
         for (; finished != reclaimable; ++finished) {
             sz_size_t const state = sz_metal_count_(record->commands[finished], "status");
-            if (state < 4) break; // MTLCommandBufferStatusCompleted, then Error
-            if (state != 4) record->commands_status = sz_device_code_mismatch_k;
+            if (state < sz_metal_commands_completed_k) break;
+            if (state != sz_metal_commands_completed_k) record->commands_status = sz_device_code_mismatch_k;
             sz_metal_do_(record->commands[finished], "release");
         }
         record->commands_count -= finished;
@@ -773,8 +794,8 @@ STRINGZILLA_INLINE sz_status_t sz_capabilities_detected_metal_(sz_size_t ordinal
     void *const metal_device = sz_metal_device_(ordinal);
     if (!metal_device) return sz_device_code_mismatch_k;
     SEL const supports = sel_registerName("supportsFamily:");
-    sz_size_t const apple7 = 1007; // `MTLGPUFamilyApple7`
-    if (((signed char (*)(void *, SEL, sz_size_t))objc_msgSend)(metal_device, supports, apple7))
+    if (((signed char (*)(void *, SEL, sz_size_t))objc_msgSend)(metal_device, supports,
+                                                                (sz_size_t)sz_metal_family_apple7_k))
         *capabilities = sz_cap_metal_k;
     sz_metal_do_(metal_device, "release");
     return sz_success_k;

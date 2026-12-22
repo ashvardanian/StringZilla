@@ -21,9 +21,8 @@ void test_cross_metal(std::size_t ordinal) {
         sz_capability_t reported = 0;
         expect_true(sz_count_devices_metal(&devices) == sz_success_k && devices != 0);
         void *const device = sz_metal_device_(ordinal);
-        sz_size_t const apple7 = 1007; // `MTLGPUFamilyApple7`
         bool const runs_apple7 = ((signed char (*)(void *, SEL, sz_size_t))objc_msgSend)(
-            device, sel_registerName("supportsFamily:"), apple7);
+            device, sel_registerName("supportsFamily:"), (sz_size_t)sz_metal_family_apple7_k);
         sz_metal_do_(device, "release");
         sz_capability_t const tiers = runs_apple7 ? sz_cap_metal_k : 0;
         expect_true(sz_capabilities_detected_metal(ordinal, &reported) == sz_success_k && reported == tiers);
@@ -77,8 +76,7 @@ void test_cross_metal(std::size_t ordinal) {
         void *const commands = sz_metal_get_(queue, "commandBuffer");
         sz_metal_do_(commands, "commit");
         sz_metal_do_(commands, "waitUntilCompleted");
-        sz_size_t const completed = 4; // `MTLCommandBufferStatusCompleted`
-        expect_equal(sz_metal_count_(commands, "status"), completed);
+        expect_equal(sz_metal_count_(commands, "status"), (sz_size_t)sz_metal_commands_completed_k);
         objc_autoreleasePoolPop(pool);
         sz_metal_do_(queue, "release");
     });

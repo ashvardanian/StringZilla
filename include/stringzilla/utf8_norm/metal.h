@@ -78,7 +78,7 @@ STRINGZILLA_API sz_status_t sz_utf8_norm_metal(sz_cptr_t source, sz_size_t sourc
     sz_size_t const blocks_bytes = groups * sizeof(sz_u64_t);
     void *const scratch = ((void *(*)(void *, SEL, sz_size_t, sz_size_t))objc_msgSend)(
         call.record->state->device, sel_registerName("newBufferWithLength:options:"), spans_bytes + blocks_bytes,
-        (sz_size_t)32);
+        (sz_size_t)sz_metal_storage_private_k);
     if (!scratch) return sz_metal_commit_(&call, sz_bad_alloc_k);
     buffers[3] = (sz_metal_bound_t) {scratch, 0};
     buffers[4] = (sz_metal_bound_t) {scratch, spans_bytes};
