@@ -26,6 +26,7 @@
 #include <array>       // `std::array`
 #include <limits>      // `std::numeric_limits`
 #include <map>         // `std::map`, the block sizes a sized heap remembers
+#include <numeric>     // `std::accumulate`
 #include <memory>      // `std::unique_ptr`, texts in blocks of exactly their bytes
 #include <random>      // `std::uniform_int_distribution`
 #include <set>         // `std::set`, the window-overlap oracle and intersection pairs
@@ -200,24 +201,27 @@ inline std::vector<std::string> normalized_alone_(std::vector<std::string> const
     return normalized;
 }
 
-/** What a call that writes a tape left behind: its status, the first malformed string of a failed
- *  unescape, and the strings the tape holds, which a failed call left as they were. */
+/** What a call that writes a tape left behind: its status, the first malformed string an unescape
+ *  names, the payload its last offset says an output too large for the tape needs, zero when it
+ *  fit, and the strings the tape holds, which a refused call left as they were. */
 struct strings_outcome_t {
     sz_status_t status = sz_success_k;
     sz_size_t malformed_index = 0;
     std::vector<std::string> strings;
+    sz_size_t overflow = 0;
 
-    /** Failures match by status and index alone, as each leaves whatever tape it started from. */
+    /** Refusals match by status alone, as each leaves whatever tape it started from. */
     bool operator==(strings_outcome_t const &other) const {
-        return status == other.status && malformed_index == other.malformed_index &&
-               (status != sz_success_k || strings == other.strings);
+        bool const written = status == sz_success_k || status == sz_invalid_utf8_k;
+        return status == other.status && malformed_index == other.malformed_index && overflow == other.overflow &&
+               (!written || strings == other.strings);
     }
 };
 
 /** Spells @p outcome out in the report of a failed check. */
 inline std::string format_as(strings_outcome_t const &outcome) {
-    return fmt::format("{{status {}, malformed index {}, strings {}}}", fmt::underlying(outcome.status),
-                       outcome.malformed_index, outcome.strings);
+    return fmt::format("{{status {}, malformed index {}, overflow {}, strings {}}}", fmt::underlying(outcome.status),
+                       outcome.malformed_index, outcome.overflow, outcome.strings);
 }
 
 /**
@@ -286,7 +290,9 @@ inline std::vector<std::string> strings_in_(sz_strings_span_t const &tape) {
     std::vector<std::string> strings;
     for (sz_size_t index = 0; index != tape.count; ++index) {
         sz_u64_t const start = span_offset_(tape, index), end = span_offset_(tape, index + 1);
-        strings.emplace_back(data + start, (std::size_t)(end - start));
+        // A string ending past the payload of a tape that did not fit holds no bytes.
+        if (end > tape.payload_bytes) strings.emplace_back();
+        else strings.emplace_back(data + start, (std::size_t)(end - start));
     }
     return strings;
 }
@@ -385,51 +391,130 @@ class strings_layouts_t {
     }
 };
 
-/** Calls @p verb of @p backend into @p tape and reads back what it left, checking that a tape it
- *  wrote holds every selected string at 32-bit offsets from zero, and that a call that failed left
- *  the tape exactly as it was. A @p device kernel runs on its stream, joined before the read. */
+/** A caller's tape of 32-bit offsets, or 64-bit ones in @p layout, for @p count strings over
+ *  @p payload_bytes, every byte and offset filled so that one a verb leaves unwritten shows. */
+struct caller_tape_t {
+    std::vector<char> payload;
+    std::vector<sz_u32_t> offsets;
+    std::vector<sz_u64_t> wide_offsets;
+
+    caller_tape_t(sz_size_t count, sz_size_t payload_bytes, sz_strings_layout_t layout = sz_strings_u32_tape_k)
+        : payload(payload_bytes, '#') {
+        if (layout == sz_strings_u32_tape_k) offsets.assign(count + 1, 0xFFFFFFFFu);
+        else wide_offsets.assign(count + 1, ~sz_u64_t {0});
+    }
+
+    sz_strings_span_t span() noexcept {
+        sz_strings_span_t tape {};
+        tape.payload_bytes = payload.size();
+        if (wide_offsets.empty())
+            tape.layout = sz_strings_u32_tape_k, tape.count = offsets.size() - 1,
+            tape.data.u32_tape.data = payload.data(), tape.data.u32_tape.offsets = offsets.data();
+        else
+            tape.layout = sz_strings_u64_tape_k, tape.count = wide_offsets.size() - 1,
+            tape.data.u64_tape.data = payload.data(), tape.data.u64_tape.offsets = wide_offsets.data();
+        return tape;
+    }
+};
+
+/** The payload bytes @p verb writes at most for @p count strings spanning @p bytes together. */
+inline sz_size_t strings_bound_(strings_verb_t verb, sz_size_t count, sz_size_t bytes) {
+    sz_workspace_t workspace {};
+    sz_size_t capacity = bytes;
+    if (verb.kernel == sz_kernel_strings_escape_k)
+        expect_equal(sz_strings_escape_workspace_serial(count, bytes, verb.kind, &capacity, &workspace, nullptr),
+                     sz_success_k);
+    if (verb.kernel == sz_kernel_strings_normalize_k)
+        expect_equal(sz_strings_normalize_workspace_serial(count, bytes, verb.form, &capacity, &workspace, nullptr),
+                     sz_success_k);
+    return capacity;
+}
+
+/** The lengths of <tt>strings[order[i]]</tt>, or of the first @p count strings without @p order. */
+inline std::vector<sz_size_t> strings_lengths_(sz_strings_view_t const &strings, sz_size_t const *order,
+                                               sz_size_t count) {
+    std::vector<sz_size_t> indices(count);
+    std::vector<sz_string_view_t> views(count);
+    for (sz_size_t position = 0; position != count; ++position) indices[position] = order ? order[position] : position;
+    if (count) sz_strings_get_(&strings, indices.data(), count, views.data());
+    std::vector<sz_size_t> lengths(count);
+    for (sz_size_t position = 0; position != count; ++position) lengths[position] = views[position].length;
+    return lengths;
+}
+
+/** Calls @p verb of @p backend into the caller's @p tape, the malformed word landing in
+ *  @c reports[1], and reads back what it left: offsets from zero that never fall, unless a lookup
+ *  mapped the tape in place, or for a refused call the tape as it was. A @p device kernel runs on
+ *  its stream, joined before the read. */
 inline strings_outcome_t strings_outcome_(strings_backend_t const &backend, strings_verb_t verb,
                                           sz_strings_view_t const &strings, sz_size_t const *order, sz_size_t count,
-                                          sz_allocator_t *allocator, sz_strings_span_t &tape,
-                                          device_backend_t const *device = nullptr) {
+                                          sz_strings_span_t const &tape, sz_size_t *reports, void *workspace = nullptr,
+                                          sz_size_t workspace_bytes = 0, device_backend_t const *device = nullptr) {
     static std::array<char, 256> const rotation = [] {
         std::array<char, 256> table {};
         for (std::size_t index = 0; index != table.size(); ++index) table[index] = static_cast<char>(index + 1);
         return table;
     }();
     sz_stream_t const stream = device ? device->stream : nullptr;
-    sz_strings_span_t const prior = tape;
-    std::vector<std::string> const prior_strings = strings_in_(tape);
+    sz_cptr_t const payload = tape.layout == sz_strings_u32_tape_k ? tape.data.u32_tape.data : tape.data.u64_tape.data;
+    std::vector<char> const prior_payload(payload, payload + (payload ? tape.payload_bytes : 0));
+    std::vector<sz_u64_t> prior_offsets;
+    bool const has_offsets = tape.layout == sz_strings_u32_tape_k ? tape.data.u32_tape.offsets != nullptr
+                                                                  : tape.data.u64_tape.offsets != nullptr;
+    for (sz_size_t index = 0; has_offsets && index <= tape.count; ++index)
+        prior_offsets.push_back(span_offset_(tape, index));
+    reports[0] = reports[1] = STRINGZILLA_SIZE_MAX;
     strings_outcome_t outcome;
     switch (verb.kernel) {
     case sz_kernel_strings_to_tape_k:
-        outcome.status = backend.to_tape(&strings, order, count, allocator, &tape, stream);
+        outcome.status = backend.to_tape(&strings, order, count, &tape, workspace, workspace_bytes, stream);
         break;
     case sz_kernel_strings_escape_k:
-        outcome.status = backend.escape(&strings, order, count, verb.kind, allocator, &tape, stream);
+        outcome.status = backend.escape(&strings, order, count, verb.kind, &tape, workspace, workspace_bytes, stream);
         break;
     case sz_kernel_strings_unescape_k:
-        outcome.status = backend.unescape(&strings, order, count, verb.kind, allocator, &tape, &outcome.malformed_index,
-                                          stream);
+        outcome.status = backend.unescape(&strings, order, count, verb.kind, &tape, reports + 1, workspace,
+                                          workspace_bytes, stream);
         break;
     case sz_kernel_strings_normalize_k:
-        outcome.status = backend.normalize(&strings, order, count, verb.form, allocator, &tape, stream);
+        outcome.status = backend.normalize(&strings, order, count, verb.form, &tape, workspace, workspace_bytes,
+                                           stream);
         break;
-    default: outcome.status = backend.lookup(&strings, order, count, rotation.data(), allocator, &tape, stream);
+    default:
+        outcome.status = backend.lookup(&strings, order, count, rotation.data(), &tape, workspace, workspace_bytes,
+                                        stream);
     }
     if (device) expect_equal(sz_stream_synchronize_best(device->capabilities, stream), sz_success_k);
-    if (outcome.status != sz_invalid_utf8_k) outcome.malformed_index = 0;
-    if (outcome.status == sz_success_k) {
-        expect_equal(tape.count, count);
-        expect_true(tape.layout == sz_strings_u32_tape_k && tape.data.u32_tape.offsets != nullptr);
-        expect_equal(tape.data.u32_tape.offsets[0], 0);
-        expect_true(tape.payload_bytes == span_offset_(tape, count));
+    if (outcome.status != sz_success_k && outcome.status != sz_invalid_utf8_k) {
+        expect_true(std::equal(prior_payload.begin(), prior_payload.end(), payload));
+        for (sz_size_t index = 0; index != prior_offsets.size(); ++index)
+            expect_equal(span_offset_(tape, index), prior_offsets[index]);
+        return outcome;
     }
-    else expect_true(std::memcmp(&tape, &prior, sizeof(tape)) == 0 && strings_in_(tape) == prior_strings);
-    for (sz_size_t index = 0; index < tape.count; ++index)
+    bool const in_place = verb.kernel == sz_kernel_strings_lookup_k && !order && strings.layout == tape.layout &&
+                          (tape.layout == sz_strings_u32_tape_k
+                               ? strings.data.u32_tape.offsets == tape.data.u32_tape.offsets
+                               : strings.data.u64_tape.offsets == tape.data.u64_tape.offsets);
+    expect_true(in_place || span_offset_(tape, 0) == 0);
+    for (sz_size_t index = 0; index < count; ++index)
         expect_true(span_offset_(tape, index) <= span_offset_(tape, index + 1));
-    outcome.strings = strings_in_(tape);
+    sz_strings_span_t written = tape;
+    written.count = count;
+    outcome.strings = strings_in_(written);
+    outcome.overflow = span_offset_(tape, count) > tape.payload_bytes ? span_offset_(tape, count) : 0;
+    if (verb.kernel == sz_kernel_strings_unescape_k) outcome.malformed_index = reports[1];
     return outcome;
+}
+
+/** Calls @p verb of @p backend on the host into a tape of the payload its kind may need at most,
+ *  with scratch for normalizing the longest string. */
+inline strings_outcome_t strings_bounded_(strings_backend_t const &backend, strings_verb_t verb,
+                                          sz_strings_view_t const &strings, sz_size_t const *order, sz_size_t count) {
+    std::vector<sz_size_t> const lengths = strings_lengths_(strings, order, count);
+    sz_size_t const bytes = std::accumulate(lengths.begin(), lengths.end(), sz_size_t {0});
+    caller_tape_t tape(count, strings_bound_(verb, count, bytes));
+    sz_size_t reports[2];
+    return strings_outcome_(backend, verb, strings, order, count, tape.span(), reports);
 }
 
 /** A split as the checks run it: at the bytes of @c delimiters as @c kind, or at line breaks for
@@ -548,13 +633,13 @@ inline void check_split_spans_(strings_backend_t const &backend, split_verb_t co
 
     sz_strings_span_t fresh {};
     demand("a zeroed span", split_outcome_(backend, verb, text.data(), text.size(), &heap.allocator, fresh));
-    sz_strings_span_free(&fresh, &heap.allocator, nullptr);
+    sz_strings_span_free(&fresh, &heap.allocator, sz_cap_serial_k, nullptr);
 
     for (sz_strings_layout_t const width : {sz_strings_u32_tape_k, sz_strings_u64_tape_k}) {
         sz_strings_span_t tape = span_from_(reused, width, heap.allocator);
         demand(width == sz_strings_u32_tape_k ? "a reused 32-bit span" : "a reused 64-bit span",
                split_outcome_(backend, verb, text.data(), text.size(), &heap.allocator, tape));
-        sz_strings_span_free(&tape, &heap.allocator, nullptr);
+        sz_strings_span_free(&tape, &heap.allocator, sz_cap_serial_k, nullptr);
     }
 
     std::size_t payload_bytes = 0;
@@ -571,7 +656,7 @@ inline void check_split_spans_(strings_backend_t const &backend, split_verb_t co
     sz_strings_span_t own = span_from_({text}, sz_strings_u32_tape_k, heap.allocator);
     demand("the span holding it",
            split_outcome_(backend, verb, own.data.u32_tape.data, text.size(), &heap.allocator, own));
-    sz_strings_span_free(&own, &heap.allocator, nullptr);
+    sz_strings_span_free(&own, &heap.allocator, sz_cap_serial_k, nullptr);
     expect_true(heap.mismatches == 0 && heap.blocks.empty());
 }
 
@@ -620,7 +705,7 @@ inline void check_strings_split_unit_(strings_backend_t const &backend) {
         sz_strings_span_t tape {};
         strings_outcome_t const outcome = split_outcome_(backend, verb, text.data(), text.size(), &heap.allocator,
                                                          tape);
-        sz_strings_span_free(&tape, &heap.allocator, nullptr);
+        sz_strings_span_free(&tape, &heap.allocator, sz_cap_serial_k, nullptr);
         expect_equal(outcome.status, sz_success_k);
         return outcome.strings;
     };
@@ -668,7 +753,7 @@ inline void check_strings_split_unit_(strings_backend_t const &backend) {
     for (split_verb_t const &verb : split_verbs_()) {
         sz_strings_span_t tape {};
         expect_equal(split_outcome_(backend, verb, nullptr, 0, &heap.allocator, tape).strings, split_oracle_(verb, ""));
-        sz_strings_span_free(&tape, &heap.allocator, nullptr);
+        sz_strings_span_free(&tape, &heap.allocator, sz_cap_serial_k, nullptr);
     }
 
     // `str.join` is one column between empty frames; rows of several columns read any layouts, and
@@ -788,7 +873,7 @@ inline void check_strings_split_safety_(strings_backend_t const &backend) {
             sz_strings_span_t tape {};
             expect_equal(split_outcome_(backend, verb, exact.data(), exact.size(), &heap.allocator, tape).strings,
                          expected);
-            sz_strings_span_free(&tape, &heap.allocator, nullptr);
+            sz_strings_span_free(&tape, &heap.allocator, sz_cap_serial_k, nullptr);
 
             std::size_t payload_bytes = 0;
             for (std::string const &part : expected) payload_bytes += part.size();
@@ -821,7 +906,7 @@ inline void check_strings_split_safety_(strings_backend_t const &backend) {
                         fail_backend_(
                             backend.name,
                             fmt::format("{} misread a break at byte {}", split_verb_name_(verb), position).c_str());
-                    sz_strings_span_free(&tape, &heap.allocator, nullptr);
+                    sz_strings_span_free(&tape, &heap.allocator, sz_cap_serial_k, nullptr);
                 }
             }
 
@@ -846,7 +931,7 @@ inline void check_strings_split_safety_(strings_backend_t const &backend) {
                     rationed.growths_left = growths;
                     strings_outcome_t const outcome = split_outcome_(backend, verb, source, text.size(),
                                                                      &rationed.allocator, tape);
-                    sz_strings_span_free(&tape, &rationed.allocator, nullptr);
+                    sz_strings_span_free(&tape, &rationed.allocator, sz_cap_serial_k, nullptr);
                     if (rationed.mismatches != 0 || !rationed.blocks.empty())
                         fail_backend_(backend.name, "a refused split left a span its blocks do not match");
                     if (outcome.status == sz_bad_alloc_k) continue;
@@ -861,38 +946,30 @@ inline void check_strings_split_safety_(strings_backend_t const &backend) {
  *  layout and in place, rows, a lookup, and every normalization form. */
 inline void check_strings_unit_(strings_backend_t const &backend) {
     using strings_t = std::vector<std::string>;
-    auto const malformed_at = [](sz_size_t index) { return strings_outcome_t {sz_invalid_utf8_k, index, {}}; };
-    sized_heap_t heap;
+    auto const malformed_at = [](sz_size_t index, strings_t const &kept = {""}) {
+        return strings_outcome_t {sz_invalid_utf8_k, index, kept};
+    };
     auto const unescaped = [&](sz_escape_kind_t kind, strings_t const &strings) {
         strings_layouts_t const layouts(strings);
-        sz_strings_span_t tape {};
-        strings_outcome_t outcome = strings_outcome_(backend, {sz_kernel_strings_unescape_k, kind}, layouts.u32_tape(),
-                                                     nullptr, strings.size(), &heap.allocator, tape);
-        sz_strings_span_free(&tape, &heap.allocator, nullptr);
-        return outcome;
+        return strings_bounded_(backend, {sz_kernel_strings_unescape_k, kind}, layouts.u32_tape(), nullptr,
+                                strings.size());
     };
     auto const decoded = [&](sz_escape_kind_t kind, strings_t const &strings) {
         strings_outcome_t const outcome = unescaped(kind, strings);
-        expect_equal(outcome.status, sz_success_k);
+        expect_true(outcome.status == sz_success_k && outcome.malformed_index == strings.size());
         return outcome.strings;
     };
     auto const escaped = [&](sz_escape_kind_t kind, strings_t const &strings) {
         strings_layouts_t const layouts(strings);
-        sz_strings_span_t tape {};
-        strings_outcome_t const outcome = strings_outcome_(backend, {sz_kernel_strings_escape_k, kind},
-                                                           layouts.u32_tape(), nullptr, strings.size(), &heap.allocator,
-                                                           tape);
-        sz_strings_span_free(&tape, &heap.allocator, nullptr);
+        strings_outcome_t const outcome = strings_bounded_(backend, {sz_kernel_strings_escape_k, kind},
+                                                           layouts.u32_tape(), nullptr, strings.size());
         expect_equal(outcome.status, sz_success_k);
         return outcome.strings;
     };
     auto const normalized = [&](sz_normal_form_t form, strings_t const &strings) {
         strings_layouts_t const layouts(strings);
-        sz_strings_span_t tape {};
-        strings_outcome_t const outcome = strings_outcome_(backend, {sz_kernel_strings_normalize_k, {}, form},
-                                                           layouts.u32_tape(), nullptr, strings.size(), &heap.allocator,
-                                                           tape);
-        sz_strings_span_free(&tape, &heap.allocator, nullptr);
+        strings_outcome_t const outcome = strings_bounded_(backend, {sz_kernel_strings_normalize_k, {}, form},
+                                                           layouts.u32_tape(), nullptr, strings.size());
         expect_equal(outcome.status, sz_success_k);
         return outcome.strings;
     };
@@ -965,99 +1042,110 @@ inline void check_strings_unit_(strings_backend_t const &backend) {
     for (char const *text : {R"(")", R"("open)", R"("a"b")"})
         expect_equal(unescaped(sz_escape_csv_k, {text}), malformed_at(0));
 
-    // Unescaping writes nothing once any string is malformed, and names the first one by its place
-    // in the output, which an order can move away from its place in the input.
-    expect_equal(unescaped(sz_escape_json_k, {R"(ok\n)", "\\u00e9", R"(bad\q)", "never"}), malformed_at(2));
-    expect_equal(unescaped(sz_escape_hex_k, {"00", "0", "zz"}), malformed_at(1));
+    // Unescaping keeps the strings before the first malformed one, empties it and every later
+    // one, and names it by its place in the output, which an order can move from its input place.
+    expect_equal(unescaped(sz_escape_json_k, {R"(ok\n)", "\\u00e9", R"(bad\q)", "never"}),
+                 malformed_at(2, {"ok\n", "\xC3\xA9", "", ""}));
+    expect_equal(unescaped(sz_escape_hex_k, {"00", "0", "zz"}), malformed_at(1, {std::string(1, '\0'), "", ""}));
     {
         strings_layouts_t const layouts({R"(\q)", "ok"});
         sz_size_t const order[] = {1, 1, 0, 1};
-        sz_strings_span_t tape {};
-        expect_equal(strings_outcome_(backend, {sz_kernel_strings_unescape_k, sz_escape_json_k}, layouts.u32_tape(),
-                                      order, 4, &heap.allocator, tape),
-                     malformed_at(2));
-        expect_true(tape.count == 0 && tape.data.u32_tape.offsets == nullptr);
-        sz_strings_span_free(&tape, &heap.allocator, nullptr);
+        expect_equal(
+            strings_bounded_(backend, {sz_kernel_strings_unescape_k, sz_escape_json_k}, layouts.u32_tape(), order, 4),
+            malformed_at(2, {"ok", "ok", "", ""}));
+    }
+    // A malformed string writes none of the bytes it decodes before its bad sequence, as a device.
+    {
+        struct late_malformed_t {
+            sz_escape_kind_t kind;
+            char const *text;
+        } const late_malformed[] = {
+            {sz_escape_json_k, R"(a\nb\q)"},    {sz_escape_hex_k, "41zz"},        {sz_escape_url_k, "a%41%2"},
+            {sz_escape_console_k, R"(a\nb\q)"}, {sz_escape_csv_k, R"("a""b"c")"},
+        };
+        for (late_malformed_t const &late : late_malformed) {
+            strings_layouts_t const layouts({"", late.text});
+            caller_tape_t tape(2, 64);
+            sz_size_t reports[2];
+            expect_equal(strings_outcome_(backend, {sz_kernel_strings_unescape_k, late.kind}, layouts.u32_tape(),
+                                          nullptr, 2, tape.span(), reports),
+                         malformed_at(1, {"", ""}));
+            expect_true(std::all_of(tape.payload.begin(), tape.payload.end(), [](char byte) { return byte == '#'; }));
+        }
+    }
+
+    // An all-empty tape may hold no payload block, which no tier offsets.
+    {
+        sz_u32_t const offsets[] = {0, 0};
+        sz_strings_view_t const empty = strings_view_t(nullptr, offsets, 1).raw;
+        caller_tape_t tape(1, 8);
+        sz_size_t reports[2];
+        expect_equal(strings_outcome_(backend, {sz_kernel_strings_escape_k, sz_escape_url_k}, empty, nullptr, 1,
+                                      tape.span(), reports),
+                     strings_outcome_t {sz_success_k, 0, {""}, 0});
+        expect_equal(strings_outcome_(backend, {sz_kernel_strings_unescape_k, sz_escape_url_k}, empty, nullptr, 1,
+                                      tape.span(), reports),
+                     strings_outcome_t {sz_success_k, 1, {""}, 0});
     }
 
     // Gathering reads every layout alike, and an order picks, repeats and skips strings.
+    strings_t const fruits {"apple", "", "cherry", "kiwi"};
+    strings_layouts_t const fruit_layouts(fruits);
     {
-        strings_t const fruits {"apple", "", "cherry", "kiwi"};
-        strings_layouts_t const layouts(fruits);
         sz_size_t const order[] = {3, 1, 3, 0};
-        sz_strings_span_t tape {};
-        for (named_strings_t const &layout : layouts.all()) {
-            expect_equal(
-                strings_outcome_(backend, {sz_kernel_strings_to_tape_k}, layout.view, nullptr, 4, &heap.allocator, tape)
-                    .strings,
-                fruits);
-            expect_equal(
-                strings_outcome_(backend, {sz_kernel_strings_to_tape_k}, layout.view, order, 4, &heap.allocator, tape)
-                    .strings,
-                strings_t({"kiwi", "", "kiwi", "apple"}));
-            expect_equal(
-                strings_outcome_(backend, {sz_kernel_strings_to_tape_k}, layout.view, nullptr, 2, &heap.allocator, tape)
-                    .strings,
-                strings_t({"apple", ""}));
+        for (named_strings_t const &layout : fruit_layouts.all()) {
+            strings_verb_t const verb {sz_kernel_strings_to_tape_k};
+            expect_equal(strings_bounded_(backend, verb, layout.view, nullptr, 4).strings, fruits);
+            expect_equal(strings_bounded_(backend, verb, layout.view, order, 4).strings,
+                         strings_t({"kiwi", "", "kiwi", "apple"}));
+            expect_equal(strings_bounded_(backend, verb, layout.view, nullptr, 2).strings, strings_t({"apple", ""}));
         }
-        sz_strings_span_free(&tape, &heap.allocator, nullptr);
     }
 
-    // Gathering a span into itself keeps its blocks, and a prefix of it shrinks them.
+    // A payload too short still gets every offset, the last naming the bytes all need, and the
+    // bytes of the strings ending within it; too few offsets, a missing malformed index, a tape the
+    // input shares, 32-bit offsets over a payload of `UINT32_MAX` bytes or more, and a misaligned
+    // workspace are refused before anything is written.
     {
-        strings_t const words {"keep", "these", "two"};
-        sz_strings_span_t tape = span_from_(words, sz_strings_u32_tape_k, heap.allocator);
-        sz_ptr_t const data = tape.data.u32_tape.data;
-        sz_u32_t *const offsets = tape.data.u32_tape.offsets;
-        sz_strings_view_t own;
-        sz_strings_from_span(&tape, &own);
+        sz_size_t reports[2];
+        caller_tape_t short_payload(4, 10), short_offsets(3, 15), exact(4, 15);
+        strings_verb_t const verb {sz_kernel_strings_to_tape_k};
+        sz_strings_view_t const view = fruit_layouts.u32_tape();
+        expect_equal(strings_outcome_(backend, verb, view, nullptr, 4, short_payload.span(), reports),
+                     strings_outcome_t {sz_success_k, 0, {"apple", "", "", ""}, 15});
+        expect_equal(strings_outcome_(backend, verb, view, nullptr, 4, exact.span(), reports),
+                     strings_outcome_t {sz_success_k, 0, fruits, 0});
+        expect_true(short_payload.offsets == exact.offsets);
+        expect_equal(strings_outcome_(backend, verb, view, nullptr, 4, short_offsets.span(), reports).status,
+                     sz_unexpected_dimensions_k);
+        sz_strings_span_t const tape = exact.span();
+        sz_size_t malformed_index = 0;
+        expect_equal(backend.unescape(&view, nullptr, 4, sz_escape_json_k, &tape, nullptr, nullptr, 0, nullptr),
+                     sz_unexpected_dimensions_k);
         expect_equal(
-            strings_outcome_(backend, {sz_kernel_strings_to_tape_k}, own, nullptr, 3, &heap.allocator, tape).strings,
-            words);
-        expect_true(tape.data.u32_tape.data == data && tape.data.u32_tape.offsets == offsets);
-        sz_strings_from_span(&tape, &own);
-        expect_equal(
-            strings_outcome_(backend, {sz_kernel_strings_to_tape_k}, own, nullptr, 2, &heap.allocator, tape).strings,
-            strings_t({"keep", "these"}));
-        sz_strings_span_free(&tape, &heap.allocator, nullptr);
-    }
-
-    // A span over a slice, its first offset above zero, compacts down to zero in place.
-    {
-        alignas(64) char buffer[256];
-        sz_allocator_t arena;
-        expect_equal(sz_allocator_init_arena(&arena, buffer, sizeof(buffer), 8), sz_success_k);
-        sz_ptr_t const data = static_cast<sz_ptr_t>(arena.allocate(12, arena.handle, nullptr));
-        sz_u32_t *const offsets = static_cast<sz_u32_t *>(arena.allocate(4 * sizeof(sz_u32_t), arena.handle, nullptr));
-        std::memcpy(data, "dropkeepsake", 12);
-        offsets[0] = 0, offsets[1] = 4, offsets[2] = 8, offsets[3] = 12;
-        sz_strings_span_t tape {};
-        tape.layout = sz_strings_u32_tape_k, tape.count = 2, tape.payload_bytes = 12;
-        tape.data.u32_tape.data = data, tape.data.u32_tape.offsets = offsets + 1;
+            backend.unescape(&view, nullptr, 4, sz_escape_json_k, &tape, &malformed_index, nullptr, 0, nullptr),
+            sz_success_k);
+        // A saturated last offset must exceed any 32-bit payload, so a payload of
+        // `UINT32_MAX` is refused.
+        sz_strings_span_t beyond = tape;
+        beyond.payload_bytes = static_cast<sz_size_t>(0xFFFFFFFFu);
+        expect_equal(backend.to_tape(&view, nullptr, 4, &beyond, nullptr, 0, nullptr), sz_overflow_risk_k);
+        alignas(sz_default_alignment_k) char scratch[2 * sz_default_alignment_k];
+        for (strings_verb_t const each : strings_verbs_())
+            expect_equal(
+                strings_outcome_(backend, each, view, nullptr, 4, tape, reports, scratch + 1, sz_default_alignment_k)
+                    .status,
+                sz_misaligned_k);
         sz_strings_view_t own;
         sz_strings_from_span(&tape, &own);
-        expect_equal(strings_outcome_(backend, {sz_kernel_strings_to_tape_k}, own, nullptr, 2, &arena, tape).strings,
-                     strings_t({"keep", "sake"}));
-    }
-
-    // A span escapes into itself, growing, and unescapes back, shrinking.
-    {
-        strings_t const plain {"a\"b", "", "c\nd"};
-        strings_t const json {R"(a\"b)", "", R"(c\nd)"};
-        sz_strings_span_t tape = span_from_(plain, sz_strings_u32_tape_k, heap.allocator);
-        sz_strings_view_t own;
-        sz_strings_from_span(&tape, &own);
-        expect_equal(strings_outcome_(backend, {sz_kernel_strings_escape_k, sz_escape_json_k}, own, nullptr, 3,
-                                      &heap.allocator, tape)
-                         .strings,
-                     json);
-        sz_strings_from_span(&tape, &own);
-        {
-            strings_outcome_t const outcome = strings_outcome_(
-                backend, {sz_kernel_strings_unescape_k, sz_escape_json_k}, own, nullptr, 3, &heap.allocator, tape);
-            expect_true(outcome.status == sz_success_k && outcome.strings == plain);
+        for (strings_verb_t const each : strings_verbs_()) {
+            sz_size_t const order[] = {0, 1, 2, 3};
+            if (each.kernel != sz_kernel_strings_lookup_k)
+                expect_equal(strings_outcome_(backend, each, own, nullptr, 4, tape, reports).status,
+                             sz_unexpected_dimensions_k);
+            expect_equal(strings_outcome_(backend, each, own, order, 4, tape, reports).status,
+                         sz_unexpected_dimensions_k);
         }
-        sz_strings_span_free(&tape, &heap.allocator, nullptr);
     }
 
     // Rows truncate at their width and pad with NUL bytes, leave the gap to the stride alone, and
@@ -1095,21 +1183,20 @@ inline void check_strings_unit_(strings_backend_t const &backend) {
         strings_t const shouted {"HELLO,", "DEAR", "WORLD!", ""};
         strings_layouts_t const layouts(greeting);
         for (named_strings_t const &layout : layouts.all()) {
-            sz_strings_span_t tape {};
-            expect_equal(backend.lookup(&layout.view, nullptr, 4, upper_table, &heap.allocator, &tape, nullptr),
+            caller_tape_t tape(4, 16);
+            sz_strings_span_t const span = tape.span();
+            expect_equal(backend.lookup(&layout.view, nullptr, 4, upper_table, &span, nullptr, 0, nullptr),
                          sz_success_k);
-            expect_equal(strings_in_(tape), shouted);
-            sz_strings_span_free(&tape, &heap.allocator, nullptr);
+            expect_equal(strings_in_(span), shouted);
         }
-        sz_strings_span_t tape = span_from_(greeting, sz_strings_u32_tape_k, heap.allocator);
-        sz_ptr_t const data = tape.data.u32_tape.data;
-        sz_u32_t *const offsets = tape.data.u32_tape.offsets;
+        caller_tape_t tape(4, 16);
+        std::memcpy(tape.payload.data(), "Hello,dearWorld!", 16);
+        tape.offsets = {0, 6, 10, 16, 16};
+        sz_strings_span_t const span = tape.span();
         sz_strings_view_t own;
-        sz_strings_from_span(&tape, &own);
-        expect_equal(backend.lookup(&own, nullptr, 4, upper_table, &heap.allocator, &tape, nullptr), sz_success_k);
-        expect_true(tape.data.u32_tape.data == data && tape.data.u32_tape.offsets == offsets);
-        expect_equal(strings_in_(tape), shouted);
-        sz_strings_span_free(&tape, &heap.allocator, nullptr);
+        sz_strings_from_span(&span, &own);
+        expect_equal(backend.lookup(&own, nullptr, 4, upper_table, &span, nullptr, 0, nullptr), sz_success_k);
+        expect_equal(strings_in_(span), shouted);
 
         // One string at a time, as bindings map a buffer: in place, and into a borrowed span of its
         // size, from empty through lengths on both sides of every vector width.
@@ -1125,11 +1212,15 @@ inline void check_strings_unit_(strings_backend_t const &backend) {
             sz_strings_span_t borrowed {};
             borrowed.layout = sz_strings_u32_tape_k, borrowed.count = 1, borrowed.payload_bytes = length;
             borrowed.data.u32_tape.data = mapped.data(), borrowed.data.u32_tape.offsets = target_offsets;
-            expect_equal(backend.lookup(&source, nullptr, 1, upper_table, nullptr, &borrowed, nullptr), sz_success_k);
-            expect_true(mapped == expected && borrowed.data.u32_tape.data == mapped.data());
+            expect_equal(backend.lookup(&source, nullptr, 1, upper_table, &borrowed, nullptr, 0, nullptr),
+                         sz_success_k);
+            expect_equal(mapped, expected);
             borrowed.data.u32_tape.data = text.data();
             sz_strings_from_span(&borrowed, &own);
-            expect_equal(backend.lookup(&own, nullptr, 1, upper_table, nullptr, &borrowed, nullptr), sz_success_k);
+            expect_equal(backend.lookup(&own, nullptr, 1, upper_table, &borrowed, nullptr, 0, nullptr), sz_success_k);
+            expect_equal(text, expected);
+            target_offsets[0] = (sz_u32_t)length, target_offsets[1] = 0;
+            expect_equal(backend.lookup(&own, nullptr, 1, upper_table, &borrowed, nullptr, 0, nullptr), sz_success_k);
             expect_equal(text, expected);
         }
     }
@@ -1155,19 +1246,6 @@ inline void check_strings_unit_(strings_backend_t const &backend) {
         strings_t({"\xC7\xB0", "", "", "gross fi \xC3\xA5", "\xC3\xEF\xB8\x8F\x80", "\xE2\x82\xE2\x80\x8B\x80"}));
     expect_equal(normalized(sz_normal_form_nfkc_casefold_k, {"\xC2\xAD", "", "\xE2\x80\x8B"}), strings_t({"", "", ""}));
 
-    // A span normalizes into itself, a string growing ahead of one that shrinks.
-    {
-        strings_t const mixed {"\xC2\xBD", "", "\xEF\xAC\x81\xC2\xAD", "Plain"};
-        sz_strings_span_t tape = span_from_(mixed, sz_strings_u32_tape_k, heap.allocator);
-        sz_strings_view_t own;
-        sz_strings_from_span(&tape, &own);
-        expect_equal(strings_outcome_(backend, {sz_kernel_strings_normalize_k, {}, sz_normal_form_nfkc_casefold_k}, own,
-                                      nullptr, 4, &heap.allocator, tape)
-                         .strings,
-                     strings_t({"1\xE2\x81\x84\x32", "", "fi", "plain"}));
-        sz_strings_span_free(&tape, &heap.allocator, nullptr);
-    }
-    expect_true(heap.mismatches == 0 && heap.blocks.empty());
     if (backend.split) check_strings_split_unit_(backend);
 }
 
@@ -1201,34 +1279,28 @@ inline void check_strings_rows_equivalence_(strings_backend_t const &candidate, 
 
 /**
  *  @brief Runs one verb of @p candidate and of serial over @p strings from every layout, in order
- *      and through @p order, into every kind of span, demanding the same outcome from both.
+ *      and through @p order, into tapes of every capacity, demanding the same outcome from both.
  *
- *  A zeroed span takes fresh blocks, a reused one of either offset width gives its own back, one
- *  borrowed at the final sizes keeps them and needs no allocator unless normalizing, and a span the
- *  input views is converted onto itself. The sized heap behind them fails the check on any block
- *  given back at a size it was not given.
+ *  The payload capacities are the most the verb may need, exactly what it needs, and half that, so
+ *  only a prefix of whole strings fits; normalizing gets scratch for its longest string. A tape
+ *  the input views is refused, apart from a lookup mapping it in place.
  *  Normalizing must also match each string normalized alone, and normalizing again change nothing.
  */
 inline void check_strings_verb_equivalence_(strings_backend_t const &candidate, strings_verb_t verb,
                                             std::vector<std::string> const &strings,
                                             std::vector<sz_size_t> const &order) {
     strings_backend_t const serial = strings_serial_backend_();
-    std::vector<std::string> const reused {"a reused span", "", "of other sizes"};
-    sized_heap_t heap;
     strings_layouts_t const layouts(strings);
     sz_size_t const *const selections[] = {nullptr, order.data()};
     bool const normalizes = verb.kernel == sz_kernel_strings_normalize_k;
     for (sz_size_t const *selection : selections) {
         sz_size_t const count = selection ? order.size() : strings.size();
-        sz_strings_span_t reference_tape {};
-        strings_outcome_t const expected = strings_outcome_(serial, verb, layouts.u32_tape(), selection, count,
-                                                            &heap.allocator, reference_tape);
-        sz_strings_span_free(&reference_tape, &heap.allocator, nullptr);
-        auto const demand = [&](char const *layout, char const *span, strings_outcome_t const &outcome) {
-            if (outcome == expected && heap.mismatches == 0) return;
-            fmt::println(stderr, "{} from {} {} into {}: {} instead of {}, {} blocks resized by the wrong size",
-                         strings_verb_name_(verb), layout, selection ? "reordered" : "in order", span, outcome,
-                         expected, heap.mismatches);
+        strings_outcome_t const expected = strings_bounded_(serial, verb, layouts.u32_tape(), selection, count);
+        auto const demand = [&](char const *layout, sz_size_t capacity, strings_outcome_t const &outcome,
+                                strings_outcome_t const &reference) {
+            if (outcome == reference) return;
+            fmt::println(stderr, "{} from {} {} into {} payload bytes: {} instead of {}", strings_verb_name_(verb),
+                         layout, selection ? "reordered" : "in order", capacity, outcome, reference);
             fail_backend_(candidate.name, "a strings kernel disagreed with serial");
         };
 
@@ -1239,54 +1311,53 @@ inline void check_strings_verb_equivalence_(strings_backend_t const &candidate, 
             if (expected.strings != normalized_alone_(selected, verb.form))
                 fail_backend_(serial.name, "a normalized collection differs from its strings normalized alone");
             strings_layouts_t const normalized(expected.strings);
-            demand("its own output", "a zeroed span", [&] {
-                sz_strings_span_t again {};
-                strings_outcome_t const outcome = strings_outcome_(candidate, verb, normalized.u32_tape(), nullptr,
-                                                                   count, &heap.allocator, again);
-                sz_strings_span_free(&again, &heap.allocator, nullptr);
-                return outcome;
-            }());
+            demand("its own output", 0, strings_bounded_(candidate, verb, normalized.u32_tape(), nullptr, count),
+                   expected);
         }
 
-        for (named_strings_t const &layout : layouts.all()) {
-            sz_strings_span_t fresh {};
-            demand(layout.name, "a zeroed span",
-                   strings_outcome_(candidate, verb, layout.view, selection, count, &heap.allocator, fresh));
-            sz_strings_span_free(&fresh, &heap.allocator, nullptr);
-
-            for (sz_strings_layout_t const width : {sz_strings_u32_tape_k, sz_strings_u64_tape_k}) {
-                sz_strings_span_t tape = span_from_(reused, width, heap.allocator);
-                demand(layout.name, width == sz_strings_u32_tape_k ? "a reused 32-bit span" : "a reused 64-bit span",
-                       strings_outcome_(candidate, verb, layout.view, selection, count, &heap.allocator, tape));
-                sz_strings_span_free(&tape, &heap.allocator, nullptr);
+        std::vector<sz_size_t> const lengths = strings_lengths_(layouts.u32_tape(), selection, count);
+        sz_size_t const longest = lengths.empty() ? 0 : *std::max_element(lengths.begin(), lengths.end());
+        heap_vector<char> scratch(normalizes ? sz_utf8_norm_target_capacity(longest, verb.form) : 0,
+                                  heap_alloc_<char>());
+        sz_size_t needed = 0;
+        for (std::string const &string : expected.strings) needed += string.size();
+        sz_size_t const bound = strings_bound_(verb, count,
+                                               std::accumulate(lengths.begin(), lengths.end(), sz_size_t {0}));
+        for (named_strings_t const &layout : layouts.all())
+            for (sz_size_t const capacity : {bound, needed, needed / 2}) {
+                sz_size_t reports[2];
+                caller_tape_t serial_tape(count, capacity), candidate_tape(count, capacity);
+                strings_outcome_t const reference = strings_outcome_(serial, verb, layout.view, selection, count,
+                                                                     serial_tape.span(), reports, scratch.data(),
+                                                                     scratch.size());
+                demand(layout.name, capacity,
+                       strings_outcome_(candidate, verb, layout.view, selection, count, candidate_tape.span(), reports,
+                                        scratch.data(), scratch.size()),
+                       reference);
+                if (candidate_tape.payload != serial_tape.payload)
+                    fail_backend_(candidate.name, "a strings kernel wrote other payload bytes than serial");
             }
 
-            // Blocks of the very sizes the result needs, so the call has no reason to resize them.
-            if (expected.status != sz_success_k) continue;
-            std::size_t payload_bytes = 0;
-            for (std::string const &string : expected.strings) payload_bytes += string.size();
-            std::vector<char> payload(payload_bytes, '#');
-            std::vector<sz_u32_t> offsets(count + 1, 0);
-            offsets.back() = static_cast<sz_u32_t>(payload_bytes);
-            sz_strings_span_t borrowed {};
-            borrowed.layout = sz_strings_u32_tape_k, borrowed.count = count, borrowed.payload_bytes = payload_bytes;
-            borrowed.data.u32_tape.data = payload.data(), borrowed.data.u32_tape.offsets = offsets.data();
-            // Normalizing writes its own blocks before filling these, so it alone needs the heap.
-            demand(layout.name, "a borrowed span",
-                   strings_outcome_(candidate, verb, layout.view, selection, count,
-                                    normalizes ? &heap.allocator : nullptr, borrowed));
-            expect_true(borrowed.data.u32_tape.data == payload.data() &&
-                        borrowed.data.u32_tape.offsets == offsets.data());
+        caller_tape_t aliased(strings.size(), std::accumulate(strings.begin(), strings.end(), std::size_t {0},
+                                                              [](std::size_t sum, std::string const &string) {
+                                                                  return sum + string.size();
+                                                              }));
+        for (std::size_t index = 0, offset = 0; index != strings.size(); ++index) {
+            aliased.offsets[index] = static_cast<sz_u32_t>(offset);
+            std::copy(strings[index].begin(), strings[index].end(), aliased.payload.begin() + offset);
+            offset += strings[index].size();
+            aliased.offsets[index + 1] = static_cast<sz_u32_t>(offset);
         }
-
-        sz_strings_span_t aliased = span_from_(strings, sz_strings_u32_tape_k, heap.allocator);
+        if (strings.empty()) aliased.offsets[0] = 0;
+        sz_strings_span_t const own_span = aliased.span();
         sz_strings_view_t own;
-        sz_strings_from_span(&aliased, &own);
-        demand("the tape it writes", "itself",
-               strings_outcome_(candidate, verb, own, selection, count, &heap.allocator, aliased));
-        sz_strings_span_free(&aliased, &heap.allocator, nullptr);
+        sz_strings_from_span(&own_span, &own);
+        sz_size_t reports[2];
+        bool const in_place = verb.kernel == sz_kernel_strings_lookup_k && !selection;
+        strings_outcome_t const outcome = strings_outcome_(candidate, verb, own, selection, count, own_span, reports);
+        if (in_place) demand("the tape it writes", own_span.payload_bytes, outcome, expected);
+        else expect_equal(outcome.status, sz_unexpected_dimensions_k);
     }
-    expect_true(heap.mismatches == 0 && heap.blocks.empty());
 }
 
 /**
@@ -1361,17 +1432,13 @@ inline void check_strings_equivalence_(split_mix_generator_t &generator, strings
                 check_strings_verb_equivalence_(candidate, {sz_kernel_strings_escape_k, kind}, strings, order);
                 check_strings_verb_equivalence_(candidate, {sz_kernel_strings_unescape_k, kind}, strings, order);
 
-                sized_heap_t heap;
-                sz_strings_span_t escaped {}, recovered {};
-                expect_equal(strings_outcome_(candidate, {sz_kernel_strings_escape_k, kind}, layouts.u32_tape(),
-                                              nullptr, strings.size(), &heap.allocator, escaped)
-                                 .status,
-                             sz_success_k);
-                sz_strings_view_t escaped_view;
-                sz_strings_from_span(&escaped, &escaped_view);
-                strings_outcome_t const round_trip = strings_outcome_(candidate, {sz_kernel_strings_unescape_k, kind},
-                                                                      escaped_view, nullptr, strings.size(),
-                                                                      &heap.allocator, recovered);
+                strings_outcome_t const escaped = strings_bounded_(candidate, {sz_kernel_strings_escape_k, kind},
+                                                                   layouts.u32_tape(), nullptr, strings.size());
+                expect_equal(escaped.status, sz_success_k);
+                strings_layouts_t const escaped_layouts(escaped.strings);
+                strings_outcome_t const round_trip = strings_bounded_(candidate, {sz_kernel_strings_unescape_k, kind},
+                                                                      escaped_layouts.u32_tape(), nullptr,
+                                                                      strings.size());
                 bool const replaces_bytes = kind == sz_escape_json_ascii_k &&
                                             (characters == &bytes || characters == &composing);
                 if (round_trip.status != sz_success_k || (!replaces_bytes && round_trip.strings != strings))
@@ -1379,10 +1446,7 @@ inline void check_strings_equivalence_(split_mix_generator_t &generator, strings
                                                               escape_kind_name_(kind))
                                                       .c_str());
 
-                std::vector<std::string> spoiled = strings_in_(escaped);
-                sz_strings_span_free(&escaped, &heap.allocator, nullptr);
-                sz_strings_span_free(&recovered, &heap.allocator, nullptr);
-                expect_true(heap.mismatches == 0 && heap.blocks.empty());
+                std::vector<std::string> spoiled = escaped.strings;
                 if (spoiled.empty()) continue;
                 std::size_t const spoiled_index = std::uniform_int_distribution<std::size_t>(
                     0, spoiled.size() - 1)(generator);
@@ -1401,15 +1465,10 @@ inline void check_strings_equivalence_(split_mix_generator_t &generator, strings
     strings_layouts_t const edges_layouts(edges);
     for (sz_escape_kind_t const kind : escape_kinds_) {
         check_strings_verb_equivalence_(candidate, {sz_kernel_strings_escape_k, kind}, edges, edges_order);
-        sized_heap_t heap;
-        sz_strings_span_t escaped {};
-        expect_equal(strings_outcome_(candidate, {sz_kernel_strings_escape_k, kind}, edges_layouts.u32_tape(), nullptr,
-                                      edges.size(), &heap.allocator, escaped)
-                         .status,
-                     sz_success_k);
-        check_strings_verb_equivalence_(candidate, {sz_kernel_strings_unescape_k, kind}, strings_in_(escaped),
-                                        edges_order);
-        sz_strings_span_free(&escaped, &heap.allocator, nullptr);
+        strings_outcome_t const escaped = strings_bounded_(candidate, {sz_kernel_strings_escape_k, kind},
+                                                           edges_layouts.u32_tape(), nullptr, edges.size());
+        expect_equal(escaped.status, sz_success_k);
+        check_strings_verb_equivalence_(candidate, {sz_kernel_strings_unescape_k, kind}, escaped.strings, edges_order);
     }
     if (candidate.split) check_strings_split_equivalence_(generator, candidate);
 }
@@ -1419,53 +1478,51 @@ inline void check_strings_equivalence_(split_mix_generator_t &generator, strings
 inline std::vector<std::string> strings_input_for_(strings_backend_t const &backend, strings_verb_t verb,
                                                    std::vector<std::string> const &strings) {
     if (verb.kernel != sz_kernel_strings_unescape_k) return strings;
-    sized_heap_t heap;
     strings_layouts_t const layouts(strings);
-    sz_strings_span_t escaped {};
-    expect_equal(strings_outcome_(backend, {sz_kernel_strings_escape_k, verb.kind}, layouts.u32_tape(), nullptr,
-                                  strings.size(), &heap.allocator, escaped)
-                     .status,
-                 sz_success_k);
-    std::vector<std::string> input = strings_in_(escaped);
-    sz_strings_span_free(&escaped, &heap.allocator, nullptr);
-    return input;
+    strings_outcome_t const escaped = strings_bounded_(backend, {sz_kernel_strings_escape_k, verb.kind},
+                                                       layouts.u32_tape(), nullptr, strings.size());
+    expect_equal(escaped.status, sz_success_k);
+    return escaped.strings;
 }
 
-/** Converts nothing, and only empty strings, more than one block of 64 views of them, in every
- *  layout. */
+/** Converts nothing, from every layout and from a zeroed view of no blocks, and only empty strings,
+ *  more than one block of 64 views of them, in every layout. */
 inline void check_strings_empty_(strings_backend_t const &backend) {
-    sized_heap_t heap;
     for (std::size_t const count : {(std::size_t)0, (std::size_t)70}) {
         strings_layouts_t const layouts {std::vector<std::string>(count)};
         for (strings_verb_t const verb : strings_verbs_())
-            for (named_strings_t const &layout : layouts.all()) {
-                sz_strings_span_t tape {};
-                expect_equal(strings_outcome_(backend, verb, layout.view, nullptr, count, &heap.allocator, tape).status,
-                             sz_success_k);
-                sz_strings_span_free(&tape, &heap.allocator, nullptr);
-            }
+            for (named_strings_t const &layout : layouts.all())
+                expect_equal(strings_bounded_(backend, verb, layout.view, nullptr, count).status, sz_success_k);
     }
-    expect_true(heap.mismatches == 0 && heap.blocks.empty());
+    sz_strings_view_t zeroed {};
+    zeroed.layout = sz_strings_u32_tape_k;
+    for (strings_verb_t const verb : strings_verbs_()) {
+        caller_tape_t tape(0, 0);
+        sz_size_t reports[2];
+        expect_equal(strings_outcome_(backend, verb, zeroed, nullptr, 0, tape.span(), reports),
+                     strings_outcome_t {sz_success_k, 0, {}, 0});
+    }
 }
 
-/** Converts @p text with @p verb from every input alignment into borrowed blocks of exactly the
- *  sizes written, between canaries; only normalization may take scratch from @p heap. */
+/** Converts @p text with @p verb from every input alignment into a tape of exactly the payload
+ *  written, between canaries, with scratch for normalizing it. */
 inline void check_strings_borrowed_exactly_(strings_backend_t const &backend, strings_verb_t verb,
-                                            std::string const &text, sized_heap_t &heap) {
+                                            std::string const &text) {
     std::string const input = strings_input_for_(backend, verb, {text}).front();
     strings_layouts_t const layouts({input});
-    sz_strings_span_t sizing {};
-    expect_equal(strings_outcome_(backend, verb, layouts.u32_tape(), nullptr, 1, &heap.allocator, sizing).status,
-                 sz_success_k);
-    sz_u32_t const payload_bytes = sizing.data.u32_tape.offsets[1];
-    sz_strings_span_free(&sizing, &heap.allocator, nullptr);
-    sz_allocator_t *const allocator = verb.kernel == sz_kernel_strings_normalize_k ? &heap.allocator : nullptr;
+    strings_outcome_t const sizing = strings_bounded_(backend, verb, layouts.u32_tape(), nullptr, 1);
+    expect_equal(sizing.status, sz_success_k);
+    sz_size_t const payload_bytes = sizing.strings.front().size();
+    heap_vector<char> scratch(sz_utf8_norm_target_capacity(input.size(), verb.form), heap_alloc_<char>());
     sz_u32_t const input_offsets[2] = {0, static_cast<sz_u32_t>(input.size())};
     for_each_cacheline_offset_(input.size(), [&](sz_ptr_t data, std::size_t) {
         std::memcpy(data, input.data(), input.size());
         with_guarded_span_(1, payload_bytes, [&](sz_strings_span_t &borrowed) {
             sz_strings_view_t const source = strings_tape_over_(data, input_offsets);
-            expect_equal(strings_outcome_(backend, verb, source, nullptr, 1, allocator, borrowed).status, sz_success_k);
+            sz_size_t reports[2];
+            strings_outcome_t const outcome = strings_outcome_(backend, verb, source, nullptr, 1, borrowed, reports,
+                                                               scratch.data(), scratch.size());
+            expect_true(outcome.status == sz_success_k && outcome.overflow == 0);
         });
     });
 }
@@ -1487,7 +1544,7 @@ inline void check_strings_lookup_in_place_(strings_backend_t const &backend) {
                 span.data.u32_tape.data = data, span.data.u32_tape.offsets = offsets;
                 sz_strings_view_t own;
                 sz_strings_from_span(&span, &own);
-                expect_equal(backend.lookup(&own, nullptr, 1, table, nullptr, &span, nullptr), sz_success_k);
+                expect_equal(backend.lookup(&own, nullptr, 1, table, &span, nullptr, 0, nullptr), sz_success_k);
                 for (sz_size_t index = 0; index != usable_length; ++index)
                     expect_equal(buffer[index], index < alignment || index >= alignment + length
                                                     ? '#'
@@ -1513,95 +1570,10 @@ inline void check_strings_rows_gaps_(strings_backend_t const &backend) {
     }
 }
 
-/** Has an arena with room for a small tape refuse a large one, leaving the small one readable, and
- *  an allocator refusing everything leave a zeroed span empty. */
-inline void check_strings_arena_refusals_(strings_backend_t const &backend) {
-    for (strings_verb_t const verb : strings_verbs_()) {
-        std::vector<std::string> const fitting = strings_input_for_(backend, verb, {"ab"});
-        std::vector<std::string> const overflowing = strings_input_for_(backend, verb, {std::string(1024, '"')});
-        strings_layouts_t const fitting_layouts(fitting), overflowing_layouts(overflowing);
-        alignas(64) char buffer[512];
-        sz_allocator_t arena;
-        expect_equal(sz_allocator_init_arena(&arena, buffer, sizeof(buffer), 8), sz_success_k);
-        sz_strings_span_t tape {};
-        expect_equal(strings_outcome_(backend, verb, fitting_layouts.u32_tape(), nullptr, 1, &arena, tape).status,
-                     sz_success_k);
-        std::vector<std::string> const kept = strings_in_(tape);
-        strings_outcome_t const refused = strings_outcome_(backend, verb, overflowing_layouts.u32_tape(), nullptr, 1,
-                                                           &arena, tape);
-        expect_true(refused.status == sz_bad_alloc_k && refused.strings == kept);
-
-        sz_allocator_t refusing = refusing_c_allocator();
-        sz_strings_span_t untouched {};
-        expect_equal(
-            strings_outcome_(backend, verb, fitting_layouts.u32_tape(), nullptr, 1, &refusing, untouched).status,
-            sz_bad_alloc_k);
-        expect_equal(untouched.count, 0);
-    }
-}
-
-/** How a rationed allocator grows a block: in place through @c reallocate, or by moving it. */
-enum class rationed_growth_t { reallocating_k, moving_k };
-
-/** The first outcome of @p verb over all of @p strings but the last that an allocator refusing its
- *  first growths, one more each call, lets through, granting @p shrinks and growing as @p growth
- *  says; the span starts zeroed, holding @p start, or as the very tape the input views when
- *  @p start is @p strings, and every refused call must leave the span's blocks as recorded. */
-inline strings_outcome_t strings_first_granted_(strings_backend_t const &backend, strings_verb_t verb,
-                                                std::vector<std::string> const &strings,
-                                                std::vector<std::string> const *start, std::size_t shrinks,
-                                                rationed_growth_t growth) {
-    strings_layouts_t const layouts(strings);
-    for (std::size_t growths = 0; growths != 16; ++growths) {
-        sized_heap_t rationed;
-        if (growth == rationed_growth_t::moving_k) rationed.allocator.reallocate = nullptr;
-        sz_strings_span_t tape {};
-        if (start) tape = span_from_(*start, sz_strings_u32_tape_k, rationed.allocator);
-        sz_strings_view_t input = layouts.u32_tape();
-        if (start == &strings) sz_strings_from_span(&tape, &input);
-        rationed.growths_left = growths, rationed.shrinks_left = shrinks;
-        strings_outcome_t const outcome = strings_outcome_(backend, verb, input, nullptr, strings.size() - 1,
-                                                           &rationed.allocator, tape);
-        sz_strings_span_free(&tape, &rationed.allocator, nullptr);
-        if (rationed.mismatches != 0 || !rationed.blocks.empty())
-            fail_backend_(backend.name, fmt::format("{} refused after {} growths left unrecorded blocks",
-                                                    strings_verb_name_(verb), growths)
-                                            .c_str());
-        if (outcome.status != sz_bad_alloc_k) return outcome;
-    }
-    fail_backend_(backend.name, "a kernel must succeed once the allocator grants it enough");
-    return {};
-}
-
-/** Refuses the first growth, then the second and so on until none is, granting every shrink or
- *  none, through @c reallocate or without it, from a zeroed span, reused spans whose payload must
- *  grow or shrink, and the span the input views, expecting the call let through to match a call
- *  under no rationing at all. */
-inline void check_strings_rationed_growths_(strings_backend_t const &backend) {
-    std::vector<std::string> const growing {"Grow \"me\" & <you>", "", "e\xCC\x81\xE2\x84\xAB\xEF\xAC\x81\xC2\xAD",
-                                            "%41 \xC3\xA9", "dropped"};
-    std::vector<std::string> const shorter {"r"}, longer {std::string(100, 'r')};
-    for (strings_verb_t const verb : strings_verbs_()) {
-        std::vector<std::string> const strings = strings_input_for_(backend, verb, growing);
-        strings_layouts_t const layouts(strings);
-        sized_heap_t heap;
-        sz_strings_span_t reference {};
-        strings_outcome_t const expected = strings_outcome_(backend, verb, layouts.u32_tape(), nullptr,
-                                                            strings.size() - 1, &heap.allocator, reference);
-        sz_strings_span_free(&reference, &heap.allocator, nullptr);
-        std::vector<std::string> const *const starts[] = {nullptr, &shorter, &longer, &strings};
-        for (std::vector<std::string> const *start : starts)
-            for (std::size_t const shrinks : {(std::numeric_limits<std::size_t>::max)(), std::size_t {0}})
-                for (rationed_growth_t const growth : {rationed_growth_t::reallocating_k, rationed_growth_t::moving_k})
-                    expect_equal(strings_first_granted_(backend, verb, strings, start, shrinks, growth), expected);
-    }
-}
-
 /** Normalizes 400 combining marks out of canonical order, and a clean prefix before a dirty part
- *  over 256 bytes, as each does alone, through scratch the allocator must give, into fresh blocks
- *  and into exact borrowed ones between canaries alike. */
+ *  over 256 bytes, as each does alone, into a tape of the bound and into one of exactly the payload
+ *  written, between canaries, with scratch for the longest string. */
 inline void check_strings_long_normalization_(strings_backend_t const &backend) {
-    sized_heap_t heap;
     std::string marks = "a", dirty(64, 'x');
     for (std::size_t index = 0; index != 200; ++index) marks += "\xCC\x81\xCC\x96";
     for (std::size_t index = 0; index != 100; ++index) dirty += "e\xCC\x81";
@@ -1610,30 +1582,21 @@ inline void check_strings_long_normalization_(strings_backend_t const &backend) 
     for (sz_normal_form_t const form : normal_forms_) {
         strings_verb_t const verb {sz_kernel_strings_normalize_k, {}, form};
         std::vector<std::string> const expected = normalized_alone_(long_strings, form);
-        sz_strings_span_t tape {};
-        if (strings_outcome_(backend, verb, layouts.u32_tape(), nullptr, 3, &heap.allocator, tape).strings != expected)
+        if (strings_bounded_(backend, verb, layouts.u32_tape(), nullptr, 3).strings != expected)
             fail_backend_(
                 backend.name,
                 fmt::format("long strings normalized to {} differ from each alone", strings_verb_name_(verb)).c_str());
-        sz_strings_span_free(&tape, &heap.allocator, nullptr);
 
         std::size_t payload_bytes = 0;
         for (std::string const &string : expected) payload_bytes += string.size();
+        heap_vector<char> scratch(sz_utf8_norm_target_capacity(marks.size(), form), heap_alloc_<char>());
         with_guarded_span_(3, payload_bytes, [&](sz_strings_span_t &borrowed) {
-            sz_strings_span_t const lent = borrowed;
-            heap.growths_left = 0;
-            expect_equal(
-                strings_outcome_(backend, verb, layouts.u32_tape(), nullptr, 3, &heap.allocator, borrowed).status,
-                sz_bad_alloc_k);
-            heap.growths_left = (std::numeric_limits<std::size_t>::max)();
-            expect_equal(
-                strings_outcome_(backend, verb, layouts.u32_tape(), nullptr, 3, &heap.allocator, borrowed).strings,
-                expected);
-            expect_true(borrowed.data.u32_tape.data == lent.data.u32_tape.data &&
-                        borrowed.data.u32_tape.offsets == lent.data.u32_tape.offsets);
+            sz_size_t reports[2];
+            expect_equal(strings_outcome_(backend, verb, layouts.u32_tape(), nullptr, 3, borrowed, reports,
+                                          scratch.data(), scratch.size()),
+                         strings_outcome_t {sz_success_k, 0, expected, 0});
         });
     }
-    expect_true(heap.mismatches == 0 && heap.blocks.empty());
 }
 
 /** Unescapes an escape cut short at the end of its string, after a string that is not and before
@@ -1662,37 +1625,28 @@ inline void check_strings_cut_short_escapes_(strings_backend_t const &backend) {
         {sz_escape_csv_k, R"(")"},
         {sz_escape_csv_k, R"("open)"},
     };
-    sized_heap_t heap;
     for (cut_short_t const &malformed : span_over(cut_short))
         for (char const *next : {"", "41"}) {
             strings_layouts_t const layouts({"", malformed.text, next});
-            sz_strings_span_t tape {};
-            strings_outcome_t const outcome = strings_outcome_(backend, {sz_kernel_strings_unescape_k, malformed.kind},
-                                                               layouts.u32_tape(), nullptr, 3, &heap.allocator, tape);
+            strings_outcome_t const outcome = strings_bounded_(backend, {sz_kernel_strings_unescape_k, malformed.kind},
+                                                               layouts.u32_tape(), nullptr, 3);
             expect_true(outcome.status == sz_invalid_utf8_k && outcome.malformed_index == 1);
-            sz_strings_span_free(&tape, &heap.allocator, nullptr);
         }
-    expect_true(heap.mismatches == 0 && heap.blocks.empty());
 }
 
-/** Feeds one strings backend empty collections, borrowed blocks flanked by canaries at every input
- *  alignment, allocators that run dry or refuse a growth at every step, escapes cut short, and
- *  strings long enough to normalize through scratch, asserting it stays in bounds, refuses as
- *  stated, leaves spans whose blocks match their offsets, and names the first malformed string. */
+/** Feeds one strings backend empty collections, exact tapes flanked by canaries at every input
+ *  alignment, escapes cut short, and strings long enough to normalize through scratch, asserting
+ *  it stays in bounds, refuses as stated, and names the first malformed string. */
 inline void check_strings_safety_(strings_backend_t const &backend) {
     std::string const pattern = "e\xCC\x81\"<,%\\\x01\xff\xC3\xA9\xEF\xAC\x81";
-    sized_heap_t heap;
     for (sz_size_t const length : span_over(backend_ladder_lengths_)) {
         std::string text;
         for (std::size_t index = 0; index != length; ++index) text.push_back(pattern[index % pattern.size()]);
-        for (strings_verb_t const verb : strings_verbs_()) check_strings_borrowed_exactly_(backend, verb, text, heap);
+        for (strings_verb_t const verb : strings_verbs_()) check_strings_borrowed_exactly_(backend, verb, text);
     }
-    expect_true(heap.mismatches == 0 && heap.blocks.empty());
     check_strings_empty_(backend);
     check_strings_lookup_in_place_(backend);
     check_strings_rows_gaps_(backend);
-    check_strings_arena_refusals_(backend);
-    check_strings_rationed_growths_(backend);
     check_strings_long_normalization_(backend);
     check_strings_cut_short_escapes_(backend);
     if (backend.split) check_strings_split_safety_(backend);

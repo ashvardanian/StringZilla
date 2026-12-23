@@ -262,15 +262,14 @@ STRINGZILLA_INLINE void sz_strings_escape_emit_icelake_(sz_escape_kind_t kind, _
  *  @brief Escapes the @p count strings of a tape, read in its own order as one run of bytes, for a
  *      @p kind whose bytes escape alone: JSON, HTML or URL escapes.
  *
- *  Every store is exact and every byte comes from the block's register, so in place the output of
- *  a block ends before the next block to be read.
+ *  Every store is exact, so nothing is written past the payload. Declines with nothing written when
+ *  the whole output does not fit @p tape, for the driver to write it string by string.
  */
-STRINGZILLA_INLINE sz_status_t sz_strings_escape_run_icelake_(sz_strings_view_t const *strings, sz_size_t count,
-                                                              sz_escape_kind_t kind, sz_allocator_t *allocator,
-                                                              sz_strings_span_t *tape) {
+STRINGZILLA_INLINE sz_bool_t sz_strings_escape_run_icelake_(sz_strings_view_t const *strings, sz_size_t count,
+                                                            sz_escape_kind_t kind, sz_strings_span_t const *tape) {
     sz_size_t const start = sz_strings_view_offset_(strings, 0);
     sz_size_t const length = sz_strings_view_offset_(strings, count) - start;
-    sz_cptr_t text = sz_strings_view_data_(strings) + start;
+    sz_cptr_t const text = sz_strings_view_data_(strings) + start;
     // The last block reads a copy padded with a byte no kind escapes.
     sz_size_t const copied_from = length & ~(sz_size_t)63;
     sz_u8_t tail[64];
@@ -284,12 +283,8 @@ STRINGZILLA_INLINE sz_status_t sz_strings_escape_run_icelake_(sz_strings_view_t 
                                                   _cvtu64_mask64(~(sz_u64_t)0));
     }
 
-    sz_strings_span_t output;
-    sz_status_t const status = sz_strings_escapes_in_place_(strings, tape, count, payload)
-                                   ? sz_strings_escape_grow_(tape, payload, allocator, &output, &text)
-                                   : sz_strings_acquire_(strings, tape, count, payload, allocator, &output,
-                                                         STRINGZILLA_NULL);
-    if (status != sz_success_k) return status;
+    if (payload > tape->payload_bytes) return sz_false_k;
+    sz_strings_span_t const output = *tape;
     sz_u8_t const *const bytes = (sz_u8_t const *)text;
     sz_u8_t *const data = (sz_u8_t *)sz_strings_payload_(&output);
     sz_size_t written = 0, row = 0;
@@ -309,8 +304,7 @@ STRINGZILLA_INLINE sz_status_t sz_strings_escape_run_icelake_(sz_strings_view_t 
     }
     for (; row != count; ++row) sz_strings_offset_set_(&output, row + 1, payload);
     sz_strings_offset_set_(&output, 0, 0);
-    sz_strings_commit_(tape, &output, allocator, STRINGZILLA_NULL);
-    return sz_success_k;
+    return sz_true_k;
 }
 
 /** The hexadecimal digit pairs of the 32 bytes of @p text_u8x32, from the 16 @p digits_u8x64
@@ -324,20 +318,15 @@ STRINGZILLA_INLINE __m512i sz_strings_hex_pairs_icelake_(__m256i text_u8x32, __m
 }
 
 /** Escapes the @p count strings of a tape, read in its own order as one run of bytes, as
- *  hexadecimal digit pairs: every 32 bytes are read before their 64 are written, which in place
- *  end at the next unread byte at the latest. */
-STRINGZILLA_INLINE sz_status_t sz_strings_escape_hex_icelake_(sz_strings_view_t const *strings, sz_size_t count,
-                                                              sz_allocator_t *allocator, sz_strings_span_t *tape) {
+ *  hexadecimal digit pairs, or declines with nothing written when they do not fit @p tape. */
+STRINGZILLA_INLINE sz_bool_t sz_strings_escape_hex_icelake_(sz_strings_view_t const *strings, sz_size_t count,
+                                                            sz_strings_span_t const *tape) {
     static sz_u8_t const digits[16] = {'0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'};
     sz_size_t const start = sz_strings_view_offset_(strings, 0);
     sz_size_t const length = sz_strings_view_offset_(strings, count) - start, payload = length * 2;
-    sz_cptr_t text = sz_strings_view_data_(strings) + start;
-    sz_strings_span_t output;
-    sz_status_t const status = sz_strings_escapes_in_place_(strings, tape, count, payload)
-                                   ? sz_strings_escape_grow_(tape, payload, allocator, &output, &text)
-                                   : sz_strings_acquire_(strings, tape, count, payload, allocator, &output,
-                                                         STRINGZILLA_NULL);
-    if (status != sz_success_k) return status;
+    sz_cptr_t const text = sz_strings_view_data_(strings) + start;
+    if (payload > tape->payload_bytes) return sz_false_k;
+    sz_strings_span_t const output = *tape;
     sz_u8_t const *const bytes = (sz_u8_t const *)text;
     sz_u8_t *const data = (sz_u8_t *)sz_strings_payload_(&output);
     __m512i const digits_u8x64 = _mm512_broadcast_i32x4(_mm_loadu_si128((__m128i const *)digits));
@@ -352,8 +341,7 @@ STRINGZILLA_INLINE sz_status_t sz_strings_escape_hex_icelake_(sz_strings_view_t 
                             sz_strings_hex_pairs_icelake_(rest_u8x32, digits_u8x64));
     for (sz_size_t row = 0; row <= count; ++row)
         sz_strings_offset_set_(&output, row, (sz_strings_view_offset_(strings, row) - start) * 2);
-    sz_strings_commit_(tape, &output, allocator, STRINGZILLA_NULL);
-    return sz_success_k;
+    return sz_true_k;
 }
 
 /** The lanes of @p text_u8x64 that are hexadecimal digits of either case. */
@@ -377,14 +365,12 @@ STRINGZILLA_INLINE __m512i sz_strings_hex_values_icelake_(__m512i text_u8x64) {
 
 /**
  *  @brief Unescapes the @p count percent-encoded strings of a tape, read in its own order as one
- *      run of bytes, into fresh blocks: each block decodes its escapes in place and compresses
- *      away their digits.
- *  @return @c sz_invalid_utf8_k with nothing written when a <tt>\%</tt> lacks two hexadecimal digits after
- *      it in its string, for the driver to name that string.
+ *      run of bytes: each block decodes its escapes in a register and compresses their digits away.
+ *  @return False with nothing written when a <tt>\%</tt> lacks two hexadecimal digits after it in its
+ *      string, or the output does not fit @p tape, for the driver to go string by string.
  */
-STRINGZILLA_INLINE sz_status_t sz_strings_unescape_url_run_icelake_(sz_strings_view_t const *strings, sz_size_t count,
-                                                                    sz_allocator_t *allocator,
-                                                                    sz_strings_span_t *tape) {
+STRINGZILLA_INLINE sz_bool_t sz_strings_unescape_url_run_icelake_(sz_strings_view_t const *strings, sz_size_t count,
+                                                                  sz_strings_span_t const *tape) {
     sz_size_t const start = sz_strings_view_offset_(strings, 0);
     sz_size_t const length = sz_strings_view_offset_(strings, count) - start;
     sz_u8_t const *const text = (sz_u8_t const *)sz_strings_view_data_(strings) + start;
@@ -407,12 +393,11 @@ STRINGZILLA_INLINE sz_status_t sz_strings_unescape_url_run_icelake_(sz_strings_v
             malformed |= needed >> (end - block) & 1;
         owed = percents >> 63 | percents >> 62, percents_count += (sz_size_t)_mm_popcnt_u64(percents);
     }
-    if (malformed | owed) return sz_invalid_utf8_k;
+    if (malformed | owed) return sz_false_k;
 
     sz_size_t const payload = length - 2 * percents_count;
-    sz_strings_span_t output;
-    sz_status_t const status = sz_strings_acquire_(strings, tape, count, payload, allocator, &output, STRINGZILLA_NULL);
-    if (status != sz_success_k) return status;
+    if (payload > tape->payload_bytes) return sz_false_k;
+    sz_strings_span_t const output = *tape;
     sz_u8_t *const data = (sz_u8_t *)sz_strings_payload_(&output);
     sz_size_t written = 0;
     owed = 0, percents_count = 0, row = 0;
@@ -440,18 +425,17 @@ STRINGZILLA_INLINE sz_status_t sz_strings_unescape_url_run_icelake_(sz_strings_v
     }
     for (; row != count; ++row) sz_strings_offset_set_(&output, row + 1, payload);
     sz_strings_offset_set_(&output, 0, 0);
-    sz_strings_commit_(tape, &output, allocator, STRINGZILLA_NULL);
-    return sz_success_k;
+    return sz_true_k;
 }
 
 #if STRINGZILLA_TARGET_ICELAKE
 #if STRINGZILLA_FAMILY_STRINGS
 
 STRINGZILLA_API sz_status_t sz_strings_to_tape_icelake(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                       sz_size_t count, sz_allocator_t *allocator,
-                                                       sz_strings_span_t *tape, sz_stream_t stream) {
+                                                       sz_size_t count, sz_strings_span_t const *tape, void *workspace,
+                                                       sz_size_t workspace_bytes, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
-    return sz_strings_to_tape_with_(strings, order, count, allocator, tape);
+    return sz_strings_to_tape_with_(strings, order, count, tape, workspace, workspace_bytes);
 }
 
 STRINGZILLA_API sz_status_t sz_strings_to_rows_icelake(sz_strings_view_t const *strings, sz_size_t const *order,
@@ -462,51 +446,66 @@ STRINGZILLA_API sz_status_t sz_strings_to_rows_icelake(sz_strings_view_t const *
 }
 
 STRINGZILLA_API sz_status_t sz_strings_escape_icelake(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                      sz_size_t count, sz_escape_kind_t kind, sz_allocator_t *allocator,
-                                                      sz_strings_span_t *tape, sz_stream_t stream) {
+                                                      sz_size_t count, sz_escape_kind_t kind,
+                                                      sz_strings_span_t const *tape, void *workspace,
+                                                      sz_size_t workspace_bytes, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
-    // A tape read in its own order escapes as one run of bytes where each byte escapes alone.
-    sz_bool_t const run = (sz_bool_t)(!order && strings->layout != sz_strings_accessor_k);
-    if (run && kind == sz_escape_hex_k) return sz_strings_escape_hex_icelake_(strings, count, allocator, tape);
-    if (run && kind == sz_escape_json_k)
-        return sz_strings_escape_run_icelake_(strings, count, sz_escape_json_k, allocator, tape);
-    if (run && kind == sz_escape_html_k)
-        return sz_strings_escape_run_icelake_(strings, count, sz_escape_html_k, allocator, tape);
-    if (run && kind == sz_escape_url_k)
-        return sz_strings_escape_run_icelake_(strings, count, sz_escape_url_k, allocator, tape);
+    sz_status_t const status = sz_strings_check_output_(strings, count, tape, workspace, sz_false_k);
+    if (status != sz_success_k) return status;
+    // A tape read in its own order whose whole escape fits goes as one run of bytes.
+    sz_bool_t const run = (sz_bool_t)(!order && count && tape->payload_bytes &&
+                                      strings->layout != sz_strings_accessor_k && sz_strings_view_data_(strings));
+    sz_bool_t fit = sz_false_k;
+    if (run && kind == sz_escape_hex_k) fit = sz_strings_escape_hex_icelake_(strings, count, tape);
+    else if (run && kind == sz_escape_json_k)
+        fit = sz_strings_escape_run_icelake_(strings, count, sz_escape_json_k, tape);
+    else if (run && kind == sz_escape_html_k)
+        fit = sz_strings_escape_run_icelake_(strings, count, sz_escape_html_k, tape);
+    else if (run && kind == sz_escape_url_k)
+        fit = sz_strings_escape_run_icelake_(strings, count, sz_escape_url_k, tape);
+    if (fit) return sz_success_k;
     sz_strings_walks_t const walks = sz_strings_walks_icelake_();
-    return sz_strings_escape_with_(strings, order, count, kind, allocator, tape, &walks);
+    return sz_strings_escape_with_(strings, order, count, kind, tape, workspace, workspace_bytes, &walks);
 }
 
 STRINGZILLA_API sz_status_t sz_strings_unescape_icelake(sz_strings_view_t const *strings, sz_size_t const *order,
                                                         sz_size_t count, sz_escape_kind_t kind,
-                                                        sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                        sz_size_t *malformed_index, sz_stream_t stream) {
+                                                        sz_strings_span_t const *tape, sz_size_t *malformed_index,
+                                                        void *workspace, sz_size_t workspace_bytes,
+                                                        sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
-    // A run holding a malformed string fails, and the driver then names that string.
-    sz_bool_t const run = (sz_bool_t)(!order && strings->layout != sz_strings_accessor_k && kind == sz_escape_url_k);
-    sz_status_t const status = run ? sz_strings_unescape_url_run_icelake_(strings, count, allocator, tape)
-                                   : sz_invalid_utf8_k;
-    if (status != sz_invalid_utf8_k) return status;
+    sz_status_t const status = malformed_index ? sz_strings_check_output_(strings, count, tape, workspace, sz_false_k)
+                                               : sz_unexpected_dimensions_k;
+    if (status != sz_success_k) return status;
+    // A malformed run or one that does not fit goes string by string, to name the string or bytes.
+    sz_bool_t const run = (sz_bool_t)(!order && count && tape->payload_bytes &&
+                                      strings->layout != sz_strings_accessor_k && sz_strings_view_data_(strings) &&
+                                      kind == sz_escape_url_k);
+    if (run && sz_strings_unescape_url_run_icelake_(strings, count, tape)) {
+        *malformed_index = count;
+        return sz_success_k;
+    }
     sz_strings_walks_t const walks = sz_strings_walks_icelake_();
-    return sz_strings_unescape_with_(strings, order, count, kind, allocator, tape, malformed_index, &walks);
+    return sz_strings_unescape_with_(strings, order, count, kind, tape, malformed_index, workspace, workspace_bytes,
+                                     &walks);
 }
 
 STRINGZILLA_API sz_status_t sz_strings_lookup_icelake(sz_strings_view_t const *strings, sz_size_t const *order,
                                                       sz_size_t count, char const lut[sz_at_least_(256)],
-                                                      sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                      sz_stream_t stream) {
+                                                      sz_strings_span_t const *tape, void *workspace,
+                                                      sz_size_t workspace_bytes, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     sz_strings_walks_t const walks = sz_strings_walks_icelake_();
-    return sz_strings_lookup_with_(strings, order, count, lut, allocator, tape, &walks);
+    return sz_strings_lookup_with_(strings, order, count, lut, tape, workspace, workspace_bytes, &walks);
 }
 
 STRINGZILLA_API sz_status_t sz_strings_normalize_icelake(sz_strings_view_t const *strings, sz_size_t const *order,
                                                          sz_size_t count, sz_normal_form_t form,
-                                                         sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                         sz_stream_t stream) {
+                                                         sz_strings_span_t const *tape, void *workspace,
+                                                         sz_size_t workspace_bytes, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
-    return sz_strings_normalize_with_(strings, order, count, form, allocator, tape, &sz_utf8_norm_icelake);
+    return sz_strings_normalize_with_(strings, order, count, form, tape, workspace, workspace_bytes,
+                                      &sz_utf8_norm_icelake);
 }
 
 STRINGZILLA_API sz_status_t sz_strings_split_icelake(sz_cptr_t text, sz_size_t length, sz_byteset_t const *delimiters,

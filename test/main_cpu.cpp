@@ -167,11 +167,21 @@ int main(int argc, char **argv) {
     run_test_case("test_missing_library<sz_equal_best>", test_missing_library<sz_equal_best>);
     run_test_case("test_missing_library<sz_order_best>", test_missing_library<sz_order_best>);
     run_test_case("test_missing_library<sz_strings_to_tape_best>", test_missing_library<sz_strings_to_tape_best>);
+    run_test_case("test_missing_library<sz_strings_to_tape_workspace_best>",
+                  test_missing_library<sz_strings_to_tape_workspace_best>);
     run_test_case("test_missing_library<sz_strings_to_rows_best>", test_missing_library<sz_strings_to_rows_best>);
     run_test_case("test_missing_library<sz_strings_escape_best>", test_missing_library<sz_strings_escape_best>);
+    run_test_case("test_missing_library<sz_strings_escape_workspace_best>",
+                  test_missing_library<sz_strings_escape_workspace_best>);
     run_test_case("test_missing_library<sz_strings_unescape_best>", test_missing_library<sz_strings_unescape_best>);
+    run_test_case("test_missing_library<sz_strings_unescape_workspace_best>",
+                  test_missing_library<sz_strings_unescape_workspace_best>);
     run_test_case("test_missing_library<sz_strings_lookup_best>", test_missing_library<sz_strings_lookup_best>);
+    run_test_case("test_missing_library<sz_strings_lookup_workspace_best>",
+                  test_missing_library<sz_strings_lookup_workspace_best>);
     run_test_case("test_missing_library<sz_strings_normalize_best>", test_missing_library<sz_strings_normalize_best>);
+    run_test_case("test_missing_library<sz_strings_normalize_workspace_best>",
+                  test_missing_library<sz_strings_normalize_workspace_best>);
     run_test_case("test_missing_library<sz_strings_split_best>", test_missing_library<sz_strings_split_best>);
     run_test_case("test_missing_library<sz_strings_split_lines_best>",
                   test_missing_library<sz_strings_split_lines_best>);
@@ -258,6 +268,7 @@ int main(int argc, char **argv) {
     run_test_case("test_arithmetic_unit", test_arithmetic_unit);
     run_test_case("test_strings_view_unit", test_strings_view_unit);
     run_test_case("test_strings_columns_unit", test_strings_columns_unit);
+    run_test_case("test_strings_span_allocate", test_strings_span_allocate);
     run_test_case("test_allocator_unit", test_allocator_unit);
     run_test_case("test_byteset_unit", test_byteset_unit);
 

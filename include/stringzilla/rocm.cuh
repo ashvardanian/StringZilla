@@ -168,17 +168,6 @@ STRINGZILLA_INLINE sz_bool_t sz_free_enter_rocm_(void const *pointer, int *calle
     return sz_true_k;
 }
 
-/** Allocates @p bytes of device scratch in the order of @p stream, behind the work queued on it. */
-STRINGZILLA_INLINE void *sz_allocate_ordered_rocm_(sz_size_t bytes, sz_stream_t stream) {
-    void *block = STRINGZILLA_NULL;
-    return hipMallocAsync(&block, bytes, sz_stream_queue_rocm_(stream)) == hipSuccess ? block : STRINGZILLA_NULL;
-}
-
-/** Frees a block of @ref sz_allocate_ordered_rocm_ behind the work queued on @p stream. */
-STRINGZILLA_INLINE sz_bool_t sz_free_ordered_rocm_(void *block, sz_stream_t stream) {
-    return (sz_bool_t)(hipFreeAsync(block, sz_stream_queue_rocm_(stream)) == hipSuccess);
-}
-
 /** Frees unified and device blocks alike, once the device is done with everything queued before. */
 STRINGZILLA_INLINE void sz_free_device_rocm_(void *pointer, sz_size_t bytes, void *handle, sz_stream_t stream) {
     int caller = 0;

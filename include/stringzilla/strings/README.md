@@ -2,9 +2,8 @@
 
 This directory holds the collection kernels behind `sz_strings_to_tape_best`, `sz_strings_to_rows_best`, `sz_strings_escape_best`, `sz_strings_unescape_best`, `sz_strings_lookup_best`, `sz_strings_normalize_best`, `sz_strings_split_best`, `sz_strings_split_lines_best` and `sz_strings_join_best`.
 Every one reads a `sz_strings_view_t` in any layout, optionally reordered through indices, or one text, and writes a tape, NUL-padded rows, or one buffer.
-Every one that writes a tape is atomic: it succeeds and leaves the tape holding the whole result, or fails and leaves the tape, its blocks and their bytes exactly as they were.
+Every one that writes a tape fills blocks the caller owns, as [Tapes](#tapes) describes.
 
-Calls measure first and finish every fallible step, like a refused allocation or a malformed string, before the first write into a block the tape holds, and the allocator's `reallocate` is an optional fast path.
 Each operation has a serial baseline plus per-ISA backends, like `haswell` and `icelake` on x86.
 The backends share one set of drivers and differ only in their byte-set search, which skips the bytes needing no escaping, their lookup-table kernel, and their normalization kernels, while NEON and Ice Lake split a text and join tape columns in loops of their own.
 `sz_strings_lookup_best` and its siblings run the best kernel the capability mask they are passed names.
@@ -53,6 +52,10 @@ A `↑` cell reuses the tier above, and a `…` cell is not measured yet.
 | Ice Lake @ 1× Intel Xeon6 |        … |        … |        … |         … |
 
 ## Tapes
+
+Every verb reads `tape->count` and `tape->payload_bytes` as the capacities of the caller's blocks and allocates nothing.
+A sizing query like `sz_strings_escape_workspace_best` names the payload bound and the workspace a call takes, and a refused call writes nothing.
+Every offset is written as the bytes the strings before it need, so the last names the payload the whole result needs, and only the strings ending within the payload get their bytes.
 
 | Backend                  | `strings_to_tape` |
 | :----------------------- | ----------------: |

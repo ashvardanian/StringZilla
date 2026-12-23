@@ -93,14 +93,15 @@ where
 }
 
 /// Maps `length` bytes of `source` into `target` through `table`, as tapes of one string over the
-/// two buffers, whose matching sizes leave nothing to allocate; in place, they share the offsets.
+/// two buffers, whose matching sizes always fit; in place, they share the offsets.
 unsafe fn lookup_tape(source: *const u8, target: *mut u8, length: usize, table: &[u8; 256]) -> sz_status_t {
     unsafe {
         let mut narrow = [[0, length as u32]; 2];
         let mut wide = [[0, length as u64]; 2];
-        let (layout, source_offsets, target_offsets): (_, *mut c_void, *mut c_void) = match u32::try_from(length) {
-            Ok(_) => (sz_strings_layout_t::U32Tape, narrow[0].as_mut_ptr().cast(), narrow[1].as_mut_ptr().cast()),
-            Err(_) => (sz_strings_layout_t::U64Tape, wide[0].as_mut_ptr().cast(), wide[1].as_mut_ptr().cast()),
+        let (layout, source_offsets, target_offsets): (_, *mut c_void, *mut c_void) = if length < u32::MAX as usize {
+            (sz_strings_layout_t::U32Tape, narrow[0].as_mut_ptr().cast(), narrow[1].as_mut_ptr().cast())
+        } else {
+            (sz_strings_layout_t::U64Tape, wide[0].as_mut_ptr().cast(), wide[1].as_mut_ptr().cast())
         };
         let in_place = core::ptr::eq(source, target);
         let strings = sz_strings_view_t {
@@ -108,7 +109,7 @@ unsafe fn lookup_tape(source: *const u8, target: *mut u8, length: usize, table: 
             count: 1,
             data: sz_strings_data_t { tape: sz_strings_tape_t { data: source.cast_mut(), offsets: source_offsets } },
         };
-        let mut tape = sz_strings_span_t {
+        let tape = sz_strings_span_t {
             layout,
             count: 1,
             payload_bytes: length,
@@ -119,8 +120,9 @@ unsafe fn lookup_tape(source: *const u8, target: *mut u8, length: usize, table: 
             core::ptr::null(),
             1,
             table.as_ptr(),
+            &tape,
             core::ptr::null_mut(),
-            &mut tape,
+            0,
             Capabilities::CPUS.bits(),
             core::ptr::null_mut(),
         )
@@ -405,17 +407,35 @@ impl<A: Allocator> Strings<A> {
     /// Copies `strings` into a column from `allocator`, gathered on the device of `stream`, which
     /// on a GPU reads only tapes in memory it reaches.
     pub fn copy_in(strings: StringsView<'_>, allocator: A, stream: &Stream) -> Result<Self, Status> {
-        Self::written(allocator, stream, |allocator, span| unsafe {
-            sz_strings_to_tape_best(
-                &strings.view,
-                core::ptr::null(),
-                strings.view.count,
-                allocator,
-                span,
-                stream.capabilities().bits(),
-                stream.as_raw(),
-            )
-        })
+        let (count, capabilities) = (strings.view.count, stream.capabilities().bits());
+        Self::filled(
+            allocator,
+            stream,
+            count,
+            |capacity, workspace| unsafe {
+                sz_strings_to_tape_workspace_best(
+                    count,
+                    strings.bytes(),
+                    capacity,
+                    workspace,
+                    capabilities,
+                    stream.as_raw(),
+                )
+            },
+            |span, _, workspace, workspace_bytes| unsafe {
+                sz_strings_to_tape_best(
+                    &strings.view,
+                    core::ptr::null(),
+                    count,
+                    span,
+                    workspace,
+                    workspace_bytes,
+                    capabilities,
+                    stream.as_raw(),
+                )
+            },
+        )
+        .map(|(strings, _)| strings)
     }
 
     /// Splits `text` at the bytes of `delimiters` into a column of the parts between them, every
@@ -481,7 +501,6 @@ impl<A: Allocator> Strings<A> {
             bytes: PhantomData,
         }
     }
-
     /// Fills an empty column from `allocator` through `write`, joining `stream` before anything
     /// reads it, and reports the failure of `write` ahead of the join's.
     fn written(
@@ -502,6 +521,83 @@ impl<A: Allocator> Strings<A> {
         let status = write(&mut lent, &mut strings.span);
         let joined = stream.synchronize();
         status.check().and(joined).map(|()| strings)
+    }
+
+    /// Allocates a column of `count` strings from `allocator` at the payload capacity and with the
+    /// workspace `query` reports, fills it through `write`, which takes the malformed index word,
+    /// device-reachable, and joins `stream` to read it on the host.
+    ///
+    /// Returns the column and the malformed index, `count` when no string is malformed. The queried
+    /// capacity is the bound, so the output always fits it.
+    fn filled(
+        allocator: A,
+        stream: &Stream,
+        count: usize,
+        query: impl FnOnce(&mut usize, &mut Workspace) -> sz_status_t,
+        write: impl FnOnce(&sz_strings_span_t, *mut usize, *mut c_void, usize) -> sz_status_t,
+    ) -> Result<(Self, usize), Status> {
+        let (mut capacity, mut needed) = (0, Workspace::default());
+        query(&mut capacity, &mut needed).check()?;
+        // A 32-bit payload stays below `u32::MAX`, which a saturated last offset then exceeds.
+        let (layout, width) = if capacity < u32::MAX as usize {
+            (sz_strings_layout_t::U32Tape, size_of::<u32>())
+        } else {
+            (sz_strings_layout_t::U64Tape, size_of::<u64>())
+        };
+        let offsets_bytes = count.checked_add(1).and_then(|entries| entries.checked_mul(width));
+        let offsets_bytes = offsets_bytes.ok_or(Status::OverflowRisk)?;
+        let mut strings = Strings {
+            span: sz_strings_span_t {
+                layout,
+                count: 0,
+                payload_bytes: 0,
+                tape: sz_strings_tape_t { data: core::ptr::null_mut(), offsets: core::ptr::null_mut() },
+            },
+            allocator,
+        };
+        let lent = lend(&strings.allocator);
+        unsafe {
+            let offsets = allocate_in::<A>(offsets_bytes, lent.handle, core::ptr::null_mut());
+            if offsets.is_null() {
+                return Err(Status::BadAlloc);
+            }
+            strings.span.count = count;
+            strings.span.tape.offsets = offsets;
+            let data = allocate_in::<A>(capacity, lent.handle, core::ptr::null_mut());
+            if capacity != 0 && data.is_null() {
+                return Err(Status::BadAlloc);
+            }
+            strings.span.payload_bytes = capacity;
+            strings.span.tape.data = data.cast();
+        }
+        let mut workspace = DeviceBuffer::<u8>::new_in(needed.device.smallest_bytes, DeviceAllocator::new(stream)?)?;
+        let (scratch, scratch_bytes) = (&mut workspace).as_raw_mut(stream)?;
+        // A device writes the word in stream order, so it lands in memory that device reaches, and
+        // the CPU on this stack.
+        let mut stack_word = count;
+        let device = !stream.as_raw().is_null();
+        let pinned = PinnedAllocator::new(stream)?;
+        let word_layout = Layout::new::<usize>();
+        let word = if device {
+            pinned.allocate(word_layout).map_err(|_| Status::BadAlloc)?.cast::<usize>()
+        } else {
+            NonNull::from(&mut stack_word)
+        };
+        let status = unsafe {
+            word.write(count);
+            write(&strings.span, word.as_ptr(), scratch.cast(), scratch_bytes)
+        };
+        let joined = stream.synchronize();
+        let malformed = unsafe { word.read() };
+        if device {
+            unsafe { pinned.deallocate(word.cast(), word_layout) };
+        }
+        drop(workspace);
+        match status.check() {
+            Ok(()) | Err(Status::InvalidUtf8) => joined?,
+            Err(status) => return Err(status),
+        }
+        Ok((strings, malformed))
     }
 }
 
@@ -690,18 +786,37 @@ impl<'a> StringsView<'a> {
         allocator: A,
         stream: &Stream,
     ) -> Result<Strings<A>, Status> {
-        Strings::written(allocator, stream, |allocator, span| unsafe {
-            sz_strings_escape_best(
-                &self.view,
-                core::ptr::null(),
-                self.view.count,
-                kind,
-                allocator,
-                span,
-                stream.capabilities().bits(),
-                stream.as_raw(),
-            )
-        })
+        let (count, capabilities) = (self.view.count, stream.capabilities().bits());
+        Strings::filled(
+            allocator,
+            stream,
+            count,
+            |capacity, workspace| unsafe {
+                sz_strings_escape_workspace_best(
+                    count,
+                    self.bytes(),
+                    kind,
+                    capacity,
+                    workspace,
+                    capabilities,
+                    stream.as_raw(),
+                )
+            },
+            |span, _, workspace, workspace_bytes| unsafe {
+                sz_strings_escape_best(
+                    &self.view,
+                    core::ptr::null(),
+                    count,
+                    kind,
+                    span,
+                    workspace,
+                    workspace_bytes,
+                    capabilities,
+                    stream.as_raw(),
+                )
+            },
+        )
+        .map(|(strings, _)| strings)
     }
 
     /// Reverses [`StringsView::escape_in`] for `kind`, stopping at the first string holding a
@@ -712,24 +827,41 @@ impl<'a> StringsView<'a> {
         allocator: A,
         stream: &Stream,
     ) -> Result<Strings<A>, StringsError> {
-        let mut malformed = 0;
-        Strings::written(allocator, stream, |allocator, span| unsafe {
-            sz_strings_unescape_best(
-                &self.view,
-                core::ptr::null(),
-                self.view.count,
-                kind,
-                allocator,
-                span,
-                &mut malformed,
-                stream.capabilities().bits(),
-                stream.as_raw(),
-            )
-        })
-        .map_err(|status| match status {
-            Status::InvalidUtf8 => StringsError::Malformed(malformed),
-            status => StringsError::Failed(status),
-        })
+        let (count, capabilities) = (self.view.count, stream.capabilities().bits());
+        let (strings, malformed) = Strings::filled(
+            allocator,
+            stream,
+            count,
+            |capacity, workspace| unsafe {
+                sz_strings_unescape_workspace_best(
+                    count,
+                    self.bytes(),
+                    capacity,
+                    workspace,
+                    capabilities,
+                    stream.as_raw(),
+                )
+            },
+            |span, malformed, workspace, workspace_bytes| unsafe {
+                sz_strings_unescape_best(
+                    &self.view,
+                    core::ptr::null(),
+                    count,
+                    kind,
+                    span,
+                    malformed,
+                    workspace,
+                    workspace_bytes,
+                    capabilities,
+                    stream.as_raw(),
+                )
+            },
+        )
+        .map_err(StringsError::Failed)?;
+        if malformed < count {
+            return Err(StringsError::Malformed(malformed));
+        }
+        Ok(strings)
     }
 
     /// Maps every byte of every string through `table` into a new column, as [`lookup`] does for
@@ -740,18 +872,36 @@ impl<'a> StringsView<'a> {
         allocator: A,
         stream: &Stream,
     ) -> Result<Strings<A>, Status> {
-        Strings::written(allocator, stream, |allocator, span| unsafe {
-            sz_strings_lookup_best(
-                &self.view,
-                core::ptr::null(),
-                self.view.count,
-                table.as_ptr(),
-                allocator,
-                span,
-                stream.capabilities().bits(),
-                stream.as_raw(),
-            )
-        })
+        let (count, capabilities) = (self.view.count, stream.capabilities().bits());
+        Strings::filled(
+            allocator,
+            stream,
+            count,
+            |capacity, workspace| unsafe {
+                sz_strings_lookup_workspace_best(
+                    count,
+                    self.bytes(),
+                    capacity,
+                    workspace,
+                    capabilities,
+                    stream.as_raw(),
+                )
+            },
+            |span, _, workspace, workspace_bytes| unsafe {
+                sz_strings_lookup_best(
+                    &self.view,
+                    core::ptr::null(),
+                    count,
+                    table.as_ptr(),
+                    span,
+                    workspace,
+                    workspace_bytes,
+                    capabilities,
+                    stream.as_raw(),
+                )
+            },
+        )
+        .map(|(strings, _)| strings)
     }
 
     /// Brings every string into the Unicode `form` into a new column, as [`utf8_norm`] does for one
@@ -762,18 +912,37 @@ impl<'a> StringsView<'a> {
         allocator: A,
         stream: &Stream,
     ) -> Result<Strings<A>, Status> {
-        Strings::written(allocator, stream, |allocator, span| unsafe {
-            sz_strings_normalize_best(
-                &self.view,
-                core::ptr::null(),
-                self.view.count,
-                form,
-                allocator,
-                span,
-                stream.capabilities().bits(),
-                stream.as_raw(),
-            )
-        })
+        let (count, capabilities) = (self.view.count, stream.capabilities().bits());
+        Strings::filled(
+            allocator,
+            stream,
+            count,
+            |capacity, workspace| unsafe {
+                sz_strings_normalize_workspace_best(
+                    count,
+                    self.bytes(),
+                    form,
+                    capacity,
+                    workspace,
+                    capabilities,
+                    stream.as_raw(),
+                )
+            },
+            |span, _, workspace, workspace_bytes| unsafe {
+                sz_strings_normalize_best(
+                    &self.view,
+                    core::ptr::null(),
+                    count,
+                    form,
+                    span,
+                    workspace,
+                    workspace_bytes,
+                    capabilities,
+                    stream.as_raw(),
+                )
+            },
+        )
+        .map(|(strings, _)| strings)
     }
 
     /// Joins the strings into one buffer from `allocator`, with `between` between neighbours, like
@@ -1003,6 +1172,14 @@ impl<'a> StringsView<'a> {
             },
             bytes: PhantomData,
         })
+    }
+
+    /// Bytes of every string together, which size the tape a conversion writes.
+    fn bytes(&self) -> usize {
+        match self.view.layout {
+            sz_strings_layout_t::Accessor => self.iter().fold(0, |total, slice| total.saturating_add(slice.len())),
+            _ => self.offset(self.view.count) - self.offset(0),
+        }
     }
 
     /// Offset `index` of a tape, 32-bit or 64-bit as its layout says.

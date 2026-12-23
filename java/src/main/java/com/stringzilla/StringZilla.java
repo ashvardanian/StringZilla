@@ -198,7 +198,7 @@ public final class StringZilla {
     private static final MethodHandle STRINGZILLA_STRINGS_LOOKUP = downCritical(
             "sz_strings_lookup_best",
             FunctionDescriptor.of(
-                    JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
+                    JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, JAVA_LONG, ADDRESS));
 
     // endregion
 
@@ -743,7 +743,7 @@ public final class StringZilla {
         if (destination.length < source.length) throw new IllegalArgumentException("destination too small");
         if (source.length == 0) return;
         // A tape holds addresses, which a heap array lacks, so the bytes are mapped in place off-heap: the view and
-        // the tape share their blocks, leaving the kernel nothing to allocate.
+        // the tape share their blocks, which always fit.
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment bytes = arena.allocate(source.length);
             MemorySegment.copy(source, 0, bytes, JAVA_BYTE, 0, source.length);
@@ -761,8 +761,9 @@ public final class StringZilla {
                     MemorySegment.NULL,
                     1L,
                     MemorySegment.ofArray(lut),
-                    MemorySegment.NULL,
                     tape,
+                    MemorySegment.NULL,
+                    0L,
                     CPUS,
                     MemorySegment.NULL));
             MemorySegment.copy(bytes, JAVA_BYTE, 0, destination, 0, source.length);

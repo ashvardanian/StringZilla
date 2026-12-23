@@ -641,11 +641,12 @@ static sz_capability_kernels_t const *sz_strings_join_capabilities(void) {
 }
 
 STRINGZILLA_API sz_status_t sz_strings_to_tape_best(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                    sz_size_t count, sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                    sz_capability_t capabilities, sz_stream_t stream) {
+                                                    sz_size_t count, sz_strings_span_t const *tape, void *workspace,
+                                                    sz_size_t workspace_bytes, sz_capability_t capabilities,
+                                                    sz_stream_t stream) {
     sz_capability_kernels_t const *lists = sz_strings_to_tape_capabilities();
     sz_kernel_strings_to_tape_t const kernel = (sz_kernel_strings_to_tape_t)sz_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(strings, order, count, allocator, tape, stream) : sz_kernel_miss_(lists);
+    return kernel ? kernel(strings, order, count, tape, workspace, workspace_bytes, stream) : sz_kernel_miss_(lists);
 }
 
 STRINGZILLA_API sz_status_t sz_strings_to_rows_best(sz_strings_view_t const *strings, sz_size_t const *order,
@@ -657,40 +658,47 @@ STRINGZILLA_API sz_status_t sz_strings_to_rows_best(sz_strings_view_t const *str
 }
 
 STRINGZILLA_API sz_status_t sz_strings_escape_best(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                   sz_size_t count, sz_escape_kind_t kind, sz_allocator_t *allocator,
-                                                   sz_strings_span_t *tape, sz_capability_t capabilities,
+                                                   sz_size_t count, sz_escape_kind_t kind,
+                                                   sz_strings_span_t const *tape, void *workspace,
+                                                   sz_size_t workspace_bytes, sz_capability_t capabilities,
                                                    sz_stream_t stream) {
     sz_capability_kernels_t const *lists = sz_strings_escape_capabilities();
     sz_kernel_strings_escape_t const kernel = (sz_kernel_strings_escape_t)sz_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(strings, order, count, kind, allocator, tape, stream) : sz_kernel_miss_(lists);
+    return kernel ? kernel(strings, order, count, kind, tape, workspace, workspace_bytes, stream)
+                  : sz_kernel_miss_(lists);
 }
 
 STRINGZILLA_API sz_status_t sz_strings_unescape_best(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                     sz_size_t count, sz_escape_kind_t kind, sz_allocator_t *allocator,
-                                                     sz_strings_span_t *tape, sz_size_t *malformed_index,
+                                                     sz_size_t count, sz_escape_kind_t kind,
+                                                     sz_strings_span_t const *tape, sz_size_t *malformed_index,
+                                                     void *workspace, sz_size_t workspace_bytes,
                                                      sz_capability_t capabilities, sz_stream_t stream) {
     sz_capability_kernels_t const *lists = sz_strings_unescape_capabilities();
     sz_kernel_strings_unescape_t const kernel = (sz_kernel_strings_unescape_t)sz_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(strings, order, count, kind, allocator, tape, malformed_index, stream)
+    return kernel ? kernel(strings, order, count, kind, tape, malformed_index, workspace, workspace_bytes, stream)
                   : sz_kernel_miss_(lists);
 }
 
 STRINGZILLA_API sz_status_t sz_strings_lookup_best(sz_strings_view_t const *strings, sz_size_t const *order,
                                                    sz_size_t count, char const lut[sz_at_least_(256)],
-                                                   sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                   sz_capability_t capabilities, sz_stream_t stream) {
+                                                   sz_strings_span_t const *tape, void *workspace,
+                                                   sz_size_t workspace_bytes, sz_capability_t capabilities,
+                                                   sz_stream_t stream) {
     sz_capability_kernels_t const *lists = sz_strings_lookup_capabilities();
     sz_kernel_strings_lookup_t const kernel = (sz_kernel_strings_lookup_t)sz_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(strings, order, count, lut, allocator, tape, stream) : sz_kernel_miss_(lists);
+    return kernel ? kernel(strings, order, count, lut, tape, workspace, workspace_bytes, stream)
+                  : sz_kernel_miss_(lists);
 }
 
 STRINGZILLA_API sz_status_t sz_strings_normalize_best(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                      sz_size_t count, sz_normal_form_t form, sz_allocator_t *allocator,
-                                                      sz_strings_span_t *tape, sz_capability_t capabilities,
+                                                      sz_size_t count, sz_normal_form_t form,
+                                                      sz_strings_span_t const *tape, void *workspace,
+                                                      sz_size_t workspace_bytes, sz_capability_t capabilities,
                                                       sz_stream_t stream) {
     sz_capability_kernels_t const *lists = sz_strings_normalize_capabilities();
     sz_kernel_strings_normalize_t const kernel = (sz_kernel_strings_normalize_t)sz_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(strings, order, count, form, allocator, tape, stream) : sz_kernel_miss_(lists);
+    return kernel ? kernel(strings, order, count, form, tape, workspace, workspace_bytes, stream)
+                  : sz_kernel_miss_(lists);
 }
 
 STRINGZILLA_API sz_status_t sz_strings_split_best(sz_cptr_t text, sz_size_t length, sz_byteset_t const *delimiters,
@@ -720,6 +728,157 @@ STRINGZILLA_API sz_status_t sz_strings_join_best(sz_strings_view_t const *column
     return kernel ? kernel(columns, columns_count, rows, frames, between, output, length, stream)
                   : sz_kernel_miss_(lists);
 }
+
+#if STRINGZILLA_FAMILY_STRINGS
+
+/** The backend a verb of @p lists runs on for @p capabilities, as the sizing queries follow it. */
+static sz_capability_t sz_strings_backend_(sz_capability_t capabilities, sz_capability_kernels_t const *lists) {
+    return sz_kernel_pick_(capabilities, lists) ? sz_capability_pick_(capabilities, lists) : 0;
+}
+
+STRINGZILLA_API sz_status_t sz_strings_to_tape_workspace_best(sz_size_t count, sz_size_t bytes,
+                                                              sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                              sz_capability_t capabilities, sz_stream_t stream) {
+    sz_capability_kernels_t const *lists = sz_strings_to_tape_capabilities();
+    sz_capability_t const backend = sz_strings_backend_(capabilities, lists);
+#if STRINGZILLA_TARGET_CUDA
+    if (backend & sz_cap_cuda_k)
+        return sz_strings_to_tape_workspace_cuda(count, bytes, payload_capacity, workspace, stream);
+#endif
+#if STRINGZILLA_TARGET_ROCM
+    if (backend & sz_cap_rocm_k)
+        return sz_strings_to_tape_workspace_rocm(count, bytes, payload_capacity, workspace, stream);
+#endif
+#if STRINGZILLA_TARGET_METAL
+    if (backend & sz_cap_metal_k)
+        return sz_strings_to_tape_workspace_metal(count, bytes, payload_capacity, workspace, stream);
+#endif
+    return backend ? sz_strings_to_tape_workspace_serial(count, bytes, payload_capacity, workspace, stream)
+                   : sz_kernel_miss_(lists);
+}
+
+STRINGZILLA_API sz_status_t sz_strings_lookup_workspace_best(sz_size_t count, sz_size_t bytes,
+                                                             sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                             sz_capability_t capabilities, sz_stream_t stream) {
+    sz_capability_kernels_t const *lists = sz_strings_lookup_capabilities();
+    sz_capability_t const backend = sz_strings_backend_(capabilities, lists);
+#if STRINGZILLA_TARGET_CUDA
+    if (backend & sz_cap_cuda_k)
+        return sz_strings_lookup_workspace_cuda(count, bytes, payload_capacity, workspace, stream);
+#endif
+#if STRINGZILLA_TARGET_ROCM
+    if (backend & sz_cap_rocm_k)
+        return sz_strings_lookup_workspace_rocm(count, bytes, payload_capacity, workspace, stream);
+#endif
+#if STRINGZILLA_TARGET_METAL
+    if (backend & sz_cap_metal_k)
+        return sz_strings_lookup_workspace_metal(count, bytes, payload_capacity, workspace, stream);
+#endif
+    return backend ? sz_strings_lookup_workspace_serial(count, bytes, payload_capacity, workspace, stream)
+                   : sz_kernel_miss_(lists);
+}
+
+STRINGZILLA_API sz_status_t sz_strings_escape_workspace_best(sz_size_t count, sz_size_t bytes, sz_escape_kind_t kind,
+                                                             sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                             sz_capability_t capabilities, sz_stream_t stream) {
+    sz_capability_kernels_t const *lists = sz_strings_escape_capabilities();
+    sz_capability_t const backend = sz_strings_backend_(capabilities, lists);
+#if STRINGZILLA_TARGET_CUDA
+    if (backend & sz_cap_cuda_k)
+        return sz_strings_escape_workspace_cuda(count, bytes, kind, payload_capacity, workspace, stream);
+#endif
+#if STRINGZILLA_TARGET_ROCM
+    if (backend & sz_cap_rocm_k)
+        return sz_strings_escape_workspace_rocm(count, bytes, kind, payload_capacity, workspace, stream);
+#endif
+#if STRINGZILLA_TARGET_METAL
+    if (backend & sz_cap_metal_k)
+        return sz_strings_escape_workspace_metal(count, bytes, kind, payload_capacity, workspace, stream);
+#endif
+    return backend ? sz_strings_escape_workspace_serial(count, bytes, kind, payload_capacity, workspace, stream)
+                   : sz_kernel_miss_(lists);
+}
+
+STRINGZILLA_API sz_status_t sz_strings_unescape_workspace_best(sz_size_t count, sz_size_t bytes,
+                                                               sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                               sz_capability_t capabilities, sz_stream_t stream) {
+    sz_capability_kernels_t const *lists = sz_strings_unescape_capabilities();
+    sz_capability_t const backend = sz_strings_backend_(capabilities, lists);
+#if STRINGZILLA_TARGET_CUDA
+    if (backend & sz_cap_cuda_k)
+        return sz_strings_unescape_workspace_cuda(count, bytes, payload_capacity, workspace, stream);
+#endif
+#if STRINGZILLA_TARGET_ROCM
+    if (backend & sz_cap_rocm_k)
+        return sz_strings_unescape_workspace_rocm(count, bytes, payload_capacity, workspace, stream);
+#endif
+#if STRINGZILLA_TARGET_METAL
+    if (backend & sz_cap_metal_k)
+        return sz_strings_unescape_workspace_metal(count, bytes, payload_capacity, workspace, stream);
+#endif
+    return backend ? sz_strings_unescape_workspace_serial(count, bytes, payload_capacity, workspace, stream)
+                   : sz_kernel_miss_(lists);
+}
+
+STRINGZILLA_API sz_status_t sz_strings_normalize_workspace_best(sz_size_t count, sz_size_t bytes, sz_normal_form_t form,
+                                                                sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                                sz_capability_t capabilities, sz_stream_t stream) {
+    sz_capability_kernels_t const *lists = sz_strings_normalize_capabilities();
+    sz_capability_t const backend = sz_strings_backend_(capabilities, lists);
+#if STRINGZILLA_TARGET_CUDA
+    if (backend & sz_cap_cuda_k)
+        return sz_strings_normalize_workspace_cuda(count, bytes, form, payload_capacity, workspace, stream);
+#endif
+#if STRINGZILLA_TARGET_ROCM
+    if (backend & sz_cap_rocm_k)
+        return sz_strings_normalize_workspace_rocm(count, bytes, form, payload_capacity, workspace, stream);
+#endif
+#if STRINGZILLA_TARGET_METAL
+    if (backend & sz_cap_metal_k)
+        return sz_strings_normalize_workspace_metal(count, bytes, form, payload_capacity, workspace, stream);
+#endif
+    return backend ? sz_strings_normalize_workspace_serial(count, bytes, form, payload_capacity, workspace, stream)
+                   : sz_kernel_miss_(lists);
+}
+
+#else
+
+/*  A build leaving the family out answers its sizing queries as its verbs, with no backend. */
+STRINGZILLA_API sz_status_t sz_strings_to_tape_workspace_best(sz_size_t count, sz_size_t bytes,
+                                                              sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                              sz_capability_t capabilities, sz_stream_t stream) {
+    sz_unused_(count), sz_unused_(bytes), sz_unused_(payload_capacity), sz_unused_(workspace), sz_unused_(capabilities),
+        sz_unused_(stream);
+    return sz_unsupported_k;
+}
+
+STRINGZILLA_API sz_status_t sz_strings_lookup_workspace_best(sz_size_t count, sz_size_t bytes,
+                                                             sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                             sz_capability_t capabilities, sz_stream_t stream) {
+    return sz_strings_to_tape_workspace_best(count, bytes, payload_capacity, workspace, capabilities, stream);
+}
+
+STRINGZILLA_API sz_status_t sz_strings_escape_workspace_best(sz_size_t count, sz_size_t bytes, sz_escape_kind_t kind,
+                                                             sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                             sz_capability_t capabilities, sz_stream_t stream) {
+    sz_unused_(kind);
+    return sz_strings_to_tape_workspace_best(count, bytes, payload_capacity, workspace, capabilities, stream);
+}
+
+STRINGZILLA_API sz_status_t sz_strings_unescape_workspace_best(sz_size_t count, sz_size_t bytes,
+                                                               sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                               sz_capability_t capabilities, sz_stream_t stream) {
+    return sz_strings_to_tape_workspace_best(count, bytes, payload_capacity, workspace, capabilities, stream);
+}
+
+STRINGZILLA_API sz_status_t sz_strings_normalize_workspace_best(sz_size_t count, sz_size_t bytes, sz_normal_form_t form,
+                                                                sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                                sz_capability_t capabilities, sz_stream_t stream) {
+    sz_unused_(form);
+    return sz_strings_to_tape_workspace_best(count, bytes, payload_capacity, workspace, capabilities, stream);
+}
+
+#endif // STRINGZILLA_FAMILY_STRINGS
 
 STRINGZILLA_API sz_status_t sz_strings_find_kernel(sz_kernel_kind_t kind, sz_capability_t capabilities,
                                                    sz_kernel_punned_t *kernel, sz_capability_t *capability) {

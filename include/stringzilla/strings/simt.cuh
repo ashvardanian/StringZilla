@@ -5,17 +5,18 @@
  *  @brief The string collection kernels CUDA and ROCm share: measuring every output string, prefix
  *      sums of those lengths into tape offsets, and writing every string where its offset points.
  *
- *  A verb measures its output with one thread per string, scans the lengths into offsets, and once
- *  its host side has read the total back and sized the tape, writes every string. Escaping,
- *  unescaping and normalizing run one thread per string through the very helper that measured it,
- *  @c sz_utf8_norm_span_simt_ for the last; copies and lookups run a warp per string, or the whole
- *  grid over one run of bytes when a tape is read in its own order.
+ *  A verb measures its output with one thread per string, scans the lengths into offsets, decides
+ *  on one thread how many whole strings the caller's tape takes, and writes every offset and those
+ *  strings. Escaping, unescaping and normalizing run one thread per string through the very helper
+ *  that measured it, @c sz_utf8_norm_span_simt_ for the last; copies and lookups run a warp per
+ *  string through an order, and spread the bytes across the grid for a tape read in its own, as a
+ *  lookup mapping a tape in place does.
  *
  *  The escape helpers repeat those of <tt>serial.h</tt> step for step, with a plain byte-set search in
  *  place of a tier's vectorized one, and decode UTF-8 through the same @c sz_rune_decode.
  *
- *  A verb's scratch holds <tt>count + 1</tt> offsets, which its measuring kernel first fills with lengths,
- *  then the first malformed position and the payload of the strings before it, then the block sums
+ *  A verb's scratch holds <tt>count + 1</tt> offsets, which its measuring kernel first fills with
+ *  lengths, then the first malformed position, the count of strings that fit, and the block sums
  *  of the scan.
  *
  *  @sa c/stringzilla/strings.h
@@ -41,8 +42,8 @@ enum {
     /** Threads to a block, which the block scan and the staged lookup table assume. */
     sz_strings_threads_simt_k = 256,
 
-    /** Threads of the payload kernel, which moves a single offset. */
-    sz_strings_payload_threads_simt_k = 1,
+    /** Threads of the fit kernel, which decides on one thread what the caller's tape takes. */
+    sz_strings_fit_threads_simt_k = 1,
 
     /** Lanes sharing a string in the copying kernels: a warp on NVIDIA, half a wavefront on AMD. */
     sz_strings_lanes_simt_k = 32,
@@ -457,10 +458,10 @@ STRINGZILLA_DEVICE sz_ptr_t sz_strings_payload_simt_(sz_strings_span_t tape) {
     return tape.layout == sz_strings_u64_tape_k ? tape.data.u64_tape.data : tape.data.u32_tape.data;
 }
 
-/** Sets offset @p index of @p tape. */
+/** Sets offset @p index of @p tape, saturating 32-bit offsets at @c UINT32_MAX. */
 STRINGZILLA_DEVICE void sz_strings_offset_set_simt_(sz_strings_span_t tape, sz_size_t index, sz_size_t offset) {
     if (tape.layout == sz_strings_u64_tape_k) tape.data.u64_tape.offsets[index] = offset;
-    else tape.data.u32_tape.offsets[index] = (sz_u32_t)offset;
+    else tape.data.u32_tape.offsets[index] = (sz_u32_t)sz_min_of_two(offset, (sz_size_t)0xFFFFFFFFu);
 }
 
 /** Scans each block's own @p lengths into @p offsets with @p block_scan, leaving its total in
@@ -477,10 +478,9 @@ STRINGZILLA_DEVICE void sz_strings_scan_local_simt_(sz_u64_t *offsets, sz_u64_t 
     if (!threadIdx.x) blocks[blockIdx.x] = total;
 }
 
-/** Scans the totals @ref sz_strings_scan_local_simt_ left in @p blocks with @p block_scan, from
- *  @p target_offset on, on one block. */
+/** Scans the totals @ref sz_strings_scan_local_simt_ left in @p blocks on one block. */
 STRINGZILLA_DEVICE void sz_strings_scan_blocks_simt_(sz_size_t *blocks, sz_size_t block_count, sz_u64_t *offsets,
-                                                     sz_size_t count, sz_size_t target_offset,
+                                                     sz_size_t count,
                                                      sz_size_t (*block_scan)(sz_size_t, sz_size_t *, sz_size_t *,
                                                                              unsigned)) {
     __shared__ sz_size_t shared[sz_strings_threads_simt_k];
@@ -488,13 +488,13 @@ STRINGZILLA_DEVICE void sz_strings_scan_blocks_simt_(sz_size_t *blocks, sz_size_
     sz_size_t const first = threadIdx.x * chunk, end = sz_min_of_two(first + chunk, block_count);
     sz_size_t mine = 0, total = 0;
     for (sz_size_t index = first; index < end; ++index) mine += blocks[index];
-    sz_size_t running = target_offset + block_scan(mine, shared, &total, sz_strings_threads_simt_k);
+    sz_size_t running = block_scan(mine, shared, &total, sz_strings_threads_simt_k);
     for (sz_size_t index = first; index < end; ++index) {
         sz_size_t const value = blocks[index];
         blocks[index] = running;
         running += value;
     }
-    if (!threadIdx.x) offsets[count] = target_offset + total;
+    if (!threadIdx.x) offsets[count] = total;
 }
 
 STRINGZILLA_DEVICE void sz_strings_scan_offsets_simt_(sz_u64_t *offsets, sz_size_t count, sz_size_t const *blocks) {
@@ -502,10 +502,29 @@ STRINGZILLA_DEVICE void sz_strings_scan_offsets_simt_(sz_u64_t *offsets, sz_size
     if (row < count) offsets[row] += blocks[blockIdx.x];
 }
 
-/** Puts the payload of the strings before the first malformed one right after that position. */
-STRINGZILLA_DEVICE void sz_strings_payload_offset_simt_(sz_u64_t *offsets, sz_size_t count) {
-    sz_u64_t const malformed = offsets[count + 1];
-    offsets[count + 2] = offsets[malformed < count ? malformed : count];
+/** Decides on one thread which of the @p count scanned strings @p tape takes: the longest prefix of
+ *  whole strings before the first malformed one within its payload, leaving that position and then
+ *  their count right after the scanned offsets. Writes the first offset of @p tape, and the
+ *  malformed position into a non-null @p malformed_index, as the verb's only report. */
+STRINGZILLA_DEVICE void sz_strings_fit_simt_(sz_u64_t *offsets, sz_size_t count, sz_strings_span_t tape,
+                                             sz_size_t *malformed_index) {
+    sz_size_t const malformed = count && malformed_index ? (sz_size_t)sz_min_of_two(offsets[count + 1], (sz_u64_t)count)
+                                                         : count;
+    sz_size_t low = 0, high = malformed;
+    while (low != high) {
+        sz_size_t const middle = high - (high - low) / 2;
+        if (offsets[middle] <= tape.payload_bytes) low = middle;
+        else high = middle - 1;
+    }
+    offsets[count + 1] = malformed, offsets[count + 2] = low;
+    sz_strings_offset_set_simt_(tape, 0, 0);
+    if (malformed_index) *malformed_index = malformed;
+}
+
+/** Offset @p position of the written tape: the bytes the strings before it need, every string from
+ *  the @p malformed one on empty. */
+STRINGZILLA_DEVICE sz_size_t sz_strings_fitted_simt_(sz_u64_t const *offsets, sz_size_t position, sz_size_t malformed) {
+    return (sz_size_t)offsets[sz_min_of_two(position, malformed)];
 }
 
 STRINGZILLA_DEVICE void sz_strings_lengths_simt_(sz_strings_view_t strings, sz_size_t const *order, sz_size_t count,
@@ -543,12 +562,15 @@ STRINGZILLA_DEVICE void sz_strings_escape_simt_(sz_strings_view_t strings, sz_si
                                                 sz_escape_kind_t kind, sz_u64_t const *offsets,
                                                 sz_strings_span_t tape) {
     sz_ptr_t const payload = sz_strings_payload_simt_(tape);
-    sz_size_t const stride = (sz_size_t)gridDim.x * blockDim.x;
+    sz_size_t const stride = (sz_size_t)gridDim.x * blockDim.x, kept = (sz_size_t)offsets[count + 2];
+    sz_size_t const malformed = (sz_size_t)offsets[count + 1];
     for (sz_size_t position = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x; position < count; position += stride) {
-        sz_size_t const index = order ? order[position] : position;
-        sz_strings_escape_one_simt_(kind, sz_strings_start_simt_(strings, index),
-                                    sz_strings_length_simt_(strings, index), payload + offsets[position]);
-        sz_strings_offset_set_simt_(tape, position + 1, offsets[position + 1]);
+        if (position < kept) {
+            sz_size_t const index = order ? order[position] : position;
+            sz_strings_escape_one_simt_(kind, sz_strings_start_simt_(strings, index),
+                                        sz_strings_length_simt_(strings, index), payload + offsets[position]);
+        }
+        sz_strings_offset_set_simt_(tape, position + 1, sz_strings_fitted_simt_(offsets, position + 1, malformed));
     }
 }
 
@@ -556,55 +578,69 @@ STRINGZILLA_DEVICE void sz_strings_unescape_simt_(sz_strings_view_t strings, sz_
                                                   sz_escape_kind_t kind, sz_u64_t const *offsets,
                                                   sz_strings_span_t tape) {
     sz_ptr_t const payload = sz_strings_payload_simt_(tape);
-    sz_size_t const stride = (sz_size_t)gridDim.x * blockDim.x;
+    sz_size_t const stride = (sz_size_t)gridDim.x * blockDim.x, kept = (sz_size_t)offsets[count + 2];
+    sz_size_t const malformed = (sz_size_t)offsets[count + 1];
     for (sz_size_t position = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x; position < count; position += stride) {
-        sz_size_t const index = order ? order[position] : position;
-        sz_strings_unescape_one_simt_(kind, sz_strings_start_simt_(strings, index),
-                                      sz_strings_length_simt_(strings, index), payload + offsets[position]);
-        sz_strings_offset_set_simt_(tape, position + 1, offsets[position + 1]);
+        if (position < kept) {
+            sz_size_t const index = order ? order[position] : position;
+            sz_strings_unescape_one_simt_(kind, sz_strings_start_simt_(strings, index),
+                                          sz_strings_length_simt_(strings, index), payload + offsets[position]);
+        }
+        sz_strings_offset_set_simt_(tape, position + 1, sz_strings_fitted_simt_(offsets, position + 1, malformed));
     }
 }
 
-/** Copies every string through @p lut, a warp to a string, where @p offsets places it. */
+/** Copies the strings that fit through @p lut where @p offsets places them: a warp to a string
+ *  through @p order, or the bytes of a tape read in its own order spread across the grid. */
 STRINGZILLA_DEVICE void sz_strings_gather_simt_(sz_strings_view_t strings, sz_size_t const *order, sz_size_t count,
                                                 sz_strings_lut_simt_t lut, sz_u64_t const *offsets,
                                                 sz_strings_span_t tape) {
     __shared__ sz_u8_t table[sz_strings_threads_simt_k];
     table[threadIdx.x] = lut.bytes[threadIdx.x];
     __syncthreads();
-    sz_ptr_t const payload = sz_strings_payload_simt_(tape);
+    sz_u8_t *const payload = (sz_u8_t *)sz_strings_payload_simt_(tape);
+    sz_size_t const kept = (sz_size_t)offsets[count + 2], malformed = (sz_size_t)offsets[count + 1];
+    sz_size_t const thread_index = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    if (!order) {
+        sz_u8_t const *const source = (sz_u8_t const *)sz_strings_start_simt_(strings, 0);
+        sz_size_t const stride = (sz_size_t)gridDim.x * blockDim.x, bytes = (sz_size_t)offsets[kept];
+        for (sz_size_t offset = thread_index; offset < bytes; offset += stride) payload[offset] = table[source[offset]];
+        for (sz_size_t position = thread_index; position < count; position += stride)
+            sz_strings_offset_set_simt_(tape, position + 1, sz_strings_fitted_simt_(offsets, position + 1, malformed));
+        return;
+    }
     sz_size_t const lane = threadIdx.x % sz_strings_lanes_simt_k;
     sz_size_t const stride = (sz_size_t)gridDim.x * blockDim.x / sz_strings_lanes_simt_k;
-    for (sz_size_t position = ((sz_size_t)blockIdx.x * blockDim.x + threadIdx.x) / sz_strings_lanes_simt_k;
-         position < count; position += stride) {
-        sz_size_t const index = order ? order[position] : position;
-        sz_u8_t const *const source = (sz_u8_t const *)sz_strings_start_simt_(strings, index);
-        sz_size_t const length = sz_strings_length_simt_(strings, index);
-        sz_u8_t *const target = (sz_u8_t *)payload + offsets[position];
-        for (sz_size_t offset = lane; offset < length; offset += sz_strings_lanes_simt_k)
-            target[offset] = table[source[offset]];
-        if (!lane) sz_strings_offset_set_simt_(tape, position + 1, offsets[position + 1]);
+    for (sz_size_t position = thread_index / sz_strings_lanes_simt_k; position < count; position += stride) {
+        if (position < kept) {
+            sz_size_t const index = order[position];
+            sz_u8_t const *const source = (sz_u8_t const *)sz_strings_start_simt_(strings, index);
+            sz_size_t const length = sz_strings_length_simt_(strings, index);
+            sz_u8_t *const target = payload + offsets[position];
+            for (sz_size_t offset = lane; offset < length; offset += sz_strings_lanes_simt_k)
+                target[offset] = table[source[offset]];
+        }
+        if (!lane)
+            sz_strings_offset_set_simt_(tape, position + 1, sz_strings_fitted_simt_(offsets, position + 1, malformed));
     }
 }
 
-/** Maps one run of bytes through @p lut, where @p target may be @p source itself. */
-STRINGZILLA_DEVICE void sz_strings_lookup_simt_(sz_u8_t const *source, sz_size_t length, sz_strings_lut_simt_t lut,
-                                                sz_u8_t *target) {
+/** Maps the bytes of the first @p count strings of @p tape through @p lut in place, spread across
+ *  the grid, its offsets untouched, and none at all if they run past its payload. */
+STRINGZILLA_DEVICE void sz_strings_lookup_simt_(sz_strings_span_t tape, sz_size_t count, sz_strings_lut_simt_t lut) {
     __shared__ sz_u8_t table[sz_strings_threads_simt_k];
     table[threadIdx.x] = lut.bytes[threadIdx.x];
     __syncthreads();
+    if (!count) return;
+    sz_size_t const first = tape.layout == sz_strings_u64_tape_k ? (sz_size_t)tape.data.u64_tape.offsets[0]
+                                                                 : tape.data.u32_tape.offsets[0];
+    sz_size_t const end = tape.layout == sz_strings_u64_tape_k ? (sz_size_t)tape.data.u64_tape.offsets[count]
+                                                               : tape.data.u32_tape.offsets[count];
+    if (end > tape.payload_bytes || end <= first) return;
+    sz_u8_t *const payload = (sz_u8_t *)sz_strings_payload_simt_(tape);
     sz_size_t const stride = (sz_size_t)gridDim.x * blockDim.x;
-    for (sz_size_t offset = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x; offset < length; offset += stride)
-        target[offset] = table[source[offset]];
-}
-
-/** Writes the offsets of @p strings into @p tape, moved down so the first one is zero. */
-STRINGZILLA_DEVICE void sz_strings_rebase_simt_(sz_strings_view_t strings, sz_size_t count, sz_strings_span_t tape) {
-    sz_size_t const stride = (sz_size_t)gridDim.x * blockDim.x;
-    for (sz_size_t position = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x; position <= count; position += stride)
-        sz_strings_offset_set_simt_(
-            tape, position,
-            (sz_size_t)(sz_strings_start_simt_(strings, position) - sz_strings_start_simt_(strings, 0)));
+    for (sz_size_t offset = first + (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x; offset < end; offset += stride)
+        payload[offset] = table[payload[offset]];
 }
 
 /** Writes every string into its NUL-padded row, a warp to a row, raising @p longest to fit it. */
@@ -642,13 +678,16 @@ STRINGZILLA_DEVICE void sz_strings_normalize_simt_(sz_strings_view_t strings, sz
                                                    sz_normal_form_t form, sz_u64_t const *offsets,
                                                    sz_strings_span_t tape, sz_utf8_norm_tables_simt_t const *tables) {
     sz_u8_t *const payload = (sz_u8_t *)sz_strings_payload_simt_(tape);
-    sz_size_t const stride = (sz_size_t)gridDim.x * blockDim.x;
+    sz_size_t const stride = (sz_size_t)gridDim.x * blockDim.x, kept = (sz_size_t)offsets[count + 2];
+    sz_size_t const malformed = (sz_size_t)offsets[count + 1];
     for (sz_size_t position = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x; position < count; position += stride) {
-        sz_size_t const index = order ? order[position] : position;
-        sz_size_t const length = sz_strings_length_simt_(strings, index);
-        sz_utf8_norm_span_simt_(tables, (sz_u8_t const *)sz_strings_start_simt_(strings, index), length, 0, length,
-                                form, payload + offsets[position]);
-        sz_strings_offset_set_simt_(tape, position + 1, offsets[position + 1]);
+        if (position < kept) {
+            sz_size_t const index = order ? order[position] : position;
+            sz_size_t const length = sz_strings_length_simt_(strings, index);
+            sz_utf8_norm_span_simt_(tables, (sz_u8_t const *)sz_strings_start_simt_(strings, index), length, 0, length,
+                                    form, payload + offsets[position]);
+        }
+        sz_strings_offset_set_simt_(tape, position + 1, sz_strings_fitted_simt_(offsets, position + 1, malformed));
     }
 }
 

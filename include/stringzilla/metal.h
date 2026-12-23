@@ -808,8 +808,14 @@ STRINGZILLA_INLINE sz_status_t sz_stream_fill_metal_(void *queue, sz_stream_t *s
     sz_stream_metal_t_ *const record = (sz_stream_metal_t_ *)calloc(1, sizeof(sz_stream_metal_t_));
     if (!record) return sz_bad_alloc_k;
     // Zero is `OS_UNFAIR_LOCK_INIT`, so the cleared record starts unlocked.
-    record->vendor = sz_capability_group_metal_k, record->queue = sz_metal_get_(queue, "retain");
-    record->state = state;
+    record->vendor = sz_capability_group_metal_k, record->state = state;
+    // A default queue holds 64 uncompleted command buffers, so a commit sheds before it grows.
+    record->commands = (void **)malloc(64 * sizeof(void *)), record->commands_capacity = 64;
+    if (!record->commands) {
+        free(record);
+        return sz_bad_alloc_k;
+    }
+    record->queue = sz_metal_get_(queue, "retain");
     *stream = record;
     return sz_success_k;
 }

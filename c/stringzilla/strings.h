@@ -8,7 +8,7 @@
  *  reordered or sampled through indices, or one text, and writes NUL-padded rows, one buffer, or a
  *  @c sz_strings_span_t tape:
  *
- *  - @c sz_strings_to_tape_best - gathers strings into a tape, reusing its blocks when they fit.
+ *  - @c sz_strings_to_tape_best - gathers strings into the caller's tape, sized by its own query.
  *  - @c sz_strings_to_rows_best - writes strings into NUL-padded rows, truncating longer ones.
  *  - @c sz_strings_escape_best - escapes strings for JSON, CSV, hex, HTML, URLs or terminals.
  *  - @c sz_strings_unescape_best - reverses that escaping, naming the first malformed string.
@@ -39,137 +39,211 @@ extern "C" {
 #pragma region Core API
 
 /**
+ *  @brief The payload that always suffices, and the workspace a call needs, to write up to @p count
+ *      strings of @p bytes together into a tape, from those sizes alone.
+ *
+ *  Every tape-writing verb has its own query, as its bound follows its options: the gathered bytes
+ *  for @c sz_strings_to_tape_best and @c sz_strings_lookup_best, at most the input for
+ *  @c sz_strings_unescape_best, a factor per @c sz_escape_kind_t for @c sz_strings_escape_best,
+ *  and @c sz_utf8_norm_target_capacity for @c sz_strings_normalize_best.
+ *
+ *  @param[in] count The most strings one call will write.
+ *  @param[in] bytes The most input bytes they will span together.
+ *  @param[out] payload_capacity The payload bytes that always suffice, saturating at
+ *      @c STRINGZILLA_SIZE_MAX; a caller knowing better may pass fewer.
+ *  @param[out] workspace The scratch to pass: none on the CPU, a scan of @p count lengths on a GPU.
+ *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu reports.
+ *  @param[in] stream Null on the CPU, or the GPU stream naming the device, which is never joined.
+ *
+ *  @note Reads no strings and never joins.
+ *
+ *  @par Statuses:
+ *  - @c sz_missing_kernel_k No capability in @p capabilities has the verb.
+ *  - @c sz_device_memory_mismatch_k A stream on the CPU, or one the device cannot use.
+ */
+STRINGZILLA_API sz_status_t sz_strings_to_tape_workspace_best(sz_size_t count, sz_size_t bytes,
+                                                              sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                              sz_capability_t capabilities, sz_stream_t stream);
+
+/** @copydoc sz_strings_to_tape_workspace_best */
+STRINGZILLA_API sz_status_t sz_strings_to_tape_workspace_serial(sz_size_t count, sz_size_t bytes,
+                                                                sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                                sz_stream_t stream);
+
+#if STRINGZILLA_TARGET_CUDA
+
+/** @copydoc sz_strings_to_tape_workspace_best */
+STRINGZILLA_API sz_status_t sz_strings_to_tape_workspace_cuda(sz_size_t count, sz_size_t bytes,
+                                                              sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                              sz_stream_t stream);
+#endif
+
+#if STRINGZILLA_TARGET_ROCM
+
+/** @copydoc sz_strings_to_tape_workspace_best */
+STRINGZILLA_API sz_status_t sz_strings_to_tape_workspace_rocm(sz_size_t count, sz_size_t bytes,
+                                                              sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                              sz_stream_t stream);
+#endif
+
+#if STRINGZILLA_TARGET_METAL
+
+/** @copydoc sz_strings_to_tape_workspace_best */
+STRINGZILLA_API sz_status_t sz_strings_to_tape_workspace_metal(sz_size_t count, sz_size_t bytes,
+                                                               sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                               sz_stream_t stream);
+#endif
+
+/**
  *  @brief Gathers <tt>strings[order[i]]</tt>, or the first @p count strings without @p order, into a tape.
  *
  *  Reads any layout on the CPU, so it turns accessor-backed strings, slices and permutations into a
- *  tape that GPU kernels and Apache Arrow read directly, while GPUs gather tapes alone. The payload
- *  and the offsets are two blocks, exactly as large as they must be, with 32-bit offsets while the
- *  payload fits in 4 GiB and 64-bit beyond.
+ *  tape that GPU kernels and Apache Arrow read directly, while GPUs gather tapes alone.
  *
- *  Every collection verb is atomic: it succeeds and leaves @p tape holding the whole result, or it
- *  fails and leaves @p tape, its blocks and their bytes as they were. Blocks of exactly the sizes
- *  the result needs are written in place, so a borrowed span of the right sizes needs no
- *  allocator; any other @p tape receives fresh blocks from @p allocator, and its old ones go back
- *  only once the result is written. A whole tape gathered onto itself is left as it is.
+ *  Every tape-writing verb fills blocks the caller owns, in the offsets width @p tape already
+ *  names, and never allocates, so a device call only enqueues. The result is the tape of @p count
+ *  strings in the first <tt>count + 1</tt> offsets, starting at zero. Every offset is written, as the
+ *  bytes the strings before it need, so @c offsets[count] is the payload the whole output needs,
+ *  saturating at @c UINT32_MAX in a tape of 32-bit offsets, while only the strings ending within
+ *  the payload get their bytes. A payload of the verb's query bound always fits; a smaller one fits
+ *  when @c offsets[count] is at most @c payload_bytes, and else is retried with that many bytes, as
+ *  a tape past its payload is no tape of strings until then.
+ *
+ *  A short payload is no error, as an output whose shape fixes its size would be refused at entry:
+ *  string verbs and queries produce lengths no caller can predict, so a tight first guess and one
+ *  exact retry often cost less than the worst case of every byte.
+ *
+ *  The output may share no block with @p strings, on Metal no buffer even at disjoint ranges, as
+ *  there an allocation is one buffer, but as @c sz_strings_lookup_best allows.
  *
  *  @param[in] strings The strings to gather, in any layout.
  *  @param[in] order Indices into @p strings, possibly repeated, or null for the first @p count.
  *  @param[in] count Number of strings to write.
- *  @param[in] allocator Where the blocks of @p tape come from and return to.
- *  @param[in,out] tape A zeroed span, one an earlier call produced, or the one @p strings views.
+ *  @param[in,out] tape The caller's blocks: @c count the strings its offsets hold, one less than
+ *      its entries, and @c payload_bytes the bytes its payload holds; neither is replaced, and the
+ *      span itself is never written.
+ *  @param[in] workspace Scratch of the size the verb's query reports, on @c sz_default_alignment_k,
+ *      device-reachable on a device and untouched until the call is done.
+ *  @param[in] workspace_bytes Bytes of @p workspace.
  *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
- *  @note A GPU call reads the payload size back before allocating, synchronizing @p stream once.
- *
  *  @par Statuses:
+ *  - @c sz_unexpected_dimensions_k Fewer offsets in @p tape than @p count strings take, a null
+ *    offsets block, a null payload of nonzero bytes, a short @p workspace, or an output sharing a
+ *    block with @p strings, all before anything is written.
+ *  - @c sz_overflow_risk_k A payload of @c UINT32_MAX bytes or more in a tape of 32-bit offsets.
+ *  - @c sz_misaligned_k A @p workspace off @c sz_default_alignment_k.
  *  - @c sz_missing_kernel_k No capability in @p capabilities has it.
- *  - @c sz_device_memory_mismatch_k On a GPU, an accessor, or strings, an order or blocks the
- *    device cannot address.
+ *  - @c sz_device_memory_mismatch_k On a GPU, an accessor, or strings, an order, blocks or words
+ *    the device cannot address.
  */
 STRINGZILLA_API sz_status_t sz_strings_to_tape_best(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                    sz_size_t count, sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                    sz_capability_t capabilities, sz_stream_t stream);
+                                                    sz_size_t count, sz_strings_span_t const *tape, void *workspace,
+                                                    sz_size_t workspace_bytes, sz_capability_t capabilities,
+                                                    sz_stream_t stream);
 
 /** @copydoc sz_strings_to_tape_best */
 STRINGZILLA_API sz_status_t sz_strings_to_tape_serial(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                      sz_size_t count, sz_allocator_t *allocator,
-                                                      sz_strings_span_t *tape, sz_stream_t stream);
+                                                      sz_size_t count, sz_strings_span_t const *tape, void *workspace,
+                                                      sz_size_t workspace_bytes, sz_stream_t stream);
 
 #if STRINGZILLA_TARGET_HASWELL
 
 /** @copydoc sz_strings_to_tape_best */
 STRINGZILLA_API sz_status_t sz_strings_to_tape_haswell(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                       sz_size_t count, sz_allocator_t *allocator,
-                                                       sz_strings_span_t *tape, sz_stream_t stream);
+                                                       sz_size_t count, sz_strings_span_t const *tape, void *workspace,
+                                                       sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_ICELAKE
 
 /** @copydoc sz_strings_to_tape_best */
 STRINGZILLA_API sz_status_t sz_strings_to_tape_icelake(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                       sz_size_t count, sz_allocator_t *allocator,
-                                                       sz_strings_span_t *tape, sz_stream_t stream);
+                                                       sz_size_t count, sz_strings_span_t const *tape, void *workspace,
+                                                       sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_NEON
 
 /** @copydoc sz_strings_to_tape_best */
 STRINGZILLA_API sz_status_t sz_strings_to_tape_neon(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                    sz_size_t count, sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                    sz_stream_t stream);
+                                                    sz_size_t count, sz_strings_span_t const *tape, void *workspace,
+                                                    sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_SVE
 
 /** @copydoc sz_strings_to_tape_best */
 STRINGZILLA_API sz_status_t sz_strings_to_tape_sve(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                   sz_size_t count, sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                   sz_stream_t stream);
+                                                   sz_size_t count, sz_strings_span_t const *tape, void *workspace,
+                                                   sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_RVV
 
 /** @copydoc sz_strings_to_tape_best */
 STRINGZILLA_API sz_status_t sz_strings_to_tape_rvv(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                   sz_size_t count, sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                   sz_stream_t stream);
+                                                   sz_size_t count, sz_strings_span_t const *tape, void *workspace,
+                                                   sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_V128
 
 /** @copydoc sz_strings_to_tape_best */
 STRINGZILLA_API sz_status_t sz_strings_to_tape_v128(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                    sz_size_t count, sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                    sz_stream_t stream);
+                                                    sz_size_t count, sz_strings_span_t const *tape, void *workspace,
+                                                    sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_V128RELAXED
 
 /** @copydoc sz_strings_to_tape_best */
 STRINGZILLA_API sz_status_t sz_strings_to_tape_v128relaxed(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                           sz_size_t count, sz_allocator_t *allocator,
-                                                           sz_strings_span_t *tape, sz_stream_t stream);
+                                                           sz_size_t count, sz_strings_span_t const *tape,
+                                                           void *workspace, sz_size_t workspace_bytes,
+                                                           sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_LOONGSONASX
 
 /** @copydoc sz_strings_to_tape_best */
 STRINGZILLA_API sz_status_t sz_strings_to_tape_loongsonasx(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                           sz_size_t count, sz_allocator_t *allocator,
-                                                           sz_strings_span_t *tape, sz_stream_t stream);
+                                                           sz_size_t count, sz_strings_span_t const *tape,
+                                                           void *workspace, sz_size_t workspace_bytes,
+                                                           sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_POWERVSX
 
 /** @copydoc sz_strings_to_tape_best */
 STRINGZILLA_API sz_status_t sz_strings_to_tape_powervsx(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                        sz_size_t count, sz_allocator_t *allocator,
-                                                        sz_strings_span_t *tape, sz_stream_t stream);
+                                                        sz_size_t count, sz_strings_span_t const *tape, void *workspace,
+                                                        sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_CUDA
 
 /** @copydoc sz_strings_to_tape_best */
 STRINGZILLA_API sz_status_t sz_strings_to_tape_cuda(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                    sz_size_t count, sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                    sz_stream_t stream);
+                                                    sz_size_t count, sz_strings_span_t const *tape, void *workspace,
+                                                    sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_ROCM
 
 /** @copydoc sz_strings_to_tape_best */
 STRINGZILLA_API sz_status_t sz_strings_to_tape_rocm(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                    sz_size_t count, sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                    sz_stream_t stream);
+                                                    sz_size_t count, sz_strings_span_t const *tape, void *workspace,
+                                                    sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_METAL
 
 /** @copydoc sz_strings_to_tape_best */
 STRINGZILLA_API sz_status_t sz_strings_to_tape_metal(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                     sz_size_t count, sz_allocator_t *allocator,
-                                                     sz_strings_span_t *tape, sz_stream_t stream);
+                                                     sz_size_t count, sz_strings_span_t const *tape, void *workspace,
+                                                     sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 /**
@@ -292,83 +366,132 @@ STRINGZILLA_API sz_status_t sz_strings_to_rows_metal(sz_strings_view_t const *st
                                                      sz_stream_t stream);
 #endif
 
+/** @copydoc sz_strings_to_tape_workspace_best */
+STRINGZILLA_API sz_status_t sz_strings_escape_workspace_best(sz_size_t count, sz_size_t bytes, sz_escape_kind_t kind,
+                                                             sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                             sz_capability_t capabilities, sz_stream_t stream);
+
+/** @copydoc sz_strings_to_tape_workspace_best */
+STRINGZILLA_API sz_status_t sz_strings_escape_workspace_serial(sz_size_t count, sz_size_t bytes, sz_escape_kind_t kind,
+                                                               sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                               sz_stream_t stream);
+
+#if STRINGZILLA_TARGET_CUDA
+
+/** @copydoc sz_strings_to_tape_workspace_best */
+STRINGZILLA_API sz_status_t sz_strings_escape_workspace_cuda(sz_size_t count, sz_size_t bytes, sz_escape_kind_t kind,
+                                                             sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                             sz_stream_t stream);
+#endif
+
+#if STRINGZILLA_TARGET_ROCM
+
+/** @copydoc sz_strings_to_tape_workspace_best */
+STRINGZILLA_API sz_status_t sz_strings_escape_workspace_rocm(sz_size_t count, sz_size_t bytes, sz_escape_kind_t kind,
+                                                             sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                             sz_stream_t stream);
+#endif
+
+#if STRINGZILLA_TARGET_METAL
+
+/** @copydoc sz_strings_to_tape_workspace_best */
+STRINGZILLA_API sz_status_t sz_strings_escape_workspace_metal(sz_size_t count, sz_size_t bytes, sz_escape_kind_t kind,
+                                                              sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                              sz_stream_t stream);
+#endif
+
 /**
  *  @brief Escapes <tt>strings[order[i]]</tt>, or the first @p count strings, for @p kind into a tape.
  *
- *  Allocates and reuses @p tape like @c sz_strings_to_tape_best. When @p strings views all of
- *  @p tape, its payload block grows first, through @c reallocate when the allocator has one, then
- *  its bytes move to the end and escape front to back, the writer never overtaking unread bytes.
+ *  Writes the caller's @p tape like @c sz_strings_to_tape_best. A byte grows into at most 6 for
+ *  JSON and HTML, 4 for terminals, 3 for URLs and 2 for hexadecimal digits, and CSV adds 2 quotes
+ *  per string to doubling them.
  *
  *  @param[in] strings The strings to escape, in any layout.
  *  @param[in] order Indices into @p strings, possibly repeated, or null for the first @p count.
  *  @param[in] count Number of strings to write.
  *  @param[in] kind The format to escape for.
- *  @param[in] allocator Where the blocks of @p tape come from and return to.
- *  @param[in,out] tape A zeroed span, one an earlier call produced, or the one @p strings views.
+ *  @param[in,out] tape The caller's blocks: @c count the strings its offsets hold, one less than
+ *      its entries, and @c payload_bytes the bytes its payload holds; neither is replaced, and the
+ *      span itself is never written.
+ *  @param[in] workspace Scratch of the size the verb's query reports, on @c sz_default_alignment_k,
+ *      device-reachable on a device and untouched until the call is done.
+ *  @param[in] workspace_bytes Bytes of @p workspace.
  *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
+ *  - @c sz_unexpected_dimensions_k Fewer offsets in @p tape than @p count strings take, a null
+ *    offsets block, a null payload of nonzero bytes, a short @p workspace, or an output sharing a
+ *    block with @p strings, all before anything is written.
+ *  - @c sz_overflow_risk_k A payload of @c UINT32_MAX bytes or more in a tape of 32-bit offsets.
+ *  - @c sz_misaligned_k A @p workspace off @c sz_default_alignment_k.
  *  - @c sz_missing_kernel_k No capability in @p capabilities has it.
- *  - @c sz_device_memory_mismatch_k On a GPU, an accessor, or strings, an order or blocks the
- *    device cannot address.
+ *  - @c sz_device_memory_mismatch_k On a GPU, an accessor, or strings, an order, blocks or words
+ *    the device cannot address.
  */
 STRINGZILLA_API sz_status_t sz_strings_escape_best(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                   sz_size_t count, sz_escape_kind_t kind, sz_allocator_t *allocator,
-                                                   sz_strings_span_t *tape, sz_capability_t capabilities,
+                                                   sz_size_t count, sz_escape_kind_t kind,
+                                                   sz_strings_span_t const *tape, void *workspace,
+                                                   sz_size_t workspace_bytes, sz_capability_t capabilities,
                                                    sz_stream_t stream);
 
 /** @copydoc sz_strings_escape_best */
 STRINGZILLA_API sz_status_t sz_strings_escape_serial(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                     sz_size_t count, sz_escape_kind_t kind, sz_allocator_t *allocator,
-                                                     sz_strings_span_t *tape, sz_stream_t stream);
+                                                     sz_size_t count, sz_escape_kind_t kind,
+                                                     sz_strings_span_t const *tape, void *workspace,
+                                                     sz_size_t workspace_bytes, sz_stream_t stream);
 
 #if STRINGZILLA_TARGET_HASWELL
 
 /** @copydoc sz_strings_escape_best */
 STRINGZILLA_API sz_status_t sz_strings_escape_haswell(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                      sz_size_t count, sz_escape_kind_t kind, sz_allocator_t *allocator,
-                                                      sz_strings_span_t *tape, sz_stream_t stream);
+                                                      sz_size_t count, sz_escape_kind_t kind,
+                                                      sz_strings_span_t const *tape, void *workspace,
+                                                      sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_ICELAKE
 
 /** @copydoc sz_strings_escape_best */
 STRINGZILLA_API sz_status_t sz_strings_escape_icelake(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                      sz_size_t count, sz_escape_kind_t kind, sz_allocator_t *allocator,
-                                                      sz_strings_span_t *tape, sz_stream_t stream);
+                                                      sz_size_t count, sz_escape_kind_t kind,
+                                                      sz_strings_span_t const *tape, void *workspace,
+                                                      sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_NEON
 
 /** @copydoc sz_strings_escape_best */
 STRINGZILLA_API sz_status_t sz_strings_escape_neon(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                   sz_size_t count, sz_escape_kind_t kind, sz_allocator_t *allocator,
-                                                   sz_strings_span_t *tape, sz_stream_t stream);
+                                                   sz_size_t count, sz_escape_kind_t kind,
+                                                   sz_strings_span_t const *tape, void *workspace,
+                                                   sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_SVE
 
 /** @copydoc sz_strings_escape_best */
 STRINGZILLA_API sz_status_t sz_strings_escape_sve(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                  sz_size_t count, sz_escape_kind_t kind, sz_allocator_t *allocator,
-                                                  sz_strings_span_t *tape, sz_stream_t stream);
+                                                  sz_size_t count, sz_escape_kind_t kind, sz_strings_span_t const *tape,
+                                                  void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_RVV
 
 /** @copydoc sz_strings_escape_best */
 STRINGZILLA_API sz_status_t sz_strings_escape_rvv(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                  sz_size_t count, sz_escape_kind_t kind, sz_allocator_t *allocator,
-                                                  sz_strings_span_t *tape, sz_stream_t stream);
+                                                  sz_size_t count, sz_escape_kind_t kind, sz_strings_span_t const *tape,
+                                                  void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_V128
 
 /** @copydoc sz_strings_escape_best */
 STRINGZILLA_API sz_status_t sz_strings_escape_v128(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                   sz_size_t count, sz_escape_kind_t kind, sz_allocator_t *allocator,
-                                                   sz_strings_span_t *tape, sz_stream_t stream);
+                                                   sz_size_t count, sz_escape_kind_t kind,
+                                                   sz_strings_span_t const *tape, void *workspace,
+                                                   sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_V128RELAXED
@@ -376,8 +499,8 @@ STRINGZILLA_API sz_status_t sz_strings_escape_v128(sz_strings_view_t const *stri
 /** @copydoc sz_strings_escape_best */
 STRINGZILLA_API sz_status_t sz_strings_escape_v128relaxed(sz_strings_view_t const *strings, sz_size_t const *order,
                                                           sz_size_t count, sz_escape_kind_t kind,
-                                                          sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                          sz_stream_t stream);
+                                                          sz_strings_span_t const *tape, void *workspace,
+                                                          sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_LOONGSONASX
@@ -385,8 +508,8 @@ STRINGZILLA_API sz_status_t sz_strings_escape_v128relaxed(sz_strings_view_t cons
 /** @copydoc sz_strings_escape_best */
 STRINGZILLA_API sz_status_t sz_strings_escape_loongsonasx(sz_strings_view_t const *strings, sz_size_t const *order,
                                                           sz_size_t count, sz_escape_kind_t kind,
-                                                          sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                          sz_stream_t stream);
+                                                          sz_strings_span_t const *tape, void *workspace,
+                                                          sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_POWERVSX
@@ -394,74 +517,124 @@ STRINGZILLA_API sz_status_t sz_strings_escape_loongsonasx(sz_strings_view_t cons
 /** @copydoc sz_strings_escape_best */
 STRINGZILLA_API sz_status_t sz_strings_escape_powervsx(sz_strings_view_t const *strings, sz_size_t const *order,
                                                        sz_size_t count, sz_escape_kind_t kind,
-                                                       sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                       sz_stream_t stream);
+                                                       sz_strings_span_t const *tape, void *workspace,
+                                                       sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_CUDA
 
 /** @copydoc sz_strings_escape_best */
 STRINGZILLA_API sz_status_t sz_strings_escape_cuda(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                   sz_size_t count, sz_escape_kind_t kind, sz_allocator_t *allocator,
-                                                   sz_strings_span_t *tape, sz_stream_t stream);
+                                                   sz_size_t count, sz_escape_kind_t kind,
+                                                   sz_strings_span_t const *tape, void *workspace,
+                                                   sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_ROCM
 
 /** @copydoc sz_strings_escape_best */
 STRINGZILLA_API sz_status_t sz_strings_escape_rocm(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                   sz_size_t count, sz_escape_kind_t kind, sz_allocator_t *allocator,
-                                                   sz_strings_span_t *tape, sz_stream_t stream);
+                                                   sz_size_t count, sz_escape_kind_t kind,
+                                                   sz_strings_span_t const *tape, void *workspace,
+                                                   sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_METAL
 
 /** @copydoc sz_strings_escape_best */
 STRINGZILLA_API sz_status_t sz_strings_escape_metal(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                    sz_size_t count, sz_escape_kind_t kind, sz_allocator_t *allocator,
-                                                    sz_strings_span_t *tape, sz_stream_t stream);
+                                                    sz_size_t count, sz_escape_kind_t kind,
+                                                    sz_strings_span_t const *tape, void *workspace,
+                                                    sz_size_t workspace_bytes, sz_stream_t stream);
+#endif
+
+/** @copydoc sz_strings_to_tape_workspace_best */
+STRINGZILLA_API sz_status_t sz_strings_unescape_workspace_best(sz_size_t count, sz_size_t bytes,
+                                                               sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                               sz_capability_t capabilities, sz_stream_t stream);
+
+/** @copydoc sz_strings_to_tape_workspace_best */
+STRINGZILLA_API sz_status_t sz_strings_unescape_workspace_serial(sz_size_t count, sz_size_t bytes,
+                                                                 sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                                 sz_stream_t stream);
+
+#if STRINGZILLA_TARGET_CUDA
+
+/** @copydoc sz_strings_to_tape_workspace_best */
+STRINGZILLA_API sz_status_t sz_strings_unescape_workspace_cuda(sz_size_t count, sz_size_t bytes,
+                                                               sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                               sz_stream_t stream);
+#endif
+
+#if STRINGZILLA_TARGET_ROCM
+
+/** @copydoc sz_strings_to_tape_workspace_best */
+STRINGZILLA_API sz_status_t sz_strings_unescape_workspace_rocm(sz_size_t count, sz_size_t bytes,
+                                                               sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                               sz_stream_t stream);
+#endif
+
+#if STRINGZILLA_TARGET_METAL
+
+/** @copydoc sz_strings_to_tape_workspace_best */
+STRINGZILLA_API sz_status_t sz_strings_unescape_workspace_metal(sz_size_t count, sz_size_t bytes,
+                                                                sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                                sz_stream_t stream);
 #endif
 
 /**
  *  @brief Unescapes <tt>strings[order[i]]</tt>, or the first @p count strings, from @p kind into a tape.
  *
- *  Allocates and reuses @p tape like @c sz_strings_to_tape_best. Every string is checked before
- *  anything is written, so one malformed string leaves @p tape as it was.
+ *  Writes the caller's @p tape like @c sz_strings_to_tape_best, and no string grows. The first
+ *  malformed string and every later one are left empty, writing no payload byte, and the strings
+ *  before it are written as when they do not fit, their offsets counting only them.
  *
  *  @param[in] strings The strings to unescape, in any layout.
  *  @param[in] order Indices into @p strings, possibly repeated, or null for the first @p count.
  *  @param[in] count Number of strings to write.
  *  @param[in] kind The format to unescape from.
- *  @param[in] allocator Where the blocks of @p tape come from and return to.
- *  @param[in,out] tape A zeroed span, one an earlier call produced, or the one @p strings views.
- *  @param[out] malformed_index The first string holding a malformed sequence, on failure.
+ *  @param[in,out] tape The caller's blocks: @c count the strings its offsets hold, one less than
+ *      its entries, and @c payload_bytes the bytes its payload holds; neither is replaced, and the
+ *      span itself is never written.
+ *  @param[out] malformed_index The first string holding a malformed sequence, or @p count for none,
+ *      in stream order and device-reachable on a device.
+ *  @param[in] workspace Scratch of the size the verb's query reports, on @c sz_default_alignment_k,
+ *      device-reachable on a device and untouched until the call is done.
+ *  @param[in] workspace_bytes Bytes of @p workspace.
  *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @par Statuses:
- *  - @c sz_invalid_utf8_k A malformed sequence.
+ *  - @c sz_invalid_utf8_k On the CPU, a malformed sequence; a device reports it in
+ *    @p malformed_index alone.
+ *  - @c sz_unexpected_dimensions_k Fewer offsets in @p tape than @p count strings take, a null
+ *    offsets block or @p malformed_index, a null payload of nonzero bytes, a short @p workspace, or
+ *    an output sharing a block with @p strings, all before anything is written.
+ *  - @c sz_overflow_risk_k A payload of @c UINT32_MAX bytes or more in a tape of 32-bit offsets.
+ *  - @c sz_misaligned_k A @p workspace off @c sz_default_alignment_k.
  *  - @c sz_missing_kernel_k No capability in @p capabilities has it.
- *  - @c sz_device_memory_mismatch_k On a GPU, an accessor, or strings, an order or blocks the
- *    device cannot address.
+ *  - @c sz_device_memory_mismatch_k On a GPU, an accessor, or strings, an order, blocks or words
+ *    the device cannot address.
  */
 STRINGZILLA_API sz_status_t sz_strings_unescape_best(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                     sz_size_t count, sz_escape_kind_t kind, sz_allocator_t *allocator,
-                                                     sz_strings_span_t *tape, sz_size_t *malformed_index,
+                                                     sz_size_t count, sz_escape_kind_t kind,
+                                                     sz_strings_span_t const *tape, sz_size_t *malformed_index,
+                                                     void *workspace, sz_size_t workspace_bytes,
                                                      sz_capability_t capabilities, sz_stream_t stream);
 
 /** @copydoc sz_strings_unescape_best */
 STRINGZILLA_API sz_status_t sz_strings_unescape_serial(sz_strings_view_t const *strings, sz_size_t const *order,
                                                        sz_size_t count, sz_escape_kind_t kind,
-                                                       sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                       sz_size_t *malformed_index, sz_stream_t stream);
+                                                       sz_strings_span_t const *tape, sz_size_t *malformed_index,
+                                                       void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
 
 #if STRINGZILLA_TARGET_HASWELL
 
 /** @copydoc sz_strings_unescape_best */
 STRINGZILLA_API sz_status_t sz_strings_unescape_haswell(sz_strings_view_t const *strings, sz_size_t const *order,
                                                         sz_size_t count, sz_escape_kind_t kind,
-                                                        sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                        sz_size_t *malformed_index, sz_stream_t stream);
+                                                        sz_strings_span_t const *tape, sz_size_t *malformed_index,
+                                                        void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_ICELAKE
@@ -469,44 +642,44 @@ STRINGZILLA_API sz_status_t sz_strings_unescape_haswell(sz_strings_view_t const 
 /** @copydoc sz_strings_unescape_best */
 STRINGZILLA_API sz_status_t sz_strings_unescape_icelake(sz_strings_view_t const *strings, sz_size_t const *order,
                                                         sz_size_t count, sz_escape_kind_t kind,
-                                                        sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                        sz_size_t *malformed_index, sz_stream_t stream);
+                                                        sz_strings_span_t const *tape, sz_size_t *malformed_index,
+                                                        void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_NEON
 
 /** @copydoc sz_strings_unescape_best */
 STRINGZILLA_API sz_status_t sz_strings_unescape_neon(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                     sz_size_t count, sz_escape_kind_t kind, sz_allocator_t *allocator,
-                                                     sz_strings_span_t *tape, sz_size_t *malformed_index,
-                                                     sz_stream_t stream);
+                                                     sz_size_t count, sz_escape_kind_t kind,
+                                                     sz_strings_span_t const *tape, sz_size_t *malformed_index,
+                                                     void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_SVE
 
 /** @copydoc sz_strings_unescape_best */
 STRINGZILLA_API sz_status_t sz_strings_unescape_sve(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                    sz_size_t count, sz_escape_kind_t kind, sz_allocator_t *allocator,
-                                                    sz_strings_span_t *tape, sz_size_t *malformed_index,
-                                                    sz_stream_t stream);
+                                                    sz_size_t count, sz_escape_kind_t kind,
+                                                    sz_strings_span_t const *tape, sz_size_t *malformed_index,
+                                                    void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_RVV
 
 /** @copydoc sz_strings_unescape_best */
 STRINGZILLA_API sz_status_t sz_strings_unescape_rvv(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                    sz_size_t count, sz_escape_kind_t kind, sz_allocator_t *allocator,
-                                                    sz_strings_span_t *tape, sz_size_t *malformed_index,
-                                                    sz_stream_t stream);
+                                                    sz_size_t count, sz_escape_kind_t kind,
+                                                    sz_strings_span_t const *tape, sz_size_t *malformed_index,
+                                                    void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_V128
 
 /** @copydoc sz_strings_unescape_best */
 STRINGZILLA_API sz_status_t sz_strings_unescape_v128(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                     sz_size_t count, sz_escape_kind_t kind, sz_allocator_t *allocator,
-                                                     sz_strings_span_t *tape, sz_size_t *malformed_index,
-                                                     sz_stream_t stream);
+                                                     sz_size_t count, sz_escape_kind_t kind,
+                                                     sz_strings_span_t const *tape, sz_size_t *malformed_index,
+                                                     void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_V128RELAXED
@@ -514,8 +687,9 @@ STRINGZILLA_API sz_status_t sz_strings_unescape_v128(sz_strings_view_t const *st
 /** @copydoc sz_strings_unescape_best */
 STRINGZILLA_API sz_status_t sz_strings_unescape_v128relaxed(sz_strings_view_t const *strings, sz_size_t const *order,
                                                             sz_size_t count, sz_escape_kind_t kind,
-                                                            sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                            sz_size_t *malformed_index, sz_stream_t stream);
+                                                            sz_strings_span_t const *tape, sz_size_t *malformed_index,
+                                                            void *workspace, sz_size_t workspace_bytes,
+                                                            sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_LOONGSONASX
@@ -523,8 +697,9 @@ STRINGZILLA_API sz_status_t sz_strings_unescape_v128relaxed(sz_strings_view_t co
 /** @copydoc sz_strings_unescape_best */
 STRINGZILLA_API sz_status_t sz_strings_unescape_loongsonasx(sz_strings_view_t const *strings, sz_size_t const *order,
                                                             sz_size_t count, sz_escape_kind_t kind,
-                                                            sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                            sz_size_t *malformed_index, sz_stream_t stream);
+                                                            sz_strings_span_t const *tape, sz_size_t *malformed_index,
+                                                            void *workspace, sz_size_t workspace_bytes,
+                                                            sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_POWERVSX
@@ -532,44 +707,81 @@ STRINGZILLA_API sz_status_t sz_strings_unescape_loongsonasx(sz_strings_view_t co
 /** @copydoc sz_strings_unescape_best */
 STRINGZILLA_API sz_status_t sz_strings_unescape_powervsx(sz_strings_view_t const *strings, sz_size_t const *order,
                                                          sz_size_t count, sz_escape_kind_t kind,
-                                                         sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                         sz_size_t *malformed_index, sz_stream_t stream);
+                                                         sz_strings_span_t const *tape, sz_size_t *malformed_index,
+                                                         void *workspace, sz_size_t workspace_bytes,
+                                                         sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_CUDA
 
 /** @copydoc sz_strings_unescape_best */
 STRINGZILLA_API sz_status_t sz_strings_unescape_cuda(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                     sz_size_t count, sz_escape_kind_t kind, sz_allocator_t *allocator,
-                                                     sz_strings_span_t *tape, sz_size_t *malformed_index,
-                                                     sz_stream_t stream);
+                                                     sz_size_t count, sz_escape_kind_t kind,
+                                                     sz_strings_span_t const *tape, sz_size_t *malformed_index,
+                                                     void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_ROCM
 
 /** @copydoc sz_strings_unescape_best */
 STRINGZILLA_API sz_status_t sz_strings_unescape_rocm(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                     sz_size_t count, sz_escape_kind_t kind, sz_allocator_t *allocator,
-                                                     sz_strings_span_t *tape, sz_size_t *malformed_index,
-                                                     sz_stream_t stream);
+                                                     sz_size_t count, sz_escape_kind_t kind,
+                                                     sz_strings_span_t const *tape, sz_size_t *malformed_index,
+                                                     void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_METAL
 
 /** @copydoc sz_strings_unescape_best */
 STRINGZILLA_API sz_status_t sz_strings_unescape_metal(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                      sz_size_t count, sz_escape_kind_t kind, sz_allocator_t *allocator,
-                                                      sz_strings_span_t *tape, sz_size_t *malformed_index,
-                                                      sz_stream_t stream);
+                                                      sz_size_t count, sz_escape_kind_t kind,
+                                                      sz_strings_span_t const *tape, sz_size_t *malformed_index,
+                                                      void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
+#endif
+
+/** @copydoc sz_strings_to_tape_workspace_best */
+STRINGZILLA_API sz_status_t sz_strings_lookup_workspace_best(sz_size_t count, sz_size_t bytes,
+                                                             sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                             sz_capability_t capabilities, sz_stream_t stream);
+
+/** @copydoc sz_strings_to_tape_workspace_best */
+STRINGZILLA_API sz_status_t sz_strings_lookup_workspace_serial(sz_size_t count, sz_size_t bytes,
+                                                               sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                               sz_stream_t stream);
+
+#if STRINGZILLA_TARGET_CUDA
+
+/** @copydoc sz_strings_to_tape_workspace_best */
+STRINGZILLA_API sz_status_t sz_strings_lookup_workspace_cuda(sz_size_t count, sz_size_t bytes,
+                                                             sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                             sz_stream_t stream);
+#endif
+
+#if STRINGZILLA_TARGET_ROCM
+
+/** @copydoc sz_strings_to_tape_workspace_best */
+STRINGZILLA_API sz_status_t sz_strings_lookup_workspace_rocm(sz_size_t count, sz_size_t bytes,
+                                                             sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                             sz_stream_t stream);
+#endif
+
+#if STRINGZILLA_TARGET_METAL
+
+/** @copydoc sz_strings_to_tape_workspace_best */
+STRINGZILLA_API sz_status_t sz_strings_lookup_workspace_metal(sz_size_t count, sz_size_t bytes,
+                                                              sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                              sz_stream_t stream);
 #endif
 
 /**
  *  @brief Maps every byte of <tt>strings[order[i]]</tt>, or the first @p count strings, through a
  *      256-entry Look-Up Table @b (LUT) into a tape, the same as <tt>for (char &c : text) c = lut[c]</tt>.
  *
- *  Allocates and reuses @p tape like @c sz_strings_to_tape_best. The mapping keeps every length, so
- *  a span over the caller's own buffers of matching sizes needs no allocator, and a span that
- *  @p strings views is mapped in place.
+ *  Writes the caller's @p tape like @c sz_strings_to_tape_best, and the mapping keeps every length.
+ *  The only verb with an in-place form: when @p strings is the very tape @p tape spans and @p order
+ *  is null, the bytes of its first @p count strings are mapped where they lie, offsets untouched.
+ *  In place, a last offset past the payload maps no byte: the CPU refuses it, and a GPU, which
+ *  cannot refuse once enqueued, leaves the tape as it was.
  *
  *  Can be used to implement some form of string normalization, partially masking punctuation marks,
  *  or converting between different character sets, like uppercase or lowercase. Surprisingly, also
@@ -592,7 +804,7 @@ STRINGZILLA_API sz_status_t sz_strings_unescape_metal(sz_strings_view_t const *s
  *          sz_strings_view_t strings;
  *          sz_strings_from_span(&tape, &strings);
  *          sz_capabilities_enabled_cpu(&capabilities);
- *          sz_strings_lookup_best(&strings, NULL, 1, to_lower_lut, NULL, &tape, capabilities, NULL);
+ *          sz_strings_lookup_best(&strings, NULL, 1, to_lower_lut, &tape, NULL, 0, capabilities, NULL);
  *          return buffer[0] == 'a' && buffer[1] == 'b' && buffer[2] == 'c' ? 0 : 1;
  *     }
  *  @endcode
@@ -601,36 +813,46 @@ STRINGZILLA_API sz_status_t sz_strings_unescape_metal(sz_strings_view_t const *s
  *  @param[in] order Indices into @p strings, possibly repeated, or null for the first @p count.
  *  @param[in] count Number of strings to write.
  *  @param[in] lut The table to map through, exactly @b 256 bytes long.
- *  @param[in] allocator Where the blocks of @p tape come from and return to.
- *  @param[in,out] tape A zeroed span, one an earlier call produced, or the one @p strings views.
+ *  @param[in,out] tape The caller's blocks: @c count the strings its offsets hold, one less than
+ *      its entries, and @c payload_bytes the bytes its payload holds; neither is replaced, and the
+ *      span itself is never written.
+ *  @param[in] workspace Scratch of the size the verb's query reports, on @c sz_default_alignment_k,
+ *      device-reachable on a device and untouched until the call is done.
+ *  @param[in] workspace_bytes Bytes of @p workspace.
  *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @see Lookup table: https://en.wikipedia.org/wiki/Lookup_table
  *
  *  @par Statuses:
+ *  - @c sz_unexpected_dimensions_k Too few offsets in @p tape, a null offsets block, a null payload
+ *    of nonzero bytes, a short @p workspace, or an output sharing a block with @p strings or, on
+ *    the CPU, mapped in place past its payload, before any write.
+ *  - @c sz_overflow_risk_k A payload of @c UINT32_MAX bytes or more in a tape of 32-bit offsets.
+ *  - @c sz_misaligned_k A @p workspace off @c sz_default_alignment_k.
  *  - @c sz_missing_kernel_k No capability in @p capabilities has it.
- *  - @c sz_device_memory_mismatch_k On a GPU, an accessor, or strings, an order or blocks the
- *    device cannot address.
+ *  - @c sz_device_memory_mismatch_k On a GPU, an accessor, or strings, an order, blocks or words
+ *    the device cannot address.
  */
 STRINGZILLA_API sz_status_t sz_strings_lookup_best(sz_strings_view_t const *strings, sz_size_t const *order,
                                                    sz_size_t count, char const lut[sz_at_least_(256)],
-                                                   sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                   sz_capability_t capabilities, sz_stream_t stream);
+                                                   sz_strings_span_t const *tape, void *workspace,
+                                                   sz_size_t workspace_bytes, sz_capability_t capabilities,
+                                                   sz_stream_t stream);
 
 /** @copydoc sz_strings_lookup_best */
 STRINGZILLA_API sz_status_t sz_strings_lookup_serial(sz_strings_view_t const *strings, sz_size_t const *order,
                                                      sz_size_t count, char const lut[sz_at_least_(256)],
-                                                     sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                     sz_stream_t stream);
+                                                     sz_strings_span_t const *tape, void *workspace,
+                                                     sz_size_t workspace_bytes, sz_stream_t stream);
 
 #if STRINGZILLA_TARGET_HASWELL
 
 /** @copydoc sz_strings_lookup_best */
 STRINGZILLA_API sz_status_t sz_strings_lookup_haswell(sz_strings_view_t const *strings, sz_size_t const *order,
                                                       sz_size_t count, char const lut[sz_at_least_(256)],
-                                                      sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                      sz_stream_t stream);
+                                                      sz_strings_span_t const *tape, void *workspace,
+                                                      sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_ICELAKE
@@ -638,8 +860,8 @@ STRINGZILLA_API sz_status_t sz_strings_lookup_haswell(sz_strings_view_t const *s
 /** @copydoc sz_strings_lookup_best */
 STRINGZILLA_API sz_status_t sz_strings_lookup_icelake(sz_strings_view_t const *strings, sz_size_t const *order,
                                                       sz_size_t count, char const lut[sz_at_least_(256)],
-                                                      sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                      sz_stream_t stream);
+                                                      sz_strings_span_t const *tape, void *workspace,
+                                                      sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_NEON
@@ -647,8 +869,8 @@ STRINGZILLA_API sz_status_t sz_strings_lookup_icelake(sz_strings_view_t const *s
 /** @copydoc sz_strings_lookup_best */
 STRINGZILLA_API sz_status_t sz_strings_lookup_neon(sz_strings_view_t const *strings, sz_size_t const *order,
                                                    sz_size_t count, char const lut[sz_at_least_(256)],
-                                                   sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                   sz_stream_t stream);
+                                                   sz_strings_span_t const *tape, void *workspace,
+                                                   sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_SVE
@@ -656,8 +878,8 @@ STRINGZILLA_API sz_status_t sz_strings_lookup_neon(sz_strings_view_t const *stri
 /** @copydoc sz_strings_lookup_best */
 STRINGZILLA_API sz_status_t sz_strings_lookup_sve(sz_strings_view_t const *strings, sz_size_t const *order,
                                                   sz_size_t count, char const lut[sz_at_least_(256)],
-                                                  sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                  sz_stream_t stream);
+                                                  sz_strings_span_t const *tape, void *workspace,
+                                                  sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_RVV
@@ -665,8 +887,8 @@ STRINGZILLA_API sz_status_t sz_strings_lookup_sve(sz_strings_view_t const *strin
 /** @copydoc sz_strings_lookup_best */
 STRINGZILLA_API sz_status_t sz_strings_lookup_rvv(sz_strings_view_t const *strings, sz_size_t const *order,
                                                   sz_size_t count, char const lut[sz_at_least_(256)],
-                                                  sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                  sz_stream_t stream);
+                                                  sz_strings_span_t const *tape, void *workspace,
+                                                  sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_V128
@@ -674,8 +896,8 @@ STRINGZILLA_API sz_status_t sz_strings_lookup_rvv(sz_strings_view_t const *strin
 /** @copydoc sz_strings_lookup_best */
 STRINGZILLA_API sz_status_t sz_strings_lookup_v128(sz_strings_view_t const *strings, sz_size_t const *order,
                                                    sz_size_t count, char const lut[sz_at_least_(256)],
-                                                   sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                   sz_stream_t stream);
+                                                   sz_strings_span_t const *tape, void *workspace,
+                                                   sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_V128RELAXED
@@ -683,8 +905,8 @@ STRINGZILLA_API sz_status_t sz_strings_lookup_v128(sz_strings_view_t const *stri
 /** @copydoc sz_strings_lookup_best */
 STRINGZILLA_API sz_status_t sz_strings_lookup_v128relaxed(sz_strings_view_t const *strings, sz_size_t const *order,
                                                           sz_size_t count, char const lut[sz_at_least_(256)],
-                                                          sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                          sz_stream_t stream);
+                                                          sz_strings_span_t const *tape, void *workspace,
+                                                          sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_LOONGSONASX
@@ -692,8 +914,8 @@ STRINGZILLA_API sz_status_t sz_strings_lookup_v128relaxed(sz_strings_view_t cons
 /** @copydoc sz_strings_lookup_best */
 STRINGZILLA_API sz_status_t sz_strings_lookup_loongsonasx(sz_strings_view_t const *strings, sz_size_t const *order,
                                                           sz_size_t count, char const lut[sz_at_least_(256)],
-                                                          sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                          sz_stream_t stream);
+                                                          sz_strings_span_t const *tape, void *workspace,
+                                                          sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_POWERVSX
@@ -701,8 +923,8 @@ STRINGZILLA_API sz_status_t sz_strings_lookup_loongsonasx(sz_strings_view_t cons
 /** @copydoc sz_strings_lookup_best */
 STRINGZILLA_API sz_status_t sz_strings_lookup_powervsx(sz_strings_view_t const *strings, sz_size_t const *order,
                                                        sz_size_t count, char const lut[sz_at_least_(256)],
-                                                       sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                       sz_stream_t stream);
+                                                       sz_strings_span_t const *tape, void *workspace,
+                                                       sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_CUDA
@@ -710,8 +932,8 @@ STRINGZILLA_API sz_status_t sz_strings_lookup_powervsx(sz_strings_view_t const *
 /** @copydoc sz_strings_lookup_best */
 STRINGZILLA_API sz_status_t sz_strings_lookup_cuda(sz_strings_view_t const *strings, sz_size_t const *order,
                                                    sz_size_t count, char const lut[sz_at_least_(256)],
-                                                   sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                   sz_stream_t stream);
+                                                   sz_strings_span_t const *tape, void *workspace,
+                                                   sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_ROCM
@@ -719,8 +941,8 @@ STRINGZILLA_API sz_status_t sz_strings_lookup_cuda(sz_strings_view_t const *stri
 /** @copydoc sz_strings_lookup_best */
 STRINGZILLA_API sz_status_t sz_strings_lookup_rocm(sz_strings_view_t const *strings, sz_size_t const *order,
                                                    sz_size_t count, char const lut[sz_at_least_(256)],
-                                                   sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                   sz_stream_t stream);
+                                                   sz_strings_span_t const *tape, void *workspace,
+                                                   sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_METAL
@@ -728,8 +950,42 @@ STRINGZILLA_API sz_status_t sz_strings_lookup_rocm(sz_strings_view_t const *stri
 /** @copydoc sz_strings_lookup_best */
 STRINGZILLA_API sz_status_t sz_strings_lookup_metal(sz_strings_view_t const *strings, sz_size_t const *order,
                                                     sz_size_t count, char const lut[sz_at_least_(256)],
-                                                    sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                    sz_stream_t stream);
+                                                    sz_strings_span_t const *tape, void *workspace,
+                                                    sz_size_t workspace_bytes, sz_stream_t stream);
+#endif
+
+/** @copydoc sz_strings_to_tape_workspace_best */
+STRINGZILLA_API sz_status_t sz_strings_normalize_workspace_best(sz_size_t count, sz_size_t bytes, sz_normal_form_t form,
+                                                                sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                                sz_capability_t capabilities, sz_stream_t stream);
+
+/** @copydoc sz_strings_to_tape_workspace_best */
+STRINGZILLA_API sz_status_t sz_strings_normalize_workspace_serial(sz_size_t count, sz_size_t bytes,
+                                                                  sz_normal_form_t form, sz_size_t *payload_capacity,
+                                                                  sz_workspace_t *workspace, sz_stream_t stream);
+
+#if STRINGZILLA_TARGET_CUDA
+
+/** @copydoc sz_strings_to_tape_workspace_best */
+STRINGZILLA_API sz_status_t sz_strings_normalize_workspace_cuda(sz_size_t count, sz_size_t bytes, sz_normal_form_t form,
+                                                                sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                                sz_stream_t stream);
+#endif
+
+#if STRINGZILLA_TARGET_ROCM
+
+/** @copydoc sz_strings_to_tape_workspace_best */
+STRINGZILLA_API sz_status_t sz_strings_normalize_workspace_rocm(sz_size_t count, sz_size_t bytes, sz_normal_form_t form,
+                                                                sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                                sz_stream_t stream);
+#endif
+
+#if STRINGZILLA_TARGET_METAL
+
+/** @copydoc sz_strings_to_tape_workspace_best */
+STRINGZILLA_API sz_status_t sz_strings_normalize_workspace_metal(sz_size_t count, sz_size_t bytes,
+                                                                 sz_normal_form_t form, sz_size_t *payload_capacity,
+                                                                 sz_workspace_t *workspace, sz_stream_t stream);
 #endif
 
 /**
@@ -739,46 +995,56 @@ STRINGZILLA_API sz_status_t sz_strings_lookup_metal(sz_strings_view_t const *str
  *  @c sz_normal_form_nfkc_casefold_k gives the keys search engines match on: NFKC with full case
  *  folding and without default-ignorable codepoints, the Unicode toNFKC_Casefold.
  *
- *  On the CPU every string is normalized once, into blocks of the call's own from @p allocator: a
- *  payload starting at the total input length, grown through @c reallocate when the allocator has
- *  one, and fitted to its exact size at the end. That needs an allocator even when @p tape holds
- *  blocks of exactly the final sizes, which are then filled rather than replaced. Like every
- *  collection verb it is atomic. GPUs measure first and read only tapes, a string to a thread.
+ *  Writes the caller's @p tape like @c sz_strings_to_tape_best, a string growing as much as
+ *  @c sz_utf8_norm_target_capacity allows, and passes malformed UTF-8 through. On the CPU a payload
+ *  below that bound normalizes a string whose worst case does not fit the room left into scratch
+ *  first: the stack's for short strings, or @p workspace, which must then hold the worst case of
+ *  the longest string.
  *
  *  @param[in] strings The strings to normalize, in any layout.
  *  @param[in] order Indices into @p strings, possibly repeated, or null for the first @p count.
  *  @param[in] count Number of strings to write.
  *  @param[in] form The normalization form to bring every string into.
- *  @param[in] allocator Where the blocks of @p tape come from and return to.
- *  @param[in,out] tape A zeroed span, one an earlier call produced, or the one @p strings views.
+ *  @param[in,out] tape The caller's blocks: @c count the strings its offsets hold, one less than
+ *      its entries, and @c payload_bytes the bytes its payload holds; neither is replaced, and the
+ *      span itself is never written.
+ *  @param[in] workspace Scratch of the size the verb's query reports, on @c sz_default_alignment_k,
+ *      device-reachable on a device and untouched until the call is done.
+ *  @param[in] workspace_bytes Bytes of @p workspace.
  *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
  *  @see UAX #15 Unicode Normalization Forms: https://www.unicode.org/reports/tr15/
  *
  *  @par Statuses:
+ *  - @c sz_unexpected_dimensions_k Fewer offsets in @p tape than @p count strings take, a null
+ *    offsets block, a null payload of nonzero bytes, a short @p workspace, or an output sharing a
+ *    block with @p strings, all before anything is written.
+ *  - @c sz_overflow_risk_k A payload of @c UINT32_MAX bytes or more in a tape of 32-bit offsets.
+ *  - @c sz_misaligned_k A @p workspace off @c sz_default_alignment_k.
  *  - @c sz_missing_kernel_k No capability in @p capabilities has it.
- *  - @c sz_device_memory_mismatch_k On a GPU, an accessor, or strings, an order or blocks the
- *    device cannot address.
+ *  - @c sz_device_memory_mismatch_k On a GPU, an accessor, or strings, an order, blocks or words
+ *    the device cannot address.
  */
 STRINGZILLA_API sz_status_t sz_strings_normalize_best(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                      sz_size_t count, sz_normal_form_t form, sz_allocator_t *allocator,
-                                                      sz_strings_span_t *tape, sz_capability_t capabilities,
+                                                      sz_size_t count, sz_normal_form_t form,
+                                                      sz_strings_span_t const *tape, void *workspace,
+                                                      sz_size_t workspace_bytes, sz_capability_t capabilities,
                                                       sz_stream_t stream);
 
 /** @copydoc sz_strings_normalize_best */
 STRINGZILLA_API sz_status_t sz_strings_normalize_serial(sz_strings_view_t const *strings, sz_size_t const *order,
                                                         sz_size_t count, sz_normal_form_t form,
-                                                        sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                        sz_stream_t stream);
+                                                        sz_strings_span_t const *tape, void *workspace,
+                                                        sz_size_t workspace_bytes, sz_stream_t stream);
 
 #if STRINGZILLA_TARGET_HASWELL
 
 /** @copydoc sz_strings_normalize_best */
 STRINGZILLA_API sz_status_t sz_strings_normalize_haswell(sz_strings_view_t const *strings, sz_size_t const *order,
                                                          sz_size_t count, sz_normal_form_t form,
-                                                         sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                         sz_stream_t stream);
+                                                         sz_strings_span_t const *tape, void *workspace,
+                                                         sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_ICELAKE
@@ -786,40 +1052,44 @@ STRINGZILLA_API sz_status_t sz_strings_normalize_haswell(sz_strings_view_t const
 /** @copydoc sz_strings_normalize_best */
 STRINGZILLA_API sz_status_t sz_strings_normalize_icelake(sz_strings_view_t const *strings, sz_size_t const *order,
                                                          sz_size_t count, sz_normal_form_t form,
-                                                         sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                         sz_stream_t stream);
+                                                         sz_strings_span_t const *tape, void *workspace,
+                                                         sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_NEON
 
 /** @copydoc sz_strings_normalize_best */
 STRINGZILLA_API sz_status_t sz_strings_normalize_neon(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                      sz_size_t count, sz_normal_form_t form, sz_allocator_t *allocator,
-                                                      sz_strings_span_t *tape, sz_stream_t stream);
+                                                      sz_size_t count, sz_normal_form_t form,
+                                                      sz_strings_span_t const *tape, void *workspace,
+                                                      sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_SVE
 
 /** @copydoc sz_strings_normalize_best */
 STRINGZILLA_API sz_status_t sz_strings_normalize_sve(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                     sz_size_t count, sz_normal_form_t form, sz_allocator_t *allocator,
-                                                     sz_strings_span_t *tape, sz_stream_t stream);
+                                                     sz_size_t count, sz_normal_form_t form,
+                                                     sz_strings_span_t const *tape, void *workspace,
+                                                     sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_RVV
 
 /** @copydoc sz_strings_normalize_best */
 STRINGZILLA_API sz_status_t sz_strings_normalize_rvv(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                     sz_size_t count, sz_normal_form_t form, sz_allocator_t *allocator,
-                                                     sz_strings_span_t *tape, sz_stream_t stream);
+                                                     sz_size_t count, sz_normal_form_t form,
+                                                     sz_strings_span_t const *tape, void *workspace,
+                                                     sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_V128
 
 /** @copydoc sz_strings_normalize_best */
 STRINGZILLA_API sz_status_t sz_strings_normalize_v128(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                      sz_size_t count, sz_normal_form_t form, sz_allocator_t *allocator,
-                                                      sz_strings_span_t *tape, sz_stream_t stream);
+                                                      sz_size_t count, sz_normal_form_t form,
+                                                      sz_strings_span_t const *tape, void *workspace,
+                                                      sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_V128RELAXED
@@ -827,8 +1097,8 @@ STRINGZILLA_API sz_status_t sz_strings_normalize_v128(sz_strings_view_t const *s
 /** @copydoc sz_strings_normalize_best */
 STRINGZILLA_API sz_status_t sz_strings_normalize_v128relaxed(sz_strings_view_t const *strings, sz_size_t const *order,
                                                              sz_size_t count, sz_normal_form_t form,
-                                                             sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                             sz_stream_t stream);
+                                                             sz_strings_span_t const *tape, void *workspace,
+                                                             sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_LOONGSONASX
@@ -836,8 +1106,8 @@ STRINGZILLA_API sz_status_t sz_strings_normalize_v128relaxed(sz_strings_view_t c
 /** @copydoc sz_strings_normalize_best */
 STRINGZILLA_API sz_status_t sz_strings_normalize_loongsonasx(sz_strings_view_t const *strings, sz_size_t const *order,
                                                              sz_size_t count, sz_normal_form_t form,
-                                                             sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                             sz_stream_t stream);
+                                                             sz_strings_span_t const *tape, void *workspace,
+                                                             sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_POWERVSX
@@ -845,24 +1115,26 @@ STRINGZILLA_API sz_status_t sz_strings_normalize_loongsonasx(sz_strings_view_t c
 /** @copydoc sz_strings_normalize_best */
 STRINGZILLA_API sz_status_t sz_strings_normalize_powervsx(sz_strings_view_t const *strings, sz_size_t const *order,
                                                           sz_size_t count, sz_normal_form_t form,
-                                                          sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                          sz_stream_t stream);
+                                                          sz_strings_span_t const *tape, void *workspace,
+                                                          sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_CUDA
 
 /** @copydoc sz_strings_normalize_best */
 STRINGZILLA_API sz_status_t sz_strings_normalize_cuda(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                      sz_size_t count, sz_normal_form_t form, sz_allocator_t *allocator,
-                                                      sz_strings_span_t *tape, sz_stream_t stream);
+                                                      sz_size_t count, sz_normal_form_t form,
+                                                      sz_strings_span_t const *tape, void *workspace,
+                                                      sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_ROCM
 
 /** @copydoc sz_strings_normalize_best */
 STRINGZILLA_API sz_status_t sz_strings_normalize_rocm(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                      sz_size_t count, sz_normal_form_t form, sz_allocator_t *allocator,
-                                                      sz_strings_span_t *tape, sz_stream_t stream);
+                                                      sz_size_t count, sz_normal_form_t form,
+                                                      sz_strings_span_t const *tape, void *workspace,
+                                                      sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_METAL
@@ -870,8 +1142,8 @@ STRINGZILLA_API sz_status_t sz_strings_normalize_rocm(sz_strings_view_t const *s
 /** @copydoc sz_strings_normalize_best */
 STRINGZILLA_API sz_status_t sz_strings_normalize_metal(sz_strings_view_t const *strings, sz_size_t const *order,
                                                        sz_size_t count, sz_normal_form_t form,
-                                                       sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                       sz_stream_t stream);
+                                                       sz_strings_span_t const *tape, void *workspace,
+                                                       sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
 /**
@@ -1125,10 +1397,11 @@ STRINGZILLA_CONSTEXPR void sz_strings_lookup_init_ascii(char lut[sz_at_least_(25
 #if STRINGZILLA_HEADER_ONLY
 
 STRINGZILLA_API sz_status_t sz_strings_to_tape_best(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                    sz_size_t count, sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                    sz_capability_t capabilities, sz_stream_t stream) {
-    sz_unused_(strings), sz_unused_(order), sz_unused_(count), sz_unused_(allocator), sz_unused_(tape),
-        sz_unused_(capabilities), sz_unused_(stream);
+                                                    sz_size_t count, sz_strings_span_t const *tape, void *workspace,
+                                                    sz_size_t workspace_bytes, sz_capability_t capabilities,
+                                                    sz_stream_t stream) {
+    sz_unused_(strings), sz_unused_(order), sz_unused_(count), sz_unused_(workspace), sz_unused_(workspace_bytes),
+        sz_unused_(tape), sz_unused_(capabilities), sz_unused_(stream);
     return sz_missing_library_k;
 }
 
@@ -1141,38 +1414,43 @@ STRINGZILLA_API sz_status_t sz_strings_to_rows_best(sz_strings_view_t const *str
 }
 
 STRINGZILLA_API sz_status_t sz_strings_escape_best(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                   sz_size_t count, sz_escape_kind_t kind, sz_allocator_t *allocator,
-                                                   sz_strings_span_t *tape, sz_capability_t capabilities,
+                                                   sz_size_t count, sz_escape_kind_t kind,
+                                                   sz_strings_span_t const *tape, void *workspace,
+                                                   sz_size_t workspace_bytes, sz_capability_t capabilities,
                                                    sz_stream_t stream) {
-    sz_unused_(strings), sz_unused_(order), sz_unused_(count), sz_unused_(kind), sz_unused_(allocator),
-        sz_unused_(tape), sz_unused_(capabilities), sz_unused_(stream);
+    sz_unused_(strings), sz_unused_(order), sz_unused_(count), sz_unused_(kind), sz_unused_(workspace),
+        sz_unused_(workspace_bytes), sz_unused_(tape), sz_unused_(capabilities), sz_unused_(stream);
     return sz_missing_library_k;
 }
 
 STRINGZILLA_API sz_status_t sz_strings_unescape_best(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                     sz_size_t count, sz_escape_kind_t kind, sz_allocator_t *allocator,
-                                                     sz_strings_span_t *tape, sz_size_t *malformed_index,
+                                                     sz_size_t count, sz_escape_kind_t kind,
+                                                     sz_strings_span_t const *tape, sz_size_t *malformed_index,
+                                                     void *workspace, sz_size_t workspace_bytes,
                                                      sz_capability_t capabilities, sz_stream_t stream) {
-    sz_unused_(strings), sz_unused_(order), sz_unused_(count), sz_unused_(kind), sz_unused_(allocator),
-        sz_unused_(tape), sz_unused_(malformed_index), sz_unused_(capabilities), sz_unused_(stream);
+    sz_unused_(strings), sz_unused_(order), sz_unused_(count), sz_unused_(kind), sz_unused_(workspace),
+        sz_unused_(workspace_bytes), sz_unused_(tape), sz_unused_(malformed_index), sz_unused_(capabilities),
+        sz_unused_(stream);
     return sz_missing_library_k;
 }
 
 STRINGZILLA_API sz_status_t sz_strings_lookup_best(sz_strings_view_t const *strings, sz_size_t const *order,
                                                    sz_size_t count, char const lut[sz_at_least_(256)],
-                                                   sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                   sz_capability_t capabilities, sz_stream_t stream) {
-    sz_unused_(strings), sz_unused_(order), sz_unused_(count), sz_unused_(lut), sz_unused_(allocator), sz_unused_(tape),
-        sz_unused_(capabilities), sz_unused_(stream);
+                                                   sz_strings_span_t const *tape, void *workspace,
+                                                   sz_size_t workspace_bytes, sz_capability_t capabilities,
+                                                   sz_stream_t stream) {
+    sz_unused_(strings), sz_unused_(order), sz_unused_(count), sz_unused_(lut), sz_unused_(workspace),
+        sz_unused_(workspace_bytes), sz_unused_(tape), sz_unused_(capabilities), sz_unused_(stream);
     return sz_missing_library_k;
 }
 
 STRINGZILLA_API sz_status_t sz_strings_normalize_best(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                      sz_size_t count, sz_normal_form_t form, sz_allocator_t *allocator,
-                                                      sz_strings_span_t *tape, sz_capability_t capabilities,
+                                                      sz_size_t count, sz_normal_form_t form,
+                                                      sz_strings_span_t const *tape, void *workspace,
+                                                      sz_size_t workspace_bytes, sz_capability_t capabilities,
                                                       sz_stream_t stream) {
-    sz_unused_(strings), sz_unused_(order), sz_unused_(count), sz_unused_(form), sz_unused_(allocator),
-        sz_unused_(tape), sz_unused_(capabilities), sz_unused_(stream);
+    sz_unused_(strings), sz_unused_(order), sz_unused_(count), sz_unused_(form), sz_unused_(workspace),
+        sz_unused_(workspace_bytes), sz_unused_(tape), sz_unused_(capabilities), sz_unused_(stream);
     return sz_missing_library_k;
 }
 
@@ -1199,6 +1477,46 @@ STRINGZILLA_API sz_status_t sz_strings_join_best(sz_strings_view_t const *column
                                                  sz_capability_t capabilities, sz_stream_t stream) {
     sz_unused_(columns), sz_unused_(columns_count), sz_unused_(rows), sz_unused_(frames), sz_unused_(between),
         sz_unused_(output), sz_unused_(length), sz_unused_(capabilities), sz_unused_(stream);
+    return sz_missing_library_k;
+}
+
+STRINGZILLA_API sz_status_t sz_strings_to_tape_workspace_best(sz_size_t count, sz_size_t bytes,
+                                                              sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                              sz_capability_t capabilities, sz_stream_t stream) {
+    sz_unused_(count), sz_unused_(bytes), sz_unused_(payload_capacity), sz_unused_(workspace), sz_unused_(capabilities),
+        sz_unused_(stream);
+    return sz_missing_library_k;
+}
+
+STRINGZILLA_API sz_status_t sz_strings_lookup_workspace_best(sz_size_t count, sz_size_t bytes,
+                                                             sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                             sz_capability_t capabilities, sz_stream_t stream) {
+    sz_unused_(count), sz_unused_(bytes), sz_unused_(payload_capacity), sz_unused_(workspace), sz_unused_(capabilities),
+        sz_unused_(stream);
+    return sz_missing_library_k;
+}
+
+STRINGZILLA_API sz_status_t sz_strings_escape_workspace_best(sz_size_t count, sz_size_t bytes, sz_escape_kind_t kind,
+                                                             sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                             sz_capability_t capabilities, sz_stream_t stream) {
+    sz_unused_(count), sz_unused_(bytes), sz_unused_(kind), sz_unused_(payload_capacity), sz_unused_(workspace),
+        sz_unused_(capabilities), sz_unused_(stream);
+    return sz_missing_library_k;
+}
+
+STRINGZILLA_API sz_status_t sz_strings_unescape_workspace_best(sz_size_t count, sz_size_t bytes,
+                                                               sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                               sz_capability_t capabilities, sz_stream_t stream) {
+    sz_unused_(count), sz_unused_(bytes), sz_unused_(payload_capacity), sz_unused_(workspace), sz_unused_(capabilities),
+        sz_unused_(stream);
+    return sz_missing_library_k;
+}
+
+STRINGZILLA_API sz_status_t sz_strings_normalize_workspace_best(sz_size_t count, sz_size_t bytes, sz_normal_form_t form,
+                                                                sz_size_t *payload_capacity, sz_workspace_t *workspace,
+                                                                sz_capability_t capabilities, sz_stream_t stream) {
+    sz_unused_(count), sz_unused_(bytes), sz_unused_(form), sz_unused_(payload_capacity), sz_unused_(workspace),
+        sz_unused_(capabilities), sz_unused_(stream);
     return sz_missing_library_k;
 }
 

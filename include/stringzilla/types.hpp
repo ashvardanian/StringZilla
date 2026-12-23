@@ -226,6 +226,11 @@ struct dummy_alloc {
 
 using dummy_alloc_t = dummy_alloc<char>;
 
+/** Whether @p allocator_type_ names the @c value_type that @c std::allocator_traits, and so every
+ *  std container, reads. */
+template <typename allocator_type_>
+concept an_allocator_with_value_type = requires { typename allocator_type_::value_type; };
+
 /** Nullable heap allocator using the C allocation policy. */
 template <typename value_type_>
 struct heap_alloc {

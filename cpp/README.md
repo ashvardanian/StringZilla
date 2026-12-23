@@ -398,6 +398,15 @@ int main() {
 
 Collections pair the same way: `sz::strings_view_t` views an Arrow `String` or `LargeString` array from `(data, offsets, count)`, a span of `sz::string_view_t`, or an owned column, and `sz::strings_t` owns one.
 Its conversions, `sz::gather`, `sz::escape`, `sz::unescape`, `sz::lookup` and `sz::normalize`, take the column first and return a fresh `sz::strings` inside an `sz::expected` with the status, leaving nothing allocated on failure.
+Each also has the form of its C twin, which writes a caller's `sz_strings_span_t`, whose last offset names the payload a short tape needs, and takes a workspace, both sized by `sz::gather_workspace` and its siblings.
+On a GPU the owning forms join the stream, and the caller-tape forms only enqueue.
+An owning form on a GPU stream needs an allocator its device reaches, as the default heap is refused with `sz::status_t::device_memory_mismatch_k`:
+
+```cpp
+auto [unified, made] = sz::make_unified_alloc<char, sz_cap_cuda_k>(stream);
+auto [gathered, status] = sz::gather(strings, unified, sz_cap_cuda_k, stream);
+```
+
 `sz::find`, `sz::hashes` and `sz::to_rows` write into spans the caller owns, and `sz::split_into` and `sz::split_lines` cut one text into an owned column.
 Every one takes a capability mask, `sz::default_capabilities()` unless given, and a stream, like the C dispatch points.
 

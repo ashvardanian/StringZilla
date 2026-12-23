@@ -14,6 +14,7 @@
 
 #include "stringzilla/find.h"       // `sz_find_strings_best`
 #include "stringzilla/hash.h"       // `sz_hash_strings_best`
+#include "stringzilla/memory.h"     // `sz_memory_copy_best`
 #include "stringzilla/strings.h"    // `sz_strings_to_tape_best`, `sz_strings_split_best`, `sz_strings_join_best`
 #include "stringzilla/utf8_runes.h" // `sz_utf8_count_strings_best`
 
@@ -96,93 +97,386 @@ inline expected<std::size_t> to_rows(strings_view_t strings, std::span<char> row
     return {longest, static_cast<status_t>(status)};
 }
 
+/** The bytes between the first and the last of the <tt>count + 1</tt> tape @p offsets, copied in
+ *  order on the device @p stream, which it joins. */
+template <std::integral offset_type_>
+expected<std::size_t> tape_bytes_(offset_type_ const *offsets, std::size_t count, sz_capability_t capabilities,
+                                  sz_stream_t stream) noexcept {
+    offset_type_ first = 0, last = 0;
+    sz_status_t status = sz_memory_copy_best(&first, offsets, sizeof(first), capabilities, stream);
+    if (status != sz_success_k) return {0, static_cast<status_t>(status)};
+    status = sz_memory_copy_best(&last, offsets + count, sizeof(last), capabilities, stream);
+    sz_status_t const joined = sz_stream_synchronize_best(capabilities, stream);
+    if (status == sz_success_k) status = joined;
+    return {status == sz_success_k ? static_cast<std::size_t>(last - first) : 0, static_cast<status_t>(status)};
+}
+
+/** The input bytes of @p strings, a tape's offsets read in order on a device @p stream. */
+inline expected<std::size_t> strings_bytes_(strings_view_t strings, sz_capability_t capabilities,
+                                            sz_stream_t stream) noexcept {
+    sz_strings_view_t const &raw = strings.raw;
+    if (strings.empty()) return {0, status_t::success_k};
+    if (stream && raw.layout == sz_strings_u64_tape_k)
+        return tape_bytes_(raw.data.u64_tape.offsets, strings.size(), capabilities, stream);
+    if (stream && raw.layout == sz_strings_u32_tape_k)
+        return tape_bytes_(raw.data.u32_tape.offsets, strings.size(), capabilities, stream);
+    if (raw.layout != sz_strings_accessor_k)
+        return {sz_strings_view_offset_(&raw, strings.size()) - sz_strings_view_offset_(&raw, 0), status_t::success_k};
+    std::size_t bytes = 0;
+    for (string_view_t const string : strings) bytes = sz_size_saturating_add(bytes, string.size());
+    return {bytes, status_t::success_k};
+}
+
+/** Fills @p column with a tape of @p count strings and @p payload_capacity bytes from its own
+ *  allocator, then runs @p verb over it with scratch of the @p workspace shape in device memory and
+ *  the malformed word on the stack, or in pinned memory for a device @p stream, which it joins
+ *  before reading them; a failed call leaves @p column empty. */
+template <typename allocator_type_, typename verb_type_>
+status_t write_tape_(strings<allocator_type_> &column, std::size_t count, std::size_t payload_capacity,
+                     sz_workspace_t const &workspace, std::size_t &malformed_index, sz_capability_t capabilities,
+                     sz_stream_t stream, verb_type_ &&verb) noexcept {
+    status_t const written = with_allocator_(column.allocator, [&](sz_allocator_t &output) -> sz_status_t {
+        sz_strings_span_t &tape = column.raw;
+        sz_status_t const allocated = sz_strings_span_allocate(&tape, count, payload_capacity, &output, capabilities,
+                                                               stream);
+        if (allocated != sz_success_k) return allocated;
+
+        sz_allocator_t reports {};
+        sz_size_t stack_word = count;
+        sz_size_t *malformed = &stack_word;
+        if (stream) {
+            sz_status_t const status = sz_allocator_init_pinned_best(&reports, capabilities);
+            if (status != sz_success_k) return status;
+            malformed = static_cast<sz_size_t *>(reports.allocate(sizeof(stack_word), reports.handle, stream));
+            if (!malformed) return sz_bad_alloc_k;
+        }
+        *malformed = count;
+        sz_allocator_t scratch_policy {};
+        std::size_t const scratch_bytes = workspace.device.smallest_bytes;
+        void *scratch = nullptr;
+        sz_status_t status = scratch_bytes ? sz_allocator_init_device_best(&scratch_policy, capabilities)
+                                           : sz_success_k;
+        if (status == sz_success_k && scratch_bytes) {
+            scratch = scratch_policy.allocate(scratch_bytes, scratch_policy.handle, stream);
+            if (!scratch) status = sz_bad_alloc_k;
+        }
+        if (status == sz_success_k) {
+            status = verb(tape, malformed, scratch, scratch_bytes);
+            if (stream) {
+                sz_status_t const joined = sz_stream_synchronize_best(capabilities, stream);
+                if (status == sz_success_k) status = joined;
+            }
+        }
+        if (scratch) scratch_policy.free(scratch, scratch_bytes, scratch_policy.handle, nullptr);
+        if (status == sz_success_k || status == sz_invalid_utf8_k) malformed_index = *malformed;
+        // A device reports a malformed string through the index alone.
+        if (status == sz_success_k && malformed_index < count) status = sz_invalid_utf8_k;
+        if (stream) reports.free(malformed, sizeof(stack_word), reports.handle, stream);
+        return status;
+    });
+    if (failed(written)) column = strings<allocator_type_>(column.allocator);
+    return written;
+}
+
 /**
- *  @brief Copies every string into one tape, whatever the layout.
+ *  @brief The payload and the workspace @ref gather takes for up to @p count strings of @p bytes
+ *      together, from those sizes alone, never joining @p stream.
+ *
+ *  @sa sz_strings_to_tape_workspace_best
+ */
+inline expected<sz_workspace_t> gather_workspace(std::size_t count, std::size_t bytes, std::size_t &payload_capacity,
+                                                 sz_capability_t capabilities = default_capabilities(),
+                                                 sz_stream_t stream = nullptr) noexcept {
+    expected<sz_workspace_t> sized {{}, status_t::success_k};
+    sized.status = static_cast<status_t>(
+        sz_strings_to_tape_workspace_best(count, bytes, &payload_capacity, &sized.value, capabilities, stream));
+    return sized;
+}
+
+/**
+ *  @brief Copies every string, whatever the layout, into the caller's @p tape: every offset, as the
+ *      bytes the strings before it need, and the bytes of those ending within its payload, so
+ *      <tt>offsets[size]</tt> past @c payload_bytes asks for a retry with that many bytes.
+ *  @param[in] strings The strings to gather.
+ *  @param[in] tape Blocks for at least as many strings, in the offsets width it names.
+ *  @param[in] workspace At least the @c device.smallest_bytes of @ref gather_workspace,
+ *      device-reachable on a device, untouched by other calls until this one ends.
+ *  @param[in] capabilities Capabilities to pick from.
+ *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes, which
+ *      the call only enqueues on.
  *  @sa sz_strings_to_tape_best
  */
-template <typename allocator_type_ = heap_alloc<char>>
+inline status_t gather(strings_view_t strings, sz_strings_span_t const &tape, std::span<byte_t> workspace,
+                       sz_capability_t capabilities = default_capabilities(), sz_stream_t stream = nullptr) noexcept {
+    return static_cast<status_t>(sz_strings_to_tape_best(&strings.raw, nullptr, strings.size(), &tape, workspace.data(),
+                                                         workspace.size_bytes(), capabilities, stream));
+}
+
+/**
+ *  @brief Copies every string into one tape, whatever the layout, sized by @ref gather_workspace.
+ *  @note On a GPU it joins @p stream; the overload over a caller tape only enqueues.
+ *  @note A GPU @p stream needs an @p allocator its device reaches, as @c make_unified_alloc gives.
+ *  @sa sz_strings_to_tape_best
+ */
+template <an_allocator_with_value_type allocator_type_ = heap_alloc<char>>
 expected<strings<allocator_type_>> gather(strings_view_t strings, allocator_type_ allocator = {},
                                           sz_capability_t capabilities = default_capabilities(),
                                           sz_stream_t stream = nullptr) noexcept {
     stringzilla::strings<allocator_type_> column(allocator);
-    status_t const status = with_allocator_(column.allocator, [&](sz_allocator_t &c_allocator) {
-        return sz_strings_to_tape_best(&strings.raw, nullptr, strings.size(), &c_allocator, &column.raw, capabilities,
-                                       stream);
-    });
-    return {std::move(column), status};
+    std::size_t payload_capacity = 0, malformed_index = 0;
+    auto const [input_bytes, input_status] = strings_bytes_(strings, capabilities, stream);
+    if (failed(input_status)) return {std::move(column), input_status};
+    auto const [workspace, status] = gather_workspace(strings.size(), input_bytes, payload_capacity, capabilities,
+                                                      stream);
+    if (failed(status)) return {std::move(column), status};
+    status_t const written = write_tape_(
+        column, strings.size(), payload_capacity, workspace, malformed_index, capabilities, stream,
+        [&](sz_strings_span_t const &tape, sz_size_t *, void *scratch, sz_size_t scratch_bytes) {
+            return sz_strings_to_tape_best(&strings.raw, nullptr, strings.size(), &tape, scratch, scratch_bytes,
+                                           capabilities, stream);
+        });
+    return {std::move(column), written};
 }
 
 /**
- *  @brief Escapes every string for @p kind, like JSON or CSV.
+ *  @brief The payload and the workspace @ref escape takes for up to @p count strings of @p bytes
+ *      together escaped for @p kind, from those sizes alone, never joining @p stream.
+ *
+ *  @sa sz_strings_escape_workspace_best
+ */
+inline expected<sz_workspace_t> escape_workspace(std::size_t count, std::size_t bytes, sz_escape_kind_t kind,
+                                                 std::size_t &payload_capacity,
+                                                 sz_capability_t capabilities = default_capabilities(),
+                                                 sz_stream_t stream = nullptr) noexcept {
+    expected<sz_workspace_t> sized {{}, status_t::success_k};
+    sized.status = static_cast<status_t>(
+        sz_strings_escape_workspace_best(count, bytes, kind, &payload_capacity, &sized.value, capabilities, stream));
+    return sized;
+}
+
+/**
+ *  @brief Escapes every string for @p kind, like JSON or CSV, into the caller's @p tape.
+ *  @param[in] workspace At least the @c device.smallest_bytes of @ref escape_workspace.
  *  @sa sz_strings_escape_best
  */
-template <typename allocator_type_ = heap_alloc<char>>
+inline status_t escape(strings_view_t strings, sz_escape_kind_t kind, sz_strings_span_t const &tape,
+                       std::span<byte_t> workspace, sz_capability_t capabilities = default_capabilities(),
+                       sz_stream_t stream = nullptr) noexcept {
+    return static_cast<status_t>(sz_strings_escape_best(&strings.raw, nullptr, strings.size(), kind, &tape,
+                                                        workspace.data(), workspace.size_bytes(), capabilities,
+                                                        stream));
+}
+
+/**
+ *  @brief Escapes every string for @p kind, like JSON or CSV, sized by @ref escape_workspace.
+ *  @note On a GPU it joins @p stream; the overload over a caller tape only enqueues.
+ *  @note A GPU @p stream needs an @p allocator its device reaches, as @c make_unified_alloc gives.
+ *  @sa sz_strings_escape_best
+ */
+template <an_allocator_with_value_type allocator_type_ = heap_alloc<char>>
 expected<strings<allocator_type_>> escape(strings_view_t strings, sz_escape_kind_t kind, allocator_type_ allocator = {},
                                           sz_capability_t capabilities = default_capabilities(),
                                           sz_stream_t stream = nullptr) noexcept {
     stringzilla::strings<allocator_type_> column(allocator);
-    status_t const status = with_allocator_(column.allocator, [&](sz_allocator_t &c_allocator) {
-        return sz_strings_escape_best(&strings.raw, nullptr, strings.size(), kind, &c_allocator, &column.raw,
-                                      capabilities, stream);
-    });
-    return {std::move(column), status};
+    std::size_t payload_capacity = 0, malformed_index = 0;
+    auto const [input_bytes, input_status] = strings_bytes_(strings, capabilities, stream);
+    if (failed(input_status)) return {std::move(column), input_status};
+    auto const [workspace, status] = escape_workspace(strings.size(), input_bytes, kind, payload_capacity, capabilities,
+                                                      stream);
+    if (failed(status)) return {std::move(column), status};
+    status_t const written = write_tape_(
+        column, strings.size(), payload_capacity, workspace, malformed_index, capabilities, stream,
+        [&](sz_strings_span_t const &tape, sz_size_t *, void *scratch, sz_size_t scratch_bytes) {
+            return sz_strings_escape_best(&strings.raw, nullptr, strings.size(), kind, &tape, scratch, scratch_bytes,
+                                          capabilities, stream);
+        });
+    return {std::move(column), written};
 }
 
 /**
- *  @brief Unescapes every string from @p kind, checking all of them before writing any.
+ *  @brief The payload and the workspace @ref unescape takes for up to @p count strings of @p bytes
+ *      together, from those sizes alone, never joining @p stream.
+ *
+ *  @sa sz_strings_unescape_workspace_best
+ */
+inline expected<sz_workspace_t> unescape_workspace(std::size_t count, std::size_t bytes, std::size_t &payload_capacity,
+                                                   sz_capability_t capabilities = default_capabilities(),
+                                                   sz_stream_t stream = nullptr) noexcept {
+    expected<sz_workspace_t> sized {{}, status_t::success_k};
+    sized.status = static_cast<status_t>(
+        sz_strings_unescape_workspace_best(count, bytes, &payload_capacity, &sized.value, capabilities, stream));
+    return sized;
+}
+
+/**
+ *  @brief Unescapes every string from @p kind into the caller's @p tape.
  *  @param[in] strings The column to unescape.
  *  @param[in] kind The escaping to undo, like JSON or CSV.
- *  @param[out] malformed_index The first malformed string, set on @c invalid_utf8_k.
- *  @param[in] allocator Serves the returned column.
+ *  @param[in] tape Blocks for at least as many strings, in the offsets width it names.
+ *  @param[out] malformed_index The first malformed string, or the column size if none is, in stream
+ *      order and device-reachable on a device; it and every later string are left empty.
+ *  @param[in] workspace At least the @c device.smallest_bytes of @ref unescape_workspace.
  *  @param[in] capabilities Capabilities to pick from.
  *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
  *  @sa sz_strings_unescape_best
+ *
+ *  @par Statuses:
+ *  - @c invalid_utf8_k On the CPU, a malformed string; a device only writes @p malformed_index.
  */
-template <typename allocator_type_ = heap_alloc<char>>
+inline status_t unescape(strings_view_t strings, sz_escape_kind_t kind, sz_strings_span_t const &tape,
+                         std::size_t &malformed_index, std::span<byte_t> workspace,
+                         sz_capability_t capabilities = default_capabilities(), sz_stream_t stream = nullptr) noexcept {
+    return static_cast<status_t>(sz_strings_unescape_best(&strings.raw, nullptr, strings.size(), kind, &tape,
+                                                          &malformed_index, workspace.data(), workspace.size_bytes(),
+                                                          capabilities, stream));
+}
+
+/**
+ *  @brief Unescapes every string from @p kind, sized by @ref unescape_workspace.
+ *  @param[in] strings The column to unescape.
+ *  @param[in] kind The escaping to undo, like JSON or CSV.
+ *  @param[out] malformed_index The first malformed string, or the column size if none is.
+ *  @param[in] allocator Serves the returned column.
+ *  @param[in] capabilities Capabilities to pick from.
+ *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @note On a GPU it joins @p stream; the overload over a caller tape only enqueues.
+ *  @note A GPU @p stream needs an @p allocator its device reaches, as @c make_unified_alloc gives.
+ *  @sa sz_strings_unescape_best
+ */
+template <an_allocator_with_value_type allocator_type_ = heap_alloc<char>>
 expected<strings<allocator_type_>> unescape(strings_view_t strings, sz_escape_kind_t kind, std::size_t &malformed_index,
                                             allocator_type_ allocator = {},
                                             sz_capability_t capabilities = default_capabilities(),
                                             sz_stream_t stream = nullptr) noexcept {
     stringzilla::strings<allocator_type_> column(allocator);
-    status_t const status = with_allocator_(column.allocator, [&](sz_allocator_t &c_allocator) {
-        return sz_strings_unescape_best(&strings.raw, nullptr, strings.size(), kind, &c_allocator, &column.raw,
-                                        &malformed_index, capabilities, stream);
-    });
-    return {std::move(column), status};
+    std::size_t payload_capacity = 0;
+    auto const [input_bytes, input_status] = strings_bytes_(strings, capabilities, stream);
+    if (failed(input_status)) return {std::move(column), input_status};
+    auto const [workspace, status] = unescape_workspace(strings.size(), input_bytes, payload_capacity, capabilities,
+                                                        stream);
+    if (failed(status)) return {std::move(column), status};
+    status_t const written = write_tape_(
+        column, strings.size(), payload_capacity, workspace, malformed_index, capabilities, stream,
+        [&](sz_strings_span_t const &tape, sz_size_t *malformed, void *scratch, sz_size_t scratch_bytes) {
+            return sz_strings_unescape_best(&strings.raw, nullptr, strings.size(), kind, &tape, malformed, scratch,
+                                            scratch_bytes, capabilities, stream);
+        });
+    return {std::move(column), written};
 }
 
 /**
- *  @brief Maps every byte of every string through @p table, like @c tolower does.
+ *  @brief The payload and the workspace @ref lookup takes for up to @p count strings of @p bytes
+ *      together, from those sizes alone, never joining @p stream.
+ *
+ *  @sa sz_strings_lookup_workspace_best
+ */
+inline expected<sz_workspace_t> lookup_workspace(std::size_t count, std::size_t bytes, std::size_t &payload_capacity,
+                                                 sz_capability_t capabilities = default_capabilities(),
+                                                 sz_stream_t stream = nullptr) noexcept {
+    expected<sz_workspace_t> sized {{}, status_t::success_k};
+    sized.status = static_cast<status_t>(
+        sz_strings_lookup_workspace_best(count, bytes, &payload_capacity, &sized.value, capabilities, stream));
+    return sized;
+}
+
+/**
+ *  @brief Maps every byte of every string through @p table into the caller's @p tape, or in place
+ *      when @p strings views that very tape.
+ *  @param[in] workspace At least the @c device.smallest_bytes of @ref lookup_workspace.
  *  @sa sz_strings_lookup_best
  */
-template <typename allocator_type_ = heap_alloc<char>>
+inline status_t lookup(strings_view_t strings, look_up_table_t const &table, sz_strings_span_t const &tape,
+                       std::span<byte_t> workspace, sz_capability_t capabilities = default_capabilities(),
+                       sz_stream_t stream = nullptr) noexcept {
+    return static_cast<status_t>(sz_strings_lookup_best(&strings.raw, nullptr, strings.size(), table.raw(), &tape,
+                                                        workspace.data(), workspace.size_bytes(), capabilities,
+                                                        stream));
+}
+
+/**
+ *  @brief Maps every byte of every string through @p table, like @c tolower does, sized by
+ *      @ref lookup_workspace.
+ *  @note On a GPU it joins @p stream; the overload over a caller tape only enqueues.
+ *  @note A GPU @p stream needs an @p allocator its device reaches, as @c make_unified_alloc gives.
+ *  @sa sz_strings_lookup_best
+ */
+template <an_allocator_with_value_type allocator_type_ = heap_alloc<char>>
 expected<strings<allocator_type_>> lookup(strings_view_t strings, look_up_table_t const &table,
                                           allocator_type_ allocator = {},
                                           sz_capability_t capabilities = default_capabilities(),
                                           sz_stream_t stream = nullptr) noexcept {
     stringzilla::strings<allocator_type_> column(allocator);
-    status_t const status = with_allocator_(column.allocator, [&](sz_allocator_t &c_allocator) {
-        return sz_strings_lookup_best(&strings.raw, nullptr, strings.size(), table.raw(), &c_allocator, &column.raw,
-                                      capabilities, stream);
-    });
-    return {std::move(column), status};
+    std::size_t payload_capacity = 0, malformed_index = 0;
+    auto const [input_bytes, input_status] = strings_bytes_(strings, capabilities, stream);
+    if (failed(input_status)) return {std::move(column), input_status};
+    auto const [workspace, status] = lookup_workspace(strings.size(), input_bytes, payload_capacity, capabilities,
+                                                      stream);
+    if (failed(status)) return {std::move(column), status};
+    status_t const written = write_tape_(
+        column, strings.size(), payload_capacity, workspace, malformed_index, capabilities, stream,
+        [&](sz_strings_span_t const &tape, sz_size_t *, void *scratch, sz_size_t scratch_bytes) {
+            return sz_strings_lookup_best(&strings.raw, nullptr, strings.size(), table.raw(), &tape, scratch,
+                                          scratch_bytes, capabilities, stream);
+        });
+    return {std::move(column), written};
 }
 
 /**
- *  @brief Brings every string into the Unicode @p form, like NFC.
+ *  @brief The payload and the workspace @ref normalize takes for up to @p count strings of @p bytes
+ *      together brought into @p form, from those sizes alone, never joining @p stream.
+ *
+ *  @sa sz_strings_normalize_workspace_best
+ */
+inline expected<sz_workspace_t> normalize_workspace(std::size_t count, std::size_t bytes, sz_normal_form_t form,
+                                                    std::size_t &payload_capacity,
+                                                    sz_capability_t capabilities = default_capabilities(),
+                                                    sz_stream_t stream = nullptr) noexcept {
+    expected<sz_workspace_t> sized {{}, status_t::success_k};
+    sized.status = static_cast<status_t>(
+        sz_strings_normalize_workspace_best(count, bytes, form, &payload_capacity, &sized.value, capabilities, stream));
+    return sized;
+}
+
+/**
+ *  @brief Brings every string into the Unicode @p form, like NFC, into the caller's @p tape.
+ *  @param[in] workspace At least the @c device.smallest_bytes of @ref normalize_workspace, and on
+ *      the CPU, under that query's payload, room for the longest string's worst case.
  *  @sa sz_strings_normalize_best
  */
-template <typename allocator_type_ = heap_alloc<char>>
+inline status_t normalize(strings_view_t strings, sz_normal_form_t form, sz_strings_span_t const &tape,
+                          std::span<byte_t> workspace, sz_capability_t capabilities = default_capabilities(),
+                          sz_stream_t stream = nullptr) noexcept {
+    return static_cast<status_t>(sz_strings_normalize_best(&strings.raw, nullptr, strings.size(), form, &tape,
+                                                           workspace.data(), workspace.size_bytes(), capabilities,
+                                                           stream));
+}
+
+/**
+ *  @brief Brings every string into the Unicode @p form, like NFC, sized by
+ *      @ref normalize_workspace.
+ *  @note On a GPU it joins @p stream; the overload over a caller tape only enqueues.
+ *  @note A GPU @p stream needs an @p allocator its device reaches, as @c make_unified_alloc gives.
+ *  @sa sz_strings_normalize_best
+ */
+template <an_allocator_with_value_type allocator_type_ = heap_alloc<char>>
 expected<strings<allocator_type_>> normalize(strings_view_t strings, sz_normal_form_t form,
                                              allocator_type_ allocator = {},
                                              sz_capability_t capabilities = default_capabilities(),
                                              sz_stream_t stream = nullptr) noexcept {
     stringzilla::strings<allocator_type_> column(allocator);
-    status_t const status = with_allocator_(column.allocator, [&](sz_allocator_t &c_allocator) {
-        return sz_strings_normalize_best(&strings.raw, nullptr, strings.size(), form, &c_allocator, &column.raw,
-                                         capabilities, stream);
-    });
-    return {std::move(column), status};
+    std::size_t payload_capacity = 0, malformed_index = 0;
+    auto const [input_bytes, input_status] = strings_bytes_(strings, capabilities, stream);
+    if (failed(input_status)) return {std::move(column), input_status};
+    auto const [workspace, status] = normalize_workspace(strings.size(), input_bytes, form, payload_capacity,
+                                                         capabilities, stream);
+    if (failed(status)) return {std::move(column), status};
+    status_t const written = write_tape_(
+        column, strings.size(), payload_capacity, workspace, malformed_index, capabilities, stream,
+        [&](sz_strings_span_t const &tape, sz_size_t *, void *scratch, sz_size_t scratch_bytes) {
+            return sz_strings_normalize_best(&strings.raw, nullptr, strings.size(), form, &tape, scratch, scratch_bytes,
+                                             capabilities, stream);
+        });
+    return {std::move(column), written};
 }
 
 /**
@@ -287,7 +581,7 @@ inline status_t lookup(string_view_t source, look_up_table_t const &table, char 
     sz_strings_view_t strings;
     sz_strings_span_t tape;
     strings.count = tape.count = 1, tape.payload_bytes = length;
-    if (std::in_range<sz_u32_t>(length)) {
+    if (length < 0xFFFFFFFFu) {
         strings.layout = tape.layout = sz_strings_u32_tape_k;
         strings.data.u32_tape.data = source.data(), strings.data.u32_tape.offsets = narrow_source;
         tape.data.u32_tape.data = target, tape.data.u32_tape.offsets = in_place ? narrow_source : narrow_target;
@@ -298,7 +592,7 @@ inline status_t lookup(string_view_t source, look_up_table_t const &table, char 
         tape.data.u64_tape.data = target, tape.data.u64_tape.offsets = in_place ? wide_source : wide_target;
     }
     return static_cast<status_t>(
-        sz_strings_lookup_best(&strings, nullptr, 1, (sz_cptr_t)table.raw(), nullptr, &tape, capabilities, stream));
+        sz_strings_lookup_best(&strings, nullptr, 1, (sz_cptr_t)table.raw(), &tape, nullptr, 0, capabilities, stream));
 }
 
 /**

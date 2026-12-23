@@ -1329,6 +1329,7 @@ void test_cross_metal(std::size_t ordinal);
 void test_arithmetic_unit();
 void test_strings_view_unit();
 void test_strings_columns_unit();
+void test_strings_span_allocate();
 void test_allocator_unit();
 void test_device_unit();
 void test_byteset_unit();

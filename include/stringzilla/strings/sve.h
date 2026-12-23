@@ -14,10 +14,10 @@
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_SVE_
 
-#include "stringzilla/find/neon.h"     // `sz_find_byteset_neon_`
-#include "stringzilla/utf8_norm/sve.h" // `sz_utf8_norm_sve`, `sz_utf8_find_denormalized_sve`
+#include "stringzilla/find/neon.h"      // `sz_find_byteset_neon_`
+#include "stringzilla/utf8_norm/sve.h"  // `sz_utf8_norm_sve`, `sz_utf8_find_denormalized_sve`
 #include "stringzilla/strings/serial.h" // `sz_strings_walks_t`
-#include "stringzilla/strings/neon.h" // `sz_strings_lookup_bytes_neon_`
+#include "stringzilla/strings/neon.h"   // `sz_strings_lookup_bytes_neon_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -118,10 +118,10 @@ STRINGZILLA_INLINE sz_strings_walks_t sz_strings_walks_sve_(void) {
 #if STRINGZILLA_FAMILY_STRINGS
 
 STRINGZILLA_API sz_status_t sz_strings_to_tape_sve(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                   sz_size_t count, sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                   sz_stream_t stream) {
+                                                   sz_size_t count, sz_strings_span_t const *tape, void *workspace,
+                                                   sz_size_t workspace_bytes, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
-    return sz_strings_to_tape_with_(strings, order, count, allocator, tape);
+    return sz_strings_to_tape_with_(strings, order, count, tape, workspace, workspace_bytes);
 }
 
 STRINGZILLA_API sz_status_t sz_strings_to_rows_sve(sz_strings_view_t const *strings, sz_size_t const *order,
@@ -132,34 +132,35 @@ STRINGZILLA_API sz_status_t sz_strings_to_rows_sve(sz_strings_view_t const *stri
 }
 
 STRINGZILLA_API sz_status_t sz_strings_escape_sve(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                  sz_size_t count, sz_escape_kind_t kind, sz_allocator_t *allocator,
-                                                  sz_strings_span_t *tape, sz_stream_t stream) {
+                                                  sz_size_t count, sz_escape_kind_t kind, sz_strings_span_t const *tape,
+                                                  void *workspace, sz_size_t workspace_bytes, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
-    return sz_strings_escape_neon_(strings, order, count, kind, allocator, tape);
+    return sz_strings_escape_neon_(strings, order, count, kind, tape, workspace, workspace_bytes);
 }
 
 STRINGZILLA_API sz_status_t sz_strings_unescape_sve(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                    sz_size_t count, sz_escape_kind_t kind, sz_allocator_t *allocator,
-                                                    sz_strings_span_t *tape, sz_size_t *malformed_index,
-                                                    sz_stream_t stream) {
+                                                    sz_size_t count, sz_escape_kind_t kind,
+                                                    sz_strings_span_t const *tape, sz_size_t *malformed_index,
+                                                    void *workspace, sz_size_t workspace_bytes, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
-    return sz_strings_unescape_neon_(strings, order, count, kind, allocator, tape, malformed_index);
+    return sz_strings_unescape_neon_(strings, order, count, kind, tape, malformed_index, workspace, workspace_bytes);
 }
 
 STRINGZILLA_API sz_status_t sz_strings_lookup_sve(sz_strings_view_t const *strings, sz_size_t const *order,
                                                   sz_size_t count, char const lut[sz_at_least_(256)],
-                                                  sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                  sz_stream_t stream) {
+                                                  sz_strings_span_t const *tape, void *workspace,
+                                                  sz_size_t workspace_bytes, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     sz_strings_walks_t const walks = sz_strings_walks_sve_();
-    return sz_strings_lookup_with_(strings, order, count, lut, allocator, tape, &walks);
+    return sz_strings_lookup_with_(strings, order, count, lut, tape, workspace, workspace_bytes, &walks);
 }
 
 STRINGZILLA_API sz_status_t sz_strings_normalize_sve(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                     sz_size_t count, sz_normal_form_t form, sz_allocator_t *allocator,
-                                                     sz_strings_span_t *tape, sz_stream_t stream) {
+                                                     sz_size_t count, sz_normal_form_t form,
+                                                     sz_strings_span_t const *tape, void *workspace,
+                                                     sz_size_t workspace_bytes, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
-    return sz_strings_normalize_with_(strings, order, count, form, allocator, tape, &sz_utf8_norm_sve);
+    return sz_strings_normalize_with_(strings, order, count, form, tape, workspace, workspace_bytes, &sz_utf8_norm_sve);
 }
 #endif // STRINGZILLA_FAMILY_STRINGS
 

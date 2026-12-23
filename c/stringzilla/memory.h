@@ -120,6 +120,84 @@ STRINGZILLA_API sz_status_t sz_memory_copy_metal(void *target, void const *sourc
 
 #pragma endregion Transfers
 
+#pragma region Tapes
+
+/** The allocator a tape uses: @p allocator when given, the heap for CPU @p capabilities, or else
+ *  device memory of the GPU they name. */
+STRINGZILLA_INLINE sz_status_t sz_allocator_init_for_tape_(sz_allocator_t *chosen, sz_allocator_t const *allocator,
+                                                           sz_capability_t capabilities) {
+    if (allocator) {
+        *chosen = *allocator;
+        return sz_success_k;
+    }
+    if (!(capabilities & sz_cap_gpus_k)) return sz_allocator_init_heap(chosen);
+    return sz_allocator_init_device_best(chosen, capabilities);
+}
+
+/**
+ *  @brief Gives @p span blocks for @p count strings of @p payload_bytes together, with 32-bit
+ *      offsets while the payload fits them, for @c sz_strings_span_free to release.
+ *  @param[in] allocator Where both blocks come from, or null for the heap with CPU @p capabilities
+ *      and device memory of the GPU they name otherwise.
+ *  @param[in] capabilities The device a null @p allocator serves, as the dispatched verbs take it.
+ *  @param[in] stream Null on the CPU, or the GPU stream whose device the blocks serve.
+ *
+ *  @par Statuses:
+ *  - @c sz_overflow_risk_k An offsets block no size can hold, before anything is allocated.
+ *  - @c sz_bad_alloc_k A refused block, leaving @p span empty and nothing allocated.
+ *  - @c sz_missing_gpu_k A null @p allocator with GPU @p capabilities of a vendor this build lacks.
+ *  - @c sz_missing_library_k A null @p allocator with GPU @p capabilities in a header-only build.
+ */
+STRINGZILLA_INLINE sz_status_t sz_strings_span_allocate(sz_strings_span_t *span, sz_size_t count,
+                                                        sz_size_t payload_bytes, sz_allocator_t *allocator,
+                                                        sz_capability_t capabilities, sz_stream_t stream) {
+    sz_strings_layout_t const layout = payload_bytes >= 0xFFFFFFFFu ? sz_strings_u64_tape_k : sz_strings_u32_tape_k;
+    sz_size_t const offsets_bytes = sz_strings_offsets_bytes_(layout, count);
+    sz_allocator_t blocks;
+    span->layout = sz_strings_u32_tape_k, span->count = 0, span->payload_bytes = 0;
+    span->data.u32_tape.data = STRINGZILLA_NULL, span->data.u32_tape.offsets = STRINGZILLA_NULL;
+    if (offsets_bytes == STRINGZILLA_SIZE_MAX) return sz_overflow_risk_k;
+    sz_status_t const chosen = sz_allocator_init_for_tape_(&blocks, allocator, capabilities);
+    if (chosen != sz_success_k) return chosen;
+    void *const offsets = blocks.allocate(offsets_bytes, blocks.handle, stream);
+    sz_ptr_t const payload = offsets && payload_bytes ? (sz_ptr_t)blocks.allocate(payload_bytes, blocks.handle, stream)
+                                                      : STRINGZILLA_NULL;
+    if (!offsets || (payload_bytes && !payload)) {
+        if (offsets) blocks.free(offsets, offsets_bytes, blocks.handle, stream);
+        return sz_bad_alloc_k;
+    }
+    span->layout = layout, span->count = count, span->payload_bytes = payload_bytes;
+    if (layout == sz_strings_u64_tape_k)
+        span->data.u64_tape.data = payload, span->data.u64_tape.offsets = (sz_u64_t *)offsets;
+    else span->data.u32_tape.data = payload, span->data.u32_tape.offsets = (sz_u32_t *)offsets;
+    return sz_success_k;
+}
+
+/**
+ *  @brief Returns both blocks of @p span and leaves it empty.
+ *  @param[in] allocator The allocator the blocks came from, or null for the one a null allocator
+ *      chose at @c sz_strings_span_allocate from the same @p capabilities.
+ *  @param[in] capabilities The device a null @p allocator serves, as at allocation.
+ *  @param[in] stream Null on the CPU, or a GPU stream of the device the blocks serve.
+ *
+ *  A device tape freed with a null allocator and CPU @p capabilities goes to the heap, which never
+ *  allocated it, so the free is undefined: pass the allocator, or the capabilities it was allocated
+ *  with. When no allocator can be chosen, nothing is freed and @p span is left as it was.
+ */
+STRINGZILLA_INLINE void sz_strings_span_free(sz_strings_span_t *span, sz_allocator_t *allocator,
+                                             sz_capability_t capabilities, sz_stream_t stream) {
+    sz_allocator_t blocks;
+    void *const offsets = sz_strings_offsets_block_(span);
+    if (!offsets || sz_allocator_init_for_tape_(&blocks, allocator, capabilities) != sz_success_k) return;
+    sz_ptr_t const payload = sz_strings_payload_(span);
+    if (payload) blocks.free(payload, span->payload_bytes, blocks.handle, stream);
+    blocks.free(offsets, sz_strings_offsets_bytes_(span->layout, span->count), blocks.handle, stream);
+    span->layout = sz_strings_u32_tape_k, span->count = 0, span->payload_bytes = 0;
+    span->data.u32_tape.data = STRINGZILLA_NULL, span->data.u32_tape.offsets = STRINGZILLA_NULL;
+}
+
+#pragma endregion Tapes
+
 #ifdef __cplusplus
 }
 #endif // __cplusplus

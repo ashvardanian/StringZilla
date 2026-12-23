@@ -2334,14 +2334,6 @@ STRINGZILLA_INLINE void sz_strings_from_matches(sz_strings_view_t const *haystac
  */
 STRINGZILLA_INLINE void sz_strings_from_span(sz_strings_span_t const *span, sz_strings_view_t *strings);
 
-/**
- *  @brief Returns both blocks of @p span to the @p allocator they came from, leaving it zeroed.
- *  @param[in,out] span The tape to release, both blocks sized by its count and payload bytes.
- *  @param[in] allocator The allocator both blocks came from.
- *  @param[in] stream Null on the CPU, or the GPU stream the release waits behind.
- */
-STRINGZILLA_INLINE void sz_strings_span_free(sz_strings_span_t *span, sz_allocator_t *allocator, sz_stream_t stream);
-
 #pragma endregion
 
 #pragma region Engines and States
@@ -4331,6 +4323,29 @@ STRINGZILLA_INLINE sz_cptr_t sz_strings_view_data_(sz_strings_view_t const *stri
     return strings->layout == sz_strings_u64_tape_k ? strings->data.u64_tape.data : strings->data.u32_tape.data;
 }
 
+/** The offsets block of the tape @p strings views, which is never an accessor. */
+STRINGZILLA_INLINE void const *sz_strings_view_offsets_block_(sz_strings_view_t const *strings) {
+    return strings->layout == sz_strings_u64_tape_k ? (void const *)strings->data.u64_tape.offsets
+                                                    : (void const *)strings->data.u32_tape.offsets;
+}
+
+/** The payload block of @p span. */
+STRINGZILLA_INLINE sz_ptr_t sz_strings_payload_(sz_strings_span_t const *span) {
+    return span->layout == sz_strings_u64_tape_k ? span->data.u64_tape.data : span->data.u32_tape.data;
+}
+
+/** The offsets block of @p span, null for a zeroed span that holds no blocks. */
+STRINGZILLA_INLINE void *sz_strings_offsets_block_(sz_strings_span_t const *span) {
+    return span->layout == sz_strings_u64_tape_k ? (void *)span->data.u64_tape.offsets
+                                                 : (void *)span->data.u32_tape.offsets;
+}
+
+/** Bytes in the offsets block of @p count strings in @p layout. */
+STRINGZILLA_INLINE sz_size_t sz_strings_offsets_bytes_(sz_strings_layout_t layout, sz_size_t count) {
+    return sz_size_saturating_mul(sz_size_saturating_add(count, 1),
+                                  layout == sz_strings_u64_tape_k ? sizeof(sz_u64_t) : sizeof(sz_u32_t));
+}
+
 /** Writes the views of the strings @p indices of @p strings, in any of its three layouts. */
 STRINGZILLA_INLINE void sz_strings_get_(sz_strings_view_t const *strings, sz_size_t const *indices, sz_size_t count,
                                         sz_string_view_t *views) {
@@ -4537,21 +4552,6 @@ STRINGZILLA_INLINE void sz_strings_from_span(sz_strings_span_t const *span, sz_s
     else
         strings->data.u32_tape.data = span->data.u32_tape.data,
         strings->data.u32_tape.offsets = span->data.u32_tape.offsets;
-}
-
-STRINGZILLA_INLINE void sz_strings_span_free(sz_strings_span_t *span, sz_allocator_t *allocator, sz_stream_t stream) {
-    if (span->layout == sz_strings_u32_tape_k && span->data.u32_tape.offsets) {
-        if (span->data.u32_tape.data)
-            allocator->free(span->data.u32_tape.data, span->payload_bytes, allocator->handle, stream);
-        allocator->free(span->data.u32_tape.offsets, (span->count + 1) * sizeof(sz_u32_t), allocator->handle, stream);
-    }
-    else if (span->layout == sz_strings_u64_tape_k && span->data.u64_tape.offsets) {
-        if (span->data.u64_tape.data)
-            allocator->free(span->data.u64_tape.data, span->payload_bytes, allocator->handle, stream);
-        allocator->free(span->data.u64_tape.offsets, (span->count + 1) * sizeof(sz_u64_t), allocator->handle, stream);
-    }
-    span->layout = sz_strings_u32_tape_k, span->count = 0, span->payload_bytes = 0;
-    span->data.u32_tape.data = STRINGZILLA_NULL, span->data.u32_tape.offsets = STRINGZILLA_NULL;
 }
 
 STRINGZILLA_CONSTEXPR sz_size_t sz_ngrams_count(sz_size_t length, sz_size_t const *widths, sz_size_t widths_count) {

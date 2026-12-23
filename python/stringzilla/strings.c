@@ -69,13 +69,133 @@ sz_bool_t sz_py_export_strings_as_u64tape(PyObject *object, sz_cptr_t *data, sz_
 
 /** Frees the blocks @p strings owns, or drops its reference to the object it borrows them from. */
 static void Strings_release_(Strings *strings) {
-    if (!strings->parent) sz_strings_span_free(&strings->tape, &strings->allocator, NULL);
+    if (!strings->parent) sz_strings_span_free(&strings->tape, &strings->allocator, sz_cap_serial_k, NULL);
     Py_CLEAR(strings->parent);
     strings->tape = (sz_strings_span_t) {0};
 }
 
 /** The object holding the blocks of @p strings: the one it borrows them from, or itself. */
 static PyObject *Strings_owner_(Strings *strings) { return strings->parent ? strings->parent : (PyObject *)strings; }
+
+/** The tape-writing verbs @c sz_py_tape_fill_ runs. */
+typedef enum { sz_py_to_tape_k, sz_py_lookup_k, sz_py_escape_k, sz_py_unescape_k, sz_py_normalize_k } sz_py_tape_verb_t;
+
+/** One call of a tape-writing verb over @c count strings, picked through @c order when not null. */
+typedef struct sz_py_tape_call_t {
+    sz_py_tape_verb_t verb;
+    sz_strings_view_t const *strings;
+    sz_size_t const *order;
+    sz_size_t count;
+    char const *lut;
+    sz_escape_kind_t kind;
+    sz_normal_form_t form;
+} sz_py_tape_call_t;
+
+/** Bytes the strings of @p call span together, which size its tape. */
+static sz_size_t sz_py_tape_call_bytes_(sz_py_tape_call_t const *call) {
+    sz_strings_view_t const *strings = call->strings;
+    sz_string_view_t views[sz_strings_block_views_k];
+    sz_size_t bytes = 0;
+    if (!call->count) return 0;
+    if (!call->order && strings->layout == sz_strings_u64_tape_k)
+        return (sz_size_t)(strings->data.u64_tape.offsets[call->count] - strings->data.u64_tape.offsets[0]);
+    if (!call->order && strings->layout == sz_strings_u32_tape_k)
+        return (sz_size_t)(strings->data.u32_tape.offsets[call->count] - strings->data.u32_tape.offsets[0]);
+    for (sz_size_t start = 0; start < call->count; start += sz_strings_block_views_k) {
+        sz_size_t const block = sz_min_of_two(call->count - start, (sz_size_t)sz_strings_block_views_k);
+        if (call->order) sz_strings_get_(strings, call->order + start, block, views);
+        else sz_strings_get_block_(strings, start, views);
+        for (sz_size_t index = 0; index != block; ++index) bytes = sz_size_saturating_add(bytes, views[index].length);
+    }
+    return bytes;
+}
+
+/**
+ *  @brief Runs @p call into a new @p tape from @p allocator at the payload its query reports,
+ *      with a device workspace, without the GIL, joining @p stream once to read the sizes.
+ *  @return The verb's status, or the join's; @c sz_invalid_utf8_k from unescape sets @p malformed
+ *      and leaves @p tape empty, as does every failure. The queried payload is the bound, so the
+ *      output always fits it.
+ */
+static sz_status_t sz_py_tape_fill_(sz_py_tape_call_t const *call, sz_allocator_t *allocator,
+                                    sz_capability_t capabilities, sz_stream_t stream, sz_strings_span_t *tape,
+                                    sz_size_t *malformed) {
+    sz_size_t const count = call->count, bytes = sz_py_tape_call_bytes_(call);
+    sz_size_t capacity = 0;
+    sz_workspace_t needed;
+    sz_status_t status = sz_success_k;
+    switch (call->verb) {
+    case sz_py_to_tape_k:
+        status = sz_strings_to_tape_workspace_best(count, bytes, &capacity, &needed, capabilities, stream);
+        break;
+    case sz_py_lookup_k:
+        status = sz_strings_lookup_workspace_best(count, bytes, &capacity, &needed, capabilities, stream);
+        break;
+    case sz_py_escape_k:
+        status = sz_strings_escape_workspace_best(count, bytes, call->kind, &capacity, &needed, capabilities, stream);
+        break;
+    case sz_py_unescape_k:
+        status = sz_strings_unescape_workspace_best(count, bytes, &capacity, &needed, capabilities, stream);
+        break;
+    case sz_py_normalize_k:
+        status = sz_strings_normalize_workspace_best(count, bytes, call->form, &capacity, &needed, capabilities,
+                                                     stream);
+        break;
+    }
+    if (status != sz_success_k) return status;
+
+    sz_strings_span_t output;
+    status = sz_strings_span_allocate(&output, count, capacity, allocator, capabilities, stream);
+    if (status != sz_success_k) return status;
+    // The malformed index, device-reachable for a device stream
+    sz_size_t stack_word;
+    sz_size_t *const malformed_word =
+        stream ? (sz_size_t *)allocator->allocate(sizeof(stack_word), allocator->handle, stream) : &stack_word;
+    sz_py_workspace_t scratch;
+    memset(&scratch, 0, sizeof(scratch));
+    if (!malformed_word) status = sz_bad_alloc_k;
+    else status = sz_py_workspace_begin(&scratch, needed.device.smallest_bytes, capabilities, stream);
+    if (status == sz_success_k) {
+        *malformed_word = count;
+        sz_strings_view_t const *strings = call->strings;
+        void *const workspace = scratch.data;
+        sz_size_t const workspace_bytes = scratch.bytes;
+        switch (call->verb) {
+        case sz_py_to_tape_k:
+            status = sz_strings_to_tape_best(strings, call->order, count, &output, workspace, workspace_bytes,
+                                             capabilities, stream);
+            break;
+        case sz_py_lookup_k:
+            status = sz_strings_lookup_best(strings, call->order, count, call->lut, &output, workspace, workspace_bytes,
+                                            capabilities, stream);
+            break;
+        case sz_py_escape_k:
+            status = sz_strings_escape_best(strings, call->order, count, call->kind, &output, workspace,
+                                            workspace_bytes, capabilities, stream);
+            break;
+        case sz_py_unescape_k:
+            status = sz_strings_unescape_best(strings, call->order, count, call->kind, &output, malformed_word,
+                                              workspace, workspace_bytes, capabilities, stream);
+            break;
+        case sz_py_normalize_k:
+            status = sz_strings_normalize_best(strings, call->order, count, call->form, &output, workspace,
+                                               workspace_bytes, capabilities, stream);
+            break;
+        }
+        sz_status_t const joined = sz_stream_synchronize_best(capabilities, stream);
+        if (status == sz_success_k) status = joined;
+        if (status == sz_success_k && *malformed_word < count) status = sz_invalid_utf8_k;
+        *malformed = *malformed_word;
+    }
+    sz_py_workspace_end(&scratch, stream);
+    if (malformed_word && stream) allocator->free(malformed_word, sizeof(stack_word), allocator->handle, stream);
+    if (status == sz_success_k) {
+        *tape = output;
+        return status;
+    }
+    sz_strings_span_free(&output, allocator, capabilities, stream);
+    return status;
+}
 
 sz_bool_t sz_py_replace_strings_allocator(PyObject *object, sz_allocator_t *allocator) {
     if (!allocator || !PyObject_TypeCheck(object, StringsType)) return sz_false_k;
@@ -84,8 +204,9 @@ sz_bool_t sz_py_replace_strings_allocator(PyObject *object, sz_allocator_t *allo
     sz_strings_view_t view;
     sz_strings_from_span(&strings->tape, &view);
     sz_strings_span_t tape = {0};
-    if (sz_strings_to_tape_best(&view, NULL, view.count, allocator, &tape, sz_cap_cpus_k, NULL) != sz_success_k)
-        return sz_false_k;
+    sz_py_tape_call_t const call = {.verb = sz_py_to_tape_k, .strings = &view, .order = NULL, .count = view.count};
+    sz_size_t malformed;
+    if (sz_py_tape_fill_(&call, allocator, sz_cap_cpus_k, NULL, &tape, &malformed) != sz_success_k) return sz_false_k;
     Strings_release_(strings);
     strings->tape = tape, strings->allocator = *allocator;
     return sz_true_k;
@@ -97,7 +218,7 @@ PyObject *Strings_from_tape_(sz_status_t status, sz_strings_span_t *tape, sz_all
     if (status != sz_success_k) sz_py_raise_status(status, context);
     else result = Strings_alloc_();
     if (!result) {
-        sz_strings_span_free(tape, allocator, NULL);
+        sz_strings_span_free(tape, allocator, sz_cap_serial_k, NULL);
         return NULL;
     }
     result->tape = *tape, result->allocator = *allocator;
@@ -108,9 +229,10 @@ PyObject *Strings_gather_(sz_strings_view_t const *strings, sz_size_t const *ord
                           char const *context) {
     sz_allocator_t allocator;
     sz_strings_span_t tape = {0};
+    sz_py_tape_call_t const call = {.verb = sz_py_to_tape_k, .strings = strings, .order = order, .count = count};
+    sz_size_t malformed;
     sz_status_t status = sz_allocator_init_heap(&allocator);
-    if (status == sz_success_k)
-        status = sz_strings_to_tape_best(strings, order, count, &allocator, &tape, sz_cap_cpus_k, NULL);
+    if (status == sz_success_k) status = sz_py_tape_fill_(&call, &allocator, sz_cap_cpus_k, NULL, &tape, &malformed);
     return Strings_from_tape_(status, &tape, &allocator, context);
 }
 
@@ -983,10 +1105,14 @@ static int Strings_init_from_iterable_(Strings *self, PyObject *iterable) {
     PyObject *snapshot;
     sz_string_view_t *views;
     if (sz_py_export_strings_like(iterable, "Strings()", &strings, &snapshot, &views) != 0) return -1;
+    sz_py_tape_call_t const call = {.verb = sz_py_to_tape_k,
+                                    .strings = &strings,
+                                    .order = NULL,
+                                    .count = strings.count};
+    sz_size_t malformed;
     sz_status_t status = sz_allocator_init_heap(&self->allocator);
     if (status == sz_success_k)
-        status = sz_strings_to_tape_best(&strings, NULL, strings.count, &self->allocator, &self->tape, sz_cap_cpus_k,
-                                         NULL);
+        status = sz_py_tape_fill_(&call, &self->allocator, sz_cap_cpus_k, NULL, &self->tape, &malformed);
     PyMem_Free(views);
     Py_XDECREF(snapshot);
     if (status == sz_success_k) return 0;
@@ -1129,7 +1255,9 @@ static PyObject *Strings_copy(Strings *self, PyObject *const *args, Py_ssize_t p
     sz_strings_span_t tape = {0};
     sz_capability_t gatherer = sz_cap_cpus_k;
     sz_allocator_t pinned, unified;
-    sz_status_t status, joined;
+    sz_py_tape_call_t const call = {.verb = sz_py_to_tape_k, .strings = &source, .order = NULL, .count = source.count};
+    sz_size_t malformed;
+    sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
     status = init(&placement.policy, (sz_capability_t)bits);
     // A device gathers a tape in its vendor's pinned or unified memory; the host gathers the rest.
@@ -1139,11 +1267,10 @@ static PyObject *Strings_copy(Strings *self, PyObject *const *args, Py_ssize_t p
         (self->allocator.free == pinned.free || self->allocator.free == unified.free))
         gatherer = (sz_capability_t)bits;
     if (status == sz_success_k)
-        status = sz_strings_to_tape_best(&source, NULL, source.count, &placed, &tape, gatherer,
-                                         gatherer == sz_cap_cpus_k ? NULL : stream);
-    joined = sz_stream_synchronize_best(gatherer, gatherer == sz_cap_cpus_k ? NULL : stream);
+        status = sz_py_tape_fill_(&call, &placed, gatherer, gatherer == sz_cap_cpus_k ? NULL : stream, &tape,
+                                  &malformed);
     Py_END_ALLOW_THREADS;
-    return Strings_from_tape_(status == sz_success_k ? joined : status, &tape, &placement.policy, "copy()");
+    return Strings_from_tape_(status, &tape, &placement.policy, "copy()");
 }
 
 static char const doc_Strings_to_rows[] =                                                            //
@@ -1373,15 +1500,15 @@ PyType_Spec StringsType_spec = {
 
 sz_status_t sz_py_lookup(sz_ptr_t target, sz_cptr_t source, sz_size_t length, char const *lut,
                          sz_capability_t capabilities) {
-    // A one-string tape over the caller's buffers, in the offsets width the kernel writes, so it
-    // allocates nothing; in place, the offsets are shared too, making it the very tape it reads.
+    // A one-string tape over the caller's buffers, whose equal sizes always fit; in place, the
+    // offsets are shared too, making it the very tape it reads.
     sz_u32_t narrow_source[2] = {0, (sz_u32_t)length}, narrow_target[2] = {0, (sz_u32_t)length};
     sz_u64_t wide_source[2] = {0, length}, wide_target[2] = {0, length};
     sz_bool_t const in_place = (sz_bool_t)(source == target);
     sz_strings_view_t strings;
     sz_strings_span_t tape;
     strings.count = tape.count = 1, tape.payload_bytes = length;
-    if (length <= 0xFFFFFFFFull) {
+    if (length < 0xFFFFFFFFull) {
         strings.layout = tape.layout = sz_strings_u32_tape_k;
         strings.data.u32_tape.data = source, strings.data.u32_tape.offsets = narrow_source;
         tape.data.u32_tape.data = target, tape.data.u32_tape.offsets = in_place ? narrow_source : narrow_target;
@@ -1391,7 +1518,7 @@ sz_status_t sz_py_lookup(sz_ptr_t target, sz_cptr_t source, sz_size_t length, ch
         strings.data.u64_tape.data = source, strings.data.u64_tape.offsets = wide_source;
         tape.data.u64_tape.data = target, tape.data.u64_tape.offsets = in_place ? wide_source : wide_target;
     }
-    return sz_strings_lookup_best(&strings, NULL, 1, lut, NULL, &tape, capabilities, NULL);
+    return sz_strings_lookup_best(&strings, NULL, 1, lut, &tape, NULL, 0, capabilities, NULL);
 }
 
 /** Reads a 256-byte string or a dict of characters below U+0100, one byte each, into @p lut. */
@@ -1783,15 +1910,15 @@ PyObject *Strings_translate(Strings *self, PyObject *const *args, Py_ssize_t pos
     sz_strings_from_span(&self->tape, &strings);
     sz_allocator_t allocator;
     sz_strings_span_t tape = {0};
-    sz_status_t status, joined;
+    sz_py_tape_call_t call = {.verb = sz_py_lookup_k, .strings = &strings, .order = NULL, .count = strings.count};
+    call.lut = look_up_table;
+    sz_size_t malformed;
+    sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
     status = sz_allocator_init_pinned_best(&allocator, capabilities);
-    if (status == sz_success_k)
-        status = sz_strings_lookup_best(&strings, NULL, strings.count, look_up_table, &allocator, &tape, capabilities,
-                                        stream);
-    joined = sz_stream_synchronize_best(capabilities, stream);
+    if (status == sz_success_k) status = sz_py_tape_fill_(&call, &allocator, capabilities, stream, &tape, &malformed);
     Py_END_ALLOW_THREADS;
-    return Strings_from_tape_(status == sz_success_k ? joined : status, &tape, &allocator, "translate()");
+    return Strings_from_tape_(status, &tape, &allocator, "translate()");
 }
 
 #pragma endregion Translation
@@ -1879,14 +2006,15 @@ PyObject *Strings_escape(Strings *self, PyObject *const *args, Py_ssize_t positi
     sz_strings_from_span(&self->tape, &strings);
     sz_allocator_t allocator;
     sz_strings_span_t tape = {0};
-    sz_status_t status, joined;
+    sz_py_tape_call_t call = {.verb = sz_py_escape_k, .strings = &strings, .order = NULL, .count = strings.count};
+    call.kind = kind;
+    sz_size_t malformed;
+    sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
     status = sz_allocator_init_pinned_best(&allocator, capabilities);
-    if (status == sz_success_k)
-        status = sz_strings_escape_best(&strings, NULL, strings.count, kind, &allocator, &tape, capabilities, stream);
-    joined = sz_stream_synchronize_best(capabilities, stream);
+    if (status == sz_success_k) status = sz_py_tape_fill_(&call, &allocator, capabilities, stream, &tape, &malformed);
     Py_END_ALLOW_THREADS;
-    return Strings_from_tape_(status == sz_success_k ? joined : status, &tape, &allocator, "escape()");
+    return Strings_from_tape_(status, &tape, &allocator, "escape()");
 }
 
 char const doc_Strings_unescape[] =                                                                  //
@@ -1938,18 +2066,16 @@ PyObject *Strings_unescape(Strings *self, PyObject *const *args, Py_ssize_t posi
     sz_strings_from_span(&self->tape, &strings);
     sz_allocator_t allocator;
     sz_strings_span_t tape = {0};
+    sz_py_tape_call_t call = {.verb = sz_py_unescape_k, .strings = &strings, .order = NULL, .count = strings.count};
+    call.kind = kind;
     sz_size_t malformed_index = 0;
-    sz_status_t status, joined;
+    sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
     status = sz_allocator_init_pinned_best(&allocator, capabilities);
     if (status == sz_success_k)
-        status = sz_strings_unescape_best(&strings, NULL, strings.count, kind, &allocator, &tape, &malformed_index,
-                                          capabilities, stream);
-    joined = sz_stream_synchronize_best(capabilities, stream);
+        status = sz_py_tape_fill_(&call, &allocator, capabilities, stream, &tape, &malformed_index);
     Py_END_ALLOW_THREADS;
-    if (status == sz_success_k) status = joined;
     if (status != sz_invalid_utf8_k) return Strings_from_tape_(status, &tape, &allocator, "unescape()");
-    sz_strings_span_free(&tape, &allocator, NULL);
     PyErr_Format(PyExc_ValueError, "unescape(): the string at index %zu holds a malformed escape", malformed_index);
     return NULL;
 }
@@ -2004,15 +2130,15 @@ PyObject *Strings_normalize(Strings *self, PyObject *const *args, Py_ssize_t pos
     sz_strings_from_span(&self->tape, &strings);
     sz_allocator_t allocator;
     sz_strings_span_t tape = {0};
-    sz_status_t status, joined;
+    sz_py_tape_call_t call = {.verb = sz_py_normalize_k, .strings = &strings, .order = NULL, .count = strings.count};
+    call.form = form;
+    sz_size_t malformed;
+    sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
     status = sz_allocator_init_pinned_best(&allocator, capabilities);
-    if (status == sz_success_k)
-        status = sz_strings_normalize_best(&strings, NULL, strings.count, form, &allocator, &tape, capabilities,
-                                           stream);
-    joined = sz_stream_synchronize_best(capabilities, stream);
+    if (status == sz_success_k) status = sz_py_tape_fill_(&call, &allocator, capabilities, stream, &tape, &malformed);
     Py_END_ALLOW_THREADS;
-    return Strings_from_tape_(status == sz_success_k ? joined : status, &tape, &allocator, "normalize()");
+    return Strings_from_tape_(status, &tape, &allocator, "normalize()");
 }
 
 #pragma endregion Normalization
@@ -2085,11 +2211,11 @@ PyObject *Strings_to_json(Strings *self, PyObject *const *args, Py_ssize_t posit
     sz_strings_from_span(&self->tape, &strings);
     sz_allocator_t allocator;
     sz_strings_span_t tape = {0};
+    sz_py_tape_call_t call = {.verb = sz_py_escape_k, .strings = &strings, .order = NULL, .count = strings.count};
+    call.kind = ensure_ascii ? sz_escape_json_ascii_k : sz_escape_json_k;
+    sz_size_t malformed;
     sz_status_t status = sz_allocator_init_heap(&allocator);
-    if (status == sz_success_k)
-        status = sz_strings_escape_best(&strings, NULL, strings.count,
-                                        ensure_ascii ? sz_escape_json_ascii_k : sz_escape_json_k, &allocator, &tape,
-                                        capabilities, NULL);
+    if (status == sz_success_k) status = sz_py_tape_fill_(&call, &allocator, capabilities, NULL, &tape, &malformed);
     if (status != sz_success_k) {
         sz_py_raise_status(status, "to_json()");
         return NULL;
@@ -2100,7 +2226,7 @@ PyObject *Strings_to_json(Strings *self, PyObject *const *args, Py_ssize_t posit
     sz_strings_from_span(&tape, &escaped);
     PyObject *result = sz_py_join_bytes_(&escaped, 1, escaped.count, frames, comma, opening, closing, capabilities,
                                          "to_json()");
-    sz_strings_span_free(&tape, &allocator, NULL);
+    sz_strings_span_free(&tape, &allocator, sz_cap_serial_k, NULL);
     return result;
 }
 
@@ -2112,8 +2238,10 @@ static int sz_py_escape_column_(PyObject *column, char const *context, sz_escape
     PyObject *snapshot;
     sz_string_view_t *views;
     if (sz_py_export_strings_like(column, context, &strings, &snapshot, &views) != 0) return -1;
-    sz_status_t const status = sz_strings_escape_best(&strings, NULL, strings.count, kind, allocator, tape,
-                                                      capabilities, NULL);
+    sz_py_tape_call_t call = {.verb = sz_py_escape_k, .strings = &strings, .order = NULL, .count = strings.count};
+    call.kind = kind;
+    sz_size_t malformed;
+    sz_status_t const status = sz_py_tape_fill_(&call, allocator, capabilities, NULL, tape, &malformed);
     PyMem_Free(views);
     Py_XDECREF(snapshot);
     if (status == sz_success_k) return 0;
@@ -2123,7 +2251,8 @@ static int sz_py_escape_column_(PyObject *column, char const *context, sz_escape
 
 /** Frees the @p count tapes of @c sz_py_escape_columns_ and the array holding them. */
 static void sz_py_free_tapes_(sz_strings_span_t *tapes, Py_ssize_t count, sz_allocator_t *allocator) {
-    for (Py_ssize_t index = 0; index != count; ++index) sz_strings_span_free(&tapes[index], allocator, NULL);
+    for (Py_ssize_t index = 0; index != count; ++index)
+        sz_strings_span_free(&tapes[index], allocator, sz_cap_serial_k, NULL);
     PyMem_Free(tapes);
 }
 

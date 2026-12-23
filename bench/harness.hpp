@@ -482,21 +482,37 @@ unified_alloc<value_type_> heap_alloc_() noexcept {
 template <typename value_type_>
 using heap_vector = std::vector<value_type_, unified_alloc<value_type_>>;
 
+/** The bytes @p strings spans together, saturating at @c STRINGZILLA_SIZE_MAX. */
+inline sz_size_t strings_bytes_(sz_strings_view_t const *strings) noexcept {
+    sz_string_view_t views[sz_strings_block_views_k];
+    sz_size_t bytes = 0;
+    for (sz_size_t start = 0; start < strings->count; start += sz_strings_block_views_k) {
+        sz_size_t const block = sz_strings_get_block_(strings, start, views);
+        for (sz_size_t position = 0; position != block; ++position)
+            bytes = sz_size_saturating_add(bytes, views[position].length);
+    }
+    return bytes;
+}
+
 /** A tape in device memory, which only kernels read, freed on the stream it was gathered on. */
 struct device_strings_t {
     sz_strings_span_t raw {};
     sz_allocator_t policy {};
+    sz_capability_t capabilities = sz_cap_serial_k;
     sz_stream_t stream = nullptr;
 
     device_strings_t() noexcept = default;
-    device_strings_t(sz_allocator_t const &policy, sz_stream_t stream) noexcept : policy(policy), stream(stream) {}
+    device_strings_t(sz_allocator_t const &policy, sz_capability_t capabilities, sz_stream_t stream) noexcept
+        : policy(policy), capabilities(capabilities), stream(stream) {}
     device_strings_t(device_strings_t &&other) noexcept
-        : raw(std::exchange(other.raw, {})), policy(other.policy), stream(other.stream) {}
+        : raw(std::exchange(other.raw, {})), policy(other.policy), capabilities(other.capabilities),
+          stream(other.stream) {}
     device_strings_t &operator=(device_strings_t &&other) noexcept {
-        std::swap(raw, other.raw), std::swap(policy, other.policy), std::swap(stream, other.stream);
+        std::swap(raw, other.raw), std::swap(policy, other.policy), std::swap(capabilities, other.capabilities);
+        std::swap(stream, other.stream);
         return *this;
     }
-    ~device_strings_t() noexcept { sz_strings_span_free(&raw, &policy, stream); }
+    ~device_strings_t() noexcept { sz_strings_span_free(&raw, &policy, capabilities, stream); }
 
     std::size_t size() const noexcept { return raw.count; }
     sz_strings_view_t view() const noexcept {
@@ -506,27 +522,31 @@ struct device_strings_t {
     }
 };
 
-/** Gathers @p strings on the host into pinned pages, which the @p runtime device gathers its own
- *  tape from, and waits for it once. */
+/** Gathers @p strings on the host into pinned pages, copies both blocks into the memory of the
+ *  @p runtime device, and waits for it once. */
 inline device_strings_t resident_strings(device_backend_t const &runtime, sz_strings_view_t strings) {
-    // The CPU gather passes its allocator no stream, so pinned pages take the runtime's here.
-    pinned_alloc<char> pinned(runtime.pinned, runtime.stream);
-    device_strings_t resident(runtime.device, runtime.stream);
-    sz_status_t staged_status = sz_success_k, status = sz_success_k;
-    sz_unused_(with_allocator_(pinned, [&](sz_allocator_t &staging) {
-        sz_strings_span_t staged {};
-        staged_status = sz_strings_to_tape_best(&strings, nullptr, strings.count, &staging, &staged,
-                                                cpu_capabilities_enabled(), nullptr);
-        if (staged_status != sz_success_k) return staged_status;
-        sz_strings_view_t staged_view;
-        sz_strings_from_span(&staged, &staged_view);
-        status = sz_strings_to_tape_best(&staged_view, nullptr, staged.count, &resident.policy, &resident.raw,
-                                         runtime.capabilities, runtime.stream);
-        if (status == sz_success_k) status = sz_stream_synchronize_best(runtime.capabilities, runtime.stream);
-        sz_strings_span_free(&staged, &staging, nullptr);
-        return status;
-    }));
-    if (staged_status != sz_success_k) throw std::runtime_error("Pinned memory could not hold the tape.");
+    sz_allocator_t pinned = runtime.pinned;
+    device_strings_t resident(runtime.device, runtime.capabilities, runtime.stream);
+    sz_size_t const bytes = strings_bytes_(&strings);
+    sz_strings_span_t staged {};
+    sz_status_t status = sz_strings_span_allocate(&staged, strings.count, bytes, &pinned, runtime.capabilities,
+                                                  runtime.stream);
+    if (status == sz_success_k)
+        status = sz_strings_to_tape_best(&strings, nullptr, strings.count, &staged, nullptr, 0,
+                                         cpu_capabilities_enabled(), nullptr);
+    if (status == sz_success_k)
+        status = sz_strings_span_allocate(&resident.raw, staged.count, bytes, &resident.policy, runtime.capabilities,
+                                          runtime.stream);
+    if (status == sz_success_k)
+        status = sz_memory_copy_best(sz_strings_payload_(&resident.raw), sz_strings_payload_(&staged), bytes,
+                                     runtime.capabilities, runtime.stream);
+    if (status == sz_success_k)
+        status = sz_memory_copy_best(sz_strings_offsets_block_(&resident.raw), sz_strings_offsets_block_(&staged),
+                                     sz_strings_offsets_bytes_(staged.layout, staged.count), runtime.capabilities,
+                                     runtime.stream);
+    sz_status_t const joined = sz_stream_synchronize_best(runtime.capabilities, runtime.stream);
+    if (status == sz_success_k) status = joined;
+    sz_strings_span_free(&staged, &pinned, runtime.capabilities, runtime.stream);
     if (status != sz_success_k) throw std::runtime_error("The tape would not reach the device.");
     return resident;
 }

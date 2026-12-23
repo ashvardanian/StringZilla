@@ -271,6 +271,54 @@ void test_strings_view_unit() {
     }
 }
 
+/** A null allocator gives heap blocks and an explicit one receives both; a refused payload returns
+ *  the offsets and leaves the span empty, and offsets no size can hold are refused unasked. */
+void test_strings_span_allocate() {
+    struct granting_t {
+        std::size_t grants, calls = 0, live = 0;
+        sz_allocator_t allocator {};
+        explicit granting_t(std::size_t grants) noexcept : grants(grants) {
+            allocator.allocate = +[](sz_size_t bytes, void *handle, sz_stream_t) -> void * {
+                granting_t &self = *static_cast<granting_t *>(handle);
+                if (self.calls++ == self.grants) return nullptr;
+                ++self.live;
+                return std::malloc(bytes);
+            };
+            allocator.free = +[](void *block, sz_size_t, void *handle, sz_stream_t) {
+                --static_cast<granting_t *>(handle)->live;
+                std::free(block);
+            };
+            allocator.handle = this;
+        }
+    };
+    sz_strings_span_t span;
+    expect_equal(sz_strings_span_allocate(&span, 3, 12, nullptr, sz_cap_serial_k, nullptr), sz_success_k);
+    expect_true(span.layout == sz_strings_u32_tape_k && span.count == 3 && span.payload_bytes == 12);
+    sz_strings_span_free(&span, nullptr, sz_cap_serial_k, nullptr);
+    expect_true(span.count == 0 && span.data.u32_tape.offsets == nullptr);
+    {
+        granting_t granting(2);
+        expect_equal(sz_strings_span_allocate(&span, 3, 12, &granting.allocator, sz_cap_serial_k, nullptr),
+                     sz_success_k);
+        expect_equal(granting.live, 2);
+        sz_strings_span_free(&span, &granting.allocator, sz_cap_serial_k, nullptr);
+        expect_equal(granting.live, 0);
+    }
+    {
+        granting_t granting(1);
+        expect_equal(sz_strings_span_allocate(&span, 3, 12, &granting.allocator, sz_cap_serial_k, nullptr),
+                     sz_bad_alloc_k);
+        expect_true(granting.live == 0 && span.count == 0 && span.data.u32_tape.offsets == nullptr);
+    }
+    {
+        granting_t granting(2);
+        expect_equal(
+            sz_strings_span_allocate(&span, STRINGZILLA_SIZE_MAX, 0, &granting.allocator, sz_cap_serial_k, nullptr),
+            sz_overflow_risk_k);
+        expect_equal(granting.calls, 0);
+    }
+}
+
 /** Pins @c sz::strings_view_t in each layout and the @c sz::strings its conversions return,
  *  which own their blocks alone and leave nothing behind on failure. */
 void test_strings_columns_unit() {
@@ -613,6 +661,125 @@ void test_ascii_unit() {
  */
 void test_strings_unit() {
     check_strings_unit_(strings_dispatched);
+
+    // Tape-writing verbs fill the caller's blocks: a short payload keeps the longest prefix of
+    // whole strings and names the bytes the whole output needs, a short count is refused.
+    {
+        sz_capability_t cpu = 0;
+        expect_equal(sz_capabilities_enabled_cpu(&cpu), sz_success_k);
+        char input_payload[] = "abc<d\"e\"a%41a%41%2";
+        sz_u32_t input_offsets[] = {0, 2, 5, 8, 12, 18};
+        sz_strings_span_t input {};
+        input.layout = sz_strings_u32_tape_k, input.count = 5, input.payload_bytes = 18;
+        input.data.u32_tape.data = input_payload, input.data.u32_tape.offsets = input_offsets;
+        sz_strings_view_t words, escapes;
+        sz_strings_from_span(&input, &words);
+        sz_strings_from_span(&input, &escapes);
+        words.count = 3;
+        escapes.data.u32_tape.offsets = input_offsets + 3, escapes.count = 2;
+
+        char payload[64];
+        sz_u32_t offsets[6];
+        sz_strings_span_t output {};
+        output.layout = sz_strings_u32_tape_k, output.count = 3;
+        output.data.u32_tape.data = payload, output.data.u32_tape.offsets = offsets;
+        // A string ending past the payload of a tape that did not fit holds no bytes.
+        auto const string_at = [&](std::size_t index) {
+            if (offsets[index + 1] > output.payload_bytes) return std::string_view();
+            return std::string_view(payload + offsets[index], offsets[index + 1] - offsets[index]);
+        };
+        sz_size_t capacity = 0, malformed_index = 0;
+        sz_workspace_t workspace {};
+
+        expect_equal(sz_strings_escape_workspace_best(3, 8, sz_escape_html_k, &capacity, &workspace, cpu, nullptr),
+                     sz_success_k);
+        expect_true(capacity == 48 && workspace.device.smallest_bytes == 0);
+        // The CSV bound, 2 bytes per byte and 2 quotes per string, saturates past the last fit.
+        sz_size_t const halved = STRINGZILLA_SIZE_MAX / 2 - 1;
+        expect_equal(sz_strings_escape_workspace_best(1, halved, sz_escape_csv_k, &capacity, &workspace, cpu, nullptr),
+                     sz_success_k);
+        expect_equal(capacity, STRINGZILLA_SIZE_MAX - 1);
+        expect_equal(sz_strings_escape_workspace_best(2, halved, sz_escape_csv_k, &capacity, &workspace, cpu, nullptr),
+                     sz_success_k);
+        expect_equal(capacity, STRINGZILLA_SIZE_MAX);
+        expect_equal(sz_strings_escape_workspace_best(1, STRINGZILLA_SIZE_MAX / 6, sz_escape_json_k, &capacity,
+                                                      &workspace, cpu, nullptr),
+                     sz_success_k);
+        expect_equal(capacity, STRINGZILLA_SIZE_MAX / 6 * 6);
+        expect_equal(sz_strings_escape_workspace_best(1, STRINGZILLA_SIZE_MAX / 6 + 1, sz_escape_json_k, &capacity,
+                                                      &workspace, cpu, nullptr),
+                     sz_success_k);
+        expect_equal(capacity, STRINGZILLA_SIZE_MAX);
+        output.payload_bytes = 21;
+        expect_equal(sz_strings_escape_best(&words, nullptr, 3, sz_escape_html_k, &output, nullptr, 0, cpu, nullptr),
+                     sz_success_k);
+        expect_true(offsets[3] == 21 && string_at(1) == "c&lt;d" && string_at(2) == "&quot;e&quot;");
+        output.payload_bytes = 20, std::memset(payload, '#', sizeof(payload));
+        expect_equal(sz_strings_escape_best(&words, nullptr, 3, sz_escape_html_k, &output, nullptr, 0, cpu, nullptr),
+                     sz_success_k);
+        expect_true(offsets[3] == 21 && string_at(1) == "c&lt;d" && string_at(2).empty() && payload[8] == '#');
+
+        output.payload_bytes = 4;
+        expect_equal(sz_strings_to_tape_best(&words, nullptr, 3, &output, nullptr, 0, cpu, nullptr), sz_success_k);
+        expect_true(offsets[3] == 8 && string_at(0) == "ab" && string_at(1).empty() && string_at(2).empty());
+        output.count = 2;
+        expect_equal(sz_strings_to_tape_best(&words, nullptr, 3, &output, nullptr, 0, cpu, nullptr),
+                     sz_unexpected_dimensions_k);
+        expect_equal(sz_strings_to_tape_best(&words, nullptr, 3, &input, nullptr, 0, cpu, nullptr),
+                     sz_unexpected_dimensions_k);
+
+        // Output offsets starting inside the input's are refused, as the reverse is.
+        sz_strings_span_t overlapping = output;
+        overlapping.count = 3, overlapping.payload_bytes = sizeof(payload);
+        overlapping.data.u32_tape.offsets = input_offsets + 1;
+        expect_equal(sz_strings_to_tape_best(&words, nullptr, 3, &overlapping, nullptr, 0, cpu, nullptr),
+                     sz_unexpected_dimensions_k);
+        expect_equal(input_offsets[1], 2u);
+
+        // The malformed string writes none of the bytes it decodes before its cut-short escape.
+        output.payload_bytes = 16, std::memset(payload, '#', sizeof(payload));
+        expect_equal(sz_strings_unescape_best(&escapes, nullptr, 2, sz_escape_url_k, &output, &malformed_index, nullptr,
+                                              0, cpu, nullptr),
+                     sz_invalid_utf8_k);
+        expect_true(malformed_index == 1 && offsets[2] == offsets[1] && string_at(0) == "aA" && string_at(1).empty() &&
+                    payload[2] == '#');
+
+        char const *normal_inputs[] = {"\xC3\xA9", "x"};
+        sz_string_view_t normal_views[] = {{normal_inputs[0], 2}, {normal_inputs[1], 1}};
+        sz_strings_view_t accents;
+        sz_strings_from_string_views(normal_views, 2, &accents);
+        expect_equal(
+            sz_strings_normalize_workspace_best(2, 3, sz_normal_form_nfd_k, &capacity, &workspace, cpu, nullptr),
+            sz_success_k);
+        expect_equal(capacity, 9u);
+        output.payload_bytes = 4;
+        expect_equal(
+            sz_strings_normalize_best(&accents, nullptr, 2, sz_normal_form_nfd_k, &output, nullptr, 0, cpu, nullptr),
+            sz_success_k);
+        expect_true(offsets[2] == 4 && string_at(0) == "e\xCC\x81" && string_at(1) == "x");
+
+        // A null workspace holds no scratch, whatever bytes it claims, so a string outgrowing the
+        // stack's is refused before the payload too short for it is written.
+        std::string const long_text(1024, 'a');
+        sz_string_view_t const long_view {long_text.data(), long_text.size()};
+        sz_strings_view_t long_input;
+        sz_strings_from_string_views(&long_view, 1, &long_input);
+        expect_equal(sz_strings_normalize_best(&long_input, nullptr, 1, sz_normal_form_nfd_k, &output, nullptr,
+                                               long_text.size() * 3, cpu, nullptr),
+                     sz_unexpected_dimensions_k);
+
+        // Lookup alone maps a tape where it lies.
+        char upper[256];
+        sz_strings_lookup_init_upper(upper);
+        sz_strings_view_t whole;
+        sz_strings_from_span(&input, &whole);
+        expect_equal(sz_strings_lookup_best(&whole, nullptr, 3, upper, &input, nullptr, 0, cpu, nullptr), sz_success_k);
+        expect_true(std::string_view(input_payload, 8) == "ABC<D\"E\"" && input_payload[9] == '%');
+        // In place too, the strings must end within the payload the span declares.
+        input.payload_bytes = 7;
+        expect_equal(sz_strings_lookup_best(&whole, nullptr, 3, upper, &input, nullptr, 0, cpu, nullptr),
+                     sz_unexpected_dimensions_k);
+    }
 
     // The case tables follow the Latin-1 letter rule, keeping × and ÷ and ÿ as is.
     {

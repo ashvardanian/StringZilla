@@ -392,7 +392,7 @@ public static unsafe class Sz {
         if (lut.Length != 256) throw new ArgumentException("LUT must be 256 bytes", nameof(lut));
         if (destination.Length < source.Length) throw new ArgumentException("destination too small", nameof(destination));
         if (source.IsEmpty) return;
-        // One-string tapes over both buffers, whose matching sizes leave nothing to allocate; in place they share offsets.
+        // One-string tapes over both buffers, whose equal sizes always fit; in place they share offsets.
         uint* offsets = stackalloc uint[4] { 0, (uint)source.Length, 0, (uint)source.Length };
         fixed (byte* d = destination)
         fixed (byte* s = source)
@@ -401,7 +401,7 @@ public static unsafe class Sz {
             SzStringsSpan tape = new() {
                 Layout = 0, Count = 1, PayloadBytes = (nuint)source.Length, Data = d, Offsets = d == s ? offsets : offsets + 2 };
             Check("sz_strings_lookup_best", Native.sz_strings_lookup_best(
-                &strings, null, 1, l, nint.Zero, &tape, Cpus, nint.Zero));
+                &strings, null, 1, l, &tape, nint.Zero, 0, Cpus, nint.Zero));
         }
     }
 
@@ -1591,7 +1591,7 @@ internal static unsafe partial class Native {
     [LibraryImport(Lib)] internal static partial int sz_sha256_state_update_best(nint state, nint data, nuint len, ulong caps, nint stream);
     [LibraryImport(Lib)] internal static partial int sz_sha256_state_digest_best(nint state, nint digest, ulong caps, nint stream);
     [LibraryImport(Lib)] internal static partial int sz_fill_random_best(nint text, nuint len, ulong nonce, ulong caps, nint stream);
-    [LibraryImport(Lib)] internal static partial int sz_strings_lookup_best(SzStringsView* strings, nuint* order, nuint count, byte* lut, nint allocator, SzStringsSpan* tape, ulong caps, nint stream);
+    [LibraryImport(Lib)] internal static partial int sz_strings_lookup_best(SzStringsView* strings, nuint* order, nuint count, byte* lut, SzStringsSpan* tape, nint workspace, nuint workspaceBytes, ulong caps, nint stream);
 
     #endregion
 

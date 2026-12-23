@@ -146,14 +146,26 @@ inline pinned_strings_t staged_(device_backend_t const &runtime, std::span<sz_st
     return staged_(runtime, strings_from_(views));
 }
 
-/** The device's own copy of @p pinned, gathered there by its kernels into the backend's arena,
- *  which its verbs read until the case rewinds the arena. */
+/** The device's own copy of @p pinned, a 32-bit tape, gathered there by its kernels into blocks and
+ *  scratch of the backend's arena, which its verbs read until the case rewinds the arena. */
 inline sz_strings_view_t uploaded_(device_backend_t const &runtime, sz_strings_view_t const &pinned) {
-    sz_allocator_t policy = device_arena_policy_(*runtime.arena);
-    sz_strings_span_t span {};
+    sz_size_t const count = pinned.count;
+    sz_size_t const bytes = count ? pinned.data.u32_tape.offsets[count] - pinned.data.u32_tape.offsets[0] : 0;
+    sz_size_t capacity = 0;
+    sz_workspace_t needed {};
     expect_equal(
-        sz_strings_to_tape_best(&pinned, nullptr, pinned.count, &policy, &span, runtime.capabilities, runtime.stream),
+        sz_strings_to_tape_workspace_best(count, bytes, &capacity, &needed, runtime.capabilities, runtime.stream),
         sz_success_k);
+    sz_strings_span_t span {};
+    span.layout = sz_strings_u32_tape_k, span.count = count, span.payload_bytes = bytes;
+    span.data.u32_tape.data = static_cast<sz_ptr_t>(device_arena_allocate_(bytes, runtime.arena, runtime.stream));
+    span.data.u32_tape.offsets = static_cast<sz_u32_t *>(
+        device_arena_allocate_((count + 1) * sizeof(sz_u32_t), runtime.arena, runtime.stream));
+    void *const scratch = device_arena_allocate_(needed.device.smallest_bytes, runtime.arena, runtime.stream);
+    expect_equal(sz_strings_to_tape_best(&pinned, nullptr, count, &span, scratch, needed.device.smallest_bytes,
+                                         runtime.capabilities, runtime.stream),
+                 sz_success_k);
+    join_(runtime, runtime.stream);
     sz_strings_view_t device;
     sz_strings_from_span(&span, &device);
     return device;
@@ -4070,83 +4082,267 @@ inline void check_strings_device_rows_(device_backend_t const &runtime, strings_
             }
 }
 
+/** The caller's blocks a device strings verb writes into: a pinned tape of @c count strings over
+ *  @c payload_bytes, filled so unwritten bytes show, the pinned words whose second unescape writes
+ *  the malformed index into, and device scratch of the size the query of @c verb names. */
+struct strings_device_output_t {
+    pinned_vector<char> payload;
+    pinned_vector<sz_u32_t> offsets;
+    pinned_vector<sz_size_t> reports;
+    sz_size_t scratch_bytes = 0;
+    std::unique_ptr<char, device_block_release_t> scratch;
+
+    strings_device_output_t(device_backend_t const &runtime, strings_verb_t verb, sz_size_t count,
+                            sz_size_t payload_bytes)
+        : payload(payload_bytes, '#', pinned_alloc_<char>(runtime)),
+          offsets(count + 1, 0xFFFFFFFFu, pinned_alloc_<sz_u32_t>(runtime)),
+          reports(2, STRINGZILLA_SIZE_MAX, pinned_alloc_<sz_size_t>(runtime)) {
+        device_alloc<char> const allocator(runtime.device, runtime.stream);
+        sz_capability_t const capabilities = runtime.capabilities;
+        sz_workspace_t needed {};
+        sz_size_t capacity = 0;
+        sz_status_t status = sz_success_k;
+        switch (verb.kernel) {
+        case sz_kernel_strings_escape_k:
+            status = sz_strings_escape_workspace_best(count, 0, verb.kind, &capacity, &needed, capabilities,
+                                                      runtime.stream);
+            break;
+        case sz_kernel_strings_unescape_k:
+            status = sz_strings_unescape_workspace_best(count, 0, &capacity, &needed, capabilities, runtime.stream);
+            break;
+        case sz_kernel_strings_normalize_k:
+            status = sz_strings_normalize_workspace_best(count, 0, verb.form, &capacity, &needed, capabilities,
+                                                         runtime.stream);
+            break;
+        case sz_kernel_strings_lookup_k:
+            status = sz_strings_lookup_workspace_best(count, 0, &capacity, &needed, capabilities, runtime.stream);
+            break;
+        default: status = sz_strings_to_tape_workspace_best(count, 0, &capacity, &needed, capabilities, runtime.stream);
+        }
+        expect_equal(status, sz_success_k);
+        expect_true(needed.host.fastest_bytes == 0 && needed.device.smallest_bytes == needed.device.fastest_bytes);
+        scratch_bytes = needed.device.smallest_bytes;
+        if (scratch_bytes) scratch = {allocator.allocate(scratch_bytes), {allocator, scratch_bytes}};
+    }
+
+    sz_strings_span_t span() noexcept {
+        sz_strings_span_t tape {};
+        tape.layout = sz_strings_u32_tape_k, tape.count = offsets.size() - 1, tape.payload_bytes = payload.size();
+        tape.data.u32_tape.data = payload.data(), tape.data.u32_tape.offsets = offsets.data();
+        return tape;
+    }
+
+    /** Calls @p verb of @p kernels on the device into this tape, joining its stream. */
+    strings_outcome_t written(device_backend_t const &runtime, strings_backend_t const &kernels, strings_verb_t verb,
+                              sz_strings_view_t const &strings, sz_size_t const *order, sz_size_t count) {
+        return strings_outcome_(kernels, verb, strings, order, count, span(), reports.data(), scratch.get(),
+                                scratch_bytes, &runtime);
+    }
+};
+
+/** Serial's @p outcome as a device reports it: a malformed string named by its index alone. */
+inline strings_outcome_t strings_device_expected_(strings_outcome_t outcome) {
+    if (outcome.status == sz_invalid_utf8_k) outcome.status = sz_success_k;
+    return outcome;
+}
+
 /** Runs one verb of @p kernels and of serial over @p strings, the device reading both its layouts,
- *  in order and through @p order, into a zeroed span and in place, demanding the same outcome. */
+ *  in order and through @p order, into pinned tapes of the most payload the verb may need, exactly
+ *  what it needs, and half that, demanding serial's outcome at each, which holds every byte up to
+ *  the last offset, and no byte written past it. */
 inline void check_strings_device_verb_(device_backend_t const &runtime, strings_backend_t const &kernels,
                                        strings_verb_t verb, std::vector<std::string> const &strings,
                                        pinned_vector<sz_size_t> const &order) {
-    sized_heap_t heap;
-    sz_allocator_t pinned = runtime.pinned;
     strings_layouts_t const host(strings);
     sz_strings_view_t const host_view = host.u32_tape();
     strings_device_tapes_t const tapes(runtime, strings);
+    strings_backend_t const serial = strings_serial_backend_();
     sz_size_t const *const selections[] = {nullptr, order.data()};
     for (sz_size_t const *selection : selections) {
         sz_size_t const count = selection ? order.size() : strings.size();
-        sz_strings_span_t reference {};
-        strings_outcome_t const expected = strings_outcome_(strings_serial_backend_(), verb, host_view, selection,
-                                                            count, &heap.allocator, reference);
-        sz_strings_span_free(&reference, &heap.allocator, nullptr);
-        auto const demand = [&](char const *layout, char const *span, strings_outcome_t const &outcome) {
-            if (outcome == expected) return;
-            fmt::println(stderr, "{} from {} {} into {}: {} instead of {}", strings_verb_name_(verb), layout,
-                         selection ? "reordered" : "in order", span, outcome, expected);
-            fail_backend_(kernels.name, "a device strings kernel disagreed with serial");
-        };
-
-        for (named_strings_t const &layout : tapes.all()) {
-            sz_strings_span_t fresh {};
-            demand(layout.name, "a zeroed span",
-                   strings_outcome_(kernels, verb, layout.view, selection, count, &pinned, fresh, &runtime));
-            sz_strings_span_free(&fresh, &pinned, runtime.stream);
-            if (verb.kernel != sz_kernel_strings_to_tape_k) continue;
-
-            // Device-only blocks the host never reads: replaced, then rewritten in place, read
-            // back and freed.
-            sz_allocator_t device = runtime.device;
-            sz_strings_span_t resident {}, copied {};
-            sz_size_t const *const rounds[] = {selection ? nullptr : order.data(), selection, selection};
-            auto const offsets_of = [&]() -> void const * {
-                if (resident.layout == sz_strings_u64_tape_k) return resident.data.u64_tape.offsets;
-                return resident.data.u32_tape.offsets;
-            };
-            for (sz_size_t round = 0; round != 3; ++round) {
-                void const *const offsets = offsets_of();
-                sz_size_t const round_count = rounds[round] ? order.size() : strings.size();
-                expect_equal(
-                    kernels.to_tape(&layout.view, rounds[round], round_count, &device, &resident, runtime.stream),
-                    sz_success_k);
-                if (round == 2) expect_true(offsets_of() == offsets);
+        std::vector<sz_size_t> const lengths = strings_lengths_(host_view, selection, count);
+        sz_size_t const longest = lengths.empty() ? 0 : *std::max_element(lengths.begin(), lengths.end());
+        heap_vector<char> scratch(
+            verb.kernel == sz_kernel_strings_normalize_k ? sz_utf8_norm_target_capacity(longest, verb.form) : 0,
+            heap_alloc_<char>());
+        strings_outcome_t const bounded = strings_bounded_(serial, verb, host_view, selection, count);
+        sz_size_t needed = 0;
+        for (std::string const &string : bounded.strings) needed += string.size();
+        sz_size_t const bound = strings_bound_(verb, count,
+                                               std::accumulate(lengths.begin(), lengths.end(), sz_size_t {0}));
+        for (sz_size_t const capacity : {bound, needed, needed / 2}) {
+            sz_size_t reports[2];
+            caller_tape_t reference_tape(count, capacity);
+            strings_outcome_t const expected = strings_device_expected_(
+                strings_outcome_(serial, verb, host_view, selection, count, reference_tape.span(), reports,
+                                 scratch.data(), scratch.size()));
+            for (named_strings_t const &layout : tapes.all()) {
+                strings_device_output_t output(runtime, verb, count, capacity);
+                strings_outcome_t const outcome = output.written(runtime, kernels, verb, layout.view, selection, count);
+                auto const unwritten = output.payload.begin() + min_of<sz_size_t>(output.offsets[count], capacity);
+                if (outcome == expected &&
+                    std::all_of(unwritten, output.payload.end(), [](char byte) { return byte == '#'; }))
+                    continue;
+                fmt::println(stderr, "{} from {} {} into {} payload bytes: {} instead of {}", strings_verb_name_(verb),
+                             layout.name, selection ? "reordered" : "in order", capacity, outcome, expected);
+                fail_backend_(kernels.name, "a device strings kernel disagreed with serial");
             }
-            sz_strings_view_t resident_view;
-            sz_strings_from_span(&resident, &resident_view);
-            expect_equal(kernels.to_tape(&resident_view, nullptr, count, &pinned, &copied, runtime.stream),
-                         sz_success_k);
-            join_(runtime, runtime.stream);
-            if (strings_in_(copied) != expected.strings)
-                fail_backend_(kernels.name, "a tape in device memory disagreed with serial");
-            sz_strings_span_free(&copied, &pinned, runtime.stream);
-            sz_strings_span_free(&resident, &device, runtime.stream);
         }
-
-        sz_strings_span_t aliased {};
-        expect_equal(sz_strings_to_tape_best(&host_view, nullptr, strings.size(), &pinned, &aliased,
-                                             sz::default_capabilities(), nullptr),
-                     sz_success_k);
-        sz_strings_view_t own;
-        sz_strings_from_span(&aliased, &own);
-        demand("the tape it writes", "itself",
-               strings_outcome_(kernels, verb, own, selection, count, &pinned, aliased, &runtime));
-        sz_strings_span_free(&aliased, &pinned, nullptr);
     }
-    expect_true(heap.mismatches == 0 && heap.blocks.empty());
+}
+
+/** A string spanning many blocks gathered and looked up from both device layouts, in its own order,
+ *  whose bytes spread across the grid, and through an order, matching serial at every capacity. */
+inline void check_strings_device_long_(device_backend_t const &runtime, strings_backend_t const &kernels) {
+    std::string string((1 << 20) + 3, '\0');
+    for (std::size_t index = 0; index != string.size(); ++index) string[index] = static_cast<char>(index * 131 + 7);
+    pinned_vector<sz_size_t> const order(1, 0, pinned_alloc_<sz_size_t>(runtime));
+    for (sz_kernel_kind_t const kernel : {sz_kernel_strings_to_tape_k, sz_kernel_strings_lookup_k})
+        check_strings_device_verb_(runtime, kernels, {kernel}, {string}, order);
+}
+
+/** Every device verb refuses, before writing anything, output offsets starting inside the offsets
+ *  it reads and offsets it reads starting inside the output's, over separate payloads, and Metal a
+ *  gather into a payload starting inside the one it reads. */
+inline void check_strings_device_overlaps_(device_backend_t const &runtime, strings_backend_t const &kernels) {
+    char const text[] = "facadedecade";
+    pinned_vector<char> const payload(text, text + 12, pinned_alloc_<char>(runtime));
+    sz_u32_t const offsets[] = {0, 6, 6, 12};
+    for (strings_verb_t const verb : strings_verbs_())
+        for (std::size_t const input_shift : {0, 1}) {
+            strings_device_output_t output(runtime, verb, 4, 64);
+            std::copy(offsets, offsets + 4, output.offsets.begin() + input_shift);
+            sz_strings_view_t const input = strings_view_t(payload.data(), output.offsets.data() + input_shift, 3).raw;
+            sz_strings_span_t tape = output.span();
+            tape.count = 3, tape.data.u32_tape.offsets = output.offsets.data() + 1 - input_shift;
+            expect_equal(strings_outcome_(kernels, verb, input, nullptr, 3, tape, output.reports.data(),
+                                          output.scratch.get(), output.scratch_bytes, &runtime)
+                             .status,
+                         sz_unexpected_dimensions_k);
+        }
+    if (runtime.capabilities & sz_cap_metal_k) {
+        strings_verb_t const gather {sz_kernel_strings_to_tape_k};
+        strings_device_output_t output(runtime, gather, 3, 13);
+        pinned_vector<sz_u32_t> const input_offsets(offsets, offsets + 4, pinned_alloc_<sz_u32_t>(runtime));
+        std::memcpy(output.payload.data(), text, 12);
+        sz_strings_view_t const input = strings_view_t(output.payload.data(), input_offsets.data(), 3).raw;
+        sz_strings_span_t tape = output.span();
+        ++tape.data.u32_tape.data, --tape.payload_bytes;
+        expect_equal(strings_outcome_(kernels, gather, input, nullptr, 3, tape, output.reports.data(),
+                                      output.scratch.get(), output.scratch_bytes, &runtime)
+                         .status,
+                     sz_unexpected_dimensions_k);
+    }
+}
+
+/** Every device verb fills an empty tape from a zeroed view of no strings, and takes a tape of no
+ *  payload bytes whatever its payload pointer, keeping no string and naming the bytes all need, an
+ *  unescape only those before its first malformed string. */
+inline void check_strings_device_empties_(device_backend_t const &runtime, strings_backend_t const &kernels) {
+    sz_strings_view_t const zeroed {};
+    for (strings_verb_t const verb : strings_verbs_()) {
+        strings_device_output_t empty(runtime, verb, 0, 0);
+        expect_equal(empty.written(runtime, kernels, verb, zeroed, nullptr, 0), strings_outcome_t {});
+    }
+    char unregistered = '#';
+    strings_verb_t const to_tape {sz_kernel_strings_to_tape_k}, unescape {sz_kernel_strings_unescape_k};
+    strings_device_tapes_t const fruits(runtime, {"apple", "kiwi"}), escapes(runtime, {R"(ok\n)", R"(bad\q)"});
+    for (char *const payload : {static_cast<char *>(nullptr), &unregistered}) {
+        strings_device_output_t gathered(runtime, to_tape, 2, 0), unescaped(runtime, unescape, 2, 0);
+        sz_strings_span_t gathered_span = gathered.span(), unescaped_span = unescaped.span();
+        gathered_span.data.u32_tape.data = unescaped_span.data.u32_tape.data = payload;
+        for (named_strings_t const &layout : fruits.all())
+            expect_equal(
+                strings_outcome_(kernels, to_tape, layout.view, nullptr, 2, gathered_span, gathered.reports.data(),
+                                 gathered.scratch.get(), gathered.scratch_bytes, &runtime),
+                strings_outcome_t {sz_success_k, 0, {"", ""}, 9});
+        for (named_strings_t const &layout : escapes.all())
+            expect_equal(
+                strings_outcome_(kernels, unescape, layout.view, nullptr, 2, unescaped_span, unescaped.reports.data(),
+                                 unescaped.scratch.get(), unescaped.scratch_bytes, &runtime),
+                strings_outcome_t {sz_success_k, 1, {"", ""}, 3});
+    }
+}
+
+/** A tape for a GPU stream comes from that stream's device with no allocator and from the one given
+ *  otherwise, frees the way it was allocated, and a refused block leaves it empty. */
+inline void check_strings_device_span_allocate_(device_backend_t const &runtime) {
+    sz_strings_span_t span;
+    if (expect_equal(sz_strings_span_allocate(&span, 3, 12, nullptr, runtime.capabilities, runtime.stream),
+                     sz_success_k)) {
+#if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
+        expect_true(device_only_(span.data.u32_tape.offsets) && device_only_(span.data.u32_tape.data));
+#endif
+        sz_strings_span_free(&span, nullptr, runtime.capabilities, runtime.stream);
+        expect_true(span.count == 0 && span.data.u32_tape.offsets == nullptr);
+    }
+    sz_allocator_t pinned = runtime.pinned;
+    if (expect_equal(sz_strings_span_allocate(&span, 3, 12, &pinned, runtime.capabilities, runtime.stream),
+                     sz_success_k)) {
+#if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
+        expect_true(!device_only_(span.data.u32_tape.offsets));
+#endif
+        sz_strings_span_free(&span, &pinned, runtime.capabilities, runtime.stream);
+    }
+    sz_allocator_t refusing = refusing_c_allocator();
+    expect_equal(sz_strings_span_allocate(&span, 3, 12, &refusing, runtime.capabilities, runtime.stream),
+                 sz_bad_alloc_k);
+    expect_true(span.count == 0 && span.data.u32_tape.offsets == nullptr);
+}
+
+/** The owning unescape sizes its column through the stream, from a device tape and from a pinned
+ *  one a gather queued on that stream still writes, returning the strings whole, or naming the
+ *  first malformed one and keeping no column. */
+inline void check_strings_device_owning_(device_backend_t const &runtime, strings_backend_t const &kernels) {
+    strings_device_tapes_t const escapes(runtime, {R"(ok\n)", "\\u00e9", R"(bad\q)", "never"});
+    sz_strings_view_t const device_view = escapes.all().front().view;
+    for (sz_size_t const count : {2, 4}) {
+        strings_device_output_t queued(runtime, {sz_kernel_strings_to_tape_k}, count, 64);
+        sz_strings_span_t const queued_span = queued.span();
+        expect_equal(kernels.to_tape(&device_view, nullptr, count, &queued_span, queued.scratch.get(),
+                                     queued.scratch_bytes, runtime.stream),
+                     sz_success_k);
+        sz_strings_view_t queued_view, prefix = device_view;
+        sz_strings_from_span(&queued_span, &queued_view);
+        prefix.count = count;
+        for (sz_strings_view_t const &input : {queued_view, prefix}) {
+            std::size_t malformed_index = 0;
+            auto const [column, status] = sz::unescape(strings_view_t(input), sz_escape_json_k, malformed_index,
+                                                       pinned_alloc_<char>(runtime), runtime.capabilities,
+                                                       runtime.stream);
+            expect_equal(malformed_index, 2);
+            expect_equal(status, count == 2 ? status_t::success_k : status_t::invalid_utf8_k);
+            expect_equal(strings_in_(column.raw),
+                         count == 2 ? std::vector<std::string> {"ok\n", "\xC3\xA9"} : std::vector<std::string> {});
+        }
+    }
+}
+
+/** Every device verb refuses, before writing anything, a workspace one byte off its alignment and
+ *  one a byte shorter than its query names. */
+inline void check_strings_device_workspaces_(device_backend_t const &runtime, strings_backend_t const &kernels) {
+    std::vector<std::string> const strings {"facade", "", "decade"};
+    strings_device_tapes_t const tapes(runtime, strings);
+    for (strings_verb_t const verb : strings_verbs_())
+        for (named_strings_t const &layout : tapes.all()) {
+            strings_device_output_t output(runtime, verb, strings.size(), 64);
+            auto const refusal = [&](void *workspace, sz_size_t workspace_bytes) {
+                return strings_outcome_(kernels, verb, layout.view, nullptr, strings.size(), output.span(),
+                                        output.reports.data(), workspace, workspace_bytes, &runtime)
+                    .status;
+            };
+            expect_equal(refusal(output.scratch.get() + 1, output.scratch_bytes), sz_misaligned_k);
+            expect_equal(refusal(output.scratch.get(), output.scratch_bytes - 1), sz_unexpected_dimensions_k);
+            expect_equal(output.reports[1], STRINGZILLA_SIZE_MAX);
+        }
 }
 
 /**
  *  @brief Holds one vendor's strings kernels to serial over device-resident tapes: gathering, a
  *      lookup, rows, every escape kind both ways, and every normalization form.
  *
- *  The collections are empty, all empty strings past a block of 64, and random mixes of
+ *  The collections are empty, all empty strings past a block of 64, 65536 strings of up to 6
+ *  characters, every seventh empty, past what one rows pass covers on any GPU, and random mixes of
  *  escape-worthy bytes, letters and marks to normalize, empty strings and ill-formed UTF-8.
  *  Unescaping reads both what serial escaped, which succeeds, and the raw strings, which are
  *  malformed somewhere for most kinds.
@@ -4162,7 +4358,11 @@ inline void check_strings_device_equivalence_(split_mix_generator_t &generator, 
         characters.push_back(character);
     characters.push_back(std::string(1, '\0'));
 
-    std::vector<std::vector<std::string>> collections {{}, std::vector<std::string>(70)};
+    std::vector<std::vector<std::string>> collections {{}, std::vector<std::string>(70), {"ok", "%41%zz"}};
+    std::vector<std::string> &short_strings = collections.emplace_back(65536);
+    for (std::size_t index = 0; index != short_strings.size(); ++index)
+        for (std::size_t repeat = 0; repeat != index % 7; ++repeat)
+            short_strings[index] += characters[index % characters.size()];
     std::uniform_int_distribution<std::size_t> count_distribution(1, 300), length_distribution(0, 40);
     for (std::size_t iteration = 0; iteration != scaled_iterations(2); ++iteration) {
         std::vector<std::string> strings(count_distribution(generator));
@@ -4173,7 +4373,6 @@ inline void check_strings_device_equivalence_(split_mix_generator_t &generator, 
         collections.push_back(std::move(strings));
     }
 
-    sized_heap_t heap;
     for (std::vector<std::string> const &strings : collections) {
         // Up to twice as many indices as strings, repeating some and skipping others, where the
         // device reads them.
@@ -4186,56 +4385,166 @@ inline void check_strings_device_equivalence_(split_mix_generator_t &generator, 
         for (strings_verb_t const verb : strings_verbs_()) {
             check_strings_device_verb_(runtime, kernels, verb, strings, order);
             if (verb.kernel != sz_kernel_strings_unescape_k) continue;
-            strings_layouts_t const layouts(strings);
-            sz_strings_span_t escaped {};
-            expect_equal(strings_outcome_(strings_serial_backend_(), {sz_kernel_strings_escape_k, verb.kind},
-                                          layouts.u32_tape(), nullptr, strings.size(), &heap.allocator, escaped)
-                             .status,
-                         sz_success_k);
-            check_strings_device_verb_(runtime, kernels, verb, strings_in_(escaped), order);
-            sz_strings_span_free(&escaped, &heap.allocator, nullptr);
+            check_strings_device_verb_(runtime, kernels, verb,
+                                       strings_input_for_(strings_serial_backend_(), verb, strings), order);
         }
     }
-    expect_true(heap.mismatches == 0 && heap.blocks.empty());
 }
 
-/** Every device verb refuses an accessor, host code even over bytes the device reaches, an
- *  allocator lending blocks the device cannot reach, and an output span whose blocks the device
- *  cannot reach, leaving that span as it was. */
+/** Every device verb refuses an accessor, host memory for the output tape or the report words, and
+ *  a tape of too few offsets, before writing anything; a payload too short keeps the longest prefix
+ *  of whole strings and names the bytes all need, and an unescape names its first malformed string
+ *  by index alone; a lookup maps a device tape in place, leaving its offsets, or no byte of one
+ *  whose last offset passes its payload, naming that offset; and an escape, the unescape and the
+ *  rows reading its output queue back to back on one stream, joined once. */
 inline void check_strings_device_safety_(device_backend_t const &runtime, strings_backend_t const &kernels) {
     std::vector<std::string> const strings {"facade", "", "decade"}; // Hex too, so every verb reaches its output
     strings_device_tapes_t const tapes(runtime, strings);
     sz_strings_view_t const accessor = strings_from_(strings);
-    sz_allocator_t pinned = runtime.pinned;
-    sized_heap_t heap;
     for (strings_verb_t const verb : strings_verbs_()) {
-        sz_strings_span_t untouched {};
-        expect_equal(
-            strings_outcome_(kernels, verb, accessor, nullptr, strings.size(), &pinned, untouched, &runtime).status,
-            sz_device_memory_mismatch_k);
-        for (named_strings_t const &layout : tapes.all())
-            expect_equal(strings_outcome_(kernels, verb, layout.view, nullptr, strings.size(), &heap.allocator,
-                                          untouched, &runtime)
+        strings_device_output_t output(runtime, verb, strings.size(), 64),
+            short_offsets(runtime, verb, strings.size() - 1, 64);
+        caller_tape_t host_tape(strings.size(), 64);
+        expect_equal(output.written(runtime, kernels, verb, accessor, nullptr, strings.size()).status,
+                     sz_device_memory_mismatch_k);
+        for (named_strings_t const &layout : tapes.all()) {
+            sz_size_t host_reports[2];
+            expect_equal(strings_outcome_(kernels, verb, layout.view, nullptr, strings.size(), host_tape.span(),
+                                          output.reports.data(), output.scratch.get(), output.scratch_bytes, &runtime)
                              .status,
                          sz_device_memory_mismatch_k);
-        expect_equal(untouched.count, 0);
+            // Only unescape writes a word, its malformed index, so only it refuses one
+            // in pageable memory.
+            if (verb.kernel == sz_kernel_strings_unescape_k)
+                expect_equal(strings_outcome_(kernels, verb, layout.view, nullptr, strings.size(), output.span(),
+                                              host_reports, output.scratch.get(), output.scratch_bytes, &runtime)
+                                 .status,
+                             sz_device_memory_mismatch_k);
+            expect_equal(short_offsets.written(runtime, kernels, verb, layout.view, nullptr, strings.size()).status,
+                         sz_unexpected_dimensions_k);
+            expect_true(short_offsets.reports[1] == STRINGZILLA_SIZE_MAX && output.reports[1] == STRINGZILLA_SIZE_MAX);
+        }
     }
     pinned_vector<char> rows_data(3 * 8, '#', pinned_alloc_<char>(runtime));
     pinned_vector<sz_size_t> longest(1, 0, pinned_alloc_<sz_size_t>(runtime));
     sz_strings_rows_t const rows {rows_data.data(), 8, 8};
     expect_equal(kernels.to_rows(&accessor, nullptr, strings.size(), &rows, longest.data(), runtime.stream),
                  sz_device_memory_mismatch_k);
-
-    std::vector<std::string> const reused {"a reused span", "", "of other sizes"};
-    sz_strings_span_t host_span = span_from_(reused, sz_strings_u32_tape_k, heap.allocator);
-    for (named_strings_t const &layout : tapes.all())
-        expect_equal(kernels.to_tape(&layout.view, nullptr, strings.size(), &pinned, &host_span, runtime.stream),
-                     sz_device_memory_mismatch_k);
-    join_(runtime, runtime.stream);
-    expect_equal(strings_in_(host_span), reused);
     expect_true(std::all_of(rows_data.begin(), rows_data.end(), [](char byte) { return byte == '#'; }));
-    sz_strings_span_free(&host_span, &heap.allocator, nullptr);
-    expect_true(heap.mismatches == 0 && heap.blocks.empty());
+
+    strings_verb_t const to_tape {sz_kernel_strings_to_tape_k}, unescape {sz_kernel_strings_unescape_k};
+    strings_device_tapes_t const fruits(runtime, {"apple", "", "cherry", "kiwi"}),
+        escapes(runtime, {R"(ok\n)", "\\u00e9", R"(bad\q)", "never"});
+    for (named_strings_t const &layout : fruits.all()) {
+        strings_device_output_t short_payload(runtime, to_tape, 4, 10);
+        expect_equal(short_payload.written(runtime, kernels, to_tape, layout.view, nullptr, 4),
+                     strings_outcome_t {sz_success_k, 0, {"apple", "", "", ""}, 15});
+    }
+    for (named_strings_t const &layout : escapes.all()) {
+        strings_device_output_t malformed(runtime, unescape, 4, 64);
+        expect_equal(malformed.written(runtime, kernels, unescape, layout.view, nullptr, 4),
+                     strings_outcome_t {sz_success_k, 2, {"ok\n", "\xC3\xA9", "", ""}, 0});
+    }
+
+    strings_verb_t const lookup {sz_kernel_strings_lookup_k};
+    strings_device_output_t own(runtime, lookup, strings.size(), 12);
+    std::memcpy(own.payload.data(), "facadedecade", 12);
+    own.offsets[0] = 0, own.offsets[1] = 6, own.offsets[2] = 6, own.offsets[3] = 12;
+    sz_strings_span_t const own_span = own.span();
+    sz_strings_view_t own_view;
+    sz_strings_from_span(&own_span, &own_view);
+    char upper[256], unregistered = '#';
+    sz_strings_lookup_init_upper(upper);
+    for (sz_size_t const capacity : {0, 11}) {
+        // The tape is checked, not the strings it aliases, so an empty payload may point anywhere.
+        sz_strings_span_t short_span = own_span;
+        short_span.payload_bytes = capacity;
+        if (!capacity) short_span.data.u32_tape.data = &unregistered;
+        sz_strings_view_t short_view;
+        sz_strings_from_span(&short_span, &short_view);
+        // In place past its payload, a device maps no byte, as it cannot refuse once enqueued.
+        expect_equal(kernels.lookup(&short_view, nullptr, strings.size(), upper, &short_span, own.scratch.get(),
+                                    own.scratch_bytes, runtime.stream),
+                     sz_success_k);
+        join_(runtime, runtime.stream);
+        expect_true(std::string_view(own.payload.data(), 12) == "facadedecade" && unregistered == '#');
+        expect_true(own.offsets[0] == 0 && own.offsets[1] == 6 && own.offsets[2] == 6 && own.offsets[3] == 12);
+    }
+    strings_layouts_t const host(strings);
+    expect_equal(own.written(runtime, kernels, lookup, own_view, nullptr, strings.size()),
+                 strings_bounded_(strings_serial_backend_(), lookup, host.u32_tape(), nullptr, strings.size()));
+    sz_size_t const order[] = {2, 1, 0};
+    pinned_vector<sz_size_t> pinned_order(order, order + 3, pinned_alloc_<sz_size_t>(runtime));
+    expect_equal(own.written(runtime, kernels, lookup, own_view, pinned_order.data(), strings.size()).status,
+                 sz_unexpected_dimensions_k);
+
+    for (sz_escape_kind_t const kind : escape_kinds_) {
+        strings_device_output_t escaped(runtime, {sz_kernel_strings_escape_k, kind}, strings.size(), 64),
+            recovered(runtime, {sz_kernel_strings_unescape_k, kind}, strings.size(), 64);
+        sz_strings_span_t const escaped_span = escaped.span(), recovered_span = recovered.span();
+        sz_strings_view_t escaped_view;
+        sz_strings_from_span(&escaped_span, &escaped_view);
+        std::array<named_strings_t, 2> const layouts = tapes.all();
+        sz_strings_view_t const input = layouts.front().view;
+        strings_layouts_t const serial_escaped(strings_bounded_(strings_serial_backend_(),
+                                                                {sz_kernel_strings_escape_k, kind}, host.u32_tape(),
+                                                                nullptr, strings.size())
+                                                   .strings);
+        sz_strings_view_t const serial_escaped_view = serial_escaped.u32_tape();
+        std::vector<char> expected_rows_data(rows_data.size(), '#');
+        sz_strings_rows_t const expected_rows {expected_rows_data.data(), rows.stride, rows.width};
+        sz_size_t expected_longest = 0;
+        expect_equal(strings_serial_backend_().to_rows(&serial_escaped_view, nullptr, strings.size(), &expected_rows,
+                                                       &expected_longest, nullptr),
+                     sz_success_k);
+        std::fill(rows_data.begin(), rows_data.end(), '#');
+        longest[0] = STRINGZILLA_SIZE_MAX;
+        expect_equal(kernels.escape(&input, nullptr, strings.size(), kind, &escaped_span, escaped.scratch.get(),
+                                    escaped.scratch_bytes, runtime.stream),
+                     sz_success_k);
+        expect_equal(kernels.unescape(&escaped_view, nullptr, strings.size(), kind, &recovered_span,
+                                      recovered.reports.data() + 1, recovered.scratch.get(), recovered.scratch_bytes,
+                                      runtime.stream),
+                     sz_success_k);
+        expect_equal(kernels.to_rows(&escaped_view, nullptr, strings.size(), &rows, longest.data(), runtime.stream),
+                     sz_success_k);
+        join_(runtime, runtime.stream);
+        expect_equal(recovered.reports[1], strings.size());
+        expect_equal(strings_in_(recovered_span), strings);
+        expect_true(std::equal(rows_data.begin(), rows_data.end(), expected_rows_data.begin()) &&
+                    longest[0] == expected_longest);
+    }
+}
+
+/** Rows of 200 calls queued on one stream and joined once, each call into its own pinned slice
+ *  and longest word, all matching serial. */
+inline void check_strings_device_queued_(device_backend_t const &runtime, strings_backend_t const &kernels) {
+    std::vector<std::string> const strings {"facade", "", "decade"};
+    strings_layouts_t const host(strings);
+    sz_strings_view_t const host_view = host.u32_tape();
+    strings_device_tapes_t const tapes(runtime, strings);
+    sz_strings_view_t const device_view = tapes.all().front().view;
+    sz_size_t const calls = 200, width = 7, stride = 8, slice = strings.size() * stride;
+    std::vector<char> expected(slice, '#');
+    sz_strings_rows_t const expected_rows {expected.data(), stride, width};
+    sz_size_t expected_longest = 0;
+    expect_equal(strings_serial_backend_().to_rows(&host_view, nullptr, strings.size(), &expected_rows,
+                                                   &expected_longest, nullptr),
+                 sz_success_k);
+    pinned_vector<char> written(calls * slice, '#', pinned_alloc_<char>(runtime));
+    pinned_vector<sz_size_t> longest(calls, 0, pinned_alloc_<sz_size_t>(runtime));
+    for (sz_size_t call = 0; call != calls; ++call) {
+        sz_strings_rows_t const rows {written.data() + call * slice, stride, width};
+        expect_equal(
+            kernels.to_rows(&device_view, nullptr, strings.size(), &rows, longest.data() + call, runtime.stream),
+            sz_success_k);
+    }
+    join_(runtime, runtime.stream);
+    for (sz_size_t call = 0; call != calls; ++call)
+        if (!std::equal(expected.begin(), expected.end(), written.begin() + call * slice) ||
+            longest[call] != expected_longest)
+            fail_backend_(kernels.name,
+                          fmt::format("rows of call {} of {} queued unjoined differ from serial", call, calls).c_str());
 }
 
 #pragma endregion Strings Checks
@@ -4393,12 +4702,26 @@ inline void check_device_subdocuments_(capability_gate_t const &gate, auto const
 inline void check_device_strings_(capability_gate_t const &gate, device_backend_t const &runtime,
                                   strings_backend_t const &kernels) {
     std::string const suffix = kernels.name;
+    run_test_case(("check_strings_device_span_allocate_(" + suffix + ")").c_str(), gate,
+                  rewound_(runtime, [&] { check_strings_device_span_allocate_(runtime); }));
     run_test_case(("check_strings_device_equivalence_(" + suffix + ")").c_str(), gate,
                   rewound_(runtime, [&](split_mix_generator_t &generator) {
                       check_strings_device_equivalence_(generator, runtime, kernels);
                   }));
     run_test_case(("check_strings_device_safety_(" + suffix + ")").c_str(), gate,
                   rewound_(runtime, [&] { check_strings_device_safety_(runtime, kernels); }));
+    run_test_case(("check_strings_device_overlaps_(" + suffix + ")").c_str(), gate,
+                  rewound_(runtime, [&] { check_strings_device_overlaps_(runtime, kernels); }));
+    run_test_case(("check_strings_device_empties_(" + suffix + ")").c_str(), gate,
+                  rewound_(runtime, [&] { check_strings_device_empties_(runtime, kernels); }));
+    run_test_case(("check_strings_device_long_(" + suffix + ")").c_str(), gate,
+                  rewound_(runtime, [&] { check_strings_device_long_(runtime, kernels); }));
+    run_test_case(("check_strings_device_queued_(" + suffix + ")").c_str(), gate,
+                  rewound_(runtime, [&] { check_strings_device_queued_(runtime, kernels); }));
+    run_test_case(("check_strings_device_owning_(" + suffix + ")").c_str(), gate,
+                  rewound_(runtime, [&] { check_strings_device_owning_(runtime, kernels); }));
+    run_test_case(("check_strings_device_workspaces_(" + suffix + ")").c_str(), gate,
+                  rewound_(runtime, [&] { check_strings_device_workspaces_(runtime, kernels); }));
 }
 
 /** Multi-state SHA-256 on the device against serial, with half the lanes carrying a buffered prefix

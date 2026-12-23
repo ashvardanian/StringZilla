@@ -120,12 +120,55 @@ unsafe extern "C" {
         stream: sz_stream_t,
     ) -> sz_status_t;
 
+    pub(crate) fn sz_strings_to_tape_workspace_best(
+        count: sz_size_t,
+        bytes: sz_size_t,
+        payload_capacity: *mut sz_size_t,
+        workspace: *mut Workspace,
+        capabilities: sz_capability_t,
+        stream: sz_stream_t,
+    ) -> sz_status_t;
+    pub(crate) fn sz_strings_lookup_workspace_best(
+        count: sz_size_t,
+        bytes: sz_size_t,
+        payload_capacity: *mut sz_size_t,
+        workspace: *mut Workspace,
+        capabilities: sz_capability_t,
+        stream: sz_stream_t,
+    ) -> sz_status_t;
+    pub(crate) fn sz_strings_escape_workspace_best(
+        count: sz_size_t,
+        bytes: sz_size_t,
+        kind: EscapeKind,
+        payload_capacity: *mut sz_size_t,
+        workspace: *mut Workspace,
+        capabilities: sz_capability_t,
+        stream: sz_stream_t,
+    ) -> sz_status_t;
+    pub(crate) fn sz_strings_unescape_workspace_best(
+        count: sz_size_t,
+        bytes: sz_size_t,
+        payload_capacity: *mut sz_size_t,
+        workspace: *mut Workspace,
+        capabilities: sz_capability_t,
+        stream: sz_stream_t,
+    ) -> sz_status_t;
+    pub(crate) fn sz_strings_normalize_workspace_best(
+        count: sz_size_t,
+        bytes: sz_size_t,
+        form: NormalForm,
+        payload_capacity: *mut sz_size_t,
+        workspace: *mut Workspace,
+        capabilities: sz_capability_t,
+        stream: sz_stream_t,
+    ) -> sz_status_t;
     pub(crate) fn sz_strings_to_tape_best(
         strings: *const sz_strings_view_t,
         order: *const sz_size_t,
         count: sz_size_t,
-        allocator: *mut sz_allocator_t,
-        tape: *mut sz_strings_span_t,
+        tape: *const sz_strings_span_t,
+        workspace: *mut c_void,
+        workspace_bytes: sz_size_t,
         capabilities: sz_capability_t,
         stream: sz_stream_t,
     ) -> sz_status_t;
@@ -143,8 +186,9 @@ unsafe extern "C" {
         order: *const sz_size_t,
         count: sz_size_t,
         kind: EscapeKind,
-        allocator: *mut sz_allocator_t,
-        tape: *mut sz_strings_span_t,
+        tape: *const sz_strings_span_t,
+        workspace: *mut c_void,
+        workspace_bytes: sz_size_t,
         capabilities: sz_capability_t,
         stream: sz_stream_t,
     ) -> sz_status_t;
@@ -153,9 +197,10 @@ unsafe extern "C" {
         order: *const sz_size_t,
         count: sz_size_t,
         kind: EscapeKind,
-        allocator: *mut sz_allocator_t,
-        tape: *mut sz_strings_span_t,
+        tape: *const sz_strings_span_t,
         malformed_index: *mut sz_size_t,
+        workspace: *mut c_void,
+        workspace_bytes: sz_size_t,
         capabilities: sz_capability_t,
         stream: sz_stream_t,
     ) -> sz_status_t;
@@ -164,8 +209,9 @@ unsafe extern "C" {
         order: *const sz_size_t,
         count: sz_size_t,
         lut: *const u8,
-        allocator: *mut sz_allocator_t,
-        tape: *mut sz_strings_span_t,
+        tape: *const sz_strings_span_t,
+        workspace: *mut c_void,
+        workspace_bytes: sz_size_t,
         capabilities: sz_capability_t,
         stream: sz_stream_t,
     ) -> sz_status_t;
@@ -174,8 +220,9 @@ unsafe extern "C" {
         order: *const sz_size_t,
         count: sz_size_t,
         form: NormalForm,
-        allocator: *mut sz_allocator_t,
-        tape: *mut sz_strings_span_t,
+        tape: *const sz_strings_span_t,
+        workspace: *mut c_void,
+        workspace_bytes: sz_size_t,
         capabilities: sz_capability_t,
         stream: sz_stream_t,
     ) -> sz_status_t;

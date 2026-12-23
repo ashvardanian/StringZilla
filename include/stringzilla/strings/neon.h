@@ -258,15 +258,14 @@ STRINGZILLA_INLINE void sz_strings_escape_emit_neon_(sz_escape_kind_t kind, uint
  *  @brief Escapes the @p count strings of a tape, read in its own order as one run of bytes, for a
  *      @p kind whose bytes escape alone: JSON, HTML or URL escapes.
  *
- *  Each block is read before the one behind it is written, and no store reaches 64 bytes past its
- *  block's output, so a tape escaped where it lies never overwrites a byte still to be read.
+ *  Near the payload's end blocks go through a bounce buffer, so nothing lands past it. Declines
+ *  with nothing written when the output does not fit @p tape, for the driver to go one by one.
  */
-STRINGZILLA_INLINE sz_status_t sz_strings_escape_run_neon_(sz_strings_view_t const *strings, sz_size_t count,
-                                                           sz_escape_kind_t kind, sz_allocator_t *allocator,
-                                                           sz_strings_span_t *tape) {
+STRINGZILLA_INLINE sz_bool_t sz_strings_escape_run_neon_(sz_strings_view_t const *strings, sz_size_t count,
+                                                         sz_escape_kind_t kind, sz_strings_span_t const *tape) {
     sz_size_t const start = sz_strings_view_offset_(strings, 0);
     sz_size_t const length = sz_strings_view_offset_(strings, count) - start;
-    sz_cptr_t text = sz_strings_view_data_(strings) + start;
+    sz_cptr_t const text = sz_strings_view_data_(strings) + start;
     // The last block and the one after it read a copy padded with a byte no kind escapes.
     sz_size_t const copied_from = length & ~(sz_size_t)63;
     sz_u8_t tail[128];
@@ -283,12 +282,8 @@ STRINGZILLA_INLINE sz_status_t sz_strings_escape_run_neon_(sz_strings_view_t con
         payload += sz_strings_escape_prefix_neon_(extras_u8x16x4, 64);
     }
 
-    sz_strings_span_t output;
-    sz_status_t const status = sz_strings_escapes_in_place_(strings, tape, count, payload)
-                                   ? sz_strings_escape_grow_(tape, payload, allocator, &output, &text)
-                                   : sz_strings_acquire_(strings, tape, count, payload, allocator, &output,
-                                                         STRINGZILLA_NULL);
-    if (status != sz_success_k) return status;
+    if (payload > tape->payload_bytes) return sz_false_k;
+    sz_strings_span_t const output = *tape;
     sz_u8_t const *const bytes = (sz_u8_t const *)text;
     sz_u8_t *const data = (sz_u8_t *)sz_strings_payload_(&output);
     sz_u8_t bounce[448];
@@ -317,25 +312,19 @@ STRINGZILLA_INLINE sz_status_t sz_strings_escape_run_neon_(sz_strings_view_t con
     }
     for (; row != count; ++row) sz_strings_offset_set_(&output, row + 1, payload);
     sz_strings_offset_set_(&output, 0, 0);
-    sz_strings_commit_(tape, &output, allocator, STRINGZILLA_NULL);
-    return sz_success_k;
+    return sz_true_k;
 }
 
 /** Escapes the @p count strings of a tape, read in its own order as one run of bytes, as
- *  hexadecimal digit pairs: every 16 bytes are read before their 32 are written, which in place
- *  end at the next unread byte at the latest. */
-STRINGZILLA_INLINE sz_status_t sz_strings_escape_hex_neon_(sz_strings_view_t const *strings, sz_size_t count,
-                                                           sz_allocator_t *allocator, sz_strings_span_t *tape) {
+ *  hexadecimal digit pairs, or declines with nothing written when they do not fit @p tape. */
+STRINGZILLA_INLINE sz_bool_t sz_strings_escape_hex_neon_(sz_strings_view_t const *strings, sz_size_t count,
+                                                         sz_strings_span_t const *tape) {
     static sz_u8_t const digits[16] = {'0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'};
     sz_size_t const start = sz_strings_view_offset_(strings, 0);
     sz_size_t const length = sz_strings_view_offset_(strings, count) - start, payload = length * 2;
-    sz_cptr_t text = sz_strings_view_data_(strings) + start;
-    sz_strings_span_t output;
-    sz_status_t const status = sz_strings_escapes_in_place_(strings, tape, count, payload)
-                                   ? sz_strings_escape_grow_(tape, payload, allocator, &output, &text)
-                                   : sz_strings_acquire_(strings, tape, count, payload, allocator, &output,
-                                                         STRINGZILLA_NULL);
-    if (status != sz_success_k) return status;
+    sz_cptr_t const text = sz_strings_view_data_(strings) + start;
+    if (payload > tape->payload_bytes) return sz_false_k;
+    sz_strings_span_t const output = *tape;
     sz_u8_t const *const bytes = (sz_u8_t const *)text;
     sz_u8_t *const data = (sz_u8_t *)sz_strings_payload_(&output);
     uint8x16_t const digits_u8x16 = vld1q_u8(digits);
@@ -353,8 +342,7 @@ STRINGZILLA_INLINE sz_status_t sz_strings_escape_hex_neon_(sz_strings_view_t con
     }
     for (sz_size_t row = 0; row <= count; ++row)
         sz_strings_offset_set_(&output, row, (sz_strings_view_offset_(strings, row) - start) * 2);
-    sz_strings_commit_(tape, &output, allocator, STRINGZILLA_NULL);
-    return sz_success_k;
+    return sz_true_k;
 }
 
 /** 0xFF in the lanes of @p digits_u8x16 that are hexadecimal digits of either case. */
@@ -397,12 +385,12 @@ STRINGZILLA_INLINE void sz_strings_unescape_url_emit_neon_(sz_u8_t const *source
 
 /**
  *  @brief Unescapes the @p count percent-encoded strings of a tape, read in its own order as one
- *      run of bytes, into fresh blocks.
- *  @return @c sz_invalid_utf8_k with nothing written when a <tt>\%</tt> lacks two hexadecimal digits after
- *      it in its string, for the driver to name that string.
+ *      run of bytes.
+ *  @return False with nothing written when a <tt>\%</tt> lacks two hexadecimal digits after it in its
+ *      string, or the output does not fit @p tape, for the driver to go string by string.
  */
-STRINGZILLA_INLINE sz_status_t sz_strings_unescape_url_run_neon_(sz_strings_view_t const *strings, sz_size_t count,
-                                                                 sz_allocator_t *allocator, sz_strings_span_t *tape) {
+STRINGZILLA_INLINE sz_bool_t sz_strings_unescape_url_run_neon_(sz_strings_view_t const *strings, sz_size_t count,
+                                                               sz_strings_span_t const *tape) {
     sz_size_t const start = sz_strings_view_offset_(strings, 0);
     sz_size_t const length = sz_strings_view_offset_(strings, count) - start;
     sz_u8_t const *const text = (sz_u8_t const *)sz_strings_view_data_(strings) + start;
@@ -427,12 +415,11 @@ STRINGZILLA_INLINE sz_status_t sz_strings_unescape_url_run_neon_(sz_strings_view
             malformed |= needed >> (end - block) & 1;
         owed = percents >> 63 | percents >> 62, percents_count += (sz_size_t)sz_u64_popcount_neon_(percents);
     }
-    if (malformed | owed) return sz_invalid_utf8_k;
+    if (malformed | owed) return sz_false_k;
 
     sz_size_t const payload = length - 2 * percents_count;
-    sz_strings_span_t output;
-    sz_status_t const status = sz_strings_acquire_(strings, tape, count, payload, allocator, &output, STRINGZILLA_NULL);
-    if (status != sz_success_k) return status;
+    if (payload > tape->payload_bytes) return sz_false_k;
+    sz_strings_span_t const output = *tape;
     sz_u8_t *const data = (sz_u8_t *)sz_strings_payload_(&output);
     sz_u8_t bounce[128];
     sz_size_t written = 0;
@@ -458,49 +445,60 @@ STRINGZILLA_INLINE sz_status_t sz_strings_unescape_url_run_neon_(sz_strings_view
     }
     for (; row != count; ++row) sz_strings_offset_set_(&output, row + 1, payload);
     sz_strings_offset_set_(&output, 0, 0);
-    sz_strings_commit_(tape, &output, allocator, STRINGZILLA_NULL);
-    return sz_success_k;
+    return sz_true_k;
 }
 
 /** Escapes strings for @p kind, a tape read in its own order as one run where each byte escapes
  *  alone, and anything else string by string. */
 STRINGZILLA_INLINE sz_status_t sz_strings_escape_neon_(sz_strings_view_t const *strings, sz_size_t const *order,
                                                        sz_size_t count, sz_escape_kind_t kind,
-                                                       sz_allocator_t *allocator, sz_strings_span_t *tape) {
-    sz_bool_t const run = (sz_bool_t)(!order && strings->layout != sz_strings_accessor_k);
-    if (run && kind == sz_escape_hex_k) return sz_strings_escape_hex_neon_(strings, count, allocator, tape);
-    if (run && kind == sz_escape_json_k)
-        return sz_strings_escape_run_neon_(strings, count, sz_escape_json_k, allocator, tape);
-    if (run && kind == sz_escape_html_k)
-        return sz_strings_escape_run_neon_(strings, count, sz_escape_html_k, allocator, tape);
-    if (run && kind == sz_escape_url_k)
-        return sz_strings_escape_run_neon_(strings, count, sz_escape_url_k, allocator, tape);
+                                                       sz_strings_span_t const *tape, void *workspace,
+                                                       sz_size_t workspace_bytes) {
+    sz_status_t const status = sz_strings_check_output_(strings, count, tape, workspace, sz_false_k);
+    if (status != sz_success_k) return status;
+    // A tape read in its own order whose whole escape fits goes as one run of bytes.
+    sz_bool_t const run = (sz_bool_t)(!order && count && tape->payload_bytes &&
+                                      strings->layout != sz_strings_accessor_k && sz_strings_view_data_(strings));
+    sz_bool_t fit = sz_false_k;
+    if (run && kind == sz_escape_hex_k) fit = sz_strings_escape_hex_neon_(strings, count, tape);
+    else if (run && kind == sz_escape_json_k) fit = sz_strings_escape_run_neon_(strings, count, sz_escape_json_k, tape);
+    else if (run && kind == sz_escape_html_k) fit = sz_strings_escape_run_neon_(strings, count, sz_escape_html_k, tape);
+    else if (run && kind == sz_escape_url_k) fit = sz_strings_escape_run_neon_(strings, count, sz_escape_url_k, tape);
+    if (fit) return sz_success_k;
     sz_strings_walks_t const walks = sz_strings_walks_neon_();
-    return sz_strings_escape_with_(strings, order, count, kind, allocator, tape, &walks);
+    return sz_strings_escape_with_(strings, order, count, kind, tape, workspace, workspace_bytes, &walks);
 }
 
 /** Unescapes strings from @p kind, a tape of URLs read in its own order as one run, and anything
  *  else, or a run holding a malformed string, string by string. */
 STRINGZILLA_INLINE sz_status_t sz_strings_unescape_neon_(sz_strings_view_t const *strings, sz_size_t const *order,
                                                          sz_size_t count, sz_escape_kind_t kind,
-                                                         sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                         sz_size_t *malformed_index) {
-    sz_bool_t const run = (sz_bool_t)(!order && strings->layout != sz_strings_accessor_k && kind == sz_escape_url_k);
-    sz_status_t const status = run ? sz_strings_unescape_url_run_neon_(strings, count, allocator, tape)
-                                   : sz_invalid_utf8_k;
-    if (status != sz_invalid_utf8_k) return status;
+                                                         sz_strings_span_t const *tape, sz_size_t *malformed_index,
+                                                         void *workspace, sz_size_t workspace_bytes) {
+    sz_status_t const status = malformed_index ? sz_strings_check_output_(strings, count, tape, workspace, sz_false_k)
+                                               : sz_unexpected_dimensions_k;
+    if (status != sz_success_k) return status;
+    // A malformed run or one that does not fit goes string by string, to name the string or bytes.
+    sz_bool_t const run = (sz_bool_t)(!order && count && tape->payload_bytes &&
+                                      strings->layout != sz_strings_accessor_k && sz_strings_view_data_(strings) &&
+                                      kind == sz_escape_url_k);
+    if (run && sz_strings_unescape_url_run_neon_(strings, count, tape)) {
+        *malformed_index = count;
+        return sz_success_k;
+    }
     sz_strings_walks_t const walks = sz_strings_walks_neon_();
-    return sz_strings_unescape_with_(strings, order, count, kind, allocator, tape, malformed_index, &walks);
+    return sz_strings_unescape_with_(strings, order, count, kind, tape, malformed_index, workspace, workspace_bytes,
+                                     &walks);
 }
 
 #if STRINGZILLA_TARGET_NEON
 #if STRINGZILLA_FAMILY_STRINGS
 
 STRINGZILLA_API sz_status_t sz_strings_to_tape_neon(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                    sz_size_t count, sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                    sz_stream_t stream) {
+                                                    sz_size_t count, sz_strings_span_t const *tape, void *workspace,
+                                                    sz_size_t workspace_bytes, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
-    return sz_strings_to_tape_with_(strings, order, count, allocator, tape);
+    return sz_strings_to_tape_with_(strings, order, count, tape, workspace, workspace_bytes);
 }
 
 STRINGZILLA_API sz_status_t sz_strings_to_rows_neon(sz_strings_view_t const *strings, sz_size_t const *order,
@@ -511,34 +509,37 @@ STRINGZILLA_API sz_status_t sz_strings_to_rows_neon(sz_strings_view_t const *str
 }
 
 STRINGZILLA_API sz_status_t sz_strings_escape_neon(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                   sz_size_t count, sz_escape_kind_t kind, sz_allocator_t *allocator,
-                                                   sz_strings_span_t *tape, sz_stream_t stream) {
+                                                   sz_size_t count, sz_escape_kind_t kind,
+                                                   sz_strings_span_t const *tape, void *workspace,
+                                                   sz_size_t workspace_bytes, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
-    return sz_strings_escape_neon_(strings, order, count, kind, allocator, tape);
+    return sz_strings_escape_neon_(strings, order, count, kind, tape, workspace, workspace_bytes);
 }
 
 STRINGZILLA_API sz_status_t sz_strings_unescape_neon(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                     sz_size_t count, sz_escape_kind_t kind, sz_allocator_t *allocator,
-                                                     sz_strings_span_t *tape, sz_size_t *malformed_index,
-                                                     sz_stream_t stream) {
+                                                     sz_size_t count, sz_escape_kind_t kind,
+                                                     sz_strings_span_t const *tape, sz_size_t *malformed_index,
+                                                     void *workspace, sz_size_t workspace_bytes, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
-    return sz_strings_unescape_neon_(strings, order, count, kind, allocator, tape, malformed_index);
+    return sz_strings_unescape_neon_(strings, order, count, kind, tape, malformed_index, workspace, workspace_bytes);
 }
 
 STRINGZILLA_API sz_status_t sz_strings_lookup_neon(sz_strings_view_t const *strings, sz_size_t const *order,
                                                    sz_size_t count, char const lut[sz_at_least_(256)],
-                                                   sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                                   sz_stream_t stream) {
+                                                   sz_strings_span_t const *tape, void *workspace,
+                                                   sz_size_t workspace_bytes, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     sz_strings_walks_t const walks = sz_strings_walks_neon_();
-    return sz_strings_lookup_with_(strings, order, count, lut, allocator, tape, &walks);
+    return sz_strings_lookup_with_(strings, order, count, lut, tape, workspace, workspace_bytes, &walks);
 }
 
 STRINGZILLA_API sz_status_t sz_strings_normalize_neon(sz_strings_view_t const *strings, sz_size_t const *order,
-                                                      sz_size_t count, sz_normal_form_t form, sz_allocator_t *allocator,
-                                                      sz_strings_span_t *tape, sz_stream_t stream) {
+                                                      sz_size_t count, sz_normal_form_t form,
+                                                      sz_strings_span_t const *tape, void *workspace,
+                                                      sz_size_t workspace_bytes, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
-    return sz_strings_normalize_with_(strings, order, count, form, allocator, tape, &sz_utf8_norm_neon);
+    return sz_strings_normalize_with_(strings, order, count, form, tape, workspace, workspace_bytes,
+                                      &sz_utf8_norm_neon);
 }
 
 STRINGZILLA_API sz_status_t sz_strings_split_neon(sz_cptr_t text, sz_size_t length, sz_byteset_t const *delimiters,

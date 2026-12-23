@@ -6,9 +6,10 @@
  *      measuring every output string, prefix sums of the lengths into offsets, and writing.
  *
  *  Every dispatch binds the strings read as two buffers, their payload and their offsets, then the
- *  order, the scratch, and the payload and offsets written, with the launch record after them. The
- *  scratch holds <tt>count + 1</tt> offsets, the block sums of the scan, and one report per threadgroup of
- *  the measuring dispatch, the first malformed position in it, as Apple7 has no 64-bit atomics.
+ *  order, the scratch, the payload and offsets written, and the malformed word, with the launch
+ *  record after them. The scratch holds <tt>count + 1</tt> offsets, the block sums of the scan, the
+ *  strings that fit the payload, the first malformed one, and for unescape one report per measuring
+ *  threadgroup, its first malformed position, as Apple7 has no 64-bit atomics.
  *
  *  It compiles behind <tt>utf8_norm/tables.h</tt> and <tt>utf8_norm/metal.metal</tt>, whose
  *  @c sz_utf8_norm_span_metal_ normalizes a string to a thread.
@@ -19,7 +20,7 @@
 
 /** The launch record the host copies in, as @c sz_strings_arguments_metal_t on the host. */
 struct sz_strings_arguments_metal_t {
-    ulong count, order, layout, target_layout, mode, length, width, stride, tiles;
+    ulong count, order, layout, target_layout, mode, width, stride, tiles, reports, capacity, malformed;
     uchar lut[256];
 };
 
@@ -477,8 +478,14 @@ inline void sz_strings_offset_set_metal_(device uchar *offsets, ulong layout, ul
     else offsets_u32[index] = uint(offset);
 }
 
+/** Where the scratch counts the strings that fit the payload, after the offsets and block sums; the
+ *  first malformed string follows it, and then the measuring threadgroups' reports. */
+inline ulong sz_strings_fit_word_metal_(constant sz_strings_arguments_metal_t &arguments) {
+    return arguments.count + 1 + arguments.tiles;
+}
+
 struct sz_strings_scan_arguments_metal_t {
-    ulong offset, count, blocks;
+    ulong count, blocks;
 };
 
 kernel void sz_strings_scan_local_metal_kernel_(device ulong *offsets [[buffer(0)]],
@@ -513,8 +520,8 @@ kernel void sz_strings_scan_blocks_metal_kernel_(device ulong *offsets [[buffer(
     }
     ulong total;
     ulong const prefix = sz_block_scan_metal_(sum, totals, total, lane, sz_strings_threads_metal_k);
-    for (ulong block = first; block < end; ++block) blocks[block] += arguments.offset + prefix;
-    if (lane == 0) offsets[arguments.count] = arguments.offset + total;
+    for (ulong block = first; block < end; ++block) blocks[block] += prefix;
+    if (lane == 0) offsets[arguments.count] = total;
 }
 
 kernel void sz_strings_scan_offsets_metal_kernel_(device ulong *offsets [[buffer(0)]],
@@ -527,216 +534,269 @@ kernel void sz_strings_scan_offsets_metal_kernel_(device ulong *offsets [[buffer
     if (row < arguments.count) offsets[row] += blocks[group];
 }
 
-kernel void sz_strings_lengths_metal_kernel_(device uchar const *data [[buffer(0)]],
-                                             device uchar const *offsets [[buffer(1)]],
-                                             device ulong const *order [[buffer(2)]],
-                                             device ulong *lengths [[buffer(3)]],
-                                             constant sz_strings_arguments_metal_t &arguments [[buffer(6)]],
-                                             uint group [[threadgroup_position_in_grid]],
-                                             uint lane [[thread_index_in_threadgroup]]) {
+kernel void sz_strings_lengths_metal_kernel_(
+    device uchar const *data [[buffer(0)]], device uchar const *offsets [[buffer(1)]],
+    device ulong const *order [[buffer(2)]], device ulong *lengths [[buffer(3)]],
+    constant sz_strings_arguments_metal_t &arguments [[buffer(7)]], uint group [[threadgroup_position_in_grid]],
+    uint groups [[threadgroups_per_grid]], uint lane [[thread_index_in_threadgroup]]) {
     sz_strings_tape_metal_t const strings = {data, offsets, arguments.layout};
-    ulong const position = ulong(group) * sz_strings_threads_metal_k + lane;
-    if (position < arguments.count)
+    ulong const stride = ulong(groups) * sz_strings_threads_metal_k;
+    for (ulong position = ulong(group) * sz_strings_threads_metal_k + lane; position < arguments.count;
+         position += stride)
         lengths[position] = sz_strings_length_metal_(strings, arguments.order ? order[position] : position);
 }
 
-kernel void sz_strings_escape_lengths_metal_kernel_(device uchar const *data [[buffer(0)]],
-                                                    device uchar const *offsets [[buffer(1)]],
-                                                    device ulong const *order [[buffer(2)]],
-                                                    device ulong *lengths [[buffer(3)]],
-                                                    constant sz_strings_arguments_metal_t &arguments [[buffer(6)]],
-                                                    uint group [[threadgroup_position_in_grid]],
-                                                    uint lane [[thread_index_in_threadgroup]]) {
+kernel void sz_strings_escape_lengths_metal_kernel_(
+    device uchar const *data [[buffer(0)]], device uchar const *offsets [[buffer(1)]],
+    device ulong const *order [[buffer(2)]], device ulong *lengths [[buffer(3)]],
+    constant sz_strings_arguments_metal_t &arguments [[buffer(7)]], uint group [[threadgroup_position_in_grid]],
+    uint groups [[threadgroups_per_grid]], uint lane [[thread_index_in_threadgroup]]) {
     sz_strings_tape_metal_t const strings = {data, offsets, arguments.layout};
-    ulong const position = ulong(group) * sz_strings_threads_metal_k + lane;
-    if (position >= arguments.count) return;
-    ulong const index = arguments.order ? order[position] : position;
-    lengths[position] = sz_strings_escape_one_metal_(arguments.mode, sz_strings_start_metal_(strings, index),
-                                                     sz_strings_length_metal_(strings, index), nullptr);
+    ulong const stride = ulong(groups) * sz_strings_threads_metal_k;
+    for (ulong position = ulong(group) * sz_strings_threads_metal_k + lane; position < arguments.count;
+         position += stride) {
+        ulong const index = arguments.order ? order[position] : position;
+        lengths[position] = sz_strings_escape_one_metal_(arguments.mode, sz_strings_start_metal_(strings, index),
+                                                         sz_strings_length_metal_(strings, index), nullptr);
+    }
 }
 
 /** Measures unescaped strings, counting a malformed one as empty and reporting the first malformed
- *  position of every threadgroup that holds one. */
-kernel void sz_strings_unescape_lengths_metal_kernel_(device uchar const *data [[buffer(0)]],
-                                                      device uchar const *offsets [[buffer(1)]],
-                                                      device ulong const *order [[buffer(2)]],
-                                                      device ulong *lengths [[buffer(3)]],
-                                                      constant sz_strings_arguments_metal_t &arguments [[buffer(6)]],
-                                                      uint group [[threadgroup_position_in_grid]],
-                                                      uint lane [[thread_index_in_threadgroup]]) {
-    threadgroup atomic_uint first_malformed;
-    if (lane == 0) atomic_store_explicit(&first_malformed, sz_strings_threads_metal_k, memory_order_relaxed);
-    threadgroup_barrier(mem_flags::mem_threadgroup);
+ *  position of every threadgroup, all ones for a threadgroup that holds none. */
+kernel void sz_strings_unescape_lengths_metal_kernel_(
+    device uchar const *data [[buffer(0)]], device uchar const *offsets [[buffer(1)]],
+    device ulong const *order [[buffer(2)]], device ulong *lengths [[buffer(3)]],
+    constant sz_strings_arguments_metal_t &arguments [[buffer(7)]], uint group [[threadgroup_position_in_grid]],
+    uint groups [[threadgroups_per_grid]], uint lane [[thread_index_in_threadgroup]]) {
+    threadgroup ulong firsts[256];
     sz_strings_tape_metal_t const strings = {data, offsets, arguments.layout};
-    ulong const position = ulong(group) * sz_strings_threads_metal_k + lane;
-    if (position < arguments.count) {
+    ulong const stride = ulong(groups) * sz_strings_threads_metal_k;
+    ulong first = ~0ul;
+    for (ulong position = ulong(group) * sz_strings_threads_metal_k + lane; position < arguments.count;
+         position += stride) {
         ulong const index = arguments.order ? order[position] : position;
         ulong const unescaped = sz_strings_unescape_one_metal_(arguments.mode, sz_strings_start_metal_(strings, index),
                                                                sz_strings_length_metal_(strings, index), nullptr);
-        if (unescaped == ~0ul) atomic_fetch_min_explicit(&first_malformed, lane, memory_order_relaxed);
+        if (unescaped == ~0ul) first = min(first, position);
         lengths[position] = unescaped == ~0ul ? 0 : unescaped;
     }
+    firsts[lane] = first;
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    device ulong *const reports = lengths + arguments.count + 1 + arguments.tiles;
-    uint const found = atomic_load_explicit(&first_malformed, memory_order_relaxed);
-    if (lane == 0 && found != sz_strings_threads_metal_k)
-        reports[group] = ulong(group) * sz_strings_threads_metal_k + found;
+    for (uint half_width = 128; half_width; half_width >>= 1) {
+        if (lane < half_width) firsts[lane] = min(firsts[lane], firsts[lane + half_width]);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    if (lane == 0) lengths[sz_strings_fit_word_metal_(arguments) + 2 + group] = firsts[0];
+}
+
+kernel void sz_strings_normalize_lengths_metal_kernel_(
+    device uchar const *data [[buffer(0)]], device uchar const *offsets [[buffer(1)]],
+    device ulong const *order [[buffer(2)]], device ulong *lengths [[buffer(3)]],
+    constant sz_strings_arguments_metal_t &arguments [[buffer(7)]], uint group [[threadgroup_position_in_grid]],
+    uint groups [[threadgroups_per_grid]], uint lane [[thread_index_in_threadgroup]]) {
+    sz_strings_tape_metal_t const strings = {data, offsets, arguments.layout};
+    ulong const stride = ulong(groups) * sz_strings_threads_metal_k;
+    for (ulong position = ulong(group) * sz_strings_threads_metal_k + lane; position < arguments.count;
+         position += stride) {
+        ulong const index = arguments.order ? order[position] : position;
+        ulong const length = sz_strings_length_metal_(strings, index);
+        lengths[position] = sz_utf8_norm_span_metal_(sz_strings_start_metal_(strings, index), length, 0, length,
+                                                     uint(arguments.mode), nullptr);
+    }
+}
+
+/** Decides the longest prefix of whole strings that fits the payload, before the first malformed
+ *  one, keeps both counts in the scratch, and writes the first offset, and for unescape the
+ *  malformed word too. */
+kernel void sz_strings_fit_metal_kernel_(device ulong *scanned [[buffer(3)]],
+                                         device uchar *target_offsets [[buffer(5)]],
+                                         device ulong *malformed_index [[buffer(6)]],
+                                         constant sz_strings_arguments_metal_t &arguments [[buffer(7)]],
+                                         uint lane [[thread_index_in_threadgroup]]) {
+    threadgroup ulong firsts[256];
+    device ulong const *const reports = scanned + sz_strings_fit_word_metal_(arguments) + 2;
+    ulong first = arguments.count;
+    for (ulong report = lane; report < arguments.reports; report += sz_strings_threads_metal_k)
+        first = min(first, reports[report]);
+    firsts[lane] = first;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint half_width = 128; half_width; half_width >>= 1) {
+        if (lane < half_width) firsts[lane] = min(firsts[lane], firsts[lane + half_width]);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    if (lane != 0) return;
+    ulong const valid = firsts[0];
+    // The offsets never fall, so the strings that fit are the longest prefix whose end fits.
+    ulong low = 0, high = valid;
+    while (low != high) {
+        ulong const middle = high - (high - low) / 2;
+        if (scanned[middle] <= arguments.capacity) low = middle;
+        else high = middle - 1;
+    }
+    scanned[sz_strings_fit_word_metal_(arguments)] = low, scanned[sz_strings_fit_word_metal_(arguments) + 1] = valid;
+    sz_strings_offset_set_metal_(target_offsets, arguments.target_layout, 0, 0);
+    if (arguments.malformed) *malformed_index = valid;
 }
 
 kernel void sz_strings_escape_metal_kernel_(
     device uchar const *data [[buffer(0)]], device uchar const *offsets [[buffer(1)]],
     device ulong const *order [[buffer(2)]], device ulong const *scanned [[buffer(3)]],
     device uchar *target [[buffer(4)]], device uchar *target_offsets [[buffer(5)]],
-    constant sz_strings_arguments_metal_t &arguments [[buffer(6)]], uint group [[threadgroup_position_in_grid]],
-    uint lane [[thread_index_in_threadgroup]]) {
+    constant sz_strings_arguments_metal_t &arguments [[buffer(7)]], uint group [[threadgroup_position_in_grid]],
+    uint groups [[threadgroups_per_grid]], uint lane [[thread_index_in_threadgroup]]) {
     sz_strings_tape_metal_t const strings = {data, offsets, arguments.layout};
-    ulong const position = ulong(group) * sz_strings_threads_metal_k + lane;
-    if (position >= arguments.count) return;
-    ulong const index = arguments.order ? order[position] : position;
-    sz_strings_escape_one_metal_(arguments.mode, sz_strings_start_metal_(strings, index),
-                                 sz_strings_length_metal_(strings, index), target + scanned[position]);
-    sz_strings_offset_set_metal_(target_offsets, arguments.target_layout, position + 1, scanned[position + 1]);
+    ulong const fit = scanned[sz_strings_fit_word_metal_(arguments)];
+    ulong const malformed = scanned[sz_strings_fit_word_metal_(arguments) + 1];
+    ulong const stride = ulong(groups) * sz_strings_threads_metal_k;
+    for (ulong position = ulong(group) * sz_strings_threads_metal_k + lane; position < arguments.count;
+         position += stride) {
+        if (position < fit) {
+            ulong const index = arguments.order ? order[position] : position;
+            sz_strings_escape_one_metal_(arguments.mode, sz_strings_start_metal_(strings, index),
+                                         sz_strings_length_metal_(strings, index), target + scanned[position]);
+        }
+        sz_strings_offset_set_metal_(target_offsets, arguments.target_layout, position + 1,
+                                     scanned[min(position + 1, malformed)]);
+    }
 }
 
 kernel void sz_strings_unescape_metal_kernel_(
     device uchar const *data [[buffer(0)]], device uchar const *offsets [[buffer(1)]],
     device ulong const *order [[buffer(2)]], device ulong const *scanned [[buffer(3)]],
     device uchar *target [[buffer(4)]], device uchar *target_offsets [[buffer(5)]],
-    constant sz_strings_arguments_metal_t &arguments [[buffer(6)]], uint group [[threadgroup_position_in_grid]],
-    uint lane [[thread_index_in_threadgroup]]) {
+    constant sz_strings_arguments_metal_t &arguments [[buffer(7)]], uint group [[threadgroup_position_in_grid]],
+    uint groups [[threadgroups_per_grid]], uint lane [[thread_index_in_threadgroup]]) {
     sz_strings_tape_metal_t const strings = {data, offsets, arguments.layout};
-    ulong const position = ulong(group) * sz_strings_threads_metal_k + lane;
-    if (position >= arguments.count) return;
-    ulong const index = arguments.order ? order[position] : position;
-    sz_strings_unescape_one_metal_(arguments.mode, sz_strings_start_metal_(strings, index),
-                                   sz_strings_length_metal_(strings, index), target + scanned[position]);
-    sz_strings_offset_set_metal_(target_offsets, arguments.target_layout, position + 1, scanned[position + 1]);
-}
-
-kernel void sz_strings_normalize_lengths_metal_kernel_(device uchar const *data [[buffer(0)]],
-                                                       device uchar const *offsets [[buffer(1)]],
-                                                       device ulong const *order [[buffer(2)]],
-                                                       device ulong *lengths [[buffer(3)]],
-                                                       constant sz_strings_arguments_metal_t &arguments [[buffer(6)]],
-                                                       uint group [[threadgroup_position_in_grid]],
-                                                       uint lane [[thread_index_in_threadgroup]]) {
-    sz_strings_tape_metal_t const strings = {data, offsets, arguments.layout};
-    ulong const position = ulong(group) * sz_strings_threads_metal_k + lane;
-    if (position >= arguments.count) return;
-    ulong const index = arguments.order ? order[position] : position;
-    ulong const length = sz_strings_length_metal_(strings, index);
-    lengths[position] = sz_utf8_norm_span_metal_(sz_strings_start_metal_(strings, index), length, 0, length,
-                                                 uint(arguments.mode), nullptr);
+    ulong const fit = scanned[sz_strings_fit_word_metal_(arguments)];
+    ulong const malformed = scanned[sz_strings_fit_word_metal_(arguments) + 1];
+    ulong const stride = ulong(groups) * sz_strings_threads_metal_k;
+    for (ulong position = ulong(group) * sz_strings_threads_metal_k + lane; position < arguments.count;
+         position += stride) {
+        if (position < fit) {
+            ulong const index = arguments.order ? order[position] : position;
+            sz_strings_unescape_one_metal_(arguments.mode, sz_strings_start_metal_(strings, index),
+                                           sz_strings_length_metal_(strings, index), target + scanned[position]);
+        }
+        sz_strings_offset_set_metal_(target_offsets, arguments.target_layout, position + 1,
+                                     scanned[min(position + 1, malformed)]);
+    }
 }
 
 kernel void sz_strings_normalize_metal_kernel_(
     device uchar const *data [[buffer(0)]], device uchar const *offsets [[buffer(1)]],
     device ulong const *order [[buffer(2)]], device ulong const *scanned [[buffer(3)]],
     device uchar *target [[buffer(4)]], device uchar *target_offsets [[buffer(5)]],
-    constant sz_strings_arguments_metal_t &arguments [[buffer(6)]], uint group [[threadgroup_position_in_grid]],
-    uint lane [[thread_index_in_threadgroup]]) {
+    constant sz_strings_arguments_metal_t &arguments [[buffer(7)]], uint group [[threadgroup_position_in_grid]],
+    uint groups [[threadgroups_per_grid]], uint lane [[thread_index_in_threadgroup]]) {
     sz_strings_tape_metal_t const strings = {data, offsets, arguments.layout};
-    ulong const position = ulong(group) * sz_strings_threads_metal_k + lane;
-    if (position >= arguments.count) return;
-    ulong const index = arguments.order ? order[position] : position;
-    ulong const length = sz_strings_length_metal_(strings, index);
-    sz_utf8_norm_span_metal_(sz_strings_start_metal_(strings, index), length, 0, length, uint(arguments.mode),
-                             target + scanned[position]);
-    sz_strings_offset_set_metal_(target_offsets, arguments.target_layout, position + 1, scanned[position + 1]);
+    ulong const fit = scanned[sz_strings_fit_word_metal_(arguments)];
+    ulong const malformed = scanned[sz_strings_fit_word_metal_(arguments) + 1];
+    ulong const stride = ulong(groups) * sz_strings_threads_metal_k;
+    for (ulong position = ulong(group) * sz_strings_threads_metal_k + lane; position < arguments.count;
+         position += stride) {
+        if (position < fit) {
+            ulong const index = arguments.order ? order[position] : position;
+            ulong const length = sz_strings_length_metal_(strings, index);
+            sz_utf8_norm_span_metal_(sz_strings_start_metal_(strings, index), length, 0, length, uint(arguments.mode),
+                                     target + scanned[position]);
+        }
+        sz_strings_offset_set_metal_(target_offsets, arguments.target_layout, position + 1,
+                                     scanned[min(position + 1, malformed)]);
+    }
 }
 
-/** Copies every string through the table, a simdgroup to a string, where @p scanned places it. */
+/** Copies every string that fits through the table where @p scanned places it: a simdgroup to a
+ *  string through the order, or the bytes of a tape read in its own order across the grid. */
 kernel void sz_strings_gather_metal_kernel_(
     device uchar const *data [[buffer(0)]], device uchar const *offsets [[buffer(1)]],
     device ulong const *order [[buffer(2)]], device ulong const *scanned [[buffer(3)]],
     device uchar *target [[buffer(4)]], device uchar *target_offsets [[buffer(5)]],
-    constant sz_strings_arguments_metal_t &arguments [[buffer(6)]], uint group [[threadgroup_position_in_grid]],
-    uint lane [[thread_index_in_threadgroup]]) {
+    constant sz_strings_arguments_metal_t &arguments [[buffer(7)]], uint group [[threadgroup_position_in_grid]],
+    uint groups [[threadgroups_per_grid]], uint lane [[thread_index_in_threadgroup]]) {
     threadgroup uchar table[256];
     table[lane] = arguments.lut[lane];
     threadgroup_barrier(mem_flags::mem_threadgroup);
     sz_strings_tape_metal_t const strings = {data, offsets, arguments.layout};
-    ulong const position = ulong(group) * sz_strings_simdgroups_metal_k + lane / 32;
+    ulong const fit = scanned[sz_strings_fit_word_metal_(arguments)];
+    ulong const malformed = scanned[sz_strings_fit_word_metal_(arguments) + 1];
+    ulong const thread_index = ulong(group) * sz_strings_threads_metal_k + lane;
+    if (!arguments.order) {
+        device uchar const *const source = sz_strings_start_metal_(strings, 0);
+        ulong const stride = ulong(groups) * sz_strings_threads_metal_k, bytes = scanned[fit];
+        for (ulong offset = thread_index; offset < bytes; offset += stride) target[offset] = table[source[offset]];
+        for (ulong position = thread_index; position < arguments.count; position += stride)
+            sz_strings_offset_set_metal_(target_offsets, arguments.target_layout, position + 1,
+                                         scanned[min(position + 1, malformed)]);
+        return;
+    }
+    ulong const stride = ulong(groups) * sz_strings_simdgroups_metal_k;
     uint const simd_lane = lane % 32;
-    if (position >= arguments.count) return;
-    ulong const index = arguments.order ? order[position] : position;
-    device uchar const *const source = sz_strings_start_metal_(strings, index);
-    ulong const length = sz_strings_length_metal_(strings, index);
-    device uchar *const written = target + scanned[position];
-    for (ulong offset = simd_lane; offset < length; offset += 32) written[offset] = table[source[offset]];
-    if (simd_lane == 0)
-        sz_strings_offset_set_metal_(target_offsets, arguments.target_layout, position + 1, scanned[position + 1]);
+    for (ulong position = thread_index / 32; position < arguments.count; position += stride) {
+        if (position < fit) {
+            ulong const index = order[position];
+            device uchar const *const source = sz_strings_start_metal_(strings, index);
+            ulong const length = sz_strings_length_metal_(strings, index);
+            device uchar *const written = target + scanned[position];
+            for (ulong offset = simd_lane; offset < length; offset += 32) written[offset] = table[source[offset]];
+        }
+        if (simd_lane == 0)
+            sz_strings_offset_set_metal_(target_offsets, arguments.target_layout, position + 1,
+                                         scanned[min(position + 1, malformed)]);
+    }
 }
 
-/** Maps one run of bytes through the table, where @p target may be @p source itself. */
-kernel void sz_strings_lookup_metal_kernel_(device uchar const *source [[buffer(0)]],
-                                            device uchar *target [[buffer(4)]],
-                                            constant sz_strings_arguments_metal_t &arguments [[buffer(6)]],
+/** Maps the bytes of the first @c count strings of a tape through the table in place, spread across
+ *  the grid, its offsets untouched, and none at all if they run past its payload. */
+kernel void sz_strings_lookup_metal_kernel_(device uchar *data [[buffer(0)]], device uchar const *offsets [[buffer(1)]],
+                                            constant sz_strings_arguments_metal_t &arguments [[buffer(7)]],
                                             uint group [[threadgroup_position_in_grid]],
                                             uint groups [[threadgroups_per_grid]],
                                             uint lane [[thread_index_in_threadgroup]]) {
     threadgroup uchar table[256];
     table[lane] = arguments.lut[lane];
     threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (!arguments.count) return;
+    sz_strings_tape_metal_t const strings = {data, offsets, arguments.layout};
+    ulong const first = sz_strings_offset_metal_(strings, 0), end = sz_strings_offset_metal_(strings, arguments.count);
+    if (end > arguments.capacity || end <= first) return;
     ulong const stride = ulong(groups) * sz_strings_threads_metal_k;
-    for (ulong offset = ulong(group) * sz_strings_threads_metal_k + lane; offset < arguments.length; offset += stride)
-        target[offset] = table[source[offset]];
+    for (ulong offset = first + ulong(group) * sz_strings_threads_metal_k + lane; offset < end; offset += stride)
+        data[offset] = table[data[offset]];
 }
 
-/** Writes the offsets of the strings read, moved down so the first one is zero. */
-kernel void sz_strings_rebase_metal_kernel_(device uchar const *data [[buffer(0)]],
-                                            device uchar const *offsets [[buffer(1)]],
-                                            device uchar *target_offsets [[buffer(5)]],
-                                            constant sz_strings_arguments_metal_t &arguments [[buffer(6)]],
-                                            uint group [[threadgroup_position_in_grid]],
-                                            uint lane [[thread_index_in_threadgroup]]) {
+/** Writes every string into its NUL-padded row, a simdgroup to a row across the grid. */
+kernel void sz_strings_to_rows_metal_kernel_(device uchar const *data [[buffer(0)]],
+                                             device uchar const *offsets [[buffer(1)]],
+                                             device ulong const *order [[buffer(2)]], device uchar *rows [[buffer(4)]],
+                                             constant sz_strings_arguments_metal_t &arguments [[buffer(7)]],
+                                             uint group [[threadgroup_position_in_grid]],
+                                             uint lane [[thread_index_in_threadgroup]]) {
     sz_strings_tape_metal_t const strings = {data, offsets, arguments.layout};
-    ulong const position = ulong(group) * sz_strings_threads_metal_k + lane;
-    if (position <= arguments.count)
-        sz_strings_offset_set_metal_(
-            target_offsets, arguments.target_layout, position,
-            sz_strings_offset_metal_(strings, position) - sz_strings_offset_metal_(strings, 0));
-}
-
-/** Writes every string into its NUL-padded row, a simdgroup to a row, and the longest length of
- *  every threadgroup into @p longest_per_group. */
-kernel void sz_strings_to_rows_metal_kernel_(
-    device uchar const *data [[buffer(0)]], device uchar const *offsets [[buffer(1)]],
-    device ulong const *order [[buffer(2)]], device ulong *longest_per_group [[buffer(3)]],
-    device uchar *rows [[buffer(4)]], constant sz_strings_arguments_metal_t &arguments [[buffer(6)]],
-    uint group [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]]) {
-    threadgroup ulong lengths[sz_strings_simdgroups_metal_k];
-    sz_strings_tape_metal_t const strings = {data, offsets, arguments.layout};
-    ulong const position = ulong(group) * sz_strings_simdgroups_metal_k + lane / 32;
     uint const simd_lane = lane % 32;
-    ulong length = 0;
-    if (position < arguments.count) {
+    for (ulong position = ulong(group) * sz_strings_simdgroups_metal_k + lane / 32; position < arguments.count;
+         position += arguments.tiles * sz_strings_simdgroups_metal_k) {
         ulong const index = arguments.order ? order[position] : position;
         device uchar const *const source = sz_strings_start_metal_(strings, index);
-        length = sz_strings_length_metal_(strings, index);
-        ulong const kept = min(length, arguments.width);
+        ulong const own = sz_strings_length_metal_(strings, index), kept = min(own, arguments.width);
         device uchar *const row = rows + position * arguments.stride;
         for (ulong offset = simd_lane; offset < arguments.width; offset += 32)
             row[offset] = offset < kept ? source[offset] : 0;
     }
-    if (simd_lane == 0) lengths[lane / 32] = length;
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    if (lane != 0) return;
-    ulong longest = 0;
-    for (uint simdgroup = 0; simdgroup != sz_strings_simdgroups_metal_k; ++simdgroup)
-        longest = max(longest, lengths[simdgroup]);
-    longest_per_group[group] = longest;
 }
 
-/** Reduces the longest length of every threadgroup of the rows dispatch into @p longest. */
-kernel void sz_strings_longest_metal_kernel_(device ulong const *longest_per_group [[buffer(3)]],
+/** Reduces the longest of the @c count strings into @p longest in one threadgroup, reading each
+ *  length from the tape, since Apple7 GPUs have no 64-bit atomic maximum for the rows grid. */
+kernel void sz_strings_longest_metal_kernel_(device uchar const *data [[buffer(0)]],
+                                             device uchar const *offsets [[buffer(1)]],
+                                             device ulong const *order [[buffer(2)]],
                                              device ulong *longest [[buffer(5)]],
-                                             constant sz_strings_arguments_metal_t &arguments [[buffer(6)]],
+                                             constant sz_strings_arguments_metal_t &arguments [[buffer(7)]],
                                              uint lane [[thread_index_in_threadgroup]]) {
     threadgroup ulong shared[256];
+    sz_strings_tape_metal_t const strings = {data, offsets, arguments.layout};
     ulong mine = 0;
-    for (ulong tile = lane; tile < arguments.tiles; tile += sz_strings_threads_metal_k)
-        mine = max(mine, longest_per_group[tile]);
+    for (ulong position = lane; position < arguments.count; position += sz_strings_threads_metal_k)
+        mine = max(mine, sz_strings_length_metal_(strings, arguments.order ? order[position] : position));
     shared[lane] = mine;
     threadgroup_barrier(mem_flags::mem_threadgroup);
     for (uint half_width = 128; half_width; half_width >>= 1) {

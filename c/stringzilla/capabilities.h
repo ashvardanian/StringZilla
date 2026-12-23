@@ -845,7 +845,7 @@ typedef sz_status_t (*sz_kernel_order_t)(sz_cptr_t, sz_size_t, sz_cptr_t, sz_siz
 
 /** Signature of the @c sz_strings_to_tape_best kernels. */
 typedef sz_status_t (*sz_kernel_strings_to_tape_t)(sz_strings_view_t const *, sz_size_t const *, sz_size_t,
-                                                   sz_allocator_t *, sz_strings_span_t *, sz_stream_t);
+                                                   sz_strings_span_t const *, void *, sz_size_t, sz_stream_t);
 
 /** Signature of the @c sz_strings_to_rows_best kernels. */
 typedef sz_status_t (*sz_kernel_strings_to_rows_t)(sz_strings_view_t const *, sz_size_t const *, sz_size_t,
@@ -853,21 +853,22 @@ typedef sz_status_t (*sz_kernel_strings_to_rows_t)(sz_strings_view_t const *, sz
 
 /** Signature of the @c sz_strings_lookup_best kernels. */
 typedef sz_status_t (*sz_kernel_strings_lookup_t)(sz_strings_view_t const *, sz_size_t const *, sz_size_t, sz_cptr_t,
-                                                  sz_allocator_t *, sz_strings_span_t *, sz_stream_t);
+                                                  sz_strings_span_t const *, void *, sz_size_t, sz_stream_t);
 
 /** Signature of the @c sz_strings_normalize_best kernels. */
 typedef sz_status_t (*sz_kernel_strings_normalize_t)(sz_strings_view_t const *, sz_size_t const *, sz_size_t,
-                                                     sz_normal_form_t, sz_allocator_t *, sz_strings_span_t *,
+                                                     sz_normal_form_t, sz_strings_span_t const *, void *, sz_size_t,
                                                      sz_stream_t);
 
 /** Signature of the @c sz_strings_escape_best kernels. */
 typedef sz_status_t (*sz_kernel_strings_escape_t)(sz_strings_view_t const *, sz_size_t const *, sz_size_t,
-                                                  sz_escape_kind_t, sz_allocator_t *, sz_strings_span_t *, sz_stream_t);
+                                                  sz_escape_kind_t, sz_strings_span_t const *, void *, sz_size_t,
+                                                  sz_stream_t);
 
 /** Signature of the @c sz_strings_unescape_best kernels. */
 typedef sz_status_t (*sz_kernel_strings_unescape_t)(sz_strings_view_t const *, sz_size_t const *, sz_size_t,
-                                                    sz_escape_kind_t, sz_allocator_t *, sz_strings_span_t *,
-                                                    sz_size_t *, sz_stream_t);
+                                                    sz_escape_kind_t, sz_strings_span_t const *, sz_size_t *, void *,
+                                                    sz_size_t, sz_stream_t);
 
 /** Signature of the @c sz_strings_split_best kernels. */
 typedef sz_status_t (*sz_kernel_strings_split_t)(sz_cptr_t, sz_size_t, sz_byteset_t const *, sz_split_kind_t,

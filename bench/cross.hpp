@@ -893,43 +893,80 @@ struct normal_form_named_t {
 inline constexpr normal_form_named_t strings_normal_forms[] = {
     {"nfc", sz_normal_form_nfc_k}, {"nfkc", sz_normal_form_nfkc_k}, {"nfkc_casefold", sz_normal_form_nfkc_casefold_k}};
 
-/** One strings kernel call over every string of a view into a tape, other arguments bound. */
-using strings_call_t = std::function<sz_status_t(sz_strings_view_t const *, sz_allocator_t *, sz_strings_span_t *)>;
+/** One strings kernel over every string of a view into a caller tape, other arguments bound, and
+ *  the query of the payload it needs, which every CPU tier answers alike. */
+struct strings_call_t {
+    std::function<sz_status_t(sz_size_t, sz_size_t, sz_size_t *)> capacity;
+    std::function<sz_status_t(sz_strings_view_t const *, sz_strings_span_t const *)> write;
+};
+
+/** Whether the @p count strings a verb wrote into @p tape fit its payload, as its last offset
+ *  says. */
+inline bool strings_fit(sz_strings_span_t const &tape, std::size_t count) noexcept {
+    std::size_t const needed = tape.layout == sz_strings_u32_tape_k ? tape.data.u32_tape.offsets[count]
+                                                                    : tape.data.u64_tape.offsets[count];
+    return needed <= tape.payload_bytes;
+}
 
 /** Gathers the strings with @p kernel. */
 inline strings_call_t strings_to_tape_call(sz_kernel_strings_to_tape_t kernel) {
-    return [kernel](sz_strings_view_t const *strings, sz_allocator_t *allocator, sz_strings_span_t *tape) {
-        return kernel(strings, nullptr, strings->count, allocator, tape, nullptr);
-    };
+    return {[](sz_size_t count, sz_size_t bytes, sz_size_t *capacity) {
+                sz_workspace_t workspace;
+                return sz_strings_to_tape_workspace_best(count, bytes, capacity, &workspace, cpu_capabilities_enabled(),
+                                                         nullptr);
+            },
+            [kernel](sz_strings_view_t const *strings, sz_strings_span_t const *tape) {
+                return kernel(strings, nullptr, strings->count, tape, nullptr, 0, nullptr);
+            }};
 }
 
 /** Escapes the strings for @p kind with @p kernel. */
 inline strings_call_t strings_escape_call(sz_kernel_strings_escape_t kernel, sz_escape_kind_t kind) {
-    return [kernel, kind](sz_strings_view_t const *strings, sz_allocator_t *allocator, sz_strings_span_t *tape) {
-        return kernel(strings, nullptr, strings->count, kind, allocator, tape, nullptr);
-    };
+    return {[kind](sz_size_t count, sz_size_t bytes, sz_size_t *capacity) {
+                sz_workspace_t workspace;
+                return sz_strings_escape_workspace_best(count, bytes, kind, capacity, &workspace,
+                                                        cpu_capabilities_enabled(), nullptr);
+            },
+            [kernel, kind](sz_strings_view_t const *strings, sz_strings_span_t const *tape) {
+                return kernel(strings, nullptr, strings->count, kind, tape, nullptr, 0, nullptr);
+            }};
 }
 
 /** Unescapes the strings from @p kind with @p kernel. */
 inline strings_call_t strings_unescape_call(sz_kernel_strings_unescape_t kernel, sz_escape_kind_t kind) {
-    return [kernel, kind](sz_strings_view_t const *strings, sz_allocator_t *allocator, sz_strings_span_t *tape) {
-        sz_size_t malformed_index = 0;
-        return kernel(strings, nullptr, strings->count, kind, allocator, tape, &malformed_index, nullptr);
-    };
+    return {[](sz_size_t count, sz_size_t bytes, sz_size_t *capacity) {
+                sz_workspace_t workspace;
+                return sz_strings_unescape_workspace_best(count, bytes, capacity, &workspace,
+                                                          cpu_capabilities_enabled(), nullptr);
+            },
+            [kernel, kind](sz_strings_view_t const *strings, sz_strings_span_t const *tape) {
+                sz_size_t malformed_index = 0;
+                return kernel(strings, nullptr, strings->count, kind, tape, &malformed_index, nullptr, 0, nullptr);
+            }};
 }
 
 /** Maps the strings through @p lut with @p kernel. */
 inline strings_call_t strings_lookup_call(sz_kernel_strings_lookup_t kernel, sz_cptr_t lut) {
-    return [kernel, lut](sz_strings_view_t const *strings, sz_allocator_t *allocator, sz_strings_span_t *tape) {
-        return kernel(strings, nullptr, strings->count, lut, allocator, tape, nullptr);
-    };
+    return {[](sz_size_t count, sz_size_t bytes, sz_size_t *capacity) {
+                sz_workspace_t workspace;
+                return sz_strings_lookup_workspace_best(count, bytes, capacity, &workspace, cpu_capabilities_enabled(),
+                                                        nullptr);
+            },
+            [kernel, lut](sz_strings_view_t const *strings, sz_strings_span_t const *tape) {
+                return kernel(strings, nullptr, strings->count, lut, tape, nullptr, 0, nullptr);
+            }};
 }
 
 /** Brings the strings into @p form with @p kernel. */
 inline strings_call_t strings_normalize_call(sz_kernel_strings_normalize_t kernel, sz_normal_form_t form) {
-    return [kernel, form](sz_strings_view_t const *strings, sz_allocator_t *allocator, sz_strings_span_t *tape) {
-        return kernel(strings, nullptr, strings->count, form, allocator, tape, nullptr);
-    };
+    return {[form](sz_size_t count, sz_size_t bytes, sz_size_t *capacity) {
+                sz_workspace_t workspace;
+                return sz_strings_normalize_workspace_best(count, bytes, form, capacity, &workspace,
+                                                           cpu_capabilities_enabled(), nullptr);
+            },
+            [kernel, form](sz_strings_view_t const *strings, sz_strings_span_t const *tape) {
+                return kernel(strings, nullptr, strings->count, form, tape, nullptr, 0, nullptr);
+            }};
 }
 
 /** A check value over the @p bytes at @p data, so a dropped, extra or changed byte shows. */
@@ -956,21 +993,25 @@ struct strings_input_t {
         if (sz_allocator_init_heap(&heap) != sz_success_k)
             throw std::runtime_error("The heap allocator could not be initialized.");
     }
-    ~strings_input_t() noexcept { sz_strings_span_free(&tape, &heap, nullptr); }
+    ~strings_input_t() noexcept { sz_strings_span_free(&tape, &heap, sz_cap_serial_k, nullptr); }
     strings_input_t(strings_input_t const &) = delete;
     strings_input_t &operator=(strings_input_t const &) = delete;
 
     void preprocess() {
         if (tape.count) return;
         std::vector<sz_string_view_t> lines(corpus.tokens.size());
+        std::size_t bytes = 0;
         for (std::size_t index = 0; index != lines.size(); ++index)
-            lines[index] = {corpus.tokens[index].data(), corpus.tokens[index].size()};
+            lines[index] = {corpus.tokens[index].data(), corpus.tokens[index].size()}, bytes += lines[index].length;
         sz_strings_view_t strings;
         sz_strings_from_string_views(lines.data(), lines.size(), &strings);
-        sz_status_t const status =
-            escaped_as ? sz_strings_escape_serial(&strings, nullptr, strings.count, *escaped_as, &heap, &tape, nullptr)
-                       : sz_strings_to_tape_serial(&strings, nullptr, strings.count, &heap, &tape, nullptr);
-        if (status != sz_success_k) throw std::runtime_error("The lines would not gather into a tape.");
+        strings_call_t const call = escaped_as ? strings_escape_call(cpu_best<sz_strings_escape_best>, *escaped_as)
+                                               : strings_to_tape_call(cpu_best<sz_strings_to_tape_best>);
+        sz_size_t capacity = 0;
+        if (call.capacity(strings.count, bytes, &capacity) != sz_success_k ||
+            sz_strings_span_allocate(&tape, strings.count, capacity, &heap, sz_cap_serial_k, nullptr) != sz_success_k ||
+            call.write(&strings, &tape) != sz_success_k || !strings_fit(tape, strings.count))
+            throw std::runtime_error("The lines would not gather into a tape.");
     }
 
     /** Offset @p index of the tape, whichever its width. */
@@ -988,8 +1029,8 @@ struct strings_input_t {
     }
 };
 
-/** Runs one strings call over the batch of lines from each token index into a tape it reuses, and
- *  sums the bytes the call wrote. */
+/** Runs one strings call over the batch of lines from each token index into a tape it sized once,
+ *  and sums the bytes the call wrote. */
 struct strings_from_sz_t {
     strings_call_t call;
     strings_input_t &input;
@@ -1003,16 +1044,29 @@ struct strings_from_sz_t {
         if (sz_allocator_init_heap(&heap) != sz_success_k)
             throw std::runtime_error("The heap allocator could not be initialized.");
     }
-    ~strings_from_sz_t() noexcept { sz_strings_span_free(&tape, &heap, nullptr); }
+    ~strings_from_sz_t() noexcept { sz_strings_span_free(&tape, &heap, sz_cap_serial_k, nullptr); }
     strings_from_sz_t(strings_from_sz_t const &) = delete;
     strings_from_sz_t &operator=(strings_from_sz_t const &) = delete;
 
-    void preprocess() { input.preprocess(); }
+    /** Sizes the tape once for the widest batch of lines, so every call fits it. */
+    void preprocess() {
+        input.preprocess();
+        if (tape.count) return;
+        std::size_t const lines = input.tape.count;
+        std::size_t widest = 0;
+        for (std::size_t first = 0; first < lines; ++first)
+            widest = max_of(widest, input.offset(min_of(first + batch, lines)) - input.offset(first));
+        sz_size_t capacity = 0;
+        if (call.capacity(batch, widest, &capacity) != sz_success_k ||
+            sz_strings_span_allocate(&tape, batch, capacity, &heap, sz_cap_serial_k, nullptr) != sz_success_k)
+            throw std::runtime_error("The output tape could not be allocated.");
+    }
 
     call_result_t operator()(std::size_t token_index) {
         std::size_t const count = min_of(batch, input.tape.count - token_index);
         sz_strings_view_t const strings = input.slice(token_index, count);
-        if (call(&strings, &heap, &tape) != sz_success_k) throw std::runtime_error("The strings kernel failed.");
+        if (call.write(&strings, &tape) != sz_success_k || !strings_fit(tape, count))
+            throw std::runtime_error("The strings kernel failed.");
         bool const narrow = tape.layout == sz_strings_u32_tape_k;
         sz_cptr_t const written = narrow ? tape.data.u32_tape.data : tape.data.u64_tape.data;
         std::size_t const written_bytes = narrow ? tape.data.u32_tape.offsets[count]
@@ -1142,7 +1196,7 @@ struct split_output_t {
         if (sz_allocator_init_heap(&heap) != sz_success_k)
             throw std::runtime_error("The heap allocator could not be initialized.");
     }
-    ~split_output_t() noexcept { sz_strings_span_free(&tape, &heap, nullptr); }
+    ~split_output_t() noexcept { sz_strings_span_free(&tape, &heap, sz_cap_serial_k, nullptr); }
     split_output_t(split_output_t const &) = delete;
     split_output_t &operator=(split_output_t const &) = delete;
 

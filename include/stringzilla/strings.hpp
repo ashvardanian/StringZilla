@@ -7,6 +7,7 @@
 #ifndef STRINGZILLA_STRINGS_HPP_
 #define STRINGZILLA_STRINGS_HPP_
 
+#include "stringzilla/memory.h"   // `sz_strings_span_free`
 #include "stringzilla/string.hpp" // `string_view_t`
 
 namespace ashvardanian {
@@ -165,7 +166,7 @@ struct strings {
   private:
     void release_() noexcept {
         [[maybe_unused]] status_t const status = with_allocator_(allocator, [&](sz_allocator_t &c_allocator) {
-            sz_strings_span_free(&raw, &c_allocator, nullptr);
+            sz_strings_span_free(&raw, &c_allocator, sz_cap_serial_k, nullptr);
             return sz_success_k;
         });
     }

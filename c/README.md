@@ -427,32 +427,38 @@ assert(intersection_count == 2); // "banana" and "cherry"
 
 Collections are read through `sz_strings_view_t` in one of three layouts: an Apache Arrow `String` tape with 32-bit offsets, a `LargeString` tape with 64-bit offsets, or an accessor that writes the views of up to 64 strings per call.
 Accessors describe arrays of views, NUL-terminated pointers, struct members, record pointers and NUL-padded rows without copying a byte, while tapes are what Arrow and the GPU kernels read directly.
-Every conversion takes a view, an optional array of indices that reorders, samples or repeats it, and a count, and writes a writable `sz_strings_span_t` tape:
+Every conversion takes a view, an optional array of indices that reorders, samples or repeats it, and a count, and writes into a `sz_strings_span_t` tape whose blocks the caller owns:
 
 ```c
 sz_status_t sz_strings_to_tape_best(sz_strings_view_t const *strings, sz_size_t const *order, sz_size_t count,
-                                    sz_allocator_t *allocator, sz_strings_span_t *tape,
+                                    sz_strings_span_t const *tape, void *workspace, sz_size_t workspace_bytes,
                                     sz_capability_t capabilities, sz_stream_t stream);
 sz_status_t sz_strings_escape_best(sz_strings_view_t const *strings, sz_size_t const *order, sz_size_t count,
-                                   sz_escape_kind_t kind, sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                   sz_capability_t capabilities, sz_stream_t stream);
+                                   sz_escape_kind_t kind, sz_strings_span_t const *tape, void *workspace,
+                                   sz_size_t workspace_bytes, sz_capability_t capabilities, sz_stream_t stream);
 sz_status_t sz_strings_unescape_best(sz_strings_view_t const *strings, sz_size_t const *order, sz_size_t count,
-                                     sz_escape_kind_t kind, sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                     sz_size_t *malformed_index, sz_capability_t capabilities, sz_stream_t stream);
+                                     sz_escape_kind_t kind, sz_strings_span_t const *tape, sz_size_t *malformed_index,
+                                     void *workspace, sz_size_t workspace_bytes, sz_capability_t capabilities,
+                                     sz_stream_t stream);
 sz_status_t sz_strings_normalize_best(sz_strings_view_t const *strings, sz_size_t const *order, sz_size_t count,
-                                      sz_normal_form_t form, sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                      sz_capability_t capabilities, sz_stream_t stream);
+                                      sz_normal_form_t form, sz_strings_span_t const *tape, void *workspace,
+                                      sz_size_t workspace_bytes, sz_capability_t capabilities, sz_stream_t stream);
 sz_status_t sz_strings_lookup_best(sz_strings_view_t const *strings, sz_size_t const *order, sz_size_t count,
-                                   char const lut[256], sz_allocator_t *allocator, sz_strings_span_t *tape,
-                                   sz_capability_t capabilities, sz_stream_t stream);
+                                   char const lut[256], sz_strings_span_t const *tape, void *workspace,
+                                   sz_size_t workspace_bytes, sz_capability_t capabilities, sz_stream_t stream);
 sz_status_t sz_strings_to_rows_best(sz_strings_view_t const *strings, sz_size_t const *order, sz_size_t count,
                                     sz_strings_rows_t const *rows, sz_size_t *longest,
                                     sz_capability_t capabilities, sz_stream_t stream);
 ```
 
-Every conversion is atomic: it succeeds with the whole result in the tape, or fails and leaves the tape, its blocks and their bytes exactly as they were, whether an allocation was refused or a string was malformed.
-A zeroed span receives fresh blocks from the allocator, blocks that already have the result's sizes are written in place, and any other span's old blocks go back only once the result is written.
-The allocator's `reallocate` is an optional fast path; without it, a block that must change size moves through `allocate`, `memcpy` and `free`.
+No conversion allocates: `tape->count` is how many strings its offsets block holds and `tape->payload_bytes` how many bytes its payload block holds, and the offsets width is the one the span names.
+Each verb has a sizing query, like `sz_strings_escape_workspace_best`, that reports from the count and total bytes alone the payload that always suffices and the workspace a GPU needs, which is none on the CPU.
+The bound is the input for gathering, lookups and unescaping, 6x for JSON and HTML escapes, 4x for terminals, 3x for URLs, 2x for hexadecimal, 2x plus 2 bytes per string for CSV, and `sz_utf8_norm_target_capacity` for normalization.
+A smaller payload is accepted, and is no error: every offset is still written as the bytes the strings before it need, so `offsets[count]` names the payload the whole output needs, and only the strings ending within the payload get their bytes.
+A caller that sized to the bound never needs to look; any other compares `offsets[count]` with `payload_bytes` after the call, or after joining the stream on a GPU, and retries with that many bytes.
+A 32-bit tape saturates its offsets at `UINT32_MAX`, so its payload must stay below that, and a 64-bit one takes the rest.
+An output whose shape fixes its size would be refused at entry, but the lengths string verbs produce are unpredictable, so a tight first guess and one exact retry often cost less than the worst case.
+Too few offsets, or an output sharing a block with the input, is refused before anything is written; only a lookup maps a tape where it lies.
 Escaping covers JSON, JSON in ASCII the way Python's `json.dumps` writes it, RFC 4180 CSV, hexadecimal, HTML, URL percent-encoding, and terminal-safe logs, and unescaping reports the first malformed string.
 Normalization brings every string into NFC, NFD, NFKC, NFKD or NFKC_Casefold, and NUL-padded rows serve NumPy `S` arrays and fixed-width record fields.
 A single buffer is a tape of one string, so lowercasing in place looks like this:
@@ -473,7 +479,7 @@ int main(void) {
     tape.data.u32_tape.data = buffer, tape.data.u32_tape.offsets = offsets;
     sz_strings_view_t strings;
     sz_strings_from_span(&tape, &strings);
-    sz_strings_lookup_best(&strings, NULL, 1, to_lower, NULL, &tape, capabilities, NULL);
+    sz_strings_lookup_best(&strings, NULL, 1, to_lower, &tape, NULL, 0, capabilities, NULL);
     assert(buffer[0] == 'a' && buffer[1] == 'b' && buffer[2] == 'c'); // "abc"
     return 0;
 }
@@ -604,7 +610,8 @@ Their `_best` dispatch points take a mask, with `_serial`, `_cuda`, `_rocm` and 
 - `sz_allocator_init_device_best` and `sz_allocator_init_pinned_best` fill the same record for device memory and for page-locked host pages, both the heap on the CPU and shared buffers on Metal.
   Pinned and unified blocks also allocate with a null stream, so a CPU verb can fill them, while device blocks need the stream of their device, and any block frees with a null stream.
 - `sz_memory_copy_best` queues one copy between any two of those blocks on a stream, a plain copy on the CPU.
-- `sz_strings_to_tape_best` gathers strings of any layout into a `sz_strings_span_t` tape of payload and offsets, two blocks from the allocator it is given, and `sz_strings_span_free` returns both.
+- `sz_strings_to_tape_best` gathers strings of any layout into the payload and offsets blocks of a caller's `sz_strings_span_t`, sized by `sz_strings_to_tape_workspace_best`.
+  `sz_strings_span_allocate` gives a span both blocks, a null allocator choosing the heap for CPU capabilities and device memory for GPU ones, and `sz_strings_span_free` returns them the same way.
 - `sz_stream_synchronize_best` waits for one stream, including any copies into host-readable memory.
 
 Every `sz_workspace_t` holds one `sz_workspace_shape_t` per side: `host`, pages the calling thread reads and writes without waiting for the stream, and `device`, memory where the stream computes.
@@ -614,8 +621,12 @@ Scratch is device memory, and results the host reads are pinned, or land there t
 sz_capabilities_enabled_cuda(0, &caps);
 sz_capabilities_enabled_cpu(&cpu_caps);
 sz_allocator_init_pinned_best(&pinned, caps);
-sz_strings_span_t tape = {0};
-sz_strings_to_tape_best(&host_candidates, NULL, host_candidates.count, &pinned, &tape, cpu_caps, NULL);
+sz_size_t capacity;
+sz_workspace_t gathering;
+sz_strings_to_tape_workspace_best(host_candidates.count, host_candidates_bytes, &capacity, &gathering, cpu_caps, NULL);
+sz_strings_span_t tape;
+sz_strings_span_allocate(&tape, host_candidates.count, capacity, &pinned, cpu_caps, NULL);
+sz_strings_to_tape_best(&host_candidates, NULL, tape.count, &tape, NULL, 0, cpu_caps, NULL);
 sz_stream_t stream;
 sz_stream_init_cuda(0, &stream);
 sz_strings_view_t candidates;
@@ -631,7 +642,7 @@ sz_levenshtein_distances(&engine, &candidates, NULL, NULL, STRINGZILLA_SIZE_MAX,
 sz_stream_synchronize_best(caps, stream);
 if (workspace) device.free(workspace, workspace_bytes, device.handle, stream);
 sz_levenshtein_engine_free(&engine, stream);
-sz_strings_span_free(&tape, &pinned, NULL);
+sz_strings_span_free(&tape, &pinned, cpu_caps, NULL);
 sz_stream_free_cuda(stream);
 ```
 

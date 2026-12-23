@@ -3,8 +3,8 @@
  *  @author Ash Vardanian
  *  @date November 26, 2026
  *  @brief The smoke test of the C++ SDK: an @c sz::string built and grown past its inline buffer,
- *      a find and an rfind, a seeded hash, an argsort, an intersect, one round through each batch
- *      engine, and what the SDK refuses to compile.
+ *      a find and an rfind, a seeded hash, an argsort, an intersect, an escape into a caller tape
+ *      and an owned one, one round through each batch engine, and what the SDK refuses to compile.
  *
  *  It links the archive a @c stringzilla::cpp consumer links, not the header-only engine, so every
  *  call dispatches through the compiled kernels. The suites in @c test/ check each kernel and each
@@ -90,11 +90,6 @@ static_assert(!a_splittable_haystack<std::string>,
 static_assert(!a_splittable_haystack<sz::string_t>,
               "A lazy split refuses a string temporary, which would die before the walk");
 
-/** Whether @p allocator_type_ names the @c value_type that @c std::allocator_traits, and so every
- *  std container, reads. */
-template <typename allocator_type_>
-concept an_allocator_with_value_type = requires { typename allocator_type_::value_type; };
-
 /** Whether the host indexes, iterates or assigns into @p vector_type_, or assigns from
  *  @p source_type_, which device storage refuses. */
 template <typename vector_type_>
@@ -107,8 +102,8 @@ concept a_host_assigned_vector = requires(
 template <typename vector_type_, typename source_type_>
 concept a_host_assigned_from = requires(vector_type_ &vector, source_type_ const &source) { vector.assign(source); };
 
-static_assert(an_allocator_with_value_type<sz::pinned_alloc<char>>, "Pinned host pages serve std containers");
-static_assert(!an_allocator_with_value_type<sz::device_alloc<char>>,
+static_assert(sz::an_allocator_with_value_type<sz::pinned_alloc<char>>, "Pinned host pages serve std containers");
+static_assert(!sz::an_allocator_with_value_type<sz::device_alloc<char>>,
               "Device memory names no value type, so no std container takes it");
 static_assert(a_host_indexed_vector<sz::vector<char, sz::pinned_alloc<char>>> &&
                   a_host_iterated_vector<sz::vector<char, sz::pinned_alloc<char>>> &&
@@ -400,6 +395,38 @@ static void test_regex_engine() noexcept {
     expect_true(refused_status == sz::status_t::invalid_syntax_k && malformed_index == 1);
 }
 
+/** JSON escapes into a caller tape at the sized, the exact and a short payload, then owned; the
+ *  last offset always names the bytes the whole output needs. */
+static void test_strings_escape() noexcept {
+    sz::string_view_t const texts[] {"a\"b", "cd"};
+    sz::strings_view_t const strings(texts);
+    std::size_t payload_capacity = 0;
+    auto const [needed, sized] = sz::escape_workspace(2, 5, sz_escape_json_k, payload_capacity);
+    if (!expect_true(sz::succeeded(sized) && needed.device.fastest_bytes == 0 && payload_capacity == 30)) return;
+    char payload[30] {};
+    sz_u32_t offsets[3] {};
+    sz_strings_span_t tape {};
+    tape.layout = sz_strings_u32_tape_k, tape.count = 2, tape.payload_bytes = payload_capacity;
+    tape.data.u32_tape.data = payload, tape.data.u32_tape.offsets = offsets;
+    expect_true(sz::succeeded(sz::escape(strings, sz_escape_json_k, tape, {})) && offsets[2] == 6 &&
+                sz::string_view_t(payload, 6) == "a\\\"bcd");
+    tape.payload_bytes = 6;
+    expect_true(sz::succeeded(sz::escape(strings, sz_escape_json_k, tape, {})) && offsets[2] == 6);
+    // Short, the offsets still name every string, so the last one asks for 6 bytes.
+    tape.payload_bytes = 3;
+    expect_true(sz::succeeded(sz::escape(strings, sz_escape_json_k, tape, {})) && offsets[1] == 4 && offsets[2] == 6);
+
+    auto const [escaped, escaped_status] = sz::escape(strings, sz_escape_json_k);
+    expect_true(sz::succeeded(escaped_status) && escaped.size() == 2 && escaped[0] == "a\\\"b" && escaped[1] == "cd");
+
+    // Columns of no payload bytes, one of no strings at all included, need no payload block.
+    sz::string_view_t const empty_texts[] {""};
+    auto const [empty, empty_status] = sz::escape(sz::strings_view_t(empty_texts), sz_escape_json_k);
+    expect_true(sz::succeeded(empty_status) && empty.size() == 1 && empty[0].empty());
+    auto const [none, none_status] = sz::escape(sz::strings_t {}.view(), sz_escape_hex_k);
+    expect_true(sz::succeeded(none_status) && none.empty());
+}
+
 int main() {
     std::printf("StringZilla %d.%d.%d through the C++ SDK\n", sz_version_major(), sz_version_minor(),
                 sz_version_patch());
@@ -408,6 +435,7 @@ int main() {
     run_test_case("sz::string_view_t::hash", test_string_hash);
     run_test_case("sz::argsort", test_argsort);
     run_test_case("sz::intersect", test_intersect);
+    run_test_case("sz::escape", test_strings_escape);
     run_test_case("sz::levenshtein_engine_t", test_levenshtein_engine);
     run_test_case("sz::ngrams_engine_t", test_ngrams_engine);
     run_test_case("sz::substrings_engine_t", test_substrings_engine);

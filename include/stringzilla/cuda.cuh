@@ -188,17 +188,6 @@ STRINGZILLA_INLINE sz_bool_t sz_free_enter_cuda_(void const *pointer, int *calle
     return sz_true_k;
 }
 
-/** Allocates @p bytes of device scratch in the order of @p stream, behind the work queued on it. */
-STRINGZILLA_INLINE void *sz_allocate_ordered_cuda_(sz_size_t bytes, sz_stream_t stream) {
-    void *block = STRINGZILLA_NULL;
-    return cudaMallocAsync(&block, bytes, sz_stream_queue_cuda_(stream)) == cudaSuccess ? block : STRINGZILLA_NULL;
-}
-
-/** Frees a block of @ref sz_allocate_ordered_cuda_ behind the work queued on @p stream. */
-STRINGZILLA_INLINE sz_bool_t sz_free_ordered_cuda_(void *block, sz_stream_t stream) {
-    return (sz_bool_t)(cudaFreeAsync(block, sz_stream_queue_cuda_(stream)) == cudaSuccess);
-}
-
 /** Frees unified and device blocks alike, once the device is done with everything queued before. */
 STRINGZILLA_INLINE void sz_free_device_cuda_(void *pointer, sz_size_t bytes, void *handle, sz_stream_t stream) {
     int caller = 0;
