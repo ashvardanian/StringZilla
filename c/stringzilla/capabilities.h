@@ -872,10 +872,10 @@ typedef sz_status_t (*sz_kernel_strings_unescape_t)(sz_strings_view_t const *, s
 
 /** Signature of the @c sz_strings_split_best kernels. */
 typedef sz_status_t (*sz_kernel_strings_split_t)(sz_cptr_t, sz_size_t, sz_byteset_t const *, sz_split_kind_t,
-                                                 sz_allocator_t *, sz_strings_span_t *, sz_stream_t);
+                                                 sz_strings_span_t const *, sz_size_t *, sz_stream_t);
 
 /** Signature of the @c sz_strings_split_lines_best kernels. */
-typedef sz_status_t (*sz_kernel_strings_split_lines_t)(sz_cptr_t, sz_size_t, sz_allocator_t *, sz_strings_span_t *,
+typedef sz_status_t (*sz_kernel_strings_split_lines_t)(sz_cptr_t, sz_size_t, sz_strings_span_t const *, sz_size_t *,
                                                        sz_stream_t);
 
 /** Signature of the @c sz_strings_join_best kernels. */

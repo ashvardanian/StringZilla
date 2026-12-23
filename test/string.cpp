@@ -368,8 +368,9 @@ void test_strings_columns_unit() {
         expect_true(std::equal(unescaped.begin(), unescaped.end(), views.begin(), views.end()));
     }
 
-    // Splits cut a text like `bytes.split` and `str.splitlines`, and joins frame the columns back
-    // into one string, alone or side by side as CSV, as long as all the columns are equally long.
+    // Splits cut a text like `bytes.split` and `str.splitlines`, into an owned column or a caller's
+    // tape, and joins frame the columns back into one string, alone or side by side as CSV, as long
+    // as all the columns are equally long.
     {
         auto const [each, each_status] = sz::split_into(",a,,b"_sv, ","_bs, sz_split_each_k);
         expect_true(each_status == sz::status_t::success_k && each.size() == 4 && each[0].empty() && each[3] == "b"_sv);
@@ -377,6 +378,17 @@ void test_strings_columns_unit() {
         expect_true(runs_status == sz::status_t::success_k && runs.size() == 2 && runs[1] == "b"_sv);
         auto const [lines, lines_status] = sz::split_lines("one\r\ntwo\xC2\x85three\n"_sv);
         expect_true(lines_status == sz::status_t::success_k && lines.size() == 3 && lines[2] == "three"_sv);
+        char caller_payload[16] {};
+        sz_u32_t caller_offsets[4] {};
+        sz_strings_span_t caller_tape {};
+        caller_tape.layout = sz_strings_u32_tape_k, caller_tape.count = 3, caller_tape.payload_bytes = 16;
+        caller_tape.data.u32_tape.data = caller_payload, caller_tape.data.u32_tape.offsets = caller_offsets;
+        std::size_t caller_count = 0;
+        expect_equal(sz::split_into("a,b,c"_sv, ","_bs, sz_split_each_k, caller_tape, caller_count),
+                     sz::status_t::success_k);
+        expect_true(caller_count == 3 && caller_offsets[3] == 3);
+        expect_equal(sz::split_lines("x\r\ny\n"_sv, caller_tape, caller_count), sz::status_t::success_k);
+        expect_true(caller_count == 2 && caller_offsets[2] == 2 && std::string_view(caller_payload, 2) == "xy");
 
         auto const [joined, join_status] = sz::join(each.view(), "|"_sv);
         expect_true(join_status == sz::status_t::success_k && joined == "|a||b"_sv);
@@ -406,19 +418,21 @@ void test_strings_columns_unit() {
         struct allocation_state_t {
             sz_allocator_t heap {};
             std::size_t live_bytes = 0;
+            std::size_t limit = STRINGZILLA_SIZE_MAX;
         } state;
         expect_equal(sz_allocator_init_heap(&state.heap), sz_success_k);
         sz_allocator_t counting {};
         counting.handle = &state;
         counting.allocate = [](sz_size_t bytes, void *handle, sz_stream_t stream) -> void * {
             auto &state = *static_cast<allocation_state_t *>(handle);
+            if (bytes > state.limit - state.live_bytes) return nullptr;
             void *block = state.heap.allocate(bytes, state.heap.handle, stream);
             if (block) state.live_bytes += bytes;
             return block;
         };
         counting.free = [](void *block, sz_size_t bytes, void *handle, sz_stream_t stream) {
             auto &state = *static_cast<allocation_state_t *>(handle);
-            expect_true(bytes <= state.live_bytes);
+            expect_true(block != nullptr && bytes <= state.live_bytes);
             state.live_bytes -= bytes;
             state.heap.free(block, bytes, state.heap.handle, stream);
         };
@@ -446,9 +460,24 @@ void test_strings_columns_unit() {
             expect_true(second.size() == 3 && second[2] == "gamma"_sv);
         }
         expect_equal(state.live_bytes, 0);
+        state.limit = 2 * sizeof(sz_u32_t);
+        auto const [refused, refused_status] = sz::split_into("a"_sv, ","_bs, sz_split_each_k, allocator);
+        expect_true(refused_status == sz::status_t::bad_alloc_k && refused.empty() && state.live_bytes == 0);
+
+        state.limit = 3 * sizeof(sz_u64_t);
+        sz_strings_span_t wide {};
+        wide.layout = sz_strings_u64_tape_k;
+        wide.count = 2;
+        wide.data.u64_tape.offsets = static_cast<sz_u64_t *>(counting.allocate(state.limit, &state, nullptr));
+        if (!expect_true(wide.data.u64_tape.offsets != nullptr)) return;
+        std::size_t count = 0;
+        expect_equal(sz::split_into(","_sv, ","_bs, sz_split_each_k, wide, count), sz::status_t::success_k);
+        expect_true(count == 2 && wide.data.u64_tape.offsets[2] == 0);
+        sz_strings_span_free(&wide, &counting, sz_cap_serial_k, nullptr);
+        expect_equal(state.live_bytes, 0);
     }
 
-    // A column of empty strings holds no payload block, so releasing it frees only its offsets.
+    // An escaped column of empty strings holds no payload, and releasing any column frees it all.
     {
         std::size_t live_bytes = 0;
         {
@@ -458,8 +487,9 @@ void test_strings_columns_unit() {
             expect_true(escape_status == sz::status_t::success_k && escaped.size() == 1 && escaped[0].empty());
             auto const [empty_lines, split_status] = sz::split_lines("\n"_sv, accounting_allocator_t {&live_bytes});
             expect_true(split_status == sz::status_t::success_k && empty_lines.size() == 1 && empty_lines[0].empty());
-            expect_true(!escaped.raw.data.u32_tape.data && !empty_lines.raw.data.u32_tape.data);
-            expect_equal(live_bytes, 4 * sizeof(sz_u32_t));
+            // A split fills a tape over its text's length, so it holds the newline's one byte.
+            expect_true(!escaped.raw.data.u32_tape.data && empty_lines.raw.payload_bytes == 1);
+            expect_equal(live_bytes, 4 * sizeof(sz_u32_t) + 1);
         }
         expect_equal(live_bytes, 0);
     }

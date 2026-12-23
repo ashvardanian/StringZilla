@@ -146,21 +146,25 @@ STRINGZILLA_INLINE void sz_strings_lines_classify_neon_(sz_u8_t const *source, s
     previous[0] = returns, previous[1] = nels, previous[2] = separators;
 }
 
-/** Appends the 64 bytes at @p source but its @p removed lanes at @p target, which has room for
- *  128, and sets the end offset, @p written plus the bytes kept before it, of each part a lane of
- *  @p ends ends. A removed lane ending no part directly follows one that does, so rewriting its
- *  slot is harmless. */
-STRINGZILLA_INLINE void sz_strings_split_emit_neon_(sz_u8_t const *source, sz_u64_t removed, sz_u64_t ends,
-                                                    sz_u8_t *target, sz_size_t written, sz_strings_span_t *output,
-                                                    sz_size_t *ended) {
+/** Appends the @p lanes bytes at @p source but its @p removed ones to the payload of @p tape at
+ *  @p needed, at most its end, compacting the 64 lanes straight into it while 128 bytes of room
+ *  remain and through a bounce otherwise, and sets the end offset of each part a lane of @p ends
+ *  ends, the first of them part @p ended + 1, while the tape holds it. */
+STRINGZILLA_INLINE void sz_strings_split_emit_neon_(sz_u8_t const *source, sz_size_t lanes, sz_u64_t removed,
+                                                    sz_u64_t ends, sz_size_t needed, sz_size_t ended,
+                                                    sz_strings_span_t const *tape) {
+    sz_u8_t bounce[128];
+    sz_u8_t *const data = (sz_u8_t *)sz_strings_payload_(tape);
+    sz_size_t const room = needed < tape->payload_bytes ? tape->payload_bytes - needed : 0;
+    sz_u8_t *const target = room < 128 ? bounce : data + needed;
     vst1q_u8_x4(target, vld1q_u8_x4(source));
     sz_size_t skipped = 0;
     for (sz_u64_t rest = removed; rest; rest &= rest - 1, ++skipped) {
         sz_size_t const lane = (sz_size_t)sz_u64_ctz_neon_(rest);
         sz_u64_t const later = rest & (rest - 1);
         sz_size_t const next = later ? (sz_size_t)sz_u64_ctz_neon_(later) : 64;
-        *ended += ends >> lane & 1;
-        sz_strings_offset_set_(output, *ended, written + lane - skipped);
+        sz_size_t const end = needed + lane - skipped;
+        if ((ends >> lane & 1) && ended < tape->count) sz_strings_offset_set_(tape, ++ended, end);
         // The bytes up to the next removed lane slide down, a longer run taking the block's rest.
         vst1q_u8(target + lane - skipped, vld1q_u8(source + lane + 1));
         if (next - lane <= 17) continue;
@@ -168,6 +172,8 @@ STRINGZILLA_INLINE void sz_strings_split_emit_neon_(sz_u8_t const *source, sz_u6
         vst1q_u8(target + lane - skipped + 32, vld1q_u8(source + lane + 33));
         vst1q_u8(target + lane - skipped + 48, vld1q_u8(source + lane + 49));
     }
+    sz_size_t const stored = sz_min_of_two(lanes - skipped, room);
+    if (room < 128 && stored) memcpy(data + needed, bounce, stored);
 }
 
 /** Copies the @p length bytes of @p source to <tt>target + written</tt>: up to 16 in one load and store
@@ -543,9 +549,11 @@ STRINGZILLA_API sz_status_t sz_strings_normalize_neon(sz_strings_view_t const *s
 }
 
 STRINGZILLA_API sz_status_t sz_strings_split_neon(sz_cptr_t text, sz_size_t length, sz_byteset_t const *delimiters,
-                                                  sz_split_kind_t kind, sz_allocator_t *allocator,
-                                                  sz_strings_span_t *tape, sz_stream_t stream) {
+                                                  sz_split_kind_t kind, sz_strings_span_t const *tape, sz_size_t *count,
+                                                  sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    sz_status_t const status = sz_strings_split_check_(text, length, tape, count);
+    if (status != sz_success_k) return status;
     sz_u8_t const *const bytes = (sz_u8_t const *)text;
     uint8x16x2_t const set_u8x16x2 = vld1q_u8_x2(delimiters->_u8s);
     sz_u64_t const runs = kind == sz_split_runs_k ? ~(sz_u64_t)0 : 0;
@@ -554,83 +562,49 @@ STRINGZILLA_API sz_status_t sz_strings_split_neon(sz_cptr_t text, sz_size_t leng
     sz_u8_t tail[192] = {0};
     if (length != copied_from) memcpy(tail, bytes + copied_from, length - copied_from);
 
-    sz_size_t removed_count = 0, ends_count = 0;
+    sz_size_t needed = 0, ended = 0;
     sz_u64_t previous_removed = 1;
+    sz_strings_offset_set_(tape, 0, 0);
     for (sz_size_t block = 0; block < length; block += 64) {
         sz_u8_t const *const source = block < copied_from ? bytes + block : tail + (block - copied_from);
         sz_size_t const lanes = sz_min_of_two(length - block, (sz_size_t)64);
         sz_u64_t const removed = sz_strings_split_removed_neon_(source, set_u8x16x2) & sz_u64_mask_until_serial_(lanes);
-        removed_count += (sz_size_t)sz_u64_popcount_neon_(removed);
-        ends_count += (sz_size_t)sz_u64_popcount_neon_(removed & ~((removed << 1 | previous_removed) & runs));
+        sz_u64_t const ends = removed & ~((removed << 1 | previous_removed) & runs);
+        // A tape holding no more parts and no more room takes nothing, so a measure only counts.
+        if (ended < tape->count || needed < tape->payload_bytes)
+            sz_strings_split_emit_neon_(source, lanes, removed, ends, needed, ended, tape);
+        ended += (sz_size_t)sz_u64_popcount_neon_(ends), needed += lanes - (sz_size_t)sz_u64_popcount_neon_(removed);
         previous_removed = removed >> (lanes - 1) & 1;
     }
-    sz_size_t const payload = length - removed_count;
-    sz_size_t const parts = runs ? ends_count + (previous_removed ^ 1) : removed_count + 1;
-
-    sz_strings_span_t output;
-    sz_status_t const status = sz_strings_split_acquire_(text, length, tape, parts, payload, allocator, &output);
-    if (status != sz_success_k) return status;
-    sz_u8_t *const data = (sz_u8_t *)sz_strings_payload_(&output);
-    sz_u8_t bounce[128];
-    sz_size_t written = 0, ended = 0;
-    previous_removed = 1;
-    for (sz_size_t block = 0; block < length; block += 64) {
-        sz_u8_t const *const source = block < copied_from ? bytes + block : tail + (block - copied_from);
-        sz_size_t const lanes = sz_min_of_two(length - block, (sz_size_t)64);
-        sz_u64_t const valid = sz_u64_mask_until_serial_(lanes);
-        sz_u64_t const removed = sz_strings_split_removed_neon_(source, set_u8x16x2) & valid;
-        sz_u64_t const ends = removed & ~((removed << 1 | previous_removed) & runs);
-        sz_size_t const kept = (sz_size_t)sz_u64_popcount_neon_(~removed & valid);
-        // Near the payload's end the block is emitted aside and copied out exactly.
-        sz_bool_t const aside = (sz_bool_t)(written + 128 > payload);
-        sz_strings_split_emit_neon_(source, removed, ends, aside ? bounce : data + written, written, &output, &ended);
-        if (aside && kept) memcpy(data + written, bounce, kept);
-        written += kept, previous_removed = removed >> 63;
-    }
-    sz_strings_split_commit_(tape, &output, payload, allocator);
+    sz_strings_split_finish_(tape, runs ? ended + (previous_removed ^ 1) : ended + 1, needed, count);
     return sz_success_k;
 }
 
-STRINGZILLA_API sz_status_t sz_strings_split_lines_neon(sz_cptr_t text, sz_size_t length, sz_allocator_t *allocator,
-                                                        sz_strings_span_t *tape, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_strings_split_lines_neon(sz_cptr_t text, sz_size_t length, sz_strings_span_t const *tape,
+                                                        sz_size_t *count, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    sz_status_t const status = sz_strings_split_check_(text, length, tape, count);
+    if (status != sz_success_k) return status;
     sz_u8_t const *const bytes = (sz_u8_t const *)text;
     sz_size_t const copied_from = length < 128 ? 0 : ((length - 128) / 64 + 1) * 64;
     sz_u8_t tail[192] = {0};
     if (length != copied_from) memcpy(tail, bytes + copied_from, length - copied_from);
 
-    sz_size_t removed_count = 0, ends_count = 0;
+    sz_size_t needed = 0, ended = 0;
     sz_u64_t previous[3] = {0, 0, 0}, last_removed = 1, removed, ends;
+    sz_strings_offset_set_(tape, 0, 0);
     for (sz_size_t block = 0; block < length; block += 64) {
         sz_u8_t const *const source = block < copied_from ? bytes + block : tail + (block - copied_from);
         sz_size_t const lanes = sz_min_of_two(length - block, (sz_size_t)64);
         sz_strings_lines_classify_neon_(source, previous, &removed, &ends);
         removed &= sz_u64_mask_until_serial_(lanes), ends &= sz_u64_mask_until_serial_(lanes);
-        removed_count += (sz_size_t)sz_u64_popcount_neon_(removed),
-            ends_count += (sz_size_t)sz_u64_popcount_neon_(ends);
+        // A tape holding no more parts and no more room takes nothing, so a measure only counts.
+        if (ended < tape->count || needed < tape->payload_bytes)
+            sz_strings_split_emit_neon_(source, lanes, removed, ends, needed, ended, tape);
+        ended += (sz_size_t)sz_u64_popcount_neon_(ends), needed += lanes - (sz_size_t)sz_u64_popcount_neon_(removed);
         last_removed = removed >> (lanes - 1) & 1;
     }
-    sz_size_t const payload = length - removed_count, parts = ends_count + (last_removed ^ 1);
-
-    sz_strings_span_t output;
-    sz_status_t const status = sz_strings_split_acquire_(text, length, tape, parts, payload, allocator, &output);
-    if (status != sz_success_k) return status;
-    sz_u8_t *const data = (sz_u8_t *)sz_strings_payload_(&output);
-    sz_u8_t bounce[128];
-    sz_size_t written = 0, ended = 0;
-    previous[0] = previous[1] = previous[2] = 0;
-    for (sz_size_t block = 0; block < length; block += 64) {
-        sz_u8_t const *const source = block < copied_from ? bytes + block : tail + (block - copied_from);
-        sz_u64_t const valid = sz_u64_mask_until_serial_(sz_min_of_two(length - block, (sz_size_t)64));
-        sz_strings_lines_classify_neon_(source, previous, &removed, &ends);
-        removed &= valid, ends &= valid;
-        sz_size_t const kept = (sz_size_t)sz_u64_popcount_neon_(~removed & valid);
-        sz_bool_t const aside = (sz_bool_t)(written + 128 > payload);
-        sz_strings_split_emit_neon_(source, removed, ends, aside ? bounce : data + written, written, &output, &ended);
-        if (aside && kept) memcpy(data + written, bounce, kept);
-        written += kept;
-    }
-    sz_strings_split_commit_(tape, &output, payload, allocator);
+    sz_strings_split_finish_(tape, ended + (last_removed ^ 1), needed, count);
     return sz_success_k;
 }
 

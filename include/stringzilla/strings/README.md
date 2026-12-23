@@ -80,5 +80,7 @@ Every offset is written as the bytes the strings before it need, so the last nam
 | Haswell @ 1× Intel Xeon6  |                ↑ |             ↑ |        ↑ |
 | Ice Lake @ 1× Intel Xeon6 |                … |             … |        … |
 
+A split needs no sizing query and no workspace, as a text of `length` bytes bounds both blocks of its tape.
 The vector kernels classify each 64-byte block into the bytes they remove and the ones that end parts, then set the offset of every end from the bytes kept before it.
 NEON slides each kept segment down with overlapping 16-byte stores, and Ice Lake packs the whole block with one `vpcompressb`.
+Once a part misses, the offsets fill, or the payload runs short, a block only counts its lanes, so a measuring call is one classifying pass.

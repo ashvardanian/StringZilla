@@ -203,25 +203,27 @@ inline std::vector<std::string> normalized_alone_(std::vector<std::string> const
 
 /** What a call that writes a tape left behind: its status, the first malformed string an unescape
  *  names, the payload its last offset says an output too large for the tape needs, zero when it
- *  fit, and the strings the tape holds, which a refused call left as they were. */
+ *  fit, the parts a split counts, and the strings the tape holds, as a refused call left them. */
 struct strings_outcome_t {
     sz_status_t status = sz_success_k;
     sz_size_t malformed_index = 0;
     std::vector<std::string> strings;
     sz_size_t overflow = 0;
+    sz_size_t count = 0;
 
     /** Refusals match by status alone, as each leaves whatever tape it started from. */
     bool operator==(strings_outcome_t const &other) const {
         bool const written = status == sz_success_k || status == sz_invalid_utf8_k;
         return status == other.status && malformed_index == other.malformed_index && overflow == other.overflow &&
-               (!written || strings == other.strings);
+               (!written || (strings == other.strings && count == other.count));
     }
 };
 
 /** Spells @p outcome out in the report of a failed check. */
 inline std::string format_as(strings_outcome_t const &outcome) {
-    return fmt::format("{{status {}, malformed index {}, overflow {}, strings {}}}", fmt::underlying(outcome.status),
-                       outcome.malformed_index, outcome.overflow, outcome.strings);
+    return fmt::format("{{status {}, malformed index {}, overflow {}, count {}, strings {}}}",
+                       fmt::underlying(outcome.status), outcome.malformed_index, outcome.overflow, outcome.count,
+                       outcome.strings);
 }
 
 /**
@@ -594,70 +596,107 @@ inline std::vector<std::string> split_oracle_(split_verb_t const &verb, std::str
                                         : split_each_oracle_(text, verb.delimiters);
 }
 
-/** Splits the @p length bytes at @p text with @p backend into @p tape and reads back what it left,
- *  checking a written tape as @c strings_outcome_ does, and that a failed call left it intact. */
-inline strings_outcome_t split_outcome_(strings_backend_t const &backend, split_verb_t const &verb, sz_cptr_t text,
-                                        sz_size_t length, sz_allocator_t *allocator, sz_strings_span_t &tape) {
+/** Calls @p verb of @p backend over the @p length bytes at @p text into the caller's @p tape. */
+inline sz_status_t split_call_(strings_backend_t const &backend, split_verb_t const &verb, sz_cptr_t text,
+                               sz_size_t length, sz_strings_span_t const &tape, sz_size_t *count) {
+    if (verb.kernel == sz_kernel_strings_split_lines_k) return backend.split_lines(text, length, &tape, count, nullptr);
     sz_byteset_t delimiters;
     sz_byteset_init(&delimiters);
     for (char const delimiter : verb.delimiters) sz_byteset_add(&delimiters, delimiter);
-    sz_strings_span_t const prior = tape;
-    std::vector<std::string> const prior_strings = strings_in_(tape);
+    return backend.split(text, length, &delimiters, verb.kind, &tape, count, nullptr);
+}
+
+/** Splits the @p length bytes at @p text with @p backend into the caller's @p tape and reads back
+ *  what it left: offsets from zero that never fall, the parts they hold, the part count, and the
+ *  bytes the last offset held names past the payload, or for a refused call the tape as it was. */
+inline strings_outcome_t split_outcome_(strings_backend_t const &backend, split_verb_t const &verb, sz_cptr_t text,
+                                        sz_size_t length, sz_strings_span_t const &tape) {
+    sz_cptr_t const payload = tape.layout == sz_strings_u32_tape_k ? tape.data.u32_tape.data : tape.data.u64_tape.data;
+    std::vector<char> const prior_payload(payload, payload + (payload ? tape.payload_bytes : 0));
+    bool const has_offsets = tape.layout == sz_strings_u32_tape_k ? tape.data.u32_tape.offsets != nullptr
+                                                                  : tape.data.u64_tape.offsets != nullptr;
+    std::vector<sz_u64_t> prior_offsets;
+    for (sz_size_t index = 0; has_offsets && index <= tape.count; ++index)
+        prior_offsets.push_back(span_offset_(tape, index));
     strings_outcome_t outcome;
-    outcome.status = verb.kernel == sz_kernel_strings_split_lines_k
-                         ? backend.split_lines(text, length, allocator, &tape, nullptr)
-                         : backend.split(text, length, &delimiters, verb.kind, allocator, &tape, nullptr);
-    if (outcome.status == sz_success_k)
-        expect_true(tape.layout == sz_strings_u32_tape_k && tape.data.u32_tape.offsets != nullptr &&
-                    tape.data.u32_tape.offsets[0] == 0 && tape.payload_bytes == span_offset_(tape, tape.count));
-    else expect_true(std::memcmp(&tape, &prior, sizeof(tape)) == 0 && strings_in_(tape) == prior_strings);
-    for (sz_size_t index = 0; index < tape.count; ++index)
-        expect_true(span_offset_(tape, index) <= span_offset_(tape, index + 1));
-    outcome.strings = strings_in_(tape);
+    outcome.count = STRINGZILLA_SIZE_MAX;
+    outcome.status = split_call_(backend, verb, text, length, tape, &outcome.count);
+    if (outcome.status != sz_success_k) {
+        expect_equal(outcome.count, STRINGZILLA_SIZE_MAX);
+        expect_true(std::equal(prior_payload.begin(), prior_payload.end(), payload));
+        for (sz_size_t index = 0; index != prior_offsets.size(); ++index)
+            expect_equal(span_offset_(tape, index), prior_offsets[index]);
+        return outcome;
+    }
+    sz_strings_span_t held = tape;
+    held.count = min_of(outcome.count, tape.count);
+    expect_equal(span_offset_(held, 0), 0);
+    for (sz_size_t index = 0; index < held.count; ++index)
+        expect_true(span_offset_(held, index) <= span_offset_(held, index + 1));
+    outcome.strings = strings_in_(held);
+    sz_u64_t const last = span_offset_(held, held.count);
+    outcome.overflow = last > tape.payload_bytes ? last : 0;
     return outcome;
 }
 
-/** Splits @p text with @p verb of @p backend into every kind of span, demanding the oracle's parts:
- *  a zeroed span, reused ones of both offset widths and other sizes, one borrowed at the final
- *  sizes with no allocator, and one whose payload is the very text it splits. */
-inline void check_split_spans_(strings_backend_t const &backend, split_verb_t const &verb, std::string const &text) {
+/** Splits @p text with @p verb of @p backend into blocks of @p layout of exactly its sizes: a call
+ *  into no parts counts them, one into that many parts and no payload names their bytes in its last
+ *  offset, and a third fills blocks of both sizes, which must fit. */
+inline strings_outcome_t split_exact_(strings_backend_t const &backend, split_verb_t const &verb, std::string_view text,
+                                      sz_strings_layout_t layout) {
+    caller_tape_t measuring(0, 0, layout);
+    strings_outcome_t const measured = split_outcome_(backend, verb, text.data(), text.size(), measuring.span());
+    caller_tape_t sizing(measured.count, 0, layout);
+    strings_outcome_t const sized = split_outcome_(backend, verb, text.data(), text.size(), sizing.span());
+    caller_tape_t exact(measured.count, sized.overflow, layout);
+    strings_outcome_t const outcome = split_outcome_(backend, verb, text.data(), text.size(), exact.span());
+    expect_true(measured.status == sz_success_k && outcome.count == measured.count && outcome.overflow == 0 &&
+                outcome.strings.size() == outcome.count);
+    return outcome;
+}
+
+/** Splits @p text with @p verb of @p backend into exact tapes of both offset widths, into blocks of
+ *  the sizes bounding any text of its length between canaries, and into tapes one part or one byte
+ *  short, demanding the oracle's parts. */
+inline void check_split_spans_(strings_backend_t const &backend, split_verb_t const &verb, std::string_view text) {
     std::vector<std::string> const expected = split_oracle_(verb, text);
-    std::vector<std::string> const reused {"a reused span", "", "of other sizes"};
-    sized_heap_t heap;
     auto const demand = [&](char const *span, strings_outcome_t const &outcome) {
-        if (outcome.status == sz_success_k && outcome.strings == expected && heap.mismatches == 0) return;
+        if (outcome.status == sz_success_k && outcome.strings == expected && outcome.count == expected.size() &&
+            outcome.overflow == 0)
+            return;
         fmt::println(stderr, "{} of {} bytes into {}: {} instead of {}", split_verb_name_(verb), text.size(), span,
                      outcome, expected);
         fail_backend_(backend.name, "a split disagreed with its oracle");
     };
+    demand("an exact 32-bit tape", split_exact_(backend, verb, text, sz_strings_u32_tape_k));
+    demand("an exact 64-bit tape", split_exact_(backend, verb, text, sz_strings_u64_tape_k));
+    sz_size_t const length = text.size();
+    sz_size_t const parts = verb.kernel == sz_kernel_strings_split_lines_k ? length
+                            : verb.kind == sz_split_runs_k                 ? sz_size_divide_round_up(length, 2)
+                                                                           : length + 1;
+    with_guarded_span_(parts, length, [&](sz_strings_span_t &bounded) {
+        demand("a bound tape", split_outcome_(backend, verb, text.data(), length, bounded));
+    });
 
-    sz_strings_span_t fresh {};
-    demand("a zeroed span", split_outcome_(backend, verb, text.data(), text.size(), &heap.allocator, fresh));
-    sz_strings_span_free(&fresh, &heap.allocator, sz_cap_serial_k, nullptr);
-
-    for (sz_strings_layout_t const width : {sz_strings_u32_tape_k, sz_strings_u64_tape_k}) {
-        sz_strings_span_t tape = span_from_(reused, width, heap.allocator);
-        demand(width == sz_strings_u32_tape_k ? "a reused 32-bit span" : "a reused 64-bit span",
-               split_outcome_(backend, verb, text.data(), text.size(), &heap.allocator, tape));
-        sz_strings_span_free(&tape, &heap.allocator, sz_cap_serial_k, nullptr);
-    }
-
-    std::size_t payload_bytes = 0;
-    for (std::string const &part : expected) payload_bytes += part.size();
-    std::vector<char> payload(payload_bytes, '#');
-    std::vector<sz_u32_t> offsets(expected.size() + 1, 0);
-    offsets.back() = static_cast<sz_u32_t>(payload_bytes);
-    sz_strings_span_t borrowed {};
-    borrowed.layout = sz_strings_u32_tape_k, borrowed.count = expected.size(), borrowed.payload_bytes = payload_bytes;
-    borrowed.data.u32_tape.data = payload.data(), borrowed.data.u32_tape.offsets = offsets.data();
-    demand("a borrowed span", split_outcome_(backend, verb, text.data(), text.size(), nullptr, borrowed));
-    expect_true(borrowed.data.u32_tape.data == payload.data() && borrowed.data.u32_tape.offsets == offsets.data());
-
-    sz_strings_span_t own = span_from_({text}, sz_strings_u32_tape_k, heap.allocator);
-    demand("the span holding it",
-           split_outcome_(backend, verb, own.data.u32_tape.data, text.size(), &heap.allocator, own));
-    sz_strings_span_free(&own, &heap.allocator, sz_cap_serial_k, nullptr);
-    expect_true(heap.mismatches == 0 && heap.blocks.empty());
+    // One part or one byte short of exact keeps the parts that end within the payload, and names
+    // the bytes all of them need when it holds every part.
+    sz_size_t bytes = 0;
+    for (std::string const &part : expected) bytes += part.size();
+    auto const demand_prefix = [&](sz_size_t held, sz_size_t payload_bytes) {
+        std::vector<std::string> kept(held);
+        for (sz_size_t index = 0, room = payload_bytes; index != held && expected[index].size() <= room; ++index)
+            room -= expected[index].size(), kept[index] = expected[index];
+        caller_tape_t tape(held, payload_bytes);
+        strings_outcome_t const outcome = split_outcome_(backend, verb, text.data(), length, tape.span());
+        if (outcome.status == sz_success_k && outcome.strings == kept && outcome.count == expected.size() &&
+            outcome.overflow == (payload_bytes < bytes ? bytes : 0))
+            return;
+        fmt::println(stderr, "{} of {} bytes into {} parts over {} bytes: {} instead of {}", split_verb_name_(verb),
+                     length, held, payload_bytes, outcome, kept);
+        fail_backend_(backend.name, "a short split kept another prefix");
+    };
+    if (!expected.empty()) demand_prefix(expected.size() - 1, bytes);
+    if (bytes) demand_prefix(expected.size(), bytes - 1);
 }
 
 /** Python's `str.join` generalized to rows of @p columns, each framed by @p frames. */
@@ -700,14 +739,10 @@ inline void check_join_(strings_backend_t const &backend, std::vector<sz_strings
  *  with frames, then joins too long to measure. */
 inline void check_strings_split_unit_(strings_backend_t const &backend) {
     using strings_t = std::vector<std::string>;
-    sized_heap_t heap;
     auto const split = [&](split_verb_t const &verb, std::string_view text) {
-        sz_strings_span_t tape {};
-        strings_outcome_t const outcome = split_outcome_(backend, verb, text.data(), text.size(), &heap.allocator,
-                                                         tape);
-        sz_strings_span_free(&tape, &heap.allocator, sz_cap_serial_k, nullptr);
-        expect_equal(outcome.status, sz_success_k);
-        return outcome.strings;
+        strings_outcome_t const narrow = split_exact_(backend, verb, text, sz_strings_u32_tape_k);
+        expect_equal(split_exact_(backend, verb, text, sz_strings_u64_tape_k), narrow);
+        return narrow.strings;
     };
 
     // `bytes.split(sep)`: a text of n delimiters always makes n + 1 parts, empty ones included.
@@ -751,9 +786,75 @@ inline void check_strings_split_unit_(strings_backend_t const &backend) {
 
     // No bytes at a null text make one empty part at each delimiter, and no part at all otherwise.
     for (split_verb_t const &verb : split_verbs_()) {
-        sz_strings_span_t tape {};
-        expect_equal(split_outcome_(backend, verb, nullptr, 0, &heap.allocator, tape).strings, split_oracle_(verb, ""));
-        sz_strings_span_free(&tape, &heap.allocator, sz_cap_serial_k, nullptr);
+        caller_tape_t tape(1, 0);
+        expect_equal(split_outcome_(backend, verb, nullptr, 0, tape.span()).strings, split_oracle_(verb, ""));
+    }
+
+    // A tape of no parts counts them, and short blocks keep the parts that end within the payload,
+    // the last offset a tape holds naming the bytes its parts need.
+    {
+        sz_u32_t first = 7;
+        sz_strings_span_t measuring {};
+        measuring.layout = sz_strings_u32_tape_k, measuring.data.u32_tape.offsets = &first;
+        expect_equal(split_outcome_(backend, comma, "ab,c,d", 6, measuring),
+                     strings_outcome_t {sz_success_k, 0, {}, 0, 3});
+        expect_equal(first, sz_u32_t {0});
+        caller_tape_t short_offsets(2, 3), no_payload(2, 0), short_payload(3, 2);
+        expect_equal(split_outcome_(backend, comma, "a,b,c", 5, short_offsets.span()),
+                     strings_outcome_t {sz_success_k, 0, {"a", "b"}, 0, 3});
+        expect_equal(split_outcome_(backend, comma, ",,,", 3, no_payload.span()),
+                     strings_outcome_t {sz_success_k, 0, {"", ""}, 0, 4});
+        expect_equal(split_outcome_(backend, comma, "ab,c,d", 6, short_payload.span()),
+                     strings_outcome_t {sz_success_k, 0, {"ab", "", ""}, 4, 3});
+
+        // So do blocks running out past the first 64 or 128 bytes, a CR LF across byte 64 included.
+        std::string const first_line(63, 'a'), crossing = first_line + "\r\nb\nc";
+        caller_tape_t short_lines(3, first_line.size());
+        expect_equal(split_outcome_(backend, lines, crossing.data(), crossing.size(), short_lines.span()),
+                     strings_outcome_t {sz_success_k, 0, {first_line, "", ""}, 65, 3});
+        std::string const left(130, 'a'), right(130, 'b');
+        for (split_verb_t const &verb : {comma, lines}) {
+            std::string const cut = verb.delimiters.empty() ? "\r\n" : verb.delimiters;
+            std::string const wide = left + cut + right + cut + "tail";
+            caller_tape_t wide_short_payload(3, left.size()), wide_short_offsets(1, wide.size());
+            expect_equal(split_outcome_(backend, verb, wide.data(), wide.size(), wide_short_payload.span()),
+                         strings_outcome_t {sz_success_k, 0, {left, "", ""}, 264, 3});
+            expect_equal(split_outcome_(backend, verb, wide.data(), wide.size(), wide_short_offsets.span()),
+                         strings_outcome_t {sz_success_k, 0, {left}, 0, 3});
+            expect_equal(split_outcome_(backend, verb, wide.data(), wide.size(), measuring),
+                         strings_outcome_t {sz_success_k, 0, {}, 0, 3});
+        }
+    }
+
+    // A null parts word, a null offsets block or payload of nonzero bytes, the text inside either
+    // block, and 32-bit offsets over `UINT32_MAX` bytes or more, ahead of any overlap, are refused
+    // before anything is written.
+    {
+        caller_tape_t tape(3, 8);
+        sz_strings_span_t const span = tape.span();
+        sz_size_t word = 7;
+        expect_equal(split_call_(backend, comma, "a,b", 3, span, nullptr), sz_unexpected_dimensions_k);
+        sz_strings_span_t offsetless = span, payloadless = span;
+        offsetless.data.u32_tape.offsets = nullptr, payloadless.data.u32_tape.data = nullptr;
+        expect_equal(split_outcome_(backend, comma, "a,b", 3, offsetless).status, sz_unexpected_dimensions_k);
+        expect_equal(split_outcome_(backend, comma, "a,b", 3, payloadless).status, sz_unexpected_dimensions_k);
+        expect_equal(split_outcome_(backend, comma, tape.payload.data() + 1, 3, span).status,
+                     sz_unexpected_dimensions_k);
+        sz_cptr_t const offsets_bytes = reinterpret_cast<sz_cptr_t>(tape.offsets.data());
+        expect_equal(split_outcome_(backend, comma, offsets_bytes, 3, span).status, sz_unexpected_dimensions_k);
+        if constexpr (sizeof(sz_size_t) == 8) {
+            sz_strings_span_t beyond = span;
+            beyond.payload_bytes = static_cast<sz_size_t>(0x100000000ull);
+            expect_equal(split_call_(backend, comma, tape.payload.data() + 1, 3, beyond, &word), sz_overflow_risk_k);
+        }
+        expect_true(tape.payload == std::vector<char>(8, '#') && tape.offsets == std::vector<sz_u32_t>(4, 0xFFFFFFFFu));
+        // A saturated last offset must exceed any 32-bit payload, so a payload of
+        // `UINT32_MAX` is refused.
+        caller_tape_t widest(1, 1);
+        sz_strings_span_t reach = widest.span();
+        reach.payload_bytes = static_cast<sz_size_t>(0xFFFFFFFFull);
+        expect_equal(split_call_(backend, comma, nullptr, 0, reach, &word), sz_overflow_risk_k);
+        expect_equal(word, sz_size_t {7});
     }
 
     // `str.join` is one column between empty frames; rows of several columns read any layouts, and
@@ -783,7 +884,6 @@ inline void check_strings_split_unit_(strings_backend_t const &backend) {
         expect_equal(backend.join(&column, 1, 4, empties, {nullptr, half}, nullptr, &length, nullptr), sz_bad_alloc_k);
         expect_equal(length, length_before);
     }
-    expect_true(heap.mismatches == 0 && heap.blocks.empty());
 }
 
 /** Demands that one backend split random texts and join random columns as the oracles do: texts of
@@ -855,11 +955,10 @@ inline void check_strings_split_equivalence_(split_mix_generator_t &generator, s
     }
 }
 
-/** Feeds one backend's splits texts of every length a vector ladder switches at, at every
- *  cache-line offset and at the very end of their heap blocks, into borrowed blocks of exactly the
- *  sizes written between canaries; every line break across every lane of the first blocks of 16 and
- *  64 bytes; and allocators that refuse a growth at every step, which must leave every span as it
- *  was before the call. */
+/** Feeds one backend's splits texts of every length a vector ladder switches at, ending where
+ *  their heap blocks do, into exact and bound tapes, and at every cache-line offset into borrowed
+ *  blocks of exactly the sizes written between canaries; then every line break across every lane
+ *  of the first blocks of 16 and 64 bytes. */
 inline void check_strings_split_safety_(strings_backend_t const &backend) {
     std::vector<split_verb_t> const verbs = split_verbs_();
     std::string const pattern = "ab ,;\r\n\xC2\x85 \xE2\x80\xA8x\xff\t\x1c";
@@ -869,18 +968,13 @@ inline void check_strings_split_safety_(strings_backend_t const &backend) {
         std::vector<char> const exact(text.begin(), text.end());
         for (split_verb_t const &verb : verbs) {
             std::vector<std::string> const expected = split_oracle_(verb, text);
-            sized_heap_t heap;
-            sz_strings_span_t tape {};
-            expect_equal(split_outcome_(backend, verb, exact.data(), exact.size(), &heap.allocator, tape).strings,
-                         expected);
-            sz_strings_span_free(&tape, &heap.allocator, sz_cap_serial_k, nullptr);
-
+            check_split_spans_(backend, verb, {exact.data(), exact.size()});
             std::size_t payload_bytes = 0;
             for (std::string const &part : expected) payload_bytes += part.size();
             for_each_cacheline_offset_(text.size(), [&](sz_ptr_t data, std::size_t) {
                 std::memcpy(data, text.data(), text.size());
                 with_guarded_span_(expected.size(), payload_bytes, [&](sz_strings_span_t &borrowed) {
-                    if (split_outcome_(backend, verb, data, text.size(), nullptr, borrowed).strings == expected) return;
+                    if (split_outcome_(backend, verb, data, text.size(), borrowed).strings == expected) return;
                     fail_backend_(backend.name, fmt::format("{} of {} bytes into borrowed blocks differs",
                                                             split_verb_name_(verb), text.size())
                                                     .c_str());
@@ -898,47 +992,13 @@ inline void check_strings_split_safety_(strings_backend_t const &backend) {
                 if (!ends) text += std::string(150 - position, 'y');
                 std::vector<char> const exact(text.begin(), text.end());
                 for (split_verb_t const &verb : {split_verb_t {sz_kernel_strings_split_lines_k},
-                                                 split_verb_t {sz_kernel_strings_split_k, sz_split_runs_k, "\r\n"}}) {
-                    sized_heap_t heap;
-                    sz_strings_span_t tape {};
-                    if (split_outcome_(backend, verb, exact.data(), exact.size(), &heap.allocator, tape).strings !=
+                                                 split_verb_t {sz_kernel_strings_split_k, sz_split_runs_k, "\r\n"}})
+                    if (split_exact_(backend, verb, {exact.data(), exact.size()}, sz_strings_u32_tape_k).strings !=
                         split_oracle_(verb, text))
                         fail_backend_(
                             backend.name,
                             fmt::format("{} misread a break at byte {}", split_verb_name_(verb), position).c_str());
-                    sz_strings_span_free(&tape, &heap.allocator, sz_cap_serial_k, nullptr);
-                }
             }
-
-    // Refusing the first growth, then the second and so on until none is, with or without
-    // `reallocate`, leaves a zeroed span, reused spans of fewer and of more parts, and the span
-    // holding the text, exactly as they were.
-    std::string const text = "Split  these,words;\r\nand\xC2\x85these lines\xE2\x80\xA9 too \xff";
-    std::vector<std::string> const shorter {"r"}, longer(100, "rr");
-    std::vector<std::string> const holding {text};
-    std::vector<std::string> const *const starts[] = {nullptr, &shorter, &longer, &holding};
-    for (split_verb_t const &verb : verbs) {
-        std::vector<std::string> const expected = split_oracle_(verb, text);
-        for (bool const reallocates : {true, false})
-            for (std::vector<std::string> const *start : starts)
-                for (std::size_t growths = 0;; ++growths) {
-                    expect_true(growths != 16, "A split must succeed once the allocator grants it enough");
-                    sized_heap_t rationed;
-                    if (!reallocates) rationed.allocator.reallocate = nullptr;
-                    sz_strings_span_t tape {};
-                    if (start) tape = span_from_(*start, sz_strings_u32_tape_k, rationed.allocator);
-                    sz_cptr_t const source = start == &holding ? tape.data.u32_tape.data : text.data();
-                    rationed.growths_left = growths;
-                    strings_outcome_t const outcome = split_outcome_(backend, verb, source, text.size(),
-                                                                     &rationed.allocator, tape);
-                    sz_strings_span_free(&tape, &rationed.allocator, sz_cap_serial_k, nullptr);
-                    if (rationed.mismatches != 0 || !rationed.blocks.empty())
-                        fail_backend_(backend.name, "a refused split left a span its blocks do not match");
-                    if (outcome.status == sz_bad_alloc_k) continue;
-                    expect_true(outcome.status == sz_success_k && outcome.strings == expected);
-                    break;
-                }
-    }
 }
 
 /** Holds one strings backend to known answers: every escape kind both ways, by the RFC 8259, 4180

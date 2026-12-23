@@ -702,21 +702,20 @@ STRINGZILLA_API sz_status_t sz_strings_normalize_best(sz_strings_view_t const *s
 }
 
 STRINGZILLA_API sz_status_t sz_strings_split_best(sz_cptr_t text, sz_size_t length, sz_byteset_t const *delimiters,
-                                                  sz_split_kind_t kind, sz_allocator_t *allocator,
-                                                  sz_strings_span_t *tape, sz_capability_t capabilities,
-                                                  sz_stream_t stream) {
+                                                  sz_split_kind_t kind, sz_strings_span_t const *tape, sz_size_t *count,
+                                                  sz_capability_t capabilities, sz_stream_t stream) {
     sz_capability_kernels_t const *lists = sz_strings_split_capabilities();
     sz_kernel_strings_split_t const kernel = (sz_kernel_strings_split_t)sz_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(text, length, delimiters, kind, allocator, tape, stream) : sz_kernel_miss_(lists);
+    return kernel ? kernel(text, length, delimiters, kind, tape, count, stream) : sz_kernel_miss_(lists);
 }
 
-STRINGZILLA_API sz_status_t sz_strings_split_lines_best(sz_cptr_t text, sz_size_t length, sz_allocator_t *allocator,
-                                                        sz_strings_span_t *tape, sz_capability_t capabilities,
+STRINGZILLA_API sz_status_t sz_strings_split_lines_best(sz_cptr_t text, sz_size_t length, sz_strings_span_t const *tape,
+                                                        sz_size_t *count, sz_capability_t capabilities,
                                                         sz_stream_t stream) {
     sz_capability_kernels_t const *lists = sz_strings_split_lines_capabilities();
     sz_kernel_strings_split_lines_t const kernel = (sz_kernel_strings_split_lines_t)sz_kernel_pick_(capabilities,
                                                                                                     lists);
-    return kernel ? kernel(text, length, allocator, tape, stream) : sz_kernel_miss_(lists);
+    return kernel ? kernel(text, length, tape, count, stream) : sz_kernel_miss_(lists);
 }
 
 STRINGZILLA_API sz_status_t sz_strings_join_best(sz_strings_view_t const *columns, sz_size_t columns_count,

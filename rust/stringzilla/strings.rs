@@ -461,14 +461,14 @@ impl<A: Allocator> Strings<A> {
         allocator: A,
         stream: &Stream,
     ) -> Result<Self, Status> {
-        Self::written(allocator, stream, |allocator, span| unsafe {
+        Self::split_by(allocator, text.len(), stream, |span, count| unsafe {
             sz_strings_split_best(
                 text.as_ptr(),
                 text.len(),
                 &delimiters,
                 kind,
-                allocator,
                 span,
+                count,
                 stream.capabilities().bits(),
                 stream.as_raw(),
             )
@@ -478,12 +478,12 @@ impl<A: Allocator> Strings<A> {
     /// Splits UTF-8 `text` into a column of its lines without their breaks, like Python's
     /// `str.splitlines()`, which takes CR LF as one break and leaves no empty line after the last.
     pub fn split_lines_in(text: &[u8], allocator: A, stream: &Stream) -> Result<Self, Status> {
-        Self::written(allocator, stream, |allocator, span| unsafe {
+        Self::split_by(allocator, text.len(), stream, |span, count| unsafe {
             sz_strings_split_lines_best(
                 text.as_ptr(),
                 text.len(),
-                allocator,
                 span,
+                count,
                 stream.capabilities().bits(),
                 stream.as_raw(),
             )
@@ -501,26 +501,36 @@ impl<A: Allocator> Strings<A> {
             bytes: PhantomData,
         }
     }
-    /// Fills an empty column from `allocator` through `write`, joining `stream` before anything
-    /// reads it, and reports the failure of `write` ahead of the join's.
-    fn written(
+
+    /// Fills a column through `split`: one pass on a tape of no parts counts them, and a second
+    /// fills a tape of that many parts over the `bound` bytes a split of the text never exceeds.
+    fn split_by(
         allocator: A,
+        bound: usize,
         stream: &Stream,
-        write: impl FnOnce(&mut sz_allocator_t, &mut sz_strings_span_t) -> sz_status_t,
+        split: impl Fn(&sz_strings_span_t, *mut usize) -> sz_status_t,
     ) -> Result<Self, Status> {
-        let mut strings = Strings {
-            span: sz_strings_span_t {
-                layout: sz_strings_layout_t::U32Tape,
-                count: 0,
-                payload_bytes: 0,
-                tape: sz_strings_tape_t { data: core::ptr::null_mut(), offsets: core::ptr::null_mut() },
-            },
-            allocator,
+        let mut first = 0u64;
+        let measuring = sz_strings_span_t {
+            layout: sz_strings_layout_t::U64Tape,
+            count: 0,
+            payload_bytes: 0,
+            tape: sz_strings_tape_t { data: core::ptr::null_mut(), offsets: (&mut first as *mut u64).cast() },
         };
-        let mut lent = lend(&strings.allocator);
-        let status = write(&mut lent, &mut strings.span);
-        let joined = stream.synchronize();
-        status.check().and(joined).map(|()| strings)
+        let mut count = 0;
+        split(&measuring, &mut count).check()?;
+        let mut parts = 0;
+        Self::filled(
+            allocator,
+            stream,
+            count,
+            |capacity, _| {
+                *capacity = bound;
+                0
+            },
+            |span, _, _, _| split(span, &mut parts),
+        )
+        .map(|(strings, _)| strings)
     }
 
     /// Allocates a column of `count` strings from `allocator` at the payload capacity and with the

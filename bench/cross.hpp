@@ -1186,10 +1186,12 @@ struct utf8_count_strings_from_sz {
     }
 };
 
-/** The tape a split writes into, reused across calls, and the check value of what it holds. */
+/** The tape a split writes into, sized once to the parts a counting call finds over the bytes the
+ *  text bounds, the part count, and the check value of what the tape holds. */
 struct split_output_t {
     sz_allocator_t heap {};
     sz_strings_span_t tape {};
+    sz_size_t count = 0;
     sz_kernel_bytesum_t checksum = output_checksum_kernel();
 
     split_output_t() {
@@ -1199,6 +1201,18 @@ struct split_output_t {
     ~split_output_t() noexcept { sz_strings_span_free(&tape, &heap, sz_cap_serial_k, nullptr); }
     split_output_t(split_output_t const &) = delete;
     split_output_t &operator=(split_output_t const &) = delete;
+
+    /** Counts the parts through @p split on a tape of none, then allocates them over @p bound
+     *  bytes. */
+    template <typename split_type_>
+    void measure(sz_size_t bound, split_type_ &&split) {
+        sz_u64_t first = 0;
+        sz_strings_span_t measuring {};
+        measuring.layout = sz_strings_u64_tape_k, measuring.data.u64_tape.offsets = &first;
+        if (split(measuring) != sz_success_k ||
+            sz_strings_span_allocate(&tape, count, bound, &heap, sz_cap_serial_k, nullptr) != sz_success_k)
+            throw std::runtime_error("The split could not be measured.");
+    }
 
     /** The bytes of the parts and their count, so a dropped or extra byte or part shows. */
     call_result_t result(std::size_t input_bytes) const {
@@ -1218,11 +1232,18 @@ struct strings_split_from_sz {
     sz_split_kind_t kind;
     split_output_t output {};
 
+    void preprocess() {
+        output.measure(corpus.dataset.size(), [&](sz_strings_span_t const &tape) { return split(tape); });
+    }
+
     call_result_t operator()() {
-        if (split_(corpus.dataset.data(), corpus.dataset.size(), &delimiters, kind, &output.heap, &output.tape,
-                   nullptr) != sz_success_k)
+        if (split(output.tape) != sz_success_k || output.count != output.tape.count)
             throw std::runtime_error("The split failed.");
         return output.result(corpus.dataset.size());
+    }
+
+    sz_status_t split(sz_strings_span_t const &tape) {
+        return split_(corpus.dataset.data(), corpus.dataset.size(), &delimiters, kind, &tape, &output.count, nullptr);
     }
 };
 
@@ -1232,11 +1253,18 @@ struct strings_split_lines_from_sz {
     corpus_t const &corpus;
     split_output_t output {};
 
+    void preprocess() {
+        output.measure(corpus.dataset.size(), [&](sz_strings_span_t const &tape) { return split(tape); });
+    }
+
     call_result_t operator()() {
-        if (split_lines_(corpus.dataset.data(), corpus.dataset.size(), &output.heap, &output.tape, nullptr) !=
-            sz_success_k)
+        if (split(output.tape) != sz_success_k || output.count != output.tape.count)
             throw std::runtime_error("The line split failed.");
         return output.result(corpus.dataset.size());
+    }
+
+    sz_status_t split(sz_strings_span_t const &tape) {
+        return split_lines_(corpus.dataset.data(), corpus.dataset.size(), &tape, &output.count, nullptr);
     }
 };
 

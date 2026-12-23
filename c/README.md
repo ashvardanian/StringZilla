@@ -459,6 +459,9 @@ A caller that sized to the bound never needs to look; any other compares `offset
 A 32-bit tape saturates its offsets at `UINT32_MAX`, so its payload must stay below that, and a 64-bit one takes the rest.
 An output whose shape fixes its size would be refused at entry, but the lengths string verbs produce are unpredictable, so a tight first guess and one exact retry often cost less than the worst case.
 Too few offsets, or an output sharing a block with the input, is refused before anything is written; only a lookup maps a tape where it lies.
+`sz_strings_split_best` and `sz_strings_split_lines_best` cut one text into such a tape, with no workspace and no sizing query, as only CPUs split.
+A text of `length` bytes makes at most `length + 1` parts, half that for runs of delimiters, and `length` lines, over at most `length` bytes.
+They write offsets as the tape verbs do, and a `count` word names the parts of the whole text, so a tape of no parts counts them and a tape holding them all names their bytes in its last offset.
 Escaping covers JSON, JSON in ASCII the way Python's `json.dumps` writes it, RFC 4180 CSV, hexadecimal, HTML, URL percent-encoding, and terminal-safe logs, and unescaping reports the first malformed string.
 Normalization brings every string into NFC, NFD, NFKC, NFKD or NFKC_Casefold, and NUL-padded rows serve NumPy `S` arrays and fixed-width record fields.
 A single buffer is a tape of one string, so lowercasing in place looks like this:

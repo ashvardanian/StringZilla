@@ -1428,6 +1428,34 @@ static PyObject *sz_py_split_gather_(sz_string_view_t *parts, Py_ssize_t count) 
     return result;
 }
 
+/** Splits @p text at the bytes of @p delimiters as @p kind, or at line breaks for null
+ *  @p delimiters, into the caller's @p tape. */
+static sz_status_t sz_py_split_into_(sz_string_view_t text, sz_byteset_t const *delimiters, sz_split_kind_t kind,
+                                     sz_strings_span_t const *tape, sz_size_t *count, sz_capability_t capabilities) {
+    if (!delimiters) return sz_strings_split_lines_best(text.start, text.length, tape, count, capabilities, NULL);
+    return sz_strings_split_best(text.start, text.length, delimiters, kind, tape, count, capabilities, NULL);
+}
+
+/** Splits @p text like @c sz_py_split_into_ into a new @p tape from @p allocator: counted first on
+ *  a tape of no parts, then filled over the text's length, which no split of it exceeds. */
+static sz_status_t sz_py_split_tape_(sz_string_view_t text, sz_byteset_t const *delimiters, sz_split_kind_t kind,
+                                     sz_capability_t capabilities, sz_allocator_t *allocator, sz_strings_span_t *tape) {
+    sz_u64_t first = 0;
+    sz_size_t count = 0;
+    sz_strings_span_t output = {0};
+    output.layout = sz_strings_u64_tape_k, output.data.u64_tape.offsets = &first;
+    sz_status_t const status = sz_py_split_into_(text, delimiters, kind, &output, &count, capabilities);
+    if (status != sz_success_k) return status;
+    sz_status_t const allocated = sz_strings_span_allocate(tape, count, text.length, allocator, sz_cap_serial_k, NULL);
+    if (allocated != sz_success_k) return allocated;
+    sz_size_t const measured = count;
+    sz_status_t const filled = sz_py_split_into_(text, delimiters, kind, tape, &count, capabilities);
+    // Another thread may write the buffer between the passes, so the second must count
+    // as many parts.
+    if (filled == sz_success_k && count != measured) return sz_status_unknown_k;
+    return filled;
+}
+
 /** Proxy parsing the function arguments of `String.split`, `String.rsplit`, `String.split_byteset`,
  *  and `String.rsplit_byteset`, splitting eagerly into a @c Strings or lazily as @c FindSplits. */
 static PyObject *String_split_with_known_callback(PyObject *self, PyObject *const *args,
@@ -1542,9 +1570,8 @@ static PyObject *String_split_with_known_callback(PyObject *self, PyObject *cons
         sz_strings_span_t tape = {0};
         sz_status_t status = sz_allocator_init_heap(&allocator);
         if (status == sz_success_k)
-            status = sz_strings_split_best(text.start, text.length, &split.set,
-                                           skip_empty ? sz_split_runs_k : sz_split_each_k, &allocator, &tape,
-                                           capabilities, NULL);
+            status = sz_py_split_tape_(text, &split.set, skip_empty ? sz_split_runs_k : sz_split_each_k, capabilities,
+                                       &allocator, &tape);
         return Strings_from_tape_(status, &tape, &allocator, "split()");
     }
     if (!is_lazy_iterator) {
@@ -1834,7 +1861,7 @@ PyObject *String_like_splitlines(PyObject *self, PyObject *const *args, Py_ssize
         sz_strings_span_t tape = {0};
         sz_status_t status = sz_allocator_init_heap(&allocator);
         if (status == sz_success_k)
-            status = sz_strings_split_lines_best(text.start, text.length, &allocator, &tape, capabilities, NULL);
+            status = sz_py_split_tape_(text, NULL, sz_split_each_k, capabilities, &allocator, &tape);
         return Strings_from_tape_(status, &tape, &allocator, "splitlines()");
     }
 

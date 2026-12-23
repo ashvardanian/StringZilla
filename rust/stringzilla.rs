@@ -231,16 +231,16 @@ unsafe extern "C" {
         length: sz_size_t,
         delimiters: *const Byteset,
         kind: SplitKind,
-        allocator: *mut sz_allocator_t,
-        tape: *mut sz_strings_span_t,
+        tape: *const sz_strings_span_t,
+        count: *mut sz_size_t,
         capabilities: sz_capability_t,
         stream: sz_stream_t,
     ) -> sz_status_t;
     pub(crate) fn sz_strings_split_lines_best(
         text: *const u8,
         length: sz_size_t,
-        allocator: *mut sz_allocator_t,
-        tape: *mut sz_strings_span_t,
+        tape: *const sz_strings_span_t,
+        count: *mut sz_size_t,
         capabilities: sz_capability_t,
         stream: sz_stream_t,
     ) -> sz_status_t;

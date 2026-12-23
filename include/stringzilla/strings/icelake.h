@@ -117,21 +117,22 @@ STRINGZILLA_INLINE void sz_strings_lines_classify_icelake_(sz_u8_t const *source
     previous[0] = returns, previous[1] = nels, previous[2] = separators;
 }
 
-/** Appends the @p lanes bytes at @p source but its @p removed ones at @p target with one exact
- *  store, and sets the end offset, @p written plus the bytes kept before it, of each part a lane of
- *  @p ends ends. A removed lane ending no part directly follows one that does, so rewriting its
- *  slot is harmless. */
+/** Appends the @p lanes bytes at @p source but its @p removed ones to the payload of @p tape at
+ *  @p needed, at most its end, with one masked store, and sets the end offset of each part a lane
+ *  of @p ends ends, the first of them part @p ended + 1, while the tape holds it. */
 STRINGZILLA_INLINE void sz_strings_split_emit_icelake_(sz_u8_t const *source, sz_size_t lanes, sz_u64_t removed,
-                                                       sz_u64_t ends, sz_u8_t *target, sz_size_t written,
-                                                       sz_strings_span_t *output, sz_size_t *ended) {
+                                                       sz_u64_t ends, sz_size_t needed, sz_size_t ended,
+                                                       sz_strings_span_t const *tape) {
     sz_u64_t const kept = ~removed & _cvtmask64_u64(sz_u64_mask_until_(lanes));
-    _mm512_mask_storeu_epi8(target, sz_u64_mask_until_((sz_size_t)_mm_popcnt_u64(kept)),
-                            _mm512_maskz_compress_epi8(_cvtu64_mask64(kept), _mm512_loadu_si512(source)));
-    sz_size_t skipped = 0;
-    for (sz_u64_t rest = removed; rest; rest &= rest - 1, ++skipped) {
+    sz_size_t const room = needed < tape->payload_bytes ? tape->payload_bytes - needed : 0;
+    sz_size_t const stored = sz_min_of_two((sz_size_t)_mm_popcnt_u64(kept), room);
+    if (stored)
+        _mm512_mask_storeu_epi8(sz_strings_payload_(tape) + needed, sz_u64_mask_until_(stored),
+                                _mm512_maskz_compress_epi8(_cvtu64_mask64(kept), _mm512_loadu_si512(source)));
+    for (sz_u64_t rest = ends; rest && ended < tape->count; rest &= rest - 1) {
         sz_size_t const lane = (sz_size_t)_tzcnt_u64(rest);
-        *ended += ends >> lane & 1;
-        sz_strings_offset_set_(output, *ended, written + lane - skipped);
+        sz_size_t const end = needed + (sz_size_t)_mm_popcnt_u64(kept & _cvtmask64_u64(sz_u64_mask_until_(lane)));
+        sz_strings_offset_set_(tape, ++ended, end);
     }
 }
 
@@ -509,9 +510,11 @@ STRINGZILLA_API sz_status_t sz_strings_normalize_icelake(sz_strings_view_t const
 }
 
 STRINGZILLA_API sz_status_t sz_strings_split_icelake(sz_cptr_t text, sz_size_t length, sz_byteset_t const *delimiters,
-                                                     sz_split_kind_t kind, sz_allocator_t *allocator,
-                                                     sz_strings_span_t *tape, sz_stream_t stream) {
+                                                     sz_split_kind_t kind, sz_strings_span_t const *tape,
+                                                     sz_size_t *count, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    sz_status_t const status = sz_strings_split_check_(text, length, tape, count);
+    if (status != sz_success_k) return status;
     sz_u8_t const *const bytes = (sz_u8_t const *)text;
     __m512i const set_u8x64 = _mm512_broadcast_i64x4(_mm256_loadu_si256((__m256i const *)delimiters->_u8s));
     sz_u64_t const runs = kind == sz_split_runs_k ? ~(sz_u64_t)0 : 0;
@@ -520,77 +523,53 @@ STRINGZILLA_API sz_status_t sz_strings_split_icelake(sz_cptr_t text, sz_size_t l
     sz_u8_t tail[64] = {0};
     if (length != copied_from) memcpy(tail, bytes + copied_from, length - copied_from);
 
-    sz_size_t removed_count = 0, ends_count = 0;
+    sz_size_t needed = 0, ended = 0;
     sz_u64_t previous_removed = 1;
-    for (sz_size_t block = 0; block < length; block += 64) {
-        sz_u8_t const *const source = block < copied_from ? bytes + block : tail;
-        sz_size_t const lanes = sz_min_of_two(length - block, (sz_size_t)64);
-        sz_u64_t const removed = sz_strings_classify_icelake_(_mm512_loadu_si512(source), set_u8x64) &
-                                 _cvtmask64_u64(sz_u64_mask_until_(lanes));
-        removed_count += (sz_size_t)_mm_popcnt_u64(removed);
-        ends_count += (sz_size_t)_mm_popcnt_u64(removed & ~((removed << 1 | previous_removed) & runs));
-        previous_removed = removed >> (lanes - 1) & 1;
-    }
-    sz_size_t const payload = length - removed_count;
-    sz_size_t const parts = runs ? ends_count + (previous_removed ^ 1) : removed_count + 1;
-
-    sz_strings_span_t output;
-    sz_status_t const status = sz_strings_split_acquire_(text, length, tape, parts, payload, allocator, &output);
-    if (status != sz_success_k) return status;
-    sz_u8_t *const data = (sz_u8_t *)sz_strings_payload_(&output);
-    sz_size_t written = 0, ended = 0;
-    previous_removed = 1;
+    sz_strings_offset_set_(tape, 0, 0);
     for (sz_size_t block = 0; block < length; block += 64) {
         sz_u8_t const *const source = block < copied_from ? bytes + block : tail;
         sz_size_t const lanes = sz_min_of_two(length - block, (sz_size_t)64);
         sz_u64_t const removed = sz_strings_classify_icelake_(_mm512_loadu_si512(source), set_u8x64) &
                                  _cvtmask64_u64(sz_u64_mask_until_(lanes));
         sz_u64_t const ends = removed & ~((removed << 1 | previous_removed) & runs);
-        sz_strings_split_emit_icelake_(source, lanes, removed, ends, data + written, written, &output, &ended);
-        written += lanes - (sz_size_t)_mm_popcnt_u64(removed), previous_removed = removed >> 63;
+        // A tape holding no more parts and no more room takes nothing, so a measure only counts.
+        if (ended < tape->count || needed < tape->payload_bytes)
+            sz_strings_split_emit_icelake_(source, lanes, removed, ends, needed, ended, tape);
+        ended += (sz_size_t)_mm_popcnt_u64(ends), needed += lanes - (sz_size_t)_mm_popcnt_u64(removed);
+        previous_removed = removed >> (lanes - 1) & 1;
     }
-    sz_strings_split_commit_(tape, &output, payload, allocator);
+    sz_strings_split_finish_(tape, runs ? ended + (previous_removed ^ 1) : ended + 1, needed, count);
     return sz_success_k;
 }
 
-STRINGZILLA_API sz_status_t sz_strings_split_lines_icelake(sz_cptr_t text, sz_size_t length, sz_allocator_t *allocator,
-                                                           sz_strings_span_t *tape, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_strings_split_lines_icelake(sz_cptr_t text, sz_size_t length,
+                                                           sz_strings_span_t const *tape, sz_size_t *count,
+                                                           sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
+    sz_status_t const status = sz_strings_split_check_(text, length, tape, count);
+    if (status != sz_success_k) return status;
     sz_u8_t const *const bytes = (sz_u8_t const *)text;
     // Blocks within 66 bytes of the end read from a zeroed copy, as breaks look 2 bytes ahead.
     sz_size_t const copied_from = length < 66 ? 0 : ((length - 66) / 64 + 1) * 64;
     sz_u8_t tail[192] = {0};
     if (length != copied_from) memcpy(tail, bytes + copied_from, length - copied_from);
 
-    sz_size_t removed_count = 0, ends_count = 0;
+    sz_size_t needed = 0, ended = 0;
     sz_u64_t previous[3] = {0, 0, 0}, last_removed = 1, removed, ends;
+    sz_strings_offset_set_(tape, 0, 0);
     for (sz_size_t block = 0; block < length; block += 64) {
         sz_u8_t const *const source = block < copied_from ? bytes + block : tail + (block - copied_from);
         sz_size_t const lanes = sz_min_of_two(length - block, (sz_size_t)64);
         sz_u64_t const valid = _cvtmask64_u64(sz_u64_mask_until_(lanes));
         sz_strings_lines_classify_icelake_(source, previous, &removed, &ends);
         removed &= valid, ends &= valid;
-        removed_count += (sz_size_t)_mm_popcnt_u64(removed), ends_count += (sz_size_t)_mm_popcnt_u64(ends);
+        // A tape holding no more parts and no more room takes nothing, so a measure only counts.
+        if (ended < tape->count || needed < tape->payload_bytes)
+            sz_strings_split_emit_icelake_(source, lanes, removed, ends, needed, ended, tape);
+        ended += (sz_size_t)_mm_popcnt_u64(ends), needed += lanes - (sz_size_t)_mm_popcnt_u64(removed);
         last_removed = removed >> (lanes - 1) & 1;
     }
-    sz_size_t const payload = length - removed_count, parts = ends_count + (last_removed ^ 1);
-
-    sz_strings_span_t output;
-    sz_status_t const status = sz_strings_split_acquire_(text, length, tape, parts, payload, allocator, &output);
-    if (status != sz_success_k) return status;
-    sz_u8_t *const data = (sz_u8_t *)sz_strings_payload_(&output);
-    sz_size_t written = 0, ended = 0;
-    previous[0] = previous[1] = previous[2] = 0;
-    for (sz_size_t block = 0; block < length; block += 64) {
-        sz_u8_t const *const source = block < copied_from ? bytes + block : tail + (block - copied_from);
-        sz_size_t const lanes = sz_min_of_two(length - block, (sz_size_t)64);
-        sz_u64_t const valid = _cvtmask64_u64(sz_u64_mask_until_(lanes));
-        sz_strings_lines_classify_icelake_(source, previous, &removed, &ends);
-        removed &= valid, ends &= valid;
-        sz_strings_split_emit_icelake_(source, lanes, removed, ends, data + written, written, &output, &ended);
-        written += lanes - (sz_size_t)_mm_popcnt_u64(removed);
-    }
-    sz_strings_split_commit_(tape, &output, payload, allocator);
+    sz_strings_split_finish_(tape, ended + (last_removed ^ 1), needed, count);
     return sz_success_k;
 }
 

@@ -1147,91 +1147,104 @@ STRINGZILLA_API sz_status_t sz_strings_normalize_metal(sz_strings_view_t const *
 #endif
 
 /**
- *  @brief Splits @p text at the bytes of @p delimiters into a tape of the parts between them.
+ *  @brief Splits @p text at the bytes of @p delimiters into the caller's @p tape of its parts.
  *
  *  With @c sz_split_each_k a text of @c n delimiters always makes @c n + 1 parts, like Python's
  *  <tt>bytes.split(sep)</tt> for a one-byte @c sep, generalized to a set. With @c sz_split_runs_k leading
- *  and trailing runs make no parts, like <tt>bytes.split()</tt> when the set is ASCII whitespace. Measures
- *  the parts first, then writes blocks of exactly their sizes, reusing those of @p tape like
- *  @c sz_strings_to_tape_best unless @p text lies in them; like every collection verb it is atomic.
+ *  and trailing runs make no parts, like <tt>bytes.split()</tt> when the set is ASCII whitespace.
+ *  Writes in one pass and never allocates: @p length + 1 parts, half that for runs, over @p length
+ *  bytes always fit. As a tape verb writes them, every offset the tape holds is the bytes the parts
+ *  before it need, and only the parts ending within the payload get their bytes, so a tape holding
+ *  every part names in its last offset the bytes all of them need, and a tape of no parts measures
+ *  how many there are. The parts are copies, never views of @p text. The word @p count lies apart
+ *  from @p tape, its blocks and @p delimiters.
  *
  *  @param[in] text The bytes to split, null only when @p length is zero.
  *  @param[in] length Number of bytes in @p text.
  *  @param[in] delimiters The bytes that separate the parts.
  *  @param[in] kind Whether every delimiter ends a part, or every run of them.
- *  @param[in] allocator Where the blocks of @p tape come from and return to.
- *  @param[in,out] tape A zeroed span, or one an earlier call produced.
+ *  @param[in,out] tape The caller's blocks, as @c sz_strings_to_tape_best takes them, its first
+ *      <tt>min(*count, tape->count) + 1</tt> offsets written and its payload unspecified past them.
+ *  @param[out] count The parts the whole text splits into, whether or not the tape holds them.
  *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu reports.
  *  @param[in] stream Null, as only CPUs split.
  *
  *  @par Statuses:
+ *  - @c sz_unexpected_dimensions_k A null offsets block or @p count, a null payload of nonzero
+ *    bytes, or @p text overlapping a block of @p tape, all before anything is written.
+ *  - @c sz_overflow_risk_k A payload of @c UINT32_MAX bytes or more in a tape of 32-bit offsets.
  *  - @c sz_missing_kernel_k No capability in @p capabilities has it.
  */
 STRINGZILLA_API sz_status_t sz_strings_split_best(sz_cptr_t text, sz_size_t length, sz_byteset_t const *delimiters,
-                                                  sz_split_kind_t kind, sz_allocator_t *allocator,
-                                                  sz_strings_span_t *tape, sz_capability_t capabilities,
-                                                  sz_stream_t stream);
+                                                  sz_split_kind_t kind, sz_strings_span_t const *tape, sz_size_t *count,
+                                                  sz_capability_t capabilities, sz_stream_t stream);
 
 /** @copydoc sz_strings_split_best */
 STRINGZILLA_API sz_status_t sz_strings_split_serial(sz_cptr_t text, sz_size_t length, sz_byteset_t const *delimiters,
-                                                    sz_split_kind_t kind, sz_allocator_t *allocator,
-                                                    sz_strings_span_t *tape, sz_stream_t stream);
+                                                    sz_split_kind_t kind, sz_strings_span_t const *tape,
+                                                    sz_size_t *count, sz_stream_t stream);
 
 #if STRINGZILLA_TARGET_ICELAKE
 
 /** @copydoc sz_strings_split_best */
 STRINGZILLA_API sz_status_t sz_strings_split_icelake(sz_cptr_t text, sz_size_t length, sz_byteset_t const *delimiters,
-                                                     sz_split_kind_t kind, sz_allocator_t *allocator,
-                                                     sz_strings_span_t *tape, sz_stream_t stream);
+                                                     sz_split_kind_t kind, sz_strings_span_t const *tape,
+                                                     sz_size_t *count, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_NEON
 
 /** @copydoc sz_strings_split_best */
 STRINGZILLA_API sz_status_t sz_strings_split_neon(sz_cptr_t text, sz_size_t length, sz_byteset_t const *delimiters,
-                                                  sz_split_kind_t kind, sz_allocator_t *allocator,
-                                                  sz_strings_span_t *tape, sz_stream_t stream);
+                                                  sz_split_kind_t kind, sz_strings_span_t const *tape, sz_size_t *count,
+                                                  sz_stream_t stream);
 #endif
 
 /**
- *  @brief Splits @p text at Unicode line breaks, CR LF as one, into a tape of lines without breaks.
+ *  @brief Splits @p text into the caller's @p tape of lines without their breaks, CR LF as one.
  *
- *  The breaks are those of Python's <tt>str.splitlines()</tt> over UTF-8: LF, VT, FF, CR, FS, GS, RS,
- *  CR LF, NEL, LS and PS, and a final break leaves no empty line after it. Allocates and reuses
- *  @p tape like @c sz_strings_split_best, and like every collection verb it is atomic.
+ *  The breaks are those of Python's @c str.splitlines() over UTF-8: LF, CR LF, CR, VT, FF, FS, GS,
+ *  RS, NEL, LS and PS, and a final break leaves no empty line after it. Writes like
+ *  @c sz_strings_split_best: @p length lines over @p length bytes always fit, every offset the tape
+ *  holds is the bytes the lines before it need, and a tape of no parts measures how many there are.
+ *  The word @p count lies apart from @p tape and from both of its blocks.
  *
  *  @param[in] text The UTF-8 bytes to split, null only when @p length is zero.
  *  @param[in] length Number of bytes in @p text.
- *  @param[in] allocator Where the blocks of @p tape come from and return to.
- *  @param[in,out] tape A zeroed span, or one an earlier call produced.
+ *  @param[in,out] tape The caller's blocks, as @c sz_strings_split_best takes them.
+ *  @param[out] count The lines the whole text splits into, whether or not the tape holds them.
  *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu reports.
  *  @param[in] stream Null, as only CPUs split.
  *
  *  @see Python's <tt>str.splitlines</tt>: https://docs.python.org/3/library/stdtypes.html
  *
  *  @par Statuses:
+ *  - @c sz_unexpected_dimensions_k As for @c sz_strings_split_best.
+ *  - @c sz_overflow_risk_k A payload of @c UINT32_MAX bytes or more in a tape of 32-bit offsets.
  *  - @c sz_missing_kernel_k No capability in @p capabilities has it.
  */
-STRINGZILLA_API sz_status_t sz_strings_split_lines_best(sz_cptr_t text, sz_size_t length, sz_allocator_t *allocator,
-                                                        sz_strings_span_t *tape, sz_capability_t capabilities,
+STRINGZILLA_API sz_status_t sz_strings_split_lines_best(sz_cptr_t text, sz_size_t length, sz_strings_span_t const *tape,
+                                                        sz_size_t *count, sz_capability_t capabilities,
                                                         sz_stream_t stream);
 
 /** @copydoc sz_strings_split_lines_best */
-STRINGZILLA_API sz_status_t sz_strings_split_lines_serial(sz_cptr_t text, sz_size_t length, sz_allocator_t *allocator,
-                                                          sz_strings_span_t *tape, sz_stream_t stream);
+STRINGZILLA_API sz_status_t sz_strings_split_lines_serial(sz_cptr_t text, sz_size_t length,
+                                                          sz_strings_span_t const *tape, sz_size_t *count,
+                                                          sz_stream_t stream);
 
 #if STRINGZILLA_TARGET_ICELAKE
 
 /** @copydoc sz_strings_split_lines_best */
-STRINGZILLA_API sz_status_t sz_strings_split_lines_icelake(sz_cptr_t text, sz_size_t length, sz_allocator_t *allocator,
-                                                           sz_strings_span_t *tape, sz_stream_t stream);
+STRINGZILLA_API sz_status_t sz_strings_split_lines_icelake(sz_cptr_t text, sz_size_t length,
+                                                           sz_strings_span_t const *tape, sz_size_t *count,
+                                                           sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_NEON
 
 /** @copydoc sz_strings_split_lines_best */
-STRINGZILLA_API sz_status_t sz_strings_split_lines_neon(sz_cptr_t text, sz_size_t length, sz_allocator_t *allocator,
-                                                        sz_strings_span_t *tape, sz_stream_t stream);
+STRINGZILLA_API sz_status_t sz_strings_split_lines_neon(sz_cptr_t text, sz_size_t length, sz_strings_span_t const *tape,
+                                                        sz_size_t *count, sz_stream_t stream);
 #endif
 
 /**
@@ -1455,18 +1468,17 @@ STRINGZILLA_API sz_status_t sz_strings_normalize_best(sz_strings_view_t const *s
 }
 
 STRINGZILLA_API sz_status_t sz_strings_split_best(sz_cptr_t text, sz_size_t length, sz_byteset_t const *delimiters,
-                                                  sz_split_kind_t kind, sz_allocator_t *allocator,
-                                                  sz_strings_span_t *tape, sz_capability_t capabilities,
-                                                  sz_stream_t stream) {
-    sz_unused_(text), sz_unused_(length), sz_unused_(delimiters), sz_unused_(kind), sz_unused_(allocator),
-        sz_unused_(tape), sz_unused_(capabilities), sz_unused_(stream);
+                                                  sz_split_kind_t kind, sz_strings_span_t const *tape, sz_size_t *count,
+                                                  sz_capability_t capabilities, sz_stream_t stream) {
+    sz_unused_(text), sz_unused_(length), sz_unused_(delimiters), sz_unused_(kind), sz_unused_(tape), sz_unused_(count),
+        sz_unused_(capabilities), sz_unused_(stream);
     return sz_missing_library_k;
 }
 
-STRINGZILLA_API sz_status_t sz_strings_split_lines_best(sz_cptr_t text, sz_size_t length, sz_allocator_t *allocator,
-                                                        sz_strings_span_t *tape, sz_capability_t capabilities,
+STRINGZILLA_API sz_status_t sz_strings_split_lines_best(sz_cptr_t text, sz_size_t length, sz_strings_span_t const *tape,
+                                                        sz_size_t *count, sz_capability_t capabilities,
                                                         sz_stream_t stream) {
-    sz_unused_(text), sz_unused_(length), sz_unused_(allocator), sz_unused_(tape), sz_unused_(capabilities),
+    sz_unused_(text), sz_unused_(length), sz_unused_(tape), sz_unused_(count), sz_unused_(capabilities),
         sz_unused_(stream);
     return sz_missing_library_k;
 }

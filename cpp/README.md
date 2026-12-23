@@ -408,6 +408,7 @@ auto [gathered, status] = sz::gather(strings, unified, sz_cap_cuda_k, stream);
 ```
 
 `sz::find`, `sz::hashes` and `sz::to_rows` write into spans the caller owns, and `sz::split_into` and `sz::split_lines` cut one text into an owned column.
+Their caller-tape forms report the parts the text splits into through a `count` word, write offsets as the tape verbs do, and a tape of no parts counts them.
 Every one takes a capability mask, `sz::default_capabilities()` unless given, and a stream, like the C dispatch points.
 
 ```cpp

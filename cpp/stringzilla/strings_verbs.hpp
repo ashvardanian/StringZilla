@@ -526,22 +526,68 @@ expected<string<allocator_type_>> join(strings_view_t strings, string_view_t bet
     return join(std::span<sz_strings_view_t const>(&strings.raw, 1), frames, between, allocator, capabilities, stream);
 }
 
+/** Fills @p column through @p split: one pass on a tape of no parts counts them, and a second fills
+ *  a tape of that many parts over the @p bound bytes a split of the text never exceeds. */
+template <typename allocator_type_, typename split_type_>
+status_t split_tape_(strings<allocator_type_> &column, std::size_t bound, sz_capability_t capabilities,
+                     sz_stream_t stream, split_type_ &&split) noexcept {
+    sz_u64_t first = 0;
+    sz_strings_span_t measuring {};
+    measuring.layout = sz_strings_u64_tape_k, measuring.data.u64_tape.offsets = &first;
+    sz_size_t count = 0;
+    status_t const measured = static_cast<status_t>(split(measuring, &count));
+    if (failed(measured)) return measured;
+    std::size_t malformed_index = 0;
+    return write_tape_(
+        column, count, bound, sz_workspace_t {}, malformed_index, capabilities, stream,
+        [&](sz_strings_span_t const &tape, sz_size_t *, void *, sz_size_t) { return split(tape, &count); });
+}
+
+/**
+ *  @brief Splits @p text at the bytes of @p delimiters into the caller's @p tape, like
+ *      <tt>bytes.split</tt>.
+ *  @param[out] count The parts the whole text splits into, whether or not the tape holds them;
+ *      its offsets, as @ref gather writes them, name the bytes those it holds need.
+ *  @sa sz_strings_split_best
+ */
+inline status_t split_into(string_view_t text, byteset_t const &delimiters, sz_split_kind_t kind,
+                           sz_strings_span_t const &tape, std::size_t &count,
+                           sz_capability_t capabilities = default_capabilities(),
+                           sz_stream_t stream = nullptr) noexcept {
+    return static_cast<status_t>(
+        sz_strings_split_best(text.data(), text.size(), &delimiters.raw(), kind, &tape, &count, capabilities, stream));
+}
+
 /**
  *  @brief Splits @p text at the bytes of @p delimiters into an owned column, like
  *      <tt>bytes.split</tt>, while the lazy @c sz::split walks a string without allocating.
  *  @sa sz_strings_split_best
  */
-template <typename allocator_type_ = heap_alloc<char>>
+template <an_allocator_with_value_type allocator_type_ = heap_alloc<char>>
 expected<strings<allocator_type_>> split_into(string_view_t text, byteset_t const &delimiters, sz_split_kind_t kind,
                                               allocator_type_ allocator = {},
                                               sz_capability_t capabilities = default_capabilities(),
                                               sz_stream_t stream = nullptr) noexcept {
     strings<allocator_type_> column(allocator);
-    status_t const status = with_allocator_(column.allocator, [&](sz_allocator_t &c_allocator) {
-        return sz_strings_split_best(text.data(), text.size(), &delimiters.raw(), kind, &c_allocator, &column.raw,
-                                     capabilities, stream);
-    });
+    status_t const status = split_tape_(column, text.size(), capabilities, stream,
+                                        [&](sz_strings_span_t const &tape, sz_size_t *count) {
+                                            return sz_strings_split_best(text.data(), text.size(), &delimiters.raw(),
+                                                                         kind, &tape, count, capabilities, stream);
+                                        });
     return {std::move(column), status};
+}
+
+/**
+ *  @brief Splits @p text into the caller's @p tape of lines without their breaks, like
+ *      <tt>str.splitlines</tt>.
+ *  @param[out] count The lines the whole text splits into, whether or not the tape holds them.
+ *  @sa sz_strings_split_lines_best
+ */
+inline status_t split_lines(string_view_t text, sz_strings_span_t const &tape, std::size_t &count,
+                            sz_capability_t capabilities = default_capabilities(),
+                            sz_stream_t stream = nullptr) noexcept {
+    return static_cast<status_t>(
+        sz_strings_split_lines_best(text.data(), text.size(), &tape, &count, capabilities, stream));
 }
 
 /**
@@ -549,14 +595,15 @@ expected<strings<allocator_type_>> split_into(string_view_t text, byteset_t cons
  *      <tt>str.splitlines</tt>.
  *  @sa sz_strings_split_lines_best
  */
-template <typename allocator_type_ = heap_alloc<char>>
+template <an_allocator_with_value_type allocator_type_ = heap_alloc<char>>
 expected<strings<allocator_type_>> split_lines(string_view_t text, allocator_type_ allocator = {},
                                                sz_capability_t capabilities = default_capabilities(),
                                                sz_stream_t stream = nullptr) noexcept {
     strings<allocator_type_> column(allocator);
-    status_t const status = with_allocator_(column.allocator, [&](sz_allocator_t &c_allocator) {
-        return sz_strings_split_lines_best(text.data(), text.size(), &c_allocator, &column.raw, capabilities, stream);
-    });
+    status_t const status = split_tape_(
+        column, text.size(), capabilities, stream, [&](sz_strings_span_t const &tape, sz_size_t *count) {
+            return sz_strings_split_lines_best(text.data(), text.size(), &tape, count, capabilities, stream);
+        });
     return {std::move(column), status};
 }
 
