@@ -731,6 +731,43 @@ void test_utf8_uncased_scripts_unit() {
         expect_true(m.offset == 10 && m.length == 3);
     }
 
+    // Letters that the Vietnamese kernels misfold, next to a Latin Extended Additional one
+    // 'Ž' (U+017D, C5 BD) → 'ž' (U+017E, C5 BE), uppercase on an odd byte
+    {
+        auto m = sz::utf8_uncased_search(str("Ḑ Ž"), "ḑ ž");
+        expect_true(m.offset == 0 && m.length == 6);
+    }
+    // 'Ź' (U+0179, C5 B9) → 'ź' (U+017A, C5 BA), 'Ż' (U+017B, C5 BB) → 'ż' (U+017C, C5 BC)
+    {
+        auto m = sz::utf8_uncased_search(str("Mid ẠŹŻ"), "ạźż");
+        expect_true(m.offset == 4 && m.length == 7);
+    }
+    // 'Ÿ' (U+0178, C5 B8) → 'ÿ' (U+00FF, C3 BF), crosses lead bytes
+    {
+        auto m = sz::utf8_uncased_search(str("ẄŸ"), "ẅÿ");
+        expect_true(m.offset == 0 && m.length == 5);
+    }
+    // 'Ŀ' (U+013F, C4 BF) → 'ŀ' (U+0140, C5 80), crosses lead bytes
+    {
+        auto m = sz::utf8_uncased_search(str("ḶĿ"), "ḷŀ");
+        expect_true(m.offset == 0 && m.length == 5);
+    }
+    // 'Ƒ' (U+0191, C6 91) → 'ƒ' (U+0192, C6 92), 'Ɖ' (U+0189, C6 89) → 'ɖ' (U+0256, C9 96)
+    {
+        auto m = sz::utf8_uncased_search(str("ẼƑƉ"), "ẽƒɖ");
+        expect_true(m.offset == 0 && m.length == 7);
+    }
+    // 'ĸ' (U+0138, C4 B8) is caseless
+    {
+        auto m = sz::utf8_uncased_search(str("Ạĸ"), "ạĸ");
+        expect_true(m.offset == 0 && m.length == 5);
+    }
+    // 'İ' (U+0130, C4 B0) → "i̇" (U+0069 U+0307, 69 CC 87), not 'ı' (U+0131, C4 B1)
+    {
+        auto m = sz::utf8_uncased_search(str("Ạİ"), "ạı");
+        expect_equal(m.offset, str::npos);
+    }
+
     // Special symbols (Latin):
     // Kelvin Sign U+212A (E2 84 AA) folds to 'k' (1 byte); the match spans the 3-byte source rune.
     {

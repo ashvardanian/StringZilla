@@ -696,6 +696,15 @@ typedef enum {
      *    Angstrom Sign 'Å' (U+212B, E2 84 AB) → 'å' (U+00E5, C3 A5), so needle cannot contain 'å'
      *    (U+00E5, C3 A5) to avoid ambiguity.
      *
+     *  The haystack is folded byte by byte, so letters that this misfolds can't be in the needle:
+     *
+     *  - 'ı' (U+0131, C4 B1) - the fold of 'İ' (U+0130, C4 B0) must not land on it.
+     *  - 'ĸ' (U+0138, C4 B8) - caseless, but on an even byte.
+     *  - 'ŀ' (U+0140, C5 80) - the fold of 'Ŀ' (U+013F, C4 BF), with another lead byte.
+     *  - 'ÿ' (U+00FF, C3 BF) - the fold of 'Ÿ' (U+0178, C5 B8), with another lead byte.
+     *  - 'ź', 'ż', 'ž' (U+017A, U+017C, U+017E) - the uppercase letters are on odd bytes.
+     *  - C6 letters other than 'ơ' (U+01A1, C6 A1) and 'ư' (U+01B0, C6 B0).
+     *
      *  This means, that all other ASCII, Latin-1, Latin-A, and Latin Extended Additional characters
      *  are "safe" to use with this kernel.
      *
@@ -1969,6 +1978,11 @@ STRINGZILLA_CONSTEXPR sz_utf8_uncased_rune_safety_profile_t sz_utf8_uncased_rune
                 // Allow only the Greek SIMD path; Latin paths remain unsafe.
                 safety |= (1 << sz_utf8_uncased_rune_safe_greek_k);
             }
+            else if (rune == 0x00FF) {
+                // 'Ÿ' (U+0178, C5 B8) → 'ÿ' (U+00FF, C3 BF) crosses lead bytes, and unlike the
+                // Western and Central Europe alarms, the Vietnamese one doesn't catch it.
+                safety |= western_group | (1 << sz_utf8_uncased_rune_safe_central_europe_k);
+            }
             else { safety |= western_group | central_viet_group; }
         }
 
@@ -1978,11 +1992,25 @@ STRINGZILLA_CONSTEXPR sz_utf8_uncased_rune_safety_profile_t sz_utf8_uncased_rune
             // - 'İ' (U+0130, C4 B0) → "i̇" (U+0069 U+0307, 69 CC 87)
             // - 'ŉ' (U+0149, C5 89) → "ʼn" (U+02BC U+006E, CA BC 6E)
             // - 'ſ' (U+017F, C5 BF) → 's' (U+0073, 73)
-            if (rune != 0x0130 && rune != 0x0149 && rune != 0x017F) { safety |= central_viet_group; }
+            //
+            // Exclude letters that only the Vietnamese kernels misfold, without an alarm:
+            // - 'ı' (U+0131, C4 B1), which 'İ' (U+0130, C4 B0) lands on
+            // - 'ĸ' (U+0138, C4 B8), caseless, but on an even byte
+            // - 'Ŀ' (U+013F, C4 BF) → 'ŀ' (U+0140, C5 80), crosses lead bytes
+            // - 'Ÿ' (U+0178, C5 B8) → 'ÿ' (U+00FF, C3 BF), crosses lead bytes
+            // - 'Ź'-'ž' (U+0179-U+017E, C5 B9-BE), where the uppercase letters are the odd ones
+            if (rune == 0x0131 || rune == 0x0138 || rune == 0x013F || rune == 0x0140 ||
+                (rune >= 0x0178 && rune <= 0x017E)) {
+                safety |= (1 << sz_utf8_uncased_rune_safe_central_europe_k);
+            }
+            else if (rune != 0x0130 && rune != 0x0149 && rune != 0x017F) { safety |= central_viet_group; }
         }
 
-        // Latin Extended-B (C6 lead byte) - for vietnamese (supports ơ/ư)
-        if (lead == 0xC6) { safety |= (1 << sz_utf8_uncased_rune_safe_vietnamese_k); }
+        // Latin Extended-B (C6 lead byte) - for vietnamese, only 'Ơ'/'ơ' and 'Ư'/'ư'.
+        // The kernels fold no other C6 letter, like 'Ɖ' (U+0189, C6 89) → 'ɖ' (U+0256, C9 96)
+        if (rune == 0x01A0 || rune == 0x01A1 || rune == 0x01AF || rune == 0x01B0) {
+            safety |= (1 << sz_utf8_uncased_rune_safe_vietnamese_k);
+        }
 
         // Cyrillic - check the exact ranges that
         // sz_utf8_uncased_search_cyrillic_fold_naively_zmm_icelake_ handles
