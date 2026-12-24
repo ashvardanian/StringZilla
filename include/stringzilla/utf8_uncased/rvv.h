@@ -665,10 +665,10 @@ STRINGZILLA_OUTLINED long sz_utf8_uncased_alarm_vietnamese_strip_rvv_(sz_u8_t co
         vector_length);
     // The in-place strip can't do cross-block Latin Extended folds, such as 'Ŀ' (C4 BF → C5 80),
     // 'Ÿ' (C5 B8 → C3 BF) and many C6 letters, so the shared C4/C5/C6 delta LUTs flag those
-    // continuation bytes with 0x80. Such characters are still Vietnamese-safe per the needle
-    // classifier, so the haystack must route them to the serial scanner instead of folding them
-    // wrong. Anchored at the second byte like the rest. After a C4/C5/C6 lead: the previous byte is
-    // in [0xC4, 0xC6]; the family base is `(prev - 0xC4) * 64`. One indexed load over the combined
+    // continuation bytes with 0x80. The needle classifier keeps such characters out of Vietnamese
+    // windows, and the haystack routes them to the serial scanner instead of folding them wrong.
+    // Anchored at the second byte like the rest. After a C4/C5/C6 lead: the previous byte is in
+    // [0xC4, 0xC6]; the family base is `(prev - 0xC4) * 64`. One indexed load over the combined
     // C4/C5/C6 table replaces the three per-family gathers.
     vbool1_t after_c456_b1 = __riscv_vmsleu_vx_u8m8_b1(__riscv_vsub_vx_u8m8(previous_u8m8, 0xC4, vector_length), 2,
                                                        vector_length);

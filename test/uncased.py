@@ -99,6 +99,15 @@ def test_utf8_uncased_fold_lowers_text_and_bytes():
         # Mixed scripts
         ("Hello Мир World", "МИР", 6),
         ("Café МОСКВА", "москва", 5),
+        # Latin letters next to a Latin Extended Additional one, the E1 B8-BB lead byte range
+        ("Ḑ Ž", "ḑ ž", 0),
+        ("ḑ ž", "Ḑ Ž", 0),
+        ("Mid ẠŹŻ", "ạźż", 4),
+        ("ẄŸ", "ẅÿ", 0),
+        ("ḶĿ", "ḷŀ", 0),
+        ("ẼƑƉ", "ẽƒɖ", 0),
+        ("Ạĸ", "ạĸ", 0),
+        ("Ạİ", "ạı", -1),
         # Empty and edge cases
         ("hello", "", 0),
         ("", "x", -1),
@@ -595,6 +604,9 @@ UNCASED_SEARCH_BACKEND_DIFFERENTIAL_CASES = [
     ("ΑΒΓΔ", "αβγδ"),
     ("ПРИВЕТ", "привет"),
     ("Café au lait", "AU"),
+    ("Ḑ Ž", "ḑ ž"),
+    ("ẼƑƉ", "ẽƒɖ"),
+    ("Ạİ", "ạı"),
 ]
 
 UNCASED_ORDER_BACKEND_DIFFERENTIAL_PAIRS = [
