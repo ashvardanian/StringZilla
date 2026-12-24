@@ -47,6 +47,12 @@
  *  - @c stringzilla.h - umbrella header for the core C API.
  *  - @c stringzilla.hpp - umbrella header for the core C++ API.
  *
+ *  @section sz_scheduling CPU and GPU Scheduling
+ *
+ *  A CPU call runs on the calling thread over the range or batch it is given, and a GPU call
+ *  schedules its whole device inside the call; the SDKs and callers decide how to split work
+ *  across CPU threads.
+ *
  *  @section sz_compilation_settings Compilation Settings
  *
  *  Consider overriding the following macros to customize the library:

@@ -10614,6 +10614,424 @@ example(accepts = "header_paths_in_one_root", path = "include/@project_include_p
 
 # endregion Shared Gates
 
+# region Pointers and Types
+
+# A public C header's handle names its own incomplete record type, so the compiler refuses one handle passed for another.
+check("handles_are_opaque_structs", paths = ["c/*.h"], view = "code",
+      patterns = {"untyped": r"^\s*typedef\s+(const\s+)?void(\s+const)?\s*\*\s*(const\s+)?[A-Za-z_][A-Za-z0-9_]*\s*;"},
+      message = "{path} declares a handle as `void *`, which converts silently into every other handle;\n" +
+                "            write `typedef struct probe_queue_handle_t *probe_queue_t;`, a record type of its own left incomplete:")
+example(rejects = "handles_are_opaque_structs", path = "c/@project_include_prefix@/probe.h", text = source_file("c/@project_include_prefix@/probe.h", r"""/** A queue of tasks. */
+typedef void *probe_queue_t;
+"""))
+example(rejects = "handles_are_opaque_structs", path = "c/@project_include_prefix@/probe.h", text = source_file("c/@project_include_prefix@/probe.h", r"""/** A queue of tasks, read only. */
+typedef void const *probe_queue_t;
+"""))
+example(accepts = "handles_are_opaque_structs", path = "c/@project_include_prefix@/probe.h", text = source_file("c/@project_include_prefix@/probe.h", r"""/** A queue of tasks. */
+typedef struct probe_queue_handle_t *probe_queue_t;
+
+/** A task the queue runs, with the context its caller passed. */
+typedef void (*probe_task_t)(void *context, unsigned long task);
+"""))
+example(accepts = "handles_are_opaque_structs", path = "include/@project_include_prefix@/probe.h", text = source_file("include/@project_include_prefix@/probe.h", r"""/** The address the kernels below write through. */
+typedef void *probe_address_t;
+"""))
+
+# Members a record keeps to second-guess its caller, judged in every header, and the record types handles point at.
+POINTER_TAG_MEMBERS = r"head|magic|tag"
+DEVICE_TAG_MEMBERS = r"capabilities|vendor"
+RECORD_MEMBER = r"^\s*[A-Za-z_][^;(){}=]*[\s*]([A-Za-z_][A-Za-z0-9_]*)\s*(\[[^]]*\])?\s*(=[^;]*|\{[^}]*\})?\s*;\s*$"
+RECORD_OPENER = (r"^\s*(template\s*<[^{]*>\s*)?(typedef\s+)?(struct|union|class)\b\s*([A-Za-z_][A-Za-z0-9_]*)?(\s*<[^{]*>)?" +
+                 r"(\s+final)?\s*(:[^{]*)?\{")
+
+def _handle_record_names(t):
+    """The record types the public C headers' handles point at, as `typedef struct probe_queue_handle_t *probe_queue_t;` names."""
+    names = {}
+    for found in t.grep("index", r"^\s*typedef\s+struct\s+[A-Za-z_][A-Za-z0-9_]*\s*\*\s*[A-Za-z_][A-Za-z0-9_]*\s*;", ["c/*.h"]):
+        names[re.sub(r"^\s*typedef\s+struct\s+([A-Za-z_][A-Za-z0-9_]*).*$", r"\1", found[2])] = True
+    return names
+
+fact("handle_record_names", _handle_record_names)
+
+def _handle_records_carry_no_tags(c):
+    """Each added member named as a validation tag: `head`, `magic` or `tag` in any record, and `capabilities` or
+    `vendor` in a record a handle points at, which a handle typedef or `handle_record_patterns` names."""
+    handles = c.fact("handle_record_names")
+    patterns = "|".join(c.setting("handle_record_patterns"))
+    offenders = []
+    opened = []
+    depth = 0
+    for number, line in enumerate(c.lines(view = "code"), 1):
+        opener = re.match(RECORD_OPENER, line)
+        if opener:
+            opened.append([opener.group(4) or "", depth + 1, []])
+        elif opened and depth == opened[-1][1] and c.is_added(number):
+            member = re.match(RECORD_MEMBER, line)
+            if member:
+                opened[-1][2].append([number, member.group(1), line])
+        depth += len(re.findall(r"\{", line)) - len(re.findall(r"\}", line))
+        for _ in range(len(opened)):
+            if depth >= opened[-1][1]:
+                break
+            name, _, members = opened.pop()
+            closer = re.match(r"^\s*\}\s*([A-Za-z_][A-Za-z0-9_]*)?\s*;", line)
+            names = [name, closer.group(1) or ""] if closer else [name]
+            handled = [True for each in names if each and (each in handles or (patterns and re.match("^(" + patterns + ")$", each)))]
+            for member in members:
+                if re.match("^(" + POINTER_TAG_MEMBERS + ")$", member[1]) or (handled and re.match("^(" + DEVICE_TAG_MEMBERS + ")$", member[1])):
+                    offenders.append("line %d: %s" % (member[0], member[2]))
+            if not opened:
+                break
+    if not offenders:
+        return []
+    return [c.deny(offenders, "%s gives a record a member that validates its caller; C trusts the pointer it is given,\n" % c.path() +
+                             "            and the SDK's types keep handles apart, so drop the tag and say in the docs what misuse is undefined:")]
+
+check("handle_records_carry_no_tags", _handle_records_carry_no_tags, paths = ["c/*.h", "include/*.h", "include/*.hpp", "include/*.cuh", "src/*.h", "src/*.hpp"], view = "code")
+example(rejects = "handle_records_carry_no_tags", path = "include/@project_include_prefix@/probe.h", text = source_file("include/@project_include_prefix@/probe.h", r"""/** A queue of tasks. */
+struct probe_queue_handle_t {
+
+    /** Marks a live queue. */
+    unsigned magic;
+
+    /** The tasks it holds. */
+    unsigned long tasks;
+};
+"""))
+example(rejects = "handle_records_carry_no_tags", path = "include/@project_include_prefix@/probe.h", text = source_file("include/@project_include_prefix@/probe.h", r"""/** A stream on one device. */
+struct probe_stream_handle_t {
+
+    /** The capabilities of its device. */
+    unsigned long long capabilities;
+
+    /** The queue it orders work on. */
+    void *queue;
+};
+"""), files = {"c/@project_include_prefix@/probe_types.h": source_file("c/@project_include_prefix@/probe_types.h", r"""/** A stream on one device. */
+typedef struct probe_stream_handle_t *probe_stream_t;
+""")})
+example(rejects = "handle_records_carry_no_tags", path = "include/@project_include_prefix@/probe.h", text = source_file("include/@project_include_prefix@/probe.h", r"""/** A CUDA stream record. */
+typedef struct {
+
+    /** The vendor that made it. */
+    int vendor;
+
+    /** The queue it orders work on. */
+    void *queue;
+} probe_stream_cuda_t_;
+"""), settings = {"handle_record_patterns": ["probe_stream_[a-z]+_t_"]})
+example(accepts = "handle_records_carry_no_tags", path = "c/@project_include_prefix@/probe.h", text = source_file("c/@project_include_prefix@/probe.h", r"""/** What a caller asks of a search. */
+typedef struct probe_options_t {
+
+    /** The capabilities the search may use. */
+    unsigned long long capabilities;
+
+    /** The vendor whose devices it may use. */
+    int vendor;
+} probe_options_t;
+"""))
+example(rejects = "handle_records_carry_no_tags", path = "include/@project_include_prefix@/probe.hpp", text = source_file("include/@project_include_prefix@/probe.hpp", r"""/** Queues of one task type. */
+template <typename task_type_>
+struct probe_queue {
+
+    /** Marks a live queue. */
+    unsigned magic {};
+};
+
+/** Queues of plain indices. */
+template <>
+struct probe_queue<unsigned> {
+
+    /** Marks the queue's kind. */
+    unsigned tag = 0;
+};
+"""))
+example(accepts = "handle_records_carry_no_tags", path = "include/@project_include_prefix@/probe.hpp", text = source_file("include/@project_include_prefix@/probe.hpp", r"""/** A queue of tasks. */
+struct probe_queue_t_ {
+
+    /** The tasks it holds. */
+    unsigned long tasks;
+
+    /** The first of its tasks. */
+    unsigned long first() const noexcept {
+        unsigned long head = tasks;
+        return head;
+    }
+};
+"""))
+
+# Pointer conversions a change adds outside the helpers that own them: a `reinterpret_cast`, or a C cast to a pointer type.
+# A view as bytes, `void`, `char`, `unsigned char` or `std::byte`, aliases anything, so neither warns about it.
+REINTERPRET_CAST = r"reinterpret_cast\s*<([^<>]*)>"
+C_POINTER_CAST = (r"(?:^|[^A-Za-z0-9_\s]|[^A-Za-z0-9_](?:return|case))\s*\(\s*((?:const\s+|volatile\s+|struct\s+|unsigned\s+|signed\s+)*" +
+                  r"[A-Za-z_][A-Za-z0-9_:]*(?:\s+const)?(?:\s*\*+\s*(?:const\s*)?)+)\)\s*[A-Za-z_(&*]")
+BYTE_POINTER = r"^\s*(const\s+|volatile\s+)*(unsigned\s+|signed\s+)?(void|char|std::byte)(\s+const|\s+volatile)*\s*\*\s*(const\s*)?$"
+
+def _converts_pointers(line):
+    """Whether `line` casts to a pointer type other than a view as bytes."""
+    targets = re.findall(REINTERPRET_CAST, line) + re.findall(C_POINTER_CAST, line)
+    return [True for target in targets if not re.match(BYTE_POINTER, target)] != []
+
+def _pointer_casts_through_views(c):
+    """Warns at each added pointer cast outside a function `pointer_view_helpers` names, which a reader checks by hand."""
+    helpers = "|".join(c.setting("pointer_view_helpers"))
+    casts = []
+    inside = False
+    for number, line in enumerate(c.lines(view = "code"), 1):
+        if helpers and re.match(r"^[A-Za-z_].*[\s*&](" + helpers + r")\s*\(", line) and not re.search(r";\s*$", line):
+            inside = not re.search(r"\}\s*$", line)
+            continue
+        if inside:
+            inside = not re.match(r"^\}", line)
+            continue
+        if c.is_added(number) and _converts_pointers(line) and not re.search(r"(sizeof|alignof|decltype|_Alignof)\s*\(\s*\(?[^()]*\*\s*\)", line):
+            casts.append("line %d: %s" % (number, line.strip()))
+    if casts:
+        print("%s converts pointers outside its typed views and byte helpers; check each by hand, or call a helper:\n            %s" %
+              (c.path(), "\n            ".join(casts)))
+    return []
+
+check("pointer_casts_through_views", _pointer_casts_through_views, paths = C_SOURCES, view = "code")
+example(warns = "pointer_casts_through_views", path = "include/@project_include_prefix@/probe.h", text = source_file("include/@project_include_prefix@/probe.h", r"""static unsigned probe_first(void const *bytes) { return *(unsigned const *)bytes; }
+"""))
+example(warns = "pointer_casts_through_views", path = "include/@project_include_prefix@/probe.hpp", text = source_file("include/@project_include_prefix@/probe.hpp", r"""inline unsigned probe_first(void const *bytes) noexcept { return *reinterpret_cast<unsigned const *>(bytes); }
+"""))
+example(accepts = "pointer_casts_through_views", path = "include/@project_include_prefix@/probe.h", text = source_file("include/@project_include_prefix@/probe.h", r"""/** The record behind a queue handle. */
+static struct probe_queue_t_ *probe_queue_record_(probe_queue_t queue) {
+    return (struct probe_queue_t_ *)queue;
+}
+
+static unsigned long probe_tasks(probe_queue_t queue) { return probe_queue_record_(queue)->tasks * sizeof(int *) + (unsigned long)(2 * 3); }
+"""), settings = {"pointer_view_helpers": ["probe_[a-z_]*record_"]})
+example(accepts = "pointer_casts_through_views", path = "include/@project_include_prefix@/probe.hpp", text = source_file("include/@project_include_prefix@/probe.hpp", r"""inline void const *probe_address(unsigned const *values) noexcept { return reinterpret_cast<void const *>(values); }
+
+inline void *probe_scratch(unsigned *values) noexcept { return (void *)values; }
+"""))
+
+# The public C surface a commit adds or changes, which its message names symbol by symbol, so review sees each one.
+PUBLIC_DECLARATION_OPENER = r"^\s*([A-Z][A-Z0-9_]*_(API|EXPORT)\s|typedef\s|(typedef\s+)?(struct|union|enum)\s+[A-Za-z_][A-Za-z0-9_]*\s*\{|(typedef\s+)?enum\s*\{)"
+
+def _public_declarations(text):
+    """Each declaration of one header as `{normalized text: name}`: `*_API` functions, typedefs, record types, and the
+    constants inside enum bodies, a multi-line declaration joined up to its `;` or `{`."""
+    found = {}
+    lines = blank((text or "").split("\n"), "comments")
+    statement = ""
+    in_enum = False
+    for line in lines:
+        code = line.strip()
+        if not code or code.startswith("#"):
+            continue
+        if in_enum:
+            if code.startswith("}"):
+                in_enum = False
+            else:
+                constant = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)\s*(=[^,]*)?,?$", code)
+                if constant:
+                    found["enum " + " ".join(code.rstrip(",").split())] = constant.group(1)
+        if not statement and not re.match(PUBLIC_DECLARATION_OPENER, line):
+            continue
+        statement = (statement + " " + code).strip()
+        if not re.search(r"[;{]\s*$", code):
+            continue
+        normalized = " ".join(statement.split())
+        statement = ""
+        record = re.match(r"^(typedef\s+)?(struct|union|enum)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{", normalized)
+        if record:
+            found[normalized] = record.group(3)
+        elif re.match(r"^(typedef\s+)?enum\s*\{", normalized):
+            pass
+        elif normalized.startswith("typedef"):
+            name = re.search(r"\(\s*\*\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)\s*\(", normalized) or re.search(r"([A-Za-z_][A-Za-z0-9_]*)\s*(\[[^]]*\])?\s*;$", normalized)
+            if name:
+                found[normalized] = name.group(1)
+        else:
+            name = re.search(r"([A-Za-z_][A-Za-z0-9_]*)\s*\(", normalized)
+            if name:
+                found[normalized] = name.group(1)
+        inline = re.search(r"\benum\b[^{;]*\{([^}]*)\}\s*([A-Za-z_][A-Za-z0-9_]*)?\s*;$", normalized)
+        if inline:
+            if inline.group(2):
+                found[normalized] = inline.group(2)
+            for entry in inline.group(1).split(","):
+                constant = re.match(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*(=.*)?$", entry)
+                if constant:
+                    found["enum " + " ".join(entry.split())] = constant.group(1)
+        elif re.search(r"\benum\b[^;]*\{$", normalized):
+            in_enum = True
+    return found
+
+def _message_names(message):
+    """The message with each name family its brace lists spell, as `probe_{count,clear}_{serial,parallel}`, written out
+    name by name; a list may wrap after its commas."""
+    for family in re.findall(r"[A-Za-z0-9_]*(?:\{[A-Za-z0-9_,\s]+\}[A-Za-z0-9_]*)+", message):
+        names = [""]
+        for members, literal in re.findall(r"\{([A-Za-z0-9_,\s]+)\}|([A-Za-z0-9_]+)", family):
+            options = [member.strip() for member in members.split(",") if member.strip()] if members else [literal]
+            names = [name + option for name in names for option in options]
+        message += "\n" + " ".join(names)
+    return message
+
+def _message_names_public_surface(c):
+    """Denies a message that leaves out a public C declaration the commit adds or changes, naming each one missing."""
+    message = _message_names("\n".join(message_payload(c)))
+    missing = []
+    for path in c.changed(c.setting("public_header_paths") or ["c/*.h"]):
+        before = _public_declarations(c.read("head", path))
+        after = _public_declarations(c.read("index", path))
+        names = {}
+        for statement, name in after.items():
+            if statement not in before:
+                names[name] = True
+        for name in sorted(names.keys()):
+            if not re.search(r"(^|[^A-Za-z0-9_])" + name + r"([^A-Za-z0-9_]|$)", message):
+                missing.append("%s: %s" % (path, name))
+    if not missing:
+        return []
+    return [c.deny(None, "the message leaves out %d public C declarations this commit adds or changes; show each as its\n" % len(missing) +
+                         "            exact header change, before and after:\n            " + "\n            ".join(missing))]
+
+check("message_names_public_surface", _message_names_public_surface, trigger = "commit")
+PUBLIC_SEED = r"""/** Counts the tasks of a queue. */
+PROBE_API int probe_count(probe_queue_t queue);
+"""
+example(rejects = "message_names_public_surface", path = "c/@project_include_prefix@/probe.h",
+        head = source_file("c/@project_include_prefix@/probe.h", PUBLIC_SEED),
+        text = source_file("c/@project_include_prefix@/probe.h", PUBLIC_SEED + r"""
+/** Clears a queue. */
+PROBE_API int probe_clear(probe_queue_t queue,
+                          int keep);
+
+/** How a queue orders its tasks. */
+typedef enum probe_order_t {
+    probe_order_fifo_k = 0,
+    probe_order_lifo_k = 1,
+} probe_order_t;
+"""), message = r"""Add: Clear a queue of its tasks
+
+Callers can now empty a queue between rounds.
+""")
+example(rejects = "message_names_public_surface", path = "c/@project_include_prefix@/probe.h",
+        head = source_file("c/@project_include_prefix@/probe.h", PUBLIC_SEED),
+        text = source_file("c/@project_include_prefix@/probe.h", PUBLIC_SEED.replace("probe_queue_t queue);", "probe_queue_t queue, int order);")),
+        message = r"""Break: Count a queue's tasks in one order
+
+Counting now takes the order to count in.
+""")
+example(accepts = "message_names_public_surface", path = "c/@project_include_prefix@/probe.h",
+        head = source_file("c/@project_include_prefix@/probe.h", PUBLIC_SEED),
+        text = source_file("c/@project_include_prefix@/probe.h", PUBLIC_SEED + r"""
+/** Clears a queue. */
+PROBE_API int probe_clear(probe_queue_t queue,
+                          int keep);
+
+/** How a queue orders its tasks. */
+typedef enum probe_order_t {
+    probe_order_fifo_k = 0,
+    probe_order_lifo_k = 1,
+} probe_order_t;
+"""), message = r"""Add: Clear a queue of its tasks
+
+    // after
+    PROBE_API int probe_clear(probe_queue_t queue, int keep);
+    typedef enum probe_order_t {
+        probe_order_fifo_k = 0,
+        probe_order_lifo_k = 1,
+    } probe_order_t;
+""")
+example(accepts = "message_names_public_surface", path = "c/@project_include_prefix@/probe.h",
+        head = source_file("c/@project_include_prefix@/probe.h", PUBLIC_SEED),
+        text = source_file("c/@project_include_prefix@/probe.h", PUBLIC_SEED + r"""
+/** Clears a queue on the serial tier. */
+PROBE_API int probe_clear_serial(probe_queue_t queue);
+
+/** Clears a queue on the parallel tier. */
+PROBE_API int probe_clear_parallel(probe_queue_t queue);
+"""), message = r"""Add: Clear a queue of its tasks on every tier
+
+    // after
+    PROBE_API int probe_clear_{serial,
+                               parallel}(probe_queue_t queue);
+""")
+example(accepts = "message_names_public_surface", path = "c/@project_include_prefix@/probe.h",
+        head = source_file("c/@project_include_prefix@/probe.h", PUBLIC_SEED),
+        text = source_file("c/@project_include_prefix@/probe.h", PUBLIC_SEED + r"""
+/** Clears a queue on the serial tier. */
+PROBE_API int probe_clear_serial(probe_queue_t queue);
+
+/** Drains a queue on the parallel tier. */
+PROBE_API int probe_drain_parallel(probe_queue_t queue);
+"""), message = r"""Add: Clear & drain a queue on every tier
+
+    // after
+    PROBE_API int probe_{clear, drain}_{serial, parallel}(probe_queue_t queue);
+""")
+example(rejects = "message_names_public_surface", path = "c/@project_include_prefix@/probe.h",
+        head = source_file("c/@project_include_prefix@/probe.h", PUBLIC_SEED),
+        text = source_file("c/@project_include_prefix@/probe.h", PUBLIC_SEED + r"""
+/** The most tasks a queue holds. */
+enum { probe_limit_k = 8 };
+"""), message = r"""Add: Cap a queue's tasks
+
+Queues now hold at most a fixed number of tasks.
+""")
+example(accepts = "message_names_public_surface", path = "c/@project_include_prefix@/probe.h",
+        head = source_file("c/@project_include_prefix@/probe.h", PUBLIC_SEED),
+        text = source_file("c/@project_include_prefix@/probe.h", PUBLIC_SEED.replace("/** Counts the tasks of a queue. */", "/** Counts the tasks a queue holds. */")),
+        message = r"""Docs: Say what a queue's count covers
+""")
+
+# C++, CUDA and HIP sources, whose math calls name the `std::` overload; Metal spells its overloads bare, without `std::`.
+MATH_SPELLING_SOURCES = ["*.hpp", "*.cpp", "*.cc", "*.cu", "*.cuh", "*.hip"]
+MATH_NOTE_OR_DIRECTIVE_LINE = r"^\s*(#|//|/\*|\*( |/|$))"
+
+# The C math library's names, which C++ overloads by type under `std::`.
+LIBC_MATH_NAMES = ("sqrt|cbrt|pow|exp|exp2|expm1|log|log2|log10|log1p|sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|asinh|acosh|atanh|" +
+                   "hypot|fabs|fmod|remainder|floor|ceil|trunc|lround|llround|nearbyint|rint|fma|fmin|fmax|fdim|copysign|ldexp|frexp|" +
+                   "modf|scalbn|ilogb|logb|erf|erfc|tgamma|lgamma")
+
+# The CUDA and HIP math API's names beyond C's, overloaded by type in C++ and spelled with a suffix in C.
+VENDOR_MATH_NAMES = "rsqrt|rcbrt|rhypot|exp10|sincos|sinpi|cospi|sincospi|norm3d|rnorm3d|norm4d|rnorm4d|erfinv|erfcinv|normcdf|normcdfinv"
+
+def _math_spellings(c):
+    """Denies bare and typed C math names, outside the C device headers `math_spellings_exempt` names."""
+    if [True for pattern in c.setting("math_spellings_exempt") if _shell_glob_matches(c.path(), pattern)]:
+        return []
+    bare, typed = [], []
+    for hit in c.hits("call"):
+        code = re.sub("//.*$", "", hit.text, 1)
+        if c.has("note", hit.line):
+            continue
+        if re.search(r"(^|[^A-Za-z0-9_])((" + LIBC_MATH_NAMES + "|" + VENDOR_MATH_NAMES + r")[fl])\s*\(", code):
+            typed.append(hit)
+        elif (re.search(r"(^|[^A-Za-z0-9_:.>]|(^|[^A-Za-z0-9_])::)(" + LIBC_MATH_NAMES + r")\s*\(", code) and
+              not re.search(r"\b(void|auto|bool|float|double|[a-z0-9_]+_t)\s+(" + LIBC_MATH_NAMES + r")\s*\(", code)):
+            bare.append(hit)
+    denials = []
+    if bare:
+        denials.append(c.deny(bare, "%s calls a C math function bare; spell it std::sqrt(x) or std::atan2(y, x):" % c.path()))
+    if typed:
+        denials.append(c.deny(typed, "%s spells a math function by its float or long double name, which narrows a wider argument;\n" % c.path() +
+                                     "            write std::fmax(x, 0.0f), or a vendor's overloaded rsqrt(x), whose overload follows the argument:"))
+    return denials
+
+check("math_spellings", _math_spellings, paths = MATH_SPELLING_SOURCES, view = "prose", unless = ["note"],
+      patterns = {"call": "(" + LIBC_MATH_NAMES + "|" + VENDOR_MATH_NAMES + r")[fl]?\s*\(", "note": MATH_NOTE_OR_DIRECTIVE_LINE})
+example(rejects = "math_spellings", path = "include/@project_include_prefix@/probe.hpp",
+        text = source_file("include/@project_include_prefix@/probe.hpp", "inline float probe(float value) noexcept { return sqrt(value); }\n"))
+example(rejects = "math_spellings", path = "include/@project_include_prefix@/probe.cu",
+        text = source_file("include/@project_include_prefix@/probe.cu", "__device__ inline float probe(float value) { return fmaxf(value, 0.0f); }\n"))
+example(rejects = "math_spellings", path = "include/@project_include_prefix@/probe.cu",
+        text = source_file("include/@project_include_prefix@/probe.cu", "__device__ inline float probe(float value) { return rsqrtf(value); }\n"))
+example(rejects = "math_spellings", path = "include/@project_include_prefix@/probe.hpp",
+        text = source_file("include/@project_include_prefix@/probe.hpp", "inline float probe(float value) noexcept { return std::sqrtf(value); }\n"))
+example(accepts = "math_spellings", path = "include/@project_include_prefix@/probe.hpp",
+        text = source_file("include/@project_include_prefix@/probe.hpp", "inline float probe(float value) noexcept { return std::sqrt(value) + kernel.exp(value); }\n"))
+example(accepts = "math_spellings", path = "include/@project_include_prefix@/probe.cu",
+        text = source_file("include/@project_include_prefix@/probe.cu", "__device__ inline float probe(float value) { return std::fmax(rsqrt(value), 0.0f); }\n"))
+
+# endregion Pointers and Types
+
 # region Commit Messages
 
 APPROVED_VERBS = "Add|Break|Chore|Docs|Fix|Improve|Make"

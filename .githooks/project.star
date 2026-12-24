@@ -3,7 +3,7 @@
 # The library is C, CUDA tiers included: every include/stringzilla `.cuh` is C with `extern "C"` linkage.
 
 settings(
-    shared_sha256 = "8e8298b7509586725835b62c43c46aef4c13a4cbfe1938dc0e2af66836010c3e",
+    shared_sha256 = "7e3609335d6254dfb871bcb83d52daba73d75f797338d9f9877fc88081ac1ad4",
     project_name = "StringZilla",
     project_namespace = "ashvardanian::stringzilla",
     project_include_prefix = "stringzilla",
@@ -49,6 +49,8 @@ settings(
     project_namespace_alias = "sz",
     # The test files that are harness and own stdout, as shell patterns.
     stdout_harness_paths = ["test/harness.*", "test/main.*", "test/main_*.*"],
+    # The CUDA and HIP headers written in C, where neither `sqrtf` nor `std::sqrt` exists to choose.
+    math_spellings_exempt = ["include/stringzilla/*.cuh"],
     # The directories whose C and C++ sources the three gates and the nesting limit judge.
     gated_source_directories = ["include", "src", "cpp"],
     # The `::types` container headers, as shell patterns, which link nothing but the C ABI; empty without containers.
