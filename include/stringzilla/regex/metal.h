@@ -294,9 +294,6 @@ enum { sz_regex_retry_bytes_metal_k = 4 * sizeof(sz_u64_t) };
 /** Bytes of a candidate's result or link, and of a checkpoint, as the kernels lay them out. */
 enum { sz_regex_result_bytes_metal_k = 16, sz_regex_checkpoint_bytes_metal_k = 16 };
 
-/** Rounds up to a multiple of 16 bytes, which every array of the workspace starts at. */
-STRINGZILLA_INLINE sz_size_t sz_regex_aligned_metal_(sz_size_t bytes) { return (bytes + 15) / 16 * 16; }
-
 /** Cells of a row of either DFA, as @c sz_regex_stride_ counts them,
  *  or one block for a vocabulary with neither. */
 STRINGZILLA_INLINE sz_size_t sz_regex_stride_metal_(sz_regex_engine_t const *engine) {
@@ -316,8 +313,8 @@ STRINGZILLA_INLINE sz_size_t sz_regex_rounds_count_metal_(sz_size_t chunks) {
  *  as the kernels carve it. */
 STRINGZILLA_INLINE sz_size_t sz_regex_pike_bytes_metal_(sz_regex_engine_t const *engine, sz_size_t slots_count) {
     sz_size_t const states = engine->nfa_states_count, entered = engine->nfa_links_count + 1;
-    return sz_regex_aligned_metal_(((states + entered + 2) * slots_count + 2 * (states + entered)) * sizeof(sz_u64_t) +
-                                   (2 * states + entered) * sizeof(sz_u32_t));
+    return sz_regex_aligned_(((states + entered + 2) * slots_count + 2 * (states + entered)) * sizeof(sz_u64_t) +
+                             (2 * states + entered) * sizeof(sz_u32_t));
 }
 
 /** Levels of nested lookarounds, each a pass behind and a pass ahead over the levels below;
@@ -442,38 +439,37 @@ STRINGZILLA_INLINE sz_regex_arena_metal_t sz_regex_arena_metal_(sz_regex_engine_
     for (arena.looks_mask = 1; arena.looks_mask <= capacity; arena.looks_mask = arena.looks_mask * 2 + 1) {}
     arena.pike_slots = sz_regex_capture_slots_(engine);
     arena.pike_bytes = sz_regex_pike_bytes_metal_(engine, arena.pike_slots);
-    arena.positions_bytes = sz_regex_aligned_metal_(2 * (sz_size_t)engine->positions_words * sizeof(sz_u64_t));
+    arena.positions_bytes = sz_regex_aligned_(2 * (sz_size_t)engine->positions_words * sizeof(sz_u64_t));
     arena.passes_bytes = looks_words ? arena.pike_bytes + 2 * looks_words * sizeof(sz_u64_t) : 0;
     arena.edges = 0;
-    arena.extents = arena.edges + sz_regex_aligned_metal_((segments + 1) * sizeof(sz_u32_t));
-    arena.carry = arena.extents + sz_regex_aligned_metal_(segments * sz_regex_extent_bytes_metal_k);
-    arena.plan = arena.carry + sz_regex_aligned_metal_(sz_regex_carry_bytes_metal_k);
-    arena.counters = arena.plan + sz_regex_aligned_metal_(sz_regex_plan_words_metal_k * sizeof(sz_u64_t));
+    arena.extents = arena.edges + sz_regex_aligned_((segments + 1) * sizeof(sz_u32_t));
+    arena.carry = arena.extents + sz_regex_aligned_(segments * sz_regex_extent_bytes_metal_k);
+    arena.plan = arena.carry + sz_regex_aligned_(sz_regex_carry_bytes_metal_k);
+    arena.counters = arena.plan + sz_regex_aligned_(sz_regex_plan_words_metal_k * sizeof(sz_u64_t));
     arena.flags = arena.counters +
-                  sz_regex_aligned_metal_((sz_regex_ends_pike_parked_counter_metal_k + 1) * sizeof(sz_u32_t));
-    arena.tile_sums = arena.flags +
-                      sz_regex_aligned_metal_((sz_regex_rounds_count_metal_(chunks) + 2) * sizeof(sz_u32_t));
+                  sz_regex_aligned_((sz_regex_ends_pike_parked_counter_metal_k + 1) * sizeof(sz_u32_t));
+    arena.tile_sums = arena.flags + sz_regex_aligned_((sz_regex_rounds_count_metal_(chunks) + 2) * sizeof(sz_u32_t));
     arena.handoffs = arena.tile_sums + sz_regex_scan_tiles_metal_k * sizeof(sz_u64_t);
     arena.handoff_edges = arena.handoffs + sets * set_words * sizeof(sz_u64_t);
     arena.undecided = arena.handoff_edges +
-                      sz_regex_aligned_metal_(set_words ? (segments + 1) * flows * set_words * sizeof(sz_u64_t) : 0);
-    arena.affines = arena.undecided + sz_regex_aligned_metal_(sets * sz_regex_undecided_bytes_metal_k);
+                      sz_regex_aligned_(set_words ? (segments + 1) * flows * set_words * sizeof(sz_u64_t) : 0);
+    arena.affines = arena.undecided + sz_regex_aligned_(sets * sz_regex_undecided_bytes_metal_k);
     arena.affines_next = arena.affines + sets * sz_regex_affine_bytes_metal_k;
     arena.looks = arena.affines_next + sets * sz_regex_affine_bytes_metal_k;
-    arena.slots = arena.looks + sz_regex_aligned_metal_(engine->lookarounds_count ? capacity * sizeof(sz_u32_t) : 0);
-    arena.results = arena.slots + sz_regex_aligned_metal_(candidates * sizeof(sz_u32_t));
+    arena.slots = arena.looks + sz_regex_aligned_(engine->lookarounds_count ? capacity * sizeof(sz_u32_t) : 0);
+    arena.results = arena.slots + sz_regex_aligned_(candidates * sizeof(sz_u32_t));
     arena.links = arena.results + candidates * sz_regex_result_bytes_metal_k;
     arena.links_next = arena.links + candidates * sz_regex_result_bytes_metal_k;
     // The chain's arrays live in the links' second buffer, dead once links settle into the first.
     arena.nexts = arena.links_next;
-    arena.exits = arena.nexts + sz_regex_aligned_metal_(candidates * sizeof(sz_u32_t));
-    arena.exits_next = arena.exits + sz_regex_aligned_metal_(candidates * sizeof(sz_u32_t));
-    arena.keep = arena.exits_next + sz_regex_aligned_metal_(candidates * sizeof(sz_u32_t));
+    arena.exits = arena.nexts + sz_regex_aligned_(candidates * sizeof(sz_u32_t));
+    arena.exits_next = arena.exits + sz_regex_aligned_(candidates * sizeof(sz_u32_t));
+    arena.keep = arena.exits_next + sz_regex_aligned_(candidates * sizeof(sz_u32_t));
     sz_size_t const links_bytes = sz_max_of_two((candidates + 1) * sz_regex_result_bytes_metal_k,
-                                                4 * sz_regex_aligned_metal_(candidates * sizeof(sz_u32_t)));
+                                                4 * sz_regex_aligned_(candidates * sizeof(sz_u32_t)));
     arena.pike_ends = sz_regex_ends_pike_layout_(engine, links_bytes, arena.pike_bytes);
     arena.links_list = arena.links_next + arena.pike_ends.links_bytes;
-    arena.walks = arena.links_list + sz_regex_aligned_metal_(candidates * sizeof(sz_u32_t));
+    arena.walks = arena.links_list + sz_regex_aligned_(candidates * sizeof(sz_u32_t));
     sz_size_t const bytes_per_thread = sz_max_of_two(sz_max_of_two(arena.pike_bytes, arena.positions_bytes),
                                                      arena.passes_bytes);
     sz_size_t const walks_bytes = sz_regex_device_walks_bytes_(chunks, segments, sz_regex_threads_per_group_metal_k,
@@ -481,19 +477,19 @@ STRINGZILLA_INLINE sz_regex_arena_metal_t sz_regex_arena_metal_(sz_regex_engine_
     arena.segment_blocks = sz_size_saturating_add(arena.walks, walks_bytes);
     // Offsets within each segment's own block.
     arena.entries = 0;
-    arena.chunk_offsets = arena.entries + sz_regex_aligned_metal_(chunks * sizeof(sz_u32_t));
-    arena.chunk_kept = arena.chunk_offsets + sz_regex_aligned_metal_((chunks + 1) * sizeof(sz_u64_t));
-    arena.chunk_sums = arena.chunk_kept + sz_regex_aligned_metal_((chunks + 1) * sizeof(sz_u64_t));
-    arena.chunk_covers = arena.chunk_sums + sz_regex_aligned_metal_((chunks + 1) * sizeof(sz_u64_t));
-    arena.chunk_haystacks = arena.chunk_covers + sz_regex_aligned_metal_((chunks + 1) * sizeof(sz_u64_t));
-    arena.frontiers = arena.chunk_haystacks + sz_regex_aligned_metal_(chunks * sizeof(sz_u64_t));
-    arena.compositions = arena.frontiers + sz_regex_aligned_metal_(chunks * sz_regex_frontier_bytes_metal_k);
-    arena.compositions_next = arena.compositions + sz_regex_aligned_metal_(chunks * sz_regex_composition_bytes_metal_k);
-    arena.starts = arena.compositions_next + sz_regex_aligned_metal_(chunks * sz_regex_composition_bytes_metal_k);
+    arena.chunk_offsets = arena.entries + sz_regex_aligned_(chunks * sizeof(sz_u32_t));
+    arena.chunk_kept = arena.chunk_offsets + sz_regex_aligned_((chunks + 1) * sizeof(sz_u64_t));
+    arena.chunk_sums = arena.chunk_kept + sz_regex_aligned_((chunks + 1) * sizeof(sz_u64_t));
+    arena.chunk_covers = arena.chunk_sums + sz_regex_aligned_((chunks + 1) * sizeof(sz_u64_t));
+    arena.chunk_haystacks = arena.chunk_covers + sz_regex_aligned_((chunks + 1) * sizeof(sz_u64_t));
+    arena.frontiers = arena.chunk_haystacks + sz_regex_aligned_(chunks * sizeof(sz_u64_t));
+    arena.compositions = arena.frontiers + sz_regex_aligned_(chunks * sz_regex_frontier_bytes_metal_k);
+    arena.compositions_next = arena.compositions + sz_regex_aligned_(chunks * sz_regex_composition_bytes_metal_k);
+    arena.starts = arena.compositions_next + sz_regex_aligned_(chunks * sz_regex_composition_bytes_metal_k);
     arena.checkpoints = arena.starts + positions_per_segment / 8;
     arena.checkpoints_bytes = (positions_per_segment / sz_regex_checkpoint_slots_metal_k + 1) *
                               sz_regex_checkpoint_bytes_metal_k;
-    arena.segment_bytes = sz_regex_aligned_metal_(arena.checkpoints + arena.checkpoints_bytes);
+    arena.segment_bytes = sz_regex_aligned_(arena.checkpoints + arena.checkpoints_bytes);
     arena.total = sz_size_saturating_add(arena.segment_blocks, sz_size_saturating_mul(segments, arena.segment_bytes));
     return arena;
 }

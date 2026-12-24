@@ -279,7 +279,7 @@ STRINGZILLA_INLINE sz_size_t sz_subdocuments_walkers_metal_(sz_subdocuments_engi
 /** Takes @p bytes past @p offset, each array 64-byte aligned, and returns where they start. */
 STRINGZILLA_INLINE sz_size_t sz_subdocuments_take_metal_(sz_size_t *offset, sz_size_t bytes) {
     sz_size_t const taken = *offset;
-    *offset += sz_size_divide_round_up(bytes, 64) * 64;
+    *offset = sz_size_saturating_add(*offset, sz_size_saturating_mul(sz_size_divide_round_up(bytes, 64), 64));
     return taken;
 }
 
@@ -374,15 +374,20 @@ STRINGZILLA_INLINE sz_subdocuments_plan_metal_t sz_subdocuments_plan_metal_(sz_s
     sz_subdocuments_large_metal_t large;
     plan.threads = sz_min_of_two(count, walkers);
     plan.counted = sz_subdocuments_header_words_metal_k * sizeof(sz_u32_t);
-    plan.deep = plan.counted + (count + 1) * sizeof(sz_u64_t);
-    plan.large = plan.deep + sz_size_divide_round_up(count, 2) * sizeof(sz_u64_t);
-    plan.keys = plan.large + 2 * count * sizeof(sz_u64_t);
-    plan.tiles = plan.keys + plan.threads * key_bytes;
-    plan.stacks = plan.tiles + sz_subdocuments_scan_tiles_metal_k * sizeof(sz_u64_t);
-    plan.stacks_bytes = sz_max_of_two(plan.threads * sz_subdocuments_frames_metal_k,
-                                      deep_frames + sz_subdocuments_spare_frames_(engine)) *
-                        frame_bytes;
-    plan.region = sz_size_divide_round_up(plan.stacks + plan.stacks_bytes, 64) * 64;
+    // Parts growing with the documents saturate, so a count or length no memory holds is refused.
+    plan.deep = sz_size_saturating_add(plan.counted,
+                                       sz_size_saturating_mul(sz_size_saturating_add(count, 1), sizeof(sz_u64_t)));
+    plan.large = sz_size_saturating_add(plan.deep,
+                                        sz_size_saturating_mul(sz_size_divide_round_up(count, 2), sizeof(sz_u64_t)));
+    plan.keys = sz_size_saturating_add(plan.large, sz_size_saturating_mul(count, 2 * sizeof(sz_u64_t)));
+    plan.tiles = sz_size_saturating_add(plan.keys, plan.threads * key_bytes);
+    plan.stacks = sz_size_saturating_add(plan.tiles, sz_subdocuments_scan_tiles_metal_k * sizeof(sz_u64_t));
+    plan.stacks_bytes = sz_size_saturating_mul(
+        sz_max_of_two(plan.threads * sz_subdocuments_frames_metal_k,
+                      sz_size_saturating_add(deep_frames, sz_subdocuments_spare_frames_(engine))),
+        frame_bytes);
+    plan.region = sz_size_saturating_mul(
+        sz_size_divide_round_up(sz_size_saturating_add(plan.stacks, plan.stacks_bytes), 64), 64);
     // Frame- and length-routed documents both pass this floor, each rounding up one more chunk.
     sz_size_t const listed_floor = sz_subdocuments_deep_frames_metal_k - sz_subdocuments_spare_frames_(engine);
     plan.chunks = cooperative && documents_bytes > listed_floor
@@ -396,10 +401,11 @@ STRINGZILLA_INLINE sz_subdocuments_plan_metal_t sz_subdocuments_plan_metal_(sz_s
                                            sz_subdocuments_threads_per_group_metal_k);
     plan.bytes = plan.region;
     if (plan.chunks)
-        plan.bytes += sz_subdocuments_large_layout_metal_(engine, 0, count, plan.chunks, plan.large_threads, key_bytes,
-                                                          plan.chunks * sz_subdocuments_chunk_bytes_metal_k,
-                                                          plan.chunks * sz_subdocuments_chunk_bytes_metal_k / 2,
-                                                          &large);
+        plan.bytes = sz_size_saturating_add(
+            plan.bytes,
+            sz_subdocuments_large_layout_metal_(engine, 0, count, plan.chunks, plan.large_threads, key_bytes,
+                                                plan.chunks * sz_subdocuments_chunk_bytes_metal_k,
+                                                plan.chunks * sz_subdocuments_chunk_bytes_metal_k / 2, &large));
     return plan;
 }
 
@@ -734,6 +740,7 @@ STRINGZILLA_API sz_status_t sz_subdocuments_workspace_metal(sz_subdocuments_engi
                                                                              walkers, resident_threads);
     sz_subdocuments_plan_metal_t const smallest = sz_subdocuments_plan_metal_(engine, documents_count, 0, walkers,
                                                                               resident_threads);
+    if (largest.bytes == STRINGZILLA_SIZE_MAX) return sz_unexpected_dimensions_k;
     sz_workspace_fill_device_(workspace, largest.bytes, smallest.bytes, 0);
     return sz_success_k;
 }

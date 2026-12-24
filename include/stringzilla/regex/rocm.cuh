@@ -438,110 +438,6 @@ static __global__ void __launch_bounds__(sz_regex_threads_per_block_simt_k)
 }
 #endif // STRINGZILLA_FAMILY_REGEX
 
-/** The geometry of a call's workspace, its first byte, and the byte offsets of everything in it:
- *  the arrays every segment reuses first, then each segment's own block of arrays it keeps. */
-typedef struct sz_regex_arena_rocm_t {
-    sz_ptr_t block;
-    sz_regex_ends_pike_layout_t pike_ends;
-    sz_size_t chunks, segments, positions_per_segment, candidates;
-    sz_size_t pike_slots, pike_bytes, positions_bytes, passes_bytes;
-    sz_size_t set_words;
-    sz_size_t edges, extents, carry, plan, counters, flags, scan_chain, scan_states;
-    sz_size_t handoffs, handoff_edges, undecided, affines, affines_next, looks, looks_mask;
-    sz_size_t slots, results, links, links_next, links_list, nexts, exits, exits_next, keep, walks;
-    sz_size_t segment_blocks, segment_bytes;
-    sz_size_t entries, chunk_offsets, chunk_kept, chunk_sums, chunk_covers, chunk_haystacks;
-    sz_size_t frontiers, compositions, compositions_next, starts, checkpoints, checkpoints_bytes, total;
-} sz_regex_arena_rocm_t;
-
-/** Rounds up to a multiple of 16 bytes, which every array of the workspace starts at. */
-STRINGZILLA_INLINE sz_size_t sz_regex_aligned_rocm_(sz_size_t bytes) { return (bytes + 15) / 16 * 16; }
-
-/**
- *  @brief Lays the workspace of @p engine out for @p segments segments of @p chunks chunks each.
- *
- *  Segments share the walks, the lookaround table and space for one segment's candidates.
- *  Each segment keeps its own start bits, checkpoints and states at chunk boundaries.
- */
-STRINGZILLA_INLINE sz_regex_arena_rocm_t sz_regex_arena_rocm_(sz_regex_engine_t const *engine, sz_size_t chunks,
-                                                              sz_size_t segments) {
-    sz_size_t const positions_per_segment = chunks * sz_regex_positions_per_chunk_k;
-    sz_size_t const capacity = segments * positions_per_segment;
-    sz_size_t const candidates = sz_min_of_two(engine->matches_budget, positions_per_segment);
-    sz_size_t const looks_words = sz_regex_looks_words_simt_(engine);
-    sz_u32_t const dfas = sz_regex_body_dfas_simt_(engine);
-    sz_size_t set_words = sz_max_of_two((sz_size_t)engine->positions_words, looks_words), sets, flows, index;
-    sz_regex_arena_rocm_t arena;
-    for (index = 0; index != engine->lookarounds_count; ++index)
-        if (dfas & (sz_u32_t)sz_regex_look_lookaround_k << index)
-            set_words = sz_max_of_two(
-                set_words, sz_size_divide_round_up(
-                               (sz_size_t)sz_regex_body_reach_simt_(engine, (sz_u32_t)index, STRINGZILLA_NULL), 64));
-    sets = set_words ? chunks : 0;
-    flows = 1 + 2 * (sz_size_t)sz_regex_levels_simt_(engine) + (sz_size_t)sz_u32_popcount(dfas);
-    arena.block = STRINGZILLA_NULL, arena.chunks = chunks, arena.segments = segments;
-    arena.positions_per_segment = positions_per_segment, arena.candidates = candidates, arena.set_words = set_words;
-    // The window spans a power of two past the corpus, whose chunk grids the PikeVM walks divide.
-    for (arena.looks_mask = 1; arena.looks_mask <= capacity; arena.looks_mask = arena.looks_mask * 2 + 1) {}
-    arena.pike_slots = sz_regex_capture_slots_(engine);
-    arena.pike_bytes = sz_regex_pike_bytes_simt_(engine, arena.pike_slots);
-    arena.positions_bytes = sz_regex_aligned_rocm_(2 * (sz_size_t)engine->positions_words * sizeof(sz_u64_t));
-    arena.passes_bytes = looks_words ? arena.pike_bytes + 2 * looks_words * sizeof(sz_u64_t) : 0;
-    arena.edges = 0;
-    arena.extents = arena.edges + sz_regex_aligned_rocm_((segments + 1) * sizeof(sz_u32_t));
-    arena.carry = arena.extents + sz_regex_aligned_rocm_(segments * sizeof(sz_regex_extent_simt_t));
-    arena.plan = arena.carry + sz_regex_aligned_rocm_(sizeof(sz_regex_carry_simt_t));
-    arena.counters = arena.plan + sz_regex_aligned_rocm_(sz_regex_plan_words_simt_k * sizeof(sz_size_t));
-    arena.flags = arena.counters +
-                  sz_regex_aligned_rocm_((sz_regex_ends_pike_parked_counter_simt_k + 1) * sizeof(sz_u32_t));
-    arena.scan_chain = arena.flags +
-                       sz_regex_aligned_rocm_((sz_regex_rounds_count_simt_(chunks) + 2) * sizeof(sz_u32_t));
-    arena.scan_states = arena.scan_chain + 2 * sizeof(sz_u64_t);
-    arena.handoffs = arena.scan_states + 2 * sz_chain_tiles_max_k * sizeof(sz_u64_t);
-    arena.handoff_edges = arena.handoffs + sets * set_words * sizeof(sz_u64_t);
-    arena.undecided = arena.handoff_edges +
-                      sz_regex_aligned_rocm_(set_words ? (segments + 1) * flows * set_words * sizeof(sz_u64_t) : 0);
-    arena.affines = arena.undecided + sz_regex_aligned_rocm_(sets * sizeof(sz_regex_undecided_simt_t));
-    arena.affines_next = arena.affines + sets * sizeof(sz_regex_affine_simt_t);
-    arena.looks = arena.affines_next + sets * sizeof(sz_regex_affine_simt_t);
-    arena.slots = arena.looks + sz_regex_aligned_rocm_(engine->lookarounds_count ? capacity * sizeof(sz_u32_t) : 0);
-    arena.results = arena.slots + sz_regex_aligned_rocm_(candidates * sizeof(sz_u32_t));
-    arena.links = arena.results + candidates * sizeof(sz_regex_result_simt_t);
-    arena.links_next = arena.links + candidates * sizeof(sz_regex_result_simt_t);
-    // The chain's arrays live in the links' second buffer, dead once links settle into the first.
-    arena.nexts = arena.links_next;
-    arena.exits = arena.nexts + sz_regex_aligned_rocm_(candidates * sizeof(sz_u32_t));
-    arena.exits_next = arena.exits + sz_regex_aligned_rocm_(candidates * sizeof(sz_u32_t));
-    arena.keep = arena.exits_next + sz_regex_aligned_rocm_(candidates * sizeof(sz_u32_t));
-    sz_size_t const links_bytes = sz_max_of_two((candidates + 1) * sizeof(sz_regex_result_simt_t),
-                                                4 * sz_regex_aligned_rocm_(candidates * sizeof(sz_u32_t)));
-    arena.pike_ends = sz_regex_ends_pike_layout_(engine, links_bytes, arena.pike_bytes);
-    arena.links_list = arena.links_next + arena.pike_ends.links_bytes;
-    arena.walks = arena.links_list + sz_regex_aligned_rocm_(candidates * sizeof(sz_u32_t));
-    sz_size_t const bytes_per_thread = sz_max_of_two(sz_max_of_two(arena.pike_bytes, arena.positions_bytes),
-                                                     arena.passes_bytes);
-    sz_size_t const walks_bytes = sz_regex_device_walks_bytes_(chunks, segments, sz_regex_threads_per_block_simt_k,
-                                                               bytes_per_thread);
-    arena.segment_blocks = sz_size_saturating_add(arena.walks, walks_bytes);
-    // Offsets within each segment's own block.
-    arena.entries = 0;
-    arena.chunk_offsets = arena.entries + sz_regex_aligned_rocm_(chunks * sizeof(sz_u32_t));
-    arena.chunk_kept = arena.chunk_offsets + sz_regex_aligned_rocm_((chunks + 1) * sizeof(sz_size_t));
-    arena.chunk_sums = arena.chunk_kept + sz_regex_aligned_rocm_((chunks + 1) * sizeof(sz_size_t));
-    arena.chunk_covers = arena.chunk_sums + sz_regex_aligned_rocm_((chunks + 1) * sizeof(sz_size_t));
-    arena.chunk_haystacks = arena.chunk_covers + sz_regex_aligned_rocm_((chunks + 1) * sizeof(sz_size_t));
-    arena.frontiers = arena.chunk_haystacks + sz_regex_aligned_rocm_(chunks * sizeof(sz_size_t));
-    arena.compositions = arena.frontiers + sz_regex_aligned_rocm_(chunks * sizeof(sz_regex_frontier_simt_t));
-    arena.compositions_next = arena.compositions + sz_regex_aligned_rocm_(chunks * sizeof(sz_regex_composition_simt_t));
-    arena.starts = arena.compositions_next + sz_regex_aligned_rocm_(chunks * sizeof(sz_regex_composition_simt_t));
-    arena.checkpoints = arena.starts + positions_per_segment / 8;
-    arena.checkpoints_bytes = (positions_per_segment / sz_regex_checkpoint_slots_simt_k + 1) *
-                              sizeof(sz_regex_checkpoint_simt_t);
-    arena.segment_bytes = sz_regex_aligned_rocm_(arena.checkpoints + arena.checkpoints_bytes);
-    arena.total = sz_size_saturating_add(arena.segment_blocks, sz_size_saturating_mul(segments, arena.segment_bytes));
-    return arena;
-}
-
 /** Chunks a segment spans on the current device, its resident threads. */
 STRINGZILLA_INLINE sz_size_t sz_regex_resident_chunks_rocm_(void) {
     return sz_regex_segment_chunks_simt_(sz_device_multiprocessors_rocm_() *
@@ -549,24 +445,24 @@ STRINGZILLA_INLINE sz_size_t sz_regex_resident_chunks_rocm_(void) {
 }
 
 /** Workspace for @p positions input positions, including one end per haystack. */
-STRINGZILLA_INLINE sz_regex_arena_rocm_t sz_regex_arena_sized_rocm_(sz_regex_engine_t const *engine,
+STRINGZILLA_INLINE sz_regex_arena_simt_t sz_regex_arena_sized_rocm_(sz_regex_engine_t const *engine,
                                                                     sz_size_t positions) {
     sz_size_t const resident_chunks = sz_regex_resident_chunks_rocm_();
     sz_size_t const chunks = sz_regex_device_chunks_(positions, sz_regex_threads_per_block_simt_k, resident_chunks);
-    return sz_regex_arena_rocm_(engine, chunks, sz_regex_device_segments_(positions, chunks));
+    return sz_regex_arena_simt_(engine, chunks, sz_regex_device_segments_(positions, chunks));
 }
 
 /** Fit the widest segment first, then as many segments as the workspace holds. */
-STRINGZILLA_INLINE sz_regex_arena_rocm_t sz_regex_arena_fit_rocm_(sz_regex_engine_t const *engine,
+STRINGZILLA_INLINE sz_regex_arena_simt_t sz_regex_arena_fit_rocm_(sz_regex_engine_t const *engine,
                                                                   sz_size_t workspace_bytes) {
     sz_size_t const resident_chunks = sz_regex_resident_chunks_rocm_();
-    sz_regex_arena_rocm_t arena = sz_regex_arena_rocm_(engine, sz_regex_threads_per_block_simt_k, 1);
+    sz_regex_arena_simt_t arena = sz_regex_arena_simt_(engine, sz_regex_threads_per_block_simt_k, 1);
     if (arena.total == STRINGZILLA_SIZE_MAX || arena.total > workspace_bytes) {
         arena.chunks = 0;
         return arena;
     }
     while (arena.chunks < resident_chunks) {
-        sz_regex_arena_rocm_t const candidate = sz_regex_arena_rocm_(engine, arena.chunks * 2, 1);
+        sz_regex_arena_simt_t const candidate = sz_regex_arena_simt_(engine, arena.chunks * 2, 1);
         if (candidate.total == STRINGZILLA_SIZE_MAX || candidate.total > workspace_bytes) return arena;
         arena = candidate;
     }
@@ -574,7 +470,7 @@ STRINGZILLA_INLINE sz_regex_arena_rocm_t sz_regex_arena_fit_rocm_(sz_regex_engin
     sz_size_t maximum_segments = sz_min_of_two(1 + (workspace_bytes - arena.total) / arena.segment_bytes, arena.chunks);
     while (arena.segments < maximum_segments) {
         sz_size_t const segments = maximum_segments - (maximum_segments - arena.segments) / 2;
-        sz_regex_arena_rocm_t const candidate = sz_regex_arena_rocm_(engine, arena.chunks, segments);
+        sz_regex_arena_simt_t const candidate = sz_regex_arena_simt_(engine, arena.chunks, segments);
         if (candidate.total != STRINGZILLA_SIZE_MAX && candidate.total <= workspace_bytes) arena = candidate;
         else maximum_segments = segments - 1;
     }
@@ -650,7 +546,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_scan_rocm_(sz_regex_round_simt_t *round,
  *      the members no table fills and no DFA steps.
  */
 STRINGZILLA_INLINE sz_status_t sz_regex_flow_rocm_(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
-                                                   sz_regex_round_simt_t *round, sz_regex_arena_rocm_t const *arena,
+                                                   sz_regex_round_simt_t *round, sz_regex_arena_simt_t const *arena,
                                                    sz_regex_flow_simt_t flow, sz_u32_t level, sz_u32_t body,
                                                    sz_bool_t recording, sz_stream_t stream) {
     sz_bool_t const positions = (sz_bool_t)(flow == sz_regex_flow_positions_simt_k);
@@ -715,7 +611,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_flow_rocm_(sz_regex_engine_t const *engi
  *  flow over the members no table fills and no DFA steps, then a flow per body DFA. */
 STRINGZILLA_INLINE sz_status_t sz_regex_passes_rocm_(sz_regex_engine_t const *engine,
                                                      sz_strings_view_t const *haystacks, sz_regex_round_simt_t *round,
-                                                     sz_regex_arena_rocm_t const *arena, sz_u32_t level,
+                                                     sz_regex_arena_simt_t const *arena, sz_u32_t level,
                                                      sz_bool_t behind, sz_bool_t recording, sz_stream_t stream) {
     sz_regex_flow_simt_t const flow = behind ? sz_regex_flow_behind_simt_k : sz_regex_flow_ahead_simt_k;
     sz_u32_t negated, members = sz_regex_members_simt_(engine, level, behind, &negated), index;
@@ -733,7 +629,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_passes_rocm_(sz_regex_engine_t const *en
 /** Fills the segment @p round points at of the lookaround table with every level's passes up to
  *  @p levels, each level over the ones below it and handed the sets kept at the segment's edges. */
 STRINGZILLA_INLINE sz_status_t sz_regex_looks_rocm_(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,
-                                                    sz_regex_round_simt_t *round, sz_regex_arena_rocm_t const *arena,
+                                                    sz_regex_round_simt_t *round, sz_regex_arena_simt_t const *arena,
                                                     sz_u32_t levels, sz_stream_t stream) {
     sz_regex_engine_t launched_engine = sz_regex_engine_on_device_(engine);
     sz_strings_view_t launched_haystacks = *haystacks;
@@ -762,7 +658,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_looks_rocm_(sz_regex_engine_t const *eng
 STRINGZILLA_INLINE sz_status_t sz_regex_prime_segment_rocm_(sz_regex_engine_t const *engine,
                                                             sz_strings_view_t const *haystacks,
                                                             sz_regex_round_simt_t *round,
-                                                            sz_regex_arena_rocm_t const *arena, sz_stream_t stream) {
+                                                            sz_regex_arena_simt_t const *arena, sz_stream_t stream) {
     sz_regex_engine_t launched_engine = sz_regex_engine_on_device_(engine);
     sz_strings_view_t launched_haystacks = *haystacks;
     sz_size_t const shared_bytes = sz_regex_staged_bytes_simt_(engine, round->staged_cells);
@@ -796,7 +692,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_prime_segment_rocm_(sz_regex_engine_t co
  *  settling, as @c sz_regex_retries_metal_ does. */
 STRINGZILLA_INLINE sz_status_t sz_regex_retries_rocm_(sz_regex_engine_t const *engine,
                                                       sz_strings_view_t const *haystacks, sz_regex_round_simt_t *round,
-                                                      sz_regex_arena_rocm_t const *arena, sz_stream_t stream) {
+                                                      sz_regex_arena_simt_t const *arena, sz_stream_t stream) {
     sz_regex_engine_t launched_engine = sz_regex_engine_on_device_(engine);
     sz_strings_view_t launched_haystacks = *haystacks;
     void *walk_arguments[3], *round_arguments[1];
@@ -828,7 +724,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_retries_rocm_(sz_regex_engine_t const *e
  */
 STRINGZILLA_INLINE sz_status_t sz_regex_captures_rocm_(sz_regex_engine_t const *engine,
                                                        sz_strings_view_t const *haystacks, sz_regex_round_simt_t *round,
-                                                       sz_regex_arena_rocm_t const *arena, sz_stream_t stream) {
+                                                       sz_regex_arena_simt_t const *arena, sz_stream_t stream) {
     sz_regex_engine_t launched_engine = sz_regex_engine_on_device_(engine);
     sz_strings_view_t launched_haystacks = *haystacks;
     sz_size_t const pike_slots = arena->pike_slots;
@@ -878,7 +774,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_captures_rocm_(sz_regex_engine_t const *
 STRINGZILLA_INLINE sz_status_t sz_regex_ends_pike_slides_rocm_(sz_regex_engine_t const *engine,
                                                                sz_strings_view_t const *haystacks,
                                                                sz_regex_round_simt_t *round,
-                                                               sz_regex_arena_rocm_t const *arena, sz_size_t pike_walks,
+                                                               sz_regex_arena_simt_t const *arena, sz_size_t pike_walks,
                                                                sz_stream_t stream) {
     sz_regex_engine_t launched_engine = sz_regex_engine_on_device_(engine);
     sz_strings_view_t launched_haystacks = *haystacks;
@@ -958,39 +854,18 @@ STRINGZILLA_INLINE sz_status_t sz_regex_ends_pike_slides_rocm_(sz_regex_engine_t
     return status;
 }
 
-/** Points @p round at segment @p segment of the workspace @p arena lays out: its span, the extent
- *  the plan kernel settles them to, and its own block of arrays. */
-STRINGZILLA_INLINE void sz_regex_segment_rocm_(sz_regex_round_simt_t *round, sz_regex_arena_rocm_t const *arena,
-                                               sz_size_t segment) {
-    sz_ptr_t const own = arena->block + arena->segment_blocks + segment * arena->segment_bytes;
-    round->segment = segment, round->segment_begin = segment * arena->positions_per_segment;
-    round->extent = (sz_regex_extent_simt_t const *)(arena->block + arena->extents) + segment;
-    round->rounds = sz_regex_rounds_count_simt_(arena->chunks);
-    round->entries = (sz_u32_t *)(own + arena->entries);
-    round->chunk_offsets = (sz_size_t *)(own + arena->chunk_offsets);
-    round->chunk_kept = (sz_size_t *)(own + arena->chunk_kept);
-    round->chunk_sums = (sz_size_t *)(own + arena->chunk_sums);
-    round->chunk_covers = (sz_size_t *)(own + arena->chunk_covers);
-    round->chunk_haystacks = (sz_size_t *)(own + arena->chunk_haystacks);
-    round->frontiers = (sz_regex_frontier_simt_t *)(own + arena->frontiers);
-    round->compositions = (sz_regex_composition_simt_t *)(own + arena->compositions);
-    round->compositions_next = (sz_regex_composition_simt_t *)(own + arena->compositions_next);
-    round->starts = (sz_u64_t *)(own + arena->starts);
-    round->checkpoints = (sz_regex_checkpoint_simt_t *)(own + arena->checkpoints);
-}
-
 /** Sweeps level @p level's lookbehind passes over the segments left to right when @p behind, else
  *  its lookahead passes right to left, each over the lower levels' table, handing their sets on. */
 STRINGZILLA_INLINE sz_status_t sz_regex_handoffs_rocm_(sz_regex_engine_t const *engine,
                                                        sz_strings_view_t const *haystacks, sz_regex_round_simt_t *round,
-                                                       sz_regex_arena_rocm_t const *arena, sz_u32_t level,
+                                                       sz_regex_arena_simt_t const *arena, sz_u32_t level,
                                                        sz_bool_t behind, sz_stream_t stream) {
     sz_u32_t negated;
     sz_size_t step;
     sz_status_t status = sz_success_k;
     if (!(sz_regex_members_simt_(engine, level, behind, &negated) & ~sz_regex_singles_simt_(engine))) return status;
     for (step = 0; status == sz_success_k && step != arena->segments; ++step) {
-        sz_regex_segment_rocm_(round, arena, behind ? step : arena->segments - 1 - step);
+        sz_regex_segment_simt_(round, arena, behind ? step : arena->segments - 1 - step);
         status = sz_regex_looks_rocm_(engine, haystacks, round, arena, level - 1, stream);
         if (status == sz_success_k)
             status = sz_regex_passes_rocm_(engine, haystacks, round, arena, level, behind, sz_false_k, stream);
@@ -1014,7 +889,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_rocm_(sz_regex_engine_t const *en
                                                      sz_strings_view_t const *haystacks, sz_regex_round_simt_t *round,
                                                      void *workspace, sz_size_t workspace_bytes, sz_stream_t stream) {
     sz_ptr_t const block = (sz_ptr_t)workspace;
-    sz_regex_arena_rocm_t arena = sz_regex_arena_fit_rocm_(engine, workspace_bytes);
+    sz_regex_arena_simt_t arena = sz_regex_arena_fit_rocm_(engine, workspace_bytes);
     sz_size_t const segments = arena.segments;
     sz_bool_t const folded = (sz_bool_t)(engine->case_sensitivity != sz_cased_k);
     sz_u32_t const levels = sz_regex_levels_simt_(engine);
@@ -1087,7 +962,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_rocm_(sz_regex_engine_t const *en
     plan_arguments[3] = &arena.segments, plan_arguments[4] = &overflow;
     budget_arguments[0] = round, budget_arguments[1] = &extents, budget_arguments[2] = &arena.segments;
     budget_arguments[3] = &candidates;
-    sz_regex_segment_rocm_(round, &arena, 0);
+    sz_regex_segment_simt_(round, &arena, 0);
 
     // The extents come first; the plan and the carry, the ticket counter and both buffers of tile
     // states start clear.
@@ -1105,19 +980,19 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_rocm_(sz_regex_engine_t const *en
             status = sz_regex_handoffs_rocm_(engine, haystacks, round, &arena, level, sz_false_k, stream);
     }
     for (segment = 0; status == sz_success_k && levels && segment != segments; ++segment) {
-        sz_regex_segment_rocm_(round, &arena, segment);
+        sz_regex_segment_simt_(round, &arena, segment);
         status = sz_regex_looks_rocm_(engine, haystacks, round, &arena, levels, stream);
     }
     // Priming reads each segment's right neighbour, so the segments past the first prime right to
     // left; literal prefixes mark candidates without priming.
     for (segment = segments; status == sz_success_k && !engine->prefixes && segment-- > 1;) {
-        sz_regex_segment_rocm_(round, &arena, segment);
+        sz_regex_segment_simt_(round, &arena, segment);
         status = sz_regex_prime_segment_rocm_(engine, haystacks, round, &arena, stream);
     }
 
     for (segment = 0; status == sz_success_k && segment != segments; ++segment) {
         sz_size_t *chunk_offsets, *chunk_kept, *chunk_sums, *chunk_covers;
-        sz_regex_segment_rocm_(round, &arena, segment);
+        sz_regex_segment_simt_(round, &arena, segment);
         chunk_offsets = round->chunk_offsets, chunk_kept = round->chunk_kept;
         chunk_sums = round->chunk_sums, chunk_covers = round->chunk_covers;
         // A DFA's entries stay in each segment's own block, while positions hand their sets through
@@ -1266,7 +1141,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_workspace_check_rocm_(sz_regex_engine_t 
                                                               sz_strings_view_t const *haystacks, sz_size_t *overflow,
                                                               void *workspace, sz_size_t workspace_bytes) {
     if (!engine->memory) return sz_missing_kernel_k;
-    sz_regex_arena_rocm_t arena;
+    sz_regex_arena_simt_t arena;
     if (!overflow || !workspace) return sz_unexpected_dimensions_k;
     arena = sz_regex_arena_fit_rocm_(engine, workspace_bytes);
     if (!arena.chunks || arena.positions_per_segment * arena.segments < haystacks->count)

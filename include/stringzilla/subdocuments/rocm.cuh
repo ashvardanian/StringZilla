@@ -498,10 +498,12 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_workspace_scoped_rocm_(sz_subdocu
     if (!sz_memory_accessible_rocm_(engine->memory_device, engine->memory_bytes)) return sz_device_memory_mismatch_k;
     sz_size_t const walkers = sz_subdocuments_walkers_rocm_(engine);
     sz_size_t const resident_threads = sz_subdocuments_resident_threads_rocm_();
-    sz_workspace_fill_device_(
-        workspace,
-        sz_subdocuments_plan_simt_(engine, documents_count, documents_bytes, walkers, resident_threads).bytes,
-        sz_subdocuments_plan_simt_(engine, documents_count, 0, walkers, resident_threads).bytes, 0);
+    sz_size_t const fastest_bytes =
+        sz_subdocuments_plan_simt_(engine, documents_count, documents_bytes, walkers, resident_threads).bytes;
+    if (fastest_bytes == STRINGZILLA_SIZE_MAX) return sz_unexpected_dimensions_k;
+    sz_workspace_fill_device_(workspace, fastest_bytes,
+                              sz_subdocuments_plan_simt_(engine, documents_count, 0, walkers, resident_threads).bytes,
+                              0);
     return sz_success_k;
 }
 

@@ -312,7 +312,7 @@ STRINGZILLA_INLINE sz_size_t sz_regex_images_bytes_simt_(sz_regex_engine_t const
     sz_size_t const bytes = sz_regex_stride_(engine->classes_count, engine->lookarounds_count) *
                             (1 + sz_regex_priming_states_simt_k) * sizeof(sz_u32_t);
     if (!engine->forward_rows && !engine->reverse_rows) return 0;
-    return sz_size_divide_round_up(bytes, 16) * 16;
+    return sz_regex_aligned_(bytes);
 }
 
 /** Chunks a segment spans on a device keeping @p resident threads: the most a power of two holds,
@@ -362,7 +362,7 @@ STRINGZILLA_INLINE sz_size_t sz_regex_pike_bytes_simt_(sz_regex_engine_t const *
     sz_size_t const states = engine->nfa_states_count, entered = engine->nfa_links_count + 1;
     sz_size_t const bytes = ((states + entered + 2) * slots_count + 2 * (states + entered)) * sizeof(sz_size_t) +
                             (2 * states + entered) * sizeof(sz_u32_t);
-    return (bytes + 15) / 16 * 16;
+    return sz_regex_aligned_(bytes);
 }
 
 /** Levels of nested lookarounds, each a pass behind and a pass ahead over the levels
@@ -441,6 +441,126 @@ STRINGZILLA_INLINE sz_u32_t sz_regex_body_dfas_simt_(sz_regex_engine_t const *en
         if (sz_regex_body_reach_simt_(engine, index, STRINGZILLA_NULL))
             dfas |= (sz_u32_t)sz_regex_look_lookaround_k << index;
     return dfas;
+}
+
+/** The geometry of a call's workspace, its first byte, and the byte offsets of everything in it:
+ *  the arrays every segment reuses first, then each segment's own block of arrays it keeps. */
+typedef struct sz_regex_arena_simt_t {
+    sz_ptr_t block;
+    sz_regex_ends_pike_layout_t pike_ends;
+    sz_size_t chunks, segments, positions_per_segment, candidates;
+    sz_size_t pike_slots, pike_bytes, positions_bytes, passes_bytes;
+    sz_size_t set_words;
+    sz_size_t edges, extents, carry, plan, counters, flags, scan_chain, scan_states;
+    sz_size_t handoffs, handoff_edges, undecided, affines, affines_next, looks, looks_mask;
+    sz_size_t slots, results, links, links_next, links_list, nexts, exits, exits_next, keep, walks;
+    sz_size_t segment_blocks, segment_bytes;
+    sz_size_t entries, chunk_offsets, chunk_kept, chunk_sums, chunk_covers, chunk_haystacks;
+    sz_size_t frontiers, compositions, compositions_next, starts, checkpoints, checkpoints_bytes, total;
+} sz_regex_arena_simt_t;
+
+/**
+ *  @brief Lays the workspace of @p engine out for @p segments segments of @p chunks chunks each.
+ *
+ *  Segments share the walks, the lookaround table and space for one segment's candidates.
+ *  Each segment keeps its own start bits, checkpoints and states at chunk boundaries.
+ */
+STRINGZILLA_INLINE sz_regex_arena_simt_t sz_regex_arena_simt_(sz_regex_engine_t const *engine, sz_size_t chunks,
+                                                              sz_size_t segments) {
+    sz_size_t const positions_per_segment = chunks * sz_regex_positions_per_chunk_k;
+    sz_size_t const capacity = segments * positions_per_segment;
+    sz_size_t const candidates = sz_min_of_two(engine->matches_budget, positions_per_segment);
+    sz_size_t const looks_words = sz_regex_looks_words_simt_(engine);
+    sz_u32_t const dfas = sz_regex_body_dfas_simt_(engine);
+    sz_size_t set_words = sz_max_of_two((sz_size_t)engine->positions_words, looks_words), sets, flows, index;
+    sz_regex_arena_simt_t arena;
+    for (index = 0; index != engine->lookarounds_count; ++index)
+        if (dfas & (sz_u32_t)sz_regex_look_lookaround_k << index)
+            set_words = sz_max_of_two(
+                set_words, sz_size_divide_round_up(
+                               (sz_size_t)sz_regex_body_reach_simt_(engine, (sz_u32_t)index, STRINGZILLA_NULL), 64));
+    sets = set_words ? chunks : 0;
+    flows = 1 + 2 * (sz_size_t)sz_regex_levels_simt_(engine) + (sz_size_t)sz_u32_popcount(dfas);
+    arena.block = STRINGZILLA_NULL, arena.chunks = chunks, arena.segments = segments;
+    arena.positions_per_segment = positions_per_segment, arena.candidates = candidates, arena.set_words = set_words;
+    // The window spans a power of two past the corpus, whose chunk grids the PikeVM walks divide.
+    for (arena.looks_mask = 1; arena.looks_mask <= capacity; arena.looks_mask = arena.looks_mask * 2 + 1) {}
+    arena.pike_slots = sz_regex_capture_slots_(engine);
+    arena.pike_bytes = sz_regex_pike_bytes_simt_(engine, arena.pike_slots);
+    arena.positions_bytes = sz_regex_aligned_(2 * (sz_size_t)engine->positions_words * sizeof(sz_u64_t));
+    arena.passes_bytes = looks_words ? arena.pike_bytes + 2 * looks_words * sizeof(sz_u64_t) : 0;
+    arena.edges = 0;
+    arena.extents = arena.edges + sz_regex_aligned_((segments + 1) * sizeof(sz_u32_t));
+    arena.carry = arena.extents + sz_regex_aligned_(segments * sizeof(sz_regex_extent_simt_t));
+    arena.plan = arena.carry + sz_regex_aligned_(sizeof(sz_regex_carry_simt_t));
+    arena.counters = arena.plan + sz_regex_aligned_(sz_regex_plan_words_simt_k * sizeof(sz_size_t));
+    arena.flags = arena.counters + sz_regex_aligned_((sz_regex_ends_pike_parked_counter_simt_k + 1) * sizeof(sz_u32_t));
+    arena.scan_chain = arena.flags + sz_regex_aligned_((sz_regex_rounds_count_simt_(chunks) + 2) * sizeof(sz_u32_t));
+    arena.scan_states = arena.scan_chain + 2 * sizeof(sz_u64_t);
+    arena.handoffs = arena.scan_states + 2 * sz_chain_tiles_max_k * sizeof(sz_u64_t);
+    arena.handoff_edges = arena.handoffs + sets * set_words * sizeof(sz_u64_t);
+    arena.undecided = arena.handoff_edges +
+                      sz_regex_aligned_(set_words ? (segments + 1) * flows * set_words * sizeof(sz_u64_t) : 0);
+    arena.affines = arena.undecided + sz_regex_aligned_(sets * sizeof(sz_regex_undecided_simt_t));
+    arena.affines_next = arena.affines + sets * sizeof(sz_regex_affine_simt_t);
+    arena.looks = arena.affines_next + sets * sizeof(sz_regex_affine_simt_t);
+    arena.slots = arena.looks + sz_regex_aligned_(engine->lookarounds_count ? capacity * sizeof(sz_u32_t) : 0);
+    arena.results = arena.slots + sz_regex_aligned_(candidates * sizeof(sz_u32_t));
+    arena.links = arena.results + candidates * sizeof(sz_regex_result_simt_t);
+    arena.links_next = arena.links + candidates * sizeof(sz_regex_result_simt_t);
+    // The chain's arrays live in the links' second buffer, dead once links settle into the first.
+    arena.nexts = arena.links_next;
+    arena.exits = arena.nexts + sz_regex_aligned_(candidates * sizeof(sz_u32_t));
+    arena.exits_next = arena.exits + sz_regex_aligned_(candidates * sizeof(sz_u32_t));
+    arena.keep = arena.exits_next + sz_regex_aligned_(candidates * sizeof(sz_u32_t));
+    sz_size_t const links_bytes = sz_max_of_two((candidates + 1) * sizeof(sz_regex_result_simt_t),
+                                                4 * sz_regex_aligned_(candidates * sizeof(sz_u32_t)));
+    arena.pike_ends = sz_regex_ends_pike_layout_(engine, links_bytes, arena.pike_bytes);
+    arena.links_list = arena.links_next + arena.pike_ends.links_bytes;
+    arena.walks = arena.links_list + sz_regex_aligned_(candidates * sizeof(sz_u32_t));
+    sz_size_t const bytes_per_thread = sz_max_of_two(sz_max_of_two(arena.pike_bytes, arena.positions_bytes),
+                                                     arena.passes_bytes);
+    sz_size_t const walks_bytes = sz_regex_device_walks_bytes_(chunks, segments, sz_regex_threads_per_block_simt_k,
+                                                               bytes_per_thread);
+    arena.segment_blocks = sz_size_saturating_add(arena.walks, walks_bytes);
+    // Offsets within each segment's own block.
+    arena.entries = 0;
+    arena.chunk_offsets = arena.entries + sz_regex_aligned_(chunks * sizeof(sz_u32_t));
+    arena.chunk_kept = arena.chunk_offsets + sz_regex_aligned_((chunks + 1) * sizeof(sz_size_t));
+    arena.chunk_sums = arena.chunk_kept + sz_regex_aligned_((chunks + 1) * sizeof(sz_size_t));
+    arena.chunk_covers = arena.chunk_sums + sz_regex_aligned_((chunks + 1) * sizeof(sz_size_t));
+    arena.chunk_haystacks = arena.chunk_covers + sz_regex_aligned_((chunks + 1) * sizeof(sz_size_t));
+    arena.frontiers = arena.chunk_haystacks + sz_regex_aligned_(chunks * sizeof(sz_size_t));
+    arena.compositions = arena.frontiers + sz_regex_aligned_(chunks * sizeof(sz_regex_frontier_simt_t));
+    arena.compositions_next = arena.compositions + sz_regex_aligned_(chunks * sizeof(sz_regex_composition_simt_t));
+    arena.starts = arena.compositions_next + sz_regex_aligned_(chunks * sizeof(sz_regex_composition_simt_t));
+    arena.checkpoints = arena.starts + positions_per_segment / 8;
+    arena.checkpoints_bytes = (positions_per_segment / sz_regex_checkpoint_slots_simt_k + 1) *
+                              sizeof(sz_regex_checkpoint_simt_t);
+    arena.segment_bytes = sz_regex_aligned_(arena.checkpoints + arena.checkpoints_bytes);
+    arena.total = sz_size_saturating_add(arena.segment_blocks, sz_size_saturating_mul(segments, arena.segment_bytes));
+    return arena;
+}
+
+/** Points @p round at segment @p segment of the workspace @p arena lays out: its span, the extent
+ *  the plan kernel settles them to, and its own block of arrays. */
+STRINGZILLA_INLINE void sz_regex_segment_simt_(sz_regex_round_simt_t *round, sz_regex_arena_simt_t const *arena,
+                                               sz_size_t segment) {
+    sz_ptr_t const own = arena->block + arena->segment_blocks + segment * arena->segment_bytes;
+    round->segment = segment, round->segment_begin = segment * arena->positions_per_segment;
+    round->extent = (sz_regex_extent_simt_t const *)(arena->block + arena->extents) + segment;
+    round->rounds = sz_regex_rounds_count_simt_(arena->chunks);
+    round->entries = (sz_u32_t *)(own + arena->entries);
+    round->chunk_offsets = (sz_size_t *)(own + arena->chunk_offsets);
+    round->chunk_kept = (sz_size_t *)(own + arena->chunk_kept);
+    round->chunk_sums = (sz_size_t *)(own + arena->chunk_sums);
+    round->chunk_covers = (sz_size_t *)(own + arena->chunk_covers);
+    round->chunk_haystacks = (sz_size_t *)(own + arena->chunk_haystacks);
+    round->frontiers = (sz_regex_frontier_simt_t *)(own + arena->frontiers);
+    round->compositions = (sz_regex_composition_simt_t *)(own + arena->compositions);
+    round->compositions_next = (sz_regex_composition_simt_t *)(own + arena->compositions_next);
+    round->starts = (sz_u64_t *)(own + arena->starts);
+    round->checkpoints = (sz_regex_checkpoint_simt_t *)(own + arena->checkpoints);
 }
 
 /** Slots each thread of the prefixes mark kernel tests per tile, so a tile's haystack searches and

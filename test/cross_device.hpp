@@ -3861,6 +3861,18 @@ inline void check_subdocuments_device_safety_(auto const &backend) {
                  sz_device_memory_mismatch_k);
     subdocuments_device_workspace_t const padded(backend, engines.device, 1, 4096);
     expect_true(padded.bytes >= workspace.bytes + sizeof(sz_size_t));
+
+    // A count, or a filtered walk's frame per byte, past any memory is refused instead of wrapping.
+    pinned_strings_t const filtered_vocabulary = staged_(backend.runtime, {"$[?@.a]"});
+    subdocuments_device_engines_t filtered(filtered_vocabulary, backend, sz_subdocuments_json_k);
+    sz_workspace_t beyond {};
+    for (auto const &[engine, count, bytes] :
+         {std::tuple<sz_subdocuments_engine_t const *, sz_size_t, sz_size_t> {&engines.device,
+                                                                              STRINGZILLA_SIZE_MAX / 8 - 1, 1000000},
+          std::tuple<sz_subdocuments_engine_t const *, sz_size_t, sz_size_t> {&engines.device, STRINGZILLA_SIZE_MAX, 0},
+          std::tuple<sz_subdocuments_engine_t const *, sz_size_t, sz_size_t> {&filtered.device, 1,
+                                                                              STRINGZILLA_SIZE_MAX / 2}})
+        expect_equal(backend.subdocuments_workspace(engine, count, bytes, &beyond, stream), sz_unexpected_dimensions_k);
     for (auto const &[pointer, bytes, refusal] :
          {std::tuple<void *, sz_size_t, sz_status_t> {block, workspace.bytes - 1, sz_unexpected_dimensions_k},
           std::tuple<void *, sz_size_t, sz_status_t> {nullptr, 0, sz_unexpected_dimensions_k},

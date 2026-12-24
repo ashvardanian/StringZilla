@@ -4029,6 +4029,15 @@ STRINGZILLA_INLINE sz_size_t sz_regex_device_segments_(sz_size_t positions, sz_s
     return sz_max_of_two((sz_size_t)1, sz_min_of_two(segments, chunks));
 }
 
+/** Every array of a device workspace starts on this boundary. */
+enum { sz_regex_device_alignment_k = 16 };
+
+/** Rounds @p bytes up to the next @ref sz_regex_device_alignment_k, saturating at the maximum. */
+STRINGZILLA_INLINE sz_size_t sz_regex_aligned_(sz_size_t bytes) {
+    return sz_size_saturating_mul(sz_size_divide_round_up(bytes, sz_regex_device_alignment_k),
+                                  sz_regex_device_alignment_k);
+}
+
 /** The walk budget grows by 16 bytes per input position until every chunk has a walk.
  *  Segments reuse the walks, keeping at least one segment's budget and one group of threads. */
 STRINGZILLA_INLINE sz_size_t sz_regex_device_walks_bytes_(sz_size_t chunks, sz_size_t segments,

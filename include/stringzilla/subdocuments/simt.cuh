@@ -208,7 +208,7 @@ typedef struct sz_subdocuments_place_simt_t {
 /** Takes @p bytes past @p offset, each array 64-byte aligned, and returns where they start. */
 STRINGZILLA_INLINE sz_size_t sz_subdocuments_take_simt_(sz_size_t *offset, sz_size_t bytes) {
     sz_size_t const taken = *offset;
-    *offset += sz_size_divide_round_up(bytes, 64) * 64;
+    *offset = sz_size_saturating_add(*offset, sz_size_saturating_mul(sz_size_divide_round_up(bytes, 64), 64));
     return taken;
 }
 
@@ -309,13 +309,18 @@ STRINGZILLA_INLINE sz_subdocuments_plan_simt_t sz_subdocuments_plan_simt_(sz_sub
     plan.threads = sz_min_of_two(count, walkers);
     plan.staging_capacity = engine->format == sz_subdocuments_json_k ? (sz_size_t)sz_subdocuments_staged_matches_simt_k
                                                                      : 0;
-    plan.staging = sizeof(sz_subdocuments_header_simt_t) + (5 * count + 1) * sizeof(sz_u64_t) +
-                   plan.threads * key_bytes + sz_chain_tiles_max_k * sizeof(sz_u64_t);
-    plan.stacks = plan.staging + plan.threads * plan.staging_capacity * sizeof(sz_match_t);
-    plan.stacks_bytes = sz_max_of_two(plan.threads * sz_subdocuments_frames_simt_k,
-                                      deep_frames + sz_subdocuments_spare_frames_(engine)) *
-                        frame_bytes;
-    plan.region = sz_size_divide_round_up(plan.stacks + plan.stacks_bytes, 64) * 64;
+    // Parts growing with the documents saturate, so a count or length no memory holds is refused.
+    sz_size_t const documents_words = sz_size_saturating_add(sz_size_saturating_mul(5, count), 1);
+    plan.staging = sz_size_saturating_add(
+        sizeof(sz_subdocuments_header_simt_t) + plan.threads * key_bytes + sz_chain_tiles_max_k * sizeof(sz_u64_t),
+        sz_size_saturating_mul(documents_words, sizeof(sz_u64_t)));
+    plan.stacks = sz_size_saturating_add(plan.staging, plan.threads * plan.staging_capacity * sizeof(sz_match_t));
+    plan.stacks_bytes = sz_size_saturating_mul(
+        sz_max_of_two(plan.threads * sz_subdocuments_frames_simt_k,
+                      sz_size_saturating_add(deep_frames, sz_subdocuments_spare_frames_(engine))),
+        frame_bytes);
+    plan.region = sz_size_saturating_mul(
+        sz_size_divide_round_up(sz_size_saturating_add(plan.stacks, plan.stacks_bytes), 64), 64);
     // Frame- and length-routed documents both pass this floor, each rounding up one more chunk.
     sz_size_t const listed_floor = sz_subdocuments_deep_frames_simt_k - sz_subdocuments_spare_frames_(engine);
     plan.chunks = cooperative && documents_bytes > listed_floor
@@ -329,10 +334,11 @@ STRINGZILLA_INLINE sz_subdocuments_plan_simt_t sz_subdocuments_plan_simt_(sz_sub
                                            sz_subdocuments_threads_per_block_simt_k);
     plan.bytes = plan.region;
     if (plan.chunks)
-        plan.bytes += sz_subdocuments_large_layout_simt_(engine, STRINGZILLA_NULL, count, plan.chunks,
-                                                         plan.large_threads, key_bytes,
-                                                         plan.chunks * sz_subdocuments_chunk_bytes_simt_k,
-                                                         plan.chunks * sz_subdocuments_chunk_bytes_simt_k / 2, &large);
+        plan.bytes = sz_size_saturating_add(
+            plan.bytes,
+            sz_subdocuments_large_layout_simt_(engine, STRINGZILLA_NULL, count, plan.chunks, plan.large_threads,
+                                               key_bytes, plan.chunks * sz_subdocuments_chunk_bytes_simt_k,
+                                               plan.chunks * sz_subdocuments_chunk_bytes_simt_k / 2, &large));
     return plan;
 }
 
