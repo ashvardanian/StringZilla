@@ -2167,7 +2167,8 @@ static PyObject *sz_py_join_bytes_(sz_strings_view_t const *columns, sz_size_t c
     sz_ptr_t const target = sz_py_append_(PyBytes_AsString(result), opening);
     sz_py_append_(target + length, closing);
     // Only measuring can fail, so writing the measured bytes succeeds
-    sz_strings_join_best(columns, columns_count, rows, frames, between, target, &length, capabilities, NULL);
+    sz_unused_(
+        sz_strings_join_best(columns, columns_count, rows, frames, between, target, &length, capabilities, NULL));
     return result;
 }
 

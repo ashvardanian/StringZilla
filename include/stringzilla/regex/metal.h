@@ -1356,7 +1356,7 @@ STRINGZILLA_API sz_status_t sz_regex_engine_init_metal(sz_regex_engine_t *engine
     sz_status_t status = sz_stream_synchronize_metal_(stream);
     if (status != sz_success_k) return status;
     if (allocator) unified = *allocator;
-    else sz_allocator_init_unified_metal_(&unified);
+    else sz_unused_(sz_allocator_init_unified_metal_(&unified));
     memset(&built, 0, sizeof(built));
     status = sz_regex_engine_compile_(&built, patterns, case_sensitivity, malformed_index, sz_cap_metal_k, &unified,
                                       sz_regex_reverse_budget_k, sz_regex_forward_budget_k,

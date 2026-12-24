@@ -1180,6 +1180,7 @@ STRINGZILLA_API sz_status_t sz_count_devices_cuda(sz_size_t *count);
  *
  *  @par Statuses:
  *  - @c sz_missing_gpu_k Past the last device.
+ *  - @c sz_device_code_mismatch_k The CUDA runtime refuses the device.
  */
 STRINGZILLA_API sz_status_t sz_capabilities_detected_cuda(sz_size_t ordinal, sz_capability_t *capabilities);
 
@@ -1190,6 +1191,7 @@ STRINGZILLA_API sz_status_t sz_capabilities_detected_cuda(sz_size_t ordinal, sz_
  *
  *  @par Statuses:
  *  - @c sz_missing_gpu_k Past the last device.
+ *  - @c sz_device_code_mismatch_k The CUDA runtime refuses the device.
  */
 STRINGZILLA_API sz_status_t sz_capabilities_compiled_cuda(sz_size_t ordinal, sz_capability_t *capabilities);
 
@@ -1200,6 +1202,7 @@ STRINGZILLA_API sz_status_t sz_capabilities_compiled_cuda(sz_size_t ordinal, sz_
  *
  *  @par Statuses:
  *  - @c sz_missing_gpu_k Past the last device.
+ *  - @c sz_device_code_mismatch_k The CUDA runtime refuses the device.
  */
 STRINGZILLA_API sz_status_t sz_capabilities_enabled_cuda(sz_size_t ordinal, sz_capability_t *capabilities);
 
@@ -1230,6 +1233,7 @@ STRINGZILLA_API sz_status_t sz_count_devices_rocm(sz_size_t *count);
  *
  *  @par Statuses:
  *  - @c sz_missing_gpu_k Past the last device.
+ *  - @c sz_device_code_mismatch_k The HIP runtime refuses the device.
  */
 STRINGZILLA_API sz_status_t sz_capabilities_detected_rocm(sz_size_t ordinal, sz_capability_t *capabilities);
 
@@ -1240,6 +1244,7 @@ STRINGZILLA_API sz_status_t sz_capabilities_detected_rocm(sz_size_t ordinal, sz_
  *
  *  @par Statuses:
  *  - @c sz_missing_gpu_k Past the last device.
+ *  - @c sz_device_code_mismatch_k The HIP runtime refuses the device.
  */
 STRINGZILLA_API sz_status_t sz_capabilities_compiled_rocm(sz_size_t ordinal, sz_capability_t *capabilities);
 
@@ -1250,6 +1255,7 @@ STRINGZILLA_API sz_status_t sz_capabilities_compiled_rocm(sz_size_t ordinal, sz_
  *
  *  @par Statuses:
  *  - @c sz_missing_gpu_k Past the last device.
+ *  - @c sz_device_code_mismatch_k The HIP runtime refuses the device.
  */
 STRINGZILLA_API sz_status_t sz_capabilities_enabled_rocm(sz_size_t ordinal, sz_capability_t *capabilities);
 
@@ -1280,6 +1286,7 @@ STRINGZILLA_API sz_status_t sz_count_devices_metal(sz_size_t *count);
  *
  *  @par Statuses:
  *  - @c sz_missing_gpu_k Past the last device.
+ *  - @c sz_device_code_mismatch_k Metal returns no such device.
  */
 STRINGZILLA_API sz_status_t sz_capabilities_detected_metal(sz_size_t ordinal, sz_capability_t *capabilities);
 
@@ -1301,6 +1308,7 @@ STRINGZILLA_API sz_status_t sz_capabilities_compiled_metal(sz_size_t ordinal, sz
  *
  *  @par Statuses:
  *  - @c sz_missing_gpu_k Past the last device.
+ *  - @c sz_device_code_mismatch_k Metal returns no such device.
  */
 STRINGZILLA_API sz_status_t sz_capabilities_enabled_metal(sz_size_t ordinal, sz_capability_t *capabilities);
 

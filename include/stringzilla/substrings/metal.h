@@ -436,7 +436,7 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_metal(
     sz_status_t status = sz_stream_synchronize_metal_(stream);
     if (status != sz_success_k) return status;
     if (allocator) unified = *allocator;
-    else sz_allocator_init_unified_metal_(&unified);
+    else sz_unused_(sz_allocator_init_unified_metal_(&unified));
     if (!matches_budget) matches_budget = (sz_size_t)sz_substrings_gpu_matches_budget_default_k;
     if (!haystacks_budget) haystacks_budget = (sz_size_t)sz_substrings_gpu_haystacks_budget_default_k;
     memset(&built, 0, sizeof(built));

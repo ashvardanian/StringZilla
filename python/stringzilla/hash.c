@@ -1554,7 +1554,7 @@ static PyObject *Sha256s_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
     Sha256s *self = (Sha256s *)PyType_GenericAlloc(type, 0);
     if (!self) return NULL;
     self->states = NULL, self->chunks = NULL, self->lanes_count = 0;
-    sz_allocator_init_heap(&self->placement);
+    sz_unused_(sz_allocator_init_heap(&self->placement));
     return (PyObject *)self;
 }
 

@@ -704,7 +704,7 @@ STRINGZILLA_API sz_status_t sz_subdocuments_engine_init_metal(
     status = sz_stream_synchronize_metal_(stream);
     if (status != sz_success_k) return status;
     if (allocator) unified = *allocator;
-    else sz_allocator_init_unified_metal_(&unified);
+    else sz_unused_(sz_allocator_init_unified_metal_(&unified));
     memset(&built, 0, sizeof(built));
     status = sz_subdocuments_engine_compile_(&built, paths, format, options, malformed_index, sz_cap_metal_k, &unified,
                                              stream);

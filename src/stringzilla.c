@@ -153,7 +153,7 @@ __attribute__((constructor(101)))
 #endif
 static void sz_capabilities_enable_cpu_(void) {
     sz_capability_t detected = 0;
-    sz_capabilities_detected_cpu(&detected);
+    sz_unused_(sz_capabilities_detected_cpu(&detected));
     sz_capabilities_enabled_cpu_ = detected & sz_capabilities_compiled_cpu_mask();
 }
 
@@ -184,24 +184,24 @@ STRINGZILLA_API sz_size_t sz_capabilities_name(sz_capability_t capabilities, cha
 
 STRINGZILLA_API sz_status_t sz_capabilities_enabled_cuda(sz_size_t ordinal, sz_capability_t *capabilities) {
     sz_capability_t compiled = 0;
-    sz_status_t const status = sz_capabilities_detected_cuda(ordinal, capabilities);
-    sz_capabilities_compiled_cuda(ordinal, &compiled);
+    sz_status_t status = sz_capabilities_detected_cuda(ordinal, capabilities);
+    if (status == sz_success_k) status = sz_capabilities_compiled_cuda(ordinal, &compiled);
     *capabilities &= compiled;
     return status;
 }
 
 STRINGZILLA_API sz_status_t sz_capabilities_enabled_rocm(sz_size_t ordinal, sz_capability_t *capabilities) {
     sz_capability_t compiled = 0;
-    sz_status_t const status = sz_capabilities_detected_rocm(ordinal, capabilities);
-    sz_capabilities_compiled_rocm(ordinal, &compiled);
+    sz_status_t status = sz_capabilities_detected_rocm(ordinal, capabilities);
+    if (status == sz_success_k) status = sz_capabilities_compiled_rocm(ordinal, &compiled);
     *capabilities &= compiled;
     return status;
 }
 
 STRINGZILLA_API sz_status_t sz_capabilities_enabled_metal(sz_size_t ordinal, sz_capability_t *capabilities) {
     sz_capability_t compiled = 0;
-    sz_status_t const status = sz_capabilities_detected_metal(ordinal, capabilities);
-    sz_capabilities_compiled_metal(ordinal, &compiled);
+    sz_status_t status = sz_capabilities_detected_metal(ordinal, capabilities);
+    if (status == sz_success_k) status = sz_capabilities_compiled_metal(ordinal, &compiled);
     *capabilities &= compiled;
     return status;
 }
