@@ -71,7 +71,7 @@ std::size_t utf8_seek(text_type_ const &text, std::size_t runes) noexcept {
  *  @tparam steps_ Codepoints buffered per decode call, the batch width, defaulting to the shared
  *      @c sz_iterators_default_steps_k constant.
  */
-template <typename string_type_, std::size_t steps_ = sz_iterators_default_steps_k>
+template <a_string string_type_, std::size_t steps_ = sz_iterators_default_steps_k>
 class utf8_runes_view {
   public:
     using string_type = string_type_;
@@ -245,7 +245,7 @@ using utf8_segmenter_best_t = sz_status_t (*)(sz_cptr_t, sz_size_t, sz_size_t *,
  *  @tparam parts_ Which parts to yield: between segments, the delimiters, or both interleaved.
  *  @tparam empties_ Whether empty segments are kept or skipped.
  */
-template <utf8_tokenizer_best_t tokenizer_, typename string_type_, std::size_t steps_ = sz_iterators_default_steps_k,
+template <utf8_tokenizer_best_t tokenizer_, a_string string_type_, std::size_t steps_ = sz_iterators_default_steps_k,
           split_parts_t parts_ = split_parts_t::between_k, empty_segments_t empties_ = empty_segments_t::keep_k>
 class utf8_split_view {
   public:
@@ -396,7 +396,7 @@ class utf8_split_view {
  *  @tparam string_type_ String type, like @c string_view_t, @c string_slice_t, or @c std::string.
  *  @tparam steps_ Units fetched per kernel call.
  */
-template <utf8_segmenter_best_t segmenter_, typename string_type_, std::size_t steps_ = sz_iterators_default_steps_k>
+template <utf8_segmenter_best_t segmenter_, a_string string_type_, std::size_t steps_ = sz_iterators_default_steps_k>
 class utf8_segments_view {
   public:
     using string_type = string_type_;

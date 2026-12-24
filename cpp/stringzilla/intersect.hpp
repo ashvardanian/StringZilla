@@ -39,8 +39,8 @@ namespace stringzilla {
  *  @return The number of matched pairs, valid in the first entries of each output span, with
  *      @c unexpected_dimensions_k if a span is too short, or the status of the kernel.
  */
-template <typename first_container_, typename second_container_, typename first_extractor_, typename second_extractor_,
-          typename allocator_type_ = std::allocator<char>>
+template <typename first_container_, typename second_container_, a_string_extractor<first_container_> first_extractor_,
+          a_string_extractor<second_container_> second_extractor_, typename allocator_type_ = std::allocator<char>>
 expected<std::size_t> intersect(                                                          //
     first_container_ const &first_container, first_extractor_ const &first_extractor,     //
     second_container_ const &second_container, second_extractor_ const &second_extractor, //

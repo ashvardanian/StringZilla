@@ -28,7 +28,7 @@ namespace stringzilla {
  *
  *  @tparam string_type_ String type, like @c string_view_t, @c string_slice_t, or @c std::string.
  */
-template <typename string_type_, std::size_t steps_ = sz_iterators_default_steps_k>
+template <a_string string_type_, std::size_t steps_ = sz_iterators_default_steps_k>
 using utf8_linebreaks_view = utf8_segments_view<sz_utf8_linebreaks_best, string_type_, steps_>;
 
 /** Lazily splits @p text into UAX-14 line-breakable segments. */

@@ -27,14 +27,14 @@ namespace stringzilla {
  *
  *  @tparam string_type_ String type, like @c string_view_t, @c string_slice_t, or @c std::string.
  */
-template <typename string_type_, std::size_t steps_ = sz_iterators_default_steps_k,
+template <a_string string_type_, std::size_t steps_ = sz_iterators_default_steps_k,
           empty_segments_t empties_ = empty_segments_t::keep_k>
 using utf8_split_newlines_view =
     utf8_split_view<sz_utf8_newlines_best, string_type_, steps_, split_parts_t::between_k, empties_>;
 
 /** A range of the UTF-8 newline runs themselves (LF, CR, CRLF, NEL, LS, PS, ...); see
  *  @c utf8_split_newlines_view. */
-template <typename string_type_, std::size_t steps_ = sz_iterators_default_steps_k,
+template <a_string string_type_, std::size_t steps_ = sz_iterators_default_steps_k,
           empty_segments_t empties_ = empty_segments_t::keep_k>
 using utf8_newlines_view =
     utf8_split_view<sz_utf8_newlines_best, string_type_, steps_, split_parts_t::separators_k, empties_>;
@@ -47,14 +47,14 @@ using utf8_newlines_view =
  *
  *  @tparam string_type_ String type, like @c string_view_t, @c string_slice_t, or @c std::string.
  */
-template <typename string_type_, std::size_t steps_ = sz_iterators_default_steps_k,
+template <a_string string_type_, std::size_t steps_ = sz_iterators_default_steps_k,
           empty_segments_t empties_ = empty_segments_t::keep_k>
 using utf8_split_whitespaces_view =
     utf8_split_view<sz_utf8_whitespaces_best, string_type_, steps_, split_parts_t::between_k, empties_>;
 
 /** A range of the UTF-8 whitespace runs themselves; see @c utf8_split_whitespaces_view for the
  *  tokens between them. */
-template <typename string_type_, std::size_t steps_ = sz_iterators_default_steps_k,
+template <a_string string_type_, std::size_t steps_ = sz_iterators_default_steps_k,
           empty_segments_t empties_ = empty_segments_t::keep_k>
 using utf8_whitespaces_view =
     utf8_split_view<sz_utf8_whitespaces_best, string_type_, steps_, split_parts_t::separators_k, empties_>;
@@ -68,14 +68,14 @@ using utf8_whitespaces_view =
  *
  *  @tparam string_type_ String type, like @c string_view_t, @c string_slice_t, or @c std::string.
  */
-template <typename string_type_, std::size_t steps_ = sz_iterators_default_steps_k,
+template <a_string string_type_, std::size_t steps_ = sz_iterators_default_steps_k,
           empty_segments_t empties_ = empty_segments_t::keep_k>
 using utf8_split_delimiters_view =
     utf8_split_view<sz_utf8_delimiters_best, string_type_, steps_, split_parts_t::between_k, empties_>;
 
 /** A range of the UTF-8 delimiter runs themselves (P/S/Z categories); see
  *  @c utf8_split_delimiters_view. */
-template <typename string_type_, std::size_t steps_ = sz_iterators_default_steps_k,
+template <a_string string_type_, std::size_t steps_ = sz_iterators_default_steps_k,
           empty_segments_t empties_ = empty_segments_t::keep_k>
 using utf8_delimiters_view =
     utf8_split_view<sz_utf8_delimiters_best, string_type_, steps_, split_parts_t::separators_k, empties_>;

@@ -23,11 +23,19 @@
 namespace ashvardanian {
 namespace stringzilla {
 
+/** A callable exposing each element of @p container_type_ as something a @c string_view_t is built
+ *  from. */
+template <typename extractor_type_, typename container_type_>
+concept a_string_extractor = requires(extractor_type_ const &extract, container_type_ const &container,
+                                      std::size_t index) {
+    { extract(container[index]) } -> std::convertible_to<string_view_t>;
+};
+
 /**
  *  @brief Internal data-structure wrapping arbitrary sequential containers for random lookups.
  *  @sa argsort, intersect
  */
-template <typename container_type_, typename string_extractor_>
+template <typename container_type_, a_string_extractor<container_type_> string_extractor_>
 struct strings_args_ {
 
     /** The elements, read by index. */
@@ -84,7 +92,8 @@ enum class sort_direction_t : bool {
  *  @par Statuses:
  *  - @c unexpected_dimensions_k @p order is too short.
  */
-template <typename container_type_, typename string_extractor_, typename allocator_type_ = std::allocator<char>>
+template <typename container_type_, a_string_extractor<container_type_> string_extractor_,
+          typename allocator_type_ = std::allocator<char>>
 status_t argsort(container_type_ const &container, string_extractor_ const &extractor, std::span<sz_size_t> order,
                  std::size_t top_count = 0, sort_direction_t direction = sort_direction_t::ascending_k,
                  allocator_type_ allocator = {}, sz_capability_t capabilities = default_capabilities(),
@@ -108,7 +117,8 @@ status_t argsort(container_type_ const &container, string_extractor_ const &extr
  *  @brief Uncased (Unicode case-folded) counterpart of @c argsort over an output span.
  *  @sa sz_sort_uncased_order_best
  */
-template <typename container_type_, typename string_extractor_, typename allocator_type_ = std::allocator<char>>
+template <typename container_type_, a_string_extractor<container_type_> string_extractor_,
+          typename allocator_type_ = std::allocator<char>>
 status_t argsort_utf8_uncased(container_type_ const &container, string_extractor_ const &extractor,
                               std::span<sz_size_t> order, std::size_t top_count = 0,
                               sort_direction_t direction = sort_direction_t::ascending_k,
@@ -128,14 +138,6 @@ status_t argsort_utf8_uncased(container_type_ const &container, string_extractor
                                           stream);
     });
 }
-
-/** A callable exposing each element of @p container_type_ as something a @c string_view_t is built
- *  from. */
-template <typename extractor_type_, typename container_type_>
-concept a_string_extractor = requires(extractor_type_ const &extract, container_type_ const &container,
-                                      std::size_t index) {
-    { extract(container[index]) } -> std::convertible_to<string_view_t>;
-};
 
 /** Indices into a sorted or intersected array, in memory from the caller's allocator. */
 template <typename allocator_type_>

@@ -73,7 +73,7 @@ constexpr std::size_t utf8_lead_length_(sz_u8_t lead_byte) noexcept {
  *
  *  @tparam string_type_ The haystack view type, like @c string_view_t, from @ref find_matches_view.
  */
-template <typename string_type_>
+template <a_string string_type_>
 struct matcher_utf8_uncased_search {
     using size_type = typename string_type_::size_type;
     utf8_uncased_needle_t needle_;

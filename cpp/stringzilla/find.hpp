@@ -385,7 +385,7 @@ inline static constexpr include_overlaps_t include_overlaps;
 inline static constexpr exclude_overlaps_t exclude_overlaps;
 
 /** Finds the first inclusion of a needle, over @ref sz::find. */
-template <typename string_type_, typename overlaps_type_ = include_overlaps_t>
+template <a_string string_type_, typename overlaps_type_ = include_overlaps_t>
 struct matcher_find {
     using size_type = typename string_type_::size_type;
     string_type_ needle_;
@@ -400,7 +400,7 @@ struct matcher_find {
 };
 
 /** Finds the last inclusion of a needle, over @ref sz::rfind. */
-template <typename string_type_, typename overlaps_type_ = include_overlaps_t>
+template <a_string string_type_, typename overlaps_type_ = include_overlaps_t>
 struct matcher_rfind {
     using size_type = typename string_type_::size_type;
     string_type_ needle_;
@@ -415,7 +415,7 @@ struct matcher_rfind {
 };
 
 /** Finds the first byte of a set, over @ref sz::find_first_of. */
-template <typename haystack_type_>
+template <a_string haystack_type_>
 struct matcher_find_first_of {
     using size_type = typename haystack_type_::size_type;
     byteset_t set_;
@@ -425,7 +425,7 @@ struct matcher_find_first_of {
 };
 
 /** Finds the last byte of a set, over @ref sz::find_last_of. */
-template <typename haystack_type_>
+template <a_string haystack_type_>
 struct matcher_find_last_of {
     using size_type = typename haystack_type_::size_type;
     byteset_t set_;
@@ -495,7 +495,7 @@ using range_view_type = typename string_view_for<std::remove_cvref_t<haystack_ty
  *  @note Compatible with C++20 ranges, @c std::string_view, and of course, StringZilla.
  *  @note Similar to a pair of @c boost::algorithm::find_iterator.
  */
-template <typename string_type_, typename matcher_type_>
+template <a_string string_type_, typename matcher_type_>
 class find_matches_view {
   public:
     using string_type = string_type_;
@@ -597,7 +597,7 @@ class find_matches_view {
  *  @note Compatible with C++20 ranges, @c std::string_view, and of course, StringZilla.
  *  @note Similar to a pair of @c boost::algorithm::find_iterator.
  */
-template <typename string_type_, typename matcher_type_>
+template <a_string string_type_, typename matcher_type_>
 class rfind_matches_view {
   public:
     using string_type = string_type_;
@@ -713,7 +713,7 @@ class rfind_matches_view {
  *  ::find_matches_view, this range can't be empty, and an empty separator yields the whole text as
  *  its only segment. It also can't report overlapping intervals.
  */
-template <typename string_type_, typename matcher_type_>
+template <a_string string_type_, typename matcher_type_>
 class find_splits_view {
   public:
     using string_type = string_type_;
@@ -824,7 +824,7 @@ class find_splits_view {
  *  ::find_matches_view, this range can't be empty, and an empty separator yields the whole text as
  *  its only segment. It also can't report overlapping intervals.
  */
-template <typename string_type_, typename matcher_type_>
+template <a_string string_type_, typename matcher_type_>
 class rfind_splits_view {
   public:
     using string_type = string_type_;
