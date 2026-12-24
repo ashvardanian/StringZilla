@@ -16,11 +16,14 @@ Engine tests and benchmarks drive the C++ SDK's engine classes, like `sz::levens
 - `cross_serial.cpp`, `cross_x8664.cpp`, `cross_arm64.cpp`, `cross_riscv64.cpp`, `cross_loongarch64.cpp`, `cross_ppc64.cpp`, `cross_wasm.cpp` — one per architecture, naming its kernels, one section per capability, skipping those the CPU lacks.
 - `harness.hpp` and `utf8.hpp` are the shared harnesses.
 
-The linked suite runs the CPU checks once, then checks each selected GPU. Two additional executables cover different linkage contracts:
+The linked suite runs the CPU checks once, then checks each selected GPU.
+The executables exercise different ways to link StringZilla.
 
 - `stringzilla_test` links `stringzilla_static` and cross-checks CPU and enabled GPU kernels.
 - `stringzilla_shared_test` links `stringzilla_shared`, testing CPU dispatch points and the same selected GPU backends.
 - `stringzilla_cpu_header_test` compiles the kernels inline, header-only, and runs the cross-checks and the dispatch-point stubs, not the family suites.
+- `stringzilla_cuda_header_test` and `stringzilla_rocm_header_test` normalize text on a stream created in a separate translation unit with the vendor's kernels disabled.
+  CTest skips the test when the runtime finds no device.
 
 ## C++ on GPUs
 

@@ -24,6 +24,7 @@
 # * stringzilla_test: The dispatch points, the C++ interface, and every kernel the static library defines.
 # * stringzilla_shared_test: The dispatch points and GPU kernels, through the shared library.
 # * stringzilla_cpu_header_test: The kernels compiled inline, header-only, and the dispatch-point stubs.
+# * stringzilla_cuda_header_test, stringzilla_rocm_header_test: Header-only normalization on a stream another unit made.
 #
 # Benchmarks:
 #
@@ -839,6 +840,24 @@ elseif (STRINGZILLA_BUILD_TEST)
         stringzilla_cpu_header_test stringzilla_header COMPILE test/main_cpu.cpp ${stringzilla_cross_test_sources_}
     )
     add_test(NAME stringzilla_cpu_header_test COMMAND stringzilla_cpu_header_test)
+    if (STRINGZILLA_CUDA_ARCH)
+        add_executable(stringzilla_cuda_header_test test/header_cuda.cu test/header_cuda_streams.cu)
+        stringzilla_set_compiler_flags(stringzilla_cuda_header_test 23)
+        target_link_libraries(
+            stringzilla_cuda_header_test PRIVATE stringzilla_cpu_capabilities_disabled_ stringzilla_header
+        )
+        add_test(NAME stringzilla_cuda_header_test COMMAND stringzilla_cuda_header_test)
+        set_tests_properties(stringzilla_cuda_header_test PROPERTIES SKIP_RETURN_CODE 77)
+    endif ()
+    if (STRINGZILLA_ROCM_ARCH)
+        add_executable(stringzilla_rocm_header_test test/header_rocm.hip test/header_rocm_streams.hip)
+        stringzilla_set_compiler_flags(stringzilla_rocm_header_test 23)
+        target_link_libraries(
+            stringzilla_rocm_header_test PRIVATE stringzilla_cpu_capabilities_disabled_ stringzilla_header hip::host
+        )
+        add_test(NAME stringzilla_rocm_header_test COMMAND stringzilla_rocm_header_test)
+        set_tests_properties(stringzilla_rocm_header_test PROPERTIES SKIP_RETURN_CODE 77)
+    endif ()
 
 endif ()
 

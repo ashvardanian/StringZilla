@@ -2217,6 +2217,42 @@ inline void check_substrings_device_safety_(auto const &backend) {
     expect_equal(engines.heap.live_allocations, 0);
 }
 
+/** A haystacks tape whose payload a device verb cannot read whole is refused before any launch: one
+ *  in pageable memory on every backend, and on Metal, which reads the offsets on the host once at
+ *  entry, one whose last offset runs past its payload's block. CUDA and ROCm check the payload's
+ *  first byte alone, as their offsets may live where the host cannot read them. The same offsets
+ *  over a whole pinned payload are found, so each refusal is its payload's. */
+inline void check_substrings_device_truncated_(auto const &backend) {
+    pinned_strings_t const vocabulary = staged_(backend.runtime, std::vector<std::string> {"ab", "cd"});
+    substrings_device_engines_t engines(vocabulary, sz_cased_k, sz_substrings_overlapping_k, backend);
+    substrings_device_workspace_t workspace(backend.runtime, backend.substrings_workspace, engines.device, 2);
+    std::vector<char> const pageable {'a', 'b', 'c', 'd', 'a', 'b', 'c', 'd'};
+    pinned_vector<char> const short_payload(pageable.begin(), pageable.end() - 1, pinned_alloc_<char>(backend.runtime));
+    pinned_vector<sz_u32_t> const offsets({0, 4, 8}, pinned_alloc_<sz_u32_t>(backend.runtime));
+    std::vector<char const *> payloads {pageable.data()};
+    if (backend.runtime.capabilities & sz_cap_metal_k) payloads.push_back(short_payload.data());
+    pinned_vector<sz_size_t> boundaries(3, STRINGZILLA_SIZE_MAX, pinned_alloc_<sz_size_t>(backend.runtime));
+    for (char const *payload : payloads) {
+        sz_strings_view_t const truncated = strings_view_t(payload, offsets.data(), 2).raw;
+        expect_equal(backend.substrings_find(&engines.device, &truncated, nullptr, 0, boundaries.data(),
+                                             workspace.overflow.data(), workspace.block.get(), workspace.bytes,
+                                             backend.runtime.stream),
+                     sz_device_memory_mismatch_k);
+    }
+    join_(backend.runtime, backend.runtime.stream);
+    expect_true(workspace.overflow[0] == STRINGZILLA_SIZE_MAX &&
+                std::all_of(boundaries.begin(), boundaries.end(),
+                            [](sz_size_t boundary) { return boundary == STRINGZILLA_SIZE_MAX; }));
+    pinned_vector<char> const whole(pageable.begin(), pageable.end(), pinned_alloc_<char>(backend.runtime));
+    sz_strings_view_t const reachable = strings_view_t(whole.data(), offsets.data(), 2).raw;
+    expect_equal(
+        backend.substrings_find(&engines.device, &reachable, nullptr, 0, boundaries.data(), workspace.overflow.data(),
+                                workspace.block.get(), workspace.bytes, backend.runtime.stream),
+        sz_success_k);
+    join_(backend.runtime, backend.runtime.stream);
+    expect_true(boundaries[0] == 0 && boundaries[1] == 2 && boundaries[2] == 4 && workspace.overflow[0] == 0);
+}
+
 /** Rounds of one engine on two streams at once, each in its own workspace and overflow word, which
  *  must agree with a lone stream's answers. */
 inline void check_substrings_device_streams_(auto const &backend) {
@@ -4627,6 +4663,8 @@ inline void check_device_substrings_(capability_gate_t const &gate, auto const &
                   }));
     run_test_case(("check_substrings_device_safety_(" + suffix + ")").c_str(), gate,
                   rewound_(backend.runtime, [&] { check_substrings_device_safety_(backend); }));
+    run_test_case(("check_substrings_device_truncated_(" + suffix + ")").c_str(), gate,
+                  rewound_(backend.runtime, [&] { check_substrings_device_truncated_(backend); }));
     run_test_case(("check_substrings_device_streams_(" + suffix + ")").c_str(), gate,
                   rewound_(backend.runtime, [&] { check_substrings_device_streams_(backend); }));
 #if STRINGZILLA_ARCH_CUDA_
