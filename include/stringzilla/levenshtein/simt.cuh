@@ -842,7 +842,7 @@ STRINGZILLA_DEVICE void sz_levenshtein_query_prepare_simt_(sz_cptr_t text, sz_si
                                                            unsigned lane) {
     sz_u8_t *const byte_to_class = (sz_u8_t *)span;
     sz_u32_t *const present = (sz_u32_t *)span;
-    sz_u64_t *const masks = (sz_u64_t *)(span + sz_levenshtein_byte_classes_k);
+    sz_u64_t *const masks = (sz_u64_t *)sz_advance_bytes_(span, sz_levenshtein_byte_classes_k);
     sz_size_t const words = sz_levenshtein_query_words(length);
     sz_u32_t lane_present[8] = {0, 0, 0, 0, 0, 0, 0, 0};
     sz_size_t position, entry, word;
@@ -901,7 +901,7 @@ STRINGZILLA_DEVICE void sz_levenshtein_query_prepare_simt_(sz_cptr_t text, sz_si
 STRINGZILLA_DEVICE void sz_levenshtein_query_prepare_utf8_simt_(sz_cptr_t text, sz_size_t length, sz_ptr_t span,
                                                                 sz_levenshtein_query_t *query, unsigned lane) {
     sz_u32_t *const header = (sz_u32_t *)span;
-    sz_u16_t *const page_rows = (sz_u16_t *)(span + sz_levenshtein_utf8_span_header_k);
+    sz_u16_t *const page_rows = (sz_u16_t *)sz_advance_bytes_(span, sz_levenshtein_utf8_span_header_k);
     sz_u32_t *const class_rows = (sz_u32_t *)(page_rows + sz_levenshtein_utf8_pages_k);
     sz_size_t position, entry;
     // The span may still serve the previous query's readers until every lane gets here.
@@ -1346,7 +1346,7 @@ STRINGZILLA_DEVICE void sz_levenshtein_long_simt_(sz_levenshtein_engine_t engine
     }
     else {
         sz_levenshtein_u64x1_vertical_serial_t *const verticals =
-            (sz_levenshtein_u64x1_vertical_serial_t *)(workspace + pair * batch.scratch_stride);
+            (sz_levenshtein_u64x1_vertical_serial_t *)sz_advance_bytes_(workspace, pair * batch.scratch_stride);
         sz_levenshtein_u64x1_state_serial_t state;
         sz_levenshtein_u64x1_init_serial(&state, verticals, words, &query);
         for (sz_size_t cursor = 0; cursor < length;) {
@@ -1379,8 +1379,9 @@ STRINGZILLA_DEVICE void sz_levenshtein_tiled_batch_simt_(
     sz_cptr_t const query = batch.query_text + batch.query_offsets[query_index];
     sz_cptr_t const text = sz_strings_start_simt_(candidates, candidate);
     sz_bool_t const query_shorter = query_length <= length ? sz_true_k : sz_false_k;
-    sz_u32_t *const frontier = (sz_u32_t *)(workspace + pair * batch.scratch_stride);
-    sz_u32_t *const progress = (sz_u32_t *)(workspace + batch.progress_offset) + pair * batch.progress_cells;
+    sz_u32_t *const frontier = (sz_u32_t *)sz_advance_bytes_(workspace, pair * batch.scratch_stride);
+    sz_u32_t *const progress = (sz_u32_t *)sz_advance_bytes_(workspace, batch.progress_offset) +
+                               pair * batch.progress_cells;
     sz_levenshtein_tiled_simt_(query_shorter ? query : text, (sz_u32_t)(query_shorter ? query_length : length),
                                query_shorter ? text : query, (sz_u32_t)(query_shorter ? length : query_length),
                                frontier, progress, distances + query_index * batch.distances_stride + candidate,

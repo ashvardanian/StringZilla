@@ -402,7 +402,7 @@ STRINGZILLA_INLINE sz_size_t sz_levenshtein_transpose_runes_(sz_levenshtein_quer
             filled,
             sz_min_of_two(positions, (sz_size_t)(byte_counts[candidate] - cursors[candidate]) / sizeof(sz_rune_t)));
     for (sz_size_t candidate = 0; candidate != candidates; ++candidate) {
-        sz_rune_t const *const runes = (sz_rune_t const *)(texts[candidate] + cursors[candidate]);
+        sz_rune_t const *const runes = (sz_rune_t const *)sz_advance_bytes_const_(texts[candidate], cursors[candidate]);
         sz_size_t const taken = sz_min_of_two(
             filled, (sz_size_t)(byte_counts[candidate] - cursors[candidate]) / sizeof(sz_rune_t));
         for (sz_size_t position = 0; position != taken; ++position)
@@ -625,7 +625,7 @@ STRINGZILLA_CONSTEXPR sz_levenshtein_query_t sz_levenshtein_engine_row_(sz_leven
         // The rune alphabet keeps one page table per query, its offset heading the class map.
         sz_size_t const *const pages_offsets = (sz_size_t const *)engine->symbol_to_class;
         row.byte_to_class = STRINGZILLA_NULL;
-        row.page_rows = (sz_u16_t const *)((sz_cptr_t)engine->symbol_to_class + pages_offsets[index]);
+        row.page_rows = (sz_u16_t const *)sz_advance_bytes_const_(engine->symbol_to_class, pages_offsets[index]);
         row.class_rows = (sz_u32_t const *)(row.page_rows + sz_levenshtein_utf8_pages_k);
     }
     return row;
@@ -772,10 +772,10 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_round_(sz_levenshtein_engin
     if (engine->symbol == sz_levenshtein_runes_k)
         *symbol_counts = sz_levenshtein_engine_decode_(candidates, decode, (sz_ptr_t)workspace + round_bytes, scored);
     *verticals = (void *)sz_levenshtein_align64_((sz_size_t)workspace);
-    *candidate_order = order
-                           ? order
-                           : sz_strings_order_by_length_(
-                                 scored, (sz_size_t *)((sz_ptr_t)workspace + sz_levenshtein_align64_(verticals_bytes)));
+    *candidate_order = order ? order
+                             : sz_strings_order_by_length_(
+                                   scored,
+                                   (sz_size_t *)sz_advance_bytes_(workspace, sz_levenshtein_align64_(verticals_bytes)));
     return sz_success_k;
 }
 
@@ -930,8 +930,8 @@ STRINGZILLA_INLINE void sz_levenshtein_engine_bind_(sz_levenshtein_engine_t *eng
                                                     sz_levenshtein_engine_layout_t const *layout,
                                                     sz_levenshtein_engine_shape_t const *shapes) {
     sz_ptr_t const block = (sz_ptr_t)engine->memory;
-    sz_size_t *const offsets = (sz_size_t *)(block + layout->offsets_offset);
-    sz_u32_t *const lengths = (sz_u32_t *)(block + layout->lengths_offset);
+    sz_size_t *const offsets = (sz_size_t *)sz_advance_bytes_(block, layout->offsets_offset);
+    sz_u32_t *const lengths = (sz_u32_t *)sz_advance_bytes_(block, layout->lengths_offset);
     sz_size_t words = 0;
     for (sz_size_t index = 0; index != engine->count; ++index) {
         offsets[index] = words;
@@ -939,13 +939,13 @@ STRINGZILLA_INLINE void sz_levenshtein_engine_bind_(sz_levenshtein_engine_t *eng
         words += sz_levenshtein_plane_entries_(engine->capability, shapes[index].length, shapes[index].classes);
     }
     offsets[engine->count] = words;
-    engine->masks = (sz_u64_t const *)(block + layout->masks_offset);
+    engine->masks = (sz_u64_t const *)sz_advance_bytes_const_(block, layout->masks_offset);
     engine->masks_offsets = offsets;
     engine->lengths = lengths;
     engine->symbol_to_class = block + layout->classes_offset;
     if (engine->symbol == sz_levenshtein_bytes_k) return;
     // A rune query's page table and its class rows sit together, which is the block `_prepare_utf8` fills.
-    sz_size_t *const pages_offsets = (sz_size_t *)(block + layout->classes_offset);
+    sz_size_t *const pages_offsets = (sz_size_t *)sz_advance_bytes_(block, layout->classes_offset);
     sz_size_t taken = (engine->count + 1) * sizeof(sz_size_t);
     for (sz_size_t index = 0; index != engine->count; ++index) {
         pages_offsets[index] = taken;

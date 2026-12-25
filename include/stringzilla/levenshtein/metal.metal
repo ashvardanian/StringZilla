@@ -88,7 +88,7 @@ inline sz_levenshtein_query_metal_t sz_levenshtein_row_metal_(device uchar *engi
     if (symbol_ == sz_levenshtein_runes_metal_k) {
         // The rune alphabet keeps one page table per query, its offset heading the class map.
         device ulong const *pages_offsets = (device ulong const *)classes;
-        query.page_rows = (device ushort const *)(classes + pages_offsets[index]);
+        query.page_rows = (device ushort const *)sz_advance_bytes_const_metal_(classes, pages_offsets[index]);
         query.class_rows = (device uint const *)(query.page_rows + sz_levenshtein_utf8_pages_metal_k);
     }
     return query;
@@ -198,7 +198,7 @@ inline void sz_levenshtein_query_prepare_metal_(device uchar const *text, ulong 
                                                 uint lane) {
     sz_group_metal_t const group = {sz_levenshtein_gpu_warp_lanes_metal_k, lane};
     device uchar *const byte_to_class = span;
-    device ulong *const masks = (device ulong *)(span + sz_levenshtein_byte_classes_metal_k);
+    device ulong *const masks = (device ulong *)sz_advance_bytes_metal_(span, sz_levenshtein_byte_classes_metal_k);
     ulong const words = sz_size_divide_round_up_metal_<ulong>(length, 64);
     group.sync();
     uint present[8] = {0, 0, 0, 0, 0, 0, 0, 0};
@@ -264,7 +264,7 @@ inline void sz_levenshtein_query_prepare_utf8_metal_(device uchar const *text, u
     device uint *const header = (device uint *)span;
     // The header holds the classes, the page rows and the runes, which one lane counts and every
     // lane reads, in the 16 bytes of `sz_levenshtein_utf8_span_header_k`.
-    device ushort *const page_rows = (device ushort *)(span + 16);
+    device ushort *const page_rows = (device ushort *)sz_advance_bytes_metal_(span, 16);
     device uint *const class_rows = (device uint *)(page_rows + sz_levenshtein_utf8_pages_metal_k);
     group.sync();
     for (uint entry = lane; entry < sz_levenshtein_utf8_pages_metal_k; entry += lanes) page_rows[entry] = 0;
@@ -926,7 +926,7 @@ struct sz_levenshtein_tiled_arguments_metal_t {
 };
 
 inline uint4 sz_levenshtein_edge_load_metal_(device uchar const *edge, uint lane) {
-    device char const *differences = (device char const *)(edge + 4) + lane * 4;
+    device char const *differences = (device char const *)edge + 4 + lane * 4;
     int4 const prefix = int4(differences[0], differences[0] + differences[1],
                              differences[0] + differences[1] + differences[2],
                              differences[0] + differences[1] + differences[2] + differences[3]);
@@ -1014,8 +1014,8 @@ inline void sz_levenshtein_tile_metal_(device uchar const *shorter, device uchar
     simdgroup_barrier(mem_flags::mem_threadgroup);
     uint const shuffled_bottom = simd_shuffle_up(carry.w, 1);
     uint const previous_bottom = lane ? shuffled_bottom : left[128];
-    device char *const right_deltas = (device char *)(right + 4);
-    device char *const bottom_deltas = (device char *)(bottom + 4);
+    device char *const right_deltas = (device char *)right + 4;
+    device char *const bottom_deltas = (device char *)bottom + 4;
 #pragma unroll 4
     for (uint element = 0; element != 4; ++element) {
         uint const index = lane * 4 + element;
@@ -1052,7 +1052,7 @@ kernel void sz_levenshtein_tiled_metal_kernel_(
     sz_strings_tape_metal_t const tape = {candidates, candidates_offsets, batch.common.candidates_layout};
     ulong const text_length = sz_strings_length_metal_(tape, candidate);
     if (!sz_levenshtein_tiled_pair_metal_(query_length, text_length)) return;
-    device ulong const *offsets = (device ulong const *)(engine + batch.query_offsets);
+    device ulong const *offsets = (device ulong const *)sz_advance_bytes_const_metal_(engine, batch.query_offsets);
     device uchar const *query_text = engine + batch.query_text + offsets[query_index];
     device uchar const *text = sz_strings_start_metal_(tape, candidate);
     bool const query_shorter = query_length <= text_length;

@@ -454,8 +454,8 @@ inline sz_regex_table_metal_t sz_regex_stage_table_metal_(device uchar const *by
                                                           uint lookarounds_count, uint cells, threadgroup uchar *staged,
                                                           uint lane, uint width) {
     sz_regex_table_metal_t table;
-    threadgroup uint *blocks = (threadgroup uint *)(staged + 256);
-    threadgroup uint *head = (threadgroup uint *)(staged + sz_regex_staged_bytes_metal_k);
+    threadgroup uint *blocks = (threadgroup uint *)sz_advance_bytes_metal_(staged, 256);
+    threadgroup uint *head = (threadgroup uint *)sz_advance_bytes_metal_(staged, sz_regex_staged_bytes_metal_k);
     table.rows = rows, table.images = images, table.looks = nullptr, table.refused = nullptr;
     table.looks_mask = 0, table.looks_end = 0;
     table.classes = staged, table.blocks = blocks, table.head = head;
@@ -2081,7 +2081,8 @@ kernel void sz_regex_bound_metal_kernel_(device uchar *engine [[buffer(0)]], dev
     bool const backward = arguments.flow != sz_regex_flow_behind_metal_k;
     if (position >= arguments.walks_count) return;
     sz_regex_pike_metal_t pike = sz_regex_pike_carve_metal_(round, arguments, position);
-    device ulong *sets = (device ulong *)(round.walks + position * arguments.walk_bytes + arguments.walk_sets);
+    device ulong *sets = (device ulong *)sz_advance_bytes_metal_(round.walks,
+                                                                 position * arguments.walk_bytes + arguments.walk_sets);
     pike.slots_count = 0;
     for (ulong chunk = position; chunk < round.extent->chunks_count; chunk += arguments.walks_count) {
         ulong const low = arguments.segment_begin + chunk * width, high = min(low + width, round.extent->segment_end);
@@ -2157,7 +2158,8 @@ kernel void sz_regex_flow_pieces_metal_kernel_(device uchar *engine [[buffer(0)]
     bool const backward = arguments.flow != sz_regex_flow_behind_metal_k;
     if (position >= arguments.walks_count) return;
     sz_regex_pike_metal_t pike = sz_regex_pike_carve_metal_(round, arguments, position);
-    device ulong *sets = (device ulong *)(round.walks + position * arguments.walk_bytes + arguments.walk_sets);
+    device ulong *sets = (device ulong *)sz_advance_bytes_metal_(round.walks,
+                                                                 position * arguments.walk_bytes + arguments.walk_sets);
     pike.slots_count = 0;
     long const step = backward ? -1 : 1, chunks = long(round.extent->chunks_count);
     for (long chunk = long(position); chunk < chunks; chunk += long(arguments.walks_count)) {
@@ -2232,7 +2234,8 @@ kernel void sz_regex_affine_metal_kernel_(device uchar *engine [[buffer(0)]], de
     bool const backward = arguments.flow != sz_regex_flow_behind_metal_k;
     if (position >= arguments.walks_count) return;
     sz_regex_pike_metal_t pike = sz_regex_pike_carve_metal_(round, arguments, position);
-    device ulong *sets = (device ulong *)(round.walks + position * arguments.walk_bytes + arguments.walk_sets);
+    device ulong *sets = (device ulong *)sz_advance_bytes_metal_(round.walks,
+                                                                 position * arguments.walk_bytes + arguments.walk_sets);
     pike.slots_count = 0;
     for (ulong chunk = position; chunk < round.extent->chunks_count; chunk += arguments.walks_count) {
         device sz_regex_undecided_metal_t const *undecided = round.undecided + chunk;
@@ -2325,7 +2328,8 @@ kernel void sz_regex_looks_metal_kernel_(device uchar *engine [[buffer(0)]], dev
     bool const backward = arguments.flow != sz_regex_flow_behind_metal_k;
     if (position >= arguments.walks_count) return;
     sz_regex_pike_metal_t pike = sz_regex_pike_carve_metal_(round, arguments, position);
-    device ulong *sets = (device ulong *)(round.walks + position * arguments.walk_bytes + arguments.walk_sets);
+    device ulong *sets = (device ulong *)sz_advance_bytes_metal_(round.walks,
+                                                                 position * arguments.walk_bytes + arguments.walk_sets);
     pike.slots_count = 0;
     for (ulong chunk = position; chunk < round.extent->chunks_count; chunk += arguments.walks_count) {
         ulong const low = arguments.segment_begin + chunk * width, high = min(low + width, round.extent->segment_end);
@@ -2800,7 +2804,7 @@ inline void sz_regex_mark_positions_metal_(device uchar *engine, device uchar *s
     if (!sz_regex_round_live_metal_(round)) return;
     ulong const begin = arguments.segment_begin, width = arguments.chunk_width, words = arguments.positions_words;
     ulong const stride = arguments.set_words;
-    device ulong *sets = (device ulong *)(round.walks + position * arguments.walk_bytes);
+    device ulong *sets = (device ulong *)sz_advance_bytes_metal_(round.walks, position * arguments.walk_bytes);
     if (position == 0) round.chunk_offsets[round.extent->chunks_count] = 0;
     if (position >= arguments.walks_count) return;
 
@@ -4302,7 +4306,7 @@ kernel void sz_regex_captures_chunks_metal_kernel_(device uchar *engine [[buffer
     sz_regex_folding_metal_t const folded = sz_regex_folding_metal_t(arguments.case_sensitivity != 0);
     ulong const entries = arguments.captures_entries, slots = arguments.pike_slots;
     ulong const words = 4 + slots + entries * (1 + slots), items = arguments.captures_chunks * entries;
-    device ulong *records = (device ulong *)(round.walks + items * arguments.walk_bytes);
+    device ulong *records = (device ulong *)sz_advance_bytes_metal_(round.walks, items * arguments.walk_bytes);
     sz_regex_pike_metal_t pike = sz_regex_pike_carve_metal_(round, arguments, position);
     for (ulong item = position; item < items; item += threads) {
         ulong const chunk = item / entries, entry_index = item % entries;
@@ -4410,8 +4414,8 @@ kernel void sz_regex_captures_merge_metal_kernel_(device uchar *engine [[buffer(
     if (!sz_regex_round_live_metal_(round)) return;
     ulong const entries = arguments.captures_entries, slots = arguments.pike_slots;
     ulong const words = 4 + slots + entries * (1 + slots), stride = 6 + slots + 2 * entries * (1 + slots);
-    device ulong const *records = (device ulong const *)(round.walks +
-                                                         arguments.captures_chunks * entries * arguments.walk_bytes);
+    device ulong const *records = (device ulong const *)sz_advance_bytes_const_metal_(
+        round.walks, arguments.captures_chunks * entries * arguments.walk_bytes);
     device ulong *parked = (device ulong *)round.checkpoints + sz_regex_captures_dispatches_metal_k;
     ulong const count = round.chunk_offsets[round.extent->chunks_count];
     for (ulong index = position; index < count; index += threads) {
@@ -4570,7 +4574,7 @@ kernel void sz_regex_ends_pike_chunks_metal_kernel_(device uchar *engine [[buffe
     ulong span;
     ulong const origin = sz_regex_ends_pike_origin_metal_(round, arguments, corpus, span);
     ulong const width = sz_size_divide_round_up_metal_<ulong>(span, arguments.captures_chunks);
-    device ulong *records = (device ulong *)(round.walks + items * arguments.walk_bytes);
+    device ulong *records = (device ulong *)sz_advance_bytes_metal_(round.walks, items * arguments.walk_bytes);
     if (!parked.header[0]) return;
     sz_regex_pike_metal_t pike = sz_regex_pike_carve_metal_(round, arguments, position);
     for (ulong item = position; item < items; item += threads) {
@@ -4612,7 +4616,8 @@ kernel void sz_regex_ends_pike_compose_metal_kernel_(device uchar *scratch [[buf
     ulong span;
     ulong const origin = sz_regex_ends_pike_origin_metal_(round, arguments, corpus, span);
     ulong const width = sz_size_divide_round_up_metal_<ulong>(span, arguments.captures_chunks);
-    device ulong const *records = (device ulong const *)(round.walks + items * arguments.walk_bytes);
+    device ulong const *records = (device ulong const *)sz_advance_bytes_const_metal_(round.walks,
+                                                                                      items * arguments.walk_bytes);
     for (ulong slot = position; slot < arguments.ends_pike_leaders; slot += threads) {
         if (!atomic_load_explicit(parked.owners + slot, memory_order_relaxed)) continue;
         device ulong *leader = parked.leaders + slot * parked.leader_words;

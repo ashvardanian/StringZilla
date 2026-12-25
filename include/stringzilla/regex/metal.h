@@ -499,7 +499,7 @@ STRINGZILLA_INLINE sz_regex_arena_metal_t sz_regex_arena_metal_(sz_regex_engine_
 STRINGZILLA_INLINE sz_u32_t *sz_regex_images_metal_(sz_regex_engine_t const *engine) {
     sz_size_t const images_bytes = sz_regex_images_bytes_(sz_regex_stride_metal_(engine),
                                                           1 + sz_regex_priming_states_metal_k);
-    return (sz_u32_t *)((sz_ptr_t)engine->memory + engine->memory_bytes - 2 * images_bytes);
+    return (sz_u32_t *)sz_advance_bytes_(engine->memory, engine->memory_bytes - 2 * images_bytes);
 }
 
 /** Writes each column's image into @p images: the distinct live states any state of @p rows steps

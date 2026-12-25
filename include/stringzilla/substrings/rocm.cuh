@@ -483,23 +483,23 @@ STRINGZILLA_INLINE void sz_substrings_round_bind_rocm_(sz_substrings_engine_t co
     sz_substrings_arena_rocm_t const arena = sz_substrings_arena_rocm_(engine, haystacks_count, entry_points);
     sz_bool_t const covering = (sz_bool_t)(engine->overlap_policy != sz_substrings_overlapping_k);
     sz_ptr_t const block = (sz_ptr_t)workspace;
-    round->found = (sz_size_t *)(block + arena.found);
-    round->exhausted = (sz_size_t *)(block + arena.exhausted);
-    round->chunk_offsets = (sz_size_t *)(block + arena.chunk_offsets);
-    round->haystack_offsets = (sz_size_t *)(block + arena.haystack_offsets);
-    round->chunk_slots = (sz_size_t *)(block + arena.chunk_slots);
-    round->scan_chain = (sz_size_t *)(block + arena.scan_chain);
-    round->scan_states = (sz_u64_t *)(block + arena.scan_states);
+    round->found = (sz_size_t *)sz_advance_bytes_(block, arena.found);
+    round->exhausted = (sz_size_t *)sz_advance_bytes_(block, arena.exhausted);
+    round->chunk_offsets = (sz_size_t *)sz_advance_bytes_(block, arena.chunk_offsets);
+    round->haystack_offsets = (sz_size_t *)sz_advance_bytes_(block, arena.haystack_offsets);
+    round->chunk_slots = (sz_size_t *)sz_advance_bytes_(block, arena.chunk_slots);
+    round->scan_chain = (sz_size_t *)sz_advance_bytes_(block, arena.scan_chain);
+    round->scan_states = (sz_u64_t *)sz_advance_bytes_(block, arena.scan_states);
     round->scans = 0;
-    round->kept = (sz_u32_t *)(block + arena.kept);
-    round->spills = (sz_substrings_spill_simt_t *)(block + arena.spills);
-    round->spilled = (sz_size_t *)(block + arena.spilled);
-    round->emitted = (sz_match_t *)(block + arena.emitted);
-    round->reported = covering ? (sz_match_t *)(block + arena.reported) : round->emitted;
-    round->keep_offsets = covering ? (sz_size_t *)(block + arena.keep_offsets) : STRINGZILLA_NULL;
-    round->gap_offsets = covering ? (sz_size_t *)(block + arena.gap_offsets) : STRINGZILLA_NULL;
-    round->jumps = covering ? (sz_size_t *)(block + arena.jumps) : STRINGZILLA_NULL;
-    round->doubled = covering ? (sz_size_t *)(block + arena.doubled) : STRINGZILLA_NULL;
+    round->kept = (sz_u32_t *)sz_advance_bytes_(block, arena.kept);
+    round->spills = (sz_substrings_spill_simt_t *)sz_advance_bytes_(block, arena.spills);
+    round->spilled = (sz_size_t *)sz_advance_bytes_(block, arena.spilled);
+    round->emitted = (sz_match_t *)sz_advance_bytes_(block, arena.emitted);
+    round->reported = covering ? (sz_match_t *)sz_advance_bytes_(block, arena.reported) : round->emitted;
+    round->keep_offsets = covering ? (sz_size_t *)sz_advance_bytes_(block, arena.keep_offsets) : STRINGZILLA_NULL;
+    round->gap_offsets = covering ? (sz_size_t *)sz_advance_bytes_(block, arena.gap_offsets) : STRINGZILLA_NULL;
+    round->jumps = covering ? (sz_size_t *)sz_advance_bytes_(block, arena.jumps) : STRINGZILLA_NULL;
+    round->doubled = covering ? (sz_size_t *)sz_advance_bytes_(block, arena.doubled) : STRINGZILLA_NULL;
     round->slots_count = arena.slots_count;
 }
 
@@ -937,7 +937,7 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_bm25_pairs_rocm_(
     void *arguments[6];
     sz_status_t status;
     sz_substrings_round_bind_rocm_(engine, workspace, haystacks->count, &round, entry_points);
-    pairs.keys = (sz_u64_t *)((sz_ptr_t)workspace + arena.pairs);
+    pairs.keys = (sz_u64_t *)sz_advance_bytes_(workspace, arena.pairs);
     pairs.counts = (sz_u32_t *)(pairs.keys + arena.pairs_capacity);
     pairs.capacity = arena.pairs_capacity, pairs.needles_count = engine->needles_count;
     pairs.overflowed = round.haystack_offsets;
@@ -1028,7 +1028,7 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_bm25_scores_rocm_(
     // rows the workspace was sized for rather than by what the device has free at this moment.
     if (layout == sz_substrings_tally_hashed_simt_k) {
         blocks = sz_max_of_two(sz_min_of_two(blocks, arena.overflow_count), (sz_size_t)1);
-        overflow_rows = (sz_u32_t *)((sz_ptr_t)workspace + arena.overflow_rows);
+        overflow_rows = (sz_u32_t *)sz_advance_bytes_(workspace, arena.overflow_rows);
     }
     // Whatever the workspace held, the pairs table and the spill rows are read before written.
     status = sz_fill_rocm_((sz_ptr_t)workspace + arena.pairs, arena.total - arena.pairs, 0, stream);

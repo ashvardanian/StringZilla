@@ -548,19 +548,19 @@ STRINGZILLA_INLINE void sz_regex_segment_simt_(sz_regex_round_simt_t *round, sz_
                                                sz_size_t segment) {
     sz_ptr_t const own = arena->block + arena->segment_blocks + segment * arena->segment_bytes;
     round->segment = segment, round->segment_begin = segment * arena->positions_per_segment;
-    round->extent = (sz_regex_extent_simt_t const *)(arena->block + arena->extents) + segment;
+    round->extent = (sz_regex_extent_simt_t const *)sz_advance_bytes_const_(arena->block, arena->extents) + segment;
     round->rounds = sz_regex_rounds_count_simt_(arena->chunks);
-    round->entries = (sz_u32_t *)(own + arena->entries);
-    round->chunk_offsets = (sz_size_t *)(own + arena->chunk_offsets);
-    round->chunk_kept = (sz_size_t *)(own + arena->chunk_kept);
-    round->chunk_sums = (sz_size_t *)(own + arena->chunk_sums);
-    round->chunk_covers = (sz_size_t *)(own + arena->chunk_covers);
-    round->chunk_haystacks = (sz_size_t *)(own + arena->chunk_haystacks);
-    round->frontiers = (sz_regex_frontier_simt_t *)(own + arena->frontiers);
-    round->compositions = (sz_regex_composition_simt_t *)(own + arena->compositions);
-    round->compositions_next = (sz_regex_composition_simt_t *)(own + arena->compositions_next);
-    round->starts = (sz_u64_t *)(own + arena->starts);
-    round->checkpoints = (sz_regex_checkpoint_simt_t *)(own + arena->checkpoints);
+    round->entries = (sz_u32_t *)sz_advance_bytes_(own, arena->entries);
+    round->chunk_offsets = (sz_size_t *)sz_advance_bytes_(own, arena->chunk_offsets);
+    round->chunk_kept = (sz_size_t *)sz_advance_bytes_(own, arena->chunk_kept);
+    round->chunk_sums = (sz_size_t *)sz_advance_bytes_(own, arena->chunk_sums);
+    round->chunk_covers = (sz_size_t *)sz_advance_bytes_(own, arena->chunk_covers);
+    round->chunk_haystacks = (sz_size_t *)sz_advance_bytes_(own, arena->chunk_haystacks);
+    round->frontiers = (sz_regex_frontier_simt_t *)sz_advance_bytes_(own, arena->frontiers);
+    round->compositions = (sz_regex_composition_simt_t *)sz_advance_bytes_(own, arena->compositions);
+    round->compositions_next = (sz_regex_composition_simt_t *)sz_advance_bytes_(own, arena->compositions_next);
+    round->starts = (sz_u64_t *)sz_advance_bytes_(own, arena->starts);
+    round->checkpoints = (sz_regex_checkpoint_simt_t *)sz_advance_bytes_(own, arena->checkpoints);
 }
 
 /** Slots each thread of the prefixes mark kernel tests per tile, so a tile's haystack searches and
@@ -609,8 +609,8 @@ STRINGZILLA_DEVICE sz_regex_table_simt_t sz_regex_stage_table_simt_(sz_regex_eng
                                                                     sz_u32_t const *rows, sz_u32_t const *images,
                                                                     sz_u32_t cells) {
     extern __shared__ sz_u8_t sz_regex_staged_simt_[];
-    sz_u32_t *const blocks = (sz_u32_t *)(sz_regex_staged_simt_ + 256);
-    sz_u32_t *const head = (sz_u32_t *)(sz_regex_staged_simt_ + sz_regex_staged_bytes_simt_k);
+    sz_u32_t *const blocks = (sz_u32_t *)sz_advance_bytes_(sz_regex_staged_simt_, 256);
+    sz_u32_t *const head = (sz_u32_t *)sz_advance_bytes_(sz_regex_staged_simt_, sz_regex_staged_bytes_simt_k);
     /*  The lookaround table of a walk with none, which every block lookup reads as absent. */
     STRINGZILLA_DEVICE_CONSTANT sz_regex_looks_simt_t const no_looks = {STRINGZILLA_NULL, STRINGZILLA_NULL, 0, 0, 0};
     sz_regex_table_simt_t table;
@@ -744,7 +744,7 @@ STRINGZILLA_DEVICE sz_u8_t const *sz_regex_stage_text_simt_(sz_u8_t *staged, sz_
     sz_size_t const bytes = (sz_size_t)(end - origin);
     sz_size_t granule, byte;
     for (granule = (sz_size_t)threadIdx.x * 16; granule < bytes; granule += (sz_size_t)blockDim.x * 16) {
-        sz_u32_t *const target = (sz_u32_t *)(staged + granule + granule / 64 * 4);
+        sz_u32_t *const target = (sz_u32_t *)sz_advance_bytes_(staged, granule + granule / 64 * 4);
         if (origin + granule >= tape && origin + granule + 16 <= tape_end) {
             uint4 const loaded = *(uint4 const *)(origin + granule);
             target[0] = loaded.x, target[1] = loaded.y, target[2] = loaded.z, target[3] = loaded.w;

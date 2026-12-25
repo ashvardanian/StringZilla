@@ -226,25 +226,33 @@ STRINGZILLA_INLINE sz_size_t sz_subdocuments_large_layout_simt_(sz_subdocuments_
     sz_size_t offset = 0, level = 1, size = containers, minima = containers, word;
     sz_u64_t descendants = 0;
     for (word = 0; word != words; ++word) descendants |= engine->descendant_steps[word];
-    large->firsts = (sz_u64_t *)(region + sz_subdocuments_take_simt_(&offset, (listed + 1) * sizeof(sz_u64_t)));
-    large->malformed = (sz_u32_t *)(region + sz_subdocuments_take_simt_(&offset, listed * sizeof(sz_u32_t)));
-    large->transfers = (sz_u64_t *)(region + sz_subdocuments_take_simt_(&offset, values));
-    large->tokens = (sz_u64_t *)(region + sz_subdocuments_take_simt_(&offset, values));
-    large->opens = (sz_u64_t *)(region + sz_subdocuments_take_simt_(&offset, values));
-    large->depths = (sz_u64_t *)(region + sz_subdocuments_take_simt_(&offset, values));
-    large->extremes = (sz_u64_t *)(region + sz_subdocuments_take_simt_(&offset, values));
-    large->sums = (sz_u64_t *)(region + sz_subdocuments_take_simt_(&offset, values));
-    large->matches = (sz_u64_t *)(region + sz_subdocuments_take_simt_(&offset, values));
-    large->tiles = (sz_u64_t *)(region + sz_subdocuments_take_simt_(
-                                             &offset, sz_subdocuments_scan_tiles_simt_k * sizeof(sz_u64_t)));
-    large->starts = (sz_u32_t *)(region + sz_subdocuments_take_simt_(&offset, chunks * sizeof(sz_u32_t)));
-    large->keys = (sz_u8_t *)(region + sz_subdocuments_take_simt_(&offset, threads * key_bytes));
-    large->positions = (sz_u32_t *)(region + sz_subdocuments_take_simt_(&offset, tokens * sizeof(sz_u32_t)));
-    large->kinds = (sz_u8_t *)(region + sz_subdocuments_take_simt_(&offset, tokens));
-    large->openers = (sz_u32_t *)(region + sz_subdocuments_take_simt_(&offset, containers * sizeof(sz_u32_t)));
-    large->closers = (sz_u32_t *)(region + sz_subdocuments_take_simt_(&offset, containers * sizeof(sz_u32_t)));
-    large->parents = (sz_u32_t *)(region + sz_subdocuments_take_simt_(&offset, containers * sizeof(sz_u32_t)));
-    large->elements = (sz_u32_t *)(region + sz_subdocuments_take_simt_(&offset, containers * sizeof(sz_u32_t)));
+    large->firsts = (sz_u64_t *)sz_advance_bytes_(region,
+                                                  sz_subdocuments_take_simt_(&offset, (listed + 1) * sizeof(sz_u64_t)));
+    large->malformed = (sz_u32_t *)sz_advance_bytes_(region,
+                                                     sz_subdocuments_take_simt_(&offset, listed * sizeof(sz_u32_t)));
+    large->transfers = (sz_u64_t *)sz_advance_bytes_(region, sz_subdocuments_take_simt_(&offset, values));
+    large->tokens = (sz_u64_t *)sz_advance_bytes_(region, sz_subdocuments_take_simt_(&offset, values));
+    large->opens = (sz_u64_t *)sz_advance_bytes_(region, sz_subdocuments_take_simt_(&offset, values));
+    large->depths = (sz_u64_t *)sz_advance_bytes_(region, sz_subdocuments_take_simt_(&offset, values));
+    large->extremes = (sz_u64_t *)sz_advance_bytes_(region, sz_subdocuments_take_simt_(&offset, values));
+    large->sums = (sz_u64_t *)sz_advance_bytes_(region, sz_subdocuments_take_simt_(&offset, values));
+    large->matches = (sz_u64_t *)sz_advance_bytes_(region, sz_subdocuments_take_simt_(&offset, values));
+    large->tiles = (sz_u64_t *)sz_advance_bytes_(
+        region, sz_subdocuments_take_simt_(&offset, sz_subdocuments_scan_tiles_simt_k * sizeof(sz_u64_t)));
+    large->starts = (sz_u32_t *)sz_advance_bytes_(region,
+                                                  sz_subdocuments_take_simt_(&offset, chunks * sizeof(sz_u32_t)));
+    large->keys = (sz_u8_t *)region + sz_subdocuments_take_simt_(&offset, threads * key_bytes);
+    large->positions = (sz_u32_t *)sz_advance_bytes_(region,
+                                                     sz_subdocuments_take_simt_(&offset, tokens * sizeof(sz_u32_t)));
+    large->kinds = (sz_u8_t *)region + sz_subdocuments_take_simt_(&offset, tokens);
+    large->openers = (sz_u32_t *)sz_advance_bytes_(region,
+                                                   sz_subdocuments_take_simt_(&offset, containers * sizeof(sz_u32_t)));
+    large->closers = (sz_u32_t *)sz_advance_bytes_(region,
+                                                   sz_subdocuments_take_simt_(&offset, containers * sizeof(sz_u32_t)));
+    large->parents = (sz_u32_t *)sz_advance_bytes_(region,
+                                                   sz_subdocuments_take_simt_(&offset, containers * sizeof(sz_u32_t)));
+    large->elements = (sz_u32_t *)sz_advance_bytes_(region,
+                                                    sz_subdocuments_take_simt_(&offset, containers * sizeof(sz_u32_t)));
     // Every level of minima holds one entry per `fanout` of the one below, up to a level a
     // scan crosses at once.
     large->minima_offsets[0] = 0;
@@ -253,17 +261,20 @@ STRINGZILLA_INLINE sz_size_t sz_subdocuments_large_layout_simt_(sz_subdocuments_
         large->minima_offsets[level] = minima, minima += size;
     }
     large->minima_offsets[level] = minima, large->levels = level;
-    large->minima = (sz_u32_t *)(region + sz_subdocuments_take_simt_(&offset, minima * sizeof(sz_u32_t)));
-    large->offsets = (sz_u64_t *)(region + sz_subdocuments_take_simt_(&offset, containers * sizeof(sz_u64_t)));
-    large->selectors = (sz_u64_t *)(region + sz_subdocuments_take_simt_(&offset, containers * sizeof(sz_u64_t)));
-    large->lives = (sz_u64_t *)(region +
-                                sz_subdocuments_take_simt_(&offset, 2 * containers * words * sizeof(sz_u64_t)));
+    large->minima = (sz_u32_t *)sz_advance_bytes_(region,
+                                                  sz_subdocuments_take_simt_(&offset, minima * sizeof(sz_u32_t)));
+    large->offsets = (sz_u64_t *)sz_advance_bytes_(region,
+                                                   sz_subdocuments_take_simt_(&offset, containers * sizeof(sz_u64_t)));
+    large->selectors = (sz_u64_t *)sz_advance_bytes_(
+        region, sz_subdocuments_take_simt_(&offset, containers * sizeof(sz_u64_t)));
+    large->lives = (sz_u64_t *)sz_advance_bytes_(
+        region, sz_subdocuments_take_simt_(&offset, 2 * containers * words * sizeof(sz_u64_t)));
     // Without descendant segments every live set is its parent's advanced, and nothing is gathered.
     large->descendants = descendants != 0;
-    large->jumps = (sz_u32_t *)(region + sz_subdocuments_take_simt_(
-                                             &offset, descendants ? 2 * containers * sizeof(sz_u32_t) : 0));
-    large->carried = (sz_u64_t *)(region + sz_subdocuments_take_simt_(
-                                               &offset, descendants ? 4 * containers * words * sizeof(sz_u64_t) : 0));
+    large->jumps = (sz_u32_t *)sz_advance_bytes_(
+        region, sz_subdocuments_take_simt_(&offset, descendants ? 2 * containers * sizeof(sz_u32_t) : 0));
+    large->carried = (sz_u64_t *)sz_advance_bytes_(
+        region, sz_subdocuments_take_simt_(&offset, descendants ? 4 * containers * words * sizeof(sz_u64_t) : 0));
     large->listed = listed, large->chunks = chunks, large->containers_count = containers, large->threads = threads;
     large->key_bytes = key_bytes;
     return offset;

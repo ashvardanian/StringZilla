@@ -288,9 +288,9 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_engine_open_(sz_strings_view_t const *q
     if (!allocation) return sz_bad_alloc_k;
 
     sz_ptr_t const aligned = (sz_ptr_t)(((sz_size_t)allocation + 63) & ~(sz_size_t)63);
-    sz_size_t *const slots_offsets = (sz_size_t *)(aligned + head);
+    sz_size_t *const slots_offsets = (sz_size_t *)sz_advance_bytes_(aligned, head);
     sz_size_t *const widths = slots_offsets + count + 1;
-    sz_u64_t *const slots = (sz_u64_t *)((sz_ptr_t)slots_offsets + offsets_bytes);
+    sz_u64_t *const slots = (sz_u64_t *)sz_advance_bytes_(slots_offsets, offsets_bytes);
     sz_u32_t *const filters = (sz_u32_t *)(slots + slots_count);
     sz_u32_t *const distinct_counts = filters + slots_count / 4;
     sz_u32_t *const lengths = distinct_counts + count * window_widths_count;
@@ -604,12 +604,12 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_overlaps_round_(sz_ngrams_engine_t cons
     sz_size_t const round_bytes = sz_ngrams_engine_round_bytes_(engine, *longest_candidate, chains, 0);
     sz_size_t const hit_words_offset =
         round_bytes - sz_size_divide_round_up(sz_ngrams_engine_widest_ngrams_(engine), 64) * sizeof(sz_u64_t);
-    sz_size_t *const area = (sz_size_t *)((sz_ptr_t)workspace + round_bytes);
+    sz_size_t *const area = (sz_size_t *)sz_advance_bytes_(workspace, round_bytes);
     round->order = sz_strings_order_by_length_(candidates, area);
     round->prefixes = (sz_f64_t *)workspace;
     round->count = candidates->count;
     round->misses_bound = sz_ngrams_misses_bound_(radius);
-    round->hit_words = (sz_u64_t *)((sz_ptr_t)workspace + hit_words_offset);
+    round->hit_words = (sz_u64_t *)sz_advance_bytes_(workspace, hit_words_offset);
     round->counts = counts, round->shares = shares;
     round->query_stride = query_stride_entries, round->candidate_stride = candidate_stride_entries;
     return sz_success_k;

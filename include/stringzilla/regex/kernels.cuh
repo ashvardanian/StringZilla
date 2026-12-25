@@ -159,7 +159,7 @@ STRINGZILLA_DEVICE void sz_regex_bound_simt_(sz_regex_engine_t const *engine, sz
                                      round->body_states * (engine->classes_count + 1));
     if (thread >= round->walks_count) return;
     pike = sz_regex_pike_carve_simt_(round, thread, engine), pike.slots_count = 0;
-    sets = (sz_u64_t *)(round->walks + thread * round->walk_bytes + round->walk_sets);
+    sets = (sz_u64_t *)sz_advance_bytes_(round->walks, thread * round->walk_bytes + round->walk_sets);
     for (chunk = thread; chunk < round->extent->chunks_count; chunk += round->walks_count) {
         sz_size_t const low = round->segment_begin + chunk * width;
         sz_size_t const high = sz_min_of_two(low + width, round->extent->segment_end);
@@ -240,7 +240,7 @@ STRINGZILLA_DEVICE void sz_regex_bound_pieces_simt_(sz_regex_engine_t const *eng
                                      round->body_states * (engine->classes_count + 1));
     if (thread >= round->walks_count) return;
     pike = sz_regex_pike_carve_simt_(round, thread, engine), pike.slots_count = 0;
-    sets = (sz_u64_t *)(round->walks + thread * round->walk_bytes + round->walk_sets);
+    sets = (sz_u64_t *)sz_advance_bytes_(round->walks, thread * round->walk_bytes + round->walk_sets);
     for (chunk = thread; chunk < round->extent->chunks_count; chunk += round->walks_count) {
         sz_size_t const low = round->segment_begin + chunk * width;
         sz_size_t const high = sz_min_of_two(low + width, round->extent->segment_end);
@@ -322,7 +322,7 @@ STRINGZILLA_DEVICE void sz_regex_affine_simt_(sz_regex_engine_t const *engine, s
                                      round->body_states * (engine->classes_count + 1));
     if (thread >= round->walks_count) return;
     pike = sz_regex_pike_carve_simt_(round, thread, engine), pike.slots_count = 0;
-    sets = (sz_u64_t *)(round->walks + thread * round->walk_bytes + round->walk_sets);
+    sets = (sz_u64_t *)sz_advance_bytes_(round->walks, thread * round->walk_bytes + round->walk_sets);
     for (chunk = thread; chunk < round->extent->chunks_count; chunk += round->walks_count) {
         sz_size_t const low = round->segment_begin + chunk * width;
         sz_size_t const high = sz_min_of_two(low + width, round->extent->segment_end);
@@ -377,7 +377,7 @@ STRINGZILLA_DEVICE void sz_regex_looks_simt_(sz_regex_engine_t const *engine, sz
                                      round->body_states * (engine->classes_count + 1));
     if (thread >= round->walks_count) return;
     pike = sz_regex_pike_carve_simt_(round, thread, engine), pike.slots_count = 0;
-    sets = (sz_u64_t *)(round->walks + thread * round->walk_bytes + round->walk_sets);
+    sets = (sz_u64_t *)sz_advance_bytes_(round->walks, thread * round->walk_bytes + round->walk_sets);
     for (chunk = thread; chunk < round->extent->chunks_count; chunk += round->walks_count) {
         sz_size_t const low = round->segment_begin + chunk * width;
         sz_size_t const high = sz_min_of_two(low + width, round->extent->segment_end);
@@ -414,7 +414,7 @@ STRINGZILLA_DEVICE void sz_regex_mark_positions_simt_(sz_regex_engine_t const *e
                                                       sz_regex_round_simt_t const *round, sz_bool_t folded) {
     sz_size_t const width = (sz_size_t)1 << round->chunk_shift, words = engine->positions_words;
     sz_size_t const thread = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x, stride = round->set_words;
-    sz_u64_t *const sets = (sz_u64_t *)(round->walks + thread * round->walk_bytes);
+    sz_u64_t *const sets = (sz_u64_t *)sz_advance_bytes_(round->walks, thread * round->walk_bytes);
     sz_size_t chunk;
     if (thread == 0) round->chunk_offsets[round->extent->chunks_count] = 0;
     if (thread >= round->walks_count) return;
@@ -1614,7 +1614,7 @@ STRINGZILLA_DEVICE void sz_regex_captures_chunks_simt_(sz_regex_engine_t engine,
     sz_size_t const thread = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x;
     sz_size_t const width = sz_regex_captures_width_simt_(&round);
     sz_u32_t const *const dispatches = (sz_u32_t const *)round.checkpoints;
-    sz_size_t *const records = (sz_size_t *)(round.walks + items * round.walk_bytes);
+    sz_size_t *const records = (sz_size_t *)sz_advance_bytes_(round.walks, items * round.walk_bytes);
     sz_regex_pike_simt_t pike = sz_regex_pike_carve_simt_(&round, thread, &engine);
     sz_size_t item = thread;
     // Only a long match opens the window's chunks, so each block returns at once without one.
@@ -1715,8 +1715,8 @@ STRINGZILLA_DEVICE void sz_regex_captures_merge_simt_(sz_regex_engine_t engine, 
     sz_size_t const entries = round.captures_entries, slots = round.pike_slots;
     sz_size_t const words = 4 + slots + entries * (1 + slots), parked_stride = 6 + slots + 2 * entries * (1 + slots);
     sz_size_t const count = round.chunk_offsets[round.extent->chunks_count];
-    sz_size_t const *const records = (sz_size_t const *)(round.walks +
-                                                         round.captures_chunks * entries * round.walk_bytes);
+    sz_size_t const *const records = (sz_size_t const *)sz_advance_bytes_const_(
+        round.walks, round.captures_chunks * entries * round.walk_bytes);
     sz_u32_t const *const dispatches = (sz_u32_t const *)round.checkpoints;
     sz_size_t *const parked = (sz_size_t *)round.checkpoints + sz_regex_captures_dispatches_simt_k;
     sz_size_t const stride = (sz_size_t)gridDim.x * blockDim.x;
@@ -1865,7 +1865,7 @@ STRINGZILLA_DEVICE void sz_regex_ends_pike_chunks_simt_(sz_regex_engine_t engine
     sz_size_t const width = sz_size_divide_round_up(span, round.captures_chunks);
     sz_size_t const thread = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x,
                     stride = (sz_size_t)gridDim.x * blockDim.x;
-    sz_size_t *const records = (sz_size_t *)(round.walks + items * round.walk_bytes);
+    sz_size_t *const records = (sz_size_t *)sz_advance_bytes_(round.walks, items * round.walk_bytes);
     sz_regex_pike_simt_t pike;
     sz_size_t item;
     if (!parked.header[0]) return;
@@ -1904,7 +1904,7 @@ STRINGZILLA_DEVICE void sz_regex_ends_pike_compose_simt_(sz_regex_engine_t engin
     sz_size_t span;
     sz_size_t const origin = sz_regex_ends_pike_origin_simt_(haystacks, &round, &span);
     sz_size_t const width = sz_size_divide_round_up(span, round.captures_chunks);
-    sz_size_t const *const records = (sz_size_t const *)(round.walks + items * round.walk_bytes);
+    sz_size_t const *const records = (sz_size_t const *)sz_advance_bytes_const_(round.walks, items * round.walk_bytes);
     sz_size_t const stride = (sz_size_t)gridDim.x * blockDim.x;
     sz_size_t slot = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x;
     for (; slot < round.ends_pike_leaders; slot += stride) {

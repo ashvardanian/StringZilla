@@ -145,7 +145,7 @@ STRINGZILLA_DEVICE void sz_sha256_multistate_digest_simt_(sz_sha256_state_t cons
     message[14] = (sz_u32_t)(bits >> 32), message[15] = (sz_u32_t)bits;
     sz_sha256_compress_simt_(hash, message);
 
-    sz_u32_t *digest = (sz_u32_t *)(digests + lane * STRINGZILLA_SHA256_DIGEST_LENGTH);
+    sz_u32_t *digest = (sz_u32_t *)sz_advance_bytes_(digests, lane * STRINGZILLA_SHA256_DIGEST_LENGTH);
 #pragma unroll 8
     for (int index = 0; index != 8; ++index) digest[index] = __byte_perm(hash[index], 0, 0x0123);
 }

@@ -299,6 +299,7 @@
  *  STRINGZILLA_INLINE        internal helper forced inline, structural: devirtualizing driver loops
  *  STRINGZILLA_OUTLINED     internal helper forced out-of-line
  *  STRINGZILLA_DEVICE        CUDA or HIP device helper forced inline
+ *  STRINGZILLA_HOST_DEVICE   STRINGZILLA_INLINE helper that CUDA and HIP kernels call too
  *  @endverbatim
  *
  *  @c STRINGZILLA_OUTLINED omits @c inline, as GCC ignores @c noinline on an @c inline function.
@@ -348,14 +349,14 @@
  *
  *  That qualifier is what lets a caller fold the helper at compile time, and what lets a CUDA
  *  kernel call it at all - @c --expt-relaxed-constexpr reaches a host @c constexpr function from
- *  device code, so this layer never has to name an execution space of its own.
+ *  device code, so such a helper never has to name an execution space of its own.
  *
  *  A helper reaching an intrinsic can never be constant-evaluated, and a @c constexpr function with
  *  no constant-evaluated path is ill-formed: Clang and MSVC reject the definition, GCC 12 too, and
  *  only GCC 13+ softens it to @c -Winvalid-constexpr. Every such helper - the whole of each ISA
  *  backend, plus the few portable ones wrapping a builtin or a type-punned load - carries
- *  @c STRINGZILLA_INLINE instead, which is why no translation unit needs a @c -Wno- flag to
- *  compile this header.
+ *  @c STRINGZILLA_INLINE instead, or @c STRINGZILLA_HOST_DEVICE where GPU kernels call it, which is
+ *  why no translation unit needs a @c -Wno- flag to compile this header.
  *
  *  The qualifier waits for C++20 because these helpers declare their locals before filling them,
  *  which only C++20 permits in a @c constexpr function. C, and an older C++ dialect reaching the C
@@ -395,6 +396,12 @@
 /** Device lookup table storage inside the one device function reading it, so a unit that never
  *  calls that function emits no table; a file-scope @c __device__ table ships in every unit. */
 #define STRINGZILLA_DEVICE_CONSTANT static
+
+/** A host helper GPU kernels call too, where a type-punned body rules out
+ *  @c STRINGZILLA_CONSTEXPR. */
+#define STRINGZILLA_HOST_DEVICE STRINGZILLA_INLINE __host__ __device__
+#else
+#define STRINGZILLA_HOST_DEVICE STRINGZILLA_INLINE
 #endif
 
 /**
@@ -3976,6 +3983,14 @@ STRINGZILLA_CONSTEXPR sz_size_t sz_size_saturating_mul(sz_size_t a, sz_size_t b)
     return b && a > STRINGZILLA_SIZE_MAX / b ? STRINGZILLA_SIZE_MAX : a * b;
 }
 
+/** The address @p bytes past @p address, as the parts of a workspace or an engine are reached. */
+STRINGZILLA_HOST_DEVICE void *sz_advance_bytes_(void *address, sz_size_t bytes) { return (sz_byte_t *)address + bytes; }
+
+/** The read-only address @p bytes past @p address. */
+STRINGZILLA_HOST_DEVICE void const *sz_advance_bytes_const_(void const *address, sz_size_t bytes) {
+    return (sz_byte_t const *)address + bytes;
+}
+
 /** Divides rounding up in 32 bits, for device code where the @c sz_size_t form costs registers. */
 STRINGZILLA_CONSTEXPR sz_u32_t sz_u32_divide_round_up(sz_u32_t x, sz_u32_t divisor) {
     return (x + divisor - 1) / divisor;
@@ -4237,7 +4252,7 @@ STRINGZILLA_INLINE void *sz_allocate_heap_(sz_size_t length, void *handle, sz_st
     if (!block) return STRINGZILLA_NULL;
     sz_size_t const first = (sz_size_t)block + sizeof(sz_size_t);
     sz_size_t const shift = sizeof(sz_size_t) + ((0 - first) & (sz_default_alignment_k - 1));
-    sz_size_t *const header = (sz_size_t *)(block + shift - sizeof(sz_size_t));
+    sz_size_t *const header = (sz_size_t *)sz_advance_bytes_(block, shift - sizeof(sz_size_t));
     *header = shift;
     return block + shift;
 }
@@ -4265,7 +4280,7 @@ STRINGZILLA_INLINE void *sz_reallocate_heap_(void *start, sz_size_t old_bytes, s
     sz_size_t const first = (sz_size_t)block + sizeof(sz_size_t);
     sz_size_t const shift = sizeof(sz_size_t) + ((0 - first) & (sz_default_alignment_k - 1));
     if (shift != old_shift) memmove(block + shift, block + old_shift, sz_min_of_two(old_bytes, new_bytes));
-    *(sz_size_t *)(block + shift - sizeof(sz_size_t)) = shift;
+    *(sz_size_t *)sz_advance_bytes_(block, shift - sizeof(sz_size_t)) = shift;
     return block + shift;
 }
 
@@ -4291,7 +4306,7 @@ STRINGZILLA_INLINE sz_status_t sz_allocator_init_arena(sz_allocator_t *allocator
     if (bytes > STRINGZILLA_SIZE_MAX - (sz_size_t)buffer) return sz_overflow_risk_k;
     sz_size_t const padding = (0 - (sz_size_t)buffer) & (sizeof(sz_size_t) - 1);
     if (padding > bytes || bytes - padding < sizeof(sz_arena_t_)) return sz_bad_alloc_k;
-    sz_arena_t_ *metadata = (sz_arena_t_ *)((sz_ptr_t)buffer + padding);
+    sz_arena_t_ *metadata = (sz_arena_t_ *)sz_advance_bytes_(buffer, padding);
     metadata->capacity = bytes - padding;
     metadata->consumed = sizeof(sz_arena_t_);
     metadata->alignment = alignment;
@@ -4429,22 +4444,22 @@ STRINGZILLA_INLINE void sz_strings_from_string_views_get_(void const *handle, sz
 
 STRINGZILLA_INLINE void sz_strings_from_records_get_(void const *handle, sz_size_t const *indices, sz_size_t count,
                                                      sz_string_view_t *views) {
-    sz_strings_crecords_t const *records = (sz_strings_crecords_t const *)handle;
+    sz_strings_crecords_t const *source = (sz_strings_crecords_t const *)handle;
     for (sz_size_t position = 0; position != count; ++position) {
-        sz_cptr_t const record = (sz_cptr_t)records->records + indices[position] * records->stride;
-        views[position].start = *(sz_cptr_t const *)(record + records->start_member);
-        views[position].length = *(sz_size_t const *)(record + records->length_member);
+        sz_cptr_t const record = (sz_cptr_t)source->records + indices[position] * source->stride;
+        views[position].start = *(sz_cptr_t const *)sz_advance_bytes_const_(record, source->start_member);
+        views[position].length = *(sz_size_t const *)sz_advance_bytes_const_(record, source->length_member);
     }
 }
 
 STRINGZILLA_INLINE void sz_strings_from_record_pointers_get_(void const *handle, sz_size_t const *indices,
                                                              sz_size_t count, sz_string_view_t *views) {
-    sz_strings_crecords_t const *records = (sz_strings_crecords_t const *)handle;
+    sz_strings_crecords_t const *source = (sz_strings_crecords_t const *)handle;
     for (sz_size_t position = 0; position != count; ++position) {
-        sz_cptr_t const record = *(sz_cptr_t const *)((sz_cptr_t)records->records +
-                                                      indices[position] * records->stride);
-        views[position].start = *(sz_cptr_t const *)(record + records->start_member);
-        views[position].length = *(sz_size_t const *)(record + records->length_member);
+        sz_cptr_t const record = *(sz_cptr_t const *)sz_advance_bytes_const_(source->records,
+                                                                             indices[position] * source->stride);
+        views[position].start = *(sz_cptr_t const *)sz_advance_bytes_const_(record, source->start_member);
+        views[position].length = *(sz_size_t const *)sz_advance_bytes_const_(record, source->length_member);
     }
 }
 

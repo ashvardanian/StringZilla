@@ -289,6 +289,13 @@ void test_substrings_safety() {
                                            &covering_workspace.overflow, covering_workspace.data(),
                                            covering_workspace.bytes(), nullptr),
                      sz_unexpected_dimensions_k);
+        // A null workspace is refused before the step to its counters, which follow the ring here.
+        sz_substrings_bm25_t const unnormalized {1.2f, 0.0f, 0.0f};
+        sz_f32_t const weights[] {1.0f, 2.0f};
+        sz_f32_t score = -1;
+        expect_equal(sz_substrings_bm25_scores(&covering, &haystack_strings, nullptr, &unnormalized, weights, &score,
+                                               sizeof(sz_f32_t), nullptr, 0, nullptr),
+                     sz_unexpected_dimensions_k);
         sz_substrings_engine_free(&covering, nullptr);
     }
     expect_equal(heap.live_allocations, 0);

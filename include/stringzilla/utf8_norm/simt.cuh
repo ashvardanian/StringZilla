@@ -98,16 +98,16 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_norm_tables_place_simt_(char const *block, 
             copies[index].offset = offsets[index];
     }
     if (!block) return bytes;
-    tables->stage1 = (sz_u16_t const *)(block + offsets[0]);
-    tables->stage2 = (sz_u16_t const *)(block + offsets[1]);
-    tables->stage3 = (sz_u16_t const *)(block + offsets[2]);
-    tables->props = (sz_utf8_norm_props_t const *)(block + offsets[3]);
-    tables->decomp = (sz_utf8_norm_decomp_t const *)(block + offsets[4]);
-    tables->pool = (sz_u16_t const *)(block + offsets[5]);
-    tables->pool_astral = (sz_rune_t const *)(block + offsets[6]);
-    tables->compose_starters = (sz_utf8_norm_compose_starter_t const *)(block + offsets[7]);
-    tables->compose_partner = (sz_u16_t const *)(block + offsets[8]);
-    tables->compose_value = (sz_rune_t const *)(block + offsets[9]);
+    tables->stage1 = (sz_u16_t const *)sz_advance_bytes_const_(block, offsets[0]);
+    tables->stage2 = (sz_u16_t const *)sz_advance_bytes_const_(block, offsets[1]);
+    tables->stage3 = (sz_u16_t const *)sz_advance_bytes_const_(block, offsets[2]);
+    tables->props = (sz_utf8_norm_props_t const *)sz_advance_bytes_const_(block, offsets[3]);
+    tables->decomp = (sz_utf8_norm_decomp_t const *)sz_advance_bytes_const_(block, offsets[4]);
+    tables->pool = (sz_u16_t const *)sz_advance_bytes_const_(block, offsets[5]);
+    tables->pool_astral = (sz_rune_t const *)sz_advance_bytes_const_(block, offsets[6]);
+    tables->compose_starters = (sz_utf8_norm_compose_starter_t const *)sz_advance_bytes_const_(block, offsets[7]);
+    tables->compose_partner = (sz_u16_t const *)sz_advance_bytes_const_(block, offsets[8]);
+    tables->compose_value = (sz_rune_t const *)sz_advance_bytes_const_(block, offsets[9]);
     return bytes;
 }
 

@@ -482,7 +482,7 @@ STRINGZILLA_INLINE sz_regex_arena_simt_t sz_regex_arena_fit_rocm_(sz_regex_engin
 STRINGZILLA_INLINE sz_u32_t *sz_regex_images_rocm_(sz_regex_engine_t const *engine) {
     sz_size_t const stride = sz_regex_stride_(engine->classes_count, engine->lookarounds_count);
     sz_size_t const images_bytes = sz_regex_images_bytes_(stride, 1 + sz_regex_priming_states_simt_k);
-    return (sz_u32_t *)((sz_ptr_t)engine->memory + engine->memory_bytes - 2 * images_bytes);
+    return (sz_u32_t *)sz_advance_bytes_(engine->memory, engine->memory_bytes - 2 * images_bytes);
 }
 
 /** Writes each column's image of both automata into the end of @p engine 's block, which the host
@@ -573,7 +573,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_flow_rocm_(sz_regex_engine_t const *engi
     }
     else round->members &= ~dfas & ~sz_regex_singles_simt_(engine);
     round->negated &= round->members;
-    round->handoff_edges = (sz_u64_t *)(arena->block + arena->handoff_edges) +
+    round->handoff_edges = (sz_u64_t *)sz_advance_bytes_(arena->block, arena->handoff_edges) +
                            set * (arena->segments + 1) * arena->set_words;
     // A body's DFA holds its sets in registers and steps no PikeVM, so its shares hold two sets.
     round->walk_bytes = positions ? arena->positions_bytes
@@ -787,7 +787,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_ends_pike_slides_rocm_(sz_regex_engine_t
     // A folded unit's walks step up to three runes, each a pass at most once its record settles.
     sz_size_t const runes = engine->case_sensitivity != sz_cased_k ? 3 : 1;
     sz_size_t const passes = runes * sz_size_divide_round_up(arena->candidates, sz_min_of_two(records, leaders)) + 1;
-    sz_u32_t *const owners = (sz_u32_t *)((char *)round->links_next + arena->pike_ends.owners_offset);
+    sz_u32_t *const owners = (sz_u32_t *)sz_advance_bytes_(round->links_next, arena->pike_ends.owners_offset);
     sz_size_t *const waiting = round->plan + sz_regex_plan_waiting_simt_k;
     sz_size_t *const sliding = round->plan + sz_regex_plan_sliding_simt_k;
     void *walk_arguments[3], *round_arguments[1];
@@ -904,7 +904,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_rocm_(sz_regex_engine_t const *en
     sz_strings_view_t launched_haystacks = *haystacks;
     sz_size_t segment, step, shared_bytes;
     sz_size_t *overflow = round->overflow;
-    sz_regex_extent_simt_t *extents = (sz_regex_extent_simt_t *)(block + arena.extents);
+    sz_regex_extent_simt_t *extents = (sz_regex_extent_simt_t *)sz_advance_bytes_(block, arena.extents);
     void *round_arguments[1], *walk_arguments[3], *chain_arguments[2], *plan_arguments[5], *budget_arguments[4];
     sz_size_t candidates = arena.candidates;
     unsigned const grid = sz_regex_grid_rocm_(arena.chunks);
@@ -915,17 +915,19 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_rocm_(sz_regex_engine_t const *en
     round->reverse_images = images;
     round->forward_images = images +
                             sz_regex_images_bytes_(stride, 1 + sz_regex_priming_states_simt_k) / sizeof(sz_u32_t);
-    round->plan = (sz_size_t *)(block + arena.plan), round->gate = STRINGZILLA_NULL;
-    round->edges = (sz_u32_t *)(block + arena.edges);
-    round->carry = (sz_regex_carry_simt_t *)(block + arena.carry);
-    round->counters = (sz_u32_t *)(block + arena.counters), round->flags = (sz_u32_t *)(block + arena.flags);
-    round->scan_chain = (sz_size_t *)(block + arena.scan_chain);
-    round->scan_states = (sz_u64_t *)(block + arena.scan_states), round->scans = 0;
-    round->handoffs = (sz_u64_t *)(block + arena.handoffs);
-    round->undecided = (sz_regex_undecided_simt_t *)(block + arena.undecided);
-    round->affines = (sz_regex_affine_simt_t *)(block + arena.affines);
-    round->affines_next = (sz_regex_affine_simt_t *)(block + arena.affines_next);
-    round->looks.table = engine->lookarounds_count ? (sz_u32_t *)(block + arena.looks) : STRINGZILLA_NULL;
+    round->plan = (sz_size_t *)sz_advance_bytes_(block, arena.plan), round->gate = STRINGZILLA_NULL;
+    round->edges = (sz_u32_t *)sz_advance_bytes_(block, arena.edges);
+    round->carry = (sz_regex_carry_simt_t *)sz_advance_bytes_(block, arena.carry);
+    round->counters = (sz_u32_t *)sz_advance_bytes_(block, arena.counters),
+    round->flags = (sz_u32_t *)sz_advance_bytes_(block, arena.flags);
+    round->scan_chain = (sz_size_t *)sz_advance_bytes_(block, arena.scan_chain);
+    round->scan_states = (sz_u64_t *)sz_advance_bytes_(block, arena.scan_states), round->scans = 0;
+    round->handoffs = (sz_u64_t *)sz_advance_bytes_(block, arena.handoffs);
+    round->undecided = (sz_regex_undecided_simt_t *)sz_advance_bytes_(block, arena.undecided);
+    round->affines = (sz_regex_affine_simt_t *)sz_advance_bytes_(block, arena.affines);
+    round->affines_next = (sz_regex_affine_simt_t *)sz_advance_bytes_(block, arena.affines_next);
+    round->looks.table = engine->lookarounds_count ? (sz_u32_t *)sz_advance_bytes_(block, arena.looks)
+                                                   : STRINGZILLA_NULL;
     round->looks.refused = round->counters + sz_regex_refused_counter_simt_k, round->looks.mask = arena.looks_mask;
     round->looks.begin = 0, round->looks.end = arena.looks_mask + 1, round->set_words = arena.set_words;
     round->body = sz_regex_none_simt_k;
@@ -933,15 +935,18 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_rocm_(sz_regex_engine_t const *en
     round->captures_entries = round->offsets || round->rows_offsets || !engine->forward_rows ? engine->captures_entries
                                                                                              : 0;
     round->bodies_count = engine->nfa_states_count - round->bodies_begin;
-    round->slots = (sz_u32_t *)(block + arena.slots), round->links_list = (sz_u32_t *)(block + arena.links_list);
-    round->nexts = (sz_u32_t *)(block + arena.nexts), round->exits = (sz_u32_t *)(block + arena.exits);
-    round->exits_next = (sz_u32_t *)(block + arena.exits_next), round->keep = (sz_u32_t *)(block + arena.keep);
+    round->slots = (sz_u32_t *)sz_advance_bytes_(block, arena.slots),
+    round->links_list = (sz_u32_t *)sz_advance_bytes_(block, arena.links_list);
+    round->nexts = (sz_u32_t *)sz_advance_bytes_(block, arena.nexts),
+    round->exits = (sz_u32_t *)sz_advance_bytes_(block, arena.exits);
+    round->exits_next = (sz_u32_t *)sz_advance_bytes_(block, arena.exits_next),
+    round->keep = (sz_u32_t *)sz_advance_bytes_(block, arena.keep);
     // Kept flags reuse the links' list, and drifts the exits, both dead once the chain is doubled.
     round->kept = round->links_list, round->drifts = (sz_size_t *)round->exits;
-    round->results = (sz_regex_result_simt_t *)(block + arena.results);
-    round->links = (sz_regex_result_simt_t *)(block + arena.links);
-    round->links_next = (sz_regex_result_simt_t *)(block + arena.links_next);
-    round->walks = (sz_u8_t *)(block + arena.walks), round->pike_slots = arena.pike_slots;
+    round->results = (sz_regex_result_simt_t *)sz_advance_bytes_(block, arena.results);
+    round->links = (sz_regex_result_simt_t *)sz_advance_bytes_(block, arena.links);
+    round->links_next = (sz_regex_result_simt_t *)sz_advance_bytes_(block, arena.links_next);
+    round->walks = (sz_u8_t *)block + arena.walks, round->pike_slots = arena.pike_slots;
     // The host fills every size from the capacity, which each kernel settles from the plan.
     round->chunk_shift = sz_size_log2i_nonzero(sz_regex_positions_per_chunk_k);
     round->step = 0, round->storing = 0;

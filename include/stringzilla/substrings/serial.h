@@ -1495,15 +1495,15 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_engine_compile_(sz_strings_view_t c
     }
 
     {
-        sz_size_t *const outputs_offsets = (sz_size_t *)(block + layout.outputs_offsets);
-        sz_substrings_output_t *const outputs = (sz_substrings_output_t *)(block + layout.outputs);
-        sz_u32_t *const hot_rows = (sz_u32_t *)(block + layout.hot_rows);
-        sz_u32_t *const base = (sz_u32_t *)(block + layout.base);
-        sz_u32_t *const check = (sz_u32_t *)(block + layout.check);
-        sz_u32_t *const fail = (sz_u32_t *)(block + layout.fail);
-        sz_u32_t *const outputs_counts = (sz_u32_t *)(block + layout.outputs_counts);
-        sz_u32_t *const accepts_words = (sz_u32_t *)(block + layout.accepts_words);
-        sz_u8_t *const byte_to_class = (sz_u8_t *)(block + layout.byte_to_class);
+        sz_size_t *const outputs_offsets = (sz_size_t *)sz_advance_bytes_(block, layout.outputs_offsets);
+        sz_substrings_output_t *const outputs = (sz_substrings_output_t *)sz_advance_bytes_(block, layout.outputs);
+        sz_u32_t *const hot_rows = (sz_u32_t *)sz_advance_bytes_(block, layout.hot_rows);
+        sz_u32_t *const base = (sz_u32_t *)sz_advance_bytes_(block, layout.base);
+        sz_u32_t *const check = (sz_u32_t *)sz_advance_bytes_(block, layout.check);
+        sz_u32_t *const fail = (sz_u32_t *)sz_advance_bytes_(block, layout.fail);
+        sz_u32_t *const outputs_counts = (sz_u32_t *)sz_advance_bytes_(block, layout.outputs_counts);
+        sz_u32_t *const accepts_words = (sz_u32_t *)sz_advance_bytes_(block, layout.accepts_words);
+        sz_u8_t *const byte_to_class = (sz_u8_t *)block + layout.byte_to_class;
         sz_size_t const accepts_count = sz_size_divide_round_up(slots_count, 32);
 
         for (slot = 0; slot != STRINGZILLA_U8_MAX + 1; ++slot) byte_to_class[slot] = builder.byte_to_class[slot];
@@ -2320,8 +2320,8 @@ STRINGZILLA_INLINE void sz_substrings_ring_bind_(sz_substrings_engine_t const *e
     ring->starts = STRINGZILLA_NULL, ring->claimed = STRINGZILLA_NULL, ring->width = 0;
     if (engine->overlap_policy == sz_substrings_overlapping_k) return;
     ring->width = sz_substrings_pending_starts_width(engine->max_source_match_bytes);
-    ring->starts = (sz_substrings_pending_start_t *)((sz_u8_t *)workspace + arena.ring);
-    ring->claimed = (sz_u64_t *)((sz_u8_t *)ring->starts + ring->width * sizeof(sz_substrings_pending_start_t));
+    ring->starts = (sz_substrings_pending_start_t *)sz_advance_bytes_(workspace, arena.ring);
+    ring->claimed = (sz_u64_t *)sz_advance_bytes_(ring->starts, ring->width * sizeof(sz_substrings_pending_start_t));
     memset(ring->starts, 0, sz_substrings_ring_bytes_(ring->width));
 }
 
@@ -2634,7 +2634,6 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_bm25_scores_with_(
     sz_substrings_host_arena_t const arena = sz_substrings_host_arena_(
         engine->needles_count, engine->max_source_match_bytes, engine->overlap_policy);
     sz_size_t const needles_count = engine->needles_count;
-    sz_u32_t *const counters = (sz_u32_t *)((sz_u8_t *)workspace + arena.bm25_counts);
     sz_substrings_frequencies_t frequencies;
     sz_size_t haystack_index, needle_index, scores_stride_entries;
     sz_status_t checked = sz_substrings_bm25_check(parameters, needle_weights);
@@ -2647,6 +2646,7 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_bm25_scores_with_(
             scores[haystack_index * scores_stride_entries] = 0;
         return sz_success_k;
     }
+    sz_u32_t *const counters = (sz_u32_t *)sz_advance_bytes_(workspace, arena.bm25_counts);
     for (needle_index = 0; needle_index != needles_count; ++needle_index) counters[needle_index] = 0;
     frequencies.counts = counters, frequencies.touched = counters + needles_count;
     frequencies.touched_count = 0, frequencies.needles_count = needles_count;

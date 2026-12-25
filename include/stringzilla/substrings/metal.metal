@@ -419,7 +419,7 @@ inline bool sz_substrings_accepts_metal_(thread sz_substrings_automaton_metal_t 
 inline sz_substrings_staged_metal_t sz_substrings_stage_metal_(thread sz_substrings_automaton_metal_t const &automaton,
                                                                threadgroup uchar *staged, uint staged_count, uint lane,
                                                                uint width) {
-    threadgroup uint *const rows = (threadgroup uint *)(staged + 256);
+    threadgroup uint *const rows = (threadgroup uint *)sz_advance_bytes_metal_(staged, 256);
     uint const count = min(staged_count, automaton.hot_count);
     ulong const cells = (ulong)count * automaton.classes_count;
     for (uint cell = lane; cell < 256; cell += width) staged[cell] = automaton.byte_to_class[cell];

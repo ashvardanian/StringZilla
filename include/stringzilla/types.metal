@@ -39,6 +39,21 @@ constexpr scalar_type_ sz_size_divide_round_up_metal_(scalar_type_ number, scala
     return (number + divisor - 1) / divisor;
 }
 
+/** The address @p bytes past @p address, as @c sz_advance_bytes_ steps in the C headers, once per
+ *  address space a kernel steps through. */
+inline device void *sz_advance_bytes_metal_(device void *address, ulong bytes) {
+    return (device uchar *)address + bytes;
+}
+
+inline threadgroup void *sz_advance_bytes_metal_(threadgroup void *address, ulong bytes) {
+    return (threadgroup uchar *)address + bytes;
+}
+
+/** The read-only address @p bytes past @p address. */
+inline device void const *sz_advance_bytes_const_metal_(device void const *address, ulong bytes) {
+    return (device uchar const *)address + bytes;
+}
+
 /** One match, laid out as @c sz_match_t. */
 struct sz_match_metal_t {
     ulong haystack_index, needle_index, byte_offset, byte_length;
@@ -81,7 +96,7 @@ inline ulong sz_strings_length_metal_(sz_strings_tape_metal_t tape, ulong index)
  *  the host knows as @p block_host. */
 template <typename type_>
 inline device type_ *sz_reach_metal_(device uchar *block, ulong block_host, ulong host) {
-    return (device type_ *)(block + (host - block_host));
+    return (device type_ *)sz_advance_bytes_metal_(block, host - block_host);
 }
 
 /**

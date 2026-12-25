@@ -147,12 +147,14 @@ STRINGZILLA_INLINE void sz_subdocuments_round_rocm_(void *workspace, sz_size_t c
     sz_size_t const counted = sizeof(sz_subdocuments_header_simt_t), deep = counted + (count + 1) * sizeof(sz_size_t);
     sz_size_t const large = deep + count * sizeof(sz_u64_t);
     round->header = (sz_subdocuments_header_simt_t *)block;
-    round->counted = round->counts ? (sz_size_t *)STRINGZILLA_NULL : (sz_size_t *)(block + counted);
-    round->deep = (sz_u64_t *)(block + deep), round->large = (sz_u64_t *)(block + large);
-    round->staged = (sz_u64_t *)(block + large + 2 * count * sizeof(sz_u64_t));
-    round->keys = (sz_u64_t *)(block + large + 3 * count * sizeof(sz_u64_t));
-    round->states = (sz_u64_t *)(block + plan->staging) - sz_chain_tiles_max_k;
-    round->staging = (sz_match_t *)(block + plan->staging), round->stacks = (sz_u64_t *)(block + plan->stacks);
+    round->counted = round->counts ? (sz_size_t *)STRINGZILLA_NULL : (sz_size_t *)sz_advance_bytes_(block, counted);
+    round->deep = (sz_u64_t *)sz_advance_bytes_(block, deep),
+    round->large = (sz_u64_t *)sz_advance_bytes_(block, large);
+    round->staged = (sz_u64_t *)sz_advance_bytes_(block, large + 2 * count * sizeof(sz_u64_t));
+    round->keys = (sz_u64_t *)sz_advance_bytes_(block, large + 3 * count * sizeof(sz_u64_t));
+    round->states = (sz_u64_t *)sz_advance_bytes_(block, plan->staging) - sz_chain_tiles_max_k;
+    round->staging = (sz_match_t *)sz_advance_bytes_(block, plan->staging),
+    round->stacks = (sz_u64_t *)sz_advance_bytes_(block, plan->stacks);
     round->stacks_bytes = plan->stacks_bytes, round->large_chunks = plan->chunks;
 }
 
