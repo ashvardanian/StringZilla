@@ -93,7 +93,7 @@ enum class sort_direction_t : bool {
  *  - @c unexpected_dimensions_k @p order is too short.
  */
 template <typename container_type_, a_string_extractor<container_type_> string_extractor_,
-          typename allocator_type_ = std::allocator<char>>
+          a_host_accessible_allocator allocator_type_ = std::allocator<char>>
 status_t argsort(container_type_ const &container, string_extractor_ const &extractor, std::span<sz_size_t> order,
                  std::size_t top_count = 0, sort_direction_t direction = sort_direction_t::ascending_k,
                  allocator_type_ allocator = {}, sz_capability_t capabilities = default_capabilities(),
@@ -118,7 +118,7 @@ status_t argsort(container_type_ const &container, string_extractor_ const &extr
  *  @sa sz_sort_uncased_order_best
  */
 template <typename container_type_, a_string_extractor<container_type_> string_extractor_,
-          typename allocator_type_ = std::allocator<char>>
+          a_host_accessible_allocator allocator_type_ = std::allocator<char>>
 status_t argsort_utf8_uncased(container_type_ const &container, string_extractor_ const &extractor,
                               std::span<sz_size_t> order, std::size_t top_count = 0,
                               sort_direction_t direction = sort_direction_t::ascending_k,
@@ -140,7 +140,7 @@ status_t argsort_utf8_uncased(container_type_ const &container, string_extractor
 }
 
 /** Indices into a sorted or intersected array, in memory from the caller's allocator. */
-template <typename allocator_type_>
+template <a_host_accessible_allocator allocator_type_>
 using sorted_indices = std::vector<sz_size_t, // vendor-boundary
                                    typename std::allocator_traits<allocator_type_>::template rebind_alloc<sz_size_t>>;
 
@@ -173,7 +173,7 @@ status_t resize_or_bad_alloc_(container_type_ &container, std::size_t count) noe
  *  @return The permutation.
  */
 template <typename container_type_, a_string_extractor<container_type_> string_extractor_,
-          typename allocator_type_ = std::allocator<char>>
+          a_host_accessible_allocator allocator_type_ = std::allocator<char>>
 expected<sorted_indices<allocator_type_>> argsort( //
     container_type_ const &container, string_extractor_ const &extractor, std::size_t top_count = 0,
     sort_direction_t direction = sort_direction_t::ascending_k, allocator_type_ allocator = {},
@@ -187,7 +187,7 @@ expected<sorted_indices<allocator_type_>> argsort( //
 }
 
 /** @overload */
-template <typename container_type_, typename allocator_type_ = std::allocator<char>>
+template <typename container_type_, a_host_accessible_allocator allocator_type_ = std::allocator<char>>
     requires std::is_convertible_v<typename container_type_::value_type, string_view_t>
 expected<sorted_indices<allocator_type_>> argsort(container_type_ const &container, std::size_t top_count = 0,
                                                   sort_direction_t direction = sort_direction_t::ascending_k,
@@ -212,7 +212,7 @@ expected<sorted_indices<allocator_type_>> argsort(container_type_ const &contain
  *  @return The permutation.
  */
 template <typename container_type_, a_string_extractor<container_type_> string_extractor_,
-          typename allocator_type_ = std::allocator<char>>
+          a_host_accessible_allocator allocator_type_ = std::allocator<char>>
 expected<sorted_indices<allocator_type_>> argsort_utf8_uncased( //
     container_type_ const &container, string_extractor_ const &extractor, std::size_t top_count = 0,
     sort_direction_t direction = sort_direction_t::ascending_k, allocator_type_ allocator = {},
@@ -226,7 +226,7 @@ expected<sorted_indices<allocator_type_>> argsort_utf8_uncased( //
 }
 
 /** @overload */
-template <typename container_type_, typename allocator_type_ = std::allocator<char>>
+template <typename container_type_, a_host_accessible_allocator allocator_type_ = std::allocator<char>>
     requires std::is_convertible_v<typename container_type_::value_type, string_view_t>
 expected<sorted_indices<allocator_type_>> argsort_utf8_uncased( //
     container_type_ const &container, std::size_t top_count = 0,

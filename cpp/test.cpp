@@ -28,9 +28,6 @@
 
 namespace sz = ashvardanian::stringzilla;
 
-/** Scratch bytes on the default workspace alignment, in device memory or the heap on the CPU. */
-using workspace_bytes_t = sz::vector<sz::byte_t, sz::device_alloc<sz::byte_t>>;
-
 #pragma region Run
 
 /** The run in progress, the one mutable global: the checks that failed in any case. */
@@ -102,19 +99,55 @@ concept a_host_assigned_vector = requires(
 template <typename vector_type_, typename source_type_>
 concept a_host_assigned_from = requires(vector_type_ &vector, source_type_ const &source) { vector.assign(source); };
 
-static_assert(sz::an_allocator_with_value_type<sz::pinned_alloc<char>>, "Pinned host pages serve std containers");
-static_assert(!sz::an_allocator_with_value_type<sz::device_alloc<char>>,
-              "Device memory names no value type, so no std container takes it");
-static_assert(a_host_indexed_vector<sz::vector<char, sz::pinned_alloc<char>>> &&
-                  a_host_iterated_vector<sz::vector<char, sz::pinned_alloc<char>>> &&
-                  a_host_assigned_vector<sz::vector<char, sz::pinned_alloc<char>>> &&
-                  a_host_assigned_from<sz::vector<char>, sz::vector<char, sz::pinned_alloc<char>>>,
+/** How many of the columns and verbs the host fills take their memory from @p allocator_type_. */
+template <typename allocator_type_>
+consteval int host_verbs_taking() {
+    sz::strings_view_t const *column = nullptr;
+    std::vector<std::string> const *texts = nullptr;
+    std::string const &(*extract)(std::string const &) = nullptr;
+    std::span<sz_size_t> const order {};
+    sz::sort_direction_t const direction = sz::sort_direction_t::ascending_k;
+    allocator_type_ const *allocator = nullptr;
+    int taking = 0;
+    taking += requires { typename sz::strings<allocator_type_>; };
+    taking += requires { sz::gather(*column, *allocator); };
+    taking += requires { sz::join(*column, ",", *allocator); };
+    taking += requires { sz::argsort(*texts, 0, direction, *allocator); };
+    taking += requires { sz::argsort(*texts, extract, order, 0, direction, *allocator); };
+    taking += requires { sz::argsort_utf8_uncased(*texts, 0, direction, *allocator); };
+    taking += requires { sz::argsort_utf8_uncased(*texts, extract, order, 0, direction, *allocator); };
+    taking += requires { sz::intersect(*texts, *texts, 0, *allocator); };
+    taking += requires { sz::intersect(*texts, extract, *texts, extract, 0, order, order, *allocator); };
+    return taking;
+}
+
+/** Bytes in memory only a device touches. */
+using device_bytes_t = sz::vector<sz::byte_t, sz::cuda_device_allocator_t>;
+
+static_assert(host_verbs_taking<sz::cuda_pinned_allocator<char>>() == 9 &&
+                  host_verbs_taking<sz::policy_allocator<char>>() == 9 &&
+                  host_verbs_taking<sz::cuda_device_allocator<char>>() == 0,
+              "The host fills columns and scratch in pinned pages and any C policy, never in device memory");
+static_assert(std::is_same_v<std::allocator_traits<sz::cuda_pinned_allocator<char>>::rebind_alloc<int>,
+                             sz::cuda_pinned_allocator<int>> &&
+                  std::is_same_v<std::allocator_traits<sz::cuda_device_allocator<char>>::rebind_alloc<int>,
+                                 sz::cuda_device_allocator<int>>,
+              "A container rebinding an allocator stays in the same memory of its vendor");
+template <typename allocator_type_>
+concept a_throwing_allocator = requires(allocator_type_ allocator) { allocator.allocate(1); };
+static_assert(a_throwing_allocator<sz::cuda_pinned_allocator<int>> &&
+                  !a_throwing_allocator<sz::cuda_device_allocator<int>>,
+              "No standard container compiles over device memory, as it has no `allocate`");
+static_assert(a_host_indexed_vector<sz::vector<char, sz::cuda_pinned_allocator<char>>> &&
+                  a_host_iterated_vector<sz::vector<char, sz::cuda_pinned_allocator<char>>> &&
+                  a_host_assigned_vector<sz::vector<char, sz::cuda_pinned_allocator<char>>> &&
+                  a_host_assigned_from<sz::vector<char>, sz::vector<char, sz::cuda_pinned_allocator<char>>>,
               "A vector in host-reachable memory indexes, iterates and assigns on the host");
-static_assert(!a_host_indexed_vector<workspace_bytes_t> && !a_host_iterated_vector<workspace_bytes_t> &&
-                  !a_host_iterated_vector<workspace_bytes_t const> && !a_host_assigned_vector<workspace_bytes_t> &&
-                  !a_host_assigned_from<sz::vector<sz::byte_t>, workspace_bytes_t> &&
-                  !std::is_convertible_v<workspace_bytes_t &, std::span<sz::byte_t>> &&
-                  !std::is_convertible_v<workspace_bytes_t const &, std::span<sz::byte_t const>>,
+static_assert(!a_host_indexed_vector<device_bytes_t> && !a_host_iterated_vector<device_bytes_t> &&
+                  !a_host_iterated_vector<device_bytes_t const> && !a_host_assigned_vector<device_bytes_t> &&
+                  !a_host_assigned_from<sz::vector<sz::byte_t>, device_bytes_t> &&
+                  !std::is_convertible_v<device_bytes_t &, std::span<sz::byte_t>> &&
+                  !std::is_convertible_v<device_bytes_t const &, std::span<sz::byte_t const>>,
               "A vector in device memory refuses host access and implicit host spans");
 
 #pragma endregion Compile Time Refusals
@@ -234,9 +267,7 @@ static void test_levenshtein_engine() noexcept {
     auto const [needed, sized] = engine.distances_workspace(2, 11);
     if (!expect_true(sz::succeeded(sized) && needed.device.smallest_bytes <= needed.device.fastest_bytes)) return;
     std::size_t const workspace_bytes = needed.device.fastest_bytes;
-    auto [workspace_alloc, workspace_alloc_status] = sz::make_device_alloc<sz::byte_t>();
-    if (!expect_true(sz::succeeded(workspace_alloc_status))) return;
-    workspace_bytes_t storage(workspace_alloc);
+    sz::vector<sz::byte_t> storage;
     if (!expect_true(sz::succeeded(storage.resize_uninitialized(workspace_bytes)))) return;
     std::span<sz::byte_t> const workspace {storage.data(), workspace_bytes};
     std::size_t distances[5] {};
@@ -276,9 +307,7 @@ static void test_ngrams_engine() noexcept {
                      overlaps_needed.device.smallest_bytes <= overlaps_needed.device.fastest_bytes))
         return;
     std::size_t const overlaps_bytes = overlaps_needed.device.fastest_bytes;
-    auto [overlaps_alloc, overlaps_alloc_status] = sz::make_device_alloc<sz::byte_t>();
-    if (!expect_true(sz::succeeded(overlaps_alloc_status))) return;
-    workspace_bytes_t overlaps_storage(overlaps_alloc);
+    sz::vector<sz::byte_t> overlaps_storage;
     if (!expect_true(sz::succeeded(overlaps_storage.resize_uninitialized(overlaps_bytes)))) return;
     std::span<sz::byte_t> const overlaps_workspace {overlaps_storage.data(), overlaps_bytes};
     float shares[2] {-1.0f, -1.0f};
@@ -294,9 +323,7 @@ static void test_ngrams_engine() noexcept {
                      sketches_needed.device.smallest_bytes <= sketches_needed.device.fastest_bytes))
         return;
     std::size_t const sketches_bytes = sketches_needed.device.fastest_bytes;
-    auto [sketches_alloc, sketches_alloc_status] = sz::make_device_alloc<sz::byte_t>();
-    if (!expect_true(sz::succeeded(sketches_alloc_status))) return;
-    workspace_bytes_t sketches_storage(sketches_alloc);
+    sz::vector<sz::byte_t> sketches_storage;
     if (!expect_true(sz::succeeded(sketches_storage.resize_uninitialized(sketches_bytes)))) return;
     std::span<sz::byte_t> const sketches_workspace {sketches_storage.data(), sketches_bytes};
     std::uint8_t sketches[16] {};
@@ -316,9 +343,7 @@ static void test_substrings_engine() noexcept {
     auto const [needed, sized] = engine.workspace(2, 10);
     if (!expect_true(sz::succeeded(sized) && needed.device.smallest_bytes <= needed.device.fastest_bytes)) return;
     std::size_t const workspace_bytes = needed.device.fastest_bytes;
-    auto [workspace_alloc, workspace_alloc_status] = sz::make_device_alloc<sz::byte_t>();
-    if (!expect_true(sz::succeeded(workspace_alloc_status))) return;
-    workspace_bytes_t storage(workspace_alloc);
+    sz::vector<sz::byte_t> storage;
     if (!expect_true(sz::succeeded(storage.resize_uninitialized(workspace_bytes)))) return;
     std::span<sz::byte_t> const workspace {storage.data(), workspace_bytes};
     sz_u1x8_t contained[1] {};
@@ -348,9 +373,7 @@ static void test_subdocuments_engine() noexcept {
     auto const [needed, sized] = engine.workspace(2, 16);
     if (!expect_true(sz::succeeded(sized) && needed.device.smallest_bytes <= needed.device.fastest_bytes)) return;
     std::size_t const workspace_bytes = needed.device.fastest_bytes;
-    auto [storage_alloc, storage_alloc_status] = sz::make_device_alloc<sz::byte_t>();
-    if (!expect_true(sz::succeeded(storage_alloc_status))) return;
-    workspace_bytes_t storage(storage_alloc);
+    sz::vector<sz::byte_t> storage;
     if (!expect_true(sz::succeeded(storage.resize_uninitialized(workspace_bytes)))) return;
     std::span<sz::byte_t> const workspace {storage.data(), workspace_bytes};
     std::size_t counts[2] {}, overflow = 1;
@@ -373,9 +396,7 @@ static void test_regex_engine() noexcept {
     auto const [needed, sized] = engine.workspace(2, 9);
     if (!expect_true(sz::succeeded(sized) && needed.device.smallest_bytes <= needed.device.fastest_bytes)) return;
     std::size_t const workspace_bytes = needed.device.fastest_bytes;
-    auto [workspace_alloc, workspace_alloc_status] = sz::make_device_alloc<sz::byte_t>();
-    if (!expect_true(sz::succeeded(workspace_alloc_status))) return;
-    workspace_bytes_t storage(workspace_alloc);
+    sz::vector<sz::byte_t> storage;
     if (!expect_true(sz::succeeded(storage.resize_uninitialized(workspace_bytes)))) return;
     std::span<sz::byte_t> const workspace {storage.data(), workspace_bytes};
     std::size_t counts[2] {}, overflow = 1;

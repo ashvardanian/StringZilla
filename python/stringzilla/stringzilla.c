@@ -544,7 +544,7 @@ static char const doc_copy[] =                                                  
     "Copy any buffer into a new block of one memory of `capabilities`, in C order, or into `out`.\n\n"    //
     "Only a verb given no `workspace=` allocates, device scratch for that call alone, so this is where\n" //
     "memory a GPU engine reads or writes comes from. Every kind is the host heap for CPU capabilities;\n" //
-    "on a GPU, `unified` is managed memory on CUDA and ROCm and a shared buffer on Metal, `device` is\n"  //
+    "on a GPU, `unified` is migrating pages on CUDA and ROCm and a shared buffer on Metal, `device` is\n" //
     "memory only the device reaches, for workspaces, and `pinned` is page-locked host memory, for\n"      //
     "results the host reads.\n\n"                                                                         //
     "Args:\n"                                                                                             //

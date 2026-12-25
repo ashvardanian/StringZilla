@@ -1779,7 +1779,7 @@ struct levenshtein_distances_from_sz {
             throw std::runtime_error("The workspace could not be sized.");
         bool const separate = runtime && runtime->get().separate();
         sz_allocator_t const scratch = separate ? runtime->get().device : workspace_policy_(engine.raw().capability);
-        workspace = device_vector<sz_byte_t>(device_alloc<sz_byte_t>(scratch, stream));
+        workspace = device_vector<sz_byte_t>(device_policy_allocator<sz_byte_t>(scratch, stream));
         if (workspace.resize_uninitialized(needed.device.fastest_bytes) != sz::status_t::success_k)
             throw std::runtime_error("The workspace could not be allocated.");
     }
@@ -1971,7 +1971,7 @@ struct overlaps_from_sz {
             throw std::runtime_error("The workspace could not be sized.");
         bool const separate = runtime && runtime->get().separate();
         sz_allocator_t const scratch = separate ? runtime->get().device : workspace_policy_(engine.raw().capability);
-        workspace = device_vector<sz_byte_t>(device_alloc<sz_byte_t>(scratch, stream));
+        workspace = device_vector<sz_byte_t>(device_policy_allocator<sz_byte_t>(scratch, stream));
         if (workspace.resize_uninitialized(needed.device.fastest_bytes) != sz::status_t::success_k)
             throw std::runtime_error("The workspace could not be allocated.");
     }
@@ -2170,8 +2170,8 @@ struct regex_round_scratch_t {
 
     regex_round_scratch_t(sz_kernel_regex_workspace_t sizing, regex_prepared_t &engine,
                           substrings_corpus_t const &corpus, sz_stream_t stream)
-        : workspace(device_alloc<sz_byte_t>(workspace_policy_(engine.raw().capability), stream)),
-          overflow(1, 0, pinned_alloc<sz_size_t>(round_policy_(engine.raw().capability), stream)) {
+        : workspace(device_policy_allocator<sz_byte_t>(workspace_policy_(engine.raw().capability), stream)),
+          overflow(1, 0, policy_allocator<sz_size_t>(round_policy_(engine.raw().capability), stream)) {
         sz_workspace_t needed {};
 #if STRINGZILLA_HEADER_ONLY
         // A header-only build links no dispatch point, and its CPU tiers all size alike.
@@ -2256,8 +2256,8 @@ struct regex_find_from_sz {
                        sz_strings_view_t const &haystacks, sz_stream_t stream = nullptr,
                        sz_kernel_regex_workspace_t sizing = nullptr)
         : engine(engine), find_kernel(kernel), corpus(corpus), haystacks(haystacks),
-          offsets(corpus.views.size() + 1, pinned_alloc<sz_size_t>(round_policy_(engine.raw().capability), stream)),
-          stream(stream), matches(pinned_alloc<sz_match_t>(round_policy_(engine.raw().capability), stream)),
+          offsets(corpus.views.size() + 1, policy_allocator<sz_size_t>(round_policy_(engine.raw().capability), stream)),
+          stream(stream), matches(policy_allocator<sz_match_t>(round_policy_(engine.raw().capability), stream)),
           scratch(sizing, engine, corpus, stream) {}
 
     /** The size query, a whole walk, run once the filter keeps the row. */
@@ -2309,8 +2309,8 @@ struct regex_replace_from_sz {
                           sz_strings_view_t const &haystacks, sz_strings_view_t const &replacements,
                           sz_stream_t stream = nullptr, sz_kernel_regex_workspace_t sizing = nullptr)
         : engine(engine), replace_kernel(kernel), corpus(corpus), haystacks(haystacks), replacements(replacements),
-          offsets(corpus.views.size() + 1, pinned_alloc<sz_size_t>(round_policy_(engine.raw().capability), stream)),
-          stream(stream), tape(pinned_alloc<char>(round_policy_(engine.raw().capability), stream)),
+          offsets(corpus.views.size() + 1, policy_allocator<sz_size_t>(round_policy_(engine.raw().capability), stream)),
+          stream(stream), tape(policy_allocator<char>(round_policy_(engine.raw().capability), stream)),
           scratch(sizing, engine, corpus, stream) {}
 
     /** The size query, a whole walk, run once the filter keeps the row. */
@@ -2361,8 +2361,8 @@ struct regex_extract_from_sz {
                           sz_strings_view_t const &haystacks, sz_stream_t stream = nullptr,
                           sz_kernel_regex_workspace_t sizing = nullptr)
         : engine(engine), extract_kernel(kernel), corpus(corpus), haystacks(haystacks),
-          offsets(corpus.views.size() + 1, pinned_alloc<sz_size_t>(round_policy_(engine.raw().capability), stream)),
-          stream(stream), rows(pinned_alloc<sz_match_t>(round_policy_(engine.raw().capability), stream)),
+          offsets(corpus.views.size() + 1, policy_allocator<sz_size_t>(round_policy_(engine.raw().capability), stream)),
+          stream(stream), rows(policy_allocator<sz_match_t>(round_policy_(engine.raw().capability), stream)),
           scratch(sizing, engine, corpus, stream) {}
 
     /** The size query, a whole walk, run once the filter keeps the row. */
@@ -2512,8 +2512,8 @@ struct subdocuments_round_scratch_t {
     pinned_vector<sz_size_t> words;
 
     subdocuments_round_scratch_t(subdocuments_prepared_t &engine, substrings_corpus_t const &corpus, sz_stream_t stream)
-        : workspace(device_alloc<sz_byte_t>(workspace_policy_(engine.raw().capability), stream)),
-          words(2, 0, pinned_alloc<sz_size_t>(round_policy_(engine.raw().capability), stream)) {
+        : workspace(device_policy_allocator<sz_byte_t>(workspace_policy_(engine.raw().capability), stream)),
+          words(2, 0, policy_allocator<sz_size_t>(round_policy_(engine.raw().capability), stream)) {
         sz_workspace_t needed {};
 #if STRINGZILLA_HEADER_ONLY
         // A header-only build links no dispatch point, and its CPU tiers all size alike.
@@ -2589,8 +2589,8 @@ struct subdocuments_find_from_sz {
     subdocuments_find_from_sz(function_type_ kernel, subdocuments_prepared_t &engine, substrings_corpus_t const &corpus,
                               sz_strings_view_t const &documents, sz_stream_t stream = nullptr)
         : engine(engine), find_kernel(kernel), corpus(corpus), documents(documents),
-          offsets(corpus.views.size() + 1, pinned_alloc<sz_size_t>(round_policy_(engine.raw().capability), stream)),
-          stream(stream), matches(pinned_alloc<sz_match_t>(round_policy_(engine.raw().capability), stream)),
+          offsets(corpus.views.size() + 1, policy_allocator<sz_size_t>(round_policy_(engine.raw().capability), stream)),
+          stream(stream), matches(policy_allocator<sz_match_t>(round_policy_(engine.raw().capability), stream)),
           scratch(engine, corpus, stream) {}
 
     /** The size query, a whole walk, run once the filter keeps the row. */
@@ -2860,9 +2860,9 @@ void bench_utf8_linebreaks_kernels(environment_t &env, std::string_view kit) {
 /** Gives the device buffers the allocators of @p backend, which they keep empty until staged. */
 inline void utf8_outputs_allocators_(device_backend_t const &backend, device_vector<char> &device_text,
                                      device_vector<char> &device_output, device_vector<sz_size_t> &device_length) {
-    device_text = device_vector<char>(device_alloc<char>(backend.device, backend.stream));
-    device_output = device_vector<char>(device_alloc<char>(backend.device, backend.stream));
-    device_length = device_vector<sz_size_t>(device_alloc<sz_size_t>(backend.device, backend.stream));
+    device_text = device_vector<char>(device_policy_allocator<char>(backend.device, backend.stream));
+    device_output = device_vector<char>(device_policy_allocator<char>(backend.device, backend.stream));
+    device_length = device_vector<sz_size_t>(device_policy_allocator<sz_size_t>(backend.device, backend.stream));
 }
 
 /** Sizes @p output for @p growth times the longest token and, given a @p runtime, stages the corpus
@@ -2881,7 +2881,7 @@ inline void utf8_outputs_prepare_(corpus_t const &corpus,
         throw std::runtime_error("The device has no memory of its own to stage the corpus in.");
     device_backend_t const *backend = runtime ? &runtime->get() : nullptr;
     sz_stream_t const stream = backend ? backend->stream : nullptr;
-    output = pinned_vector<char>(capacity, 0, pinned_alloc<char>(backend ? backend->pinned : heap, stream));
+    output = pinned_vector<char>(capacity, 0, policy_allocator<char>(backend ? backend->pinned : heap, stream));
     if (!backend) return;
     if (device_text.resize_uninitialized(corpus.dataset.size()) != sz::status_t::success_k ||
         device_output.resize_uninitialized(capacity) != sz::status_t::success_k ||

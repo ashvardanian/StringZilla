@@ -749,9 +749,9 @@ A host engine given a `stream` raises `BufferError`, and otherwise has always fi
 Every workspace query returns a `Workspace` of two `WorkspaceShape` parts: `host`, pages the calling thread reads and writes without waiting for the stream, and `device`, memory where the stream computes.
 Scratch is device memory, so a verb given no `workspace=` allocates its own there.
 Results the host reads are pinned: on a GPU mask, `Strings.translate`, `escape`, `unescape` and `normalize` allocate their output tape in that vendor's pinned memory, and `Sha256s` keeps its lanes there.
-Pinned memory is the default of `copy` and `Strings.copy`, scratch is device memory, and managed memory comes only from `memory="unified"`.
+Pinned memory is the default of `copy` and `Strings.copy`, scratch is device memory, and unified memory comes only from `memory="unified"`.
 `sz.copy(buffer, capabilities, *, memory="pinned", out=None, stream=None)` copies any buffer into a new block and returns a writable `sz.Buffer`, freed with it.
-`memory=` picks the block: `"pinned"`, page-locked host pages the device reads, `"device"`, memory only the device reaches, or `"unified"`, managed memory both sides reach.
+`memory=` picks the block: `"pinned"`, page-locked host pages the device reads, `"device"`, memory only the device reaches, or `"unified"`, memory both sides reach.
 A byte count in place of the buffer makes a new block, zeroed unless only the device reaches it, and `out=` copies into an existing `sz.Buffer` and returns it instead.
 A copy on a GPU joins its stream before returning, so the result holds the bytes and the source may change at once.
 A `"device"` block on CUDA or ROCm raises `BufferError` when the host asks for its bytes, so it comes back through a copy into a pinned one on a stream of that vendor.

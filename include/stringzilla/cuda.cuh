@@ -98,7 +98,7 @@ STRINGZILLA_INLINE sz_bool_t sz_mapped_read_write_cuda_(void const *address, int
                        flags == CU_MEM_ACCESS_FLAGS_PROT_READWRITE);
 }
 
-/** Accepts @p address when the current device addresses it: managed memory, its own allocation, a
+/** Accepts @p address when the current device addresses it: unified memory, its own allocation, a
  *  peer's virtual-memory range mapped read-write for it, or registered host memory it reads over
  *  the bus, whose device address the driver reports. */
 STRINGZILLA_INLINE sz_bool_t sz_address_accessible_cuda_(void const *address) {
@@ -137,7 +137,7 @@ STRINGZILLA_INLINE sz_bool_t sz_strings_accessible_cuda_(sz_strings_view_t const
 
 /*  Each allocator below is stateless, ignoring @c handle, and works on the device of its stream. */
 
-/** Allocates managed memory on the device of @p stream, or on the current device for a null one. */
+/** Allocates unified memory on the device of @p stream, or on the current device for a null one. */
 STRINGZILLA_INLINE void *sz_allocate_unified_cuda_(sz_size_t bytes, void *handle, sz_stream_t stream) {
     void *pointer = STRINGZILLA_NULL;
     int caller = 0;

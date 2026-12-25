@@ -43,8 +43,8 @@ void test_cross_metal(std::size_t ordinal) {
     if (!expect_equal(sz_allocator_init_device_metal(&runtime.device), sz_success_k)) return;
     // Every device tape a case gathers is carved from one block, which the case rewinds when done.
     std::size_t const arena_bytes = (std::size_t)512 << 20;
-    device_alloc<char> const arena_allocator(runtime.device, runtime.stream);
-    std::unique_ptr<char, device_block_release_t> const arena_block(arena_allocator.allocate(arena_bytes),
+    device_policy_allocator<char> const arena_allocator(runtime.device, runtime.stream);
+    std::unique_ptr<char, device_block_release_t> const arena_block(arena_allocator.allocate_nothrow(arena_bytes),
                                                                     {arena_allocator, arena_bytes});
     if (!expect_true(arena_block != nullptr)) return;
     device_arena_t arena {arena_block.get(), arena_bytes, 0};
@@ -82,8 +82,8 @@ void test_cross_metal(std::size_t ordinal) {
     });
     run_test_case("sz_stream_synchronize_metal", metal_gate, [&] {
         std::string_view const text = "a queue can release completed copies before the next join";
-        pinned_vector<char> const source(text.begin(), text.end(), pinned_alloc_<char>(runtime));
-        pinned_vector<char> target(text.size(), '#', pinned_alloc_<char>(runtime));
+        pinned_vector<char> const source(text.begin(), text.end(), pinned_allocator_<char>(runtime));
+        pinned_vector<char> target(text.size(), '#', pinned_allocator_<char>(runtime));
         sz_stream_metal_t_ *const record = sz_stream_record_metal_(runtime.stream);
         expect_equal(sz_memory_copy_metal(target.data(), source.data(), text.size(), runtime.stream), sz_success_k);
         sz_size_t const capacity = record->commands_capacity;

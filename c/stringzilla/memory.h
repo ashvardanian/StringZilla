@@ -29,7 +29,7 @@ extern "C" {
 
 /**
  *  @brief Initializes an allocator whose blocks both the host and the device of @p capabilities
- *      address: the host heap on the CPU, managed memory on CUDA and ROCm, shared buffers on Metal.
+ *      address: the host heap on the CPU, unified memory on CUDA and ROCm, shared buffers on Metal.
  *
  *  The allocator is stateless, its @c handle null, and each call allocates on the device of the
  *  stream it is given, so one allocator serves every device of its vendor.

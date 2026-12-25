@@ -96,7 +96,7 @@ struct ngrams_sketches_callable_t {
     std::vector<sz_string_view_t> views;
     std::vector<sz_u8_t> sketches;
     sz_ngrams_engine_t engine {};
-    heap_vector<sz_u32_t> ranks {heap_alloc_<sz_u32_t>()};
+    heap_vector<sz_u32_t> ranks {heap_allocator_<sz_u32_t>()};
 
     ngrams_sketches_callable_t(corpus_t const &corpus, sz_capability_t capabilities, std::size_t slots,
                                std::size_t texts)

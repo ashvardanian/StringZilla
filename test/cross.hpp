@@ -1378,7 +1378,7 @@ inline void check_strings_verb_equivalence_(strings_backend_t const &candidate, 
         std::vector<sz_size_t> const lengths = strings_lengths_(layouts.u32_tape(), selection, count);
         sz_size_t const longest = lengths.empty() ? 0 : *std::max_element(lengths.begin(), lengths.end());
         heap_vector<char> scratch(normalizes ? sz_utf8_norm_target_capacity(longest, verb.form) : 0,
-                                  heap_alloc_<char>());
+                                  heap_allocator_<char>());
         sz_size_t needed = 0;
         for (std::string const &string : expected.strings) needed += string.size();
         sz_size_t const bound = strings_bound_(verb, count,
@@ -1573,7 +1573,7 @@ inline void check_strings_borrowed_exactly_(strings_backend_t const &backend, st
     strings_outcome_t const sizing = strings_bounded_(backend, verb, layouts.u32_tape(), nullptr, 1);
     expect_equal(sizing.status, sz_success_k);
     sz_size_t const payload_bytes = sizing.strings.front().size();
-    heap_vector<char> scratch(sz_utf8_norm_target_capacity(input.size(), verb.form), heap_alloc_<char>());
+    heap_vector<char> scratch(sz_utf8_norm_target_capacity(input.size(), verb.form), heap_allocator_<char>());
     sz_u32_t const input_offsets[2] = {0, static_cast<sz_u32_t>(input.size())};
     for_each_cacheline_offset_(input.size(), [&](sz_ptr_t data, std::size_t) {
         std::memcpy(data, input.data(), input.size());
@@ -1649,7 +1649,7 @@ inline void check_strings_long_normalization_(strings_backend_t const &backend) 
 
         std::size_t payload_bytes = 0;
         for (std::string const &string : expected) payload_bytes += string.size();
-        heap_vector<char> scratch(sz_utf8_norm_target_capacity(marks.size(), form), heap_alloc_<char>());
+        heap_vector<char> scratch(sz_utf8_norm_target_capacity(marks.size(), form), heap_allocator_<char>());
         with_guarded_span_(3, payload_bytes, [&](sz_strings_span_t &borrowed) {
             sz_size_t reports[2];
             expect_equal(strings_outcome_(backend, verb, layouts.u32_tape(), nullptr, 3, borrowed, reports,
@@ -3629,7 +3629,7 @@ inline sz_status_t levenshtein_scored_(levenshtein_backend_t const &backend, sz_
     if (needed.device.smallest_bytes > needed.device.fastest_bytes)
         fail_backend_(backend.name, "the smallest workspace exceeds the fastest");
     sz_size_t const workspace_bytes = needed.device.smallest_bytes;
-    heap_vector<sz_byte_t> workspace(workspace_bytes + 8, heap_alloc_<sz_byte_t>());
+    heap_vector<sz_byte_t> workspace(workspace_bytes + 8, heap_allocator_<sz_byte_t>());
     if (engine->count && candidates->count && distances_stride >= candidates->count * sizeof(sz_size_t)) {
         sz_byte_t *const misaligned = workspace.data() + 8;
         for (auto const &[pointer, bytes] :
@@ -4093,7 +4093,7 @@ inline sz_status_t ngrams_overlapped_(ngrams_backend_t const &backend, sz_ngrams
     if (needed.device.smallest_bytes > needed.device.fastest_bytes)
         fail_backend_(backend.name, "the smallest workspace exceeds the fastest");
     sz_size_t const workspace_bytes = needed.device.smallest_bytes;
-    heap_vector<sz_byte_t> workspace(workspace_bytes + 8, heap_alloc_<sz_byte_t>());
+    heap_vector<sz_byte_t> workspace(workspace_bytes + 8, heap_allocator_<sz_byte_t>());
     sz_byte_t *const misaligned = workspace.data() + 8;
     if (workspace_bytes) {
         for (auto const &[pointer, bytes] :
@@ -4128,7 +4128,7 @@ inline sz_status_t ngrams_sketched_(ngrams_backend_t const &backend, sz_ngrams_e
     if (needed.device.smallest_bytes > needed.device.fastest_bytes)
         fail_backend_(backend.name, "the smallest workspace exceeds the fastest");
     sz_size_t const workspace_bytes = needed.device.smallest_bytes;
-    heap_vector<sz_byte_t> workspace(workspace_bytes + 8, heap_alloc_<sz_byte_t>());
+    heap_vector<sz_byte_t> workspace(workspace_bytes + 8, heap_allocator_<sz_byte_t>());
     sz_byte_t *const misaligned = workspace.data() + 8;
     if (workspace_bytes) {
         for (auto const &[pointer, bytes] : {std::pair<void *, sz_size_t> {workspace.data(), workspace_bytes - 1},
@@ -4638,7 +4638,7 @@ inline constexpr substrings_tier_t substrings_serial {
 /** The smallest host workspace @p sizing reports for @p engine, on the default alignment every verb
  *  checks, and the overflow word the emitting verbs write beside it. */
 struct substrings_workspace_t {
-    heap_vector<sz_byte_t> block {heap_alloc_<sz_byte_t>()};
+    heap_vector<sz_byte_t> block {heap_allocator_<sz_byte_t>()};
     sz_size_t overflow = STRINGZILLA_SIZE_MAX;
 
     substrings_workspace_t(sz_kernel_substrings_workspace_t sizing, sz_substrings_engine_t const &engine,
@@ -5221,7 +5221,7 @@ struct regex_tier_t {
 /** The smallest workspace @p sizing reports for the haystacks of @p views, and the overflow word
  *  every verb writes, which a CPU tier always clears. */
 struct regex_workspace_t {
-    heap_vector<sz_byte_t> block {heap_alloc_<sz_byte_t>()};
+    heap_vector<sz_byte_t> block {heap_allocator_<sz_byte_t>()};
     sz_size_t overflow = STRINGZILLA_SIZE_MAX;
 
     regex_workspace_t(sz_kernel_regex_workspace_t sizing, sz_regex_engine_t const *engine,
@@ -5868,7 +5868,7 @@ inline void check_regex_unit_(regex_tier_t const &tier, regex_rewriting_t const 
         // A workspace of the reported size passes; one a byte short of what the longest haystack
         // needs, null or 8 bytes off the default alignment, and a null overflow word are refused.
         count = 777;
-        heap_vector<sz_byte_t> padded(workspace.bytes() + 8, heap_alloc_<sz_byte_t>());
+        heap_vector<sz_byte_t> padded(workspace.bytes() + 8, heap_allocator_<sz_byte_t>());
         expect_equal(tier.counts(&engine, &haystack_strings, &count, sizeof(count), &workspace.overflow, padded.data(),
                                  workspace.bytes() - 1, nullptr),
                      sz_unexpected_dimensions_k);
@@ -5992,7 +5992,7 @@ inline subdocuments_tier_t const subdocuments_serial_ {sz_subdocuments_engine_in
 /** The fastest workspace @p sizing reports for @p documents, which walks every one whole, and the
  *  two words every verb writes. */
 struct subdocuments_workspace_t {
-    heap_vector<sz_byte_t> block {heap_alloc_<sz_byte_t>()};
+    heap_vector<sz_byte_t> block {heap_allocator_<sz_byte_t>()};
     sz_workspace_t needed {};
     sz_size_t bytes = 0, malformed_index = STRINGZILLA_SIZE_MAX, overflow = STRINGZILLA_SIZE_MAX;
 

@@ -40,7 +40,8 @@ namespace stringzilla {
  *      @c unexpected_dimensions_k if a span is too short, or the status of the kernel.
  */
 template <typename first_container_, typename second_container_, a_string_extractor<first_container_> first_extractor_,
-          a_string_extractor<second_container_> second_extractor_, typename allocator_type_ = std::allocator<char>>
+          a_string_extractor<second_container_> second_extractor_,
+          a_host_accessible_allocator allocator_type_ = std::allocator<char>>
 expected<std::size_t> intersect(                                                          //
     first_container_ const &first_container, first_extractor_ const &first_extractor,     //
     second_container_ const &second_container, second_extractor_ const &second_extractor, //
@@ -72,7 +73,7 @@ expected<std::size_t> intersect(                                                
 }
 
 /** The positions of the identical elements in both arrays, as @c intersect finds them. */
-template <typename allocator_type_ = std::allocator<char>>
+template <a_host_accessible_allocator allocator_type_ = std::allocator<char>>
 struct intersect_result {
     sorted_indices<allocator_type_> first_offsets;
     sorted_indices<allocator_type_> second_offsets;
@@ -94,7 +95,8 @@ using intersect_result_t = intersect_result<>;
  *      hold identical values, with @c bad_alloc_k if an allocation failed.
  */
 template <typename first_type_, typename second_type_, a_string_extractor<first_type_> first_extractor_,
-          a_string_extractor<second_type_> second_extractor_, typename allocator_type_ = std::allocator<char>>
+          a_string_extractor<second_type_> second_extractor_,
+          a_host_accessible_allocator allocator_type_ = std::allocator<char>>
 expected<intersect_result<allocator_type_>> intersect(                     //
     first_type_ const &first, first_extractor_ const &first_extractor,     //
     second_type_ const &second, second_extractor_ const &second_extractor, //
@@ -120,7 +122,8 @@ expected<intersect_result<allocator_type_>> intersect(                     //
 }
 
 /** @overload */
-template <typename first_type_, typename second_type_, typename allocator_type_ = std::allocator<char>>
+template <typename first_type_, typename second_type_,
+          a_host_accessible_allocator allocator_type_ = std::allocator<char>>
 expected<intersect_result<allocator_type_>> intersect(first_type_ const &first, second_type_ const &second,
                                                       std::uint64_t seed = 0, allocator_type_ allocator = {},
                                                       sz_capability_t capabilities = default_capabilities(),

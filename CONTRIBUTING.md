@@ -197,7 +197,8 @@ A GPU verb takes any memory its device reaches, and the runtime checks that per 
 Every buffer has one side: `host`, pages the calling thread reads and writes without waiting for the stream, or `device`, memory where the stream computes.
 A sizing query reports one `sz_workspace_shape_t` per side in its `sz_workspace_t`, and scratch is device memory.
 Results the host reads are pinned, or land there through one `sz_memory_copy_best` queued on the stream.
-Unified memory is only what a caller asks for by name, through `sz_allocator_init_unified_best`, `copy(..., memory="unified")` in Python, or `UnifiedAllocator` in Rust.
+Unified memory is only what a caller asks for by name, through `sz_allocator_init_unified_best`, a `cuda_unified_allocator` in C++, `copy(..., memory="unified")` in Python, or `UnifiedAllocator` in Rust.
+A C++ allocator's prefix names the API it calls, so AMD memory is a `hip_device_allocator`, while its C function stays `sz_allocator_init_device_rocm` and its device `rocm:0`.
 A GPU verb runs the capabilities the caller names.
 
 Each of these words has one meaning across the library:

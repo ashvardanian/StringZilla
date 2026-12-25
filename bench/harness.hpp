@@ -94,7 +94,7 @@
 
 #include "stringzilla/metal.h"       // `sz_device_enter_metal_`
 #include "stringzilla/stringzilla.h" // `sz_stream_t`
-#include "stringzilla/strings.hpp"   // `vector`, `unified_alloc`, `pinned_alloc`, `device_alloc`
+#include "stringzilla/strings.hpp"   // `vector`, `policy_allocator`
 
 #if defined(_MSC_VER)
 #include <intrin.h> // `_ReadWriteBarrier`
@@ -471,16 +471,20 @@ struct stream_t {
     ~stream_t() noexcept { release(handle); }
 };
 
+/** The twin of @c policy_allocator over a device policy picked at runtime. */
+template <typename value_type_>
+using device_policy_allocator = stream_allocator_<value_type_, nullptr, nullptr, memory_access_t_::device_only_k>;
+
 /** The heap policy as a container allocator, on the default alignment every workspace sits on. */
 template <typename value_type_>
-unified_alloc<value_type_> heap_alloc_() noexcept {
+policy_allocator<value_type_> heap_allocator_() noexcept {
     sz_allocator_t heap {};
     if (sz_allocator_init_heap(&heap) != sz_success_k) return {};
     return {heap};
 }
 
 template <typename value_type_>
-using heap_vector = std::vector<value_type_, unified_alloc<value_type_>>;
+using heap_vector = std::vector<value_type_, policy_allocator<value_type_>>;
 
 /** The bytes @p strings spans together, saturating at @c STRINGZILLA_SIZE_MAX. */
 inline sz_size_t strings_bytes_(sz_strings_view_t const *strings) noexcept {
@@ -553,7 +557,7 @@ inline device_strings_t resident_strings(device_backend_t const &runtime, sz_str
 
 /** Page-locked host memory, which the host reads and the device writes over the bus. */
 template <typename value_type_>
-using pinned_vector = std::vector<value_type_, pinned_alloc<value_type_>>;
+using pinned_vector = std::vector<value_type_, policy_allocator<value_type_>>;
 
 /**
  *  @brief Plain device memory a kernel can write and the host cannot touch.
@@ -562,7 +566,7 @@ using pinned_vector = std::vector<value_type_, pinned_alloc<value_type_>>;
  *  @c resize_uninitialized is the only growth a non-host-accessible allocator admits.
  */
 template <typename value_type_>
-using device_vector = vector<value_type_, device_alloc<value_type_>>;
+using device_vector = vector<value_type_, device_policy_allocator<value_type_>>;
 
 /**
  *  @brief Queues a copy of a device-resident buffer into @p destination on the backend's stream,
@@ -598,9 +602,9 @@ struct round_output {
         : runtime(backend ? &backend->get() : nullptr), stream(runtime ? runtime->stream : nullptr) {
         bool const separate = runtime && runtime->separate();
         host = pinned_vector<value_type_>(
-            count, value_type_ {}, pinned_alloc<value_type_>(separate ? runtime->pinned : host_allocator, stream));
+            count, value_type_ {}, policy_allocator<value_type_>(separate ? runtime->pinned : host_allocator, stream));
         if (!separate) return;
-        device = device_vector<value_type_>(device_alloc<value_type_>(runtime->device, stream));
+        device = device_vector<value_type_>(device_policy_allocator<value_type_>(runtime->device, stream));
         if (device.resize_uninitialized(count) != sz::status_t::success_k)
             throw std::runtime_error("The device would not hold the round's output.");
     }

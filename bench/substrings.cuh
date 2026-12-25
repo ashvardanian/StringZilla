@@ -209,7 +209,7 @@ struct substrings_dictionary_t {
     sz_case_sensitivity_t sensitivity;
 
     substrings_dictionary_t(std::vector<std::string> words, sz_case_sensitivity_t sensitivity)
-        : needles(std::move(words)), replacement_bytes(heap_alloc_<char>()), replacement_views(needles.size()),
+        : needles(std::move(words)), replacement_bytes(heap_allocator_<char>()), replacement_views(needles.size()),
           sensitivity(sensitivity) {
         for (std::size_t index = 0; index != needles.size(); ++index) {
             std::string const replacement = index % 2 ? std::string() : "<" + std::to_string(index) + ">";
@@ -329,12 +329,13 @@ struct substrings_workspace_t {
             sz_success_k)
             throw std::runtime_error("The workspace could not be sized.");
         sz_allocator_t const scratch = separate ? runtime->get().device : workspace_policy_(engine.raw().capability);
-        block = device_vector<sz_byte_t>(device_alloc<sz_byte_t>(scratch, stream));
+        block = device_vector<sz_byte_t>(device_policy_allocator<sz_byte_t>(scratch, stream));
         if (block.resize_uninitialized(needed.device.fastest_bytes) != sz::status_t::success_k)
             throw std::runtime_error("The workspace could not be allocated.");
         overflow = pinned_vector<sz_size_t>(
             1, 0,
-            pinned_alloc<sz_size_t>(separate ? runtime->get().pinned : round_policy_(engine.raw().capability), stream));
+            policy_allocator<sz_size_t>(separate ? runtime->get().pinned : round_policy_(engine.raw().capability),
+                                        stream));
     }
 
     /** Throws when the round joined on @p capability outran its engine's match budget. */
@@ -417,8 +418,8 @@ struct substrings_find_from_sz {
                             std::optional<std::reference_wrapper<device_backend_t const>> runtime = {})
         : engine(engine), find_kernel(kernel), corpus(corpus), haystacks(haystacks),
           stream(runtime ? runtime->get().stream : nullptr),
-          offsets(corpus.views.size() + 1, pinned_alloc<sz_size_t>(round_policy_(engine.raw().capability), stream)),
-          matches(pinned_alloc<sz_match_t>(round_policy_(engine.raw().capability), stream)),
+          offsets(corpus.views.size() + 1, policy_allocator<sz_size_t>(round_policy_(engine.raw().capability), stream)),
+          matches(policy_allocator<sz_match_t>(round_policy_(engine.raw().capability), stream)),
           workspace(engine, corpus, runtime) {}
 
     /** The size query, a whole walk, run once the filter keeps the row. */
@@ -478,9 +479,9 @@ struct substrings_replace_from_sz {
                                std::optional<std::reference_wrapper<device_backend_t const>> runtime = {})
         : engine(engine), replace_kernel(kernel), corpus(corpus), haystacks(haystacks), replacements(replacements),
           stream(runtime ? runtime->get().stream : nullptr),
-          offsets(corpus.views.size() + 1, pinned_alloc<sz_size_t>(round_policy_(engine.raw().capability), stream)),
-          tape(pinned_alloc<char>(round_policy_(engine.raw().capability), stream)), workspace(engine, corpus, runtime) {
-    }
+          offsets(corpus.views.size() + 1, policy_allocator<sz_size_t>(round_policy_(engine.raw().capability), stream)),
+          tape(policy_allocator<char>(round_policy_(engine.raw().capability), stream)),
+          workspace(engine, corpus, runtime) {}
 
     /** The size query, a whole walk, run once the filter keeps the row. */
     void preprocess() {
@@ -542,17 +543,18 @@ struct substrings_bm25_from_sz {
                             std::optional<std::reference_wrapper<device_backend_t const>> runtime = {})
         : engine(engine), scores_kernel(kernel), corpus(corpus), haystacks(haystacks), parameters {1.2f, 0.75f, 0},
           weights(engine.raw().needles_count, 1.0f,
-                  pinned_alloc<sz_f32_t>(round_policy_(engine.raw().capability),
-                                         runtime ? runtime->get().stream : nullptr)),
+                  policy_allocator<sz_f32_t>(round_policy_(engine.raw().capability),
+                                             runtime ? runtime->get().stream : nullptr)),
           runtime(runtime), stream(runtime ? runtime->get().stream : nullptr), workspace(engine, corpus, runtime) {
         std::size_t const bytes = corpus.bytes();
         parameters.average_document_length = (sz_f32_t)bytes / (sz_f32_t)max_of<std::size_t>(corpus.views.size(), 1);
         bool const separate = runtime && runtime->get().separate();
         scores = pinned_vector<sz_f32_t>(
             corpus.views.size(), 0.0f,
-            pinned_alloc<sz_f32_t>(separate ? runtime->get().pinned : round_policy_(engine.raw().capability), stream));
+            policy_allocator<sz_f32_t>(separate ? runtime->get().pinned : round_policy_(engine.raw().capability),
+                                       stream));
         if (!separate) return;
-        device_scores = device_vector<sz_f32_t>(device_alloc<sz_f32_t>(runtime->get().device, stream));
+        device_scores = device_vector<sz_f32_t>(device_policy_allocator<sz_f32_t>(runtime->get().device, stream));
         if (device_scores.resize_uninitialized(corpus.views.size()) != sz::status_t::success_k)
             throw std::runtime_error("The device would not hold the scores.");
     }

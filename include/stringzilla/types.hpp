@@ -16,7 +16,7 @@
  *  The header also provides these higher-level types:
  *
  *  - @c std::span<value_type> - a view to a contiguous memory block of @c value_type elements.
- *  - @c dummy_alloc<value_type> - a dummy memory allocator shaped like @c std::allocator.
+ *  - @c dummy_allocator<value_type> - a dummy memory allocator shaped like @c std::allocator.
  *  - <tt>vector&lt;value_type, allocator_type&gt;</tt> - owning storage with fallible allocation.
  */
 #ifndef STRINGZILLA_TYPES_HPP_
@@ -193,7 +193,7 @@ constexpr std::size_t strided_bytes_(std::size_t count, std::size_t stride, std:
 #pragma endregion Devices
 
 template <typename value_type_>
-struct dummy_alloc {
+struct dummy_allocator {
     using value_type = value_type_;     // ? For STL compatibility
     using pointer = value_type *;       // ? For STL compatibility
     using size_type = std::size_t;      // ? For STL compatibility
@@ -201,39 +201,40 @@ struct dummy_alloc {
 
     template <typename other_value_type_>
     struct rebind {
-        using other = dummy_alloc<other_value_type_>;
+        using other = dummy_allocator<other_value_type_>;
     };
 
-    constexpr dummy_alloc() noexcept = default;
-    constexpr dummy_alloc(dummy_alloc const &) noexcept = default;
+    constexpr dummy_allocator() noexcept = default;
+    constexpr dummy_allocator(dummy_allocator const &) noexcept = default;
 
     template <typename other_value_type_>
-    constexpr dummy_alloc(dummy_alloc<other_value_type_> const &) noexcept {}
+    constexpr dummy_allocator(dummy_allocator<other_value_type_> const &) noexcept {}
 
     constexpr value_type *allocate(size_type) const noexcept { return nullptr; }
     constexpr void deallocate(pointer, size_type) const noexcept {}
 
     template <typename other_type_>
-    constexpr bool operator==(dummy_alloc<other_type_> const &) const noexcept {
+    constexpr bool operator==(dummy_allocator<other_type_> const &) const noexcept {
         return true;
     }
 
     template <typename other_type_>
-    constexpr bool operator!=(dummy_alloc<other_type_> const &) const noexcept {
+    constexpr bool operator!=(dummy_allocator<other_type_> const &) const noexcept {
         return false;
     }
 };
 
-using dummy_alloc_t = dummy_alloc<char>;
+using dummy_allocator_t = dummy_allocator<char>;
 
-/** Whether @p allocator_type_ names the @c value_type that @c std::allocator_traits, and so every
- *  std container, reads. */
+/** A standard allocator whose blocks the host may dereference, as all are but those that set
+ *  <tt>static constexpr bool host_accessible_k = false</tt>, like a @c cuda_device_allocator. */
 template <typename allocator_type_>
-concept an_allocator_with_value_type = requires { typename allocator_type_::value_type; };
+concept a_host_accessible_allocator = requires { typename allocator_type_::value_type; } &&
+                                      !requires { requires !allocator_type_::host_accessible_k; };
 
-/** Nullable heap allocator using the C allocation policy. */
+/** Nullable heap allocator using the C allocation policy, on the alignment workspaces need. */
 template <typename value_type_>
-struct heap_alloc {
+struct heap_allocator {
     using value_type = value_type_;
     using pointer = value_type *;
     using size_type = std::size_t;
@@ -242,12 +243,12 @@ struct heap_alloc {
 
     template <typename other_value_type_>
     struct rebind {
-        using other = heap_alloc<other_value_type_>;
+        using other = heap_allocator<other_value_type_>;
     };
 
-    constexpr heap_alloc() noexcept = default;
+    constexpr heap_allocator() noexcept = default;
     template <typename other_value_type_>
-    constexpr heap_alloc(heap_alloc<other_value_type_> const &) noexcept {}
+    constexpr heap_allocator(heap_allocator<other_value_type_> const &) noexcept {}
 
     pointer allocate(size_type count) const noexcept {
         count = count ? count : 1;
@@ -267,7 +268,7 @@ struct heap_alloc {
         allocator.free(start, (count ? count : 1) * sizeof(value_type), allocator.handle, nullptr);
     }
     template <typename other_value_type_>
-    constexpr bool operator==(heap_alloc<other_value_type_> const &) const noexcept {
+    constexpr bool operator==(heap_allocator<other_value_type_> const &) const noexcept {
         return true;
     }
 };
@@ -395,16 +396,18 @@ template <typename allocator_type_>
 inline void *allocate_through_(sz_size_t n, void *allocator_state, void *) noexcept {
     allocator_type_ &allocator = *static_cast<allocator_type_ *>(allocator_state);
     if constexpr (a_nothrow_allocator_<allocator_type_>) return allocator.allocate_nothrow(n);
+    else {
 #if defined(__cpp_exceptions) || defined(__EXCEPTIONS) || defined(_CPPUNWIND)
-    try {
-        return allocator.allocate(n);
-    }
-    catch (...) {
-        return nullptr;
-    }
+        try {
+            return allocator.allocate(n);
+        }
+        catch (...) {
+            return nullptr;
+        }
 #else
-    return allocator.allocate(n);
+        return allocator.allocate(n);
 #endif
+    }
 }
 
 template <typename allocator_type_>
@@ -512,14 +515,13 @@ constexpr head_body_tail_t head_body_tail(element_type_ *first_address, std::siz
 
 /** Safer alternative to @c std::vector, that avoids exceptions and copy constructors: every member
  *  that allocates returns a @c status_t instead of throwing. */
-template <typename value_type_, typename allocator_type_ = heap_alloc<value_type_>>
+template <typename value_type_, typename allocator_type_ = heap_allocator<value_type_>>
 class vector {
   public:
     using value_type = value_type_;
     using size_type = std::size_t;
     using allocator_type = allocator_type_;
 
-    // Read without `std::allocator_traits`, which a device allocator with no `value_type` refuses.
     static_assert(allocator_type::propagate_on_container_move_assignment::value,
                   "Allocator must propagate on move assignment, otherwise the move assignment won't be `noexcept`.");
 
@@ -542,20 +544,6 @@ class vector {
     template <typename, typename>
     friend class vector;
 
-    /**
-     *  @brief Whether the host may dereference what @ref allocator_type hands out,
-     *      which growing, assigning, iterating and element access require.
-     *
-     *  Growth moves live elements on the host, so an allocator over memory the host cannot touch
-     *  opts out with <tt>static constexpr bool host_accessible_k = false</tt> and gets a build error here
-     *  instead of a segmentation fault, as @ref device_alloc does. Allocators that say nothing -
-     *  are assumed reachable.
-     */
-    static constexpr bool allocator_reachable_from_host_() noexcept {
-        if constexpr (requires { allocator_type::host_accessible_k; }) return allocator_type::host_accessible_k;
-        else return true;
-    }
-
     /** Allocates @p count elements, reading a throw of a standard allocator as null. */
     value_type *allocate_(size_type count) noexcept {
         return static_cast<value_type *>(allocate_through_<allocator_type>(count, &alloc_, nullptr));
@@ -567,7 +555,7 @@ class vector {
     ~vector() noexcept { reset(); }
 
     void clear() noexcept
-        requires(allocator_reachable_from_host_() || std::is_trivially_destructible<value_type>::value)
+        requires(a_host_accessible_allocator<allocator_type> || std::is_trivially_destructible<value_type>::value)
     {
         if constexpr (!std::is_trivially_destructible<value_type>::value)
             for (size_type i = 0; i < size_; ++i) data_[i].~value_type();
@@ -611,7 +599,7 @@ class vector {
     }
 
     status_t assign(std::span<value_type const> const other) noexcept
-        requires(allocator_reachable_from_host_())
+        requires a_host_accessible_allocator<allocator_type>
     {
         static_assert(
             std::is_nothrow_copy_constructible<value_type>::value && std::is_nothrow_copy_assignable<value_type>::value,
@@ -638,8 +626,7 @@ class vector {
 
     template <typename other_allocator_type_>
     status_t assign(vector<value_type, other_allocator_type_> const &other) noexcept
-        requires(allocator_reachable_from_host_() &&
-                 vector<value_type, other_allocator_type_>::allocator_reachable_from_host_())
+        requires(a_host_accessible_allocator<allocator_type> && a_host_accessible_allocator<other_allocator_type_>)
     {
         return assign(std::span<value_type const>(other.data(), other.size()));
     }
@@ -647,13 +634,13 @@ class vector {
     /** Refuses a device-only source, which would otherwise convert to a span the host reads. */
     template <typename other_allocator_type_>
     status_t assign(vector<value_type, other_allocator_type_> const &other) noexcept
-        requires(!vector<value_type, other_allocator_type_>::allocator_reachable_from_host_())
+        requires(!a_host_accessible_allocator<other_allocator_type_>)
     = delete;
 
     status_t reserve(size_type new_cap) noexcept {
         static_assert(std::is_nothrow_move_constructible<value_type>::value,
                       "Growing moves live elements and reports failure by status, so moves must not throw");
-        static_assert(allocator_reachable_from_host_(),
+        static_assert(a_host_accessible_allocator<allocator_type>,
                       "Growing host-moves live elements, so device-only storage must use `resize_uninitialized`");
         if (new_cap <= capacity_) return status_t::success_k;
         value_type *new_data = allocate_(new_cap);
@@ -692,7 +679,7 @@ class vector {
      *
      *  On growth it allocates fresh storage and discards the old contents, with no element move, so
      *  it is safe even when the storage lives in @b device memory the host cannot dereference, like
-     *  a task array backed by @c device_alloc. Requires a trivially-destructible type.
+     *  a task array backed by @c cuda_device_allocator. Requires a trivially-destructible type.
      */
     status_t resize_uninitialized(size_type new_size) noexcept {
         static_assert(std::is_trivially_destructible<value_type>::value,
@@ -747,33 +734,33 @@ class vector {
     }
 
     value_type *begin() noexcept
-        requires(allocator_reachable_from_host_())
+        requires a_host_accessible_allocator<allocator_type>
     {
         return data_;
     }
     value_type const *begin() const noexcept
-        requires(allocator_reachable_from_host_())
+        requires a_host_accessible_allocator<allocator_type>
     {
         return data_;
     }
     value_type *end() noexcept
-        requires(allocator_reachable_from_host_())
+        requires a_host_accessible_allocator<allocator_type>
     {
         return data_ + size_;
     }
     value_type const *end() const noexcept
-        requires(allocator_reachable_from_host_())
+        requires a_host_accessible_allocator<allocator_type>
     {
         return data_ + size_;
     }
     value_type &operator[](size_type i) noexcept
-        requires(allocator_reachable_from_host_())
+        requires a_host_accessible_allocator<allocator_type>
     {
         sz_assert_(i < size_);
         return data_[i];
     }
     value_type const &operator[](size_type i) const noexcept
-        requires(allocator_reachable_from_host_())
+        requires a_host_accessible_allocator<allocator_type>
     {
         sz_assert_(i < size_);
         return data_[i];
@@ -781,25 +768,25 @@ class vector {
     value_type *data() noexcept { return data_; }
     value_type const *data() const noexcept { return data_; }
     value_type &front() noexcept
-        requires(allocator_reachable_from_host_())
+        requires a_host_accessible_allocator<allocator_type>
     {
         sz_assert_(size_ != 0);
         return data_[0];
     }
     value_type const &front() const noexcept
-        requires(allocator_reachable_from_host_())
+        requires a_host_accessible_allocator<allocator_type>
     {
         sz_assert_(size_ != 0);
         return data_[0];
     }
     value_type &back() noexcept
-        requires(allocator_reachable_from_host_())
+        requires a_host_accessible_allocator<allocator_type>
     {
         sz_assert_(size_ != 0);
         return data_[size_ - 1];
     }
     value_type const &back() const noexcept
-        requires(allocator_reachable_from_host_())
+        requires a_host_accessible_allocator<allocator_type>
     {
         sz_assert_(size_ != 0);
         return data_[size_ - 1];
@@ -807,12 +794,12 @@ class vector {
     size_type size() const noexcept { return size_; }
     size_type capacity() const noexcept { return capacity_; }
     operator std::span<value_type>() noexcept
-        requires(allocator_reachable_from_host_())
+        requires a_host_accessible_allocator<allocator_type>
     {
         return {data_, size_};
     }
     operator std::span<value_type const>() const noexcept
-        requires(allocator_reachable_from_host_())
+        requires a_host_accessible_allocator<allocator_type>
     {
         return {data_, size_};
     }
@@ -850,17 +837,25 @@ value_type_ *allocate_or_throw_(sz_allocator_t const &policy, sz_stream_t stream
     return result;
 }
 
+/** Who reads and writes the blocks of a @ref stream_allocator_. */
+enum class memory_access_t_ { host_and_device_k, device_only_k };
+
 /**
- *  @brief Standard allocator over the @b unified memory of one device group, which the host and its
- *      devices both address; the heap on a CPU mask.
+ *  @brief Standard allocator over the blocks of a C @c policy, on the @c stream it holds.
  *
- *  For @ref strings and std containers. Blocks allocate and free without a stream, so equality
- *  ignores it. @c make_unified_alloc reports initialization errors.
+ *  Where the host can't write them there is no @c allocate, so no std container compiles over them,
+ *  and @ref vector grows only through @c resize_uninitialized. Those blocks need the stream of
+ *  their device, so equality compares it too.
  *
- *  @tparam capabilities_ One device's capabilities, like @c sz_cap_cuda_k, kept across rebinding.
+ *  @tparam init_ The C function filling the policy, like @c sz_allocator_init_pinned_cuda, or null
+ *      over a policy the caller fills, which leaves no @c make.
+ *  @tparam copy_ The copy of the same vendor, like @c sz_memory_copy_cuda, which tells its streams
+ *      from the others.
+ *  @tparam access_ Who reads and writes the blocks.
  */
-template <typename value_type_, sz_capability_t capabilities_ = sz_cap_serial_k>
-struct unified_alloc {
+template <typename value_type_, sz_status_t (*init_)(sz_allocator_t *),
+          sz_status_t (*copy_)(void *, void const *, sz_size_t, sz_stream_t), memory_access_t_ access_>
+struct stream_allocator_ {
     using value_type = value_type_;
     using pointer = value_type *;
     using size_type = std::size_t;
@@ -869,23 +864,40 @@ struct unified_alloc {
     using propagate_on_container_copy_assignment = std::false_type;
     using propagate_on_container_swap = std::true_type;
     using is_always_equal = std::false_type;
+    static constexpr bool host_accessible_k = access_ == memory_access_t_::host_and_device_k;
 
     sz_allocator_t policy {};
     sz_stream_t stream = nullptr;
 
     template <typename other_value_type_>
     struct rebind {
-        using other = unified_alloc<other_value_type_, capabilities_>;
+        using other = stream_allocator_<other_value_type_, init_, copy_, access_>;
     };
 
-    constexpr unified_alloc() noexcept = default;
-    constexpr unified_alloc(sz_allocator_t const &policy, sz_stream_t stream = nullptr) noexcept
+    constexpr stream_allocator_() noexcept = default;
+    constexpr stream_allocator_(sz_allocator_t const &policy, sz_stream_t stream = nullptr) noexcept
         : policy(policy), stream(stream) {}
     template <typename other_value_type_>
-    constexpr unified_alloc(unified_alloc<other_value_type_, capabilities_> const &other) noexcept
+    constexpr stream_allocator_(stream_allocator_<other_value_type_, init_, copy_, access_> const &other) noexcept
         : policy(other.policy), stream(other.stream) {}
 
-    value_type *allocate(size_type count) const { return allocate_or_throw_<value_type>(policy, stream, count); }
+    /** Allocates on the device of @p stream, or on the vendor's current one when it is null, which
+     *  only host-accessible memory takes; @c missing_gpu_k for a null one otherwise, a stream of
+     *  another vendor, or a vendor this library lacks. */
+    static expected<stream_allocator_> make(sz_stream_t stream) noexcept
+        requires(!std::is_same_v<stream_allocator_, stream_allocator_<value_type_, nullptr, nullptr, access_>>)
+    {
+        sz_allocator_t policy {};
+        sz_status_t status = host_accessible_k && !stream ? sz_success_k : copy_(nullptr, nullptr, 0, stream);
+        if (status == sz_success_k) status = init_(&policy);
+        return {stream_allocator_(policy, stream), static_cast<status_t>(status)};
+    }
+
+    value_type *allocate(size_type count) const
+        requires host_accessible_k
+    {
+        return allocate_or_throw_<value_type>(policy, stream, count);
+    }
 
     /** @ref allocate for the status-returning containers: null on failure, in every build. */
     value_type *allocate_nothrow(size_type count) const noexcept {
@@ -895,109 +907,18 @@ struct unified_alloc {
         if (!start) return;
         policy.free(start, (count ? count : 1) * sizeof(value_type), policy.handle, nullptr);
     }
+
     template <typename other_type_>
-    bool operator==(unified_alloc<other_type_, capabilities_> const &other) const noexcept {
+    bool operator==(stream_allocator_<other_type_, init_, copy_, access_> const &other) const noexcept {
         return policy.allocate == other.policy.allocate && policy.free == other.policy.free &&
-               policy.handle == other.policy.handle;
-    }
-    template <typename other_type_>
-    bool operator!=(unified_alloc<other_type_, capabilities_> const &other) const noexcept {
-        return !(*this == other);
+               policy.handle == other.policy.handle && (host_accessible_k || stream == other.stream);
     }
 };
 
-/**
- *  @brief Standard allocator over @b pinned host pages the devices of one group read and write over
- *      the bus, for results the host reads; the heap on a CPU mask.
- *
- *  For @ref strings and std containers. Blocks allocate and free without a stream, so equality
- *  ignores it. @c make_pinned_alloc reports initialization errors.
- *
- *  @tparam capabilities_ One device's capabilities, like @c sz_cap_cuda_k, kept across rebinding.
- */
-template <typename value_type_, sz_capability_t capabilities_ = sz_cap_serial_k>
-struct pinned_alloc {
-    using value_type = value_type_;
-    using pointer = value_type *;
-    using size_type = std::size_t;
-    using difference_type = std::ptrdiff_t;
-    using propagate_on_container_move_assignment = std::true_type;
-    using propagate_on_container_copy_assignment = std::false_type;
-    using propagate_on_container_swap = std::true_type;
-    using is_always_equal = std::false_type;
-
-    sz_allocator_t policy {};
-    sz_stream_t stream = nullptr;
-
-    template <typename other_value_type_>
-    struct rebind {
-        using other = pinned_alloc<other_value_type_, capabilities_>;
-    };
-
-    constexpr pinned_alloc() noexcept = default;
-    constexpr pinned_alloc(sz_allocator_t const &policy, sz_stream_t stream = nullptr) noexcept
-        : policy(policy), stream(stream) {}
-    template <typename other_value_type_>
-    constexpr pinned_alloc(pinned_alloc<other_value_type_, capabilities_> const &other) noexcept
-        : policy(other.policy), stream(other.stream) {}
-
-    value_type *allocate(size_type count) const { return allocate_or_throw_<value_type>(policy, stream, count); }
-
-    /** @ref allocate for the status-returning containers: null on failure, in every build. */
-    value_type *allocate_nothrow(size_type count) const noexcept {
-        return allocate_aligned_<value_type>(policy, stream, count);
-    }
-    void deallocate(pointer start, size_type count) const noexcept {
-        if (!start) return;
-        policy.free(start, (count ? count : 1) * sizeof(value_type), policy.handle, nullptr);
-    }
-    template <typename other_type_>
-    bool operator==(pinned_alloc<other_type_, capabilities_> const &other) const noexcept {
-        return policy.allocate == other.policy.allocate && policy.free == other.policy.free &&
-               policy.handle == other.policy.handle;
-    }
-    template <typename other_type_>
-    bool operator!=(pinned_alloc<other_type_, capabilities_> const &other) const noexcept {
-        return !(*this == other);
-    }
-};
-
-/**
- *  @brief Allocator over the @b device memory of one device group, which no host code dereferences;
- *      the heap on a CPU mask.
- *
- *  It has no @c value_type, so @c std::allocator_traits and every std container refuse it, and
- *  @ref vector grows it only through @c resize_uninitialized. Blocks need the stream of their
- *  device, so equality compares it too. Failure returns null; @c make_device_alloc reports
- *  initialization errors.
- *
- *  @tparam capabilities_ One device's capabilities, like @c sz_cap_cuda_k.
- */
-template <typename element_type_, sz_capability_t capabilities_ = sz_cap_serial_k>
-struct device_alloc {
-    static constexpr bool host_accessible_k = false;
-    using propagate_on_container_move_assignment = std::true_type;
-
-    sz_allocator_t policy {};
-    sz_stream_t stream = nullptr;
-
-    constexpr device_alloc() noexcept = default;
-    constexpr device_alloc(sz_allocator_t const &policy, sz_stream_t stream = nullptr) noexcept
-        : policy(policy), stream(stream) {}
-
-    element_type_ *allocate(std::size_t count) const noexcept {
-        return allocate_aligned_<element_type_>(policy, stream, count);
-    }
-    void deallocate(element_type_ *start, std::size_t count) const noexcept {
-        if (!start) return;
-        policy.free(start, (count ? count : 1) * sizeof(element_type_), policy.handle, nullptr);
-    }
-    bool operator==(device_alloc const &other) const noexcept {
-        return policy.allocate == other.policy.allocate && policy.free == other.policy.free &&
-               policy.handle == other.policy.handle && stream == other.stream;
-    }
-    bool operator!=(device_alloc const &other) const noexcept { return !(*this == other); }
-};
+/** Standard allocator over any C policy whose blocks the host writes, like the arena of
+ *  @c sz_allocator_init_arena. */
+template <typename value_type_>
+using policy_allocator = stream_allocator_<value_type_, nullptr, nullptr, memory_access_t_::host_and_device_k>;
 
 #pragma endregion Memory Kinds
 

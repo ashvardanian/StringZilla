@@ -695,6 +695,7 @@ class string_slice {
  */
 template <typename allocator_type_ = std::allocator<char>>
 class string {
+    static_assert(a_host_accessible_allocator<allocator_type_>, "The host reads and writes every string");
 
     using char_type = char;
     using sz_alloc_type = sz_allocator_t;

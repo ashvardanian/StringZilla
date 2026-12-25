@@ -1714,7 +1714,7 @@ def copy(
 
     Only a verb given no `workspace=` allocates, device scratch for that call alone, so this is where
     memory a GPU engine reads or writes comes from. Every kind is the host heap for CPU
-    capabilities; on a GPU, `unified` is managed memory on CUDA and ROCm
+    capabilities; on a GPU, `unified` is migrating pages on CUDA and ROCm
     and a shared buffer on Metal, `device` is memory only the device reaches, for workspaces, and
     `pinned` is page-locked host memory, for results the host reads.
 

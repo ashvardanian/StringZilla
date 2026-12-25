@@ -436,7 +436,7 @@ void test_strings_columns_unit() {
             state.live_bytes -= bytes;
             state.heap.free(block, bytes, state.heap.handle, stream);
         };
-        sz::unified_alloc<char> const allocator(counting);
+        policy_allocator<char> const allocator(counting);
         {
             std::array<sz::string_view_t, 2> const hex {"6869"_sv, "6g"_sv};
             std::size_t malformed_index = 0;
@@ -450,7 +450,7 @@ void test_strings_columns_unit() {
             auto [second, second_status] = sz::gather(column, allocator);
             expect_true(first_status == sz::status_t::success_k && second_status == sz::status_t::success_k);
             sz_cptr_t const first_payload = first.raw.data.u32_tape.data;
-            sz::strings<sz::unified_alloc<char>> moved(std::move(first));
+            sz::strings<policy_allocator<char>> moved(std::move(first));
             expect_true(first.size() == 0 && first.raw.data.u32_tape.data == nullptr);
             expect_true(moved.size() == 3 && moved.raw.data.u32_tape.data == first_payload);
             second = std::move(moved);
@@ -559,14 +559,15 @@ void test_allocator_unit() {
         }
     }
     {
-        auto const [allocator, status] = sz::make_unified_alloc<char, sz_cap_serial_k>();
-        expect_equal(status, sz::status_t::success_k);
+        policy_allocator<char> const allocator = heap_allocator_<char>();
         char *empty = allocator.allocate(0);
         expect_true(empty != nullptr);
         allocator.deallocate(empty, 0);
-        sz::unified_alloc<sz_size_t, sz_cap_serial_k> words(allocator);
+        policy_allocator<sz_size_t> words(allocator);
         expect_throws<std::bad_alloc>([&] { return words.allocate(STRINGZILLA_SIZE_MAX); });
-        sz::vector<sz_size_t, sz::unified_alloc<sz_size_t, sz_cap_serial_k>> storage(words);
+        device_policy_allocator<sz_size_t> const device_words(words.policy);
+        expect_true(device_words.allocate_nothrow(STRINGZILLA_SIZE_MAX) == nullptr);
+        sz::vector<sz_size_t, policy_allocator<sz_size_t>> storage(words);
         expect_equal(storage.resize_uninitialized(STRINGZILLA_SIZE_MAX), sz::status_t::bad_alloc_k);
         char const source[6] = {'k', 'i', 't', 't', 'e', 'n'};
         char target[6] {};
@@ -574,6 +575,10 @@ void test_allocator_unit() {
         expect_true(std::memcmp(target, source, sizeof(source)) == 0);
         expect_equal(sz::copy(target, source, sizeof(source), target), sz::status_t::device_memory_mismatch_k);
     }
+    // Device memory belongs to a stream's device, so no vendor allocates it without one.
+    expect_equal(sz::cuda_device_allocator<char>::make(nullptr).status, sz::status_t::missing_gpu_k);
+    expect_equal(sz::hip_device_allocator<char>::make(nullptr).status, sz::status_t::missing_gpu_k);
+    expect_equal(sz::metal_device_allocator<char>::make(nullptr).status, sz::status_t::missing_gpu_k);
 }
 
 /** The CPU device answers as the C queries do and prepares its own threads, while every kind

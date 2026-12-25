@@ -8,15 +8,16 @@
  *  Every header stands alone, and this one includes them all. The containers, which call no kernel
  *  and need no library, live in <tt>include/stringzilla/</tt>:
  *
- *  - <tt>types.hpp</tt> - @c status_t, @c expected, the allocators and @c vector.
+ *  - <tt>types.hpp</tt> - @c status_t, @c expected, @c heap_allocator, @c policy_allocator
+ *    and @c vector.
  *  - <tt>sets.hpp</tt> - @c byteset_t, @c look_up_table_t and the character sets.
  *  - <tt>string.hpp</tt> - @c string_view_t, @c string_span_t and the owning @c string.
  *  - <tt>strings.hpp</tt> - @c strings_view_t and the owned @c strings column.
  *
  *  The verbs, which link the library and mirror the C families, live in <tt>cpp/stringzilla/</tt>:
  *
- *  - <tt>devices.hpp</tt> - @c device_t, @c default_capabilities, @c make_unified_alloc,
- *    @c make_pinned_alloc, @c make_device_alloc and @c copy.
+ *  - <tt>devices.hpp</tt> - @c device_t, @c default_capabilities, @c copy, and the GPU
+ *    allocators, like @c cuda_device_allocator and @c hip_pinned_allocator.
  *  - <tt>compare.hpp</tt> - @c starts_with, @c ends_with, @c remove_prefix and @c remove_suffix.
  *  - <tt>find.hpp</tt> - @c find, @c rfind, the byte-set searches, and the ranges of matches and splits.
  *  - <tt>hash.hpp</tt> - @c hash, @c bytesum, @c fill_random, @c hash_t and @c std::hash.

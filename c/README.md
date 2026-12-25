@@ -608,8 +608,8 @@ A device round reads memory the device reaches, and strings only as a tape, neve
 `memory.h` declares allocation and queued copies, `strings.h` gathering into tapes, and `capabilities.h` stream creation, synchronization and release.
 Their `_best` dispatch points take a mask, with `_serial`, `_cuda`, `_rocm` and `_metal` twins, the GPU ones exported only where built:
 
-- `sz_allocator_init_unified_best` fills a stateless `sz_allocator_t` whose blocks the host and the device share: the heap on the CPU, managed memory on CUDA and ROCm, shared buffers on Metal, each made on the device of the stream it is called with.
-  The library allocates managed memory only when a caller names this allocator.
+- `sz_allocator_init_unified_best` fills a stateless `sz_allocator_t` whose blocks the host and the device share: the heap on the CPU, unified memory on CUDA and ROCm, shared buffers on Metal, each made on the device of the stream it is called with.
+  The library allocates unified memory only when a caller names this allocator.
 - `sz_allocator_init_device_best` and `sz_allocator_init_pinned_best` fill the same record for device memory and for page-locked host pages, both the heap on the CPU and shared buffers on Metal.
   Pinned and unified blocks also allocate with a null stream, so a CPU verb can fill them, while device blocks need the stream of their device, and any block frees with a null stream.
 - `sz_memory_copy_best` queues one copy between any two of those blocks on a stream, a plain copy on the CPU.

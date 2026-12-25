@@ -698,7 +698,7 @@ example(accepts = "test_destructors_own_nothing", path = "bench/probe.cpp", text
 
 check("cpp_scaffolding_in_one_header", paths = CPP_HARNESS_SOURCES, exclude = ["test/harness.hpp", "bench/harness.hpp"],
       patterns = {"redefined": r"using\s+(unified|pinned|device)_vector\s*=|using\s+unified_strings_t\s*=|" +
-                               r"(unified|pinned|device)_alloc<[^>]*>\s*\{\s*\}\s*\.\s*(allocate|deallocate)"},
+                               r"(unified|pinned|device|policy)_allocator<[^>]*>\s*\{\s*\}\s*\.\s*(allocate|deallocate)"},
       message = "{path} redefines scaffolding its harness.hpp owns; extend that header instead:")
 example(rejects = "cpp_scaffolding_in_one_header", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""template <typename value_type_> using unified_vector = std::vector<value_type_>;
 """))

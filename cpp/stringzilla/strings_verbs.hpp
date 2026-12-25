@@ -215,10 +215,10 @@ inline status_t gather(strings_view_t strings, sz_strings_span_t const &tape, st
 /**
  *  @brief Copies every string into one tape, whatever the layout, sized by @ref gather_workspace.
  *  @note On a GPU it joins @p stream; the overload over a caller tape only enqueues.
- *  @note A GPU @p stream needs an @p allocator its device reaches, as @c make_unified_alloc gives.
+ *  @note A GPU @p stream needs an @p allocator its device reaches, like a @c cuda_pinned_allocator.
  *  @sa sz_strings_to_tape_best
  */
-template <an_allocator_with_value_type allocator_type_ = heap_alloc<char>>
+template <a_host_accessible_allocator allocator_type_ = heap_allocator<char>>
 expected<strings<allocator_type_>> gather(strings_view_t strings, allocator_type_ allocator = {},
                                           sz_capability_t capabilities = default_capabilities(),
                                           sz_stream_t stream = nullptr) noexcept {
@@ -270,10 +270,10 @@ inline status_t escape(strings_view_t strings, sz_escape_kind_t kind, sz_strings
 /**
  *  @brief Escapes every string for @p kind, like JSON or CSV, sized by @ref escape_workspace.
  *  @note On a GPU it joins @p stream; the overload over a caller tape only enqueues.
- *  @note A GPU @p stream needs an @p allocator its device reaches, as @c make_unified_alloc gives.
+ *  @note A GPU @p stream needs an @p allocator its device reaches, like a @c cuda_pinned_allocator.
  *  @sa sz_strings_escape_best
  */
-template <an_allocator_with_value_type allocator_type_ = heap_alloc<char>>
+template <a_host_accessible_allocator allocator_type_ = heap_allocator<char>>
 expected<strings<allocator_type_>> escape(strings_view_t strings, sz_escape_kind_t kind, allocator_type_ allocator = {},
                                           sz_capability_t capabilities = default_capabilities(),
                                           sz_stream_t stream = nullptr) noexcept {
@@ -340,10 +340,10 @@ inline status_t unescape(strings_view_t strings, sz_escape_kind_t kind, sz_strin
  *  @param[in] capabilities Capabilities to pick from.
  *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
  *  @note On a GPU it joins @p stream; the overload over a caller tape only enqueues.
- *  @note A GPU @p stream needs an @p allocator its device reaches, as @c make_unified_alloc gives.
+ *  @note A GPU @p stream needs an @p allocator its device reaches, like a @c cuda_pinned_allocator.
  *  @sa sz_strings_unescape_best
  */
-template <an_allocator_with_value_type allocator_type_ = heap_alloc<char>>
+template <a_host_accessible_allocator allocator_type_ = heap_allocator<char>>
 expected<strings<allocator_type_>> unescape(strings_view_t strings, sz_escape_kind_t kind, std::size_t &malformed_index,
                                             allocator_type_ allocator = {},
                                             sz_capability_t capabilities = default_capabilities(),
@@ -397,10 +397,10 @@ inline status_t lookup(strings_view_t strings, look_up_table_t const &table, sz_
  *  @brief Maps every byte of every string through @p table, like @c tolower does, sized by
  *      @ref lookup_workspace.
  *  @note On a GPU it joins @p stream; the overload over a caller tape only enqueues.
- *  @note A GPU @p stream needs an @p allocator its device reaches, as @c make_unified_alloc gives.
+ *  @note A GPU @p stream needs an @p allocator its device reaches, like a @c cuda_pinned_allocator.
  *  @sa sz_strings_lookup_best
  */
-template <an_allocator_with_value_type allocator_type_ = heap_alloc<char>>
+template <a_host_accessible_allocator allocator_type_ = heap_allocator<char>>
 expected<strings<allocator_type_>> lookup(strings_view_t strings, look_up_table_t const &table,
                                           allocator_type_ allocator = {},
                                           sz_capability_t capabilities = default_capabilities(),
@@ -455,10 +455,10 @@ inline status_t normalize(strings_view_t strings, sz_normal_form_t form, sz_stri
  *  @brief Brings every string into the Unicode @p form, like NFC, sized by
  *      @ref normalize_workspace.
  *  @note On a GPU it joins @p stream; the overload over a caller tape only enqueues.
- *  @note A GPU @p stream needs an @p allocator its device reaches, as @c make_unified_alloc gives.
+ *  @note A GPU @p stream needs an @p allocator its device reaches, like a @c cuda_pinned_allocator.
  *  @sa sz_strings_normalize_best
  */
-template <an_allocator_with_value_type allocator_type_ = heap_alloc<char>>
+template <a_host_accessible_allocator allocator_type_ = heap_allocator<char>>
 expected<strings<allocator_type_>> normalize(strings_view_t strings, sz_normal_form_t form,
                                              allocator_type_ allocator = {},
                                              sz_capability_t capabilities = default_capabilities(),
@@ -488,7 +488,7 @@ expected<strings<allocator_type_>> normalize(strings_view_t strings, sz_normal_f
  *  @par Statuses:
  *  - @c unexpected_dimensions_k Uneven columns or @p frames is not one longer.
  */
-template <typename allocator_type_ = std::allocator<char>>
+template <a_host_accessible_allocator allocator_type_ = std::allocator<char>>
 expected<string<allocator_type_>> join(std::span<sz_strings_view_t const> columns,
                                        std::span<sz_string_view_t const> frames, string_view_t between,
                                        allocator_type_ allocator = {},
@@ -518,7 +518,7 @@ expected<string<allocator_type_>> join(std::span<sz_strings_view_t const> column
  *  @brief Joins every string with @p between into one, like Python's <tt>str.join</tt>.
  *  @sa sz_strings_join_best
  */
-template <typename allocator_type_ = std::allocator<char>>
+template <a_host_accessible_allocator allocator_type_ = std::allocator<char>>
 expected<string<allocator_type_>> join(strings_view_t strings, string_view_t between, allocator_type_ allocator = {},
                                        sz_capability_t capabilities = default_capabilities(),
                                        sz_stream_t stream = nullptr) noexcept {
@@ -563,7 +563,7 @@ inline status_t split_into(string_view_t text, byteset_t const &delimiters, sz_s
  *      <tt>bytes.split</tt>, while the lazy @c sz::split walks a string without allocating.
  *  @sa sz_strings_split_best
  */
-template <an_allocator_with_value_type allocator_type_ = heap_alloc<char>>
+template <a_host_accessible_allocator allocator_type_ = heap_allocator<char>>
 expected<strings<allocator_type_>> split_into(string_view_t text, byteset_t const &delimiters, sz_split_kind_t kind,
                                               allocator_type_ allocator = {},
                                               sz_capability_t capabilities = default_capabilities(),
@@ -595,7 +595,7 @@ inline status_t split_lines(string_view_t text, sz_strings_span_t const &tape, s
  *      <tt>str.splitlines</tt>.
  *  @sa sz_strings_split_lines_best
  */
-template <an_allocator_with_value_type allocator_type_ = heap_alloc<char>>
+template <a_host_accessible_allocator allocator_type_ = heap_allocator<char>>
 expected<strings<allocator_type_>> split_lines(string_view_t text, allocator_type_ allocator = {},
                                                sz_capability_t capabilities = default_capabilities(),
                                                sz_stream_t stream = nullptr) noexcept {

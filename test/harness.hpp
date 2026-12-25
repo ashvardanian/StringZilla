@@ -100,7 +100,7 @@
 #include <fmt/std.h>    // `fmt::formatter<std::optional<T>>`
 
 #include "stringzilla/metal.h"     // `sz_device_enter_metal_`
-#include "stringzilla/strings.hpp" // `strings`, `strings_view_t`, `unified_alloc`, `pinned_alloc`, `device_alloc`
+#include "stringzilla/strings.hpp" // `strings`, `strings_view_t`, `policy_allocator`
 
 #if STRINGZILLA_OS_POSIX_ || STRINGZILLA_OS_WINDOWS_
 #include <csignal> // `std::signal`, `std::raise`, `SIGSEGV`, `SIGABRT`, `SIGTRAP`
@@ -923,33 +923,37 @@ struct device_backend_t {
     void (*free)(sz_stream_t) = nullptr;
 };
 
+/** The twin of @c policy_allocator over a device policy picked at runtime. */
+template <typename value_type_>
+using device_policy_allocator = stream_allocator_<value_type_, nullptr, nullptr, memory_access_t_::device_only_k>;
+
 /** The adapter of a backend's pinned policy, riding its stream. */
 template <typename value_type_>
-pinned_alloc<value_type_> pinned_alloc_(device_backend_t const &runtime) {
+policy_allocator<value_type_> pinned_allocator_(device_backend_t const &runtime) {
     return {runtime.pinned, runtime.stream};
 }
 
 /** Hands an arena's block back to the policy it came from, as a @c std::unique_ptr deleter. */
 struct device_block_release_t {
-    device_alloc<char> allocator;
+    sz_no_unique_address_ device_policy_allocator<char> allocator;
     std::size_t bytes = 0;
     void operator()(char *block) const noexcept { allocator.deallocate(block, bytes); }
 };
 
-using pinned_strings_t = strings<pinned_alloc<char>>;
+using pinned_strings_t = strings<policy_allocator<char>>;
 template <typename value_type_>
-using pinned_vector = std::vector<value_type_, pinned_alloc<value_type_>>;
+using pinned_vector = std::vector<value_type_, policy_allocator<value_type_>>;
 
 /** The heap policy as a container allocator, on the default alignment every workspace sits on. */
 template <typename value_type_>
-unified_alloc<value_type_> heap_alloc_() noexcept {
+policy_allocator<value_type_> heap_allocator_() noexcept {
     sz_allocator_t heap {};
     if (sz_allocator_init_heap(&heap) != sz_success_k) return {};
     return {heap};
 }
 
 template <typename value_type_>
-using heap_vector = std::vector<value_type_, unified_alloc<value_type_>>;
+using heap_vector = std::vector<value_type_, policy_allocator<value_type_>>;
 
 /** Owns one stream record, released after its dependent allocations and engines. */
 struct stream_t {

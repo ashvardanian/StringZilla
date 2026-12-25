@@ -464,7 +464,7 @@ inline std::size_t substrings_matches_emitted(simt_backend_t const &backend, sub
                                               substrings_corpus_t const &resident,
                                               sz_strings_view_t const &device_haystacks) {
     pinned_vector<sz_size_t> offsets(resident.views.size() + 1, 0,
-                                     pinned_alloc<sz_size_t>(backend.runtime.pinned, backend.runtime.stream));
+                                     policy_allocator<sz_size_t>(backend.runtime.pinned, backend.runtime.stream));
     substrings_workspace_t workspace(engine, resident, std::cref(backend.runtime));
     if (backend.substrings_find(&engine.raw(), &device_haystacks, nullptr, 0, offsets.data(), workspace.overflow.data(),
                                 workspace.block.data(), workspace.block.size(), backend.runtime.stream) != sz_success_k)
@@ -856,8 +856,8 @@ struct sha256_multistate_tape_from_sz_t {
     sha256_multistate_tape_from_sz_t(corpus_t const &corpus, sz_kernel_sha256_multistate_update_t update,
                                      sz_kernel_sha256_multistate_digest_t digest, device_backend_t const &runtime)
         : corpus(corpus), update(update), digest(digest), runtime(runtime),
-          states(device_alloc<sz_sha256_state_t>(runtime.device, runtime.stream)),
-          digests(pinned_alloc<sz_u8_t>(runtime.pinned, runtime.stream)) {}
+          states(device_policy_allocator<sz_sha256_state_t>(runtime.device, runtime.stream)),
+          digests(policy_allocator<sz_u8_t>(runtime.pinned, runtime.stream)) {}
 
     /** Uploads the corpus as one tape and its fresh states, once the filter keeps the row. */
     void preprocess() {

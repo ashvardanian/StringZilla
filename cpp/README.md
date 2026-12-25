@@ -50,7 +50,7 @@ The C++ layer is built on the types below plus a 256-bit `byteset`.
 - `sz::string<allocator = std::allocator<char>>` — an owning, Small-String-Optimized `char` container; the alias `sz::string_t` uses the default `std::allocator`.
   A stateful allocator travels with the string under the usual `std::allocator_traits` propagation rules, and an empty one costs no bytes.
 - `sz::strings_view_t` — a non-owning column of strings, wrapping a `sz_strings_view_t` in any of its layouts.
-- `sz::strings<allocator = sz::heap_alloc<char>>` — an owned, move-only column, a `sz_strings_span_t` tape and the allocator of its blocks; the alias `sz::strings_t` uses the default.
+- `sz::strings<allocator = sz::heap_allocator<char>>` — an owned, move-only column, a `sz_strings_span_t` tape and the allocator of its blocks; the alias `sz::strings_t` uses the default.
 - `sz::byteset_t` — the C++ wrapper around `sz_byteset_t`, constructible from an initializer list, a `(pointer, count)` pair, or a `std::array`, and composable with `operator|`.
 - `sz::status_t` — a scoped enum mirroring `sz_status_t` with `success_k`, `bad_alloc_k`, `invalid_utf8_k`, `contains_duplicates_k`, and the rest, returned by the fallible free functions and the string's allocating verbs.
 
@@ -403,8 +403,8 @@ On a GPU the owning forms join the stream, and the caller-tape forms only enqueu
 An owning form on a GPU stream needs an allocator its device reaches, as the default heap is refused with `sz::status_t::device_memory_mismatch_k`:
 
 ```cpp
-auto [unified, made] = sz::make_unified_alloc<char, sz_cap_cuda_k>(stream);
-auto [gathered, status] = sz::gather(strings, unified, sz_cap_cuda_k, stream);
+auto [pinned, made] = sz::cuda_pinned_allocator<char>::make(stream);
+auto [gathered, status] = sz::gather(strings, pinned, sz_cap_cuda_k, stream);
 ```
 
 `sz::find`, `sz::hashes` and `sz::to_rows` write into spans the caller owns, and `sz::split_into` and `sz::split_lines` cut one text into an owned column.
@@ -438,10 +438,33 @@ int main() {
 Five engines prepare one side of a batch once and then serve any number of batches on the other side: `sz::levenshtein_engine_t`, `sz::ngrams_engine_t`, `sz::substrings_engine_t`, `sz::subdocuments_engine_t` and `sz::regex_engine_t`.
 Each holds only its C struct, is move-only, and comes from `make(...)`, which takes the C initializer's inputs in order, then an optional `sz_allocator_t *`, a capability mask and a stream, and returns an `sz::expected`.
 Every verb forwards to its C twin and writes into spans the caller owns, with output strides in bytes, refusing with `unexpected_dimensions_k` a span shorter than what the call would touch.
-Three allocator types name the three memory kinds, and each is the heap on the CPU.
-`sz::pinned_alloc` and `sz::unified_alloc`, from `sz::make_pinned_alloc` and `sz::make_unified_alloc`, are standard allocators for the results the host reads and for managed memory asked for by name.
-`sz::device_alloc`, from `sz::make_device_alloc<sz::byte_t, capabilities>(stream)` with the verb's stream, holds workspaces on the default alignment.
-It has no `value_type`, so a `std::vector` over CUDA or ROCm device memory does not compile, and an `sz::vector` grows it with `resize_uninitialized`.
+On the CPU a workspace is an `sz::vector<sz::byte_t>`, whose `sz::heap_allocator` keeps the default alignment every workspace needs.
+Any other C policy the host can write, such as an arena, goes through `sz::policy_allocator`:
+
+```cpp
+alignas(64) char buffer[4096];
+sz_allocator_t arena;
+if (sz_allocator_init_arena(&arena, buffer, sizeof(buffer), 64) != sz_success_k) return 1;
+auto [gathered, status] = sz::gather(strings, sz::policy_allocator<char>(arena)); // no `malloc`
+```
+
+On a GPU the allocator's type names the vendor's API and the kind of memory, and its `make(stream)` binds it to the stream's device:
+
+| Memory            | CUDA                         | HIP on AMD                  | Metal                         |
+| :---------------- | :--------------------------- | :-------------------------- | :---------------------------- |
+| Device workspaces | `sz::cuda_device_allocator`  | `sz::hip_device_allocator`  | `sz::metal_device_allocator`  |
+| Pinned results    | `sz::cuda_pinned_allocator`  | `sz::hip_pinned_allocator`  | `sz::metal_pinned_allocator`  |
+| Unified blocks    | `sz::cuda_unified_allocator` | `sz::hip_unified_allocator` | `sz::metal_unified_allocator` |
+
+Each is a template over the element, with an alias over bytes like `sz::cuda_device_allocator_t`, and pinned and unified ones are standard allocators.
+The host can't write through a device one, so it has no `allocate`, and no standard container compiles over it.
+Grow an `sz::vector` with `resize_uninitialized` instead, whose `status_t` reports a failed allocation, where the allocator's own `allocate_nothrow` returns null:
+
+```cpp
+auto [scratch, made] = sz::cuda_device_allocator<sz::byte_t>::make(stream);
+sz::vector<sz::byte_t, sz::cuda_device_allocator<sz::byte_t>> workspace(scratch);
+status = workspace.resize_uninitialized(needed.device.fastest_bytes);
+```
 
 Edit distances from every query to every candidate land in a `[queries, candidates]` block:
 
@@ -450,7 +473,7 @@ sz::string_view_t const queries[] {"kitten", "flaw"}, candidates[] {"sitting", "
 auto [engine, status] = sz::levenshtein_engine_t::make(sz::strings_view_t(queries), sz_levenshtein_bytes_k);
 // A workspace for rounds of up to 2 candidates of 11 bytes together, sized once and reused.
 auto [needed, sized] = engine.distances_workspace(2, 11);
-sz::vector<sz::byte_t, sz::device_alloc<sz::byte_t>> workspace(sz::make_device_alloc<sz::byte_t>().value);
+sz::vector<sz::byte_t> workspace;
 status = workspace.resize_uninitialized(needed.device.fastest_bytes);
 std::size_t distances[4];
 status = engine.distances(sz::strings_view_t(candidates), {}, {}, SIZE_MAX, distances, 2 * sizeof(std::size_t),
@@ -465,7 +488,7 @@ sz::string_view_t const queries[] {"abcd"}, candidates[] {"xabcdx", "zzz"};
 std::size_t const widths[] {2, 3};
 auto [engine, status] = sz::ngrams_engine_t::make(sz::strings_view_t(queries), widths, 0);
 // One workspace for 2 candidates of 9 bytes together, resized for each verb.
-sz::vector<sz::byte_t, sz::device_alloc<sz::byte_t>> workspace(sz::make_device_alloc<sz::byte_t>().value);
+sz::vector<sz::byte_t> workspace;
 status = workspace.resize_uninitialized(engine.overlaps_workspace(2, 9).value.device.fastest_bytes);
 float shares[4]; // [queries, candidates, widths]
 status = engine.overlaps(sz::strings_view_t(candidates), 1.0f, shares, 4 * sizeof(float), 2 * sizeof(float),
@@ -485,7 +508,7 @@ auto [engine, status] = sz::substrings_engine_t::make(sz::strings_view_t(needles
                                                       STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO, 0, 0);
 // One workspace serves every verb for up to 2 haystacks of 10 bytes together.
 auto [needed, sized] = engine.workspace(2, 10);
-sz::vector<sz::byte_t, sz::device_alloc<sz::byte_t>> workspace(sz::make_device_alloc<sz::byte_t>().value);
+sz::vector<sz::byte_t> workspace;
 status = workspace.resize_uninitialized(needed.device.fastest_bytes);
 std::size_t counts[2], overflow; // matches past a device's budget, zero when every one fit
 status = engine.counts(sz::strings_view_t(haystacks), counts, sizeof(std::size_t), overflow,
@@ -504,7 +527,7 @@ auto [engine, status] = sz::subdocuments_engine_t::make(sz::strings_view_t(paths
                                                         sz_subdocuments_options_none_k, malformed_index);
 // One workspace serves every verb for up to 2 documents of 16 bytes together.
 auto [needed, sized] = engine.workspace(2, 16);
-sz::vector<sz::byte_t, sz::device_alloc<sz::byte_t>> workspace(sz::make_device_alloc<sz::byte_t>().value);
+sz::vector<sz::byte_t> workspace;
 status = workspace.resize_uninitialized(needed.device.fastest_bytes);
 std::size_t counts[2], overflow; // documents nesting deeper than the workspace seats, zero when all fit
 status = engine.counts(sz::strings_view_t(documents), counts, sizeof(std::size_t), malformed_index, overflow,
@@ -519,7 +542,7 @@ std::size_t malformed_index = 0;
 auto [engine, status] = sz::regex_engine_t::make(sz::strings_view_t(patterns), sz_cased_k, malformed_index);
 // One workspace serves every verb for up to 2 haystacks of 9 bytes together.
 auto [needed, sized] = engine.workspace(2, 9);
-sz::vector<sz::byte_t, sz::device_alloc<sz::byte_t>> workspace(sz::make_device_alloc<sz::byte_t>().value);
+sz::vector<sz::byte_t> workspace;
 status = workspace.resize_uninitialized(needed.device.fastest_bytes);
 char target[16];
 std::size_t offsets[3], overflow; // slots or starts past a device's workspace or budget, zero when all fit

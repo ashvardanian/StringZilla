@@ -1099,7 +1099,7 @@ The capabilities name the vendor and the stream names the device: `Stream::defau
 `Stream::adopt` wraps a `cudaStream_t`, a `hipStream_t` or an `id<MTLCommandQueue>` the caller made and keeps owning, and is `unsafe` because no type system checks that the handle is live and belongs to the vendor.
 Scratch is device memory, so a workspace is a `DeviceBuffer` from a `DeviceAllocator`, which the host never reads or writes, and results the host reads go in a `PinnedAllocator`.
 A CPU stream also takes any `&mut [u8]` workspace on `DEFAULT_ALIGNMENT`, so a pool thread can keep one and reuse it across calls.
-Managed memory, the `UnifiedAllocator`, is only what a caller asks for by name.
+Unified memory, the `UnifiedAllocator`, is only what a caller asks for by name.
 Inputs and outputs in device memory are not expressible in this crate version.
 
 Every verb only queues its round on the stream of the `Scope` it takes, which `Stream::scope` hands its body and joins once the body returns, even when it fails.

@@ -15,7 +15,7 @@ namespace stringzilla {
 
 #pragma region String Collections
 
-template <typename allocator_type_>
+template <a_host_accessible_allocator allocator_type_>
 struct strings;
 
 /**
@@ -121,7 +121,7 @@ struct strings_view_t {
  *  without copies.
  *  Its offsets are 32-bit while the payload fits in 4 GiB and 64-bit beyond.
  */
-template <typename allocator_type_ = heap_alloc<char>>
+template <a_host_accessible_allocator allocator_type_ = heap_allocator<char>>
 struct strings {
     using allocator_type = allocator_type_;
     using value_type = string_view_t;
@@ -189,14 +189,14 @@ inline strings_view_t::strings_view_t(std::span<string_view_t const> strings) no
 
 /** Defined once @c string_slice is complete: inside the class, nvcc's front end, emulating Clang,
  *  asserts resolving the @c strings_view_t span constructor against the incomplete slice. */
-template <typename allocator_type_>
+template <a_host_accessible_allocator allocator_type_>
 strings_view_t strings<allocator_type_>::view() const noexcept {
     sz_strings_view_t strings;
     sz_strings_from_span(&raw, &strings);
     return strings_view_t(strings);
 }
 
-template <typename allocator_type_>
+template <a_host_accessible_allocator allocator_type_>
 string_view_t strings<allocator_type_>::operator[](std::size_t index) const noexcept {
     strings_view_t const strings = view();
     return strings[index];
