@@ -133,7 +133,10 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_scripted_sve2_( //
         svbool_t const low_b8x = svwhilelt_b8_u64(0, (sz_u64_t)low_size);
         svbool_t const high_b8x = svwhilelt_b8_u64(0, (sz_u64_t)high_size);
         svuint8_t const low_u8x = svld1_u8(low_b8x, (sz_u8_t const *)haystack_ptr);
-        svuint8_t const high_u8x = svld1_u8(high_b8x, (sz_u8_t const *)haystack_ptr + (high_size ? vector_bytes : 0));
+        // Vectors of 64 bytes or more leave the high half empty, and shifting its mask by that many
+        // bits is undefined
+        sz_size_t const high_offset = high_size ? vector_bytes : 0;
+        svuint8_t const high_u8x = svld1_u8(high_b8x, (sz_u8_t const *)haystack_ptr + high_offset);
 
         // Driver-built neighbour views with the cross-sub-vector carries the fold semantics require.
         svuint8_t const low_previous_u8x = sz_utf8_uncased_previous_sve2_(low_u8x);
@@ -160,19 +163,19 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_scripted_sve2_( //
         svuint8_t const folded_low_u8x = fold(low_u8x, low_previous_u8x, low_previous2_u8x, low_next_u8x);
         svuint8_t const folded_high_u8x = fold(high_u8x, high_previous_u8x, high_previous2_u8x, high_next_u8x);
         sz_u64_t matches = sz_utf8_rune_pred_to_u64_sve2_(svcmpeq_n_u8(all_b8x, folded_low_u8x, probe_first)) |
-                           (sz_utf8_rune_pred_to_u64_sve2_(svcmpeq_n_u8(all_b8x, folded_high_u8x, probe_first))
-                            << vector_bytes);
+                           (sz_utf8_rune_pred_to_u64_sve2_(svcmpeq_n_u8(high_b8x, folded_high_u8x, probe_first))
+                            << high_offset);
         matches &= (sz_utf8_rune_pred_to_u64_sve2_(svcmpeq_n_u8(all_b8x, folded_low_u8x, probe_second)) |
-                    (sz_utf8_rune_pred_to_u64_sve2_(svcmpeq_n_u8(all_b8x, folded_high_u8x, probe_second))
-                     << vector_bytes)) >>
+                    (sz_utf8_rune_pred_to_u64_sve2_(svcmpeq_n_u8(high_b8x, folded_high_u8x, probe_second))
+                     << high_offset)) >>
                    offset_second;
         matches &= (sz_utf8_rune_pred_to_u64_sve2_(svcmpeq_n_u8(all_b8x, folded_low_u8x, probe_third)) |
-                    (sz_utf8_rune_pred_to_u64_sve2_(svcmpeq_n_u8(all_b8x, folded_high_u8x, probe_third))
-                     << vector_bytes)) >>
+                    (sz_utf8_rune_pred_to_u64_sve2_(svcmpeq_n_u8(high_b8x, folded_high_u8x, probe_third))
+                     << high_offset)) >>
                    offset_third;
         matches &= (sz_utf8_rune_pred_to_u64_sve2_(svcmpeq_n_u8(all_b8x, folded_low_u8x, probe_last)) |
-                    (sz_utf8_rune_pred_to_u64_sve2_(svcmpeq_n_u8(all_b8x, folded_high_u8x, probe_last))
-                     << vector_bytes)) >>
+                    (sz_utf8_rune_pred_to_u64_sve2_(svcmpeq_n_u8(high_b8x, folded_high_u8x, probe_last))
+                     << high_offset)) >>
                    offset_last;
         matches &= sz_u64_mask_until_serial_(valid_starts);
 
@@ -247,19 +250,23 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_uncased_search_ascii_3probe_sve2_( //
         sz_size_t const high_size = chunk_size > vector_bytes ? chunk_size - vector_bytes : 0;
         svuint8_t const folded_low_u8x = sz_utf8_uncased_search_ascii_fold_sve2_(
             svld1_u8(svwhilelt_b8_u64(0, (sz_u64_t)low_size), (sz_u8_t const *)haystack_ptr));
-        svuint8_t const folded_high_u8x = sz_utf8_uncased_search_ascii_fold_sve2_(svld1_u8(
-            svwhilelt_b8_u64(0, (sz_u64_t)high_size), (sz_u8_t const *)haystack_ptr + (high_size ? vector_bytes : 0)));
+        // Vectors of 64 bytes or more leave the high half empty: its zeros must not match a NUL in
+        // the needle, and shifting its mask by that many bits is undefined
+        svbool_t const high_b8x = svwhilelt_b8_u64(0, (sz_u64_t)high_size);
+        sz_size_t const high_offset = high_size ? vector_bytes : 0;
+        svuint8_t const folded_high_u8x = sz_utf8_uncased_search_ascii_fold_sve2_(
+            svld1_u8(high_b8x, (sz_u8_t const *)haystack_ptr + high_offset));
 
         sz_u64_t matches = sz_utf8_rune_pred_to_u64_sve2_(svcmpeq_n_u8(all_b8x, folded_low_u8x, probe_first)) |
-                           (sz_utf8_rune_pred_to_u64_sve2_(svcmpeq_n_u8(all_b8x, folded_high_u8x, probe_first))
-                            << vector_bytes);
+                           (sz_utf8_rune_pred_to_u64_sve2_(svcmpeq_n_u8(high_b8x, folded_high_u8x, probe_first))
+                            << high_offset);
         matches &= (sz_utf8_rune_pred_to_u64_sve2_(svcmpeq_n_u8(all_b8x, folded_low_u8x, probe_second)) |
-                    (sz_utf8_rune_pred_to_u64_sve2_(svcmpeq_n_u8(all_b8x, folded_high_u8x, probe_second))
-                     << vector_bytes)) >>
+                    (sz_utf8_rune_pred_to_u64_sve2_(svcmpeq_n_u8(high_b8x, folded_high_u8x, probe_second))
+                     << high_offset)) >>
                    offset_second;
         matches &= (sz_utf8_rune_pred_to_u64_sve2_(svcmpeq_n_u8(all_b8x, folded_low_u8x, probe_last)) |
-                    (sz_utf8_rune_pred_to_u64_sve2_(svcmpeq_n_u8(all_b8x, folded_high_u8x, probe_last))
-                     << vector_bytes)) >>
+                    (sz_utf8_rune_pred_to_u64_sve2_(svcmpeq_n_u8(high_b8x, folded_high_u8x, probe_last))
+                     << high_offset)) >>
                    offset_last;
         matches &= sz_u64_mask_until_serial_(valid_starts);
 
