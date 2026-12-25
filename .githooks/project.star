@@ -3,7 +3,7 @@
 # The library is C, CUDA tiers included: every include/stringzilla `.cuh` is C with `extern "C"` linkage.
 
 settings(
-    shared_sha256 = "7e3609335d6254dfb871bcb83d52daba73d75f797338d9f9877fc88081ac1ad4",
+    shared_sha256 = "cd2bdce4c7ac194ddd3cd8f504d3194d98445e77a4e648525732a46b35ff4296",
     project_name = "StringZilla",
     project_namespace = "ashvardanian::stringzilla",
     project_include_prefix = "stringzilla",
@@ -38,6 +38,8 @@ settings(
     platform_predefines_refused = [],
     # The helpers that replace `std::min` and `std::max`, which spell no name `<windows.h>` takes as a macro.
     minmax_helpers = "min_of or max_of from types.hpp",
+    # The C helper that steps an address forward by bytes, beside its `const_` twin.
+    project_advance_bytes = "sz_advance_bytes_",
     # The one header whose helpers may call the device bit intrinsics, empty where the project has no device code.
     device_bit_helpers_path = "include/stringzilla/types.cuh",
     # The libraries this one builds on, as an alternation of their macro prefixes, whose `_ARCH_` flags and GPU
