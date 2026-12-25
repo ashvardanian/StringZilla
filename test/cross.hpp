@@ -9655,6 +9655,9 @@ inline void check_utf8_uncased_unit_(utf8_uncased_kernels_t kernels) {
     char const *sharp_s = "\xC3\x9F" "fox"; // The split ends the hex escape before the 'f' of "fox"
     check_uncased_find_unit_(kernels.search, sharp_s, (sz_size_t)std::strlen(sharp_s), "SS", 2, 0, 2);
 
+    // A NUL in the needle matches only a NUL: "a\0b" is the "A\0B" at offset 9, not the "aab"
+    check_uncased_find_unit_(kernels.search, "aab a-b, A\0Bz", 13, "a\0b", 3, 9, 3);
+
     // "HeLLo" folds to "hello", and 'ß' (U+00DF) to "ss".
     check_uncased_fold_unit_(kernels.fold, "HeLLo", 5, "hello");
     check_uncased_fold_unit_(kernels.fold, "\xC3\x9F", 2, "ss");
