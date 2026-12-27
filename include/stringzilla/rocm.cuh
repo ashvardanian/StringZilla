@@ -454,8 +454,14 @@ STRINGZILLA_INLINE sz_status_t sz_stream_init_rocm_(sz_size_t ordinal, sz_stream
 /** Wraps the caller's @c hipStream_t @p vendor_stream in a record on the device it belongs to. */
 STRINGZILLA_INLINE sz_status_t sz_stream_adopt_rocm_(void *vendor_stream, sz_stream_t *stream) {
     int device = 0;
+    hipStreamCaptureStatus capture;
     *stream = STRINGZILLA_NULL;
     if (!vendor_stream) return sz_missing_gpu_k;
+    // A capturing queue records the upload of the record's tables, which verbs then read empty. The
+    // legacy queue can't capture, but using it voids the captures of blocking ones.
+    hipError_t const queried = hipStreamIsCapturing((hipStream_t)vendor_stream, &capture);
+    if (queried == hipErrorStreamCaptureImplicit || (queried == hipSuccess && capture != hipStreamCaptureStatusNone))
+        return sz_device_code_mismatch_k;
     if (hipStreamGetDevice((hipStream_t)vendor_stream, &device) != hipSuccess) return sz_missing_gpu_k;
     return sz_stream_fill_rocm_((hipStream_t)vendor_stream, device, STRINGZILLA_NULL, stream);
 }

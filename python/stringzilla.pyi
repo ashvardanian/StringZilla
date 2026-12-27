@@ -1622,6 +1622,7 @@ def stream_adopt_cuda(handle: int, /) -> int:
 
     Raises:
         RuntimeError: The handle belongs to no device of that vendor, or this build lacks it.
+            It is also raised while the handle captures a graph.
 
     Signature:
         >>> def stream_adopt_cuda(handle, /) -> int: ...
@@ -1634,6 +1635,7 @@ def stream_adopt_rocm(handle: int, /) -> int:
 
     Raises:
         RuntimeError: The handle belongs to no device of that vendor, or this build lacks it.
+            It is also raised while the handle captures a graph.
 
     Signature:
         >>> def stream_adopt_rocm(handle, /) -> int: ...

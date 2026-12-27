@@ -65,6 +65,14 @@ void test_cross_cuda(std::size_t ordinal) {
         cudaStream_t queue = nullptr;
         if (expect_equal(cudaStreamCreate(&queue), cudaSuccess)) {
             check_stream_adopt_(runtime, queue, sz_stream_adopt_cuda);
+            cudaGraph_t graph = nullptr;
+            sz_stream_t adopted = nullptr;
+            expect_equal(cudaStreamBeginCapture(queue, cudaStreamCaptureModeRelaxed), cudaSuccess);
+            expect_equal(sz_stream_adopt_cuda(queue, &adopted), sz_device_code_mismatch_k);
+            expect_equal(sz_stream_adopt_cuda(cudaStreamLegacy, &adopted), sz_device_code_mismatch_k);
+            expect_true(adopted == nullptr);
+            if (expect_equal(cudaStreamEndCapture(queue, &graph), cudaSuccess))
+                expect_equal(cudaGraphDestroy(graph), cudaSuccess);
             expect_equal(cudaMemsetAsync(runtime.arena->block, 0, 1, queue), cudaSuccess);
             expect_equal(cudaStreamSynchronize(queue), cudaSuccess);
             expect_equal(cudaStreamDestroy(queue), cudaSuccess);

@@ -408,13 +408,14 @@ static char const doc_stream_init_gpu[] =                                       
     "Signature:\n"                                                                                         //
     "    >>> def stream_init_cuda(ordinal, /) -> int: ...";
 
-static char const doc_stream_adopt_gpu[] =                                                          //
-    "Wrap a `cudaStream_t` the caller made and keeps owning in a stream the engines, `copy` and\n"  //
-    "`synchronize` take: `stream_adopt_cuda`, and the `_rocm` and `_metal` ones alike, over a\n"    //
-    "`hipStream_t` or an `id<MTLCommandQueue>`. Its `stream_free_*` frees the wrapper alone.\n\n"   //
-    "Raises:\n"                                                                                     //
-    "    RuntimeError: The handle belongs to no device of that vendor, or this build lacks it.\n\n" //
-    "Signature:\n"                                                                                  //
+static char const doc_stream_adopt_gpu[] =                                                         //
+    "Wrap a `cudaStream_t` the caller made and keeps owning in a stream the engines, `copy` and\n" //
+    "`synchronize` take: `stream_adopt_cuda`, and the `_rocm` and `_metal` ones alike, over a\n"   //
+    "`hipStream_t` or an `id<MTLCommandQueue>`. Its `stream_free_*` frees the wrapper alone.\n\n"  //
+    "Raises:\n"                                                                                    //
+    "    RuntimeError: The handle belongs to no device of that vendor, or this build lacks it.\n"  //
+    "        On CUDA or ROCm, it is also raised while the handle captures a graph.\n\n"            //
+    "Signature:\n"                                                                                 //
     "    >>> def stream_adopt_cuda(handle, /) -> int: ...";
 
 static char const doc_stream_free_gpu[] =                                                             //

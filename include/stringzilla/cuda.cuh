@@ -513,8 +513,14 @@ STRINGZILLA_INLINE sz_status_t sz_stream_init_cuda_(sz_size_t ordinal, sz_stream
 /** Wraps the caller's @c cudaStream_t @p vendor_stream in a record on the device it belongs to. */
 STRINGZILLA_INLINE sz_status_t sz_stream_adopt_cuda_(void *vendor_stream, sz_stream_t *stream) {
     int device = 0;
+    enum cudaStreamCaptureStatus capture;
     *stream = STRINGZILLA_NULL;
     if (!vendor_stream) return sz_missing_gpu_k;
+    // A capturing queue records the upload of the record's tables, which verbs then read empty. The
+    // legacy queue can't capture, but using it voids the captures of blocking ones.
+    cudaError_t const queried = cudaStreamIsCapturing((cudaStream_t)vendor_stream, &capture);
+    if (queried == cudaErrorStreamCaptureImplicit || (queried == cudaSuccess && capture != cudaStreamCaptureStatusNone))
+        return sz_device_code_mismatch_k;
     if (cudaStreamGetDevice((cudaStream_t)vendor_stream, &device) != cudaSuccess) return sz_missing_gpu_k;
     return sz_stream_fill_cuda_((cudaStream_t)vendor_stream, device, STRINGZILLA_NULL, stream);
 }

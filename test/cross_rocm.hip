@@ -65,6 +65,14 @@ void test_cross_rocm(std::size_t ordinal) {
         hipStream_t queue = nullptr;
         if (expect_equal(hipStreamCreate(&queue), hipSuccess)) {
             check_stream_adopt_(runtime, queue, sz_stream_adopt_rocm);
+            hipGraph_t graph = nullptr;
+            sz_stream_t adopted = nullptr;
+            expect_equal(hipStreamBeginCapture(queue, hipStreamCaptureModeRelaxed), hipSuccess);
+            expect_equal(sz_stream_adopt_rocm(queue, &adopted), sz_device_code_mismatch_k);
+            expect_equal(sz_stream_adopt_rocm(hipStreamLegacy, &adopted), sz_device_code_mismatch_k);
+            expect_true(adopted == nullptr);
+            if (expect_equal(hipStreamEndCapture(queue, &graph), hipSuccess))
+                expect_equal(hipGraphDestroy(graph), hipSuccess);
             expect_equal(hipMemsetAsync(runtime.arena->block, 0, 1, queue), hipSuccess);
             expect_equal(hipStreamSynchronize(queue), hipSuccess);
             expect_equal(hipStreamDestroy(queue), hipSuccess);

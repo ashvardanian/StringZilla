@@ -1210,7 +1210,9 @@ STRINGZILLA_API sz_status_t sz_capabilities_enabled_cuda(sz_size_t ordinal, sz_c
  *  device and what calls need from it. */
 STRINGZILLA_API sz_status_t sz_stream_init_cuda(sz_size_t ordinal, sz_stream_t *stream);
 
-/** Wraps a @c cudaStream_t the caller owns, which @c sz_stream_free_cuda then leaves alone. */
+/** Wraps a @c cudaStream_t the caller owns, which @c sz_stream_free_cuda then leaves alone, or
+ *  returns @c sz_device_code_mismatch_k while it captures a graph, or, for @c cudaStreamLegacy,
+ *  while any blocking queue does. */
 STRINGZILLA_API sz_status_t sz_stream_adopt_cuda(void *vendor_stream, sz_stream_t *stream);
 
 /** Releases a stream of @ref sz_stream_init_cuda, destroying its queue once its work ends, or of
@@ -1263,7 +1265,9 @@ STRINGZILLA_API sz_status_t sz_capabilities_enabled_rocm(sz_size_t ordinal, sz_c
  *  device and what calls need from it. */
 STRINGZILLA_API sz_status_t sz_stream_init_rocm(sz_size_t ordinal, sz_stream_t *stream);
 
-/** Wraps a @c hipStream_t the caller owns, which @c sz_stream_free_rocm then leaves alone. */
+/** Wraps a @c hipStream_t the caller owns, which @c sz_stream_free_rocm then leaves alone, or
+ *  returns @c sz_device_code_mismatch_k while it captures a graph, or, for @c hipStreamLegacy,
+ *  while any blocking queue does. */
 STRINGZILLA_API sz_status_t sz_stream_adopt_rocm(void *vendor_stream, sz_stream_t *stream);
 
 /** Releases a stream of @ref sz_stream_init_rocm, destroying its queue once its work ends, or of
