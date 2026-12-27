@@ -4948,8 +4948,10 @@ check("header_aliases_scoped", _header_aliases_scoped, paths = ["*.h", "*.hpp", 
 example(rejects = "header_aliases_scoped", path = "include/@project_include_prefix@/probe.hpp", text = source_file("include/@project_include_prefix@/probe.hpp", r"""namespace util = unum::usearch::utilities;
 namespace us = unum::usearch;
 """))
+example(rejects = "header_aliases_scoped", path = "src/probe.hpp", text = source_file("src/probe.hpp", r"""namespace util = unum::usearch::utilities;
+"""), settings = {"library_directories": ["src"]})
 example(accepts = "header_aliases_scoped", path = "src/probe.hpp", text = source_file("src/probe.hpp", r"""namespace util = unum::usearch::utilities;
-"""))
+"""), settings = {"library_directories": []})
 example(accepts = "header_aliases_scoped", path = "include/@project_include_prefix@/probe.hpp", text = source_file("include/@project_include_prefix@/probe.hpp", r"""namespace @project_namespace@ {
 
 namespace st = ashvardanian::smashtable;
@@ -5025,7 +5027,7 @@ example(rejects = "cpp_headers_declare_in_namespace", path = "include/@project_i
 constexpr std::string_view @project_include_prefix@_dense_verb_name(@project_include_prefix@_dense_verb_t verb) noexcept { return "insert"; }
 """))
 example(accepts = "cpp_headers_declare_in_namespace", path = "src/probe.hpp", text = source_file("src/probe.hpp", r"""inline int @project_include_prefix@_scalar_of(int dtype) noexcept { return dtype; }
-"""))
+"""), settings = {"library_directories": []})
 example(accepts = "cpp_headers_declare_in_namespace", path = "include/probe.hpp", text = source_file("include/probe.hpp", r"""inline int _probe_helper() noexcept { return 0; }
 """), settings = {"project_include_prefix": ""})
 example(accepts = "cpp_headers_declare_in_namespace", path = "include/@project_include_prefix@/probe.hpp", text = source_file("include/@project_include_prefix@/probe.hpp", r"""namespace @project_namespace@ {
