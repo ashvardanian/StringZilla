@@ -265,6 +265,8 @@ def test_sha256_lanes_errors():
         sz.Sha256s(2).digest(out=array("Q", [0] * 8))
     with pytest.raises(TypeError):
         sz.Sha256s(2)[0] = b"not-a-hasher"
+    with pytest.raises(RuntimeError, match="already initialized"):
+        sz.Sha256s(2).__init__(2)
 
 
 # endregion Unit

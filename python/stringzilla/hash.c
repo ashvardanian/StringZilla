@@ -1528,26 +1528,27 @@ typedef struct {
     sz_allocator_t placement;
 } Sha256s;
 
-/** Starts every lane of @p self over, on the host, which alone has single-state kernels. */
-static sz_status_t Sha256s_restart_lanes_(Sha256s *self) {
+/** Starts @p lanes_count lanes over, on the host, which alone has single-state kernels. */
+static sz_status_t Sha256s_restart_lanes_(sz_sha256_state_t *states, sz_size_t lanes_count) {
     sz_status_t status = sz_success_k;
-    for (sz_size_t lane_index = 0; lane_index != self->lanes_count && status == sz_success_k; ++lane_index)
-        status = sz_sha256_state_init_best(&self->states[lane_index], sz_cap_cpus_k, NULL);
+    for (sz_size_t lane_index = 0; lane_index != lanes_count && status == sz_success_k; ++lane_index)
+        status = sz_sha256_state_init_best(&states[lane_index], sz_cap_cpus_k, NULL);
     return status;
 }
 
-static void Sha256s_free_states_(Sha256s *self) {
+/** Frees what @c Sha256s_init allocated for @p lanes_count lanes in @p placement. */
+static void Sha256s_free_lanes_(sz_sha256_state_t *states, sz_string_view_t *chunks, sz_size_t lanes_count,
+                                sz_allocator_t placement) {
+    free(chunks);
+    if (!states) return;
     // A null stream, as `Strings` frees its copies, since the lanes' own stream may be gone.
-    if (self->states)
-        self->placement.free(self->states, self->lanes_count * sizeof(sz_sha256_state_t), self->placement.handle, NULL);
-    self->states = NULL;
+    PyThreadState *const released = sz_py_free_begin_(&placement);
+    placement.free(states, lanes_count * sizeof(sz_sha256_state_t), placement.handle, NULL);
+    sz_py_free_end_(released);
 }
 
 static void Sha256s_dealloc(Sha256s *self) {
-    PyThreadState *const released = sz_py_free_begin_(&self->placement);
-    Sha256s_free_states_(self);
-    sz_py_free_end_(released);
-    if (self->chunks) free(self->chunks);
+    Sha256s_free_lanes_(self->states, self->chunks, self->lanes_count, self->placement);
     sz_py_free_(self);
 }
 
@@ -1561,6 +1562,11 @@ static PyObject *Sha256s_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
 }
 
 static int Sha256s_init(Sha256s *self, PyObject *args, PyObject *kwargs) {
+    // Calls hold the lanes without a lock, so rebuilding them under them is refused.
+    if (self->states) {
+        PyErr_SetString(PyExc_RuntimeError, "Sha256s() is already initialized");
+        return -1;
+    }
     Py_ssize_t const positional_args_count = PyTuple_Size(args);
     if (positional_args_count != 1) {
         PyErr_SetString(PyExc_TypeError, "Sha256s() takes exactly one positional argument: the lane count");
@@ -1595,24 +1601,26 @@ static int Sha256s_init(Sha256s *self, PyObject *args, PyObject *kwargs) {
         return -1;
     }
 
-    Sha256s_free_states_(self);
-    if (self->chunks) free(self->chunks);
-    self->placement = allocator;
-    self->chunks = NULL, self->lanes_count = (sz_size_t)lanes_count;
+    sz_sha256_state_t *states = NULL;
+    sz_string_view_t *chunks = NULL;
     if (lanes_count) {
-        self->states = (sz_sha256_state_t *)allocator.allocate((sz_size_t)lanes_count * sizeof(sz_sha256_state_t),
-                                                               allocator.handle, stream);
-        self->chunks = (sz_string_view_t *)malloc((size_t)lanes_count * sizeof(sz_string_view_t));
-        if (!self->states || !self->chunks) {
+        states = (sz_sha256_state_t *)allocator.allocate((sz_size_t)lanes_count * sizeof(sz_sha256_state_t),
+                                                         allocator.handle, stream);
+        chunks = (sz_string_view_t *)malloc((size_t)lanes_count * sizeof(sz_string_view_t));
+        if (!states || !chunks) {
+            Sha256s_free_lanes_(states, chunks, (sz_size_t)lanes_count, allocator);
             PyErr_NoMemory();
             return -1;
         }
     }
-    status = Sha256s_restart_lanes_(self);
+    status = Sha256s_restart_lanes_(states, (sz_size_t)lanes_count);
     if (status != sz_success_k) {
+        Sha256s_free_lanes_(states, chunks, (sz_size_t)lanes_count, allocator);
         sz_py_raise_status(status, "Sha256s()");
         return -1;
     }
+    self->states = states, self->chunks = chunks, self->lanes_count = (sz_size_t)lanes_count;
+    self->placement = allocator;
     return 0;
 }
 
@@ -1763,7 +1771,7 @@ static PyObject *Sha256s_hexdigest(PyObject *self_obj, PyObject *const *args, Py
 static PyObject *Sha256s_reset(PyObject *self_obj, PyObject *noargs) {
     sz_unused_(noargs);
     Sha256s *self = (Sha256s *)self_obj;
-    sz_status_t const status = Sha256s_restart_lanes_(self);
+    sz_status_t const status = Sha256s_restart_lanes_(self->states, self->lanes_count);
     if (status != sz_success_k) {
         sz_py_raise_status(status, "reset()");
         return NULL;
