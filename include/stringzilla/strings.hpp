@@ -27,8 +27,10 @@ struct strings_view_t {
     using value_type = string_view_t;
     using iterator = indexed_container_iterator<strings_view_t>;
 
-    /** The C view every member reads. */
-    sz_strings_view_t raw;
+    /** The C view every member reads, by default a tape of no strings. */
+    sz_strings_view_t raw {};
+
+    strings_view_t() noexcept = default;
 
     /** Wraps a C view, like one over records or NUL-padded rows. */
     constexpr explicit strings_view_t(sz_strings_view_t raw) noexcept : raw(raw) {}

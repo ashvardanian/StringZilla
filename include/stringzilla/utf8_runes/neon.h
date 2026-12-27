@@ -1202,7 +1202,7 @@ STRINGZILLA_API sz_status_t sz_utf8_count_strings_neon(sz_strings_view_t const *
                                                        sz_size_t count, sz_size_t *runes, sz_size_t *malformed_index,
                                                        sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
-    if (!order && strings->layout != sz_strings_accessor_k)
+    if (count && !order && strings->layout != sz_strings_accessor_k)
         return sz_utf8_count_run_neon_(strings, count, runes, malformed_index);
     // Orders and accessors check string by string, each a tape of one, a block of views at a time.
     sz_string_view_t views[sz_strings_block_views_k];

@@ -614,6 +614,7 @@ STRINGZILLA_API sz_status_t sz_strings_join_neon(sz_strings_view_t const *column
                                                  sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     if (!output) return sz_strings_join_measure_(columns, columns_count, rows, frames, between, length);
+    if (!rows) return sz_success_k;
     // Accessors, frames longer than a register and more columns than slots join cell by cell.
     sz_size_t by_cell = columns_count > 15 || between.length > 16;
     for (sz_size_t column = 0; column <= columns_count && !by_cell; ++column)

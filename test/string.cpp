@@ -334,6 +334,19 @@ void test_strings_columns_unit() {
         expect_true(!narrow.empty() && sz::strings_view_t(std::span<sz::string_view_t const> {}).empty() &&
                     sz::strings_t {}.empty());
         expect_true(std::equal(narrow.begin(), narrow.end(), wide.begin(), wide.end()));
+
+        // A default view has no offsets to read, so the verbs must stop at its count.
+        static_assert(std::is_nothrow_default_constructible_v<sz::strings_view_t>,
+                      "A noexcept call that fails returns an empty column beside its status");
+        sz::strings_view_t const none;
+        expect_true(none.empty() && none.begin() == none.end() && sz::hashes(none, {}) == sz::status_t::success_k);
+        auto const [none_gathered, none_gather_status] = sz::gather(none);
+        expect_true(none_gather_status == sz::status_t::success_k && none_gathered.empty());
+        auto const [none_joined, none_join_status] = sz::join(none, "|"_sv);
+        expect_true(none_join_status == sz::status_t::success_k && none_joined.empty());
+        std::size_t none_malformed = 1;
+        expect_true(sz::utf8_count(none, {}, none_malformed) == sz::status_t::success_k && none_malformed == 0);
+
         sz_u64_t hashes[3];
         expect_true(sz::hashes(wide, hashes) == sz::status_t::success_k && hashes[2] == sz::hash(wide[2]));
         char upper_table[256];
