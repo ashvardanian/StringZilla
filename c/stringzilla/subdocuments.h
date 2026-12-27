@@ -275,26 +275,7 @@ STRINGZILLA_API sz_status_t sz_subdocuments_find(sz_subdocuments_engine_t const 
                                                  sz_size_t *malformed_index, sz_size_t *overflow, void *workspace,
                                                  sz_size_t workspace_bytes, sz_stream_t stream);
 
-/**
- *  @brief Compiles @p paths for the serial kernels, with the grammar
- *      @ref sz_subdocuments_engine_init lists.
- *  @param[out] engine Left untouched unless the call succeeds.
- *  @param[in] paths The vocabulary, one path per string, read on the host.
- *  @param[in] format The grammar of the documents every verb of this engine reads.
- *  @param[in] options How JSON walks read what RFC 8259 leaves open, or
- *      @c sz_subdocuments_options_none_k for the default.
- *  @param[out] malformed_index The first path to break the grammar or leave the subset, on failure.
- *  @param[in] allocator Where the block comes from, or @c STRINGZILLA_NULL for the heap. Stored by
- *      value, so @ref sz_subdocuments_engine_free needs none.
- *  @param[in] stream Null on the CPU.
- *
- *  @par Statuses:
- *  - @c sz_invalid_syntax_k Anything outside the grammar or what no walk evaluates.
- *  - @c sz_missing_library_k <tt>match()</tt> or <tt>search()</tt> in a header-only build.
- *  - @c sz_missing_kernel_k A @p format no kernel reads yet.
- *  - @c sz_unexpected_dimensions_k An empty vocabulary.
- *  - @c sz_overflow_risk_k Past 32-bit step or name offsets.
- */
+/** @copydoc sz_subdocuments_engine_init */
 STRINGZILLA_API sz_status_t sz_subdocuments_engine_init_serial(
     sz_subdocuments_engine_t *engine, sz_strings_view_t const *paths, sz_subdocuments_format_t format,
     sz_subdocuments_options_t options, sz_size_t *malformed_index, sz_allocator_t *allocator, sz_stream_t stream);

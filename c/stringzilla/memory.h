@@ -146,6 +146,9 @@ STRINGZILLA_INLINE sz_status_t sz_allocator_init_for_tape_(sz_allocator_t *chose
 /**
  *  @brief Gives @p span blocks for @p count strings of @p payload_bytes together, with 32-bit
  *      offsets while the payload fits them, for @c sz_strings_span_free to release.
+ *  @param[out] span Overwritten with the new blocks, never freeing older ones.
+ *  @param[in] count The strings the offsets block fits.
+ *  @param[in] payload_bytes The bytes the payload block fits.
  *  @param[in] allocator Where both blocks come from, or null for the heap with CPU @p capabilities
  *      and device memory of the GPU they name otherwise.
  *  @param[in] capabilities The device a null @p allocator serves, as the dispatched verbs take it.
@@ -184,6 +187,7 @@ STRINGZILLA_INLINE sz_status_t sz_strings_span_allocate(sz_strings_span_t *span,
 
 /**
  *  @brief Returns both blocks of @p span and leaves it empty.
+ *  @param[in,out] span A tape @c sz_strings_span_allocate filled.
  *  @param[in] allocator The allocator the blocks came from, or null for the one a null allocator
  *      chose at @c sz_strings_span_allocate from the same @p capabilities.
  *  @param[in] capabilities The device a null @p allocator serves, as at allocation.

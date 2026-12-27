@@ -366,19 +366,22 @@ STRINGZILLA_API sz_status_t sz_strings_to_rows_metal(sz_strings_view_t const *st
                                                      sz_stream_t stream);
 #endif
 
-/** @copydoc sz_strings_to_tape_workspace_best */
+/**
+ *  @copydoc sz_strings_to_tape_workspace_best
+ *  @param[in] kind The escaping the call applies.
+ */
 STRINGZILLA_API sz_status_t sz_strings_escape_workspace_best(sz_size_t count, sz_size_t bytes, sz_escape_kind_t kind,
                                                              sz_size_t *payload_capacity, sz_workspace_t *workspace,
                                                              sz_capability_t capabilities, sz_stream_t stream);
 
-/** @copydoc sz_strings_to_tape_workspace_best */
+/** @copydoc sz_strings_escape_workspace_best */
 STRINGZILLA_API sz_status_t sz_strings_escape_workspace_serial(sz_size_t count, sz_size_t bytes, sz_escape_kind_t kind,
                                                                sz_size_t *payload_capacity, sz_workspace_t *workspace,
                                                                sz_stream_t stream);
 
 #if STRINGZILLA_TARGET_CUDA
 
-/** @copydoc sz_strings_to_tape_workspace_best */
+/** @copydoc sz_strings_escape_workspace_best */
 STRINGZILLA_API sz_status_t sz_strings_escape_workspace_cuda(sz_size_t count, sz_size_t bytes, sz_escape_kind_t kind,
                                                              sz_size_t *payload_capacity, sz_workspace_t *workspace,
                                                              sz_stream_t stream);
@@ -386,7 +389,7 @@ STRINGZILLA_API sz_status_t sz_strings_escape_workspace_cuda(sz_size_t count, sz
 
 #if STRINGZILLA_TARGET_ROCM
 
-/** @copydoc sz_strings_to_tape_workspace_best */
+/** @copydoc sz_strings_escape_workspace_best */
 STRINGZILLA_API sz_status_t sz_strings_escape_workspace_rocm(sz_size_t count, sz_size_t bytes, sz_escape_kind_t kind,
                                                              sz_size_t *payload_capacity, sz_workspace_t *workspace,
                                                              sz_stream_t stream);
@@ -394,7 +397,7 @@ STRINGZILLA_API sz_status_t sz_strings_escape_workspace_rocm(sz_size_t count, sz
 
 #if STRINGZILLA_TARGET_METAL
 
-/** @copydoc sz_strings_to_tape_workspace_best */
+/** @copydoc sz_strings_escape_workspace_best */
 STRINGZILLA_API sz_status_t sz_strings_escape_workspace_metal(sz_size_t count, sz_size_t bytes, sz_escape_kind_t kind,
                                                               sz_size_t *payload_capacity, sz_workspace_t *workspace,
                                                               sz_stream_t stream);
@@ -553,14 +556,14 @@ STRINGZILLA_API sz_status_t sz_strings_unescape_workspace_best(sz_size_t count, 
                                                                sz_size_t *payload_capacity, sz_workspace_t *workspace,
                                                                sz_capability_t capabilities, sz_stream_t stream);
 
-/** @copydoc sz_strings_to_tape_workspace_best */
+/** @copydoc sz_strings_unescape_workspace_best */
 STRINGZILLA_API sz_status_t sz_strings_unescape_workspace_serial(sz_size_t count, sz_size_t bytes,
                                                                  sz_size_t *payload_capacity, sz_workspace_t *workspace,
                                                                  sz_stream_t stream);
 
 #if STRINGZILLA_TARGET_CUDA
 
-/** @copydoc sz_strings_to_tape_workspace_best */
+/** @copydoc sz_strings_unescape_workspace_best */
 STRINGZILLA_API sz_status_t sz_strings_unescape_workspace_cuda(sz_size_t count, sz_size_t bytes,
                                                                sz_size_t *payload_capacity, sz_workspace_t *workspace,
                                                                sz_stream_t stream);
@@ -568,7 +571,7 @@ STRINGZILLA_API sz_status_t sz_strings_unescape_workspace_cuda(sz_size_t count, 
 
 #if STRINGZILLA_TARGET_ROCM
 
-/** @copydoc sz_strings_to_tape_workspace_best */
+/** @copydoc sz_strings_unescape_workspace_best */
 STRINGZILLA_API sz_status_t sz_strings_unescape_workspace_rocm(sz_size_t count, sz_size_t bytes,
                                                                sz_size_t *payload_capacity, sz_workspace_t *workspace,
                                                                sz_stream_t stream);
@@ -576,7 +579,7 @@ STRINGZILLA_API sz_status_t sz_strings_unescape_workspace_rocm(sz_size_t count, 
 
 #if STRINGZILLA_TARGET_METAL
 
-/** @copydoc sz_strings_to_tape_workspace_best */
+/** @copydoc sz_strings_unescape_workspace_best */
 STRINGZILLA_API sz_status_t sz_strings_unescape_workspace_metal(sz_size_t count, sz_size_t bytes,
                                                                 sz_size_t *payload_capacity, sz_workspace_t *workspace,
                                                                 sz_stream_t stream);
@@ -744,14 +747,14 @@ STRINGZILLA_API sz_status_t sz_strings_lookup_workspace_best(sz_size_t count, sz
                                                              sz_size_t *payload_capacity, sz_workspace_t *workspace,
                                                              sz_capability_t capabilities, sz_stream_t stream);
 
-/** @copydoc sz_strings_to_tape_workspace_best */
+/** @copydoc sz_strings_lookup_workspace_best */
 STRINGZILLA_API sz_status_t sz_strings_lookup_workspace_serial(sz_size_t count, sz_size_t bytes,
                                                                sz_size_t *payload_capacity, sz_workspace_t *workspace,
                                                                sz_stream_t stream);
 
 #if STRINGZILLA_TARGET_CUDA
 
-/** @copydoc sz_strings_to_tape_workspace_best */
+/** @copydoc sz_strings_lookup_workspace_best */
 STRINGZILLA_API sz_status_t sz_strings_lookup_workspace_cuda(sz_size_t count, sz_size_t bytes,
                                                              sz_size_t *payload_capacity, sz_workspace_t *workspace,
                                                              sz_stream_t stream);
@@ -759,7 +762,7 @@ STRINGZILLA_API sz_status_t sz_strings_lookup_workspace_cuda(sz_size_t count, sz
 
 #if STRINGZILLA_TARGET_ROCM
 
-/** @copydoc sz_strings_to_tape_workspace_best */
+/** @copydoc sz_strings_lookup_workspace_best */
 STRINGZILLA_API sz_status_t sz_strings_lookup_workspace_rocm(sz_size_t count, sz_size_t bytes,
                                                              sz_size_t *payload_capacity, sz_workspace_t *workspace,
                                                              sz_stream_t stream);
@@ -767,7 +770,7 @@ STRINGZILLA_API sz_status_t sz_strings_lookup_workspace_rocm(sz_size_t count, sz
 
 #if STRINGZILLA_TARGET_METAL
 
-/** @copydoc sz_strings_to_tape_workspace_best */
+/** @copydoc sz_strings_lookup_workspace_best */
 STRINGZILLA_API sz_status_t sz_strings_lookup_workspace_metal(sz_size_t count, sz_size_t bytes,
                                                               sz_size_t *payload_capacity, sz_workspace_t *workspace,
                                                               sz_stream_t stream);
@@ -954,19 +957,22 @@ STRINGZILLA_API sz_status_t sz_strings_lookup_metal(sz_strings_view_t const *str
                                                     sz_size_t workspace_bytes, sz_stream_t stream);
 #endif
 
-/** @copydoc sz_strings_to_tape_workspace_best */
+/**
+ *  @copydoc sz_strings_to_tape_workspace_best
+ *  @param[in] form The form the call brings strings into.
+ */
 STRINGZILLA_API sz_status_t sz_strings_normalize_workspace_best(sz_size_t count, sz_size_t bytes, sz_normal_form_t form,
                                                                 sz_size_t *payload_capacity, sz_workspace_t *workspace,
                                                                 sz_capability_t capabilities, sz_stream_t stream);
 
-/** @copydoc sz_strings_to_tape_workspace_best */
+/** @copydoc sz_strings_normalize_workspace_best */
 STRINGZILLA_API sz_status_t sz_strings_normalize_workspace_serial(sz_size_t count, sz_size_t bytes,
                                                                   sz_normal_form_t form, sz_size_t *payload_capacity,
                                                                   sz_workspace_t *workspace, sz_stream_t stream);
 
 #if STRINGZILLA_TARGET_CUDA
 
-/** @copydoc sz_strings_to_tape_workspace_best */
+/** @copydoc sz_strings_normalize_workspace_best */
 STRINGZILLA_API sz_status_t sz_strings_normalize_workspace_cuda(sz_size_t count, sz_size_t bytes, sz_normal_form_t form,
                                                                 sz_size_t *payload_capacity, sz_workspace_t *workspace,
                                                                 sz_stream_t stream);
@@ -974,7 +980,7 @@ STRINGZILLA_API sz_status_t sz_strings_normalize_workspace_cuda(sz_size_t count,
 
 #if STRINGZILLA_TARGET_ROCM
 
-/** @copydoc sz_strings_to_tape_workspace_best */
+/** @copydoc sz_strings_normalize_workspace_best */
 STRINGZILLA_API sz_status_t sz_strings_normalize_workspace_rocm(sz_size_t count, sz_size_t bytes, sz_normal_form_t form,
                                                                 sz_size_t *payload_capacity, sz_workspace_t *workspace,
                                                                 sz_stream_t stream);
@@ -982,7 +988,7 @@ STRINGZILLA_API sz_status_t sz_strings_normalize_workspace_rocm(sz_size_t count,
 
 #if STRINGZILLA_TARGET_METAL
 
-/** @copydoc sz_strings_to_tape_workspace_best */
+/** @copydoc sz_strings_normalize_workspace_best */
 STRINGZILLA_API sz_status_t sz_strings_normalize_workspace_metal(sz_size_t count, sz_size_t bytes,
                                                                  sz_normal_form_t form, sz_size_t *payload_capacity,
                                                                  sz_workspace_t *workspace, sz_stream_t stream);

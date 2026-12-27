@@ -301,30 +301,7 @@ STRINGZILLA_API sz_status_t sz_substrings_bm25_scores(
     sz_substrings_bm25_t const *parameters, sz_f32_t const *needle_weights, sz_f32_t *scores, sz_size_t scores_stride,
     void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
 
-/**
- *  @brief Compiles @p needles for the serial kernels.
- *  @param[out] engine Left untouched unless the call succeeds.
- *  @param[in] needles The vocabulary; an empty needle is refused rather than skipped, as it would
- *      match at every position and dropping it would shift every later needle's reported index.
- *      Read on the host.
- *  @param[in] case_sensitivity Whether both sides are folded before they meet, or compared as is.
- *  @param[in] overlap_policy The cover every round runs, as the workspace is sized for it alone.
- *  @param[in] hot_states States to keep in the dense hot rows, or
- *      @ref STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO to fill a fixed byte budget, which holds more
- *      states the fewer classes the vocabulary spells.
- *  @param[in] matches_budget Matches one round may emit, read by a device tier only; the serial
- *      walk goes straight into the caller's output and ignores it.
- *  @param[in] haystacks_budget Haystacks one round may carry, read by a device tier only; the
- *      serial walk ignores it.
- *  @param[in] allocator Where the block comes from, or @c STRINGZILLA_NULL for the heap. Stored by
- *      value, so @ref sz_substrings_engine_free needs none.
- *  @param[in] stream Null on the CPU.
- *
- *  @par Statuses:
- *  - @c sz_overflow_risk_k The vocabulary exceeds a 32-bit state id.
- *  - @c sz_invalid_utf8_k A malformed needle under @ref sz_uncased_k.
- *  - @c sz_unexpected_dimensions_k The vocabulary or one of its needles was empty.
- */
+/** @copydoc sz_substrings_engine_init */
 STRINGZILLA_API sz_status_t sz_substrings_engine_init_serial(
     sz_substrings_engine_t *engine, sz_strings_view_t const *needles, sz_case_sensitivity_t case_sensitivity,
     sz_substrings_overlap_policy_t overlap_policy, sz_size_t hot_states, sz_size_t matches_budget,

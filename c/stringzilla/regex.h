@@ -344,25 +344,7 @@ STRINGZILLA_API sz_status_t sz_regex_extract(sz_regex_engine_t const *engine, sz
                                              sz_size_t *groups_offsets, sz_size_t *overflow, void *workspace,
                                              sz_size_t workspace_bytes, sz_stream_t stream);
 
-/**
- *  @brief Compiles @p patterns for the serial kernels.
- *  @param[out] engine Left untouched unless the call succeeds.
- *  @param[in] patterns The vocabulary, read on the host; a pattern's index is the @c needle_index
- *      its matches report, and the lower index wins between patterns matching at one position.
- *  @param[in] case_sensitivity Whether patterns match bytes as written, or both sides are folded
- *      first, as the section on case folding describes.
- *  @param[out] malformed_index Where the index of the first refused pattern is written, only when
- *      the call returns @c sz_invalid_syntax_k; may be @c STRINGZILLA_NULL.
- *  @param[in] matches_budget Candidate starts a segment of a device call may mark, or zero for a
- *      default; a host tier ignores it.
- *  @param[in] allocator Where the engine's block comes from, or @c STRINGZILLA_NULL for the heap.
- *      Stored by value, so @ref sz_regex_engine_free needs none and cannot get the wrong one.
- *  @param[in] stream Null on the CPU.
- *
- *  @par Statuses:
- *  - @c sz_invalid_syntax_k An empty vocabulary or a pattern outside the syntax above.
- *  - @c sz_overflow_risk_k An NFA exceeds a 32-bit state id, or @p patterns holds 2^29 or more.
- */
+/** @copydoc sz_regex_engine_init */
 STRINGZILLA_API sz_status_t sz_regex_engine_init_serial(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
                                                         sz_case_sensitivity_t case_sensitivity,
                                                         sz_size_t *malformed_index, sz_size_t matches_budget,

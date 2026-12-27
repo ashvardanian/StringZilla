@@ -157,19 +157,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_distances(sz_levenshtein_engine_t con
                                                      sz_size_t bound, sz_size_t *distances, sz_size_t distances_stride,
                                                      void *workspace, sz_size_t workspace_bytes, sz_stream_t stream);
 
-/**
- *  @brief Prepares @p queries into one block from @p allocator, for the serial kernels.
- *  @param[out] engine Untouched unless the call succeeds; @ref sz_levenshtein_engine_free frees it.
- *  @param[in] queries The patterns every candidate is scored against, in any layout over
- *      host-readable texts, whose symbols and classes size the block.
- *  @param[in] symbol Whether a distance counts bytes or UTF-8 runes.
- *  @param[in] allocator Source of the engine's block, or @c STRINGZILLA_NULL for the heap.
- *  @param[in] stream Null on the CPU.
- *
- *  @par Statuses:
- *  - @c sz_unexpected_dimensions_k A query whose length outgrows 32 bits, or a batch whose block
- *    outgrows the address space.
- */
+/** @copydoc sz_levenshtein_engine_init */
 STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_serial(sz_levenshtein_engine_t *engine,
                                                               sz_strings_view_t const *queries,
                                                               sz_levenshtein_symbol_t symbol, sz_allocator_t *allocator,
