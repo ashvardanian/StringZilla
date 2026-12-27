@@ -150,6 +150,8 @@ static_assert(!a_host_indexed_vector<device_bytes_t> && !a_host_iterated_vector<
                   !std::is_convertible_v<device_bytes_t const &, std::span<sz::byte_t const>>,
               "A vector in device memory refuses host access and implicit host spans");
 
+static_assert(!std::is_convertible_v<void *, sz_stream_t>, "Only a stream passes where a stream belongs");
+
 #pragma endregion Compile Time Refusals
 
 #pragma region Compile Time Views

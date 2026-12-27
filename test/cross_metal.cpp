@@ -28,7 +28,7 @@ void test_cross_metal(std::size_t ordinal) {
         expect_true(sz_capabilities_detected_metal(ordinal, &reported) == sz_success_k && reported == tiers);
         expect_equal(sz_capabilities_detected_metal(devices, &reported), sz_missing_gpu_k);
     });
-    device_selection_t const selected {sz::device_kind_t::metal_k, ordinal};
+    device_selection_t const selected {sz_cap_metal_k, ordinal};
     if (!expect_equal(check_device(selected), sz_success_k)) return;
     stream_t stream(ordinal, sz_stream_init_metal, sz_stream_free_metal);
     device_backend_t runtime;
@@ -165,7 +165,7 @@ void test_cross_metal(std::size_t ordinal) {
                                            sz_strings_unescape_metal,
                                            sz_strings_lookup_metal,
                                            sz_strings_normalize_metal};
-    check_device_strings_(metal_gate, runtime, strings_metal);
+    check_device_strings_<sz_cap_metal_k>(metal_gate, runtime, strings_metal);
 #endif
     test_cross_dispatch_device(runtime, nullptr, nullptr);
 #else

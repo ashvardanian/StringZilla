@@ -7,6 +7,7 @@
 //! Date: October 14, 2026
 
 use core::ffi::{c_char, c_void};
+use core::marker::PhantomData;
 use core::mem::{ManuallyDrop, MaybeUninit};
 
 use super::*;
@@ -100,10 +101,10 @@ pub enum SubdocumentsFormat {
 ///
 /// ```rust
 /// use stringzilla::{
-///     Capabilities, DeviceAllocator, DeviceBuffer, Match, Stream, StringsView, SubdocumentsEngine, SubdocumentsFormat,
+///     DeviceBuffer, Match, Stream, StringsView, SubdocumentsEngine, SubdocumentsFormat,
 /// };
 ///
-/// let cpu = Stream::default(Capabilities::enabled_cpu()).unwrap();
+/// let cpu = Stream::default();
 /// let paths = ["$.store.book[?@.price < 10].title"];
 /// let engine = SubdocumentsEngine::new(&paths, SubdocumentsFormat::Json, &cpu).unwrap();
 ///
@@ -111,7 +112,7 @@ pub enum SubdocumentsFormat {
 /// let documents = [document];
 /// let documents = StringsView::from_slices(&documents);
 /// let workspace_bytes = engine.workspace(1, document.len(), &cpu).unwrap().device.fastest_bytes;
-/// let mut workspace = DeviceBuffer::<u8>::new_in(workspace_bytes, DeviceAllocator::new(&cpu).unwrap()).unwrap();
+/// let mut workspace = DeviceBuffer::<u8>::new(workspace_bytes).unwrap();
 /// let (mut matches, mut offsets) = ([Match::default(); 4], [0usize; 2]);
 /// let (mut malformed_index, mut overflow) = (0usize, 0usize);
 /// cpu.scope(|scope| {
@@ -124,7 +125,7 @@ pub enum SubdocumentsFormat {
 /// ```
 #[repr(C)]
 #[allow(dead_code)] // Every member is the C side's to write; the layout is what Rust keeps.
-pub struct SubdocumentsEngine {
+pub struct SubdocumentsEngine<V: Vendor = Cpu> {
     names_data: *const c_char,
     names_offsets: *const u32,
     names_slots: *const u32,
@@ -150,7 +151,7 @@ pub struct SubdocumentsEngine {
     names_slots_count: u32,
     paths_count: u32,
     filters_count: u32,
-    regex: ManuallyDrop<RegexEngine>,
+    regex: ManuallyDrop<RegexEngine<V>>,
     patterns_count: u32,
     format: SubdocumentsFormat,
     options: u32,
@@ -159,17 +160,17 @@ pub struct SubdocumentsEngine {
     memory: *mut c_void,
     memory_bytes: usize,
     memory_device: *mut c_void,
+    vendor: PhantomData<V>,
 }
 
-impl SubdocumentsEngine {
-    /// Compiles `paths` for `format` with the capabilities of `stream`, like
-    /// [`Capabilities::enabled_cpu`], on the device `stream` names.
+impl<V: Vendor> SubdocumentsEngine<V> {
+    /// Compiles `paths` for `format` with the capabilities of `stream`, on the device it names.
     ///
     /// JSON paths follow RFC 9535, filters and their functions included, and XML paths follow
     /// XPath 1.0 along forward axes. A path that breaks its grammar, or that no single walk can
     /// evaluate, like an absolute query inside a filter, is refused as
     /// [`StringsError::Malformed`] with its index.
-    pub fn new<Path>(paths: &[Path], format: SubdocumentsFormat, stream: &Stream) -> Result<Self, StringsError>
+    pub fn new<Path>(paths: &[Path], format: SubdocumentsFormat, stream: &Stream<V>) -> Result<Self, StringsError>
     where
         Path: AsRef<[u8]>,
     {
@@ -177,7 +178,7 @@ impl SubdocumentsEngine {
         let mut malformed_index = 0;
         let status = unsafe {
             sz_subdocuments_engine_init(
-                engine.as_mut_ptr(),
+                engine.as_mut_ptr().cast(),
                 &StringsView::from_slices(paths).view,
                 format,
                 0, // `sz_subdocuments_options_none_k`
@@ -214,11 +215,19 @@ impl SubdocumentsEngine {
         &self,
         documents_count: usize,
         documents_bytes: usize,
-        stream: &Stream,
+        stream: &Stream<V>,
     ) -> Result<Workspace, Status> {
         let mut workspace = Workspace::default();
-        unsafe { sz_subdocuments_workspace(self, documents_count, documents_bytes, &mut workspace, stream.as_raw()) }
-            .check()?;
+        unsafe {
+            sz_subdocuments_workspace(
+                (self as *const Self).cast(),
+                documents_count,
+                documents_bytes,
+                &mut workspace,
+                stream.as_raw(),
+            )
+        }
+        .check()?;
         Ok(workspace)
     }
 
@@ -230,21 +239,21 @@ impl SubdocumentsEngine {
     /// are as [`SubdocumentsEngine::counts`] takes them.
     pub fn contains<'scope>(
         &'scope self,
-        scope: &'scope Scope<'scope, '_>,
+        scope: &'scope Scope<'scope, '_, V>,
         documents: StringsView<'scope>,
         contained: &'scope mut [u8],
         malformed_index: &'scope mut usize,
         overflow: &'scope mut usize,
-        workspace: impl StreamWrite<'scope, u8>,
+        workspace: impl StreamWrite<'scope, u8, V>,
     ) -> Result<(), Status> {
-        let stream = scope.stream_for(self.capability)?;
+        let stream = scope.stream;
         if contained.len() < documents.len().div_ceil(8) {
             return Err(Status::UnexpectedDimensions);
         }
         let (scratch, scratch_bytes) = workspace.as_raw_mut(stream)?;
         unsafe {
             sz_subdocuments_contains(
-                self,
+                (self as *const Self).cast(),
                 &documents.view,
                 contained.as_mut_ptr(),
                 malformed_index,
@@ -270,14 +279,14 @@ impl SubdocumentsEngine {
     /// as well; a device one only reports it.
     pub fn counts<'scope>(
         &'scope self,
-        scope: &'scope Scope<'scope, '_>,
+        scope: &'scope Scope<'scope, '_, V>,
         documents: StringsView<'scope>,
         counts: &'scope mut VectorSpan<'_, usize>,
         malformed_index: &'scope mut usize,
         overflow: &'scope mut usize,
-        workspace: impl StreamWrite<'scope, u8>,
+        workspace: impl StreamWrite<'scope, u8, V>,
     ) -> Result<(), Status> {
-        let stream = scope.stream_for(self.capability)?;
+        let stream = scope.stream;
         if counts.dims() != documents.len() {
             return Err(Status::UnexpectedDimensions);
         }
@@ -285,7 +294,7 @@ impl SubdocumentsEngine {
         let (scratch, scratch_bytes) = workspace.as_raw_mut(stream)?;
         unsafe {
             sz_subdocuments_counts(
-                self,
+                (self as *const Self).cast(),
                 &documents.view,
                 counts.as_mut_ptr(),
                 stride,
@@ -309,15 +318,15 @@ impl SubdocumentsEngine {
     /// [`SubdocumentsEngine::counts`] takes them.
     pub fn find<'scope>(
         &'scope self,
-        scope: &'scope Scope<'scope, '_>,
+        scope: &'scope Scope<'scope, '_, V>,
         documents: StringsView<'scope>,
         matches: &'scope mut [Match],
         matches_offsets: &'scope mut [usize],
         malformed_index: &'scope mut usize,
         overflow: &'scope mut usize,
-        workspace: impl StreamWrite<'scope, u8>,
+        workspace: impl StreamWrite<'scope, u8, V>,
     ) -> Result<(), Status> {
-        let stream = scope.stream_for(self.capability)?;
+        let stream = scope.stream;
         if matches_offsets.len() < documents.len() + 1 {
             return Err(Status::UnexpectedDimensions);
         }
@@ -326,7 +335,7 @@ impl SubdocumentsEngine {
         let (scratch, scratch_bytes) = workspace.as_raw_mut(stream)?;
         unsafe {
             sz_subdocuments_find(
-                self,
+                (self as *const Self).cast(),
                 &documents.view,
                 output,
                 capacity,
@@ -342,8 +351,8 @@ impl SubdocumentsEngine {
     }
 }
 
-impl Drop for SubdocumentsEngine {
+impl<V: Vendor> Drop for SubdocumentsEngine<V> {
     fn drop(&mut self) {
-        unsafe { sz_subdocuments_engine_free(self as *mut Self, core::ptr::null_mut()) };
+        unsafe { sz_subdocuments_engine_free((self as *mut Self).cast(), core::ptr::null_mut()) };
     }
 }

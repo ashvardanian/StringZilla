@@ -177,10 +177,8 @@ typedef struct sz_device_metal_t_ {
     sz_size_t cores;
 } sz_device_metal_t_;
 
-/** A stream this library made or adopted; each vendor's record starts with its capability group. */
+/** A stream this library made or adopted. */
 typedef struct sz_stream_metal_t_ {
-    sz_capability_group_t vendor;
-
     /** The @c id<MTLCommandQueue>, which keeps its device alive. */
     void *queue;
 
@@ -302,15 +300,14 @@ STRINGZILLA_INLINE sz_device_metal_t_ *sz_device_state_metal_(void *device) {
     return state;
 }
 
-/** The Metal record @p stream names, or null for a null stream or a record of another vendor. */
+/** The Metal record @p stream names, or null for a null stream. */
 STRINGZILLA_INLINE sz_stream_metal_t_ *sz_stream_record_metal_(sz_stream_t stream) {
-    sz_stream_metal_t_ *const record = (sz_stream_metal_t_ *)stream;
-    return record && record->vendor == sz_capability_group_metal_k ? record : STRINGZILLA_NULL;
+    return (sz_stream_metal_t_ *)stream;
 }
 
 /**
  *  @brief Opens one call and compute encoder on the queue of the record @p stream.
- *  @return @c sz_success_k, or @c sz_missing_gpu_k for a null stream or a record of another vendor.
+ *  @return @c sz_success_k, or @c sz_missing_gpu_k for a null stream.
  */
 STRINGZILLA_INLINE sz_status_t sz_device_enter_metal_(sz_stream_t stream, sz_metal_call_t *call) {
     call->commands = STRINGZILLA_NULL, call->encoder = STRINGZILLA_NULL;
@@ -394,7 +391,6 @@ STRINGZILLA_INLINE sz_bool_t sz_metal_resolve_call_(sz_metal_call_t *call, void 
 STRINGZILLA_INLINE void *sz_allocate_unified_metal_(sz_size_t bytes, void *handle, sz_stream_t stream) {
     sz_stream_metal_t_ *const record = sz_stream_record_metal_(stream);
     sz_unused_(handle);
-    if (stream && !record) return STRINGZILLA_NULL;
     void *const created = record ? STRINGZILLA_NULL : MTLCreateSystemDefaultDevice();
     sz_device_metal_t_ *const state = record ? record->state
                                              : (created ? sz_device_state_metal_(created) : STRINGZILLA_NULL);
@@ -808,7 +804,7 @@ STRINGZILLA_INLINE sz_status_t sz_stream_fill_metal_(void *queue, sz_stream_t *s
     sz_stream_metal_t_ *const record = (sz_stream_metal_t_ *)calloc(1, sizeof(sz_stream_metal_t_));
     if (!record) return sz_bad_alloc_k;
     // Zero is `OS_UNFAIR_LOCK_INIT`, so the cleared record starts unlocked.
-    record->vendor = sz_capability_group_metal_k, record->state = state;
+    record->state = state;
     // A default queue holds 64 uncompleted command buffers, so a commit sheds before it grows.
     record->commands = (void **)malloc(64 * sizeof(void *)), record->commands_capacity = 64;
     if (!record->commands) {
@@ -816,7 +812,7 @@ STRINGZILLA_INLINE sz_status_t sz_stream_fill_metal_(void *queue, sz_stream_t *s
         return sz_bad_alloc_k;
     }
     record->queue = sz_metal_get_(queue, "retain");
-    *stream = record;
+    *stream = (sz_stream_t)record;
     return sz_success_k;
 }
 

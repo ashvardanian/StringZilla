@@ -18,8 +18,7 @@
 #include <string> // `std::string`
 #include <vector> // `std::vector`
 
-#include "stringzilla/stringzilla.h"   // `sz_subdocuments_counts`, `sz_subdocuments_engine_t`
-#include "stringzilla/stringzilla.hpp" // `sz::default_capabilities`
+#include "stringzilla/stringzilla.h" // `sz_subdocuments_counts`, `sz_subdocuments_engine_t`
 
 #include "cross.hpp"   // `subdocuments_tier_t`, `check_subdocuments_unit_`, `check_subdocuments_safety_`
 #include "harness.hpp" // `case_stream_key`, `expect_true`
@@ -34,8 +33,8 @@ static sz_status_t subdocuments_engine_init_dispatched_(sz_subdocuments_engine_t
                                                         sz_strings_view_t const *paths, sz_subdocuments_format_t format,
                                                         sz_subdocuments_options_t options, sz_size_t *malformed_index,
                                                         sz_allocator_t *allocator, sz_stream_t stream) {
-    return sz_subdocuments_engine_init(engine, paths, format, options, malformed_index, sz::default_capabilities(),
-                                       allocator, stream);
+    return sz_subdocuments_engine_init(engine, paths, format, options, malformed_index, sz_cap_cpus_k, allocator,
+                                       stream);
 }
 
 /** The dispatched builder and the verbs that walk whatever capability it compiled for. */
@@ -117,10 +116,9 @@ void test_subdocuments_unit() {
                 sz_strings_view_t const path_strings = strings_over_(paths, path_views);
                 sz_subdocuments_engine_t engine;
                 sz_size_t malformed_index = 0, count = 0;
-                expect_equal(
-                    sz_subdocuments_engine_init(&engine, &path_strings, sz_subdocuments_json_k, options,
-                                                &malformed_index, sz::default_capabilities(), nullptr, nullptr),
-                    sz_success_k);
+                expect_equal(sz_subdocuments_engine_init(&engine, &path_strings, sz_subdocuments_json_k, options,
+                                                         &malformed_index, sz_cap_cpus_k, nullptr, nullptr),
+                             sz_success_k);
                 subdocuments_workspace_t workspace(sz_subdocuments_workspace, &engine, &document_strings);
                 expect_equal(sz_subdocuments_counts(&engine, &document_strings, &count, sizeof(sz_size_t),
                                                     &workspace.malformed_index, &workspace.overflow, workspace.data(),

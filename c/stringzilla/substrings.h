@@ -95,7 +95,7 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init(sz_substrings_engine_t *en
                                                       sz_allocator_t *allocator, sz_stream_t stream);
 
 /** Returns the engine's block to the allocator that built it, once the work queued on @p stream is
- *  done with it, emptying @p engine. */
+ *  done with it, emptying @p engine. Join every other stream using it first. */
 STRINGZILLA_API void sz_substrings_engine_free(sz_substrings_engine_t *engine, sz_stream_t stream);
 
 /**
@@ -1044,7 +1044,7 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init(sz_substrings_engine_t *en
 }
 
 STRINGZILLA_API void sz_substrings_engine_free(sz_substrings_engine_t *engine, sz_stream_t stream) {
-    sz_engine_release_device_(engine->memory_device, engine->memory_bytes, engine->capability);
+    sz_engine_release_device_(engine->memory_device, engine->memory_bytes, engine->capability, stream);
     sz_substrings_engine_free_(engine, stream);
 }
 

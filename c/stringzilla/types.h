@@ -1790,7 +1790,7 @@ STRINGZILLA_CONSTEXPR void sz_byteset_invert(sz_byteset_t *s) {
 
 /** A stream the library made with @c sz_stream_init_cuda and its ROCm and Metal twins, or adopted
  *  from a caller's queue with @c sz_stream_adopt_cuda and its twins; null is the CPU. */
-typedef void *sz_stream_t;
+typedef struct sz_stream_opaque_ *sz_stream_t;
 
 typedef void *(*sz_allocate_t)(sz_size_t bytes, void *handle, sz_stream_t stream);
 typedef void *(*sz_reallocate_t)(void *pointer, sz_size_t old_bytes, sz_size_t new_bytes, void *handle,

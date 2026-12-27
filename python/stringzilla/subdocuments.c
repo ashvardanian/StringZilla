@@ -51,7 +51,9 @@ static int parse_format_(PyObject *format_object, sz_subdocuments_format_t *resu
 }
 
 static void SubdocumentsEngine_dealloc(SubdocumentsEngine *self) {
+    Py_BEGIN_ALLOW_THREADS;
     sz_subdocuments_engine_free(&self->engine, STRINGZILLA_NULL);
+    Py_END_ALLOW_THREADS;
     sz_py_free_(self);
 }
 
@@ -274,7 +276,7 @@ static char const doc_SubdocumentsEngine_contains[] =                           
     "Args:\n"                                                                                           //
     "  documents (Strings): Documents to walk, from `Strings.copy` on a GPU.\n"                         //
     "  out (buffer): Writable 1-D buffer of (len(documents) + 7) // 8 bytes.\n"                         //
-    "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"               //
+    "  stream (Stream | int, optional): A stream of the engine's device, or None.\n"                    //
     "  workspace (buffer, optional): At least `workspace(...).device.smallest_bytes` for these\n"       //
     "    documents, which the call writes; a CPU call without one takes its own, a device call\n"       //
     "    without one refuses.\n"                                                                        //
@@ -364,7 +366,7 @@ static char const doc_SubdocumentsEngine_counts[] =                             
     "Args:\n"                                                                                         //
     "  documents (Strings): Documents to walk, from `Strings.copy` on a GPU.\n"                       //
     "  out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per document.\n"     //
-    "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"             //
+    "  stream (Stream | int, optional): A stream of the engine's device, or None.\n"                  //
     "    A device engine enqueues there and returns, so `out` must be device-reachable\n"             //
     "    and read only after the caller joins the stream; a host engine raises BufferError.\n"        //
     "  workspace (buffer, optional): At least `workspace(...).device.smallest_bytes` for these\n"     //
@@ -467,7 +469,7 @@ static char const doc_SubdocumentsEngine_find[] =                               
     "    None makes the call a pure size query.\n"                                                         //
     "  offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding\n"     //
     "    len(documents) + 1 boundaries into `matches`, the last being the total.\n"                        //
-    "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"                  //
+    "  stream (Stream | int, optional): A stream of the engine's device, or None.\n"                       //
     "    A device engine enqueues there and returns, so both buffers must be device-reachable\n"           //
     "    and read only after the caller joins the stream; a host engine raises BufferError.\n"             //
     "  workspace (buffer, optional): At least `workspace(...).device.smallest_bytes` for these\n"          //
@@ -613,7 +615,7 @@ static char const doc_SubdocumentsEngine[] =                                    
     "  format (str, optional): 'json' or 'xml', the grammar of every document.\n"                     //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n"  //
     "    defaulting to capabilities_enabled_cpu().\n"                                                 //
-    "  stream (int, optional): A stream of that vendor as an integer, naming the device, or None\n"   //
+    "  stream (Stream | int, optional): A stream of that vendor, naming the device, or None\n"        //
     "    on the CPU.\n"                                                                               //
     "Raises:\n"                                                                                       //
     "  ValueError: Naming the first path that breaks its grammar or leaves the supported subset.\n"   //

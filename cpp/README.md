@@ -69,7 +69,7 @@ These members are gone, each replaced by the free function of the same name with
 - `replace_all` in `<stringzilla/find.hpp>`, and `lookup` in `<stringzilla/strings_verbs.hpp>`, both taking the string to change in place;
 - the column members `find`, `hashes`, `utf8_count`, `to_rows`, `gather`, `escape`, `unescape`, `lookup`, `normalize` and `join` in `<stringzilla/strings_verbs.hpp>`, where `strings::split` is `sz::split_into` and `strings::split_lines` is `sz::split_lines`.
 
-A verb over the default mask returns its plain result, and the overload taking an explicit capability mask and stream returns an `sz::expected`.
+A verb on the default CPU stream returns its plain result, and the overload taking a stream returns an `sz::expected`.
 The lazy ranges keep only views, so they take lvalues and borrowed views, and refuse an owning temporary like `std::string("a b")` at compile time.
 
 User-defined literals live in `sz::literals`:
@@ -333,13 +333,13 @@ Matching the all-`noexcept` surface, the C++ sort takes any container plus a str
 ```cpp
 status_t sz::argsort(container, extractor, span<sz_size_t> order, top_count = 0,
                      direction = sz::sort_direction_t::ascending_k, allocator = {},
-                     capabilities = sz::default_capabilities(), stream = nullptr);
+                     stream = {});
 status_t sz::argsort_utf8_uncased(container, extractor, span<sz_size_t> order, top_count = 0,
                                   direction = sz::sort_direction_t::ascending_k, allocator = {},
-                                  capabilities = sz::default_capabilities(), stream = nullptr);
+                                  stream = {});
 expected<size_t> sz::intersect(first, extractor, second, extractor, seed,
                                span<sz_size_t> first_positions, span<sz_size_t> second_positions,
-                               allocator = {}, capabilities = sz::default_capabilities(), stream = nullptr);
+                               allocator = {}, stream = {});
 ```
 
 The outputs are sized `std::span<sz_size_t>` views over caller-owned storage, and the scratch memory comes from `allocator`.
@@ -368,7 +368,7 @@ int main() {
 }
 ```
 
-Without output spans, `sz::argsort`, `sz::argsort_utf8_uncased` and `sz::intersect` allocate their results from the allocator passed before the capabilities and the stream, and return them in an `expected`, never throwing.
+Without output spans, `sz::argsort`, `sz::argsort_utf8_uncased` and `sz::intersect` allocate their results from the allocator passed before the stream, and return them in an `expected`, never throwing.
 
 ## String Collections and Containers
 
@@ -403,13 +403,14 @@ On a GPU the owning forms join the stream, and the caller-tape forms only enqueu
 An owning form on a GPU stream needs an allocator its device reaches, as the default heap is refused with `sz::status_t::device_memory_mismatch_k`:
 
 ```cpp
+auto [stream, opened] = sz::cuda_stream_t::make(); // on the first device
 auto [pinned, made] = sz::cuda_pinned_allocator<char>::make(stream);
-auto [gathered, status] = sz::gather(strings, pinned, sz_cap_cuda_k, stream);
+auto [gathered, status] = sz::gather(strings, pinned, stream);
 ```
 
 `sz::find`, `sz::hashes` and `sz::to_rows` write into spans the caller owns, and `sz::split_into` and `sz::split_lines` cut one text into an owned column.
 Their caller-tape forms report the parts the text splits into through a `count` word, write offsets as the tape verbs do, and a tape of no parts counts them.
-Every one takes a capability mask, `sz::default_capabilities()` unless given, and a stream, like the C dispatch points.
+Every one takes a stream, the default `sz::cpu_stream_t` unless given, whose mask picks the kernels like in the C dispatch points.
 
 ```cpp
 #include <stringzilla/stringzilla.hpp>
@@ -436,7 +437,7 @@ int main() {
 ## Batch Engines
 
 Five engines prepare one side of a batch once and then serve any number of batches on the other side: `sz::levenshtein_engine_t`, `sz::ngrams_engine_t`, `sz::substrings_engine_t`, `sz::subdocuments_engine_t` and `sz::regex_engine_t`.
-Each holds only its C struct, is move-only, and comes from `make(...)`, which takes the C initializer's inputs in order, then an optional `sz_allocator_t *`, a capability mask and a stream, and returns an `sz::expected`.
+Each holds only its C struct, is move-only, and comes from `make(...)`, which takes the C initializer's inputs in order, then an optional `sz_allocator_t *` and a stream, and returns an `sz::expected`.
 Every verb forwards to its C twin and writes into spans the caller owns, with output strides in bytes, refusing with `unexpected_dimensions_k` a span shorter than what the call would touch.
 On the CPU a workspace is an `sz::vector<sz::byte_t>`, whose `sz::heap_allocator` keeps the default alignment every workspace needs.
 Any other C policy the host can write, such as an arena, goes through `sz::policy_allocator`:
@@ -465,6 +466,14 @@ auto [scratch, made] = sz::cuda_device_allocator<sz::byte_t>::make(stream);
 sz::vector<sz::byte_t, sz::cuda_device_allocator<sz::byte_t>> workspace(scratch);
 status = workspace.resize_uninitialized(needed.device.fastest_bytes);
 ```
+
+Such a workspace frees behind the work queued on `stream`, without waiting for it, so `stream` must outlive it.
+Another stream touches it only after `stream` is synchronized, and is itself synchronized before the workspace goes.
+
+An `sz::cuda_stream_t`, `sz::hip_stream_t` or `sz::metal_stream_t`, from its `make(ordinal)`, owns such a stream and frees it when it goes.
+Its type names the vendor, so an allocator of another vendor refuses it at compile time.
+`from_raw(capabilities, handle)` borrows a C stream the caller frees, like one `sz_stream_adopt_cuda` made.
+Engines carry the vendor too: `sz::levenshtein_engine<sz_cap_cuda_k>` takes CUDA streams, while `sz::levenshtein_engine_t` runs on the CPU.
 
 Edit distances from every query to every candidate land in a `[queries, candidates]` block:
 
@@ -553,7 +562,9 @@ assert(sz::string_view_t(target, offsets[2]) == "a#b#none");
 
 ## Capabilities & Devices
 
-Every verb that takes a mask, like `sz::lookup` or `sz::argsort`, defaults to `sz::default_capabilities()` from `<stringzilla/devices.hpp>`, the enabled CPU mask, while `sz::device_t::make(kind, ordinal)` opens one GPU to ask its `capabilities_enabled()`, and `sz::device_t::cpu().configure_thread(mask)` wraps `sz_configure_thread_cpu`.
+Every verb that takes a stream, like `sz::lookup` or `sz::argsort`, defaults to the `sz::cpu_stream_t` from `<stringzilla/devices.hpp>`, which picks the best kernel this CPU runs.
+Narrow the mask with `sz::cpu_stream_t::from_raw(capabilities, nullptr)`, and ask a GPU stream for its own with `capabilities()`.
+The C functions, like `sz_count_devices_cuda` and `sz_configure_thread_cpu`, count devices and prepare a CPU thread.
 A monoversioned build keeps only its best capability, so a mask narrowed below it answers `sz::status_t::missing_kernel_k`.
 The [C guide](../c/README.md#runtime-dispatch) describes the masks and the capabilities they hold.
 

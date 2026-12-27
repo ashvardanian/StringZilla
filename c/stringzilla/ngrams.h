@@ -95,7 +95,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init(sz_ngrams_engine_t *engine, sz
                                                   sz_allocator_t *allocator, sz_stream_t stream);
 
 /** Returns @p engine 's blocks to the allocator that built them, once the work queued on @p stream
- *  is done with them, and leaves it empty. */
+ *  is done with them, and leaves it empty. Join every other stream using it first. */
 STRINGZILLA_API void sz_ngrams_engine_free(sz_ngrams_engine_t *engine, sz_stream_t stream);
 
 /**
@@ -682,7 +682,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init(sz_ngrams_engine_t *engine, sz
 }
 
 STRINGZILLA_API void sz_ngrams_engine_free(sz_ngrams_engine_t *engine, sz_stream_t stream) {
-    sz_engine_release_device_(engine->memory_device, engine->memory_bytes, engine->capability);
+    sz_engine_release_device_(engine->memory_device, engine->memory_bytes, engine->capability, stream);
     sz_ngrams_engine_close_(engine, stream);
 }
 

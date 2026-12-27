@@ -1568,7 +1568,7 @@ static PyObject *String_split_with_known_callback(PyObject *self, PyObject *cons
     if (!is_lazy_iterator && maxsplit < 0 && !keepseparator && (is_byteset || separator.length == 1)) {
         sz_allocator_t allocator;
         sz_strings_span_t tape = {0};
-        sz_status_t status = sz_allocator_init_heap(&allocator);
+        sz_status_t status = sz_allocator_init_pinned_best(&allocator, sz_cap_serial_k);
         if (status == sz_success_k)
             status = sz_py_split_tape_(text, &split.set, skip_empty ? sz_split_runs_k : sz_split_each_k, capabilities,
                                        &allocator, &tape);
@@ -1859,7 +1859,7 @@ PyObject *String_like_splitlines(PyObject *self, PyObject *const *args, Py_ssize
     if (!keeplinebreaks && maxsplit < 0) {
         sz_allocator_t allocator;
         sz_strings_span_t tape = {0};
-        sz_status_t status = sz_allocator_init_heap(&allocator);
+        sz_status_t status = sz_allocator_init_pinned_best(&allocator, sz_cap_serial_k);
         if (status == sz_success_k)
             status = sz_py_split_tape_(text, NULL, sz_split_each_k, capabilities, &allocator, &tape);
         return Strings_from_tape_(status, &tape, &allocator, "splitlines()");

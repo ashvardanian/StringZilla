@@ -20,7 +20,7 @@ char const doc_utf8_uncased_fold[] =                                            
     "        memoryview of `sz.copy`.\n"                                                               //
     "    out (buffer, optional): Writable bytes, 3 times as long as `text`, from `sz.copy` on a\n"     //
     "        GPU; the call writes into it and returns the written length.\n"                           //
-    "    stream (int, optional): A stream of that vendor as an integer, naming the device, or None.\n" //
+    "    stream (Stream | int, optional): A stream of that vendor, naming the device, or None.\n"      //
     "\n"                                                                                               //
     "Returns:\n"                                                                                       //
     "    bytes | int: The case-folded UTF-8 string, or its length when written into `out`.\n"          //

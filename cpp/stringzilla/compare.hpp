@@ -15,7 +15,7 @@
 
 #include "stringzilla/string.hpp" // `view_of`, `string_view_t`
 
-#include "stringzilla/devices.hpp" // `default_capabilities`
+#include "stringzilla/devices.hpp" // `stream`
 
 namespace ashvardanian {
 namespace stringzilla {
@@ -24,20 +24,20 @@ namespace stringzilla {
  *  @brief Whether @p text starts with @p prefix.
  *  @sa sz_equal_best
  */
-template <a_string text_type_, a_string prefix_type_>
-expected<bool> starts_with(text_type_ const &text, prefix_type_ const &prefix, sz_capability_t capabilities,
-                           sz_stream_t stream) noexcept {
+template <a_string text_type_, a_string prefix_type_, sz_capability_t vendor_>
+expected<bool> starts_with(text_type_ const &text, prefix_type_ const &prefix, stream<vendor_> const &stream) noexcept {
     string_view_t const view = view_of(text), pattern = view_of(prefix);
     if (view.size() < pattern.size()) return {false, status_t::success_k};
     sz_bool_t equal = sz_true_k;
-    sz_status_t const status = sz_equal_best(view.data(), pattern.data(), pattern.size(), &equal, capabilities, stream);
+    sz_status_t const status = sz_equal_best(view.data(), pattern.data(), pattern.size(), &equal, stream.capabilities(),
+                                             stream.get());
     return {equal == sz_true_k, static_cast<status_t>(status)};
 }
 
-/** Whether @p text starts with @p prefix, over the default mask. */
+/** Whether @p text starts with @p prefix, on the default stream. */
 template <a_string text_type_, a_string prefix_type_>
 bool starts_with(text_type_ const &text, prefix_type_ const &prefix) noexcept {
-    return default_mask_value_(starts_with(text, prefix, default_capabilities(), nullptr));
+    return default_mask_value_(starts_with(text, prefix, cpu_stream_t {}));
 }
 
 /** Whether @p text starts with @p character. */
@@ -51,21 +51,20 @@ bool starts_with(text_type_ const &text, char character) noexcept {
  *  @brief Whether @p text ends with @p suffix.
  *  @sa sz_equal_best
  */
-template <a_string text_type_, a_string suffix_type_>
-expected<bool> ends_with(text_type_ const &text, suffix_type_ const &suffix, sz_capability_t capabilities,
-                         sz_stream_t stream) noexcept {
+template <a_string text_type_, a_string suffix_type_, sz_capability_t vendor_>
+expected<bool> ends_with(text_type_ const &text, suffix_type_ const &suffix, stream<vendor_> const &stream) noexcept {
     string_view_t const view = view_of(text), pattern = view_of(suffix);
     if (view.size() < pattern.size()) return {false, status_t::success_k};
     sz_bool_t equal = sz_true_k;
     sz_status_t const status = sz_equal_best(view.data() + view.size() - pattern.size(), pattern.data(), pattern.size(),
-                                             &equal, capabilities, stream);
+                                             &equal, stream.capabilities(), stream.get());
     return {equal == sz_true_k, static_cast<status_t>(status)};
 }
 
-/** Whether @p text ends with @p suffix, over the default mask. */
+/** Whether @p text ends with @p suffix, on the default stream. */
 template <a_string text_type_, a_string suffix_type_>
 bool ends_with(text_type_ const &text, suffix_type_ const &suffix) noexcept {
-    return default_mask_value_(ends_with(text, suffix, default_capabilities(), nullptr));
+    return default_mask_value_(ends_with(text, suffix, cpu_stream_t {}));
 }
 
 /** Whether @p text ends with @p character. */

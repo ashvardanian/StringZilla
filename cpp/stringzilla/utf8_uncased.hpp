@@ -40,7 +40,7 @@ class utf8_uncased_needle_t {
   public:
     explicit utf8_uncased_needle_t(char const *needle, std::size_t length) noexcept {
         [[maybe_unused]] sz_status_t const status = sz_utf8_uncased_needle_init_best(needle, length, &prepared_,
-                                                                                     default_capabilities(), nullptr);
+                                                                                     sz_cap_cpus_k, nullptr);
         sz_assert_(status == sz_success_k);
     }
 
@@ -91,7 +91,7 @@ struct matcher_utf8_uncased_search {
         sz_size_t match_length = 0;
         sz_cptr_t match = nullptr;
         [[maybe_unused]] sz_status_t const status = sz_utf8_uncased_search_best(
-            haystack.data(), haystack.size(), &needle_.raw(), &match, &match_length, default_capabilities(), nullptr);
+            haystack.data(), haystack.size(), &needle_.raw(), &match, &match_length, sz_cap_cpus_k, nullptr);
         sz_assert_(status == sz_success_k);
         if (!match) return string_type_::npos;
         size_type const offset = static_cast<size_type>(match - haystack.data());
@@ -123,22 +123,22 @@ struct sized_match_t {
  *  @return The match, or an offset of @c string_view_t::npos when there is none.
  *  @sa sz_utf8_uncased_search_best
  */
-template <a_string haystack_type_>
+template <a_string haystack_type_, sz_capability_t vendor_>
 expected<sized_match_t> utf8_uncased_search(haystack_type_ const &haystack, utf8_uncased_needle_t const &needle,
-                                            sz_capability_t capabilities, sz_stream_t stream) noexcept {
+                                            stream<vendor_> const &stream) noexcept {
     string_view_t const text = view_of(haystack);
     sz_size_t match_length = 0;
     sz_cptr_t match = nullptr;
     sz_status_t const status = sz_utf8_uncased_search_best(text.data(), text.size(), &needle.raw(), &match,
-                                                           &match_length, capabilities, stream);
+                                                           &match_length, stream.capabilities(), stream.get());
     if (!match) return {{string_view_t::npos, 0}, static_cast<status_t>(status)};
     return {{static_cast<std::size_t>(match - text.data()), match_length}, static_cast<status_t>(status)};
 }
 
-/** Finds the first case-insensitive match of @p needle in @p haystack, over the default mask. */
+/** Finds the first case-insensitive match of @p needle in @p haystack, on the default stream. */
 template <a_string haystack_type_>
 sized_match_t utf8_uncased_search(haystack_type_ const &haystack, utf8_uncased_needle_t const &needle) noexcept {
-    return default_mask_value_(utf8_uncased_search(haystack, needle, default_capabilities(), nullptr));
+    return default_mask_value_(utf8_uncased_search(haystack, needle, cpu_stream_t {}));
 }
 
 /** Finds the first case-insensitive match of @p needle, preparing it for this one search. */
@@ -172,20 +172,20 @@ find_matches_view<string_view_t, matcher_utf8_uncased_search<string_view_t>> utf
  *  @return -1, 0 or 1.
  *  @sa sz_utf8_uncased_order_best
  */
-template <a_string first_type_, a_string second_type_>
-expected<int> utf8_uncased_order(first_type_ const &first, second_type_ const &second, sz_capability_t capabilities,
-                                 sz_stream_t stream) noexcept {
+template <a_string first_type_, a_string second_type_, sz_capability_t vendor_>
+expected<int> utf8_uncased_order(first_type_ const &first, second_type_ const &second,
+                                 stream<vendor_> const &stream) noexcept {
     string_view_t const a = view_of(first), b = view_of(second);
     sz_ordering_t ordering = sz_equal_k;
     sz_status_t const status = sz_utf8_uncased_order_best(a.data(), a.size(), b.data(), b.size(), &ordering,
-                                                          capabilities, stream);
+                                                          stream.capabilities(), stream.get());
     return {static_cast<int>(ordering), static_cast<status_t>(status)};
 }
 
-/** Orders @p first and @p second ignoring case, over the default mask. */
+/** Orders @p first and @p second ignoring case, on the default stream. */
 template <a_string first_type_, a_string second_type_>
 int utf8_uncased_order(first_type_ const &first, second_type_ const &second) noexcept {
-    return default_mask_value_(utf8_uncased_order(first, second, default_capabilities(), nullptr));
+    return default_mask_value_(utf8_uncased_order(first, second, cpu_stream_t {}));
 }
 
 /**
@@ -193,9 +193,8 @@ int utf8_uncased_order(first_type_ const &first, second_type_ const &second) noe
  *      U+00DF becoming "ss".
  *  @sa sz_utf8_uncased_fold_best
  */
-template <typename allocator_type_>
-status_t utf8_uncased_fold(string<allocator_type_> &text, sz_capability_t capabilities = default_capabilities(),
-                           sz_stream_t stream = nullptr) noexcept {
+template <typename allocator_type_, sz_capability_t vendor_ = sz_cap_cpus_k>
+status_t utf8_uncased_fold(string<allocator_type_> &text, stream<vendor_> const &stream = {}) noexcept {
     string_view_t const source = text.view();
     string<allocator_type_> result(text.get_allocator());
     status_t status = status_t::success_k;
@@ -203,8 +202,8 @@ status_t utf8_uncased_fold(string<allocator_type_> &text, sz_capability_t capabi
     status_t const resized = result.resize_and_overwrite(
         source.size() * 3, [&](char *output, std::size_t) -> std::size_t {
             sz_size_t length = 0;
-            status = static_cast<status_t>(
-                sz_utf8_uncased_fold_best(source.data(), source.size(), output, &length, capabilities, stream));
+            status = static_cast<status_t>(sz_utf8_uncased_fold_best(source.data(), source.size(), output, &length,
+                                                                     stream.capabilities(), stream.get()));
             return length;
         });
     if (failed(resized)) return resized;

@@ -1,6 +1,6 @@
 """Capability tests: the sz.capabilities_{detected,compiled,enabled}_{cpu,cuda,rocm,metal} producers,
-the sz.stream_{init,free}_{cuda,rocm,metal} producers, configure_thread_cpu, Strings.copy, copy and
-synchronize.
+the sz.stream_{init,free}_{cuda,rocm,metal} producers, sz.Stream, configure_thread_cpu,
+Strings.copy, copy and synchronize.
 
 Capabilities are reported along two independent axes, `detected` (what a device can execute) and
 `compiled` (what the ISA probes baked into this build), plus `enabled` (what dispatch uses, their
@@ -20,6 +20,9 @@ Date: September 29, 2026
 """
 
 import concurrent.futures
+import ctypes
+import struct
+import sys
 import threading
 import time
 
@@ -156,6 +159,16 @@ def test_producers_report_clamped_capabilities():
         assert stream_free(stream) is None
 
 
+def test_streams_come_only_from_their_vendor():
+    """`sz.Stream` refuses direct construction, and a stream past the last device."""
+    with pytest.raises(TypeError):
+        sz.Stream()
+    for vendor in ("cuda", "rocm", "metal"):
+        count = getattr(sz, f"count_devices_{vendor}")() if vendor in enabled_gpus else 0
+        with pytest.raises(RuntimeError):
+            getattr(sz.Stream, vendor)(count)
+
+
 def test_cpu_copies_read_like_their_strings():
     """A tape copied for the CPU reads like the strings it came from, on the host and in an engine."""
     texts = ["kitten", "", "sitting"]
@@ -198,13 +211,13 @@ def test_cpu_copies_of_buffers_are_writable_bytes():
     )
     assert memoryview(distances).cast("Q").tolist() == [0, 3]
 
-    # On the CPU every memory is the heap, so a pinned or device block reads like a unified one.
-    for memory in ("pinned", "device"):
+    # On the CPU every memory is the heap, so every kind of block reads the same.
+    for memory in sz.MemoryKind:
         assert bytes(sz.copy(b"kitten", capabilities, memory=memory)) == b"kitten"
         assert len(memoryview(sz.copy(6, capabilities, memory=memory))) == 6
-    target = sz.copy(6, capabilities, memory="pinned", stream=None)
+    target = sz.copy(6, capabilities, memory=sz.MemoryKind.PINNED, stream=None)
     assert bytes(target) == bytes(6), "a new host-visible block reads as zeros"
-    assert sz.copy(b"sunday", capabilities, memory="ignored", out=target) is target
+    assert sz.copy(b"sunday", capabilities, memory=sz.MemoryKind.DEVICE, out=target) is target
     assert bytes(target) == b"sunday"
     assert sz.copy(memoryview(target)[1:], capabilities, out=target) is target
     assert bytes(target) == b"undayy"
@@ -212,28 +225,31 @@ def test_cpu_copies_of_buffers_are_writable_bytes():
     assert bytes(target) == b"yyadnu"
     sz.copy(b"sunday", capabilities, out=target)
     # A device block on the CPU is the heap, so a host copy reads and writes it.
-    device = sz.copy(6, capabilities, memory="device")
+    device = sz.copy(6, capabilities, memory=sz.MemoryKind.DEVICE)
     assert sz.copy(target, capabilities, out=device) is device and bytes(sz.copy(device, capabilities)) == b"sunday"
     # A GPU mask without a stream fails as the device verbs do, before anything allocates.
     cuda = 1 << 48
     with pytest.raises(RuntimeError, match="no GPU"):
-        sz.copy(6, cuda, memory="device")
+        sz.copy(6, cuda, memory=sz.MemoryKind.DEVICE)
     with pytest.raises(RuntimeError, match="no GPU"):
-        sz.copy(b"kitten", cuda, memory="pinned")
+        sz.copy(b"kitten", cuda, memory=sz.MemoryKind.PINNED)
     with pytest.raises(RuntimeError, match="no GPU"):
         sz.LevenshteinEngine(sz.Strings(["kitten"]), capabilities=cuda)
     with pytest.raises(RuntimeError, match="no GPU"):
         sz.Strings(texts).to_rows(memoryview(bytearray(16)).cast("B", (2, 8)), capabilities=cuda)
-    with pytest.raises(ValueError):
-        sz.copy(b"kitten", capabilities, memory="managed")
+    for not_a_kind in ("pinned", 0):
+        with pytest.raises(TypeError, match="MemoryKind"):
+            sz.copy(b"kitten", capabilities, memory=not_a_kind)
+        with pytest.raises(TypeError, match="MemoryKind"):
+            sz.Strings(texts).copy(capabilities, memory=not_a_kind)
     with pytest.raises(ValueError):
         sz.copy(b"kittens", capabilities, out=target)
     assert bytes(sz.copy(6, capabilities)) == bytes(6), "a byte count makes a pinned block by default"
     with pytest.raises(TypeError):
         sz.copy(6, capabilities, out=target)
     with pytest.raises(ValueError):
-        sz.Strings(texts).copy(capabilities, memory="device")
-    assert [str(text) for text in sz.Strings(texts).copy(capabilities, memory="pinned")] == texts
+        sz.Strings(texts).copy(capabilities, memory=sz.MemoryKind.DEVICE)
+    assert [str(text) for text in sz.Strings(texts).copy(capabilities, memory=sz.MemoryKind.PINNED)] == texts
 
     with pytest.raises(TypeError):
         sz.copy(b"kitten", "cpu")
@@ -389,13 +405,8 @@ def test_engine_calls_from_many_threads_agree():
             engine.__init__(queries)
 
 
-@pytest.mark.thread_unsafe  # Times one call against a spinning thread, which other test threads would slow down.
-def test_engine_verbs_release_the_gil(rng):
-    """Another Python thread keeps running through a long engine call, which holds no lock."""
-    queries = sz.Strings([get_random_string(rng, 60, alphabet="acgt") for _ in range(scaled_iterations(64))])
-    candidates = sz.Strings([get_random_string(rng, 60, alphabet="acgt") for _ in range(scaled_iterations(8192))])
-    engine = sz.LevenshteinEngine(queries)
-    distances = memoryview(bytearray(len(queries) * len(candidates) * 8)).cast("Q", (len(queries), len(candidates)))
+def assert_releases_the_gil(call):
+    """Another Python thread keeps running through a long `call`, which holds no lock."""
     ticks, stop = [0], threading.Event()
 
     def spin():
@@ -409,7 +420,7 @@ def test_engine_verbs_release_the_gil(rng):
         time.sleep(0.05)
         rate = (ticks[0] - before) / (time.perf_counter() - started)
         before, started = ticks[0], time.perf_counter()
-        engine.distances(candidates, distances)
+        call()
         elapsed, during = time.perf_counter() - started, ticks[0] - before
     finally:
         stop.set()
@@ -418,13 +429,50 @@ def test_engine_verbs_release_the_gil(rng):
     assert during > rate * elapsed / 4, f"spinner ran {during} ticks in a {elapsed:.3f} s call, at {rate:.0f}/s"
 
 
+@pytest.mark.thread_unsafe  # Times one call against a spinning thread, which other test threads would slow down.
+def test_engine_verbs_release_the_gil(rng):
+    """Another Python thread keeps running through a long engine call."""
+    queries = sz.Strings([get_random_string(rng, 60, alphabet="acgt") for _ in range(scaled_iterations(64))])
+    candidates = sz.Strings([get_random_string(rng, 60, alphabet="acgt") for _ in range(scaled_iterations(8192))])
+    engine = sz.LevenshteinEngine(queries)
+    distances = memoryview(bytearray(len(queries) * len(candidates) * 8)).cast("Q", (len(queries), len(candidates)))
+    assert_releases_the_gil(lambda: engine.distances(candidates, distances))
+
+
+@pytest.mark.thread_unsafe  # Times one free against a spinning thread, which other test threads would slow down.
+@pytest.mark.skipif(sys.platform != "linux", reason="nanosleep may write through its second argument")
+def test_strings_outside_the_heap_free_without_the_gil():
+    """Another Python thread keeps running while a tape from a foreign allocator is freed, as a GPU's may wait.
+
+    The C API swaps in an allocator whose free is `nanosleep`, reading its request from the freed block:
+    0.2 s from the payload, and none from the offsets, as three empty strings make the first four zero.
+    """
+    strings = [sz.Strings([b"", b"", b"", struct.pack("@ll", 0, 200_000_000)])]
+    arena, used = (ctypes.c_uint64 * 64)(), [0]
+
+    @ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_void_p)
+    def allocate(length, handle, stream):
+        used[0] += 128
+        return ctypes.addressof(arena) + used[0] - 128
+
+    nanosleep = ctypes.cast(ctypes.CDLL(None).nanosleep, ctypes.c_void_p)
+    allocator = (ctypes.c_void_p * 4)(ctypes.cast(allocate, ctypes.c_void_p), None, nanosleep, None)
+    ctypes.pythonapi.PyCapsule_GetPointer.restype = ctypes.POINTER(ctypes.c_void_p * 5)
+    ctypes.pythonapi.PyCapsule_GetPointer.argtypes = (ctypes.py_object, ctypes.c_char_p)
+    functions = ctypes.pythonapi.PyCapsule_GetPointer(sz._sz_py_api, b"_sz_py_api").contents
+    replace_allocator = ctypes.PYFUNCTYPE(ctypes.c_int, ctypes.py_object, ctypes.c_void_p)(functions[4])
+    assert replace_allocator(strings[0], allocator)
+    assert used[0] == 256, "the tape took its offsets and its payload from the foreign allocator"
+    assert_releases_the_gil(strings.clear)
+
+
 @requires_cuda
 def test_gpu_engine_reads_gpu_tapes():
     """A CUDA engine scores `Strings.copy` candidates as the CPU engine does, once the stream is synchronized.
 
     The CPU engine reads the same tape, while the strings in host memory are refused by the device.
     """
-    gpu, stream = sz.capabilities_enabled_cuda(0), sz.stream_init_cuda(0)
+    gpu, stream = sz.capabilities_enabled_cuda(0), sz.Stream.cuda(0)
     texts = ["sitting", "sunday", "monday", "", "kitten"]
     candidates = sz.Strings(texts).copy(gpu, stream=stream)
     assert len(candidates) == len(texts)
@@ -440,7 +488,7 @@ def test_gpu_engine_reads_gpu_tapes():
     sz.LevenshteinEngine(queries).distances(candidates, from_tape)
     assert from_tape.tolist() == expected.tolist()
     engine = sz.LevenshteinEngine(queries, capabilities=gpu, stream=stream)
-    pinned = sz.copy(len(queries) * len(texts) * 8, gpu, memory="pinned", stream=None)
+    pinned = sz.copy(len(queries) * len(texts) * 8, gpu, memory=sz.MemoryKind.PINNED, stream=None)
     distances = memoryview(pinned).cast("Q", (len(queries), len(texts)))
     engine.distances(candidates, distances, stream=stream)
     sz.synchronize(gpu, stream)
@@ -453,7 +501,7 @@ def test_gpu_engine_reads_gpu_tapes():
         engine.distances(candidates, distances, workspace=bytearray(8))
 
     assert bytes(sz.copy(b"kitten", gpu, stream=stream)) == b"kitten", "a GPU copy returns completed bytes"
-    device = sz.copy(b"kitten", gpu, memory="device", stream=stream)
+    device = sz.copy(b"kitten", gpu, memory=sz.MemoryKind.DEVICE, stream=stream)
     with pytest.raises(BufferError):
         memoryview(device)
     with pytest.raises(ValueError, match="disjoint"):
@@ -465,29 +513,28 @@ def test_gpu_engine_reads_gpu_tapes():
     with pytest.raises(BufferError):
         sz.Strings(texts).copy(sz.capabilities_enabled_cpu(), stream=stream)
     with pytest.raises(RuntimeError, match="no GPU"):
-        sz.stream_adopt_cuda(0)
+        sz.Stream.adopt_cuda(0)
     sz.synchronize(gpu, stream)
-    sz.stream_free_cuda(stream)
 
 
-def regex_scratch(engine: sz.RegexEngine, texts: list, gpu, stream: int) -> dict:
+def regex_scratch(engine: sz.RegexEngine, texts: list, gpu, stream: sz.Stream) -> dict:
     """The device `workspace=` and pinned `overflow=` a GPU regex call over `texts` takes, as `sz.copy` buffers."""
     needed = engine.workspace(len(texts), sum(len(text) for text in texts), stream=stream)
     assert needed.device.smallest_bytes <= needed.device.fastest_bytes
-    overflow = memoryview(sz.copy(8, gpu, memory="pinned")).cast("Q")
-    workspace = sz.copy(needed.device.smallest_bytes, gpu, memory="device", stream=stream)
+    overflow = memoryview(sz.copy(8, gpu, memory=sz.MemoryKind.PINNED)).cast("Q")
+    workspace = sz.copy(needed.device.smallest_bytes, gpu, memory=sz.MemoryKind.DEVICE, stream=stream)
     return {"workspace": workspace, "overflow": overflow}
 
 
-def subdocuments_scratch(engine: sz.SubdocumentsEngine, documents: list, gpu, stream: int) -> dict:
+def subdocuments_scratch(engine: sz.SubdocumentsEngine, documents: list, gpu, stream: sz.Stream) -> dict:
     """The device `workspace=` and pinned `malformed=` and `overflow=` a GPU subdocuments call over `documents`."""
     needed = engine.workspace(len(documents), sum(len(document) for document in documents), stream=stream)
     assert needed.device.smallest_bytes <= needed.device.fastest_bytes
     malformed, overflow = (
-        memoryview(sz.copy(8, gpu, memory="pinned")).cast("Q"),
-        memoryview(sz.copy(8, gpu, memory="pinned")).cast("Q"),
+        memoryview(sz.copy(8, gpu, memory=sz.MemoryKind.PINNED)).cast("Q"),
+        memoryview(sz.copy(8, gpu, memory=sz.MemoryKind.PINNED)).cast("Q"),
     )
-    workspace = sz.copy(needed.device.fastest_bytes, gpu, memory="device", stream=stream)
+    workspace = sz.copy(needed.device.fastest_bytes, gpu, memory=sz.MemoryKind.DEVICE, stream=stream)
     return {"workspace": workspace, "malformed": malformed, "overflow": overflow}
 
 
@@ -526,14 +573,14 @@ def test_subdocuments_workspace_and_malformed_word():
 def test_gpu_engines_mark_and_rewrite_on_a_stream(vendor: str):
     """GPU engines queue `contains` and regex `replace` on a stream of their own, into `sz.copy` buffers,
     and agree with the CPU engines once it is synchronized; a GPU regex call takes its workspace."""
-    gpu, stream = enabled_gpus[vendor], getattr(sz, f"stream_init_{vendor}")(0)
+    gpu, stream = enabled_gpus[vendor], getattr(sz.Stream, vendor)(0)
     texts, documents = ["bob@host", "nobody", "ann@desk"], ['{"name": "bob"}', '{"id": 1}', "[]"]
     for engine_type, needles, haystacks in (
         (sz.RegexEngine, ["(\\w+)@(\\w+)"], texts),
         (sz.SubstringsEngine, ["@"], texts),
         (sz.SubdocumentsEngine, ["$.name"], documents),
     ):
-        expected, marked = bytearray(1), sz.copy(1, gpu, memory="pinned")
+        expected, marked = bytearray(1), sz.copy(1, gpu, memory=sz.MemoryKind.PINNED)
         engine_type(sz.Strings(needles)).contains(sz.Strings(haystacks), expected)
         engine = engine_type(sz.Strings(needles), capabilities=gpu, stream=stream)
         scratch = {sz.RegexEngine: regex_scratch, sz.SubdocumentsEngine: subdocuments_scratch}.get(
@@ -546,7 +593,8 @@ def test_gpu_engines_mark_and_rewrite_on_a_stream(vendor: str):
         assert "malformed" not in scratch or scratch["malformed"][0] == len(haystacks)
 
     regex = sz.RegexEngine(sz.Strings(["(\\w+)@(\\w+)"]), capabilities=gpu, stream=stream)
-    target, offsets = sz.copy(32, gpu, memory="pinned"), memoryview(sz.copy(4 * 8, gpu, memory="pinned")).cast("Q")
+    target = sz.copy(32, gpu, memory=sz.MemoryKind.PINNED)
+    offsets = memoryview(sz.copy(4 * 8, gpu, memory=sz.MemoryKind.PINNED)).cast("Q")
     haystacks = sz.Strings(texts).copy(gpu, stream=stream)
     replacements = sz.Strings(["$2/$1"]).copy(gpu, stream=stream)
     with pytest.raises(TypeError, match="workspace="):
@@ -556,4 +604,3 @@ def test_gpu_engines_mark_and_rewrite_on_a_stream(vendor: str):
     sz.synchronize(gpu, stream)
     assert bytes(target)[: offsets[3]] == b"host/bobnobodydesk/ann"
     assert scratch["overflow"][0] == 0
-    getattr(sz, f"stream_free_{vendor}")(stream)

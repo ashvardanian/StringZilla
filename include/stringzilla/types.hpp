@@ -22,7 +22,6 @@
 #ifndef STRINGZILLA_TYPES_HPP_
 #define STRINGZILLA_TYPES_HPP_
 
-#include <exception>        // `std::terminate`
 #include <initializer_list> // `std::initializer_list` is only ~100 LOC
 #include <iterator>         // `std::random_access_iterator_tag` pulls 20K LOC
 #include <limits>           // `std::numeric_limits`
@@ -32,8 +31,7 @@
 #include <type_traits>      // `std::is_const_v`, `std::is_arithmetic_v`, `std::is_trivially_destructible`
 #include <utility>          // `std::move`, `std::in_range`
 
-#include "stringzilla/types.h"        // `sz_allocator_t`
-#include "stringzilla/capabilities.h" // `sz_cap_serial_k`
+#include "stringzilla/types.h" // `sz_allocator_t`
 
 #if STRINGZILLA_CXX_STANDARD_ < 202302L
 #error "StringZilla's C++ interface requires C++23; the C interface in `stringzilla.h` has no such floor."
@@ -176,11 +174,6 @@ struct [[nodiscard]] expected {
 
 #pragma endregion Status
 
-#pragma region Devices
-
-/** Which runtime a device belongs to, as the <tt>sz_&lt;kind&gt;_*</tt> C functions name it. */
-enum class device_kind_t : int { cpu_k, cuda_k, rocm_k, metal_k };
-
 /** Bytes a strided output touches, @p count entries @p stride bytes apart and @p entry_bytes long,
  *  saturating at @c SIZE_MAX, which no span holds, so an overflow reads as too short. */
 constexpr std::size_t strided_bytes_(std::size_t count, std::size_t stride, std::size_t entry_bytes) noexcept {
@@ -189,8 +182,6 @@ constexpr std::size_t strided_bytes_(std::size_t count, std::size_t stride, std:
     if (stride && count - 1 > (saturated - entry_bytes) / stride) return saturated;
     return (count - 1) * stride + entry_bytes;
 }
-
-#pragma endregion Devices
 
 template <typename value_type_>
 struct dummy_allocator {
@@ -393,7 +384,7 @@ concept a_nothrow_allocator_ = requires(allocator_type_ &allocator, sz_size_t n)
 /** Allocates @p n bytes through the C++ allocator behind @p allocator_state, reading its throw as
  *  null, so the C side reports @c bad_alloc_k rather than unwinding through its frames. */
 template <typename allocator_type_>
-inline void *allocate_through_(sz_size_t n, void *allocator_state, void *) noexcept {
+inline void *allocate_through_(sz_size_t n, void *allocator_state, sz_stream_t) noexcept {
     allocator_type_ &allocator = *static_cast<allocator_type_ *>(allocator_state);
     if constexpr (a_nothrow_allocator_<allocator_type_>) return allocator.allocate_nothrow(n);
     else {
@@ -411,7 +402,7 @@ inline void *allocate_through_(sz_size_t n, void *allocator_state, void *) noexc
 }
 
 template <typename allocator_type_>
-inline void free_through_(void *ptr, sz_size_t n, void *allocator_state, void *) noexcept {
+inline void free_through_(void *ptr, sz_size_t n, void *allocator_state, sz_stream_t) noexcept {
     using value_type_ = typename allocator_type_::value_type;
     return reinterpret_cast<allocator_type_ *>(allocator_state)->deallocate(reinterpret_cast<value_type_ *>(ptr), n);
 }
@@ -804,123 +795,6 @@ class vector {
         return {data_, size_};
     }
 };
-
-#pragma region Memory Kinds
-
-/** Allocates @p count elements through @p policy on @p stream, freeing a block off the element's
- *  alignment; null on failure. */
-template <typename value_type_>
-value_type_ *allocate_aligned_(sz_allocator_t const &policy, sz_stream_t stream, std::size_t count) noexcept {
-    count = count ? count : 1;
-    if (!policy.allocate || !policy.free || count > (std::numeric_limits<std::size_t>::max)() / sizeof(value_type_))
-        return nullptr;
-    value_type_ *result = static_cast<value_type_ *>(
-        policy.allocate(count * sizeof(value_type_), policy.handle, stream));
-    if (!result || reinterpret_cast<sz_size_t>(result) % alignof(value_type_) == 0) return result;
-    policy.free(result, count * sizeof(value_type_), policy.handle, stream);
-    return nullptr;
-}
-
-/** @ref allocate_aligned_ as a standard allocator must, never returning null: a throw of
- *  @c std::bad_alloc on failure, or @c std::terminate in builds without exceptions, as standard
- *  libraries do. The library's own containers call @c allocate_nothrow instead. */
-template <typename value_type_>
-value_type_ *allocate_or_throw_(sz_allocator_t const &policy, sz_stream_t stream, std::size_t count) {
-    value_type_ *result = allocate_aligned_<value_type_>(policy, stream, count);
-    if (!result) {
-#if defined(__cpp_exceptions) || defined(__EXCEPTIONS) || defined(_CPPUNWIND)
-        throw std::bad_alloc();
-#else
-        std::terminate();
-#endif
-    }
-    return result;
-}
-
-/** Who reads and writes the blocks of a @ref stream_allocator_. */
-enum class memory_access_t_ { host_and_device_k, device_only_k };
-
-/**
- *  @brief Standard allocator over the blocks of a C @c policy, on the @c stream it holds.
- *
- *  Where the host can't write them there is no @c allocate, so no std container compiles over them,
- *  and @ref vector grows only through @c resize_uninitialized. Those blocks need the stream of
- *  their device, so equality compares it too.
- *
- *  @tparam init_ The C function filling the policy, like @c sz_allocator_init_pinned_cuda, or null
- *      over a policy the caller fills, which leaves no @c make.
- *  @tparam copy_ The copy of the same vendor, like @c sz_memory_copy_cuda, which tells its streams
- *      from the others.
- *  @tparam access_ Who reads and writes the blocks.
- */
-template <typename value_type_, sz_status_t (*init_)(sz_allocator_t *),
-          sz_status_t (*copy_)(void *, void const *, sz_size_t, sz_stream_t), memory_access_t_ access_>
-struct stream_allocator_ {
-    using value_type = value_type_;
-    using pointer = value_type *;
-    using size_type = std::size_t;
-    using difference_type = std::ptrdiff_t;
-    using propagate_on_container_move_assignment = std::true_type;
-    using propagate_on_container_copy_assignment = std::false_type;
-    using propagate_on_container_swap = std::true_type;
-    using is_always_equal = std::false_type;
-    static constexpr bool host_accessible_k = access_ == memory_access_t_::host_and_device_k;
-
-    sz_allocator_t policy {};
-    sz_stream_t stream = nullptr;
-
-    template <typename other_value_type_>
-    struct rebind {
-        using other = stream_allocator_<other_value_type_, init_, copy_, access_>;
-    };
-
-    constexpr stream_allocator_() noexcept = default;
-    constexpr stream_allocator_(sz_allocator_t const &policy, sz_stream_t stream = nullptr) noexcept
-        : policy(policy), stream(stream) {}
-    template <typename other_value_type_>
-    constexpr stream_allocator_(stream_allocator_<other_value_type_, init_, copy_, access_> const &other) noexcept
-        : policy(other.policy), stream(other.stream) {}
-
-    /** Allocates on the device of @p stream, or on the vendor's current one when it is null, which
-     *  only host-accessible memory takes; @c missing_gpu_k for a null one otherwise, a stream of
-     *  another vendor, or a vendor this library lacks. */
-    static expected<stream_allocator_> make(sz_stream_t stream) noexcept
-        requires(!std::is_same_v<stream_allocator_, stream_allocator_<value_type_, nullptr, nullptr, access_>>)
-    {
-        sz_allocator_t policy {};
-        sz_status_t status = host_accessible_k && !stream ? sz_success_k : copy_(nullptr, nullptr, 0, stream);
-        if (status == sz_success_k) status = init_(&policy);
-        return {stream_allocator_(policy, stream), static_cast<status_t>(status)};
-    }
-
-    value_type *allocate(size_type count) const
-        requires host_accessible_k
-    {
-        return allocate_or_throw_<value_type>(policy, stream, count);
-    }
-
-    /** @ref allocate for the status-returning containers: null on failure, in every build. */
-    value_type *allocate_nothrow(size_type count) const noexcept {
-        return allocate_aligned_<value_type>(policy, stream, count);
-    }
-    void deallocate(pointer start, size_type count) const noexcept {
-        if (!start) return;
-        policy.free(start, (count ? count : 1) * sizeof(value_type), policy.handle, nullptr);
-    }
-
-    template <typename other_type_>
-    bool operator==(stream_allocator_<other_type_, init_, copy_, access_> const &other) const noexcept {
-        return policy.allocate == other.policy.allocate && policy.free == other.policy.free &&
-               policy.handle == other.policy.handle && (host_accessible_k || stream == other.stream);
-    }
-};
-
-/** Standard allocator over any C policy whose blocks the host writes, like the arena of
- *  @c sz_allocator_init_arena. */
-template <typename value_type_>
-using policy_allocator = stream_allocator_<value_type_, nullptr, nullptr, memory_access_t_::host_and_device_k>;
-
-#pragma endregion Memory Kinds
 
 } // namespace stringzilla
 } // namespace ashvardanian

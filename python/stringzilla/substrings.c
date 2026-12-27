@@ -82,7 +82,9 @@ static int parse_optional_size_(PyObject *size_obj, char const *name, sz_size_t 
 }
 
 static void SubstringsEngine_dealloc(SubstringsEngine *self) {
+    Py_BEGIN_ALLOW_THREADS;
     sz_substrings_engine_free(&self->engine, STRINGZILLA_NULL);
+    Py_END_ALLOW_THREADS;
     sz_py_free_(self);
 }
 
@@ -347,7 +349,7 @@ static char const doc_SubstringsEngine_contains[] =                             
     "Args:\n"                                                                                           //
     "  haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.\n"                           //
     "  out (buffer): Writable 1-D buffer of (len(haystacks) + 7) // 8 bytes.\n"                         //
-    "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"               //
+    "  stream (Stream | int, optional): A stream of the engine's device, or None.\n"                    //
     "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"       //
     "    least `workspace(len(haystacks)).device.smallest_bytes`. With it the call allocates nothing\n" //
     "    and, on a GPU, enqueues and returns; without it the call allocates `device.fastest_bytes`\n"   //
@@ -430,7 +432,7 @@ static char const doc_SubstringsEngine_counts[] =                               
     "Args:\n"                                                                                           //
     "  haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.\n"                           //
     "  out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per haystack.\n"       //
-    "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"               //
+    "  stream (Stream | int, optional): A stream of the engine's device, or None.\n"                    //
     "    A device engine enqueues there, so `out` must be device-reachable; a host engine\n"            //
     "    raises BufferError.\n"                                                                         //
     "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"       //
@@ -530,7 +532,7 @@ static char const doc_SubstringsEngine_find[] =                                 
     "    None makes the call a pure size query.\n"                                                      //
     "  offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding\n"  //
     "    len(haystacks) + 1 boundaries into `matches`, the last being the total after the cover.\n"     //
-    "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"               //
+    "  stream (Stream | int, optional): A stream of the engine's device, or None.\n"                    //
     "    A device engine enqueues there, so both buffers must be device-reachable; a host engine\n"     //
     "    raises BufferError.\n"                                                                         //
     "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"       //
@@ -671,7 +673,7 @@ static char const doc_SubstringsEngine_replace[] =                              
     "  target (buffer or None): Writable, contiguous byte buffer; None makes the call a size query.\n"   //
     "  offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding\n"   //
     "    len(haystacks) + 1 rewritten boundaries, the last being the total.\n"                           //
-    "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"                //
+    "  stream (Stream | int, optional): A stream of the engine's device, or None.\n"                     //
     "    A device engine enqueues there, so both buffers must be device-reachable; a host engine\n"      //
     "    raises BufferError.\n"                                                                          //
     "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"        //
@@ -816,7 +818,7 @@ static char const doc_SubstringsEngine_bm25_scores[] =                          
     "  length_normalization (float, optional): The literature's b, in [0, 1].\n"                        //
     "  average_document_length (float, optional): Corpus-wide mean of the lengths above; required\n"    //
     "    whenever length_normalization is positive.\n"                                                  //
-    "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"               //
+    "  stream (Stream | int, optional): A stream of the engine's device, or None.\n"                    //
     "    A device engine enqueues there, so `out` must be device-reachable; a host engine\n"            //
     "    raises BufferError.\n"                                                                         //
     "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"       //
@@ -975,7 +977,7 @@ static char const doc_SubstringsEngine[] =                                      
     "  haystacks_budget (int, optional): Haystacks one round may carry, read by a device tier only.\n"  //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n"    //
     "    defaulting to capabilities_enabled_cpu().\n"                                                   //
-    "  stream (int, optional): A stream of that vendor as an integer, naming the device, or None\n"     //
+    "  stream (Stream | int, optional): A stream of that vendor, naming the device, or None\n"          //
     "    on the CPU.\n"                                                                                 //
     "Example:\n"                                                                                        //
     "  >>> engine = sz.SubstringsEngine(sz.Strings(['he', 'she']), case_sensitivity='cased')\n"         //

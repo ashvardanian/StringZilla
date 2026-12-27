@@ -1800,7 +1800,7 @@ def test_strings_translate_matches_bytes_translate():
         assert [bytes(text) for text in strings.translate(table)] == expected
     assert [str(text) for text in Strings(texts).translate({"a": "A"})] == [text.replace("a", "A") for text in texts]
     for vendor, gpu in enabled_gpus.items():
-        stream = getattr(sz, f"stream_init_{vendor}")(0)
+        stream = getattr(sz.Stream, vendor)(0)
         # The second copy gathers on the device, from the tape the first placed in its memory.
         tape = Strings(texts).copy(gpu, stream=stream).copy(gpu, stream=stream)
         translated = tape.translate(table, capabilities=gpu, stream=stream)
@@ -1808,7 +1808,6 @@ def test_strings_translate_matches_bytes_translate():
         assert [bytes(text) for text in translated] == expected
         with pytest.raises(BufferError):
             Strings(texts).translate(table, capabilities=gpu, stream=stream)
-        getattr(sz, f"stream_free_{vendor}")(stream)
 
 
 COLUMN_TEXTS = ["hello", "", "help yourself", "élan", "yellow", "el", "ab", "cd", "x" * 300 + "el"] + [
@@ -2197,11 +2196,10 @@ def test_escape_and_unescape_agree_across_backends(backend_results, kind: str):
 
     results = backend_results(escape_and_back)
     for vendor, gpu in enabled_gpus.items():
-        stream = getattr(sz, f"stream_init_{vendor}")(0)
+        stream = getattr(sz.Stream, vendor)(0)
         results[gpu] = escape_and_back(gpu, stream)
         with pytest.raises(BufferError):
             strings.escape(kind, capabilities=gpu, stream=stream)
-        getattr(sz, f"stream_free_{vendor}")(stream)
     assert_backends_agree(results)
     assert next(iter(results.values()))[1] == texts
 

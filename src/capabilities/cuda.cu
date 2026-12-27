@@ -103,7 +103,7 @@ STRINGZILLA_API void sz_stream_free_cuda(sz_stream_t stream) { sz_stream_free_cu
 STRINGZILLA_API sz_status_t sz_allocator_init_unified_cuda(sz_allocator_t *allocator) {
     allocator->allocate = sz_allocate_unified_cuda_;
     allocator->reallocate = sz_reallocate_unified_cuda_;
-    allocator->free = sz_free_device_cuda_;
+    allocator->free = sz_free_unified_cuda_;
     allocator->handle = STRINGZILLA_NULL;
     return sz_success_k;
 }

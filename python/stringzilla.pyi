@@ -7,7 +7,7 @@ Date: October 27, 2026
 
 import enum
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from typing import Any, Literal, final, overload
+from typing import Any, final, overload
 
 __version__: str
 
@@ -37,6 +37,16 @@ class Capability(enum.IntFlag):
     POWERVSX = ...
 
 # endregion Capability Flags
+
+class MemoryKind(enum.IntEnum):
+    """The memory `copy` and `Strings.copy` allocate, each kind the host heap for CPU capabilities."""
+
+    PINNED = ...
+    """Host memory the device reads and copies without staging, for results the host reads."""
+    DEVICE = ...
+    """Memory only the device addresses, for inputs uploaded once and scratch."""
+    UNIFIED = ...
+    """Memory both address, whose pages migrate to whichever side touches them."""
 
 class MissingKernelError(LookupError):
     """Raised when no kernel serves the call under the capabilities it may use.
@@ -1626,7 +1636,7 @@ def stream_adopt_rocm(handle: int, /) -> int:
         RuntimeError: The handle belongs to no device of that vendor, or this build lacks it.
 
     Signature:
-        >>> def stream_adopt_cuda(handle, /) -> int: ...
+        >>> def stream_adopt_rocm(handle, /) -> int: ...
     """
 
 def stream_adopt_metal(handle: int, /) -> int:
@@ -1638,7 +1648,7 @@ def stream_adopt_metal(handle: int, /) -> int:
         RuntimeError: The handle belongs to no device of that vendor, or this build lacks it.
 
     Signature:
-        >>> def stream_adopt_cuda(handle, /) -> int: ...
+        >>> def stream_adopt_metal(handle, /) -> int: ...
     """
 
 def stream_free_cuda(stream: int, /) -> None:
@@ -1668,7 +1678,7 @@ def stream_free_metal(stream: int, /) -> None:
         >>> def stream_free_cuda(stream, /) -> None: ...
     """
 
-def synchronize(capabilities: Capability, stream: int | None = None) -> None:
+def synchronize(capabilities: Capability, stream: Stream | int | None = None) -> None:
     """Wait for everything enqueued on one stream, releasing the GIL meanwhile.
 
     A GPU engine's verbs enqueue and return, so their outputs are read, and their inputs freed, only
@@ -1676,7 +1686,7 @@ def synchronize(capabilities: Capability, stream: int | None = None) -> None:
 
     Args:
         capabilities (Capability): A producer's mask, which names the vendor.
-        stream (int, optional): A stream of that vendor as an integer, or None on the CPU.
+        stream (Stream | int, optional): A stream of that vendor, or None on the CPU.
 
     Raises:
         BufferError: The stream belongs to another device.
@@ -1685,6 +1695,37 @@ def synchronize(capabilities: Capability, stream: int | None = None) -> None:
     Signature:
         >>> def synchronize(capabilities, stream=None) -> None: ...
     """
+
+@final
+class Stream:
+    """A stream on one device, freed with this object once its work is done, for every `stream=`.
+
+    One that adopts a vendor stream leaves it to the caller and frees only its own record.
+    """
+
+    @classmethod
+    def cuda(cls, ordinal: int, /) -> Stream:
+        """A new stream on the CUDA device `ordinal`."""
+
+    @classmethod
+    def rocm(cls, ordinal: int, /) -> Stream:
+        """A new stream on the ROCm device `ordinal`."""
+
+    @classmethod
+    def metal(cls, ordinal: int, /) -> Stream:
+        """A new stream on the Metal device `ordinal`."""
+
+    @classmethod
+    def adopt_cuda(cls, handle: int, /) -> Stream:
+        """A stream over the `cudaStream_t` pointer `handle`, which stays the caller's."""
+
+    @classmethod
+    def adopt_rocm(cls, handle: int, /) -> Stream:
+        """A stream over the `hipStream_t` pointer `handle`, which stays the caller's."""
+
+    @classmethod
+    def adopt_metal(cls, handle: int, /) -> Stream:
+        """A stream over the `id<MTLCommandQueue>` pointer `handle`, which stays the caller's."""
 
 @final
 class Buffer:
@@ -1706,27 +1747,27 @@ def copy(
     buffer: _Buffer | Buffer | int,
     capabilities: Capability,
     *,
-    memory: Literal["pinned", "device", "unified"] = "pinned",
+    memory: MemoryKind | None = MemoryKind.PINNED,
     out: Buffer | None = None,
-    stream: int | None = None,
+    stream: Stream | int | None = None,
 ) -> Buffer:
     """Copy any buffer into a new block of one memory of `capabilities`, in C order, or into `out`.
 
     Only a verb given no `workspace=` allocates, device scratch for that call alone, so this is where
     memory a GPU engine reads or writes comes from. Every kind is the host heap for CPU
-    capabilities; on a GPU, `unified` is migrating pages on CUDA and ROCm
-    and a shared buffer on Metal, `device` is memory only the device reaches, for workspaces, and
-    `pinned` is page-locked host memory, for results the host reads.
+    capabilities; on a GPU, `UNIFIED` is migrating pages on CUDA and ROCm
+    and a shared buffer on Metal, `DEVICE` is memory only the device reaches, for workspaces, and
+    `PINNED` is page-locked host memory, for results the host reads.
 
     Args:
         buffer (Buffer | int): Any object exporting the buffer protocol, like bytes or a NumPy
             array, a device `Buffer`, or a byte count for a new block, zeroed unless only the
             device reaches it.
         capabilities (Capability): A producer's mask, which names the vendor.
-        memory (str, optional): 'pinned', the default, 'device' or 'unified'.
+        memory (MemoryKind, optional): `PINNED`, the default, `DEVICE` or `UNIFIED`.
         out (Buffer, optional): An existing block of at least the source's bytes to copy into,
-            copied on `stream` and returned instead of a new one; `memory` is then ignored.
-        stream (int, optional): A stream of that vendor as an integer, naming the device the block
+            copied on `stream` and returned instead of a new one; `memory` then has no effect.
+        stream (Stream | int, optional): A stream of that vendor, naming the device the block
             is made on and the copy queues on, or None on the CPU.
 
     Returns:
@@ -1734,14 +1775,13 @@ def copy(
         complete: a copy on a GPU stream joins that stream before returning.
 
     Raises:
-        TypeError: A `buffer` exporting no buffer protocol, an `out` that is no `Buffer`, or a byte
-            count with an `out`.
-        ValueError: An unknown `memory`, an `out` shorter than the source, a strided source a
-            device block cannot take, or a CUDA or ROCm device block as the source or `out` of a
-            copy on CPU capabilities.
+        TypeError: A `buffer` exporting no buffer protocol, a `memory` that is no `MemoryKind`, an
+            `out` that is no `Buffer`, or a byte count with an `out`.
+        ValueError: An `out` shorter than the source, a strided source a device block cannot take,
+            or a CUDA or ROCm device block as the source or `out` of a copy on CPU capabilities.
         BufferError: A block the stream's device cannot reach, or a stream on CPU capabilities.
         RuntimeError: This build lacks the vendor, its device does not answer, or a GPU copy or
-            'device' block has no stream.
+            `DEVICE` block has no stream.
         MemoryError: The block could not be allocated.
 
     Example:
@@ -1749,7 +1789,7 @@ def copy(
         b'kitten'
 
     Signature:
-        >>> def copy(buffer, capabilities, *, memory='pinned', out=None, stream=None) -> sz.Buffer: ...
+        >>> def copy(buffer, capabilities, *, memory=sz.MemoryKind.PINNED, out=None, stream=None) -> sz.Buffer: ...
     """
 
 # endregion Runtime Dispatch
@@ -2012,7 +2052,7 @@ def utf8_uncased_fold(
     *,
     capabilities: Capability | None = None,
     out: _Buffer | None = None,
-    stream: int | None = None,
+    stream: Stream | int | None = None,
 ) -> bytes | int:
     r"""Apply Unicode case folding to a UTF-8 string.
 
@@ -2027,7 +2067,7 @@ def utf8_uncased_fold(
             memoryview of `sz.copy`.
         out (buffer, optional): Writable bytes, 3 times as long as `text`, from `sz.copy` on a
             GPU; the call writes into it and returns the written length.
-        stream (int, optional): A stream of that vendor as an integer, naming the device, or None.
+        stream (Stream | int, optional): A stream of that vendor, naming the device, or None.
 
     Returns:
         bytes | int: The case-folded UTF-8 string, or its length when written into `out`.
@@ -2047,7 +2087,7 @@ def utf8_norm(
     *,
     capabilities: Capability | None = None,
     out: _Buffer | None = None,
-    stream: int | None = None,
+    stream: Stream | int | None = None,
 ) -> bytes | int:
     r"""Normalize a UTF-8 string to a Unicode normalization form.
 
@@ -2064,7 +2104,7 @@ def utf8_norm(
             memoryview of `sz.copy`.
         out (buffer, optional): Writable bytes, 18 times as long as `text`, from `sz.copy` on a
             GPU; the call writes into it and returns the written length.
-        stream (int, optional): A stream of that vendor as an integer, naming the device, or None.
+        stream (Stream | int, optional): A stream of that vendor, naming the device, or None.
 
     Returns:
         bytes | int: The normalized UTF-8 string, or its length when written into `out`.
@@ -2398,7 +2438,7 @@ class Sha256s:
       lanes (int): How many independent messages to advance together.
       capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
         defaulting to capabilities_enabled_cpu(); a GPU's lanes live in its pinned memory.
-      stream (int, optional): A stream of that vendor as an integer, naming the device, or None
+      stream (Stream | int, optional): A stream of that vendor, naming the device, or None
         on the CPU. `update` and `digest` take their own capabilities and stream.
     Example:
       >>> lanes = sz.Sha256s(2)
@@ -2410,7 +2450,9 @@ class Sha256s:
     """
 
     digest_length: int
-    def __init__(self, lanes: int, /, *, capabilities: Capability | None = None, stream: int | None = None) -> None: ...
+    def __init__(
+        self, lanes: int, /, *, capabilities: Capability | None = None, stream: Stream | int | None = None
+    ) -> None: ...
     def __len__(self) -> int: ...
     def __getitem__(self, index: int, /) -> Sha256: ...
     def __setitem__(self, index: int, lane: Sha256, /) -> None: ...
@@ -2420,7 +2462,7 @@ class Sha256s:
         /,
         *,
         capabilities: Capability | None = None,
-        stream: int | None = None,
+        stream: Stream | int | None = None,
     ) -> Sha256s:
         """update(chunks, *, capabilities=None, stream=None) -> Sha256s
 
@@ -2431,12 +2473,12 @@ class Sha256s:
                is read in place, whatever its layout, so a tape never leaves its buffer.
           capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled
                ones; a GPU mask reads chunks from `Strings.copy`.
-          stream (int, optional): A stream of that vendor as an integer, joined before returning.
+          stream (Stream | int, optional): A stream of that vendor, joined before returning.
         Returns:
           Sha256s: The same object, to allow chaining.
         """
     def digest(
-        self, out: _Buffer | None = None, *, capabilities: Capability | None = None, stream: int | None = None
+        self, out: _Buffer | None = None, *, capabilities: Capability | None = None, stream: Stream | int | None = None
     ) -> list[bytes] | _Buffer:
         """digest(out=None, *, capabilities=None, stream=None) -> list[bytes] | buffer
 
@@ -2447,7 +2489,7 @@ class Sha256s:
                `len(lanes) * 32` of them - a `(len(lanes), 32)` numpy.uint8 matrix receives one
                digest per row with zero allocation. Defaults to None.
           capabilities (Capability, optional): Capabilities to run, as for `update`.
-          stream (int, optional): A stream of that vendor as an integer, joined before returning.
+          stream (Stream | int, optional): A stream of that vendor, joined before returning.
         Returns:
           list[bytes]: One digest per lane in lane order, or `out` itself when a buffer is given.
         Example:
@@ -2457,7 +2499,7 @@ class Sha256s:
           >>> bytes(digests[:sz.Sha256.digest_length]) == sz.Sha256().update(b'abc').digest()
           True
         """
-    def hexdigest(self, *, capabilities: Capability | None = None, stream: int | None = None) -> list[str]:
+    def hexdigest(self, *, capabilities: Capability | None = None, stream: Stream | int | None = None) -> list[str]:
         """hexdigest(*, capabilities=None, stream=None) -> list[str]
 
         Return each lane's digest as a 64-character lowercase hex string, in lane order.
@@ -2538,7 +2580,7 @@ class LevenshteinEngine:
       symbol (str, optional): 'bytes' counts byte edits, 'runes' counts UTF-8 rune edits.
       capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
         defaulting to capabilities_enabled_cpu().
-      stream (int, optional): A stream of that vendor as an integer, naming the device, or None
+      stream (Stream | int, optional): A stream of that vendor, naming the device, or None
         on the CPU.
     Example:
       >>> engine = sz.LevenshteinEngine(sz.Strings(['hello']), symbol='bytes')
@@ -2555,7 +2597,7 @@ class LevenshteinEngine:
         symbol: str = "bytes",
         *,
         capabilities: Capability | None = None,
-        stream: int | None = None,
+        stream: Stream | int | None = None,
     ) -> None: ...
     def distances_workspace(
         self,
@@ -2563,7 +2605,7 @@ class LevenshteinEngine:
         candidates_bytes: int = 0,
         /,
         *,
-        stream: int | None = None,
+        stream: Stream | int | None = None,
     ) -> Workspace:
         """distances_workspace(candidates_count, candidates_bytes=0, *, stream=None) -> Workspace
 
@@ -2584,7 +2626,7 @@ class LevenshteinEngine:
         symbol_counts: _Buffer | None = None,
         order: _Buffer | None = None,
         bound: int | None = None,
-        stream: int | None = None,
+        stream: Stream | int | None = None,
         workspace: _Buffer | None = None,
     ) -> None:
         """distances(candidates, out, *, symbol_counts=None, order=None, bound=None, stream=None,
@@ -2603,7 +2645,7 @@ class LevenshteinEngine:
             shorter. A GPU engine reads neither hint.
           bound (int, optional): The largest distance reported exactly. A candidate past it reports
             exactly bound + 1, and None keeps every distance exact.
-          stream (int, optional): A stream of the engine's device as an integer, or None on the
+          stream (Stream | int, optional): A stream of the engine's device, or None on the
             CPU. A device engine enqueues there, so `out` must be device-reachable; a host
             engine raises BufferError.
           workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at
@@ -2639,7 +2681,7 @@ class NgramsEngine:
         ignored on the CPU.
       capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
         defaulting to capabilities_enabled_cpu().
-      stream (int, optional): A stream of that vendor as an integer, naming the device, or None
+      stream (Stream | int, optional): A stream of that vendor, naming the device, or None
         on the CPU.
     Example:
       >>> engine = sz.NgramsEngine(sz.Strings(['abcdef']), [3, 4])
@@ -2657,10 +2699,10 @@ class NgramsEngine:
         *,
         candidates_budget: int = 0,
         capabilities: Capability | None = None,
-        stream: int | None = None,
+        stream: Stream | int | None = None,
     ) -> None: ...
     def overlaps_workspace(
-        self, candidates_count: int, candidates_bytes: int = 0, /, *, stream: int | None = None
+        self, candidates_count: int, candidates_bytes: int = 0, /, *, stream: Stream | int | None = None
     ) -> Workspace:
         """overlaps_workspace(candidates_count, candidates_bytes=0, *, stream=None) -> Workspace
 
@@ -2679,7 +2721,7 @@ class NgramsEngine:
         out: _Buffer,
         *,
         radius: float | None = None,
-        stream: int | None = None,
+        stream: Stream | int | None = None,
         workspace: _Buffer | None = None,
     ) -> None:
         """overlaps(candidates, out, *, radius=None, stream=None, workspace=None) -> None
@@ -2697,7 +2739,7 @@ class NgramsEngine:
           radius (float, optional): The furthest distance a pair may lie at and still score exactly,
             a distance being the misses over the query's distinct N-grams, summed over every width.
             A pair past it scores 0.0 at every width, and None or 1.0 keep every score exact.
-          stream (int, optional): A stream of the engine's device as an integer, or None on the
+          stream (Stream | int, optional): A stream of the engine's device, or None on the
             CPU. A device engine only enqueues there; a host engine raises BufferError.
           workspace (buffer, optional): At least `overlaps_workspace(...).device.smallest_bytes` for these
             candidates, which the call writes; without it a CPU call takes one of its own.
@@ -2709,7 +2751,7 @@ class NgramsEngine:
           1.0
         """
     def sketches_workspace(
-        self, texts_count: int, texts_bytes: int, slots: int, /, *, stream: int | None = None
+        self, texts_count: int, texts_bytes: int, slots: int, /, *, stream: Stream | int | None = None
     ) -> Workspace:
         """sketches_workspace(texts_count, texts_bytes, slots, *, stream=None) -> Workspace
 
@@ -2722,7 +2764,7 @@ class NgramsEngine:
           True
         """
     def sketches(
-        self, texts: Strings, /, out: _Buffer, *, stream: int | None = None, workspace: _Buffer | None = None
+        self, texts: Strings, /, out: _Buffer, *, stream: Stream | int | None = None, workspace: _Buffer | None = None
     ) -> None:
         """sketches(texts, out, *, stream=None, workspace=None) -> None
 
@@ -2737,7 +2779,7 @@ class NgramsEngine:
           texts (Strings): Texts to sketch.
           out (buffer): Writable 2-D buffer of unsigned bytes, at least len(texts) rows, contiguous
             along its column axis; its column count is the number of slots, at least 1.
-          stream (int, optional): A stream of the engine's device as an integer, or None on the
+          stream (Stream | int, optional): A stream of the engine's device, or None on the
             CPU. A device engine only enqueues there; a host engine raises BufferError.
           workspace (buffer, optional): At least `sketches_workspace(...).device.smallest_bytes` for these
             texts and slots, which the call writes; without it a CPU call takes one of its own.
@@ -2948,7 +2990,7 @@ class RegexEngine:
         for a default.
       capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
         defaulting to capabilities_enabled_cpu().
-      stream (int, optional): A stream of that vendor as an integer, naming the device, or None
+      stream (Stream | int, optional): A stream of that vendor, naming the device, or None
         on the CPU.
     Example:
       >>> engine = sz.RegexEngine(sz.Strings(['[0-9]+', '[a-z]+']))
@@ -2966,9 +3008,11 @@ class RegexEngine:
         *,
         matches_budget: int = 0,
         capabilities: Capability | None = None,
-        stream: int | None = None,
+        stream: Stream | int | None = None,
     ) -> None: ...
-    def workspace(self, haystacks_count: int, haystacks_bytes: int = 0, /, *, stream: int | None = None) -> Workspace:
+    def workspace(
+        self, haystacks_count: int, haystacks_bytes: int = 0, /, *, stream: Stream | int | None = None
+    ) -> Workspace:
         """workspace(haystacks_count, haystacks_bytes=0, *, stream=None) -> Workspace
 
         The `workspace=` that every verb takes for up to that many haystacks of that many bytes
@@ -2985,7 +3029,7 @@ class RegexEngine:
         /,
         out: _Buffer,
         *,
-        stream: int | None = None,
+        stream: Stream | int | None = None,
         workspace: _Buffer | None = None,
         overflow: _Buffer | None = None,
     ) -> None:
@@ -2997,7 +3041,7 @@ class RegexEngine:
         Args:
           haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.
           out (buffer): Writable 1-D buffer of (len(haystacks) + 7) // 8 bytes.
-          stream (int, optional): A stream of the engine's device as an integer, or None.
+          stream (Stream | int, optional): A stream of the engine's device, or None.
           workspace (buffer, optional): At least `workspace().device.smallest_bytes` for these haystacks, which the
             engine's device reaches; required on a GPU, allocated per call on a CPU.
           overflow (buffer, optional): One pointer-width word the call writes in stream order,
@@ -3016,7 +3060,7 @@ class RegexEngine:
         /,
         out: _Buffer,
         *,
-        stream: int | None = None,
+        stream: Stream | int | None = None,
         workspace: _Buffer | None = None,
         overflow: _Buffer | None = None,
     ) -> None:
@@ -3028,7 +3072,7 @@ class RegexEngine:
         Args:
           haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.
           out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per haystack.
-          stream (int, optional): A stream of the engine's device as an integer, or None.
+          stream (Stream | int, optional): A stream of the engine's device, or None.
           workspace (buffer, optional): At least `workspace().device.smallest_bytes` for these haystacks, which the
             engine's device reaches; required on a GPU, allocated per call on a CPU.
           overflow (buffer, optional): One pointer-width word the call writes in stream order,
@@ -3048,7 +3092,7 @@ class RegexEngine:
         matches: _Buffer | None,
         offsets: _Buffer,
         *,
-        stream: int | None = None,
+        stream: Stream | int | None = None,
         workspace: _Buffer | None = None,
         overflow: _Buffer | None = None,
     ) -> None:
@@ -3066,7 +3110,7 @@ class RegexEngine:
             None makes the call a pure size query.
           offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding
             len(haystacks) + 1 boundaries into `matches`, the last being the total.
-          stream (int, optional): A stream of the engine's device as an integer, or None.
+          stream (Stream | int, optional): A stream of the engine's device, or None.
           workspace (buffer, optional): At least `workspace().device.smallest_bytes` for these haystacks, which the
             engine's device reaches; required on a GPU, allocated per call on a CPU.
           overflow (buffer, optional): One pointer-width word the call writes in stream order,
@@ -3088,7 +3132,7 @@ class RegexEngine:
         target: _Buffer | None,
         offsets: _Buffer,
         *,
-        stream: int | None = None,
+        stream: Stream | int | None = None,
         workspace: _Buffer | None = None,
         overflow: _Buffer | None = None,
     ) -> None:
@@ -3106,7 +3150,7 @@ class RegexEngine:
           target (buffer or None): Writable, contiguous byte buffer; None makes the call a size query.
           offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding
             len(haystacks) + 1 rewritten boundaries, the last being the total.
-          stream (int, optional): A stream of the engine's device as an integer, or None.
+          stream (Stream | int, optional): A stream of the engine's device, or None.
           workspace (buffer, optional): At least `workspace().device.smallest_bytes` for these haystacks, which the
             engine's device reaches; required on a GPU, allocated per call on a CPU.
           overflow (buffer, optional): One pointer-width word the call writes in stream order,
@@ -3128,7 +3172,7 @@ class RegexEngine:
         groups: _Buffer | None,
         offsets: _Buffer,
         *,
-        stream: int | None = None,
+        stream: Stream | int | None = None,
         workspace: _Buffer | None = None,
         overflow: _Buffer | None = None,
     ) -> None:
@@ -3150,7 +3194,7 @@ class RegexEngine:
             None makes the call a pure size query.
           offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding
             len(haystacks) + 1 boundaries into `groups`, the last being the total.
-          stream (int, optional): A stream of the engine's device as an integer, or None.
+          stream (Stream | int, optional): A stream of the engine's device, or None.
           workspace (buffer, optional): At least `workspace().device.smallest_bytes` for these haystacks, which the
             engine's device reaches; required on a GPU, allocated per call on a CPU.
           overflow (buffer, optional): One pointer-width word the call writes in stream order,
@@ -3182,7 +3226,7 @@ class SubdocumentsEngine:
       format (str, optional): 'json' or 'xml', the grammar of every document.
       capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
         defaulting to capabilities_enabled_cpu().
-      stream (int, optional): A stream of that vendor as an integer, naming the device, or None
+      stream (Stream | int, optional): A stream of that vendor, naming the device, or None
         on the CPU.
     Raises:
       ValueError: Naming the first path that breaks its grammar or leaves the supported subset.
@@ -3201,10 +3245,10 @@ class SubdocumentsEngine:
         format: str = "json",
         *,
         capabilities: Capability | None = None,
-        stream: int | None = None,
+        stream: Stream | int | None = None,
     ) -> None: ...
     def workspace(
-        self, documents_count: int, documents_bytes: int = 0, /, *, stream: int | None = None
+        self, documents_count: int, documents_bytes: int = 0, /, *, stream: Stream | int | None = None
     ) -> Workspace:
         """workspace(documents_count, documents_bytes=0, *, stream=None) -> Workspace
 
@@ -3225,7 +3269,7 @@ class SubdocumentsEngine:
         /,
         out: _Buffer,
         *,
-        stream: int | None = None,
+        stream: Stream | int | None = None,
         workspace: _Buffer | None = None,
         malformed: _Buffer | None = None,
         overflow: _Buffer | None = None,
@@ -3238,7 +3282,7 @@ class SubdocumentsEngine:
         Args:
           documents (Strings): Documents to walk, from `Strings.copy` on a GPU.
           out (buffer): Writable 1-D buffer of (len(documents) + 7) // 8 bytes.
-          stream (int, optional): A stream of the engine's device as an integer, or None.
+          stream (Stream | int, optional): A stream of the engine's device, or None.
           workspace (buffer, optional): At least `workspace(...).device.smallest_bytes` for these documents,
             which the call writes; without it a CPU call takes one of its own, and a device call
             refuses.
@@ -3261,7 +3305,7 @@ class SubdocumentsEngine:
         /,
         out: _Buffer,
         *,
-        stream: int | None = None,
+        stream: Stream | int | None = None,
         workspace: _Buffer | None = None,
         malformed: _Buffer | None = None,
         overflow: _Buffer | None = None,
@@ -3273,7 +3317,7 @@ class SubdocumentsEngine:
         Args:
           documents (Strings): Documents to walk, from `Strings.copy` on a GPU.
           out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per document.
-          stream (int, optional): A stream of the engine's device as an integer, or None.
+          stream (Stream | int, optional): A stream of the engine's device, or None.
             A device engine enqueues there and returns, so `out` must be device-reachable
             and read only after the caller joins the stream; a host engine raises BufferError.
           workspace (buffer, optional): At least `workspace(...).device.smallest_bytes` for these documents,
@@ -3299,7 +3343,7 @@ class SubdocumentsEngine:
         matches: _Buffer | None,
         offsets: _Buffer,
         *,
-        stream: int | None = None,
+        stream: Stream | int | None = None,
         workspace: _Buffer | None = None,
         malformed: _Buffer | None = None,
         overflow: _Buffer | None = None,
@@ -3319,7 +3363,7 @@ class SubdocumentsEngine:
             None makes the call a pure size query.
           offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding
             len(documents) + 1 boundaries into `matches`, the last being the total.
-          stream (int, optional): A stream of the engine's device as an integer, or None.
+          stream (Stream | int, optional): A stream of the engine's device, or None.
             A device engine enqueues there and returns, so both buffers must be device-reachable
             and read only after the caller joins the stream; a host engine raises BufferError.
           workspace (buffer, optional): At least `workspace(...).device.smallest_bytes` for these documents,
@@ -3360,7 +3404,7 @@ class SubstringsEngine:
       haystacks_budget (int, optional): Haystacks one round may carry, read by a device tier only.
       capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
         defaulting to capabilities_enabled_cpu().
-      stream (int, optional): A stream of that vendor as an integer, naming the device, or None
+      stream (Stream | int, optional): A stream of that vendor, naming the device, or None
         on the CPU.
     Example:
       >>> engine = sz.SubstringsEngine(sz.Strings(['he', 'she']), case_sensitivity='cased')
@@ -3381,7 +3425,7 @@ class SubstringsEngine:
         *,
         haystacks_budget: int = 0,
         capabilities: Capability | None = None,
-        stream: int | None = None,
+        stream: Stream | int | None = None,
     ) -> None: ...
     def workspace(
         self,
@@ -3389,7 +3433,7 @@ class SubstringsEngine:
         haystacks_bytes: int = 0,
         /,
         *,
-        stream: int | None = None,
+        stream: Stream | int | None = None,
     ) -> Workspace:
         """workspace(haystacks_count, haystacks_bytes=0, *, stream=None) -> Workspace
 
@@ -3407,7 +3451,7 @@ class SubstringsEngine:
         /,
         out: _Buffer,
         *,
-        stream: int | None = None,
+        stream: Stream | int | None = None,
         workspace: _Buffer | None = None,
     ) -> None:
         """contains(haystacks, out, *, stream=None, workspace=None) -> None
@@ -3417,7 +3461,7 @@ class SubstringsEngine:
         Args:
           haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.
           out (buffer): Writable 1-D buffer of (len(haystacks) + 7) // 8 bytes.
-          stream (int, optional): A stream of the engine's device as an integer, or None.
+          stream (Stream | int, optional): A stream of the engine's device, or None.
           workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at
             least `workspace(len(haystacks)).device.smallest_bytes`. With it the call allocates nothing
             and, on a GPU, enqueues and returns; without it the call allocates `device.fastest_bytes`
@@ -3435,7 +3479,7 @@ class SubstringsEngine:
         /,
         out: _Buffer,
         *,
-        stream: int | None = None,
+        stream: Stream | int | None = None,
         workspace: _Buffer | None = None,
         overflow: _Buffer | None = None,
     ) -> None:
@@ -3446,7 +3490,7 @@ class SubstringsEngine:
         Args:
           haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.
           out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per haystack.
-          stream (int, optional): A stream of the engine's device as an integer, or None.
+          stream (Stream | int, optional): A stream of the engine's device, or None.
             A device engine enqueues there, so `out` must be device-reachable; a host engine
             raises BufferError.
           workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at
@@ -3472,7 +3516,7 @@ class SubstringsEngine:
         matches: _Buffer | None,
         offsets: _Buffer,
         *,
-        stream: int | None = None,
+        stream: Stream | int | None = None,
         workspace: _Buffer | None = None,
         overflow: _Buffer | None = None,
     ) -> None:
@@ -3490,7 +3534,7 @@ class SubstringsEngine:
             None makes the call a pure size query.
           offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding
             len(haystacks) + 1 boundaries into `matches`, the last being the total after the cover.
-          stream (int, optional): A stream of the engine's device as an integer, or None.
+          stream (Stream | int, optional): A stream of the engine's device, or None.
             A device engine enqueues there, so both buffers must be device-reachable; a host engine
             raises BufferError.
           workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at
@@ -3517,7 +3561,7 @@ class SubstringsEngine:
         target: _Buffer | None,
         offsets: _Buffer,
         *,
-        stream: int | None = None,
+        stream: Stream | int | None = None,
         workspace: _Buffer | None = None,
         overflow: _Buffer | None = None,
     ) -> None:
@@ -3536,7 +3580,7 @@ class SubstringsEngine:
           target (buffer or None): Writable, contiguous byte buffer; None makes the call a size query.
           offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding
             len(haystacks) + 1 rewritten boundaries, the last being the total.
-          stream (int, optional): A stream of the engine's device as an integer, or None.
+          stream (Stream | int, optional): A stream of the engine's device, or None.
             A device engine enqueues there, so both buffers must be device-reachable; a host engine
             raises BufferError.
           workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at
@@ -3566,7 +3610,7 @@ class SubstringsEngine:
         term_frequency_saturation: float = 1.2,
         length_normalization: float = 0.75,
         average_document_length: float = 0.0,
-        stream: int | None = None,
+        stream: Stream | int | None = None,
         workspace: _Buffer | None = None,
     ) -> None:
         """bm25_scores(haystacks, needle_weights, out, *, document_lengths=None,
@@ -3587,7 +3631,7 @@ class SubstringsEngine:
           length_normalization (float, optional): The literature's b, in [0, 1].
           average_document_length (float, optional): Corpus-wide mean of the lengths above; required
             whenever length_normalization is positive.
-          stream (int, optional): A stream of the engine's device as an integer, or None.
+          stream (Stream | int, optional): A stream of the engine's device, or None.
             A device engine enqueues there, so `out` must be device-reachable; a host engine
             raises BufferError.
           workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at
@@ -3839,9 +3883,13 @@ class Strings:
           [0, 2]
         """
     def copy(
-        self, capabilities: Capability, *, memory: Literal["pinned", "unified"] = "pinned", stream: int | None = None
+        self,
+        capabilities: Capability,
+        *,
+        memory: MemoryKind | None = MemoryKind.PINNED,
+        stream: Stream | int | None = None,
     ) -> Strings:
-        """copy(capabilities, *, memory='pinned', stream=None) -> Strings
+        """copy(capabilities, *, memory=MemoryKind.PINNED, stream=None) -> Strings
 
         Copy the strings into a tape in the pinned or unified memory of `capabilities`, which engines of
         those capabilities read in place and the host reads as a normal read-only Strings. A tape an
@@ -3849,10 +3897,10 @@ class Strings:
 
         Args:
           capabilities (int): A producer's mask, like sz.capabilities_enabled_cuda(0).
-          stream (int, optional): A stream of that vendor as an integer, naming the device the tape is
+          stream (Stream | int, optional): A stream of that vendor, naming the device the tape is
             made on, or None on the CPU.
-          memory (str, optional): 'pinned' host pages the device reads, the default, or 'unified'; a
-            'device' tape is refused, as the host reads every Strings.
+          memory (MemoryKind, optional): `PINNED` host pages the device reads, the default, or
+            `UNIFIED`; a `DEVICE` tape is refused, as the host reads every Strings.
         Returns:
           Strings: A tape owning its memory, freed with it.
         Example:
@@ -3860,7 +3908,9 @@ class Strings:
           >>> [str(text) for text in tape]
           ['kitten', 'sitting']
         """
-    def to_rows(self, out: _Buffer, *, capabilities: Capability | None = None, stream: int | None = None) -> int:
+    def to_rows(
+        self, out: _Buffer, *, capabilities: Capability | None = None, stream: Stream | int | None = None
+    ) -> int:
         r"""to_rows(out, *, capabilities=None, stream=None) -> int
 
         Write every string into its own NUL-padded row of `out`, truncating longer ones, as a NumPy
@@ -3872,7 +3922,7 @@ class Strings:
           capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
             defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy` and
             writes into an `out` from `sz.copy`.
-          stream (int, optional): A stream of that vendor as an integer, naming the device, or None
+          stream (Stream | int, optional): A stream of that vendor, naming the device, or None
             on the CPU.
         Returns:
           int: The length of the longest string.
@@ -3888,7 +3938,7 @@ class Strings:
         table: str | bytes | dict[str, str],
         *,
         capabilities: Capability | None = None,
-        stream: int | None = None,
+        stream: Stream | int | None = None,
     ) -> Strings:
         """translate(table, *, capabilities=None, stream=None) -> Strings
 
@@ -3898,7 +3948,7 @@ class Strings:
           table (str or bytes or dict): A 256-byte table, or a dict mapping characters below U+0100.
           capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
             defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy`.
-          stream (int, optional): A stream of that vendor as an integer, naming the device, or None
+          stream (Stream | int, optional): A stream of that vendor, naming the device, or None
             on the CPU.
         Returns:
           Strings: A new collection, each string as long as its source.
@@ -3909,7 +3959,7 @@ class Strings:
           ['cAB', 'Bee']
         """
     def escape(
-        self, kind: str = "json", *, capabilities: Capability | None = None, stream: int | None = None
+        self, kind: str = "json", *, capabilities: Capability | None = None, stream: Stream | int | None = None
     ) -> Strings:
         r"""escape(kind='json', *, capabilities=None, stream=None) -> Strings
 
@@ -3928,7 +3978,7 @@ class Strings:
           kind (str, optional): One of the kinds above, defaulting to 'json'.
           capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
             defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy`.
-          stream (int, optional): A stream of that vendor as an integer, naming the device, or None
+          stream (Stream | int, optional): A stream of that vendor, naming the device, or None
             on the CPU.
         Returns:
           Strings: A new collection of the escaped strings.
@@ -3937,7 +3987,7 @@ class Strings:
           ['&lt;b&gt;', 'Tom &amp; Jerry']
         """
     def unescape(
-        self, kind: str = "json", *, capabilities: Capability | None = None, stream: int | None = None
+        self, kind: str = "json", *, capabilities: Capability | None = None, stream: Stream | int | None = None
     ) -> Strings:
         """unescape(kind='json', *, capabilities=None, stream=None) -> Strings
 
@@ -3950,7 +4000,7 @@ class Strings:
           kind (str, optional): One of the kinds `escape` takes, defaulting to 'json'.
           capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
             defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy`.
-          stream (int, optional): A stream of that vendor as an integer, naming the device, or None
+          stream (Stream | int, optional): A stream of that vendor, naming the device, or None
             on the CPU.
         Returns:
           Strings: A new collection of the unescaped strings.
@@ -3961,7 +4011,7 @@ class Strings:
           ['a b', '100%']
         """
     def normalize(
-        self, form: str = "NFC", *, capabilities: Capability | None = None, stream: int | None = None
+        self, form: str = "NFC", *, capabilities: Capability | None = None, stream: Stream | int | None = None
     ) -> Strings:
         r"""normalize(form='NFC', *, capabilities=None, stream=None) -> Strings
 
@@ -3973,7 +4023,7 @@ class Strings:
           form (str, optional): 'NFC', 'NFD', 'NFKC', 'NFKD' or 'NFKC_Casefold', defaulting to 'NFC'.
           capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
             defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy`.
-          stream (int, optional): A stream of that vendor as an integer, naming the device, or None
+          stream (Stream | int, optional): A stream of that vendor, naming the device, or None
             on the CPU.
         Returns:
           Strings: A new collection of the normalized strings.
@@ -4908,7 +4958,7 @@ class String:
         *,
         capabilities: Capability | None = None,
         out: _Buffer | None = None,
-        stream: int | None = None,
+        stream: Stream | int | None = None,
     ) -> bytes | int:
         r"""Apply Unicode case folding to a UTF-8 string.
 
@@ -4922,7 +4972,7 @@ class String:
                 memoryview of `sz.copy`.
             out (buffer, optional): Writable bytes, 3 times as long as the string, from `sz.copy` on a
                 GPU; the call writes into it and returns the written length.
-            stream (int, optional): A stream of that vendor as an integer, naming the device, or None.
+            stream (Stream | int, optional): A stream of that vendor, naming the device, or None.
 
         Returns:
             bytes | int: The case-folded UTF-8 string, or its length when written into `out`.
@@ -4940,7 +4990,7 @@ class String:
         *,
         capabilities: Capability | None = None,
         out: _Buffer | None = None,
-        stream: int | None = None,
+        stream: Stream | int | None = None,
     ) -> bytes | int:
         r"""Normalize a UTF-8 string to a Unicode normalization form.
 
@@ -4957,7 +5007,7 @@ class String:
             out (buffer, optional): Writable bytes, 3 times as long as the string for NFD and NFC and
                 11 times for the others, from `sz.copy` on a GPU; the call writes into it and returns
                 the written length.
-            stream (int, optional): A stream of that vendor as an integer, naming the device, or None.
+            stream (Stream | int, optional): A stream of that vendor, naming the device, or None.
 
         Returns:
             bytes | int: The normalized UTF-8 string, or its length when written into `out`.

@@ -720,7 +720,7 @@ order("apple", 5, "banana", 6, &ordering, NULL);
 It picks exactly what the dispatch point picks for the same mask, and returns `sz_missing_kernel_k` when no capability in the mask has the kernel.
 Each family exports its own finder over its kinds, like `sz_compare_find_kernel`, and `sz_find_kernel_punned` covers every family through one entry point.
 The kind names the verb, `sz_kernel_<verb>_k`, and the kernel is cast to that verb's pointer type, `sz_kernel_<verb>_t`.
-In C++, every wrapper that takes a mask defaults to `sz::default_capabilities()`, the enabled CPU mask, and `sz::device_t` answers the same three questions for any device and prepares a CPU thread through `configure_thread`.
+In C++, every wrapper takes a stream that carries the mask, by default an `sz::cpu_stream_t` over every kernel this CPU runs, and `sz::cpu_stream_t::from_raw(capabilities, nullptr)` narrows it.
 Similarly, in Python, `sz.Capability` flags carry the same masks, and any call can be narrowed:
 
 ```python

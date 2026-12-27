@@ -40,7 +40,9 @@ static int parse_case_sensitivity_(PyObject *sensitivity_obj, sz_case_sensitivit
 }
 
 static void RegexEngine_dealloc(RegexEngine *self) {
+    Py_BEGIN_ALLOW_THREADS;
     sz_regex_engine_free(&self->engine, STRINGZILLA_NULL);
+    Py_END_ALLOW_THREADS;
     sz_py_free_(self);
 }
 
@@ -276,7 +278,7 @@ static char const doc_RegexEngine_contains[] =                                  
     "Args:\n"                                                                                             //
     "  haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.\n"                             //
     "  out (buffer): Writable 1-D buffer of (len(haystacks) + 7) // 8 bytes.\n"                           //
-    "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"                 //
+    "  stream (Stream | int, optional): A stream of the engine's device, or None.\n"                      //
     "  workspace (buffer, optional): At least `workspace().device.smallest_bytes` for these haystacks,\n" //
     "    which the engine's device reaches; required on a GPU, allocated per call on a CPU.\n"            //
     "  overflow (buffer, optional): One pointer-width word the call writes in stream order,\n"            //
@@ -361,7 +363,7 @@ static char const doc_RegexEngine_counts[] =                                    
     "Args:\n"                                                                                             //
     "  haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.\n"                             //
     "  out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per haystack.\n"         //
-    "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"                 //
+    "  stream (Stream | int, optional): A stream of the engine's device, or None.\n"                      //
     "  workspace (buffer, optional): At least `workspace().device.smallest_bytes` for these haystacks,\n" //
     "    which the engine's device reaches; required on a GPU, allocated per call on a CPU.\n"            //
     "  overflow (buffer, optional): One pointer-width word the call writes in stream order,\n"            //
@@ -454,7 +456,7 @@ static char const doc_RegexEngine_find[] =                                      
     "    None makes the call a pure size query.\n"                                                        //
     "  offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding\n"    //
     "    len(haystacks) + 1 boundaries into `matches`, the last being the total.\n"                       //
-    "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"                 //
+    "  stream (Stream | int, optional): A stream of the engine's device, or None.\n"                      //
     "  workspace (buffer, optional): At least `workspace().device.smallest_bytes` for these haystacks,\n" //
     "    which the engine's device reaches; required on a GPU, allocated per call on a CPU.\n"            //
     "  overflow (buffer, optional): One pointer-width word the call writes in stream order,\n"            //
@@ -588,7 +590,7 @@ static char const doc_RegexEngine_replace[] =                                   
     "  target (buffer or None): Writable, contiguous byte buffer; None makes the call a size query.\n"    //
     "  offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding\n"    //
     "    len(haystacks) + 1 rewritten boundaries, the last being the total.\n"                            //
-    "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"                 //
+    "  stream (Stream | int, optional): A stream of the engine's device, or None.\n"                      //
     "  workspace (buffer, optional): At least `workspace().device.smallest_bytes` for these haystacks,\n" //
     "    which the engine's device reaches; required on a GPU, allocated per call on a CPU.\n"            //
     "  overflow (buffer, optional): One pointer-width word the call writes in stream order,\n"            //
@@ -727,7 +729,7 @@ static char const doc_RegexEngine_extract[] =                                   
     "    None makes the call a pure size query.\n"                                                         //
     "  offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding\n"     //
     "    len(haystacks) + 1 boundaries into `groups`, the last being the total.\n"                         //
-    "  stream (int, optional): A stream of the engine's device as an integer, or None.\n"                  //
+    "  stream (Stream | int, optional): A stream of the engine's device, or None.\n"                       //
     "  workspace (buffer, optional): At least `workspace().device.smallest_bytes` for these haystacks,\n"  //
     "    which the engine's device reaches; required on a GPU, allocated per call on a CPU.\n"             //
     "  overflow (buffer, optional): One pointer-width word the call writes in stream order,\n"             //
@@ -869,7 +871,7 @@ static char const doc_RegexEngine[] =                                           
     "  case_sensitivity (str, optional): 'cased' matches bytes, 'uncased' folds both sides.\n"         //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n"   //
     "    defaulting to capabilities_enabled_cpu().\n"                                                  //
-    "  stream (int, optional): A stream of that vendor as an integer, naming the device, or None\n"    //
+    "  stream (Stream | int, optional): A stream of that vendor, naming the device, or None\n"         //
     "    on the CPU.\n"                                                                                //
     "Example:\n"                                                                                       //
     "  >>> engine = sz.RegexEngine(sz.Strings(['[0-9]+', '[a-z]+']))\n"                                //

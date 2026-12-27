@@ -58,6 +58,13 @@ typedef struct PyAPI {
 /** The @c stringzilla.Capability flags class every capability query speaks, built at import. */
 static PyObject *capability_type = NULL;
 
+/** The @c stringzilla.MemoryKind enum of every @c memory= argument, built once at import. */
+static PyObject *memory_kind_type = NULL;
+static char const *const memory_kind_names[] = {"PINNED", "DEVICE", "UNIFIED"};
+static sz_py_allocator_init_t const memory_kind_allocators[] = {
+    sz_allocator_init_pinned_best, sz_allocator_init_device_best, sz_allocator_init_unified_best};
+enum { memory_kinds_count_k = sizeof(memory_kind_names) / sizeof(memory_kind_names[0]) };
+
 int sz_py_export_capabilities(PyObject *capabilities_object, sz_capability_t *capabilities) {
     if (!capabilities_object || capabilities_object == Py_None) {
         *capabilities = sz_cap_cpus_k;
@@ -97,6 +104,22 @@ static PyObject *capability_from_mask_(sz_capability_t capabilities) {
     PyObject *capability = PyObject_CallFunctionObjArgs(capability_type, bits, NULL);
     Py_DECREF(bits);
     return capability;
+}
+
+sz_py_allocator_init_t sz_py_export_memory_kind(PyObject *memory_object) {
+    if (!memory_object || memory_object == Py_None) return sz_allocator_init_pinned_best;
+    int const is_memory_kind = PyObject_IsInstance(memory_object, memory_kind_type);
+    if (is_memory_kind < 0) return NULL;
+    long const kind = is_memory_kind ? PyLong_AsLong(memory_object) : -1;
+    if (kind >= 0 && kind < memory_kinds_count_k) return memory_kind_allocators[kind];
+    if (!PyErr_Occurred()) PyErr_Format(PyExc_TypeError, "copy() memory must be a MemoryKind, got %R", memory_object);
+    return NULL;
+}
+
+PyThreadState *sz_py_free_begin_(sz_allocator_t const *allocator) {
+    sz_allocator_t heap;
+    sz_status_t const status = sz_allocator_init_pinned_best(&heap, sz_cap_serial_k);
+    return status == sz_success_k && allocator->free == heap.free ? NULL : PyEval_SaveThread();
 }
 
 int sz_py_export_engine_placement(PyObject *capabilities_object, PyObject *stream_object, sz_capability_t *capabilities,
@@ -158,45 +181,60 @@ static PyObject *capabilities_read_(sz_status_t (*query)(sz_capability_t *), cha
     return capabilities_reported_(status, capabilities, context);
 }
 
-/** Wraps the stream record @p stream as an integer, freeing it with @p release if that fails. */
-static PyObject *stream_wrapped_(sz_stream_t stream, void (*release)(sz_stream_t)) {
-    PyObject *const wrapped = PyLong_FromVoidPtr(stream);
-    if (!wrapped) release(stream);
+/** A stream that owns its handle. */
+typedef struct {
+    PyObject ob_base;
+    sz_stream_t handle;
+    void (*free)(sz_stream_t);
+} Stream;
+
+static PyTypeObject *StreamType;
+
+/** Wraps the stream record @p handle as a @c stringzilla.Stream of @p type, or as an integer for a
+ *  null one, freeing it with @p release if that fails. */
+static PyObject *stream_wrapped_(PyObject *type, sz_stream_t handle, void (*release)(sz_stream_t)) {
+    PyObject *const wrapped = type ? (PyObject *)PyObject_New(Stream, (PyTypeObject *)type)
+                                   : PyLong_FromVoidPtr(handle);
+    if (!wrapped) release(handle);
+    else if (type) ((Stream *)wrapped)->handle = handle, ((Stream *)wrapped)->free = release;
     return wrapped;
 }
 
-/** One GPU producer's new stream on the device numbered @p ordinal_object, as an integer. */
-static PyObject *stream_created_(sz_status_t (*init)(sz_size_t, sz_stream_t *), void (*release)(sz_stream_t),
-                                 PyObject *ordinal_object, char const *context) {
+/** One GPU producer's new stream on the device numbered @p ordinal_object, wrapped for @p type. */
+static PyObject *stream_created_(PyObject *type, sz_status_t (*init)(sz_size_t, sz_stream_t *),
+                                 void (*release)(sz_stream_t), PyObject *ordinal_object, char const *context) {
     Py_ssize_t const ordinal = PyLong_AsSsize_t(ordinal_object);
     if (ordinal == -1 && PyErr_Occurred()) return NULL;
     if (ordinal < 0)
         return PyErr_Format(PyExc_ValueError, "%s: ordinal must be non-negative, got %zd", context, ordinal);
     sz_stream_t stream = NULL;
     sz_status_t const status = init((sz_size_t)ordinal, &stream);
-    if (status == sz_success_k) return stream_wrapped_(stream, release);
+    if (status == sz_success_k) return stream_wrapped_(type, stream, release);
     sz_py_raise_status(status, context);
     return NULL;
 }
 
-/** One GPU producer's stream, as an integer, over the vendor stream @p handle_object the caller
- *  keeps owning. */
-static PyObject *stream_adopted_(sz_status_t (*adopt)(void *, sz_stream_t *), void (*release)(sz_stream_t),
-                                 PyObject *handle_object, char const *context) {
+/** One GPU producer's stream, wrapped for @p type, over the vendor stream @p handle_object the
+ *  caller keeps owning. */
+static PyObject *stream_adopted_(PyObject *type, sz_status_t (*adopt)(void *, sz_stream_t *),
+                                 void (*release)(sz_stream_t), PyObject *handle_object, char const *context) {
     void *const handle = PyLong_AsVoidPtr(handle_object);
     if (!handle && PyErr_Occurred()) return NULL;
     sz_stream_t stream = NULL;
     sz_status_t const status = adopt(handle, &stream);
-    if (status == sz_success_k) return stream_wrapped_(stream, release);
+    if (status == sz_success_k) return stream_wrapped_(type, stream, release);
     sz_py_raise_status(status, context);
     return NULL;
 }
 
 /** Frees a stream one GPU producer made or adopted, carried as an integer. */
 static PyObject *stream_freed_(void (*release)(sz_stream_t), PyObject *stream_object) {
-    sz_stream_t stream = NULL;
-    if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
+    // Not `sz_py_export_stream`, as a `Stream` frees its own handle
+    sz_stream_t const stream = PyLong_AsVoidPtr(stream_object);
+    if (PyErr_Occurred()) return NULL;
+    Py_BEGIN_ALLOW_THREADS;
     release(stream);
+    Py_END_ALLOW_THREADS;
     Py_RETURN_NONE;
 }
 
@@ -388,12 +426,12 @@ static char const doc_stream_free_gpu[] =                                       
 
 static PyObject *stream_init_cuda(PyObject *unused_module, PyObject *ordinal) {
     sz_unused_(unused_module);
-    return stream_created_(sz_stream_init_cuda, sz_stream_free_cuda, ordinal, "stream_init_cuda()");
+    return stream_created_(NULL, sz_stream_init_cuda, sz_stream_free_cuda, ordinal, "stream_init_cuda()");
 }
 
 static PyObject *stream_adopt_cuda(PyObject *unused_module, PyObject *handle) {
     sz_unused_(unused_module);
-    return stream_adopted_(sz_stream_adopt_cuda, sz_stream_free_cuda, handle, "stream_adopt_cuda()");
+    return stream_adopted_(NULL, sz_stream_adopt_cuda, sz_stream_free_cuda, handle, "stream_adopt_cuda()");
 }
 
 static PyObject *stream_free_cuda(PyObject *unused_module, PyObject *stream) {
@@ -403,12 +441,12 @@ static PyObject *stream_free_cuda(PyObject *unused_module, PyObject *stream) {
 
 static PyObject *stream_init_rocm(PyObject *unused_module, PyObject *ordinal) {
     sz_unused_(unused_module);
-    return stream_created_(sz_stream_init_rocm, sz_stream_free_rocm, ordinal, "stream_init_rocm()");
+    return stream_created_(NULL, sz_stream_init_rocm, sz_stream_free_rocm, ordinal, "stream_init_rocm()");
 }
 
 static PyObject *stream_adopt_rocm(PyObject *unused_module, PyObject *handle) {
     sz_unused_(unused_module);
-    return stream_adopted_(sz_stream_adopt_rocm, sz_stream_free_rocm, handle, "stream_adopt_rocm()");
+    return stream_adopted_(NULL, sz_stream_adopt_rocm, sz_stream_free_rocm, handle, "stream_adopt_rocm()");
 }
 
 static PyObject *stream_free_rocm(PyObject *unused_module, PyObject *stream) {
@@ -418,12 +456,12 @@ static PyObject *stream_free_rocm(PyObject *unused_module, PyObject *stream) {
 
 static PyObject *stream_init_metal(PyObject *unused_module, PyObject *ordinal) {
     sz_unused_(unused_module);
-    return stream_created_(sz_stream_init_metal, sz_stream_free_metal, ordinal, "stream_init_metal()");
+    return stream_created_(NULL, sz_stream_init_metal, sz_stream_free_metal, ordinal, "stream_init_metal()");
 }
 
 static PyObject *stream_adopt_metal(PyObject *unused_module, PyObject *handle) {
     sz_unused_(unused_module);
-    return stream_adopted_(sz_stream_adopt_metal, sz_stream_free_metal, handle, "stream_adopt_metal()");
+    return stream_adopted_(NULL, sz_stream_adopt_metal, sz_stream_free_metal, handle, "stream_adopt_metal()");
 }
 
 static PyObject *stream_free_metal(PyObject *unused_module, PyObject *stream) {
@@ -437,7 +475,7 @@ static char const doc_synchronize[] =                                           
     "after this returns. Returns at once for CPU capabilities.\n\n"                                      //
     "Args:\n"                                                                                            //
     "    capabilities (Capability): A producer's mask, which names the vendor.\n"                        //
-    "    stream (int, optional): A stream of that vendor as an integer, or None on the CPU.\n\n"         //
+    "    stream (Stream | int, optional): A stream of that vendor, or None on the CPU.\n\n"              //
     "Raises:\n"                                                                                          //
     "    BufferError: The stream belongs to another device.\n"                                           //
     "    RuntimeError: A launch on the stream failed, or the device does not answer.\n\n"                //
@@ -483,6 +521,90 @@ static PyObject *module_synchronize(PyObject *unused_module, PyObject *const *ar
     Py_RETURN_NONE;
 }
 
+static char const doc_Stream[] =                                                                     //
+    "A stream on one device, freed with this object once its work is done, for every `stream=`.\n\n" //
+    "Its vendor opens it by the ordinal its runtime numbers the device with. The CPU needs none.\n"  //
+    "One that adopts a vendor stream leaves it to the caller and frees only its own record.\n\n"     //
+    "Signature:\n"                                                                                   //
+    "    >>> class Stream:\n"                                                                        //
+    "    ...     @classmethod\n"                                                                     //
+    "    ...     def cuda(cls, ordinal, /) -> Stream: ...\n"                                         //
+    "    ...     @classmethod\n"                                                                     //
+    "    ...     def rocm(cls, ordinal, /) -> Stream: ...\n"                                         //
+    "    ...     @classmethod\n"                                                                     //
+    "    ...     def metal(cls, ordinal, /) -> Stream: ...\n"                                        //
+    "    ...     @classmethod\n"                                                                     //
+    "    ...     def adopt_cuda(cls, handle, /) -> Stream: ...\n"                                    //
+    "    ...     @classmethod\n"                                                                     //
+    "    ...     def adopt_rocm(cls, handle, /) -> Stream: ...\n"                                    //
+    "    ...     @classmethod\n"                                                                     //
+    "    ...     def adopt_metal(cls, handle, /) -> Stream: ...";
+
+static char const doc_Stream_open[] =                                                         //
+    "Open a stream on one device of this vendor, raising RuntimeError past the last one.\n\n" //
+    "Args:\n"                                                                                 //
+    "    ordinal (int): The device's index, as its vendor's runtime numbers them.";
+
+static char const doc_Stream_adopt[] =                                                               //
+    "Adopt a stream of this vendor the caller keeps owning, raising RuntimeError for any other.\n\n" //
+    "Args:\n"                                                                                        //
+    "    handle (int): The `cudaStream_t`, `hipStream_t` or `id<MTLCommandQueue>` pointer.";
+
+static PyObject *Stream_cuda(PyObject *type, PyObject *ordinal) {
+    return stream_created_(type, sz_stream_init_cuda, sz_stream_free_cuda, ordinal, "Stream.cuda()");
+}
+
+static PyObject *Stream_rocm(PyObject *type, PyObject *ordinal) {
+    return stream_created_(type, sz_stream_init_rocm, sz_stream_free_rocm, ordinal, "Stream.rocm()");
+}
+
+static PyObject *Stream_metal(PyObject *type, PyObject *ordinal) {
+    return stream_created_(type, sz_stream_init_metal, sz_stream_free_metal, ordinal, "Stream.metal()");
+}
+
+static PyObject *Stream_adopt_cuda(PyObject *type, PyObject *handle) {
+    return stream_adopted_(type, sz_stream_adopt_cuda, sz_stream_free_cuda, handle, "Stream.adopt_cuda()");
+}
+
+static PyObject *Stream_adopt_rocm(PyObject *type, PyObject *handle) {
+    return stream_adopted_(type, sz_stream_adopt_rocm, sz_stream_free_rocm, handle, "Stream.adopt_rocm()");
+}
+
+static PyObject *Stream_adopt_metal(PyObject *type, PyObject *handle) {
+    return stream_adopted_(type, sz_stream_adopt_metal, sz_stream_free_metal, handle, "Stream.adopt_metal()");
+}
+
+static void Stream_dealloc(Stream *self) {
+    Py_BEGIN_ALLOW_THREADS;
+    self->free(self->handle);
+    Py_END_ALLOW_THREADS;
+    sz_py_free_(self);
+}
+
+static PyMethodDef Stream_methods[] = {
+    {"cuda", Stream_cuda, METH_CLASS | METH_O, doc_Stream_open},
+    {"rocm", Stream_rocm, METH_CLASS | METH_O, doc_Stream_open},
+    {"metal", Stream_metal, METH_CLASS | METH_O, doc_Stream_open},
+    {"adopt_cuda", Stream_adopt_cuda, METH_CLASS | METH_O, doc_Stream_adopt},
+    {"adopt_rocm", Stream_adopt_rocm, METH_CLASS | METH_O, doc_Stream_adopt},
+    {"adopt_metal", Stream_adopt_metal, METH_CLASS | METH_O, doc_Stream_adopt},
+    {NULL, NULL, 0, NULL},
+};
+
+static PyType_Slot StreamType_slots[] = {
+    {Py_tp_doc, (void *)doc_Stream},
+    {Py_tp_methods, Stream_methods},
+    {Py_tp_dealloc, (void *)Stream_dealloc},
+    {0, NULL},
+};
+
+static PyType_Spec StreamType_spec = {
+    .name = "stringzilla.Stream",
+    .basicsize = sizeof(Stream),
+    .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
+    .slots = StreamType_slots,
+};
+
 /** Bytes in unified, device or pinned memory of one capability group, made by @c copy, freed by
  *  @c allocator on @c stream. */
 typedef struct {
@@ -499,7 +621,11 @@ typedef struct {
 
 static void Buffer_dealloc(Buffer *self) {
     // A null stream frees on the block's own device, so a buffer may outlive its making stream.
-    if (self->data) self->allocator.free(self->data, self->length, self->allocator.handle, NULL);
+    if (self->data) {
+        PyThreadState *const released = sz_py_free_begin_(&self->allocator);
+        self->allocator.free(self->data, self->length, self->allocator.handle, NULL);
+        sz_py_free_end_(released);
+    }
     sz_py_free_(self);
 }
 
@@ -544,37 +670,37 @@ static char const doc_copy[] =                                                  
     "Copy any buffer into a new block of one memory of `capabilities`, in C order, or into `out`.\n\n"    //
     "Only a verb given no `workspace=` allocates, device scratch for that call alone, so this is where\n" //
     "memory a GPU engine reads or writes comes from. Every kind is the host heap for CPU capabilities;\n" //
-    "on a GPU, `unified` is migrating pages on CUDA and ROCm and a shared buffer on Metal, `device` is\n" //
-    "memory only the device reaches, for workspaces, and `pinned` is page-locked host memory, for\n"      //
+    "on a GPU, `UNIFIED` is migrating pages on CUDA and ROCm and a shared buffer on Metal, `DEVICE` is\n" //
+    "memory only the device reaches, for workspaces, and `PINNED` is page-locked host memory, for\n"      //
     "results the host reads.\n\n"                                                                         //
     "Args:\n"                                                                                             //
     "    buffer (Buffer | int): Any object exporting the buffer protocol, like bytes or a NumPy\n"        //
     "        array, a device `Buffer`, or a byte count for a new block, zeroed unless only the\n"         //
     "        device reaches it.\n"                                                                        //
     "    capabilities (Capability): A producer's mask, which names the vendor.\n"                         //
-    "    memory (str, optional): 'pinned', the default, 'device' or 'unified'.\n"                         //
+    "    memory (MemoryKind, optional): `PINNED`, the default, `DEVICE` or `UNIFIED`.\n"                  //
     "    out (Buffer, optional): An existing block of at least the source's bytes to copy into,\n"        //
-    "        copied on `stream` and returned instead of a new one; `memory` is then ignored.\n"           //
-    "    stream (int, optional): A stream of that vendor as an integer, naming the device the block\n"    //
+    "        copied on `stream` and returned instead of a new one; `memory` then has no effect.\n"        //
+    "    stream (Stream | int, optional): A stream of that vendor, naming the device the block\n"         //
     "        is made on and the copy queues on, or None on the CPU.\n\n"                                  //
     "Returns:\n"                                                                                          //
     "    Buffer: The bytes of `buffer`, writable, owning their block, or `out`, with the copy\n"          //
     "    complete: a copy on a GPU stream joins that stream before returning.\n\n"                        //
     "Raises:\n"                                                                                           //
-    "    TypeError: A `buffer` exporting no buffer protocol, an `out` that is no `Buffer`, or a byte\n"   //
-    "        count with an `out`.\n"                                                                      //
-    "    ValueError: An unknown `memory`, an `out` shorter than the source, a strided source a\n"         //
-    "        device block cannot take, overlapping GPU copy buffers, or a CUDA or ROCm device block\n"    //
-    "        as the source or `out` of a copy on CPU capabilities.\n"                                     //
+    "    TypeError: A `buffer` exporting no buffer protocol, a `memory` that is no `MemoryKind`, an\n"    //
+    "        `out` that is no `Buffer`, or a byte count with an `out`.\n"                                 //
+    "    ValueError: An `out` shorter than the source, a strided source a device block cannot take,\n"    //
+    "        overlapping GPU copy buffers, or a CUDA or ROCm device block as the source or `out` of a\n"  //
+    "        copy on CPU capabilities.\n"                                                                 //
     "    BufferError: A block the stream's device cannot reach, or a stream on CPU capabilities.\n"       //
     "    RuntimeError: This build lacks the vendor, its device does not answer, or a GPU copy or\n"       //
-    "        'device' block has no stream.\n"                                                             //
+    "        `DEVICE` block has no stream.\n"                                                             //
     "    MemoryError: The block could not be allocated.\n\n"                                              //
     "Example:\n"                                                                                          //
     "    >>> bytes(sz.copy(b'kitten', sz.capabilities_enabled_cpu()))\n"                                  //
     "    b'kitten'\n\n"                                                                                   //
     "Signature:\n"                                                                                        //
-    "    >>> def copy(buffer, capabilities, *, memory='pinned', out=None,\n"                              //
+    "    >>> def copy(buffer, capabilities, *, memory=sz.MemoryKind.PINNED, out=None,\n"                  //
     "    ...          stream=None) -> sz.Buffer: ...";
 
 /** Copies @p bytes from @p source, or from the strided @p view when it is not C-contiguous, into
@@ -657,14 +783,8 @@ static PyObject *module_copy(PyObject *unused_module, PyObject *const *args, Py_
         out = (Buffer *)out_object;
     }
 
-    sz_status_t (*init)(sz_allocator_t *, sz_capability_t) = sz_allocator_init_pinned_best;
-    if (!out && memory_object && memory_object != Py_None) {
-        char const *const memory = PyUnicode_Check(memory_object) ? PyUnicode_AsUTF8AndSize(memory_object, NULL) : NULL;
-        if (memory && strcmp(memory, "device") == 0) init = sz_allocator_init_device_best;
-        else if (memory && strcmp(memory, "unified") == 0) init = sz_allocator_init_unified_best;
-        else if (!memory || strcmp(memory, "pinned") != 0)
-            return PyErr_Format(PyExc_ValueError, "copy() memory must be 'unified', 'pinned' or 'device'");
-    }
+    sz_py_allocator_init_t const init = sz_py_export_memory_kind(memory_object);
+    if (!init) return NULL;
 
     Buffer const *const source_buffer = PyObject_TypeCheck(buffer_object, BufferType) ? (Buffer const *)buffer_object
                                                                                       : NULL;
@@ -771,6 +891,28 @@ static PyObject *module_copy(PyObject *unused_module, PyObject *const *args, Py_
     return (PyObject *)result;
 }
 
+/** Builds the @c stringzilla enum @p name over the @p base of Python's @c enum module, stealing
+ *  @p members, or returns @c NULL. */
+static PyObject *enum_type_new_(char const *base, char const *name, PyObject *members) {
+    PyObject *enum_module = members ? PyImport_ImportModule("enum") : NULL;
+    PyObject *enum_base = enum_module ? PyObject_GetAttrString(enum_module, base) : NULL;
+    PyObject *enum_name = enum_base ? PyUnicode_FromString(name) : NULL;
+    PyObject *enum_args = enum_name ? PyTuple_Pack(2, enum_name, members) : NULL;
+    // Without `module`, the enum takes the import machinery's module name and cannot unpickle
+    PyObject *module_name = enum_args ? PyUnicode_FromString("stringzilla") : NULL;
+    PyObject *enum_kwargs = module_name ? PyDict_New() : NULL;
+    if (enum_kwargs && PyDict_SetItemString(enum_kwargs, "module", module_name) < 0) Py_CLEAR(enum_kwargs);
+    PyObject *type = enum_kwargs ? PyObject_Call(enum_base, enum_args, enum_kwargs) : NULL;
+    Py_XDECREF(enum_kwargs);
+    Py_XDECREF(module_name);
+    Py_XDECREF(enum_args);
+    Py_XDECREF(enum_name);
+    Py_XDECREF(enum_base);
+    Py_XDECREF(enum_module);
+    Py_XDECREF(members);
+    return type;
+}
+
 /** Builds the @c Capability IntFlag with one member per CPU capability, each spelled as the C
  *  library spells it, or returns @c NULL. */
 static PyObject *capability_type_new_(void) {
@@ -784,23 +926,19 @@ static PyObject *capability_type_new_(void) {
         if (!value || PyDict_SetItemString(members, name, value) < 0) Py_CLEAR(members);
         Py_XDECREF(value);
     }
-    PyObject *enum_module = members ? PyImport_ImportModule("enum") : NULL;
-    PyObject *int_flag = enum_module ? PyObject_GetAttrString(enum_module, "IntFlag") : NULL;
-    PyObject *enum_name = int_flag ? PyUnicode_FromString("Capability") : NULL;
-    PyObject *int_flag_args = enum_name ? PyTuple_Pack(2, enum_name, members) : NULL;
-    // Without `module`, the enum takes the import machinery's module name and cannot unpickle
-    PyObject *module_name = int_flag_args ? PyUnicode_FromString("stringzilla") : NULL;
-    PyObject *int_flag_kwargs = module_name ? PyDict_New() : NULL;
-    if (int_flag_kwargs && PyDict_SetItemString(int_flag_kwargs, "module", module_name) < 0) Py_CLEAR(int_flag_kwargs);
-    PyObject *type = int_flag_kwargs ? PyObject_Call(int_flag, int_flag_args, int_flag_kwargs) : NULL;
-    Py_XDECREF(int_flag_kwargs);
-    Py_XDECREF(module_name);
-    Py_XDECREF(int_flag_args);
-    Py_XDECREF(enum_name);
-    Py_XDECREF(int_flag);
-    Py_XDECREF(enum_module);
-    Py_XDECREF(members);
-    return type;
+    return enum_type_new_("IntFlag", "Capability", members);
+}
+
+/** Builds the @c MemoryKind IntEnum, each member an index into @c memory_kind_allocators, or
+ *  returns @c NULL. */
+static PyObject *memory_kind_type_new_(void) {
+    PyObject *members = PyDict_New();
+    for (long kind = 0; members && kind != memory_kinds_count_k; ++kind) {
+        PyObject *value = PyLong_FromLong(kind);
+        if (!value || PyDict_SetItemString(members, memory_kind_names[kind], value) < 0) Py_CLEAR(members);
+        Py_XDECREF(value);
+    }
+    return enum_type_new_("IntEnum", "MemoryKind", members);
 }
 
 #pragma endregion Capabilities
@@ -883,8 +1021,12 @@ int sz_py_export_stream(PyObject *stream_object, sz_stream_t *stream) {
         *stream = NULL;
         return 0;
     }
+    if (PyObject_TypeCheck(stream_object, StreamType)) {
+        *stream = ((Stream *)stream_object)->handle;
+        return 0;
+    }
     if (!PyLong_Check(stream_object)) {
-        PyErr_SetString(PyExc_TypeError, "stream must be an int holding a device stream handle");
+        PyErr_SetString(PyExc_TypeError, "stream must be a Stream, an integer pointer, or None");
         return -1;
     }
     *stream = PyLong_AsVoidPtr(stream_object);
@@ -1016,7 +1158,8 @@ int sz_py_workspace_open(sz_py_workspace_t *workspace, PyObject *object, sz_size
         Buffer const *buffer = PyObject_TypeCheck(object, BufferType) ? (Buffer const *)object : NULL;
         if (!buffer || sz_allocator_init_device_best(&device_reaching, capability) != sz_success_k ||
             buffer->allocator.allocate != device_reaching.allocate) {
-            PyErr_SetString(PyExc_ValueError, "workspace on a GPU must be a copy(..., memory='device') buffer");
+            PyErr_SetString(PyExc_ValueError,
+                            "workspace on a GPU must be a copy(..., memory=MemoryKind.DEVICE) buffer");
             return 0;
         }
         workspace->data = buffer->data, workspace->bytes = buffer->length;
@@ -1065,7 +1208,7 @@ sz_status_t sz_py_workspace_begin(sz_py_workspace_t *workspace, sz_size_t bytes,
 }
 
 void sz_py_workspace_end(sz_py_workspace_t *workspace, sz_stream_t stream) {
-    // Safe after a verb that only enqueued work: the device free waits for the device's queued work
+    // Safe after a verb that only enqueued work: the device free queues behind it on this stream
     if (workspace->allocated)
         workspace->allocator.free(workspace->allocated, workspace->allocated_bytes, workspace->allocator.handle,
                                   stream);
@@ -1224,6 +1367,7 @@ static struct {
     {"String", &StringType, &StringType_spec},
     {"File", &FileType, &FileType_spec},
     {"Strings", &StringsType, &StringsType_spec},
+    {"Stream", &StreamType, &StreamType_spec},
     {"Buffer", &BufferType, &BufferType_spec},
     {"FindSplits", &FindSplitsType, &FindSplitsType_spec},
     {"Utf8SplitNewlines", &Utf8SplitNewlinesType, &Utf8SplitNewlinesType_spec},
@@ -1302,6 +1446,14 @@ PyMODINIT_FUNC PyInit_stringzilla(void) {
     Py_INCREF(capability_type);
     if (PyModule_AddObject(m, "Capability", capability_type) < 0) {
         Py_DECREF(capability_type);
+        goto failed;
+    }
+
+    if (!memory_kind_type) memory_kind_type = memory_kind_type_new_();
+    if (!memory_kind_type) goto failed;
+    Py_INCREF(memory_kind_type);
+    if (PyModule_AddObject(m, "MemoryKind", memory_kind_type) < 0) {
+        Py_DECREF(memory_kind_type);
         goto failed;
     }
 

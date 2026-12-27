@@ -69,7 +69,7 @@ assert isinstance(text.address, int)
 `Strings(sequence=())` is an immutable, indexable, sliceable sequence of byte strings, like a `tuple` of `bytes`, kept on one tape: the bytes back to back and an offsets array, the Apache Arrow `string` or `large_string` layout.
 A `pyarrow.Array` of strings or binaries is borrowed in place, while a `list`, `tuple`, generator, or any other iterable of `str` and bytes-like objects is copied once.
 The eager splits return one too, with the parts copied onto a tape of their own.
-`strings.copy(capabilities, *, memory="pinned", stream=None)` copies the strings into one tape in the pinned or unified memory of `capabilities`, as [Engines on a GPU](#engines-on-a-gpu) describes; the host reads it as a normal read-only `Strings`.
+`strings.copy(capabilities, *, memory=sz.MemoryKind.PINNED, stream=None)` copies the strings into one tape in the pinned or unified memory of `capabilities`, as [Engines on a GPU](#engines-on-a-gpu) describes; the host reads it as a normal read-only `Strings`.
 A tape an earlier copy placed in that vendor's memory is gathered on the device, and any other on the host.
 `strings.to_rows(out, *, capabilities=None, stream=None)` writes every string into its own NUL-padded row of a 2-D byte buffer, truncating longer ones, and returns the longest length.
 
@@ -714,7 +714,7 @@ assert out[1] == 0.0
 Every engine constructor takes keyword-only `capabilities=` and `stream=`.
 `capabilities=` defaults to every CPU capability, clamped to what this CPU runs, and a GPU producer's mask, like `sz.capabilities_enabled_cuda(0)`, builds the engine on that vendor.
 It prepares the batch where a kernel reaches it and resolves the launch geometry once, and every later round of that engine runs there.
-`stream=` is a stream from `sz.stream_init_cuda` or `sz.stream_adopt_cuda` as an integer, which names the device, and it carries only the preparation: the engine does not keep it; a CPU engine takes no stream, and a GPU one refuses `None`.
+`stream=` is an `sz.Stream`, or a stream from `sz.stream_init_cuda` as an integer, which names the device, and it carries only the preparation: the engine does not keep it; a CPU engine takes no stream, and a GPU one refuses `None`.
 `SubstringsEngine` also takes a `haystacks_budget` and `NgramsEngine` a `candidates_budget`, the most one round may carry on a device, which the CPU ignores.
 A substrings workspace is sized from those budgets and a round past its budget is refused, while CUDA overlap keeps no per-candidate arena and ignores its budget.
 
@@ -724,19 +724,19 @@ Every verb then takes its own keyword-only `stream`, so one engine can be scored
 `RegexEngine` keeps its round state there as well, and on a device every call needs its `workspace=` of at least `engine.workspace(haystacks_count, haystacks_bytes).device.smallest_bytes` and an `overflow=` word, as sizing one would read the haystacks on the host.
 
 A device engine reads its inputs in place, so they come from `sz.Strings(texts).copy(gpu)`, and a host `Strings` raises `BufferError`, while a host engine reads a copy made for any capabilities.
-`sz.stream_init_cuda(ordinal)` makes a stream on any device, `sz.stream_adopt_cuda(handle)` wraps a `cudaStream_t` the caller keeps owning, and `sz.stream_free_cuda(stream)` frees either once synchronized, leaving an adopted handle alone, with `_rocm` and `_metal` twins.
+`sz.Stream.cuda(ordinal)`, beside `rocm` and `metal`, owns a stream on one device and serves every `stream=`.
+`sz.Stream.adopt_cuda(handle)`, beside `adopt_rocm` and `adopt_metal`, wraps a `cudaStream_t` the caller keeps owning.
 
 ```python
 import stringzilla as sz
 
 gpu = sz.capabilities_enabled_cuda(0)
-stream = sz.stream_init_cuda(0)
+stream = sz.Stream.cuda(0)
 engine = sz.LevenshteinEngine(sz.Strings(["kitten", "saturday"]), capabilities=gpu, stream=stream)
 candidates = sz.Strings(["sitting", "sunday"]).copy(gpu, stream=stream)
-scores = sz.copy(2 * 2 * 8, gpu, memory="pinned", stream=stream)
+scores = sz.copy(2 * 2 * 8, gpu, memory=sz.MemoryKind.PINNED, stream=stream)
 engine.distances(candidates, memoryview(scores).cast("Q", (2, 2)), stream=stream)  # scratch is device memory
 sz.synchronize(gpu, stream)  # before `scores` is read or `candidates` dropped
-sz.stream_free_cuda(stream)
 ```
 
 A device round enqueues and returns, so its `out` buffer has to be memory the device reaches, has to outlive the launch, and must not be read before the caller joins the stream.
@@ -749,16 +749,18 @@ A host engine given a `stream` raises `BufferError`, and otherwise has always fi
 Every workspace query returns a `Workspace` of two `WorkspaceShape` parts: `host`, pages the calling thread reads and writes without waiting for the stream, and `device`, memory where the stream computes.
 Scratch is device memory, so a verb given no `workspace=` allocates its own there.
 Results the host reads are pinned: on a GPU mask, `Strings.translate`, `escape`, `unescape` and `normalize` allocate their output tape in that vendor's pinned memory, and `Sha256s` keeps its lanes there.
-Pinned memory is the default of `copy` and `Strings.copy`, scratch is device memory, and unified memory comes only from `memory="unified"`.
-`sz.copy(buffer, capabilities, *, memory="pinned", out=None, stream=None)` copies any buffer into a new block and returns a writable `sz.Buffer`, freed with it.
-`memory=` picks the block: `"pinned"`, page-locked host pages the device reads, `"device"`, memory only the device reaches, or `"unified"`, memory both sides reach.
+Pinned memory is the default of `copy` and `Strings.copy`, scratch is device memory, and unified memory comes only from `memory=sz.MemoryKind.UNIFIED`.
+`sz.copy(buffer, capabilities, *, memory=sz.MemoryKind.PINNED, out=None, stream=None)` copies any buffer into a new block and returns a writable `sz.Buffer`, freed with it.
+`memory=` picks the block by its `sz.MemoryKind`: `PINNED`, host memory the device reads and copies without staging, `DEVICE`, memory only the device addresses, or `UNIFIED`, memory both address, whose pages migrate to whichever side touches them.
+Anything else but `None`, a string included, raises `TypeError`.
 A byte count in place of the buffer makes a new block, zeroed unless only the device reaches it, and `out=` copies into an existing `sz.Buffer` and returns it instead.
 A copy on a GPU joins its stream before returning, so the result holds the bytes and the source may change at once.
-A `"device"` block on CUDA or ROCm raises `BufferError` when the host asks for its bytes, so it comes back through a copy into a pinned one on a stream of that vendor.
+A `DEVICE` block on CUDA or ROCm raises `BufferError` when the host asks for its bytes, so it comes back through a copy into a pinned one on a stream of that vendor.
 A copy on CPU capabilities is a host `memcpy`, so it raises `ValueError` for such a block as its source or `out`.
 On Metal every block is shared memory the host reads.
-Pinned and unified blocks need no stream to allocate, while a `"device"` block and every copy on a GPU need one and raise `RuntimeError` without it.
-`Strings.copy(capabilities, *, memory="pinned", stream=None)` takes `"pinned"` or `"unified"`, as the host reads every `Strings`.
+Pinned and unified blocks need no stream to allocate, while a `DEVICE` block and every copy on a GPU need one and raise `RuntimeError` without it.
+A new `DEVICE` block starts in the order of its stream, so synchronize that stream before another one touches it.
+`Strings.copy(capabilities, *, memory=sz.MemoryKind.PINNED, stream=None)` takes `PINNED` or `UNIFIED`, as the host reads every `Strings`.
 For CPU capabilities every block sits on the host heap, so a host engine reads it like any other buffer.
 Metal memory never crosses libraries, as NumKong and StringZilla each keep their own registry of the blocks their allocators make.
 So a block from a NumKong copy is unreachable for a StringZilla Metal engine, and a StringZilla block for a NumKong one.
@@ -870,7 +872,8 @@ The producers report capabilities for the CPU, or for one GPU by its runtime's o
 - `sz.capabilities_enabled_cpu()`, `sz.capabilities_enabled_cuda(ordinal)` — what calls dispatch with, both of the above; on the CPU it always has `SERIAL`.
 - `sz.count_devices_cuda()` — the number of CUDA devices; it raises `RuntimeError` when none answers, as when this build lacks its kernels, and so does an ordinal past the last device.
 - `sz.configure_thread_cpu(capabilities)` — prepare the calling thread for the kernels of `capabilities`; call it on every thread that runs kernels.
-- `sz.stream_init_cuda(ordinal)`, `sz.stream_adopt_cuda(handle)`, `sz.stream_free_cuda(stream)` — make a stream on one device or wrap a `cudaStream_t` the caller keeps owning, as the integer every `stream=` takes, and free it once nothing queued on it remains.
+- `sz.Stream.cuda(ordinal)`, `sz.Stream.adopt_cuda(handle)` — open a stream on one device or wrap a `cudaStream_t` the caller keeps owning, freed with the object.
+- `sz.stream_init_cuda(ordinal)`, `sz.stream_adopt_cuda(handle)`, `sz.stream_free_cuda(stream)` — the same stream as an integer, which the caller frees once nothing queued on it remains.
 - `sz.synchronize(capabilities, stream=None)` — wait for everything queued on one stream of the vendor `capabilities` names; a no-op on the CPU.
 
 ROCm and Metal have the same `_rocm` and `_metal` producers.

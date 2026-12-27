@@ -5859,7 +5859,7 @@ inline void check_regex_unit_(regex_tier_t const &tier, regex_rewriting_t const 
         regex_workspace_t workspace(tier.workspace, &engine, haystack_views);
         sz_size_t count = 0;
         expect_equal(tier.counts(&engine, &haystack_strings, &count, sizeof(count), &workspace.overflow,
-                                 workspace.data(), workspace.bytes(), &count),
+                                 workspace.data(), workspace.bytes(), reinterpret_cast<sz_stream_t>(&count)),
                      sz_device_memory_mismatch_k);
         expect_equal(regex_serial_.counts(&engine, &haystack_strings, &count, sizeof(count), &workspace.overflow,
                                           workspace.data(), workspace.bytes(), nullptr),

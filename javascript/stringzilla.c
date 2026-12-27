@@ -394,7 +394,7 @@ napi_value utf8FindDenormalizedAPI(napi_env env, napi_callback_info info) {
 
 /** The dispatch point a segmenter class carries, like @c sz_utf8_wordbreaks_best. */
 typedef sz_status_t (*utf8_segmenter_best_t)(sz_cptr_t, sz_size_t, sz_size_t *, sz_size_t, sz_size_t *, sz_capability_t,
-                                             void *);
+                                             sz_stream_t);
 
 /** A segmenter over a Buffer it keeps alive, yielding @c subarray views of it; the segments tile
  *  the text, so the next one always starts at @c cursor. */

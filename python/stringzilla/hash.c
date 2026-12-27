@@ -1544,7 +1544,9 @@ static void Sha256s_free_states_(Sha256s *self) {
 }
 
 static void Sha256s_dealloc(Sha256s *self) {
+    PyThreadState *const released = sz_py_free_begin_(&self->placement);
     Sha256s_free_states_(self);
+    sz_py_free_end_(released);
     if (self->chunks) free(self->chunks);
     sz_py_free_(self);
 }
@@ -1718,7 +1720,8 @@ static PyObject *Sha256s_digest(PyObject *self_obj, PyObject *const *args, Py_ss
     if (!self->lanes_count) return PyList_New(0);
     // A device may write the digests, so they land in the lanes' own memory.
     sz_size_t const digests_bytes = self->lanes_count * STRINGZILLA_SHA256_DIGEST_LENGTH;
-    sz_u8_t *digests = (sz_u8_t *)self->placement.allocate(digests_bytes, self->placement.handle, stream);
+    sz_allocator_t const placement = self->placement;
+    sz_u8_t *digests = (sz_u8_t *)placement.allocate(digests_bytes, placement.handle, stream);
     if (!digests) return PyErr_NoMemory();
     Py_BEGIN_ALLOW_THREADS;
     status = sz_sha256_multistate_digest_best(self->states, self->lanes_count, digests, capabilities, stream);
@@ -1728,7 +1731,9 @@ static PyObject *Sha256s_digest(PyObject *self_obj, PyObject *const *args, Py_ss
     PyObject *result = NULL;
     if (status != sz_success_k) sz_py_raise_status(status, "digest()");
     else result = Sha256_digests_to_list_(digests, self->lanes_count);
-    self->placement.free(digests, digests_bytes, self->placement.handle, stream);
+    PyThreadState *const released = sz_py_free_begin_(&placement);
+    placement.free(digests, digests_bytes, placement.handle, stream);
+    sz_py_free_end_(released);
     return result;
 }
 
@@ -1840,7 +1845,7 @@ static char const doc_Sha256s[] =                                               
     "  lanes (int): How many independent messages to advance together.\n"                            //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
     "    defaulting to capabilities_enabled_cpu(); a GPU's lanes live in its pinned memory.\n"       //
-    "  stream (int, optional): A stream of that vendor as an integer, naming the device, or None\n"  //
+    "  stream (Stream | int, optional): A stream of that vendor, naming the device, or None\n"       //
     "    on the CPU. `update` and `digest` take their own capabilities and stream.\n"                //
     "Example:\n"                                                                                     //
     "  >>> lanes = sz.Sha256s(2)\n"                                                                  //
@@ -1860,7 +1865,7 @@ static char const doc_Sha256s_update[] =                                        
     "       is read in place, whatever its layout, so a tape never leaves its buffer.\n"               //
     "  capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled\n"    //
     "       ones; a GPU mask reads chunks from `Strings.copy`.\n"                                      //
-    "  stream (int, optional): A stream of that vendor as an integer, joined before returning.\n"      //
+    "  stream (Stream | int, optional): A stream of that vendor, joined before returning.\n"           //
     "Returns:\n"                                                                                       //
     "  Sha256s: The same object, to allow chaining.";
 
@@ -1874,7 +1879,7 @@ static char const doc_Sha256s_digest[] =                                        
     "       `len(lanes) * 32` of them - a `(len(lanes), 32)` numpy.uint8 matrix receives one\n"   //
     "       digest per row with zero allocation. Defaults to None.\n"                             //
     "  capabilities (Capability, optional): Capabilities to run, as for `update`.\n"              //
-    "  stream (int, optional): A stream of that vendor as an integer, joined before returning.\n" //
+    "  stream (Stream | int, optional): A stream of that vendor, joined before returning.\n"      //
     "Returns:\n"                                                                                  //
     "  list[bytes]: One digest per lane in lane order, or `out` itself when a buffer is given.\n" //
     "Example:\n"                                                                                  //

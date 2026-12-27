@@ -2,7 +2,7 @@
 
 This directory holds the kernels behind the [C](../../c/README.md) and [C++](../../cpp/README.md) interfaces, and the containers of `stringzilla::types`, all documented by those interfaces.
 Per-family hubs `find.h`, `hash.h`, `cipher.h`, `sort.h`, `compare.h`, `intersect.h`, `strings.h`, `levenshtein.h`, `ngrams.h`, `substrings.h`, `regex.h`, `subdocuments.h`, and the `utf8_*.h` headers declare the family's dispatch points and its kernels, each capability's under its `STRINGZILLA_TARGET_*` macro, from the `c/` header root.
-The `small_string.h` SSO container lives here, beside the kernels, and so do the C++ containers: `string.hpp` with its views and SSO `string`, `strings.hpp` with its string columns, `sets.hpp` with byte sets, and the shared `types.hpp`.
+The `small_string.h` SSO container lives here, beside the kernels, and so do the C++ containers: `string.hpp` with its views and SSO `string`, `strings.hpp` with its string columns, `sets.hpp` with byte sets, `memory.hpp` with the allocator over a C policy, and the shared `types.hpp`.
 
 The kernels are defined under the matching subdirectories of the `include/` root — `find/haswell.h`, `hash/icelake.h`, `strings/neon.h`, and so on — and the C++ SDK headers, the verbs and engines, live in the `cpp/` root, which only `stringzilla::cpp` adds, installed as `include/stringzilla-cpp/`.
 The library compiles the kernels once, one capability per unit in `src/capabilities/`, and header-only builds include them into every translation unit.

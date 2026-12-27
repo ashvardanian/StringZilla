@@ -972,6 +972,7 @@ inline void check_levenshtein_device_warmed_(auto const &backend) {
                          sz_success_k);
     };
     rounds(1, queue, workspace, distances.data());
+    join_(backend.runtime, queue);
     rounds(1, second.handle, other_workspace, other_distances.data());
     join_(backend.runtime, queue), join_(backend.runtime, second.handle);
     std::size_t allocations = 0, waits = 0, readbacks = 0;
@@ -1052,10 +1053,10 @@ inline void check_levenshtein_device_threads_(auto const &backend) {
     for (std::size_t row = 0; row != corpus.queries.size(); ++row)
         std::reverse(reversed_expected.begin() + row * corpus.count(),
                      reversed_expected.begin() + (row + 1) * corpus.count());
-    join_(backend.runtime, queue);
     levenshtein_device_workspace_t const workspace(backend.runtime, backend.levenshtein_workspace, engine,
                                                    corpus.count()),
         other_workspace(backend.runtime, backend.levenshtein_workspace, engine, corpus.count());
+    join_(backend.runtime, queue);
     auto const round = [&](sz_stream_t stream, sz_strings_view_t const &inputs, sz_size_t *output,
                            std::vector<sz_size_t> const &reference, levenshtein_device_workspace_t const &own) {
         expect_equal(sz_levenshtein_distances(&engine, &inputs, nullptr, nullptr, STRINGZILLA_SIZE_MAX, output,
@@ -1638,7 +1639,7 @@ struct substrings_device_engines_t {
         sz_strings_view_t const needles = vocabulary.view().raw;
         expect_equal(
             sz_substrings_engine_init(&host, &needles, sensitivity, policy, STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO, 0,
-                                      0, sz::default_capabilities(), &heap.allocator, nullptr),
+                                      0, sz_cap_cpus_k, &heap.allocator, nullptr),
             sz_success_k);
         expect_equal(
             backend.substrings_init(&device, &needles, sensitivity, policy, STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO,
@@ -2356,6 +2357,7 @@ inline void check_substrings_device_warmed_(auto const &backend) {
         }
     };
     rounds(1, queue, first, mine);
+    join_(backend.runtime, queue);
     rounds(1, second.handle, other, theirs);
     join_(backend.runtime, queue), join_(backend.runtime, second.handle);
     std::size_t allocations = 0, waits = 0, readbacks = 0;
@@ -3066,18 +3068,10 @@ inline void check_regex_device_safety_(auto const &backend) {
     expect_equal(counts_into(counts.data(), 0, workspace.word(), workspace.block.get(), workspace.bytes),
                  sz_unexpected_dimensions_k);
 
-    // A GPU verb takes neither a null stream nor, where this build has another vendor, its stream.
-    auto const counts_on = [&](sz_stream_t queue) {
-        return backend.regex_counts(&engines.device, &device_tape, counts.data(), sizeof(sz_size_t), workspace.word(),
-                                    workspace.block.get(), workspace.bytes, queue);
-    };
-    expect_equal(counts_on(nullptr), sz_missing_gpu_k);
-    bool const on_cuda = sz_capability_group_of_(backend.runtime.capabilities) == sz_capability_group_cuda_k;
-    sz_stream_t foreign = nullptr;
-    if ((on_cuda ? sz_stream_init_rocm(0, &foreign) : sz_stream_init_cuda(0, &foreign)) == sz_success_k) {
-        expect_equal(counts_on(foreign), sz_missing_gpu_k);
-        on_cuda ? sz_stream_free_rocm(foreign) : sz_stream_free_cuda(foreign);
-    }
+    // A GPU verb takes no null stream.
+    expect_equal(backend.regex_counts(&engines.device, &device_tape, counts.data(), sizeof(sz_size_t), workspace.word(),
+                                      workspace.block.get(), workspace.bytes, nullptr),
+                 sz_missing_gpu_k);
 
     // The workspace and the overflow word are refused as the outputs are, and nothing is launched.
     join_(backend.runtime, stream);
@@ -3231,6 +3225,7 @@ inline void check_regex_device_warmed_(auto const &backend) {
             }
         };
         rounds(1, queue, workspace, counts, offsets);
+        join_(backend.runtime, queue);
         rounds(1, second.handle, other, other_counts, other_offsets);
         join_(backend.runtime, queue), join_(backend.runtime, second.handle);
         std::size_t allocations = 0, waits = 0, readbacks = 0;
@@ -3358,6 +3353,7 @@ inline void check_regex_device_threads_(auto const &backend) {
         if (own.overflow[0] || !std::equal(expected.begin(), expected.end(), output))
             fail_backend_(backend.name, "concurrent regex counts of one engine differ from serial");
     };
+    join_(backend.runtime, queue);
     std::thread thread([&] { round(second.handle, reversed_corpus, other, other_counts.data(), reversed_expected); });
     round(queue, forward_corpus, workspace, counts.data(), forward_expected);
     thread.join();
@@ -4317,7 +4313,8 @@ inline void check_strings_device_empties_(device_backend_t const &runtime, strin
 }
 
 /** A tape for a GPU stream comes from that stream's device with no allocator and from the one given
- *  otherwise, frees the way it was allocated, and a refused block leaves it empty. */
+ *  otherwise, frees the way it was allocated, behind the copies queued on it, and a refused block
+ *  leaves it empty. */
 inline void check_strings_device_span_allocate_(device_backend_t const &runtime) {
     sz_strings_span_t span;
     if (expect_equal(sz_strings_span_allocate(&span, 3, 12, nullptr, runtime.capabilities, runtime.stream),
@@ -4325,8 +4322,17 @@ inline void check_strings_device_span_allocate_(device_backend_t const &runtime)
 #if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
         expect_true(device_only_(span.data.u32_tape.offsets) && device_only_(span.data.u32_tape.data));
 #endif
+        pinned_vector<char> const source(12, 'a', pinned_allocator_<char>(runtime));
+        pinned_vector<char> target(12, '#', pinned_allocator_<char>(runtime));
+        sz_ptr_t const payload = span.data.u32_tape.data;
+        expect_equal(sz_memory_copy_best(payload, source.data(), 12, runtime.capabilities, runtime.stream),
+                     sz_success_k);
+        expect_equal(sz_memory_copy_best(target.data(), payload, 12, runtime.capabilities, runtime.stream),
+                     sz_success_k);
         sz_strings_span_free(&span, nullptr, runtime.capabilities, runtime.stream);
         expect_true(span.count == 0 && span.data.u32_tape.offsets == nullptr);
+        join_(runtime, runtime.stream);
+        expect_true(std::equal(target.begin(), target.end(), source.begin()));
     }
     sz_allocator_t pinned = runtime.pinned;
     if (expect_equal(sz_strings_span_allocate(&span, 3, 12, &pinned, runtime.capabilities, runtime.stream),
@@ -4345,9 +4351,11 @@ inline void check_strings_device_span_allocate_(device_backend_t const &runtime)
 /** The owning unescape sizes its column through the stream, from a device tape and from a pinned
  *  one a gather queued on that stream still writes, returning the strings whole, or naming the
  *  first malformed one and keeping no column. */
-inline void check_strings_device_owning_(device_backend_t const &runtime, strings_backend_t const &kernels) {
+template <sz_capability_t vendor_>
+void check_strings_device_owning_(device_backend_t const &runtime, strings_backend_t const &kernels) {
     strings_device_tapes_t const escapes(runtime, {R"(ok\n)", "\\u00e9", R"(bad\q)", "never"});
     sz_strings_view_t const device_view = escapes.all().front().view;
+    auto const stream = sz::stream<vendor_>::from_raw(runtime.capabilities, runtime.stream);
     for (sz_size_t const count : {2, 4}) {
         strings_device_output_t queued(runtime, {sz_kernel_strings_to_tape_k}, count, 64);
         sz_strings_span_t const queued_span = queued.span();
@@ -4360,8 +4368,7 @@ inline void check_strings_device_owning_(device_backend_t const &runtime, string
         for (sz_strings_view_t const &input : {queued_view, prefix}) {
             std::size_t malformed_index = 0;
             auto const [column, status] = sz::unescape(strings_view_t(input), sz_escape_json_k, malformed_index,
-                                                       pinned_allocator_<char>(runtime), runtime.capabilities,
-                                                       runtime.stream);
+                                                       pinned_allocator_<char>(runtime), stream);
             expect_equal(malformed_index, 2);
             expect_equal(status, count == 2 ? status_t::success_k : status_t::invalid_utf8_k);
             expect_equal(strings_in_(column.raw),
@@ -4753,8 +4760,9 @@ inline void check_device_subdocuments_(capability_gate_t const &gate, auto const
 }
 
 /** Registers the strings checks of one vendor's kernels behind @p gate , which no tier narrows. */
-inline void check_device_strings_(capability_gate_t const &gate, device_backend_t const &runtime,
-                                  strings_backend_t const &kernels) {
+template <sz_capability_t vendor_>
+void check_device_strings_(capability_gate_t const &gate, device_backend_t const &runtime,
+                           strings_backend_t const &kernels) {
     std::string const suffix = kernels.name;
     run_test_case(("check_strings_device_span_allocate_(" + suffix + ")").c_str(), gate,
                   rewound_(runtime, [&] { check_strings_device_span_allocate_(runtime); }));
@@ -4773,7 +4781,7 @@ inline void check_device_strings_(capability_gate_t const &gate, device_backend_
     run_test_case(("check_strings_device_queued_(" + suffix + ")").c_str(), gate,
                   rewound_(runtime, [&] { check_strings_device_queued_(runtime, kernels); }));
     run_test_case(("check_strings_device_owning_(" + suffix + ")").c_str(), gate,
-                  rewound_(runtime, [&] { check_strings_device_owning_(runtime, kernels); }));
+                  rewound_(runtime, [&] { check_strings_device_owning_<vendor_>(runtime, kernels); }));
     run_test_case(("check_strings_device_workspaces_(" + suffix + ")").c_str(), gate,
                   rewound_(runtime, [&] { check_strings_device_workspaces_(runtime, kernels); }));
 }

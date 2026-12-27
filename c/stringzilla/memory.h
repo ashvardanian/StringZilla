@@ -29,16 +29,27 @@ extern "C" {
 
 /**
  *  @brief Initializes an allocator whose blocks both the host and the device of @p capabilities
- *      address: the host heap on the CPU, unified memory on CUDA and ROCm, shared buffers on Metal.
+ *      address: the host heap on the CPU, managed memory on CUDA and ROCm, shared buffers on Metal.
  *
- *  The allocator is stateless, its @c handle null, and each call allocates on the device of the
- *  stream it is given, so one allocator serves every device of its vendor.
+ *  Each call allocates on the device of the stream it is given, so one allocator serves every
+ *  device of its vendor.
  *
  *  Pinned and unified blocks are host-visible and may be allocated and freed with a null stream,
  *  from the CPU: on the current device for CUDA and ROCm, on the system default one for Metal.
  *  Device blocks need their device stream to allocate, and any block frees with a null stream.
  *
- *  @param[out] allocator The allocator to initialize.
+ *  On CUDA and ROCm a free that names a stream of the block's device covers only the work queued
+ *  there, so join every other stream using the block first, while a null stream, or one elsewhere
+ *  after its own work, waits for everything the block's device runs. A device block goes behind a
+ *  stream of its own device without waiting. Pinned and unified ones wait for at least the stream
+ *  they name, and the driver may make them wait for the whole device, as CUDA's does.
+ *
+ *  While a graph is captured, a device may refuse to wait, which keeps a device block freed without
+ *  a stream of its device, and the driver may refuse to free any block but a device one behind its
+ *  stream. On CUDA a refused wait voids even a relaxed capture, so freeing a pinned or unified
+ *  block with a null stream does too. Nobody is told, so free device blocks with their stream.
+ *
+ *  @param[out] allocator The allocator to initialize, left alone on failure.
  *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cuda reports;
  *      its group picks the CPU or a GPU vendor.
  *
@@ -47,13 +58,13 @@ extern "C" {
  */
 STRINGZILLA_API sz_status_t sz_allocator_init_unified_best(sz_allocator_t *allocator, sz_capability_t capabilities);
 
-/** Initializes device storage on CUDA and ROCm, shared storage on Metal, or the heap on the CPU.
- *  Each callback uses its stream's device; GPU vendors omitted from the build return
- *  @c sz_missing_gpu_k. */
+/** Initializes an allocator of device memory on CUDA and ROCm, shared buffers on Metal, or the heap
+ *  on the CPU. On CUDA and ROCm a block starts and ends in the order of the stream it names, so
+ *  other streams wait for that one before touching it. */
 STRINGZILLA_API sz_status_t sz_allocator_init_device_best(sz_allocator_t *allocator, sz_capability_t capabilities);
 
-/** Initializes page-locked CUDA or ROCm host storage, shared storage on Metal, or the heap on the
- *  CPU, using each callback's stream; unbuilt GPU vendors return @c sz_missing_gpu_k. */
+/** Initializes an allocator of page-locked host memory on CUDA and ROCm, shared buffers on Metal,
+ *  or the heap on the CPU. */
 STRINGZILLA_API sz_status_t sz_allocator_init_pinned_best(sz_allocator_t *allocator, sz_capability_t capabilities);
 
 /** @copydoc sz_allocator_init_unified_best */
@@ -82,25 +93,23 @@ STRINGZILLA_API sz_status_t sz_allocator_init_pinned_metal(sz_allocator_t *alloc
 #pragma region Transfers
 
 /**
- *  @brief Copies @p bytes from @p source to @p target in host or device memory, queued on
- *      @p stream behind earlier work; a plain copy on the CPU.
+ *  @brief Queues a copy of @p bytes from @p source to @p target behind the work on @p stream.
+ *  @param[out] target The block to write, which may not overlap @p source.
+ *  @param[in] source The block to read.
+ *  @param[in] bytes The size of both blocks, where zero copies nothing.
+ *  @param[in] capabilities One device's capabilities, whose group picks the runtime that copies.
+ *  @param[in] stream Null on the CPU, or a stream of that vendor, never null.
  *
- *  A copy between pinned and device blocks returns at once, and both stay alive and unchanged until
- *  the stream is joined. Pageable host memory costs a wait on every vendor: on CUDA and ROCm a copy
- *  from it returns once the source is staged and one into it once it completes, and on Metal either
- *  waits for the stream, as does a copy of any block this library's allocators did not make.
- *
- *  @param[out] target Where the bytes land, not overlapping @p source.
- *  @param[in] source Where the bytes come from.
- *  @param[in] bytes How many bytes to copy; zero queues nothing.
- *  @param[in] capabilities One device's capabilities; its group picks the runtime that copies.
- *  @param[in] stream Null on the CPU; on a GPU capability, a stream of that vendor, required.
+ *  The CPU copies at once. A copy between pinned and device blocks returns without waiting, and
+ *  both stay allocated, @p source unchanged and @p target unread on the host, until @p stream is
+ *  synchronized. Pageable host memory costs a wait on every vendor: on CUDA and ROCm a copy from it
+ *  returns once the source is staged and one into it once it completes, while Metal waits for
+ *  @p stream, as it does for a block this library's allocators did not make.
  *
  *  @par Statuses:
- *  - @c sz_missing_gpu_k A null or wrong-vendor stream on a GPU, or a vendor this build lacks.
- *  - @c sz_device_memory_mismatch_k On the CPU, any non-null stream, as a plain copy would run
- *    ahead of it.
- *  - @c sz_device_code_mismatch_k The runtime refused the copy.
+ *  - @c sz_device_memory_mismatch_k A CPU copy given a stream, or a range the runtime refuses.
+ *  - @c sz_device_code_mismatch_k A copy the runtime fails to queue.
+ *  - @c sz_missing_gpu_k A null stream on a GPU, or a vendor missing from this build.
  */
 STRINGZILLA_API sz_status_t sz_memory_copy_best(void *target, void const *source, sz_size_t bytes,
                                                 sz_capability_t capabilities, sz_stream_t stream);
@@ -215,22 +224,22 @@ extern "C" {
  *  one vendor it compiles for releases it, on the device that owns it. */
 #if STRINGZILLA_ARCH_CUDA_
 STRINGZILLA_INLINE void sz_engine_release_device_(void *memory_device, sz_size_t memory_bytes,
-                                                  sz_capability_t capability) {
+                                                  sz_capability_t capability, sz_stream_t stream) {
     if (!memory_device || sz_capability_group_of_(capability) != sz_capability_group_cuda_k) return;
-    sz_free_device_cuda_(memory_device, memory_bytes, STRINGZILLA_NULL, STRINGZILLA_NULL);
+    sz_free_device_cuda_(memory_device, memory_bytes, STRINGZILLA_NULL, stream);
 }
 #endif
 #if STRINGZILLA_ARCH_ROCM_
 STRINGZILLA_INLINE void sz_engine_release_device_(void *memory_device, sz_size_t memory_bytes,
-                                                  sz_capability_t capability) {
+                                                  sz_capability_t capability, sz_stream_t stream) {
     if (!memory_device || sz_capability_group_of_(capability) != sz_capability_group_rocm_k) return;
-    sz_free_device_rocm_(memory_device, memory_bytes, STRINGZILLA_NULL, STRINGZILLA_NULL);
+    sz_free_device_rocm_(memory_device, memory_bytes, STRINGZILLA_NULL, stream);
 }
 #endif
 #if !STRINGZILLA_ARCH_CUDA_ && !STRINGZILLA_ARCH_ROCM_
 STRINGZILLA_INLINE void sz_engine_release_device_(void *memory_device, sz_size_t memory_bytes,
-                                                  sz_capability_t capability) {
-    sz_unused_(memory_device), sz_unused_(memory_bytes), sz_unused_(capability);
+                                                  sz_capability_t capability, sz_stream_t stream) {
+    sz_unused_(memory_device), sz_unused_(memory_bytes), sz_unused_(capability), sz_unused_(stream);
 }
 #endif
 

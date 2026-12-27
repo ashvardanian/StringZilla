@@ -24,18 +24,19 @@ namespace stringzilla {
  *  @brief Counts the UTF-8 runes, not bytes, of @p text.
  *  @sa sz_utf8_count_best
  */
-template <a_string text_type_>
-expected<std::size_t> utf8_count(text_type_ const &text, sz_capability_t capabilities, sz_stream_t stream) noexcept {
+template <a_string text_type_, sz_capability_t vendor_>
+expected<std::size_t> utf8_count(text_type_ const &text, stream<vendor_> const &stream) noexcept {
     string_view_t const view = view_of(text);
     sz_size_t runes = 0;
-    sz_status_t const status = sz_utf8_count_best(view.data(), view.size(), &runes, capabilities, stream);
+    sz_status_t const status = sz_utf8_count_best(view.data(), view.size(), &runes, stream.capabilities(),
+                                                  stream.get());
     return {runes, static_cast<status_t>(status)};
 }
 
-/** Counts the UTF-8 runes, not bytes, of @p text, over the default mask. */
+/** Counts the UTF-8 runes, not bytes, of @p text, on the default stream. */
 template <a_string text_type_>
 std::size_t utf8_count(text_type_ const &text) noexcept {
-    return default_mask_value_(utf8_count(text, default_capabilities(), nullptr));
+    return default_mask_value_(utf8_count(text, cpu_stream_t {}));
 }
 
 /**
@@ -43,20 +44,20 @@ std::size_t utf8_count(text_type_ const &text) noexcept {
  *  @return The offset, or @c npos_of the text when it holds no more than @p runes runes.
  *  @sa sz_utf8_seek_best
  */
-template <a_string text_type_>
-expected<std::size_t> utf8_seek(text_type_ const &text, std::size_t runes, sz_capability_t capabilities,
-                                sz_stream_t stream) noexcept {
+template <a_string text_type_, sz_capability_t vendor_>
+expected<std::size_t> utf8_seek(text_type_ const &text, std::size_t runes, stream<vendor_> const &stream) noexcept {
     string_view_t const view = view_of(text);
     sz_cptr_t position = nullptr;
-    sz_status_t const status = sz_utf8_seek_best(view.data(), view.size(), runes, &position, capabilities, stream);
+    sz_status_t const status = sz_utf8_seek_best(view.data(), view.size(), runes, &position, stream.capabilities(),
+                                                 stream.get());
     return {position ? static_cast<std::size_t>(position - view.data()) : npos_of<text_type_>(),
             static_cast<status_t>(status)};
 }
 
-/** The byte offset of rune @p runes of @p text, over the default mask. */
+/** The byte offset of rune @p runes of @p text, on the default stream. */
 template <a_string text_type_>
 std::size_t utf8_seek(text_type_ const &text, std::size_t runes) noexcept {
-    return default_mask_value_(utf8_seek(text, runes, default_capabilities(), nullptr));
+    return default_mask_value_(utf8_seek(text, runes, cpu_stream_t {}));
 }
 
 /**
@@ -103,7 +104,7 @@ class utf8_runes_view {
             sz_size_t consumed = 0;
             [[maybe_unused]] sz_status_t const status = sz_utf8_decode_best(next_, static_cast<size_type>(end_ - next_),
                                                                             runes_, steps_, &runes_count_, &consumed,
-                                                                            default_capabilities(), nullptr);
+                                                                            sz_cap_cpus_k, nullptr);
             sz_assert_(status == sz_success_k);
             next_ += consumed;
             runes_index_ = 0;
@@ -148,7 +149,7 @@ class utf8_runes_view {
             // Past the batch, the remaining runes are counted from `next_`, the first one after it.
             sz_cptr_t target = nullptr;
             [[maybe_unused]] sz_status_t const status = sz_utf8_seek_best(
-                next_, static_cast<size_type>(end_ - next_), n - buffered, &target, default_capabilities(), nullptr);
+                next_, static_cast<size_type>(end_ - next_), n - buffered, &target, sz_cap_cpus_k, nullptr);
             sz_assert_(status == sz_success_k);
             next_ = target ? target : end_;
             decode_();
@@ -211,14 +212,14 @@ enum class split_parts_t {
 enum class empty_segments_t { keep_k, skip_k };
 
 /** A token kernel's dispatch point, like @c sz_utf8_newlines_best, which @c utf8_split_view
- *  drives over @c default_capabilities. */
+ *  drives over every CPU capability. */
 using utf8_tokenizer_best_t = sz_status_t (*)(sz_cptr_t, sz_size_t, sz_size_t *, sz_size_t *, sz_size_t, sz_size_t *,
-                                              sz_size_t *, sz_capability_t, void *);
+                                              sz_size_t *, sz_capability_t, sz_stream_t);
 
 /** A tiling segmenter's dispatch point, like @c sz_utf8_graphemes_best, which
- *  @c utf8_segments_view drives over @c default_capabilities. */
+ *  @c utf8_segments_view drives over every CPU capability. */
 using utf8_segmenter_best_t = sz_status_t (*)(sz_cptr_t, sz_size_t, sz_size_t *, sz_size_t, sz_size_t *,
-                                              sz_capability_t, void *);
+                                              sz_capability_t, sz_stream_t);
 
 /**
  *  @brief A range of string slices split on the delimiter codepoints that a @b token kernel
@@ -294,7 +295,7 @@ class utf8_split_view {
             sz_size_t offsets[steps_], lengths[steps_], count = 0, consumed = 0;
             size_type const length = static_cast<size_type>(end_ - start);
             [[maybe_unused]] sz_status_t const status = tokenizer_(start, length, offsets, lengths, steps_, &count,
-                                                                   &consumed, default_capabilities(), nullptr);
+                                                                   &consumed, sz_cap_cpus_k, nullptr);
             sz_assert_(status == sz_success_k);
             bounds_[0] = start;
             for (size_type i = 0; i != count; ++i)
@@ -431,8 +432,7 @@ class utf8_segments_view {
 
         void fill_() noexcept {
             [[maybe_unused]] sz_status_t const status = segmenter_(suffix_, static_cast<size_type>(end_ - suffix_),
-                                                                   lengths_, steps_, &count_, default_capabilities(),
-                                                                   nullptr);
+                                                                   lengths_, steps_, &count_, sz_cap_cpus_k, nullptr);
             sz_assert_(status == sz_success_k);
             index_ = 0;
         }

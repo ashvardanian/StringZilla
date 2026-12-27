@@ -56,7 +56,9 @@ static sz_size_t *parse_window_widths_(PyObject *widths_object, sz_size_t *count
 }
 
 static void NgramsEngine_dealloc(NgramsEngine *self) {
+    Py_BEGIN_ALLOW_THREADS;
     sz_ngrams_engine_free(&self->engine, STRINGZILLA_NULL);
+    Py_END_ALLOW_THREADS;
     sz_py_free_(self);
 }
 
@@ -250,7 +252,7 @@ static char const doc_NgramsEngine_overlaps[] =                                 
     "  radius (float, optional): The furthest distance a pair may lie at and still score exactly,\n"       //
     "    a distance being the misses over the query's distinct N-grams, summed over every width.\n"        //
     "    A pair past it scores 0.0 at every width, and None or 1.0 keep every score exact.\n"              //
-    "  stream (int, optional): A stream of the engine's device as an integer, or None on the\n"            //
+    "  stream (Stream | int, optional): A stream of the engine's device, or None on the\n"                 //
     "    CPU. A device engine only enqueues there; a host engine raises BufferError.\n"                    //
     "  workspace (buffer, optional): At least `overlaps_workspace(...).device.smallest_bytes` for these\n" //
     "    candidates, which the call writes; without it a CPU call takes one of its own.\n"                 //
@@ -374,7 +376,7 @@ static char const doc_NgramsEngine_sketches[] =                                 
     "  texts (Strings): Texts to sketch.\n"                                                                //
     "  out (buffer): Writable 2-D buffer of unsigned bytes, at least len(texts) rows, contiguous\n"        //
     "    along its column axis; its column count is the number of slots, at least 1.\n"                    //
-    "  stream (int, optional): A stream of the engine's device as an integer, or None on the\n"            //
+    "  stream (Stream | int, optional): A stream of the engine's device, or None on the\n"                 //
     "    CPU. A device engine only enqueues there; a host engine raises BufferError.\n"                    //
     "  workspace (buffer, optional): At least `sketches_workspace(...).device.smallest_bytes` for these\n" //
     "    texts and slots, which the call writes; without it a CPU call takes one of its own.\n"            //
@@ -493,7 +495,7 @@ static char const doc_NgramsEngine[] =                                          
     "    ignored on the CPU.\n"                                                                      //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
     "    defaulting to capabilities_enabled_cpu().\n"                                                //
-    "  stream (int, optional): A stream of that vendor as an integer, naming the device, or None\n"  //
+    "  stream (Stream | int, optional): A stream of that vendor, naming the device, or None\n"       //
     "    on the CPU.\n"                                                                              //
     "Example:\n"                                                                                     //
     "  >>> engine = sz.NgramsEngine(sz.Strings(['abcdef']), [3, 4])\n"                               //

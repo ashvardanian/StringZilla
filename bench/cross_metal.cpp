@@ -63,7 +63,7 @@ void bench_cross_metal(environment_t &env, std::size_t ordinal) {
 #if STRINGZILLA_ARCH_METAL_
     stream_t queue(ordinal, sz_stream_init_metal, sz_stream_free_metal);
     device_backend_t runtime;
-    runtime.selected = {sz::device_kind_t::metal_k, ordinal};
+    runtime.selected = {sz_cap_metal_k, ordinal};
     runtime.capabilities = sz_cap_metal_k;
     runtime.stream = queue.handle;
     if (sz_allocator_init_device_metal(&runtime.device) != sz_success_k)

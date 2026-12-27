@@ -20,8 +20,7 @@
 #include <string> // `std::string`
 #include <vector> // `std::vector`
 
-#include "stringzilla/stringzilla.h"   // `sz_regex_engine_init`, `sz_regex_engine_t`
-#include "stringzilla/stringzilla.hpp" // `sz::default_capabilities`
+#include "stringzilla/stringzilla.h" // `sz_regex_engine_init`, `sz_regex_engine_t`
 
 #include "cross.hpp"   // `regex_tier_t`, `check_regex_unit_`, `check_regex_equivalence_`
 #include "harness.hpp" // `handle_checked_heap_t`, `refusing_c_allocator`, `case_stream_key`, `expect_true`
@@ -35,8 +34,8 @@ static sz_status_t regex_engine_init_dispatched_(sz_regex_engine_t *engine, sz_s
                                                  sz_case_sensitivity_t case_sensitivity, sz_size_t *malformed_index,
                                                  sz_size_t matches_budget, sz_allocator_t *allocator,
                                                  sz_stream_t stream) {
-    return sz_regex_engine_init(engine, patterns, case_sensitivity, malformed_index, matches_budget,
-                                sz::default_capabilities(), allocator, stream);
+    return sz_regex_engine_init(engine, patterns, case_sensitivity, malformed_index, matches_budget, sz_cap_cpus_k,
+                                allocator, stream);
 }
 
 /** The dispatched builder and the verbs that walk whatever capability it prepared for. */
@@ -144,9 +143,9 @@ void test_regex_safety() {
         sz_strings_view_t const strings = strings_over_(malformed, views);
         sz_regex_engine_t engine {};
         sz_size_t index = STRINGZILLA_SIZE_MAX;
-        expect_equal(sz_regex_engine_init(&engine, &strings, sz_cased_k, &index, 0, sz::default_capabilities(),
-                                          &heap.allocator, nullptr),
-                     sz_invalid_syntax_k);
+        expect_equal(
+            sz_regex_engine_init(&engine, &strings, sz_cased_k, &index, 0, sz_cap_cpus_k, &heap.allocator, nullptr),
+            sz_invalid_syntax_k);
         expect_true(index == 1 && engine.memory == nullptr);
         expect_equal(heap.live_allocations, 0);
     }
@@ -156,7 +155,7 @@ void test_regex_safety() {
     {
         handle_checked_heap_t heap;
         sz_regex_engine_t engine;
-        expect_equal(sz_regex_engine_init(&engine, &pattern_strings, sz_cased_k, nullptr, 0, sz::default_capabilities(),
+        expect_equal(sz_regex_engine_init(&engine, &pattern_strings, sz_cased_k, nullptr, 0, sz_cap_cpus_k,
                                           &heap.allocator, nullptr),
                      sz_success_k);
         std::vector<std::string> const malformed {std::string("ab\xFF\xC3" "1\xE2\x82", 7), // `\xC3` ends before `1`
@@ -185,7 +184,7 @@ void test_regex_safety() {
     {
         handle_checked_heap_t heap;
         sz_regex_engine_t engine;
-        expect_equal(sz_regex_engine_init(&engine, &pattern_strings, sz_cased_k, nullptr, 0, sz::default_capabilities(),
+        expect_equal(sz_regex_engine_init(&engine, &pattern_strings, sz_cased_k, nullptr, 0, sz_cap_cpus_k,
                                           &heap.allocator, nullptr),
                      sz_success_k);
         std::vector<std::string> const one_replacement {"x"};
@@ -219,9 +218,9 @@ void test_regex_safety() {
     {
         sz_allocator_t refusing = refusing_c_allocator();
         sz_regex_engine_t engine {};
-        expect_equal(sz_regex_engine_init(&engine, &pattern_strings, sz_cased_k, nullptr, 0, sz::default_capabilities(),
-                                          &refusing, nullptr),
-                     sz_bad_alloc_k);
+        expect_equal(
+            sz_regex_engine_init(&engine, &pattern_strings, sz_cased_k, nullptr, 0, sz_cap_cpus_k, &refusing, nullptr),
+            sz_bad_alloc_k);
         expect_equal(engine.memory, nullptr);
     }
 
@@ -231,7 +230,7 @@ void test_regex_safety() {
         rationed_heap_t rationed(granted);
         sz_regex_engine_t engine {};
         sz_status_t const status = sz_regex_engine_init(&engine, &pattern_strings, sz_cased_k, nullptr, 0,
-                                                        sz::default_capabilities(), &rationed.allocator, nullptr);
+                                                        sz_cap_cpus_k, &rationed.allocator, nullptr);
         if (status == sz_success_k) {
             std::vector<sz_size_t> offsets(2, 0);
             regex_workspace_t workspace(sz_regex_workspace, &engine, haystack_views);

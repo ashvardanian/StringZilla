@@ -48,7 +48,7 @@ char const doc_utf8_norm[] =                                                    
     "    out (buffer, optional): Writable bytes, 3 times as long as `text` for NFD and NFC and 11\n"   //
     "        times for the others, from `sz.copy` on a GPU; the call writes into it and returns the\n" //
     "        written length.\n"                                                                        //
-    "    stream (int, optional): A stream of that vendor as an integer, naming the device, or None.\n" //
+    "    stream (Stream | int, optional): A stream of that vendor, naming the device, or None.\n"      //
     "\n"                                                                                               //
     "Returns:\n"                                                                                       //
     "    bytes | int: The normalized UTF-8 string, or its length when written into `out`.\n"           //

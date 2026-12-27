@@ -615,13 +615,12 @@ def test_utf8_uncased_fold_agrees_across_backends(backend_results, text):
     SIMD lanes, and every GPU writing into `out` agrees with them."""
     results = backend_results(lambda capabilities: sz.utf8_uncased_fold(text, capabilities=capabilities))
     for vendor, gpu in enabled_gpus.items():
-        stream = getattr(sz, f"stream_init_{vendor}")(0)
+        stream = getattr(sz.Stream, vendor)(0)
         source = memoryview(sz.copy(text.encode(), gpu, stream=stream))
-        out = sz.copy(len(text.encode()) * 3, gpu, memory="pinned", stream=stream)
+        out = sz.copy(len(text.encode()) * 3, gpu, memory=sz.MemoryKind.PINNED, stream=stream)
         length = sz.utf8_uncased_fold(source, capabilities=gpu, out=out, stream=stream)
         sz.synchronize(gpu, stream)
         results[gpu] = bytes(out)[:length]
-        getattr(sz, f"stream_free_{vendor}")(stream)
     assert_backends_agree(results, format_inputs=lambda: repr(text))
 
 

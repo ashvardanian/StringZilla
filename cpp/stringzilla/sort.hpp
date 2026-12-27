@@ -18,7 +18,7 @@
 
 #include "stringzilla/string.hpp" // `string_view_t`
 
-#include "stringzilla/devices.hpp" // `default_capabilities`
+#include "stringzilla/devices.hpp" // `stream`
 
 namespace ashvardanian {
 namespace stringzilla {
@@ -86,18 +86,16 @@ enum class sort_direction_t : bool {
  *      sorted (partial sort).
  *  @param[in] direction Whether the smallest or the largest strings come first.
  *  @param[in] allocator Serves the scratch memory of the sort.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The calling CPU thread by default, or a device to run on.
  *
  *  @par Statuses:
  *  - @c unexpected_dimensions_k @p order is too short.
  */
 template <typename container_type_, a_string_extractor<container_type_> string_extractor_,
-          a_host_accessible_allocator allocator_type_ = std::allocator<char>>
+          a_host_accessible_allocator allocator_type_ = std::allocator<char>, sz_capability_t vendor_ = sz_cap_cpus_k>
 status_t argsort(container_type_ const &container, string_extractor_ const &extractor, std::span<sz_size_t> order,
                  std::size_t top_count = 0, sort_direction_t direction = sort_direction_t::ascending_k,
-                 allocator_type_ allocator = {}, sz_capability_t capabilities = default_capabilities(),
-                 sz_stream_t stream = nullptr) noexcept {
+                 allocator_type_ allocator = {}, stream<vendor_> const &stream = {}) noexcept {
     if (order.size() < container.size()) return status_t::unexpected_dimensions_k;
 
     // Pack the arguments into a single structure to reference it from the callback.
@@ -109,7 +107,7 @@ status_t argsort(container_type_ const &container, string_extractor_ const &extr
     typename std::allocator_traits<allocator_type_>::template rebind_alloc<char> bytes_allocator(allocator);
     return with_allocator_(bytes_allocator, [&](sz_alloc_type &c_allocator) {
         return sz_sort_order_best(&strings, static_cast<sz_size_t>(top_count), static_cast<sz_bool_t>(direction),
-                                  &c_allocator, order.data(), capabilities, stream);
+                                  &c_allocator, order.data(), stream.capabilities(), stream.get());
     });
 }
 
@@ -118,12 +116,11 @@ status_t argsort(container_type_ const &container, string_extractor_ const &extr
  *  @sa sz_sort_uncased_order_best
  */
 template <typename container_type_, a_string_extractor<container_type_> string_extractor_,
-          a_host_accessible_allocator allocator_type_ = std::allocator<char>>
+          a_host_accessible_allocator allocator_type_ = std::allocator<char>, sz_capability_t vendor_ = sz_cap_cpus_k>
 status_t argsort_utf8_uncased(container_type_ const &container, string_extractor_ const &extractor,
                               std::span<sz_size_t> order, std::size_t top_count = 0,
                               sort_direction_t direction = sort_direction_t::ascending_k,
-                              allocator_type_ allocator = {}, sz_capability_t capabilities = default_capabilities(),
-                              sz_stream_t stream = nullptr) noexcept {
+                              allocator_type_ allocator = {}, stream<vendor_> const &stream = {}) noexcept {
     if (order.size() < container.size()) return status_t::unexpected_dimensions_k;
 
     using args_t = strings_args_<container_type_, string_extractor_>;
@@ -134,8 +131,8 @@ status_t argsort_utf8_uncased(container_type_ const &container, string_extractor
     typename std::allocator_traits<allocator_type_>::template rebind_alloc<char> bytes_allocator(allocator);
     return with_allocator_(bytes_allocator, [&](sz_alloc_type &c_allocator) {
         return sz_sort_uncased_order_best(&strings, static_cast<sz_size_t>(top_count),
-                                          static_cast<sz_bool_t>(direction), &c_allocator, order.data(), capabilities,
-                                          stream);
+                                          static_cast<sz_bool_t>(direction), &c_allocator, order.data(),
+                                          stream.capabilities(), stream.get());
     });
 }
 
@@ -168,36 +165,34 @@ status_t resize_or_bad_alloc_(container_type_ &container, std::size_t count) noe
  *  @param[in] top_count If non-zero, only the first @p top_count entries are sorted fully.
  *  @param[in] direction Whether the smallest or the largest strings come first.
  *  @param[in] allocator Serves the returned indices and the scratch memory of the sort.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The calling CPU thread by default, or a device to run on.
  *  @return The permutation.
  */
 template <typename container_type_, a_string_extractor<container_type_> string_extractor_,
-          a_host_accessible_allocator allocator_type_ = std::allocator<char>>
+          a_host_accessible_allocator allocator_type_ = std::allocator<char>, sz_capability_t vendor_ = sz_cap_cpus_k>
 expected<sorted_indices<allocator_type_>> argsort( //
     container_type_ const &container, string_extractor_ const &extractor, std::size_t top_count = 0,
     sort_direction_t direction = sort_direction_t::ascending_k, allocator_type_ allocator = {},
-    sz_capability_t capabilities = default_capabilities(), sz_stream_t stream = nullptr) noexcept {
+    stream<vendor_> const &stream = {}) noexcept {
     sorted_indices<allocator_type_> order(allocator);
     status_t status = resize_or_bad_alloc_(order, container.size());
     if (succeeded(status))
-        status = argsort(container, extractor, {order.data(), order.size()}, top_count, direction, allocator,
-                         capabilities, stream);
+        status = argsort(container, extractor, {order.data(), order.size()}, top_count, direction, allocator, stream);
     return {std::move(order), status};
 }
 
 /** @overload */
-template <typename container_type_, a_host_accessible_allocator allocator_type_ = std::allocator<char>>
+template <typename container_type_, a_host_accessible_allocator allocator_type_ = std::allocator<char>,
+          sz_capability_t vendor_ = sz_cap_cpus_k>
     requires std::is_convertible_v<typename container_type_::value_type, string_view_t>
 expected<sorted_indices<allocator_type_>> argsort(container_type_ const &container, std::size_t top_count = 0,
                                                   sort_direction_t direction = sort_direction_t::ascending_k,
                                                   allocator_type_ allocator = {},
-                                                  sz_capability_t capabilities = default_capabilities(),
-                                                  sz_stream_t stream = nullptr) noexcept {
+                                                  stream<vendor_> const &stream = {}) noexcept {
     using string_like_type = typename container_type_::value_type;
     return argsort(
         container, [](string_like_type const &s) -> string_view_t { return s; }, top_count, direction, allocator,
-        capabilities, stream);
+        stream);
 }
 
 /**
@@ -207,35 +202,35 @@ expected<sorted_indices<allocator_type_>> argsort(container_type_ const &contain
  *  @param[in] top_count If non-zero, only the first @p top_count entries are sorted fully.
  *  @param[in] direction Whether the smallest or the largest strings come first.
  *  @param[in] allocator Serves the returned indices and the scratch memory of the sort.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The calling CPU thread by default, or a device to run on.
  *  @return The permutation.
  */
 template <typename container_type_, a_string_extractor<container_type_> string_extractor_,
-          a_host_accessible_allocator allocator_type_ = std::allocator<char>>
+          a_host_accessible_allocator allocator_type_ = std::allocator<char>, sz_capability_t vendor_ = sz_cap_cpus_k>
 expected<sorted_indices<allocator_type_>> argsort_utf8_uncased( //
     container_type_ const &container, string_extractor_ const &extractor, std::size_t top_count = 0,
     sort_direction_t direction = sort_direction_t::ascending_k, allocator_type_ allocator = {},
-    sz_capability_t capabilities = default_capabilities(), sz_stream_t stream = nullptr) noexcept {
+    stream<vendor_> const &stream = {}) noexcept {
     sorted_indices<allocator_type_> order(allocator);
     status_t status = resize_or_bad_alloc_(order, container.size());
     if (succeeded(status))
         status = argsort_utf8_uncased(container, extractor, {order.data(), order.size()}, top_count, direction,
-                                      allocator, capabilities, stream);
+                                      allocator, stream);
     return {std::move(order), status};
 }
 
 /** @overload */
-template <typename container_type_, a_host_accessible_allocator allocator_type_ = std::allocator<char>>
+template <typename container_type_, a_host_accessible_allocator allocator_type_ = std::allocator<char>,
+          sz_capability_t vendor_ = sz_cap_cpus_k>
     requires std::is_convertible_v<typename container_type_::value_type, string_view_t>
 expected<sorted_indices<allocator_type_>> argsort_utf8_uncased( //
     container_type_ const &container, std::size_t top_count = 0,
     sort_direction_t direction = sort_direction_t::ascending_k, allocator_type_ allocator = {},
-    sz_capability_t capabilities = default_capabilities(), sz_stream_t stream = nullptr) noexcept {
+    stream<vendor_> const &stream = {}) noexcept {
     using string_like_type = typename container_type_::value_type;
     return argsort_utf8_uncased(
         container, [](string_like_type const &s) -> string_view_t { return s; }, top_count, direction, allocator,
-        capabilities, stream);
+        stream);
 }
 
 } // namespace stringzilla

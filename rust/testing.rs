@@ -18,10 +18,24 @@ extern crate std;
 use alloc::vec::Vec;
 use std::{eprintln, format};
 
-use crate::{ITERATORS_DEFAULT_STEPS, SegmenterKernel, Utf8Segments};
+use crate::{Capabilities, CudaStream, HipStream, ITERATORS_DEFAULT_STEPS, MetalStream, SegmenterKernel, Utf8Segments};
 
 /// The variable [`seed`] reads, the one the C++ suites read.
 const SEED_VARIABLE: &str = "STRINGZILLA_SEED";
+
+/// Runs the test of the first GPU's vendor on a stream of that GPU, and announces a skip without
+/// one.
+pub(crate) fn on_first_gpu(cuda: fn(&CudaStream), hip: fn(&HipStream), metal: fn(&MetalStream)) {
+    if Capabilities::enabled_cuda(0).is_ok() {
+        cuda(&CudaStream::new(0).unwrap());
+    } else if Capabilities::enabled_rocm(0).is_ok() {
+        hip(&HipStream::new(0).unwrap());
+    } else if Capabilities::enabled_metal(0).is_ok() {
+        metal(&MetalStream::new(0).unwrap());
+    } else {
+        skipped("no GPU device");
+    }
+}
 
 // region Shared Testing
 /// Announces a skipped test on stderr, so a run shows what it left out rather than passing in

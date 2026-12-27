@@ -4,7 +4,7 @@
 //! Author: Ash Vardanian
 //! Date: August 7, 2026
 
-use core::alloc::{Allocator, Layout};
+use core::alloc::Layout;
 use core::ffi::c_void;
 
 use super::*;
@@ -84,12 +84,17 @@ where
 ///
 /// On a GPU, `source` and `target` lie in memory the device reaches, like a `Vec` of a
 /// [`PinnedAllocator`], or [`Status::DeviceMemoryMismatch`] is returned.
-pub fn utf8_norm_in(source: &[u8], form: NormalForm, target: &mut [u8], stream: &Stream) -> Result<usize, Status> {
+pub fn utf8_norm_in<V: Vendor>(
+    source: &[u8],
+    form: NormalForm,
+    target: &mut [u8],
+    stream: &Stream<V>,
+) -> Result<usize, Status> {
     if target.len() < target_capacity(source.len(), form).ok_or(Status::OverflowRisk)? {
         return Err(Status::UnexpectedDimensions);
     }
     // A device writes the length too, so it lands in memory that device reaches.
-    let pinned = PinnedAllocator::new(stream)?;
+    let pinned = StreamMemory::pinned(stream)?;
     let layout = Layout::new::<usize>();
     let written = pinned.allocate(layout).map_err(|_| Status::BadAlloc)?.cast::<usize>();
     let status = unsafe {

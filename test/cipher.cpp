@@ -13,8 +13,7 @@
 
 /*  Make sure to include the StringZilla headers before anything else, to intercept missing
  *  `#include` directives and other issues. */
-#include "stringzilla/stringzilla.h"   // `sz_aes256_gcm_encrypt_best`, `sz_aes256_gcm_decrypt_best`
-#include "stringzilla/stringzilla.hpp" // `sz::default_capabilities`
+#include "stringzilla/stringzilla.h" // `sz_aes256_gcm_encrypt_best`, `sz_aes256_gcm_decrypt_best`
 
 #include <cstring> // `std::memcpy`
 
@@ -72,7 +71,7 @@ void test_cipher_safety() {
 
     sz_aes256_key_t counter_key;
     sz_aes256_gcm_key_t authenticated_key;
-    sz_capability_t const capabilities = sz::default_capabilities();
+    sz_capability_t const capabilities = sz_cap_cpus_k;
     expect_equal(sz_aes256_key_init_best(&counter_key, secret, capabilities, nullptr), sz_success_k);
     expect_equal(sz_aes256_gcm_key_init_best(&authenticated_key, secret, capabilities, nullptr), sz_success_k);
 

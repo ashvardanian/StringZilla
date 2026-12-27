@@ -130,7 +130,7 @@ STRINGZILLA_API sz_status_t sz_regex_engine_init(sz_regex_engine_t *engine, sz_s
                                                  sz_allocator_t *allocator, sz_stream_t stream);
 
 /** Returns the engine's block to the allocator that built it, once the work queued on @p stream is
- *  done with it, emptying @p engine. */
+ *  done with it, emptying @p engine. Join every other stream using it first. */
 STRINGZILLA_API void sz_regex_engine_free(sz_regex_engine_t *engine, sz_stream_t stream);
 
 /**
@@ -770,7 +770,7 @@ STRINGZILLA_API sz_status_t sz_regex_engine_init(sz_regex_engine_t *engine, sz_s
 }
 
 STRINGZILLA_API void sz_regex_engine_free(sz_regex_engine_t *engine, sz_stream_t stream) {
-    sz_engine_release_device_(engine->memory_device, engine->memory_bytes, engine->capability);
+    sz_engine_release_device_(engine->memory_device, engine->memory_bytes, engine->capability, stream);
     sz_regex_engine_free_(engine, stream);
 }
 

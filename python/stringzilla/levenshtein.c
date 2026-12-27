@@ -40,7 +40,9 @@ static int parse_levenshtein_symbol_(PyObject *symbol_obj, sz_levenshtein_symbol
 }
 
 static void LevenshteinEngine_dealloc(LevenshteinEngine *self) {
+    Py_BEGIN_ALLOW_THREADS;
     sz_levenshtein_engine_free(&self->engine, STRINGZILLA_NULL);
+    Py_END_ALLOW_THREADS;
     sz_py_free_(self);
 }
 
@@ -166,7 +168,7 @@ static char const doc_LevenshteinEngine_distances[] =                           
     "    shorter. A GPU engine reads neither hint.\n"                                                     //
     "  bound (int, optional): The largest distance reported exactly. A candidate past it reports\n"       //
     "    exactly bound + 1, and None keeps every distance exact.\n"                                       //
-    "  stream (int, optional): A stream of the engine's device as an integer, or None on the\n"           //
+    "  stream (Stream | int, optional): A stream of the engine's device, or None on the\n"                //
     "    CPU. A device engine enqueues there, so `out` must be device-reachable; a host\n"                //
     "    engine raises BufferError.\n"                                                                    //
     "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"         //
@@ -320,7 +322,7 @@ static char const doc_LevenshteinEngine[] =                                     
     "  symbol (str, optional): 'bytes' counts byte edits, 'runes' counts UTF-8 rune edits.\n"        //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
     "    defaulting to capabilities_enabled_cpu().\n"                                                //
-    "  stream (int, optional): A stream of that vendor as an integer, naming the device, or None\n"  //
+    "  stream (Stream | int, optional): A stream of that vendor, naming the device, or None\n"       //
     "    on the CPU.\n"                                                                              //
     "Example:\n"                                                                                     //
     "  >>> engine = sz.LevenshteinEngine(sz.Strings(['hello']), symbol='bytes')\n"                   //

@@ -94,7 +94,8 @@
 
 #include "stringzilla/metal.h"       // `sz_device_enter_metal_`
 #include "stringzilla/stringzilla.h" // `sz_stream_t`
-#include "stringzilla/strings.hpp"   // `vector`, `policy_allocator`
+#include "stringzilla/memory.hpp"    // `policy_allocator`
+#include "stringzilla/strings.hpp"   // `vector`
 
 #if defined(_MSC_VER)
 #include <intrin.h> // `_ReadWriteBarrier`
@@ -386,22 +387,22 @@ inline constexpr auto cpu_best =
 
 /** A requested GPU, before checking whether its runtime and ordinal are available. */
 struct device_selection_t {
-    sz::device_kind_t backend;
+    sz_capability_t vendor;
     std::size_t ordinal;
 };
 
-inline std::string_view device_name(sz::device_kind_t kind) noexcept {
-    switch (kind) {
-    case sz::device_kind_t::cpu_k: return "cpu";
-    case sz::device_kind_t::cuda_k: return "cuda";
-    case sz::device_kind_t::rocm_k: return "rocm";
-    case sz::device_kind_t::metal_k: return "metal";
+inline std::string_view device_name(sz_capability_t vendor) noexcept {
+    switch (vendor) {
+    case sz_cap_cpus_k: return "cpu";
+    case sz_cap_cuda_k: return "cuda";
+    case sz_cap_rocm_k: return "rocm";
+    case sz_cap_metal_k: return "metal";
     }
     return "unrecognized";
 }
 
 struct device_backend_t {
-    device_selection_t selected {sz::device_kind_t::cpu_k, 0};
+    device_selection_t selected {sz_cap_cpus_k, 0};
     sz_capability_t capabilities = 0;
     sz_stream_t stream = nullptr;
     sz_allocator_t device {}, pinned {};
@@ -473,7 +474,7 @@ struct stream_t {
 
 /** The twin of @c policy_allocator over a device policy picked at runtime. */
 template <typename value_type_>
-using device_policy_allocator = stream_allocator_<value_type_, nullptr, nullptr, memory_access_t_::device_only_k>;
+using device_policy_allocator = stream_allocator_<value_type_, sz_cap_cpus_k, nullptr, memory_access_t_::device_only_k>;
 
 /** The heap policy as a container allocator, on the default alignment every workspace sits on. */
 template <typename value_type_>
@@ -985,17 +986,17 @@ inline std::optional<std::vector<device_selection_t>> parse_devices(std::string_
         std::string_view const entry = text.substr(0, comma);
         std::size_t const colon = entry.find(':');
         if (colon == std::string_view::npos) return std::nullopt;
-        std::string_view const vendor = entry.substr(0, colon);
-        sz::device_kind_t backend;
-        if (vendor == "cuda") backend = sz::device_kind_t::cuda_k;
-        else if (vendor == "rocm") backend = sz::device_kind_t::rocm_k;
-        else if (vendor == "metal") backend = sz::device_kind_t::metal_k;
+        std::string_view const name = entry.substr(0, colon);
+        sz_capability_t vendor = 0;
+        if (name == "cuda") vendor = sz_cap_cuda_k;
+        else if (name == "rocm") vendor = sz_cap_rocm_k;
+        else if (name == "metal") vendor = sz_cap_metal_k;
         else return std::nullopt;
         std::string_view const number = entry.substr(colon + 1);
         std::size_t ordinal = 0;
         auto const [end, error] = std::from_chars(number.data(), number.data() + number.size(), ordinal);
         if (error != std::errc {} || end != number.data() + number.size()) return std::nullopt;
-        devices.push_back({backend, ordinal});
+        devices.push_back({vendor, ordinal});
         if (comma == std::string_view::npos) return devices;
         text.remove_prefix(comma + 1);
     } while (!text.empty());
@@ -1007,11 +1008,11 @@ inline std::optional<std::vector<device_selection_t>> parse_devices(std::string_
 inline sz_status_t check_device(device_selection_t device) noexcept {
     sz_size_t count = 1;
     sz_status_t status = sz_success_k;
-    switch (device.backend) {
-    case sz::device_kind_t::cpu_k: break;
-    case sz::device_kind_t::cuda_k: status = sz_count_devices_cuda(&count); break;
-    case sz::device_kind_t::rocm_k: status = sz_count_devices_rocm(&count); break;
-    case sz::device_kind_t::metal_k: status = sz_count_devices_metal(&count); break;
+    switch (device.vendor) {
+    case sz_cap_cpus_k: break;
+    case sz_cap_cuda_k: status = sz_count_devices_cuda(&count); break;
+    case sz_cap_rocm_k: status = sz_count_devices_rocm(&count); break;
+    case sz_cap_metal_k: status = sz_count_devices_metal(&count); break;
     }
     if (status != sz_success_k) return status;
     return device.ordinal < count ? sz_success_k : sz_missing_gpu_k;
@@ -1113,7 +1114,7 @@ inline bench_settings_t read_bench_settings(int argc, char **argv) noexcept {
 inline void print(bench_settings_t const &settings) {
     if (settings.devices) {
         for (device_selection_t const &device : *settings.devices)
-            fmt::println("- Device: {}:{}", device_name(device.backend), device.ordinal);
+            fmt::println("- Device: {}:{}", device_name(device.vendor), device.ordinal);
     }
     else fmt::println("- Devices: auto");
     fmt::println("- Seed: {}", settings.seed);

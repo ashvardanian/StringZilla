@@ -18,7 +18,7 @@
 
 #include "stringzilla/string.hpp" // `string_view_t`
 
-#include "stringzilla/devices.hpp" // `default_capabilities`
+#include "stringzilla/devices.hpp" // `stream`
 
 namespace ashvardanian {
 namespace stringzilla {
@@ -27,19 +27,19 @@ namespace stringzilla {
  *  @brief Hashes @p text under @p seed.
  *  @sa sz_hash_best
  */
-template <a_string text_type_>
-expected<std::uint64_t> hash(text_type_ const &text, std::uint64_t seed, sz_capability_t capabilities,
-                             sz_stream_t stream) noexcept {
+template <a_string text_type_, sz_capability_t vendor_>
+expected<std::uint64_t> hash(text_type_ const &text, std::uint64_t seed, stream<vendor_> const &stream) noexcept {
     string_view_t const view = view_of(text);
     sz_u64_t hashed = 0;
-    sz_status_t const status = sz_hash_best(view.data(), view.size(), seed, &hashed, capabilities, stream);
+    sz_status_t const status = sz_hash_best(view.data(), view.size(), seed, &hashed, stream.capabilities(),
+                                            stream.get());
     return {hashed, static_cast<status_t>(status)};
 }
 
-/** Hashes @p text under @p seed, over the default mask. */
+/** Hashes @p text under @p seed, on the default stream. */
 template <a_string text_type_>
 std::uint64_t hash(text_type_ const &text, std::uint64_t seed = 0) noexcept {
-    return default_mask_value_(hash(text, seed, default_capabilities(), nullptr));
+    return default_mask_value_(hash(text, seed, cpu_stream_t {}));
 }
 
 /**
@@ -50,47 +50,45 @@ std::uint64_t hash(text_type_ const &text, std::uint64_t seed = 0) noexcept {
  *  @par Statuses:
  *  - @c unexpected_dimensions_k @p hashes and @p seeds differ in length.
  */
-template <a_string text_type_>
+template <a_string text_type_, sz_capability_t vendor_ = sz_cap_cpus_k>
 status_t hash_multiseed(text_type_ const &text, std::span<std::uint64_t const> seeds, std::span<std::uint64_t> hashes,
-                        sz_capability_t capabilities = default_capabilities(), sz_stream_t stream = nullptr) noexcept {
+                        stream<vendor_> const &stream = {}) noexcept {
     if (seeds.size() != hashes.size()) return status_t::unexpected_dimensions_k;
     string_view_t const view = view_of(text);
     return static_cast<status_t>(
         sz_hash_multiseed_best(view.data(), view.size(), reinterpret_cast<sz_u64_t const *>(seeds.data()), seeds.size(),
-                               reinterpret_cast<sz_u64_t *>(hashes.data()), capabilities, stream));
+                               reinterpret_cast<sz_u64_t *>(hashes.data()), stream.capabilities(), stream.get()));
 }
 
 /**
  *  @brief Sums the values of the bytes of @p text.
  *  @sa sz_bytesum_best
  */
-template <a_string text_type_>
-expected<std::uint64_t> bytesum(text_type_ const &text, sz_capability_t capabilities, sz_stream_t stream) noexcept {
+template <a_string text_type_, sz_capability_t vendor_>
+expected<std::uint64_t> bytesum(text_type_ const &text, stream<vendor_> const &stream) noexcept {
     string_view_t const view = view_of(text);
     sz_u64_t sum = 0;
-    sz_status_t const status = sz_bytesum_best(view.data(), view.size(), &sum, capabilities, stream);
+    sz_status_t const status = sz_bytesum_best(view.data(), view.size(), &sum, stream.capabilities(), stream.get());
     return {sum, static_cast<status_t>(status)};
 }
 
-/** Sums the values of the bytes of @p text, over the default mask. */
+/** Sums the values of the bytes of @p text, on the default stream. */
 template <a_string text_type_>
 std::uint64_t bytesum(text_type_ const &text) noexcept {
-    return default_mask_value_(bytesum(text, default_capabilities(), nullptr));
+    return default_mask_value_(bytesum(text, cpu_stream_t {}));
 }
 
 /**
  *  @brief Overwrites the @p string slice with random bytes.
  *  @param[out] string The string to overwrite.
  *  @param[in] nonce "Number used once" seeding the random number generator, @b never repeat it!
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The calling CPU thread by default, or a device to run on.
  *  @sa sz_fill_random_best
  */
-inline status_t fill_random(string_span_t string, std::uint64_t nonce,
-                            sz_capability_t capabilities = default_capabilities(),
-                            sz_stream_t stream = nullptr) noexcept {
-    return static_cast<status_t>(
-        sz_fill_random_best(string.data(), string.size(), static_cast<sz_u64_t>(nonce), capabilities, stream));
+template <sz_capability_t vendor_ = sz_cap_cpus_k>
+status_t fill_random(string_span_t string, std::uint64_t nonce, stream<vendor_> const &stream = {}) noexcept {
+    return static_cast<status_t>(sz_fill_random_best(string.data(), string.size(), static_cast<sz_u64_t>(nonce),
+                                                     stream.capabilities(), stream.get()));
 }
 
 /**

@@ -303,10 +303,10 @@ pub fn sha256_multistate_digest(states: &[Sha256], digests: &mut [Sha256Digest])
 /// On a GPU, `states` and `texts` lie in memory the device reaches, like a `Vec` of a
 /// [`PinnedAllocator`] and a [`Strings::copy_in`] column, or [`Status::DeviceMemoryMismatch`] is
 /// returned.
-pub fn sha256_multistate_update_in(
+pub fn sha256_multistate_update_in<V: Vendor>(
     states: &mut [Sha256],
     texts: StringsView<'_>,
-    stream: &Stream,
+    stream: &Stream<V>,
 ) -> Result<(), Status> {
     if texts.len() != states.len() {
         return Err(Status::UnexpectedDimensions);
@@ -325,10 +325,10 @@ pub fn sha256_multistate_update_in(
 
 /// [`sha256_multistate_digest`] on the device of `stream`, into `digests` that device reaches,
 /// joining the stream before returning.
-pub fn sha256_multistate_digest_in(
+pub fn sha256_multistate_digest_in<V: Vendor>(
     states: &[Sha256],
     digests: &mut [Sha256Digest],
-    stream: &Stream,
+    stream: &Stream<V>,
 ) -> Result<(), Status> {
     if digests.len() != states.len() {
         return Err(Status::UnexpectedDimensions);

@@ -36,7 +36,7 @@ std::vector<device_selection_t> select_devices(std::optional<std::vector<device_
         for (device_selection_t const &selection : *requested) {
             sz_status_t const status = check_device(selection);
             if (status != sz_success_k) {
-                fmt::println(stderr, "Device {}:{} is unavailable (status {})", device_name(selection.backend),
+                fmt::println(stderr, "Device {}:{} is unavailable (status {})", device_name(selection.vendor),
                              selection.ordinal, static_cast<int>(status));
                 std::exit(1);
             }
@@ -44,9 +44,8 @@ std::vector<device_selection_t> select_devices(std::optional<std::vector<device_
         }
     }
     else {
-        for (sz::device_kind_t kind :
-             {sz::device_kind_t::cuda_k, sz::device_kind_t::rocm_k, sz::device_kind_t::metal_k})
-            if (check_device({kind, 0}) == sz_success_k) devices.push_back({kind, 0});
+        for (sz_capability_t vendor : {sz_cap_cuda_k, sz_cap_rocm_k, sz_cap_metal_k})
+            if (check_device({vendor, 0}) == sz_success_k) devices.push_back({vendor, 0});
     }
     return devices;
 }
@@ -87,11 +86,11 @@ int main(int argc, char **argv) {
         bench_cross_wasm(env);
         if constexpr (!STRINGZILLA_HEADER_ONLY) {
             for (device_selection_t device : devices) {
-                switch (device.backend) {
-                case sz::device_kind_t::cuda_k: bench_cross_cuda(env, device.ordinal); break;
-                case sz::device_kind_t::rocm_k: bench_cross_rocm(env, device.ordinal); break;
-                case sz::device_kind_t::metal_k: bench_cross_metal(env, device.ordinal); break;
-                case sz::device_kind_t::cpu_k: break;
+                switch (device.vendor) {
+                case sz_cap_cuda_k: bench_cross_cuda(env, device.ordinal); break;
+                case sz_cap_rocm_k: bench_cross_rocm(env, device.ordinal); break;
+                case sz_cap_metal_k: bench_cross_metal(env, device.ordinal); break;
+                case sz_cap_cpus_k: break;
                 }
             }
         }

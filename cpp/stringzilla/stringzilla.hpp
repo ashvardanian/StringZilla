@@ -8,16 +8,16 @@
  *  Every header stands alone, and this one includes them all. The containers, which call no kernel
  *  and need no library, live in <tt>include/stringzilla/</tt>:
  *
- *  - <tt>types.hpp</tt> - @c status_t, @c expected, @c heap_allocator, @c policy_allocator
- *    and @c vector.
+ *  - <tt>types.hpp</tt> - @c status_t, @c expected, @c heap_allocator and @c vector.
+ *  - <tt>memory.hpp</tt> - @c policy_allocator, over the blocks of any C policy.
  *  - <tt>sets.hpp</tt> - @c byteset_t, @c look_up_table_t and the character sets.
  *  - <tt>string.hpp</tt> - @c string_view_t, @c string_span_t and the owning @c string.
  *  - <tt>strings.hpp</tt> - @c strings_view_t and the owned @c strings column.
  *
  *  The verbs, which link the library and mirror the C families, live in <tt>cpp/stringzilla/</tt>:
  *
- *  - <tt>devices.hpp</tt> - @c device_t, @c default_capabilities, @c copy, and the GPU
- *    allocators, like @c cuda_device_allocator and @c hip_pinned_allocator.
+ *  - <tt>devices.hpp</tt> - @c stream of the CPU or a GPU vendor, like @c cuda_stream_t, @c copy, and the
+ *    GPU allocators, like @c cuda_device_allocator and @c hip_pinned_allocator.
  *  - <tt>compare.hpp</tt> - @c starts_with, @c ends_with, @c remove_prefix and @c remove_suffix.
  *  - <tt>find.hpp</tt> - @c find, @c rfind, the byte-set searches, and the ranges of matches and splits.
  *  - <tt>hash.hpp</tt> - @c hash, @c bytesum, @c fill_random, @c hash_t and @c std::hash.
@@ -27,11 +27,11 @@
  *    the UTF-8 counts, ranges, normalization and case-insensitive verbs.
  *  - <tt>sort.hpp</tt> - @c argsort and @c argsort_utf8_uncased.
  *  - <tt>intersect.hpp</tt> - @c intersect.
- *  - <tt>levenshtein.hpp</tt> - @c levenshtein_engine_t, edit distances of query batches.
- *  - <tt>ngrams.hpp</tt> - @c ngrams_engine_t, N-gram overlaps and MinHash sketches.
- *  - <tt>substrings.hpp</tt> - @c substrings_engine_t, multi-pattern substring search.
- *  - <tt>subdocuments.hpp</tt> - @c subdocuments_engine_t, JSON and XML path queries.
- *  - <tt>regex.hpp</tt> - @c regex_engine_t, multi-pattern regular expressions.
+ *  - <tt>levenshtein.hpp</tt> - @c levenshtein_engine, edit distances of query batches.
+ *  - <tt>ngrams.hpp</tt> - @c ngrams_engine, N-gram overlaps and MinHash sketches.
+ *  - <tt>substrings.hpp</tt> - @c substrings_engine, multi-pattern substring search.
+ *  - <tt>subdocuments.hpp</tt> - @c subdocuments_engine, JSON and XML path queries.
+ *  - <tt>regex.hpp</tt> - @c regex_engine, multi-pattern regular expressions.
  *
  *  @see Compile Health: https://artificial-mind.net/projects/compile-health/
  *  @see StringZilla: https://github.com/ashvardanian/StringZilla/blob/main/README.md
@@ -45,11 +45,12 @@
 #endif
 
 #include "stringzilla/types.hpp"   // `byte_t`
+#include "stringzilla/memory.hpp"  // `policy_allocator`
 #include "stringzilla/sets.hpp"    // `carray`
 #include "stringzilla/string.hpp"  // `string`, `string_slice`
 #include "stringzilla/strings.hpp" // `strings`
 
-#include "stringzilla/devices.hpp"         // `device_t`
+#include "stringzilla/devices.hpp"         // `stream`, `cuda_stream_t`
 #include "stringzilla/compare.hpp"         // `starts_with`, `ends_with`
 #include "stringzilla/find.hpp"            // `find`, `rfind`
 #include "stringzilla/hash.hpp"            // `hash`, `bytesum`

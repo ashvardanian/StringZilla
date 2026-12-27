@@ -6,7 +6,7 @@
  *      splits, through the dispatch points of @c find.h.
  *
  *  Every verb takes @c a_string, from StringZilla and STL strings to string literals. The default
- *  mask returns a plain result, while an explicit capability mask and stream return an @c expected.
+ *  stream returns a plain result, while an explicit one returns an @c expected.
  */
 #ifndef STRINGZILLA_FIND_HPP_
 #define STRINGZILLA_FIND_HPP_
@@ -23,7 +23,7 @@
 
 #include "stringzilla/string.hpp" // `string_view_t`
 
-#include "stringzilla/devices.hpp" // `default_capabilities`
+#include "stringzilla/devices.hpp" // `stream`
 
 /** A string slice borrows its bytes, so a range may keep one past the call that made it. @cond */
 template <typename char_type_>
@@ -41,45 +41,45 @@ namespace stringzilla {
  *      when there is none or @p skip passes the end.
  *  @sa sz_find_best
  */
-template <a_string haystack_type_, a_string needle_type_>
+template <a_string haystack_type_, a_string needle_type_, sz_capability_t vendor_>
 expected<std::size_t> find(haystack_type_ const &haystack, needle_type_ const &needle, std::size_t skip,
-                           sz_capability_t capabilities, sz_stream_t stream) noexcept {
+                           stream<vendor_> const &stream) noexcept {
     string_view_t const text = view_of(haystack), pattern = view_of(needle);
     if (skip > text.size()) return {npos_of<haystack_type_>(), status_t::success_k};
     if (pattern.empty()) return {skip, status_t::success_k};
     sz_cptr_t match = nullptr;
     sz_status_t const status = sz_find_best(text.data() + skip, text.size() - skip, pattern.data(), pattern.size(),
-                                            &match, capabilities, stream);
+                                            &match, stream.capabilities(), stream.get());
     return {match ? static_cast<std::size_t>(match - text.data()) : npos_of<haystack_type_>(),
             static_cast<status_t>(status)};
 }
 
-/** Finds the first @p needle past the first @p skip bytes, over the default mask. */
+/** Finds the first @p needle past the first @p skip bytes, on the default stream. */
 template <a_string haystack_type_, a_string needle_type_>
 std::size_t find(haystack_type_ const &haystack, needle_type_ const &needle, std::size_t skip = 0) noexcept {
-    return default_mask_value_(find(haystack, needle, skip, default_capabilities(), nullptr));
+    return default_mask_value_(find(haystack, needle, skip, cpu_stream_t {}));
 }
 
 /**
  *  @brief Finds the first @p character in @p haystack, past its first @p skip bytes.
  *  @sa sz_find_byte_best
  */
-template <a_string haystack_type_>
+template <a_string haystack_type_, sz_capability_t vendor_>
 expected<std::size_t> find(haystack_type_ const &haystack, char character, std::size_t skip,
-                           sz_capability_t capabilities, sz_stream_t stream) noexcept {
+                           stream<vendor_> const &stream) noexcept {
     string_view_t const text = view_of(haystack);
     if (skip > text.size()) return {npos_of<haystack_type_>(), status_t::success_k};
     sz_cptr_t match = nullptr;
     sz_status_t const status = sz_find_byte_best(text.data() + skip, text.size() - skip, &character, &match,
-                                                 capabilities, stream);
+                                                 stream.capabilities(), stream.get());
     return {match ? static_cast<std::size_t>(match - text.data()) : npos_of<haystack_type_>(),
             static_cast<status_t>(status)};
 }
 
-/** Finds the first @p character past the first @p skip bytes, over the default mask. */
+/** Finds the first @p character past the first @p skip bytes, on the default stream. */
 template <a_string haystack_type_>
 std::size_t find(haystack_type_ const &haystack, char character, std::size_t skip = 0) noexcept {
-    return default_mask_value_(find(haystack, character, skip, default_capabilities(), nullptr));
+    return default_mask_value_(find(haystack, character, skip, cpu_stream_t {}));
 }
 
 /**
@@ -88,22 +88,22 @@ std::size_t find(haystack_type_ const &haystack, char character, std::size_t ski
  *      @c npos_of the haystack.
  *  @sa sz_rfind_best
  */
-template <a_string haystack_type_, a_string needle_type_>
-expected<std::size_t> rfind(haystack_type_ const &haystack, needle_type_ const &needle, sz_capability_t capabilities,
-                            sz_stream_t stream) noexcept {
+template <a_string haystack_type_, a_string needle_type_, sz_capability_t vendor_>
+expected<std::size_t> rfind(haystack_type_ const &haystack, needle_type_ const &needle,
+                            stream<vendor_> const &stream) noexcept {
     string_view_t const text = view_of(haystack), pattern = view_of(needle);
     if (pattern.empty()) return {text.size(), status_t::success_k};
     sz_cptr_t match = nullptr;
     sz_status_t const status = sz_rfind_best(text.data(), text.size(), pattern.data(), pattern.size(), &match,
-                                             capabilities, stream);
+                                             stream.capabilities(), stream.get());
     return {match ? static_cast<std::size_t>(match - text.data()) : npos_of<haystack_type_>(),
             static_cast<status_t>(status)};
 }
 
-/** Finds the last @p needle, over the default mask. */
+/** Finds the last @p needle, on the default stream. */
 template <a_string haystack_type_, a_string needle_type_>
 std::size_t rfind(haystack_type_ const &haystack, needle_type_ const &needle) noexcept {
-    return default_mask_value_(rfind(haystack, needle, default_capabilities(), nullptr));
+    return default_mask_value_(rfind(haystack, needle, cpu_stream_t {}));
 }
 
 /**
@@ -123,20 +123,20 @@ std::size_t rfind(haystack_type_ const &haystack, needle_type_ const &needle, st
  *  @brief Finds the last @p character in @p haystack.
  *  @sa sz_rfind_byte_best
  */
-template <a_string haystack_type_>
-expected<std::size_t> rfind(haystack_type_ const &haystack, char character, sz_capability_t capabilities,
-                            sz_stream_t stream) noexcept {
+template <a_string haystack_type_, sz_capability_t vendor_>
+expected<std::size_t> rfind(haystack_type_ const &haystack, char character, stream<vendor_> const &stream) noexcept {
     string_view_t const text = view_of(haystack);
     sz_cptr_t match = nullptr;
-    sz_status_t const status = sz_rfind_byte_best(text.data(), text.size(), &character, &match, capabilities, stream);
+    sz_status_t const status = sz_rfind_byte_best(text.data(), text.size(), &character, &match, stream.capabilities(),
+                                                  stream.get());
     return {match ? static_cast<std::size_t>(match - text.data()) : npos_of<haystack_type_>(),
             static_cast<status_t>(status)};
 }
 
-/** Finds the last @p character in @p haystack, over the default mask. */
+/** Finds the last @p character in @p haystack, on the default stream. */
 template <a_string haystack_type_>
 std::size_t rfind(haystack_type_ const &haystack, char character) noexcept {
-    return default_mask_value_(rfind(haystack, character, default_capabilities(), nullptr));
+    return default_mask_value_(rfind(haystack, character, cpu_stream_t {}));
 }
 
 /** Finds the last @p character at or before @p until. */
@@ -177,14 +177,14 @@ byteset_t byteset_of_(characters_type_ const &characters) noexcept {
  *  @brief Finds the first byte of @p set in @p haystack, past its first @p skip bytes.
  *  @sa sz_find_byteset_best
  */
-template <a_string haystack_type_>
+template <a_string haystack_type_, sz_capability_t vendor_>
 expected<std::size_t> find_first_of(haystack_type_ const &haystack, byteset_t const &set, std::size_t skip,
-                                    sz_capability_t capabilities, sz_stream_t stream) noexcept {
+                                    stream<vendor_> const &stream) noexcept {
     string_view_t const text = view_of(haystack);
     if (skip > text.size()) return {npos_of<haystack_type_>(), status_t::success_k};
     sz_cptr_t match = nullptr;
     sz_status_t const status = sz_find_byteset_best(text.data() + skip, text.size() - skip, &set.raw(), &match,
-                                                    capabilities, stream);
+                                                    stream.capabilities(), stream.get());
     return {match ? static_cast<std::size_t>(match - text.data()) : npos_of<haystack_type_>(),
             static_cast<status_t>(status)};
 }
@@ -193,7 +193,7 @@ expected<std::size_t> find_first_of(haystack_type_ const &haystack, byteset_t co
 template <a_string haystack_type_, typename characters_type_>
 std::size_t find_first_of(haystack_type_ const &haystack, characters_type_ const &characters,
                           std::size_t skip = 0) noexcept {
-    return default_mask_value_(find_first_of(haystack, byteset_of_(characters), skip, default_capabilities(), nullptr));
+    return default_mask_value_(find_first_of(haystack, byteset_of_(characters), skip, cpu_stream_t {}));
 }
 
 /** Finds the first byte outside @p characters, a set or a string of them, past @p skip bytes. */
@@ -207,13 +207,14 @@ std::size_t find_first_not_of(haystack_type_ const &haystack, characters_type_ c
  *  @brief Finds the last byte of @p set in @p haystack at or before @p until.
  *  @sa sz_rfind_byteset_best
  */
-template <a_string haystack_type_>
+template <a_string haystack_type_, sz_capability_t vendor_>
 expected<std::size_t> find_last_of(haystack_type_ const &haystack, byteset_t const &set, std::size_t until,
-                                   sz_capability_t capabilities, sz_stream_t stream) noexcept {
+                                   stream<vendor_> const &stream) noexcept {
     string_view_t const text = view_of(haystack);
     std::size_t const length = until < text.size() ? until + 1 : text.size();
     sz_cptr_t match = nullptr;
-    sz_status_t const status = sz_rfind_byteset_best(text.data(), length, &set.raw(), &match, capabilities, stream);
+    sz_status_t const status = sz_rfind_byteset_best(text.data(), length, &set.raw(), &match, stream.capabilities(),
+                                                     stream.get());
     return {match ? static_cast<std::size_t>(match - text.data()) : npos_of<haystack_type_>(),
             static_cast<status_t>(status)};
 }
@@ -222,7 +223,7 @@ expected<std::size_t> find_last_of(haystack_type_ const &haystack, byteset_t con
 template <a_string haystack_type_, typename characters_type_>
 std::size_t find_last_of(haystack_type_ const &haystack, characters_type_ const &characters,
                          std::size_t until = string_view_t::npos) noexcept {
-    return default_mask_value_(find_last_of(haystack, byteset_of_(characters), until, default_capabilities(), nullptr));
+    return default_mask_value_(find_last_of(haystack, byteset_of_(characters), until, cpu_stream_t {}));
 }
 
 /** Finds the last byte outside @p characters, a set or a string of them, at or before @p until. */

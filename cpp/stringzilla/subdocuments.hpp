@@ -15,7 +15,7 @@
 
 #include "stringzilla/strings.hpp" // `strings_view_t`
 
-#include "stringzilla/devices.hpp" // `default_capabilities`
+#include "stringzilla/devices.hpp" // `stream`
 
 namespace ashvardanian {
 namespace stringzilla {
@@ -26,24 +26,26 @@ namespace stringzilla {
  *  The engine is never written once made, so any number of threads and streams share it, each
  *  call running in a workspace of its own, sized by @ref workspace.
  *
+ *  @tparam vendor_ Whose streams it takes, @c sz_cap_cuda_k for one.
  *  @sa sz_subdocuments_engine_init, sz_subdocuments_workspace, sz_subdocuments_contains,
  *      sz_subdocuments_counts, sz_subdocuments_find
  */
-class subdocuments_engine_t {
+template <sz_capability_t vendor_ = sz_cap_cpus_k>
+class subdocuments_engine {
     sz_subdocuments_engine_t raw_ {};
 
   public:
     /** Holds nothing, so every verb refuses. */
-    subdocuments_engine_t() noexcept = default;
-    subdocuments_engine_t(subdocuments_engine_t &&other) noexcept : raw_(std::exchange(other.raw_, {})) {}
-    subdocuments_engine_t &operator=(subdocuments_engine_t &&other) noexcept {
+    subdocuments_engine() noexcept = default;
+    subdocuments_engine(subdocuments_engine &&other) noexcept : raw_(std::exchange(other.raw_, {})) {}
+    subdocuments_engine &operator=(subdocuments_engine &&other) noexcept {
         std::swap(raw_, other.raw_);
         return *this;
     }
-    ~subdocuments_engine_t() noexcept { sz_subdocuments_engine_free(&raw_, nullptr); }
+    ~subdocuments_engine() noexcept { sz_subdocuments_engine_free(&raw_, nullptr); }
 
     /**
-     *  @brief Compiles @p paths for the best capability of @p capabilities.
+     *  @brief Compiles @p paths for the best capability of @p stream.
      *  @param[in] paths The vocabulary, one RFC 9535 JSON path or XPath 1.0 path per string.
      *  @param[in] format The grammar of the documents every verb reads.
      *  @param[in] options How JSON walks read what RFC 8259 leaves open.
@@ -51,17 +53,16 @@ class subdocuments_engine_t {
      *  @param[in] allocator Source of the engine's block, kept until it is destroyed, or null for
      *      the heap on the CPU, CUDA and ROCm, whose kernels read a copy queued into the stream's
      *      device memory, and shared Metal storage on Metal.
-     *  @param[in] capabilities Capabilities to pick from.
-     *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+     *  @param[in] stream The calling CPU thread by default, or a device to run on.
      */
-    static expected<subdocuments_engine_t> make(strings_view_t paths, sz_subdocuments_format_t format,
-                                                sz_subdocuments_options_t options, std::size_t &malformed_index,
-                                                sz_allocator_t *allocator = nullptr,
-                                                sz_capability_t capabilities = default_capabilities(),
-                                                sz_stream_t stream = nullptr) noexcept {
-        expected<subdocuments_engine_t> made {{}, status_t::success_k};
-        made.status = static_cast<status_t>(sz_subdocuments_engine_init(
-            &made.value.raw_, &paths.raw, format, options, &malformed_index, capabilities, allocator, stream));
+    static expected<subdocuments_engine> make(strings_view_t paths, sz_subdocuments_format_t format,
+                                              sz_subdocuments_options_t options, std::size_t &malformed_index,
+                                              sz_allocator_t *allocator = nullptr,
+                                              stream<vendor_> const &stream = {}) noexcept {
+        expected<subdocuments_engine> made {{}, status_t::success_k};
+        made.status = static_cast<status_t>(sz_subdocuments_engine_init(&made.value.raw_, &paths.raw, format, options,
+                                                                        &malformed_index, stream.capabilities(),
+                                                                        allocator, stream.get()));
         return made;
     }
 
@@ -77,10 +78,10 @@ class subdocuments_engine_t {
     /** The workspace every verb takes for up to @p documents_count documents of
      *  @p documents_bytes bytes together, from those sizes alone. */
     expected<sz_workspace_t> workspace(std::size_t documents_count, std::size_t documents_bytes,
-                                       sz_stream_t stream = nullptr) const noexcept {
+                                       stream<vendor_> const &stream = {}) const noexcept {
         expected<sz_workspace_t> sized {{}, status_t::success_k};
         sized.status = static_cast<status_t>(
-            sz_subdocuments_workspace(&raw_, documents_count, documents_bytes, &sized.value, stream));
+            sz_subdocuments_workspace(&raw_, documents_count, documents_bytes, &sized.value, stream.get()));
         return sized;
     }
 
@@ -91,19 +92,20 @@ class subdocuments_engine_t {
      *  @param[out] malformed_index As @ref counts takes it.
      *  @param[out] overflow As @ref counts takes it.
      *  @param[in] workspace As @ref counts takes it.
-     *  @param[in] stream Null on the CPU, or the stream of the engine's device.
+     *  @param[in] stream The calling CPU thread by default, or a stream of the engine's device.
      *
      *  @par Statuses:
      *  - @c unexpected_dimensions_k @p contained holds fewer bits than there are documents, or
      *    @p workspace is short.
      */
     status_t contains(strings_view_t documents, std::span<sz_u1x8_t> contained, std::size_t &malformed_index,
-                      std::size_t &overflow, std::span<byte_t> workspace, sz_stream_t stream = nullptr) const noexcept {
+                      std::size_t &overflow, std::span<byte_t> workspace,
+                      stream<vendor_> const &stream = {}) const noexcept {
         if (contained.size() < documents.size() / 8 + (documents.size() % 8 != 0))
             return status_t::unexpected_dimensions_k;
         return static_cast<status_t>(sz_subdocuments_contains(&raw_, &documents.raw, contained.data(), &malformed_index,
                                                               &overflow, workspace.data(), workspace.size_bytes(),
-                                                              stream));
+                                                              stream.get()));
     }
 
     /**
@@ -119,7 +121,7 @@ class subdocuments_engine_t {
      *      the workspace seats, whose outputs are undefined.
      *  @param[in] workspace At least the @c device.smallest_bytes of @ref workspace for these
      *      documents, in memory the engine's device reaches.
-     *  @param[in] stream Null on the CPU, or the stream of the engine's device.
+     *  @param[in] stream The calling CPU thread by default, or a stream of the engine's device.
      *
      *  @par Statuses:
      *  - @c invalid_syntax_k On the CPU, a malformed document.
@@ -128,12 +130,12 @@ class subdocuments_engine_t {
      */
     status_t counts(strings_view_t documents, std::span<std::size_t> counts, std::size_t counts_stride,
                     std::size_t &malformed_index, std::size_t &overflow, std::span<byte_t> workspace,
-                    sz_stream_t stream = nullptr) const noexcept {
+                    stream<vendor_> const &stream = {}) const noexcept {
         if (counts.size_bytes() < strided_bytes_(documents.size(), counts_stride, sizeof(std::size_t)))
             return status_t::unexpected_dimensions_k;
         return static_cast<status_t>(sz_subdocuments_counts(&raw_, &documents.raw, counts.data(), counts_stride,
                                                             &malformed_index, &overflow, workspace.data(),
-                                                            workspace.size_bytes(), stream));
+                                                            workspace.size_bytes(), stream.get()));
     }
 
     /**
@@ -145,7 +147,7 @@ class subdocuments_engine_t {
      *  @param[out] malformed_index As @ref counts takes it.
      *  @param[out] overflow As @ref counts takes it.
      *  @param[in] workspace As @ref counts takes it.
-     *  @param[in] stream Null on the CPU, or the stream of the engine's device.
+     *  @param[in] stream The calling CPU thread by default, or a stream of the engine's device.
      *
      *  @par Statuses:
      *  - @c unexpected_dimensions_k @p matches_offsets holds no more boundaries than documents, or
@@ -153,13 +155,15 @@ class subdocuments_engine_t {
      */
     status_t find(strings_view_t documents, std::span<sz_match_t> matches, std::span<std::size_t> matches_offsets,
                   std::size_t &malformed_index, std::size_t &overflow, std::span<byte_t> workspace,
-                  sz_stream_t stream = nullptr) const noexcept {
+                  stream<vendor_> const &stream = {}) const noexcept {
         if (matches_offsets.size() <= documents.size()) return status_t::unexpected_dimensions_k;
         return static_cast<status_t>(sz_subdocuments_find(&raw_, &documents.raw, matches.data(), matches.size(),
                                                           matches_offsets.data(), &malformed_index, &overflow,
-                                                          workspace.data(), workspace.size_bytes(), stream));
+                                                          workspace.data(), workspace.size_bytes(), stream.get()));
     }
 };
+
+using subdocuments_engine_t = subdocuments_engine<>;
 
 } // namespace stringzilla
 } // namespace ashvardanian

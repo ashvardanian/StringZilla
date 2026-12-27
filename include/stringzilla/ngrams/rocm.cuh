@@ -169,7 +169,7 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_engine_init_rocm_(sz_ngrams_engine_t *e
  *      into the stream's device memory, which the kernels read.
  *  @return @c sz_success_k , @c sz_unexpected_dimensions_k for widths the host refuses or a query
  *      whose hit words outgrow a warp's shared memory, @c sz_bad_alloc_k when either block cannot
- *      be taken, or @c sz_missing_gpu_k for a missing device or a stream not of this vendor.
+ *      be taken, or @c sz_missing_gpu_k for a missing device.
  *  @sa sz_ngrams_engine_init
  */
 STRINGZILLA_INLINE sz_status_t sz_ngrams_engine_init_scoped_rocm_(

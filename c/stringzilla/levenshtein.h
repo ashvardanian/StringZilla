@@ -75,7 +75,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init(sz_levenshtein_engine_t *
                                                        sz_stream_t stream);
 
 /** Returns @p engine 's block to the allocator that built it, once the work queued on @p stream is
- *  done with it, and leaves it empty. */
+ *  done with it, and leaves it empty. Join every other stream using it first. */
 STRINGZILLA_API void sz_levenshtein_engine_free(sz_levenshtein_engine_t *engine, sz_stream_t stream);
 
 /**
@@ -509,7 +509,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init(sz_levenshtein_engine_t *
 }
 
 STRINGZILLA_API void sz_levenshtein_engine_free(sz_levenshtein_engine_t *engine, sz_stream_t stream) {
-    sz_engine_release_device_(engine->memory_device, engine->memory_bytes, engine->capability);
+    sz_engine_release_device_(engine->memory_device, engine->memory_bytes, engine->capability, stream);
     sz_levenshtein_engine_free_(engine, stream);
 }
 

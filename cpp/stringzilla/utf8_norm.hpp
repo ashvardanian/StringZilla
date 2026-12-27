@@ -15,7 +15,7 @@
 
 #include "stringzilla/string.hpp" // `string_view_t`
 
-#include "stringzilla/devices.hpp" // `default_capabilities`
+#include "stringzilla/devices.hpp" // `stream`
 
 namespace ashvardanian {
 namespace stringzilla {
@@ -25,26 +25,25 @@ namespace stringzilla {
  *  @param[in] text Any @c a_string.
  *  @param[in] form One of @c sz_normal_form_nfd_k, @c sz_normal_form_nfc_k,
  *      @c sz_normal_form_nfkd_k, @c sz_normal_form_nfkc_k, or @c sz_normal_form_nfkc_casefold_k.
- *  @param[in] capabilities Capabilities to pick from.
- *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+ *  @param[in] stream The calling CPU thread by default, or a device to run on.
  *  @return The offset, or @c npos_of the text when it is already in @p form.
  *  @sa sz_utf8_find_denormalized_best
  */
-template <a_string text_type_>
+template <a_string text_type_, sz_capability_t vendor_>
 expected<std::size_t> utf8_find_denormalized(text_type_ const &text, sz_normal_form_t form,
-                                             sz_capability_t capabilities, sz_stream_t stream) noexcept {
+                                             stream<vendor_> const &stream) noexcept {
     string_view_t const view = view_of(text);
     sz_cptr_t match = nullptr;
-    sz_status_t const status = sz_utf8_find_denormalized_best(view.data(), view.size(), form, &match, capabilities,
-                                                              stream);
+    sz_status_t const status = sz_utf8_find_denormalized_best(view.data(), view.size(), form, &match,
+                                                              stream.capabilities(), stream.get());
     return {match ? static_cast<std::size_t>(match - view.data()) : npos_of<text_type_>(),
             static_cast<status_t>(status)};
 }
 
-/** The offset of the first byte of @p text breaking @p form, over the default mask. */
+/** The offset of the first byte of @p text breaking @p form, on the default stream. */
 template <a_string text_type_>
 std::size_t utf8_find_denormalized(text_type_ const &text, sz_normal_form_t form) noexcept {
-    return default_mask_value_(utf8_find_denormalized(text, form, default_capabilities(), nullptr));
+    return default_mask_value_(utf8_find_denormalized(text, form, cpu_stream_t {}));
 }
 
 /** Whether @p text is already in the normalization @p form. */
@@ -58,20 +57,19 @@ bool is_normalized(text_type_ const &text, sz_normal_form_t form) noexcept {
  *      @c sz_utf8_norm_target_capacity bytes.
  *  @sa sz_utf8_norm_best
  */
-template <typename allocator_type_>
+template <typename allocator_type_, sz_capability_t vendor_ = sz_cap_cpus_k>
 status_t utf8_normalize(string<allocator_type_> &text, sz_normal_form_t form,
-                        sz_capability_t capabilities = default_capabilities(), sz_stream_t stream = nullptr) noexcept {
+                        stream<vendor_> const &stream = {}) noexcept {
     string_view_t const source = text.view();
     string<allocator_type_> result(text.get_allocator());
     status_t status = status_t::success_k;
     std::size_t const capacity = sz_utf8_norm_target_capacity(source.size(), form);
-    status_t const resized = result.resize_and_overwrite(
-        capacity, [&](char *output, std::size_t) -> std::size_t {
-            sz_size_t length = 0;
-            status = static_cast<status_t>(
-                sz_utf8_norm_best(source.data(), source.size(), form, output, &length, capabilities, stream));
-            return length;
-        });
+    status_t const resized = result.resize_and_overwrite(capacity, [&](char *output, std::size_t) -> std::size_t {
+        sz_size_t length = 0;
+        status = static_cast<status_t>(sz_utf8_norm_best(source.data(), source.size(), form, output, &length,
+                                                         stream.capabilities(), stream.get()));
+        return length;
+    });
     if (failed(resized)) return resized;
     if (failed(status)) return status;
     text.swap(result);

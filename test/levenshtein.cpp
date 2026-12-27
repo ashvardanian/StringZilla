@@ -12,8 +12,7 @@
 
 /*  Make sure to include the StringZilla headers before anything else, to intercept missing
  *  `#include` directives and other issues. */
-#include "stringzilla/stringzilla.h"   // `sz_levenshtein_engine_init`, `sz_levenshtein_engine_t`
-#include "stringzilla/stringzilla.hpp" // `sz::default_capabilities`
+#include "stringzilla/stringzilla.h" // `sz_levenshtein_engine_init`, `sz_levenshtein_engine_t`
 
 #include "cross.hpp"   // `levenshtein_backend_t`, `check_levenshtein_unit_`, `check_levenshtein_equivalence_`
 #include "harness.hpp" // `case_stream_key`
@@ -27,7 +26,7 @@ namespace ashvardanian::stringzilla::test {
 static sz_status_t levenshtein_engine_init_dispatched_(sz_levenshtein_engine_t *engine,
                                                        sz_strings_view_t const *queries, sz_levenshtein_symbol_t symbol,
                                                        sz_allocator_t *allocator, sz_stream_t stream) {
-    return sz_levenshtein_engine_init(engine, queries, symbol, sz::default_capabilities(), allocator, stream);
+    return sz_levenshtein_engine_init(engine, queries, symbol, sz_cap_cpus_k, allocator, stream);
 }
 
 /** The dispatched builder and the verb that scores whatever capability it prepared for. */

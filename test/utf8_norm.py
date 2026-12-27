@@ -386,14 +386,13 @@ def test_utf8_norm_agrees_across_backends(backend_results, text, form):
     expected = unicodedata.normalize(form, text).encode("utf-8")
     results = backend_results(lambda capabilities: sz.utf8_norm(text, form, capabilities=capabilities))
     for vendor, gpu in enabled_gpus.items():
-        stream = getattr(sz, f"stream_init_{vendor}")(0)
+        stream = getattr(sz.Stream, vendor)(0)
         source = memoryview(sz.copy(text.encode(), gpu, stream=stream))
         growth = 3 if form in ("NFD", "NFC") else 11
-        out = sz.copy(len(text.encode()) * growth, gpu, memory="pinned", stream=stream)
+        out = sz.copy(len(text.encode()) * growth, gpu, memory=sz.MemoryKind.PINNED, stream=stream)
         length = sz.utf8_norm(source, form, capabilities=gpu, out=out, stream=stream)
         sz.synchronize(gpu, stream)
         results[gpu] = bytes(out)[:length]
-        getattr(sz, f"stream_free_{vendor}")(stream)
     assert_backends_agree(results, oracle=expected, format_inputs=lambda: f"{text!r} form={form}")
 
 
@@ -432,11 +431,10 @@ def test_strings_normalize_agrees_across_backends(backend_results, form: str):
 
     results = backend_results(normalize)
     for vendor, gpu in enabled_gpus.items():
-        stream = getattr(sz, f"stream_init_{vendor}")(0)
+        stream = getattr(sz.Stream, vendor)(0)
         results[gpu] = normalize(gpu, stream)
         with pytest.raises(BufferError):
             sz.Strings(texts).normalize(form, capabilities=gpu, stream=stream)
-        getattr(sz, f"stream_free_{vendor}")(stream)
     assert_backends_agree(results, oracle=(expected, expected))
 
 

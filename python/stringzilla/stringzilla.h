@@ -85,7 +85,8 @@ extern sz_bool_t sz_py_export_strings_as_u32tape(PyObject *object, sz_cptr_t *da
 extern sz_bool_t sz_py_export_strings_as_u64tape(PyObject *object, sz_cptr_t *data, sz_u64_t const **offsets,
                                                  sz_size_t *count);
 
-/** Gathers a @c Strings into a tape of blocks from @p allocator, unless it already owns one. */
+/** Gathers a @c Strings into a tape of blocks from @p allocator, unless it already owns one. Its
+ *  free is later called without the GIL. */
 extern sz_bool_t sz_py_replace_strings_allocator(PyObject *object, sz_allocator_t *allocator);
 
 /**
@@ -185,6 +186,23 @@ static inline void sz_py_free_(void *self) {
     PyTypeObject *type = Py_TYPE((PyObject *)self);
     ((freefunc)PyType_GetSlot(type, Py_tp_free))(self);
     Py_DECREF(type);
+}
+
+/**
+ *  @brief Lets go of the GIL when a free through @p allocator may wait for a GPU, as retaking it
+ *      after a heap free, which never waits, can stall a thread.
+ *
+ *  An object's heap comes from an initializer like @c sz_allocator_init_pinned_best, as each file
+ *  calling @c sz_allocator_init_heap gets a copy of the heap's functions, which this can't tell
+ *  from a GPU's.
+ *
+ *  @return What @c sz_py_free_end_ takes back, or null with the GIL still held.
+ */
+extern PyThreadState *sz_py_free_begin_(sz_allocator_t const *allocator);
+
+/** Retakes the GIL if @c sz_py_free_begin_ let go of it. */
+static inline void sz_py_free_end_(PyThreadState *released) {
+    if (released) PyEval_RestoreThread(released);
 }
 
 /**
@@ -677,8 +695,15 @@ extern void sz_py_raise_status(sz_status_t status, char const *context);
  *  read only tapes in memory their device reaches, as from @c Strings.copy, and refuse the rest. */
 extern int sz_py_export_strings(PyObject *object, char const *name, sz_strings_view_t *strings);
 
-/** Reads a stream record carried as an integer, or @c NULL on the CPU. */
+/** Reads the handle of a @c stringzilla.Stream or an integer pointer, or @c NULL on the CPU. */
 extern int sz_py_export_stream(PyObject *stream_object, sz_stream_t *stream);
+
+/** A C function filling an allocator for the vendor of a capability mask. */
+typedef sz_status_t (*sz_py_allocator_init_t)(sz_allocator_t *, sz_capability_t);
+
+/** Picks the allocator of a <tt>stringzilla.MemoryKind</tt>, the pinned one for @c NULL or None, or
+ *  returns @c NULL with a @c TypeError set for any other object. */
+extern sz_py_allocator_init_t sz_py_export_memory_kind(PyObject *memory_object);
 
 /**
  *  @brief Reads how an engine is built: its `capabilities=` and `stream=` keywords.

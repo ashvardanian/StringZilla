@@ -573,38 +573,82 @@ void test_allocator_unit() {
         char target[6] {};
         expect_equal(sz::copy(target, source, sizeof(source)), sz::status_t::success_k);
         expect_true(std::memcmp(target, source, sizeof(source)) == 0);
-        expect_equal(sz::copy(target, source, sizeof(source), target), sz::status_t::device_memory_mismatch_k);
+        expect_equal(sz::copy(target, source, sizeof(source),
+                              sz::cpu_stream_t::from_raw(sz_cap_cpus_k, reinterpret_cast<sz_stream_t>(target))),
+                     sz::status_t::device_memory_mismatch_k);
     }
     // Device memory belongs to a stream's device, so no vendor allocates it without one.
-    expect_equal(sz::cuda_device_allocator<char>::make(nullptr).status, sz::status_t::missing_gpu_k);
-    expect_equal(sz::hip_device_allocator<char>::make(nullptr).status, sz::status_t::missing_gpu_k);
-    expect_equal(sz::metal_device_allocator<char>::make(nullptr).status, sz::status_t::missing_gpu_k);
+    expect_equal(sz::cuda_device_allocator<char>::make(sz::cuda_stream_t::from_raw(sz_cap_cuda_k, nullptr)).status,
+                 sz::status_t::missing_gpu_k);
+    expect_equal(sz::hip_device_allocator<char>::make(sz::hip_stream_t::from_raw(sz_cap_rocm_k, nullptr)).status,
+                 sz::status_t::missing_gpu_k);
+    expect_equal(sz::metal_device_allocator<char>::make(sz::metal_stream_t::from_raw(sz_cap_metal_k, nullptr)).status,
+                 sz::status_t::missing_gpu_k);
 }
 
-/** The CPU device answers as the C queries do and prepares its own threads, while every kind
- *  refuses the ordinal past its last device and a GPU refuses to configure a CPU thread. */
+/** Whether @p allocator_type_ allocates on a stream of @p stream_type_ . */
+template <typename allocator_type_, typename stream_type_>
+concept an_allocator_on_ = requires(stream_type_ const &stream) { allocator_type_::make(stream); };
+
+static_assert(an_allocator_on_<sz::cuda_pinned_allocator<char>, sz::cuda_stream_t> &&
+                  !an_allocator_on_<sz::cuda_pinned_allocator<char>, sz::hip_stream_t>,
+              "An allocator refuses a stream of another vendor before anything runs");
+
+/** Bytes the host writes into pinned memory reach device memory of @p vendor_ and come back in
+ *  unified memory, each block from the allocator its vendor names, while no stream opens past the
+ *  last of its @p devices . */
+template <sz_capability_t vendor_, template <typename> typename device_allocator_,
+          template <typename> typename pinned_allocator_, template <typename> typename unified_allocator_>
+void check_device_allocators_(std::size_t devices) {
+    expect_equal(sz::stream<vendor_>::make(devices).status, sz::status_t::missing_gpu_k);
+    auto [opened, opened_status] = sz::stream<vendor_>::make();
+    auto [stream, stream_status] = sz::stream<vendor_>::make();
+    if (!expect_true(sz::succeeded(opened_status) && sz::succeeded(stream_status))) return;
+    expect_true((opened.capabilities() & vendor_) && !(opened.capabilities() & sz_cap_cpus_k));
+    // Moved twice, over a live stream at last, the first one still runs the copies below
+    sz_stream_t const handle = opened.get();
+    sz::stream<vendor_> moved(std::move(opened));
+    expect_true(!opened.get() && moved.get() == handle);
+    stream = std::move(moved);
+    expect_true(!moved.get() && stream.get() == handle);
+    auto const [device, device_status] = device_allocator_<char>::make(stream);
+    auto const [pinned, pinned_status] = pinned_allocator_<char>::make(stream);
+    auto const [unified, unified_status] = unified_allocator_<char>::make(stream);
+    if (!expect_true(sz::succeeded(device_status) && sz::succeeded(pinned_status) && sz::succeeded(unified_status)))
+        return;
+    std::string_view const kitten = "kitten";
+    std::vector<char, pinned_allocator_<char>> const source(kitten.begin(), kitten.end(), pinned);
+    std::vector<char, unified_allocator_<char>> target(kitten.size(), '#', unified);
+    sz::vector<char, device_allocator_<char>> resident(device);
+    if (!expect_equal(resident.resize_uninitialized(kitten.size()), sz::status_t::success_k)) return;
+    expect_equal(sz::copy(resident.data(), source.data(), kitten.size(), stream), sz::status_t::success_k);
+    expect_equal(sz::copy(target.data(), resident.data(), kitten.size(), stream), sz::status_t::success_k);
+    expect_equal(sz_stream_synchronize_best(stream.capabilities(), stream.get()), sz_success_k);
+    expect_equal(std::string_view(target.data(), target.size()), kitten);
+}
+
+/** The default stream is the CPU's, over masks that agree with each other and prepare a thread,
+ *  while the streams and allocators of every GPU vendor present work together. */
 void test_device_unit() {
-    sz::device_t const cpu = sz::device_t::cpu();
-    auto const [detected, detected_status] = cpu.capabilities_detected();
-    auto const [enabled, enabled_status] = cpu.capabilities_enabled();
-    auto const [compiled, compiled_status] = cpu.capabilities_compiled();
-    expect_true(sz::succeeded(detected_status) && sz::succeeded(enabled_status) && sz::succeeded(compiled_status));
+    sz::cpu_stream_t const cpu;
+    expect_true(cpu.capabilities() == sz_cap_cpus_k && !cpu.get());
+    sz_capability_t detected = 0, enabled = 0, compiled = 0;
+    expect_equal(sz_capabilities_detected_cpu(&detected), sz_success_k);
+    expect_equal(sz_capabilities_enabled_cpu(&enabled), sz_success_k);
+    expect_equal(sz_capabilities_compiled_cpu(&compiled), sz_success_k);
     expect_true((enabled & sz_cap_serial_k) && !(enabled & ~(detected | sz_cap_serial_k)));
     expect_true(!(enabled & ~compiled));
-    expect_true(sz::succeeded(cpu.configure_thread(enabled)));
-    for (sz::device_kind_t kind :
-         {sz::device_kind_t::cpu_k, sz::device_kind_t::cuda_k, sz::device_kind_t::rocm_k, sz::device_kind_t::metal_k}) {
-        auto const [devices, count_status] = sz::device_t::count(kind);
-        if (sz::failed(count_status)) continue; // No device of this kind answers
-        expect_true(kind != sz::device_kind_t::cpu_k || devices == 1);
-        expect_equal(sz::device_t::make(kind, devices).status, sz::status_t::missing_gpu_k);
-        if (kind == sz::device_kind_t::cpu_k) continue;
-        auto const [gpu, make_status] = sz::device_t::make(kind, 0);
-        if (!expect_true(sz::succeeded(make_status))) continue;
-        auto const [gpu_compiled, gpu_compiled_status] = gpu.capabilities_compiled();
-        expect_true(sz::succeeded(gpu_compiled_status) && !(gpu_compiled & sz_cap_cpus_k));
-        expect_equal(gpu.configure_thread(sz_cap_any_k), sz::status_t::missing_kernel_k);
-    }
+    expect_equal(sz_configure_thread_cpu(enabled), sz_success_k);
+    sz_size_t devices = 0;
+    if (sz_count_devices_cuda(&devices) == sz_success_k)
+        check_device_allocators_<sz_cap_cuda_k, sz::cuda_device_allocator, sz::cuda_pinned_allocator,
+                                 sz::cuda_unified_allocator>(devices);
+    if (sz_count_devices_rocm(&devices) == sz_success_k)
+        check_device_allocators_<sz_cap_rocm_k, sz::hip_device_allocator, sz::hip_pinned_allocator,
+                                 sz::hip_unified_allocator>(devices);
+    if (sz_count_devices_metal(&devices) == sz_success_k)
+        check_device_allocators_<sz_cap_metal_k, sz::metal_device_allocator, sz::metal_pinned_allocator,
+                                 sz::metal_unified_allocator>(devices);
 }
 
 #pragma endregion Allocator

@@ -5,6 +5,7 @@
 //! Date: September 24, 2026
 
 use core::ffi::c_void;
+use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 
 use super::*;
@@ -27,24 +28,23 @@ pub enum LevenshteinSymbol {
 /// a one-shot distance repeats per pair is paid here exactly once. Construction also fixes the
 /// capability and, on a GPU, the launch geometry.
 ///
-/// The fields mirror `sz_levenshtein_engine_t` one for one and only `count`, `symbol` and
-/// `capability` are read from Rust, so the layout is load-bearing and the engine travels to C by
-/// pointer. No round writes the engine, so every verb below takes `&self`, and threads may share
-/// it, each scoring with a workspace of its own.
+/// The fields mirror `sz_levenshtein_engine_t` one for one and only `count` and `symbol` are read
+/// from Rust, so the layout is load-bearing and the engine travels to C by pointer. No round writes
+/// the engine, so every verb below takes `&self`, and threads may share it, each scoring with a
+/// workspace of its own.
 ///
 /// # Examples
 ///
 /// ```rust
 /// use stringzilla::{
-///     Capabilities, DeviceAllocator, DeviceBuffer, LevenshteinEngine, LevenshteinSymbol, MatrixSpan, Stream,
-///     StringsView,
+///     DeviceBuffer, LevenshteinEngine, LevenshteinSymbol, MatrixSpan, Stream, StringsView,
 /// };
 ///
-/// let cpu = Stream::default(Capabilities::enabled_cpu()).unwrap();
+/// let cpu = Stream::default();
 /// let engine = LevenshteinEngine::new(&["kitten", "saturday"], LevenshteinSymbol::Bytes, &cpu).unwrap();
 /// let candidates = StringsView::from_slices(&["sitting", "sunday"]);
 /// let bytes = engine.distances_workspace(candidates.len(), "sittingsunday".len(), &cpu).unwrap().device.fastest_bytes;
-/// let mut workspace = DeviceBuffer::<u8>::new_in(bytes, DeviceAllocator::new(&cpu).unwrap()).unwrap();
+/// let mut workspace = DeviceBuffer::<u8>::new(bytes).unwrap();
 ///
 /// // A `[queries, candidates]` block.
 /// let mut storage = [0usize; 4];
@@ -59,7 +59,7 @@ pub enum LevenshteinSymbol {
 /// ```
 #[repr(C)]
 #[allow(dead_code)] // Every member is the C side's to write; the layout is what Rust keeps.
-pub struct LevenshteinEngine {
+pub struct LevenshteinEngine<V: Vendor = Cpu> {
     masks: *const u64,
     masks_offsets: *const usize,
     symbol_to_class: *const c_void,
@@ -71,29 +71,30 @@ pub struct LevenshteinEngine {
     memory: *mut c_void,
     memory_bytes: usize,
     memory_device: *mut c_void,
+    vendor: PhantomData<V>,
 }
 
 // No round writes the engine, so threads may score it at once, each with its own workspace, and its
 // blocks go back to the allocator that built them from whichever thread drops it.
-unsafe impl Send for LevenshteinEngine {}
-unsafe impl Sync for LevenshteinEngine {}
+unsafe impl<V: Vendor> Send for LevenshteinEngine<V> {}
+unsafe impl<V: Vendor> Sync for LevenshteinEngine<V> {}
 
-impl LevenshteinEngine {
-    /// Prepares `queries` with the capabilities of `stream`, like [`Capabilities::enabled_cpu`] or
-    /// a GPU's [`Capabilities::enabled_cuda`], fixing the capability and, on a GPU, the launch
-    /// geometry once for every round that follows, on the device `stream` names, which it may join.
+impl<V: Vendor> LevenshteinEngine<V> {
+    /// Prepares `queries` with the capabilities of `stream`, fixing the capability and, on a GPU,
+    /// the launch geometry once for every round that follows, on the device `stream` names, which
+    /// it may join.
     ///
     /// The queries themselves are read on the host, so they need no device residency; everything
     /// the engine builds from them does. Ice Lake answers a [`LevenshteinSymbol::Runes`] batch
     /// through its Skylake kernel, because Ice Lake's byte lanes have no rune arm.
-    pub fn new<Query>(queries: &[Query], symbol: LevenshteinSymbol, stream: &Stream) -> Result<Self, Status>
+    pub fn new<Query>(queries: &[Query], symbol: LevenshteinSymbol, stream: &Stream<V>) -> Result<Self, Status>
     where
         Query: AsRef<[u8]>,
     {
         let mut engine = MaybeUninit::<Self>::uninit();
         unsafe {
             sz_levenshtein_engine_init(
-                engine.as_mut_ptr(),
+                engine.as_mut_ptr().cast(),
                 &StringsView::from_slices(queries).view,
                 symbol,
                 stream.capabilities().bits(),
@@ -122,12 +123,12 @@ impl LevenshteinEngine {
         &self,
         candidates_count: usize,
         candidates_bytes: usize,
-        stream: &Stream,
+        stream: &Stream<V>,
     ) -> Result<Workspace, Status> {
         let mut workspace = Workspace::default();
         unsafe {
             sz_levenshtein_distances_workspace(
-                self,
+                (self as *const Self).cast(),
                 candidates_count,
                 candidates_bytes,
                 &mut workspace,
@@ -159,21 +160,18 @@ impl LevenshteinEngine {
     /// A `bound` of `Some(limit)` keeps a distance exact up to `limit` and reports `limit + 1` for
     /// every candidate past it, on every backend, which lets a round stop early. `None` keeps every
     /// distance exact.
-    ///
-    /// A stream of another group than the engine's is refused with
-    /// [`Status::DeviceCodeMismatch`].
     #[allow(clippy::too_many_arguments)]
     pub fn distances<'scope>(
         &'scope self,
-        scope: &'scope Scope<'scope, '_>,
+        scope: &'scope Scope<'scope, '_, V>,
         candidates: StringsView<'scope>,
         symbol_counts: Option<&'scope [usize]>,
         order: Option<&'scope [usize]>,
         bound: Option<usize>,
         distances: &'scope mut MatrixSpan<'_, usize>,
-        workspace: impl StreamWrite<'scope, u8>,
+        workspace: impl StreamWrite<'scope, u8, V>,
     ) -> Result<(), Status> {
-        let stream = scope.stream_for(self.capability)?;
+        let stream = scope.stream;
         let (scratch, scratch_bytes) = workspace.as_raw_mut(stream)?;
         let count = candidates.len();
         if distances.shape() != [self.count, count]
@@ -184,7 +182,7 @@ impl LevenshteinEngine {
         }
         unsafe {
             sz_levenshtein_distances(
-                self,
+                (self as *const Self).cast(),
                 &candidates.view,
                 symbol_counts.map_or(core::ptr::null(), <[usize]>::as_ptr),
                 order.map_or(core::ptr::null(), <[usize]>::as_ptr),
@@ -200,9 +198,9 @@ impl LevenshteinEngine {
     }
 }
 
-impl Drop for LevenshteinEngine {
+impl<V: Vendor> Drop for LevenshteinEngine<V> {
     fn drop(&mut self) {
-        unsafe { sz_levenshtein_engine_free(self as *mut Self, core::ptr::null_mut()) };
+        unsafe { sz_levenshtein_engine_free((self as *mut Self).cast(), core::ptr::null_mut()) };
     }
 }
 
@@ -216,12 +214,13 @@ mod tests {
     fn bound_clips_distances_past_it() {
         extern crate alloc;
 
-        let cpu = Stream::default(Capabilities::enabled_cpu()).unwrap();
+        let cpu = Stream::default();
         let engine = LevenshteinEngine::new(&["kitten"], LevenshteinSymbol::Bytes, &cpu).unwrap();
         let candidates = StringsView::from_slices(&["kitten", "mitten", "mittens", "sitting"]);
         let bytes = engine.distances_workspace(candidates.len(), 26, &cpu).unwrap().device.fastest_bytes;
-        let mut host = alloc::vec::Vec::new_in(PinnedAllocator::new(&cpu).unwrap());
-        host.resize(bytes + 8, 0u8);
+        let mut host = alloc::vec![0u8; bytes + 2 * DEFAULT_ALIGNMENT];
+        let start = host.as_ptr().align_offset(DEFAULT_ALIGNMENT);
+        let host = &mut host[start..];
         let mut storage = [0usize; 4];
         let mut distances = MatrixSpan::from_slice(&mut storage, [1, 4]).unwrap();
         let shifted = &mut host[8..];
@@ -230,7 +229,7 @@ mod tests {
         let aligned = &mut host[..bytes];
         cpu.scope(|scope| engine.distances(scope, candidates, None, None, None, &mut distances, aligned)).unwrap();
         assert_eq!(storage, [0, 1, 2, 3]);
-        let mut workspace = DeviceBuffer::<u8>::new_in(bytes, DeviceAllocator::new(&cpu).unwrap()).unwrap();
+        let mut workspace = DeviceBuffer::<u8>::new(bytes).unwrap();
         let mut distances_for = |bound: Option<usize>| {
             let mut storage = [0usize; 4];
             let mut distances = MatrixSpan::from_slice(&mut storage, [1, 4]).unwrap();
@@ -250,11 +249,11 @@ mod tests {
     /// A window into a wider block fills its own entries and leaves the rest untouched.
     #[test]
     fn distances_fill_a_window_of_a_wider_block() {
-        let cpu = Stream::default(Capabilities::enabled_cpu()).unwrap();
+        let cpu = Stream::default();
         let engine = LevenshteinEngine::new(&["kitten", "saturday"], LevenshteinSymbol::Bytes, &cpu).unwrap();
         let candidates = StringsView::from_slices(&["sitting", "sunday"]);
         let workspace_bytes = engine.distances_workspace(2, 13, &cpu).unwrap().device.fastest_bytes;
-        let mut workspace = DeviceBuffer::<u8>::new_in(workspace_bytes, DeviceAllocator::new(&cpu).unwrap()).unwrap();
+        let mut workspace = DeviceBuffer::<u8>::new(workspace_bytes).unwrap();
         let entry_bytes = size_of::<usize>() as isize;
         let mut storage = [usize::MAX; 6];
         let mut distances =

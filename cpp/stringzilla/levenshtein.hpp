@@ -15,45 +15,45 @@
 
 #include "stringzilla/strings.hpp" // `strings_view_t`
 
-#include "stringzilla/devices.hpp" // `default_capabilities`
+#include "stringzilla/devices.hpp" // `stream`
 
 namespace ashvardanian {
 namespace stringzilla {
 
 /**
  *  @brief A prepared batch of queries, scored against any number of candidate batches.
+ *  @tparam vendor_ Whose streams it takes, @c sz_cap_cuda_k for one.
  *  @sa sz_levenshtein_engine_init, sz_levenshtein_distances
  */
-class levenshtein_engine_t {
+template <sz_capability_t vendor_ = sz_cap_cpus_k>
+class levenshtein_engine {
     sz_levenshtein_engine_t raw_ {};
 
   public:
     /** Holds nothing, so every verb refuses. */
-    levenshtein_engine_t() noexcept = default;
-    levenshtein_engine_t(levenshtein_engine_t &&other) noexcept : raw_(std::exchange(other.raw_, {})) {}
-    levenshtein_engine_t &operator=(levenshtein_engine_t &&other) noexcept {
+    levenshtein_engine() noexcept = default;
+    levenshtein_engine(levenshtein_engine &&other) noexcept : raw_(std::exchange(other.raw_, {})) {}
+    levenshtein_engine &operator=(levenshtein_engine &&other) noexcept {
         std::swap(raw_, other.raw_);
         return *this;
     }
-    ~levenshtein_engine_t() noexcept { sz_levenshtein_engine_free(&raw_, nullptr); }
+    ~levenshtein_engine() noexcept { sz_levenshtein_engine_free(&raw_, nullptr); }
 
     /**
-     *  @brief Prepares @p queries for the best capability of @p capabilities.
+     *  @brief Prepares @p queries for the best capability of @p stream.
      *  @param[in] queries The patterns every candidate is scored against.
      *  @param[in] symbol Whether a distance counts bytes or UTF-8 runes.
      *  @param[in] allocator Source of the engine's block, kept until it is destroyed, or null for
      *      the heap on the CPU, CUDA and ROCm, whose kernels read a copy queued into the stream's
      *      device memory, and shared Metal storage on Metal.
-     *  @param[in] capabilities Capabilities to pick from.
-     *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+     *  @param[in] stream The calling CPU thread by default, or a device to run on.
      */
-    static expected<levenshtein_engine_t> make(strings_view_t queries, sz_levenshtein_symbol_t symbol,
-                                               sz_allocator_t *allocator = nullptr,
-                                               sz_capability_t capabilities = default_capabilities(),
-                                               sz_stream_t stream = nullptr) noexcept {
-        expected<levenshtein_engine_t> made {{}, status_t::success_k};
-        made.status = static_cast<status_t>(
-            sz_levenshtein_engine_init(&made.value.raw_, &queries.raw, symbol, capabilities, allocator, stream));
+    static expected<levenshtein_engine> make(strings_view_t queries, sz_levenshtein_symbol_t symbol,
+                                             sz_allocator_t *allocator = nullptr,
+                                             stream<vendor_> const &stream = {}) noexcept {
+        expected<levenshtein_engine> made {{}, status_t::success_k};
+        made.status = static_cast<status_t>(sz_levenshtein_engine_init(&made.value.raw_, &queries.raw, symbol,
+                                                                       stream.capabilities(), allocator, stream.get()));
         return made;
     }
 
@@ -69,10 +69,10 @@ class levenshtein_engine_t {
     /** The workspace @ref distances takes for up to @p candidates_count candidates of
      *  @p candidates_bytes bytes together, from those sizes alone, never joining @p stream. */
     expected<sz_workspace_t> distances_workspace(std::size_t candidates_count, std::size_t candidates_bytes,
-                                                 sz_stream_t stream = nullptr) const noexcept {
+                                                 stream<vendor_> const &stream = {}) const noexcept {
         expected<sz_workspace_t> sized {{}, status_t::success_k};
         sized.status = static_cast<status_t>(
-            sz_levenshtein_distances_workspace(&raw_, candidates_count, candidates_bytes, &sized.value, stream));
+            sz_levenshtein_distances_workspace(&raw_, candidates_count, candidates_bytes, &sized.value, stream.get()));
         return sized;
     }
 
@@ -90,7 +90,7 @@ class levenshtein_engine_t {
      *  @param[in] workspace At least the @c device.smallest_bytes of @ref distances_workspace
      *      for these candidates, device-reachable on a device, untouched by other calls until
      *      this one ends.
-     *  @param[in] stream Null on the CPU, or the stream of the engine's device.
+     *  @param[in] stream The calling CPU thread by default, or a stream of the engine's device.
      *
      *  @par Statuses:
      *  - @c unexpected_dimensions_k A stride under one row, @p distances shorter than the block,
@@ -99,7 +99,7 @@ class levenshtein_engine_t {
     status_t distances(strings_view_t candidates, std::span<std::size_t const> symbol_counts,
                        std::span<std::size_t const> order, std::size_t bound, std::span<std::size_t> distances,
                        std::size_t distances_stride, std::span<byte_t> workspace,
-                       sz_stream_t stream = nullptr) const noexcept {
+                       stream<vendor_> const &stream = {}) const noexcept {
         std::size_t const count = candidates.size();
         std::size_t const row_bytes = strided_bytes_(count, sizeof(std::size_t), sizeof(std::size_t));
         if (distances_stride < row_bytes) return status_t::unexpected_dimensions_k;
@@ -112,9 +112,11 @@ class levenshtein_engine_t {
         return static_cast<status_t>(
             sz_levenshtein_distances(&raw_, &candidates.raw, symbol_counts.empty() ? nullptr : symbol_counts.data(),
                                      order.empty() ? nullptr : order.data(), bound, distances.data(), distances_stride,
-                                     workspace.data(), workspace.size_bytes(), stream));
+                                     workspace.data(), workspace.size_bytes(), stream.get()));
     }
 };
+
+using levenshtein_engine_t = levenshtein_engine<>;
 
 } // namespace stringzilla
 } // namespace ashvardanian

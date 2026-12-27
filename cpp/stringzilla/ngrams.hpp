@@ -17,7 +17,7 @@
 
 #include "stringzilla/strings.hpp" // `strings_view_t`
 
-#include "stringzilla/devices.hpp" // `default_capabilities`
+#include "stringzilla/devices.hpp" // `stream`
 
 namespace ashvardanian {
 namespace stringzilla {
@@ -29,24 +29,26 @@ namespace stringzilla {
  *  The engine is never written once made, so any number of threads and streams share it, each verb
  *  running in a workspace of its own of the bytes its sizing query reports.
  *
+ *  @tparam vendor_ Whose streams it takes, @c sz_cap_cuda_k for one.
  *  @sa sz_ngrams_engine_init, sz_ngrams_overlaps_workspace, sz_ngrams_overlaps,
  *      sz_ngrams_sketches_workspace, sz_ngrams_sketches
  */
-class ngrams_engine_t {
+template <sz_capability_t vendor_ = sz_cap_cpus_k>
+class ngrams_engine {
     sz_ngrams_engine_t raw_ {};
 
   public:
     /** Holds nothing, so every verb refuses. */
-    ngrams_engine_t() noexcept = default;
-    ngrams_engine_t(ngrams_engine_t &&other) noexcept : raw_(std::exchange(other.raw_, {})) {}
-    ngrams_engine_t &operator=(ngrams_engine_t &&other) noexcept {
+    ngrams_engine() noexcept = default;
+    ngrams_engine(ngrams_engine &&other) noexcept : raw_(std::exchange(other.raw_, {})) {}
+    ngrams_engine &operator=(ngrams_engine &&other) noexcept {
         std::swap(raw_, other.raw_);
         return *this;
     }
-    ~ngrams_engine_t() noexcept { sz_ngrams_engine_free(&raw_, nullptr); }
+    ~ngrams_engine() noexcept { sz_ngrams_engine_free(&raw_, nullptr); }
 
     /**
-     *  @brief Files @p queries at every width in @p window_widths with the best of @p capabilities.
+     *  @brief Files @p queries at every width in @p window_widths with the best of @p stream.
      *  @param[in] queries The texts whose N-grams are filed, or none to only sketch.
      *  @param[in] window_widths Window widths in bytes, each at least one, the last axis of
      *      every overlap output.
@@ -55,17 +57,15 @@ class ngrams_engine_t {
      *  @param[in] allocator Source of the engine's blocks, kept until it is destroyed, or null for
      *      the heap on the CPU, CUDA and ROCm, whose kernels read a copy queued into the stream's
      *      device memory, and shared Metal storage on Metal.
-     *  @param[in] capabilities Capabilities to pick from.
-     *  @param[in] stream Null on the CPU, or the stream of the device @p capabilities describes.
+     *  @param[in] stream The calling CPU thread by default, or a device to run on.
      */
-    static expected<ngrams_engine_t> make(strings_view_t queries, std::span<std::size_t const> window_widths,
-                                          std::size_t candidates_budget, sz_allocator_t *allocator = nullptr,
-                                          sz_capability_t capabilities = default_capabilities(),
-                                          sz_stream_t stream = nullptr) noexcept {
-        expected<ngrams_engine_t> made {{}, status_t::success_k};
+    static expected<ngrams_engine> make(strings_view_t queries, std::span<std::size_t const> window_widths,
+                                        std::size_t candidates_budget, sz_allocator_t *allocator = nullptr,
+                                        stream<vendor_> const &stream = {}) noexcept {
+        expected<ngrams_engine> made {{}, status_t::success_k};
         made.status = static_cast<status_t>(sz_ngrams_engine_init(&made.value.raw_, &queries.raw, window_widths.data(),
-                                                                  window_widths.size(), candidates_budget, capabilities,
-                                                                  allocator, stream));
+                                                                  window_widths.size(), candidates_budget,
+                                                                  stream.capabilities(), allocator, stream.get()));
         return made;
     }
 
@@ -81,20 +81,20 @@ class ngrams_engine_t {
     /** The workspace @ref overlaps takes for up to @p candidates_count candidates of
      *  @p candidates_bytes bytes together, from those sizes alone. */
     expected<sz_workspace_t> overlaps_workspace(std::size_t candidates_count, std::size_t candidates_bytes,
-                                                sz_stream_t stream = nullptr) const noexcept {
+                                                stream<vendor_> const &stream = {}) const noexcept {
         expected<sz_workspace_t> sized {{}, status_t::success_k};
         sized.status = static_cast<status_t>(
-            sz_ngrams_overlaps_workspace(&raw_, candidates_count, candidates_bytes, &sized.value, stream));
+            sz_ngrams_overlaps_workspace(&raw_, candidates_count, candidates_bytes, &sized.value, stream.get()));
         return sized;
     }
 
     /** The workspace @ref sketches takes for up to @p texts_count texts of @p texts_bytes
      *  bytes together, at @p slots slots a sketch. */
     expected<sz_workspace_t> sketches_workspace(std::size_t texts_count, std::size_t texts_bytes, std::size_t slots,
-                                                sz_stream_t stream = nullptr) const noexcept {
+                                                stream<vendor_> const &stream = {}) const noexcept {
         expected<sz_workspace_t> sized {{}, status_t::success_k};
         sized.status = static_cast<status_t>(
-            sz_ngrams_sketches_workspace(&raw_, texts_count, texts_bytes, slots, &sized.value, stream));
+            sz_ngrams_sketches_workspace(&raw_, texts_count, texts_bytes, slots, &sized.value, stream.get()));
         return sized;
     }
 
@@ -108,21 +108,21 @@ class ngrams_engine_t {
      *  @param[in] shares_candidate_stride Bytes from one candidate's row to the next.
      *  @param[in] workspace At least the @c device.smallest_bytes of @ref overlaps_workspace for
      *      these candidates, aligned to @c sz_default_alignment_k, device-reachable on a device.
-     *  @param[in] stream Null on the CPU, or the stream of the engine's device.
+     *  @param[in] stream The calling CPU thread by default, or a stream of the engine's device.
      *
      *  @par Statuses:
      *  - @c unexpected_dimensions_k @p shares is shorter than the block, or a short @p workspace.
      */
     status_t overlaps(strings_view_t candidates, float radius, std::span<float> shares, std::size_t shares_query_stride,
                       std::size_t shares_candidate_stride, std::span<byte_t> workspace,
-                      sz_stream_t stream = nullptr) const noexcept {
+                      stream<vendor_> const &stream = {}) const noexcept {
         std::size_t const row_bytes = strided_bytes_(raw_.widths_count, sizeof(float), sizeof(float));
         std::size_t const plane_bytes = strided_bytes_(candidates.size(), shares_candidate_stride, row_bytes);
         if (shares.size_bytes() < strided_bytes_(raw_.count, shares_query_stride, plane_bytes))
             return status_t::unexpected_dimensions_k;
         return static_cast<status_t>(sz_ngrams_overlaps(&raw_, &candidates.raw, radius, shares.data(),
                                                         shares_query_stride, shares_candidate_stride, workspace.data(),
-                                                        workspace.size_bytes(), stream));
+                                                        workspace.size_bytes(), stream.get()));
     }
 
     /**
@@ -133,20 +133,22 @@ class ngrams_engine_t {
      *  @param[in] sketches_stride Bytes from one sketch to the next.
      *  @param[in] workspace At least the @c device.smallest_bytes of @ref sketches_workspace,
      *      aligned to @c sz_default_alignment_k and device-reachable on a device.
-     *  @param[in] stream Null on the CPU, or the stream of the engine's device.
+     *  @param[in] stream The calling CPU thread by default, or a stream of the engine's device.
      *
      *  @par Statuses:
      *  - @c unexpected_dimensions_k @p sketches or @p workspace is shorter than this call needs.
      */
     status_t sketches(strings_view_t texts, std::size_t slots, std::span<std::uint8_t> sketches,
                       std::size_t sketches_stride, std::span<byte_t> workspace,
-                      sz_stream_t stream = nullptr) const noexcept {
+                      stream<vendor_> const &stream = {}) const noexcept {
         if (sketches.size_bytes() < strided_bytes_(texts.size(), sketches_stride, slots))
             return status_t::unexpected_dimensions_k;
         return static_cast<status_t>(sz_ngrams_sketches(&raw_, &texts.raw, slots, sketches.data(), sketches_stride,
-                                                        workspace.data(), workspace.size_bytes(), stream));
+                                                        workspace.data(), workspace.size_bytes(), stream.get()));
     }
 };
+
+using ngrams_engine_t = ngrams_engine<>;
 
 } // namespace stringzilla
 } // namespace ashvardanian

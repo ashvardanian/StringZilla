@@ -14,7 +14,7 @@
 namespace ashvardanian::stringzilla::bench {
 void bench_cross_rocm(environment_t &env, std::size_t ordinal) {
 #if STRINGZILLA_ARCH_ROCM_
-    device_selection_t const selected {sz::device_kind_t::rocm_k, ordinal};
+    device_selection_t const selected {sz_cap_rocm_k, ordinal};
     if (check_device(selected) != sz_success_k) throw std::runtime_error("The requested device is unavailable.");
     stream_t stream(ordinal, sz_stream_init_rocm, sz_stream_free_rocm);
     device_backend_t runtime;

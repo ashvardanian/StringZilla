@@ -612,6 +612,9 @@ Their `_best` dispatch points take a mask, with `_serial`, `_cuda`, `_rocm` and 
   The library allocates unified memory only when a caller names this allocator.
 - `sz_allocator_init_device_best` and `sz_allocator_init_pinned_best` fill the same record for device memory and for page-locked host pages, both the heap on the CPU and shared buffers on Metal.
   Pinned and unified blocks also allocate with a null stream, so a CPU verb can fill them, while device blocks need the stream of their device, and any block frees with a null stream.
+  On CUDA and ROCm, a free that names a stream of the block's device covers only the work queued there, so join every other stream using the block first, while a null stream, or one elsewhere after its own work, waits for everything the block's device runs.
+  A device block goes behind a stream of its own device without waiting, while a pinned or unified one waits for at least the stream it names, and the driver may wait for the whole device, as CUDA's does.
+  While a graph is captured, the device may refuse that wait or the driver the free, and the block then stays allocated and nobody is told, so free device blocks with their stream.
 - `sz_memory_copy_best` queues one copy between any two of those blocks on a stream, a plain copy on the CPU.
 - `sz_strings_to_tape_best` gathers strings of any layout into the payload and offsets blocks of a caller's `sz_strings_span_t`, sized by `sz_strings_to_tape_workspace_best`.
   `sz_strings_span_allocate` gives a span both blocks, a null allocator choosing the heap for CPU capabilities and device memory for GPU ones, and `sz_strings_span_free` returns them the same way.

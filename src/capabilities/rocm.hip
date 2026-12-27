@@ -102,7 +102,7 @@ STRINGZILLA_API void sz_stream_free_rocm(sz_stream_t stream) { sz_stream_free_ro
 STRINGZILLA_API sz_status_t sz_allocator_init_unified_rocm(sz_allocator_t *allocator) {
     allocator->allocate = sz_allocate_unified_rocm_;
     allocator->reallocate = sz_reallocate_unified_rocm_;
-    allocator->free = sz_free_device_rocm_;
+    allocator->free = sz_free_unified_rocm_;
     allocator->handle = STRINGZILLA_NULL;
     return sz_success_k;
 }

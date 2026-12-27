@@ -67,11 +67,23 @@ sz_bool_t sz_py_export_strings_as_u64tape(PyObject *object, sz_cptr_t *data, sz_
     return sz_true_k;
 }
 
-/** Frees the blocks @p strings owns, or drops its reference to the object it borrows them from. */
-static void Strings_release_(Strings *strings) {
-    if (!strings->parent) sz_strings_span_free(&strings->tape, &strings->allocator, sz_cap_serial_k, NULL);
-    Py_CLEAR(strings->parent);
-    strings->tape = (sz_strings_span_t) {0};
+/** Frees @p tape from @p allocator, during which other threads may run. */
+static void Strings_free_tape_(sz_strings_span_t *tape, sz_allocator_t *allocator) {
+    if (!sz_strings_offsets_block_(tape)) return;
+    PyThreadState *const released = sz_py_free_begin_(allocator);
+    sz_strings_span_free(tape, allocator, sz_cap_serial_k, NULL);
+    sz_py_free_end_(released);
+}
+
+/** Gives @p strings the blocks of @p tape first, then frees the ones it owned, which may let other
+ *  threads read it, or drops its reference to the object it borrowed them from. */
+static void Strings_replace_(Strings *strings, sz_strings_span_t tape, sz_allocator_t allocator) {
+    sz_strings_span_t old_tape = strings->tape;
+    sz_allocator_t old_allocator = strings->allocator;
+    PyObject *const old_parent = strings->parent;
+    strings->tape = tape, strings->allocator = allocator, strings->parent = NULL;
+    if (!old_parent) Strings_free_tape_(&old_tape, &old_allocator);
+    Py_XDECREF(old_parent);
 }
 
 /** The object holding the blocks of @p strings: the one it borrows them from, or itself. */
@@ -207,8 +219,7 @@ sz_bool_t sz_py_replace_strings_allocator(PyObject *object, sz_allocator_t *allo
     sz_py_tape_call_t const call = {.verb = sz_py_to_tape_k, .strings = &view, .order = NULL, .count = view.count};
     sz_size_t malformed;
     if (sz_py_tape_fill_(&call, allocator, sz_cap_cpus_k, NULL, &tape, &malformed) != sz_success_k) return sz_false_k;
-    Strings_release_(strings);
-    strings->tape = tape, strings->allocator = *allocator;
+    Strings_replace_(strings, tape, *allocator);
     return sz_true_k;
 }
 
@@ -218,7 +229,7 @@ PyObject *Strings_from_tape_(sz_status_t status, sz_strings_span_t *tape, sz_all
     if (status != sz_success_k) sz_py_raise_status(status, context);
     else result = Strings_alloc_();
     if (!result) {
-        sz_strings_span_free(tape, allocator, sz_cap_serial_k, NULL);
+        Strings_free_tape_(tape, allocator);
         return NULL;
     }
     result->tape = *tape, result->allocator = *allocator;
@@ -231,7 +242,7 @@ PyObject *Strings_gather_(sz_strings_view_t const *strings, sz_size_t const *ord
     sz_strings_span_t tape = {0};
     sz_py_tape_call_t const call = {.verb = sz_py_to_tape_k, .strings = strings, .order = order, .count = count};
     sz_size_t malformed;
-    sz_status_t status = sz_allocator_init_heap(&allocator);
+    sz_status_t status = sz_allocator_init_pinned_best(&allocator, sz_cap_serial_k);
     if (status == sz_success_k) status = sz_py_tape_fill_(&call, &allocator, sz_cap_cpus_k, NULL, &tape, &malformed);
     return Strings_from_tape_(status, &tape, &allocator, context);
 }
@@ -1110,7 +1121,7 @@ static int Strings_init_from_iterable_(Strings *self, PyObject *iterable) {
                                     .order = NULL,
                                     .count = strings.count};
     sz_size_t malformed;
-    sz_status_t status = sz_allocator_init_heap(&self->allocator);
+    sz_status_t status = sz_allocator_init_pinned_best(&self->allocator, sz_cap_serial_k);
     if (status == sz_success_k)
         status = sz_py_tape_fill_(&call, &self->allocator, sz_cap_cpus_k, NULL, &self->tape, &malformed);
     PyMem_Free(views);
@@ -1140,7 +1151,7 @@ static int Strings_init(Strings *self, PyObject *args, PyObject *kwargs) {
     }
 
     // A second `__init__` rebinds the collection, so whatever the first one bound is released
-    Strings_release_(self);
+    Strings_replace_(self, (sz_strings_span_t) {0}, self->allocator);
     PyObject *const arrow_method = sequence_object ? PyObject_GetAttrString(sequence_object, "__arrow_c_array__")
                                                    : NULL;
     if (!arrow_method) {
@@ -1184,7 +1195,7 @@ static void sz_py_placement_free_(void *pointer, sz_size_t bytes, void *handle, 
 }
 
 static char const doc_Strings_copy[] =                                                                   //
-    "copy(capabilities, *, memory='pinned', stream=None) -> Strings\n"                                   //
+    "copy(capabilities, *, memory=MemoryKind.PINNED, stream=None) -> Strings\n"                          //
     "\n"                                                                                                 //
     "Copy the strings into a tape in the pinned or unified memory of `capabilities`, which engines of\n" //
     "those capabilities read in place and the host reads as a normal read-only Strings. A tape an\n"     //
@@ -1192,10 +1203,10 @@ static char const doc_Strings_copy[] =                                          
     "\n"                                                                                                 //
     "Args:\n"                                                                                            //
     "  capabilities (int): A producer's mask, like sz.capabilities_enabled_cuda(0).\n"                   //
-    "  stream (int, optional): A stream of that vendor as an integer, naming the device the tape is\n"   //
+    "  stream (Stream | int, optional): A stream of that vendor, naming the device the tape is\n"        //
     "    made on, or None on the CPU.\n"                                                                 //
-    "  memory (str, optional): 'pinned' host pages the device reads, the default, or 'unified'; a\n"     //
-    "    'device' tape is refused, as the host reads every Strings.\n"                                   //
+    "  memory (MemoryKind, optional): `PINNED` host pages the device reads, the default, or\n"           //
+    "    `UNIFIED`; a `DEVICE` tape is refused, as the host reads every Strings.\n"                      //
     "Returns:\n"                                                                                         //
     "  Strings: A tape owning its memory, freed with it.\n"                                              //
     "Example:\n"                                                                                         //
@@ -1230,22 +1241,17 @@ static PyObject *Strings_copy(Strings *self, PyObject *const *args, Py_ssize_t p
     if (PyErr_Occurred()) return NULL;
     sz_stream_t stream = NULL;
     if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
-    sz_status_t (*init)(sz_allocator_t *, sz_capability_t) = sz_allocator_init_pinned_best;
-    if (memory_object && memory_object != Py_None) {
-        char const *const memory = PyUnicode_Check(memory_object) ? PyUnicode_AsUTF8AndSize(memory_object, NULL) : NULL;
-        if (memory && strcmp(memory, "unified") == 0) init = sz_allocator_init_unified_best;
-        else if (memory && strcmp(memory, "device") == 0)
-            return PyErr_Format(PyExc_ValueError, "copy() makes no device tape, as the host reads every Strings");
-        else if (!memory || strcmp(memory, "pinned") != 0)
-            return PyErr_Format(PyExc_ValueError, "copy() memory must be 'unified' or 'pinned'");
-    }
+    sz_py_allocator_init_t const init = sz_py_export_memory_kind(memory_object);
+    if (!init) return NULL;
+    if (init == sz_allocator_init_device_best)
+        return PyErr_Format(PyExc_ValueError, "copy() makes no device tape, as the host reads every Strings");
 
     if (!(bits & sz_cap_gpus_k) && stream) {
         sz_py_raise_status(sz_device_memory_mismatch_k, "copy() with a stream on CPU capabilities");
         return NULL;
     }
 
-    sz_py_placement_t placement;
+    sz_py_placement_t placement = {0};
     placement.stream = stream;
     sz_allocator_t placed;
     placed.allocate = sz_py_placement_allocate_, placed.reallocate = sz_py_placement_reallocate_;
@@ -1285,7 +1291,7 @@ static char const doc_Strings_to_rows[] =                                       
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
     "    defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy` and\n"  //
     "    writes into an `out` from `sz.copy`.\n"                                                     //
-    "  stream (int, optional): A stream of that vendor as an integer, naming the device, or None\n"  //
+    "  stream (Stream | int, optional): A stream of that vendor, naming the device, or None\n"       //
     "    on the CPU.\n"                                                                              //
     "Returns:\n"                                                                                     //
     "  int: The length of the longest string.\n"                                                     //
@@ -1359,7 +1365,7 @@ static PyObject *Strings_to_rows(Strings *self, PyObject *const *args, Py_ssize_
 }
 
 static void Strings_dealloc(Strings *self) {
-    Strings_release_(self);
+    Strings_replace_(self, (sz_strings_span_t) {0}, self->allocator);
 
     // Park the dead header on the free-list instead of freeing it, threading the `next` link
     // through the now-unused `parent`; free it for real when the cache is full or absent.
@@ -1869,7 +1875,7 @@ char const doc_Strings_translate[] =                                            
     "  table (str or bytes or dict): A 256-byte table, or a dict mapping characters below U+0100.\n" //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
     "    defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy`.\n"     //
-    "  stream (int, optional): A stream of that vendor as an integer, naming the device, or None\n"  //
+    "  stream (Stream | int, optional): A stream of that vendor, naming the device, or None\n"       //
     "    on the CPU.\n"                                                                              //
     "Returns:\n"                                                                                     //
     "  Strings: A new collection, each string as long as its source.\n"                              //
@@ -1971,7 +1977,7 @@ char const doc_Strings_escape[] =                                               
     "  kind (str, optional): One of the kinds above, defaulting to 'json'.\n"                             //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n"      //
     "    defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy`.\n"          //
-    "  stream (int, optional): A stream of that vendor as an integer, naming the device, or None\n"       //
+    "  stream (Stream | int, optional): A stream of that vendor, naming the device, or None\n"            //
     "    on the CPU.\n"                                                                                   //
     "Returns:\n"                                                                                          //
     "  Strings: A new collection of the escaped strings.\n"                                               //
@@ -2029,7 +2035,7 @@ char const doc_Strings_unescape[] =                                             
     "  kind (str, optional): One of the kinds `escape` takes, defaulting to 'json'.\n"               //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
     "    defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy`.\n"     //
-    "  stream (int, optional): A stream of that vendor as an integer, naming the device, or None\n"  //
+    "  stream (Stream | int, optional): A stream of that vendor, naming the device, or None\n"       //
     "    on the CPU.\n"                                                                              //
     "Returns:\n"                                                                                     //
     "  Strings: A new collection of the unescaped strings.\n"                                        //
@@ -2095,7 +2101,7 @@ char const doc_Strings_normalize[] =                                            
     "  form (str, optional): 'NFC', 'NFD', 'NFKC', 'NFKD' or 'NFKC_Casefold', defaulting to 'NFC'.\n"    //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n"     //
     "    defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy`.\n"         //
-    "  stream (int, optional): A stream of that vendor as an integer, naming the device, or None\n"      //
+    "  stream (Stream | int, optional): A stream of that vendor, naming the device, or None\n"           //
     "    on the CPU.\n"                                                                                  //
     "Returns:\n"                                                                                         //
     "  Strings: A new collection of the normalized strings.\n"                                           //

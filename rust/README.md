@@ -31,7 +31,7 @@ That build must keep every family, as the SDK reads a left-out family's empty ou
 ### Feature Flags
 
 - `std`, on by default: `std` support, without which the crate is `no_std`.
-- `cuda`: the CUDA backend, so `Capabilities::count_devices_cuda` counts devices and engines can be built on a `Stream` of `Capabilities::enabled_cuda(ordinal)`.
+- `cuda`: the CUDA backend, so `Capabilities::count_devices_cuda` counts devices and engines can be built on a `CudaStream`.
 - `rocm`: the ROCm backend, compiled through HIP, so the `Capabilities::rocm_*` producers answer the same way.
 - `metal`: the Metal backend on Apple platforms, linking the Metal and Foundation frameworks, so the `Capabilities::metal_*` producers answer the same way.
 
@@ -81,9 +81,11 @@ The `sz` module exposes a handful of public value types used throughout the API.
 - `SemVer`, `Status` — version and error types.
 - `Capability`, `Capabilities` — one CPU or GPU capability, and a set of them printed as their names, with the producers that report a device's set by its ordinal.
 - `Stream`, `Scope` — a stream of one device, which every engine, conversion and allocator takes, and the span its engine verbs queue in before one join.
+- `Cpu`, `Cuda`, `Hip`, `Metal` — the vendor in the type of a stream, its scopes and its engines, the CPU's by default, with aliases like `CudaStream`.
 - `StringsView`, `StringsIter` — a borrowed column, an Arrow tape or slices read in place, which every engine verb and conversion reads.
-- `Strings`, `PinnedAllocator`, `UnifiedAllocator` — an owned column in any `Allocator`, the host pages a GPU reads over the bus, and the memory the host and a GPU both address.
-- `DeviceAllocator`, `DeviceBuffer` — device memory, and the block of it a verb takes as its workspace.
+- `Strings` — an owned column in any `Allocator`.
+- `CudaPinnedAllocator`, `CudaUnifiedAllocator` — the host pages a GPU reads over the bus, and the memory the host and a GPU both address, with `Hip` and `Metal` twins.
+- `CudaDeviceAllocator`, `DeviceBuffer` — device memory, with the same twins, and the block of it, or of the heap for a CPU stream, a verb takes as its workspace.
 - `EscapeKind`, `SplitKind`, `StringsError` — the formats a column escapes for, whether a split ends a part at every delimiter or every run of them, and the first malformed string unescaping or UTF-8 validation stopped at.
 - `ArgsortOptions` — knobs for sorting.
 
@@ -357,13 +359,13 @@ assert_eq!(spaced, b"abc");
 pub fn utf8_uncased_fold<S: AsRef<[u8]>, T: AsMut<[u8]>>(source: S, target: &mut T) -> Result<usize, Status>;
 pub fn utf8_norm<S: AsRef<[u8]>, T: AsMut<[u8]>>(source: S, form: NormalForm, target: &mut T) -> Result<usize, Status>;
 pub fn utf8_find_denormalized<T: AsRef<[u8]>>(source: T, form: NormalForm) -> Option<usize>;
-pub fn utf8_uncased_fold_in(source: &[u8], target: &mut [u8], stream: &Stream) -> Result<usize, Status>;
-pub fn utf8_norm_in(source: &[u8], form: NormalForm, target: &mut [u8], stream: &Stream) -> Result<usize, Status>;
+pub fn utf8_uncased_fold_in<V: Vendor>(source: &[u8], target: &mut [u8], stream: &Stream<V>) -> Result<usize, Status>;
+pub fn utf8_norm_in<V: Vendor>(source: &[u8], form: NormalForm, target: &mut [u8], stream: &Stream<V>) -> Result<usize, Status>;
 ```
 
 `utf8_uncased_fold` applies Unicode case folding, for example `ß` → `ss`, returning the number of bytes written.
 `utf8_norm` normalizes to one of the five `NormalForm` variants: `Nfd`, `Nfc`, `Nfkd`, `Nfkc`, and `NfkcCasefold`, the Unicode `toNFKC_Casefold` that caseless search keys match on.
-The `_in` twins run on the device of `stream` and join it before returning, reading and writing slices that device reaches, like a `Vec` of a `PinnedAllocator`.
+The `_in` twins run on the device of `stream` and join it before returning, reading and writing slices that device reaches, like a `Vec` of a `CudaPinnedAllocator`.
 `utf8_find_denormalized` is a fast check returning the byte offset of the first non-conforming byte, or `None` if already normalized:
 
 ```rust
@@ -394,9 +396,9 @@ Every conversion writes a new `Strings`, or a joined `Vec<u8, A>`, from the allo
 
 ```rust
 impl<A: Allocator> Strings<A> {
-    pub fn copy_in(strings: StringsView<'_>, allocator: A, stream: &Stream) -> Result<Self, Status>;
-    pub fn split_in(text: &[u8], delimiters: Byteset, kind: SplitKind, allocator: A, stream: &Stream) -> Result<Self, Status>;
-    pub fn split_lines_in(text: &[u8], allocator: A, stream: &Stream) -> Result<Self, Status>;
+    pub fn copy_in<V: Vendor>(strings: StringsView<'_>, allocator: A, stream: &Stream<V>) -> Result<Self, Status>;
+    pub fn split_in<V: Vendor>(text: &[u8], delimiters: Byteset, kind: SplitKind, allocator: A, stream: &Stream<V>) -> Result<Self, Status>;
+    pub fn split_lines_in<V: Vendor>(text: &[u8], allocator: A, stream: &Stream<V>) -> Result<Self, Status>;
     pub fn view(&self) -> StringsView<'_>;
 }
 impl<'a> StringsView<'a> {
@@ -405,16 +407,16 @@ impl<'a> StringsView<'a> {
     pub fn from_slices<T: AsRef<[u8]>>(texts: &'a [T]) -> Self;
     pub fn get(&self, index: usize) -> Option<&'a [u8]>;
     pub fn iter(&self) -> StringsIter<'a>;
-    pub fn escape_in<A: Allocator>(&self, kind: EscapeKind, allocator: A, stream: &Stream) -> Result<Strings<A>, Status>;
-    pub fn unescape_in<A: Allocator>(&self, kind: EscapeKind, allocator: A, stream: &Stream) -> Result<Strings<A>, StringsError>;
-    pub fn lookup_in<A: Allocator>(&self, table: &[u8; 256], allocator: A, stream: &Stream) -> Result<Strings<A>, Status>;
-    pub fn normalize_in<A: Allocator>(&self, form: NormalForm, allocator: A, stream: &Stream) -> Result<Strings<A>, Status>;
-    pub fn join_in<A: Allocator>(&self, between: &[u8], allocator: A, stream: &Stream) -> Result<Vec<u8, A>, Status>;
-    pub fn join_columns_in<A: Allocator>(columns: &[StringsView<'_>], frames: &[&[u8]], between: &[u8], allocator: A, stream: &Stream) -> Result<Vec<u8, A>, Status>;
-    pub fn to_rows(&self, rows: &mut [u8], width: usize, stream: &Stream) -> Result<usize, Status>;
-    pub fn find(&self, needle: &[u8], positions: &mut [usize], stream: &Stream) -> Result<(), Status>;
-    pub fn hashes(&self, seed: u64, hashes: &mut [u64], stream: &Stream) -> Result<(), Status>;
-    pub fn utf8_count(&self, runes: Option<&mut [usize]>, stream: &Stream) -> Result<(), StringsError>;
+    pub fn escape_in<A: Allocator, V: Vendor>(&self, kind: EscapeKind, allocator: A, stream: &Stream<V>) -> Result<Strings<A>, Status>;
+    pub fn unescape_in<A: Allocator, V: Vendor>(&self, kind: EscapeKind, allocator: A, stream: &Stream<V>) -> Result<Strings<A>, StringsError>;
+    pub fn lookup_in<A: Allocator, V: Vendor>(&self, table: &[u8; 256], allocator: A, stream: &Stream<V>) -> Result<Strings<A>, Status>;
+    pub fn normalize_in<A: Allocator, V: Vendor>(&self, form: NormalForm, allocator: A, stream: &Stream<V>) -> Result<Strings<A>, Status>;
+    pub fn join_in<A: Allocator, V: Vendor>(&self, between: &[u8], allocator: A, stream: &Stream<V>) -> Result<Vec<u8, A>, Status>;
+    pub fn join_columns_in<A: Allocator, V: Vendor>(columns: &[StringsView<'_>], frames: &[&[u8]], between: &[u8], allocator: A, stream: &Stream<V>) -> Result<Vec<u8, A>, Status>;
+    pub fn to_rows<V: Vendor>(&self, rows: &mut [u8], width: usize, stream: &Stream<V>) -> Result<usize, Status>;
+    pub fn find<V: Vendor>(&self, needle: &[u8], positions: &mut [usize], stream: &Stream<V>) -> Result<(), Status>;
+    pub fn hashes<V: Vendor>(&self, seed: u64, hashes: &mut [u64], stream: &Stream<V>) -> Result<(), Status>;
+    pub fn utf8_count<V: Vendor>(&self, runes: Option<&mut [usize]>, stream: &Stream<V>) -> Result<(), StringsError>;
 }
 ```
 
@@ -430,9 +432,9 @@ impl<'a> StringsView<'a> {
 
 ```rust
 use std::alloc::Global;
-use stringzilla::{Byteset, Capabilities, EscapeKind, NormalForm, SplitKind, Stream, Strings, StringsError, StringsView};
+use stringzilla::{Byteset, EscapeKind, NormalForm, SplitKind, Stream, Strings, StringsError, StringsView};
 
-let cpu = Stream::default(Capabilities::enabled_cpu())?;
+let cpu = Stream::default();
 let names = StringsView::from_slices(&["Ada", "Grace \"Amazing\" Hopper", "Stra\u{df}e"]);
 
 let fields = names.escape_in(EscapeKind::Csv, Global, &cpu)?;
@@ -707,9 +709,9 @@ Preparation is the expensive half, so a long-lived engine amortizes it across ev
 
 ```rust
 fn new<Q: AsRef<[u8]>>(queries: &[Q], symbol: LevenshteinSymbol,
-    stream: &Stream) -> Result<LevenshteinEngine, Status>;
+    stream: &Stream<V>) -> Result<LevenshteinEngine<V>, Status>;
 
-fn distances<'scope>(&'scope mut self, scope: &'scope Scope<'scope, '_>,
+fn distances<'scope>(&'scope self, scope: &'scope Scope<'scope, '_, V>,
     candidates: StringsView<'scope>, bound: Option<usize>,
     distances: &'scope mut MatrixSpan<'_, usize>) -> Result<(), Status>;
 ```
@@ -724,14 +726,14 @@ A `bound` of `Some(limit)` keeps a distance exact up to `limit` and reports `lim
 
 ```rust
 use stringzilla::{
-    Capabilities, DeviceAllocator, DeviceBuffer, LevenshteinEngine, LevenshteinSymbol, MatrixSpan, Stream, StringsView,
+    DeviceBuffer, LevenshteinEngine, LevenshteinSymbol, MatrixSpan, Stream, StringsView,
 };
 
-let cpu = Stream::default(Capabilities::enabled_cpu()).unwrap();
+let cpu = Stream::default();
 let engine = LevenshteinEngine::new(&["kitten", "saturday"], LevenshteinSymbol::Bytes, &cpu).unwrap();
 // A workspace for rounds of up to 2 candidates of 13 bytes together, sized once and reused.
 let workspace_bytes = engine.distances_workspace(2, 13, &cpu).unwrap().device.fastest_bytes;
-let mut workspace = DeviceBuffer::<u8>::new_in(workspace_bytes, DeviceAllocator::new(&cpu).unwrap()).unwrap();
+let mut workspace = DeviceBuffer::<u8>::new(workspace_bytes).unwrap();
 
 let mut storage = [0usize; 4];
 let mut distances = MatrixSpan::from_slice(&mut storage, [2, 2]).unwrap();
@@ -755,7 +757,7 @@ assert_eq!(block, [2, 0, 0, 2, 0, 0]); // kitten vs sitting is 3, past the bound
 // Runes rather than bytes, for text where a codepoint is the unit.
 let unicode = LevenshteinEngine::new(&["café"], LevenshteinSymbol::Runes, &cpu).unwrap();
 let runes_bytes = unicode.distances_workspace(1, 4, &cpu).unwrap().device.fastest_bytes;
-let mut runes_workspace = DeviceBuffer::<u8>::new_in(runes_bytes, DeviceAllocator::new(&cpu).unwrap()).unwrap();
+let mut runes_workspace = DeviceBuffer::<u8>::new(runes_bytes).unwrap();
 let mut one = [0usize; 1];
 let mut distances = MatrixSpan::from_slice(&mut one, [1, 1]).unwrap();
 let cafe = StringsView::from_slices(&["cafe"]);
@@ -771,13 +773,13 @@ Nothing is stored per candidate, so the candidates may change round to round whi
 
 ```rust
 fn new<Q: AsRef<[u8]>>(queries: &[Q], window_widths: &[usize], candidates_budget: usize,
-    stream: &Stream) -> Result<NgramsEngine, Status>;
+    stream: &Stream<V>) -> Result<NgramsEngine<V>, Status>;
 
-fn overlaps<'scope>(&'scope mut self, scope: &'scope Scope<'scope, '_>,
+fn overlaps<'scope>(&'scope self, scope: &'scope Scope<'scope, '_, V>,
     candidates: StringsView<'scope>, radius: Option<f32>,
     shares: &'scope mut TensorSpan<'_, f32, 3>) -> Result<(), Status>;
 
-fn sketches<'scope>(&'scope mut self, scope: &'scope Scope<'scope, '_>,
+fn sketches<'scope>(&'scope self, scope: &'scope Scope<'scope, '_, V>,
     texts: StringsView<'scope>, sketches: &'scope mut MatrixSpan<'_, u8>) -> Result<(), Status>;
 ```
 
@@ -791,10 +793,10 @@ An engine built from no queries only sketches, and sketches of different slot co
 
 ```rust
 use stringzilla::{
-    Capabilities, DeviceAllocator, DeviceBuffer, MatrixSpan, NgramsEngine, Stream, StringsView, TensorSpan,
+    DeviceBuffer, MatrixSpan, NgramsEngine, Stream, StringsView, TensorSpan,
 };
 
-let cpu = Stream::default(Capabilities::enabled_cpu()).unwrap();
+let cpu = Stream::default();
 let engine = NgramsEngine::new(&["the quick brown fox"], &[4, 8], 0, &cpu).unwrap();
 
 // 13 of the query's 16 distinct 4-grams and 9 of its 12 8-grams.
@@ -802,7 +804,7 @@ let mut storage = [0.0f32; 2];
 let mut shares = TensorSpan::from_slice(&mut storage, [1, 1, 2]).unwrap();
 let candidates = StringsView::from_slices(&["the quick brown cat"]);
 let workspace_bytes = engine.overlaps_workspace(1, 19, &cpu).unwrap().device.fastest_bytes;
-let mut workspace = DeviceBuffer::<u8>::new_in(workspace_bytes, DeviceAllocator::new(&cpu).unwrap()).unwrap();
+let mut workspace = DeviceBuffer::<u8>::new(workspace_bytes).unwrap();
 cpu.scope(|scope| engine.overlaps(scope, candidates, None, &mut shares, &mut workspace)).unwrap();
 assert_eq!(storage, [13.0 / 16.0, 9.0 / 12.0]);
 
@@ -815,7 +817,7 @@ let mut storage = [0u8; 2 * 256];
 let mut sketches = MatrixSpan::from_slice(&mut storage, [2, 256]).unwrap();
 let texts = StringsView::from_slices(&["hello world", "hello world"]);
 let workspace_bytes = engine.sketches_workspace(2, 22, 256, &cpu).unwrap().device.fastest_bytes;
-let mut workspace = DeviceBuffer::<u8>::new_in(workspace_bytes, DeviceAllocator::new(&cpu).unwrap()).unwrap();
+let mut workspace = DeviceBuffer::<u8>::new(workspace_bytes).unwrap();
 cpu.scope(|scope| engine.sketches(scope, texts, &mut sketches, &mut workspace)).unwrap();
 assert_eq!(storage[..256], storage[256..]);
 ```
@@ -828,27 +830,27 @@ Building it is the expensive half and the engine is reusable, so a long-lived on
 ```rust
 fn new<N: AsRef<[u8]>>(needles: &[N], case_sensitivity: CaseSensitivity,
     overlap_policy: SubstringsOverlapPolicy, hot_states: usize, matches_budget: usize,
-    haystacks_budget: usize, stream: &Stream) -> Result<SubstringsEngine, Status>;
+    haystacks_budget: usize, stream: &Stream<V>) -> Result<SubstringsEngine<V>, Status>;
 
-fn workspace(&self, haystacks_count: usize, haystacks_bytes: usize, stream: &Stream) -> Result<Workspace, Status>;
+fn workspace(&self, haystacks_count: usize, haystacks_bytes: usize, stream: &Stream<V>) -> Result<Workspace, Status>;
 
-fn contains<'scope>(&'scope self, scope: &'scope Scope<'scope, '_>,
+fn contains<'scope>(&'scope self, scope: &'scope Scope<'scope, '_, V>,
     haystacks: StringsView<'scope>, contained: &'scope mut [u8],
-    workspace: impl StreamWrite<'scope, u8>) -> Result<(), Status>;
-fn counts<'scope>(&'scope self, scope: &'scope Scope<'scope, '_>,
+    workspace: impl StreamWrite<'scope, u8, V>) -> Result<(), Status>;
+fn counts<'scope>(&'scope self, scope: &'scope Scope<'scope, '_, V>,
     haystacks: StringsView<'scope>, counts: &'scope mut VectorSpan<'_, usize>,
-    overflow: &'scope mut usize, workspace: impl StreamWrite<'scope, u8>) -> Result<(), Status>;
-fn find<'scope>(&'scope self, scope: &'scope Scope<'scope, '_>,
+    overflow: &'scope mut usize, workspace: impl StreamWrite<'scope, u8, V>) -> Result<(), Status>;
+fn find<'scope>(&'scope self, scope: &'scope Scope<'scope, '_, V>,
     haystacks: StringsView<'scope>, matches: &'scope mut [Match], matches_offsets: &'scope mut [usize],
-    overflow: &'scope mut usize, workspace: impl StreamWrite<'scope, u8>) -> Result<(), Status>;
-fn replace<'scope>(&'scope self, scope: &'scope Scope<'scope, '_>,
+    overflow: &'scope mut usize, workspace: impl StreamWrite<'scope, u8, V>) -> Result<(), Status>;
+fn replace<'scope>(&'scope self, scope: &'scope Scope<'scope, '_, V>,
     haystacks: StringsView<'scope>, replacements: StringsView<'scope>,
     target: &'scope mut [u8], offsets: &'scope mut [usize],
-    overflow: &'scope mut usize, workspace: impl StreamWrite<'scope, u8>) -> Result<(), Status>;
-fn bm25_scores<'scope>(&'scope self, scope: &'scope Scope<'scope, '_>,
+    overflow: &'scope mut usize, workspace: impl StreamWrite<'scope, u8, V>) -> Result<(), Status>;
+fn bm25_scores<'scope>(&'scope self, scope: &'scope Scope<'scope, '_, V>,
     haystacks: StringsView<'scope>, document_lengths: Option<&'scope [f32]>, parameters: &'scope Bm25Params,
     needle_weights: &'scope [f32], scores: &'scope mut VectorSpan<'_, f32>,
-    workspace: impl StreamWrite<'scope, u8>) -> Result<(), Status>;
+    workspace: impl StreamWrite<'scope, u8, V>) -> Result<(), Status>;
 ```
 
 `contains` writes one bit per haystack, eight to a byte and the lowest first, set when the haystack holds any needle, and `RegexEngine` and `SubdocumentsEngine` take the same verb.
@@ -874,11 +876,11 @@ A nonzero `overflow` leaves the counts and offsets undefined, and a host round, 
 
 ```rust
 use stringzilla::{
-    Capabilities, CaseSensitivity, DeviceAllocator, DeviceBuffer, Match, SUBSTRINGS_HOT_STATES_AUTO,
+    CaseSensitivity, DeviceBuffer, Match, SUBSTRINGS_HOT_STATES_AUTO,
     SUBSTRINGS_MATCHES_BUDGET_AUTO, Stream, StringsView, SubstringsEngine, SubstringsOverlapPolicy, VectorSpan,
 };
 
-let cpu = Stream::default(Capabilities::enabled_cpu()).unwrap();
+let cpu = Stream::default();
 let engine = SubstringsEngine::new(
     &["cat", "catalog"],
     CaseSensitivity::Cased,
@@ -892,7 +894,7 @@ let engine = SubstringsEngine::new(
 
 let documents = StringsView::from_slices(&["a catalog of cats", "nothing here"]);
 let workspace_bytes = engine.workspace(documents.len(), 29, &cpu).unwrap().device.fastest_bytes;
-let mut workspace = DeviceBuffer::<u8>::new_in(workspace_bytes, DeviceAllocator::new(&cpu).unwrap()).unwrap();
+let mut workspace = DeviceBuffer::<u8>::new(workspace_bytes).unwrap();
 let mut overflow = 0usize;
 let mut storage = [0usize; 2];
 let mut counts = VectorSpan::from_slice(&mut storage).unwrap();
@@ -922,11 +924,11 @@ A `target` too small is not an error either: it receives the rewrite's leading b
 
 ```rust
 use stringzilla::{
-    Bm25Params, Capabilities, CaseSensitivity, DeviceAllocator, DeviceBuffer, SUBSTRINGS_HOT_STATES_AUTO,
+    Bm25Params, CaseSensitivity, DeviceBuffer, SUBSTRINGS_HOT_STATES_AUTO,
     SUBSTRINGS_MATCHES_BUDGET_AUTO, Stream, StringsView, SubstringsEngine, SubstringsOverlapPolicy, VectorSpan,
 };
 
-let cpu = Stream::default(Capabilities::enabled_cpu()).unwrap();
+let cpu = Stream::default();
 let engine = SubstringsEngine::new(
     &["cat", "dog"],
     CaseSensitivity::Cased,
@@ -940,7 +942,7 @@ let engine = SubstringsEngine::new(
 
 let documents = StringsView::from_slices(&["cat and dog", "nothing here"]);
 let workspace_bytes = engine.workspace(documents.len(), 23, &cpu).unwrap().device.fastest_bytes;
-let mut workspace = DeviceBuffer::<u8>::new_in(workspace_bytes, DeviceAllocator::new(&cpu).unwrap()).unwrap();
+let mut workspace = DeviceBuffer::<u8>::new(workspace_bytes).unwrap();
 let mut storage = [0.0f32; 2];
 let mut scores = VectorSpan::from_slice(&mut storage).unwrap();
 let parameters = Bm25Params::normalized(10.0);
@@ -1095,38 +1097,40 @@ The function is idempotent and cheap to call more than once on the same thread.
 ### Engines on a GPU
 
 Every engine constructor takes a `Stream`, whose capabilities it is built with, and a GPU stream builds it on that GPU, fixing the launch geometry once, while `SubstringsEngine` sizes the caller's workspace from `matches_budget` and the haystacks of a round.
-The capabilities name the vendor and the stream names the device: `Stream::default(capabilities)` is the null stream, which is the CPU's and refuses GPU capabilities with `Status::MissingGpu`, while `Stream::new(capabilities, ordinal)` makes one on any device by its ordinal and frees it on drop.
-`Stream::adopt` wraps a `cudaStream_t`, a `hipStream_t` or an `id<MTLCommandQueue>` the caller made and keeps owning, and is `unsafe` because no type system checks that the handle is live and belongs to the vendor.
-Scratch is device memory, so a workspace is a `DeviceBuffer` from a `DeviceAllocator`, which the host never reads or writes, and results the host reads go in a `PinnedAllocator`.
+The type names the vendor and the stream names the device: `Stream::default()` is the null stream of the CPU, while `CudaStream::new(ordinal)` makes one on any device by its ordinal, with every capability enabled there, and frees it on drop.
+`Stream::adopt` wraps a `cudaStream_t`, a `hipStream_t` or an `id<MTLCommandQueue>` the caller made and keeps owning, and is `unsafe` because no type system checks that the handle is live, belongs to the vendor and sits on a device enabling the capabilities it is given.
+Scratch is device memory, so a workspace is a `DeviceBuffer` from a `CudaDeviceAllocator`, which the host never reads or writes, and results the host reads go in a `CudaPinnedAllocator`.
+AMD and Apple have the same allocators, named `Hip` and `Metal`, and a stream of another vendor or of the CPU does not compile with any of them.
 A CPU stream also takes any `&mut [u8]` workspace on `DEFAULT_ALIGNMENT`, so a pool thread can keep one and reuse it across calls.
-Unified memory, the `UnifiedAllocator`, is only what a caller asks for by name.
+Unified memory, the `CudaUnifiedAllocator`, is only what a caller asks for by name.
 Inputs and outputs in device memory are not expressible in this crate version.
 
 Every verb only queues its round on the stream of the `Scope` it takes, which `Stream::scope` hands its body and joins once the body returns, even when it fails.
 The verb borrows the engine, its inputs and its outputs for the whole scope, so none of them can be read or dropped before the device is done with them, and an engine runs one verb per scope.
-A stream of another group than the engine's is refused with `Status::DeviceCodeMismatch`.
+An engine carries the vendor of its stream in its type, so its verbs do not compile on a scope of another vendor, nor with a workspace of another vendor or, on a GPU, of the heap.
+A `DeviceBuffer` of another stream of the same vendor is refused with `Status::DeviceMemoryMismatch`.
 
 A device engine reads its rounds where they lie, so its candidates and its outputs have to sit in memory the device reaches.
-`PinnedAllocator::new(&stream)` is such memory for the stream's device, behind the standard `Allocator` trait, so `Vec::new_in`, `Strings` and any other allocator-aware collection lays its contents out there.
+`CudaPinnedAllocator::new(&stream)` is such memory for the stream's device, behind the standard `Allocator` trait, so `Vec::new_in`, `Strings` and any other allocator-aware collection lays its contents out there.
 `Strings::copy_in` on a CPU stream gathers a batch into one tape of bytes and offsets in that memory, and every engine reads the tape in place, while slices, host tapes and blocks of another vendor are refused with `Status::DeviceMemoryMismatch`.
 The conversions of a column on a GPU stream, like `escape_in` or `normalize_in`, run on that GPU and write into the allocator they are given, which has to be one the GPU reaches.
 
 ```rust
 use stringzilla::{
-    Capabilities, DeviceAllocator, DeviceBuffer, LevenshteinEngine, LevenshteinSymbol, MatrixSpan, PinnedAllocator,
-    Stream, Strings, StringsView,
+    CudaDeviceAllocator, CudaPinnedAllocator, CudaStream, DeviceBuffer, LevenshteinEngine, LevenshteinSymbol,
+    MatrixSpan, Stream, Strings, StringsView,
 };
 
-let cpu = Stream::default(Capabilities::enabled_cpu())?;
-let stream = Stream::new(Capabilities::enabled_cuda(0)?, 0)?;
-let pinned = PinnedAllocator::new(&stream)?;
+let cpu = Stream::default();
+let stream = CudaStream::new(0)?;
+let pinned = CudaPinnedAllocator::new(&stream)?;
 let candidates = Strings::copy_in(StringsView::from_slices(&["sitting", "kitten"]), pinned, &cpu)?;
 let mut storage = Vec::new_in(pinned);
 storage.resize(2, 0usize);
 
 let engine = LevenshteinEngine::new(&["kitten"], LevenshteinSymbol::Bytes, &stream)?;
 let workspace_bytes = engine.distances_workspace(2, 13, &stream)?.device.fastest_bytes;
-let mut workspace = DeviceBuffer::<u8>::new_in(workspace_bytes, DeviceAllocator::new(&stream)?)?;
+let mut workspace = DeviceBuffer::<u8, _>::new_in(workspace_bytes, CudaDeviceAllocator::new(&stream)?)?;
 let mut distances = MatrixSpan::from_slice(&mut storage, [1, 2])?;
 stream.scope(|scope| engine.distances(scope, candidates.view(), None, None, None, &mut distances, &mut workspace))?;
 assert_eq!(storage[..], [3, 0]);
@@ -1134,14 +1138,14 @@ assert_eq!(storage[..], [3, 0]);
 
 `stream.synchronize()` joins a stream outside any scope.
 A host engine imposes no such requirement on its inputs and outputs: plain `Vec` and stack buffers are exactly what its verbs expect, and a column in any memory reads there too.
-Every workspace, on the host as on a device, starts on `DEFAULT_ALIGNMENT`, the library's default alignment, which a verb checks, and a `DeviceBuffer` lands there on every stream, the heap on a CPU one:
+Every workspace, on the host as on a device, starts on `DEFAULT_ALIGNMENT`, the library's default alignment, which a verb checks, and a `DeviceBuffer` lands there, one on the heap for a CPU stream included:
 
 ```rust
-use stringzilla::{Capabilities, DeviceAllocator, DeviceBuffer, LevenshteinEngine, LevenshteinSymbol, Stream};
+use stringzilla::{DeviceBuffer, LevenshteinEngine, LevenshteinSymbol, Stream};
 
-let cpu = Stream::default(Capabilities::enabled_cpu())?;
+let cpu = Stream::default();
 let engine = LevenshteinEngine::new(&["kitten"], LevenshteinSymbol::Bytes, &cpu)?;
 let workspace_bytes = engine.distances_workspace(1, 7, &cpu)?.device.fastest_bytes;
-let mut workspace = DeviceBuffer::<u8>::new_in(workspace_bytes, DeviceAllocator::new(&cpu)?)?;
+let mut workspace = DeviceBuffer::<u8>::new(workspace_bytes)?;
 # Ok::<(), stringzilla::Status>(())
 ```

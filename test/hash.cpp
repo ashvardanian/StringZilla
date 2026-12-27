@@ -14,7 +14,7 @@
 /*  Include the StringZilla headers before anything else, to intercept missing @c #include
  *  directives and other issues. */
 #include "stringzilla/stringzilla.h"   // `sz_hash_best`, `sz_u64_t`
-#include "stringzilla/stringzilla.hpp" // `sz::default_capabilities`, `sz::hash`
+#include "stringzilla/stringzilla.hpp" // `sz::hash`
 
 #include <cstring> // `std::strlen`
 
@@ -100,9 +100,9 @@ void test_hash_safety() {
     sz_size_t const message_length = (sz_size_t)std::strlen(message);
     {
         sz_hash_state_t streamed;
-        expect_equal(sz_hash_state_init_best(&streamed, 0, sz::default_capabilities(), nullptr), sz_success_k);
+        expect_equal(sz_hash_state_init_best(&streamed, 0, sz_cap_cpus_k, nullptr), sz_success_k);
         for (sz_size_t index = 0; index != message_length; ++index)
-            expect_equal(sz_hash_state_update_best(&streamed, message + index, 1, sz::default_capabilities(), nullptr),
+            expect_equal(sz_hash_state_update_best(&streamed, message + index, 1, sz_cap_cpus_k, nullptr),
                          sz_success_k);
         expect_equal(kernel_result<sz_u64_t>(cpu_best<sz_hash_state_digest_best>, &streamed),
                      kernel_result<sz_u64_t>(cpu_best<sz_hash_best>, message, message_length, 0));
@@ -111,11 +111,10 @@ void test_hash_safety() {
     // SHA256 into a canary-guarded destination, so a digest that writes one byte too many is caught.
     with_guarded_buffer_(STRINGZILLA_SHA256_DIGEST_LENGTH, [&](sz_ptr_t destination, std::size_t) {
         sz_sha256_state_t state;
-        expect_equal(sz_sha256_state_init_best(&state, sz::default_capabilities(), nullptr), sz_success_k);
-        expect_equal(sz_sha256_state_update_best(&state, message, message_length, sz::default_capabilities(), nullptr),
+        expect_equal(sz_sha256_state_init_best(&state, sz_cap_cpus_k, nullptr), sz_success_k);
+        expect_equal(sz_sha256_state_update_best(&state, message, message_length, sz_cap_cpus_k, nullptr),
                      sz_success_k);
-        expect_equal(sz_sha256_state_digest_best(&state, (sz_u8_t *)destination, sz::default_capabilities(), nullptr),
-                     sz_success_k);
+        expect_equal(sz_sha256_state_digest_best(&state, (sz_u8_t *)destination, sz_cap_cpus_k, nullptr), sz_success_k);
     });
 
     // Every length across the ladder, at every sub-cache-line alignment: the dispatched kernels

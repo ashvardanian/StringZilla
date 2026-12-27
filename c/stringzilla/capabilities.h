@@ -1123,7 +1123,7 @@ STRINGZILLA_API sz_status_t sz_find_kernel_punned(sz_kernel_kind_t kind, sz_capa
  *      required, which also names the device.
  *
  *  @par Statuses:
- *  - @c sz_missing_gpu_k A null or wrong-vendor stream on a GPU, or a vendor this build lacks.
+ *  - @c sz_missing_gpu_k A null stream on a GPU, or a vendor this build lacks.
  *  - @c sz_device_memory_mismatch_k On the CPU, any non-null stream, which the host cannot join.
  */
 STRINGZILLA_API sz_status_t sz_stream_synchronize_best(sz_capability_t capabilities, sz_stream_t stream);
