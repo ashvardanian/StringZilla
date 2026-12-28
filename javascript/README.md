@@ -50,7 +50,7 @@ gpu.capabilitiesEnabled;         // what that GPU runs, like `Capability.cuda`
 ```
 
 - `Device.cpu` is the host CPU, which every build has.
-- `Device.count(kind)` counts the devices of `"cpu"`, `"cuda"`, `"rocm"` or `"metal"`, and throws without a GPU of that kind.
+- `Device.count(kind)` counts the devices of `"cpu"`, `"cuda"`, `"rocm"` or `"metal"`, zero without a GPU of that kind.
 - `new Device(kind, ordinal)` throws a `RangeError` past the last device.
 
 `Capability` maps each lowercase capability name, like `haswell`, `neon` or `cuda`, to its bit, and the `cpus`, `devices` and `any` groups to theirs.

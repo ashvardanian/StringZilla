@@ -871,7 +871,7 @@ The producers report capabilities for the CPU, or for one GPU by its runtime's o
 - `sz.capabilities_detected_cpu`, `sz.capabilities_detected_cuda(ordinal)` — what the device can execute, whether or not its kernels were compiled in.
 - `sz.capabilities_compiled_cpu`, `sz.capabilities_compiled_cuda(ordinal)` — what this build holds kernels for that the device runs, whether or not it offers them.
 - `sz.capabilities_enabled_cpu`, `sz.capabilities_enabled_cuda(ordinal)` — what calls dispatch with, both of the above; on the CPU it always has `SERIAL`.
-- `sz.count_devices_cuda()` — the number of CUDA devices; it raises `RuntimeError` when none answers, as when this build lacks its kernels, and so does an ordinal past the last device.
+- `sz.count_devices_cuda()` — the number of CUDA devices, zero when none answers, as when this build lacks its kernels; an ordinal past the last device raises `ValueError`.
 - `sz.configure_thread_cpu(capabilities)` — prepare the calling thread for the kernels of `capabilities`; call it on every thread that runs kernels.
 - `sz.Stream.cuda(ordinal)`, `sz.Stream.adopt_cuda(handle)` — open a stream on one device or wrap a `cudaStream_t` the caller keeps owning, freed with the object.
 - `sz.stream_init_cuda(ordinal)`, `sz.stream_adopt_cuda(handle)`, `sz.stream_free_cuda(stream)` — the same stream as an integer, which the caller frees once nothing queued on it remains.
@@ -887,7 +887,7 @@ import stringzilla as sz
 sz.capabilities_enabled_cpu                                   # e.g. <Capability.SERIAL|NEON|NEONAES|NEONSHA: 449>
 sz.find("haystack", "st", capabilities=sz.Capability.SERIAL)  # one call on the scalar kernel
 sz.configure_thread_cpu(sz.capabilities_enabled_cpu)          # on a thread that runs kernels
-[sz.capabilities_enabled_cuda(ordinal) for ordinal in range(sz.count_devices_cuda())]  # raises without CUDA
+[sz.capabilities_enabled_cuda(ordinal) for ordinal in range(sz.count_devices_cuda())]  # empty without CUDA
 ```
 
 Engines dispatch every call with the capabilities they were constructed with.

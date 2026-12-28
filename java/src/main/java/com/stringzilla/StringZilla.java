@@ -1184,8 +1184,8 @@ public final class StringZilla {
             return new Device(DeviceKind.CPU, 0);
         }
 
-        /** How many devices of {@code kind} the process sees: one CPU, or the GPUs its runtime counts. Throws
-         *  {@link StatusException} without a GPU of {@code kind}. */
+        /** How many devices of {@code kind} the process sees: one CPU, or the GPUs its runtime counts, zero
+         *  without one. */
         public static long count(DeviceKind kind) {
             return switch (kind) {
                 case CPU -> 1;
@@ -1252,11 +1252,12 @@ public final class StringZilla {
         }
     }
 
-    /** Calls a device {@code query} for its one out-word, a count or a capability mask. */
+    /** Calls a device {@code query} for its one out-word, a capability mask or a count, zero without a GPU. */
     private static long query(MethodHandle query, String function) {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment word = arena.allocate(JAVA_LONG);
-            check(function, (int) query.invokeExact(word));
+            int status = (int) query.invokeExact(word);
+            if (status != STATUS_MISSING_GPU) check(function, status);
             return word.get(JAVA_LONG, 0);
         } catch (Throwable t) {
             throw rethrow(t);

@@ -596,14 +596,9 @@ test("Capabilities - Names, Groups, and Devices", () => {
     assert.throws(() => new Device("cpu", 1), RangeError);
     assert.throws(() => Device.count("tpu"), TypeError);
     for (const kind of ["cuda", "rocm", "metal"]) {
-        let count = 0;
-        try {
-            count = Device.count(kind);
-        } catch {
-            assert.throws(() => new Device(kind, 0));
-            continue;
-        }
+        const count = Device.count(kind);
         assert.throws(() => new Device(kind, count), RangeError);
+        if (count === 0) continue;
         const gpu = new Device(kind, 0);
         assert.strictEqual(gpu.capabilitiesCompiled & Capability.cpus, 0n);
     }

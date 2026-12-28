@@ -247,7 +247,7 @@ The enabled set always keeps the serial fallback, bit `1`.
 GPUs only report their masks here, since no call of this binding runs on one:
 
 ```java
-long gpus = StringZilla.Device.count(StringZilla.DeviceKind.METAL);        // throws without a Metal device
+long gpus = StringZilla.Device.count(StringZilla.DeviceKind.METAL);        // zero without a Metal device
 StringZilla.Device gpu = new StringZilla.Device(StringZilla.DeviceKind.METAL, 0);
 System.out.println(StringZilla.capabilitiesName(gpu.capabilitiesEnabled())); // e.g. "metal"
 ```

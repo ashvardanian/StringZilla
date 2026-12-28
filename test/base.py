@@ -45,22 +45,15 @@ try:
 except:  # noqa: E722
     pyarrow_available = False
 
-# A build without CUDA and a machine without a device both refuse the first ordinal.
-try:
-    sz.capabilities_enabled_cuda(0)
-    cuda_available = True
-except RuntimeError:
-    cuda_available = False
+cuda_available = sz.count_devices_cuda() > 0
 
 requires_cuda = pytest.mark.skipif(not cuda_available, reason="no CUDA device")
 
 enabled_gpus = {}
 """The first device of each GPU vendor this build and machine both have, by the producer name."""
 for vendor in ("cuda", "rocm", "metal"):
-    try:
+    if getattr(sz, f"count_devices_{vendor}")():
         enabled_gpus[vendor] = getattr(sz, f"capabilities_enabled_{vendor}")(0)
-    except RuntimeError:
-        pass
 
 
 @contextlib.contextmanager

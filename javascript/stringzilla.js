@@ -62,10 +62,8 @@ class Device {
         return new Device("cpu", 0);
     }
 
-    /**
-     *  How many devices of `kind` the process sees: one CPU, or the GPUs its runtime counts.
-     *  @throws Without a GPU of `kind`
-     */
+    /** How many devices of `kind` the process sees: one CPU, or the GPUs its runtime counts, zero
+     *  without one. */
     static count(kind) {
         return compiled.deviceCount(deviceKindIndex(kind));
     }

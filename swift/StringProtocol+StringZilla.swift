@@ -994,16 +994,20 @@ public struct Device: Sendable, Equatable {
         self.init(kind: kind, unchecked: ordinal)
     }
 
-    /// How many devices of `kind` the process sees: one CPU, or the GPUs its runtime counts.
-    /// - Throws: ``Error`` without a GPU of `kind`.
+    /// How many devices of `kind` the process sees: one CPU, or the GPUs its runtime counts,
+    /// zero without one.
+    /// - Throws: ``Error`` when the runtime can't be queried.
     public static func count(_ kind: DeviceKind) throws -> Int {
         var count: sz_size_t = 1
+        var status = sz_success_k
         switch kind {
         case .cpu: break
-        case .cuda: try check(sz_count_devices_cuda(&count))
-        case .rocm: try check(sz_count_devices_rocm(&count))
-        case .metal: try check(sz_count_devices_metal(&count))
+        case .cuda: status = sz_count_devices_cuda(&count)
+        case .rocm: status = sz_count_devices_rocm(&count)
+        case .metal: status = sz_count_devices_metal(&count)
         }
+        if status == sz_missing_gpu_k { return 0 }
+        try check(status)
         return Int(count)
     }
 

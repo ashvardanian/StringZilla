@@ -1074,7 +1074,7 @@ let enabled = Capabilities::enabled_cpu();
 enabled.configure_thread_cpu()?;
 println!("dispatching to {enabled}"); // like "serial,neon,neonaes,neonsha"
 
-for ordinal in 0..Capabilities::count_devices_cuda().unwrap_or(0) {
+for ordinal in 0..Capabilities::count_devices_cuda()? {
     println!("CUDA device {ordinal} runs {}", Capabilities::enabled_cuda(ordinal)?); // like "cuda"
 }
 ```
@@ -1088,7 +1088,7 @@ Each group, `cpu`, `cuda`, `rocm` and `metal`, reports along two independent axe
 Reach for the enabled set unless you specifically mean one of the raw axes.
 The detected set describes the machine and says nothing about whether a kernel was compiled in, so a build whose ISA probes failed still reports your CPU's full feature set while containing no SIMD kernels at all.
 The crate keeps no process state: every call passes `Capabilities::CPUS`, which the library clamps to the enabled set, while an engine keeps the capability it was built with.
-`count_devices_cuda()` fails with `Status::MissingGpu` for a vendor this build or machine has no device of, and `enabled_cuda(ordinal)` fails the same way past the last device.
+`count_devices_cuda()` is zero for a vendor this build or machine has no device of, and `enabled_cuda(ordinal)` fails with `Status::MissingGpu` past the last device.
 
 Call `configure_thread_cpu` at the start of every thread that runs kernels, to prepare it for the capabilities it passes.
 In a thread-pool setting, each worker thread needs its own call.

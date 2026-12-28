@@ -729,17 +729,20 @@ public readonly unsafe record struct Device {
     /// <summary>The host CPU, which every build has.</summary>
     public static Device Cpu => default;
 
-    /// <summary>How many devices of <paramref name="kind"/> the process sees: one CPU, or the GPUs its runtime counts.</summary>
-    /// <exception cref="StatusException">Without a GPU of <paramref name="kind"/>.</exception>
+    /// <summary>How many devices of <paramref name="kind"/> the process sees: one CPU, or the GPUs its runtime counts,
+    /// zero without one.</summary>
+    /// <exception cref="StatusException">When the runtime can't be queried.</exception>
     public static ulong Count(DeviceKind kind) {
         nuint count = 1;
-        switch (kind) {
-            case DeviceKind.Cpu: break;
-            case DeviceKind.Cuda: Sz.Check("sz_count_devices_cuda", Native.sz_count_devices_cuda(&count)); break;
-            case DeviceKind.Rocm: Sz.Check("sz_count_devices_rocm", Native.sz_count_devices_rocm(&count)); break;
-            case DeviceKind.Metal: Sz.Check("sz_count_devices_metal", Native.sz_count_devices_metal(&count)); break;
-            default: throw new ArgumentOutOfRangeException(nameof(kind));
-        }
+        (string function, int status) = kind switch {
+            DeviceKind.Cpu => ("", 0),
+            DeviceKind.Cuda => ("sz_count_devices_cuda", Native.sz_count_devices_cuda(&count)),
+            DeviceKind.Rocm => ("sz_count_devices_rocm", Native.sz_count_devices_rocm(&count)),
+            DeviceKind.Metal => ("sz_count_devices_metal", Native.sz_count_devices_metal(&count)),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+        };
+        if (status == MissingGpu) return 0;
+        Sz.Check(function, status);
         return count;
     }
 

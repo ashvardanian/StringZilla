@@ -127,30 +127,21 @@ def test_engine_capabilities_narrow_the_cpu():
 
 
 def test_producers_report_clamped_capabilities():
-    """Each GPU vendor counts its devices, or raises without one, enables what is both detected and compiled,
-    and makes a stream on its last device that synchronizes and frees."""
+    """Each GPU vendor counts its devices, zero without one, raises ValueError for any other, enables what is both
+    detected and compiled, and makes a stream on its last device that synchronizes and frees."""
     for vendor in ("cuda", "rocm", "metal"):
-        count_devices = getattr(sz, f"count_devices_{vendor}")
+        count = getattr(sz, f"count_devices_{vendor}")()
         detected = getattr(sz, f"capabilities_detected_{vendor}")
         compiled = getattr(sz, f"capabilities_compiled_{vendor}")
         enabled = getattr(sz, f"capabilities_enabled_{vendor}")
         stream_init = getattr(sz, f"stream_init_{vendor}")
         stream_free = getattr(sz, f"stream_free_{vendor}")
-        with pytest.raises(ValueError, match="ordinal must be non-negative"):
-            enabled(-1)
-        with pytest.raises(ValueError, match="ordinal must be non-negative"):
-            stream_init(-1)
-        try:
-            count = count_devices()
-        except RuntimeError:  # No device of this vendor answers, which every ordinal reports the same way
-            with pytest.raises(RuntimeError):
-                enabled(0)
-            with pytest.raises(RuntimeError):
-                stream_init(0)
+        for producer in (detected, compiled, enabled, stream_init):
+            for ordinal in (-1, count):
+                with pytest.raises(ValueError):  # noqa: PT011
+                    producer(ordinal)
+        if not count:
             continue
-        assert count > 0
-        with pytest.raises(RuntimeError):
-            enabled(count)
         assert enabled(count - 1) == detected(count - 1) & compiled(count - 1)
         stream = stream_init(count - 1)
         assert sz.synchronize(enabled(count - 1), stream) is None
@@ -162,8 +153,8 @@ def test_streams_come_only_from_their_vendor():
     with pytest.raises(TypeError):
         sz.Stream()
     for vendor in ("cuda", "rocm", "metal"):
-        count = getattr(sz, f"count_devices_{vendor}")() if vendor in enabled_gpus else 0
-        with pytest.raises(RuntimeError):
+        count = getattr(sz, f"count_devices_{vendor}")()
+        with pytest.raises(ValueError):  # noqa: PT011
             getattr(sz.Stream, vendor)(count)
 
 

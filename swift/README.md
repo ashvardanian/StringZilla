@@ -218,7 +218,7 @@ Reach for `capabilitiesEnabled` unless you specifically mean one of the raw axes
 A `Device` is the host CPU or one GPU of a runtime, named by that runtime's own ordinal:
 
 ```swift
-let gpus = try Device.count(.metal)            // throws without a Metal device
+let gpus = try Device.count(.metal)            // zero without a Metal device
 let gpu = try Device(kind: .metal, ordinal: 0) // throws past the last one
 print(try gpu.capabilitiesEnabled)             // like "metal"
 ```

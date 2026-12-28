@@ -183,10 +183,8 @@ export interface DeviceConstructor {
     /** The host CPU, which every build has. */
     readonly cpu: Device;
 
-    /**
-     *  How many devices of `kind` the process sees: one CPU, or the GPUs its runtime counts.
-     *  @throws Without a GPU of `kind`
-     */
+    /** How many devices of `kind` the process sees: one CPU, or the GPUs its runtime counts, zero
+     *  without one. */
     count(kind: DeviceKind): number;
 }
 

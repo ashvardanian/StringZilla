@@ -161,13 +161,13 @@ Every call of this binding dispatches to the best kernel among the CPU's enabled
 Device cpu = Device.Cpu;
 ulong enabled = cpu.CapabilitiesEnabled;                      // what dispatch uses
 Console.WriteLine(Sz.CapabilitiesName(enabled));              // like "serial,neon,neonaes,neonsha"
-ulong gpus = Device.Count(DeviceKind.Metal);                  // throws StatusException without a Metal GPU
+ulong gpus = Device.Count(DeviceKind.Metal);                  // zero without a Metal GPU
 ulong metal = new Device(DeviceKind.Metal, 0).CapabilitiesEnabled;
 Console.WriteLine(Sz.Version);
 ```
 
 - `Device.Cpu` is the host CPU, which every build has, and `new Device(kind, ordinal)` is device `ordinal` of `DeviceKind.Cuda`, `Rocm` or `Metal`.
-- `Device.Count(kind)` is how many devices of `kind` the process sees: one CPU, or the GPUs its runtime counts.
+- `Device.Count(kind)` is how many devices of `kind` the process sees: one CPU, or the GPUs its runtime counts, zero without one.
 - `CapabilitiesDetected` is what the device can execute, from CPUID or HWCAP on the CPU.
 - `CapabilitiesCompiled` is what this binary contains for the device, from the ISA probes at build time and, on a GPU, the codes each unit carries.
 - `CapabilitiesEnabled` is what dispatch uses, both axes at once, and on the CPU always contains serial.
@@ -176,4 +176,4 @@ Console.WriteLine(Sz.Version);
 
 Reach for `CapabilitiesEnabled` unless you specifically mean one of the raw axes.
 `CapabilitiesDetected` describes the machine and says nothing about whether a kernel was compiled in, so a build whose ISA probes failed still reports your CPU's full feature set while containing no SIMD kernels at all.
-A `StatusException` reports misuse: `sz_missing_gpu_k` for a GPU kind without devices or an ordinal past the last one, and `sz_missing_kernel_k` for `ConfigureThread` on a GPU, which keeps no thread state.
+A `StatusException` reports misuse: `sz_missing_gpu_k` for an ordinal past the last device of its kind, and `sz_missing_kernel_k` for `ConfigureThread` on a GPU, which keeps no thread state.

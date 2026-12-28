@@ -70,6 +70,9 @@ func TestDevices(t *testing.T) {
 	if count, err := sz.CountDevices(sz.DeviceCPU); count != 1 || err != nil {
 		t.Errorf("CountDevices(DeviceCPU) = %d, %v, expected one CPU", count, err)
 	}
+	if count, err := sz.CountDevices(sz.DeviceMetal + 1); err == nil {
+		t.Errorf("CountDevices of an unknown kind = %d, expected an error", count)
+	}
 	enabled, _ := sz.CPU().CapabilitiesEnabled()
 	unlock, err := sz.CPU().ConfigureThread(enabled)
 	unlock()
@@ -80,7 +83,10 @@ func TestDevices(t *testing.T) {
 		t.Errorf("a CUDA device configured a CPU thread: %v, expected ErrMissingKernel", err)
 	}
 	for _, kind := range []sz.DeviceKind{sz.DeviceCPU, sz.DeviceCUDA, sz.DeviceROCm, sz.DeviceMetal} {
-		count, _ := sz.CountDevices(kind)
+		count, err := sz.CountDevices(kind)
+		if err != nil {
+			t.Errorf("CountDevices(%d) = %v, expected zero without a device", kind, err)
+		}
 		if _, err := sz.NewDevice(kind, count); err == nil {
 			t.Errorf("NewDevice(%d, %d) made a device past the last one", kind, count)
 		}

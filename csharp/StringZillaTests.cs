@@ -117,10 +117,9 @@ public class StringZillaTests {
         Assert.Throws<StatusException>(() => new Device(DeviceKind.Cpu, 1));
         Device.Cpu.ConfigureThread(Device.Cpu.CapabilitiesEnabled);
         foreach (DeviceKind kind in new[] { DeviceKind.Cuda, DeviceKind.Rocm, DeviceKind.Metal }) {
-            ulong count;
-            try { count = Device.Count(kind); }
-            catch (StatusException) { continue; }
+            ulong count = Device.Count(kind);
             Assert.Throws<StatusException>(() => new Device(kind, count));
+            if (count == 0) continue;
             Device gpu = new(kind, 0);
             Assert.Equal(0UL, gpu.CapabilitiesCompiled & ((1UL << 48) - 1));
             Assert.Throws<MissingKernelException>(() => gpu.ConfigureThread(ulong.MaxValue));

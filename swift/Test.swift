@@ -292,5 +292,8 @@ func detectNormalization(_ text: String, _ form: StringZillaNormalizationForm, _
     }
     #expect(try Device.count(.cpu) == 1)
     #expect(throws: StringZilla.Error.self) { try Device(kind: .cpu, ordinal: 1) }
-    #expect(throws: StringZilla.Error.self) { try Device(kind: .metal, ordinal: (try? Device.count(.metal)) ?? 0) }
+    for kind in [DeviceKind.cuda, .rocm, .metal] {
+        let count = try Device.count(kind)
+        #expect(throws: StringZilla.Error.self) { try Device(kind: kind, ordinal: count) }
+    }
 }

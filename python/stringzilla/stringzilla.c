@@ -153,16 +153,17 @@ static PyObject *capabilities_reported_(sz_status_t status, sz_capability_t capa
     return capability_from_mask_(capabilities);
 }
 
-/** One GPU producer's device count, raising the status of a vendor with none. */
+/** One GPU producer's device count, zero rather than an error without its runtime or kernels. */
 static PyObject *devices_counted_(sz_status_t (*count_devices)(sz_size_t *), char const *context) {
     sz_size_t count = 0;
     sz_status_t const status = count_devices(&count);
-    if (status == sz_success_k) return PyLong_FromSize_t(count);
+    if (status == sz_success_k || status == sz_missing_gpu_k) return PyLong_FromSize_t(count);
     sz_py_raise_status(status, context);
     return NULL;
 }
 
-/** One GPU producer's capabilities of the device numbered @p ordinal_object. */
+/** One GPU producer's capabilities of the device numbered @p ordinal_object, raising ValueError
+ *  past the last one. */
 static PyObject *capabilities_of_ordinal_(sz_status_t (*query)(sz_size_t, sz_capability_t *), PyObject *ordinal_object,
                                           char const *context) {
     Py_ssize_t const ordinal = PyLong_AsSsize_t(ordinal_object);
@@ -171,6 +172,8 @@ static PyObject *capabilities_of_ordinal_(sz_status_t (*query)(sz_size_t, sz_cap
         return PyErr_Format(PyExc_ValueError, "%s: ordinal must be non-negative, got %zd", context, ordinal);
     sz_capability_t capabilities = 0;
     sz_status_t const status = query((sz_size_t)ordinal, &capabilities);
+    if (status == sz_missing_gpu_k)
+        return PyErr_Format(PyExc_ValueError, "%s: no device %zd in this process", context, ordinal);
     return capabilities_reported_(status, capabilities, context);
 }
 
@@ -200,7 +203,8 @@ static PyObject *stream_wrapped_(PyObject *type, sz_stream_t handle, void (*rele
     return wrapped;
 }
 
-/** One GPU producer's new stream on the device numbered @p ordinal_object, wrapped for @p type. */
+/** One GPU producer's new stream on the device numbered @p ordinal_object, wrapped for @p type,
+ *  raising ValueError past the last one. */
 static PyObject *stream_created_(PyObject *type, sz_status_t (*init)(sz_size_t, sz_stream_t *),
                                  void (*release)(sz_stream_t), PyObject *ordinal_object, char const *context) {
     Py_ssize_t const ordinal = PyLong_AsSsize_t(ordinal_object);
@@ -210,6 +214,8 @@ static PyObject *stream_created_(PyObject *type, sz_status_t (*init)(sz_size_t, 
     sz_stream_t stream = NULL;
     sz_status_t const status = init((sz_size_t)ordinal, &stream);
     if (status == sz_success_k) return stream_wrapped_(type, stream, release);
+    if (status == sz_missing_gpu_k)
+        return PyErr_Format(PyExc_ValueError, "%s: no device %zd in this process", context, ordinal);
     sz_py_raise_status(status, context);
     return NULL;
 }
@@ -261,8 +267,8 @@ static PyObject *configure_thread_cpu(PyObject *unused_module, PyObject *capabil
 static char const doc_count_devices_gpu[] =                                                          //
     "Count the devices of one GPU vendor this process sees: `count_devices_cuda`, and the `_rocm`\n" //
     "and `_metal` ones alike.\n\n"                                                                   //
-    "Raises:\n"                                                                                      //
-    "    RuntimeError: No device of that vendor answers, or this build lacks its kernels.\n\n"       //
+    "Returns:\n"                                                                                     //
+    "    int: Zero when no device of that vendor answers, or this build lacks its kernels.\n\n"      //
     "Signature:\n"                                                                                   //
     "    >>> def count_devices_cuda() -> int: ...";
 
@@ -272,7 +278,7 @@ static char const doc_capabilities_detected_gpu[] =                             
     "Returns:\n"                                                                                     //
     "    Capability: GPU bits sit above every member, so they print as a number.\n\n"                //
     "Raises:\n"                                                                                      //
-    "    RuntimeError: No device with that ordinal answers.\n\n"                                     //
+    "    ValueError: No device with that ordinal answers.\n\n"                                       //
     "Signature:\n"                                                                                   //
     "    >>> def capabilities_detected_cuda(ordinal, /) -> sz.Capability: ...";
 
@@ -281,7 +287,7 @@ static char const doc_capabilities_compiled_gpu[] =                             
     "ordinal, whether or not it offers them: `capabilities_compiled_cuda`, and the `_rocm` and\n"       //
     "`_metal` ones alike.\n\n"                                                                          //
     "Raises:\n"                                                                                         //
-    "    RuntimeError: No device with that ordinal answers.\n\n"                                        //
+    "    ValueError: No device with that ordinal answers.\n\n"                                          //
     "Signature:\n"                                                                                      //
     "    >>> def capabilities_compiled_cuda(ordinal, /) -> sz.Capability: ...";
 
@@ -291,7 +297,7 @@ static char const doc_capabilities_enabled_gpu[] =                              
     "`Strings.copy` and `synchronize` take this mask, which names the vendor, and a stream, which names\n" //
     "the device.\n\n"                                                                                      //
     "Raises:\n"                                                                                            //
-    "    RuntimeError: No device with that ordinal answers.\n\n"                                           //
+    "    ValueError: No device with that ordinal answers.\n\n"                                             //
     "Signature:\n"                                                                                         //
     "    >>> def capabilities_enabled_cuda(ordinal, /) -> sz.Capability: ...";
 
@@ -365,7 +371,7 @@ static char const doc_stream_init_gpu[] =                                       
     "Returns:\n"                                                                                           //
     "    int: The library's record over a new `cudaStream_t`, `hipStream_t` or `id<MTLCommandQueue>`.\n\n" //
     "Raises:\n"                                                                                            //
-    "    RuntimeError: No device with that ordinal answers, or this build lacks its vendor.\n\n"           //
+    "    ValueError: No device with that ordinal answers, or this build lacks its vendor.\n\n"             //
     "Signature:\n"                                                                                         //
     "    >>> def stream_init_cuda(ordinal, /) -> int: ...";
 
@@ -502,9 +508,9 @@ static char const doc_Stream[] =                                                
     "    ...     @classmethod\n"                                                                     //
     "    ...     def adopt_metal(cls, handle, /) -> Stream: ...";
 
-static char const doc_Stream_open[] =                                                         //
-    "Open a stream on one device of this vendor, raising RuntimeError past the last one.\n\n" //
-    "Args:\n"                                                                                 //
+static char const doc_Stream_open[] =                                                       //
+    "Open a stream on one device of this vendor, raising ValueError past the last one.\n\n" //
+    "Args:\n"                                                                               //
     "    ordinal (int): The device's index, as its vendor's runtime numbers them.";
 
 static char const doc_Stream_adopt[] =                                                               //

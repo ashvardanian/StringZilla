@@ -465,8 +465,7 @@ const CAPABILITIES: [Capability; 27] = [
 /// let narrowed = enabled.without(Capability::Haswell);
 /// assert!(!narrowed.contains(Capability::Haswell));
 ///
-/// // Counting a vendor with no devices fails with `Status::MissingGpu`.
-/// for ordinal in 0..Capabilities::count_devices_cuda().unwrap_or(0) {
+/// for ordinal in 0..Capabilities::count_devices_cuda()? {
 ///     println!("CUDA device {ordinal} runs {}", Capabilities::enabled_cuda(ordinal)?);
 /// }
 /// # Ok::<(), stringzilla::Status>(())
@@ -553,12 +552,14 @@ impl Capabilities {
         unsafe { sz_configure_thread_cpu(self.0) }.check()
     }
 
-    /// How many CUDA devices this process sees, failing with [`Status::MissingGpu`] where the
-    /// runtime finds none or this build lacks its kernels.
+    /// How many CUDA devices this process sees, zero without the runtime or without its kernels.
     pub fn count_devices_cuda() -> Result<usize, Status> {
         let mut count: sz_size_t = 0;
-        unsafe { sz_count_devices_cuda(&mut count) }.check()?;
-        Ok(count)
+        // C reports an empty runtime as `sz_missing_gpu_k`, which for a count means zero.
+        match unsafe { sz_count_devices_cuda(&mut count) }.check() {
+            Err(Status::MissingGpu) => Ok(0),
+            result => result.map(|()| count),
+        }
     }
 
     /// Capabilities CUDA device `ordinal` supports, as its runtime numbers them, whether or not
@@ -588,8 +589,10 @@ impl Capabilities {
     /// [`Capabilities::count_devices_cuda`], for ROCm.
     pub fn count_devices_rocm() -> Result<usize, Status> {
         let mut count: sz_size_t = 0;
-        unsafe { sz_count_devices_rocm(&mut count) }.check()?;
-        Ok(count)
+        match unsafe { sz_count_devices_rocm(&mut count) }.check() {
+            Err(Status::MissingGpu) => Ok(0),
+            result => result.map(|()| count),
+        }
     }
 
     /// [`Capabilities::detected_cuda`], for ROCm.
@@ -616,8 +619,10 @@ impl Capabilities {
     /// [`Capabilities::count_devices_cuda`], for Metal.
     pub fn count_devices_metal() -> Result<usize, Status> {
         let mut count: sz_size_t = 0;
-        unsafe { sz_count_devices_metal(&mut count) }.check()?;
-        Ok(count)
+        match unsafe { sz_count_devices_metal(&mut count) }.check() {
+            Err(Status::MissingGpu) => Ok(0),
+            result => result.map(|()| count),
+        }
     }
 
     /// [`Capabilities::detected_cuda`], for Metal.
@@ -754,8 +759,7 @@ impl sealed::Gpu for Metal {
 /// let cpu = CpuStream::default();
 /// assert!(cpu.as_raw().is_null());
 ///
-/// // A vendor with no devices fails with `Status::MissingGpu`.
-/// for ordinal in 0..Capabilities::count_devices_cuda().unwrap_or(0) {
+/// for ordinal in 0..Capabilities::count_devices_cuda()? {
 ///     let stream = CudaStream::new(ordinal)?;
 ///     stream.synchronize()?;
 /// }
@@ -1724,16 +1728,7 @@ mod tests {
             ),
         ];
         for (count_devices, detected, compiled, enabled, check) in vendors {
-            let count = match count_devices() {
-                Ok(count) => count,
-                Err(status) => {
-                    assert_eq!(status, Status::MissingGpu);
-                    assert_eq!(enabled(0), Err(Status::MissingGpu));
-                    assert_eq!(check(0), Err(Status::MissingGpu));
-                    continue;
-                }
-            };
-            assert!(count > 0);
+            let count = count_devices().unwrap();
             assert_eq!(enabled(count), Err(Status::MissingGpu));
             assert_eq!(check(count), Err(Status::MissingGpu));
             for ordinal in 0..count {

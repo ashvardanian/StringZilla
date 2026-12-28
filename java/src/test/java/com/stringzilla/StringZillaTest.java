@@ -127,13 +127,9 @@ class StringZillaTest {
         cpu.configureThread(cpu.capabilitiesEnabled());
         for (StringZilla.DeviceKind kind : StringZilla.DeviceKind.values()) {
             if (kind == StringZilla.DeviceKind.CPU) continue;
-            long count;
-            try {
-                count = StringZilla.Device.count(kind);
-            } catch (StringZilla.StatusException missing) {
-                continue;
-            }
+            long count = StringZilla.Device.count(kind);
             assertThrows(StringZilla.StatusException.class, () -> new StringZilla.Device(kind, count));
+            if (count == 0) continue;
             StringZilla.Device gpu = new StringZilla.Device(kind, 0);
             assertEquals(0, gpu.capabilitiesCompiled() & ((1L << 48) - 1));
             assertThrows(StringZilla.MissingKernelException.class, () -> gpu.configureThread(-1));

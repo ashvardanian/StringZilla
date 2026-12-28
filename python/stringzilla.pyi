@@ -1403,8 +1403,8 @@ def count_devices_cuda() -> int:
     """Count the devices of one GPU vendor this process sees: `count_devices_cuda`, and the `_rocm`
     and `_metal` ones alike.
 
-    Raises:
-        RuntimeError: No device of that vendor answers, or this build lacks its kernels.
+    Returns:
+        int: Zero when no device of that vendor answers, or this build lacks its kernels.
 
     Signature:
         >>> def count_devices_cuda() -> int: ...
@@ -1414,8 +1414,8 @@ def count_devices_rocm() -> int:
     """Count the devices of one GPU vendor this process sees: `count_devices_cuda`, and the `_rocm`
     and `_metal` ones alike.
 
-    Raises:
-        RuntimeError: No device of that vendor answers, or this build lacks its kernels.
+    Returns:
+        int: Zero when no device of that vendor answers, or this build lacks its kernels.
 
     Signature:
         >>> def count_devices_cuda() -> int: ...
@@ -1425,8 +1425,8 @@ def count_devices_metal() -> int:
     """Count the devices of one GPU vendor this process sees: `count_devices_cuda`, and the `_rocm`
     and `_metal` ones alike.
 
-    Raises:
-        RuntimeError: No device of that vendor answers, or this build lacks its kernels.
+    Returns:
+        int: Zero when no device of that vendor answers, or this build lacks its kernels.
 
     Signature:
         >>> def count_devices_cuda() -> int: ...
@@ -1440,7 +1440,7 @@ def capabilities_detected_cuda(ordinal: int, /) -> Capability:
         Capability: GPU bits sit above every member, so they print as a number.
 
     Raises:
-        RuntimeError: No device with that ordinal answers.
+        ValueError: No device with that ordinal answers.
 
     Signature:
         >>> def capabilities_detected_cuda(ordinal, /) -> sz.Capability: ...
@@ -1454,7 +1454,7 @@ def capabilities_detected_rocm(ordinal: int, /) -> Capability:
         Capability: GPU bits sit above every member, so they print as a number.
 
     Raises:
-        RuntimeError: No device with that ordinal answers.
+        ValueError: No device with that ordinal answers.
 
     Signature:
         >>> def capabilities_detected_cuda(ordinal, /) -> sz.Capability: ...
@@ -1468,7 +1468,7 @@ def capabilities_detected_metal(ordinal: int, /) -> Capability:
         Capability: GPU bits sit above every member, so they print as a number.
 
     Raises:
-        RuntimeError: No device with that ordinal answers.
+        ValueError: No device with that ordinal answers.
 
     Signature:
         >>> def capabilities_detected_cuda(ordinal, /) -> sz.Capability: ...
@@ -1480,7 +1480,7 @@ def capabilities_compiled_cuda(ordinal: int, /) -> Capability:
     ones alike.
 
     Raises:
-        RuntimeError: No device with that ordinal answers.
+        ValueError: No device with that ordinal answers.
 
     Signature:
         >>> def capabilities_compiled_cuda(ordinal, /) -> sz.Capability: ...
@@ -1492,7 +1492,7 @@ def capabilities_compiled_rocm(ordinal: int, /) -> Capability:
     ones alike.
 
     Raises:
-        RuntimeError: No device with that ordinal answers.
+        ValueError: No device with that ordinal answers.
 
     Signature:
         >>> def capabilities_compiled_cuda(ordinal, /) -> sz.Capability: ...
@@ -1504,7 +1504,7 @@ def capabilities_compiled_metal(ordinal: int, /) -> Capability:
     ones alike.
 
     Raises:
-        RuntimeError: No device with that ordinal answers.
+        ValueError: No device with that ordinal answers.
 
     Signature:
         >>> def capabilities_compiled_cuda(ordinal, /) -> sz.Capability: ...
@@ -1517,7 +1517,7 @@ def capabilities_enabled_cuda(ordinal: int, /) -> Capability:
     the device.
 
     Raises:
-        RuntimeError: No device with that ordinal answers.
+        ValueError: No device with that ordinal answers.
 
     Signature:
         >>> def capabilities_enabled_cuda(ordinal, /) -> sz.Capability: ...
@@ -1530,7 +1530,7 @@ def capabilities_enabled_rocm(ordinal: int, /) -> Capability:
     the device.
 
     Raises:
-        RuntimeError: No device with that ordinal answers.
+        ValueError: No device with that ordinal answers.
 
     Signature:
         >>> def capabilities_enabled_cuda(ordinal, /) -> sz.Capability: ...
@@ -1543,7 +1543,7 @@ def capabilities_enabled_metal(ordinal: int, /) -> Capability:
     the device.
 
     Raises:
-        RuntimeError: No device with that ordinal answers.
+        ValueError: No device with that ordinal answers.
 
     Signature:
         >>> def capabilities_enabled_cuda(ordinal, /) -> sz.Capability: ...
@@ -1558,7 +1558,7 @@ def stream_init_cuda(ordinal: int, /) -> int:
         int: The library's record over a new `cudaStream_t`, `hipStream_t` or `id<MTLCommandQueue>`.
 
     Raises:
-        RuntimeError: No device with that ordinal answers, or this build lacks its vendor.
+        ValueError: No device with that ordinal answers, or this build lacks its vendor.
 
     Signature:
         >>> def stream_init_cuda(ordinal, /) -> int: ...
@@ -1573,7 +1573,7 @@ def stream_init_rocm(ordinal: int, /) -> int:
         int: The library's record over a new `cudaStream_t`, `hipStream_t` or `id<MTLCommandQueue>`.
 
     Raises:
-        RuntimeError: No device with that ordinal answers, or this build lacks its vendor.
+        ValueError: No device with that ordinal answers, or this build lacks its vendor.
 
     Signature:
         >>> def stream_init_cuda(ordinal, /) -> int: ...
@@ -1588,7 +1588,7 @@ def stream_init_metal(ordinal: int, /) -> int:
         int: The library's record over a new `cudaStream_t`, `hipStream_t` or `id<MTLCommandQueue>`.
 
     Raises:
-        RuntimeError: No device with that ordinal answers, or this build lacks its vendor.
+        ValueError: No device with that ordinal answers, or this build lacks its vendor.
 
     Signature:
         >>> def stream_init_cuda(ordinal, /) -> int: ...
