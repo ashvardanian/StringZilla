@@ -213,7 +213,8 @@ def test_sha256_lanes_strings(lanes_count: int, rng: Random):
 
     messages = [get_random_string(rng, length=(index * 137) % 4096) for index in range(lanes_count)]
 
-    for texts in (sz.Strings(messages), sz.Strings([""] + messages)[1:]):
+    padded = sz.Strings([""] + messages)
+    for texts in (sz.Strings(messages), padded[1:]):
         expected = [hashlib.sha256(str(text).encode()).digest() for text in texts]
         assert sz.Sha256s(lanes_count).update(texts).digest() == expected
     for vendor, gpu in enabled_gpus.items():
@@ -263,8 +264,9 @@ def test_sha256_lanes_errors():
         sz.Sha256s(2).digest(out=bytearray(63))
     with pytest.raises(TypeError):
         sz.Sha256s(2).digest(out=array("Q", [0] * 8))
+    hashers = sz.Sha256s(2)
     with pytest.raises(TypeError):
-        sz.Sha256s(2)[0] = b"not-a-hasher"
+        hashers[0] = b"not-a-hasher"
     with pytest.raises(RuntimeError, match="already initialized"):
         sz.Sha256s(2).__init__(2)
 

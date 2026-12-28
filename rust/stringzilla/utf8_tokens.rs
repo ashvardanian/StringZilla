@@ -415,7 +415,8 @@ mod tests {
         // there always leaves hits behind in the window.
         for run in [16usize, 31, 62, 63, 64, 100] {
             let text = format!("a {} c", "b".repeat(run));
-            let expected: Vec<&[u8]> = vec![b"a", text.as_bytes()[2..2 + run].as_ref(), b"c"];
+            let bytes = text.as_bytes();
+            let expected: Vec<&[u8]> = vec![b"a", &bytes[2..2 + run], b"c"];
             for tiny in [
                 Utf8SplitDelimiters::<1>::with_steps(text.as_bytes()).collect::<Vec<_>>(),
                 Utf8SplitDelimiters::<2>::with_steps(text.as_bytes()).collect::<Vec<_>>(),

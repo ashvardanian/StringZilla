@@ -173,6 +173,17 @@ example(accepts = "call_result_not_indexed", path = "test/probe.cpp", text = sou
 example(accepts = "call_result_not_indexed", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""char const *probe() { return "/store/text()[5]"; }
 """))
 
+check("binding_call_subscript", paths = BINDING_SOURCES + ["*.md"], exclude = ["test/*", "*test.*", "*_test.go", "python/*.c"], view = "raw",
+      patterns = {"chained": r"[A-Za-z0-9_>\]]\(([^()]|\([^()]*\))*\)(\?|\.unwrap\(\))?\[($|[^\]^u]|u[^n])"},
+      message = "{path} subscripts a call result; add an accessor taking the position, like strings[index],\n" +
+                "            or name the result first:")
+example(rejects = "binding_call_subscript", path = "python/probe.py",
+        text = source_file("python/probe.py", "first = strings.split(\"#\")[0]\n"))
+example(accepts = "binding_call_subscript", path = "python/probe.py",
+        text = source_file("python/probe.py", "first, *_ = strings.split(\"#\")\nstring = strings[0]\n"))
+example(accepts = "binding_call_subscript", path = "README.md",
+        text = source_file("README.md", "[Tapes](python/README.md)[^1] read one string as `strings[0]`.\n"))
+
 check("call_value_unwrap", paths = C_SOURCES, patterns = {"unwrap": r"\)\.value\b([^(]|$)"},
       message = "{path} unwraps a call result with .value; bind it as auto [value, status] = call(...),\n" +
                 "            and check the status:")

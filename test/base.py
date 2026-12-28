@@ -74,6 +74,12 @@ def skip_when_memory_refused(reason: str):
         gc.collect()
 
 
+def without_comment(line: str) -> str:
+    """What a line of a Unicode data file holds before its `#` comment."""
+    data, _, _ = line.partition("#")
+    return data.strip()
+
+
 def _write_cache_atomically(cache_path: str, payload: bytes) -> None:
     """Write payload to cache_path through a temporary file in the same directory, then rename.
 
@@ -137,7 +143,7 @@ def get_unicode_xml_data(version: str = UNICODE_VERSION) -> ET.Element:
                 zip_data = response.read()
             zip_bytes = io.BytesIO(zip_data)
             with zipfile.ZipFile(zip_bytes) as zip_file:
-                xml_filename = zip_file.namelist()[0]
+                xml_filename, *_ = zip_file.namelist()
                 with zip_file.open(xml_filename) as xml_file:
                     xml_content = xml_file.read()
                     _write_cache_atomically(cache_path, xml_content)
@@ -185,7 +191,7 @@ def parse_uncased_folding_file(filepath: str) -> dict[int, bytes]:
             try:
                 codepoint = int(parts[0].strip(), 16)
                 # Mapping can be multiple codepoints separated by spaces (e.g., "0073 0073" for ß → ss)
-                target_codepoints = [int(hex_part, 16) for hex_part in parts[2].split("#")[0].strip().split()]
+                target_codepoints = [int(hex_part, 16) for hex_part in without_comment(parts[2]).split()]
                 # Convert target codepoints to UTF-8 bytes
                 folded_string = "".join(chr(codepoint) for codepoint in target_codepoints)
                 folds[codepoint] = folded_string.encode("utf-8")
@@ -260,7 +266,7 @@ def get_uncased_folding_rules_as_codepoints(
                 continue
             try:
                 source_codepoint = int(parts[0].strip(), 16)
-                target_codepoints = [int(hex_part, 16) for hex_part in parts[2].split("#")[0].strip().split()]
+                target_codepoints = [int(hex_part, 16) for hex_part in without_comment(parts[2]).split()]
                 folds[source_codepoint] = target_codepoints
             except (ValueError, IndexError):
                 continue
@@ -294,7 +300,7 @@ def get_normalization_props(version: str = UNICODE_VERSION) -> dict[int, dict[st
     properties: dict[int, dict[str, str]] = {}
     with open(cache_path, encoding="utf-8") as data_file:
         for line in data_file:
-            line = line.split("#")[0].strip()
+            line = without_comment(line)
             if not line:
                 continue
             parts = line.split(";")
@@ -365,7 +371,7 @@ def get_word_break_properties(version: str = UNICODE_VERSION) -> dict[int, str]:
     properties: dict[int, str] = {}
     with open(cache_path, encoding="utf-8") as data_file:
         for line in data_file:
-            line = line.split("#")[0].strip()
+            line = without_comment(line)
             if not line:
                 continue
             parts = line.split(";")
@@ -658,7 +664,7 @@ def _parse_break_property_file(cache_path: str) -> dict[int, str]:
     properties: dict[int, str] = {}
     with open(cache_path, encoding="utf-8") as data_file:
         for line in data_file:
-            line = line.split("#")[0].strip()
+            line = without_comment(line)
             if not line:
                 continue
             parts = line.split(";")
@@ -702,7 +708,7 @@ def _parse_break_test_file(cache_path: str) -> list[tuple]:
     test_cases = []
     with open(cache_path, encoding="utf-8") as data_file:
         for line in data_file:
-            line = line.split("#")[0].strip()
+            line = without_comment(line)
             if not line:
                 continue
             parts = line.replace("÷", " ÷ ").replace("×", " × ").split()
@@ -761,7 +767,7 @@ def get_indic_conjunct_break_properties(version: str = UNICODE_VERSION) -> dict[
     indic_conjunct_breaks: dict[int, str] = {}
     with open(cache_path, encoding="utf-8") as data_file:
         for line in data_file:
-            line = line.split("#")[0].strip()
+            line = without_comment(line)
             parts = [part.strip() for part in line.split(";")]
             if len(parts) < 3 or parts[1] != "InCB":
                 continue
@@ -1171,7 +1177,7 @@ def get_normalization_test_cases(version: str = UNICODE_VERSION) -> list[tuple]:
     cases = []
     with open(cache_path, encoding="utf-8") as data_file:
         for line in data_file:
-            line = line.split("#")[0].strip()
+            line = without_comment(line)
             if not line or line.startswith("@"):
                 continue
             fields = [field.strip() for field in line.split(";")]
@@ -1195,7 +1201,7 @@ def get_emoji_properties(version: str = UNICODE_VERSION) -> dict[int, set]:
     properties: dict[int, set] = {}
     with open(cache_path, encoding="utf-8") as data_file:
         for line in data_file:
-            line = line.split("#")[0].strip()
+            line = without_comment(line)
             if not line:
                 continue
             parts = line.split(";")
@@ -1438,7 +1444,7 @@ def capability_sweep():
     API, derived from the live hardware so no test hardcodes which backend its kernel uses.
 
     Returns: the serial baseline, then each enabled SIMD capability on its own (atop serial), then all of
-    them together. Built from ``capabilities_enabled_cpu()``, so it adapts to the host (NEON / NEON-AES /
+    them together. Built from ``capabilities_enabled_cpu``, so it adapts to the host (NEON / NEON-AES /
     NEON-SHA on Arm; Westmere/Haswell/Skylake/Ice Lake on x86) and collapses to just ``SERIAL`` on a
     machine with no SIMD capability. Each config is one ``sz.Capability`` mask, passed to a call as its
     ``capabilities=config`` argument. Sweeping every config across
@@ -1446,7 +1452,7 @@ def capability_sweep():
     that config, harmless redundancy, while the config that does enable its SIMD path exercises it. Any
     divergence across the sweep is a kernel bug.
     """
-    enabled = sz.capabilities_enabled_cpu()
+    enabled = sz.capabilities_enabled_cpu
     simd = [capability for capability in sz.Capability if capability in enabled and capability != sz.Capability.SERIAL]
     sweep = [sz.Capability.SERIAL] + [sz.Capability.SERIAL | capability for capability in simd]
     if len(simd) > 1:

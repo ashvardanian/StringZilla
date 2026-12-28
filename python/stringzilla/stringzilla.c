@@ -238,45 +238,6 @@ static PyObject *stream_freed_(void (*release)(sz_stream_t), PyObject *stream_ob
     Py_RETURN_NONE;
 }
 
-static char const doc_capabilities_detected_cpu[] =                                                  //
-    "Get the capabilities this CPU can execute.\n\n"                                                 //
-    "Detected from CPUID or HWCAP. Says nothing about whether the kernels were compiled in, which\n" //
-    "`capabilities_compiled_cpu` reports.\n\n"                                                       //
-    "Signature:\n"                                                                                   //
-    "    >>> def capabilities_detected_cpu() -> sz.Capability: ...";
-
-static PyObject *capabilities_detected_cpu(PyObject *unused_module, PyObject *unused_args) {
-    sz_unused_(unused_module);
-    sz_unused_(unused_args);
-    return capabilities_read_(sz_capabilities_detected_cpu, "capabilities_detected_cpu()");
-}
-
-static char const doc_capabilities_compiled_cpu[] =                                                      //
-    "Get the CPU capabilities whose kernels were compiled into this binary.\n\n"                         //
-    "Decided at build time. Independent of the hardware: a binary built with a broken probe toolchain\n" //
-    "still detects this machine's full set while containing no SIMD kernels at all, which is what\n"     //
-    "makes a scalar build hard to spot.\n\n"                                                             //
-    "Signature:\n"                                                                                       //
-    "    >>> def capabilities_compiled_cpu() -> sz.Capability: ...";
-
-static PyObject *capabilities_compiled_cpu(PyObject *unused_module, PyObject *unused_args) {
-    sz_unused_(unused_module);
-    sz_unused_(unused_args);
-    return capabilities_read_(sz_capabilities_compiled_cpu, "capabilities_compiled_cpu()");
-}
-
-static char const doc_capabilities_enabled_cpu[] =                                                  //
-    "Get the CPU capabilities kernels run with, unless a call passes `capabilities=`.\n\n"          //
-    "It is `capabilities_detected_cpu() & capabilities_compiled_cpu()`, and always has SERIAL.\n\n" //
-    "Signature:\n"                                                                                  //
-    "    >>> def capabilities_enabled_cpu() -> sz.Capability: ...";
-
-static PyObject *capabilities_enabled_cpu(PyObject *unused_module, PyObject *unused_args) {
-    sz_unused_(unused_module);
-    sz_unused_(unused_args);
-    return capabilities_read_(sz_capabilities_enabled_cpu, "capabilities_enabled_cpu()");
-}
-
 static char const doc_configure_thread_cpu[] =                                     //
     "Prepare the calling thread for kernels of `capabilities`.\n\n"                //
     "Call it on every thread that runs kernels, before the first of them.\n\n"     //
@@ -647,7 +608,7 @@ static char const doc_Buffer[] =                                                
     "or ROCm refuses the buffer protocol. The block is freed with the object and may outlive its\n"    //
     "stream.\n\n"                                                                                      //
     "Example:\n"                                                                                       //
-    "    >>> distances = sz.copy(bytearray(16), sz.capabilities_enabled_cpu())\n"                      //
+    "    >>> distances = sz.copy(bytearray(16), sz.capabilities_enabled_cpu)\n"                        //
     "    >>> memoryview(distances).cast('Q', (1, 2)).tolist()\n"                                       //
     "    [[0, 0]]";
 
@@ -698,7 +659,7 @@ static char const doc_copy[] =                                                  
     "        `DEVICE` block has no stream.\n"                                                             //
     "    MemoryError: The block could not be allocated.\n\n"                                              //
     "Example:\n"                                                                                          //
-    "    >>> bytes(sz.copy(b'kitten', sz.capabilities_enabled_cpu()))\n"                                  //
+    "    >>> bytes(sz.copy(b'kitten', sz.capabilities_enabled_cpu))\n"                                    //
     "    b'kitten'\n\n"                                                                                   //
     "Signature:\n"                                                                                        //
     "    >>> def copy(buffer, capabilities, *, memory=sz.MemoryKind.PINNED, out=None,\n"                  //
@@ -1310,9 +1271,6 @@ static PyMethodDef stringzilla_methods[] = {
     {"random", (PyCFunction)module_random, STRINGZILLA_METHOD_FLAGS, doc_random},
 
     // Capability and stream producers, the only calls taking an ordinal, and the stream join
-    {"capabilities_detected_cpu", capabilities_detected_cpu, METH_NOARGS, doc_capabilities_detected_cpu},
-    {"capabilities_compiled_cpu", capabilities_compiled_cpu, METH_NOARGS, doc_capabilities_compiled_cpu},
-    {"capabilities_enabled_cpu", capabilities_enabled_cpu, METH_NOARGS, doc_capabilities_enabled_cpu},
     {"configure_thread_cpu", configure_thread_cpu, METH_O, doc_configure_thread_cpu},
     {"count_devices_cuda", count_devices_cuda, METH_NOARGS, doc_count_devices_gpu},
     {"capabilities_detected_cuda", capabilities_detected_cuda, METH_O, doc_capabilities_detected_gpu},
@@ -1456,6 +1414,23 @@ PyMODINIT_FUNC PyInit_stringzilla(void) {
     if (PyModule_AddObject(m, "MemoryKind", memory_kind_type) < 0) {
         Py_DECREF(memory_kind_type);
         goto failed;
+    }
+
+    // Attributes, as the library settles them once, while it loads
+    struct {
+        char const *name;
+        sz_status_t (*query)(sz_capability_t *capabilities);
+    } const masks[] = {
+        {"capabilities_detected_cpu", sz_capabilities_detected_cpu},
+        {"capabilities_compiled_cpu", sz_capabilities_compiled_cpu},
+        {"capabilities_enabled_cpu", sz_capabilities_enabled_cpu},
+    };
+    for (sz_size_t mask_index = 0; mask_index != sizeof(masks) / sizeof(masks[0]); ++mask_index) {
+        PyObject *mask = capabilities_read_(masks[mask_index].query, masks[mask_index].name);
+        if (!mask || PyModule_AddObject(m, masks[mask_index].name, mask) < 0) {
+            Py_XDECREF(mask);
+            goto failed;
+        }
     }
 
     for (sz_size_t type_index = 0; type_index != types_count; ++type_index) {

@@ -870,7 +870,7 @@ static char const doc_RegexEngine[] =                                           
     "    naming its index.\n"                                                                          //
     "  case_sensitivity (str, optional): 'cased' matches bytes, 'uncased' folds both sides.\n"         //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n"   //
-    "    defaulting to capabilities_enabled_cpu().\n"                                                  //
+    "    defaulting to capabilities_enabled_cpu.\n"                                                    //
     "  stream (Stream | int, optional): A stream of that vendor, naming the device, or None\n"         //
     "    on the CPU.\n"                                                                                //
     "Example:\n"                                                                                       //

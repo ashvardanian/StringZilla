@@ -307,7 +307,7 @@ def test_partial_and_reverse_sorts_agree_across_backends(
     backend_results, rng: Random, count: int, top: int | None, reverse: bool
 ):
     """`top=K` partial sort and `reverse=True` descending sort agree across every `capability_sweep()`
-    backend and with CPython `sorted()[:K]`, for `top` values from below the batch size up to 10_000,
+    backend and with the first K of CPython's `sorted`, for `top` values from below the batch size up to 10_000,
     far beyond it; a divergence is a kernel bug, not a binding bug."""
     native_list = random_batch(rng, count)
     assert_sort_family_matches_oracles(backend_results, native_list, top=top, reverse=reverse)

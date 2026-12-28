@@ -4,7 +4,7 @@ StringZilla for Python wraps SIMD- and SWAR-accelerated native kernels behind `s
 The `stringzilla` module covers single-string search, slicing, splitting, trimming, translation, hashing, checksums, sorting, sampling, random generation, UTF-8 segmentation, Unicode case-folding, Unicode normalization, escaping, and dumping JSON and CSV.
 The same module also carries the batch engines, each preparing one set of queries once and scoring it against many collections of candidates, on the host or on a CUDA, ROCm or Metal device.
 
-Every call runs the best kernel of the capabilities it is given, by default every CPU capability, which the library clamps to `sz.capabilities_enabled_cpu()`, and the batch engines release the GIL around native work.
+Every call runs the best kernel of the capabilities it is given, by default every CPU capability, which the library clamps to `sz.capabilities_enabled_cpu`, and the batch engines release the GIL around native work.
 The module is also marked safe for free-threaded `Py_GIL_DISABLED` CPython builds.
 
 Throughout this document the `stringzilla` package is imported as `sz`, and NumPy as `np`:
@@ -334,7 +334,7 @@ import numpy as np
 sz.hash("hello")                  # seeded 64-bit value
 sz.hash("hello", seed=42)         # a different value
 assert sz.bytesum("abc") == 294
-assert sz.sha256("abc").hex()[:8] == "ba7816bf"
+assert sz.sha256("abc").hex().startswith("ba7816bf")
 assert len(sz.hmac_sha256(b"key", b"message")) == 32
 
 seeds = np.arange(8, dtype=np.uint64)
@@ -508,7 +508,7 @@ Every verb below is one native call over the whole collection and returns a new 
 
 The escape kinds follow the standard library's own writers and readers:
 
-- `json`: a string body as `json.dumps(text, ensure_ascii=False)[1:-1]` writes it, decoded as `json.loads` decodes it.
+- `json`: a string body as `json.dumps(text, ensure_ascii=False)` writes it between its quotes, decoded as `json.loads` decodes it.
 - `json_ascii`: the same with every non-ASCII codepoint as `\uXXXX`, as `json.dumps(text)` writes it.
 - `hex`: two lowercase digits per byte, as `bytes.hex` writes them and `bytes.fromhex` reads them.
 - `html`: `&`, `<`, `>`, `"` and `'` as entities, as `html.escape` writes them but with `&#39;` for `'`, decoding the five XML entities and numeric references as `html.unescape` does.
@@ -637,7 +637,8 @@ assert all(0.0 <= out[0, c, w] <= 1.0 for c in range(2) for w in range(2))
 
 sketches = memoryview(bytearray(2 * 512)).cast("B", (2, 512))
 engine.sketches(sz.Strings(["the quick brown fox", "the quick brown fox"]), sketches)
-assert sketches.tolist()[0] == sketches.tolist()[1]
+first, second = sketches.tolist()
+assert first == second
 ```
 
 ### Multi-Pattern Matching
@@ -867,9 +868,9 @@ Capabilities are `sz.Capability` flags, one member per CPU capability, like `sz.
 The producers report capabilities for the CPU, or for one GPU by its runtime's ordinal, or make a stream on that GPU, and are the only calls taking an ordinal.
 
 - `sz.__version__` — the package version string.
-- `sz.capabilities_detected_cpu()`, `sz.capabilities_detected_cuda(ordinal)` — what the device can execute, whether or not its kernels were compiled in.
-- `sz.capabilities_compiled_cpu()`, `sz.capabilities_compiled_cuda(ordinal)` — what this build holds kernels for that the device runs, whether or not it offers them.
-- `sz.capabilities_enabled_cpu()`, `sz.capabilities_enabled_cuda(ordinal)` — what calls dispatch with, both of the above; on the CPU it always has `SERIAL`.
+- `sz.capabilities_detected_cpu`, `sz.capabilities_detected_cuda(ordinal)` — what the device can execute, whether or not its kernels were compiled in.
+- `sz.capabilities_compiled_cpu`, `sz.capabilities_compiled_cuda(ordinal)` — what this build holds kernels for that the device runs, whether or not it offers them.
+- `sz.capabilities_enabled_cpu`, `sz.capabilities_enabled_cuda(ordinal)` — what calls dispatch with, both of the above; on the CPU it always has `SERIAL`.
 - `sz.count_devices_cuda()` — the number of CUDA devices; it raises `RuntimeError` when none answers, as when this build lacks its kernels, and so does an ordinal past the last device.
 - `sz.configure_thread_cpu(capabilities)` — prepare the calling thread for the kernels of `capabilities`; call it on every thread that runs kernels.
 - `sz.Stream.cuda(ordinal)`, `sz.Stream.adopt_cuda(handle)` — open a stream on one device or wrap a `cudaStream_t` the caller keeps owning, freed with the object.
@@ -883,9 +884,9 @@ The keyword keeps no serial fallback, so a mask with no kernel for the call rais
 ```python
 import stringzilla as sz
 
-sz.capabilities_enabled_cpu()                                 # e.g. <Capability.SERIAL|NEON|NEONAES|NEONSHA: 449>
+sz.capabilities_enabled_cpu                                   # e.g. <Capability.SERIAL|NEON|NEONAES|NEONSHA: 449>
 sz.find("haystack", "st", capabilities=sz.Capability.SERIAL)  # one call on the scalar kernel
-sz.configure_thread_cpu(sz.capabilities_enabled_cpu())        # on a thread that runs kernels
+sz.configure_thread_cpu(sz.capabilities_enabled_cpu)          # on a thread that runs kernels
 [sz.capabilities_enabled_cuda(ordinal) for ordinal in range(sz.count_devices_cuda())]  # raises without CUDA
 ```
 

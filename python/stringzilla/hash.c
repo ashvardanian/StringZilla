@@ -1852,7 +1852,7 @@ static char const doc_Sha256s[] =                                               
     "Args:\n"                                                                                        //
     "  lanes (int): How many independent messages to advance together.\n"                            //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
-    "    defaulting to capabilities_enabled_cpu(); a GPU's lanes live in its pinned memory.\n"       //
+    "    defaulting to capabilities_enabled_cpu; a GPU's lanes live in its pinned memory.\n"         //
     "  stream (Stream | int, optional): A stream of that vendor, naming the device, or None\n"       //
     "    on the CPU. `update` and `digest` take their own capabilities and stream.\n"                //
     "Example:\n"                                                                                     //

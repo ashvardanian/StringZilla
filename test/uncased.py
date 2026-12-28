@@ -620,7 +620,8 @@ def test_utf8_uncased_fold_agrees_across_backends(backend_results, text):
         out = sz.copy(len(text.encode()) * 3, gpu, memory=sz.MemoryKind.PINNED, stream=stream)
         length = sz.utf8_uncased_fold(source, capabilities=gpu, out=out, stream=stream)
         sz.synchronize(gpu, stream)
-        results[gpu] = bytes(out)[:length]
+        folded = memoryview(out)
+        results[gpu] = bytes(folded[:length])
     assert_backends_agree(results, format_inputs=lambda: repr(text))
 
 

@@ -160,14 +160,14 @@ export interface Device {
     readonly ordinal: number;
 
     /** The capabilities this device runs, compiled in or not, as a bitmask. */
-    capabilitiesDetected(): bigint;
+    readonly capabilitiesDetected: bigint;
 
     /** The capabilities compiled into this build that this device runs, as a bitmask. */
-    capabilitiesCompiled(): bigint;
+    readonly capabilitiesCompiled: bigint;
 
     /** The capabilities this device's calls run: detected and compiled at once, as a bitmask.
      *  On the CPU it always includes `Capability.serial`. */
-    capabilitiesEnabled(): bigint;
+    readonly capabilitiesEnabled: bigint;
 }
 
 /** Constructs a `Device` and counts the devices of a kind. */
@@ -181,7 +181,7 @@ export interface DeviceConstructor {
     new (kind: DeviceKind, ordinal?: number): Device;
 
     /** The host CPU, which every build has. */
-    cpu(): Device;
+    readonly cpu: Device;
 
     /**
      *  How many devices of `kind` the process sees: one CPU, or the GPUs its runtime counts.

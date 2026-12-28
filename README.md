@@ -726,7 +726,7 @@ Similarly, in Python, `sz.Capability` flags carry the same masks, and any call c
 ```python
 import stringzilla as sz
 
-sz.capabilities_enabled_cpu()                                # e.g. <Capability.SERIAL|NEON|NEONAES|NEONSHA: 449>
+sz.capabilities_enabled_cpu                                  # e.g. <Capability.SERIAL|NEON|NEONAES|NEONSHA: 449>
 sz.find("haystack", "st", capabilities=sz.Capability.SERIAL) # one call on the scalar kernel
 ```
 

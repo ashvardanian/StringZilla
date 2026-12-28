@@ -614,7 +614,7 @@ static char const doc_SubdocumentsEngine[] =                                    
     "    forward axes.\n"                                                                             //
     "  format (str, optional): 'json' or 'xml', the grammar of every document.\n"                     //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n"  //
-    "    defaulting to capabilities_enabled_cpu().\n"                                                 //
+    "    defaulting to capabilities_enabled_cpu.\n"                                                   //
     "  stream (Stream | int, optional): A stream of that vendor, naming the device, or None\n"        //
     "    on the CPU.\n"                                                                               //
     "Raises:\n"                                                                                       //

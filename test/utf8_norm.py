@@ -392,7 +392,8 @@ def test_utf8_norm_agrees_across_backends(backend_results, text, form):
         out = sz.copy(len(text.encode()) * growth, gpu, memory=sz.MemoryKind.PINNED, stream=stream)
         length = sz.utf8_norm(source, form, capabilities=gpu, out=out, stream=stream)
         sz.synchronize(gpu, stream)
-        results[gpu] = bytes(out)[:length]
+        normalized = memoryview(out)
+        results[gpu] = bytes(normalized[:length])
     assert_backends_agree(results, oracle=expected, format_inputs=lambda: f"{text!r} form={form}")
 
 
@@ -423,9 +424,9 @@ def test_strings_normalize_agrees_across_backends(backend_results, form: str):
 
     def normalize(capabilities, stream=None):
         whole = sz.Strings(texts).copy(capabilities, stream=stream)
-        borrowed = sz.Strings(["skipped"] + texts).copy(capabilities, stream=stream)[1:]
+        padded = sz.Strings(["skipped"] + texts).copy(capabilities, stream=stream)
         whole = whole.normalize(form, capabilities=capabilities, stream=stream)
-        borrowed = borrowed.normalize(form, capabilities=capabilities, stream=stream)
+        borrowed = padded[1:].normalize(form, capabilities=capabilities, stream=stream)
         sz.synchronize(capabilities, stream)
         return [str(text) for text in whole], [str(text) for text in borrowed]
 

@@ -16,7 +16,7 @@ char const doc_utf8_uncased_fold[] =                                            
     "    text (String or str or bytes): The input UTF-8 string.\n"                                     //
     "    validate (bool): If True, validate UTF-8 before processing. Default: False.\n"                //
     "    capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
-    "        by default capabilities_enabled_cpu(); a GPU's reads `text` as a\n"                       //
+    "        by default capabilities_enabled_cpu; a GPU's reads `text` as a\n"                         //
     "        memoryview of `sz.copy`.\n"                                                               //
     "    out (buffer, optional): Writable bytes, 3 times as long as `text`, from `sz.copy` on a\n"     //
     "        GPU; the call writes into it and returns the written length.\n"                           //

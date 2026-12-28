@@ -321,7 +321,7 @@ static char const doc_LevenshteinEngine[] =                                     
     "  queries (Strings): Patterns every candidate is scored against.\n"                             //
     "  symbol (str, optional): 'bytes' counts byte edits, 'runes' counts UTF-8 rune edits.\n"        //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
-    "    defaulting to capabilities_enabled_cpu().\n"                                                //
+    "    defaulting to capabilities_enabled_cpu.\n"                                                  //
     "  stream (Stream | int, optional): A stream of that vendor, naming the device, or None\n"       //
     "    on the CPU.\n"                                                                              //
     "Example:\n"                                                                                     //

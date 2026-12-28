@@ -40,7 +40,7 @@ enum {
  *  for codepoint in range(0x110000):
  *      if 0xD800 <= codepoint <= 0xDFFF: continue
  *      if fold(codepoint) != [codepoint]:
- *          lead = encode(codepoint)[0]
+ *          lead, *_ = encode(codepoint)
  *          mask[lead >> 6] |= 1 << (lead & 63)
  *  @endcode
  */

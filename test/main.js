@@ -576,9 +576,9 @@ test("Utf8 Segmentation - Batch Refill Beyond 64 Segments", () => {
 
 test("Capabilities - Enabled Is Detected and Compiled, With Serial", () => {
     const { Capability, Device } = stringzilla;
-    const cpu = Device.cpu();
-    const enabled = cpu.capabilitiesEnabled();
-    assert.strictEqual(enabled, cpu.capabilitiesDetected() & cpu.capabilitiesCompiled());
+    const cpu = Device.cpu;
+    const enabled = cpu.capabilitiesEnabled;
+    assert.strictEqual(enabled, cpu.capabilitiesDetected & cpu.capabilitiesCompiled);
     assert.strictEqual(enabled & Capability.serial, Capability.serial);
 });
 
@@ -605,6 +605,6 @@ test("Capabilities - Names, Groups, and Devices", () => {
         }
         assert.throws(() => new Device(kind, count), RangeError);
         const gpu = new Device(kind, 0);
-        assert.strictEqual(gpu.capabilitiesCompiled() & Capability.cpus, 0n);
+        assert.strictEqual(gpu.capabilitiesCompiled & Capability.cpus, 0n);
     }
 });

@@ -174,9 +174,9 @@ def test_string_buffer_round_trips_through_numpy():
     assert np_array.size == len(sz_string)
 
     # Expect errors if the data is not contiguous
-    np_array = np.arange(ord("a"), ord("z"), dtype=np.uint8)[::2]
+    letters = np.arange(ord("a"), ord("z"), dtype=np.uint8)
     with pytest.raises(ValueError, match="must be contiguous"):
-        sz.String(memoryview(np_array))
+        sz.String(memoryview(letters[::2]))
 
     # Expect errors if the data is not passed through a `memoryview`
     with pytest.raises(TypeError):
@@ -685,12 +685,13 @@ def test_translation_out_buffers():
     """`translate(out=...)` writes into an exactly aliased slice, rejects partial overlap, and
     leaves an oversized buffer's tail untouched."""
     source = bytearray(b"_abc_")
-    out = memoryview(source)[1:-1]
+    source_view = memoryview(source)
+    out = source_view[1:-1]
     assert String(source).translate({"a": "A"}, start=1, end=-1, out=out) is out
     assert source == b"_Abc_"
     for start in (0, 2):
         with pytest.raises(ValueError, match="overlap"):
-            sz.translate(out, {}, out=memoryview(source)[start : start + 3])
+            sz.translate(out, {}, out=source_view[start : start + 3])
     assert String().translate({}, out=bytearray(b"!")) == b"!"
     assert sz.translate("abc", {}, out=None) == "abc"
 
@@ -741,10 +742,10 @@ def test_translation_strided_rows_reject_unsupported_layouts():
 
 def test_translation_out_errors():
     """`translate(out=...)` rejects read-only, strided, wide, short, and in-place outputs before writing."""
-    source = bytearray(b"abc")
+    source, spaced = bytearray(b"abc"), memoryview(bytearray(6))
     for out, error in (
         (b"...", BufferError),
-        (memoryview(bytearray(6))[::2], BufferError),
+        (spaced[::2], BufferError),
         (memoryview(bytearray(12)).cast("I"), TypeError),
         (bytearray(2), ValueError),
     ):
@@ -1642,7 +1643,7 @@ def csv_field(text: str) -> str:
     """One field as `csv.writer` quotes it, written beside another so an empty one stays unquoted."""
     buffer = io.StringIO()
     csv.writer(buffer, lineterminator="").writerow([text, ""])
-    return buffer.getvalue()[:-1]
+    return buffer.getvalue().removesuffix(",")
 
 
 def csv_unescaped(field: str) -> str:
@@ -1652,8 +1653,8 @@ def csv_unescaped(field: str) -> str:
 
 
 STDLIB_ESCAPERS = {
-    "json": lambda text: json.dumps(text, ensure_ascii=False)[1:-1],
-    "json_ascii": lambda text: json.dumps(text)[1:-1],
+    "json": lambda text: json.dumps(text, ensure_ascii=False).removeprefix('"').removesuffix('"'),
+    "json_ascii": lambda text: json.dumps(text).removeprefix('"').removesuffix('"'),
     "hex": lambda text: text.encode().hex(),
     "html": lambda text: html.escape(text).replace("&#x27;", "&#39;"),
     "url": lambda text: urllib.parse.quote(text, safe=""),
@@ -1695,7 +1696,8 @@ def test_strings_unescape_round_trips(kind: str):
         assert [STDLIB_UNESCAPERS[kind](str(text)) for text in escaped] == corpus
     if kind != "json_ascii":
         ill_formed = b"ill-formed \xc3\x28 \xff"
-        assert bytes(Strings([ill_formed]).escape(kind).unescape(kind)[0]) == ill_formed
+        (unescaped,) = Strings([ill_formed]).escape(kind).unescape(kind)
+        assert bytes(unescaped) == ill_formed
 
 
 @pytest.mark.parametrize(
@@ -1711,7 +1713,7 @@ def test_strings_unescape_round_trips(kind: str):
 )
 def test_strings_unescape_names_the_malformed_index(kind: str, malformed: str):
     """`Strings.unescape` raises a `ValueError` naming the index of the first malformed string."""
-    well_formed = str(Strings(['ok, "fine"']).escape(kind)[0])
+    (well_formed,) = map(str, Strings(['ok, "fine"']).escape(kind))
     with pytest.raises(ValueError, match="index 2 "):
         Strings([well_formed, well_formed, malformed, well_formed, malformed]).unescape(kind)
 
@@ -1796,7 +1798,8 @@ def test_strings_translate_matches_bytes_translate():
     table = bytes(range(256)).translate(bytes.maketrans(b"abc", b"ABC"))
     texts = ["cabbage", "", "abc" * 50, "été"]
     expected = [text.encode().translate(table) for text in texts]
-    for strings in (Strings(texts), Strings(["skipped"] + texts)[1:]):
+    padded = Strings(["skipped"] + texts)
+    for strings in (Strings(texts), padded[1:]):
         assert [bytes(text) for text in strings.translate(table)] == expected
     assert [str(text) for text in Strings(texts).translate({"a": "A"})] == [text.replace("a", "A") for text in texts]
     for vendor, gpu in enabled_gpus.items():
@@ -1820,10 +1823,11 @@ COLUMN_TEXTS = ["hello", "", "help yourself", "élan", "yellow", "el", "ab", "cd
 def column_sources(texts: list) -> list:
     """`texts` as an owned tape, a slice whose offsets start past zero, a strided gather and, with PyArrow, a
     sliced Arrow array borrowed in place, each paired with the texts it holds."""
+    whole, padded = Strings(texts), Strings(["skipped"] + texts + ["tail"])
     sources = [
-        (Strings(texts), texts),
-        (Strings(["skipped"] + texts + ["tail"])[1:-1], texts),
-        (Strings(texts)[::-2], texts[::-2]),
+        (whole, texts),
+        (padded[1:-1], texts),
+        (whole[::-2], texts[::-2]),
     ]
     if pyarrow_available:
         sources.append((Strings(pa.array(["skipped"] + texts).slice(1)), texts))
@@ -2097,13 +2101,13 @@ def test_contains_agrees_across_backends(backend_results, length: int, rng: Rand
 
 @pytest.mark.parametrize("length", VECTOR_WIDTH_LENGTHS)
 def test_copied_slices_match_bytes(length: int, rng: Random):
-    """`bytes(String)` and `String(s)[a:b]` (the copy kernel) must match Python's own byte-level slicing,
+    """`bytes(String)` and a sliced `String` (the copy kernel) must match Python's own byte-level slicing,
     including overlapping/odd windows, over random/tiled/all-same-char bodies."""
     for body in differential_bodies(length, rng):
-        body_bytes = body.encode()
-        assert bytes(String(body)) == body_bytes
+        text, body_bytes = String(body), body.encode()
+        assert bytes(text) == body_bytes
         for start, stop in safe_windows(length):
-            assert bytes(String(body)[start:stop]) == body_bytes[start:stop]
+            assert bytes(text[start:stop]) == body_bytes[start:stop]
 
 
 @pytest.mark.parametrize("offset", [0, 1, 3, 7, 15])
@@ -2201,7 +2205,8 @@ def test_escape_and_unescape_agree_across_backends(backend_results, kind: str):
         with pytest.raises(BufferError):
             strings.escape(kind, capabilities=gpu, stream=stream)
     assert_backends_agree(results)
-    assert next(iter(results.values()))[1] == texts
+    (_, unescaped, *_), *_ = results.values()
+    assert unescaped == texts
 
 
 @pytest.mark.parametrize("length", VECTOR_WIDTH_LENGTHS)

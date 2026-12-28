@@ -15,7 +15,8 @@
  *  def runs(text, values):
  *      value_of = [0] * 0x110000
  *      for line in text.splitlines():
- *          fields = [field.strip() for field in line.split("#")[0].split(";")]
+ *          data, _, comment = line.partition("#")
+ *          fields = [field.strip() for field in data.split(";")]
  *          if fields[1:2] == [] or fields[1] not in values: continue
  *          first, _, last = fields[0].partition("..")
  *          for codepoint in range(int(first, 16), int(last or first, 16) + 1):
@@ -28,7 +29,8 @@
  *  sz_regex_white_space_ = runs(ucd("PropList.txt"), ["", "White_Space"])
  *  twins = {}
  *  for line in ucd("CaseFolding.txt").splitlines():
- *      fields = [field.strip() for field in line.split("#")[0].split(";")]
+ *      data, _, comment = line.partition("#")
+ *      fields = [field.strip() for field in data.split(";")]
  *      if fields[2:3] and fields[1] == "F": twins.setdefault(fields[2], []).append(int(fields[0], 16))
  *  groups = [codepoints for codepoints in twins.values() if codepoints[1:]]
  *  sz_regex_fold_twins_ = [codepoint << 8 | group for group, codepoints in enumerate(groups) for codepoint in codepoints]

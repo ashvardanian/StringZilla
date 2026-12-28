@@ -34,7 +34,8 @@ for (const target of targets) {
     if (runtime) {
         const resolved = fs.realpathSync(runtime);
         // Copied under the soname the addon links, like `libgomp.so.1` for `libgomp.so.1.0.0`.
-        const copy = path.join(path.dirname(target), path.basename(resolved).match(/^.+?\.so(\.\d+)?/)[0]);
+        const [soname] = path.basename(resolved).match(/^.+?\.so(\.\d+)?/);
+        const copy = path.join(path.dirname(target), soname);
         fs.copyFileSync(resolved, copy);
         console.log(`staged ${resolved} -> ${copy}`);
         execFileSync("patchelf", ["--set-rpath", "$ORIGIN", target]);

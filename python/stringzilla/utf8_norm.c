@@ -43,7 +43,7 @@ char const doc_utf8_norm[] =                                                    
     "    form (str): One of 'NFC', 'NFD', 'NFKC', 'NFKD', 'NFKC_Casefold'.\n"                          //
     "    validate (bool): If True, validate UTF-8 before processing. Default: False.\n"                //
     "    capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
-    "        by default capabilities_enabled_cpu(); a GPU's reads `text` as a\n"                       //
+    "        by default capabilities_enabled_cpu; a GPU's reads `text` as a\n"                         //
     "        memoryview of `sz.copy`.\n"                                                               //
     "    out (buffer, optional): Writable bytes, 3 times as long as `text` for NFD and NFC and 11\n"   //
     "        times for the others, from `sz.copy` on a GPU; the call writes into it and returns the\n" //

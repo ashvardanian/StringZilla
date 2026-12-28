@@ -21,23 +21,26 @@
  *  for ln in ucd("UnicodeData.txt").splitlines():
  *      f = ln.split(";"); cp = int(f[0], 16)
  *      if f[3] != "0": ccc[cp] = int(f[3])
- *      if f[5]: dec[cp] = (f[5][0] == "<", [int(x, 16) for x in f[5].split(">")[-1].split()])
+ *      tag, _, images = f[5].rpartition(">")
+ *      if f[5]: dec[cp] = (tag != "", [int(x, 16) for x in images.split()])
  *
  *  # NFC/NFKC Quick_Check (No/Maybe), full composition exclusions, and NFKC_Casefold images, maybe empty:
  *  qc, excl, nfkc_cf = {}, set(), {}
  *  for ln in ucd("DerivedNormalizationProps.txt").splitlines():
- *      g = [x.strip() for x in ln.split("#")[0].split(";")]
+ *      data, _, comment = ln.partition("#")
+ *      g = [x.strip() for x in data.split(";")]
  *      if len(g) < 2: continue
  *      a = [int(x, 16) for x in g[0].split("..")]
  *      for cp in range(a[0], a[-1] + 1):
- *          if g[1] in ("NFC_QC", "NFKC_QC"): qc.setdefault(cp, {})[g[1]] = g[2]
+ *          if g[1] in ("NFC_QC", "NFKC_QC"): qc.setdefault(cp, {}).update({g[1]: g[2]})
  *          elif g[1] == "Full_Composition_Exclusion": excl.add(cp)
  *          elif g[1] == "NFKC_CF": nfkc_cf[cp] = [int(x, 16) for x in g[2].split()]
  *
  *  # Full case folding, statuses C and F, as the <tt>utf8_uncased_fold</tt> kernels apply it:
  *  fold = {}
  *  for ln in ucd("CaseFolding.txt").splitlines():
- *      g = [x.strip() for x in ln.split("#")[0].split(";")]
+ *      data, _, comment = ln.partition("#")
+ *      g = [x.strip() for x in data.split(";")]
  *      if g[0] and g[1] in ("C", "F"): fold[int(g[0], 16)] = [int(x, 16) for x in g[2].split()]
  *
  *  # Recursive full NFD/NFKD, Hangul algorithmic; primary composites are non-excluded 2-char canonical pairs:

@@ -58,7 +58,7 @@ def pytest_report_header() -> list[str]:
         f"StringZilla {sz.__version__} from {sz.__file__}",
         f"- Platform: {platform.platform()}",
         f"- Architecture: {platform.machine()}",
-        f"- Capabilities: {sz.capabilities_enabled_cpu()!r}",
+        f"- Capabilities: {sz.capabilities_enabled_cpu!r}",
         f"- NumPy: {np.__version__ if numpy_available else 'none'}",
         f"- PyArrow: {pa.__version__ if pyarrow_available else 'none'}",
         f"- In QEMU: {str(SETTINGS.in_qemu).lower()}",
@@ -146,7 +146,7 @@ def detected_baseline() -> sz.Capability:
     baseline = baseline_for_this_machine()
     if baseline is None:
         pytest.skip(f"no SIMD baseline is guaranteed on {platform.machine()}")
-    if baseline not in sz.capabilities_detected_cpu():
+    if baseline not in sz.capabilities_detected_cpu:
         pytest.skip(f"this CPU does not report {baseline.name}")
     return baseline
 

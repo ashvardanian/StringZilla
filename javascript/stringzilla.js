@@ -58,7 +58,7 @@ class Device {
     }
 
     /** The host CPU, which every build has. */
-    static cpu() {
+    static get cpu() {
         return new Device("cpu", 0);
     }
 
@@ -71,18 +71,18 @@ class Device {
     }
 
     /** The capabilities this device runs, compiled in or not, as a bitmask. */
-    capabilitiesDetected() {
+    get capabilitiesDetected() {
         return compiled.capabilitiesDetected(deviceKindIndex(this.kind), this.ordinal);
     }
 
     /** The capabilities compiled into this build that this device runs, as a bitmask. */
-    capabilitiesCompiled() {
+    get capabilitiesCompiled() {
         return compiled.capabilitiesCompiled(deviceKindIndex(this.kind), this.ordinal);
     }
 
     /** The capabilities this device's calls run: detected and compiled at once, as a bitmask.
      *  On the CPU it always includes `Capability.serial`. */
-    capabilitiesEnabled() {
+    get capabilitiesEnabled() {
         return compiled.capabilitiesEnabled(deviceKindIndex(this.kind), this.ordinal);
     }
 }

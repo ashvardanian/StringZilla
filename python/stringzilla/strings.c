@@ -1210,7 +1210,7 @@ static char const doc_Strings_copy[] =                                          
     "Returns:\n"                                                                                         //
     "  Strings: A tape owning its memory, freed with it.\n"                                              //
     "Example:\n"                                                                                         //
-    "  >>> tape = sz.Strings(['kitten', 'sitting']).copy(sz.capabilities_enabled_cpu())\n"               //
+    "  >>> tape = sz.Strings(['kitten', 'sitting']).copy(sz.capabilities_enabled_cpu)\n"                 //
     "  >>> [str(text) for text in tape]\n"                                                               //
     "  ['kitten', 'sitting']";
 
@@ -1289,7 +1289,7 @@ static char const doc_Strings_to_rows[] =                                       
     "  out (buffer): Writable 2-D buffer of bytes, at least len(self) rows, contiguous along its\n"  //
     "    column axis; its column count is the row width.\n"                                          //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
-    "    defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy` and\n"  //
+    "    defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.copy` and\n"    //
     "    writes into an `out` from `sz.copy`.\n"                                                     //
     "  stream (Stream | int, optional): A stream of that vendor, naming the device, or None\n"       //
     "    on the CPU.\n"                                                                              //
@@ -1874,7 +1874,7 @@ char const doc_Strings_translate[] =                                            
     "Args:\n"                                                                                        //
     "  table (str or bytes or dict): A 256-byte table, or a dict mapping characters below U+0100.\n" //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
-    "    defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy`.\n"     //
+    "    defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.copy`.\n"       //
     "  stream (Stream | int, optional): A stream of that vendor, naming the device, or None\n"       //
     "    on the CPU.\n"                                                                              //
     "Returns:\n"                                                                                     //
@@ -1976,7 +1976,7 @@ char const doc_Strings_escape[] =                                               
     "Args:\n"                                                                                             //
     "  kind (str, optional): One of the kinds above, defaulting to 'json'.\n"                             //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n"      //
-    "    defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy`.\n"          //
+    "    defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.copy`.\n"            //
     "  stream (Stream | int, optional): A stream of that vendor, naming the device, or None\n"            //
     "    on the CPU.\n"                                                                                   //
     "Returns:\n"                                                                                          //
@@ -2034,7 +2034,7 @@ char const doc_Strings_unescape[] =                                             
     "Args:\n"                                                                                        //
     "  kind (str, optional): One of the kinds `escape` takes, defaulting to 'json'.\n"               //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
-    "    defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy`.\n"     //
+    "    defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.copy`.\n"       //
     "  stream (Stream | int, optional): A stream of that vendor, naming the device, or None\n"       //
     "    on the CPU.\n"                                                                              //
     "Returns:\n"                                                                                     //
@@ -2100,7 +2100,7 @@ char const doc_Strings_normalize[] =                                            
     "Args:\n"                                                                                            //
     "  form (str, optional): 'NFC', 'NFD', 'NFKC', 'NFKD' or 'NFKC_Casefold', defaulting to 'NFC'.\n"    //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n"     //
-    "    defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy`.\n"         //
+    "    defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.copy`.\n"           //
     "  stream (Stream | int, optional): A stream of that vendor, naming the device, or None\n"           //
     "    on the CPU.\n"                                                                                  //
     "Returns:\n"                                                                                         //

@@ -1022,7 +1022,7 @@ STRINGZILLA_MARCH=native uv pip install .                                       
 To check the installed version and capabilities, try:
 
 ```bash
-uv run --no-project python -c "import stringzilla as sz; print(sz.__version__, repr(sz.capabilities_enabled_cpu()))"
+uv run --no-project python -c "import stringzilla as sz; print(sz.__version__, repr(sz.capabilities_enabled_cpu))"
 ```
 
 To clean up code before pushing:
@@ -1109,7 +1109,7 @@ Log capabilities:
 
 ```bash
 npm link stringzilla
-node --input-type=module -e "import('stringzilla').then(m=>console.log(m.default.Device.cpu().capabilitiesEnabled()))"
+node --input-type=module -e "import('stringzilla').then(m=>console.log(m.default.Device.cpu.capabilitiesEnabled))"
 ```
 
 Check files that would be included in the package:

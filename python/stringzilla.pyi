@@ -1378,35 +1378,14 @@ def to_csv(
 
 # region Runtime Dispatch
 
-def capabilities_detected_cpu() -> Capability:
-    """Get the capabilities this CPU can execute.
+capabilities_detected_cpu: Capability
+"""What this CPU can execute, whether or not its kernels were compiled in."""
 
-    Detected from CPUID or HWCAP. Says nothing about whether the kernels were compiled in, which
-    `capabilities_compiled_cpu` reports.
+capabilities_compiled_cpu: Capability
+"""What this binary holds CPU kernels for, whether or not this CPU runs them."""
 
-    Signature:
-        >>> def capabilities_detected_cpu() -> sz.Capability: ...
-    """
-
-def capabilities_compiled_cpu() -> Capability:
-    """Get the CPU capabilities whose kernels were compiled into this binary.
-
-    Decided at build time. Independent of the hardware: a binary built with a broken probe toolchain
-    still detects this machine's full set while containing no SIMD kernels at all, which is what
-    makes a scalar build hard to spot.
-
-    Signature:
-        >>> def capabilities_compiled_cpu() -> sz.Capability: ...
-    """
-
-def capabilities_enabled_cpu() -> Capability:
-    """Get the CPU capabilities kernels run with, unless a call passes `capabilities=`.
-
-    It is `capabilities_detected_cpu() & capabilities_compiled_cpu()`, and always has SERIAL.
-
-    Signature:
-        >>> def capabilities_enabled_cpu() -> sz.Capability: ...
-    """
+capabilities_enabled_cpu: Capability
+"""What CPU kernels run within: both of the above, settled as the library loads."""
 
 def configure_thread_cpu(capabilities: Capability, /) -> None:
     """Prepare the calling thread for kernels of `capabilities`.
@@ -1738,7 +1717,7 @@ class Buffer:
     or ROCm raises `BufferError` there. The block is freed with the object and may outlive its stream.
 
     Example:
-        >>> distances = sz.copy(bytearray(16), sz.capabilities_enabled_cpu())
+        >>> distances = sz.copy(bytearray(16), sz.capabilities_enabled_cpu)
         >>> memoryview(distances).cast('Q', (1, 2)).tolist()
         [[0, 0]]
     """
@@ -1787,7 +1766,7 @@ def copy(
         MemoryError: The block could not be allocated.
 
     Example:
-        >>> bytes(sz.copy(b'kitten', sz.capabilities_enabled_cpu()))
+        >>> bytes(sz.copy(b'kitten', sz.capabilities_enabled_cpu))
         b'kitten'
 
     Signature:
@@ -2065,7 +2044,7 @@ def utf8_uncased_fold(
         text (String or str or bytes): The input UTF-8 string.
         validate (bool): If True, validate UTF-8 before processing. Default: False.
         capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
-            by default capabilities_enabled_cpu(); a GPU's reads `text` as a
+            by default capabilities_enabled_cpu; a GPU's reads `text` as a
             memoryview of `sz.copy`.
         out (buffer, optional): Writable bytes, 3 times as long as `text`, from `sz.copy` on a
             GPU; the call writes into it and returns the written length.
@@ -2102,7 +2081,7 @@ def utf8_norm(
         form (str): One of 'NFC', 'NFD', 'NFKC', 'NFKD', 'NFKC_Casefold'.
         validate (bool): If True, validate UTF-8 before processing. Default: False.
         capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
-            by default capabilities_enabled_cpu(); a GPU's reads `text` as a
+            by default capabilities_enabled_cpu; a GPU's reads `text` as a
             memoryview of `sz.copy`.
         out (buffer, optional): Writable bytes, 18 times as long as `text`, from `sz.copy` on a
             GPU; the call writes into it and returns the written length.
@@ -2439,7 +2418,7 @@ class Sha256s:
     Args:
       lanes (int): How many independent messages to advance together.
       capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
-        defaulting to capabilities_enabled_cpu(); a GPU's lanes live in its pinned memory.
+        defaulting to capabilities_enabled_cpu; a GPU's lanes live in its pinned memory.
       stream (Stream | int, optional): A stream of that vendor, naming the device, or None
         on the CPU. `update` and `digest` take their own capabilities and stream.
     Example:
@@ -2581,7 +2560,7 @@ class LevenshteinEngine:
       queries (Strings): Patterns every candidate is scored against.
       symbol (str, optional): 'bytes' counts byte edits, 'runes' counts UTF-8 rune edits.
       capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
-        defaulting to capabilities_enabled_cpu().
+        defaulting to capabilities_enabled_cpu.
       stream (Stream | int, optional): A stream of that vendor, naming the device, or None
         on the CPU.
     Example:
@@ -2682,7 +2661,7 @@ class NgramsEngine:
       candidates_budget (int, optional): The most candidates one round may carry on a device,
         ignored on the CPU.
       capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
-        defaulting to capabilities_enabled_cpu().
+        defaulting to capabilities_enabled_cpu.
       stream (Stream | int, optional): A stream of that vendor, naming the device, or None
         on the CPU.
     Example:
@@ -2991,7 +2970,7 @@ class RegexEngine:
         by a device tier only, which raises or reports in `overflow` the starts past it; zero asks
         for a default.
       capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
-        defaulting to capabilities_enabled_cpu().
+        defaulting to capabilities_enabled_cpu.
       stream (Stream | int, optional): A stream of that vendor, naming the device, or None
         on the CPU.
     Example:
@@ -3227,7 +3206,7 @@ class SubdocumentsEngine:
         forward axes.
       format (str, optional): 'json' or 'xml', the grammar of every document.
       capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
-        defaulting to capabilities_enabled_cpu().
+        defaulting to capabilities_enabled_cpu.
       stream (Stream | int, optional): A stream of that vendor, naming the device, or None
         on the CPU.
     Raises:
@@ -3405,7 +3384,7 @@ class SubstringsEngine:
         device tier only, which raises or reports in `overflow` the matches past it.
       haystacks_budget (int, optional): Haystacks one round may carry, read by a device tier only.
       capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
-        defaulting to capabilities_enabled_cpu().
+        defaulting to capabilities_enabled_cpu.
       stream (Stream | int, optional): A stream of that vendor, naming the device, or None
         on the CPU.
     Example:
@@ -3906,7 +3885,7 @@ class Strings:
         Returns:
           Strings: A tape owning its memory, freed with it.
         Example:
-          >>> tape = sz.Strings(['kitten', 'sitting']).copy(sz.capabilities_enabled_cpu())
+          >>> tape = sz.Strings(['kitten', 'sitting']).copy(sz.capabilities_enabled_cpu)
           >>> [str(text) for text in tape]
           ['kitten', 'sitting']
         """
@@ -3922,7 +3901,7 @@ class Strings:
           out (buffer): Writable 2-D buffer of bytes, at least len(self) rows, contiguous along its
             column axis; its column count is the row width.
           capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
-            defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy` and
+            defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.copy` and
             writes into an `out` from `sz.copy`.
           stream (Stream | int, optional): A stream of that vendor, naming the device, or None
             on the CPU.
@@ -3949,7 +3928,7 @@ class Strings:
         Args:
           table (str or bytes or dict): A 256-byte table, or a dict mapping characters below U+0100.
           capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
-            defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy`.
+            defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.copy`.
           stream (Stream | int, optional): A stream of that vendor, naming the device, or None
             on the CPU.
         Returns:
@@ -3979,7 +3958,7 @@ class Strings:
         Args:
           kind (str, optional): One of the kinds above, defaulting to 'json'.
           capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
-            defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy`.
+            defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.copy`.
           stream (Stream | int, optional): A stream of that vendor, naming the device, or None
             on the CPU.
         Returns:
@@ -4001,7 +3980,7 @@ class Strings:
         Args:
           kind (str, optional): One of the kinds `escape` takes, defaulting to 'json'.
           capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
-            defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy`.
+            defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.copy`.
           stream (Stream | int, optional): A stream of that vendor, naming the device, or None
             on the CPU.
         Returns:
@@ -4024,7 +4003,7 @@ class Strings:
         Args:
           form (str, optional): 'NFC', 'NFD', 'NFKC', 'NFKD' or 'NFKC_Casefold', defaulting to 'NFC'.
           capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
-            defaulting to capabilities_enabled_cpu(); a GPU's reads strings from `Strings.copy`.
+            defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.copy`.
           stream (Stream | int, optional): A stream of that vendor, naming the device, or None
             on the CPU.
         Returns:
@@ -4970,7 +4949,7 @@ class String:
         Args:
             validate (bool): If True, validate UTF-8 before processing. Default: False.
             capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
-                by default capabilities_enabled_cpu(); a GPU's reads a string over a
+                by default capabilities_enabled_cpu; a GPU's reads a string over a
                 memoryview of `sz.copy`.
             out (buffer, optional): Writable bytes, 3 times as long as the string, from `sz.copy` on a
                 GPU; the call writes into it and returns the written length.
@@ -5004,7 +4983,7 @@ class String:
             form (str): One of 'NFC', 'NFD', 'NFKC', 'NFKD', 'NFKC_Casefold'.
             validate (bool): If True, validate UTF-8 before processing. Default: False.
             capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),
-                by default capabilities_enabled_cpu(); a GPU's reads a string over a
+                by default capabilities_enabled_cpu; a GPU's reads a string over a
                 memoryview of `sz.copy`.
             out (buffer, optional): Writable bytes, 3 times as long as the string for NFD and NFC and
                 11 times for the others, from `sz.copy` on a GPU; the call writes into it and returns

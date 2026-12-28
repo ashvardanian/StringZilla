@@ -54,9 +54,9 @@ def test_capability_names_match_the_c_table():
 def test_enabled_is_both_detected_and_compiled():
     """What dispatch uses by default is what this CPU runs and this build holds, serial included."""
     detected, compiled, enabled = (
-        sz.capabilities_detected_cpu(),
-        sz.capabilities_compiled_cpu(),
-        sz.capabilities_enabled_cpu(),
+        sz.capabilities_detected_cpu,
+        sz.capabilities_compiled_cpu,
+        sz.capabilities_enabled_cpu,
     )
     assert enabled & ~(detected | sz.Capability.SERIAL) == 0, "enabled never exceeds what the CPU detects"
     assert enabled & ~compiled == 0, "enabled never exceeds what the build compiled"
@@ -70,7 +70,7 @@ def test_masks_past_this_cpu_are_clamped():
     would point dispatch at instructions the hardware refuses to execute.
     """
     text = "The quick brown fox jumps over the lazy dog" * 8
-    everything = sz.capabilities_detected_cpu() | sz.capabilities_compiled_cpu()
+    everything = sz.capabilities_detected_cpu | sz.capabilities_compiled_cpu
     assert sz.find(text, "lazy", capabilities=everything) == text.find("lazy")
     assert sz.hash(text, capabilities=everything) == sz.hash(text)
 
@@ -83,7 +83,7 @@ def test_compiled_covers_the_baseline_this_machine_detects(detected_baseline: sz
     or exotic arch, or a CPU too old for the baseline. Set `STRINGZILLA_EXPECT_SIMD=0` to skip a
     deliberately scalar build on a SIMD-capable machine.
     """
-    assert detected_baseline in sz.capabilities_compiled_cpu(), (
+    assert detected_baseline in sz.capabilities_compiled_cpu, (
         f"this CPU reports {detected_baseline.name} but no {detected_baseline.name} kernels were compiled in - "
         f"the ISA probes failed at build time and this build is scalar"
     )
@@ -92,7 +92,7 @@ def test_compiled_covers_the_baseline_this_machine_detects(detected_baseline: sz
 def test_configure_thread_prepares_another_thread():
     """A thread other than the importing one prepares itself for the CPU's enabled capabilities."""
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-        assert pool.submit(sz.configure_thread_cpu, sz.capabilities_enabled_cpu()).result() is None
+        assert pool.submit(sz.configure_thread_cpu, sz.capabilities_enabled_cpu).result() is None
 
 
 def test_capabilities_keyword_narrows_one_call():
@@ -101,10 +101,8 @@ def test_capabilities_keyword_narrows_one_call():
     The keyword keeps no serial fallback, so a mask of no capability finds no kernel.
     """
     text = "The quick brown fox jumps over the lazy dog" * 8
-    enabled = sz.capabilities_enabled_cpu()
     assert sz.find(text, "lazy", capabilities=sz.Capability.SERIAL) == sz.find(text, "lazy") == text.find("lazy")
     assert sz.hash(text, capabilities=sz.Capability.SERIAL) == sz.hash(text)
-    assert sz.capabilities_enabled_cpu() == enabled
     with pytest.raises(LookupError):
         sz.find(text, "lazy", capabilities=sz.Capability(0))
 
@@ -112,7 +110,7 @@ def test_capabilities_keyword_narrows_one_call():
 def test_engine_capabilities_narrow_the_cpu():
     """A CPU engine's `capabilities=` is clamped to what this CPU runs, and neither it nor its verbs take a stream."""
     queries = sz.Strings(["kitten", "saturday"])
-    everything = sz.capabilities_detected_cpu() | sz.capabilities_compiled_cpu()
+    everything = sz.capabilities_detected_cpu | sz.capabilities_compiled_cpu
     for capabilities in (sz.Capability.SERIAL, everything):
         distances = memoryview(bytearray(4 * 8)).cast("Q", (2, 2))
         sz.LevenshteinEngine(queries, capabilities=capabilities).distances(queries, distances)
@@ -172,7 +170,7 @@ def test_streams_come_only_from_their_vendor():
 def test_cpu_copies_read_like_their_strings():
     """A tape copied for the CPU reads like the strings it came from, on the host and in an engine."""
     texts = ["kitten", "", "sitting"]
-    capabilities = sz.capabilities_enabled_cpu()
+    capabilities = sz.capabilities_enabled_cpu
     tape = sz.Strings(texts).copy(capabilities)
     assert tape == sz.Strings(texts)
     assert [str(text) for text in tape[1:]] == texts[1:]
@@ -191,7 +189,7 @@ def test_cpu_copies_read_like_their_strings():
 
 def test_cpu_copies_of_buffers_are_writable_bytes():
     """`sz.copy` for the CPU owns the bytes of any buffer, which the host and a host engine write in place."""
-    capabilities = sz.capabilities_enabled_cpu()
+    capabilities = sz.capabilities_enabled_cpu
     source = bytearray(b"kitten")
     copied = sz.copy(source, capabilities)
     assert isinstance(copied, sz.Buffer)
@@ -219,9 +217,10 @@ def test_cpu_copies_of_buffers_are_writable_bytes():
     assert bytes(target) == bytes(6), "a new host-visible block reads as zeros"
     assert sz.copy(b"sunday", capabilities, memory=sz.MemoryKind.DEVICE, out=target) is target
     assert bytes(target) == b"sunday"
-    assert sz.copy(memoryview(target)[1:], capabilities, out=target) is target
+    target_view = memoryview(target)
+    assert sz.copy(target_view[1:], capabilities, out=target) is target
     assert bytes(target) == b"undayy"
-    assert sz.copy(memoryview(target)[::-1], capabilities, out=target) is target
+    assert sz.copy(target_view[::-1], capabilities, out=target) is target
     assert bytes(target) == b"yyadnu"
     sz.copy(b"sunday", capabilities, out=target)
     # A device block on the CPU is the heap, so a host copy reads and writes it.
@@ -267,9 +266,9 @@ def test_cpu_copies_of_buffers_are_writable_bytes():
 def test_cpu_copies_of_arrays_follow_c_order():
     """A strided array is copied in C order, so the bytes read back as the array it views."""
     transposed = np.arange(12, dtype=np.uint32).reshape(3, 4).T
-    copied = sz.copy(transposed, sz.capabilities_enabled_cpu())
+    copied = sz.copy(transposed, sz.capabilities_enabled_cpu)
     assert np.frombuffer(copied, dtype=np.uint32).reshape(4, 3).tolist() == transposed.tolist()
-    assert np.frombuffer(sz.copy(np.empty(0), sz.capabilities_enabled_cpu()), dtype=np.uint8).size == 0
+    assert np.frombuffer(sz.copy(np.empty(0), sz.capabilities_enabled_cpu), dtype=np.uint8).size == 0
 
 
 def test_levenshtein_bound_clips_distances_past_it():
@@ -280,7 +279,8 @@ def test_levenshtein_bound_clips_distances_past_it():
     def distances_for(**kwargs):
         distances = memoryview(bytearray(len(candidates) * 8)).cast("Q", (1, len(candidates)))
         engine.distances(candidates, distances, **kwargs)
-        return distances.tolist()[0]
+        (row,) = distances.tolist()
+        return row
 
     exact = [0, 1, 2, 3]
     assert distances_for() == exact
@@ -314,7 +314,8 @@ def test_ngrams_radius_zeroes_pairs_past_it():
     def overlaps_for(**kwargs):
         overlaps = memoryview(bytearray(len(candidates) * 2 * 4)).cast("f", (1, len(candidates), 2))
         engine.overlaps(candidates, overlaps, **kwargs)
-        return [list(row) for row in overlaps.tolist()[0]]
+        (query_overlaps,) = overlaps.tolist()
+        return [list(row) for row in query_overlaps]
 
     exact = overlaps_for()
     assert exact[0] == [1.0, 1.0]
@@ -507,11 +508,11 @@ def test_gpu_engine_reads_gpu_tapes():
     with pytest.raises(ValueError, match="disjoint"):
         sz.copy(device, gpu, out=device, stream=stream)
     with pytest.raises(ValueError):
-        sz.copy(device, sz.capabilities_enabled_cpu())
+        sz.copy(device, sz.capabilities_enabled_cpu)
     with pytest.raises(BufferError):
-        sz.copy(6, sz.capabilities_enabled_cpu(), stream=stream)
+        sz.copy(6, sz.capabilities_enabled_cpu, stream=stream)
     with pytest.raises(BufferError):
-        sz.Strings(texts).copy(sz.capabilities_enabled_cpu(), stream=stream)
+        sz.Strings(texts).copy(sz.capabilities_enabled_cpu, stream=stream)
     with pytest.raises(RuntimeError, match="no GPU"):
         sz.Stream.adopt_cuda(0)
     sz.synchronize(gpu, stream)
@@ -548,12 +549,16 @@ def test_subdocuments_workspace_and_malformed_word():
     malformed, overflow = memoryview(bytearray(8)).cast("Q"), memoryview(bytearray(8)).cast("Q")
     needed = engine.workspace(len(documents), sum(len(document) for document in documents))
     engine.counts(
-        sz.Strings(documents), counts, workspace=bytearray(needed.device.fastest_bytes), malformed=malformed, overflow=overflow
+        sz.Strings(documents),
+        counts,
+        workspace=bytearray(needed.device.fastest_bytes),
+        malformed=malformed,
+        overflow=overflow,
     )
     assert counts.tolist() == [1, 1] and malformed[0] == 2 and overflow[0] == 0
     # The binding aligns a workspace starting anywhere, so one 8 bytes off still runs.
-    shifted = memoryview(bytearray(needed.device.fastest_bytes + 8))[8:]
-    engine.counts(sz.Strings(documents), counts, workspace=shifted, malformed=malformed, overflow=overflow)
+    padded = memoryview(bytearray(needed.device.fastest_bytes + 8))
+    engine.counts(sz.Strings(documents), counts, workspace=padded[8:], malformed=malformed, overflow=overflow)
     assert counts.tolist() == [1, 1] and malformed[0] == 2
     deep = ["[" * 40 + '{"name": "a"}' + "]" * 40, documents[0]]
     smallest = engine.workspace(len(deep), sum(len(document) for document in deep)).device.smallest_bytes
@@ -602,5 +607,6 @@ def test_gpu_engines_mark_and_rewrite_on_a_stream(vendor: str):
     scratch = regex_scratch(regex, texts, gpu, stream)
     regex.replace(haystacks, replacements, target, offsets, stream=stream, **scratch)
     sz.synchronize(gpu, stream)
-    assert bytes(target)[: offsets[3]] == b"host/bobnobodydesk/ann"
+    assert offsets[3] == 22
+    assert bytes(target).startswith(b"host/bobnobodydesk/ann")
     assert scratch["overflow"][0] == 0

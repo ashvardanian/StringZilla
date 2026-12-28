@@ -328,7 +328,8 @@ def icu_unicode_at_least(version: str) -> bool:
     icu = pytest.importorskip("icu", reason="PyICU is not installed")
 
     def major_minor(value: str) -> tuple:
-        return tuple(int(piece) for piece in str(value).split(".")[:2] if piece.isdigit())
+        pieces = str(value).split(".")
+        return tuple(int(piece) for piece in pieces[:2] if piece.isdigit())
 
     return major_minor(icu.UNICODE_VERSION) >= major_minor(version)
 

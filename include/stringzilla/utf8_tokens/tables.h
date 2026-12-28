@@ -33,7 +33,7 @@
  *      0x2028,0x2029,0x202F,0x205F,0x3000}
  *  def is_delim(cp):
  *      if 0xD800 <= cp <= 0xDFFF: return False
- *      return unicodedata.category(chr(cp))[0] in "PSZ" or cp in white_space
+ *      return unicodedata.category(chr(cp)).startswith(("P", "S", "Z")) or cp in white_space
  *  def build_blocks(lo, count):          # 256-cp blocks -> (index, unique 32-byte bitmaps)
  *      idx=[]; bms=[]; seen={}
  *      for b in range(count):

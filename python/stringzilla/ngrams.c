@@ -494,7 +494,7 @@ static char const doc_NgramsEngine[] =                                          
     "  candidates_budget (int, optional): The most candidates one round may carry on a device,\n"    //
     "    ignored on the CPU.\n"                                                                      //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
-    "    defaulting to capabilities_enabled_cpu().\n"                                                //
+    "    defaulting to capabilities_enabled_cpu.\n"                                                  //
     "  stream (Stream | int, optional): A stream of that vendor, naming the device, or None\n"       //
     "    on the CPU.\n"                                                                              //
     "Example:\n"                                                                                     //

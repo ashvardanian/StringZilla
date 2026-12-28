@@ -146,7 +146,7 @@ def test_utf8_linewrap_boundary_official_conformance(line_break_cases):
     for test_str, expected_byte_boundaries in test_cases:
         if not test_str:
             continue
-        sz_boundaries = _byte_boundaries(sz.utf8_linebreaks(test_str))[1:]
+        _, *sz_boundaries = _byte_boundaries(sz.utf8_linebreaks(test_str))
         if sz_boundaries != expected_byte_boundaries:
             cps = " ".join(f"{ord(c):04X}" for c in test_str)
             failures.append(f"  {cps}: expected {expected_byte_boundaries}, got {sz_boundaries}")
