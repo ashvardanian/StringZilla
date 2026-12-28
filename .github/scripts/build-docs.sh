@@ -6,7 +6,7 @@ set -euo pipefail
 version=$(cat VERSION)
 name=stringzilla_docs_$version out=build/stringzilla_docs_$version
 rm -rf "$out" build/docs-scratch
-mkdir -p "$out"/{doxygen,doxygen-java,doxygen-csharp,headers,python,rust,swift,javascript,go} \
+mkdir -p "$out"/{doxygen,doxygen-java,doxygen-csharp,headers,python,rust,swift,javascript,go,mojo} \
     build/docs-scratch/{library,stub/stringzilla}
 
 rm -rf build/xml build/xml-java build/xml-csharp && (cd docs && doxygen conf.dox) && cp -r build/xml/. "$out/doxygen"
@@ -35,9 +35,13 @@ swiftc -emit-module -emit-module-path build/docs-scratch/StringZilla.swiftmodule
     -emit-symbol-graph -emit-symbol-graph-dir "$out/swift" "${swift_sources[@]}"
 cp javascript/stringzilla.js javascript/stringzilla.d.ts "$out/javascript/"
 cp golang/*.go golang/go.mod "$out/go/" && rm -f "$out"/go/*_test.go
-# griffe, rustdoc, swiftc and Doxygen keep absolute paths, which would leak the build machine's directories.
+# `mojo doc` needs only the compiler, not the environment `pixi.toml` builds the library in.
+pixi exec -c conda-forge -c https://conda.modular.com/max --spec 'mojo>=1.3.0,<1.4' \
+    mojo doc -o "$out/mojo/stringzilla.json" mojo/stringzilla
+cp mojo/stringzilla/__init__.mojo "$out/mojo/"
+# griffe, rustdoc, swiftc, Mojo and Doxygen keep absolute paths, which would leak the build machine's directories.
 sed -i "s|$PWD/||g; s|$PWD|.|g; s|$HOME|~|g" "$out/python/stringzilla.json" "$out/rust/stringzilla.json" \
-    "$out"/swift/*.json "$out"/doxygen/*.xml "$out"/doxygen-java/*.xml "$out"/doxygen-csharp/*.xml
+    "$out/mojo/stringzilla.json" "$out"/swift/*.json "$out"/doxygen/*.xml "$out"/doxygen-java/*.xml "$out"/doxygen-csharp/*.xml
 printf '{"project":"stringzilla","version":"%s","commit":"%s"}\n' "$version" "$(git rev-parse HEAD)" \
     > "$out/manifest.json"
 tar -czf "build/$name.tar.gz" -C build "$name"

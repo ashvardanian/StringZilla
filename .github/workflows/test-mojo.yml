@@ -1,0 +1,26 @@
+name: Test Mojo
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test_mojo:
+    name: Test Mojo on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, ubuntu-26.04-arm, macos-26]
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+      - name: Set Up Pixi
+        uses: prefix-dev/setup-pixi@v0
+        with:
+          pixi-version: v0.84.1
+      - name: Test Mojo
+        run: pixi run test

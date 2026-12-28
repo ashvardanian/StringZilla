@@ -30,6 +30,7 @@ Reach for it from your language of choice:
 - 🦀 __[Rust](#rust):__ Use the `StringZilla` traits crate
 - 🦫 __[Go](#go):__ Use the `StringZilla` cGo module
 - 🍎 __[Swift](#swift):__ Use the `String+StringZilla` extension
+- 🔥 __[Mojo](#mojo):__ Upgrade your `StringSpan` loops to one package for CPUs and GPUs
 - 🟨 __[JavaScript](#javascript):__ Use the `StringZilla` library
 - 💜 __[C#](#c):__ Zero-copy over `ReadOnlySpan<byte>`, NativeAOT-friendly
 - ☕ __[Java](#java):__ Pure FFM API over `MemorySegment`, no JNI
@@ -202,6 +203,25 @@ Pure [Foreign Function & Memory API](https://openjdk.org/jeps/454) (JDK 25+), __
 Zero-copy over `byte[]` and `MemorySegment` — including Lucene `BytesRef` and Spark `UTF8String` backing memory.
 Lazy `Iterable`/`Stream` splitting and iteration, with zero-allocation cursors as the escape hatch.
 
+### Mojo
+
+Build from source with [Pixi](https://pixi.sh) &centerdot; guide: [`mojo/README.md`](https://github.com/ashvardanian/StringZilla/blob/main/mojo/README.md)
+
+```mojo
+from stringzilla import Byteset, CPUStream, Library, find, hash, split, utf8_count
+
+def main() raises:
+    var cpu = CPUStream(Library())
+    var text = "the quick brown fox"
+    print(find(text, "brown", cpu).value())   # 10
+    print(hash(text, 0, cpu))                    # fast 64-bit hash
+    for word in split(text, Byteset(" "), cpu):  # lazy views, no allocations
+        print(utf8_count(word, cpu))             # 3, 5, 5, 3
+```
+
+The package brings the whole C interface to `StringSpan`, `Span`, and Apache Arrow tapes: SIMD search, sorting, hashing, encryption, UTF-8 segmentation, and normalization, plus the five batch engines on CUDA, ROCm, and Metal streams.
+Outputs and scratch space stay in memory the caller owns, and failures raise an `Error` carrying the C status.
+
 ## Why StringZilla
 
 There are several other excellent libraries with overlapping subsets of operations and somewhat different design philosophies.
@@ -232,14 +252,15 @@ C++
 ## Functionality
 
 StringZilla is compatible with most modern CPUs, and provides a broad range of functionality.
-Its C surface comes in 2 shapes:
+Its C surface comes in 3 shapes:
 
 1. Single-string kernels, taking a pointer and a length, and answering with an offset, a digest, or an order.
-2. Stateful engines, preparing a batch of queries once and scoring it against many batches of candidates.
+2. Collection kernels, taking many strings at once, as an Apache Arrow tape or a callback, to sort, intersect, escape, split, or join them.
+3. Stateful engines, preparing a batch of queries once and scoring it against many batches of candidates.
 
 An engine is prepared by `sz_<engine>_engine_init(engine, …, capabilities, allocator, stream)` for the device its stream belongs to, and every later round runs there, so choosing a device is choosing the mask an engine is built with and the stream it queues on, rather than flipping a global.
 Each round is a single verb, like `sz_levenshtein_distances`, taking a trailing stream: null on the CPU, and on a GPU the stream it enqueues on before returning for the caller to join.
-Both shapes are designed to be extremely portable:
+All of them are designed to be extremely portable:
 
 - ✔ across both little-endian and big-endian architectures.
 - ✔ across 32-bit and 64-bit hardware architectures.
@@ -249,34 +270,38 @@ Both shapes are designed to be extremely portable:
 Not all features are available across all bindings.
 Consider contributing if you need a feature that's not yet implemented.
 
-|                                | Maturity |  C  | C++ | Python | Rust | JS  | Swift | Go  | C#  | Java |
-| :----------------------------- | :------: | :-: | :-: | :----: | :--: | :-: | :---: | :-: | :-: | :--: |
-| Substring Search               |    🌳    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |   ✔   |  ✔  |  ✔  |  ✔   |
-| Character Set Search           |    🌳    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |   ✔   |  ✔  |  ✔  |  ✔   |
-| Sorting & Sequence Operations  |    🌳    |  ✔  |  ✔  |   ✔    |  ✔   | ⚪  |  ⚪   | ⚪  |  ✔  |  ✔   |
-| Set Intersection & Joins       |    🧐    |  ✔  |  ✔  |   ✔    |  ✔   | ⚪  |  ⚪   | ⚪  |  ✔  |  ✔   |
-| Lazy Ranges, Compressed Arrays |    🌳    |  ·  |  ✔  |   ✔    |  ✔   |  ·  |  ⚪   | ⚪  |  ✔  |  ✔   |
-| One-Shot & Streaming Hashes    |    🌳    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |   ✔   |  ✔  |  ✔  |  ✔   |
-| Cryptographic Hashes           |    🌳    |  ✔  | ⚪  |   ✔    |  ✔   |  ✔  |   ✔   |  ✔  |  ✔  |  ✔   |
-| AES-256 Encryption             |    🚧    |  ✔  | ⚪  |   ✔    |  ✔   | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |
-| Small String Class             |    🧐    |  ✔  |  ✔  |   ·    |  ⚪  |  ·  |   ·   |  ·  |  ·  |  ·   |
-| Random String Generation       |    🌳    |  ✔  |  ✔  |   ✔    |  ✔   | ⚪  |  ⚪   | ⚪  |  ✔  |  ✔   |
-|                                |          |     |     |        |      |     |       |     |     |      |
-| Unicode Case Folding           |    🧐    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |   ✔   |  ✔  |  ✔  |  ✔   |
-| Uncased UTF-8 Search           |    🚧    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |   ✔   |  ✔  |  ✔  |  ✔   |
-| UTF-8 Delimiter Tokenization   |    🧐    |  ✔  |  ✔  |   ✔    |  ✔   | ⚪  |   ✔   | ⚪  |  ✔  |  ✔   |
-| TR29 Word Boundary Detection   |    🚧    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |   ✔   | ⚪  |  ✔  |  ✔   |
-| TR29 Grapheme Segmentation     |    🚧    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |  ⚪   | ⚪  |  ✔  |  ✔   |
-| TR29 Sentence Segmentation     |    🚧    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |  ⚪   | ⚪  |  ✔  |  ✔   |
-| UAX14 Line-Break Detection     |    🚧    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |  ⚪   | ⚪  |  ✔  |  ✔   |
-| Unicode Normalization          |    🚧    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |   ✔   |  ✔  |  ✔  |  ✔   |
-| Codepoint Counting & Indexing  |    🌳    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |   ✔   |  ✔  |  ✔  |  ✔   |
-|                                |          |     |     |        |      |     |       |     |     |      |
-| Batch Edit Distances           |    🌳    |  ✔  |  ✔  |   ✔    |  ✔   | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |
-| Batch N-grams & Sketches       |    🚧    |  ✔  |  ✔  |   ✔    |  ✔   | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |
-| Batch Multi-Pattern Search     |    🚧    |  ✔  |  ✔  |   ✔    |  ✔   | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |
-| Batch Regular Expressions      |    🚧    |  ✔  |  ✔  |   ✔    |  ✔   | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |
-| Batch JSONPath & XPath Queries |    🚧    |  ✔  |  ✔  |   ✔    |  ✔   | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |
+|                                | Maturity |  C  | C++ | Python | Rust | JS  | Swift | Go  | C#  | Java | Mojo |
+| :----------------------------- | :------: | :-: | :-: | :----: | :--: | :-: | :---: | :-: | :-: | :--: | :--: |
+| Substring Search               |    🌳    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |   ✔   |  ✔  |  ✔  |  ✔   |  ✔   |
+| Character Set Search           |    🌳    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |   ✔   |  ✔  |  ✔  |  ✔   |  ✔   |
+| Equality & Ordering            |    🌳    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |   ✔   | ⚪  |  ✔  |  ✔   |  ✔   |
+| Sorting & Sequence Operations  |    🌳    |  ✔  |  ✔  |   ✔    |  ✔   | ⚪  |  ⚪   | ⚪  |  ✔  |  ✔   |  ✔   |
+| Set Intersection & Joins       |    🧐    |  ✔  |  ✔  |   ✔    |  ✔   | ⚪  |  ⚪   | ⚪  |  ✔  |  ✔   |  ✔   |
+| Escaping, Joining & Splitting  |    🚧    |  ✔  |  ✔  |   ✔    |  ✔   | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |  ✔   |
+| Lazy Ranges, Compressed Arrays |    🌳    |  ·  |  ✔  |   ✔    |  ✔   |  ·  |  ⚪   | ⚪  |  ✔  |  ✔   |  ✔   |
+| Byte Lookup Tables             |    🌳    |  ✔  |  ✔  |   ✔    |  ✔   | ⚪  |  ⚪   | ⚪  |  ✔  |  ✔   |  ✔   |
+| Byte Sums & Checksums          |    🌳    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |  ⚪   |  ✔  |  ✔  |  ✔   |  ✔   |
+| One-Shot & Streaming Hashes    |    🌳    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |   ✔   |  ✔  |  ✔  |  ✔   |  ✔   |
+| Cryptographic Hashes           |    🌳    |  ✔  | ⚪  |   ✔    |  ✔   |  ✔  |   ✔   |  ✔  |  ✔  |  ✔   |  ✔   |
+| AES-256 Encryption             |    🚧    |  ✔  | ⚪  |   ✔    |  ✔   | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |  ✔   |
+| Small String Class             |    🧐    |  ✔  |  ✔  |   ·    |  ⚪  |  ·  |   ·   |  ·  |  ·  |  ·   |  ·   |
+| Random String Generation       |    🌳    |  ✔  |  ✔  |   ✔    |  ✔   | ⚪  |  ⚪   | ⚪  |  ✔  |  ✔   |  ✔   |
+|                                |          |     |     |        |      |     |       |     |     |      |      |
+| Unicode Case Folding           |    🧐    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |   ✔   |  ✔  |  ✔  |  ✔   |  ✔   |
+| Uncased UTF-8 Search           |    🚧    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |   ✔   |  ✔  |  ✔  |  ✔   |  ✔   |
+| UTF-8 Delimiter Tokenization   |    🧐    |  ✔  |  ✔  |   ✔    |  ✔   | ⚪  |   ✔   | ⚪  |  ✔  |  ✔   |  ✔   |
+| TR29 Word Boundary Detection   |    🚧    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |   ✔   | ⚪  |  ✔  |  ✔   |  ✔   |
+| TR29 Grapheme Segmentation     |    🚧    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |  ⚪   | ⚪  |  ✔  |  ✔   |  ✔   |
+| TR29 Sentence Segmentation     |    🚧    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |  ⚪   | ⚪  |  ✔  |  ✔   |  ✔   |
+| UAX14 Line-Break Detection     |    🚧    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |  ⚪   | ⚪  |  ✔  |  ✔   |  ✔   |
+| Unicode Normalization          |    🚧    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |   ✔   |  ✔  |  ✔  |  ✔   |  ✔   |
+| Codepoint Counting & Indexing  |    🌳    |  ✔  |  ✔  |   ✔    |  ✔   |  ✔  |   ✔   |  ✔  |  ✔  |  ✔   |  ✔   |
+|                                |          |     |     |        |      |     |       |     |     |      |      |
+| Batch Edit Distances           |    🌳    |  ✔  |  ✔  |   ✔    |  ✔   | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |  ✔   |
+| Batch N-grams & Sketches       |    🚧    |  ✔  |  ✔  |   ✔    |  ✔   | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |  ✔   |
+| Batch Multi-Pattern Search     |    🚧    |  ✔  |  ✔  |   ✔    |  ✔   | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |  ✔   |
+| Batch Regular Expressions      |    🚧    |  ✔  |  ✔  |   ✔    |  ✔   | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |  ✔   |
+| Batch JSONPath & XPath Queries |    🚧    |  ✔  |  ✔  |   ✔    |  ✔   | ⚪  |  ⚪   | ⚪  | ⚪  |  ⚪  |  ✔   |
 
 > 🌳 parts are used in production.
 > 🧐 parts are in beta.

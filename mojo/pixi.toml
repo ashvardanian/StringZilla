@@ -1,0 +1,23 @@
+# The Mojo binding, which `dlopen`s the library rather than linking it, so `stringzilla` is a run dependency and a
+# consumer naming this package by `git` or `path` needs no linker flags of its own.
+
+[package]
+authors = ["Ash Vardanian <1983160+ashvardanian@users.noreply.github.com>"]
+description = "Search, hash, sort, and fuzzy-match strings faster via SWAR, SIMD, and GPGPU"
+documentation = "https://www.unum.cloud/docs/stringzilla/mojo"
+homepage = "https://github.com/ashvardanian/StringZilla"
+license = "Apache-2.0"
+name = "stringzilla_mojo"
+repository = "https://github.com/ashvardanian/StringZilla"
+version = "6.0.0-rc.1"
+
+[package.build]
+backend = { name = "pixi-build-mojo", version = "0.*" }
+
+# The backend only auto-discovers a package under `<name>/` or `src/`, and this one lives under
+# `stringzilla/`, so it is named here.
+[package.build.config]
+pkg = { name = "stringzilla", path = "stringzilla" }
+
+[package.run-dependencies]
+stringzilla = { path = ".." }

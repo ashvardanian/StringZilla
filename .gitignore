@@ -42,6 +42,10 @@ prebuilds/
 # Per-platform npm prebuilts are filled in CI, never committed
 javascript/@stringzilla-*/*.node
 
+# Mojo
+.pixi/
+pixi.lock
+
 # Swift
 .build/
 .swiftpm/

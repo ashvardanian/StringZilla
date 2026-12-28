@@ -1,0 +1,73 @@
+# The workspace testing the Mojo binding against this checkout, and the `stringzilla` package its consumers install.
+# Both build the library through the tree's own CMake, as `build.rs` does for Rust.
+
+[workspace]
+authors = ["Ash Vardanian <1983160+ashvardanian@users.noreply.github.com>"]
+channels = ["conda-forge", "https://conda.modular.com/max"]
+description = "Search, hash, sort, and fuzzy-match strings faster via SWAR, SIMD, and GPGPU"
+documentation = "https://www.unum.cloud/docs/stringzilla"
+homepage = "https://github.com/ashvardanian/StringZilla"
+license = "Apache-2.0"
+license-file = "LICENSE"
+name = "stringzilla"
+# Ubuntu 26.04's glibc is the floor for a toolchain that moves as fast as Mojo's, as in USearch.
+platforms = [
+  { name = "linux-64-glibc239", platform = "linux-64", glibc = "2.39" },
+  { name = "linux-aarch64-glibc239", platform = "linux-aarch64", glibc = "2.39" },
+  { name = "osx-arm64-macos26", platform = "osx-arm64", macos = "26.0" },
+]
+preview = ["pixi-build"]
+readme = "README.md"
+repository = "https://github.com/ashvardanian/StringZilla"
+version = "6.0.0-rc.1"
+
+[workspace.target.linux-64.build-variants]
+c_stdlib_version = ["2.39"]
+
+[workspace.target.linux-aarch64.build-variants]
+c_stdlib_version = ["2.39"]
+
+# macOS builds at the Apple floor every Unum project shares.
+[workspace.target.osx-arm64.build-variants]
+c_stdlib_version = ["26.0"]
+
+[dependencies]
+cmake = ">=4.3"
+mojo = ">=1.3.0,<1.4"    # Adopt each minor by hand because it can change the language.
+ninja = "*"
+
+# `mojo build` links against a MAX runtime that needs a newer glibc than conda-forge's default
+# sysroot, which otherwise fails with a wall of GLIBC_2.34 undefined references.
+[target.linux-64.dependencies]
+c-compiler = "*"
+cxx-compiler = "*"
+sysroot_linux-64 = ">=2.34"
+
+[target.linux-aarch64.dependencies]
+c-compiler = "*"
+cxx-compiler = "*"
+sysroot_linux-aarch64 = ">=2.34"
+
+# `cxx-compiler` still brings Clang 21 on macOS, below the floor of our CMake.
+[target.osx-arm64.dependencies]
+clang_osx-arm64 = ">=22"
+clangxx_osx-arm64 = ">=22"
+
+[package]
+name = "stringzilla"
+version = "6.0.0-rc.1"
+
+[package.build]
+backend = { name = "pixi-build-cmake", version = "0.*" }
+
+# The backend defaults to a C++-only toolchain, and the library's own units compile as C.
+[package.build.config]
+compilers = ["c", "cxx"]
+extra-args = ["-DSTRINGZILLA_BUILD_LIBRARIES=ON"]
+
+# Pixi hides the shell's variables from a package build, so the tasks call CMake themselves. An option set once, as in
+# `pixi run configure -D STRINGZILLA_MARCH=native`, stays in the CMake cache for every later `pixi run test`.
+[tasks]
+configure = "cmake --preset release_shared -B build_pixi"
+library = { cmd = "cmake --build build_pixi && cmake --install build_pixi --prefix $CONDA_PREFIX", depends-on = ["configure"] }
+test = { cmd = "mojo run -I mojo mojo/test.mojo", depends-on = ["library"] }

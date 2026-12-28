@@ -48,6 +48,7 @@ python/                        CPython extension, one unit per kernel family, wi
 rust/                          Rust crate, one module per kernel family under rust/stringzilla/, re-exported by rust/stringzilla.rs
 javascript/                    Node.js native addon
 swift/                         Swift package sources and tests
+mojo/                          Mojo package and tests, over the shared library root pixi.toml builds
 golang/                        Go cgo bindings
 java/                          Java bindings
 csharp/                        C# bindings
@@ -1172,6 +1173,17 @@ To format the code on Linux:
 
 ```bash
 sudo docker run --rm -v "$PWD:/workspace" -w /workspace swift:6.4 /bin/bash -c "swift format . -i -r --configuration .swift-format"
+```
+
+## Mojo
+
+The Mojo package opens `libstringzilla_shared` with `dlopen`, which Pixi's `library` task builds with the `release_shared` preset in `build_pixi/`.
+An option passed to `configure` stays in that folder's CMake cache for every later run:
+
+```bash
+pixi run configure -D STRINGZILLA_MARCH=native  # Optional, like any other CMake option
+pixi run test
+pixi run mojo format -l 120 mojo
 ```
 
 ## Rust
