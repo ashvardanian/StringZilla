@@ -21,7 +21,7 @@ void bench_cross_ppc64([[maybe_unused]] environment_t &env) {
         bench_utf8_whitespaces_kernels<sz_utf8_whitespaces_powervsx>(env, "powervsx");
         bench_utf8_delimiters_kernels<sz_utf8_delimiters_powervsx>(env, "powervsx");
         bench_utf8_wordbreaks_kernels<sz_utf8_wordbreaks_powervsx>(env, "powervsx");
-        bench_utf8_norm_kernels<sz_utf8_norm_powervsx>(env, "powervsx");
+        bench_utf8_normalize_kernels<sz_utf8_normalize_powervsx>(env, "powervsx");
         bench_utf8_find_denormalized_kernels<sz_utf8_find_denormalized_powervsx>(env, "powervsx");
         bench_utf8_uncased_fold_kernels<sz_utf8_uncased_fold_powervsx>(env, "powervsx");
         bench_utf8_uncased_search_kernels<sz_utf8_uncased_search_powervsx>(env, "powervsx");

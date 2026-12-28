@@ -9,8 +9,8 @@
 /** Dispatches to the byte-wise or Unicode case-folded argsort backend. */
 sz_status_t Strings_run_argsort_(sz_bool_t uncased, sz_strings_view_t const *strings, sz_size_t *order, sz_size_t top,
                                  sz_bool_t reverse, sz_capability_t capabilities) {
-    return uncased ? sz_sort_uncased_order_best(strings, top, reverse, NULL, order, capabilities, NULL)
-                   : sz_sort_order_best(strings, top, reverse, NULL, order, capabilities, NULL);
+    return uncased ? sz_sort_uncased_order_best(strings, top, reverse, order, NULL, capabilities, NULL)
+                   : sz_sort_order_best(strings, top, reverse, order, NULL, capabilities, NULL);
 }
 
 char const doc_argsort[] =                                                                                //
@@ -96,25 +96,24 @@ PyObject *Strings_argsort(Strings *self, PyObject *const *args, Py_ssize_t posit
     sz_size_t const result_count = (top != 0 && top < count) ? top : count;
 
     // Optionally bind a caller-provided output buffer of `sz_size_t` for a zero-allocation path.
-    Py_buffer out_view;
-    sz_bool_t have_out = sz_false_k;
-    if (out_obj && out_obj != Py_None) {
+    Py_buffer out_view = {0};
+    if (out_obj == Py_None) out_obj = NULL;
+    if (out_obj) {
         if (sz_py_export_contiguous_buffer(out_obj, "out", PyBUF_CONTIG, (Py_ssize_t)sizeof(sz_size_t), result_count,
                                            &out_view) != 0)
             return NULL;
-        have_out = sz_true_k;
     }
 
     // The backend writes a full permutation of `[0, count)` even for top-k, so the `order` buffer must
     // hold `count` indices. For a full sort the result *is* that permutation, so we can sort straight into
     // the caller's buffer; for top-k we sort into a scratch allocation and copy out only the leading `top`,
     // never writing past `result_count` of the caller's buffer.
-    sz_bool_t const sort_into_out = have_out && result_count == count;
+    sz_bool_t const sort_into_out = out_obj && result_count == count;
     sz_size_t *order = sort_into_out ? (sz_size_t *)out_view.buf : (sz_size_t *)malloc(sizeof(sz_size_t) * count);
+    PyObject *result = NULL;
     if (!order && count) {
-        if (have_out) PyBuffer_Release(&out_view);
-        PyErr_Format(PyExc_MemoryError, "Unable to allocate memory for the sorting operation");
-        return NULL;
+        PyErr_NoMemory();
+        goto cleanup;
     }
 
     // Call our sorting algorithm (`reverse` and `uncased` are handled natively).
@@ -123,38 +122,26 @@ PyObject *Strings_argsort(Strings *self, PyObject *const *args, Py_ssize_t posit
     // Skip an empty collection: the kernels report its zero-byte scratch as a failed allocation.
     sz_status_t status = count ? Strings_run_argsort_(uncased, &strings, order, top, reverse, capabilities)
                                : sz_success_k;
-    if (status == sz_success_k && have_out && !sort_into_out)
-        memcpy(out_view.buf, order, result_count * sizeof(sz_size_t));
     if (status != sz_success_k) {
-        if (!sort_into_out) free(order);
-        if (have_out) PyBuffer_Release(&out_view);
         sz_py_raise_status(status, "argsort()");
-        return NULL;
+        goto cleanup;
     }
 
-    // Caller buffer path: indices are already in (or now copied into) `out`; hand the buffer back.
-    if (have_out) {
-        if (!sort_into_out) free(order);
-        PyBuffer_Release(&out_view);
-        Py_INCREF(out_obj);
-        return out_obj;
+    if (out_obj) {
+        if (!sort_into_out) memcpy(out_view.buf, order, result_count * sizeof(sz_size_t));
+        result = Py_NewRef(out_obj);
+        goto cleanup;
     }
 
-    // No caller buffer: materialize a tuple of Python ints.
-    PyObject *tuple = PyTuple_New(result_count);
-    if (!tuple) {
-        free(order);
-        return NULL;
+    result = PyTuple_New(result_count);
+    for (sz_size_t i = 0; result && i < result_count; ++i) {
+        PyObject *const index = PyLong_FromSize_t(order[i]);
+        if (index) PyTuple_SetItem(result, i, index);
+        else Py_CLEAR(result);
     }
-    for (sz_size_t i = 0; i < result_count; ++i) {
-        PyObject *index = PyLong_FromSize_t(order[i]);
-        if (!index) {
-            free(order);
-            Py_DECREF(tuple);
-            return NULL;
-        }
-        PyTuple_SetItem(tuple, i, index);
-    }
-    free(order);
-    return tuple;
+
+cleanup:
+    if (!sort_into_out) free(order);
+    PyBuffer_Release(&out_view);
+    return result;
 }

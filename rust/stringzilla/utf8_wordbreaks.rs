@@ -6,7 +6,7 @@
 
 use super::*;
 
-/// Kernel behind [`Utf8Wordbreaks`] (`sz_utf8_wordbreaks_best`).
+/// Kernel behind [`UTF8Wordbreaks`] (`sz_utf8_wordbreaks_best`).
 pub struct Wordbreaks;
 impl SegmenterKernel for Wordbreaks {
     unsafe fn segment(t: *const c_void, n: usize, l: *mut usize, c: usize) -> usize {
@@ -28,12 +28,12 @@ impl SegmenterKernel for Wordbreaks {
 /// # Examples
 ///
 /// ```
-/// use stringzilla::Utf8Wordbreaks;
+/// use stringzilla::UTF8Wordbreaks;
 ///
-/// let words: Vec<&[u8]> = Utf8Wordbreaks::new(b"Hi, world").collect();
+/// let words: Vec<&[u8]> = UTF8Wordbreaks::new(b"Hi, world").collect();
 /// assert_eq!(words, vec![&b"Hi"[..], &b","[..], &b" "[..], &b"world"[..]]);
 /// ```
-pub type Utf8Wordbreaks<'a, const STEPS: usize = ITERATORS_DEFAULT_STEPS> = Utf8Segments<'a, Wordbreaks, STEPS>;
+pub type UTF8Wordbreaks<'a, const STEPS: usize = ITERATORS_DEFAULT_STEPS> = UTF8Segments<'a, Wordbreaks, STEPS>;
 
 #[cfg(test)]
 mod tests {

@@ -16,8 +16,8 @@ static sz_capability_kernels_t const *sz_ngrams_engine_init_capabilities(void) {
         above_k = (sz_cap_serial_k | sz_cap_neon_k * STRINGZILLA_TARGET_NEON |
                    sz_cap_haswell_k * STRINGZILLA_TARGET_HASWELL | sz_cap_skylake_k * STRINGZILLA_TARGET_SKYLAKE |
                    sz_cap_powervsx_k * STRINGZILLA_TARGET_POWERVSX) *
-                      !STRINGZILLA_MULTIVERSIONED |
-                  sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_NGRAMS
+            !STRINGZILLA_MULTIVERSIONED |
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_NGRAMS
     };
     static sz_kernel_punned_t const cpu[] = {
         STRINGZILLA_NULL,
@@ -39,8 +39,8 @@ static sz_capability_kernels_t const *sz_ngrams_engine_init_capabilities(void) {
         cuda_above_k = ((sz_cap_cuda_k * STRINGZILLA_TARGET_CUDA | sz_cap_ampere_k * STRINGZILLA_TARGET_AMPERE |
                          sz_cap_blackwell_k * STRINGZILLA_TARGET_BLACKWELL) *
                         !STRINGZILLA_MULTIVERSIONED) >>
-                           48 |
-                       sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_NGRAMS
+            48 |
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_NGRAMS
     };
     static sz_kernel_punned_t const cuda[] = {
         STRINGZILLA_NULL,
@@ -61,8 +61,8 @@ static sz_capability_kernels_t const *sz_ngrams_engine_init_capabilities(void) {
         rocm_above_k = ((sz_cap_rocm_k * STRINGZILLA_TARGET_ROCM | sz_cap_cdna3_k * STRINGZILLA_TARGET_CDNA3 |
                          sz_cap_cdna4_k * STRINGZILLA_TARGET_CDNA4 | sz_cap_cdna5_k * STRINGZILLA_TARGET_CDNA5) *
                         !STRINGZILLA_MULTIVERSIONED) >>
-                           48 |
-                       sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_NGRAMS
+            48 |
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_NGRAMS
     };
     static sz_kernel_punned_t const rocm[] = {
         STRINGZILLA_NULL,
@@ -85,7 +85,7 @@ static sz_capability_kernels_t const *sz_ngrams_engine_init_capabilities(void) {
     };
     enum {
         metal_above_k = ((sz_cap_metal_k * STRINGZILLA_TARGET_METAL) * !STRINGZILLA_MULTIVERSIONED) >> 48 |
-                        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_NGRAMS
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_NGRAMS
     };
     static sz_kernel_punned_t const metal[] = {
         STRINGZILLA_NULL,
@@ -114,8 +114,8 @@ static sz_capability_kernels_t const *sz_ngrams_overlaps_capabilities(void) {
         above_k = (sz_cap_serial_k | sz_cap_neon_k * STRINGZILLA_TARGET_NEON |
                    sz_cap_haswell_k * STRINGZILLA_TARGET_HASWELL | sz_cap_skylake_k * STRINGZILLA_TARGET_SKYLAKE |
                    sz_cap_powervsx_k * STRINGZILLA_TARGET_POWERVSX) *
-                      !STRINGZILLA_MULTIVERSIONED |
-                  sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_NGRAMS
+            !STRINGZILLA_MULTIVERSIONED |
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_NGRAMS
     };
     static sz_kernel_punned_t const cpu[] = {
         STRINGZILLA_NULL,
@@ -137,8 +137,8 @@ static sz_capability_kernels_t const *sz_ngrams_overlaps_capabilities(void) {
         cuda_above_k = ((sz_cap_cuda_k * STRINGZILLA_TARGET_CUDA | sz_cap_ampere_k * STRINGZILLA_TARGET_AMPERE |
                          sz_cap_blackwell_k * STRINGZILLA_TARGET_BLACKWELL) *
                         !STRINGZILLA_MULTIVERSIONED) >>
-                           48 |
-                       sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_NGRAMS
+            48 |
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_NGRAMS
     };
     static sz_kernel_punned_t const cuda[] = {
         STRINGZILLA_NULL,
@@ -159,8 +159,8 @@ static sz_capability_kernels_t const *sz_ngrams_overlaps_capabilities(void) {
         rocm_above_k = ((sz_cap_rocm_k * STRINGZILLA_TARGET_ROCM | sz_cap_cdna3_k * STRINGZILLA_TARGET_CDNA3 |
                          sz_cap_cdna4_k * STRINGZILLA_TARGET_CDNA4 | sz_cap_cdna5_k * STRINGZILLA_TARGET_CDNA5) *
                         !STRINGZILLA_MULTIVERSIONED) >>
-                           48 |
-                       sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_NGRAMS
+            48 |
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_NGRAMS
     };
     static sz_kernel_punned_t const rocm[] = {
         STRINGZILLA_NULL,
@@ -183,7 +183,7 @@ static sz_capability_kernels_t const *sz_ngrams_overlaps_capabilities(void) {
     };
     enum {
         metal_above_k = ((sz_cap_metal_k * STRINGZILLA_TARGET_METAL) * !STRINGZILLA_MULTIVERSIONED) >> 48 |
-                        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_NGRAMS
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_NGRAMS
     };
     static sz_kernel_punned_t const metal[] = {
         STRINGZILLA_NULL,
@@ -212,8 +212,8 @@ static sz_capability_kernels_t const *sz_ngrams_sketches_capabilities(void) {
         above_k = (sz_cap_serial_k | sz_cap_neon_k * STRINGZILLA_TARGET_NEON |
                    sz_cap_haswell_k * STRINGZILLA_TARGET_HASWELL | sz_cap_skylake_k * STRINGZILLA_TARGET_SKYLAKE |
                    sz_cap_powervsx_k * STRINGZILLA_TARGET_POWERVSX) *
-                      !STRINGZILLA_MULTIVERSIONED |
-                  sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_NGRAMS
+            !STRINGZILLA_MULTIVERSIONED |
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_NGRAMS
     };
     static sz_kernel_punned_t const cpu[] = {
         STRINGZILLA_NULL,
@@ -235,8 +235,8 @@ static sz_capability_kernels_t const *sz_ngrams_sketches_capabilities(void) {
         cuda_above_k = ((sz_cap_cuda_k * STRINGZILLA_TARGET_CUDA | sz_cap_ampere_k * STRINGZILLA_TARGET_AMPERE |
                          sz_cap_blackwell_k * STRINGZILLA_TARGET_BLACKWELL) *
                         !STRINGZILLA_MULTIVERSIONED) >>
-                           48 |
-                       sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_NGRAMS
+            48 |
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_NGRAMS
     };
     static sz_kernel_punned_t const cuda[] = {
         STRINGZILLA_NULL,
@@ -257,8 +257,8 @@ static sz_capability_kernels_t const *sz_ngrams_sketches_capabilities(void) {
         rocm_above_k = ((sz_cap_rocm_k * STRINGZILLA_TARGET_ROCM | sz_cap_cdna3_k * STRINGZILLA_TARGET_CDNA3 |
                          sz_cap_cdna4_k * STRINGZILLA_TARGET_CDNA4 | sz_cap_cdna5_k * STRINGZILLA_TARGET_CDNA5) *
                         !STRINGZILLA_MULTIVERSIONED) >>
-                           48 |
-                       sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_NGRAMS
+            48 |
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_NGRAMS
     };
     static sz_kernel_punned_t const rocm[] = {
         STRINGZILLA_NULL,
@@ -281,7 +281,7 @@ static sz_capability_kernels_t const *sz_ngrams_sketches_capabilities(void) {
     };
     enum {
         metal_above_k = ((sz_cap_metal_k * STRINGZILLA_TARGET_METAL) * !STRINGZILLA_MULTIVERSIONED) >> 48 |
-                        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_NGRAMS
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_NGRAMS
     };
     static sz_kernel_punned_t const metal[] = {
         STRINGZILLA_NULL,
@@ -513,8 +513,8 @@ static sz_capability_kernels_t const *sz_ngrams_sketches_workspace_capabilities(
 
 STRINGZILLA_API sz_status_t sz_ngrams_engine_init(sz_ngrams_engine_t *engine, sz_strings_view_t const *queries,
                                                   sz_size_t const *window_widths, sz_size_t window_widths_count,
-                                                  sz_size_t candidates_budget, sz_capability_t capabilities,
-                                                  sz_allocator_t *allocator, sz_stream_t stream) {
+                                                  sz_size_t candidates_budget, sz_allocator_t *allocator,
+                                                  sz_capability_t capabilities, sz_stream_t stream) {
     sz_capability_kernels_t const *lists = sz_ngrams_engine_init_capabilities();
     sz_kernel_ngrams_engine_init_t const kernel = (sz_kernel_ngrams_engine_init_t)sz_kernel_pick_(capabilities, lists);
     return kernel ? kernel(engine, queries, window_widths, window_widths_count, candidates_budget, allocator, stream)
@@ -522,7 +522,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init(sz_ngrams_engine_t *engine, sz
 }
 
 STRINGZILLA_API void sz_ngrams_engine_free(sz_ngrams_engine_t *engine, sz_stream_t stream) {
-    sz_engine_release_device_(engine->memory_device, engine->memory_bytes, engine->capability, stream);
+    sz_engine_release_device_(&engine->tables, engine->capability, stream);
     sz_ngrams_engine_close_(engine, stream);
 }
 

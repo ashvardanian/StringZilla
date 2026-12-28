@@ -80,8 +80,9 @@ STRINGZILLA_API sz_status_t sz_find_kernel_punned(sz_kernel_kind_t kind, sz_capa
     case sz_kernel_utf8_graphemes_k: return sz_utf8_graphemes_find_kernel(kind, capabilities, kernel, capability);
     case sz_kernel_utf8_sentences_k: return sz_utf8_sentences_find_kernel(kind, capabilities, kernel, capability);
     case sz_kernel_utf8_linebreaks_k: return sz_utf8_linebreaks_find_kernel(kind, capabilities, kernel, capability);
-    case sz_kernel_utf8_norm_k:
-    case sz_kernel_utf8_find_denormalized_k: return sz_utf8_norm_find_kernel(kind, capabilities, kernel, capability);
+    case sz_kernel_utf8_normalize_k:
+    case sz_kernel_utf8_find_denormalized_k:
+        return sz_utf8_normalize_find_kernel(kind, capabilities, kernel, capability);
     case sz_kernel_utf8_uncased_fold_k: return sz_utf8_uncased_fold_find_kernel(kind, capabilities, kernel, capability);
     case sz_kernel_utf8_uncased_needle_init_k:
     case sz_kernel_utf8_uncased_search_k:
@@ -152,9 +153,7 @@ sz_capability_t sz_capabilities_enabled_cpu_ = sz_cap_serial_k;
 __attribute__((constructor(101)))
 #endif
 static void sz_capabilities_enable_cpu_(void) {
-    sz_capability_t detected = 0;
-    sz_unused_(sz_capabilities_detected_cpu(&detected));
-    sz_capabilities_enabled_cpu_ = detected & sz_capabilities_compiled_cpu_mask();
+    sz_capabilities_enabled_cpu_ = sz_capabilities_detected_cpu_() & sz_capabilities_compiled_cpu_mask();
 }
 
 /*  MSVC has no constructor attribute, but runs every pointer in this section as the library loads,

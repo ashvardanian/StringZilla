@@ -1,17 +1,17 @@
 /**
- *  @file cpp/stringzilla/utf8_norm.hpp
+ *  @file cpp/stringzilla/utf8_normalize.hpp
  *  @author Ash Vardanian
  *  @date December 19, 2023
- *  @brief Unicode normalization checks and in-place normalization, through @c utf8_norm.h.
+ *  @brief Unicode normalization checks and in-place normalization, through @c utf8_normalize.h.
  */
-#ifndef STRINGZILLA_UTF8_NORM_HPP_
-#define STRINGZILLA_UTF8_NORM_HPP_
+#ifndef STRINGZILLA_UTF8_NORMALIZE_HPP_
+#define STRINGZILLA_UTF8_NORMALIZE_HPP_
 
 #if defined(STRINGZILLA_HEADER_ONLY) && STRINGZILLA_HEADER_ONLY
 #error "The StringZilla C++ SDK links the library; link stringzilla::cpp, not stringzilla::header"
 #endif
 
-#include "stringzilla/utf8_norm.h" // `sz_utf8_norm_best`, `sz_utf8_find_denormalized_best`
+#include "stringzilla/utf8_normalize.h" // `sz_utf8_normalize_best`, `sz_utf8_find_denormalized_best`
 
 #include "stringzilla/string.hpp" // `string_view_t`
 
@@ -54,8 +54,8 @@ bool is_normalized(text_type_ const &text, sz_normal_form_t form) noexcept {
 
 /**
  *  @brief Brings @p text @b in-place into the normalization @p form, which may grow it up to
- *      @c sz_utf8_norm_target_capacity bytes.
- *  @sa sz_utf8_norm_best
+ *      @c sz_utf8_normalize_target_capacity bytes.
+ *  @sa sz_utf8_normalize_best
  */
 template <typename allocator_type_, sz_capability_t vendor_ = sz_cap_cpus_k>
 status_t utf8_normalize(string<allocator_type_> &text, sz_normal_form_t form,
@@ -63,11 +63,11 @@ status_t utf8_normalize(string<allocator_type_> &text, sz_normal_form_t form,
     string_view_t const source = text.view();
     string<allocator_type_> result(text.get_allocator());
     status_t status = status_t::success_k;
-    std::size_t const capacity = sz_utf8_norm_target_capacity(source.size(), form);
+    std::size_t const capacity = sz_utf8_normalize_target_capacity(source.size(), form);
     status_t const resized = result.resize_and_overwrite(capacity, [&](char *output, std::size_t) -> std::size_t {
         sz_size_t length = 0;
-        status = static_cast<status_t>(sz_utf8_norm_best(source.data(), source.size(), form, output, &length,
-                                                         stream.capabilities(), stream.get()));
+        status = static_cast<status_t>(sz_utf8_normalize_best(source.data(), source.size(), form, output, &length,
+                                                              stream.capabilities(), stream.get()));
         return length;
     });
     if (failed(resized)) return resized;
@@ -79,4 +79,4 @@ status_t utf8_normalize(string<allocator_type_> &text, sz_normal_form_t form,
 } // namespace stringzilla
 } // namespace ashvardanian
 
-#endif // STRINGZILLA_UTF8_NORM_HPP_
+#endif // STRINGZILLA_UTF8_NORMALIZE_HPP_

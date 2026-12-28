@@ -220,7 +220,7 @@ Python
   Sort strings             sorted(items)             sz.Strings(items).sorted()
   Split on a separator     "...".split(sep)          sz.String("...").split(sep)
   Case-fold for matching   "...".casefold()          sz.utf8_uncased_fold("...")
-  Streaming SHA-256        hashlib.sha256()          sz.Sha256()
+  Streaming SHA-256        hashlib.sha256()          sz.SHA256()
 
 C++
   Find a substring         std::string::find         sz::string_t::find
@@ -646,7 +646,7 @@ The segmenters live in the `utf8_wordbreaks*`, `utf8_graphemes*`, `utf8_sentence
 
 Normalization implements the UAX-15 NFC, NFD, NFKC, and NFKD forms through canonical and compatibility decomposition, canonical-combining-class reordering, and recomposition.
 Quick-check flags short-circuit the work, so text that is already in the requested form is passed through without the expensive decomposition and reordering passes.
-The normalizers live in the `utf8_norm*` files.
+The normalizers live in the `utf8_normalize*` files.
 
 ### Set Intersection
 

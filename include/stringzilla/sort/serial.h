@@ -840,7 +840,7 @@ STRINGZILLA_CONSTEXPR void sz_sort_pgrams_union_serial_(                        
 #if STRINGZILLA_FAMILY_SORT
 
 STRINGZILLA_API sz_status_t sz_sort_order_serial(sz_strings_view_t const *strings, sz_size_t top_count,
-                                                 sz_bool_t reverse, sz_allocator_t *allocator, sz_size_t *order,
+                                                 sz_bool_t reverse, sz_size_t *order, sz_allocator_t *allocator,
                                                  sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
 
@@ -891,7 +891,7 @@ STRINGZILLA_API sz_status_t sz_sort_order_serial(sz_strings_view_t const *string
 }
 
 STRINGZILLA_API sz_status_t sz_sort_uncased_order_serial(sz_strings_view_t const *strings, sz_size_t top_count,
-                                                         sz_bool_t reverse, sz_allocator_t *allocator, sz_size_t *order,
+                                                         sz_bool_t reverse, sz_size_t *order, sz_allocator_t *allocator,
                                                          sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
 

@@ -77,7 +77,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_regex_find_prefixes_haswell_(sz_cptr_t text, sz_
 
 STRINGZILLA_API sz_status_t sz_regex_engine_init_haswell(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
                                                          sz_case_sensitivity_t case_sensitivity,
-                                                         sz_size_t *malformed_index, sz_size_t matches_budget,
+                                                         sz_size_t matches_budget, sz_size_t *malformed_index,
                                                          sz_allocator_t *allocator, sz_stream_t stream) {
     sz_unused_(matches_budget);
     if (stream) return sz_device_memory_mismatch_k;
@@ -91,7 +91,7 @@ STRINGZILLA_API sz_status_t sz_regex_workspace_haswell(sz_regex_engine_t const *
     sz_unused_(haystacks_count);
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_haswell_k) return sz_device_code_mismatch_k;
-    if (!engine->memory) return sz_missing_kernel_k;
+    if (!engine->tables.host) return sz_missing_kernel_k;
     sz_size_t const bytes = sz_regex_workspace_bytes_(engine, haystacks_bytes);
     if (bytes == STRINGZILLA_SIZE_MAX) return sz_unexpected_dimensions_k;
     sz_workspace_fill_device_(workspace, bytes, bytes, 0);

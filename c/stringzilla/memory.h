@@ -227,23 +227,23 @@ extern "C" {
 /*  An engine's device copy is the one block a header-only build frees through no allocator, so the
  *  one vendor it compiles for releases it, on the device that owns it. */
 #if STRINGZILLA_ARCH_CUDA_
-STRINGZILLA_INLINE void sz_engine_release_device_(void *memory_device, sz_size_t memory_bytes,
-                                                  sz_capability_t capability, sz_stream_t stream) {
-    if (!memory_device || sz_capability_group_of_(capability) != sz_capability_group_cuda_k) return;
-    sz_free_device_cuda_(memory_device, memory_bytes, STRINGZILLA_NULL, stream);
+STRINGZILLA_INLINE void sz_engine_release_device_(sz_engine_tables_t const *tables, sz_capability_t capability,
+                                                  sz_stream_t stream) {
+    if (!tables->device || sz_capability_group_of_(capability) != sz_capability_group_cuda_k) return;
+    sz_free_device_cuda_(tables->device, tables->bytes, STRINGZILLA_NULL, stream);
 }
 #endif
 #if STRINGZILLA_ARCH_ROCM_
-STRINGZILLA_INLINE void sz_engine_release_device_(void *memory_device, sz_size_t memory_bytes,
-                                                  sz_capability_t capability, sz_stream_t stream) {
-    if (!memory_device || sz_capability_group_of_(capability) != sz_capability_group_rocm_k) return;
-    sz_free_device_rocm_(memory_device, memory_bytes, STRINGZILLA_NULL, stream);
+STRINGZILLA_INLINE void sz_engine_release_device_(sz_engine_tables_t const *tables, sz_capability_t capability,
+                                                  sz_stream_t stream) {
+    if (!tables->device || sz_capability_group_of_(capability) != sz_capability_group_rocm_k) return;
+    sz_free_device_rocm_(tables->device, tables->bytes, STRINGZILLA_NULL, stream);
 }
 #endif
 #if !STRINGZILLA_ARCH_CUDA_ && !STRINGZILLA_ARCH_ROCM_
-STRINGZILLA_INLINE void sz_engine_release_device_(void *memory_device, sz_size_t memory_bytes,
-                                                  sz_capability_t capability, sz_stream_t stream) {
-    sz_unused_(memory_device), sz_unused_(memory_bytes), sz_unused_(capability), sz_unused_(stream);
+STRINGZILLA_INLINE void sz_engine_release_device_(sz_engine_tables_t const *tables, sz_capability_t capability,
+                                                  sz_stream_t stream) {
+    sz_unused_(tables), sz_unused_(capability), sz_unused_(stream);
 }
 #endif
 

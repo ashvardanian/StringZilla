@@ -452,7 +452,6 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_engine_init_scoped_rocm_(
     sz_allocator_t host;
     sz_status_t status;
     memset(&built, 0, sizeof(built));
-    if (!sz_device_multiprocessors_rocm_()) return sz_missing_gpu_k;
     if (allocator) host = *allocator;
     else if ((status = sz_allocator_init_heap(&host)) != sz_success_k) return status;
     status = sz_subdocuments_engine_compile_(&built, paths, format, options, malformed_index, entry_points->capability,
@@ -460,14 +459,14 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_engine_init_scoped_rocm_(
     if (status != sz_success_k) return status;
     // `match()` and `search()` walk the forward DFA, which a pattern set past
     // its state budget lacks.
-    if (built.patterns_count && !built.regex.forward_rows) {
+    if (built.regex.patterns_count && !built.regex.forward_rows) {
         sz_subdocuments_engine_free_(&built, stream);
         return sz_device_code_mismatch_k;
     }
-    if (built.patterns_count) {
+    if (built.regex.patterns_count) {
         sz_regex_engine_t *const regex = &built.regex;
         sz_regex_body_t bodies[sz_regex_lookarounds_limit_k];
-        status = sz_engine_mirror_rocm_(regex->memory, regex->memory_bytes, &regex->memory_device, stream);
+        status = sz_engine_mirror_rocm_(&regex->tables, stream);
         // The patterns compile on the host alone, so their device copy is released as this tier's.
         if (status == sz_success_k) regex->capability = built.capability;
         // The bodies hold pointers to their rows, so the device copy gets its own moved ones.
@@ -479,8 +478,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_engine_init_scoped_rocm_(
             if (status == sz_success_k) status = joined;
         }
     }
-    if (status == sz_success_k)
-        status = sz_engine_mirror_rocm_(built.memory, built.memory_bytes, &built.memory_device, stream);
+    if (status == sz_success_k) status = sz_engine_mirror_rocm_(&built.tables, stream);
     if (status != sz_success_k) sz_subdocuments_engine_free_(&built, stream);
     else *engine = built;
     return status;
@@ -497,7 +495,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_workspace_scoped_rocm_(sz_subdocu
                                                                       sz_size_t documents_bytes,
                                                                       sz_workspace_t *workspace) {
     if (!engine->steps_count) return sz_missing_kernel_k;
-    if (!sz_memory_accessible_rocm_(engine->memory_device, engine->memory_bytes)) return sz_device_memory_mismatch_k;
+    if (!sz_memory_accessible_rocm_(engine->tables.device, engine->tables.bytes)) return sz_device_memory_mismatch_k;
     sz_size_t const walkers = sz_subdocuments_walkers_rocm_(engine);
     sz_size_t const resident_threads = sz_subdocuments_resident_threads_rocm_();
     sz_size_t const fastest_bytes =
@@ -522,7 +520,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_open_rocm_(sz_subdocuments_engine
                                    sz_subdocuments_resident_threads_rocm_())
                 .bytes > workspace_bytes)
         return sz_unexpected_dimensions_k;
-    if (!sz_memory_accessible_rocm_(engine->memory_device, engine->memory_bytes) ||
+    if (!sz_memory_accessible_rocm_(engine->tables.device, engine->tables.bytes) ||
         (documents->count && !sz_strings_accessible_rocm_(documents)) ||
         !sz_memory_accessible_rocm_(malformed_index, sizeof(sz_size_t)) ||
         !sz_memory_accessible_rocm_(overflow, sizeof(sz_size_t)) ||

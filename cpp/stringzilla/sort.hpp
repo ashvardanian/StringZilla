@@ -12,7 +12,6 @@
 #endif
 
 #include <concepts> // `std::convertible_to`
-#include <vector>   // `std::vector`, vendor-boundary
 
 #include "stringzilla/sort.h" // `sz_sort_order_best`, `sz_sort_uncased_order_best`
 
@@ -107,7 +106,7 @@ status_t argsort(container_type_ const &container, string_extractor_ const &extr
     typename std::allocator_traits<allocator_type_>::template rebind_alloc<char> bytes_allocator(allocator);
     return with_allocator_(bytes_allocator, [&](sz_alloc_type &c_allocator) {
         return sz_sort_order_best(&strings, static_cast<sz_size_t>(top_count), static_cast<sz_bool_t>(direction),
-                                  &c_allocator, order.data(), stream.capabilities(), stream.get());
+                                  order.data(), &c_allocator, stream.capabilities(), stream.get());
     });
 }
 
@@ -131,32 +130,15 @@ status_t argsort_utf8_uncased(container_type_ const &container, string_extractor
     typename std::allocator_traits<allocator_type_>::template rebind_alloc<char> bytes_allocator(allocator);
     return with_allocator_(bytes_allocator, [&](sz_alloc_type &c_allocator) {
         return sz_sort_uncased_order_best(&strings, static_cast<sz_size_t>(top_count),
-                                          static_cast<sz_bool_t>(direction), &c_allocator, order.data(),
+                                          static_cast<sz_bool_t>(direction), order.data(), &c_allocator,
                                           stream.capabilities(), stream.get());
     });
 }
 
 /** Indices into a sorted or intersected array, in memory from the caller's allocator. */
 template <a_host_accessible_allocator allocator_type_>
-using sorted_indices = std::vector<sz_size_t, // vendor-boundary
-                                   typename std::allocator_traits<allocator_type_>::template rebind_alloc<sz_size_t>>;
-
-/** Resizes @p container, reading its throw as @c bad_alloc_k, for the @c noexcept functions that
- *  return STL containers. */
-template <typename container_type_>
-status_t resize_or_bad_alloc_(container_type_ &container, std::size_t count) noexcept {
-#if defined(__cpp_exceptions) || defined(__EXCEPTIONS) || defined(_CPPUNWIND)
-    try {
-        container.resize(count);
-    }
-    catch (...) {
-        return status_t::bad_alloc_k;
-    }
-#else
-    container.resize(count);
-#endif
-    return status_t::success_k;
-}
+using sorted_indices =
+    vector<sz_size_t, typename std::allocator_traits<allocator_type_>::template rebind_alloc<sz_size_t>>;
 
 /**
  *  @brief Computes the permutation of an array, that would lead to sorted order.
@@ -166,7 +148,7 @@ status_t resize_or_bad_alloc_(container_type_ &container, std::size_t count) noe
  *  @param[in] direction Whether the smallest or the largest strings come first.
  *  @param[in] allocator Serves the returned indices and the scratch memory of the sort.
  *  @param[in] stream The calling CPU thread by default, or a device to run on.
- *  @return The permutation.
+ *  @return The permutation, or an empty one beside the status of a failure.
  */
 template <typename container_type_, a_string_extractor<container_type_> string_extractor_,
           a_host_accessible_allocator allocator_type_ = std::allocator<char>, sz_capability_t vendor_ = sz_cap_cpus_k>
@@ -175,9 +157,10 @@ expected<sorted_indices<allocator_type_>> argsort( //
     sort_direction_t direction = sort_direction_t::ascending_k, allocator_type_ allocator = {},
     stream<vendor_> const &stream = {}) noexcept {
     sorted_indices<allocator_type_> order(allocator);
-    status_t status = resize_or_bad_alloc_(order, container.size());
+    status_t status = order.resize_uninitialized(container.size());
     if (succeeded(status))
         status = argsort(container, extractor, {order.data(), order.size()}, top_count, direction, allocator, stream);
+    if (failed(status)) order.clear();
     return {std::move(order), status};
 }
 
@@ -203,7 +186,7 @@ expected<sorted_indices<allocator_type_>> argsort(container_type_ const &contain
  *  @param[in] direction Whether the smallest or the largest strings come first.
  *  @param[in] allocator Serves the returned indices and the scratch memory of the sort.
  *  @param[in] stream The calling CPU thread by default, or a device to run on.
- *  @return The permutation.
+ *  @return The permutation, or an empty one beside the status of a failure.
  */
 template <typename container_type_, a_string_extractor<container_type_> string_extractor_,
           a_host_accessible_allocator allocator_type_ = std::allocator<char>, sz_capability_t vendor_ = sz_cap_cpus_k>
@@ -212,10 +195,11 @@ expected<sorted_indices<allocator_type_>> argsort_utf8_uncased( //
     sort_direction_t direction = sort_direction_t::ascending_k, allocator_type_ allocator = {},
     stream<vendor_> const &stream = {}) noexcept {
     sorted_indices<allocator_type_> order(allocator);
-    status_t status = resize_or_bad_alloc_(order, container.size());
+    status_t status = order.resize_uninitialized(container.size());
     if (succeeded(status))
         status = argsort_utf8_uncased(container, extractor, {order.data(), order.size()}, top_count, direction,
                                       allocator, stream);
+    if (failed(status)) order.clear();
     return {std::move(order), status};
 }
 

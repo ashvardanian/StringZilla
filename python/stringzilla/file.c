@@ -7,8 +7,7 @@
 #include "stringzilla.h" // `File`
 
 /** Releases the memory mapping and OS handles held by a @c File, leaving it in the blank state
- *  produced by @c File_new. Shared by @c File_dealloc and the re-initialization guard of
- *  @c File_init. */
+ *  produced by @c File_new, for @c File_dealloc and a @c File_init that fails. */
 static void File_release_(File *self) {
 #if STRINGZILLA_OS_WINDOWS_
     if (self->memory.start) {
@@ -45,10 +44,7 @@ static void File_dealloc(File *self) {
 static PyObject *File_new(PyTypeObject *type, PyObject *positional_args, PyObject *named_args) {
     File *self;
     self = (File *)PyType_GenericAlloc(type, 0);
-    if (self == NULL) {
-        PyErr_SetString(PyExc_RuntimeError, "Couldn't allocate the file handle!");
-        return NULL;
-    }
+    if (self == NULL) return PyErr_NoMemory();
 
 #if STRINGZILLA_OS_WINDOWS_
     self->file_handle = NULL;
@@ -62,6 +58,16 @@ static PyObject *File_new(PyTypeObject *type, PyObject *positional_args, PyObjec
 }
 
 static int File_init(File *self, PyObject *positional_args, PyObject *named_args) {
+    // A `String` over this file reads the mapping, and an empty file maps none, so the handle tells
+#if STRINGZILLA_OS_WINDOWS_
+    int const is_open = self->file_handle != NULL;
+#else
+    int const is_open = self->file_descriptor != -1;
+#endif
+    if (is_open) {
+        PyErr_SetString(PyExc_RuntimeError, "File() is already initialized");
+        return -1;
+    }
     if (PyTuple_Size(positional_args) != 1 || (named_args && PyDict_Size(named_args))) {
         PyErr_SetString(PyExc_TypeError, "File() takes exactly one positional argument: the path");
         return -1;
@@ -80,9 +86,6 @@ static int File_init(File *self, PyObject *positional_args, PyObject *named_args
         PyErr_SetString(PyExc_ValueError, "File() path contains an embedded null character");
         return -1;
     }
-
-    // Re-initialization: release any mapping/handles from a prior __init__ before opening a new file
-    File_release_(self);
 
 #if STRINGZILLA_OS_WINDOWS_
     DWORD path_attributes = GetFileAttributes(path);

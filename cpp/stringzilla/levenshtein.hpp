@@ -34,7 +34,9 @@ class levenshtein_engine {
     levenshtein_engine() noexcept = default;
     levenshtein_engine(levenshtein_engine &&other) noexcept : raw_(std::exchange(other.raw_, {})) {}
     levenshtein_engine &operator=(levenshtein_engine &&other) noexcept {
-        std::swap(raw_, other.raw_);
+        if (this == &other) return *this;
+        sz_levenshtein_engine_free(&raw_, nullptr);
+        raw_ = std::exchange(other.raw_, {});
         return *this;
     }
     ~levenshtein_engine() noexcept { sz_levenshtein_engine_free(&raw_, nullptr); }
@@ -53,7 +55,7 @@ class levenshtein_engine {
                                              stream<vendor_> const &stream = {}) noexcept {
         expected<levenshtein_engine> made {{}, status_t::success_k};
         made.status = static_cast<status_t>(sz_levenshtein_engine_init(&made.value.raw_, &queries.raw, symbol,
-                                                                       stream.capabilities(), allocator, stream.get()));
+                                                                       allocator, stream.capabilities(), stream.get()));
         return made;
     }
 
@@ -64,7 +66,7 @@ class levenshtein_engine {
     sz_levenshtein_symbol_t symbol() const noexcept { return raw_.symbol; }
 
     /** The C engine, for a caller that runs one kernel of its own choice over it. */
-    sz_levenshtein_engine_t const &raw() const noexcept { return raw_; }
+    sz_levenshtein_engine_t const &raw() const noexcept sz_lifetime_bound_ { return raw_; }
 
     /** The workspace @ref distances takes for up to @p candidates_count candidates of
      *  @p candidates_bytes bytes together, from those sizes alone, never joining @p stream. */

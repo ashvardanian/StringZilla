@@ -19,9 +19,9 @@
 
 #if STRINGZILLA_ARCH_ROCM_
 
-#include "stringzilla/rocm.cuh"           // `sz_device_leave_rocm_`
-#include "stringzilla/strings/simt.cuh"   // `sz_strings_threads_simt_k`, `sz_strings_lut_simt_t`
-#include "stringzilla/utf8_norm/rocm.cuh" // `sz_utf8_norm_tables_rocm_`
+#include "stringzilla/rocm.cuh"                // `sz_device_leave_rocm_`
+#include "stringzilla/strings/simt.cuh"        // `sz_strings_threads_simt_k`, `sz_strings_lut_simt_t`
+#include "stringzilla/utf8_normalize/rocm.cuh" // `sz_utf8_normalize_tables_rocm_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -102,14 +102,14 @@ static __global__ void __launch_bounds__(sz_strings_threads_simt_k)
 /** @ref sz_strings_normalize_lengths_simt_ as a ROCM kernel. */
 static __global__ void __launch_bounds__(sz_strings_threads_simt_k)
     sz_strings_normalize_lengths_rocm_kernel_(sz_strings_view_t strings, sz_size_t const *order, sz_size_t count,
-                                              sz_utf8_norm_launch_simt_t launch, sz_u64_t *lengths) {
+                                              sz_utf8_normalize_launch_simt_t launch, sz_u64_t *lengths) {
     sz_strings_normalize_lengths_simt_(strings, order, count, launch.form, lengths, &launch.tables);
 }
 
 /** @ref sz_strings_normalize_simt_ as a ROCM kernel. */
 static __global__ void __launch_bounds__(sz_strings_threads_simt_k)
     sz_strings_normalize_rocm_kernel_(sz_strings_view_t strings, sz_size_t const *order, sz_size_t count,
-                                      sz_utf8_norm_launch_simt_t launch, sz_u64_t const *offsets,
+                                      sz_utf8_normalize_launch_simt_t launch, sz_u64_t const *offsets,
                                       sz_strings_span_t tape) {
     sz_strings_normalize_simt_(strings, order, count, launch.form, offsets, tape, &launch.tables);
 }
@@ -360,11 +360,11 @@ STRINGZILLA_API sz_status_t sz_strings_normalize_rocm(sz_strings_view_t const *s
                                                       sz_strings_span_t const *tape, void *workspace,
                                                       sz_size_t workspace_bytes, sz_stream_t stream) {
     int caller = 0;
-    sz_utf8_norm_launch_simt_t launch;
+    sz_utf8_normalize_launch_simt_t launch;
     sz_status_t status = sz_device_enter_rocm_(stream, &caller);
     if (status != sz_success_k) return status;
     launch.form = form;
-    sz_utf8_norm_tables_rocm_(stream, &launch.tables);
+    sz_utf8_normalize_tables_rocm_(stream, &launch.tables);
     status = sz_strings_rewrite_rocm_((void const *)&sz_strings_normalize_lengths_rocm_kernel_,
                                       (void const *)&sz_strings_normalize_rocm_kernel_, count, strings, order, count,
                                       &launch, tape, STRINGZILLA_NULL, workspace, workspace_bytes, stream);
@@ -400,8 +400,8 @@ STRINGZILLA_API sz_status_t sz_strings_unescape_workspace_rocm(sz_size_t count, 
 STRINGZILLA_API sz_status_t sz_strings_normalize_workspace_rocm(sz_size_t count, sz_size_t bytes, sz_normal_form_t form,
                                                                 sz_size_t *payload_capacity, sz_workspace_t *workspace,
                                                                 sz_stream_t stream) {
-    return sz_strings_workspace_rocm_(count, sz_utf8_norm_target_capacity(bytes, form), payload_capacity, workspace,
-                                      stream);
+    return sz_strings_workspace_rocm_(count, sz_utf8_normalize_target_capacity(bytes, form), payload_capacity,
+                                      workspace, stream);
 }
 #endif // STRINGZILLA_FAMILY_STRINGS
 

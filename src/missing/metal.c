@@ -34,8 +34,8 @@ STRINGZILLA_API sz_status_t sz_stream_init_metal(sz_size_t ordinal, sz_stream_t 
     return sz_missing_gpu_k;
 }
 
-STRINGZILLA_API sz_status_t sz_stream_adopt_metal(void *vendor_stream, sz_stream_t *stream) {
-    sz_unused_(vendor_stream);
+STRINGZILLA_API sz_status_t sz_stream_adopt_metal(sz_size_t ordinal, void *vendor_stream, sz_stream_t *stream) {
+    sz_unused_(ordinal), sz_unused_(vendor_stream);
     *stream = STRINGZILLA_NULL;
     return sz_missing_gpu_k;
 }

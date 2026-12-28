@@ -112,6 +112,42 @@ int sz_py_export_optional_size(PyObject *size_object, char const *name, sz_size_
     return !(*result_out == (sz_size_t)-1 && PyErr_Occurred());
 }
 
+int sz_py_export_case_sensitivity(PyObject *sensitivity, sz_case_sensitivity_t *result) {
+    if (!sensitivity || sensitivity == Py_None) {
+        *result = sz_cased_k;
+        return 0;
+    }
+    if (!PyUnicode_Check(sensitivity)) {
+        PyErr_SetString(PyExc_TypeError, "case_sensitivity must be a string");
+        return -1;
+    }
+    if (PyUnicode_CompareWithASCIIString(sensitivity, "cased") == 0) {
+        *result = sz_cased_k;
+        return 0;
+    }
+    if (PyUnicode_CompareWithASCIIString(sensitivity, "uncased") == 0) {
+        *result = sz_uncased_k;
+        return 0;
+    }
+    PyErr_SetString(PyExc_ValueError, "Unknown case sensitivity, expected 'cased' or 'uncased'");
+    return -1;
+}
+
+sz_size_t sz_py_strings_bytes(sz_strings_view_t const *strings) {
+    sz_string_view_t views[sz_strings_block_views_k];
+    sz_size_t bytes = 0;
+    if (!strings->count) return 0;
+    if (strings->layout == sz_strings_u64_tape_k)
+        return (sz_size_t)(strings->data.u64_tape.offsets[strings->count] - strings->data.u64_tape.offsets[0]);
+    if (strings->layout == sz_strings_u32_tape_k)
+        return (sz_size_t)(strings->data.u32_tape.offsets[strings->count] - strings->data.u32_tape.offsets[0]);
+    for (sz_size_t index = 0; index != strings->count; ++index) {
+        if (index % sz_strings_block_views_k == 0) sz_strings_get_block_(strings, index, views);
+        bytes = sz_size_saturating_add(bytes, views[index % sz_strings_block_views_k].length);
+    }
+    return bytes;
+}
+
 /** Helper function to export a Python string-like object into a @c sz_string_view_t. On failure,
  *  sets a Python exception and returns 0. */
 sz_bool_t sz_py_export_string_like(PyObject *object, sz_cptr_t *start, sz_size_t *length) {

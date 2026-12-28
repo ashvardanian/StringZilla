@@ -26,4 +26,4 @@
 #include "stringzilla/utf8_linebreaks/haswell.h"   // `sz_utf8_linebreaks_haswell`
 #include "stringzilla/utf8_uncased_fold/haswell.h" // `sz_utf8_uncased_fold_haswell`
 #include "stringzilla/utf8_uncased/haswell.h"      // `sz_utf8_uncased_search_haswell`
-#include "stringzilla/utf8_norm/haswell.h"         // `sz_utf8_norm_haswell`
+#include "stringzilla/utf8_normalize/haswell.h"    // `sz_utf8_normalize_haswell`

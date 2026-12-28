@@ -7,6 +7,11 @@
 #include "stringzilla.h" // `STRINGZILLA_METHOD_FLAGS`, `String`
 
 static int String_init(String *self, PyObject *args, PyObject *kwargs) {
+    // Views of this string read its bytes, so binding others under them is refused.
+    if (self->parent || self->memory.start) {
+        PyErr_SetString(PyExc_RuntimeError, "String() is already initialized");
+        return -1;
+    }
 
     // Parse all arguments into PyObjects first
     Py_ssize_t nargs = PyTuple_Size(args);
@@ -49,12 +54,6 @@ static int String_init(String *self, PyObject *args, PyObject *kwargs) {
         }
     }
 
-    // A second __init__ releases what the prior one bound before rebinding, as String_dealloc does.
-    if (self->parent) { Py_CLEAR(self->parent); }
-    else if (self->memory.start) { free((void *)self->memory.start); }
-    self->memory.start = NULL;
-    self->memory.length = 0;
-
     // Handle empty string
     if (parent_obj == NULL) {
         self->memory.start = NULL;
@@ -80,10 +79,7 @@ static int String_init(String *self, PyObject *args, PyObject *kwargs) {
 
 PyObject *String_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
     String *self = String_alloc_(); // `String` is not a base type, so `type` is always `StringType`.
-    if (!self) {
-        PyErr_SetString(PyExc_RuntimeError, "Couldn't allocate a String handle!");
-        return NULL;
-    }
+    if (!self) return PyErr_NoMemory();
     return (PyObject *)self;
 }
 
@@ -430,7 +426,7 @@ static PyObject *String_concat(PyObject *self, PyObject *other) {
 
     // Allocate a new String instance
     String *result_str = String_alloc_();
-    if (result_str == NULL) { return NULL; }
+    if (result_str == NULL) return PyErr_NoMemory();
 
     // Calculate the total length of the new string
     result_str->parent = NULL;
@@ -533,7 +529,7 @@ static PyMethodDef String_methods[] = {
     {"utf8_sentences", (PyCFunction)String_like_utf8_sentences, STRINGZILLA_METHOD_FLAGS, doc_utf8_sentences},
     {"utf8_linebreaks", (PyCFunction)String_like_utf8_linebreaks, STRINGZILLA_METHOD_FLAGS, doc_utf8_linebreaks},
     {"utf8_uncased_fold", (PyCFunction)String_like_utf8_uncased_fold, STRINGZILLA_METHOD_FLAGS, doc_utf8_uncased_fold},
-    {"utf8_norm", (PyCFunction)String_like_utf8_norm, STRINGZILLA_METHOD_FLAGS, doc_utf8_norm},
+    {"utf8_normalize", (PyCFunction)String_like_utf8_normalize, STRINGZILLA_METHOD_FLAGS, doc_utf8_normalize},
     {"utf8_find_denormalized", (PyCFunction)String_like_utf8_find_denormalized, STRINGZILLA_METHOD_FLAGS,
      doc_utf8_find_denormalized},
     {"utf8_uncased_search", (PyCFunction)String_like_utf8_uncased_search, STRINGZILLA_METHOD_FLAGS,

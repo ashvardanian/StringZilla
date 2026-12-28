@@ -24,6 +24,9 @@
 /** Threads every threadgroup here runs, as the CUDA tier's blocks. */
 constant uint sz_substrings_threads_metal_k = 256;
 
+/** The root's published id, as @c sz_substrings_root_k. */
+constant uint sz_substrings_root_metal_k = 0;
+
 /** Output bytes one threadgroup of a rewrite's copy owns, as
  *  @c sz_substrings_gpu_rewrite_tile_bytes_k. */
 constant ulong sz_substrings_gpu_rewrite_tile_bytes_metal_k = 4096;
@@ -75,7 +78,7 @@ struct sz_substrings_spill_metal_t {
 struct sz_substrings_arguments_metal_t {
     ulong engine_host, scratch_host;
     ulong hot_rows, byte_to_class, base, check, fail, accepts_words, outputs, outputs_counts, outputs_offsets;
-    ulong hot_count, classes_count, root, needles_count, max_source_match_bytes, overlap_policy, case_sensitivity;
+    ulong hot_count, classes_count, needles_count, max_source_match_bytes, overlap_policy, case_sensitivity;
     ulong found, exhausted, chunk_bytes, spilled, chunk_offsets, chunk_slots, tile_sums, kept, spills;
     ulong emitted, reported, keep_offsets, gap_offsets, jumps, doubled, overflow_rows;
     ulong slots_count, chunk_budget, chunk_floor, matches_budget, emitting;
@@ -92,7 +95,7 @@ struct sz_substrings_automaton_metal_t {
     device uint const *base, *check, *fail, *accepts_words, *outputs_counts;
     device sz_substrings_output_metal_t const *outputs;
     device ulong const *outputs_offsets;
-    uint hot_count, classes_count, root, max_source_match_bytes;
+    uint hot_count, classes_count, max_source_match_bytes;
     sz_substrings_overlap_policy_metal_t overlap_policy;
     bool uncased;
 };
@@ -111,7 +114,7 @@ inline sz_substrings_automaton_metal_t sz_substrings_automaton_metal_(
     automaton.outputs = sz_reach_metal_<sz_substrings_output_metal_t>(engine, engine_host, arguments.outputs);
     automaton.outputs_offsets = sz_reach_metal_<ulong>(engine, engine_host, arguments.outputs_offsets);
     automaton.hot_count = (uint)arguments.hot_count, automaton.classes_count = (uint)arguments.classes_count;
-    automaton.root = (uint)arguments.root, automaton.max_source_match_bytes = (uint)arguments.max_source_match_bytes;
+    automaton.max_source_match_bytes = (uint)arguments.max_source_match_bytes;
     automaton.overlap_policy = sz_substrings_overlap_policy_metal_t(arguments.overlap_policy);
     automaton.uncased = arguments.case_sensitivity != 0;
     return automaton;
@@ -124,7 +127,7 @@ inline uint sz_substrings_step_metal_(thread sz_substrings_automaton_metal_t con
             return automaton.hot_rows[(ulong)state * automaton.classes_count + automaton.byte_to_class[byte]];
         ulong const candidate = (ulong)automaton.base[state] + byte;
         if (automaton.check[candidate] == state) return (uint)candidate;
-        if (state == automaton.root) return automaton.root;
+        if (state == sz_substrings_root_metal_k) return sz_substrings_root_metal_k;
         state = automaton.fail[state];
     }
 }
@@ -274,7 +277,7 @@ inline ulong sz_substrings_walk_chunk_uncased_metal_(thread sz_substrings_automa
     ulong const warm_up = automaton.max_source_match_bytes ? automaton.max_source_match_bytes - 1 : 0;
     ulong walk_begin = chunk_begin >= warm_up ? chunk_begin - warm_up : 0;
     for (uint back = 0; back != 3 && walk_begin && (haystack[walk_begin] & 0xc0) == 0x80; ++back) --walk_begin;
-    uint state = automaton.root;
+    uint state = sz_substrings_root_metal_k;
     ulong folded = 0, last_break_folded_end = 0, found = 0;
     sz_substrings_last_metal_t last = {~0ul, 0u, 0u, ~0ul};
     for (ulong position = walk_begin; position < length;) {
@@ -287,7 +290,7 @@ inline ulong sz_substrings_walk_chunk_uncased_metal_(thread sz_substrings_automa
             ++folded;
             if (!image.rune_ends) {
                 ++image_index;
-                state = automaton.root;
+                state = sz_substrings_root_metal_k;
                 continue;
             }
             state = sz_substrings_step_metal_(automaton, state, uchar(image.bytes >> (8 * image_index)));
@@ -339,7 +342,7 @@ inline ulong sz_substrings_walk_chunk_metal_(thread sz_substrings_automaton_meta
                                              thread sz_substrings_tally_metal_t const *tally) {
     ulong const warm_up = automaton.max_source_match_bytes > 0 ? automaton.max_source_match_bytes - 1 : 0;
     ulong const walk_begin = chunk_begin >= warm_up ? chunk_begin - warm_up : 0;
-    uint state = automaton.root;
+    uint state = sz_substrings_root_metal_k;
     ulong position = walk_begin, found = 0;
     sz_substrings_last_metal_t last = {~0ul, 0u, 0u, ~0ul};
     for (; position < chunk_begin; ++position) state = sz_substrings_step_metal_(automaton, state, haystack[position]);
@@ -396,7 +399,7 @@ inline uint sz_substrings_step_staged_metal_(thread sz_substrings_automaton_meta
         if (state < automaton.hot_count) return automaton.hot_rows[(ulong)state * automaton.classes_count + byte_class];
         ulong const candidate = (ulong)automaton.base[state] + byte;
         if (automaton.check[candidate] == state) return (uint)candidate;
-        if (state == automaton.root) return automaton.root;
+        if (state == sz_substrings_root_metal_k) return sz_substrings_root_metal_k;
         state = automaton.fail[state];
     }
 }
@@ -437,7 +440,7 @@ inline uint sz_substrings_prime_metal_(thread sz_substrings_automaton_metal_t co
                                        thread sz_substrings_staged_metal_t const &staged, device uchar const *text,
                                        ulong chunk_begin) {
     ulong const warm_up = automaton.max_source_match_bytes > 0 ? automaton.max_source_match_bytes - 1 : 0;
-    uint state = automaton.root;
+    uint state = sz_substrings_root_metal_k;
     for (ulong position = chunk_begin >= warm_up ? chunk_begin - warm_up : 0; position < chunk_begin; ++position)
         state = sz_substrings_step_staged_metal_(automaton, staged, state, text[position]);
     return state;
@@ -484,7 +487,7 @@ inline bool sz_substrings_first_chunk_metal_(thread sz_substrings_automaton_meta
 inline bool sz_substrings_first_thread_metal_(thread sz_substrings_automaton_metal_t const &automaton,
                                               thread sz_substrings_staged_metal_t const &staged,
                                               device uchar const *text, ulong length) {
-    uint carried = automaton.root;
+    uint carried = sz_substrings_root_metal_k;
     return sz_substrings_first_chunk_metal_(automaton, staged, text, length, 0, length, carried);
 }
 

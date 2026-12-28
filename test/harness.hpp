@@ -934,6 +934,26 @@ policy_allocator<value_type_> pinned_allocator_(device_backend_t const &runtime)
     return {runtime.pinned, runtime.stream};
 }
 
+/** @p count copies of @p value in memory from @p allocator, throwing when it is exhausted. */
+template <typename value_type_>
+vector<value_type_, policy_allocator<value_type_>> filled_vector(std::size_t count,
+                                                                 std::type_identity_t<value_type_> const &value,
+                                                                 policy_allocator<value_type_> allocator) {
+    vector<value_type_, policy_allocator<value_type_>> result(allocator);
+    if (failed(result.resize_uninitialized(count))) throw std::bad_alloc();
+    std::fill(result.begin(), result.end(), value);
+    return result;
+}
+
+/** A copy of @p source in memory from @p allocator, throwing when it is exhausted. */
+template <typename value_type_>
+vector<value_type_, policy_allocator<value_type_>> copied_vector(
+    std::span<std::type_identity_t<value_type_> const> source, policy_allocator<value_type_> allocator) {
+    vector<value_type_, policy_allocator<value_type_>> result(allocator);
+    if (failed(result.assign(source))) throw std::bad_alloc();
+    return result;
+}
+
 /** Hands an arena's block back to the policy it came from, as a @c std::unique_ptr deleter. */
 struct device_block_release_t {
     sz_no_unique_address_ device_policy_allocator<char> allocator;
@@ -943,7 +963,7 @@ struct device_block_release_t {
 
 using pinned_strings_t = strings<policy_allocator<char>>;
 template <typename value_type_>
-using pinned_vector = std::vector<value_type_, policy_allocator<value_type_>>;
+using pinned_vector = vector<value_type_, policy_allocator<value_type_>>;
 
 /** The heap policy as a container allocator, on the default alignment every workspace sits on. */
 template <typename value_type_>
@@ -954,7 +974,7 @@ policy_allocator<value_type_> heap_allocator_() noexcept {
 }
 
 template <typename value_type_>
-using heap_vector = std::vector<value_type_, policy_allocator<value_type_>>;
+using heap_vector = vector<value_type_, policy_allocator<value_type_>>;
 
 /** Owns one stream record, released after its dependent allocations and engines. */
 struct stream_t {
@@ -1384,10 +1404,10 @@ void test_utf8_linebreaks_unit();
 void test_utf8_linebreaks_rules();
 void test_utf8_linebreaks_safety();
 void test_utf8_linebreaks_all();
-void test_utf8_norm_unit();
-void test_utf8_norm_capacity();
-void test_utf8_norm_safety();
-void test_utf8_norm_all();
+void test_utf8_normalize_unit();
+void test_utf8_normalize_capacity();
+void test_utf8_normalize_safety();
+void test_utf8_normalize_all();
 void test_utf8_delimiters_unit();
 void test_utf8_delimiters_safety();
 void test_utf8_delimiters_all();

@@ -19,8 +19,8 @@ unsafe extern "C" {
         format: SubdocumentsFormat,
         options: u32,
         malformed_index: *mut sz_size_t,
-        capabilities: sz_capability_t,
         allocator: *const c_void,
+        capabilities: sz_capability_t,
         stream: sz_stream_t,
     ) -> sz_status_t;
     fn sz_subdocuments_engine_free(engine: *mut SubdocumentsEngine, stream: sz_stream_t);
@@ -66,9 +66,6 @@ unsafe extern "C" {
     ) -> sz_status_t;
 }
 
-/// `sz_invalid_syntax_k`, the status of a path or a document that breaks its grammar.
-const INVALID_SYNTAX: sz_status_t = -25;
-
 /// The grammar of every document an engine reads, and the path language that addresses it.
 ///
 /// Corresponds to `sz_subdocuments_format_t` in the C API.
@@ -106,7 +103,7 @@ pub enum SubdocumentsFormat {
 ///
 /// let cpu = Stream::default();
 /// let paths = ["$.store.book[?@.price < 10].title"];
-/// let engine = SubdocumentsEngine::new(&paths, SubdocumentsFormat::Json, &cpu).unwrap();
+/// let engine = SubdocumentsEngine::new(&paths, SubdocumentsFormat::Json, &mut 0, &cpu).unwrap();
 ///
 /// let document = r#"{"store": {"book": [{"title": "A", "price": 8}, {"title": "B", "price": 12}]}}"#;
 /// let documents = [document];
@@ -116,7 +113,7 @@ pub enum SubdocumentsFormat {
 /// let (mut matches, mut offsets) = ([Match::default(); 4], [0usize; 2]);
 /// let (mut malformed_index, mut overflow) = (0usize, 0usize);
 /// cpu.scope(|scope| {
-///     engine.find(scope, documents, &mut matches, &mut offsets, &mut malformed_index, &mut overflow, &mut workspace)
+///     engine.find(documents, &mut matches, &mut offsets, &mut malformed_index, &mut overflow, &mut workspace, scope)
 /// })
 /// .unwrap();
 /// assert_eq!((offsets[1], malformed_index, overflow), (1, 1, 0));
@@ -125,7 +122,7 @@ pub enum SubdocumentsFormat {
 /// ```
 #[repr(C)]
 #[allow(dead_code)] // Every member is the C side's to write; the layout is what Rust keeps.
-pub struct SubdocumentsEngine<V: Vendor = Cpu> {
+pub struct SubdocumentsEngine<V: Vendor = CPU> {
     names_data: *const c_char,
     names_offsets: *const u32,
     names_slots: *const u32,
@@ -152,46 +149,48 @@ pub struct SubdocumentsEngine<V: Vendor = Cpu> {
     paths_count: u32,
     filters_count: u32,
     regex: ManuallyDrop<RegexEngine<V>>,
-    patterns_count: u32,
     format: SubdocumentsFormat,
     options: u32,
     capability: Capabilities,
-    allocator: sz_allocator_t,
-    memory: *mut c_void,
-    memory_bytes: usize,
-    memory_device: *mut c_void,
+    tables: EngineTables,
     vendor: PhantomData<V>,
 }
+
+// No verb writes the engine, so threads may walk it at once, each with its own workspace, and its
+// blocks go back to the allocator that built them from whichever thread drops it.
+unsafe impl<V: Vendor> Send for SubdocumentsEngine<V> {}
+unsafe impl<V: Vendor> Sync for SubdocumentsEngine<V> {}
 
 impl<V: Vendor> SubdocumentsEngine<V> {
     /// Compiles `paths` for `format` with the capabilities of `stream`, on the device it names.
     ///
     /// JSON paths follow RFC 9535, filters and their functions included, and XML paths follow
     /// XPath 1.0 along forward axes. A path that breaks its grammar, or that no single walk can
-    /// evaluate, like an absolute query inside a filter, is refused as
-    /// [`StringsError::Malformed`] with its index.
-    pub fn new<Path>(paths: &[Path], format: SubdocumentsFormat, stream: &Stream<V>) -> Result<Self, StringsError>
+    /// evaluate, like an absolute query inside a filter, is refused with
+    /// [`Status::InvalidSyntax`], its index written into `malformed_index`.
+    pub fn new<Path>(
+        paths: &[Path],
+        format: SubdocumentsFormat,
+        malformed_index: &mut usize,
+        stream: &Stream<V>,
+    ) -> Result<Self>
     where
         Path: AsRef<[u8]>,
     {
         let mut engine = MaybeUninit::<Self>::uninit();
-        let mut malformed_index = 0;
-        let status = unsafe {
+        unsafe {
             sz_subdocuments_engine_init(
                 engine.as_mut_ptr().cast(),
                 &StringsView::from_slices(paths).view,
                 format,
                 0, // `sz_subdocuments_options_none_k`
-                &mut malformed_index,
-                stream.capabilities().bits(),
+                malformed_index,
                 core::ptr::null(),
+                stream.capabilities().bits(),
                 stream.as_raw(),
             )
-        };
-        match status {
-            INVALID_SYNTAX => Err(StringsError::Malformed(malformed_index)),
-            status => status.check().map_err(StringsError::Failed),
-        }?;
+        }
+        .check()?;
         Ok(unsafe { engine.assume_init() })
     }
 
@@ -211,12 +210,7 @@ impl<V: Vendor> SubdocumentsEngine<V> {
     /// calls. The fastest walks every document whole; any size from the smallest walks what fits
     /// and counts the documents nesting deeper than it seats in `overflow`. On a device, which
     /// documents count as overflow at such a size can differ between calls.
-    pub fn workspace(
-        &self,
-        documents_count: usize,
-        documents_bytes: usize,
-        stream: &Stream<V>,
-    ) -> Result<Workspace, Status> {
+    pub fn workspace(&self, documents_count: usize, documents_bytes: usize, stream: &Stream<V>) -> Result<Workspace> {
         let mut workspace = Workspace::default();
         unsafe {
             sz_subdocuments_workspace(
@@ -239,16 +233,16 @@ impl<V: Vendor> SubdocumentsEngine<V> {
     /// are as [`SubdocumentsEngine::counts`] takes them.
     pub fn contains<'scope>(
         &'scope self,
-        scope: &'scope Scope<'scope, '_, V>,
         documents: StringsView<'scope>,
         contained: &'scope mut [u8],
         malformed_index: &'scope mut usize,
         overflow: &'scope mut usize,
         workspace: impl StreamWrite<'scope, u8, V>,
-    ) -> Result<(), Status> {
-        let stream = scope.stream;
+        scope: &'scope Scope<'scope, '_, V>,
+    ) -> Result<()> {
+        let stream = scope.stream();
         if contained.len() < documents.len().div_ceil(8) {
-            return Err(Status::UnexpectedDimensions);
+            return Err(fail(Status::UnexpectedDimensions, "the output must hold a bit per document"));
         }
         let (scratch, scratch_bytes) = workspace.as_raw_mut(stream)?;
         unsafe {
@@ -279,16 +273,16 @@ impl<V: Vendor> SubdocumentsEngine<V> {
     /// as well; a device one only reports it.
     pub fn counts<'scope>(
         &'scope self,
-        scope: &'scope Scope<'scope, '_, V>,
         documents: StringsView<'scope>,
         counts: &'scope mut VectorSpan<'_, usize>,
         malformed_index: &'scope mut usize,
         overflow: &'scope mut usize,
         workspace: impl StreamWrite<'scope, u8, V>,
-    ) -> Result<(), Status> {
-        let stream = scope.stream;
+        scope: &'scope Scope<'scope, '_, V>,
+    ) -> Result<()> {
+        let stream = scope.stream();
         if counts.dims() != documents.len() {
-            return Err(Status::UnexpectedDimensions);
+            return Err(fail(Status::UnexpectedDimensions, "the counts must hold one entry per document"));
         }
         let stride = counts.stride_bytes() as usize;
         let (scratch, scratch_bytes) = workspace.as_raw_mut(stream)?;
@@ -318,17 +312,17 @@ impl<V: Vendor> SubdocumentsEngine<V> {
     /// [`SubdocumentsEngine::counts`] takes them.
     pub fn find<'scope>(
         &'scope self,
-        scope: &'scope Scope<'scope, '_, V>,
         documents: StringsView<'scope>,
         matches: &'scope mut [Match],
         matches_offsets: &'scope mut [usize],
         malformed_index: &'scope mut usize,
         overflow: &'scope mut usize,
         workspace: impl StreamWrite<'scope, u8, V>,
-    ) -> Result<(), Status> {
-        let stream = scope.stream;
+        scope: &'scope Scope<'scope, '_, V>,
+    ) -> Result<()> {
+        let stream = scope.stream();
         if matches_offsets.len() < documents.len() + 1 {
-            return Err(Status::UnexpectedDimensions);
+            return Err(fail(Status::UnexpectedDimensions, "the offsets must hold one entry more than the documents"));
         }
         let capacity = matches.len();
         let output = optional_mut_ptr(matches);
@@ -354,5 +348,19 @@ impl<V: Vendor> SubdocumentsEngine<V> {
 impl<V: Vendor> Drop for SubdocumentsEngine<V> {
     fn drop(&mut self) {
         unsafe { sz_subdocuments_engine_free((self as *mut Self).cast(), core::ptr::null_mut()) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::status_of;
+
+    #[test]
+    fn malformed_paths_are_refused_by_index() {
+        let mut malformed = usize::MAX;
+        let refused =
+            SubdocumentsEngine::new(&["$.id", "$["], SubdocumentsFormat::Json, &mut malformed, &Stream::default());
+        assert_eq!((status_of(refused), malformed), (Some(Status::InvalidSyntax), 1));
     }
 }

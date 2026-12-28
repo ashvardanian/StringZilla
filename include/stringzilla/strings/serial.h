@@ -9,18 +9,18 @@
  *  partial string, and every refusal comes before the first write. Unescaping measures every string
  *  first, so a malformed one writes no byte. Tiers differ only in the @ref sz_strings_walks_t they
  *  hand to the drivers: a byte-set search that skips the bytes needing no escaping, and a
- *  lookup-table kernel. Normalization takes each tier's own normalizer from <tt>utf8_norm/</tt>.
+ *  lookup-table kernel. Normalization takes each tier's own normalizer from <tt>utf8_normalize/</tt>.
  *
  *  @sa c/stringzilla/strings.h
  */
 #ifndef STRINGZILLA_STRINGS_SERIAL_H_
 #define STRINGZILLA_STRINGS_SERIAL_H_
 
-#include "stringzilla/types.h"             // `sz_size_t`
-#include "stringzilla/capabilities.h"      // `sz_kernel_utf8_norm_t`
-#include "stringzilla/find/serial.h"       // `sz_find_byteset_serial_`, `sz_equal_serial_`
-#include "stringzilla/utf8_runes/serial.h" // `sz_rune_decode`, `sz_rune_encode`
-#include "stringzilla/utf8_norm/serial.h"  // `sz_utf8_norm_serial`
+#include "stringzilla/types.h"                 // `sz_size_t`
+#include "stringzilla/capabilities.h"          // `sz_kernel_utf8_normalize_t`
+#include "stringzilla/find/serial.h"           // `sz_find_byteset_serial_`, `sz_equal_serial_`
+#include "stringzilla/utf8_runes/serial.h"     // `sz_rune_decode`, `sz_rune_encode`
+#include "stringzilla/utf8_normalize/serial.h" // `sz_utf8_normalize_serial`
 
 #ifdef __cplusplus
 extern "C" {
@@ -748,7 +748,7 @@ STRINGZILLA_INLINE sz_status_t sz_strings_unescape_with_(sz_strings_view_t const
 /** Normalizes one string into @p target, which has room for its worst case in @p form, and
  *  returns the bytes it wrote. */
 STRINGZILLA_INLINE sz_size_t sz_strings_normalize_one_(sz_cptr_t source, sz_size_t length, sz_normal_form_t form,
-                                                       sz_ptr_t target, sz_kernel_utf8_norm_t normalize) {
+                                                       sz_ptr_t target, sz_kernel_utf8_normalize_t normalize) {
     sz_size_t written = 0;
     if (length) sz_unused_(normalize(source, length, form, target, &written, STRINGZILLA_NULL));
     return written;
@@ -764,10 +764,11 @@ STRINGZILLA_INLINE sz_size_t sz_strings_normalize_one_(sz_cptr_t source, sz_size
 STRINGZILLA_INLINE sz_status_t sz_strings_normalize_with_(sz_strings_view_t const *strings, sz_size_t const *order,
                                                           sz_size_t count, sz_normal_form_t form,
                                                           sz_strings_span_t const *tape, void *workspace,
-                                                          sz_size_t workspace_bytes, sz_kernel_utf8_norm_t normalize) {
+                                                          sz_size_t workspace_bytes,
+                                                          sz_kernel_utf8_normalize_t normalize) {
     sz_status_t const status = sz_strings_check_output_(strings, count, tape, workspace, sz_false_k);
     if (status != sz_success_k) return status;
-    char stack[256 * sz_utf8_norm_compatibility_growth_k];
+    char stack[256 * sz_utf8_normalize_compatibility_growth_k];
     sz_string_view_t views[sz_strings_block_views_k];
     sz_size_t read = 0, longest = 0;
     for (sz_size_t start = 0; start < count; start += sz_strings_block_views_k) {
@@ -777,8 +778,8 @@ STRINGZILLA_INLINE sz_status_t sz_strings_normalize_with_(sz_strings_view_t cons
             longest = sz_max_of_two(longest, views[position].length);
     }
     sz_size_t const scratch_bytes = sz_max_of_two(workspace ? workspace_bytes : 0, (sz_size_t)sizeof(stack));
-    if (sz_utf8_norm_target_capacity(read, form) > tape->payload_bytes &&
-        sz_utf8_norm_target_capacity(longest, form) > scratch_bytes)
+    if (sz_utf8_normalize_target_capacity(read, form) > tape->payload_bytes &&
+        sz_utf8_normalize_target_capacity(longest, form) > scratch_bytes)
         return sz_unexpected_dimensions_k;
 
     sz_ptr_t const data = sz_strings_payload_(tape);
@@ -790,7 +791,7 @@ STRINGZILLA_INLINE sz_status_t sz_strings_normalize_with_(sz_strings_view_t cons
             sz_cptr_t const source = views[position].start;
             sz_size_t const length = views[position].length;
             sz_size_t const room = needed <= tape->payload_bytes ? tape->payload_bytes - needed : 0;
-            sz_size_t const bound = sz_utf8_norm_target_capacity(length, form);
+            sz_size_t const bound = sz_utf8_normalize_target_capacity(length, form);
             sz_bool_t const straight = (sz_bool_t)(bound <= room);
             sz_ptr_t const target = straight && data         ? data + needed
                                     : bound <= sizeof(stack) ? stack
@@ -939,7 +940,7 @@ STRINGZILLA_API sz_status_t sz_strings_normalize_serial(sz_strings_view_t const 
                                                         sz_size_t workspace_bytes, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     return sz_strings_normalize_with_(strings, order, count, form, tape, workspace, workspace_bytes,
-                                      &sz_utf8_norm_serial);
+                                      &sz_utf8_normalize_serial);
 }
 
 STRINGZILLA_API sz_status_t sz_strings_to_tape_workspace_serial(sz_size_t count, sz_size_t bytes,
@@ -978,7 +979,7 @@ STRINGZILLA_API sz_status_t sz_strings_normalize_workspace_serial(sz_size_t coun
                                                                   sz_workspace_t *workspace, sz_stream_t stream) {
     sz_unused_(count);
     if (stream) return sz_device_memory_mismatch_k;
-    *payload_capacity = sz_utf8_norm_target_capacity(bytes, form);
+    *payload_capacity = sz_utf8_normalize_target_capacity(bytes, form);
     // Only a payload below this bound needs scratch, for a string that outgrows the stack buffer.
     sz_workspace_fill_device_(workspace, *payload_capacity, 0, 0);
     return sz_success_k;

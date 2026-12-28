@@ -209,7 +209,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_open_metal_(
     for (sz_size_t index = 0; index != sz_subdocuments_buffers_metal_k; ++index)
         buffers[index].buffer = STRINGZILLA_NULL, buffers[index].offset = 0;
     if (status != sz_success_k) return status;
-    if (!sz_metal_resolve_call_(call, engine->memory, engine->memory_bytes,
+    if (!sz_metal_resolve_call_(call, engine->tables.host, engine->tables.bytes,
                                 buffers + sz_subdocuments_memory_buffer_metal_k) ||
         !sz_metal_resolve_call_(call, workspace, workspace_bytes, buffers + sz_subdocuments_scratch_buffer_metal_k) ||
         !sz_metal_resolve_call_(call, malformed_index, sizeof(sz_size_t),
@@ -224,8 +224,9 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_open_metal_(
         (matches_capacity &&
          !sz_metal_resolve_call_(call, matches, sz_size_saturating_mul(matches_capacity, sizeof(sz_match_t)),
                                  buffers + sz_subdocuments_matches_buffer_metal_k)) ||
-        (engine->patterns_count && !sz_metal_resolve_call_(call, engine->regex.memory, engine->regex.memory_bytes,
-                                                           buffers + sz_subdocuments_regex_buffer_metal_k)))
+        (engine->regex.patterns_count &&
+         !sz_metal_resolve_call_(call, engine->regex.tables.host, engine->regex.tables.bytes,
+                                 buffers + sz_subdocuments_regex_buffer_metal_k)))
         return sz_device_memory_mismatch_k;
     if ((sz_size_t)workspace % sz_default_alignment_k) return sz_misaligned_k;
     // A batch of none reads no tape, which may be the empty view's null offsets.
@@ -600,7 +601,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_walks_metal_(
     if (status != sz_success_k) return status;
 
     memset(arguments, 0, sizeof(arguments));
-    arguments[0].engine_host = (sz_u64_t)engine->memory, arguments[0].scratch_host = block;
+    arguments[0].engine_host = (sz_u64_t)engine->tables.host, arguments[0].scratch_host = block;
     arguments[0].names_data = (sz_u64_t)engine->names_data,
     arguments[0].names_offsets = (sz_u64_t)engine->names_offsets;
     arguments[0].names_slots = (sz_u64_t)engine->names_slots, arguments[0].names_steps = (sz_u64_t)engine->names_steps;
@@ -615,8 +616,8 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_walks_metal_(
     arguments[0].final_steps = (sz_u64_t)engine->final_steps, arguments[0].root_steps = (sz_u64_t)engine->root_steps;
     arguments[0].slices = (sz_u64_t)engine->slices, arguments[0].slices_offsets = (sz_u64_t)engine->slices_offsets;
     arguments[0].steps_paths = (sz_u64_t)engine->steps_paths;
-    if (engine->patterns_count) {
-        arguments[0].regex_host = (sz_u64_t)engine->regex.memory;
+    if (engine->regex.patterns_count) {
+        arguments[0].regex_host = (sz_u64_t)engine->regex.tables.host;
         arguments[0].byte_to_class = (sz_u64_t)engine->regex.byte_to_class;
         arguments[0].forward_rows = (sz_u64_t)engine->regex.forward_rows;
         arguments[0].forward_start = engine->regex.forward_starts[0];
@@ -711,8 +712,8 @@ STRINGZILLA_API sz_status_t sz_subdocuments_engine_init_metal(
     if (status != sz_success_k) return status;
     // `match()` and `search()` walk the forward DFA, which a pattern set past
     // its state budget lacks.
-    if (built.patterns_count && !built.regex.forward_rows) status = sz_device_code_mismatch_k;
-    else if (!sz_metal_resolve_(context, built.memory, built.memory_bytes, &bound))
+    if (built.regex.patterns_count && !built.regex.forward_rows) status = sz_device_code_mismatch_k;
+    else if (!sz_metal_resolve_(context, built.tables.host, built.tables.bytes, &bound))
         status = sz_device_memory_mismatch_k;
     // Building the first walk's pipeline here keeps the compile out of the calls.
     else if (!sz_metal_pipeline_(context, sz_subdocuments_source_metal_,
@@ -732,7 +733,7 @@ STRINGZILLA_API sz_status_t sz_subdocuments_workspace_metal(sz_subdocuments_engi
     sz_metal_bound_t bound;
     if (!call.record) return sz_missing_gpu_k;
     if (!engine->steps_count) return sz_missing_kernel_k;
-    if (!sz_metal_resolve_(call.record, engine->memory, engine->memory_bytes, &bound))
+    if (!sz_metal_resolve_(call.record, engine->tables.host, engine->tables.bytes, &bound))
         return sz_device_memory_mismatch_k;
     sz_size_t const resident_threads = sz_subdocuments_resident_threads_metal_(&call);
     sz_size_t const walkers = sz_subdocuments_walkers_metal_(engine, resident_threads);

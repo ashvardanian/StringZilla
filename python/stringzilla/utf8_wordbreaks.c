@@ -4,7 +4,7 @@
  *  @date November 30, 2025
  *  @brief UAX-29 word segmentation of UTF-8 text.
  */
-#include "stringzilla.h" // `Utf8Boundaries`
+#include "stringzilla.h" // `UTF8Boundaries`
 
 char const doc_utf8_wordbreaks[] =                                                     //
     "utf8_wordbreaks(string, /)\n"                                                     //
@@ -25,12 +25,12 @@ char const doc_utf8_wordbreaks[] =                                              
 
 PyObject *String_like_utf8_wordbreaks(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
                                       PyObject *kwnames) {
-    return Utf8Boundaries_make_(Utf8WordbreaksType, "utf8_wordbreaks", sz_utf8_wordbreaks_best, self, args,
+    return UTF8Boundaries_make_(UTF8WordbreaksType, "utf8_wordbreaks", sz_utf8_wordbreaks_best, self, args,
                                 positional_args_count, kwnames);
 }
 
-static char const doc_Utf8Wordbreaks[] =                                     //
-    "Utf8Wordbreaks(string, ...)\n"                                          //
+static char const doc_UTF8Wordbreaks[] =                                     //
+    "UTF8Wordbreaks(string, ...)\n"                                          //
     "\n"                                                                     //
     "UTF-8 aware word boundary iterator per Unicode UAX-29 algorithm.\n"     //
     "Yields words, the text segments between consecutive word boundaries.\n" //
@@ -49,19 +49,19 @@ static char const doc_Utf8Wordbreaks[] =                                     //
     "  >>> len(list(sz.utf8_wordbreaks('Hi there'))) >= 2\n"                 //
     "  True";
 
-PyTypeObject *Utf8WordbreaksType;
+PyTypeObject *UTF8WordbreaksType;
 
-static PyType_Slot Utf8WordbreaksType_slots[] = {
-    {Py_tp_dealloc, (void *)Utf8Boundaries_dealloc_},
-    {Py_tp_doc, (void *)doc_Utf8Wordbreaks},
-    {Py_tp_iter, (void *)Utf8Boundaries_iter_},
-    {Py_tp_iternext, (void *)Utf8Boundaries_next_},
+static PyType_Slot UTF8WordbreaksType_slots[] = {
+    {Py_tp_dealloc, (void *)UTF8Boundaries_dealloc_},
+    {Py_tp_doc, (void *)doc_UTF8Wordbreaks},
+    {Py_tp_iter, (void *)UTF8Boundaries_iterate_},
+    {Py_tp_iternext, (void *)UTF8Boundaries_next_},
     {0, NULL},
 };
 
-PyType_Spec Utf8WordbreaksType_spec = {
-    .name = "stringzilla.Utf8Wordbreaks",
-    .basicsize = sizeof(Utf8Boundaries),
+PyType_Spec UTF8WordbreaksType_spec = {
+    .name = "stringzilla.UTF8Wordbreaks",
+    .basicsize = sizeof(UTF8Boundaries),
     .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
-    .slots = Utf8WordbreaksType_slots,
+    .slots = UTF8WordbreaksType_slots,
 };

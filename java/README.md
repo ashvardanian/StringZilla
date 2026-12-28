@@ -134,7 +134,7 @@ while (splitter.next()) record(splitter.startOffset(), splitter.length());
 Case folding fills a gap: the JDK ships no Unicode case folding.
 
 ```java
-byte[] folded = StringZilla.caseFold("Straße".getBytes(UTF_8));         // → "strasse" (ß folds to ss)
+byte[] folded = StringZilla.uncasedFold("Straße".getBytes(UTF_8));         // → "strasse" (ß folds to ss)
 StringZilla.Match match = StringZilla.uncasedIndexOf(haystack, needle); // caseless search
 
 byte[] composed = StringZilla.normalize("é".getBytes(UTF_8), StringZilla.NormalForm.NFC);   // "e" + U+0301 → "é"
@@ -167,7 +167,7 @@ Whether the input is read in place or copied once is determined by what the nati
 
 Value- and offset-returning operations are always zero-copy, on heap or off-heap.
 They are linked with the FFM _critical_ option, so the JVM lets the kernel read the array in place with no thread-state transition.
-This covers `hash`, `byteSum`, `equal`, `compare`, and the `Hasher`; codepoints (`runes`, `decode`); segmentation (`words`, `graphemes`, `sentences`, `lineBreaks`) and the separator-token splits (`splitNewlines`, `splitWhitespaces`, `splitDelimiters`); `caseFold` and `normalize`; and `argSort` / `intersect`.
+This covers `hash`, `byteSum`, `equal`, `compare`, and the `Hasher`; codepoints (`runes`, `decode`); segmentation (`words`, `graphemes`, `sentences`, `lineBreaks`) and the separator-token splits (`splitNewlines`, `splitWhitespaces`, `splitDelimiters`); `uncasedFold` and `normalize`; and `argSort` / `intersect`.
 
 Pointer-returning search copies an on-heap input once.
 `indexOf` / `lastIndexOf` / `indexOfAny`, the substring and byte-set splits (`split`, `rsplit`, `splitAny`), `matches`, `uncasedMatches`, and `partition` locate a match by pointer, and the JVM does not expose the address of pinned heap memory — so an on-heap `byte[]` (or a heap-backed `MemorySegment`, e.g. a Lucene `BytesRef`) is copied off-heap once before scanning.

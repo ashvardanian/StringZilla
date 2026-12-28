@@ -39,7 +39,9 @@ class substrings_engine {
     substrings_engine() noexcept = default;
     substrings_engine(substrings_engine &&other) noexcept : raw_(std::exchange(other.raw_, {})) {}
     substrings_engine &operator=(substrings_engine &&other) noexcept {
-        std::swap(raw_, other.raw_);
+        if (this == &other) return *this;
+        sz_substrings_engine_free(&raw_, nullptr);
+        raw_ = std::exchange(other.raw_, {});
         return *this;
     }
     ~substrings_engine() noexcept { sz_substrings_engine_free(&raw_, nullptr); }
@@ -66,7 +68,7 @@ class substrings_engine {
         expected<substrings_engine> made {{}, status_t::success_k};
         made.status = static_cast<status_t>(sz_substrings_engine_init(
             &made.value.raw_, &needles.raw, case_sensitivity, overlap_policy, hot_states, matches_budget,
-            haystacks_budget, stream.capabilities(), allocator, stream.get()));
+            haystacks_budget, allocator, stream.capabilities(), stream.get()));
         return made;
     }
 
@@ -77,7 +79,7 @@ class substrings_engine {
     sz_substrings_overlap_policy_t overlap_policy() const noexcept { return raw_.overlap_policy; }
 
     /** The C engine, for a caller that runs one kernel of its own choice over it. */
-    sz_substrings_engine_t const &raw() const noexcept { return raw_; }
+    sz_substrings_engine_t const &raw() const noexcept sz_lifetime_bound_ { return raw_; }
 
     /** The workspace every verb takes for up to @p haystacks_count haystacks of
      *  @p haystacks_bytes bytes together, from those sizes alone, never joining @p stream. */

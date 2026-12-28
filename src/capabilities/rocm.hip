@@ -66,7 +66,7 @@ STRINGZILLA_API sz_status_t sz_capabilities_compiled_rocm(sz_size_t ordinal, sz_
 #include "stringzilla/regex.h"             // `sz_regex_engine_init_rocm`
 #include "stringzilla/subdocuments.h"      // `sz_subdocuments_engine_init_rocm`
 #include "stringzilla/utf8_uncased_fold.h" // `sz_utf8_uncased_fold_rocm`
-#include "stringzilla/utf8_norm.h"         // `sz_utf8_norm_rocm`
+#include "stringzilla/utf8_normalize.h"    // `sz_utf8_normalize_rocm`
 
 #include "stringzilla/hash/rocm.cuh"              // `sz_sha256_multistate_update_rocm`
 #include "stringzilla/levenshtein/rocm.cuh"       // `sz_levenshtein_engine_init_rocm`
@@ -76,7 +76,7 @@ STRINGZILLA_API sz_status_t sz_capabilities_compiled_rocm(sz_size_t ordinal, sz_
 #include "stringzilla/regex/rocm.cuh"             // `sz_regex_engine_init_rocm`
 #include "stringzilla/subdocuments/rocm.cuh"      // `sz_subdocuments_engine_init_rocm`
 #include "stringzilla/utf8_uncased_fold/rocm.cuh" // `sz_utf8_uncased_fold_rocm`
-#include "stringzilla/utf8_norm/rocm.cuh"         // `sz_utf8_norm_rocm`
+#include "stringzilla/utf8_normalize/rocm.cuh"    // `sz_utf8_normalize_rocm`
 
 STRINGZILLA_API sz_status_t sz_count_devices_rocm(sz_size_t *count) {
     *count = sz_count_devices_rocm_();
@@ -89,12 +89,12 @@ STRINGZILLA_API sz_status_t sz_capabilities_detected_rocm(sz_size_t ordinal, sz_
 
 STRINGZILLA_API sz_status_t sz_stream_init_rocm(sz_size_t ordinal, sz_stream_t *stream) {
     sz_status_t const status = sz_stream_init_rocm_(ordinal, stream);
-    return status == sz_success_k ? sz_utf8_norm_tables_upload_rocm_(stream) : status;
+    return status == sz_success_k ? sz_utf8_normalize_tables_upload_rocm_(stream) : status;
 }
 
-STRINGZILLA_API sz_status_t sz_stream_adopt_rocm(void *vendor_stream, sz_stream_t *stream) {
-    sz_status_t const status = sz_stream_adopt_rocm_(vendor_stream, stream);
-    return status == sz_success_k ? sz_utf8_norm_tables_upload_rocm_(stream) : status;
+STRINGZILLA_API sz_status_t sz_stream_adopt_rocm(sz_size_t ordinal, void *vendor_stream, sz_stream_t *stream) {
+    sz_status_t const status = sz_stream_adopt_rocm_(ordinal, vendor_stream, stream);
+    return status == sz_success_k ? sz_utf8_normalize_tables_upload_rocm_(stream) : status;
 }
 
 STRINGZILLA_API void sz_stream_free_rocm(sz_stream_t stream) { sz_stream_free_rocm_(stream); }

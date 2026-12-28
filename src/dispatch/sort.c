@@ -13,8 +13,8 @@ static sz_capability_kernels_t const *sz_sort_order_capabilities(void) {
         above_k = (sz_cap_serial_k | sz_cap_haswell_k * STRINGZILLA_TARGET_HASWELL |
                    sz_cap_skylake_k * STRINGZILLA_TARGET_SKYLAKE | sz_cap_neon_k * STRINGZILLA_TARGET_NEON |
                    sz_cap_sve_k * STRINGZILLA_TARGET_SVE | sz_cap_rvv_k * STRINGZILLA_TARGET_RVV) *
-                      !STRINGZILLA_MULTIVERSIONED |
-                  sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SORT
+            !STRINGZILLA_MULTIVERSIONED |
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SORT
     };
     static sz_kernel_punned_t const cpu[] = {
         STRINGZILLA_NULL,
@@ -52,8 +52,8 @@ static sz_capability_kernels_t const *sz_sort_uncased_order_capabilities(void) {
         above_k = (sz_cap_serial_k | sz_cap_haswell_k * STRINGZILLA_TARGET_HASWELL |
                    sz_cap_skylake_k * STRINGZILLA_TARGET_SKYLAKE | sz_cap_neon_k * STRINGZILLA_TARGET_NEON |
                    sz_cap_sve_k * STRINGZILLA_TARGET_SVE | sz_cap_rvv_k * STRINGZILLA_TARGET_RVV) *
-                      !STRINGZILLA_MULTIVERSIONED |
-                  sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SORT
+            !STRINGZILLA_MULTIVERSIONED |
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_SORT
     };
     static sz_kernel_punned_t const cpu[] = {
         STRINGZILLA_NULL,
@@ -87,19 +87,19 @@ static sz_capability_kernels_t const *sz_sort_uncased_order_capabilities(void) {
 }
 
 STRINGZILLA_API sz_status_t sz_sort_order_best(sz_strings_view_t const *strings, sz_size_t top_count, sz_bool_t reverse,
-                                               sz_allocator_t *allocator, sz_size_t *order,
+                                               sz_size_t *order, sz_allocator_t *allocator,
                                                sz_capability_t capabilities, sz_stream_t stream) {
     sz_capability_kernels_t const *lists = sz_sort_order_capabilities();
     sz_kernel_sort_order_t const kernel = (sz_kernel_sort_order_t)sz_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(strings, top_count, reverse, allocator, order, stream) : sz_kernel_miss_(lists);
+    return kernel ? kernel(strings, top_count, reverse, order, allocator, stream) : sz_kernel_miss_(lists);
 }
 
 STRINGZILLA_API sz_status_t sz_sort_uncased_order_best(sz_strings_view_t const *strings, sz_size_t top_count,
-                                                       sz_bool_t reverse, sz_allocator_t *allocator, sz_size_t *order,
+                                                       sz_bool_t reverse, sz_size_t *order, sz_allocator_t *allocator,
                                                        sz_capability_t capabilities, sz_stream_t stream) {
     sz_capability_kernels_t const *lists = sz_sort_uncased_order_capabilities();
     sz_kernel_sort_order_t const kernel = (sz_kernel_sort_order_t)sz_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(strings, top_count, reverse, allocator, order, stream) : sz_kernel_miss_(lists);
+    return kernel ? kernel(strings, top_count, reverse, order, allocator, stream) : sz_kernel_miss_(lists);
 }
 
 STRINGZILLA_API sz_status_t sz_sort_find_kernel(sz_kernel_kind_t kind, sz_capability_t capabilities,

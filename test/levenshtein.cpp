@@ -26,7 +26,7 @@ namespace ashvardanian::stringzilla::test {
 static sz_status_t levenshtein_engine_init_dispatched_(sz_levenshtein_engine_t *engine,
                                                        sz_strings_view_t const *queries, sz_levenshtein_symbol_t symbol,
                                                        sz_allocator_t *allocator, sz_stream_t stream) {
-    return sz_levenshtein_engine_init(engine, queries, symbol, sz_cap_cpus_k, allocator, stream);
+    return sz_levenshtein_engine_init(engine, queries, symbol, allocator, sz_cap_cpus_k, stream);
 }
 
 /** The dispatched builder and the verb that scores whatever capability it prepared for. */

@@ -24,7 +24,7 @@ mod substrings;
 mod types;
 mod utf8_graphemes;
 mod utf8_linebreaks;
-mod utf8_norm;
+mod utf8_normalize;
 mod utf8_runes;
 mod utf8_sentences;
 mod utf8_tokens;
@@ -49,7 +49,7 @@ pub use substrings::*;
 pub use types::*;
 pub use utf8_graphemes::*;
 pub use utf8_linebreaks::*;
-pub use utf8_norm::*;
+pub use utf8_normalize::*;
 pub use utf8_runes::*;
 pub use utf8_sentences::*;
 pub use utf8_tokens::*;
@@ -88,15 +88,13 @@ unsafe extern "C" {
     pub(crate) fn sz_capabilities_compiled_metal(ordinal: sz_size_t, capabilities: *mut sz_capability_t)
     -> sz_status_t;
     pub(crate) fn sz_capabilities_enabled_metal(ordinal: sz_size_t, capabilities: *mut sz_capability_t) -> sz_status_t;
-    pub(crate) fn sz_stream_init_cuda(ordinal: sz_size_t, stream: *mut sz_stream_t) -> sz_status_t;
-    pub(crate) fn sz_stream_adopt_cuda(vendor_stream: *mut c_void, stream: *mut sz_stream_t) -> sz_status_t;
-    pub(crate) fn sz_stream_free_cuda(stream: sz_stream_t);
-    pub(crate) fn sz_stream_init_rocm(ordinal: sz_size_t, stream: *mut sz_stream_t) -> sz_status_t;
-    pub(crate) fn sz_stream_adopt_rocm(vendor_stream: *mut c_void, stream: *mut sz_stream_t) -> sz_status_t;
-    pub(crate) fn sz_stream_free_rocm(stream: sz_stream_t);
-    pub(crate) fn sz_stream_init_metal(ordinal: sz_size_t, stream: *mut sz_stream_t) -> sz_status_t;
-    pub(crate) fn sz_stream_adopt_metal(vendor_stream: *mut c_void, stream: *mut sz_stream_t) -> sz_status_t;
-    pub(crate) fn sz_stream_free_metal(stream: sz_stream_t);
+    pub(crate) fn sz_memory_copy_best(
+        target: *mut c_void,
+        source: *const c_void,
+        bytes: sz_size_t,
+        capabilities: sz_capability_t,
+        stream: sz_stream_t,
+    ) -> sz_status_t;
 
     pub(crate) fn sz_allocator_init_unified_best(
         allocator: *mut sz_allocator_t,
@@ -376,7 +374,7 @@ unsafe extern "C" {
         capabilities: sz_capability_t,
         stream: sz_stream_t,
     ) -> sz_status_t;
-    pub(crate) fn sz_utf8_norm_best(
+    pub(crate) fn sz_utf8_normalize_best(
         source: *const c_void,
         source_length: sz_size_t,
         form: NormalForm,
@@ -396,14 +394,14 @@ unsafe extern "C" {
     pub(crate) fn sz_utf8_uncased_needle_init_best(
         needle: *const c_void,
         needle_length: sz_size_t,
-        prepared: *mut Utf8UncasedNeedle<'_>,
+        prepared: *mut UTF8UncasedNeedle<'_>,
         capabilities: sz_capability_t,
         stream: sz_stream_t,
     ) -> sz_status_t;
     pub(crate) fn sz_utf8_uncased_search_best(
         haystack: *const c_void,
         haystack_length: sz_size_t,
-        needle: *const Utf8UncasedNeedle<'_>,
+        needle: *const UTF8UncasedNeedle<'_>,
         found: *mut *const c_void,
         match_length: *mut sz_size_t,
         capabilities: sz_capability_t,
@@ -665,8 +663,8 @@ unsafe extern "C" {
         strings: *const sz_strings_view_t,
         top_count: sz_size_t,
         reverse: sz_bool_t,
-        allocator: *const c_void,
         order: *mut sz_size_t,
+        allocator: *const c_void,
         capabilities: sz_capability_t,
         stream: sz_stream_t,
     ) -> sz_status_t;
@@ -674,8 +672,8 @@ unsafe extern "C" {
         strings: *const sz_strings_view_t,
         top_count: sz_size_t,
         reverse: sz_bool_t,
-        allocator: *const c_void,
         order: *mut sz_size_t,
+        allocator: *const c_void,
         capabilities: sz_capability_t,
         stream: sz_stream_t,
     ) -> sz_status_t;
@@ -683,11 +681,11 @@ unsafe extern "C" {
     pub(crate) fn sz_intersect_best(
         first_strings: *const sz_strings_view_t,
         second_strings: *const sz_strings_view_t,
-        allocator: *const c_void,
         seed: u64,
         intersection_count: *mut sz_size_t,
         first_positions: *mut sz_size_t,
         second_positions: *mut sz_size_t,
+        allocator: *const c_void,
         capabilities: sz_capability_t,
         stream: sz_stream_t,
     ) -> sz_status_t;
@@ -699,8 +697,8 @@ unsafe extern "C" {
         engine: *mut LevenshteinEngine,
         queries: *const sz_strings_view_t,
         symbol: LevenshteinSymbol,
-        capabilities: sz_capability_t,
         allocator: *const c_void,
+        capabilities: sz_capability_t,
         stream: sz_stream_t,
     ) -> sz_status_t;
     pub(crate) fn sz_levenshtein_engine_free(engine: *mut LevenshteinEngine, stream: sz_stream_t);
@@ -730,8 +728,8 @@ unsafe extern "C" {
         window_widths: *const sz_size_t,
         window_widths_count: sz_size_t,
         candidates_budget: sz_size_t,
-        capabilities: sz_capability_t,
         allocator: *const c_void,
+        capabilities: sz_capability_t,
         stream: sz_stream_t,
     ) -> sz_status_t;
     pub(crate) fn sz_ngrams_engine_free(engine: *mut NgramsEngine, stream: sz_stream_t);
@@ -780,8 +778,8 @@ unsafe extern "C" {
         hot_states: sz_size_t,
         matches_budget: sz_size_t,
         haystacks_budget: sz_size_t,
-        capabilities: sz_capability_t,
         allocator: *const c_void,
+        capabilities: sz_capability_t,
         stream: sz_stream_t,
     ) -> sz_status_t;
     pub(crate) fn sz_substrings_engine_free(engine: *mut SubstringsEngine, stream: sz_stream_t);
@@ -837,7 +835,7 @@ unsafe extern "C" {
         engine: *const SubstringsEngine,
         haystacks: *const sz_strings_view_t,
         document_lengths: *const f32,
-        parameters: *const Bm25Params,
+        parameters: *const SubstringsBM25,
         needle_weights: *const f32,
         scores: *mut f32,
         scores_stride: sz_size_t,
@@ -872,6 +870,15 @@ pub(crate) struct sz_allocator_t {
     pub(crate) reallocate: Option<sz_reallocate_t>,
     pub(crate) free: Option<sz_free_t>,
     pub(crate) handle: *mut c_void,
+}
+
+/// The block an engine's tables live in, and the copy its device reads: `sz_engine_tables_t`.
+#[repr(C)]
+pub(crate) struct EngineTables {
+    allocator: sz_allocator_t,
+    host: *mut c_void,
+    bytes: usize,
+    device: *mut c_void,
 }
 
 /// Mirror of `sz_string_view_t`, one of which an accessor writes per index it is asked for.
@@ -1045,7 +1052,7 @@ pub trait StringZillableUnary {
     fn sz_bytesum(&self) -> u64;
 
     /// Computes a 64-bit AES-based hash value for a given string.
-    /// It suits hash tables and other data structures, but is not cryptographic, unlike [`Sha256`].
+    /// It suits hash tables and other data structures, but is not cryptographic, unlike [`SHA256`].
     /// Unlike the bytesum function, the hash function is order-sensitive.
     ///
     /// # Examples
@@ -1084,7 +1091,7 @@ pub trait StringZillableUnary {
     /// let chars: Vec<char> = view.iter().collect();
     /// assert_eq!(chars, vec!['H', 'e', 'l', 'l', 'o', '🌍']);
     /// ```
-    fn sz_utf8_runes(&self) -> Utf8View<'_>;
+    fn sz_utf8_runes(&self) -> UTF8View<'_>;
 
     /// Returns an iterator over lines split by UTF-8 newline characters.
     ///
@@ -1102,10 +1109,10 @@ pub trait StringZillableUnary {
     ///     .collect();
     /// assert_eq!(lines, vec!["Hello", "World", "Rust"]);
     /// ```
-    fn sz_utf8_split_newlines(&self) -> Utf8SplitNewlines<'_>;
+    fn sz_utf8_split_newlines(&self) -> UTF8SplitNewlines<'_>;
 
     /// Returns an iterator over the newline runs themselves, the separators.
-    fn sz_utf8_newlines(&self) -> Utf8Newlines<'_>;
+    fn sz_utf8_newlines(&self) -> UTF8Newlines<'_>;
 
     /// Returns an iterator over segments split by UTF-8 whitespace characters.
     ///
@@ -1133,32 +1140,32 @@ pub trait StringZillableUnary {
     ///     .collect();
     /// assert_eq!(tokens, vec!["Hello", "World", "Rust"]);
     /// ```
-    fn sz_utf8_split_whitespaces(&self) -> Utf8SplitWhitespaces<'_>;
+    fn sz_utf8_split_whitespaces(&self) -> UTF8SplitWhitespaces<'_>;
 
     /// Returns an iterator over the whitespace runs themselves, the separators.
-    fn sz_utf8_whitespaces(&self) -> Utf8Whitespaces<'_>;
+    fn sz_utf8_whitespaces(&self) -> UTF8Whitespaces<'_>;
 
     /// Returns an iterator splitting on any Unicode delimiter
     /// (punctuation/symbol/separator/whitespace).
-    fn sz_utf8_split_delimiters(&self) -> Utf8SplitDelimiters<'_>;
+    fn sz_utf8_split_delimiters(&self) -> UTF8SplitDelimiters<'_>;
 
     /// Returns an iterator over the delimiter runs themselves, the separators.
-    fn sz_utf8_delimiters(&self) -> Utf8Delimiters<'_>;
+    fn sz_utf8_delimiters(&self) -> UTF8Delimiters<'_>;
 
     /// Returns an iterator over UAX-29 words, in order. Words tile the input contiguously.
-    fn sz_utf8_wordbreaks(&self) -> Utf8Wordbreaks<'_>;
+    fn sz_utf8_wordbreaks(&self) -> UTF8Wordbreaks<'_>;
 
     /// Returns an iterator over UAX-29 grapheme clusters, in order. Clusters tile
     /// the input contiguously.
-    fn sz_utf8_graphemes(&self) -> Utf8Graphemes<'_>;
+    fn sz_utf8_graphemes(&self) -> UTF8Graphemes<'_>;
 
     /// Returns an iterator over UAX-29 sentences, in order. Sentences tile the input contiguously.
-    fn sz_utf8_sentences(&self) -> Utf8Sentences<'_>;
+    fn sz_utf8_sentences(&self) -> UTF8Sentences<'_>;
 
     /// Returns an iterator over UAX-14 line-break opportunities per Unicode TR14, in order.
     /// Linewrap segments tile the input contiguously, including soft break opportunities. For hard
     /// line splits only, use [`Self::sz_utf8_split_newlines`].
-    fn sz_utf8_linebreaks(&self) -> Utf8Linebreaks<'_>;
+    fn sz_utf8_linebreaks(&self) -> UTF8Linebreaks<'_>;
 }
 
 impl<Source> StringZillableUnary for Source
@@ -1173,47 +1180,47 @@ where
         hash(self)
     }
 
-    fn sz_utf8_runes(&self) -> Utf8View<'_> {
-        Utf8View::new(self.as_ref())
+    fn sz_utf8_runes(&self) -> UTF8View<'_> {
+        UTF8View::new(self.as_ref())
     }
 
-    fn sz_utf8_split_newlines(&self) -> Utf8SplitNewlines<'_> {
-        Utf8SplitNewlines::new(self.as_ref())
+    fn sz_utf8_split_newlines(&self) -> UTF8SplitNewlines<'_> {
+        UTF8SplitNewlines::new(self.as_ref())
     }
 
-    fn sz_utf8_newlines(&self) -> Utf8Newlines<'_> {
-        Utf8Newlines::new(self.as_ref())
+    fn sz_utf8_newlines(&self) -> UTF8Newlines<'_> {
+        UTF8Newlines::new(self.as_ref())
     }
 
-    fn sz_utf8_split_whitespaces(&self) -> Utf8SplitWhitespaces<'_> {
-        Utf8SplitWhitespaces::new(self.as_ref())
+    fn sz_utf8_split_whitespaces(&self) -> UTF8SplitWhitespaces<'_> {
+        UTF8SplitWhitespaces::new(self.as_ref())
     }
 
-    fn sz_utf8_whitespaces(&self) -> Utf8Whitespaces<'_> {
-        Utf8Whitespaces::new(self.as_ref())
+    fn sz_utf8_whitespaces(&self) -> UTF8Whitespaces<'_> {
+        UTF8Whitespaces::new(self.as_ref())
     }
 
-    fn sz_utf8_split_delimiters(&self) -> Utf8SplitDelimiters<'_> {
-        Utf8SplitDelimiters::new(self.as_ref())
+    fn sz_utf8_split_delimiters(&self) -> UTF8SplitDelimiters<'_> {
+        UTF8SplitDelimiters::new(self.as_ref())
     }
 
-    fn sz_utf8_delimiters(&self) -> Utf8Delimiters<'_> {
-        Utf8Delimiters::new(self.as_ref())
+    fn sz_utf8_delimiters(&self) -> UTF8Delimiters<'_> {
+        UTF8Delimiters::new(self.as_ref())
     }
 
-    fn sz_utf8_wordbreaks(&self) -> Utf8Wordbreaks<'_> {
-        Utf8Wordbreaks::new(self.as_ref())
+    fn sz_utf8_wordbreaks(&self) -> UTF8Wordbreaks<'_> {
+        UTF8Wordbreaks::new(self.as_ref())
     }
 
-    fn sz_utf8_graphemes(&self) -> Utf8Graphemes<'_> {
-        Utf8Graphemes::new(self.as_ref())
+    fn sz_utf8_graphemes(&self) -> UTF8Graphemes<'_> {
+        UTF8Graphemes::new(self.as_ref())
     }
 
-    fn sz_utf8_sentences(&self) -> Utf8Sentences<'_> {
-        Utf8Sentences::new(self.as_ref())
+    fn sz_utf8_sentences(&self) -> UTF8Sentences<'_> {
+        UTF8Sentences::new(self.as_ref())
     }
 
-    fn sz_utf8_linebreaks(&self) -> Utf8Linebreaks<'_> {
-        Utf8Linebreaks::new(self.as_ref())
+    fn sz_utf8_linebreaks(&self) -> UTF8Linebreaks<'_> {
+        UTF8Linebreaks::new(self.as_ref())
     }
 }

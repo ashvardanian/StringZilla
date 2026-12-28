@@ -48,7 +48,7 @@ static void LevenshteinEngine_dealloc(LevenshteinEngine *self) {
 
 static int LevenshteinEngine_init(LevenshteinEngine *self, PyObject *args, PyObject *kwargs) {
     // Rounds hold the engine without a lock, so rebuilding it under them is refused.
-    if (self->engine.memory) {
+    if (self->engine.tables.host) {
         PyErr_SetString(PyExc_RuntimeError, "LevenshteinEngine() is already initialized");
         return -1;
     }
@@ -91,7 +91,7 @@ static int LevenshteinEngine_init(LevenshteinEngine *self, PyObject *args, PyObj
 
     sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
-    status = sz_levenshtein_engine_init(&self->engine, &queries, symbol, capabilities, STRINGZILLA_NULL, stream);
+    status = sz_levenshtein_engine_init(&self->engine, &queries, symbol, STRINGZILLA_NULL, capabilities, stream);
     Py_END_ALLOW_THREADS;
     if (status != sz_success_k) {
         sz_py_raise_status(status, "LevenshteinEngine()");
@@ -168,7 +168,7 @@ static char const doc_LevenshteinEngine_distances[] =                           
     "    shorter. A GPU engine reads neither hint.\n"                                                     //
     "  bound (int, optional): The largest distance reported exactly. A candidate past it reports\n"       //
     "    exactly bound + 1, and None keeps every distance exact.\n"                                       //
-    "  stream (Stream | int, optional): A stream of the engine's device, or None on the\n"                //
+    "  stream (Stream, optional): A stream of the engine's device, or None on the\n"                      //
     "    CPU. A device engine enqueues there, so `out` must be device-reachable; a host\n"                //
     "    engine raises BufferError.\n"                                                                    //
     "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"         //
@@ -219,7 +219,7 @@ static PyObject *LevenshteinEngine_distances(LevenshteinEngine *self, PyObject *
         PyErr_SetString(PyExc_TypeError, "distances() needs an `out` buffer to write into");
         return NULL;
     }
-    if (!self->engine.memory) {
+    if (!self->engine.tables.host) {
         PyErr_SetString(PyExc_ValueError, "LevenshteinEngine holds no prepared queries");
         return NULL;
     }
@@ -264,15 +264,8 @@ static PyObject *LevenshteinEngine_distances(LevenshteinEngine *self, PyObject *
             return NULL;
         }
     // A host round decodes rune candidates into its workspace, so their bytes size it.
-    sz_size_t candidates_bytes = 0;
+    sz_size_t const candidates_bytes = capability <= sz_cap_cpus_k ? sz_py_strings_bytes(&candidates) : 0;
     sz_workspace_t needed = {0};
-    if (capability <= sz_cap_cpus_k) {
-        sz_string_view_t views[sz_strings_block_views_k];
-        for (sz_size_t index = 0; index != candidates.count; ++index) {
-            if (index % sz_strings_block_views_k == 0) sz_strings_get_block_(&candidates, index, views);
-            candidates_bytes += views[index % sz_strings_block_views_k].length;
-        }
-    }
     sz_status_t status = sz_levenshtein_distances_workspace(&self->engine, candidates.count, candidates_bytes, &needed,
                                                             stream);
     if (status != sz_success_k) {
@@ -322,7 +315,7 @@ static char const doc_LevenshteinEngine[] =                                     
     "  symbol (str, optional): 'bytes' counts byte edits, 'runes' counts UTF-8 rune edits.\n"        //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
     "    defaulting to capabilities_enabled_cpu.\n"                                                  //
-    "  stream (Stream | int, optional): A stream of that vendor, naming the device, or None\n"       //
+    "  stream (Stream, optional): A stream of that vendor, naming the device, or None\n"             //
     "    on the CPU.\n"                                                                              //
     "Example:\n"                                                                                     //
     "  >>> engine = sz.LevenshteinEngine(sz.Strings(['hello']), symbol='bytes')\n"                   //
@@ -338,12 +331,27 @@ static PyMethodDef LevenshteinEngine_methods[] = {
     {NULL, NULL, 0, NULL},
 };
 
+static PyMemberDef LevenshteinEngine_members[] = {
+    {"count", Py_T_PYSSIZET, offsetof(LevenshteinEngine, engine.count), Py_READONLY,
+     "Queries prepared, the first axis of every output."},
+    {"nbytes", Py_T_PYSSIZET, offsetof(LevenshteinEngine, engine.tables.bytes), Py_READONLY,
+     "Bytes of the prepared block."},
+    {NULL, 0, 0, 0, NULL},
+};
+
+static PyGetSetDef LevenshteinEngine_getset[] = {
+    {"capabilities", sz_py_engine_capabilities, NULL, "The Capability every round runs with.",
+     (void *)offsetof(LevenshteinEngine, engine.capability)},
+    {NULL, NULL, NULL, NULL, NULL},
+};
+
 PyTypeObject *LevenshteinEngineType;
 
 static PyType_Slot LevenshteinEngineType_slots[] = {
     {Py_tp_doc, (void *)doc_LevenshteinEngine},         {Py_tp_new, (void *)PyType_GenericNew},
     {Py_tp_init, (void *)LevenshteinEngine_init},       {Py_tp_dealloc, (void *)LevenshteinEngine_dealloc},
-    {Py_tp_methods, (void *)LevenshteinEngine_methods}, {0, NULL},
+    {Py_tp_methods, (void *)LevenshteinEngine_methods}, {Py_tp_members, (void *)LevenshteinEngine_members},
+    {Py_tp_getset, (void *)LevenshteinEngine_getset},   {0, NULL},
 };
 
 PyType_Spec LevenshteinEngineType_spec = {

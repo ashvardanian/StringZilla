@@ -12,6 +12,8 @@
 #error "The StringZilla C++ SDK links the library; link stringzilla::cpp, not stringzilla::header"
 #endif
 
+#include <exception> // `std::terminate`
+
 #include "stringzilla/utf8_uncased.h"      // `sz_utf8_uncased_search_best`, `sz_utf8_uncased_order_best`
 #include "stringzilla/utf8_uncased_fold.h" // `sz_utf8_uncased_fold_best`
 
@@ -38,13 +40,12 @@ class utf8_uncased_needle_t {
     sz_utf8_uncased_needle_t prepared_;
 
   public:
-    explicit utf8_uncased_needle_t(char const *needle, std::size_t length) noexcept {
-        [[maybe_unused]] sz_status_t const status = sz_utf8_uncased_needle_init_best(needle, length, &prepared_,
-                                                                                     sz_cap_cpus_k, nullptr);
-        sz_assert_(status == sz_success_k);
+    explicit utf8_uncased_needle_t(char const *needle sz_lifetime_bound_, std::size_t length) noexcept {
+        sz_status_t const status = sz_utf8_uncased_needle_init_best(needle, length, &prepared_, sz_cap_cpus_k, nullptr);
+        if (status != sz_success_k) std::terminate();
     }
 
-    explicit utf8_uncased_needle_t(string_view_t needle) noexcept
+    explicit utf8_uncased_needle_t(string_view_t needle sz_lifetime_bound_) noexcept
         : utf8_uncased_needle_t(needle.data(), needle.size()) {}
 
     template <std::size_t array_length_>
@@ -53,7 +54,7 @@ class utf8_uncased_needle_t {
 
     char const *data() const noexcept { return prepared_.start; }
     std::size_t size() const noexcept { return prepared_.length; }
-    sz_utf8_uncased_needle_t const &raw() const noexcept { return prepared_; }
+    sz_utf8_uncased_needle_t const &raw() const noexcept sz_lifetime_bound_ { return prepared_; }
 };
 
 /** The bytes of the UTF-8 sequence @p lead_byte opens, a stray continuation byte counting as one,
@@ -90,9 +91,9 @@ struct matcher_utf8_uncased_search {
     size_type operator()(string_type_ haystack) noexcept {
         sz_size_t match_length = 0;
         sz_cptr_t match = nullptr;
-        [[maybe_unused]] sz_status_t const status = sz_utf8_uncased_search_best(
-            haystack.data(), haystack.size(), &needle_.raw(), &match, &match_length, sz_cap_cpus_k, nullptr);
-        sz_assert_(status == sz_success_k);
+        sz_status_t const status = sz_utf8_uncased_search_best(haystack.data(), haystack.size(), &needle_.raw(), &match,
+                                                               &match_length, sz_cap_cpus_k, nullptr);
+        if (status != sz_success_k) std::terminate();
         if (!match) return string_type_::npos;
         size_type const offset = static_cast<size_type>(match - haystack.data());
         size_type const rest = haystack.size() - offset;

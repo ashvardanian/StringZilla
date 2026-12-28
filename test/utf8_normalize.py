@@ -1,7 +1,7 @@
-"""UTF-8 normalization: sz.utf8_norm, sz.utf8_find_denormalized and Strings.normalize across the NFC, NFD,
+"""UTF-8 normalization: sz.utf8_normalize, sz.utf8_find_denormalized and Strings.normalize across the NFC, NFD,
 NFKC, NFKD and NFKC_Casefold forms.
 
-Mirrors the C++ test/utf8_norm.cpp translation unit.
+Mirrors the C++ test/utf8_normalize.cpp translation unit.
 
 Covers: NFC/NFD/NFKC/NFKD/NFKC_Casefold normalization and denormalization-violation offsets on String and
 bytes input, ligature and combining-mark expansions, case folding and dropped default ignorables,
@@ -16,10 +16,10 @@ cross-backend self-consistency.
 Run:
     uv pip install numpy pyarrow pytest pytest-repeat PyICU
     uv pip install -e . --force-reinstall --no-build-isolation
-    uv run --no-project python -m pytest test/utf8_norm.py -q
-    STRINGZILLA_SEED=42 STRINGZILLA_SCALE=10 uv run --no-project python -m pytest test/utf8_norm.py -q
+    uv run --no-project python -m pytest test/utf8_normalize.py -q
+    STRINGZILLA_SEED=42 STRINGZILLA_SCALE=10 uv run --no-project python -m pytest test/utf8_normalize.py -q
 
-File: test/utf8_norm.py
+File: test/utf8_normalize.py
 Author: Ash Vardanian
 Date: June 15, 2026
 """
@@ -43,48 +43,48 @@ import stringzilla as sz
 # region Unit
 
 
-def test_utf8_norm_matches_unicodedata():
+def test_utf8_normalize_matches_unicodedata():
     """Normalizes ASCII unchanged, converts precomposed/decomposed café and ligatures like `ﬁ` between
     NFC/NFD/NFKC/NFKD, and is idempotent under repeated application.
     Matches `unicodedata.normalize` across several accented and ligature samples for every form."""
 
     # ASCII is unchanged by all forms
     for form in ("NFC", "NFD", "NFKC", "NFKD"):
-        assert sz.utf8_norm("hello", form) == b"hello"
-        assert sz.utf8_norm("", form) == b""
+        assert sz.utf8_normalize("hello", form) == b"hello"
+        assert sz.utf8_normalize("", form) == b""
 
     # NFC vs NFD differ for precomposed characters
     # "café" with precomposed é (U+00E9)
     cafe_nfc = "café"
     cafe_nfd = "café"  # e + combining acute accent
     # NFC of precomposed → precomposed bytes
-    assert sz.utf8_norm(cafe_nfc, "NFC") == cafe_nfc.encode("utf-8")
+    assert sz.utf8_normalize(cafe_nfc, "NFC") == cafe_nfc.encode("utf-8")
     # NFD of precomposed → decomposed bytes
-    assert sz.utf8_norm(cafe_nfc, "NFD") == cafe_nfd.encode("utf-8")
+    assert sz.utf8_normalize(cafe_nfc, "NFD") == cafe_nfd.encode("utf-8")
     # NFC of decomposed → precomposed bytes (composition)
-    assert sz.utf8_norm(cafe_nfd, "NFC") == cafe_nfc.encode("utf-8")
+    assert sz.utf8_normalize(cafe_nfd, "NFC") == cafe_nfc.encode("utf-8")
 
     # NFKD of fi ligature (U+FB01) decomposes to "fi"
-    assert sz.utf8_norm("ﬁ", "NFKD") == b"fi"
-    assert sz.utf8_norm("ﬁ", "NFKC") == b"fi"
+    assert sz.utf8_normalize("ﬁ", "NFKD") == b"fi"
+    assert sz.utf8_normalize("ﬁ", "NFKC") == b"fi"
 
     # Idempotence: normalizing an already-normalized string gives the same result
     for form in ("NFC", "NFD", "NFKC", "NFKD"):
-        once = sz.utf8_norm("café", form)
-        twice = sz.utf8_norm(once, form)
+        once = sz.utf8_normalize("café", form)
+        twice = sz.utf8_normalize(once, form)
         assert once == twice, f"Idempotence failed for form {form}"
 
     # Method form on String
-    assert sz.String("café").utf8_norm("NFD") == "café".encode()
+    assert sz.String("café").utf8_normalize("NFD") == "café".encode()
 
     # Bytes input
-    assert sz.utf8_norm("café".encode(), "NFC") == "café".encode()
+    assert sz.utf8_normalize("café".encode(), "NFC") == "café".encode()
 
     # Cross-check with Python unicodedata.normalize
     for sample in ("café", "Ångström", "ﬁle", "ẛ̣"):
         for form in ("NFC", "NFD", "NFKC", "NFKD"):
             expected = unicodedata.normalize(form, sample).encode("utf-8")
-            got = sz.utf8_norm(sample, form)
+            got = sz.utf8_normalize(sample, form)
             assert got == expected, f"Mismatch for {sample!r} form={form}: {got!r} != {expected!r}"
 
 
@@ -100,10 +100,10 @@ def test_utf8_norm_matches_unicodedata():
         ("Å", "NFD", "Å".encode()),  # Å → A + ring above
     ],
 )
-def test_utf8_norm_expansions(input_str, form, expected):
-    """`utf8_norm` produces the expected bytes for known ligature and accent expansions: fi/ff/fl
+def test_utf8_normalize_expansions(input_str, form, expected):
+    """`utf8_normalize` produces the expected bytes for known ligature and accent expansions: fi/ff/fl
     ligatures under NFKD/NFKC, and café/Å under NFD/NFC."""
-    assert sz.utf8_norm(input_str, form) == expected
+    assert sz.utf8_normalize(input_str, form) == expected
 
 
 def test_utf8_find_denormalized_locates_the_first_violation():
@@ -118,16 +118,13 @@ def test_utf8_find_denormalized_locates_the_first_violation():
     precomposed = "café"  # NFC: already composed
     assert sz.utf8_find_denormalized(precomposed, "NFC") is None
     nfd_violation = sz.utf8_find_denormalized(precomposed, "NFD")
-    assert nfd_violation is not None
-    assert isinstance(nfd_violation, int)
-    assert nfd_violation >= 0
+    assert nfd_violation == len("caf")
 
     # A decomposed sequence (e + combining accent) is valid NFD but violates NFC
     decomposed = "café"  # NFD: e + combining acute
     assert sz.utf8_find_denormalized(decomposed, "NFD") is None
     nfc_violation = sz.utf8_find_denormalized(decomposed, "NFC")
-    assert nfc_violation is not None
-    assert isinstance(nfc_violation, int)
+    assert nfc_violation == len("cafe")
 
     # Method form on String
     assert sz.String("hello").utf8_find_denormalized("NFC") is None
@@ -195,11 +192,12 @@ NFKC_CASEFOLD_TEXTS = [
 """Well-formed text through every step of NFKC_Casefold, all assigned before Unicode 15."""
 
 
-def test_utf8_norm_nfkc_casefold():
+def test_utf8_normalize_nfkc_casefold():
     """NFKC_Casefold folds case, expands compatibility characters and drops default ignorables, as a
-    `unicodedata` rebuild of toNFKC_Casefold does, through `sz.utf8_norm`, `Strings.normalize` and the quick check."""
+    `unicodedata` rebuild of toNFKC_Casefold does, through `sz.utf8_normalize`, `Strings.normalize` and the
+    quick check."""
     expected = [nfkc_casefold_reference(text) for text in NFKC_CASEFOLD_TEXTS]
-    assert [sz.utf8_norm(text, "NFKC_Casefold").decode() for text in NFKC_CASEFOLD_TEXTS] == expected
+    assert [sz.utf8_normalize(text, "NFKC_Casefold").decode() for text in NFKC_CASEFOLD_TEXTS] == expected
     assert [str(text) for text in sz.Strings(NFKC_CASEFOLD_TEXTS).normalize("NFKC_Casefold")] == expected
     assert sz.utf8_find_denormalized("strasse", "NFKC_Casefold") is None
     assert sz.utf8_find_denormalized("Strasse", "NFKC_Casefold") == 0
@@ -211,7 +209,7 @@ def test_utf8_norm_nfkc_casefold():
 # region Conformance
 
 
-def test_utf8_norm_official_conformance(normalization_cases):
+def test_utf8_normalize_official_conformance(normalization_cases):
     """Authoritative NFC/NFD/NFKC/NFKD conformance against the official NormalizationTest.txt.
 
     Version-pinned to the project's target Unicode 17.0 and independent of ICU's or the host Python's
@@ -225,7 +223,7 @@ def test_utf8_norm_official_conformance(normalization_cases):
         expected_by_form = {"NFC": nfc, "NFD": nfd, "NFKC": nfkc, "NFKD": nfkd}
         for form, expected_text in expected_by_form.items():
             expected = expected_text.encode("utf-8")
-            got = sz.utf8_norm(source, form)
+            got = sz.utf8_normalize(source, form)
             if got != expected:
                 codepoints = " ".join(f"{ord(character):04X}" for character in source)
                 failures.append((form, codepoints, expected.hex(), got.hex()))
@@ -235,12 +233,12 @@ def test_utf8_norm_official_conformance(normalization_cases):
     )
 
 
-def test_utf8_norm_canonical_ordering(rng: Random, combining_classes):
+def test_utf8_normalize_canonical_ordering(rng: Random, combining_classes):
     """Independent canonical-ordering invariant: within each combining run, NFD output must order marks by
     non-decreasing Canonical_Combining_Class. Checked over random non-canonical combining scrambles, using the
     CCC table directly and needing no external normalizer."""
     for text in combining_scrambles(combining_classes, rng, scaled_iterations(300)):
-        normalized = sz.utf8_norm(text, "NFD").decode("utf-8")
+        normalized = sz.utf8_normalize(text, "NFD").decode("utf-8")
         previous_class = 0
         for character in normalized:
             combining_class = combining_classes.get(ord(character), 0)
@@ -260,7 +258,7 @@ def test_utf8_norm_canonical_ordering(rng: Random, combining_classes):
 
 
 @pytest.mark.parametrize("form", ["NFC", "NFD", "NFKC", "NFKD", "NFKC_Casefold"])
-def test_utf8_norm_all_codepoints_icu(form: str):
+def test_utf8_normalize_all_codepoints_icu(form: str):
     """Exhaustive single-codepoint normalization vs ICU's Normalizer2, for every codepoint assigned in the
     locally-installed ICU's Unicode version.
 
@@ -279,7 +277,7 @@ def test_utf8_norm_all_codepoints_icu(form: str):
             continue
         char = chr(codepoint)
         expected = normalize(char).encode("utf-8")
-        got = sz.utf8_norm(char, form)
+        got = sz.utf8_normalize(char, form)
         if got != expected:
             mismatches.append((f"U+{codepoint:04X}", expected.hex(), got.hex()))
 
@@ -290,7 +288,7 @@ def test_utf8_norm_all_codepoints_icu(form: str):
 
 
 @pytest.mark.parametrize("form", ["NFC", "NFD", "NFKC", "NFKD"])
-def test_utf8_norm_hangul_syllables(form: str):
+def test_utf8_normalize_hangul_syllables(form: str):
     """Exhaustive sweep over the Hangul syllable block, precomposed and decomposed, vs
     `unicodedata.normalize`.
 
@@ -306,7 +304,7 @@ def test_utf8_norm_hangul_syllables(form: str):
         syllable = chr(codepoint)
         for source in (syllable, unicodedata.normalize("NFD", syllable)):
             expected = unicodedata.normalize(form, source).encode("utf-8")
-            got = sz.utf8_norm(source, form)
+            got = sz.utf8_normalize(source, form)
             if got != expected:
                 mismatches.append((f"U+{codepoint:04X}", expected.hex(), got.hex()))
 
@@ -316,7 +314,7 @@ def test_utf8_norm_hangul_syllables(form: str):
 
 
 @pytest.mark.parametrize("form", ["NFC", "NFD", "NFKC", "NFKD", "NFKC_Casefold"])
-def test_utf8_norm_random_sequences_icu(form: str, rng: Random):
+def test_utf8_normalize_random_sequences_icu(form: str, rng: Random):
     """Multi-codepoint normalization vs ICU: random base-letter + combining-mark sequences exercise composition
     and canonical ordering across codepoint boundaries, which the exhaustive single-codepoint sweep cannot reach."""
     icu = pytest.importorskip("icu", reason="PyICU is not installed")  # noqa: F841
@@ -331,7 +329,7 @@ def test_utf8_norm_random_sequences_icu(form: str, rng: Random):
     for _ in range(scaled_iterations(500)):
         text = "".join(rng.choice(alphabet) for _ in range(rng.randint(1, 16)))
         expected = normalize(text).encode("utf-8")
-        got = sz.utf8_norm(text, form)
+        got = sz.utf8_normalize(text, form)
         if got != expected:
             mismatches.append((" ".join(f"{ord(c):04X}" for c in text), expected.hex(), got.hex()))
 
@@ -352,7 +350,7 @@ def test_utf8_prose_normalizes_like_icu():
     assert sz.utf8_find_denormalized(PROSE_HOTEL_REVIEW, "NFC") is not None
     for text in (PROSE_HOTEL_REVIEW, PROSE_SCIENCE_ABSTRACT, PROSE_DEVANAGARI_TIP, PROSE_RTL_SCRIPTS):
         for form in ("NFC", "NFD", "NFKC", "NFKD"):
-            assert sz.utf8_norm(text, form) == icu_normalizer(form)(text).encode("utf-8")
+            assert sz.utf8_normalize(text, form) == icu_normalizer(form)(text).encode("utf-8")
 
 
 # endregion Oracles
@@ -364,7 +362,7 @@ def test_utf8_prose_normalizes_like_icu():
 NORMALIZATION_FORMS = ("NFC", "NFD", "NFKC", "NFKD")
 
 
-UTF8_NORM_BACKEND_DIFFERENTIAL_TEXTS = [
+UTF8_NORMALIZE_BACKEND_DIFFERENTIAL_TEXTS = [
     "hello",
     "café",  # precomposed é
     "café",  # decomposed e + combining acute
@@ -378,19 +376,21 @@ UTF8_NORM_BACKEND_DIFFERENTIAL_TEXTS = [
 
 
 @pytest.mark.parametrize("form", NORMALIZATION_FORMS)
-@pytest.mark.parametrize("text", UTF8_NORM_BACKEND_DIFFERENTIAL_TEXTS)
-def test_utf8_norm_agrees_across_backends(backend_results, text, form):
-    """utf8_norm must agree across every SIMD backend and match CPython's unicodedata.normalize under
+@pytest.mark.parametrize("text", UTF8_NORMALIZE_BACKEND_DIFFERENTIAL_TEXTS)
+def test_utf8_normalize_agrees_across_backends(backend_results, text, form):
+    """utf8_normalize must agree across every SIMD backend and match CPython's unicodedata.normalize under
     every config, for precomposed/decomposed forms, ligatures, combining-mark stacks, and inputs
     straddling the 16/32/64-byte SIMD lanes."""
     expected = unicodedata.normalize(form, text).encode("utf-8")
-    results = backend_results(lambda capabilities: sz.utf8_norm(text, form, capabilities=capabilities))
+    results = backend_results(lambda capabilities: sz.utf8_normalize(text, form, capabilities=capabilities, out=None))
     for vendor, gpu in enabled_gpus.items():
         stream = getattr(sz.Stream, vendor)(0)
         source = memoryview(sz.copy(text.encode(), gpu, stream=stream))
         growth = 3 if form in ("NFD", "NFC") else 11
         out = sz.copy(len(text.encode()) * growth, gpu, memory=sz.MemoryKind.PINNED, stream=stream)
-        length = sz.utf8_norm(source, form, capabilities=gpu, out=out, stream=stream)
+        length = sz.utf8_normalize(source, form, capabilities=gpu, out=out, stream=stream)
+        with pytest.raises(ValueError, match="needs out="):
+            sz.utf8_normalize(source, form, capabilities=gpu, stream=stream)
         sz.synchronize(gpu, stream)
         normalized = memoryview(out)
         results[gpu] = bytes(normalized[:length])
@@ -399,17 +399,17 @@ def test_utf8_norm_agrees_across_backends(backend_results, text, form):
 
 @pytest.mark.parametrize("form", NORMALIZATION_FORMS)
 @pytest.mark.parametrize("raw", malformed_utf8_corpus())
-def test_utf8_norm_agrees_across_backends_on_malformed_text(backend_results, raw, form):
+def test_utf8_normalize_agrees_across_backends_on_malformed_text(backend_results, raw, form):
     """Malformed UTF-8 must normalize identically and never crash across every SIMD backend."""
-    results = backend_results(lambda capabilities: sz.utf8_norm(raw, form, capabilities=capabilities))
+    results = backend_results(lambda capabilities: sz.utf8_normalize(raw, form, capabilities=capabilities))
     assert_backends_agree(results, format_inputs=lambda: f"{raw.hex()} form={form}")
 
 
 @pytest.mark.parametrize("form", NORMALIZATION_FORMS)
-def test_utf8_norm_agrees_across_backends_on_random_text(backend_results, rng: Random, form):
+def test_utf8_normalize_agrees_across_backends_on_random_text(backend_results, rng: Random, form):
     """Random ASCII corpora must normalize identically across every SIMD backend."""
     text = get_random_string(rng)
-    results = backend_results(lambda capabilities: sz.utf8_norm(text, form, capabilities=capabilities))
+    results = backend_results(lambda capabilities: sz.utf8_normalize(text, form, capabilities=capabilities))
     assert_backends_agree(results, format_inputs=lambda: f"{text!r} form={form}")
 
 
@@ -418,7 +418,7 @@ def test_strings_normalize_agrees_across_backends(backend_results, form: str):
     """`Strings.normalize` brings a whole collection into `form` in one call, agreeing across every backend and
     GPU with `unicodedata.normalize`, or the rebuild of toNFKC_Casefold, over a tape and a slice whose offsets
     start past zero, while a GPU refuses strings in host memory."""
-    texts = UTF8_NORM_BACKEND_DIFFERENTIAL_TEXTS + NFKC_CASEFOLD_TEXTS
+    texts = UTF8_NORMALIZE_BACKEND_DIFFERENTIAL_TEXTS + NFKC_CASEFOLD_TEXTS
     reference = nfkc_casefold_reference if form == "NFKC_Casefold" else lambda text: unicodedata.normalize(form, text)
     expected = [reference(text) for text in texts]
 

@@ -2032,7 +2032,7 @@ STRINGZILLA_DEVICE sz_size_t sz_subdocuments_token_length_simt_(sz_subdocuments_
  *  product calls it from a kernel of its own under any launch. Its engine is one
  *  @c sz_subdocuments_engine_init_serial compiled into memory the device reads, with a forward DFA
  *  for its filters' patterns, taken by value or moved by @c sz_subdocuments_engine_on_device_ onto
- *  the device copies its and its @c regex 's @c memory_device name, and every lane of a group
+ *  the device copies its and its @c regex 's @c tables.device name, and every lane of a group
  *  passes the same arguments; the group's @c lanes is a power of two of at most 32, as its
  *  @c ballot answers in 32 bits. Each walk takes a stack of @c frames frames of
  *  @ref sz_subdocuments_frame_words_simt_ words, and the JSON walks a key buffer of @c key_bytes,

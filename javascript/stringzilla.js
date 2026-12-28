@@ -255,7 +255,7 @@ export default {
      */
     utf8Seek: compiled.utf8Seek,
 
-    /** Unicode normalization form constants for `utf8Norm` and `utf8FindDenormalized`. */
+    /** Unicode normalization form constants for `utf8Normalize` and `utf8FindDenormalized`. */
     Utf8NormalForm: { NFD: 0, NFC: 1, NFKD: 2, NFKC: 3 },
 
     /**
@@ -266,7 +266,7 @@ export default {
      *  @param validate - If true, validates UTF-8 and throws on invalid input
      *  @returns Normalized UTF-8 bytes
      */
-    utf8Norm: compiled.utf8Norm,
+    utf8Normalize: compiled.utf8Normalize,
 
     /**
      *  Finds the first byte violating the requested Unicode normal form.

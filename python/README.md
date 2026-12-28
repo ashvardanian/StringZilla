@@ -39,7 +39,7 @@ CMAKE_BUILD_PARALLEL_LEVEL=2 pip install .
 
 ## Types
 
-The `stringzilla` module exposes `String`, `Strings`, and `File`, the incremental hashers `Hasher`, `Sha256` and `Sha256s`, the batch engines `LevenshteinEngine`, `NgramsEngine` and `SubstringsEngine`, plus a family of UTF-8 iterator types.
+The `stringzilla` module exposes `String`, `Strings`, and `File`, the incremental hashers `Hasher`, `SHA256` and `SHA256s`, the batch engines `LevenshteinEngine`, `NgramsEngine` and `SubstringsEngine`, plus a family of UTF-8 iterator types.
 
 ### `String`
 
@@ -359,9 +359,9 @@ assert h.digest() == sz.hash(b"hello world")
 assert len(h.hexdigest()) == 16
 ```
 
-### Incremental `Sha256` Compatible with `hashlib`
+### Incremental `SHA256` Compatible with `hashlib`
 
-`Sha256()` is an incremental SHA-256 hasher with a `hashlib`-compatible interface, hardware-accelerated where available.
+`SHA256()` is an incremental SHA-256 hasher with a `hashlib`-compatible interface, hardware-accelerated where available.
 
 - `update(data)` — absorb a `str`/`bytes` chunk; returns `self`.
 - `digest()` — current 32-byte digest as `bytes`.
@@ -373,19 +373,19 @@ assert len(h.hexdigest()) == 16
 import stringzilla as sz
 import hashlib
 
-assert sz.Sha256().update(b"abc").hexdigest() == hashlib.sha256(b"abc").hexdigest()
+assert sz.SHA256().update(b"abc").hexdigest() == hashlib.sha256(b"abc").hexdigest()
 
-a = sz.Sha256().update(b"ab")
-assert a.copy().update(b"c").hexdigest() == sz.Sha256().update(b"abc").hexdigest()
+a = sz.SHA256().update(b"ab")
+assert a.copy().update(b"c").hexdigest() == sz.SHA256().update(b"abc").hexdigest()
 ```
 
-### `Sha256s` for Many Messages at Once
+### `SHA256s` for Many Messages at Once
 
 Digesting one message is a serial dependency chain, but independent messages compress in parallel lanes — sixteen at a time on AVX-512, eight on AVX2.
-`Sha256s(lanes)` holds one hasher per lane, with `update(chunks)` taking exactly one chunk per lane and `digest(out=None)`, `hexdigest()`, `reset()`, `copy()` and `len()` behaving as on `Sha256`.
-`Sha256s(lanes, capabilities=gpu, stream=stream)` keeps its lanes in the pinned memory of that stream's GPU.
+`SHA256s(lanes)` holds one hasher per lane, with `update(chunks)` taking exactly one chunk per lane and `digest(out=None)`, `hexdigest()`, `reset()`, `copy()` and `len()` behaving as on `SHA256`.
+`SHA256s(lanes, capabilities=gpu, stream=stream)` keeps its lanes in the pinned memory of that stream's GPU.
 `update` and `digest` run on the GPU when given `capabilities=gpu` and `stream=` in that call, read chunks from `Strings.copy(gpu)`, and join the stream before returning.
-Lanes are workers rather than messages: `lanes[i]` reads one as a `Sha256`, and `lanes[i] = sz.Sha256()` retires a finished lane while the others keep streaming.
+Lanes are workers rather than messages: `lanes[i]` reads one as a `SHA256`, and `lanes[i] = sz.SHA256()` retires a finished lane while the others keep streaming.
 
 `sz.hmac_sha256(key, message, out=None)` takes either one message or a collection, authenticating a batch of tokens sharing a secret through the same kernels.
 
@@ -400,8 +400,8 @@ import numpy as np
 import stringzilla as sz
 
 texts = sz.Strings(["alpha", "beta", "gamma"])
-lanes = sz.Sha256s(len(texts))
-digests = np.empty((len(lanes), sz.Sha256.digest_length), np.uint8)
+lanes = sz.SHA256s(len(texts))
+digests = np.empty((len(lanes), sz.SHA256.digest_length), np.uint8)
 lanes.update(texts).digest(out=digests)
 
 tags = sz.hmac_sha256(b"secret", texts)   # one 32-byte tag per message
@@ -503,7 +503,7 @@ Every verb below is one native call over the whole collection and returns a new 
 - `translate(table)`: maps every byte through a 256-byte table or a `dict`, as `bytes.translate` does for each string.
 - `escape(kind='json')`: escapes every string for a text format.
 - `unescape(kind='json')`: reverses `escape`, raising `ValueError` that names the index of the first string holding a malformed escape.
-- `normalize(form='NFC')`: brings every string into a Unicode form, as `unicodedata.normalize` does, taking the forms `utf8_norm` takes.
+- `normalize(form='NFC')`: brings every string into a Unicode form, as `unicodedata.normalize` does, taking the forms `utf8_normalize` takes.
 - All four also take `capabilities=` and `stream=`: a GPU mask reads strings from `Strings.copy(gpu)`, refuses host-resident ones with `BufferError`, and joins the stream before returning.
 
 The escape kinds follow the standard library's own writers and readers:
@@ -715,7 +715,7 @@ assert out[1] == 0.0
 Every engine constructor takes keyword-only `capabilities=` and `stream=`.
 `capabilities=` defaults to every CPU capability, clamped to what this CPU runs, and a GPU producer's mask, like `sz.capabilities_enabled_cuda(0)`, builds the engine on that vendor.
 It prepares the batch where a kernel reaches it and resolves the launch geometry once, and every later round of that engine runs there.
-`stream=` is an `sz.Stream`, or a stream from `sz.stream_init_cuda` as an integer, which names the device, and it carries only the preparation: the engine does not keep it; a CPU engine takes no stream, and a GPU one refuses `None`.
+`stream=` is an `sz.Stream`, which names the device, and it carries only the preparation: the engine does not keep it; a CPU engine takes no stream, and a GPU one refuses `None`.
 `SubstringsEngine` also takes a `haystacks_budget` and `NgramsEngine` a `candidates_budget`, the most one round may carry on a device, which the CPU ignores.
 A substrings workspace is sized from those budgets and a round past its budget is refused, while CUDA overlap keeps no per-candidate arena and ignores its budget.
 
@@ -726,7 +726,8 @@ Every verb then takes its own keyword-only `stream`, so one engine can be scored
 
 A device engine reads its inputs in place, so they come from `sz.Strings(texts).copy(gpu)`, and a host `Strings` raises `BufferError`, while a host engine reads a copy made for any capabilities.
 `sz.Stream.cuda(ordinal)`, beside `rocm` and `metal`, owns a stream on one device and serves every `stream=`.
-`sz.Stream.adopt_cuda(handle)`, beside `adopt_rocm` and `adopt_metal`, wraps a `cudaStream_t` the caller keeps owning.
+`sz.Stream.adopt_cuda(ordinal, handle)`, beside `adopt_rocm` and `adopt_metal`, wraps a `cudaStream_t` the caller keeps owning.
+Every engine reports its `count` of queries or patterns, the `nbytes` it holds, and the `capabilities` its rounds run with.
 
 ```python
 import stringzilla as sz
@@ -749,7 +750,7 @@ A host engine given a `stream` raises `BufferError`, and otherwise has always fi
 
 Every workspace query returns a `Workspace` of two `WorkspaceShape` parts: `host`, pages the calling thread reads and writes without waiting for the stream, and `device`, memory where the stream computes.
 Scratch is device memory, so a verb given no `workspace=` allocates its own there.
-Results the host reads are pinned: on a GPU mask, `Strings.translate`, `escape`, `unescape` and `normalize` allocate their output tape in that vendor's pinned memory, and `Sha256s` keeps its lanes there.
+Results the host reads are pinned: on a GPU mask, `Strings.translate`, `escape`, `unescape` and `normalize` allocate their output tape in that vendor's pinned memory, and `SHA256s` keeps its lanes there.
 Pinned memory is the default of `copy` and `Strings.copy`, scratch is device memory, and unified memory comes only from `memory=sz.MemoryKind.UNIFIED`.
 `sz.copy(buffer, capabilities, *, memory=sz.MemoryKind.PINNED, out=None, stream=None)` copies any buffer into a new block and returns a writable `sz.Buffer`, freed with it.
 `memory=` picks the block by its `sz.MemoryKind`: `PINNED`, host memory the device reads and copies without staging, `DEVICE`, memory only the device addresses, or `UNIFIED`, memory both address, whose pages migrate to whichever side touches them.
@@ -831,7 +832,7 @@ These apply Unicode case folding, correctly handling one-to-many expansions such
 - `utf8_uncased_matches(haystack, needle, include_overlapping=False)` — iterate over all uncased matches, yielding each matched region as a `String` view whose length may differ from `needle` due to folding expansions; an empty `needle` matches at every codepoint boundary, the end included.
 
 Pass `validate=True` to validate UTF-8 before processing.
-`utf8_uncased_fold` and `utf8_norm` also take `out=`, `capabilities=` and `stream=`: they write into `out` and return the written length, and a GPU mask reads a memoryview of `sz.copy` and writes into an `out` from it.
+`utf8_uncased_fold` and `utf8_normalize` also take `out=`, `capabilities=` and `stream=`: they write into `out` and return the written length, and a GPU mask reads a memoryview of `sz.copy` and writes into an `out` from it.
 
 ```python
 import stringzilla as sz
@@ -847,17 +848,17 @@ assert [str(m) for m in sz.utf8_uncased_matches("Hello HELLO hello", "hello")] =
 
 These mirror `unicodedata.normalize` but operate on raw UTF-8 bytes.
 
-- `utf8_norm(text, form, validate=False)` — normalize to one of `'NFC'`, `'NFD'`, `'NFKC'`, `'NFKD'`, `'NFKC_Casefold'`; returns `bytes`.
+- `utf8_normalize(text, form, validate=False)` — normalize to one of `'NFC'`, `'NFD'`, `'NFKC'`, `'NFKD'`, `'NFKC_Casefold'`; returns `bytes`.
   `'NFKC_Casefold'` is the Unicode toNFKC_Casefold, the keys search engines match on: NFKC with full case folding and without default-ignorable codepoints.
 - `utf8_find_denormalized(text, form)` — return the byte offset of the first codepoint that breaks the given normalization form, or `None` if the string is already fully normalized.
 
 ```python
 import stringzilla as sz
 
-assert sz.utf8_norm("café", "NFD") == b"cafe\xcc\x81"          # decomposed
-assert sz.utf8_norm("ﬁ", "NFKD") == b"fi"                      # ligature expanded
+assert sz.utf8_normalize("café", "NFD") == b"cafe\xcc\x81"          # decomposed
+assert sz.utf8_normalize("ﬁ", "NFKD") == b"fi"                      # ligature expanded
 assert sz.utf8_find_denormalized("café", "NFC") is None        # already NFC
-assert sz.utf8_norm("Straße­", "NFKC_Casefold") == b"strasse"   # folded, soft hyphen dropped
+assert sz.utf8_normalize("Straße­", "NFKC_Casefold") == b"strasse"   # folded, soft hyphen dropped
 ```
 
 ## Runtime Dispatch
@@ -873,8 +874,7 @@ The producers report capabilities for the CPU, or for one GPU by its runtime's o
 - `sz.capabilities_enabled_cpu`, `sz.capabilities_enabled_cuda(ordinal)` — what calls dispatch with, both of the above; on the CPU it always has `SERIAL`.
 - `sz.count_devices_cuda()` — the number of CUDA devices, zero when none answers, as when this build lacks its kernels; an ordinal past the last device raises `ValueError`.
 - `sz.configure_thread_cpu(capabilities)` — prepare the calling thread for the kernels of `capabilities`; call it on every thread that runs kernels.
-- `sz.Stream.cuda(ordinal)`, `sz.Stream.adopt_cuda(handle)` — open a stream on one device or wrap a `cudaStream_t` the caller keeps owning, freed with the object.
-- `sz.stream_init_cuda(ordinal)`, `sz.stream_adopt_cuda(handle)`, `sz.stream_free_cuda(stream)` — the same stream as an integer, which the caller frees once nothing queued on it remains.
+- `sz.Stream.cuda(ordinal)`, `sz.Stream.adopt_cuda(ordinal, handle)` — open a stream on one device or wrap a `cudaStream_t` the caller keeps owning, freed with the object.
 - `sz.synchronize(capabilities, stream=None)` — wait for everything queued on one stream of the vendor `capabilities` names; a no-op on the CPU.
 
 ROCm and Metal have the same `_rocm` and `_metal` producers.
@@ -891,4 +891,4 @@ sz.configure_thread_cpu(sz.capabilities_enabled_cpu)          # on a thread that
 ```
 
 Engines dispatch every call with the capabilities they were constructed with.
-The stateful objects, like `Hasher`, `Sha256` and the AES keys, keep no capabilities, so each of their methods takes its own `capabilities=`.
+The stateful objects, like `Hasher`, `SHA256` and the AES keys, keep no capabilities, so each of their methods takes its own `capabilities=`.

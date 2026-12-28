@@ -18,7 +18,6 @@
  *  - @c sz_py_export_strings_as_view.
  *  - @c sz_py_export_strings_as_u32tape.
  *  - @c sz_py_export_strings_as_u64tape.
- *  - @c sz_py_replace_strings_allocator.
  *
  *  Function Naming Convention:
  *  - `String_like_*`: Functions callable both as module-level functions and as member methods.
@@ -41,16 +40,13 @@
  *  An importer carries its own copy of this layout and casts the capsule pointer to it, so the two
  *  must stay identical: a field added, removed, or reordered on one side alone makes the other
  *  misread memory with no diagnostic, since the capsule carries no version tag. The same holds for
- *  the @c sz_allocator_t that @c sz_py_replace_strings_allocator fills, four pointers with
- *  @c reallocate between @c allocate and @c free, and for the 32-byte @c sz_strings_view_t, so an
- *  importer builds against the same headers.
+ *  the 32-byte @c sz_strings_view_t, so an importer builds against the same headers.
  */
 typedef struct PyAPI {
     sz_bool_t (*sz_py_export_string_like)(PyObject *, sz_cptr_t *, sz_size_t *);
     sz_bool_t (*sz_py_export_strings_as_view)(PyObject *, sz_strings_view_t *);
     sz_bool_t (*sz_py_export_strings_as_u32tape)(PyObject *, sz_cptr_t *, sz_u32_t const **, sz_size_t *);
     sz_bool_t (*sz_py_export_strings_as_u64tape)(PyObject *, sz_cptr_t *, sz_u64_t const **, sz_size_t *);
-    sz_bool_t (*sz_py_replace_strings_allocator)(PyObject *, sz_allocator_t *);
 } PyAPI;
 
 #pragma region Capabilities
@@ -72,8 +68,11 @@ int sz_py_export_capabilities(PyObject *capabilities_object, sz_capability_t *ca
     }
     unsigned long long const bits = PyLong_AsUnsignedLongLong(capabilities_object);
     if (bits == (unsigned long long)-1 && PyErr_Occurred()) return -1;
-    // The lookup drops what this CPU lacks, and a GPU capability would get host pointers
-    *capabilities = (sz_capability_t)bits & sz_cap_cpus_k;
+    if (bits & sz_cap_gpus_k) {
+        PyErr_SetString(PyExc_BufferError, "this call runs on the CPU only, and got a GPU capability");
+        return -1;
+    }
+    *capabilities = (sz_capability_t)bits;
     return 0;
 }
 
@@ -104,6 +103,10 @@ static PyObject *capability_from_mask_(sz_capability_t capabilities) {
     PyObject *capability = PyObject_CallFunctionObjArgs(capability_type, bits, NULL);
     Py_DECREF(bits);
     return capability;
+}
+
+PyObject *sz_py_engine_capabilities(PyObject *engine, void *offset) {
+    return capability_from_mask_(*(sz_capability_t const *)sz_advance_bytes_const_(engine, (sz_size_t)offset));
 }
 
 sz_py_allocator_init_t sz_py_export_memory_kind(PyObject *memory_object) {
@@ -138,7 +141,7 @@ int sz_py_export_engine_placement(PyObject *capabilities_object, PyObject *strea
         return -1;
     }
     if (*stream) {
-        PyErr_SetString(PyExc_ValueError, "a CPU engine takes no stream");
+        PyErr_SetString(PyExc_BufferError, "CPU capabilities take no stream");
         return -1;
     }
     return 0;
@@ -193,18 +196,20 @@ typedef struct {
 
 static PyTypeObject *StreamType;
 
-/** Wraps the stream record @p handle as a @c stringzilla.Stream of @p type, or as an integer for a
- *  null one, freeing it with @p release if that fails. */
+/** Wraps the stream record @p handle as a @c stringzilla.Stream of @p type, freeing it with
+ *  @p release if that fails. */
 static PyObject *stream_wrapped_(PyObject *type, sz_stream_t handle, void (*release)(sz_stream_t)) {
-    PyObject *const wrapped = type ? (PyObject *)PyObject_New(Stream, (PyTypeObject *)type)
-                                   : PyLong_FromVoidPtr(handle);
-    if (!wrapped) release(handle);
-    else if (type) ((Stream *)wrapped)->handle = handle, ((Stream *)wrapped)->free = release;
-    return wrapped;
+    Stream *const wrapped = PyObject_New(Stream, (PyTypeObject *)type);
+    if (!wrapped) {
+        release(handle);
+        return NULL;
+    }
+    wrapped->handle = handle, wrapped->free = release;
+    return (PyObject *)wrapped;
 }
 
-/** One GPU producer's new stream on the device numbered @p ordinal_object, wrapped for @p type,
- *  raising ValueError past the last one. */
+/** One GPU producer's new stream on the device numbered @p ordinal_object, raising ValueError past
+ *  the last one. */
 static PyObject *stream_created_(PyObject *type, sz_status_t (*init)(sz_size_t, sz_stream_t *),
                                  void (*release)(sz_stream_t), PyObject *ordinal_object, char const *context) {
     Py_ssize_t const ordinal = PyLong_AsSsize_t(ordinal_object);
@@ -220,28 +225,27 @@ static PyObject *stream_created_(PyObject *type, sz_status_t (*init)(sz_size_t, 
     return NULL;
 }
 
-/** One GPU producer's stream, wrapped for @p type, over the vendor stream @p handle_object the
- *  caller keeps owning. */
-static PyObject *stream_adopted_(PyObject *type, sz_status_t (*adopt)(void *, sz_stream_t *),
-                                 void (*release)(sz_stream_t), PyObject *handle_object, char const *context) {
-    void *const handle = PyLong_AsVoidPtr(handle_object);
+/** One GPU producer's stream over the vendor stream @p args name after the ordinal of its device,
+ *  raising ValueError past the last one; the caller keeps owning that stream. */
+static PyObject *stream_adopted_(PyObject *type, sz_status_t (*adopt)(sz_size_t, void *, sz_stream_t *),
+                                 void (*release)(sz_stream_t), PyObject *const *args, Py_ssize_t args_count,
+                                 char const *context) {
+    if (args_count != 2)
+        return PyErr_Format(PyExc_TypeError, "%s takes an ordinal and a handle, got %zd arguments", context,
+                            args_count);
+    Py_ssize_t const ordinal = PyLong_AsSsize_t(args[0]);
+    if (ordinal == -1 && PyErr_Occurred()) return NULL;
+    if (ordinal < 0)
+        return PyErr_Format(PyExc_ValueError, "%s: ordinal must be non-negative, got %zd", context, ordinal);
+    void *const handle = PyLong_AsVoidPtr(args[1]);
     if (!handle && PyErr_Occurred()) return NULL;
     sz_stream_t stream = NULL;
-    sz_status_t const status = adopt(handle, &stream);
+    sz_status_t const status = adopt((sz_size_t)ordinal, handle, &stream);
     if (status == sz_success_k) return stream_wrapped_(type, stream, release);
+    if (status == sz_missing_gpu_k)
+        return PyErr_Format(PyExc_ValueError, "%s: no device %zd in this process", context, ordinal);
     sz_py_raise_status(status, context);
     return NULL;
-}
-
-/** Frees a stream one GPU producer made or adopted, carried as an integer. */
-static PyObject *stream_freed_(void (*release)(sz_stream_t), PyObject *stream_object) {
-    // Not `sz_py_export_stream`, as a `Stream` frees its own handle
-    sz_stream_t const stream = PyLong_AsVoidPtr(stream_object);
-    if (PyErr_Occurred()) return NULL;
-    Py_BEGIN_ALLOW_THREADS;
-    release(stream);
-    Py_END_ALLOW_THREADS;
-    Py_RETURN_NONE;
 }
 
 static char const doc_configure_thread_cpu[] =                                     //
@@ -364,86 +368,13 @@ static PyObject *capabilities_enabled_metal(PyObject *unused_module, PyObject *o
     return capabilities_of_ordinal_(sz_capabilities_enabled_metal, ordinal, "capabilities_enabled_metal()");
 }
 
-static char const doc_stream_init_gpu[] =                                                                  //
-    "Create a stream on a GPU, by its runtime's ordinal, which names that device to the engines,\n"        //
-    "`Strings.copy` and `synchronize` it is passed to: `stream_init_cuda`, and the `_rocm` and `_metal`\n" //
-    "ones alike. Free it with the matching `stream_free_*` once its work is synchronized.\n\n"             //
-    "Returns:\n"                                                                                           //
-    "    int: The library's record over a new `cudaStream_t`, `hipStream_t` or `id<MTLCommandQueue>`.\n\n" //
-    "Raises:\n"                                                                                            //
-    "    ValueError: No device with that ordinal answers, or this build lacks its vendor.\n\n"             //
-    "Signature:\n"                                                                                         //
-    "    >>> def stream_init_cuda(ordinal, /) -> int: ...";
-
-static char const doc_stream_adopt_gpu[] =                                                         //
-    "Wrap a `cudaStream_t` the caller made and keeps owning in a stream the engines, `copy` and\n" //
-    "`synchronize` take: `stream_adopt_cuda`, and the `_rocm` and `_metal` ones alike, over a\n"   //
-    "`hipStream_t` or an `id<MTLCommandQueue>`. Its `stream_free_*` frees the wrapper alone.\n\n"  //
-    "Raises:\n"                                                                                    //
-    "    RuntimeError: The handle belongs to no device of that vendor, or this build lacks it.\n"  //
-    "        On CUDA or ROCm, it is also raised while the handle captures a graph.\n\n"            //
-    "Signature:\n"                                                                                 //
-    "    >>> def stream_adopt_cuda(handle, /) -> int: ...";
-
-static char const doc_stream_free_gpu[] =                                                             //
-    "Free a stream `stream_init_cuda` made or `stream_adopt_cuda` wrapped, and the `_rocm` and\n"     //
-    "`_metal` ones alike, once `synchronize` joined whatever was queued on it; nothing may use the\n" //
-    "stream afterwards, and an adopted vendor stream stays the caller's.\n\n"                         //
-    "Signature:\n"                                                                                    //
-    "    >>> def stream_free_cuda(stream, /) -> None: ...";
-
-static PyObject *stream_init_cuda(PyObject *unused_module, PyObject *ordinal) {
-    sz_unused_(unused_module);
-    return stream_created_(NULL, sz_stream_init_cuda, sz_stream_free_cuda, ordinal, "stream_init_cuda()");
-}
-
-static PyObject *stream_adopt_cuda(PyObject *unused_module, PyObject *handle) {
-    sz_unused_(unused_module);
-    return stream_adopted_(NULL, sz_stream_adopt_cuda, sz_stream_free_cuda, handle, "stream_adopt_cuda()");
-}
-
-static PyObject *stream_free_cuda(PyObject *unused_module, PyObject *stream) {
-    sz_unused_(unused_module);
-    return stream_freed_(sz_stream_free_cuda, stream);
-}
-
-static PyObject *stream_init_rocm(PyObject *unused_module, PyObject *ordinal) {
-    sz_unused_(unused_module);
-    return stream_created_(NULL, sz_stream_init_rocm, sz_stream_free_rocm, ordinal, "stream_init_rocm()");
-}
-
-static PyObject *stream_adopt_rocm(PyObject *unused_module, PyObject *handle) {
-    sz_unused_(unused_module);
-    return stream_adopted_(NULL, sz_stream_adopt_rocm, sz_stream_free_rocm, handle, "stream_adopt_rocm()");
-}
-
-static PyObject *stream_free_rocm(PyObject *unused_module, PyObject *stream) {
-    sz_unused_(unused_module);
-    return stream_freed_(sz_stream_free_rocm, stream);
-}
-
-static PyObject *stream_init_metal(PyObject *unused_module, PyObject *ordinal) {
-    sz_unused_(unused_module);
-    return stream_created_(NULL, sz_stream_init_metal, sz_stream_free_metal, ordinal, "stream_init_metal()");
-}
-
-static PyObject *stream_adopt_metal(PyObject *unused_module, PyObject *handle) {
-    sz_unused_(unused_module);
-    return stream_adopted_(NULL, sz_stream_adopt_metal, sz_stream_free_metal, handle, "stream_adopt_metal()");
-}
-
-static PyObject *stream_free_metal(PyObject *unused_module, PyObject *stream) {
-    sz_unused_(unused_module);
-    return stream_freed_(sz_stream_free_metal, stream);
-}
-
 static char const doc_synchronize[] =                                                                    //
     "Wait for everything enqueued on one stream, releasing the GIL meanwhile.\n\n"                       //
     "A GPU engine's verbs enqueue and return, so their outputs are read, and their inputs freed, only\n" //
     "after this returns. Returns at once for CPU capabilities.\n\n"                                      //
     "Args:\n"                                                                                            //
     "    capabilities (Capability): A producer's mask, which names the vendor.\n"                        //
-    "    stream (Stream | int, optional): A stream of that vendor, or None on the CPU.\n\n"              //
+    "    stream (Stream, optional): A stream of that vendor, or None on the CPU.\n\n"                    //
     "Raises:\n"                                                                                          //
     "    BufferError: The stream belongs to another device.\n"                                           //
     "    RuntimeError: A launch on the stream failed, or the device does not answer.\n\n"                //
@@ -502,21 +433,26 @@ static char const doc_Stream[] =                                                
     "    ...     @classmethod\n"                                                                     //
     "    ...     def metal(cls, ordinal, /) -> Stream: ...\n"                                        //
     "    ...     @classmethod\n"                                                                     //
-    "    ...     def adopt_cuda(cls, handle, /) -> Stream: ...\n"                                    //
+    "    ...     def adopt_cuda(cls, ordinal, handle, /) -> Stream: ...\n"                           //
     "    ...     @classmethod\n"                                                                     //
-    "    ...     def adopt_rocm(cls, handle, /) -> Stream: ...\n"                                    //
+    "    ...     def adopt_rocm(cls, ordinal, handle, /) -> Stream: ...\n"                           //
     "    ...     @classmethod\n"                                                                     //
-    "    ...     def adopt_metal(cls, handle, /) -> Stream: ...";
+    "    ...     def adopt_metal(cls, ordinal, handle, /) -> Stream: ...";
 
 static char const doc_Stream_open[] =                                                       //
     "Open a stream on one device of this vendor, raising ValueError past the last one.\n\n" //
     "Args:\n"                                                                               //
     "    ordinal (int): The device's index, as its vendor's runtime numbers them.";
 
-static char const doc_Stream_adopt[] =                                                               //
-    "Adopt a stream of this vendor the caller keeps owning, raising RuntimeError for any other.\n\n" //
-    "Args:\n"                                                                                        //
-    "    handle (int): The `cudaStream_t`, `hipStream_t` or `id<MTLCommandQueue>` pointer.";
+static char const doc_Stream_adopt[] =                                                              //
+    "Wrap a stream another library made, which stays its owner's and must outlive this object.\n\n" //
+    "Raises ValueError past the last device of this vendor.\n\n"                                    //
+    "Args:\n"                                                                                       //
+    "    ordinal (int): The device the stream belongs to, as its vendor's runtime numbers them.\n"  //
+    "    handle (int): The `cudaStream_t`, `hipStream_t` or `id<MTLCommandQueue>` pointer,\n"       //
+    "        or 0 for the default stream of that device, a new queue on Metal.\n\n"                 //
+    "Example:\n"                                                                                    //
+    "    >>> sz.Stream.adopt_cuda(0, torch.cuda.current_stream().cuda_stream)  # doctest: +SKIP";
 
 static PyObject *Stream_cuda(PyObject *type, PyObject *ordinal) {
     return stream_created_(type, sz_stream_init_cuda, sz_stream_free_cuda, ordinal, "Stream.cuda()");
@@ -530,16 +466,16 @@ static PyObject *Stream_metal(PyObject *type, PyObject *ordinal) {
     return stream_created_(type, sz_stream_init_metal, sz_stream_free_metal, ordinal, "Stream.metal()");
 }
 
-static PyObject *Stream_adopt_cuda(PyObject *type, PyObject *handle) {
-    return stream_adopted_(type, sz_stream_adopt_cuda, sz_stream_free_cuda, handle, "Stream.adopt_cuda()");
+static PyObject *Stream_adopt_cuda(PyObject *type, PyObject *const *args, Py_ssize_t args_count) {
+    return stream_adopted_(type, sz_stream_adopt_cuda, sz_stream_free_cuda, args, args_count, "Stream.adopt_cuda()");
 }
 
-static PyObject *Stream_adopt_rocm(PyObject *type, PyObject *handle) {
-    return stream_adopted_(type, sz_stream_adopt_rocm, sz_stream_free_rocm, handle, "Stream.adopt_rocm()");
+static PyObject *Stream_adopt_rocm(PyObject *type, PyObject *const *args, Py_ssize_t args_count) {
+    return stream_adopted_(type, sz_stream_adopt_rocm, sz_stream_free_rocm, args, args_count, "Stream.adopt_rocm()");
 }
 
-static PyObject *Stream_adopt_metal(PyObject *type, PyObject *handle) {
-    return stream_adopted_(type, sz_stream_adopt_metal, sz_stream_free_metal, handle, "Stream.adopt_metal()");
+static PyObject *Stream_adopt_metal(PyObject *type, PyObject *const *args, Py_ssize_t args_count) {
+    return stream_adopted_(type, sz_stream_adopt_metal, sz_stream_free_metal, args, args_count, "Stream.adopt_metal()");
 }
 
 static void Stream_dealloc(Stream *self) {
@@ -553,9 +489,9 @@ static PyMethodDef Stream_methods[] = {
     {"cuda", Stream_cuda, METH_CLASS | METH_O, doc_Stream_open},
     {"rocm", Stream_rocm, METH_CLASS | METH_O, doc_Stream_open},
     {"metal", Stream_metal, METH_CLASS | METH_O, doc_Stream_open},
-    {"adopt_cuda", Stream_adopt_cuda, METH_CLASS | METH_O, doc_Stream_adopt},
-    {"adopt_rocm", Stream_adopt_rocm, METH_CLASS | METH_O, doc_Stream_adopt},
-    {"adopt_metal", Stream_adopt_metal, METH_CLASS | METH_O, doc_Stream_adopt},
+    {"adopt_cuda", (PyCFunction)Stream_adopt_cuda, METH_CLASS | METH_FASTCALL, doc_Stream_adopt},
+    {"adopt_rocm", (PyCFunction)Stream_adopt_rocm, METH_CLASS | METH_FASTCALL, doc_Stream_adopt},
+    {"adopt_metal", (PyCFunction)Stream_adopt_metal, METH_CLASS | METH_FASTCALL, doc_Stream_adopt},
     {NULL, NULL, 0, NULL},
 };
 
@@ -649,7 +585,7 @@ static char const doc_copy[] =                                                  
     "    memory (MemoryKind, optional): `PINNED`, the default, `DEVICE` or `UNIFIED`.\n"                  //
     "    out (Buffer, optional): An existing block of at least the source's bytes to copy into,\n"        //
     "        copied on `stream` and returned instead of a new one; `memory` then has no effect.\n"        //
-    "    stream (Stream | int, optional): A stream of that vendor, naming the device the block\n"         //
+    "    stream (Stream, optional): A stream of that vendor, naming the device the block\n"               //
     "        is made on and the copy queues on, or None on the CPU.\n\n"                                  //
     "Returns:\n"                                                                                          //
     "    Buffer: The bytes of `buffer`, writable, owning their block, or `out`, with the copy\n"          //
@@ -658,11 +594,11 @@ static char const doc_copy[] =                                                  
     "    TypeError: A `buffer` exporting no buffer protocol, a `memory` that is no `MemoryKind`, an\n"    //
     "        `out` that is no `Buffer`, or a byte count with an `out`.\n"                                 //
     "    ValueError: An `out` shorter than the source, a strided source a device block cannot take,\n"    //
-    "        overlapping GPU copy buffers, or a CUDA or ROCm device block as the source or `out` of a\n"  //
-    "        copy on CPU capabilities.\n"                                                                 //
+    "        overlapping GPU copy buffers, a CUDA or ROCm device block as the source or `out` of a\n"     //
+    "        copy on CPU capabilities, or a new `DEVICE` block of a GPU without a stream.\n"              //
     "    BufferError: A block the stream's device cannot reach, or a stream on CPU capabilities.\n"       //
-    "    RuntimeError: This build lacks the vendor, its device does not answer, or a GPU copy or\n"       //
-    "        `DEVICE` block has no stream.\n"                                                             //
+    "    RuntimeError: This build lacks the vendor, its device does not answer, or a GPU copy has\n"      //
+    "        no stream.\n"                                                                                //
     "    MemoryError: The block could not be allocated.\n\n"                                              //
     "Example:\n"                                                                                          //
     "    >>> bytes(sz.copy(b'kitten', sz.capabilities_enabled_cpu))\n"                                    //
@@ -764,9 +700,10 @@ static PyObject *module_copy(PyObject *unused_module, PyObject *const *args, Py_
         sz_py_raise_status(sz_device_memory_mismatch_k, "copy() with a stream on CPU capabilities");
         return NULL;
     }
+    if (capabilities >= sz_cap_cuda_k && !stream && !out && init == sz_allocator_init_device_best)
+        return PyErr_Format(PyExc_ValueError, "copy() needs a stream to name the device of a `DEVICE` block");
     // Only a new host-visible block from a byte count needs no stream on a GPU
-    if (capabilities >= sz_cap_cuda_k && !stream &&
-        (out || !PyLong_Check(buffer_object) || init == sz_allocator_init_device_best)) {
+    if (capabilities >= sz_cap_cuda_k && !stream && (out || !PyLong_Check(buffer_object))) {
         sz_py_raise_status(sz_missing_gpu_k, "copy() without a stream");
         return NULL;
     }
@@ -985,20 +922,12 @@ int sz_py_export_strings(PyObject *object, char const *name, sz_strings_view_t *
 }
 
 int sz_py_export_stream(PyObject *stream_object, sz_stream_t *stream) {
-    if (!stream_object || stream_object == Py_None) {
-        *stream = NULL;
-        return 0;
-    }
-    if (PyObject_TypeCheck(stream_object, StreamType)) {
-        *stream = ((Stream *)stream_object)->handle;
-        return 0;
-    }
-    if (!PyLong_Check(stream_object)) {
-        PyErr_SetString(PyExc_TypeError, "stream must be a Stream, an integer pointer, or None");
+    int const absent = !stream_object || stream_object == Py_None;
+    if (!absent && !PyObject_TypeCheck(stream_object, StreamType)) {
+        PyErr_SetString(PyExc_TypeError, "stream must be a Stream or None");
         return -1;
     }
-    *stream = PyLong_AsVoidPtr(stream_object);
-    if (PyErr_Occurred()) return -1;
+    *stream = absent ? NULL : ((Stream *)stream_object)->handle;
     return 0;
 }
 
@@ -1116,8 +1045,7 @@ PyObject *sz_py_workspace_from_record(sz_workspace_t const *record) {
 }
 
 int sz_py_workspace_open(sz_py_workspace_t *workspace, PyObject *object, sz_size_t needed, sz_capability_t capability) {
-    workspace->view.obj = NULL, workspace->data = workspace->allocated = NULL;
-    workspace->bytes = workspace->allocated_bytes = 0;
+    workspace->view.obj = NULL, workspace->data = workspace->allocated = NULL, workspace->bytes = 0;
     workspace->given = (sz_bool_t)(object && object != Py_None);
     if (!workspace->given) return 1;
     // GPU scratch is device memory refusing the buffer protocol, so the Buffer gives its bounds
@@ -1165,7 +1093,7 @@ sz_status_t sz_py_workspace_begin(sz_py_workspace_t *workspace, sz_size_t bytes,
         if (status != sz_success_k) return status;
         workspace->allocated = workspace->allocator.allocate(bytes, workspace->allocator.handle, stream);
         if (!workspace->allocated) return sz_bad_alloc_k;
-        workspace->data = workspace->allocated, workspace->bytes = workspace->allocated_bytes = bytes;
+        workspace->data = workspace->allocated, workspace->bytes = bytes;
         return sz_success_k;
     }
     sz_size_t const padding = (sz_default_alignment_k - (sz_size_t)workspace->data % sz_default_alignment_k) %
@@ -1178,8 +1106,7 @@ sz_status_t sz_py_workspace_begin(sz_py_workspace_t *workspace, sz_size_t bytes,
 void sz_py_workspace_end(sz_py_workspace_t *workspace, sz_stream_t stream) {
     // Safe after a verb that only enqueued work: the device free queues behind it on this stream
     if (workspace->allocated)
-        workspace->allocator.free(workspace->allocated, workspace->allocated_bytes, workspace->allocator.handle,
-                                  stream);
+        workspace->allocator.free(workspace->allocated, workspace->bytes, workspace->allocator.handle, stream);
     workspace->allocated = NULL;
 }
 
@@ -1244,7 +1171,7 @@ static PyMethodDef stringzilla_methods[] = {
     {"utf8_sentences", (PyCFunction)String_like_utf8_sentences, STRINGZILLA_METHOD_FLAGS, doc_utf8_sentences},
     {"utf8_linebreaks", (PyCFunction)String_like_utf8_linebreaks, STRINGZILLA_METHOD_FLAGS, doc_utf8_linebreaks},
     {"utf8_uncased_fold", (PyCFunction)String_like_utf8_uncased_fold, STRINGZILLA_METHOD_FLAGS, doc_utf8_uncased_fold},
-    {"utf8_norm", (PyCFunction)String_like_utf8_norm, STRINGZILLA_METHOD_FLAGS, doc_utf8_norm},
+    {"utf8_normalize", (PyCFunction)String_like_utf8_normalize, STRINGZILLA_METHOD_FLAGS, doc_utf8_normalize},
     {"utf8_find_denormalized", (PyCFunction)String_like_utf8_find_denormalized, STRINGZILLA_METHOD_FLAGS,
      doc_utf8_find_denormalized},
     {"utf8_uncased_search", (PyCFunction)String_like_utf8_uncased_search, STRINGZILLA_METHOD_FLAGS,
@@ -1276,7 +1203,7 @@ static PyMethodDef stringzilla_methods[] = {
     // Module-level functionality
     {"random", (PyCFunction)module_random, STRINGZILLA_METHOD_FLAGS, doc_random},
 
-    // Capability and stream producers, the only calls taking an ordinal, and the stream join
+    // Capability producers and the stream join
     {"configure_thread_cpu", configure_thread_cpu, METH_O, doc_configure_thread_cpu},
     {"count_devices_cuda", count_devices_cuda, METH_NOARGS, doc_count_devices_gpu},
     {"capabilities_detected_cuda", capabilities_detected_cuda, METH_O, doc_capabilities_detected_gpu},
@@ -1290,15 +1217,6 @@ static PyMethodDef stringzilla_methods[] = {
     {"capabilities_detected_metal", capabilities_detected_metal, METH_O, doc_capabilities_detected_gpu},
     {"capabilities_compiled_metal", capabilities_compiled_metal, METH_O, doc_capabilities_compiled_gpu},
     {"capabilities_enabled_metal", capabilities_enabled_metal, METH_O, doc_capabilities_enabled_gpu},
-    {"stream_init_cuda", stream_init_cuda, METH_O, doc_stream_init_gpu},
-    {"stream_adopt_cuda", stream_adopt_cuda, METH_O, doc_stream_adopt_gpu},
-    {"stream_free_cuda", stream_free_cuda, METH_O, doc_stream_free_gpu},
-    {"stream_init_rocm", stream_init_rocm, METH_O, doc_stream_init_gpu},
-    {"stream_adopt_rocm", stream_adopt_rocm, METH_O, doc_stream_adopt_gpu},
-    {"stream_free_rocm", stream_free_rocm, METH_O, doc_stream_free_gpu},
-    {"stream_init_metal", stream_init_metal, METH_O, doc_stream_init_gpu},
-    {"stream_adopt_metal", stream_adopt_metal, METH_O, doc_stream_adopt_gpu},
-    {"stream_free_metal", stream_free_metal, METH_O, doc_stream_free_gpu},
     {"synchronize", (PyCFunction)module_synchronize, STRINGZILLA_METHOD_FLAGS, doc_synchronize},
     {"copy", (PyCFunction)module_copy, STRINGZILLA_METHOD_FLAGS, doc_copy},
 
@@ -1335,25 +1253,25 @@ static struct {
     {"Stream", &StreamType, &StreamType_spec},
     {"Buffer", &BufferType, &BufferType_spec},
     {"FindSplits", &FindSplitsType, &FindSplitsType_spec},
-    {"Utf8SplitNewlines", &Utf8SplitNewlinesType, &Utf8SplitNewlinesType_spec},
-    {"Utf8Newlines", &Utf8NewlinesType, &Utf8NewlinesType_spec},
-    {"Utf8SplitWhitespaces", &Utf8SplitWhitespacesType, &Utf8SplitWhitespacesType_spec},
-    {"Utf8Whitespaces", &Utf8WhitespacesType, &Utf8WhitespacesType_spec},
-    {"Utf8SplitDelimiters", &Utf8SplitDelimitersType, &Utf8SplitDelimitersType_spec},
-    {"Utf8Delimiters", &Utf8DelimitersType, &Utf8DelimitersType_spec},
-    {"Utf8Wordbreaks", &Utf8WordbreaksType, &Utf8WordbreaksType_spec},
-    {NULL, &Utf8CodepointsType, &Utf8CodepointsType_spec},
-    {NULL, &Utf8GraphemesType, &Utf8GraphemesType_spec},
-    {NULL, &Utf8SentencesType, &Utf8SentencesType_spec},
-    {NULL, &Utf8LinebreaksType, &Utf8LinebreaksType_spec},
-    {NULL, &Utf8UncasedMatchesType, &Utf8UncasedMatchesType_spec},
+    {"UTF8SplitNewlines", &UTF8SplitNewlinesType, &UTF8SplitNewlinesType_spec},
+    {"UTF8Newlines", &UTF8NewlinesType, &UTF8NewlinesType_spec},
+    {"UTF8SplitWhitespaces", &UTF8SplitWhitespacesType, &UTF8SplitWhitespacesType_spec},
+    {"UTF8Whitespaces", &UTF8WhitespacesType, &UTF8WhitespacesType_spec},
+    {"UTF8SplitDelimiters", &UTF8SplitDelimitersType, &UTF8SplitDelimitersType_spec},
+    {"UTF8Delimiters", &UTF8DelimitersType, &UTF8DelimitersType_spec},
+    {"UTF8Wordbreaks", &UTF8WordbreaksType, &UTF8WordbreaksType_spec},
+    {NULL, &UTF8CodepointsType, &UTF8CodepointsType_spec},
+    {NULL, &UTF8GraphemesType, &UTF8GraphemesType_spec},
+    {NULL, &UTF8SentencesType, &UTF8SentencesType_spec},
+    {NULL, &UTF8LinebreaksType, &UTF8LinebreaksType_spec},
+    {NULL, &UTF8UncasedMatchesType, &UTF8UncasedMatchesType_spec},
     {"Hasher", &HasherType, &HasherType_spec},
-    {"Sha256", &Sha256Type, &Sha256Type_spec, &HasherMetaType},
-    {"Sha256s", &Sha256sType, &Sha256sType_spec, &HasherMetaType},
-    {"Aes256CtrKey", &Aes256CtrKeyType, &Aes256CtrKeyType_spec},
-    {"Aes256GcmKey", &Aes256GcmKeyType, &Aes256GcmKeyType_spec},
-    {"Aes256GcmEncryptor", &Aes256GcmEncryptorType, &Aes256GcmEncryptorType_spec},
-    {"Aes256GcmDecryptor", &Aes256GcmDecryptorType, &Aes256GcmDecryptorType_spec},
+    {"SHA256", &SHA256Type, &SHA256Type_spec, &HasherMetaType},
+    {"SHA256s", &SHA256sType, &SHA256sType_spec, &HasherMetaType},
+    {"AES256CTRKey", &AES256CTRKeyType, &AES256CTRKeyType_spec},
+    {"AES256GCMKey", &AES256GCMKeyType, &AES256GCMKeyType_spec},
+    {"AES256GCMEncryptor", &AES256GCMEncryptorType, &AES256GCMEncryptorType_spec},
+    {"AES256GCMDecryptor", &AES256GCMDecryptorType, &AES256GCMDecryptorType_spec},
     {"LevenshteinEngine", &LevenshteinEngineType, &LevenshteinEngineType_spec},
     {"NgramsEngine", &NgramsEngineType, &NgramsEngineType_spec},
     {"SubstringsEngine", &SubstringsEngineType, &SubstringsEngineType_spec},
@@ -1482,7 +1400,6 @@ PyMODINIT_FUNC PyInit_stringzilla(void) {
         .sz_py_export_strings_as_view = sz_py_export_strings_as_view,
         .sz_py_export_strings_as_u32tape = sz_py_export_strings_as_u32tape,
         .sz_py_export_strings_as_u64tape = sz_py_export_strings_as_u64tape,
-        .sz_py_replace_strings_allocator = sz_py_replace_strings_allocator,
     };
     if (PyModule_AddObject(m, "_sz_py_api", PyCapsule_New(&sz_py_api, "_sz_py_api", NULL)) < 0) goto failed;
 

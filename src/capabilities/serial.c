@@ -28,4 +28,4 @@
 #include "stringzilla/utf8_linebreaks/serial.h"   // `sz_utf8_linebreaks_serial`
 #include "stringzilla/utf8_uncased_fold/serial.h" // `sz_utf8_uncased_fold_serial`
 #include "stringzilla/utf8_uncased/serial.h"      // `sz_utf8_uncased_needle_init_serial`
-#include "stringzilla/utf8_norm/serial.h"         // `sz_utf8_norm_serial`
+#include "stringzilla/utf8_normalize/serial.h"    // `sz_utf8_normalize_serial`

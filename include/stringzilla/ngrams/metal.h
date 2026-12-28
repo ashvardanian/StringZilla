@@ -122,7 +122,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_metal(sz_ngrams_engine_t *engi
                                                       sizeof(sz_ngrams_geometry_metal_t), &unified, stream, &built);
     if (opened != sz_success_k) return opened;
     sz_metal_bound_t bound;
-    if (!sz_metal_resolve_(record, built.memory, built.memory_bytes, &bound)) {
+    if (!sz_metal_resolve_(record, built.tables.host, built.tables.bytes, &bound)) {
         sz_ngrams_engine_close_(&built, stream);
         return sz_device_memory_mismatch_k;
     }
@@ -193,7 +193,8 @@ STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace_metal(sz_ngrams_engine_
     sz_stream_metal_t_ *const record = sz_stream_record_metal_(stream);
     sz_metal_bound_t bound;
     if (!record) return sz_missing_gpu_k;
-    if (!sz_metal_resolve_(record, engine->memory, engine->memory_bytes, &bound)) return sz_device_memory_mismatch_k;
+    if (!sz_metal_resolve_(record, engine->tables.host, engine->tables.bytes, &bound))
+        return sz_device_memory_mismatch_k;
     sz_workspace_fill_device_(workspace, 0, 0, 0);
     return sz_success_k;
 }
@@ -206,7 +207,8 @@ STRINGZILLA_API sz_status_t sz_ngrams_sketches_workspace_metal(sz_ngrams_engine_
     sz_stream_metal_t_ *const record = sz_stream_record_metal_(stream);
     sz_metal_bound_t bound;
     if (!record) return sz_missing_gpu_k;
-    if (!sz_metal_resolve_(record, engine->memory, engine->memory_bytes, &bound)) return sz_device_memory_mismatch_k;
+    if (!sz_metal_resolve_(record, engine->tables.host, engine->tables.bytes, &bound))
+        return sz_device_memory_mismatch_k;
     sz_workspace_fill_device_(workspace, 0, 0, 0);
     return sz_success_k;
 }
@@ -236,7 +238,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_overlaps_metal(sz_ngrams_engine_t const *e
     sz_metal_call_t call;
     status = sz_device_enter_tape_metal_(stream, candidates->count, &call);
     if (status != sz_success_k) return sz_metal_commit_(&call, status);
-    if (!sz_metal_resolve_call_(&call, engine->memory, engine->memory_bytes, &buffers[0]) ||
+    if (!sz_metal_resolve_call_(&call, engine->tables.host, engine->tables.bytes, &buffers[0]) ||
         !sz_metal_resolve_call_(&call, shares, shares_count * sizeof(sz_f32_t), &buffers[3]))
         return sz_metal_commit_(&call, sz_device_memory_mismatch_k);
     status = sz_metal_tape_call_(&call, candidates, &buffers[1], &buffers[2]);
@@ -245,7 +247,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_overlaps_metal(sz_ngrams_engine_t const *e
     sz_ngrams_geometry_metal_t const *const geometry = (sz_ngrams_geometry_metal_t const *)sz_ngrams_engine_head_(
         engine);
     sz_ngrams_overlaps_arguments_metal_t arguments;
-    arguments.engine_host = (sz_u64_t)engine->memory;
+    arguments.engine_host = (sz_u64_t)engine->tables.host;
     arguments.slots = (sz_u64_t)engine->slots;
     arguments.slots_offsets = (sz_u64_t)engine->slots_offsets;
     arguments.filters = (sz_u64_t)engine->filters;
@@ -300,7 +302,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_sketches_metal(sz_ngrams_engine_t const *e
     status = sz_device_enter_tape_metal_(stream, texts->count, &call);
     if (status != sz_success_k) return sz_metal_commit_(&call, status);
     sz_size_t const sketches_bytes = (texts->count - 1) * sketches_stride + slots;
-    if (!sz_metal_resolve_(call.record, engine->memory, engine->memory_bytes, &memory) ||
+    if (!sz_metal_resolve_(call.record, engine->tables.host, engine->tables.bytes, &memory) ||
         !sz_metal_resolve_call_(&call, sketches, sketches_bytes, &buffers[2]))
         return sz_metal_commit_(&call, sz_device_memory_mismatch_k);
     status = sz_metal_tape_call_(&call, texts, &buffers[0], &buffers[1]);

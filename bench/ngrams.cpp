@@ -103,13 +103,14 @@ struct ngrams_sketches_callable_t {
         : corpus(corpus), slots(slots), views(texts), sketches(texts * slots) {
         sz_strings_view_t queries {};
         sz_strings_from_string_views(nullptr, 0, &queries);
-        if (sz_ngrams_engine_init(&engine, &queries, ngrams_widths_k, 2, 0, capabilities, nullptr, nullptr) !=
+        if (sz_ngrams_engine_init(&engine, &queries, ngrams_widths_k, 2, 0, nullptr, capabilities, nullptr) !=
             sz_success_k)
             throw std::runtime_error("The engine failed to initialize.");
         sz_workspace_t needed {};
         if (sz_ngrams_sketches_workspace(&engine, texts, 0, slots, &needed, nullptr) != sz_success_k)
             throw std::runtime_error("The workspace could not be sized.");
-        ranks.resize(sz_size_divide_round_up(needed.device.fastest_bytes, sizeof(sz_u32_t)));
+        if (failed(ranks.resize_uninitialized(sz_size_divide_round_up(needed.device.fastest_bytes, sizeof(sz_u32_t)))))
+            throw std::bad_alloc();
     }
     ~ngrams_sketches_callable_t() noexcept { sz_ngrams_engine_free(&engine, nullptr); }
     ngrams_sketches_callable_t(ngrams_sketches_callable_t const &) = delete;

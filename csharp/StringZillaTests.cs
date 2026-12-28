@@ -202,10 +202,10 @@ public class StringZillaTests {
     #region Case Folding and Uncased
 
     [Fact]
-    public void CaseFold_FullFolding() {
-        Assert.Equal("ss", Encoding.UTF8.GetString(Sz.CaseFold(B("ß"))));
-        Assert.Equal("hello", Encoding.UTF8.GetString(Sz.CaseFold(B("HELLO"))));
-        Assert.Equal("strasse", Encoding.UTF8.GetString(Sz.CaseFold(B("Straße")))); // ß folds to ss
+    public void UncasedFold_FullFolding() {
+        Assert.Equal("ss", Encoding.UTF8.GetString(Sz.UncasedFold(B("ß"))));
+        Assert.Equal("hello", Encoding.UTF8.GetString(Sz.UncasedFold(B("HELLO"))));
+        Assert.Equal("strasse", Encoding.UTF8.GetString(Sz.UncasedFold(B("Straße")))); // ß folds to ss
     }
 
     [Fact]

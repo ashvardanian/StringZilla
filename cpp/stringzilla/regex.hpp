@@ -39,7 +39,9 @@ class regex_engine {
     regex_engine() noexcept = default;
     regex_engine(regex_engine &&other) noexcept : raw_(std::exchange(other.raw_, {})) {}
     regex_engine &operator=(regex_engine &&other) noexcept {
-        std::swap(raw_, other.raw_);
+        if (this == &other) return *this;
+        sz_regex_engine_free(&raw_, nullptr);
+        raw_ = std::exchange(other.raw_, {});
         return *this;
     }
     ~regex_engine() noexcept { sz_regex_engine_free(&raw_, nullptr); }
@@ -61,8 +63,8 @@ class regex_engine {
                                        stream<vendor_> const &stream = {}) noexcept {
         expected<regex_engine> made {{}, status_t::success_k};
         made.status = static_cast<status_t>(sz_regex_engine_init(&made.value.raw_, &patterns.raw, case_sensitivity,
-                                                                 &malformed_index, matches_budget,
-                                                                 stream.capabilities(), allocator, stream.get()));
+                                                                 matches_budget, &malformed_index, allocator,
+                                                                 stream.capabilities(), stream.get()));
         return made;
     }
 
@@ -70,7 +72,7 @@ class regex_engine {
     std::size_t patterns_count() const noexcept { return raw_.patterns_count; }
 
     /** The C engine, for a caller that runs one kernel of its own choice over it. */
-    sz_regex_engine_t const &raw() const noexcept { return raw_; }
+    sz_regex_engine_t const &raw() const noexcept sz_lifetime_bound_ { return raw_; }
 
     /** The workspace every verb takes for up to @p haystacks_count haystacks of
      *  @p haystacks_bytes bytes together, from those sizes alone, never joining @p stream. */

@@ -40,7 +40,7 @@
       "hidden": true,
       "description": "The list every package ships, the option's own default: every family.",
       "cacheVariables": {
-        "STRINGZILLA_FAMILIES": "find;compare;hash;cipher;intersect;levenshtein;ngrams;regex;sort;strings;subdocuments;substrings;utf8_graphemes;utf8_linebreaks;utf8_norm;utf8_runes;utf8_sentences;utf8_tokens;utf8_uncased;utf8_uncased_fold;utf8_wordbreaks"
+        "STRINGZILLA_FAMILIES": "find;compare;hash;cipher;intersect;levenshtein;ngrams;regex;sort;strings;subdocuments;substrings;utf8_graphemes;utf8_linebreaks;utf8_normalize;utf8_runes;utf8_sentences;utf8_tokens;utf8_uncased;utf8_uncased_fold;utf8_wordbreaks"
       }
     },
     {
@@ -48,7 +48,7 @@
       "hidden": true,
       "description": "Every family, for the development, sanitizer and benchmark trees.",
       "cacheVariables": {
-        "STRINGZILLA_FAMILIES": "find;compare;hash;cipher;intersect;levenshtein;ngrams;regex;sort;strings;subdocuments;substrings;utf8_graphemes;utf8_linebreaks;utf8_norm;utf8_runes;utf8_sentences;utf8_tokens;utf8_uncased;utf8_uncased_fold;utf8_wordbreaks"
+        "STRINGZILLA_FAMILIES": "find;compare;hash;cipher;intersect;levenshtein;ngrams;regex;sort;strings;subdocuments;substrings;utf8_graphemes;utf8_linebreaks;utf8_normalize;utf8_runes;utf8_sentences;utf8_tokens;utf8_uncased;utf8_uncased_fold;utf8_wordbreaks"
       }
     },
     {

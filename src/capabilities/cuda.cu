@@ -67,7 +67,7 @@ STRINGZILLA_API sz_status_t sz_capabilities_compiled_cuda(sz_size_t ordinal, sz_
 #include "stringzilla/regex.h"             // `sz_regex_engine_init_cuda`
 #include "stringzilla/subdocuments.h"      // `sz_subdocuments_engine_init_cuda`
 #include "stringzilla/utf8_uncased_fold.h" // `sz_utf8_uncased_fold_cuda`
-#include "stringzilla/utf8_norm.h"         // `sz_utf8_norm_cuda`
+#include "stringzilla/utf8_normalize.h"    // `sz_utf8_normalize_cuda`
 
 #include "stringzilla/hash/cuda.cuh"              // `sz_sha256_multistate_update_cuda`
 #include "stringzilla/levenshtein/cuda.cuh"       // `sz_levenshtein_engine_init_cuda`
@@ -77,7 +77,7 @@ STRINGZILLA_API sz_status_t sz_capabilities_compiled_cuda(sz_size_t ordinal, sz_
 #include "stringzilla/regex/cuda.cuh"             // `sz_regex_engine_init_cuda`
 #include "stringzilla/subdocuments/cuda.cuh"      // `sz_subdocuments_engine_init_cuda`
 #include "stringzilla/utf8_uncased_fold/cuda.cuh" // `sz_utf8_uncased_fold_cuda`
-#include "stringzilla/utf8_norm/cuda.cuh"         // `sz_utf8_norm_cuda`
+#include "stringzilla/utf8_normalize/cuda.cuh"    // `sz_utf8_normalize_cuda`
 
 STRINGZILLA_API sz_status_t sz_count_devices_cuda(sz_size_t *count) {
     *count = sz_count_devices_cuda_();
@@ -90,12 +90,12 @@ STRINGZILLA_API sz_status_t sz_capabilities_detected_cuda(sz_size_t ordinal, sz_
 
 STRINGZILLA_API sz_status_t sz_stream_init_cuda(sz_size_t ordinal, sz_stream_t *stream) {
     sz_status_t const status = sz_stream_init_cuda_(ordinal, stream);
-    return status == sz_success_k ? sz_utf8_norm_tables_upload_cuda_(stream) : status;
+    return status == sz_success_k ? sz_utf8_normalize_tables_upload_cuda_(stream) : status;
 }
 
-STRINGZILLA_API sz_status_t sz_stream_adopt_cuda(void *vendor_stream, sz_stream_t *stream) {
-    sz_status_t const status = sz_stream_adopt_cuda_(vendor_stream, stream);
-    return status == sz_success_k ? sz_utf8_norm_tables_upload_cuda_(stream) : status;
+STRINGZILLA_API sz_status_t sz_stream_adopt_cuda(sz_size_t ordinal, void *vendor_stream, sz_stream_t *stream) {
+    sz_status_t const status = sz_stream_adopt_cuda_(ordinal, vendor_stream, stream);
+    return status == sz_success_k ? sz_utf8_normalize_tables_upload_cuda_(stream) : status;
 }
 
 STRINGZILLA_API void sz_stream_free_cuda(sz_stream_t stream) { sz_stream_free_cuda_(stream); }

@@ -23,7 +23,7 @@
  *  - <tt>hash.hpp</tt> - @c hash, @c bytesum, @c fill_random, @c hash_t and @c std::hash.
  *  - <tt>strings_verbs.hpp</tt> - @c gather, @c join, @c lookup, @c split_into and the other column verbs.
  *  - <tt>utf8_runes.hpp</tt>, <tt>utf8_tokens.hpp</tt>, <tt>utf8_wordbreaks.hpp</tt>, <tt>utf8_graphemes.hpp</tt>,
- *    <tt>utf8_sentences.hpp</tt>, <tt>utf8_linebreaks.hpp</tt>, <tt>utf8_norm.hpp</tt>, <tt>utf8_uncased.hpp</tt> -
+ *    <tt>utf8_sentences.hpp</tt>, <tt>utf8_linebreaks.hpp</tt>, <tt>utf8_normalize.hpp</tt>, <tt>utf8_uncased.hpp</tt> -
  *    the UTF-8 counts, ranges, normalization and case-insensitive verbs.
  *  - <tt>sort.hpp</tt> - @c argsort and @c argsort_utf8_uncased.
  *  - <tt>intersect.hpp</tt> - @c intersect.
@@ -61,7 +61,7 @@
 #include "stringzilla/utf8_graphemes.hpp"  // `utf8_graphemes`
 #include "stringzilla/utf8_sentences.hpp"  // `utf8_sentences`
 #include "stringzilla/utf8_linebreaks.hpp" // `utf8_linebreaks`
-#include "stringzilla/utf8_norm.hpp"       // `utf8_normalize`
+#include "stringzilla/utf8_normalize.hpp"  // `utf8_normalize`
 #include "stringzilla/utf8_uncased.hpp"    // `utf8_uncased_search`, `utf8_uncased_order`
 #include "stringzilla/sort.hpp"            // `argsort`
 #include "stringzilla/intersect.hpp"       // `intersect`

@@ -76,10 +76,10 @@ extern "C" {
  *  @param[in] options How JSON walks read what RFC 8259 leaves open, or
  *      @c sz_subdocuments_options_none_k for the default.
  *  @param[out] malformed_index The first path to break the grammar or leave the subset, on failure.
- *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu reports.
  *  @param[in] allocator Where the host block comes from, or @c STRINGZILLA_NULL for the heap, or
  *      Metal shared memory; on CUDA and ROCm kernels read a copy queued into device memory.
  *      Stored by value, so @ref sz_subdocuments_engine_free needs none.
+ *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU. On a GPU, the stream to queue on, which also names the
  *      device, required: a null stream names the CPU.
  *
@@ -101,7 +101,7 @@ extern "C" {
 STRINGZILLA_API sz_status_t sz_subdocuments_engine_init(sz_subdocuments_engine_t *engine,
                                                         sz_strings_view_t const *paths, sz_subdocuments_format_t format,
                                                         sz_subdocuments_options_t options, sz_size_t *malformed_index,
-                                                        sz_capability_t capabilities, sz_allocator_t *allocator,
+                                                        sz_allocator_t *allocator, sz_capability_t capabilities,
                                                         sz_stream_t stream);
 
 /** Returns the engine's block to the allocator that built it, once the work queued on @p stream is
@@ -806,7 +806,7 @@ STRINGZILLA_API sz_status_t sz_subdocuments_find_kernel(sz_kernel_kind_t kind, s
 STRINGZILLA_API sz_status_t sz_subdocuments_engine_init(sz_subdocuments_engine_t *engine,
                                                         sz_strings_view_t const *paths, sz_subdocuments_format_t format,
                                                         sz_subdocuments_options_t options, sz_size_t *malformed_index,
-                                                        sz_capability_t capabilities, sz_allocator_t *allocator,
+                                                        sz_allocator_t *allocator, sz_capability_t capabilities,
                                                         sz_stream_t stream) {
     sz_unused_(engine), sz_unused_(paths), sz_unused_(format), sz_unused_(options), sz_unused_(malformed_index),
         sz_unused_(capabilities), sz_unused_(allocator), sz_unused_(stream);
@@ -814,7 +814,7 @@ STRINGZILLA_API sz_status_t sz_subdocuments_engine_init(sz_subdocuments_engine_t
 }
 
 STRINGZILLA_API void sz_subdocuments_engine_free(sz_subdocuments_engine_t *engine, sz_stream_t stream) {
-    sz_engine_release_device_(engine->memory_device, engine->memory_bytes, engine->capability, stream);
+    sz_engine_release_device_(&engine->tables, engine->capability, stream);
     sz_subdocuments_engine_free_(engine, stream);
 }
 

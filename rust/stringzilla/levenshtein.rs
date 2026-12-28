@@ -49,17 +49,17 @@ pub enum LevenshteinSymbol {
 /// // A `[queries, candidates]` block.
 /// let mut storage = [0usize; 4];
 /// let mut distances = MatrixSpan::from_slice(&mut storage, [2, 2]).unwrap();
-/// cpu.scope(|scope| engine.distances(scope, candidates, None, None, None, &mut distances, &mut workspace)).unwrap();
+/// cpu.scope(|scope| engine.distances(candidates, None, None, None, &mut distances, &mut workspace, scope)).unwrap();
 /// assert_eq!(storage, [3, 6, 6, 3]); // kitten vs sitting, saturday vs sunday
 ///
 /// // A candidate past a bound of 1 reports exactly 2.
 /// let mut distances = MatrixSpan::from_slice(&mut storage, [2, 2]).unwrap();
-/// cpu.scope(|scope| engine.distances(scope, candidates, None, None, Some(1), &mut distances, &mut workspace)).unwrap();
+/// cpu.scope(|scope| engine.distances(candidates, None, None, Some(1), &mut distances, &mut workspace, scope)).unwrap();
 /// assert_eq!(storage, [2, 2, 2, 2]);
 /// ```
 #[repr(C)]
 #[allow(dead_code)] // Every member is the C side's to write; the layout is what Rust keeps.
-pub struct LevenshteinEngine<V: Vendor = Cpu> {
+pub struct LevenshteinEngine<V: Vendor = CPU> {
     masks: *const u64,
     masks_offsets: *const usize,
     symbol_to_class: *const c_void,
@@ -67,10 +67,7 @@ pub struct LevenshteinEngine<V: Vendor = Cpu> {
     count: usize,
     symbol: LevenshteinSymbol,
     capability: Capabilities,
-    allocator: sz_allocator_t,
-    memory: *mut c_void,
-    memory_bytes: usize,
-    memory_device: *mut c_void,
+    tables: EngineTables,
     vendor: PhantomData<V>,
 }
 
@@ -87,7 +84,7 @@ impl<V: Vendor> LevenshteinEngine<V> {
     /// The queries themselves are read on the host, so they need no device residency; everything
     /// the engine builds from them does. Ice Lake answers a [`LevenshteinSymbol::Runes`] batch
     /// through its Skylake kernel, because Ice Lake's byte lanes have no rune arm.
-    pub fn new<Query>(queries: &[Query], symbol: LevenshteinSymbol, stream: &Stream<V>) -> Result<Self, Status>
+    pub fn new<Query>(queries: &[Query], symbol: LevenshteinSymbol, stream: &Stream<V>) -> Result<Self>
     where
         Query: AsRef<[u8]>,
     {
@@ -97,8 +94,8 @@ impl<V: Vendor> LevenshteinEngine<V> {
                 engine.as_mut_ptr().cast(),
                 &StringsView::from_slices(queries).view,
                 symbol,
-                stream.capabilities().bits(),
                 core::ptr::null(),
+                stream.capabilities().bits(),
                 stream.as_raw(),
             )
         }
@@ -124,7 +121,7 @@ impl<V: Vendor> LevenshteinEngine<V> {
         candidates_count: usize,
         candidates_bytes: usize,
         stream: &Stream<V>,
-    ) -> Result<Workspace, Status> {
+    ) -> Result<Workspace> {
         let mut workspace = Workspace::default();
         unsafe {
             sz_levenshtein_distances_workspace(
@@ -163,22 +160,25 @@ impl<V: Vendor> LevenshteinEngine<V> {
     #[allow(clippy::too_many_arguments)]
     pub fn distances<'scope>(
         &'scope self,
-        scope: &'scope Scope<'scope, '_, V>,
         candidates: StringsView<'scope>,
         symbol_counts: Option<&'scope [usize]>,
         order: Option<&'scope [usize]>,
         bound: Option<usize>,
         distances: &'scope mut MatrixSpan<'_, usize>,
         workspace: impl StreamWrite<'scope, u8, V>,
-    ) -> Result<(), Status> {
-        let stream = scope.stream;
+        scope: &'scope Scope<'scope, '_, V>,
+    ) -> Result<()> {
+        let stream = scope.stream();
         let (scratch, scratch_bytes) = workspace.as_raw_mut(stream)?;
         let count = candidates.len();
         if distances.shape() != [self.count, count]
             || symbol_counts.is_some_and(|counts| counts.len() != count)
             || order.is_some_and(|order| order.len() != count || order.iter().any(|&index| index >= count))
         {
-            return Err(Status::UnexpectedDimensions);
+            return Err(fail(
+                Status::UnexpectedDimensions,
+                "the distances, symbol counts or order do not match the batch",
+            ));
         }
         unsafe {
             sz_levenshtein_distances(
@@ -207,6 +207,7 @@ impl<V: Vendor> Drop for LevenshteinEngine<V> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::status_of;
 
     /// A candidate within the bound or at it is exact, one past it reports the bound plus one, and
     /// a host workspace off the default alignment is refused.
@@ -224,16 +225,16 @@ mod tests {
         let mut storage = [0usize; 4];
         let mut distances = MatrixSpan::from_slice(&mut storage, [1, 4]).unwrap();
         let shifted = &mut host[8..];
-        let refused = cpu.scope(|scope| engine.distances(scope, candidates, None, None, None, &mut distances, shifted));
-        assert_eq!(refused, Err(Status::Misaligned));
+        let refused = cpu.scope(|scope| engine.distances(candidates, None, None, None, &mut distances, shifted, scope));
+        assert_eq!(status_of(refused), Some(Status::Misaligned));
         let aligned = &mut host[..bytes];
-        cpu.scope(|scope| engine.distances(scope, candidates, None, None, None, &mut distances, aligned)).unwrap();
+        cpu.scope(|scope| engine.distances(candidates, None, None, None, &mut distances, aligned, scope)).unwrap();
         assert_eq!(storage, [0, 1, 2, 3]);
         let mut workspace = DeviceBuffer::<u8>::new(bytes).unwrap();
         let mut distances_for = |bound: Option<usize>| {
             let mut storage = [0usize; 4];
             let mut distances = MatrixSpan::from_slice(&mut storage, [1, 4]).unwrap();
-            cpu.scope(|scope| engine.distances(scope, candidates, None, None, bound, &mut distances, &mut workspace))
+            cpu.scope(|scope| engine.distances(candidates, None, None, bound, &mut distances, &mut workspace, scope))
                 .unwrap();
             storage
         };
@@ -258,7 +259,7 @@ mod tests {
         let mut storage = [usize::MAX; 6];
         let mut distances =
             MatrixSpan::from_slice_strided(&mut storage, [2, 2], [3 * entry_bytes, entry_bytes]).unwrap();
-        cpu.scope(|scope| engine.distances(scope, candidates, None, None, None, &mut distances, &mut workspace))
+        cpu.scope(|scope| engine.distances(candidates, None, None, None, &mut distances, &mut workspace, scope))
             .unwrap();
         assert_eq!(storage, [3, 6, usize::MAX, 6, 3, usize::MAX]);
     }

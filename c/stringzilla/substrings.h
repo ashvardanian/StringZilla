@@ -70,11 +70,11 @@ extern "C" {
  *  @param[in] haystacks_budget Haystacks one round may carry, read by a device tier only, zero
  *      asking for its default. A round or a workspace sized for more is refused with
  *      @c sz_unexpected_dimensions_k.
- *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu or
- *      @c sz_capabilities_enabled_cuda report; its group picks the CPU or a GPU vendor.
  *  @param[in] allocator Where the host block comes from, or @c STRINGZILLA_NULL for the heap, or
  *      Metal shared memory; on CUDA and ROCm kernels read a copy queued into device memory.
  *      Stored by value, so @ref sz_substrings_engine_free needs none.
+ *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu or
+ *      @c sz_capabilities_enabled_cuda report; its group picks the CPU or a GPU vendor.
  *  @param[in] stream Null on the CPU. On a GPU, the stream to queue on, also naming the device:
  *      a record of @c sz_stream_init_cuda, @c sz_stream_adopt_cuda or their twins, required.
  *
@@ -91,8 +91,8 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init(sz_substrings_engine_t *en
                                                       sz_case_sensitivity_t case_sensitivity,
                                                       sz_substrings_overlap_policy_t overlap_policy,
                                                       sz_size_t hot_states, sz_size_t matches_budget,
-                                                      sz_size_t haystacks_budget, sz_capability_t capabilities,
-                                                      sz_allocator_t *allocator, sz_stream_t stream);
+                                                      sz_size_t haystacks_budget, sz_allocator_t *allocator,
+                                                      sz_capability_t capabilities, sz_stream_t stream);
 
 /** Returns the engine's block to the allocator that built it, once the work queued on @p stream is
  *  done with it, emptying @p engine. Join every other stream using it first. */
@@ -1004,7 +1004,7 @@ STRINGZILLA_API sz_status_t sz_substrings_find_kernel(sz_kernel_kind_t kind, sz_
 #include "stringzilla/substrings/hopper.cuh"    // `sz_substrings_engine_init_hopper`
 #include "stringzilla/substrings/rocm.cuh"      // `sz_substrings_engine_init_rocm`
 #include "stringzilla/substrings/metal.h"       // `sz_substrings_engine_init_metal`
-#endif // STRINGZILLA_HEADER_ONLY
+#endif                                          // STRINGZILLA_HEADER_ONLY
 
 #if STRINGZILLA_HEADER_ONLY
 
@@ -1012,8 +1012,8 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init(sz_substrings_engine_t *en
                                                       sz_case_sensitivity_t case_sensitivity,
                                                       sz_substrings_overlap_policy_t overlap_policy,
                                                       sz_size_t hot_states, sz_size_t matches_budget,
-                                                      sz_size_t haystacks_budget, sz_capability_t capabilities,
-                                                      sz_allocator_t *allocator, sz_stream_t stream) {
+                                                      sz_size_t haystacks_budget, sz_allocator_t *allocator,
+                                                      sz_capability_t capabilities, sz_stream_t stream) {
     sz_unused_(engine), sz_unused_(needles), sz_unused_(case_sensitivity), sz_unused_(overlap_policy),
         sz_unused_(hot_states), sz_unused_(matches_budget), sz_unused_(haystacks_budget), sz_unused_(capabilities),
         sz_unused_(allocator), sz_unused_(stream);
@@ -1021,7 +1021,7 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init(sz_substrings_engine_t *en
 }
 
 STRINGZILLA_API void sz_substrings_engine_free(sz_substrings_engine_t *engine, sz_stream_t stream) {
-    sz_engine_release_device_(engine->memory_device, engine->memory_bytes, engine->capability, stream);
+    sz_engine_release_device_(&engine->tables, engine->capability, stream);
     sz_substrings_engine_free_(engine, stream);
 }
 

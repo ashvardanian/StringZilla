@@ -1,12 +1,12 @@
 /**
- *  @file include/stringzilla/utf8_norm/tables.h
+ *  @file include/stringzilla/utf8_normalize/tables.h
  *  @author Ash Vardanian
  *  @date June 14, 2026
- *  @brief Generated unified Unicode normalization tables for the single-pass @c utf8_norm engine.
+ *  @brief Generated Unicode normalization tables for the single-pass @c utf8_normalize engine.
  *
- *  Only the @b array @b contents below are generated: the <tt>sz_utf8_norm_*_[]</tt> initializer lists are
+ *  Only the @b array @b contents below are generated: the <tt>sz_utf8_normalize_*_[]</tt> lists are
  *  derived from Unicode 17.0.0 and must not be hand-edited; regenerate them instead. The rest of
- *  the file is ordinary hand-written code - include guards, the @c sz_utf8_norm_props_t
+ *  the file is ordinary hand-written code - include guards, the @c sz_utf8_normalize_props_t
  *  declaration, and every comment - and may be edited freely. One record per code-point drives both
  *  APIs; composition is partner-indexed (#3); Hangul is algorithmic and absent here. The recipe
  *  below, Python 3 with the standard library only, derives those array contents from the UCD files
@@ -72,15 +72,15 @@
  *
  *  @see Unicode Character Database 17.0.0: https://www.unicode.org/Public/17.0.0/ucd/
  */
-#ifndef STRINGZILLA_UTF8_NORM_TABLES_H_
-#define STRINGZILLA_UTF8_NORM_TABLES_H_
+#ifndef STRINGZILLA_UTF8_NORMALIZE_TABLES_H_
+#define STRINGZILLA_UTF8_NORMALIZE_TABLES_H_
 
 #if !defined(__METAL_VERSION__)
 #include "stringzilla/types.h" // `sz_u16_t`
 #endif
 
 /** Per-codepoint normalization properties, word-aligned for Metal constant-table reads. */
-typedef struct sz_align_(4) sz_utf8_norm_props_t {
+typedef struct sz_align_(4) sz_utf8_normalize_props_t {
 
     /** Canonical_Combining_Class, 0 for a starter. */
     sz_u8_t canonical_combining_class;
@@ -89,13 +89,13 @@ typedef struct sz_align_(4) sz_utf8_norm_props_t {
      *  inert for NFKC_Casefold, whose clean runs are case-folded. */
     sz_u8_t quick_check;
 
-    /** Index into @c sz_utf8_norm_decomp_, or 0 for no canonical decomposition. */
+    /** Index into @c sz_utf8_normalize_decomp_, or 0 for no canonical decomposition. */
     sz_u16_t nfd;
 
-    /** Index into @c sz_utf8_norm_decomp_, or 0 for no compatibility decomposition. */
+    /** Index into @c sz_utf8_normalize_decomp_, or 0 for no compatibility decomposition. */
     sz_u16_t nfkd;
 
-    /** Index into @c sz_utf8_norm_decomp_ of the canonical decomposition of the NFKC_Casefold
+    /** Index into @c sz_utf8_normalize_decomp_ of the canonical decomposition of the NFKC_Casefold
      *  image, empty for an erased code-point, or @c nfd where the image is the code-point. */
     sz_u16_t nfkc_casefold;
 
@@ -103,24 +103,24 @@ typedef struct sz_align_(4) sz_utf8_norm_props_t {
      *  composite, else 0xFFFF. */
     sz_u16_t partner;
 
-    /** Index into @c sz_utf8_norm_compose_starters_ if the code-point begins ≥ 1 primary
+    /** Index into @c sz_utf8_normalize_compose_starters_ if the code-point begins ≥ 1 primary
      *  composite, else 0xFFFF. */
     sz_u16_t starter;
-} sz_utf8_norm_props_t;
+} sz_utf8_normalize_props_t;
 
-/** A decomposition sequence as an offset and length slice of @c sz_utf8_norm_pool_. */
-typedef struct sz_utf8_norm_decomp_t {
+/** A decomposition sequence as an offset and length slice of @c sz_utf8_normalize_pool_. */
+typedef struct sz_utf8_normalize_decomp_t {
     sz_u16_t offset;
     sz_u16_t length;
-} sz_utf8_norm_decomp_t;
+} sz_utf8_normalize_decomp_t;
 
-/** Per-starter offset and count slice into @c sz_utf8_norm_compose_partner_ and
- *  @c sz_utf8_norm_compose_value_. */
-typedef struct sz_utf8_norm_compose_starter_t {
+/** Per-starter offset and count slice into @c sz_utf8_normalize_compose_partner_ and
+ *  @c sz_utf8_normalize_compose_value_. */
+typedef struct sz_utf8_normalize_compose_starter_t {
     sz_u16_t offset;
     sz_u16_t count;
-} sz_utf8_norm_compose_starter_t;
-STRINGZILLA_CONSTANT sz_u16_t const sz_utf8_norm_stage1_[768] = {
+} sz_utf8_normalize_compose_starter_t;
+STRINGZILLA_CONSTANT sz_u16_t const sz_utf8_normalize_stage1_[768] = {
     0,  1,  2,   3,   4,   5,   6,   7,  8,   9,  10, 11,  12,  13, 14, 15, 16, 17, 18, 19, 18, 18,  18, 20, 21, 22, 23,
     24, 25, 26,  27,  28,  29,  30,  31, 32,  33, 18, 18,  18,  18, 18, 34, 18, 35, 36, 37, 38, 39,  40, 41, 42, 18, 18,
     18, 18, 18,  18,  18,  18,  18,  18, 18,  18, 18, 18,  18,  18, 18, 18, 18, 18, 18, 18, 18, 18,  18, 18, 18, 18, 18,
@@ -151,7 +151,7 @@ STRINGZILLA_CONSTANT sz_u16_t const sz_utf8_norm_stage1_[768] = {
     18, 18, 18,  18,  18,  18,  18,  18, 18,  18, 18, 18,  18,  18, 18, 18, 18, 18, 18, 18, 18, 18,  18, 18, 18, 18, 18,
     18, 18, 18,  18,  106, 107, 108, 18, 18,  18, 18, 18};
 
-STRINGZILLA_CONSTANT sz_u16_t const sz_utf8_norm_stage2_[3488] = {
+STRINGZILLA_CONSTANT sz_u16_t const sz_utf8_normalize_stage2_[3488] = {
     0,    0,    0,    0,    0,    0,    0,    1,    2,    3,    4,    5,    6,    7,    8,    9,    0,    0,    0,
     0,    10,   11,   12,   13,   14,   15,   16,   17,   18,   19,   20,   21,   22,   23,   24,   25,   26,   27,
     28,   29,   30,   31,   32,   33,   34,   35,   36,   37,   38,   39,   40,   41,   42,   43,   44,   45,   46,
@@ -337,7 +337,7 @@ STRINGZILLA_CONSTANT sz_u16_t const sz_utf8_norm_stage2_[3488] = {
     1197, 1198, 0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0,
     0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0};
 
-STRINGZILLA_CONSTANT sz_u16_t const sz_utf8_norm_stage3_[9592] = {
+STRINGZILLA_CONSTANT sz_u16_t const sz_utf8_normalize_stage3_[9592] = {
     0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    0,    1,    2,    3,    0,    0,    4,    5,
     6,    7,    8,    9,    10,   11,   12,   13,   14,   15,   16,   17,   18,   19,   20,   21,   22,   23,   24,
     25,   26,   27,   28,   29,   0,    0,    0,    0,    0,    0,    30,   31,   32,   33,   34,   35,   36,   37,
@@ -844,7 +844,7 @@ STRINGZILLA_CONSTANT sz_u16_t const sz_utf8_norm_stage3_[9592] = {
     5153, 3572, 3572, 5154, 5155, 5156, 5157, 5158, 5159, 5160, 5161, 5162, 5163, 3573, 5164, 5165, 5166, 5167, 5168,
     5169, 5170, 5171, 5172, 5173, 5174, 5175, 5176, 5177, 5178, 5179, 5180, 5181, 5182, 0,    0};
 
-STRINGZILLA_CONSTANT sz_utf8_norm_props_t const sz_utf8_norm_props_[5183] = {
+STRINGZILLA_CONSTANT sz_utf8_normalize_props_t const sz_utf8_normalize_props_[5183] = {
     {0, 0, 0, 0, 0, 0xFFFF, 0xFFFF},           {0, 0, 0, 0, 0, 0xFFFF, 0x0000},
     {0, 0, 0, 0, 0, 0xFFFF, 0x0001},           {0, 0, 0, 0, 0, 0xFFFF, 0x0002},
     {0, 0, 0, 0, 1, 0xFFFF, 0x0003},           {0, 0, 0, 0, 2, 0xFFFF, 0x0004},
@@ -3438,7 +3438,7 @@ STRINGZILLA_CONSTANT sz_utf8_norm_props_t const sz_utf8_norm_props_[5183] = {
     {0, 21, 4765, 4765, 4765, 0xFFFF, 0xFFFF}, {0, 21, 1982, 1982, 1982, 0xFFFF, 0xFFFF},
     {0, 21, 4766, 4766, 4766, 0xFFFF, 0xFFFF}};
 
-STRINGZILLA_CONSTANT sz_u16_t const sz_utf8_norm_scan_palette_[73] = {
+STRINGZILLA_CONSTANT sz_u16_t const sz_utf8_normalize_scan_palette_[73] = {
     0x0,    0x1,    0x6,    0x7,    0x9,    0xA,    0xB,    0xC,    0xD,    0xE,    0xF,    0x10,   0x11,
     0x12,   0x13,   0x14,   0x15,   0x16,   0x17,   0x18,   0x19,   0x1A,   0x1B,   0x1C,   0x1D,   0x1E,
     0x1F,   0x20,   0x21,   0x22,   0x23,   0x24,   0x54,   0x67,   0x6B,   0x76,   0x7A,   0x81,   0x82,
@@ -3446,7 +3446,7 @@ STRINGZILLA_CONSTANT sz_u16_t const sz_utf8_norm_scan_palette_[73] = {
     0xEA,   0xA00,  0xC00,  0xE00,  0x1000, 0x1300, 0x1301, 0x1307, 0x1308, 0x1309, 0x135B, 0x13CA, 0x13D8,
     0x13DC, 0x13E6, 0x13F0, 0x1A00, 0x1C00, 0x1E00, 0x1F00, 0x1FE6};
 
-STRINGZILLA_CONSTANT sz_u16_t const sz_utf8_norm_scan_stage1_[768] = {
+STRINGZILLA_CONSTANT sz_u16_t const sz_utf8_normalize_scan_stage1_[768] = {
     0,  1,  2,  3,   4,  5,  6,   7,  8,  9,  10, 11, 12, 13, 14, 15, 16, 17, 18,  19, 18, 18,  18,  20, 21, 22, 23, 24,
     25, 26, 27, 28,  29, 30, 31,  32, 33, 18, 18, 18, 18, 18, 34, 18, 35, 36, 37,  38, 39, 40,  41,  42, 18, 18, 18, 18,
     18, 18, 18, 18,  18, 18, 18,  18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18,  18, 18, 18,  18,  18, 18, 18, 18, 18,
@@ -3476,7 +3476,7 @@ STRINGZILLA_CONSTANT sz_u16_t const sz_utf8_norm_scan_stage1_[768] = {
     18, 18, 18, 18,  18, 18, 18,  18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18,  18, 18, 18,  18,  18, 18, 18, 18, 18,
     18, 18, 18, 18,  51, 51, 104, 18, 18, 18, 18, 18};
 
-STRINGZILLA_CONSTANT sz_u16_t const sz_utf8_norm_scan_stage2_[1680] = {
+STRINGZILLA_CONSTANT sz_u16_t const sz_utf8_normalize_scan_stage2_[1680] = {
     0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   1,   2,   3,   4,   3,   5,   6,   7,   8,   9,   10,  11,  8,
     12,  0,   0,   13,  14,  15,  16,  17,  18,  6,   19,  20,  21,  0,   0,   0,   0,   0,   0,   0,   22,  0,   23,
     24,  0,   25,  26,  27,  28,  29,  30,  31,  32,  33,  34,  35,  34,  36,  37,  0,   38,  39,  40,  0,   40,  0,
@@ -3552,7 +3552,7 @@ STRINGZILLA_CONSTANT sz_u16_t const sz_utf8_norm_scan_stage2_[1680] = {
     0,   0,   0,   0,   0,   0,   0,   242, 229, 230, 0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
     0};
 
-STRINGZILLA_CONSTANT sz_u8_t const sz_utf8_norm_scan_stage3_[5552] = {
+STRINGZILLA_CONSTANT sz_u8_t const sz_utf8_normalize_scan_stage3_[5552] = {
     0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  68, 0,  0,  0,  0,  0,  0,  0,  68, 0,  68, 0,  0,
     56, 0,  68, 0,  0,  68, 68, 68, 53, 0,  0,  68, 68, 68, 0,  68, 68, 68, 0,  54, 54, 54, 54, 54, 54, 0,  54, 54, 54,
     54, 54, 54, 54, 54, 54, 0,  54, 54, 54, 54, 54, 54, 0,  0,  54, 54, 54, 54, 54, 0,  0,  0,  54, 54, 54, 54, 54, 54,
@@ -3746,7 +3746,7 @@ STRINGZILLA_CONSTANT sz_u8_t const sz_utf8_norm_scan_stage3_[5552] = {
     68, 68, 68, 68, 0,  68, 68, 68, 68, 68, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  68, 68, 68, 0,  0,  0,  68, 68, 68,
     0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0};
 
-STRINGZILLA_CONSTANT sz_utf8_norm_decomp_t const sz_utf8_norm_decomp_[4767] = {
+STRINGZILLA_CONSTANT sz_utf8_normalize_decomp_t const sz_utf8_normalize_decomp_[4767] = {
     {0, 0},    {0, 1},    {1, 1},    {2, 1},    {3, 1},    {4, 1},    {5, 1},     {6, 1},    {7, 1},    {8, 1},
     {9, 1},    {10, 1},   {11, 1},   {12, 1},   {13, 1},   {14, 1},   {15, 1},    {16, 1},   {17, 1},   {18, 1},
     {19, 1},   {20, 1},   {21, 1},   {22, 1},   {23, 1},   {24, 1},   {25, 1},    {26, 1},   {27, 2},   {29, 0},
@@ -4225,7 +4225,7 @@ STRINGZILLA_CONSTANT sz_utf8_norm_decomp_t const sz_utf8_norm_decomp_[4767] = {
     {7924, 1}, {7925, 1}, {7926, 1}, {7927, 1}, {7928, 1}, {7929, 1}, {7930, 1},  {7931, 1}, {7932, 1}, {7933, 1},
     {7934, 1}, {7935, 1}, {7936, 1}, {7937, 1}, {7938, 1}, {7939, 1}, {7940, 1}};
 
-STRINGZILLA_CONSTANT sz_u16_t const sz_utf8_norm_pool_[7941] = {
+STRINGZILLA_CONSTANT sz_u16_t const sz_utf8_normalize_pool_[7941] = {
     0x61,   0x62,   0x63,   0x64,   0x65,   0x66,   0x67,   0x68,   0x69,   0x6A,   0x6B,   0x6C,   0x6D,   0x6E,
     0x6F,   0x70,   0x71,   0x72,   0x73,   0x74,   0x75,   0x76,   0x77,   0x78,   0x79,   0x7A,   0x20,   0x20,
     0x308,  0x20,   0x304,  0x32,   0x33,   0x20,   0x301,  0x3BC,  0x20,   0x327,  0x31,   0x31,   0x2044, 0x34,
@@ -4795,7 +4795,7 @@ STRINGZILLA_CONSTANT sz_u16_t const sz_utf8_norm_pool_[7941] = {
     0xD9CE, 0x9C40, 0x9CFD, 0x4CCE, 0x4CED, 0x9D67, 0xD9CF, 0x4CF8, 0xD9D0, 0xD9D1, 0xD9D2, 0x4D56, 0x9EFE, 0x9F05,
     0x9F0F, 0x9F16, 0xD9D3};
 
-STRINGZILLA_CONSTANT sz_rune_t const sz_utf8_norm_pool_astral_[468] = {
+STRINGZILLA_CONSTANT sz_rune_t const sz_utf8_normalize_pool_astral_[468] = {
     0x242EE, 0x2284A, 0x22844, 0x233D5, 0x25249, 0x25CD0, 0x27ED3, 0x10428, 0x10429, 0x1042A, 0x1042B, 0x1042C,
     0x1042D, 0x1042E, 0x1042F, 0x10430, 0x10431, 0x10432, 0x10433, 0x10434, 0x10435, 0x10436, 0x10437, 0x10438,
     0x10439, 0x1043A, 0x1043B, 0x1043C, 0x1043D, 0x1043E, 0x1043F, 0x10440, 0x10441, 0x10442, 0x10443, 0x10444,
@@ -4836,7 +4836,7 @@ STRINGZILLA_CONSTANT sz_rune_t const sz_utf8_norm_pool_astral_[468] = {
     0x270D2, 0x27667, 0x278AE, 0x27966, 0x27CA8, 0x27F2F, 0x20804, 0x208DE, 0x285D2, 0x285ED, 0x2872E, 0x28BFA,
     0x28D77, 0x29145, 0x2921A, 0x2940A, 0x29496, 0x295B6, 0x29B30, 0x2A0CE, 0x2A105, 0x2A20E, 0x2A291, 0x2A600};
 
-STRINGZILLA_CONSTANT sz_utf8_norm_compose_starter_t const sz_utf8_norm_compose_starters_[391] = {
+STRINGZILLA_CONSTANT sz_utf8_normalize_compose_starter_t const sz_utf8_normalize_compose_starters_[391] = {
     {0, 1},    {1, 1},   {2, 1},   {3, 16},   {19, 3},  {22, 5},  {27, 6},   {33, 17},  {50, 1},  {51, 7},   {58, 7},
     {65, 15},  {80, 1},  {81, 5},  {86, 6},   {92, 3},  {95, 9},  {104, 16}, {120, 2},  {122, 8}, {130, 7},  {137, 7},
     {144, 19}, {163, 2}, {165, 6}, {171, 2},  {173, 9}, {182, 6}, {188, 16}, {204, 3},  {207, 5}, {212, 6},  {218, 17},
@@ -4874,7 +4874,7 @@ STRINGZILLA_CONSTANT sz_utf8_norm_compose_starter_t const sz_utf8_norm_compose_s
     {935, 2},  {937, 1}, {938, 1}, {939, 1},  {940, 1}, {941, 3}, {944, 3},  {947, 1},  {948, 1}, {949, 1},  {950, 4},
     {954, 2},  {956, 1}, {957, 1}, {958, 1},  {959, 1}, {960, 1}};
 
-STRINGZILLA_CONSTANT sz_u16_t const sz_utf8_norm_compose_partner_[961] = {
+STRINGZILLA_CONSTANT sz_u16_t const sz_utf8_normalize_compose_partner_[961] = {
     27, 27, 27, 0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  11, 12, 13, 17, 19, 22, 6,  17, 26, 1,  2,  6,  11, 21, 6,  11,
     17, 21, 23, 26, 0,  1,  2,  3,  4,  5,  6,  7,  8,  11, 12, 13, 17, 21, 22, 23, 25, 6,  1,  2,  4,  5,  6,  11, 21,
     2,  6,  7,  11, 17, 21, 24, 0,  1,  2,  3,  4,  5,  6,  7,  8,  11, 12, 13, 17, 22, 25, 2,  1,  11, 17, 21, 26, 1,
@@ -4910,7 +4910,7 @@ STRINGZILLA_CONSTANT sz_u16_t const sz_utf8_norm_compose_partner_[961] = {
     6,  6,  54, 54, 54, 55, 55, 56, 57, 61, 59, 60, 61, 58, 60, 61, 62, 63, 64, 65, 65, 66, 67, 68, 69, 70, 68, 69, 68,
     68, 71, 71, 71};
 
-STRINGZILLA_CONSTANT sz_rune_t const sz_utf8_norm_compose_value_[961] = {
+STRINGZILLA_CONSTANT sz_rune_t const sz_utf8_normalize_compose_value_[961] = {
     0x226E,  0x2260,  0x226F,  0xC0,    0xC1,    0xC2,    0xC3,    0x100,   0x102,   0x226,   0xC4,    0x1EA2,  0xC5,
     0x1CD,   0x200,   0x202,   0x1EA0,  0x1E00,  0x104,   0x1E02,  0x1E04,  0x1E06,  0x106,   0x108,   0x10A,   0x10C,
     0xC7,    0x1E0A,  0x10E,   0x1E0C,  0x1E10,  0x1E12,  0x1E0E,  0xC8,    0xC9,    0xCA,    0x1EBC,  0x112,   0x114,
@@ -4986,9 +4986,9 @@ STRINGZILLA_CONSTANT sz_rune_t const sz_utf8_norm_compose_value_[961] = {
     0x1134C, 0x11383, 0x11385, 0x1138E, 0x11391, 0x113C7, 0x113C5, 0x113C8, 0x114BC, 0x114BB, 0x114BE, 0x115BA, 0x115BB,
     0x11938, 0x16121, 0x16123, 0x16125, 0x16122, 0x16126, 0x16128, 0x16127, 0x16124, 0x16D69, 0x16D68, 0x16D6A};
 
-/** Hot-path lead classifier: index = lead_byte & 0x3F, bits = the <tt>sz_utf8_norm_quick_check_*_k</tt>
- *  flags possibly present. */
-STRINGZILLA_CONSTANT sz_u8_t const sz_utf8_norm_lead_lut_[64] = {
+/** Hot-path lead classifier: index = lead_byte & 0x3F, bits = the
+ *  <tt>sz_utf8_normalize_quick_check_*_k</tt> flags possibly present. */
+STRINGZILLA_CONSTANT sz_u8_t const sz_utf8_normalize_lead_lut_[64] = {
     0x0,  0x0,  0x1A, 0xC,  0x1E, 0x1E, 0xC,  0x1E, 0xC,  0x0,  0x1A, 0x1A, 0x1F, 0x1F, 0x1F, 0x1E,
     0xC,  0xC,  0x1F, 0xC,  0x0,  0x0,  0x1F, 0x1F, 0x1F, 0x1F, 0x0,  0x1F, 0x1F, 0x1F, 0x0,  0x1F,
     0x1F, 0x1F, 0x1F, 0x1F, 0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x1F, 0xC,  0xC,  0xC,  0x0,  0x1F,
@@ -4996,7 +4996,7 @@ STRINGZILLA_CONSTANT sz_u8_t const sz_utf8_norm_lead_lut_[64] = {
 
 /** Cold-loop flat 2-byte lookup for U+0000-07FF, each value holding
  *  <tt>(quick_check_flags << 8) | canonical_combining_class</tt>. */
-STRINGZILLA_CONSTANT sz_u16_t const sz_utf8_norm_twobyte_[2048] = {
+STRINGZILLA_CONSTANT sz_u16_t const sz_utf8_normalize_twobyte_[2048] = {
     0x0,    0x0,    0x0,    0x0,    0x0,    0x0,    0x0,    0x0,    0x0,    0x0,    0x0,    0x0,    0x0,    0x0,
     0x0,    0x0,    0x0,    0x0,    0x0,    0x0,    0x0,    0x0,    0x0,    0x0,    0x0,    0x0,    0x0,    0x0,
     0x0,    0x0,    0x0,    0x0,    0x0,    0x0,    0x0,    0x0,    0x0,    0x0,    0x0,    0x0,    0x0,    0x0,
@@ -5145,4 +5145,4 @@ STRINGZILLA_CONSTANT sz_u16_t const sz_utf8_norm_twobyte_[2048] = {
     0xE6,   0xE6,   0xE6,   0xE6,   0xDC,   0xE6,   0x0,    0x0,    0x0,    0x0,    0x0,    0x0,    0x0,    0x0,
     0x0,    0xDC,   0x0,    0x0};
 
-#endif // STRINGZILLA_UTF8_NORM_TABLES_H_
+#endif // STRINGZILLA_UTF8_NORMALIZE_TABLES_H_

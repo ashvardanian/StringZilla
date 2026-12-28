@@ -109,8 +109,8 @@
 #if !defined(STRINGZILLA_FAMILY_UTF8_LINEBREAKS)
 #define STRINGZILLA_FAMILY_UTF8_LINEBREAKS 1
 #endif
-#if !defined(STRINGZILLA_FAMILY_UTF8_NORM)
-#define STRINGZILLA_FAMILY_UTF8_NORM 1
+#if !defined(STRINGZILLA_FAMILY_UTF8_NORMALIZE)
+#define STRINGZILLA_FAMILY_UTF8_NORMALIZE 1
 #endif
 #if !defined(STRINGZILLA_FAMILY_UTF8_RUNES)
 #define STRINGZILLA_FAMILY_UTF8_RUNES 1
@@ -1034,10 +1034,10 @@
 /*  Hardware-specific headers for different SIMD intrinsics and register wrappers. */
 #if STRINGZILLA_ARCH_WASM_V128_
 #include <wasm_simd128.h> // `v128_t`
-#endif // STRINGZILLA_ARCH_WASM_V128_
+#endif                    // STRINGZILLA_ARCH_WASM_V128_
 #if STRINGZILLA_ARCH_RISCV64_RVV_
 #include <riscv_vector.h> // `vuint8m1_t`
-#endif // STRINGZILLA_ARCH_RISCV64_RVV_
+#endif                    // STRINGZILLA_ARCH_RISCV64_RVV_
 /*  The LASX and POWER9 intrinsics headers open in the same target region as their kernels.
  *  GCC 15 defines @c __loongarch_asx and @c __POWER9_VECTOR__ there, while Clang defines them
  *  only under `-mlasx` or `-mcpu=power9`. */
@@ -1083,7 +1083,7 @@
 #include <arm_acle.h> // `__clz`, `__clzll`
 #endif
 #include <arm_neon.h> // `uint8x16_t`
-#endif // STRINGZILLA_ARCH_ARM64_NEON_
+#endif                // STRINGZILLA_ARCH_ARM64_NEON_
 #if STRINGZILLA_ARCH_ARM64_SVE_
 #if !defined(_MSC_VER)
 #include <arm_sve.h> // `svuint8_t`
@@ -1330,7 +1330,7 @@ typedef enum sz_similarity_gaps_t {
     sz_gaps_affine_k = 3
 } sz_similarity_gaps_t;
 
-/** Unicode normalization form selector, see <tt>utf8_norm.h</tt>. */
+/** Unicode normalization form selector, see <tt>utf8_normalize.h</tt>. */
 typedef enum sz_normal_form_t {
 
     /** Canonical decomposition. */
@@ -1351,20 +1351,20 @@ typedef enum sz_normal_form_t {
 } sz_normal_form_t;
 
 /** Most codepoints one codepoint decomposes into in the UCD, sizing per-codepoint scratch. */
-enum { sz_utf8_norm_decomp_max_k = 18 };
+enum { sz_utf8_normalize_decomp_max_k = 18 };
 
 /** Most target bytes per source byte of NFD and NFC, reached by U+0390 and U+1D160. */
-enum { sz_utf8_norm_canonical_growth_k = 3 };
+enum { sz_utf8_normalize_canonical_growth_k = 3 };
 
 /** Most target bytes per source byte of NFKD, NFKC and NFKC_Casefold, reached by U+FDFA. */
-enum { sz_utf8_norm_compatibility_growth_k = 11 };
+enum { sz_utf8_normalize_compatibility_growth_k = 11 };
 
 /** Bytes a target needs to normalize @p source_length bytes into @p form, saturating at
  *  @c STRINGZILLA_SIZE_MAX. */
-STRINGZILLA_CONSTEXPR sz_size_t sz_utf8_norm_target_capacity(sz_size_t source_length, sz_normal_form_t form) {
+STRINGZILLA_CONSTEXPR sz_size_t sz_utf8_normalize_target_capacity(sz_size_t source_length, sz_normal_form_t form) {
     sz_size_t const growth = form == sz_normal_form_nfd_k || form == sz_normal_form_nfc_k
-                                 ? (sz_size_t)sz_utf8_norm_canonical_growth_k
-                                 : (sz_size_t)sz_utf8_norm_compatibility_growth_k;
+                                 ? (sz_size_t)sz_utf8_normalize_canonical_growth_k
+                                 : (sz_size_t)sz_utf8_normalize_compatibility_growth_k;
     return source_length > STRINGZILLA_SIZE_MAX / growth ? STRINGZILLA_SIZE_MAX : source_length * growth;
 }
 
@@ -2623,6 +2623,22 @@ typedef struct sz_utf8_uncased_needle_t {
     sz_u8_t script;
 } sz_utf8_uncased_needle_t;
 
+/** The one block an engine's tables live in, and the copy its device reads. */
+typedef struct sz_engine_tables_t {
+
+    /** What built the block and frees it. */
+    sz_allocator_t allocator;
+
+    /** The block, null for an empty engine. */
+    void *host;
+
+    /** Bytes of the block. */
+    sz_size_t bytes;
+
+    /** The CUDA or ROCm device copy of @c host kernels read, null on the CPU and Metal. */
+    void *device;
+} sz_engine_tables_t;
+
 /**
  *  @brief A batch of prepared queries and the block it lives in, which no round writes.
  *
@@ -2654,17 +2670,8 @@ typedef struct sz_levenshtein_engine_t {
     /** The capability whose init kernel prepared the batch, which picks every round's kernel. */
     sz_capability_t capability;
 
-    /** What built the block below and frees it. */
-    sz_allocator_t allocator;
-
     /** The batch's block, fixed for the engine's life, its head tier-private, read by the host. */
-    void *memory;
-
-    /** Bytes of that block. */
-    sz_size_t memory_bytes;
-
-    /** The CUDA or ROCm device copy of @c memory kernels read, null on the CPU and Metal. */
-    void *memory_device;
+    sz_engine_tables_t tables;
 } sz_levenshtein_engine_t;
 
 /** Words a query of @p length symbols spans - every class's row holds that many, one
@@ -2839,17 +2846,8 @@ typedef struct sz_ngrams_engine_t {
     /** The capability whose init kernel prepared the engine, which picks every verb's kernel. */
     sz_capability_t capability;
 
-    /** What built the block below. */
-    sz_allocator_t allocator;
-
     /** The tables' block, fixed for the engine's life, its head tier-private, read by the host. */
-    void *memory;
-
-    /** Bytes of that block. */
-    sz_size_t memory_bytes;
-
-    /** The CUDA or ROCm device copy of @c memory kernels read, null on the CPU and Metal. */
-    void *memory_device;
+    sz_engine_tables_t tables;
 } sz_ngrams_engine_t;
 
 /** The distinct N-grams query @p index of @p engine holds over every width. */
@@ -2939,10 +2937,8 @@ typedef struct sz_substrings_engine_t {
      *  O(states²), so these stay pointer-wide where the counts do not. */
     sz_size_t const *outputs_offsets;
 
-    /** Length of @c outputs, so a consumer never rescans the CSR to recover it. */
-    sz_size_t outputs_total;
-
-    /** Slots every cold-tier array holds: @c state_count plus the alphabet's address headroom. */
+    /** Slots every cold-tier array holds: the published state ceiling, above the trie's as a packed
+     *  child's id is address arithmetic, plus the alphabet's address headroom. */
     sz_size_t slots_count;
 
     /** States below @c hot_count live in @c hot_rows; the rest live in the double array. */
@@ -2951,23 +2947,11 @@ typedef struct sz_substrings_engine_t {
     /** Columns of a hot row, at most 256. */
     sz_u32_t classes_count;
 
-    /** Published state ceiling, above the trie's, as a packed child's id is address arithmetic. */
-    sz_u32_t state_count;
-
-    /** The root's published id, which is always zero. */
-    sz_u32_t root;
-
     /** Needles the vocabulary holds, which bounds every reported @c needle_index. */
     sz_u32_t needles_count;
 
     /** Most @b haystack bytes one match can span, sizing every slice, halo and warm-up. */
     sz_u32_t max_source_match_bytes;
-
-    /** Fewest haystack bytes one match can span; the mirror bound. */
-    sz_u32_t min_source_match_bytes;
-
-    /** Most merged outputs any state carries, so a consumer can bound one pass's match count. */
-    sz_u32_t max_outputs_per_state;
 
     /** Whether a walk folds the haystack as it consumes it, or steps it byte for byte. */
     sz_case_sensitivity_t case_sensitivity;
@@ -2990,17 +2974,8 @@ typedef struct sz_substrings_engine_t {
     /** The capability that compiled the vocabulary, whose kernels every round then runs. */
     sz_capability_t capability;
 
-    /** What built the block below. */
-    sz_allocator_t allocator;
-
     /** The automaton's block, fixed for the engine's life, read by the host. */
-    void *memory;
-
-    /** Bytes of that block. */
-    sz_size_t memory_bytes;
-
-    /** The CUDA or ROCm device copy of @c memory kernels read, null on the CPU and Metal. */
-    void *memory_device;
+    sz_engine_tables_t tables;
 } sz_substrings_engine_t;
 
 /** BM25's continuous parameters. */
@@ -3354,18 +3329,9 @@ typedef struct sz_regex_engine_t {
      *  them, which sizes its workspace; zero on a CPU, which walks straight into the outputs. */
     sz_size_t matches_budget;
 
-    /** What built the block below. */
-    sz_allocator_t allocator;
-
     /** Both automata and their side arrays, and on a device their column images at its end, fixed
      *  for the engine's life, read by the host. */
-    void *memory;
-
-    /** Bytes of that block. */
-    sz_size_t memory_bytes;
-
-    /** The CUDA or ROCm device copy of @c memory kernels read, null on the CPU and Metal. */
-    void *memory_device;
+    sz_engine_tables_t tables;
 } sz_regex_engine_t;
 
 /** Lookarounds one vocabulary may hold, as many as the look bits past the assertions. */
@@ -3516,11 +3482,8 @@ typedef struct sz_subdocuments_engine_t {
 
     /** Patterns of <tt>match()</tt> and <tt>search()</tt>, each compiled behind a tag naming it, so
      *  that one engine answers for each alone: a tested string carries the tag of its
-     *  pattern. Empty without any. */
+     *  pattern. All zeros without any. */
     sz_regex_engine_t regex;
-
-    /** Patterns @c regex holds, zero when it holds none and was never compiled. */
-    sz_u32_t patterns_count;
 
     /** The document grammar and the path language that goes with it. */
     sz_subdocuments_format_t format;
@@ -3531,17 +3494,8 @@ typedef struct sz_subdocuments_engine_t {
     /** The capability that compiled the paths. */
     sz_capability_t capability;
 
-    /** What built the block below. */
-    sz_allocator_t allocator;
-
     /** The compiled paths, read by the host. */
-    void *memory;
-
-    /** Bytes of that block. */
-    sz_size_t memory_bytes;
-
-    /** The CUDA or ROCm device copy of @c memory kernels read, null on the CPU and Metal. */
-    void *memory_device;
+    sz_engine_tables_t tables;
 } sz_subdocuments_engine_t;
 
 #pragma endregion

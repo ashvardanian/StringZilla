@@ -13,6 +13,9 @@ import "unsafe"
 // Contains reports whether `substr` is within `str`.
 // https://pkg.go.dev/strings#Contains
 func Contains(str string, substr string) bool {
+	if len(substr) == 0 {
+		return true
+	}
 	strPtr := (*C.char)(unsafe.Pointer(unsafe.StringData(str)))
 	strLen := len(str)
 	substrPtr := (*C.char)(unsafe.Pointer(unsafe.StringData(substr)))
@@ -35,10 +38,7 @@ func Index(str string, substr string) int64 {
 	substrPtr := (*C.char)(unsafe.Pointer(unsafe.StringData(substr)))
 	var matchPtr C.sz_cptr_t
 	check(C.sz_find_best(strPtr, C.sz_size_t(strLen), substrPtr, C.sz_size_t(substrLen), &matchPtr, C.sz_cap_cpus_k, nil))
-	if matchPtr == nil {
-		return -1
-	}
-	return int64(uintptr(unsafe.Pointer(matchPtr)) - uintptr(unsafe.Pointer(strPtr)))
+	return offsetFrom(strPtr, matchPtr)
 }
 
 // LastIndex returns the index of the last instance of `substr` in `str`, or -1 if `substr`
@@ -54,10 +54,7 @@ func LastIndex(str string, substr string) int64 {
 	substrPtr := (*C.char)(unsafe.Pointer(unsafe.StringData(substr)))
 	var matchPtr C.sz_cptr_t
 	check(C.sz_rfind_best(strPtr, C.sz_size_t(strLen), substrPtr, C.sz_size_t(substrLen), &matchPtr, C.sz_cap_cpus_k, nil))
-	if matchPtr == nil {
-		return -1
-	}
-	return int64(uintptr(unsafe.Pointer(matchPtr)) - uintptr(unsafe.Pointer(strPtr)))
+	return offsetFrom(strPtr, matchPtr)
 }
 
 // IndexByte returns the index of the first instance of a byte in `str`, or -1 if a byte
@@ -69,10 +66,7 @@ func IndexByte(str string, c byte) int64 {
 	cPtr := (*C.char)(unsafe.Pointer(&c))
 	var matchPtr C.sz_cptr_t
 	check(C.sz_find_byte_best(strPtr, C.sz_size_t(strLen), cPtr, &matchPtr, C.sz_cap_cpus_k, nil))
-	if matchPtr == nil {
-		return -1
-	}
-	return int64(uintptr(unsafe.Pointer(matchPtr)) - uintptr(unsafe.Pointer(strPtr)))
+	return offsetFrom(strPtr, matchPtr)
 }
 
 // LastIndexByte returns the index of the last instance of a byte in `str`, or -1 if a byte
@@ -84,10 +78,15 @@ func LastIndexByte(str string, c byte) int64 {
 	cPtr := (*C.char)(unsafe.Pointer(&c))
 	var matchPtr C.sz_cptr_t
 	check(C.sz_rfind_byte_best(strPtr, C.sz_size_t(strLen), cPtr, &matchPtr, C.sz_cap_cpus_k, nil))
-	if matchPtr == nil {
+	return offsetFrom(strPtr, matchPtr)
+}
+
+// offsetFrom returns the byte offset of match from start, or -1 without a match.
+func offsetFrom(start, match C.sz_cptr_t) int64 {
+	if match == nil {
 		return -1
 	}
-	return int64(uintptr(unsafe.Pointer(matchPtr)) - uintptr(unsafe.Pointer(strPtr)))
+	return int64(uintptr(unsafe.Pointer(match)) - uintptr(unsafe.Pointer(start)))
 }
 
 // byteset packs the bytes of `set` into an sz_byteset_t's four words, like sz_byteset_add_u8.
@@ -109,10 +108,7 @@ func IndexAny(str string, substr string) int64 {
 	var matchPtr C.sz_cptr_t
 	check(C.sz_find_byteset_best(strPtr, C.sz_size_t(strLen), (*C.sz_byteset_t)(unsafe.Pointer(&set)), &matchPtr,
 		C.sz_cap_cpus_k, nil))
-	if matchPtr == nil {
-		return -1
-	}
-	return int64(uintptr(unsafe.Pointer(matchPtr)) - uintptr(unsafe.Pointer(strPtr)))
+	return offsetFrom(strPtr, matchPtr)
 }
 
 // LastIndexAny returns the index of the last instance of any byte from `substr` in `str`, or
@@ -126,10 +122,7 @@ func LastIndexAny(str string, substr string) int64 {
 	var matchPtr C.sz_cptr_t
 	check(C.sz_rfind_byteset_best(strPtr, C.sz_size_t(strLen), (*C.sz_byteset_t)(unsafe.Pointer(&set)), &matchPtr,
 		C.sz_cap_cpus_k, nil))
-	if matchPtr == nil {
-		return -1
-	}
-	return int64(uintptr(unsafe.Pointer(matchPtr)) - uintptr(unsafe.Pointer(strPtr)))
+	return offsetFrom(strPtr, matchPtr)
 }
 
 // Count returns the number of overlapping or non-overlapping instances of `substr` in `str`.
@@ -161,7 +154,7 @@ func Count(str string, substr string, overlap bool) int64 {
 			break
 		}
 		count += 1
-		strLen -= step + int64(uintptr(unsafe.Pointer(matchPtr))-uintptr(unsafe.Pointer(strPtr)))
+		strLen -= step + offsetFrom(strPtr, matchPtr)
 		strPtr = (*C.char)(unsafe.Add(unsafe.Pointer(matchPtr), step))
 	}
 

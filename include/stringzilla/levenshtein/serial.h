@@ -929,7 +929,7 @@ STRINGZILLA_CONSTEXPR sz_bool_t sz_levenshtein_engine_layout_(sz_size_t count, s
 STRINGZILLA_INLINE void sz_levenshtein_engine_bind_(sz_levenshtein_engine_t *engine,
                                                     sz_levenshtein_engine_layout_t const *layout,
                                                     sz_levenshtein_engine_shape_t const *shapes) {
-    sz_ptr_t const block = (sz_ptr_t)engine->memory;
+    sz_ptr_t const block = (sz_ptr_t)engine->tables.host;
     sz_size_t *const offsets = (sz_size_t *)sz_advance_bytes_(block, layout->offsets_offset);
     sz_u32_t *const lengths = (sz_u32_t *)sz_advance_bytes_(block, layout->lengths_offset);
     sz_size_t words = 0;
@@ -1016,10 +1016,10 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_build_(sz_strings_view_t co
     engine->count = count;
     engine->symbol = symbol;
     engine->capability = capability;
-    engine->allocator = *allocator;
-    engine->memory = block;
-    engine->memory_bytes = layout.total_bytes;
-    engine->memory_device = STRINGZILLA_NULL;
+    engine->tables.allocator = *allocator;
+    engine->tables.host = block;
+    engine->tables.bytes = layout.total_bytes;
+    engine->tables.device = STRINGZILLA_NULL;
     sz_levenshtein_engine_bind_(engine, &layout, shapes);
     allocator->free(shapes, shapes_bytes, allocator->handle, stream);
     return sz_success_k;
@@ -1048,19 +1048,18 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_init_cpu_(sz_levenshtein_en
 /** Returns @p engine 's block to the allocator it was built with, once the work queued on
  *  @p stream is done with it, and leaves it empty. */
 STRINGZILLA_INLINE void sz_levenshtein_engine_free_(sz_levenshtein_engine_t *engine, sz_stream_t stream) {
-    if (engine->memory) engine->allocator.free(engine->memory, engine->memory_bytes, engine->allocator.handle, stream);
-    engine->masks = STRINGZILLA_NULL, engine->masks_offsets = STRINGZILLA_NULL;
-    engine->symbol_to_class = STRINGZILLA_NULL, engine->lengths = STRINGZILLA_NULL;
-    engine->count = 0, engine->capability = 0;
-    engine->memory = STRINGZILLA_NULL, engine->memory_bytes = 0, engine->memory_device = STRINGZILLA_NULL;
+    if (engine->tables.host)
+        engine->tables.allocator.free(engine->tables.host, engine->tables.bytes, engine->tables.allocator.handle,
+                                      stream);
+    memset(engine, 0, sizeof(*engine));
 }
 
-/** @p engine as kernels read it: @c memory and every table moved onto @c memory_device. */
+/** @p engine as kernels read it: its block and every table moved onto @c tables.device. */
 STRINGZILLA_INLINE sz_levenshtein_engine_t sz_levenshtein_engine_on_device_(sz_levenshtein_engine_t const *engine) {
     sz_levenshtein_engine_t moved = *engine;
-    sz_size_t const shift = (sz_size_t)engine->memory_device - (sz_size_t)engine->memory;
-    if (!engine->memory) return moved;
-    moved.memory = engine->memory_device;
+    sz_size_t const shift = (sz_size_t)engine->tables.device - (sz_size_t)engine->tables.host;
+    if (!engine->tables.host) return moved;
+    moved.tables.host = engine->tables.device;
     moved.masks = (sz_u64_t const *)((sz_size_t)engine->masks + shift);
     moved.masks_offsets = (sz_size_t const *)((sz_size_t)engine->masks_offsets + shift);
     moved.symbol_to_class = (sz_cptr_t)((sz_size_t)engine->symbol_to_class + shift);
@@ -1188,7 +1187,7 @@ STRINGZILLA_INLINE void sz_levenshtein_u64x1_sweep_serial_(sz_levenshtein_query_
                                                            sz_size_t words, sz_size_t *distances) {
     enum {
         candidates_per_position_k = sz_levenshtein_u64x1_candidates_per_step_serial_k *
-                                    sz_levenshtein_u64x1_registers_per_position_serial_k,
+            sz_levenshtein_u64x1_registers_per_position_serial_k,
         positions_per_transpose_k = sz_levenshtein_positions_per_transpose_k,
     };
     // A local copy: nothing stored through the verticals can alias it, so the step keeps its fields in registers.
@@ -1308,7 +1307,7 @@ STRINGZILLA_INLINE void sz_levenshtein_u64x1_distances_serial_(sz_levenshtein_qu
                                                                sz_size_t *distances) {
     enum {
         candidates_per_position_k = sz_levenshtein_u64x1_candidates_per_step_serial_k *
-                                    sz_levenshtein_u64x1_registers_per_position_serial_k
+        sz_levenshtein_u64x1_registers_per_position_serial_k
     };
     sz_size_t const words = sz_levenshtein_query_words(query->length);
     sz_ssize_t const radius = sz_levenshtein_radius_(bound);

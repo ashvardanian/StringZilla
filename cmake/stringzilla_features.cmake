@@ -88,14 +88,14 @@ stringzilla_member(
     SWITCH
     STRINGZILLA_FAMILY_STRINGS
     REQUIRES
-    utf8_norm
+    utf8_normalize
     find
 )
 stringzilla_member(FAMILIES subdocuments SWITCH STRINGZILLA_FAMILY_SUBDOCUMENTS REQUIRES regex)
 stringzilla_member(FAMILIES substrings SWITCH STRINGZILLA_FAMILY_SUBSTRINGS REQUIRES find)
 stringzilla_member(FAMILIES utf8_graphemes SWITCH STRINGZILLA_FAMILY_UTF8_GRAPHEMES)
 stringzilla_member(FAMILIES utf8_linebreaks SWITCH STRINGZILLA_FAMILY_UTF8_LINEBREAKS)
-stringzilla_member(FAMILIES utf8_norm SWITCH STRINGZILLA_FAMILY_UTF8_NORM)
+stringzilla_member(FAMILIES utf8_normalize SWITCH STRINGZILLA_FAMILY_UTF8_NORMALIZE)
 stringzilla_member(FAMILIES utf8_runes SWITCH STRINGZILLA_FAMILY_UTF8_RUNES)
 stringzilla_member(FAMILIES utf8_sentences SWITCH STRINGZILLA_FAMILY_UTF8_SENTENCES)
 stringzilla_member(FAMILIES utf8_tokens SWITCH STRINGZILLA_FAMILY_UTF8_TOKENS REQUIRES utf8_runes)

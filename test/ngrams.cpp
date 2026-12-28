@@ -29,8 +29,8 @@ static sz_status_t ngrams_engine_init_dispatched_(sz_ngrams_engine_t *engine, sz
                                                   sz_size_t const *window_widths, sz_size_t window_widths_count,
                                                   sz_size_t candidates_budget, sz_allocator_t *allocator,
                                                   sz_stream_t stream) {
-    return sz_ngrams_engine_init(engine, queries, window_widths, window_widths_count, candidates_budget, sz_cap_cpus_k,
-                                 allocator, stream);
+    return sz_ngrams_engine_init(engine, queries, window_widths, window_widths_count, candidates_budget, allocator,
+                                 sz_cap_cpus_k, stream);
 }
 
 /** The dispatched constructor and the verbs that run whatever capability it prepared for; the
@@ -52,7 +52,7 @@ static void check_ngrams_pair_(std::string const &query, std::string const &cand
     sz_strings_view_t const query_strings = strings_from_(queries);
     sz_strings_view_t const candidate_strings = strings_from_(candidates);
     sz_ngrams_engine_t engine {};
-    expect_equal(sz_ngrams_engine_init(&engine, &query_strings, &width, 1, 0, sz_cap_cpus_k, &heap.allocator, nullptr),
+    expect_equal(sz_ngrams_engine_init(&engine, &query_strings, &width, 1, 0, &heap.allocator, sz_cap_cpus_k, nullptr),
                  sz_success_k);
     sz_f32_t share = -1.0f;
     expect_equal(
@@ -81,8 +81,8 @@ void test_ngrams_unit() {
     sz_strings_view_t const query_strings = strings_from_(queries);
     sz_strings_view_t const candidate_strings = strings_from_(candidates);
     sz_ngrams_engine_t engine {};
-    if (!expect_equal(sz_ngrams_engine_init(&engine, &query_strings, widths.data(), widths.size(), 0, sz_cap_cpus_k,
-                                            &heap.allocator, nullptr),
+    if (!expect_equal(sz_ngrams_engine_init(&engine, &query_strings, widths.data(), widths.size(), 0, &heap.allocator,
+                                            sz_cap_cpus_k, nullptr),
                       sz_success_k))
         return;
     sz_f32_t shares[4 * 7];
@@ -159,7 +159,7 @@ void test_ngrams_unit() {
     std::vector<std::size_t> const probed_widths = {1, 4, 11, 30};
     sz_strings_view_t const repeating_strings = strings_from_(repeating);
     expect_equal(sz_ngrams_engine_init(&engine, &repeating_strings, probed_widths.data(), probed_widths.size(), 0,
-                                       sz_cap_cpus_k, &heap.allocator, nullptr),
+                                       &heap.allocator, sz_cap_cpus_k, nullptr),
                  sz_success_k);
     for (std::size_t index = 0; index != repeating.size(); ++index) {
         std::string const &text = repeating[index];
@@ -191,7 +191,7 @@ void test_ngrams_unit() {
     // An engine of no queries only sketches, and sketches as one with queries does.
     sz_ngrams_engine_t sketching {};
     expect_equal(sz_ngrams_engine_init(&sketching, nullptr, probed_widths.data(), probed_widths.size(), 0,
-                                       sz_cap_cpus_k, &heap.allocator, nullptr),
+                                       &heap.allocator, sz_cap_cpus_k, nullptr),
                  sz_success_k);
     expect_equal(sketching.count, 0);
     std::vector<sz_u8_t> sketches(repeating.size() * 8);

@@ -38,16 +38,17 @@ use super::*;
 /// assert_eq!(&dest[..len], b"hello world");
 /// ```
 ///
-pub fn utf8_uncased_fold<Source, Target>(source: Source, target: &mut Target) -> Result<usize, Status>
+pub fn utf8_uncased_fold<Source, Target>(source: Source, target: &mut Target) -> Result<usize>
 where
     Source: AsRef<[u8]>,
     Target: AsMut<[u8]> + ?Sized,
 {
     let source_ref = source.as_ref();
     let target_slice = target.as_mut();
-    let worst_case = source_ref.len().checked_mul(3).ok_or(Status::OverflowRisk)?;
+    let worst_case =
+        source_ref.len().checked_mul(3).ok_or(fail(Status::OverflowRisk, "the worst-case length overflows"))?;
     if target_slice.len() < worst_case {
-        return Err(Status::UnexpectedDimensions);
+        return Err(fail(Status::UnexpectedDimensions, "the target must hold 3 bytes per source byte"));
     }
 
     let mut written = 0;
@@ -69,14 +70,19 @@ where
 ///
 /// On a GPU, `source` and `target` lie in memory the device reaches, like a `Vec` of a
 /// [`PinnedAllocator`], or [`Status::DeviceMemoryMismatch`] is returned.
-pub fn utf8_uncased_fold_in<V: Vendor>(source: &[u8], target: &mut [u8], stream: &Stream<V>) -> Result<usize, Status> {
-    if target.len() < source.len().checked_mul(3).ok_or(Status::OverflowRisk)? {
-        return Err(Status::UnexpectedDimensions);
+pub fn utf8_uncased_fold_on<V: Vendor>(source: &[u8], target: &mut [u8], stream: &Stream<V>) -> Result<usize> {
+    if target.len()
+        < source.len().checked_mul(3).ok_or(fail(Status::OverflowRisk, "the worst-case length overflows"))?
+    {
+        return Err(fail(Status::UnexpectedDimensions, "the target must hold 3 bytes per source byte"));
     }
     // A device writes the length too, so it lands in memory that device reaches.
     let pinned = StreamMemory::pinned(stream)?;
     let layout = Layout::new::<usize>();
-    let written = pinned.allocate(layout).map_err(|_| Status::BadAlloc)?.cast::<usize>();
+    let written = pinned
+        .allocate(layout)
+        .map_err(|_| fail(Status::BadAlloc, "no memory for the written length"))?
+        .cast::<usize>();
     let status = unsafe {
         sz_utf8_uncased_fold_best(
             source.as_ptr() as *const c_void,
@@ -87,8 +93,7 @@ pub fn utf8_uncased_fold_in<V: Vendor>(source: &[u8], target: &mut [u8], stream:
             stream.as_raw(),
         )
     };
-    let joined = stream.synchronize();
-    let result = status.check().and(joined).map(|()| unsafe { written.read() });
+    let result = stream.scope(|_| status.check()).map(|()| unsafe { written.read() });
     unsafe { pinned.deallocate(written.cast(), layout) };
     result
 }
@@ -99,6 +104,7 @@ mod tests {
     use alloc::vec;
 
     use crate as sz;
+    use crate::testing::status_of;
 
     #[test]
     fn utf8_uncased_fold_matches_golden_vectors() {
@@ -142,6 +148,9 @@ mod tests {
         assert_eq!(&target[..folded_length], "\u{03B9}\u{0308}\u{0301}".as_bytes());
 
         // Refused below the worst case although ASCII fits, as the kernel takes no capacity.
-        assert_eq!(sz::utf8_uncased_fold("HELLO", &mut target[..14]), Err(sz::Status::UnexpectedDimensions));
+        assert_eq!(
+            status_of(sz::utf8_uncased_fold("HELLO", &mut target[..14])),
+            Some(sz::Status::UnexpectedDimensions)
+        );
     }
 }

@@ -20,17 +20,17 @@ use super::*;
 /// let set2 = ["cherry", "orange", "pineapple", "banana"];
 /// let mut positions1 = [0; 3]; // at least min(3, 4) == 3 elements.
 /// let mut positions2 = [0; 3];
-/// let n = sz::intersection(&set1, &set2, 0, &mut positions1, &mut positions2).expect("intersection failed");
+/// let n = sz::intersect(&set1, &set2, 0, &mut positions1, &mut positions2).expect("intersect failed");
 /// assert!(n == 2); // "banana" and "cherry" are common.
 /// ```
-pub fn intersection<Element: AsRef<[u8]>>(
+pub fn intersect<Element: AsRef<[u8]>>(
     data1: &[Element],
     data2: &[Element],
     seed: u64,
     positions1: &mut [usize],
     positions2: &mut [usize],
-) -> Result<usize, Status> {
-    intersection_by(data1, |item| item.as_ref(), data2, |item| item.as_ref(), seed, positions1, positions2)
+) -> Result<usize> {
+    intersect_by(data1, |item| item.as_ref(), data2, |item| item.as_ref(), seed, positions1, positions2)
 }
 
 /// Intersects two sequences, as an inner join, on a byte-slice key of each element.
@@ -54,7 +54,7 @@ pub fn intersection<Element: AsRef<[u8]>>(
 /// let invited = ["Alice", "Bob", "Dave", "Eve"];
 /// let mut positions1 = [0; 3]; // min(people.len(), invited.len())
 /// let mut positions2 = [0; 3];
-/// let n = sz::intersection_by(
+/// let n = sz::intersect_by(
 ///     &people,
 ///     |person| person.name.as_bytes(),
 ///     &invited,
@@ -62,10 +62,10 @@ pub fn intersection<Element: AsRef<[u8]>>(
 ///     0,
 ///     &mut positions1,
 ///     &mut positions2,
-/// ).expect("intersection_by failed");
+/// ).expect("intersect_by failed");
 /// assert!(n == 2); // "Alice" and "Bob" are common.
 /// ```
-pub fn intersection_by<Element1, Element2, Key1, Key2>(
+pub fn intersect_by<Element1, Element2, Key1, Key2>(
     data1: &[Element1],
     key1: Key1,
     data2: &[Element2],
@@ -73,14 +73,17 @@ pub fn intersection_by<Element1, Element2, Key1, Key2>(
     seed: u64,
     positions1: &mut [usize],
     positions2: &mut [usize],
-) -> Result<usize, Status>
+) -> Result<usize>
 where
     Key1: Fn(&Element1) -> &[u8],
     Key2: Fn(&Element2) -> &[u8],
 {
     let min_count = data1.len().min(data2.len());
     if positions1.len() < min_count || positions2.len() < min_count {
-        return Err(Status::UnexpectedDimensions);
+        return Err(fail(
+            Status::UnexpectedDimensions,
+            "the positions must hold one entry per string of the shorter side",
+        ));
     }
 
     let mut intersection_count: usize = 0;
@@ -89,11 +92,11 @@ where
             sz_intersect_best(
                 strings1,
                 strings2,
-                core::ptr::null(),
                 seed,
                 &mut intersection_count,
                 positions1.as_mut_ptr(),
                 positions2.as_mut_ptr(),
+                core::ptr::null(),
                 Capabilities::CPUS.bits(),
                 core::ptr::null_mut(),
             )
@@ -111,6 +114,7 @@ mod tests {
     use std::collections::HashSet;
 
     use crate as sz;
+    use crate::testing::status_of;
 
     #[test]
     #[cfg(feature = "std")]
@@ -122,7 +126,7 @@ mod tests {
         let mut out1 = [0; 3];
         let mut out2 = [0; 3];
 
-        let n = sz::intersection(&set1, &set2, 0, &mut out1, &mut out2).expect("intersection failed");
+        let n = sz::intersect(&set1, &set2, 0, &mut out1, &mut out2).expect("intersect failed");
         assert!(n <= set1.len().min(set2.len()));
 
         // For simplicity, we will compare the intersection from the first set.
@@ -159,7 +163,7 @@ mod tests {
         let mut out1 = [0; 3];
         let mut out2 = [0; 3];
 
-        let n = sz::intersection_by(
+        let n = sz::intersect_by(
             &group1,
             |person| person.name.as_bytes(),
             &group2,
@@ -168,7 +172,7 @@ mod tests {
             &mut out1,
             &mut out2,
         )
-        .expect("intersection_by failed");
+        .expect("intersect_by failed");
         assert!(n <= group1.len().min(group2.len()));
 
         // Use the indices for `group1` to get common names.
@@ -196,8 +200,8 @@ mod tests {
         let mut too_few = [0usize; 2];
 
         assert_eq!(
-            sz::intersection(&data, &data, 1, &mut indices, &mut too_few),
-            Err(sz::Status::UnexpectedDimensions)
+            status_of(sz::intersect(&data, &data, 1, &mut indices, &mut too_few)),
+            Some(sz::Status::UnexpectedDimensions)
         );
     }
 
@@ -209,7 +213,7 @@ mod tests {
         let set2 = ["", "z"];
         let mut positions1 = [0usize; 2];
         let mut positions2 = [0usize; 2];
-        let matched = sz::intersection(&set1, &set2, 0, &mut positions1, &mut positions2).expect("intersection failed");
+        let matched = sz::intersect(&set1, &set2, 0, &mut positions1, &mut positions2).expect("intersect failed");
         assert_eq!(matched, 1);
         assert_eq!(set1[positions1[0]], set2[positions2[0]]);
     }

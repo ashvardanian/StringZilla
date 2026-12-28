@@ -1,22 +1,22 @@
 /**
- *  @file c/stringzilla/utf8_norm.h
+ *  @file c/stringzilla/utf8_normalize.h
  *  @author Ash Vardanian
  *  @date June 14, 2026
  *  @brief Hardware-accelerated single-pass Unicode normalization, from NFD to NFKC_Casefold.
  *
  *  Includes core APIs:
  *
- *  - @c sz_utf8_norm_best - transform UTF-8 text into a Unicode normalization form
+ *  - @c sz_utf8_normalize_best - transform UTF-8 text into a Unicode normalization form
  *  - @c sz_utf8_find_denormalized_best - find the first byte breaking a normalization form, if any
  *
  *  Normalization is built from three UAX #15 primitives - decomposition, canonical ordering, and
- *  composition - sharing one ISA-agnostic table set (<tt>utf8_norm/tables.h</tt>, generated from the UCD
- *  by the recipe embedded in that header). It is intentionally locale-independent. NFKC_Casefold is
- *  the UAX #44 toNFKC_Casefold: every codepoint maps to its NFKC_CF image, empty for the default
- *  ignorables, and the result recomposes to NFC.
+ *  composition - sharing one ISA-agnostic table set (<tt>utf8_normalize/tables.h</tt>, generated from the
+ *  UCD by the recipe embedded in that header). It is intentionally locale-independent.
+ *  NFKC_Casefold is the UAX #44 toNFKC_Casefold: every codepoint maps to its NFKC_CF image, empty
+ *  for the default ignorables, and the result recomposes to NFC.
  */
-#ifndef STRINGZILLA_UTF8_NORM_H_
-#define STRINGZILLA_UTF8_NORM_H_
+#ifndef STRINGZILLA_UTF8_NORMALIZE_H_
+#define STRINGZILLA_UTF8_NORMALIZE_H_
 
 #include "stringzilla/types.h"        // `sz_normal_form_t`, `sz_size_t`, `sz_cptr_t`
 #include "stringzilla/capabilities.h" // `sz_kernel_kind_t`, `sz_kernel_punned_t`
@@ -30,10 +30,11 @@ extern "C" {
 /**
  *  @brief Transform a UTF-8 string into a Unicode normalization form.
  *
- *  @section utf8_norm_buffer_sizing Buffer Sizing
+ *  @section utf8_normalize_buffer_sizing Buffer Sizing
  *
- *  The target must hold @ref sz_utf8_norm_target_capacity bytes for @p source_length and @p form:
- *  NFD and NFC grow a byte into 3 at most, NFKD, NFKC and NFKC_Casefold into 11, for U+FDFA.
+ *  The target must hold @ref sz_utf8_normalize_target_capacity bytes for @p source_length
+ *  and @p form: NFD and NFC grow a byte into 3 at most, NFKD, NFKC and NFKC_Casefold into
+ *  11, for U+FDFA.
  *
  *  Malformed UTF-8 is handled losslessly: any byte that does not begin a well-formed codepoint is
  *  an opaque 1-byte barrier - it is passed through unchanged, does not decompose, compose, or take
@@ -62,7 +63,7 @@ extern "C" {
  *  - @c sz_device_memory_mismatch_k On a GPU, a buffer or a @p stream the device cannot use.
  *  - @c sz_unexpected_dimensions_k On a GPU, a text whose expanded length cannot be counted.
  */
-STRINGZILLA_API sz_status_t sz_utf8_norm_best(                        //
+STRINGZILLA_API sz_status_t sz_utf8_normalize_best(                   //
     sz_cptr_t source, sz_size_t source_length, sz_normal_form_t form, //
     sz_ptr_t target, sz_size_t *target_length,                        //
     sz_capability_t capabilities, sz_stream_t stream);
@@ -78,6 +79,7 @@ STRINGZILLA_API sz_status_t sz_utf8_norm_best(                        //
  *  @param[in] form A @c sz_normal_form_t: NFD, NFC, NFKD, NFKC or NFKC_Casefold.
  *  @param[out] match @c STRINGZILLA_NULL_CHAR if @p source is already in @p form, else a pointer to
  *      the first byte of the first codepoint breaking it: a non-Yes QC or out of canonical order.
+ *      It may compose or reorder backwards, so resume normalizing from the starter before it.
  *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *
@@ -99,15 +101,15 @@ STRINGZILLA_API sz_status_t sz_utf8_find_denormalized_best(                     
  *  - @c sz_missing_kernel_k
  *  - @c sz_missing_library_k Header-only.
  */
-STRINGZILLA_API sz_status_t sz_utf8_norm_find_kernel(sz_kernel_kind_t kind, sz_capability_t capabilities,
-                                                     sz_kernel_punned_t *kernel, sz_capability_t *capability);
+STRINGZILLA_API sz_status_t sz_utf8_normalize_find_kernel(sz_kernel_kind_t kind, sz_capability_t capabilities,
+                                                          sz_kernel_punned_t *kernel, sz_capability_t *capability);
 
 #pragma endregion
 
 #pragma region Platform Specific Backends
 
-/** @copydoc sz_utf8_norm_best */
-STRINGZILLA_API sz_status_t sz_utf8_norm_serial(                                       //
+/** @copydoc sz_utf8_normalize_best */
+STRINGZILLA_API sz_status_t sz_utf8_normalize_serial(                                  //
     sz_cptr_t source, sz_size_t source_length, sz_normal_form_t form, sz_ptr_t target, //
     sz_size_t *target_length, sz_stream_t stream);
 
@@ -116,8 +118,8 @@ STRINGZILLA_API sz_status_t sz_utf8_find_denormalized_serial( //
     sz_cptr_t source, sz_size_t source_length, sz_normal_form_t form, sz_cptr_t *match, sz_stream_t stream);
 
 #if STRINGZILLA_TARGET_HASWELL
-/** @copydoc sz_utf8_norm_best */
-STRINGZILLA_API sz_status_t sz_utf8_norm_haswell(                                      //
+/** @copydoc sz_utf8_normalize_best */
+STRINGZILLA_API sz_status_t sz_utf8_normalize_haswell(                                 //
     sz_cptr_t source, sz_size_t source_length, sz_normal_form_t form, sz_ptr_t target, //
     sz_size_t *target_length, sz_stream_t stream);
 
@@ -127,8 +129,8 @@ STRINGZILLA_API sz_status_t sz_utf8_find_denormalized_haswell( //
 #endif
 
 #if STRINGZILLA_TARGET_SKYLAKE
-/** @copydoc sz_utf8_norm_best */
-STRINGZILLA_API sz_status_t sz_utf8_norm_skylake(                                      //
+/** @copydoc sz_utf8_normalize_best */
+STRINGZILLA_API sz_status_t sz_utf8_normalize_skylake(                                 //
     sz_cptr_t source, sz_size_t source_length, sz_normal_form_t form, sz_ptr_t target, //
     sz_size_t *target_length, sz_stream_t stream);
 
@@ -138,8 +140,8 @@ STRINGZILLA_API sz_status_t sz_utf8_find_denormalized_skylake( //
 #endif
 
 #if STRINGZILLA_TARGET_ICELAKE
-/** @copydoc sz_utf8_norm_best */
-STRINGZILLA_API sz_status_t sz_utf8_norm_icelake(                                      //
+/** @copydoc sz_utf8_normalize_best */
+STRINGZILLA_API sz_status_t sz_utf8_normalize_icelake(                                 //
     sz_cptr_t source, sz_size_t source_length, sz_normal_form_t form, sz_ptr_t target, //
     sz_size_t *target_length, sz_stream_t stream);
 
@@ -149,8 +151,8 @@ STRINGZILLA_API sz_status_t sz_utf8_find_denormalized_icelake( //
 #endif
 
 #if STRINGZILLA_TARGET_NEON
-/** @copydoc sz_utf8_norm_best */
-STRINGZILLA_API sz_status_t sz_utf8_norm_neon(                                         //
+/** @copydoc sz_utf8_normalize_best */
+STRINGZILLA_API sz_status_t sz_utf8_normalize_neon(                                    //
     sz_cptr_t source, sz_size_t source_length, sz_normal_form_t form, sz_ptr_t target, //
     sz_size_t *target_length, sz_stream_t stream);
 
@@ -160,8 +162,8 @@ STRINGZILLA_API sz_status_t sz_utf8_find_denormalized_neon( //
 #endif
 
 #if STRINGZILLA_TARGET_SVE
-/** @copydoc sz_utf8_norm_best */
-STRINGZILLA_API sz_status_t sz_utf8_norm_sve(                                          //
+/** @copydoc sz_utf8_normalize_best */
+STRINGZILLA_API sz_status_t sz_utf8_normalize_sve(                                     //
     sz_cptr_t source, sz_size_t source_length, sz_normal_form_t form, sz_ptr_t target, //
     sz_size_t *target_length, sz_stream_t stream);
 
@@ -171,8 +173,8 @@ STRINGZILLA_API sz_status_t sz_utf8_find_denormalized_sve( //
 #endif
 
 #if STRINGZILLA_TARGET_SVE2
-/** @copydoc sz_utf8_norm_best */
-STRINGZILLA_API sz_status_t sz_utf8_norm_sve2(                                         //
+/** @copydoc sz_utf8_normalize_best */
+STRINGZILLA_API sz_status_t sz_utf8_normalize_sve2(                                    //
     sz_cptr_t source, sz_size_t source_length, sz_normal_form_t form, sz_ptr_t target, //
     sz_size_t *target_length, sz_stream_t stream);
 
@@ -182,8 +184,8 @@ STRINGZILLA_API sz_status_t sz_utf8_find_denormalized_sve2( //
 #endif
 
 #if STRINGZILLA_TARGET_RVV
-/** @copydoc sz_utf8_norm_best */
-STRINGZILLA_API sz_status_t sz_utf8_norm_rvv(                                          //
+/** @copydoc sz_utf8_normalize_best */
+STRINGZILLA_API sz_status_t sz_utf8_normalize_rvv(                                     //
     sz_cptr_t source, sz_size_t source_length, sz_normal_form_t form, sz_ptr_t target, //
     sz_size_t *target_length, sz_stream_t stream);
 
@@ -193,8 +195,8 @@ STRINGZILLA_API sz_status_t sz_utf8_find_denormalized_rvv( //
 #endif
 
 #if STRINGZILLA_TARGET_V128
-/** @copydoc sz_utf8_norm_best */
-STRINGZILLA_API sz_status_t sz_utf8_norm_v128(                                         //
+/** @copydoc sz_utf8_normalize_best */
+STRINGZILLA_API sz_status_t sz_utf8_normalize_v128(                                    //
     sz_cptr_t source, sz_size_t source_length, sz_normal_form_t form, sz_ptr_t target, //
     sz_size_t *target_length, sz_stream_t stream);
 
@@ -204,8 +206,8 @@ STRINGZILLA_API sz_status_t sz_utf8_find_denormalized_v128( //
 #endif
 
 #if STRINGZILLA_TARGET_V128RELAXED
-/** @copydoc sz_utf8_norm_best */
-STRINGZILLA_API sz_status_t sz_utf8_norm_v128relaxed(                                  //
+/** @copydoc sz_utf8_normalize_best */
+STRINGZILLA_API sz_status_t sz_utf8_normalize_v128relaxed(                             //
     sz_cptr_t source, sz_size_t source_length, sz_normal_form_t form, sz_ptr_t target, //
     sz_size_t *target_length, sz_stream_t stream);
 
@@ -215,8 +217,8 @@ STRINGZILLA_API sz_status_t sz_utf8_find_denormalized_v128relaxed( //
 #endif
 
 #if STRINGZILLA_TARGET_LOONGSONASX
-/** @copydoc sz_utf8_norm_best */
-STRINGZILLA_API sz_status_t sz_utf8_norm_loongsonasx(                                  //
+/** @copydoc sz_utf8_normalize_best */
+STRINGZILLA_API sz_status_t sz_utf8_normalize_loongsonasx(                             //
     sz_cptr_t source, sz_size_t source_length, sz_normal_form_t form, sz_ptr_t target, //
     sz_size_t *target_length, sz_stream_t stream);
 
@@ -226,8 +228,8 @@ STRINGZILLA_API sz_status_t sz_utf8_find_denormalized_loongsonasx( //
 #endif
 
 #if STRINGZILLA_TARGET_POWERVSX
-/** @copydoc sz_utf8_norm_best */
-STRINGZILLA_API sz_status_t sz_utf8_norm_powervsx(                                     //
+/** @copydoc sz_utf8_normalize_best */
+STRINGZILLA_API sz_status_t sz_utf8_normalize_powervsx(                                //
     sz_cptr_t source, sz_size_t source_length, sz_normal_form_t form, sz_ptr_t target, //
     sz_size_t *target_length, sz_stream_t stream);
 
@@ -237,22 +239,22 @@ STRINGZILLA_API sz_status_t sz_utf8_find_denormalized_powervsx( //
 #endif
 
 #if STRINGZILLA_TARGET_CUDA
-/** @copydoc sz_utf8_norm_best */
-STRINGZILLA_API sz_status_t sz_utf8_norm_cuda(                                         //
+/** @copydoc sz_utf8_normalize_best */
+STRINGZILLA_API sz_status_t sz_utf8_normalize_cuda(                                    //
     sz_cptr_t source, sz_size_t source_length, sz_normal_form_t form, sz_ptr_t target, //
     sz_size_t *target_length, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_ROCM
-/** @copydoc sz_utf8_norm_best */
-STRINGZILLA_API sz_status_t sz_utf8_norm_rocm(                                         //
+/** @copydoc sz_utf8_normalize_best */
+STRINGZILLA_API sz_status_t sz_utf8_normalize_rocm(                                    //
     sz_cptr_t source, sz_size_t source_length, sz_normal_form_t form, sz_ptr_t target, //
     sz_size_t *target_length, sz_stream_t stream);
 #endif
 
 #if STRINGZILLA_TARGET_METAL
-/** @copydoc sz_utf8_norm_best */
-STRINGZILLA_API sz_status_t sz_utf8_norm_metal(                                        //
+/** @copydoc sz_utf8_normalize_best */
+STRINGZILLA_API sz_status_t sz_utf8_normalize_metal(                                   //
     sz_cptr_t source, sz_size_t source_length, sz_normal_form_t form, sz_ptr_t target, //
     sz_size_t *target_length, sz_stream_t stream);
 #endif
@@ -262,28 +264,28 @@ STRINGZILLA_API sz_status_t sz_utf8_norm_metal(                                 
 #pragma region Backends
 
 #if STRINGZILLA_HEADER_ONLY
-#include "stringzilla/utf8_norm/serial.h"  // `sz_size_t`
-#include "stringzilla/utf8_norm/haswell.h" // `sz_utf8_norm_haswell`
-#include "stringzilla/utf8_norm/skylake.h" // `sz_utf8_norm_skylake`
-#include "stringzilla/utf8_norm/icelake.h" // `sz_utf8_norm_icelake`; includes skylake.h, and the guard makes the double-include safe
-#include "stringzilla/utf8_norm/neon.h"    // `sz_utf8_norm_neon`
-#include "stringzilla/utf8_norm/sve.h"     // `sz_utf8_norm_sve`
-#include "stringzilla/utf8_norm/sve2.h" // `sz_utf8_norm_sve2`; includes sve.h, and the guard makes the double-include safe
-#include "stringzilla/utf8_norm/rvv.h"  // `sz_utf8_norm_rvv`
-#include "stringzilla/utf8_norm/v128.h" // `sz_utf8_norm_v128`
-#include "stringzilla/utf8_norm/v128relaxed.h" // `sz_utf8_norm_v128relaxed`; includes v128.h, and the guard makes the double-include safe
-#include "stringzilla/utf8_norm/loongsonasx.h" // `sz_utf8_norm_loongsonasx`
-#include "stringzilla/utf8_norm/powervsx.h"    // `sz_utf8_norm_powervsx`
-#include "stringzilla/utf8_norm/cuda.cuh"      // `sz_utf8_norm_cuda`
-#include "stringzilla/utf8_norm/rocm.cuh"      // `sz_utf8_norm_rocm`
-#include "stringzilla/utf8_norm/metal.h"       // `sz_utf8_norm_metal`
-#endif // STRINGZILLA_HEADER_ONLY
+#include "stringzilla/utf8_normalize/serial.h"  // `sz_size_t`
+#include "stringzilla/utf8_normalize/haswell.h" // `sz_utf8_normalize_haswell`
+#include "stringzilla/utf8_normalize/skylake.h" // `sz_utf8_normalize_skylake`
+#include "stringzilla/utf8_normalize/icelake.h" // `sz_utf8_normalize_icelake`; includes skylake.h, and the guard makes the double-include safe
+#include "stringzilla/utf8_normalize/neon.h" // `sz_utf8_normalize_neon`
+#include "stringzilla/utf8_normalize/sve.h"  // `sz_utf8_normalize_sve`
+#include "stringzilla/utf8_normalize/sve2.h" // `sz_utf8_normalize_sve2`; includes sve.h, and the guard makes the double-include safe
+#include "stringzilla/utf8_normalize/rvv.h"  // `sz_utf8_normalize_rvv`
+#include "stringzilla/utf8_normalize/v128.h" // `sz_utf8_normalize_v128`
+#include "stringzilla/utf8_normalize/v128relaxed.h" // `sz_utf8_normalize_v128relaxed`; includes v128.h, and the guard makes the double-include safe
+#include "stringzilla/utf8_normalize/loongsonasx.h" // `sz_utf8_normalize_loongsonasx`
+#include "stringzilla/utf8_normalize/powervsx.h"    // `sz_utf8_normalize_powervsx`
+#include "stringzilla/utf8_normalize/cuda.cuh"      // `sz_utf8_normalize_cuda`
+#include "stringzilla/utf8_normalize/rocm.cuh"      // `sz_utf8_normalize_rocm`
+#include "stringzilla/utf8_normalize/metal.h"       // `sz_utf8_normalize_metal`
+#endif                                              // STRINGZILLA_HEADER_ONLY
 
 #pragma endregion
 
 #if STRINGZILLA_HEADER_ONLY
 
-STRINGZILLA_API sz_status_t sz_utf8_norm_best(                        //
+STRINGZILLA_API sz_status_t sz_utf8_normalize_best(                   //
     sz_cptr_t source, sz_size_t source_length, sz_normal_form_t form, //
     sz_ptr_t target, sz_size_t *target_length,                        //
     sz_capability_t capabilities, sz_stream_t stream) {
@@ -300,8 +302,8 @@ STRINGZILLA_API sz_status_t sz_utf8_find_denormalized_best(                     
     return sz_missing_library_k;
 }
 
-STRINGZILLA_API sz_status_t sz_utf8_norm_find_kernel(sz_kernel_kind_t kind, sz_capability_t capabilities,
-                                                     sz_kernel_punned_t *kernel, sz_capability_t *capability) {
+STRINGZILLA_API sz_status_t sz_utf8_normalize_find_kernel(sz_kernel_kind_t kind, sz_capability_t capabilities,
+                                                          sz_kernel_punned_t *kernel, sz_capability_t *capability) {
     sz_unused_(kind), sz_unused_(capabilities);
     *kernel = STRINGZILLA_NULL, *capability = 0;
     return sz_missing_library_k;
@@ -313,4 +315,4 @@ STRINGZILLA_API sz_status_t sz_utf8_norm_find_kernel(sz_kernel_kind_t kind, sz_c
 }
 #endif
 
-#endif // STRINGZILLA_UTF8_NORM_H_
+#endif // STRINGZILLA_UTF8_NORMALIZE_H_

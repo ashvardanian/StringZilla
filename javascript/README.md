@@ -194,12 +194,12 @@ needle.findIn(Buffer.from("Hello WÖRLD")); // => { index, length }
 
 ## Unicode Normalization
 
-`utf8Norm` converts a UTF-8 buffer into one of the four Unicode normal forms, passed as a `Utf8NormalForm` constant: `NFD`, `NFC`, `NFKD`, or `NFKC`.
+`utf8Normalize` converts a UTF-8 buffer into one of the four Unicode normal forms, passed as a `Utf8NormalForm` constant: `NFD`, `NFC`, `NFKD`, or `NFKC`.
 It returns a new `Buffer` and accepts the same optional trailing `validate` boolean as the case-folding functions.
 
 ```js
 const decomposed = Buffer.from("café"); // "e" followed by a combining acute
-assert.strictEqual(sz.utf8Norm(decomposed, sz.Utf8NormalForm.NFC).toString(), "café");
+assert.strictEqual(sz.utf8Normalize(decomposed, sz.Utf8NormalForm.NFC).toString(), "café");
 ```
 
 `utf8FindDenormalized` checks a buffer against a normal form without rewriting it.
@@ -207,7 +207,7 @@ It returns the byte offset of the first violation as a `BigInt`, or `-1n` when t
 
 ```js
 assert.strictEqual(sz.utf8FindDenormalized(Buffer.from("café"), sz.Utf8NormalForm.NFC), -1n);
-assert.strictEqual(sz.utf8FindDenormalized(decomposed, sz.Utf8NormalForm.NFC), 3n);
+assert.strictEqual(sz.utf8FindDenormalized(decomposed, sz.Utf8NormalForm.NFC), 4n);
 ```
 
 ## Unicode Segmentation

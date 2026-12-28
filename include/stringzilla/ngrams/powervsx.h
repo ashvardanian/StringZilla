@@ -267,7 +267,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_powervsx(sz_ngrams_engine_t *e
                                     built.widths_count, prefixes, residues);
         sz_ngrams_engine_fill_row_(&built, index, residues);
     }
-    built.allocator.free(prefixes, residues_bytes, built.allocator.handle, stream);
+    built.tables.allocator.free(prefixes, residues_bytes, built.tables.allocator.handle, stream);
     built.capability = sz_cap_powervsx_k;
     *engine = built;
     return sz_success_k;

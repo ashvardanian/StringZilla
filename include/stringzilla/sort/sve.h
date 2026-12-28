@@ -312,7 +312,7 @@ STRINGZILLA_OUTLINED void sz_sort_casefold_windows_sve_(
 #if STRINGZILLA_FAMILY_SORT
 
 STRINGZILLA_API sz_status_t sz_sort_order_sve(sz_strings_view_t const *strings, sz_size_t top_count, sz_bool_t reverse,
-                                              sz_allocator_t *allocator, sz_size_t *order, sz_stream_t stream) {
+                                              sz_size_t *order, sz_allocator_t *allocator, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     // At 128 bits NEON leads: 53 vs 43 MB/s on Graviton 5 words, with serial at 50.
     if (svcntb() <= 16) return sz_sort_order_neon_(strings, allocator, order, top_count, reverse);
@@ -348,9 +348,9 @@ STRINGZILLA_API sz_status_t sz_sort_order_sve(sz_strings_view_t const *strings, 
     return sz_success_k;
 }
 
-STRINGZILLA_API sz_status_t sz_sort_uncased_order_sve(                        //
-    sz_strings_view_t const *strings, sz_size_t top_count, sz_bool_t reverse, //
-    sz_allocator_t *allocator, sz_size_t *order, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_sort_uncased_order_sve(                                          //
+    sz_strings_view_t const *strings, sz_size_t top_count, sz_bool_t reverse, sz_size_t *order, //
+    sz_allocator_t *allocator, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     // Shares the byte arg-sort's partition, and so its 128-bit NEON verdict.
     if (svcntb() <= 16) return sz_sort_uncased_order_neon_(strings, allocator, order, top_count, reverse);

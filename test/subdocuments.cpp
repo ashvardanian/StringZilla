@@ -33,7 +33,7 @@ static sz_status_t subdocuments_engine_init_dispatched_(sz_subdocuments_engine_t
                                                         sz_strings_view_t const *paths, sz_subdocuments_format_t format,
                                                         sz_subdocuments_options_t options, sz_size_t *malformed_index,
                                                         sz_allocator_t *allocator, sz_stream_t stream) {
-    return sz_subdocuments_engine_init(engine, paths, format, options, malformed_index, sz_cap_cpus_k, allocator,
+    return sz_subdocuments_engine_init(engine, paths, format, options, malformed_index, allocator, sz_cap_cpus_k,
                                        stream);
 }
 
@@ -117,7 +117,7 @@ void test_subdocuments_unit() {
                 sz_subdocuments_engine_t engine;
                 sz_size_t malformed_index = 0, count = 0;
                 expect_equal(sz_subdocuments_engine_init(&engine, &path_strings, sz_subdocuments_json_k, options,
-                                                         &malformed_index, sz_cap_cpus_k, nullptr, nullptr),
+                                                         &malformed_index, nullptr, sz_cap_cpus_k, nullptr),
                              sz_success_k);
                 subdocuments_workspace_t workspace(sz_subdocuments_workspace, &engine, &document_strings);
                 expect_equal(sz_subdocuments_counts(&engine, &document_strings, &count, sizeof(sz_size_t),

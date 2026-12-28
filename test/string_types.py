@@ -28,6 +28,7 @@ import html
 import io
 import json
 import math
+import operator
 import os
 import sys
 import tempfile
@@ -633,6 +634,31 @@ def test_strings_compare_like_sequences():
     assert arr != generator_longer
 
 
+@pytest.mark.parametrize(
+    "other",
+    [["a"], ["a", "b", "c"], ["a", "c"], ["b", "a"], ["b"], ["a", "a", "z"], ["x", "y"], ["a", "b"], []],
+)
+def test_strings_order_like_lists(other):
+    """Every comparison against a `Strings` or a list is settled by the first strings that differ, else by length."""
+    texts = ["a", "b"]
+    for compare in (operator.eq, operator.ne, operator.lt, operator.le, operator.gt, operator.ge):
+        assert compare(Strings(texts), Strings(other)) == compare(texts, other)
+        assert compare(Strings(texts), other) == compare(texts, other)
+
+
+def test_strings_comparison_reports_a_failing_iterator():
+    """An exception raised while iterating the other side is raised, not read as its end."""
+
+    def failing():
+        yield "a"
+        raise ZeroDivisionError
+
+    with pytest.raises(ZeroDivisionError):
+        _ = Strings(["a"]) == failing()
+    with pytest.raises(TypeError):
+        _ = Strings(["a"]) == [1]
+
+
 def test_string_lengths():
     """`len(String)` counts bytes, not codepoints, so a multi-byte UTF-8 string reports its byte length."""
     assert 4 == len(sz.String("abcd"))
@@ -1035,18 +1061,28 @@ def test_strings_shuffled_bad_seed_is_catchable(seed_value):
         strings.shuffled(seed=seed_value)
 
 
-def test_string_reinit_rebinds():
-    """Calling `__init__` again rebinds the object to the new content."""
-    s = String("abc")
-    s.__init__("xyz")
-    assert str(s) == "xyz"
+@pytest.mark.parametrize("source", ["abc", b"abc"])
+def test_string_refuses_a_second_init(source):
+    """A bound `String` refuses another `__init__`, as its slices read its bytes, and an empty one binds."""
+    text = String(source)
+    tail = text[1:]
+    for bound in (text, tail):
+        with pytest.raises(RuntimeError):
+            bound.__init__("xyz")
+    assert (str(text), str(tail)) == ("abc", "bc")
+    text = String()
+    text.__init__("xyz")
+    assert str(text) == "xyz"
 
 
-def test_strings_reinit_rebinds():
-    """Calling `__init__` again rebinds a Strings container to the new content."""
-    ss = String("a,b").split(",")
-    ss.__init__(("p", "q"))
-    assert [str(x) for x in ss] == ["p", "q"]
+def test_strings_refuse_a_second_init():
+    """A bound `Strings` refuses another `__init__`, as its slices read its tape."""
+    texts = Strings(["some longer text number " + str(i) for i in range(50)])
+    tail = texts[1:]
+    for bound in (texts, tail):
+        with pytest.raises(RuntimeError):
+            bound.__init__(["x"])
+    assert str(tail[48]) == "some longer text number 49"
 
 
 def _file_mapping_available() -> bool:
@@ -1074,19 +1110,20 @@ file_mapping_available = _file_mapping_available()
 
 
 @pytest.mark.skipif(not file_mapping_available, reason="Platform maps no files")
-def test_file_reinit_rebinds():
-    """Calling `File.__init__` again, even on the same path, must not corrupt the mapping or raise."""
+@pytest.mark.parametrize("content", [b"hello again", b""])
+def test_file_refuses_a_second_init(content):
+    """An open `File` refuses another `__init__`, even an empty one, which maps no memory."""
     import gc
 
     with tempfile.NamedTemporaryFile(delete=False) as tmpfile:
-        tmpfile.write(b"hello reinit")
+        tmpfile.write(content)
         temp_filename = tmpfile.name
     file = None
     try:
         file = sz.File(temp_filename)
-        file.__init__(temp_filename)
-        file.__init__(temp_filename)
-        assert bytes(sz.String(file)) == b"hello reinit"
+        with pytest.raises(RuntimeError):
+            file.__init__(temp_filename)
+        assert bytes(sz.String(file)) == content
     finally:
         # Windows refuses to delete a file with a live mapping, so drop it before `os.remove`.
         file = None

@@ -39,7 +39,9 @@ class subdocuments_engine {
     subdocuments_engine() noexcept = default;
     subdocuments_engine(subdocuments_engine &&other) noexcept : raw_(std::exchange(other.raw_, {})) {}
     subdocuments_engine &operator=(subdocuments_engine &&other) noexcept {
-        std::swap(raw_, other.raw_);
+        if (this == &other) return *this;
+        sz_subdocuments_engine_free(&raw_, nullptr);
+        raw_ = std::exchange(other.raw_, {});
         return *this;
     }
     ~subdocuments_engine() noexcept { sz_subdocuments_engine_free(&raw_, nullptr); }
@@ -61,8 +63,8 @@ class subdocuments_engine {
                                               stream<vendor_> const &stream = {}) noexcept {
         expected<subdocuments_engine> made {{}, status_t::success_k};
         made.status = static_cast<status_t>(sz_subdocuments_engine_init(&made.value.raw_, &paths.raw, format, options,
-                                                                        &malformed_index, stream.capabilities(),
-                                                                        allocator, stream.get()));
+                                                                        &malformed_index, allocator,
+                                                                        stream.capabilities(), stream.get()));
         return made;
     }
 
@@ -73,7 +75,7 @@ class subdocuments_engine {
     sz_subdocuments_format_t format() const noexcept { return raw_.format; }
 
     /** The C engine, for a caller that runs one kernel of its own choice over it. */
-    sz_subdocuments_engine_t const &raw() const noexcept { return raw_; }
+    sz_subdocuments_engine_t const &raw() const noexcept sz_lifetime_bound_ { return raw_; }
 
     /** The workspace every verb takes for up to @p documents_count documents of
      *  @p documents_bytes bytes together, from those sizes alone. */

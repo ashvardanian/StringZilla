@@ -15,10 +15,10 @@ unsafe extern "C" {
         engine: *mut RegexEngine,
         patterns: *const sz_strings_view_t,
         case_sensitivity: CaseSensitivity,
-        malformed_index: *mut sz_size_t,
         matches_budget: sz_size_t,
-        capabilities: sz_capability_t,
+        malformed_index: *mut sz_size_t,
         allocator: *const c_void,
+        capabilities: sz_capability_t,
         stream: sz_stream_t,
     ) -> sz_status_t;
     fn sz_regex_engine_free(engine: *mut RegexEngine, stream: sz_stream_t);
@@ -105,19 +105,19 @@ unsafe extern "C" {
 /// };
 ///
 /// let cpu = Stream::default();
-/// let engine = RegexEngine::new(&["[0-9]+", "[a-z]+"], CaseSensitivity::Cased, 0, &cpu).unwrap();
+/// let engine = RegexEngine::new(&["[0-9]+", "[a-z]+"], CaseSensitivity::Cased, 0, &mut 0, &cpu).unwrap();
 ///
 /// let documents = StringsView::from_slices(&["abc 123 de", "!"]);
 /// let workspace_bytes = engine.workspace(2, 11, &cpu).unwrap().device.fastest_bytes;
 /// let mut workspace = DeviceBuffer::<u8>::new(workspace_bytes).unwrap();
 /// let (mut matches, mut offsets, mut overflow) = ([Match::default(); 4], [0usize; 3], 0usize);
-/// cpu.scope(|scope| engine.find(scope, documents, &mut matches, &mut offsets, &mut overflow, &mut workspace)).unwrap();
+/// cpu.scope(|scope| engine.find(documents, &mut matches, &mut offsets, &mut overflow, &mut workspace, scope)).unwrap();
 /// assert_eq!(offsets, [0, 3, 3]);
 /// assert_eq!((matches[1].needle_index, matches[1].byte_offset, matches[1].byte_length), (0, 4, 3));
 /// ```
 #[repr(C)]
 #[allow(dead_code)] // Every member is the C side's to write; the layout is what Rust keeps.
-pub struct RegexEngine<V: Vendor = Cpu> {
+pub struct RegexEngine<V: Vendor = CPU> {
     byte_to_class: *const u8,
     reverse_rows: *const u32,
     forward_rows: *const u32,
@@ -162,19 +162,21 @@ pub struct RegexEngine<V: Vendor = Cpu> {
     case_sensitivity: CaseSensitivity,
     capability: Capabilities,
     matches_budget: usize,
-    allocator: sz_allocator_t,
-    memory: *mut c_void,
-    memory_bytes: usize,
-    memory_device: *mut c_void,
+    tables: EngineTables,
     vendor: PhantomData<V>,
 }
+
+// No verb writes the engine, so threads may walk it at once, each with its own workspace, and its
+// blocks go back to the allocator that built them from whichever thread drops it.
+unsafe impl<V: Vendor> Send for RegexEngine<V> {}
+unsafe impl<V: Vendor> Sync for RegexEngine<V> {}
 
 impl<V: Vendor> RegexEngine<V> {
     /// Compiles `patterns` with the capabilities of `stream`, on the device it names.
     ///
     /// A pattern outside the supported syntax, like a backreference, a capturing group inside a
-    /// lookaround or an inline `(?i)`, is refused as [`StringsError::Malformed`] with its index;
-    /// case folding is the engine-wide `case_sensitivity` instead.
+    /// lookaround or an inline `(?i)`, is refused with [`Status::InvalidSyntax`], its index written
+    /// into `malformed_index`; case folding is the engine-wide `case_sensitivity` instead.
     ///
     /// `matches_budget` is read by a device kernel alone: the candidate starts one segment of a
     /// device call may mark before every later kernel retires, zero asking for a default, so a
@@ -184,29 +186,26 @@ impl<V: Vendor> RegexEngine<V> {
         patterns: &[Pattern],
         case_sensitivity: CaseSensitivity,
         matches_budget: usize,
+        malformed_index: &mut usize,
         stream: &Stream<V>,
-    ) -> Result<Self, StringsError>
+    ) -> Result<Self>
     where
         Pattern: AsRef<[u8]>,
     {
         let mut engine = MaybeUninit::<Self>::uninit();
-        let mut malformed_index = 0;
-        let status = unsafe {
+        unsafe {
             sz_regex_engine_init(
                 engine.as_mut_ptr().cast(),
                 &StringsView::from_slices(patterns).view,
                 case_sensitivity,
-                &mut malformed_index,
                 matches_budget,
-                stream.capabilities().bits(),
+                malformed_index,
                 core::ptr::null(),
+                stream.capabilities().bits(),
                 stream.as_raw(),
             )
-        };
-        match status.check() {
-            Err(Status::InvalidSyntax) => Err(StringsError::Malformed(malformed_index)),
-            checked => checked.map_err(StringsError::Failed),
-        }?;
+        }
+        .check()?;
         Ok(unsafe { engine.assume_init() })
     }
 
@@ -218,12 +217,7 @@ impl<V: Vendor> RegexEngine<V> {
     /// The workspace every verb below takes for up to `haystacks_count` haystacks of
     /// `haystacks_bytes` bytes together, from those sizes alone, on the device of `stream`, which
     /// is never joined. One size serves every verb, so one workspace runs any sequence of calls.
-    pub fn workspace(
-        &self,
-        haystacks_count: usize,
-        haystacks_bytes: usize,
-        stream: &Stream<V>,
-    ) -> Result<Workspace, Status> {
+    pub fn workspace(&self, haystacks_count: usize, haystacks_bytes: usize, stream: &Stream<V>) -> Result<Workspace> {
         let mut workspace = Workspace::default();
         unsafe {
             sz_regex_workspace(
@@ -254,15 +248,15 @@ impl<V: Vendor> RegexEngine<V> {
     /// On a device it is memory the device reaches, like `workspace`.
     pub fn contains<'scope>(
         &'scope self,
-        scope: &'scope Scope<'scope, '_, V>,
         haystacks: StringsView<'scope>,
         contained: &'scope mut [u8],
         overflow: &'scope mut usize,
         workspace: impl StreamWrite<'scope, u8, V>,
-    ) -> Result<(), Status> {
-        let stream = scope.stream;
+        scope: &'scope Scope<'scope, '_, V>,
+    ) -> Result<()> {
+        let stream = scope.stream();
         if contained.len() < haystacks.len().div_ceil(8) {
-            return Err(Status::UnexpectedDimensions);
+            return Err(fail(Status::UnexpectedDimensions, "the output must hold a bit per haystack"));
         }
         let (scratch, scratch_bytes) = workspace.as_raw_mut(stream)?;
         unsafe {
@@ -286,15 +280,15 @@ impl<V: Vendor> RegexEngine<V> {
     /// otherwise.
     pub fn counts<'scope>(
         &'scope self,
-        scope: &'scope Scope<'scope, '_, V>,
         haystacks: StringsView<'scope>,
         counts: &'scope mut VectorSpan<'_, usize>,
         overflow: &'scope mut usize,
         workspace: impl StreamWrite<'scope, u8, V>,
-    ) -> Result<(), Status> {
-        let stream = scope.stream;
+        scope: &'scope Scope<'scope, '_, V>,
+    ) -> Result<()> {
+        let stream = scope.stream();
         if counts.dims() != haystacks.len() {
-            return Err(Status::UnexpectedDimensions);
+            return Err(fail(Status::UnexpectedDimensions, "the counts must hold one entry per haystack"));
         }
         let stride = counts.stride_bytes() as usize;
         let (scratch, scratch_bytes) = workspace.as_raw_mut(stream)?;
@@ -320,16 +314,16 @@ impl<V: Vendor> RegexEngine<V> {
     /// the matches fit, which sizes the next call; an empty `matches` makes the call a size query.
     pub fn find<'scope>(
         &'scope self,
-        scope: &'scope Scope<'scope, '_, V>,
         haystacks: StringsView<'scope>,
         matches: &'scope mut [Match],
         matches_offsets: &'scope mut [usize],
         overflow: &'scope mut usize,
         workspace: impl StreamWrite<'scope, u8, V>,
-    ) -> Result<(), Status> {
-        let stream = scope.stream;
+        scope: &'scope Scope<'scope, '_, V>,
+    ) -> Result<()> {
+        let stream = scope.stream();
         if matches_offsets.len() < haystacks.len() + 1 {
-            return Err(Status::UnexpectedDimensions);
+            return Err(fail(Status::UnexpectedDimensions, "the offsets must hold one entry more than the haystacks"));
         }
         let capacity = matches.len();
         let output = optional_mut_ptr(matches);
@@ -360,18 +354,18 @@ impl<V: Vendor> RegexEngine<V> {
     /// filled whether or not `target` held the result, which sizes the next call.
     pub fn replace<'scope>(
         &'scope self,
-        scope: &'scope Scope<'scope, '_, V>,
         haystacks: StringsView<'scope>,
         replacements: StringsView<'scope>,
         target: &'scope mut [u8],
         offsets: &'scope mut [usize],
         overflow: &'scope mut usize,
         workspace: impl StreamWrite<'scope, u8, V>,
-    ) -> Result<(), Status> {
-        let stream = scope.stream;
+        scope: &'scope Scope<'scope, '_, V>,
+    ) -> Result<()> {
+        let stream = scope.stream();
         let (scratch, scratch_bytes) = workspace.as_raw_mut(stream)?;
         if replacements.len() != self.patterns_count() || offsets.len() < haystacks.len() + 1 {
-            return Err(Status::UnexpectedDimensions);
+            return Err(fail(Status::UnexpectedDimensions, "the replacements or offsets have the wrong length"));
         }
         let capacity = target.len();
         let output = optional_mut_ptr(target);
@@ -407,30 +401,30 @@ impl<V: Vendor> RegexEngine<V> {
     /// };
     ///
     /// let cpu = Stream::default();
-    /// let engine = RegexEngine::new(&["(\\d+)-(\\d+)"], CaseSensitivity::Cased, 0, &cpu).unwrap();
+    /// let engine = RegexEngine::new(&["(\\d+)-(\\d+)"], CaseSensitivity::Cased, 0, &mut 0, &cpu).unwrap();
     ///
     /// let documents = StringsView::from_slices(&["a 12-34", "none"]);
     /// let workspace_bytes = engine.workspace(2, 11, &cpu).unwrap().device.fastest_bytes;
     /// let mut workspace = DeviceBuffer::<u8>::new(workspace_bytes).unwrap();
     /// let (mut groups, mut offsets, mut overflow) = ([Match::default(); 3], [0usize; 3], 0usize);
-    /// cpu.scope(|scope| engine.extract(scope, documents, 0, &mut groups, &mut offsets, &mut overflow, &mut workspace))
+    /// cpu.scope(|scope| engine.extract(documents, 0, &mut groups, &mut offsets, &mut overflow, &mut workspace, scope))
     ///     .unwrap();
     /// assert_eq!(offsets, [0, 3, 3]);
     /// assert_eq!((groups[2].needle_index, groups[2].byte_offset, groups[2].byte_length), (2, 5, 2));
     /// ```
     pub fn extract<'scope>(
         &'scope self,
-        scope: &'scope Scope<'scope, '_, V>,
         haystacks: StringsView<'scope>,
         pattern_index: usize,
         groups: &'scope mut [Match],
         groups_offsets: &'scope mut [usize],
         overflow: &'scope mut usize,
         workspace: impl StreamWrite<'scope, u8, V>,
-    ) -> Result<(), Status> {
-        let stream = scope.stream;
+        scope: &'scope Scope<'scope, '_, V>,
+    ) -> Result<()> {
+        let stream = scope.stream();
         if pattern_index >= self.patterns_count() || groups_offsets.len() < haystacks.len() + 1 {
-            return Err(Status::UnexpectedDimensions);
+            return Err(fail(Status::UnexpectedDimensions, "the pattern index or offsets do not match the call"));
         }
         let capacity = groups.len();
         let output = optional_mut_ptr(groups);
@@ -457,5 +451,19 @@ impl<V: Vendor> RegexEngine<V> {
 impl<V: Vendor> Drop for RegexEngine<V> {
     fn drop(&mut self) {
         unsafe { sz_regex_engine_free((self as *mut Self).cast(), core::ptr::null_mut()) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::status_of;
+
+    #[test]
+    fn malformed_patterns_are_refused_by_index() {
+        let mut malformed = usize::MAX;
+        let refused =
+            RegexEngine::new(&["[a-z]+", "(?=("], CaseSensitivity::Cased, 0, &mut malformed, &Stream::default());
+        assert_eq!((status_of(refused), malformed), (Some(Status::InvalidSyntax), 1));
     }
 }

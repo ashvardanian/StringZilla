@@ -65,7 +65,7 @@ These members are gone, each replaced by the free function of the same name with
 - `starts_with`, `ends_with`, and the matching `remove_prefix` and `remove_suffix` in `<stringzilla/compare.hpp>`;
 - `hash`, `hash_multiseed`, `bytesum` and `fill_random` in `<stringzilla/hash.hpp>`, with `sz::hash_t` and the `std::hash` specializations;
 - `utf8_count`, `utf8_seek`, `utf8_runes` and the other `utf8_*` ranges in `<stringzilla/utf8_runes.hpp>` and its siblings;
-- `utf8_find_denormalized`, `is_normalized`, `utf8_normalize`, `utf8_uncased_*` and `utf8_uncased_fold` in `<stringzilla/utf8_norm.hpp>` and `<stringzilla/utf8_uncased.hpp>`;
+- `utf8_find_denormalized`, `is_normalized`, `utf8_normalize`, `utf8_uncased_*` and `utf8_uncased_fold` in `<stringzilla/utf8_normalize.hpp>` and `<stringzilla/utf8_uncased.hpp>`;
 - `replace_all` in `<stringzilla/find.hpp>`, and `lookup` in `<stringzilla/strings_verbs.hpp>`, both taking the string to change in place;
 - the column members `find`, `hashes`, `utf8_count`, `to_rows`, `gather`, `escape`, `unescape`, `lookup`, `normalize` and `join` in `<stringzilla/strings_verbs.hpp>`, where `strings::split` is `sz::split_into` and `strings::split_lines` is `sz::split_lines`.
 
@@ -368,7 +368,8 @@ int main() {
 }
 ```
 
-Without output spans, `sz::argsort`, `sz::argsort_utf8_uncased` and `sz::intersect` allocate their results from the allocator passed before the stream, and return them in an `expected`, never throwing.
+Without output spans, `sz::argsort`, `sz::argsort_utf8_uncased` and `sz::intersect` allocate each result as an `sz::vector` from the allocator passed before the stream, and return them in an `expected`, never throwing.
+A failure leaves those vectors empty.
 
 ## String Collections and Containers
 
@@ -457,9 +458,10 @@ On a GPU the allocator's type names the vendor's API and the kind of memory, and
 | Pinned results    | `sz::cuda_pinned_allocator`  | `sz::hip_pinned_allocator`  | `sz::metal_pinned_allocator`  |
 | Unified blocks    | `sz::cuda_unified_allocator` | `sz::hip_unified_allocator` | `sz::metal_unified_allocator` |
 
-Each is a template over the element, with an alias over bytes like `sz::cuda_device_allocator_t`, and pinned and unified ones are standard allocators.
-The host can't write through a device one, so it has no `allocate`, and no standard container compiles over it.
-Grow an `sz::vector` with `resize_uninitialized` instead, whose `status_t` reports a failed allocation, where the allocator's own `allocate_nothrow` returns null:
+Each is a template over the element, with an alias over bytes like `sz::cuda_device_allocator_t`.
+Every allocator of ours returns null when exhausted, which standard containers don't check for, so `std::vector` refuses to compile over one.
+`std::basic_string` and `std::vector<bool>` skip that check, so keep them off these allocators yourself.
+Grow an `sz::vector` instead, whose `status_t` reports a failed allocation, with `resize_uninitialized` where the host can't write:
 
 ```cpp
 auto [scratch, made] = sz::cuda_device_allocator<sz::byte_t>::make(stream);
@@ -472,7 +474,8 @@ Another stream touches it only after `stream` is synchronized, and is itself syn
 
 An `sz::cuda_stream_t`, `sz::hip_stream_t` or `sz::metal_stream_t`, from its `make(ordinal)`, owns such a stream and frees it when it goes.
 Its type names the vendor, so an allocator of another vendor refuses it at compile time.
-`from_raw(capabilities, handle)` borrows a C stream the caller frees, like one `sz_stream_adopt_cuda` made.
+`adopt(ordinal, vendor_stream)` wraps a `cudaStream_t`, `hipStream_t` or `MTLCommandQueue` of yours, which stays yours to free and must outlive the wrapper.
+`from_raw(capabilities, handle)` borrows the library's own handle, like that of another stream under a narrower mask.
 Engines carry the vendor too: `sz::levenshtein_engine<sz_cap_cuda_k>` takes CUDA streams, while `sz::levenshtein_engine_t` runs on the CPU.
 
 Edit distances from every query to every candidate land in a `[queries, candidates]` block:

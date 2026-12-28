@@ -499,7 +499,7 @@ STRINGZILLA_INLINE sz_regex_arena_metal_t sz_regex_arena_metal_(sz_regex_engine_
 STRINGZILLA_INLINE sz_u32_t *sz_regex_images_metal_(sz_regex_engine_t const *engine) {
     sz_size_t const images_bytes = sz_regex_images_bytes_(sz_regex_stride_metal_(engine),
                                                           1 + sz_regex_priming_states_metal_k);
-    return (sz_u32_t *)sz_advance_bytes_(engine->memory, engine->memory_bytes - 2 * images_bytes);
+    return (sz_u32_t *)sz_advance_bytes_(engine->tables.host, engine->tables.bytes - 2 * images_bytes);
 }
 
 /** Writes each column's image into @p images: the distinct live states any state of @p rows steps
@@ -1221,7 +1221,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_metal_(sz_regex_engine_t const *e
 STRINGZILLA_INLINE sz_bool_t sz_regex_resident_metal_(sz_regex_engine_t const *engine,
                                                       sz_strings_view_t const *haystacks, sz_metal_bound_t *buffers,
                                                       sz_metal_call_t *call) {
-    return (sz_bool_t)(sz_metal_resolve_call_(call, engine->memory, engine->memory_bytes,
+    return (sz_bool_t)(sz_metal_resolve_call_(call, engine->tables.host, engine->tables.bytes,
                                               buffers + sz_regex_memory_buffer_metal_k) &&
                        sz_metal_tape_call_(call, haystacks, buffers + sz_regex_haystacks_buffer_metal_k,
                                            buffers + sz_regex_haystacks_offsets_buffer_metal_k) == sz_success_k);
@@ -1234,10 +1234,10 @@ STRINGZILLA_INLINE sz_status_t sz_regex_workspace_metal_(sz_regex_engine_t const
     sz_size_t const positions = haystacks_bytes + haystacks_count;
     sz_metal_call_t call = {STRINGZILLA_NULL, STRINGZILLA_NULL, STRINGZILLA_NULL};
     sz_metal_bound_t bound;
-    if (!engine->memory) return sz_missing_kernel_k;
+    if (!engine->tables.host) return sz_missing_kernel_k;
     call.record = sz_stream_record_metal_(stream);
     if (!call.record) return sz_missing_gpu_k;
-    if (!sz_metal_resolve_(call.record, engine->memory, engine->memory_bytes, &bound))
+    if (!sz_metal_resolve_(call.record, engine->tables.host, engine->tables.bytes, &bound))
         return sz_device_memory_mismatch_k;
     if (positions < haystacks_bytes) return sz_unexpected_dimensions_k;
     sz_size_t const fastest_bytes = sz_regex_arena_sized_metal_(engine, positions, &call).total;
@@ -1254,7 +1254,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_workspace_check_metal_(sz_regex_engine_t
                                                                sz_strings_view_t const *haystacks, sz_size_t *overflow,
                                                                void *workspace, sz_size_t workspace_bytes,
                                                                sz_metal_bound_t *buffers, sz_metal_call_t *call) {
-    if (!engine->memory) return sz_missing_kernel_k;
+    if (!engine->tables.host) return sz_missing_kernel_k;
     sz_regex_arena_metal_t arena;
     if (!overflow || !workspace) return sz_unexpected_dimensions_k;
     arena = sz_regex_arena_fit_metal_(engine, workspace_bytes, call);
@@ -1288,7 +1288,7 @@ STRINGZILLA_INLINE void sz_regex_round_init_metal_(sz_regex_arguments_metal_t *a
     memset(arguments, 0, sizeof(*arguments));
     arguments->pattern_index = STRINGZILLA_SIZE_MAX, arguments->verb = (sz_u64_t)verb;
     arguments->haystacks_count = haystacks->count, arguments->haystacks_layout = (sz_u64_t)haystacks->layout;
-    arguments->engine_host = (sz_u64_t)engine->memory;
+    arguments->engine_host = (sz_u64_t)engine->tables.host;
     arguments->byte_to_class = (sz_u64_t)engine->byte_to_class;
     arguments->reverse_rows = (sz_u64_t)engine->reverse_rows, arguments->forward_rows = (sz_u64_t)engine->forward_rows;
     arguments->forward_patterns = (sz_u64_t)engine->forward_patterns;
@@ -1344,9 +1344,9 @@ STRINGZILLA_INLINE sz_status_t sz_regex_empty_metal_(sz_regex_arguments_metal_t 
 }
 
 STRINGZILLA_API sz_status_t sz_regex_engine_init_metal(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
-                                                       sz_case_sensitivity_t case_sensitivity,
-                                                       sz_size_t *malformed_index, sz_size_t matches_budget,
-                                                       sz_allocator_t *allocator, sz_stream_t stream) {
+                                                       sz_case_sensitivity_t case_sensitivity, sz_size_t matches_budget,
+                                                       sz_size_t *malformed_index, sz_allocator_t *allocator,
+                                                       sz_stream_t stream) {
     sz_stream_metal_t_ *const record = sz_stream_record_metal_(stream);
     sz_regex_engine_t built;
     sz_allocator_t unified;
@@ -1364,7 +1364,7 @@ STRINGZILLA_API sz_status_t sz_regex_engine_init_metal(sz_regex_engine_t *engine
                                       matches_budget ? matches_budget : sz_regex_gpu_matches_budget_default_k, stream);
     if (status != sz_success_k) return status;
     // The host builder writes the block in place, so one outside the registry cannot serve.
-    if (!sz_metal_resolve_(record, built.memory, built.memory_bytes, &bound)) {
+    if (!sz_metal_resolve_(record, built.tables.host, built.tables.bytes, &bound)) {
         sz_regex_engine_free_(&built, stream);
         return sz_device_memory_mismatch_k;
     }
@@ -1503,7 +1503,7 @@ STRINGZILLA_API sz_status_t sz_regex_replace_metal(sz_regex_engine_t const *engi
     sz_regex_arguments_metal_t arguments;
     sz_metal_call_t call;
     sz_status_t status;
-    if (!engine->memory) return sz_missing_kernel_k;
+    if (!engine->tables.host) return sz_missing_kernel_k;
     if (replacements->count != engine->patterns_count) return sz_unexpected_dimensions_k;
     status = sz_device_enter_tape_metal_(stream, haystacks->count, &call);
     if (status == sz_success_k)
@@ -1538,7 +1538,7 @@ STRINGZILLA_API sz_status_t sz_regex_extract_metal(sz_regex_engine_t const *engi
     sz_regex_arguments_metal_t arguments;
     sz_metal_call_t call;
     sz_status_t status;
-    if (!engine->memory) return sz_missing_kernel_k;
+    if (!engine->tables.host) return sz_missing_kernel_k;
     if (pattern_index >= engine->patterns_count) return sz_unexpected_dimensions_k;
     status = sz_device_enter_tape_metal_(stream, haystacks->count, &call);
     if (status == sz_success_k)

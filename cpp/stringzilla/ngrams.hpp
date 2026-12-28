@@ -42,7 +42,9 @@ class ngrams_engine {
     ngrams_engine() noexcept = default;
     ngrams_engine(ngrams_engine &&other) noexcept : raw_(std::exchange(other.raw_, {})) {}
     ngrams_engine &operator=(ngrams_engine &&other) noexcept {
-        std::swap(raw_, other.raw_);
+        if (this == &other) return *this;
+        sz_ngrams_engine_free(&raw_, nullptr);
+        raw_ = std::exchange(other.raw_, {});
         return *this;
     }
     ~ngrams_engine() noexcept { sz_ngrams_engine_free(&raw_, nullptr); }
@@ -64,8 +66,8 @@ class ngrams_engine {
                                         stream<vendor_> const &stream = {}) noexcept {
         expected<ngrams_engine> made {{}, status_t::success_k};
         made.status = static_cast<status_t>(sz_ngrams_engine_init(&made.value.raw_, &queries.raw, window_widths.data(),
-                                                                  window_widths.size(), candidates_budget,
-                                                                  stream.capabilities(), allocator, stream.get()));
+                                                                  window_widths.size(), candidates_budget, allocator,
+                                                                  stream.capabilities(), stream.get()));
         return made;
     }
 
@@ -76,7 +78,7 @@ class ngrams_engine {
     std::size_t widths_count() const noexcept { return raw_.widths_count; }
 
     /** The C engine, for a caller that runs one kernel of its own choice over it. */
-    sz_ngrams_engine_t const &raw() const noexcept { return raw_; }
+    sz_ngrams_engine_t const &raw() const noexcept sz_lifetime_bound_ { return raw_; }
 
     /** The workspace @ref overlaps takes for up to @p candidates_count candidates of
      *  @p candidates_bytes bytes together, from those sizes alone. */

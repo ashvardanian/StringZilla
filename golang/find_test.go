@@ -2,6 +2,7 @@
 //
 // File: golang/find_test.go
 // Author: Ash Vardanian
+// Date: September 25, 2026
 
 package sz_test
 
@@ -22,6 +23,8 @@ func TestContains(t *testing.T) {
 		{"test", "test", true},
 		{"test", "zest", false},
 		{"test", "z", false},
+		{"", "", true},
+		{"test", "", true},
 	}
 
 	for _, tt := range tests {

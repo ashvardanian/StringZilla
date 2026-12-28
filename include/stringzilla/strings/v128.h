@@ -14,9 +14,9 @@
 #if STRINGZILLA_ARCH_WASM_
 #if STRINGZILLA_ARCH_WASM_V128_
 
-#include "stringzilla/find/v128.h"      // `sz_find_byteset_v128_`
-#include "stringzilla/utf8_norm/v128.h" // `sz_utf8_norm_v128`, `sz_utf8_find_denormalized_v128`
-#include "stringzilla/strings/serial.h" // `sz_strings_walks_t`
+#include "stringzilla/find/v128.h"           // `sz_find_byteset_v128_`
+#include "stringzilla/utf8_normalize/v128.h" // `sz_utf8_normalize_v128`, `sz_utf8_find_denormalized_v128`
+#include "stringzilla/strings/serial.h"      // `sz_strings_walks_t`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -144,7 +144,7 @@ STRINGZILLA_API sz_status_t sz_strings_normalize_v128(sz_strings_view_t const *s
                                                       sz_size_t workspace_bytes, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     return sz_strings_normalize_with_(strings, order, count, form, tape, workspace, workspace_bytes,
-                                      &sz_utf8_norm_v128);
+                                      &sz_utf8_normalize_v128);
 }
 #endif // STRINGZILLA_FAMILY_STRINGS
 

@@ -16,7 +16,6 @@
  *  The header also provides these higher-level types:
  *
  *  - @c std::span<value_type> - a view to a contiguous memory block of @c value_type elements.
- *  - @c dummy_allocator<value_type> - a dummy memory allocator shaped like @c std::allocator.
  *  - <tt>vector&lt;value_type, allocator_type&gt;</tt> - owning storage with fallible allocation.
  */
 #ifndef STRINGZILLA_TYPES_HPP_
@@ -35,6 +34,23 @@
 
 #if STRINGZILLA_CXX_STANDARD_ < 202302L
 #error "StringZilla's C++ interface requires C++23; the C interface in `stringzilla.h` has no such floor."
+#endif
+
+/**
+ *  @brief For higher safety, we annotate the lifetime bound of the returned views.
+ *  @see Clang lifetimebound attribute: https://clang.llvm.org/docs/AttributeReference.html#id11
+ *  @see Lifetime bounds: https://lemire.me/blog/2024/07/26/safer-code-in-c-with-lifetime-bounds/
+ */
+#if !defined(__has_cpp_attribute) || defined(__NVCC__) // It moves the attribute past `requires`
+#define sz_lifetime_bound_
+#elif __has_cpp_attribute(msvc::lifetimebound)
+#define sz_lifetime_bound_ [[msvc::lifetimebound]]
+#elif __has_cpp_attribute(clang::lifetimebound)
+#define sz_lifetime_bound_ [[clang::lifetimebound]]
+#elif __has_cpp_attribute(lifetimebound)
+#define sz_lifetime_bound_ [[lifetimebound]]
+#else
+#define sz_lifetime_bound_
 #endif
 
 namespace ashvardanian {
@@ -65,13 +81,6 @@ using error_cost_magnitude_t = sz_error_cost_magnitude_t;
 using bool_t = sz_bool_t;
 using ordering_t = sz_ordering_t;
 using rune_length_t = sz_rune_length_t;
-
-using u16_vec_t = sz_u16_vec_t;
-using u32_vec_t = sz_u32_vec_t;
-using u64_vec_t = sz_u64_vec_t;
-using u128_vec_t = sz_u128_vec_t;
-using u256_vec_t = sz_u256_vec_t;
-using u512_vec_t = sz_u512_vec_t;
 
 /** The smaller of @p first and @p second; arithmetic only, so a caller's own @c min_of never
  *  meets this one by argument-dependent lookup. */
@@ -183,47 +192,15 @@ constexpr std::size_t strided_bytes_(std::size_t count, std::size_t stride, std:
     return (count - 1) * stride + entry_bytes;
 }
 
-template <typename value_type_>
-struct dummy_allocator {
-    using value_type = value_type_;     // ? For STL compatibility
-    using pointer = value_type *;       // ? For STL compatibility
-    using size_type = std::size_t;      // ? For STL compatibility
-    using difference_type = sz_ssize_t; // ? For STL compatibility
-
-    template <typename other_value_type_>
-    struct rebind {
-        using other = dummy_allocator<other_value_type_>;
-    };
-
-    constexpr dummy_allocator() noexcept = default;
-    constexpr dummy_allocator(dummy_allocator const &) noexcept = default;
-
-    template <typename other_value_type_>
-    constexpr dummy_allocator(dummy_allocator<other_value_type_> const &) noexcept {}
-
-    constexpr value_type *allocate(size_type) const noexcept { return nullptr; }
-    constexpr void deallocate(pointer, size_type) const noexcept {}
-
-    template <typename other_type_>
-    constexpr bool operator==(dummy_allocator<other_type_> const &) const noexcept {
-        return true;
-    }
-
-    template <typename other_type_>
-    constexpr bool operator!=(dummy_allocator<other_type_> const &) const noexcept {
-        return false;
-    }
-};
-
-using dummy_allocator_t = dummy_allocator<char>;
-
 /** A standard allocator whose blocks the host may dereference, as all are but those that set
  *  <tt>static constexpr bool host_accessible_k = false</tt>, like a @c cuda_device_allocator. */
 template <typename allocator_type_>
 concept a_host_accessible_allocator = requires { typename allocator_type_::value_type; } &&
                                       !requires { requires !allocator_type_::host_accessible_k; };
 
-/** Nullable heap allocator using the C allocation policy, on the alignment workspaces need. */
+/** Heap allocator using the C allocation policy, on the alignment workspaces need. Returns null
+ *  when exhausted, so most standard containers refuse to compile over it; @c std::basic_string
+ *  and @c std::vector<bool> skip that check, and must not use it either. */
 template <typename value_type_>
 struct heap_allocator {
     using value_type = value_type_;
@@ -241,7 +218,7 @@ struct heap_allocator {
     template <typename other_value_type_>
     constexpr heap_allocator(heap_allocator<other_value_type_> const &) noexcept {}
 
-    pointer allocate(size_type count) const noexcept {
+    [[nodiscard]] pointer allocate(size_type count) const noexcept {
         count = count ? count : 1;
         if (count > (std::numeric_limits<size_type>::max)() / sizeof(value_type)) return nullptr;
         sz_allocator_t allocator {};
@@ -257,6 +234,12 @@ struct heap_allocator {
         sz_allocator_t allocator {};
         if (sz_allocator_init_heap(&allocator) != sz_success_k) return;
         allocator.free(start, (count ? count : 1) * sizeof(value_type), allocator.handle, nullptr);
+    }
+
+    /** Refuses standard containers, which write through the null of a failed @c allocate . */
+    template <typename element_type_, typename... arguments_types_>
+    void construct(element_type_ *, arguments_types_ &&...) const noexcept {
+        static_assert(sizeof(element_type_) == 0, "Standard containers don't check for null, use sz::vector");
     }
     template <typename other_value_type_>
     constexpr bool operator==(heap_allocator<other_value_type_> const &) const noexcept {
@@ -378,27 +361,21 @@ struct indexed_container_iterator {
     }
 };
 
-template <typename allocator_type_>
-concept a_nothrow_allocator_ = requires(allocator_type_ &allocator, sz_size_t n) { allocator.allocate_nothrow(n); };
-
-/** Allocates @p n bytes through the C++ allocator behind @p allocator_state, reading its throw as
- *  null, so the C side reports @c bad_alloc_k rather than unwinding through its frames. */
+/** Allocates @p n elements through the C++ allocator behind @p allocator_state, reading the throw
+ *  of a standard one as null, so the C side reports @c bad_alloc_k instead of unwinding. */
 template <typename allocator_type_>
 inline void *allocate_through_(sz_size_t n, void *allocator_state, sz_stream_t) noexcept {
     allocator_type_ &allocator = *static_cast<allocator_type_ *>(allocator_state);
-    if constexpr (a_nothrow_allocator_<allocator_type_>) return allocator.allocate_nothrow(n);
-    else {
 #if defined(__cpp_exceptions) || defined(__EXCEPTIONS) || defined(_CPPUNWIND)
-        try {
-            return allocator.allocate(n);
-        }
-        catch (...) {
-            return nullptr;
-        }
-#else
+    try {
         return allocator.allocate(n);
-#endif
     }
+    catch (...) {
+        return nullptr;
+    }
+#else
+    return allocator.allocate(n);
+#endif
 }
 
 template <typename allocator_type_>
@@ -467,43 +444,6 @@ constexpr void trivial_swap(value_type_ &x, value_type_ &y) noexcept {
     y = temp;
 }
 
-/** Helper structure for dividing a range of data into three parts: head, body, and tail, generally
- *  used to minimize misaligned (split) stores and operate on aligned pages. */
-struct head_body_tail_t {
-    std::size_t head = 0;
-    std::size_t body = 0;
-    std::size_t tail = 0;
-
-    constexpr head_body_tail_t() = default;
-    constexpr head_body_tail_t(std::size_t h, std::size_t b, std::size_t t) : head(h), body(b), tail(t) {}
-};
-
-template <std::size_t elements_per_page_, typename element_type_>
-constexpr head_body_tail_t head_body_tail(element_type_ *first_address, std::size_t total_length) noexcept {
-    constexpr std::size_t bytes_per_element = sizeof(element_type_);
-    constexpr std::size_t bytes_per_page = elements_per_page_ * bytes_per_element;
-    static_assert(bytes_per_page > 0, "The split divides addresses by the page size, which must not be zero");
-
-    // To split into head, body, and tail, we need the `first_address` to be
-    // a multiple of `bytes_per_element`, otherwise the `body` will always be a zero!
-    sz_assert_((std::size_t)first_address % bytes_per_element == 0);
-    std::size_t bytes_misalignment = (std::size_t)first_address % bytes_per_page;
-    std::size_t bytes_in_head = (bytes_per_page - bytes_misalignment) % bytes_per_page;
-    std::size_t elements_in_head = bytes_in_head / bytes_per_element;
-
-    // Round down the remaining count to a multiple of `elements_per_page_`.
-    std::size_t aligned_pages = (total_length - elements_in_head) / elements_per_page_;
-    std::size_t elements_in_body = aligned_pages * elements_per_page_;
-
-    // Tail is simply what remains:
-    std::size_t elements_in_tail = total_length - elements_in_head - elements_in_body;
-    sz_assert_(elements_in_head < elements_per_page_ && elements_in_head <= total_length);
-    sz_assert_(elements_in_tail < elements_per_page_ && elements_in_tail <= total_length);
-    sz_assert_(elements_in_body % elements_per_page_ == 0);
-
-    return head_body_tail_t {elements_in_head, elements_in_body, elements_in_tail};
-}
-
 /** Safer alternative to @c std::vector, that avoids exceptions and copy constructors: every member
  *  that allocates returns a @c status_t instead of throwing. */
 template <typename value_type_, typename allocator_type_ = heap_allocator<value_type_>>
@@ -520,9 +460,8 @@ class vector {
                       std::is_nothrow_default_constructible<allocator_type>::value &&
                       std::is_nothrow_copy_constructible<allocator_type>::value &&
                       std::is_nothrow_move_constructible<allocator_type>::value &&
-                      std::is_nothrow_move_assignable<allocator_type>::value &&
-                      noexcept(std::declval<allocator_type &>().deallocate(nullptr, size_type {})),
-                  "Vector allocators must free and move without throwing");
+                      std::is_nothrow_move_assignable<allocator_type>::value,
+                  "Vector allocators must move without throwing, as the standard already asks of `deallocate`");
     static_assert(std::is_nothrow_destructible<value_type>::value,
                   "Clearing and destroying run in noexcept code, so elements must destroy without throwing");
 
@@ -724,59 +663,59 @@ class vector {
         return status_t::success_k;
     }
 
-    value_type *begin() noexcept
+    value_type *begin() noexcept sz_lifetime_bound_
         requires a_host_accessible_allocator<allocator_type>
     {
         return data_;
     }
-    value_type const *begin() const noexcept
+    value_type const *begin() const noexcept sz_lifetime_bound_
         requires a_host_accessible_allocator<allocator_type>
     {
         return data_;
     }
-    value_type *end() noexcept
+    value_type *end() noexcept sz_lifetime_bound_
         requires a_host_accessible_allocator<allocator_type>
     {
         return data_ + size_;
     }
-    value_type const *end() const noexcept
+    value_type const *end() const noexcept sz_lifetime_bound_
         requires a_host_accessible_allocator<allocator_type>
     {
         return data_ + size_;
     }
-    value_type &operator[](size_type i) noexcept
+    value_type &operator[](size_type i) noexcept sz_lifetime_bound_
         requires a_host_accessible_allocator<allocator_type>
     {
         sz_assert_(i < size_);
         return data_[i];
     }
-    value_type const &operator[](size_type i) const noexcept
+    value_type const &operator[](size_type i) const noexcept sz_lifetime_bound_
         requires a_host_accessible_allocator<allocator_type>
     {
         sz_assert_(i < size_);
         return data_[i];
     }
-    value_type *data() noexcept { return data_; }
-    value_type const *data() const noexcept { return data_; }
-    value_type &front() noexcept
+    value_type *data() noexcept sz_lifetime_bound_ { return data_; }
+    value_type const *data() const noexcept sz_lifetime_bound_ { return data_; }
+    value_type &front() noexcept sz_lifetime_bound_
         requires a_host_accessible_allocator<allocator_type>
     {
         sz_assert_(size_ != 0);
         return data_[0];
     }
-    value_type const &front() const noexcept
+    value_type const &front() const noexcept sz_lifetime_bound_
         requires a_host_accessible_allocator<allocator_type>
     {
         sz_assert_(size_ != 0);
         return data_[0];
     }
-    value_type &back() noexcept
+    value_type &back() noexcept sz_lifetime_bound_
         requires a_host_accessible_allocator<allocator_type>
     {
         sz_assert_(size_ != 0);
         return data_[size_ - 1];
     }
-    value_type const &back() const noexcept
+    value_type const &back() const noexcept sz_lifetime_bound_
         requires a_host_accessible_allocator<allocator_type>
     {
         sz_assert_(size_ != 0);
@@ -784,12 +723,12 @@ class vector {
     }
     size_type size() const noexcept { return size_; }
     size_type capacity() const noexcept { return capacity_; }
-    operator std::span<value_type>() noexcept
+    operator std::span<value_type>() noexcept sz_lifetime_bound_
         requires a_host_accessible_allocator<allocator_type>
     {
         return {data_, size_};
     }
-    operator std::span<value_type const>() const noexcept
+    operator std::span<value_type const>() const noexcept sz_lifetime_bound_
         requires a_host_accessible_allocator<allocator_type>
     {
         return {data_, size_};

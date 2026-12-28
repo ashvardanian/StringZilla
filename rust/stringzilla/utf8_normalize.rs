@@ -1,6 +1,6 @@
 //! Unicode normalization of UTF-8 text — NFC, NFD, NFKC, NFKD, and NFKC_Casefold.
 //!
-//! File: rust/stringzilla/utf8_norm.rs
+//! File: rust/stringzilla/utf8_normalize.rs
 //! Author: Ash Vardanian
 //! Date: August 7, 2026
 
@@ -48,25 +48,26 @@ fn target_capacity(source_length: usize, form: NormalForm) -> Option<usize> {
 /// use sz::NormalForm;
 /// let source = "caf\u{00E9}"; // "café" NFC (precomposed é)
 /// let mut dest = vec![0u8; source.len() * 3];
-/// let len = sz::utf8_norm(source, NormalForm::Nfc, &mut dest).unwrap();
+/// let len = sz::utf8_normalize(source, NormalForm::Nfc, &mut dest).unwrap();
 /// assert_eq!(&dest[..len], "caf\u{00E9}".as_bytes()); // unchanged — already NFC
 /// ```
 ///
-pub fn utf8_norm<Source, Target>(source: Source, form: NormalForm, target: &mut Target) -> Result<usize, Status>
+pub fn utf8_normalize<Source, Target>(source: Source, form: NormalForm, target: &mut Target) -> Result<usize>
 where
     Source: AsRef<[u8]>,
     Target: AsMut<[u8]> + ?Sized,
 {
     let source_ref = source.as_ref();
     let target_slice = target.as_mut();
-    let worst_case = target_capacity(source_ref.len(), form).ok_or(Status::OverflowRisk)?;
+    let worst_case =
+        target_capacity(source_ref.len(), form).ok_or(fail(Status::OverflowRisk, "the worst-case length overflows"))?;
     if target_slice.len() < worst_case {
-        return Err(Status::UnexpectedDimensions);
+        return Err(fail(Status::UnexpectedDimensions, "the target is shorter than the worst case of its form"));
     }
 
     let mut written = 0;
     unsafe {
-        sz_utf8_norm_best(
+        sz_utf8_normalize_best(
             source_ref.as_ptr() as *const c_void,
             source_ref.len(),
             form,
@@ -80,25 +81,30 @@ where
     Ok(written)
 }
 
-/// [`utf8_norm`] on the device of `stream`, joining the stream before returning.
+/// [`utf8_normalize`] on the device of `stream`, joining the stream before returning.
 ///
 /// On a GPU, `source` and `target` lie in memory the device reaches, like a `Vec` of a
 /// [`PinnedAllocator`], or [`Status::DeviceMemoryMismatch`] is returned.
-pub fn utf8_norm_in<V: Vendor>(
+pub fn utf8_normalize_on<V: Vendor>(
     source: &[u8],
     form: NormalForm,
     target: &mut [u8],
     stream: &Stream<V>,
-) -> Result<usize, Status> {
-    if target.len() < target_capacity(source.len(), form).ok_or(Status::OverflowRisk)? {
-        return Err(Status::UnexpectedDimensions);
+) -> Result<usize> {
+    if target.len()
+        < target_capacity(source.len(), form).ok_or(fail(Status::OverflowRisk, "the worst-case length overflows"))?
+    {
+        return Err(fail(Status::UnexpectedDimensions, "the target is shorter than the worst case of its form"));
     }
     // A device writes the length too, so it lands in memory that device reaches.
     let pinned = StreamMemory::pinned(stream)?;
     let layout = Layout::new::<usize>();
-    let written = pinned.allocate(layout).map_err(|_| Status::BadAlloc)?.cast::<usize>();
+    let written = pinned
+        .allocate(layout)
+        .map_err(|_| fail(Status::BadAlloc, "no memory for the written length"))?
+        .cast::<usize>();
     let status = unsafe {
-        sz_utf8_norm_best(
+        sz_utf8_normalize_best(
             source.as_ptr() as *const c_void,
             source.len(),
             form,
@@ -108,8 +114,7 @@ pub fn utf8_norm_in<V: Vendor>(
             stream.as_raw(),
         )
     };
-    let joined = stream.synchronize();
-    let result = status.check().and(joined).map(|()| unsafe { written.read() });
+    let result = stream.scope(|_| status.check()).map(|()| unsafe { written.read() });
     unsafe { pinned.deallocate(written.cast(), layout) };
     result
 }
@@ -118,7 +123,7 @@ pub fn utf8_norm_in<V: Vendor>(
 /// Form, or `None` if `source` is already in the requested form.
 ///
 /// This is a fast check — it does not produce the normalized output. Use it to avoid an
-/// unnecessary [`utf8_norm`] call when the input is likely already normalized.
+/// unnecessary [`utf8_normalize`] call when the input is likely already normalized.
 ///
 /// # Arguments
 ///
@@ -168,6 +173,7 @@ mod tests {
 
     use super::*;
     use crate as sz;
+    use crate::testing::status_of;
 
     // "cafe": precomposed e-acute U+00E9 in NFC vs. base 'e' + combining acute U+0301 in NFD - the
     // shared NFC/NFD fixture pair for the UTF-8 normalization tests.
@@ -175,19 +181,19 @@ mod tests {
     const CAFE_NFD: &str = "cafe\u{0301}";
 
     #[test]
-    fn utf8_norm_matches_golden_vectors() {
+    fn utf8_normalize_matches_golden_vectors() {
         // ASCII is invariant under all normalization forms.
         for form in [NormalForm::Nfd, NormalForm::Nfc, NormalForm::Nfkd, NormalForm::Nfkc] {
             let source = "Hello, world! 123";
             let mut dest = vec![0u8; source.len() * 11];
-            let len = sz::utf8_norm(source, form, &mut dest).unwrap();
+            let len = sz::utf8_normalize(source, form, &mut dest).unwrap();
             assert_eq!(&dest[..len], source.as_bytes(), "ASCII unchanged under {:?}", form);
         }
 
         // CAFE_NFC has precomposed é, U+00E9; NFC → NFC is a no-op, emitting the same bytes.
         {
             let mut dest = vec![0u8; CAFE_NFC.len() * 11];
-            let len = sz::utf8_norm(CAFE_NFC, NormalForm::Nfc, &mut dest).unwrap();
+            let len = sz::utf8_normalize(CAFE_NFC, NormalForm::Nfc, &mut dest).unwrap();
             assert_eq!(&dest[..len], CAFE_NFC.as_bytes(), "café NFC→NFC unchanged");
         }
 
@@ -195,14 +201,14 @@ mod tests {
         // the precomposed form.
         {
             let mut dest = vec![0u8; CAFE_NFD.len() * 11];
-            let len = sz::utf8_norm(CAFE_NFD, NormalForm::Nfc, &mut dest).unwrap();
+            let len = sz::utf8_normalize(CAFE_NFD, NormalForm::Nfc, &mut dest).unwrap();
             assert_eq!(&dest[..len], CAFE_NFC.as_bytes(), "café NFD→NFC gives precomposed form");
         }
 
         // NFD of the precomposed form must give the decomposed form.
         {
             let mut dest = vec![0u8; CAFE_NFC.len() * 11];
-            let len = sz::utf8_norm(CAFE_NFC, NormalForm::Nfd, &mut dest).unwrap();
+            let len = sz::utf8_normalize(CAFE_NFC, NormalForm::Nfd, &mut dest).unwrap();
             assert_eq!(&dest[..len], CAFE_NFD.as_bytes(), "café NFC→NFD gives decomposed form");
         }
 
@@ -210,36 +216,39 @@ mod tests {
         let ligature = "\u{FB03}"; // 3 bytes: 0xEF 0xAC 0x83
         {
             let mut dest = vec![0u8; ligature.len() * 11];
-            let len = sz::utf8_norm(ligature, NormalForm::Nfkd, &mut dest).unwrap();
+            let len = sz::utf8_normalize(ligature, NormalForm::Nfkd, &mut dest).unwrap();
             assert_eq!(&dest[..len], b"ffi", "ligature NFKD → ffi");
         }
         {
             let mut dest = vec![0u8; ligature.len() * 11];
-            let len = sz::utf8_norm(ligature, NormalForm::Nfkc, &mut dest).unwrap();
+            let len = sz::utf8_normalize(ligature, NormalForm::Nfkc, &mut dest).unwrap();
             assert_eq!(&dest[..len], b"ffi", "ligature NFKC → ffi");
         }
         {
             let source = "Stra\u{DF}e";
             let mut dest = vec![0u8; source.len() * 11];
-            let len = sz::utf8_norm(source, NormalForm::NfkcCasefold, &mut dest).unwrap();
+            let len = sz::utf8_normalize(source, NormalForm::NfkcCasefold, &mut dest).unwrap();
             assert_eq!(&dest[..len], b"strasse", "NFKC_Casefold folds the sharp s");
         }
 
-        // Idempotence: norm(norm(x, NFC), NFC) == norm(x, NFC).
+        // Idempotence: normalize(normalize(x, NFC), NFC) == normalize(x, NFC).
         {
             let source = CAFE_NFD;
             let mut first = vec![0u8; source.len() * 11];
-            let first_len = sz::utf8_norm(source, NormalForm::Nfc, &mut first).unwrap();
+            let first_len = sz::utf8_normalize(source, NormalForm::Nfc, &mut first).unwrap();
             let first_result = first[..first_len].to_vec();
 
             let mut second = vec![0u8; first_len * 11];
-            let second_len = sz::utf8_norm(&first_result[..], NormalForm::Nfc, &mut second).unwrap();
+            let second_len = sz::utf8_normalize(&first_result[..], NormalForm::Nfc, &mut second).unwrap();
             assert_eq!(&second[..second_len], &first_result[..], "NFC is idempotent");
         }
 
         // Refused below the worst case although this input fits, as the kernel takes no capacity.
         let mut short = vec![0u8; CAFE_NFC.len() * 3 - 1];
-        assert_eq!(sz::utf8_norm(CAFE_NFC, NormalForm::Nfc, &mut short), Err(sz::Status::UnexpectedDimensions));
+        assert_eq!(
+            status_of(sz::utf8_normalize(CAFE_NFC, NormalForm::Nfc, &mut short)),
+            Some(sz::Status::UnexpectedDimensions)
+        );
     }
 
     #[test]
@@ -249,11 +258,8 @@ mod tests {
 
         // NFD string: decomposed e + combining acute U+0301.
         // The combining mark violates NFC: it should be composed with the preceding base.
-        let violation = sz::utf8_find_denormalized(CAFE_NFD, NormalForm::Nfc);
-        assert!(violation.is_some(), "NFD string must report an NFC violation");
-        // The violation may point to the base 'e' at byte 3 or to the combining mark at byte 4;
-        // either is within the suffix that must change during composition.
-        assert!(violation.unwrap() >= 3, "violation offset must be ≥ 3 (at 'e' or the combining mark)");
+        assert_eq!(sz::utf8_find_denormalized(CAFE_NFD, NormalForm::Nfc), Some(4), "the combining mark breaks NFC");
+        assert_eq!(sz::utf8_find_denormalized(CAFE_NFC, NormalForm::Nfd), Some(3), "the precomposed é breaks NFD");
 
         // NFC string has no NFD violation only if it contains no precomposed characters.
         // ASCII is valid NFD.

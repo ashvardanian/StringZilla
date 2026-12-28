@@ -18,4 +18,4 @@
 #include "stringzilla/utf8_wordbreaks/v128.h"   // `sz_utf8_wordbreaks_v128`
 #include "stringzilla/utf8_uncased_fold/v128.h" // `sz_utf8_uncased_fold_v128`
 #include "stringzilla/utf8_uncased/v128.h"      // `sz_utf8_uncased_search_v128`
-#include "stringzilla/utf8_norm/v128.h"         // `sz_utf8_norm_v128`
+#include "stringzilla/utf8_normalize/v128.h"    // `sz_utf8_normalize_v128`

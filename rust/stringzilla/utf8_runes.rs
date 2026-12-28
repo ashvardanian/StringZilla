@@ -181,7 +181,7 @@ where
 /// use stringzilla as sz;
 ///
 /// let text = "Hello🌍";
-/// let view = sz::Utf8View::new(text.as_bytes());
+/// let view = sz::UTF8View::new(text.as_bytes());
 ///
 /// // Character count, each call counting anew
 /// assert_eq!(view.len(), 6);
@@ -193,11 +193,11 @@ where
 /// let chars: Vec<char> = view.iter().collect();
 /// assert_eq!(chars, vec!['H', 'e', 'l', 'l', 'o', '🌍']);
 /// ```
-pub struct Utf8View<'a> {
+pub struct UTF8View<'a> {
     octets: &'a [u8],
 }
 
-impl<'a> Utf8View<'a> {
+impl<'a> UTF8View<'a> {
     /// Creates a new UTF-8 view (O(1) - no scanning).
     pub const fn new(octets: &'a [u8]) -> Self {
         Self { octets }
@@ -219,8 +219,8 @@ impl<'a> Utf8View<'a> {
     }
 
     /// Returns an iterator over UTF-8 characters.
-    pub fn iter(&self) -> Utf8Runes<'a> {
-        Utf8Runes::new(self.octets)
+    pub fn iter(&self) -> UTF8Runes<'a> {
+        UTF8Runes::new(self.octets)
     }
 }
 
@@ -231,7 +231,7 @@ impl<'a> Utf8View<'a> {
 /// far cheaper than decoding character-by-character. Ill-formed bytes decode to the replacement
 /// character U+FFFD, so iteration is total and never silently truncates.
 ///
-/// Typically created through [`Utf8View::iter()`].
+/// Typically created through [`UTF8View::iter()`].
 ///
 /// # Examples
 ///
@@ -239,27 +239,27 @@ impl<'a> Utf8View<'a> {
 /// use stringzilla as sz;
 ///
 /// let text = "Hello🌍";
-/// let view = sz::Utf8View::new(text.as_bytes());
+/// let view = sz::UTF8View::new(text.as_bytes());
 /// let chars: Vec<char> = view.iter().collect();
 /// assert_eq!(chars, vec!['H', 'e', 'l', 'l', 'o', '🌍']);
 /// ```
-pub struct Utf8Runes<'a, const STEPS: usize = ITERATORS_DEFAULT_STEPS> {
+pub struct UTF8Runes<'a, const STEPS: usize = ITERATORS_DEFAULT_STEPS> {
     rest: &'a [u8],      // Bytes not yet decoded
     runes: [u32; STEPS], // Codepoints decoded from the last chunk
     count: usize,        // Number of buffered codepoints
     index: usize,        // Index of the next codepoint to yield from the buffer
 }
 
-impl<'a> Utf8Runes<'a, ITERATORS_DEFAULT_STEPS> {
+impl<'a> UTF8Runes<'a, ITERATORS_DEFAULT_STEPS> {
     /// Constructs an iterator with the default batch size ([`ITERATORS_DEFAULT_STEPS`]).
     /// For an explicit batch size use [`Self::with_steps`] with a turbofish, e.g.
-    /// `Utf8Runes::<256>::with_steps(octets)`.
+    /// `UTF8Runes::<256>::with_steps(octets)`.
     fn new(octets: &'a [u8]) -> Self {
         Self::with_steps(octets)
     }
 }
 
-impl<'a, const STEPS: usize> Utf8Runes<'a, STEPS> {
+impl<'a, const STEPS: usize> UTF8Runes<'a, STEPS> {
     /// Constructs an iterator buffering up to `STEPS` codepoints per FFI call.
     pub fn with_steps(octets: &'a [u8]) -> Self {
         const { assert!(STEPS > 0, "STEPS must be positive") };
@@ -267,7 +267,7 @@ impl<'a, const STEPS: usize> Utf8Runes<'a, STEPS> {
     }
 }
 
-impl<'a, const STEPS: usize> Iterator for Utf8Runes<'a, STEPS> {
+impl<'a, const STEPS: usize> Iterator for UTF8Runes<'a, STEPS> {
     type Item = char;
 
     fn next(&mut self) -> Option<char> {
@@ -310,7 +310,7 @@ mod tests {
         let samples = ["", "A", "Hello\u{1F30D}", "\u{3A9}\u{3BC}\u{3AD}\u{3B3}\u{3B1}", long_mixed.as_str()];
         for text in samples {
             let expected: Vec<char> = text.chars().collect();
-            let via_view: Vec<char> = sz::Utf8View::new(text.as_bytes()).iter().collect();
+            let via_view: Vec<char> = sz::UTF8View::new(text.as_bytes()).iter().collect();
             assert_eq!(via_view, expected, "rune iteration diverged from std::chars for {:?}", text);
             let via_trait: Vec<char> = text.as_bytes().sz_utf8_runes().iter().collect();
             assert_eq!(via_trait, expected);
@@ -323,8 +323,8 @@ mod tests {
         // the same codepoints.
         let text = "Hello, \u{43C}\u{438}\u{440}! \u{4E16}\u{754C} \u{1F30D} \u{627}\u{644}".repeat(10);
         let expected: Vec<char> = text.chars().collect();
-        let tiny: Vec<char> = sz::Utf8Runes::<1>::with_steps(text.as_bytes()).collect();
-        let wide: Vec<char> = sz::Utf8Runes::<256>::with_steps(text.as_bytes()).collect();
+        let tiny: Vec<char> = sz::UTF8Runes::<1>::with_steps(text.as_bytes()).collect();
+        let wide: Vec<char> = sz::UTF8Runes::<256>::with_steps(text.as_bytes()).collect();
         assert_eq!(tiny, expected);
         assert_eq!(wide, expected);
     }
@@ -357,9 +357,9 @@ mod tests {
         assert_eq!(sz::utf8_decode(b"a\xE2\x82", &mut runes), (3, 2));
         assert_eq!(&runes[..2], &['a' as u32, 0xFFFD]);
         let truncated = b"hi\xF0\x9F\x98"; // "hi" + the first 3 bytes of a 4-byte emoji
-        let runes: Vec<char> = sz::Utf8View::new(truncated).iter().collect();
+        let runes: Vec<char> = sz::UTF8View::new(truncated).iter().collect();
         assert_eq!(runes, vec!['h', 'i', '\u{FFFD}']);
-        let one_by_one: Vec<char> = sz::Utf8Runes::<1>::with_steps(truncated).collect();
+        let one_by_one: Vec<char> = sz::UTF8Runes::<1>::with_steps(truncated).collect();
         assert_eq!(one_by_one, runes);
     }
 }

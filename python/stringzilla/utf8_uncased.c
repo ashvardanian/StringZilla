@@ -24,7 +24,7 @@ typedef struct {
     sz_bool_t include_overlapping;
     sz_capability_t capabilities;
 
-} Utf8UncasedMatches;
+} UTF8UncasedMatches;
 
 char const doc_utf8_uncased_search[] =                                                                   //
     "Find substring using Unicode uncased matching.\n"                                                   //
@@ -426,7 +426,7 @@ PyObject *String_like_utf8_uncased_matches(PyObject *self, PyObject *const *args
         return NULL;
     }
 
-    Utf8UncasedMatches *iter = PyObject_New(Utf8UncasedMatches, Utf8UncasedMatchesType);
+    UTF8UncasedMatches *iter = PyObject_New(UTF8UncasedMatches, UTF8UncasedMatchesType);
     if (!iter) return PyErr_NoMemory();
 
     iter->haystack_obj = haystack_obj;
@@ -442,7 +442,7 @@ PyObject *String_like_utf8_uncased_matches(PyObject *self, PyObject *const *args
     return (PyObject *)iter;
 }
 
-static PyObject *Utf8UncasedMatchesType_next(Utf8UncasedMatches *self) {
+static PyObject *UTF8UncasedMatchesType_next(UTF8UncasedMatches *self) {
     if (!self->current) return NULL;
 
     sz_size_t match_length = 0;
@@ -478,19 +478,19 @@ static PyObject *Utf8UncasedMatchesType_next(Utf8UncasedMatches *self) {
     return (PyObject *)result_obj;
 }
 
-static void Utf8UncasedMatchesType_dealloc(Utf8UncasedMatches *self) {
+static void UTF8UncasedMatchesType_dealloc(UTF8UncasedMatches *self) {
     Py_XDECREF(self->haystack_obj);
     Py_XDECREF(self->needle_obj);
     sz_py_free_(self);
 }
 
-static PyObject *Utf8UncasedMatchesType_iter(PyObject *self) {
+static PyObject *UTF8UncasedMatchesType_iterate(PyObject *self) {
     Py_INCREF(self);
     return self;
 }
 
-static char const doc_Utf8UncasedMatches[] =                                       //
-    "Utf8UncasedMatches(haystack, needle, ...)\n"                                  //
+static char const doc_UTF8UncasedMatches[] =                                       //
+    "UTF8UncasedMatches(haystack, needle, ...)\n"                                  //
     "\n"                                                                           //
     "Iterator yielding all uncased matches of needle in haystack.\n"               //
     "Uses Unicode case folding for proper handling of international text.\n"       //
@@ -507,19 +507,19 @@ static char const doc_Utf8UncasedMatches[] =                                    
     "  >>> len(list(sz.utf8_uncased_matches('aAaA', 'a')))\n"                      //
     "  4";
 
-PyTypeObject *Utf8UncasedMatchesType;
+PyTypeObject *UTF8UncasedMatchesType;
 
-static PyType_Slot Utf8UncasedMatchesType_slots[] = {
-    {Py_tp_dealloc, (void *)Utf8UncasedMatchesType_dealloc},
-    {Py_tp_doc, (void *)doc_Utf8UncasedMatches},
-    {Py_tp_iter, (void *)Utf8UncasedMatchesType_iter},
-    {Py_tp_iternext, (void *)Utf8UncasedMatchesType_next},
+static PyType_Slot UTF8UncasedMatchesType_slots[] = {
+    {Py_tp_dealloc, (void *)UTF8UncasedMatchesType_dealloc},
+    {Py_tp_doc, (void *)doc_UTF8UncasedMatches},
+    {Py_tp_iter, (void *)UTF8UncasedMatchesType_iterate},
+    {Py_tp_iternext, (void *)UTF8UncasedMatchesType_next},
     {0, NULL},
 };
 
-PyType_Spec Utf8UncasedMatchesType_spec = {
-    .name = "stringzilla.Utf8UncasedMatches",
-    .basicsize = sizeof(Utf8UncasedMatches),
+PyType_Spec UTF8UncasedMatchesType_spec = {
+    .name = "stringzilla.UTF8UncasedMatches",
+    .basicsize = sizeof(UTF8UncasedMatches),
     .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
-    .slots = Utf8UncasedMatchesType_slots,
+    .slots = UTF8UncasedMatchesType_slots,
 };

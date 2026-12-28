@@ -330,7 +330,7 @@ STRINGZILLA_OUTLINED void sz_sort_casefold_windows_skylake_(
 #if STRINGZILLA_FAMILY_SORT
 
 STRINGZILLA_API sz_status_t sz_sort_order_skylake(sz_strings_view_t const *strings, sz_size_t top_count,
-                                                  sz_bool_t reverse, sz_allocator_t *allocator, sz_size_t *order,
+                                                  sz_bool_t reverse, sz_size_t *order, sz_allocator_t *allocator,
                                                   sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
 
@@ -371,9 +371,9 @@ STRINGZILLA_API sz_status_t sz_sort_order_skylake(sz_strings_view_t const *strin
     return sz_success_k;
 }
 
-STRINGZILLA_API sz_status_t sz_sort_uncased_order_skylake(                    //
-    sz_strings_view_t const *strings, sz_size_t top_count, sz_bool_t reverse, //
-    sz_allocator_t *allocator, sz_size_t *order, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_sort_uncased_order_skylake(                                      //
+    sz_strings_view_t const *strings, sz_size_t top_count, sz_bool_t reverse, sz_size_t *order, //
+    sz_allocator_t *allocator, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
 
     sz_size_t const count = strings->count;

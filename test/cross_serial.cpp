@@ -178,10 +178,13 @@ void test_cross_serial() {
         "check_utf8_linebreaks_safety_(utf8_linebreaks_serial)", serial,
         [&](split_mix_generator_t &generator) { check_utf8_linebreaks_safety_(generator, utf8_linebreaks_serial); });
 
-    constexpr utf8_norm_kernels_t utf8_norm_serial {sz_utf8_norm_serial, sz_utf8_find_denormalized_serial};
-    run_test_case("check_utf8_norm_unit_(utf8_norm_serial)", serial, [&] { check_utf8_norm_unit_(utf8_norm_serial); });
-    run_test_case("check_utf8_norm_safety_(utf8_norm_serial)", serial,
-                  [&](split_mix_generator_t &generator) { check_utf8_norm_safety_(generator, utf8_norm_serial); });
+    constexpr utf8_normalize_kernels_t utf8_normalize_serial {sz_utf8_normalize_serial,
+                                                              sz_utf8_find_denormalized_serial};
+    run_test_case("check_utf8_normalize_unit_(utf8_normalize_serial)", serial,
+                  [&] { check_utf8_normalize_unit_(utf8_normalize_serial); });
+    run_test_case("check_utf8_normalize_safety_(utf8_normalize_serial)", serial, [&](split_mix_generator_t &generator) {
+        check_utf8_normalize_safety_(generator, utf8_normalize_serial);
+    });
 
     constexpr utf8_uncased_kernels_t utf8_uncased_serial {sz_utf8_uncased_fold_serial, sz_utf8_uncased_search_serial,
                                                           sz_utf8_uncased_order_serial, sz_utf8_find_cased_serial};

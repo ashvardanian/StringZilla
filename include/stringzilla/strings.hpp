@@ -52,7 +52,8 @@ struct strings_view_t {
 
     /** Views the tape of @p strings. */
     template <typename allocator_type_>
-    strings_view_t(strings<allocator_type_> const &strings) noexcept : strings_view_t(strings.view()) {}
+    strings_view_t(strings<allocator_type_> const &strings sz_lifetime_bound_) noexcept
+        : strings_view_t(strings.view()) {}
 
     constexpr std::size_t size() const noexcept { return raw.count; }
     constexpr bool empty() const noexcept { return raw.count == 0; }
@@ -151,11 +152,11 @@ struct strings {
 
     std::size_t size() const noexcept { return raw.count; }
     bool empty() const noexcept { return raw.count == 0; }
-    string_view_t operator[](std::size_t index) const noexcept;
-    iterator begin() const noexcept { return {*this, 0}; }
-    iterator end() const noexcept { return {*this, size()}; }
+    string_view_t operator[](std::size_t index) const noexcept sz_lifetime_bound_;
+    iterator begin() const noexcept sz_lifetime_bound_ { return {*this, 0}; }
+    iterator end() const noexcept sz_lifetime_bound_ { return {*this, size()}; }
 
-    strings_view_t view() const noexcept;
+    strings_view_t view() const noexcept sz_lifetime_bound_;
 
     /** Deleted: <tt>sz::split_into(text, delimiters, kind)</tt>, a kernel of ours. */
     template <typename... arguments_types_>

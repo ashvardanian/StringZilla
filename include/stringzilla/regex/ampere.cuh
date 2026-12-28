@@ -597,7 +597,7 @@ static sz_regex_entry_points_cuda_t const sz_regex_entry_points_ampere_ = {
 
 STRINGZILLA_API sz_status_t sz_regex_engine_init_ampere(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
                                                         sz_case_sensitivity_t case_sensitivity,
-                                                        sz_size_t *malformed_index, sz_size_t matches_budget,
+                                                        sz_size_t matches_budget, sz_size_t *malformed_index,
                                                         sz_allocator_t *allocator, sz_stream_t stream) {
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);

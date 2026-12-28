@@ -14,10 +14,10 @@
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_SVE_
 
-#include "stringzilla/find/neon.h"      // `sz_find_byteset_neon_`
-#include "stringzilla/utf8_norm/sve.h"  // `sz_utf8_norm_sve`, `sz_utf8_find_denormalized_sve`
-#include "stringzilla/strings/serial.h" // `sz_strings_walks_t`
-#include "stringzilla/strings/neon.h"   // `sz_strings_lookup_bytes_neon_`
+#include "stringzilla/find/neon.h"          // `sz_find_byteset_neon_`
+#include "stringzilla/utf8_normalize/sve.h" // `sz_utf8_normalize_sve`, `sz_utf8_find_denormalized_sve`
+#include "stringzilla/strings/serial.h"     // `sz_strings_walks_t`
+#include "stringzilla/strings/neon.h"       // `sz_strings_lookup_bytes_neon_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -160,7 +160,8 @@ STRINGZILLA_API sz_status_t sz_strings_normalize_sve(sz_strings_view_t const *st
                                                      sz_strings_span_t const *tape, void *workspace,
                                                      sz_size_t workspace_bytes, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
-    return sz_strings_normalize_with_(strings, order, count, form, tape, workspace, workspace_bytes, &sz_utf8_norm_sve);
+    return sz_strings_normalize_with_(strings, order, count, form, tape, workspace, workspace_bytes,
+                                      &sz_utf8_normalize_sve);
 }
 #endif // STRINGZILLA_FAMILY_STRINGS
 

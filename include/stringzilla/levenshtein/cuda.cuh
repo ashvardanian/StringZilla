@@ -256,8 +256,8 @@ STRINGZILLA_INLINE void const *sz_levenshtein_entry_point_cuda_(sz_levenshtein_e
  *  its geometry once, for the tier whose @p entry_points the rounds will launch. */
 STRINGZILLA_INLINE void sz_levenshtein_bind_head_cuda_(sz_levenshtein_engine_t *engine, sz_size_t buckets_bound,
                                                        sz_levenshtein_entry_points_cuda_t const *entry_points) {
-    sz_levenshtein_head_cuda_t *const head = (sz_levenshtein_head_cuda_t *)engine->memory;
-    sz_size_t *const tables = (sz_size_t *)sz_advance_bytes_(engine->memory, sizeof(sz_levenshtein_head_cuda_t));
+    sz_levenshtein_head_cuda_t *const head = (sz_levenshtein_head_cuda_t *)engine->tables.host;
+    sz_size_t *const tables = (sz_size_t *)sz_advance_bytes_(engine->tables.host, sizeof(sz_levenshtein_head_cuda_t));
     sz_size_t cursors[sz_levenshtein_gpu_words_max_k + 2];
     head->buckets = sz_levenshtein_buckets_cuda_(
         sz_min_of_two(sz_levenshtein_engine_words_max_(engine), (sz_size_t)sz_levenshtein_gpu_words_max_k));
@@ -347,11 +347,12 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_build_masks_cuda_(sz_levenshtein_e
     }
     sz_size_t const views_bytes = queries->count * sizeof(sz_string_view_t);
     sz_size_t const staged_bytes = views_bytes + texts_bytes;
-    sz_ptr_t const staged = (sz_ptr_t)engine->allocator.allocate(staged_bytes, engine->allocator.handle, stream);
+    sz_ptr_t const staged = (sz_ptr_t)engine->tables.allocator.allocate(staged_bytes, engine->tables.allocator.handle,
+                                                                        stream);
     if (!staged) return sz_bad_alloc_k;
     sz_ptr_t const staged_device = (sz_ptr_t)sz_allocate_device_cuda_(staged_bytes, STRINGZILLA_NULL, stream);
     if (!staged_device) {
-        engine->allocator.free(staged, staged_bytes, engine->allocator.handle, stream);
+        engine->tables.allocator.free(staged, staged_bytes, engine->tables.allocator.handle, stream);
         return sz_bad_alloc_k;
     }
     sz_string_view_t *const views = (sz_string_view_t *)staged;
@@ -385,7 +386,7 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_build_masks_cuda_(sz_levenshtein_e
     sz_status_t const joined = sz_stream_synchronize_cuda_(stream);
     if (status == sz_success_k) status = joined;
     sz_free_device_cuda_(staged_device, staged_bytes, STRINGZILLA_NULL, stream);
-    engine->allocator.free(staged, staged_bytes, engine->allocator.handle, stream);
+    engine->tables.allocator.free(staged, staged_bytes, engine->tables.allocator.handle, stream);
     return status;
 }
 
@@ -398,7 +399,6 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_init_cuda_(sz_levenshtein_e
                                                                 sz_levenshtein_entry_points_cuda_t const *entry_points,
                                                                 sz_allocator_t *allocator, sz_stream_t stream) {
     sz_allocator_t host;
-    if (!sz_device_multiprocessors_cuda_()) return sz_missing_gpu_k;
     if (allocator) host = *allocator;
     else if (sz_allocator_init_heap(&host) != sz_success_k) return sz_bad_alloc_k;
     if (queries->count > 0xFFFFFFFFu) return sz_unexpected_dimensions_k;
@@ -428,8 +428,8 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_init_cuda_(sz_levenshtein_e
                                                       head_bytes + offsets_bytes + text_bytes, &host, stream, engine);
     if (status != sz_success_k) return status;
     sz_levenshtein_bind_head_cuda_(engine, buckets_bound, entry_points);
-    sz_levenshtein_head_cuda_t *const head = (sz_levenshtein_head_cuda_t *)engine->memory;
-    head->query_offsets = (sz_size_t *)sz_advance_bytes_(engine->memory, head_bytes);
+    sz_levenshtein_head_cuda_t *const head = (sz_levenshtein_head_cuda_t *)engine->tables.host;
+    head->query_offsets = (sz_size_t *)sz_advance_bytes_(engine->tables.host, head_bytes);
     head->query_text = (sz_ptr_t)head->query_offsets + offsets_bytes;
     head->query_offsets[0] = 0;
     for (sz_size_t index = 0, written = 0; index != queries->count; ++index) {
@@ -446,7 +446,7 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_init_cuda_(sz_levenshtein_e
     // The rune planes are the host's, a page table being a scan with no counterpart here, so they
     // travel with the mirror; the byte planes are built by a kernel straight into the device copy.
     if (symbol == sz_levenshtein_runes_k) sz_levenshtein_engine_fill_(engine, queries);
-    status = sz_engine_mirror_cuda_(engine->memory, engine->memory_bytes, &engine->memory_device, stream);
+    status = sz_engine_mirror_cuda_(&engine->tables, stream);
     if (status != sz_success_k) {
         sz_levenshtein_engine_free_(engine, stream);
         return status;
@@ -454,7 +454,7 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_init_cuda_(sz_levenshtein_e
     if (symbol != sz_levenshtein_runes_k)
         status = sz_levenshtein_build_masks_cuda_(engine, queries, entry_points, stream);
     if (status != sz_success_k) {
-        sz_free_device_cuda_(engine->memory_device, engine->memory_bytes, STRINGZILLA_NULL, stream);
+        sz_free_device_cuda_(engine->tables.device, engine->tables.bytes, STRINGZILLA_NULL, stream);
         sz_levenshtein_engine_free_(engine, stream);
     }
     return status;
@@ -496,7 +496,7 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_launch_cuda_(void const *entry_poi
  *  so never draws through a candidate order. */
 STRINGZILLA_INLINE sz_bool_t sz_levenshtein_narrow_cuda_(sz_levenshtein_engine_t const *engine, sz_size_t bucket,
                                                          sz_size_t candidates_count) {
-    sz_levenshtein_head_cuda_t const *const head = (sz_levenshtein_head_cuda_t const *)engine->memory;
+    sz_levenshtein_head_cuda_t const *const head = (sz_levenshtein_head_cuda_t const *)engine->tables.host;
     // A query short enough to leave a word's bits unused shares that word between candidates, which
     // pays once the batch is wide enough to keep the narrower grid resident; the lanes read a byte
     // map, so a rune batch keeps the threaded rung whatever its queries are worth.
@@ -562,7 +562,7 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_long_pass_cuda_(
     sz_levenshtein_engine_t const *engine, sz_strings_view_t const *candidates, sz_levenshtein_length_bucket_t queries,
     sz_levenshtein_long_layout_simt_t layout, sz_levenshtein_long_arguments_simt_t batch, sz_size_t *distances,
     sz_ptr_t workspace, sz_levenshtein_entry_points_cuda_t const *entry_points, sz_stream_t stream) {
-    sz_levenshtein_head_cuda_t const *const head = (sz_levenshtein_head_cuda_t const *)engine->memory;
+    sz_levenshtein_head_cuda_t const *const head = (sz_levenshtein_head_cuda_t const *)engine->tables.host;
     sz_levenshtein_engine_t launched = sz_levenshtein_engine_on_device_(engine);
     sz_strings_view_t launched_candidates = *candidates;
     // A pair's wavefront is as wide as its tile-columns, so this many pairs fill the device alone.
@@ -617,10 +617,10 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_long_cuda_(
     sz_levenshtein_engine_t const *engine, sz_strings_view_t const *candidates, sz_size_t const *candidate_order,
     sz_size_t *distances, sz_size_t distances_stride, sz_size_t bound, sz_ptr_t workspace,
     sz_levenshtein_entry_points_cuda_t const *entry_points, sz_stream_t stream) {
-    sz_levenshtein_head_cuda_t const *const head = (sz_levenshtein_head_cuda_t const *)engine->memory;
+    sz_levenshtein_head_cuda_t const *const head = (sz_levenshtein_head_cuda_t const *)engine->tables.host;
     sz_levenshtein_long_arguments_simt_t batch = {};
     batch.distances_stride = distances_stride, batch.bound = bound;
-    sz_cptr_t const host = (sz_cptr_t)engine->memory, device = (sz_cptr_t)engine->memory_device;
+    sz_cptr_t const host = (sz_cptr_t)engine->tables.host, device = (sz_cptr_t)engine->tables.device;
     batch.query_order = (sz_u32_t const *)sz_advance_bytes_const_(device, (sz_cptr_t)head->order - host);
     batch.candidate_order = candidate_order;
     batch.query_offsets = (sz_size_t const *)sz_advance_bytes_const_(device, (sz_cptr_t)head->query_offsets - host);
@@ -654,10 +654,10 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_rounds_cuda_(sz_levenshtein_engine
                                                            sz_size_t const *candidate_order,
                                                            sz_levenshtein_entry_points_cuda_t const *entry_points,
                                                            sz_stream_t stream) {
-    sz_levenshtein_head_cuda_t const *const head = (sz_levenshtein_head_cuda_t const *)engine->memory;
+    sz_levenshtein_head_cuda_t const *const head = (sz_levenshtein_head_cuda_t const *)engine->tables.host;
     sz_levenshtein_engine_t const device = sz_levenshtein_engine_on_device_(engine);
     sz_u32_t const *const order = (sz_u32_t const *)sz_advance_bytes_const_(
-        device.memory, (sz_cptr_t)head->order - (sz_cptr_t)engine->memory);
+        device.tables.host, (sz_cptr_t)head->order - (sz_cptr_t)engine->tables.host);
     for (sz_size_t bucket = 0, next = 0; bucket != head->buckets; bucket = next) {
         sz_bool_t const narrow = sz_levenshtein_narrow_cuda_(engine, bucket, candidates->count);
         void const *entry_point = sz_levenshtein_entry_point_cuda_(entry_points, engine->symbol, bucket);
@@ -698,7 +698,7 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_rounds_cuda_(sz_levenshtein_engine
  *  them in the longest-first order. */
 STRINGZILLA_INLINE sz_bool_t sz_levenshtein_threaded_cuda_(sz_levenshtein_engine_t const *engine,
                                                            sz_size_t candidates_count) {
-    sz_levenshtein_head_cuda_t const *const head = (sz_levenshtein_head_cuda_t const *)engine->memory;
+    sz_levenshtein_head_cuda_t const *const head = (sz_levenshtein_head_cuda_t const *)engine->tables.host;
     for (sz_size_t bucket = 0; bucket != head->buckets; ++bucket)
         if (head->bucket_offsets[bucket] != head->bucket_offsets[bucket + 1] &&
             sz_levenshtein_bucket_words_cuda_(bucket) < sz_levenshtein_gpu_warp_words_min_k &&
@@ -712,7 +712,7 @@ STRINGZILLA_INLINE sz_bool_t sz_levenshtein_threaded_cuda_(sz_levenshtein_engine
 STRINGZILLA_INLINE sz_status_t sz_levenshtein_workspace_cuda_(sz_levenshtein_engine_t const *engine,
                                                               sz_size_t candidates_count, sz_size_t *order_bytes,
                                                               sz_size_t *workspace_bytes) {
-    sz_levenshtein_head_cuda_t const *const head = (sz_levenshtein_head_cuda_t const *)engine->memory;
+    sz_levenshtein_head_cuda_t const *const head = (sz_levenshtein_head_cuda_t const *)engine->tables.host;
     *order_bytes = 0, *workspace_bytes = 0;
     if (!candidates_count || !engine->count) return sz_success_k;
     sz_bool_t const long_queries = head->bucket_offsets[head->buckets] != engine->count ? sz_true_k : sz_false_k;
@@ -763,7 +763,7 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_distances_cuda_(sz_levenshtein_eng
     if ((engine->count - 1) * distances_stride_entries + candidates->count > STRINGZILLA_SIZE_MAX / sizeof(sz_size_t))
         return sz_unexpected_dimensions_k;
 
-    if (!sz_memory_accessible_cuda_(engine->memory_device, engine->memory_bytes)) return sz_device_memory_mismatch_k;
+    if (!sz_memory_accessible_cuda_(engine->tables.device, engine->tables.bytes)) return sz_device_memory_mismatch_k;
     sz_size_t const distances_bytes = ((engine->count - 1) * distances_stride_entries + candidates->count) *
                                       sizeof(sz_size_t);
     if (!sz_memory_accessible_cuda_(distances, distances_bytes)) return sz_device_memory_mismatch_k;
@@ -785,7 +785,7 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_distances_cuda_(sz_levenshtein_eng
         status = sz_levenshtein_rounds_cuda_(engine, candidates, distances, distances_stride_entries, bound,
                                              candidate_order, entry_points, stream);
     if (status != sz_success_k) return status;
-    sz_levenshtein_head_cuda_t const *const head = (sz_levenshtein_head_cuda_t const *)engine->memory;
+    sz_levenshtein_head_cuda_t const *const head = (sz_levenshtein_head_cuda_t const *)engine->tables.host;
     if (head->bucket_offsets[head->buckets] == engine->count) return sz_success_k;
     return sz_levenshtein_long_cuda_(engine, candidates, candidate_order, distances, distances_stride_entries, bound,
                                      (sz_ptr_t)workspace + order_bytes, entry_points, stream);
@@ -800,7 +800,7 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_distances_workspace_scoped_cuda_(s
     sz_size_t order_bytes, bytes;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_memory_accessible_cuda_(engine->memory_device, engine->memory_bytes)
+    status = sz_memory_accessible_cuda_(engine->tables.device, engine->tables.bytes)
                  ? sz_levenshtein_workspace_cuda_(engine, candidates_count, &order_bytes, &bytes)
                  : sz_device_memory_mismatch_k;
     sz_device_leave_cuda_(caller);

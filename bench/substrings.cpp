@@ -57,10 +57,10 @@ struct substrings_build_from_sz {
             throw std::runtime_error("The heap allocator could not be initialized.");
         sz_strings_view_t const needles = dictionary.needle_strings();
         if (sz_substrings_engine_init(&engine, &needles, dictionary.sensitivity, sz_substrings_overlapping_k,
-                                      STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO, 0, 0, capabilities, &allocator,
+                                      STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO, 0, 0, &allocator, capabilities,
                                       nullptr) != sz_success_k)
             throw std::runtime_error("The vocabulary would not compile.");
-        check_value_t const mixed = (check_value_t)engine.state_count * 31u + engine.max_outputs_per_state;
+        check_value_t const mixed = (check_value_t)engine.slots_count * 31u + engine.hot_count;
         sz_substrings_engine_free(&engine, nullptr);
         std::size_t const bytes = dictionary.needle_bytes();
         call_result_t result(bytes, mixed, bytes);
@@ -88,8 +88,8 @@ void bench_substrings_slice(environment_t const &env, corpus_t const &corpus, su
     {
         substrings_prepared_t probe = compiled_substrings(dictionary, sz_substrings_overlapping_k,
                                                           substrings_engine_init_cpu_, allocator);
-        fmt::println("Vocabulary {} holds {} needles over {} states, {} of them hot.", suffix.c_str(),
-                     dictionary.needles.size(), probe.raw().state_count, probe.raw().hot_count);
+        fmt::println("Vocabulary {} holds {} needles over {} slots, {} of them hot.", suffix.c_str(),
+                     dictionary.needles.size(), probe.raw().slots_count, probe.raw().hot_count);
     }
 
     print(bench_unary(env, corpus, "sz_substrings_engine_init" + suffix,

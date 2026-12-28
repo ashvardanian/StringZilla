@@ -25,23 +25,6 @@
 #include "stringzilla/sets.hpp"  // `byteset_t`
 #include "stringzilla/types.hpp" // `succeeded`
 
-/**
- *  @brief For higher safety, we annotate the lifetime bound of the returned string slices.
- *  @see Clang lifetimebound attribute: https://clang.llvm.org/docs/AttributeReference.html#id11
- *  @see Lifetime bounds: https://lemire.me/blog/2024/07/26/safer-code-in-c-with-lifetime-bounds/
- */
-#if !defined(__has_cpp_attribute)
-#define sz_lifetime_bound_
-#elif __has_cpp_attribute(msvc::lifetimebound)
-#define sz_lifetime_bound_ [[msvc::lifetimebound]]
-#elif __has_cpp_attribute(clang::lifetimebound)
-#define sz_lifetime_bound_ [[clang::lifetimebound]]
-#elif __has_cpp_attribute(lifetimebound)
-#define sz_lifetime_bound_ [[lifetimebound]]
-#else
-#define sz_lifetime_bound_
-#endif
-
 /** Lets an empty allocator member occupy no bytes; MSVC ignores the standard spelling. */
 #if defined(_MSC_VER)
 #define sz_no_unique_address_ [[msvc::no_unique_address]]

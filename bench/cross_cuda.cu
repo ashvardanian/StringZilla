@@ -66,7 +66,7 @@ void bench_cross_cuda(environment_t &env, std::size_t ordinal) {
                                   sz_subdocuments_counts_cuda,
                                   sz_subdocuments_find_cuda,
                                   sz_utf8_uncased_fold_cuda,
-                                  sz_utf8_norm_cuda,
+                                  sz_utf8_normalize_cuda,
                                   sz_sha256_multistate_update_cuda,
                                   sz_sha256_multistate_digest_cuda};
     bench_cross_simt(env, backend);
@@ -96,7 +96,7 @@ void bench_cross_cuda(environment_t &env, std::size_t ordinal) {
                                      sz_subdocuments_counts_ampere,
                                      sz_subdocuments_find_ampere,
                                      sz_utf8_uncased_fold_cuda,
-                                     sz_utf8_norm_cuda,
+                                     sz_utf8_normalize_cuda,
                                      sz_sha256_multistate_update_cuda,
                                      sz_sha256_multistate_digest_cuda};
         bench_cross_simt_engines(env, ampere);
@@ -125,7 +125,7 @@ void bench_cross_cuda(environment_t &env, std::size_t ordinal) {
                                      sz_subdocuments_counts_hopper,
                                      sz_subdocuments_find_hopper,
                                      sz_utf8_uncased_fold_cuda,
-                                     sz_utf8_norm_cuda,
+                                     sz_utf8_normalize_cuda,
                                      sz_sha256_multistate_update_cuda,
                                      sz_sha256_multistate_digest_cuda};
         bench_cross_simt_searches(env, hopper);
@@ -154,7 +154,7 @@ void bench_cross_cuda(environment_t &env, std::size_t ordinal) {
                                         sz_subdocuments_counts_cuda,
                                         sz_subdocuments_find_cuda,
                                         sz_utf8_uncased_fold_cuda,
-                                        sz_utf8_norm_cuda,
+                                        sz_utf8_normalize_cuda,
                                         sz_sha256_multistate_update_cuda,
                                         sz_sha256_multistate_digest_cuda};
         bench_cross_simt_levenshtein_ngrams(env, blackwell);

@@ -3100,37 +3100,18 @@ STRINGZILLA_INLINE sz_status_t sz_regex_build_records_(sz_regex_builder_t *build
 #pragma region Building
 
 STRINGZILLA_INLINE void sz_regex_engine_free_(sz_regex_engine_t *engine, sz_stream_t stream) {
-    sz_allocator_t *const allocator = &engine->allocator;
-    if (engine->memory) allocator->free(engine->memory, engine->memory_bytes, allocator->handle, stream);
-    engine->memory = STRINGZILLA_NULL, engine->memory_bytes = 0, engine->memory_device = STRINGZILLA_NULL;
-    engine->byte_to_class = STRINGZILLA_NULL, engine->reverse_rows = STRINGZILLA_NULL;
-    engine->forward_rows = STRINGZILLA_NULL, engine->forward_patterns = STRINGZILLA_NULL;
-    engine->forward_escapes = STRINGZILLA_NULL, engine->prefixes = STRINGZILLA_NULL;
-    engine->classes_count = 0, engine->forward_states_count = 0, engine->reverse_states_count = 0;
-    engine->patterns_count = 0, engine->capability = 0;
-    engine->positions_words = 0, engine->positions_shifts_count = 0, engine->positions_groups_count = 0;
-    engine->positions_ranges_count = 0, engine->positions_reach = STRINGZILLA_NULL;
-    engine->positions_shifts = STRINGZILLA_NULL, engine->positions_groups = STRINGZILLA_NULL;
-    engine->positions_all = STRINGZILLA_NULL, engine->positions_initial = STRINGZILLA_NULL;
-    engine->positions_ascii = STRINGZILLA_NULL;
-    engine->positions_ranges = STRINGZILLA_NULL;
-    engine->nfa_states = STRINGZILLA_NULL, engine->nfa_links = STRINGZILLA_NULL;
-    engine->nfa_states_count = 0, engine->nfa_links_count = 0, engine->nfa_start = 0;
-    engine->patterns_starts = STRINGZILLA_NULL, engine->patterns_groups = STRINGZILLA_NULL;
-    engine->lookarounds = STRINGZILLA_NULL, engine->bodies = STRINGZILLA_NULL, engine->lookarounds_count = 0;
-    engine->groups_most = 0, engine->bodies_begin = 0, engine->captures_entries = 0;
-    engine->looks_bytes = STRINGZILLA_NULL;
-    engine->groups_names.layout = sz_strings_u32_tape_k, engine->groups_names.count = 0;
-    engine->groups_names.data.u32_tape.data = STRINGZILLA_NULL,
-    engine->groups_names.data.u32_tape.offsets = STRINGZILLA_NULL;
+    if (engine->tables.host)
+        engine->tables.allocator.free(engine->tables.host, engine->tables.bytes, engine->tables.allocator.handle,
+                                      stream);
+    memset(engine, 0, sizeof(*engine));
 }
 
-/** @p engine as kernels read it, its block and tables rebased onto @c memory_device;
+/** @p engine as kernels read it, its block and tables rebased onto @c tables.device;
  *  @ref sz_regex_bodies_on_device_ moves the rows each of @c bodies names. */
 STRINGZILLA_INLINE sz_regex_engine_t sz_regex_engine_on_device_(sz_regex_engine_t const *engine) {
     sz_regex_engine_t moved = *engine;
-    sz_size_t const shift = (sz_size_t)engine->memory_device - (sz_size_t)engine->memory;
-    moved.memory = engine->memory_device;
+    sz_size_t const shift = (sz_size_t)engine->tables.device - (sz_size_t)engine->tables.host;
+    moved.tables.host = engine->tables.device;
     if (moved.byte_to_class) moved.byte_to_class = (sz_u8_t const *)((sz_size_t)moved.byte_to_class + shift);
     if (moved.reverse_rows) moved.reverse_rows = (sz_u32_t const *)((sz_size_t)moved.reverse_rows + shift);
     if (moved.forward_rows) moved.forward_rows = (sz_u32_t const *)((sz_size_t)moved.forward_rows + shift);
@@ -3160,10 +3141,10 @@ STRINGZILLA_INLINE sz_regex_engine_t sz_regex_engine_on_device_(sz_regex_engine_
     return moved;
 }
 
-/** Fills @p bodies with @p engine 's, their rows moved onto @c memory_device, for the GPU inits to
+/** Fills @p bodies with @p engine 's, their rows moved onto @c tables.device, for the GPU inits to
  *  queue over the device copy's own; returns their bytes. */
 STRINGZILLA_INLINE sz_size_t sz_regex_bodies_on_device_(sz_regex_engine_t const *engine, sz_regex_body_t *bodies) {
-    sz_size_t const shift = (sz_size_t)engine->memory_device - (sz_size_t)engine->memory;
+    sz_size_t const shift = (sz_size_t)engine->tables.device - (sz_size_t)engine->tables.host;
     for (sz_size_t index = 0; index != engine->lookarounds_count; ++index) {
         bodies[index] = engine->bodies[index];
         if (bodies[index].rows) bodies[index].rows = (sz_u32_t const *)((sz_size_t)bodies[index].rows + shift);
@@ -3500,7 +3481,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_builder_publish_(sz_regex_builder_t *bui
     engine->positions_initial = words ? engine->positions_all + words : STRINGZILLA_NULL;
     engine->positions_ascii = words ? ascii : STRINGZILLA_NULL;
     engine->positions_ranges = words ? ascii + ascii_count : STRINGZILLA_NULL;
-    engine->memory = memory, engine->memory_bytes = total, engine->memory_device = STRINGZILLA_NULL;
+    engine->tables.host = memory, engine->tables.bytes = total, engine->tables.device = STRINGZILLA_NULL;
     engine->prefixes = forward_cells && builder->case_sensitivity == sz_cased_k &&
                                sz_regex_prefixes_derive_(engine, prefixes)
                            ? prefixes
@@ -3664,7 +3645,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_engine_compile_(sz_regex_engine_t *engin
     engine->captures_entries = (sz_u32_t)sz_regex_captures_entries_(engine);
     engine->case_sensitivity = case_sensitivity;
     engine->capability = capability;
-    engine->allocator = resolved;
+    engine->tables.allocator = resolved;
     engine->matches_budget = matches_budget;
     return sz_success_k;
 }
@@ -5657,7 +5638,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_contains_with_(
     void *workspace, sz_size_t workspace_bytes) {
     sz_string_view_t views[sz_strings_block_views_k];
     sz_status_t opened;
-    if (!engine->memory) return sz_missing_kernel_k;
+    if (!engine->tables.host) return sz_missing_kernel_k;
     if (!overflow) return sz_unexpected_dimensions_k;
     opened = sz_regex_workspace_open_(engine, haystacks, workspace, workspace_bytes);
     if (opened != sz_success_k) return opened;
@@ -5694,7 +5675,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_counts_with_(
     sz_size_t counts_stride_entries;
     sz_status_t const strided = sz_stride_entries_(counts_stride, sizeof(sz_size_t), 1, &counts_stride_entries);
     if (strided != sz_success_k) return strided;
-    if (!engine->memory) return sz_missing_kernel_k;
+    if (!engine->tables.host) return sz_missing_kernel_k;
     if (!overflow) return sz_unexpected_dimensions_k;
     opened = sz_regex_workspace_open_(engine, haystacks, workspace, workspace_bytes);
     if (opened != sz_success_k) return opened;
@@ -5726,7 +5707,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_find_with_(
     sz_string_view_t views[sz_strings_block_views_k];
     sz_status_t opened;
     sz_size_t matches_count = 0;
-    if (!engine->memory) return sz_missing_kernel_k;
+    if (!engine->tables.host) return sz_missing_kernel_k;
     if (!overflow) return sz_unexpected_dimensions_k;
     opened = sz_regex_workspace_open_(engine, haystacks, workspace, workspace_bytes);
     if (opened != sz_success_k) return opened;
@@ -5842,7 +5823,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_replace_with_(
     sz_string_view_t views[sz_strings_block_views_k];
     sz_status_t opened;
     sz_size_t written = 0, slots_count;
-    if (!engine->memory) return sz_missing_kernel_k;
+    if (!engine->tables.host) return sz_missing_kernel_k;
     if (replacements->count != engine->patterns_count) return sz_unexpected_dimensions_k;
     if (!overflow) return sz_unexpected_dimensions_k;
     opened = sz_regex_workspace_open_(engine, haystacks, workspace, workspace_bytes);
@@ -5895,7 +5876,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_extract_with_(
     sz_string_view_t views[sz_strings_block_views_k];
     sz_status_t opened;
     sz_size_t groups_count, rows_count = 0;
-    if (!engine->memory) return sz_missing_kernel_k;
+    if (!engine->tables.host) return sz_missing_kernel_k;
     if (pattern_index >= engine->patterns_count) return sz_unexpected_dimensions_k;
     if (!overflow) return sz_unexpected_dimensions_k;
     opened = sz_regex_workspace_open_(engine, haystacks, workspace, workspace_bytes);
@@ -5946,7 +5927,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_extract_with_(
 
 STRINGZILLA_API sz_status_t sz_regex_engine_init_serial(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
                                                         sz_case_sensitivity_t case_sensitivity,
-                                                        sz_size_t *malformed_index, sz_size_t matches_budget,
+                                                        sz_size_t matches_budget, sz_size_t *malformed_index,
                                                         sz_allocator_t *allocator, sz_stream_t stream) {
     sz_unused_(matches_budget);
     if (stream) return sz_device_memory_mismatch_k;
@@ -5960,7 +5941,7 @@ STRINGZILLA_API sz_status_t sz_regex_workspace_serial(sz_regex_engine_t const *e
     sz_unused_(haystacks_count);
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
-    if (!engine->memory) return sz_missing_kernel_k;
+    if (!engine->tables.host) return sz_missing_kernel_k;
     sz_size_t const bytes = sz_regex_workspace_bytes_(engine, haystacks_bytes);
     if (bytes == STRINGZILLA_SIZE_MAX) return sz_unexpected_dimensions_k;
     sz_workspace_fill_device_(workspace, bytes, bytes, 0);

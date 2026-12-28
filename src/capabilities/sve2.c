@@ -22,4 +22,4 @@
 #include "stringzilla/utf8_linebreaks/sve2.h"   // `sz_utf8_linebreaks_sve2`
 #include "stringzilla/utf8_uncased_fold/sve2.h" // `sz_utf8_uncased_fold_sve2`
 #include "stringzilla/utf8_uncased/sve2.h"      // `sz_utf8_uncased_search_sve2`
-#include "stringzilla/utf8_norm/sve2.h"         // `sz_utf8_norm_sve2`
+#include "stringzilla/utf8_normalize/sve2.h"    // `sz_utf8_normalize_sve2`

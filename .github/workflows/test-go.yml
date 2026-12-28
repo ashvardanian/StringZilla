@@ -66,4 +66,7 @@ jobs:
         working-directory: golang
         env:
           CGO_LDFLAGS: -L${{ github.workspace }}/build_golang
-        run: go test -v -tags no_sha256
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet -tags no_sha256 ./...
+          go test -v -tags no_sha256

@@ -11,7 +11,7 @@
 #include "stringzilla/substrings.h"        // `sz_substrings_engine_init_metal`
 #include "stringzilla/regex.h"             // `sz_regex_engine_init_metal`
 #include "stringzilla/subdocuments.h"      // `sz_subdocuments_engine_init_metal`
-#include "stringzilla/utf8_norm.h"         // `sz_utf8_norm_metal`
+#include "stringzilla/utf8_normalize.h"    // `sz_utf8_normalize_metal`
 #include "stringzilla/utf8_uncased_fold.h" // `sz_utf8_uncased_fold_metal`
 
 #include "stringzilla/levenshtein/metal.h"       // `sz_levenshtein_engine_init_metal`
@@ -20,7 +20,7 @@
 #include "stringzilla/substrings/metal.h"        // `sz_substrings_engine_init_metal`
 #include "stringzilla/regex/metal.h"             // `sz_regex_engine_init_metal`
 #include "stringzilla/subdocuments/metal.h"      // `sz_subdocuments_engine_init_metal`
-#include "stringzilla/utf8_norm/metal.h"         // `sz_utf8_norm_metal`
+#include "stringzilla/utf8_normalize/metal.h"    // `sz_utf8_normalize_metal`
 #include "stringzilla/utf8_uncased_fold/metal.h" // `sz_utf8_uncased_fold_metal`
 
 STRINGZILLA_API sz_status_t sz_count_devices_metal(sz_size_t *count) {
@@ -44,8 +44,8 @@ STRINGZILLA_API sz_status_t sz_stream_init_metal(sz_size_t ordinal, sz_stream_t 
     return sz_stream_init_metal_(ordinal, stream);
 }
 
-STRINGZILLA_API sz_status_t sz_stream_adopt_metal(void *vendor_stream, sz_stream_t *stream) {
-    return sz_stream_adopt_metal_(vendor_stream, stream);
+STRINGZILLA_API sz_status_t sz_stream_adopt_metal(sz_size_t ordinal, void *vendor_stream, sz_stream_t *stream) {
+    return sz_stream_adopt_metal_(ordinal, vendor_stream, stream);
 }
 
 STRINGZILLA_API void sz_stream_free_metal(sz_stream_t stream) { sz_stream_free_metal_(stream); }

@@ -30,10 +30,11 @@ extern "C" {
 #pragma GCC target("+simd+crypto+aes")
 #endif
 
-STRINGZILLA_API sz_status_t sz_intersect_neonaes(                                    //
-    sz_strings_view_t const *first_strings, sz_strings_view_t const *second_strings, //
-    sz_allocator_t *allocator, sz_u64_t seed, sz_size_t *intersection_count,         //
-    sz_size_t *first_positions, sz_size_t *second_positions, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_intersect_neonaes( //
+    sz_strings_view_t const *first_strings, sz_strings_view_t const *second_strings, sz_u64_t seed,
+    sz_size_t *intersection_count,                           //
+    sz_size_t *first_positions, sz_size_t *second_positions, //
+    sz_allocator_t *allocator, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     // Batching four hashes over SVE2-AES measured no faster on Neoverse V3: table probes dominate.
     return sz_intersect_serial_(first_strings, second_strings, allocator, seed, intersection_count, first_positions,

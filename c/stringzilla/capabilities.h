@@ -382,7 +382,7 @@ typedef enum sz_kernel_kind_t {
     sz_kernel_utf8_linebreaks_k,
 
     /** Unicode normalization. */
-    sz_kernel_utf8_norm_k,
+    sz_kernel_utf8_normalize_k,
 
     /** First byte not in the requested normalization form. */
     sz_kernel_utf8_find_denormalized_k,
@@ -547,7 +547,7 @@ STRINGZILLA_CONSTEXPR char const *sz_kernel_name(sz_kernel_kind_t kind) {
     case sz_kernel_utf8_graphemes_k: return "utf8_graphemes";
     case sz_kernel_utf8_sentences_k: return "utf8_sentences";
     case sz_kernel_utf8_linebreaks_k: return "utf8_linebreaks";
-    case sz_kernel_utf8_norm_k: return "utf8_norm";
+    case sz_kernel_utf8_normalize_k: return "utf8_normalize";
     case sz_kernel_utf8_find_denormalized_k: return "utf8_find_denormalized";
     case sz_kernel_utf8_uncased_fold_k: return "utf8_uncased_fold";
     case sz_kernel_utf8_uncased_needle_init_k: return "utf8_uncased_needle_init";
@@ -649,7 +649,7 @@ STRINGZILLA_CONSTEXPR sz_kernel_kind_t sz_kernel_named(char const *name, sz_size
     if (sz_same_literal_(name, length, "utf8_graphemes")) return sz_kernel_utf8_graphemes_k;
     if (sz_same_literal_(name, length, "utf8_sentences")) return sz_kernel_utf8_sentences_k;
     if (sz_same_literal_(name, length, "utf8_linebreaks")) return sz_kernel_utf8_linebreaks_k;
-    if (sz_same_literal_(name, length, "utf8_norm")) return sz_kernel_utf8_norm_k;
+    if (sz_same_literal_(name, length, "utf8_normalize")) return sz_kernel_utf8_normalize_k;
     if (sz_same_literal_(name, length, "utf8_find_denormalized")) return sz_kernel_utf8_find_denormalized_k;
     if (sz_same_literal_(name, length, "utf8_uncased_fold")) return sz_kernel_utf8_uncased_fold_k;
     if (sz_same_literal_(name, length, "utf8_uncased_needle_init")) return sz_kernel_utf8_uncased_needle_init_k;
@@ -727,9 +727,9 @@ typedef sz_status_t (*sz_kernel_utf8_decode_t)(sz_cptr_t, sz_size_t, sz_rune_t *
 /** Signature of the kernels behind @c sz_utf8_uncased_fold_best. */
 typedef sz_status_t (*sz_kernel_utf8_uncased_fold_t)(sz_cptr_t, sz_size_t, sz_ptr_t, sz_size_t *, sz_stream_t);
 
-/** Signature of the kernels behind @c sz_utf8_norm_best. */
-typedef sz_status_t (*sz_kernel_utf8_norm_t)(sz_cptr_t, sz_size_t, sz_normal_form_t, sz_ptr_t, sz_size_t *,
-                                             sz_stream_t);
+/** Signature of the kernels behind @c sz_utf8_normalize_best. */
+typedef sz_status_t (*sz_kernel_utf8_normalize_t)(sz_cptr_t, sz_size_t, sz_normal_form_t, sz_ptr_t, sz_size_t *,
+                                                  sz_stream_t);
 
 /** Signature of the kernels behind @c sz_utf8_find_denormalized_best. */
 typedef sz_status_t (*sz_kernel_utf8_find_denormalized_t)(sz_cptr_t, sz_size_t, sz_normal_form_t, sz_cptr_t *,
@@ -897,15 +897,15 @@ typedef sz_status_t (*sz_kernel_find_strings_t)(sz_strings_view_t const *, sz_si
                                                 sz_size_t, sz_size_t *, sz_stream_t);
 
 /** Signature of the @c sz_sort_order_best and @c sz_sort_uncased_order_best kernels. */
-typedef sz_status_t (*sz_kernel_sort_order_t)(sz_strings_view_t const *, sz_size_t, sz_bool_t, sz_allocator_t *,
-                                              sz_size_t *, sz_stream_t);
+typedef sz_status_t (*sz_kernel_sort_order_t)(sz_strings_view_t const *, sz_size_t, sz_bool_t, sz_size_t *,
+                                              sz_allocator_t *, sz_stream_t);
 
 /** Signature of the benchmark-only @c sz_sort_pgrams_serial_ integer sort helper and its tiers. */
 typedef sz_status_t (*sz_sort_pgrams_t_)(sz_pgram_t *, sz_size_t, sz_allocator_t *, sz_size_t *);
 
 /** Signature of the @c sz_intersect_best kernels. */
-typedef sz_status_t (*sz_kernel_intersect_t)(sz_strings_view_t const *, sz_strings_view_t const *, sz_allocator_t *,
-                                             sz_u64_t, sz_size_t *, sz_size_t *, sz_size_t *, sz_stream_t);
+typedef sz_status_t (*sz_kernel_intersect_t)(sz_strings_view_t const *, sz_strings_view_t const *, sz_u64_t,
+                                             sz_size_t *, sz_size_t *, sz_size_t *, sz_allocator_t *, sz_stream_t);
 
 /** Signature of every @c sz_levenshtein_engine_init kernel. */
 typedef sz_status_t (*sz_kernel_levenshtein_engine_init_t)(struct sz_levenshtein_engine_t *, sz_strings_view_t const *,
@@ -980,7 +980,7 @@ typedef sz_status_t (*sz_kernel_substrings_workspace_t)(struct sz_substrings_eng
 
 /** Signature of every @c sz_regex_engine_init kernel. */
 typedef sz_status_t (*sz_kernel_regex_engine_init_t)(struct sz_regex_engine_t *, sz_strings_view_t const *,
-                                                     sz_case_sensitivity_t, sz_size_t *, sz_size_t, sz_allocator_t *,
+                                                     sz_case_sensitivity_t, sz_size_t, sz_size_t *, sz_allocator_t *,
                                                      sz_stream_t);
 
 /** Signature of every @c sz_regex_workspace kernel. */
@@ -1210,10 +1210,10 @@ STRINGZILLA_API sz_status_t sz_capabilities_enabled_cuda(sz_size_t ordinal, sz_c
  *  device and what calls need from it. */
 STRINGZILLA_API sz_status_t sz_stream_init_cuda(sz_size_t ordinal, sz_stream_t *stream);
 
-/** Wraps a @c cudaStream_t the caller owns, which @c sz_stream_free_cuda then leaves alone, or
- *  returns @c sz_device_code_mismatch_k while it captures a graph, or, for @c cudaStreamLegacy,
- *  while any blocking queue does. */
-STRINGZILLA_API sz_status_t sz_stream_adopt_cuda(void *vendor_stream, sz_stream_t *stream);
+/** Wraps a @c cudaStream_t the caller made on device @p ordinal and keeps owning, null for that
+ *  device's default queue, or returns @c sz_device_code_mismatch_k while it captures a graph, or,
+ *  for the default queue, while any blocking one does. */
+STRINGZILLA_API sz_status_t sz_stream_adopt_cuda(sz_size_t ordinal, void *vendor_stream, sz_stream_t *stream);
 
 /** Releases a stream of @ref sz_stream_init_cuda, destroying its queue once its work ends, or of
  *  @ref sz_stream_adopt_cuda, whose queue stays the caller's. */
@@ -1265,10 +1265,10 @@ STRINGZILLA_API sz_status_t sz_capabilities_enabled_rocm(sz_size_t ordinal, sz_c
  *  device and what calls need from it. */
 STRINGZILLA_API sz_status_t sz_stream_init_rocm(sz_size_t ordinal, sz_stream_t *stream);
 
-/** Wraps a @c hipStream_t the caller owns, which @c sz_stream_free_rocm then leaves alone, or
- *  returns @c sz_device_code_mismatch_k while it captures a graph, or, for @c hipStreamLegacy,
- *  while any blocking queue does. */
-STRINGZILLA_API sz_status_t sz_stream_adopt_rocm(void *vendor_stream, sz_stream_t *stream);
+/** Wraps a @c hipStream_t the caller made on device @p ordinal and keeps owning, null for that
+ *  device's default queue, or returns @c sz_device_code_mismatch_k while it captures a graph, or,
+ *  for the default queue, while any blocking one does. */
+STRINGZILLA_API sz_status_t sz_stream_adopt_rocm(sz_size_t ordinal, void *vendor_stream, sz_stream_t *stream);
 
 /** Releases a stream of @ref sz_stream_init_rocm, destroying its queue once its work ends, or of
  *  @ref sz_stream_adopt_rocm, whose queue stays the caller's. */
@@ -1320,8 +1320,9 @@ STRINGZILLA_API sz_status_t sz_capabilities_enabled_metal(sz_size_t ordinal, sz_
  *  record that keeps the queue's pending work and shares its device's pipelines and blocks. */
 STRINGZILLA_API sz_status_t sz_stream_init_metal(sz_size_t ordinal, sz_stream_t *stream);
 
-/** Wraps an @c id<MTLCommandQueue> the caller owns, left alone by @c sz_stream_free_metal. */
-STRINGZILLA_API sz_status_t sz_stream_adopt_metal(void *vendor_stream, sz_stream_t *stream);
+/** Wraps an @c id<MTLCommandQueue> the caller made on device @p ordinal and keeps owning, null for
+ *  a queue of the library's own there, as Metal has no default one. */
+STRINGZILLA_API sz_status_t sz_stream_adopt_metal(sz_size_t ordinal, void *vendor_stream, sz_stream_t *stream);
 
 /** Waits for a stream of @ref sz_stream_init_metal or @ref sz_stream_adopt_metal, then releases its
  *  record, and its queue unless the caller adopted it. */
@@ -1332,8 +1333,8 @@ STRINGZILLA_API void sz_stream_free_metal(sz_stream_t stream);
 #endif
 
 /*  Header-only units define their exports here, after the declarations and outside `extern "C"`, as
- *  the runtimes the vendor headers include declare templates; the CUDA and ROCm stream verbs are
- *  defined in those headers. The CPU is asked on every call, and every GPU query answers
+ *  the runtimes the vendor headers include declare templates; each vendor's stream verbs are
+ *  defined in its header. The CPU is asked on every call, and every GPU query answers
  *  `sz_missing_library_k`, as only the library probes devices. */
 #if STRINGZILLA_HEADER_ONLY
 #include "stringzilla/cpu.h"    // `sz_capabilities_detected_cpu_`
@@ -1400,8 +1401,8 @@ STRINGZILLA_API sz_status_t sz_stream_init_cuda(sz_size_t ordinal, sz_stream_t *
     *stream = STRINGZILLA_NULL;
     return sz_missing_library_k;
 }
-STRINGZILLA_API sz_status_t sz_stream_adopt_cuda(void *vendor_stream, sz_stream_t *stream) {
-    sz_unused_(vendor_stream);
+STRINGZILLA_API sz_status_t sz_stream_adopt_cuda(sz_size_t ordinal, void *vendor_stream, sz_stream_t *stream) {
+    sz_unused_(ordinal), sz_unused_(vendor_stream);
     *stream = STRINGZILLA_NULL;
     return sz_missing_library_k;
 }
@@ -1437,8 +1438,8 @@ STRINGZILLA_API sz_status_t sz_stream_init_rocm(sz_size_t ordinal, sz_stream_t *
     *stream = STRINGZILLA_NULL;
     return sz_missing_library_k;
 }
-STRINGZILLA_API sz_status_t sz_stream_adopt_rocm(void *vendor_stream, sz_stream_t *stream) {
-    sz_unused_(vendor_stream);
+STRINGZILLA_API sz_status_t sz_stream_adopt_rocm(sz_size_t ordinal, void *vendor_stream, sz_stream_t *stream) {
+    sz_unused_(ordinal), sz_unused_(vendor_stream);
     *stream = STRINGZILLA_NULL;
     return sz_missing_library_k;
 }
@@ -1468,13 +1469,14 @@ STRINGZILLA_API sz_status_t sz_capabilities_enabled_metal(sz_size_t ordinal, sz_
     *capabilities = 0;
     return sz_missing_library_k;
 }
+#if !STRINGZILLA_ARCH_METAL_
 STRINGZILLA_API sz_status_t sz_stream_init_metal(sz_size_t ordinal, sz_stream_t *stream) {
     sz_unused_(ordinal);
     *stream = STRINGZILLA_NULL;
     return sz_missing_library_k;
 }
-STRINGZILLA_API sz_status_t sz_stream_adopt_metal(void *vendor_stream, sz_stream_t *stream) {
-    sz_unused_(vendor_stream);
+STRINGZILLA_API sz_status_t sz_stream_adopt_metal(sz_size_t ordinal, void *vendor_stream, sz_stream_t *stream) {
+    sz_unused_(ordinal), sz_unused_(vendor_stream);
     *stream = STRINGZILLA_NULL;
     return sz_missing_library_k;
 }
@@ -1483,6 +1485,7 @@ STRINGZILLA_API sz_status_t sz_stream_synchronize_metal(sz_stream_t stream) {
     sz_unused_(stream);
     return sz_missing_library_k;
 }
+#endif
 
 STRINGZILLA_API sz_status_t sz_stream_synchronize_best(sz_capability_t capabilities, sz_stream_t stream) {
     sz_unused_(capabilities), sz_unused_(stream);

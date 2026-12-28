@@ -13,7 +13,8 @@
 
 #include <cstddef> // `std::size_t`
 
-#include <utility> // `std::move`, `std::exchange`
+#include <exception> // `std::terminate`
+#include <utility>   // `std::move`, `std::exchange`
 
 #include "stringzilla/capabilities.h" // `sz_capabilities_enabled_cpu`, `sz_stream_init_cuda`
 #include "stringzilla/memory.h"       // `sz_allocator_init_device_cuda`, `sz_memory_copy_best`
@@ -83,7 +84,28 @@ class stream {
         else return open(sz_capabilities_enabled_metal, sz_stream_init_metal, sz_stream_free_metal);
     }
 
-    /** Borrows @p handle, which the caller frees, and narrows dispatch to @p capabilities. */
+    /** Wraps @p vendor_stream on GPU @p ordinal with what it enables, or @c missing_gpu_k past the
+     *  last. Null is that device's default queue, or on Metal, which has none, a new one of the
+     *  library's own. Any other stays the caller's and must outlive this one. */
+    static expected<stream> adopt(std::size_t ordinal, void *vendor_stream) noexcept
+        requires(vendor_ != sz_cap_cpus_k)
+    {
+        auto const wrap = [ordinal, vendor_stream](auto enabled, auto adopt, auto free) {
+            stream result(vendor_, nullptr);
+            sz_status_t status = enabled(ordinal, &result.capabilities_);
+            if (status == sz_success_k) status = adopt(ordinal, vendor_stream, &result.handle_);
+            if (status == sz_success_k) result.free_ = free;
+            return expected<stream> {std::move(result), static_cast<status_t>(status)};
+        };
+        if constexpr (vendor_ == sz_cap_cuda_k)
+            return wrap(sz_capabilities_enabled_cuda, sz_stream_adopt_cuda, sz_stream_free_cuda);
+        else if constexpr (vendor_ == sz_cap_rocm_k)
+            return wrap(sz_capabilities_enabled_rocm, sz_stream_adopt_rocm, sz_stream_free_rocm);
+        else return wrap(sz_capabilities_enabled_metal, sz_stream_adopt_metal, sz_stream_free_metal);
+    }
+
+    /** Borrows the library's own @p handle, which the caller frees, and narrows dispatch to
+     *  @p capabilities. */
     static stream from_raw(sz_capability_t capabilities, sz_stream_t handle) noexcept { return {capabilities, handle}; }
 
     sz_capability_t capabilities() const noexcept { return capabilities_; }
@@ -95,11 +117,11 @@ using cuda_stream_t = stream<sz_cap_cuda_k>;
 using hip_stream_t = stream<sz_cap_rocm_k>;
 using metal_stream_t = stream<sz_cap_metal_k>;
 
-/** The value of a verb run on the default @ref cpu_stream_t, whose mask always holds serial once
- *  the library links, so debug builds assert the call succeeded. */
+/** The value of a verb run on the default @ref cpu_stream_t, whose mask always holds serial, so
+ *  only a kernel left out of the build can fail, and stops the program. */
 template <typename value_type_>
 value_type_ default_mask_value_(expected<value_type_> const &result) noexcept {
-    sz_assert_(succeeded(result.status));
+    if (failed(result.status)) std::terminate();
     return result.value;
 }
 

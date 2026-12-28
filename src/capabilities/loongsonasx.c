@@ -17,4 +17,4 @@
 #include "stringzilla/utf8_wordbreaks/loongsonasx.h"   // `sz_utf8_wordbreaks_loongsonasx`
 #include "stringzilla/utf8_uncased_fold/loongsonasx.h" // `sz_utf8_uncased_fold_loongsonasx`
 #include "stringzilla/utf8_uncased/loongsonasx.h"      // `sz_utf8_uncased_search_loongsonasx`
-#include "stringzilla/utf8_norm/loongsonasx.h"         // `sz_utf8_norm_loongsonasx`
+#include "stringzilla/utf8_normalize/loongsonasx.h"    // `sz_utf8_normalize_loongsonasx`

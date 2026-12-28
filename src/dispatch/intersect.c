@@ -12,8 +12,8 @@ static sz_capability_kernels_t const *sz_intersect_capabilities(void) {
     enum {
         above_k = (sz_cap_serial_k | sz_cap_westmere_k * STRINGZILLA_TARGET_WESTMERE |
                    sz_cap_icelake_k * STRINGZILLA_TARGET_ICELAKE | sz_cap_neonaes_k * STRINGZILLA_TARGET_NEONAES) *
-                      !STRINGZILLA_MULTIVERSIONED |
-                  sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_INTERSECT
+            !STRINGZILLA_MULTIVERSIONED |
+        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_INTERSECT
     };
     static sz_kernel_punned_t const cpu[] = {
         STRINGZILLA_NULL,
@@ -39,15 +39,16 @@ static sz_capability_kernels_t const *sz_intersect_capabilities(void) {
     return STRINGZILLA_FAMILY_INTERSECT ? lists : sz_left_out_kernels_;
 }
 
-STRINGZILLA_API sz_status_t sz_intersect_best(                                       //
-    sz_strings_view_t const *first_strings, sz_strings_view_t const *second_strings, //
-    sz_allocator_t *allocator, sz_u64_t seed, sz_size_t *intersection_count,         //
-    sz_size_t *first_positions, sz_size_t *second_positions,                         //
+STRINGZILLA_API sz_status_t sz_intersect_best( //
+    sz_strings_view_t const *first_strings, sz_strings_view_t const *second_strings, sz_u64_t seed,
+    sz_size_t *intersection_count,                           //
+    sz_size_t *first_positions, sz_size_t *second_positions, //
+    sz_allocator_t *allocator,                               //
     sz_capability_t capabilities, sz_stream_t stream) {
     sz_capability_kernels_t const *lists = sz_intersect_capabilities();
     sz_kernel_intersect_t const kernel = (sz_kernel_intersect_t)sz_kernel_pick_(capabilities, lists);
-    return kernel ? kernel(first_strings, second_strings, allocator, seed, intersection_count, first_positions,
-                           second_positions, stream)
+    return kernel ? kernel(first_strings, second_strings, seed, intersection_count, first_positions, second_positions,
+                           allocator, stream)
                   : sz_kernel_miss_(lists);
 }
 

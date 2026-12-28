@@ -24,9 +24,9 @@
 #include <winsock2.h> // First, so `<windows.h>` leaves out Winsock 1.1
 #include <windows.h>  // `HANDLE`
 #else
-#include <fcntl.h>    // `O_RDNLY`
-#include <sys/mman.h> // `mmap`
-#include <sys/stat.h> // `stat`
+#include <fcntl.h>     // `O_RDNLY`
+#include <sys/mman.h>  // `mmap`
+#include <sys/stat.h>  // `stat`
 #include <sys/types.h> // `ssize_t`
 #endif
 
@@ -85,10 +85,6 @@ extern sz_bool_t sz_py_export_strings_as_u32tape(PyObject *object, sz_cptr_t *da
 extern sz_bool_t sz_py_export_strings_as_u64tape(PyObject *object, sz_cptr_t *data, sz_u64_t const **offsets,
                                                  sz_size_t *count);
 
-/** Gathers a @c Strings into a tape of blocks from @p allocator, unless it already owns one. Its
- *  free is later called without the GIL. */
-extern sz_bool_t sz_py_replace_strings_allocator(PyObject *object, sz_allocator_t *allocator);
-
 /**
  *  @brief Views a @c Strings in place, or any other iterable of strings through @p views of the
  *      items a @p snapshot tuple pins, which the caller releases once done reading @p strings.
@@ -121,6 +117,12 @@ extern int sz_py_export_optional_index(PyObject *index_obj, Py_ssize_t default_i
 extern int sz_py_export_optional_size(PyObject *size_object, char const *name, sz_size_t default_size,
                                       sz_size_t *result_out);
 
+/** Reads whether both sides are folded before they meet, or compared byte for byte. */
+extern int sz_py_export_case_sensitivity(PyObject *sensitivity, sz_case_sensitivity_t *result);
+
+/** Bytes @p strings span together: a tape's last offset past its first, else the lengths summed. */
+extern sz_size_t sz_py_strings_bytes(sz_strings_view_t const *strings);
+
 /* Heap types `PyInit_stringzilla` creates from these specs; the limited API has no static types. */
 extern PyTypeObject *FileType;
 extern PyType_Spec FileType_spec;
@@ -130,46 +132,46 @@ extern PyTypeObject *StringsType;
 extern PyType_Spec StringsType_spec;
 extern PyTypeObject *FindSplitsType;
 extern PyType_Spec FindSplitsType_spec;
-extern PyTypeObject *Utf8SplitNewlinesType;
-extern PyType_Spec Utf8SplitNewlinesType_spec;
-extern PyTypeObject *Utf8NewlinesType;
-extern PyType_Spec Utf8NewlinesType_spec;
-extern PyTypeObject *Utf8SplitWhitespacesType;
-extern PyType_Spec Utf8SplitWhitespacesType_spec;
-extern PyTypeObject *Utf8WhitespacesType;
-extern PyType_Spec Utf8WhitespacesType_spec;
-extern PyTypeObject *Utf8SplitDelimitersType;
-extern PyType_Spec Utf8SplitDelimitersType_spec;
-extern PyTypeObject *Utf8DelimitersType;
-extern PyType_Spec Utf8DelimitersType_spec;
-extern PyTypeObject *Utf8WordbreaksType;
-extern PyType_Spec Utf8WordbreaksType_spec;
-extern PyTypeObject *Utf8GraphemesType;
-extern PyType_Spec Utf8GraphemesType_spec;
-extern PyTypeObject *Utf8SentencesType;
-extern PyType_Spec Utf8SentencesType_spec;
-extern PyTypeObject *Utf8LinebreaksType;
-extern PyType_Spec Utf8LinebreaksType_spec;
-extern PyTypeObject *Utf8CodepointsType;
-extern PyType_Spec Utf8CodepointsType_spec;
-extern PyTypeObject *Utf8UncasedMatchesType;
-extern PyType_Spec Utf8UncasedMatchesType_spec;
+extern PyTypeObject *UTF8SplitNewlinesType;
+extern PyType_Spec UTF8SplitNewlinesType_spec;
+extern PyTypeObject *UTF8NewlinesType;
+extern PyType_Spec UTF8NewlinesType_spec;
+extern PyTypeObject *UTF8SplitWhitespacesType;
+extern PyType_Spec UTF8SplitWhitespacesType_spec;
+extern PyTypeObject *UTF8WhitespacesType;
+extern PyType_Spec UTF8WhitespacesType_spec;
+extern PyTypeObject *UTF8SplitDelimitersType;
+extern PyType_Spec UTF8SplitDelimitersType_spec;
+extern PyTypeObject *UTF8DelimitersType;
+extern PyType_Spec UTF8DelimitersType_spec;
+extern PyTypeObject *UTF8WordbreaksType;
+extern PyType_Spec UTF8WordbreaksType_spec;
+extern PyTypeObject *UTF8GraphemesType;
+extern PyType_Spec UTF8GraphemesType_spec;
+extern PyTypeObject *UTF8SentencesType;
+extern PyType_Spec UTF8SentencesType_spec;
+extern PyTypeObject *UTF8LinebreaksType;
+extern PyType_Spec UTF8LinebreaksType_spec;
+extern PyTypeObject *UTF8CodepointsType;
+extern PyType_Spec UTF8CodepointsType_spec;
+extern PyTypeObject *UTF8UncasedMatchesType;
+extern PyType_Spec UTF8UncasedMatchesType_spec;
 extern PyTypeObject *HasherMetaType;
 extern PyType_Spec HasherMetaType_spec;
 extern PyTypeObject *HasherType;
 extern PyType_Spec HasherType_spec;
-extern PyTypeObject *Sha256Type;
-extern PyType_Spec Sha256Type_spec;
-extern PyTypeObject *Sha256sType;
-extern PyType_Spec Sha256sType_spec;
-extern PyTypeObject *Aes256CtrKeyType;
-extern PyType_Spec Aes256CtrKeyType_spec;
-extern PyTypeObject *Aes256GcmKeyType;
-extern PyType_Spec Aes256GcmKeyType_spec;
-extern PyTypeObject *Aes256GcmEncryptorType;
-extern PyType_Spec Aes256GcmEncryptorType_spec;
-extern PyTypeObject *Aes256GcmDecryptorType;
-extern PyType_Spec Aes256GcmDecryptorType_spec;
+extern PyTypeObject *SHA256Type;
+extern PyType_Spec SHA256Type_spec;
+extern PyTypeObject *SHA256sType;
+extern PyType_Spec SHA256sType_spec;
+extern PyTypeObject *AES256CTRKeyType;
+extern PyType_Spec AES256CTRKeyType_spec;
+extern PyTypeObject *AES256GCMKeyType;
+extern PyType_Spec AES256GCMKeyType_spec;
+extern PyTypeObject *AES256GCMEncryptorType;
+extern PyType_Spec AES256GCMEncryptorType_spec;
+extern PyTypeObject *AES256GCMDecryptorType;
+extern PyType_Spec AES256GCMDecryptorType_spec;
 extern PyTypeObject *LevenshteinEngineType;
 extern PyType_Spec LevenshteinEngineType_spec;
 extern PyTypeObject *NgramsEngineType;
@@ -286,7 +288,7 @@ typedef struct {
     sz_size_t batch_count;
     sz_size_t batch_index;
 
-} Utf8Boundaries;
+} UTF8Boundaries;
 
 /**
  *  @brief An immutable collection of strings on one tape, in the Apache Arrow @c String or
@@ -606,20 +608,20 @@ extern PyObject *String_like_utf8_delimiters(PyObject *self, PyObject *const *ar
 
 /* `utf8_boundaries.c` */
 
-/** Builds a @c Utf8Boundaries iterator of @p type, segmented by @p segmenter, over @p self when it
+/** Builds a @c UTF8Boundaries iterator of @p type, segmented by @p segmenter, over @p self when it
  *  is a @c String, or else the one positional argument of a `String_like_*` call named @p name. */
-extern PyObject *Utf8Boundaries_make_(PyTypeObject *type, char const *name, sz_py_segmenter_t segmenter, PyObject *self,
+extern PyObject *UTF8Boundaries_make_(PyTypeObject *type, char const *name, sz_py_segmenter_t segmenter, PyObject *self,
                                       PyObject *const *args, Py_ssize_t positional_args_count,
                                       PyObject *args_names_tuple);
 
 /** Yields the next segment as a @c String view, refilling the inline batch when it drains. */
-extern PyObject *Utf8Boundaries_next_(Utf8Boundaries *self);
+extern PyObject *UTF8Boundaries_next_(UTF8Boundaries *self);
 
 /** Releases the reference to the segmented text and frees the iterator. */
-extern void Utf8Boundaries_dealloc_(Utf8Boundaries *self);
+extern void UTF8Boundaries_dealloc_(UTF8Boundaries *self);
 
 /** Returns the iterator itself, as required by the Python iterator protocol. */
-extern PyObject *Utf8Boundaries_iter_(PyObject *self);
+extern PyObject *UTF8Boundaries_iterate_(PyObject *self);
 
 /* `utf8_wordbreaks.c` */
 extern char const doc_utf8_wordbreaks[];
@@ -655,13 +657,13 @@ extern PyObject *String_like_utf8_uncased_order(PyObject *self, PyObject *const 
 extern PyObject *String_like_utf8_uncased_matches(PyObject *self, PyObject *const *args,
                                                   Py_ssize_t positional_args_count, PyObject *args_names_tuple);
 
-/* `utf8_norm.c` */
-extern char const doc_utf8_norm[], doc_utf8_find_denormalized[];
+/* `utf8_normalize.c` */
+extern char const doc_utf8_normalize[], doc_utf8_find_denormalized[];
 
-/** Reads a form name `sz.utf8_norm` accepts, or raises an exception naming @p context. */
+/** Reads a form name @c utf8_normalize accepts, or raises an exception naming @p context. */
 extern int sz_py_export_normal_form(PyObject *form_object, char const *context, sz_normal_form_t *form);
-extern PyObject *String_like_utf8_norm(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
-                                       PyObject *args_names_tuple);
+extern PyObject *String_like_utf8_normalize(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
+                                            PyObject *args_names_tuple);
 extern PyObject *String_like_utf8_find_denormalized(PyObject *self, PyObject *const *args,
                                                     Py_ssize_t positional_args_count, PyObject *args_names_tuple);
 
@@ -670,8 +672,8 @@ extern PyObject *String_like_utf8_find_denormalized(PyObject *self, PyObject *co
 /**
  *  @brief Reads the `capabilities=` keyword of a call that runs kernels.
  *  @param[in] capabilities_object A @c Capability mask, or @c NULL or None for the enabled mask.
- *  @param[out] capabilities The mask to dispatch with, kept to CPU capabilities this machine has.
- *  @return 0 on success, or -1 with a Python exception set.
+ *  @param[out] capabilities The mask to dispatch with.
+ *  @return 0 on success, or -1 with a Python exception set, refusing GPU capabilities.
  */
 extern int sz_py_export_capabilities(PyObject *capabilities_object, sz_capability_t *capabilities);
 
@@ -695,8 +697,11 @@ extern void sz_py_raise_status(sz_status_t status, char const *context);
  *  read only tapes in memory their device reaches, as from @c Strings.copy, and refuse the rest. */
 extern int sz_py_export_strings(PyObject *object, char const *name, sz_strings_view_t *strings);
 
-/** Reads the handle of a @c stringzilla.Stream or an integer pointer, or @c NULL on the CPU. */
+/** Reads the handle of a @c stringzilla.Stream, or @c NULL for None. */
 extern int sz_py_export_stream(PyObject *stream_object, sz_stream_t *stream);
+
+/** Gets the @c capabilities of an engine object, whose C engine keeps them @p offset bytes in. */
+extern PyObject *sz_py_engine_capabilities(PyObject *engine, void *offset);
 
 /** A C function filling an allocator for the vendor of a capability mask. */
 typedef sz_status_t (*sz_py_allocator_init_t)(sz_allocator_t *, sz_capability_t);
@@ -742,7 +747,7 @@ extern PyObject *sz_py_workspace_from_record(sz_workspace_t const *record);
 typedef struct {
     Py_buffer view;
     void *data, *allocated;
-    sz_size_t bytes, allocated_bytes;
+    sz_size_t bytes;
     sz_allocator_t allocator;
     sz_bool_t given;
 } sz_py_workspace_t;

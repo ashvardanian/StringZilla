@@ -74,7 +74,7 @@ int main(int argc, char **argv) {
             bench_utf8_traverse(env);
             bench_utf8_scan(env);
             bench_utf8_segment(env);
-            bench_utf8_norm(env);
+            bench_utf8_normalize(env);
             bench_utf8_uncased(env);
         }
         bench_cross_serial(env);

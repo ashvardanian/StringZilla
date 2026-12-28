@@ -91,8 +91,6 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_engine_init_rocm_(sz_ngrams_engine_t *e
                                                            sz_size_t window_widths_count, void const *kernel,
                                                            sz_capability_t capability, sz_allocator_t *allocator,
                                                            sz_stream_t stream) {
-    if (!sz_device_multiprocessors_rocm_()) return sz_missing_gpu_k;
-
     sz_allocator_t host;
     sz_status_t status = sz_allocator_init_heap(&host);
     if (status != sz_success_k) return status;
@@ -147,7 +145,7 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_engine_init_rocm_(sz_ngrams_engine_t *e
                                                                  geometry->candidates_per_block, hit_words));
 
     engine->capability = capability;
-    status = sz_engine_mirror_rocm_(engine->memory, engine->memory_bytes, &engine->memory_device, stream);
+    status = sz_engine_mirror_rocm_(&engine->tables, stream);
     if (status != sz_success_k) sz_ngrams_engine_close_(engine, stream);
     return status;
 }
@@ -207,7 +205,7 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_overlaps_rocm_(sz_ngrams_engine_t const
                                sz_size_saturating_mul(candidates->count - 1, candidate_stride_entries)),
         engine->widths_count);
     if (shares_entries > STRINGZILLA_SIZE_MAX / sizeof(sz_f32_t)) return sz_unexpected_dimensions_k;
-    if (!sz_memory_accessible_rocm_(engine->memory_device, engine->memory_bytes)) return sz_device_memory_mismatch_k;
+    if (!sz_memory_accessible_rocm_(engine->tables.device, engine->tables.bytes)) return sz_device_memory_mismatch_k;
     if (!sz_memory_accessible_rocm_(shares, shares_entries * sizeof(sz_f32_t))) return sz_device_memory_mismatch_k;
     if (!sz_strings_accessible_rocm_(candidates)) return sz_device_memory_mismatch_k;
 
@@ -222,11 +220,7 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_overlaps_rocm_(sz_ngrams_engine_t const
     // The engine travels by value with its host-only members cleared: an allocator's function
     // pointers would ride into constant memory on every launch, and no kernel can call them.
     sz_ngrams_engine_t launched_engine = sz_ngrams_engine_on_device_(engine);
-    launched_engine.allocator.allocate = STRINGZILLA_NULL;
-    launched_engine.allocator.reallocate = STRINGZILLA_NULL;
-    launched_engine.allocator.free = STRINGZILLA_NULL;
-    launched_engine.allocator.handle = STRINGZILLA_NULL;
-    launched_engine.memory = STRINGZILLA_NULL, launched_engine.memory_bytes = 0;
+    memset(&launched_engine.tables, 0, sizeof(launched_engine.tables));
 
     sz_strings_view_t launched_candidates = *candidates;
     dim3 grid, block;
@@ -280,7 +274,7 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_sketches_rocm_(sz_ngrams_engine_t const
     if (!texts->count) return sz_success_k;
     if (texts->count > 1 && sketches_stride > (STRINGZILLA_SIZE_MAX - slots) / (texts->count - 1))
         return sz_unexpected_dimensions_k;
-    if (!sz_memory_accessible_rocm_(engine->memory_device, engine->memory_bytes)) return sz_device_memory_mismatch_k;
+    if (!sz_memory_accessible_rocm_(engine->tables.device, engine->tables.bytes)) return sz_device_memory_mismatch_k;
     if (!sz_memory_accessible_rocm_(sketches, (texts->count - 1) * sketches_stride + slots))
         return sz_device_memory_mismatch_k;
     if (!sz_strings_accessible_rocm_(texts)) return sz_device_memory_mismatch_k;
@@ -329,7 +323,7 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_workspace_scoped_rocm_(sz_ngrams_engine
     int caller = 0;
     sz_status_t status = sz_device_enter_rocm_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_memory_accessible_rocm_(engine->memory_device, engine->memory_bytes) ? sz_success_k
+    status = sz_memory_accessible_rocm_(engine->tables.device, engine->tables.bytes) ? sz_success_k
                                                                                      : sz_device_memory_mismatch_k;
     sz_device_leave_rocm_(caller);
     if (status == sz_success_k) sz_workspace_fill_device_(workspace, 0, 0, 0);

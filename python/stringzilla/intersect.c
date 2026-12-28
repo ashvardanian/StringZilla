@@ -85,8 +85,8 @@ PyObject *Strings_intersect(Strings *self, PyObject *const *args, Py_ssize_t pos
     sz_strings_from_span(&self->tape, &first);
     sz_strings_from_span(&other->tape, &second);
     sz_size_t intersection_count = 0;
-    sz_status_t status = sz_intersect_best(&first, &second, NULL, seed, &intersection_count, positions,
-                                           positions + max_size, capabilities, NULL);
+    sz_status_t status = sz_intersect_best(&first, &second, seed, &intersection_count, positions, positions + max_size,
+                                           NULL, capabilities, NULL);
     if (status != sz_success_k) {
         free(positions);
         sz_py_raise_status(status, "intersect()");

@@ -289,14 +289,17 @@ void test_cross_x8664() {
                       check_utf8_linebreaks_equivalence_(generator, utf8_linebreaks_haswell);
                   });
 
-    constexpr utf8_norm_kernels_t utf8_norm_haswell {sz_utf8_norm_haswell, sz_utf8_find_denormalized_haswell};
-    run_test_case("check_utf8_norm_unit_(utf8_norm_haswell)", haswell,
-                  [&] { check_utf8_norm_unit_(utf8_norm_haswell); });
-    run_test_case("check_utf8_norm_equivalence_(utf8_norm_haswell)", haswell, [&](split_mix_generator_t &generator) {
-        check_utf8_norm_equivalence_(generator, utf8_norm_haswell);
-    });
-    run_test_case("check_utf8_norm_safety_(utf8_norm_haswell)", haswell,
-                  [&](split_mix_generator_t &generator) { check_utf8_norm_safety_(generator, utf8_norm_haswell); });
+    constexpr utf8_normalize_kernels_t utf8_normalize_haswell {sz_utf8_normalize_haswell,
+                                                               sz_utf8_find_denormalized_haswell};
+    run_test_case("check_utf8_normalize_unit_(utf8_normalize_haswell)", haswell,
+                  [&] { check_utf8_normalize_unit_(utf8_normalize_haswell); });
+    run_test_case("check_utf8_normalize_equivalence_(utf8_normalize_haswell)", haswell,
+                  [&](split_mix_generator_t &generator) {
+                      check_utf8_normalize_equivalence_(generator, utf8_normalize_haswell);
+                  });
+    run_test_case(
+        "check_utf8_normalize_safety_(utf8_normalize_haswell)", haswell,
+        [&](split_mix_generator_t &generator) { check_utf8_normalize_safety_(generator, utf8_normalize_haswell); });
 
     constexpr utf8_uncased_kernels_t utf8_uncased_haswell {sz_utf8_uncased_fold_haswell, sz_utf8_uncased_search_haswell,
                                                            sz_utf8_uncased_order_haswell, sz_utf8_find_cased_haswell};
@@ -382,14 +385,17 @@ void test_cross_x8664() {
                   [&](split_mix_generator_t &generator) { check_ngrams_jaccard_(generator, ngrams_skylake); });
     run_test_case("check_ngrams_safety_(ngrams_skylake)", skylake, [&] { check_ngrams_safety_(ngrams_skylake); });
 
-    constexpr utf8_norm_kernels_t utf8_norm_skylake {sz_utf8_norm_skylake, sz_utf8_find_denormalized_skylake};
-    run_test_case("check_utf8_norm_unit_(utf8_norm_skylake)", skylake,
-                  [&] { check_utf8_norm_unit_(utf8_norm_skylake); });
-    run_test_case("check_utf8_norm_equivalence_(utf8_norm_skylake)", skylake, [&](split_mix_generator_t &generator) {
-        check_utf8_norm_equivalence_(generator, utf8_norm_skylake);
-    });
-    run_test_case("check_utf8_norm_safety_(utf8_norm_skylake)", skylake,
-                  [&](split_mix_generator_t &generator) { check_utf8_norm_safety_(generator, utf8_norm_skylake); });
+    constexpr utf8_normalize_kernels_t utf8_normalize_skylake {sz_utf8_normalize_skylake,
+                                                               sz_utf8_find_denormalized_skylake};
+    run_test_case("check_utf8_normalize_unit_(utf8_normalize_skylake)", skylake,
+                  [&] { check_utf8_normalize_unit_(utf8_normalize_skylake); });
+    run_test_case("check_utf8_normalize_equivalence_(utf8_normalize_skylake)", skylake,
+                  [&](split_mix_generator_t &generator) {
+                      check_utf8_normalize_equivalence_(generator, utf8_normalize_skylake);
+                  });
+    run_test_case(
+        "check_utf8_normalize_safety_(utf8_normalize_skylake)", skylake,
+        [&](split_mix_generator_t &generator) { check_utf8_normalize_safety_(generator, utf8_normalize_skylake); });
 #endif // STRINGZILLA_TARGET_SKYLAKE
 
 #if STRINGZILLA_TARGET_ICELAKE
@@ -596,14 +602,17 @@ void test_cross_x8664() {
                       check_utf8_linebreaks_equivalence_(generator, utf8_linebreaks_icelake);
                   });
 
-    constexpr utf8_norm_kernels_t utf8_norm_icelake {sz_utf8_norm_icelake, sz_utf8_find_denormalized_icelake};
-    run_test_case("check_utf8_norm_unit_(utf8_norm_icelake)", icelake,
-                  [&] { check_utf8_norm_unit_(utf8_norm_icelake); });
-    run_test_case("check_utf8_norm_equivalence_(utf8_norm_icelake)", icelake, [&](split_mix_generator_t &generator) {
-        check_utf8_norm_equivalence_(generator, utf8_norm_icelake);
-    });
-    run_test_case("check_utf8_norm_safety_(utf8_norm_icelake)", icelake,
-                  [&](split_mix_generator_t &generator) { check_utf8_norm_safety_(generator, utf8_norm_icelake); });
+    constexpr utf8_normalize_kernels_t utf8_normalize_icelake {sz_utf8_normalize_icelake,
+                                                               sz_utf8_find_denormalized_icelake};
+    run_test_case("check_utf8_normalize_unit_(utf8_normalize_icelake)", icelake,
+                  [&] { check_utf8_normalize_unit_(utf8_normalize_icelake); });
+    run_test_case("check_utf8_normalize_equivalence_(utf8_normalize_icelake)", icelake,
+                  [&](split_mix_generator_t &generator) {
+                      check_utf8_normalize_equivalence_(generator, utf8_normalize_icelake);
+                  });
+    run_test_case(
+        "check_utf8_normalize_safety_(utf8_normalize_icelake)", icelake,
+        [&](split_mix_generator_t &generator) { check_utf8_normalize_safety_(generator, utf8_normalize_icelake); });
 
     constexpr utf8_uncased_kernels_t utf8_uncased_icelake {sz_utf8_uncased_fold_icelake, sz_utf8_uncased_search_icelake,
                                                            sz_utf8_uncased_order_icelake, sz_utf8_find_cased_icelake};

@@ -21,7 +21,7 @@ void bench_cross_riscv64([[maybe_unused]] environment_t &env) {
         bench_utf8_whitespaces_kernels<sz_utf8_whitespaces_rvv>(env, "rvv");
         bench_utf8_delimiters_kernels<sz_utf8_delimiters_rvv>(env, "rvv");
         bench_utf8_wordbreaks_kernels<sz_utf8_wordbreaks_rvv>(env, "rvv");
-        bench_utf8_norm_kernels<sz_utf8_norm_rvv>(env, "rvv");
+        bench_utf8_normalize_kernels<sz_utf8_normalize_rvv>(env, "rvv");
         bench_utf8_find_denormalized_kernels<sz_utf8_find_denormalized_rvv>(env, "rvv");
         bench_utf8_uncased_fold_kernels<sz_utf8_uncased_fold_rvv>(env, "rvv");
         bench_utf8_uncased_search_kernels<sz_utf8_uncased_search_rvv>(env, "rvv");

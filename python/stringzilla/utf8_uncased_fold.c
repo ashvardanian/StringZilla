@@ -20,7 +20,7 @@ char const doc_utf8_uncased_fold[] =                                            
     "        memoryview of `sz.copy`.\n"                                                               //
     "    out (buffer, optional): Writable bytes, 3 times as long as `text`, from `sz.copy` on a\n"     //
     "        GPU; the call writes into it and returns the written length.\n"                           //
-    "    stream (Stream | int, optional): A stream of that vendor, naming the device, or None.\n"      //
+    "    stream (Stream, optional): A stream of that vendor, naming the device, or None.\n"            //
     "\n"                                                                                               //
     "Returns:\n"                                                                                       //
     "    bytes | int: The case-folded UTF-8 string, or its length when written into `out`.\n"          //
@@ -73,6 +73,11 @@ PyObject *String_like_utf8_uncased_fold(PyObject *self, PyObject *const *args, P
     sz_capability_t capabilities;
     sz_stream_t stream;
     if (sz_py_export_engine_placement(capabilities_object, stream_object, &capabilities, &stream) != 0) return NULL;
+    if (out_object == Py_None) out_object = NULL;
+    if (!out_object && capabilities >= sz_cap_cuda_k) {
+        PyErr_SetString(PyExc_ValueError, "utf8_uncased_fold() on a GPU needs out=, a buffer its device reaches");
+        return NULL;
+    }
 
     sz_string_view_t str;
     if (!sz_py_export_string_like(str_obj, &str.start, &str.length)) {

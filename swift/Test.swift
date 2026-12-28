@@ -83,8 +83,8 @@ func search(_ search: Search) throws {
     }
 #endif
 
-@Test func utf8UncasedFoldedBytes() {
-    #expect("Straße".utf8UncasedFoldedBytes() == Array("strasse".utf8))
+@Test func utf8UncasedFoldedBytes() throws {
+    #expect(try "Straße".utf8UncasedFoldedBytes() == Array("strasse".utf8))
 }
 
 @Test func utf8UncasedFind() throws {
@@ -95,14 +95,14 @@ func search(_ search: Search) throws {
     let first = try #require(haystack.utf8UncasedFind(substring: needle))
     #expect(haystack[first] == "ein Maß von etwa 20 µK")
     let rest = String(haystack[first.upperBound...])
-    let second = try #require(Utf8UncasedNeedle(needle).findFirst(in: rest))
+    let second = try #require(try UTF8UncasedNeedle(needle).findFirst(in: rest))
     #expect(rest[second] == "ein Maß von etwa 20 μK")
 }
 
-@Test func utf8UncasedFindEmptyNeedle() {
+@Test func utf8UncasedFindEmptyNeedle() throws {
     let empty = "aé".startIndex ..< "aé".startIndex
     #expect("aé".utf8UncasedFind(substring: "") == empty)
-    #expect(Utf8UncasedNeedle("").findFirst(in: "aé") == empty)
+    #expect(try UTF8UncasedNeedle("").findFirst(in: "aé") == empty)
 }
 
 @Test func hash() {
@@ -118,7 +118,7 @@ func search(_ search: Search) throws {
 
 /// Hashes `chunks` in order with one streaming hasher.
 func streamed(_ chunks: String..., seed: UInt64 = 0) -> UInt64 {
-    let hasher = StringZillaHasher(seed: seed)
+    let hasher = Hasher(seed: seed)
     for chunk in chunks { hasher.update(chunk) }
     return hasher.finalize()
 }
@@ -129,11 +129,11 @@ func streamed(_ chunks: String..., seed: UInt64 = 0) -> UInt64 {
     #expect(streamed("Hello, world!") == streamed("Hello", ", world!"))
     #expect(streamed("", "test", "") == streamed("test"))
     #expect(streamed("test", seed: 0) != streamed("test", seed: 123))
-    #expect(StringZillaHasher().update("Hello").update(", ").update("world!").finalize() == streamed("Hello, world!"))
+    #expect(Hasher().update("Hello").update(", ").update("world!").finalize() == streamed("Hello, world!"))
 }
 
 @Test func streamingHashReset() {
-    let hasher = StringZillaHasher(seed: 42)
+    let hasher = Hasher(seed: 42)
     hasher.update("first")
     let seeded = hasher.finalize()
     hasher.reset(seed: 42)
@@ -152,13 +152,13 @@ let sha256Vectors = [
 
 @Test(arguments: sha256Vectors)
 func sha256(_ message: String, _ hex: String) {
-    let hasher = StringZillaSha256().update(message)
+    let hasher = SHA256().update(message)
     #expect(hasher.hexdigest() == hex)
     #expect(hasher.digest() == message.sha256())
 }
 
 @Test func sha256Streaming() {
-    let hasher = StringZillaSha256().update("Hello, ").update("world!")
+    let hasher = SHA256().update("Hello, ").update("world!")
     #expect(hasher.digest() == "Hello, world!".sha256())
     hasher.reset()
     hasher.update("test")
@@ -248,9 +248,9 @@ let normalizations: [(String, StringZillaNormalizationForm, String)] = [
 ]
 
 @Test(arguments: normalizations)
-func normalize(_ text: String, _ form: StringZillaNormalizationForm, _ normalized: String) {
+func normalize(_ text: String, _ form: StringZillaNormalizationForm, _ normalized: String) throws {
     // Bytes, since `String` equality already treats canonical equivalents as equal.
-    #expect(text.utf8Normalized(form) == Array(normalized.utf8))
+    #expect(try text.utf8Normalized(form) == Array(normalized.utf8))
 }
 
 /// Text, form, and whether the text is already in that form.
@@ -266,7 +266,7 @@ let normalizationChecks: [(String, StringZillaNormalizationForm, Bool)] = [
 
 @Test(arguments: normalizationChecks)
 func detectNormalization(_ text: String, _ form: StringZillaNormalizationForm, _ isNormalized: Bool) {
-    #expect(text.isUtf8Normalized(form) == isNormalized)
+    #expect(text.isUTF8Normalized(form) == isNormalized)
     #expect((text.utf8NormalizationViolation(form) == nil) == isNormalized)
 }
 

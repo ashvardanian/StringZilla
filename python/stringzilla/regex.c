@@ -17,28 +17,6 @@ typedef struct {
 
 #pragma region Construction
 
-/** Reads whether both sides are folded before they meet, or compared byte for byte. */
-static int parse_case_sensitivity_(PyObject *sensitivity_obj, sz_case_sensitivity_t *result) {
-    if (!sensitivity_obj || sensitivity_obj == Py_None) {
-        *result = sz_cased_k;
-        return 0;
-    }
-    if (!PyUnicode_Check(sensitivity_obj)) {
-        PyErr_SetString(PyExc_TypeError, "case_sensitivity must be a string");
-        return -1;
-    }
-    if (PyUnicode_CompareWithASCIIString(sensitivity_obj, "cased") == 0) {
-        *result = sz_cased_k;
-        return 0;
-    }
-    if (PyUnicode_CompareWithASCIIString(sensitivity_obj, "uncased") == 0) {
-        *result = sz_uncased_k;
-        return 0;
-    }
-    PyErr_SetString(PyExc_ValueError, "Unknown case sensitivity, expected 'cased' or 'uncased'");
-    return -1;
-}
-
 static void RegexEngine_dealloc(RegexEngine *self) {
     Py_BEGIN_ALLOW_THREADS;
     sz_regex_engine_free(&self->engine, STRINGZILLA_NULL);
@@ -48,7 +26,7 @@ static void RegexEngine_dealloc(RegexEngine *self) {
 
 static int RegexEngine_init(RegexEngine *self, PyObject *args, PyObject *kwargs) {
     // Calls hold the engine without a lock, so rebuilding it under them is refused.
-    if (self->engine.memory) {
+    if (self->engine.tables.host) {
         PyErr_SetString(PyExc_RuntimeError, "RegexEngine() is already initialized");
         return -1;
     }
@@ -89,14 +67,14 @@ static int RegexEngine_init(RegexEngine *self, PyObject *args, PyObject *kwargs)
     sz_size_t matches_budget = 0;
     if (!sz_py_export_optional_size(budget_object, "matches_budget", 0, &matches_budget)) return -1;
     if (sz_py_export_strings(patterns_object, "patterns", &patterns) != 0) return -1;
-    if (parse_case_sensitivity_(case_sensitivity_obj, &case_sensitivity) != 0) return -1;
+    if (sz_py_export_case_sensitivity(case_sensitivity_obj, &case_sensitivity) != 0) return -1;
     if (sz_py_export_engine_placement(capabilities_object, stream_object, &capabilities, &stream) != 0) return -1;
 
     sz_size_t malformed_index = 0;
     sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
-    status = sz_regex_engine_init(&self->engine, &patterns, case_sensitivity, &malformed_index, matches_budget,
-                                  capabilities, STRINGZILLA_NULL, stream);
+    status = sz_regex_engine_init(&self->engine, &patterns, case_sensitivity, matches_budget, &malformed_index,
+                                  STRINGZILLA_NULL, capabilities, stream);
     Py_END_ALLOW_THREADS;
     if (status == sz_invalid_syntax_k) {
         PyErr_Format(PyExc_ValueError, "RegexEngine() refused pattern %zu, which breaks the supported syntax",
@@ -116,26 +94,9 @@ static int RegexEngine_init(RegexEngine *self, PyObject *args, PyObject *kwargs)
 
 /** Refuses a verb called on an object whose vocabulary was never compiled. */
 static int RegexEngine_ready_(RegexEngine *self) {
-    if (self->engine.memory) return 0;
+    if (self->engine.tables.host) return 0;
     PyErr_SetString(PyExc_ValueError, "RegexEngine holds no compiled vocabulary");
     return -1;
-}
-
-/** Bytes the haystacks span together, which sizes a workspace the caller did not pass: a tape's
- *  last offset past its first, else the lengths summed. */
-static sz_size_t RegexEngine_haystacks_bytes_(sz_strings_view_t const *haystacks) {
-    sz_string_view_t views[sz_strings_block_views_k];
-    sz_size_t bytes = 0, index;
-    if (!haystacks->count) return 0;
-    if (haystacks->layout == sz_strings_u64_tape_k)
-        return (sz_size_t)(haystacks->data.u64_tape.offsets[haystacks->count] - haystacks->data.u64_tape.offsets[0]);
-    if (haystacks->layout == sz_strings_u32_tape_k)
-        return (sz_size_t)(haystacks->data.u32_tape.offsets[haystacks->count] - haystacks->data.u32_tape.offsets[0]);
-    for (index = 0; index != haystacks->count; ++index) {
-        if (index % sz_strings_block_views_k == 0) sz_strings_get_block_(haystacks, index, views);
-        bytes += views[index % sz_strings_block_views_k].length;
-    }
-    return bytes;
 }
 
 /** One call's workspace and overflow word: the caller's, or, on a CPU, ones the binding takes. */
@@ -152,7 +113,6 @@ typedef struct {
 
     /** The overflow a CPU call writes when the caller passed no word. */
     sz_size_t read;
-    sz_bool_t caller_overflow;
 } RegexRound;
 
 /** Binds a verb's optional @p workspace_object and @p overflow_object for @p haystacks, refusing a
@@ -174,8 +134,8 @@ static int RegexRound_open_(RegexRound *round, RegexEngine *self, PyObject *work
         PyErr_SetString(PyExc_TypeError, "a device call given a `workspace` needs an `overflow` word as well");
         return -1;
     }
-    status = sz_regex_workspace(&self->engine, haystacks->count,
-                                has_workspace ? 0 : RegexEngine_haystacks_bytes_(haystacks), &round->needed, stream);
+    status = sz_regex_workspace(&self->engine, haystacks->count, has_workspace ? 0 : sz_py_strings_bytes(haystacks),
+                                &round->needed, stream);
     if (status != sz_success_k) {
         sz_py_raise_status(status, "workspace");
         return -1;
@@ -183,11 +143,10 @@ static int RegexRound_open_(RegexRound *round, RegexEngine *self, PyObject *work
     if (!sz_py_workspace_open(&round->scratch, workspace_object,
                               sz_py_workspace_span(round->needed.device.smallest_bytes), capability))
         return -1;
-    if (has_overflow && sz_py_export_contiguous_buffer(overflow_object, "overflow", PyBUF_CONTIG,
-                                                       (Py_ssize_t)sizeof(sz_size_t), 1, &round->overflow_view) != 0)
-        round->overflow_view.obj = NULL;
-    else {
-        if (has_overflow) round->overflow = (sz_size_t *)round->overflow_view.buf, round->caller_overflow = sz_true_k;
+    if (!has_overflow) return 0;
+    if (sz_py_export_contiguous_buffer(overflow_object, "overflow", PyBUF_CONTIG, (Py_ssize_t)sizeof(sz_size_t), 1,
+                                       &round->overflow_view) == 0) {
+        round->overflow = (sz_size_t *)round->overflow_view.buf;
         return 0;
     }
     sz_py_workspace_close(&round->scratch);
@@ -214,7 +173,7 @@ static int RegexRound_close_(RegexRound *round, sz_status_t status, char const *
         sz_py_raise_status(status, context);
         return -1;
     }
-    if (round->caller_overflow || !round->read) return 0;
+    if (!round->read) return 0;
     PyErr_Format(PyExc_RuntimeError,
                  "%s left %zu slots or candidate starts past its workspace or the engine's matches_budget, so " //
                  "its outputs are undefined; pass a larger workspace or rebuild the engine with a larger "      //
@@ -278,7 +237,7 @@ static char const doc_RegexEngine_contains[] =                                  
     "Args:\n"                                                                                             //
     "  haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.\n"                             //
     "  out (buffer): Writable 1-D buffer of (len(haystacks) + 7) // 8 bytes.\n"                           //
-    "  stream (Stream | int, optional): A stream of the engine's device, or None.\n"                      //
+    "  stream (Stream, optional): A stream of the engine's device, or None.\n"                            //
     "  workspace (buffer, optional): At least `workspace().device.smallest_bytes` for these haystacks,\n" //
     "    which the engine's device reaches; required on a GPU, allocated per call on a CPU.\n"            //
     "  overflow (buffer, optional): One pointer-width word the call writes in stream order,\n"            //
@@ -363,7 +322,7 @@ static char const doc_RegexEngine_counts[] =                                    
     "Args:\n"                                                                                             //
     "  haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.\n"                             //
     "  out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per haystack.\n"         //
-    "  stream (Stream | int, optional): A stream of the engine's device, or None.\n"                      //
+    "  stream (Stream, optional): A stream of the engine's device, or None.\n"                            //
     "  workspace (buffer, optional): At least `workspace().device.smallest_bytes` for these haystacks,\n" //
     "    which the engine's device reaches; required on a GPU, allocated per call on a CPU.\n"            //
     "  overflow (buffer, optional): One pointer-width word the call writes in stream order,\n"            //
@@ -456,7 +415,7 @@ static char const doc_RegexEngine_find[] =                                      
     "    None makes the call a pure size query.\n"                                                        //
     "  offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding\n"    //
     "    len(haystacks) + 1 boundaries into `matches`, the last being the total.\n"                       //
-    "  stream (Stream | int, optional): A stream of the engine's device, or None.\n"                      //
+    "  stream (Stream, optional): A stream of the engine's device, or None.\n"                            //
     "  workspace (buffer, optional): At least `workspace().device.smallest_bytes` for these haystacks,\n" //
     "    which the engine's device reaches; required on a GPU, allocated per call on a CPU.\n"            //
     "  overflow (buffer, optional): One pointer-width word the call writes in stream order,\n"            //
@@ -521,8 +480,8 @@ static PyObject *RegexEngine_find(RegexEngine *self, PyObject *const *args, Py_s
     // One match is four adjacent pointer-width fields, so rows must be packed as well as columns.
     sz_match_t *matches = STRINGZILLA_NULL;
     sz_size_t matches_capacity = 0;
-    Py_buffer matches_view;
-    sz_bool_t have_matches = sz_false_k;
+    PyObject *result = NULL;
+    Py_buffer matches_view = {0}, offsets_view = {0};
     if (matches_obj && matches_obj != Py_None) {
         sz_size_t const matches_extents[2] = {0, 4};
         sz_size_t matches_strides[2];
@@ -531,37 +490,27 @@ static PyObject *RegexEngine_find(RegexEngine *self, PyObject *const *args, Py_s
             return NULL;
         if (matches_strides[0] != 4 * sizeof(sz_size_t) || matches_strides[1] != sizeof(sz_size_t)) {
             PyErr_SetString(PyExc_ValueError, "matches rows must be contiguous, four fields wide");
-            PyBuffer_Release(&matches_view);
-            return NULL;
+            goto cleanup;
         }
         matches = (sz_match_t *)matches_view.buf;
         matches_capacity = (sz_size_t)matches_view.shape[0];
-        have_matches = sz_true_k;
     }
 
     sz_size_t const offsets_extents[1] = {haystacks.count + 1};
     sz_size_t offsets_strides[1];
-    Py_buffer offsets_view;
     if (sz_py_export_output_buffer(offsets_obj, "offsets", (Py_ssize_t)sizeof(sz_size_t), 1, offsets_extents,
-                                   &offsets_view, offsets_strides) != 0) {
-        if (have_matches) PyBuffer_Release(&matches_view);
-        return NULL;
-    }
+                                   &offsets_view, offsets_strides) != 0)
+        goto cleanup;
     if (offsets_strides[0] != sizeof(sz_size_t)) {
         PyErr_SetString(PyExc_ValueError, "offsets must be contiguous");
-        PyBuffer_Release(&offsets_view);
-        if (have_matches) PyBuffer_Release(&matches_view);
-        return NULL;
+        goto cleanup;
     }
 
     sz_size_t *const offsets = (sz_size_t *)offsets_view.buf;
     sz_status_t status;
     RegexRound round;
-    if (RegexRound_open_(&round, self, workspace_object, overflow_object, capability, &haystacks, stream) != 0) {
-        PyBuffer_Release(&offsets_view);
-        if (have_matches) PyBuffer_Release(&matches_view);
-        return NULL;
-    }
+    if (RegexRound_open_(&round, self, workspace_object, overflow_object, capability, &haystacks, stream) != 0)
+        goto cleanup;
     Py_BEGIN_ALLOW_THREADS;
     status = RegexRound_begin_(&round, capability, stream);
     if (status == sz_success_k)
@@ -569,10 +518,12 @@ static PyObject *RegexEngine_find(RegexEngine *self, PyObject *const *args, Py_s
                                round.scratch.data, round.scratch.bytes, stream);
     status = RegexRound_end_(&round, stream, status);
     Py_END_ALLOW_THREADS;
+    if (RegexRound_close_(&round, status, "find()") == 0) result = Py_NewRef(Py_None);
+
+cleanup:
     PyBuffer_Release(&offsets_view);
-    if (have_matches) PyBuffer_Release(&matches_view);
-    if (RegexRound_close_(&round, status, "find()") != 0) return NULL;
-    Py_RETURN_NONE;
+    PyBuffer_Release(&matches_view);
+    return result;
 }
 
 static char const doc_RegexEngine_replace[] =                                                             //
@@ -590,7 +541,7 @@ static char const doc_RegexEngine_replace[] =                                   
     "  target (buffer or None): Writable, contiguous byte buffer; None makes the call a size query.\n"    //
     "  offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding\n"    //
     "    len(haystacks) + 1 rewritten boundaries, the last being the total.\n"                            //
-    "  stream (Stream | int, optional): A stream of the engine's device, or None.\n"                      //
+    "  stream (Stream, optional): A stream of the engine's device, or None.\n"                            //
     "  workspace (buffer, optional): At least `workspace().device.smallest_bytes` for these haystacks,\n" //
     "    which the engine's device reaches; required on a GPU, allocated per call on a CPU.\n"            //
     "  overflow (buffer, optional): One pointer-width word the call writes in stream order,\n"            //
@@ -656,8 +607,8 @@ static PyObject *RegexEngine_replace(RegexEngine *self, PyObject *const *args, P
 
     sz_ptr_t target = STRINGZILLA_NULL;
     sz_size_t target_capacity = 0;
-    Py_buffer target_view;
-    sz_bool_t have_target = sz_false_k;
+    PyObject *result = NULL;
+    Py_buffer target_view = {0}, offsets_view = {0};
     if (target_object && target_object != Py_None) {
         sz_size_t const target_extents[1] = {0};
         sz_size_t target_strides[1];
@@ -666,37 +617,27 @@ static PyObject *RegexEngine_replace(RegexEngine *self, PyObject *const *args, P
         if (export_status != 0) return NULL;
         if (target_strides[0] != 1) {
             PyErr_SetString(PyExc_ValueError, "target must be contiguous");
-            PyBuffer_Release(&target_view);
-            return NULL;
+            goto cleanup;
         }
         target = (sz_ptr_t)target_view.buf;
         target_capacity = (sz_size_t)target_view.len;
-        have_target = sz_true_k;
     }
 
     sz_size_t const offsets_extents[1] = {haystacks.count + 1};
     sz_size_t offsets_strides[1];
-    Py_buffer offsets_view;
     if (sz_py_export_output_buffer(offsets_obj, "offsets", (Py_ssize_t)sizeof(sz_size_t), 1, offsets_extents,
-                                   &offsets_view, offsets_strides) != 0) {
-        if (have_target) PyBuffer_Release(&target_view);
-        return NULL;
-    }
+                                   &offsets_view, offsets_strides) != 0)
+        goto cleanup;
     if (offsets_strides[0] != sizeof(sz_size_t)) {
         PyErr_SetString(PyExc_ValueError, "offsets must be contiguous");
-        PyBuffer_Release(&offsets_view);
-        if (have_target) PyBuffer_Release(&target_view);
-        return NULL;
+        goto cleanup;
     }
 
     sz_size_t *const offsets = (sz_size_t *)offsets_view.buf;
     sz_status_t status;
     RegexRound round;
-    if (RegexRound_open_(&round, self, workspace_object, overflow_object, capability, &haystacks, stream) != 0) {
-        PyBuffer_Release(&offsets_view);
-        if (have_target) PyBuffer_Release(&target_view);
-        return NULL;
-    }
+    if (RegexRound_open_(&round, self, workspace_object, overflow_object, capability, &haystacks, stream) != 0)
+        goto cleanup;
     Py_BEGIN_ALLOW_THREADS;
     status = RegexRound_begin_(&round, capability, stream);
     if (status == sz_success_k)
@@ -704,10 +645,12 @@ static PyObject *RegexEngine_replace(RegexEngine *self, PyObject *const *args, P
                                   round.overflow, round.scratch.data, round.scratch.bytes, stream);
     status = RegexRound_end_(&round, stream, status);
     Py_END_ALLOW_THREADS;
+    if (RegexRound_close_(&round, status, "replace()") == 0) result = Py_NewRef(Py_None);
+
+cleanup:
     PyBuffer_Release(&offsets_view);
-    if (have_target) PyBuffer_Release(&target_view);
-    if (RegexRound_close_(&round, status, "replace()") != 0) return NULL;
-    Py_RETURN_NONE;
+    PyBuffer_Release(&target_view);
+    return result;
 }
 
 static char const doc_RegexEngine_extract[] =                                                              //
@@ -729,7 +672,7 @@ static char const doc_RegexEngine_extract[] =                                   
     "    None makes the call a pure size query.\n"                                                         //
     "  offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding\n"     //
     "    len(haystacks) + 1 boundaries into `groups`, the last being the total.\n"                         //
-    "  stream (Stream | int, optional): A stream of the engine's device, or None.\n"                       //
+    "  stream (Stream, optional): A stream of the engine's device, or None.\n"                             //
     "  workspace (buffer, optional): At least `workspace().device.smallest_bytes` for these haystacks,\n"  //
     "    which the engine's device reaches; required on a GPU, allocated per call on a CPU.\n"             //
     "  overflow (buffer, optional): One pointer-width word the call writes in stream order,\n"             //
@@ -801,8 +744,8 @@ static PyObject *RegexEngine_extract(RegexEngine *self, PyObject *const *args, P
     // One row is four adjacent pointer-width fields, so rows must be packed as well as columns.
     sz_match_t *groups = STRINGZILLA_NULL;
     sz_size_t groups_capacity = 0;
-    Py_buffer groups_view;
-    sz_bool_t have_groups = sz_false_k;
+    PyObject *result = NULL;
+    Py_buffer groups_view = {0}, offsets_view = {0};
     if (groups_object && groups_object != Py_None) {
         sz_size_t const groups_extents[2] = {0, 4};
         sz_size_t groups_strides[2];
@@ -811,37 +754,27 @@ static PyObject *RegexEngine_extract(RegexEngine *self, PyObject *const *args, P
             return NULL;
         if (groups_strides[0] != 4 * sizeof(sz_size_t) || groups_strides[1] != sizeof(sz_size_t)) {
             PyErr_SetString(PyExc_ValueError, "groups rows must be contiguous, four fields wide");
-            PyBuffer_Release(&groups_view);
-            return NULL;
+            goto cleanup;
         }
         groups = (sz_match_t *)groups_view.buf;
         groups_capacity = (sz_size_t)groups_view.shape[0];
-        have_groups = sz_true_k;
     }
 
     sz_size_t const offsets_extents[1] = {haystacks.count + 1};
     sz_size_t offsets_strides[1];
-    Py_buffer offsets_view;
     if (sz_py_export_output_buffer(offsets_obj, "offsets", (Py_ssize_t)sizeof(sz_size_t), 1, offsets_extents,
-                                   &offsets_view, offsets_strides) != 0) {
-        if (have_groups) PyBuffer_Release(&groups_view);
-        return NULL;
-    }
+                                   &offsets_view, offsets_strides) != 0)
+        goto cleanup;
     if (offsets_strides[0] != sizeof(sz_size_t)) {
         PyErr_SetString(PyExc_ValueError, "offsets must be contiguous");
-        PyBuffer_Release(&offsets_view);
-        if (have_groups) PyBuffer_Release(&groups_view);
-        return NULL;
+        goto cleanup;
     }
 
     sz_size_t *const offsets = (sz_size_t *)offsets_view.buf;
     sz_status_t status;
     RegexRound round;
-    if (RegexRound_open_(&round, self, workspace_object, overflow_object, capability, &haystacks, stream) != 0) {
-        PyBuffer_Release(&offsets_view);
-        if (have_groups) PyBuffer_Release(&groups_view);
-        return NULL;
-    }
+    if (RegexRound_open_(&round, self, workspace_object, overflow_object, capability, &haystacks, stream) != 0)
+        goto cleanup;
     Py_BEGIN_ALLOW_THREADS;
     status = RegexRound_begin_(&round, capability, stream);
     if (status == sz_success_k)
@@ -849,10 +782,12 @@ static PyObject *RegexEngine_extract(RegexEngine *self, PyObject *const *args, P
                                   round.overflow, round.scratch.data, round.scratch.bytes, stream);
     status = RegexRound_end_(&round, stream, status);
     Py_END_ALLOW_THREADS;
+    if (RegexRound_close_(&round, status, "extract()") == 0) result = Py_NewRef(Py_None);
+
+cleanup:
     PyBuffer_Release(&offsets_view);
-    if (have_groups) PyBuffer_Release(&groups_view);
-    if (RegexRound_close_(&round, status, "extract()") != 0) return NULL;
-    Py_RETURN_NONE;
+    PyBuffer_Release(&groups_view);
+    return result;
 }
 
 #pragma endregion Operations
@@ -871,7 +806,7 @@ static char const doc_RegexEngine[] =                                           
     "  case_sensitivity (str, optional): 'cased' matches bytes, 'uncased' folds both sides.\n"         //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n"   //
     "    defaulting to capabilities_enabled_cpu.\n"                                                    //
-    "  stream (Stream | int, optional): A stream of that vendor, naming the device, or None\n"         //
+    "  stream (Stream, optional): A stream of that vendor, naming the device, or None\n"               //
     "    on the CPU.\n"                                                                                //
     "Example:\n"                                                                                       //
     "  >>> engine = sz.RegexEngine(sz.Strings(['[0-9]+', '[a-z]+']))\n"                                //
@@ -890,12 +825,25 @@ static PyMethodDef RegexEngine_methods[] = {
     {NULL, NULL, 0, NULL},
 };
 
+static PyMemberDef RegexEngine_members[] = {
+    {"count", Py_T_UINT, offsetof(RegexEngine, engine.patterns_count), Py_READONLY, "Patterns the vocabulary holds."},
+    {"nbytes", Py_T_PYSSIZET, offsetof(RegexEngine, engine.tables.bytes), Py_READONLY, "Bytes of the prepared block."},
+    {NULL, 0, 0, 0, NULL},
+};
+
+static PyGetSetDef RegexEngine_getset[] = {
+    {"capabilities", sz_py_engine_capabilities, NULL, "The Capability every round runs with.",
+     (void *)offsetof(RegexEngine, engine.capability)},
+    {NULL, NULL, NULL, NULL, NULL},
+};
+
 PyTypeObject *RegexEngineType;
 
 static PyType_Slot RegexEngineType_slots[] = {
     {Py_tp_doc, (void *)doc_RegexEngine},         {Py_tp_new, (void *)PyType_GenericNew},
     {Py_tp_init, (void *)RegexEngine_init},       {Py_tp_dealloc, (void *)RegexEngine_dealloc},
-    {Py_tp_methods, (void *)RegexEngine_methods}, {0, NULL},
+    {Py_tp_methods, (void *)RegexEngine_methods}, {Py_tp_members, (void *)RegexEngine_members},
+    {Py_tp_getset, (void *)RegexEngine_getset},   {0, NULL},
 };
 
 PyType_Spec RegexEngineType_spec = {

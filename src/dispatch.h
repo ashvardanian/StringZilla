@@ -67,11 +67,11 @@ STRINGZILLA_INLINE sz_kernel_punned_t sz_kernel_pick_(sz_capability_t capabiliti
 
 /** Releases an engine's CUDA or ROCm device copy, if it has one, on the device that owns it, so a
  *  stream of another device cannot leak it. */
-STRINGZILLA_INLINE void sz_engine_release_device_(void *memory_device, sz_size_t memory_bytes,
-                                                  sz_capability_t capability, sz_stream_t stream) {
+STRINGZILLA_INLINE void sz_engine_release_device_(sz_engine_tables_t const *tables, sz_capability_t capability,
+                                                  sz_stream_t stream) {
     sz_allocator_t device;
-    if (!memory_device || sz_allocator_init_device_best(&device, capability) != sz_success_k) return;
-    device.free(memory_device, memory_bytes, device.handle, stream);
+    if (!tables->device || sz_allocator_init_device_best(&device, capability) != sz_success_k) return;
+    device.free(tables->device, tables->bytes, device.handle, stream);
 }
 
 #ifdef __cplusplus

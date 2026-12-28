@@ -22,7 +22,7 @@ The family files time the dispatch points against the standard baselines, like `
 - `utf8_traverse.cpp` — codepoint counting, Nth-codepoint seeking, and codepoint iteration.
 - `utf8_scan.cpp` — codepoint-class enumeration: newlines, whitespace, and delimiter runs.
 - `utf8_segment.cpp` — UAX-29 and UAX-14 boundary segmentation: words, graphemes, sentences, and linebreaks.
-- `utf8_norm.cpp` — Unicode normalization and quick-check scanning.
+- `utf8_normalize.cpp` — Unicode normalization and quick-check scanning.
 - `utf8_uncased.cpp` — case folding and uncased search.
 
 The kernels are timed by name, each stress-tested against the serial kernel of the same operation and logged relative to it, like `sz_find_haswell` against `sz_find_serial`.

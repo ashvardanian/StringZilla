@@ -1,4 +1,4 @@
-// UTF-8 counting, normalization and case-insensitive search over the dispatched sz_utf8 kernels.
+// UTF-8 counting, normalization and uncased search over the dispatched sz_utf8 kernels.
 //
 // File: golang/utf8.go
 // Author: Ash Vardanian
@@ -15,8 +15,6 @@ import (
 	"unsafe"
 )
 
-var ErrInvalidUTF8 = errors.New("invalid UTF-8")
-
 func isValidUTF8String(s string) bool {
 	if len(s) == 0 {
 		return true
@@ -24,9 +22,9 @@ func isValidUTF8String(s string) bool {
 	return C.sz_utf8_find_malformed((*C.char)(unsafe.Pointer(unsafe.StringData(s))), C.sz_size_t(len(s))) == nil
 }
 
-// Utf8CaseFold applies full Unicode case folding to a UTF-8 string.
+// UTF8UncasedFold applies full Unicode case folding to a UTF-8 string.
 // It can expand the output, as "ß" → "ss" does, so it allocates up to 3× the input byte size.
-func Utf8CaseFold(str string, validate bool) (string, error) {
+func UTF8UncasedFold(str string, validate bool) (string, error) {
 	if len(str) == 0 {
 		return "", nil
 	}
@@ -45,11 +43,11 @@ func Utf8CaseFold(str string, validate bool) (string, error) {
 	return string(dst[:outLen]), nil
 }
 
-// Utf8Count returns the number of Unicode codepoints in a UTF-8 string, SIMD-accelerated.
+// UTF8Count returns the number of Unicode codepoints in a UTF-8 string, SIMD-accelerated.
 // It counts non-continuation bytes, the ones not matching the 10xxxxxx pattern, which agrees with
 // utf8.RuneCount on well-formed UTF-8 but can differ on malformed input: for example, a run of
 // lone continuation bytes counts as zero here, while utf8.RuneCount counts one per byte.
-func Utf8Count(str string) int {
+func UTF8Count(str string) int {
 	if len(str) == 0 {
 		return 0
 	}
@@ -59,7 +57,7 @@ func Utf8Count(str string) int {
 	return int(count)
 }
 
-// NormalForm selects a Unicode normalization form for Utf8Normalize.
+// NormalForm selects a Unicode normalization form for UTF8Normalize.
 type NormalForm int
 
 const (
@@ -73,23 +71,25 @@ const (
 	NFKC NormalForm = C.sz_normal_form_nfkc_k
 )
 
-// Utf8Normalize returns the string normalized to the requested Unicode form.
+// UTF8Normalize returns the string normalized to the requested Unicode form.
 // Malformed bytes pass through unchanged. The destination is sized for the form's worst case.
-func Utf8Normalize(str string, form NormalForm) string {
+func UTF8Normalize(str string, form NormalForm) (string, error) {
 	if len(str) == 0 {
-		return ""
+		return "", nil
 	}
 	srcPtr := (*C.char)(unsafe.Pointer(unsafe.StringData(str)))
-	dst := make([]byte, C.sz_utf8_norm_target_capacity(C.sz_size_t(len(str)), C.sz_normal_form_t(form)))
+	dst := make([]byte, C.sz_utf8_normalize_target_capacity(C.sz_size_t(len(str)), C.sz_normal_form_t(form)))
 	var outLen C.sz_size_t
-	check(C.sz_utf8_norm_best(srcPtr, C.sz_size_t(len(str)), C.sz_normal_form_t(form),
-		(*C.char)(unsafe.Pointer(&dst[0])), &outLen, C.sz_cap_cpus_k, nil))
-	return string(dst[:outLen])
+	if err := statusError(C.sz_utf8_normalize_best(srcPtr, C.sz_size_t(len(str)), C.sz_normal_form_t(form),
+		(*C.char)(unsafe.Pointer(&dst[0])), &outLen, C.sz_cap_cpus_k, nil)); err != nil {
+		return "", err
+	}
+	return string(dst[:outLen]), nil
 }
 
-// Utf8CaseInsensitiveFind finds the first case-insensitive occurrence of `needle` in `haystack`
+// UTF8UncasedFind finds the first uncased occurrence of `needle` in `haystack`
 // using full Unicode case folding and returns byte offsets.
-func Utf8CaseInsensitiveFind(haystack, needle string, validate bool) (index int64, length int64, err error) {
+func UTF8UncasedFind(haystack, needle string, validate bool) (index int64, length int64, err error) {
 	if validate {
 		if !isValidUTF8String(haystack) || !isValidUTF8String(needle) {
 			return -1, 0, ErrInvalidUTF8
@@ -108,21 +108,21 @@ func Utf8CaseInsensitiveFind(haystack, needle string, validate bool) (index int6
 	return utf8UncasedSearch(haystack, &prepared)
 }
 
-// Utf8CaseInsensitiveNeedle is a needle prepared once for repeated case-insensitive UTF-8 searches.
+// UTF8UncasedNeedle is a needle prepared once for repeated uncased UTF-8 searches.
 // It is safe for concurrent use, as searches only read it.
-type Utf8CaseInsensitiveNeedle struct {
+type UTF8UncasedNeedle struct {
 	prepared C.sz_utf8_uncased_needle_t
 }
 
-// NewUtf8CaseInsensitiveNeedle prepares a reusable case-insensitive needle over its own copy of it.
+// NewUTF8UncasedNeedle prepares a reusable uncased needle over its own copy of it.
 // If validate is true, the needle is validated as UTF-8.
-func NewUtf8CaseInsensitiveNeedle(needle string, validate bool) (*Utf8CaseInsensitiveNeedle, error) {
+func NewUTF8UncasedNeedle(needle string, validate bool) (*UTF8UncasedNeedle, error) {
 	if validate && !isValidUTF8String(needle) {
 		return nil, ErrInvalidUTF8
 	}
 	// The prepared needle points at its bytes, so they live in C memory, which cgo never checks.
 	bytes := C.CString(needle)
-	n := &Utf8CaseInsensitiveNeedle{}
+	n := &UTF8UncasedNeedle{}
 	if err := statusError(C.sz_utf8_uncased_needle_init_best(bytes, C.sz_size_t(len(needle)), &n.prepared,
 		C.sz_cap_cpus_k, nil)); err != nil {
 		C.free(unsafe.Pointer(bytes))
@@ -133,9 +133,9 @@ func NewUtf8CaseInsensitiveNeedle(needle string, validate bool) (*Utf8CaseInsens
 }
 
 // FindIn searches for the prepared needle in haystack and returns byte offsets.
-func (n *Utf8CaseInsensitiveNeedle) FindIn(haystack string, validate bool) (index int64, length int64, err error) {
+func (n *UTF8UncasedNeedle) FindIn(haystack string, validate bool) (index int64, length int64, err error) {
 	if n == nil {
-		return -1, 0, errors.New("nil Utf8CaseInsensitiveNeedle")
+		return -1, 0, errors.New("nil UTF8UncasedNeedle")
 	}
 	if validate && !isValidUTF8String(haystack) {
 		return -1, 0, ErrInvalidUTF8
@@ -159,5 +159,5 @@ func utf8UncasedSearch(haystack string, needle *C.sz_utf8_uncased_needle_t) (ind
 	if matchPtr == nil {
 		return -1, 0, nil
 	}
-	return int64(uintptr(unsafe.Pointer(matchPtr)) - uintptr(unsafe.Pointer(hPtr))), int64(matchedLen), nil
+	return offsetFrom(hPtr, matchPtr), int64(matchedLen), nil
 }

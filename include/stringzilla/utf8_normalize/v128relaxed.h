@@ -1,5 +1,5 @@
 /**
- *  @file include/stringzilla/utf8_norm/v128relaxed.h
+ *  @file include/stringzilla/utf8_normalize/v128relaxed.h
  *  @author Ash Vardanian
  *  @date June 15, 2026
  *  @brief WebAssembly relaxed-SIMD backend for the single-pass normalizer, a level above SIMD128.
@@ -11,18 +11,18 @@
  *  byte-for-byte identical. With no win on offer, both public entry points delegate to the baseline
  *  SIMD128 implementation.
  *
- *  @sa c/stringzilla/utf8_norm.h
+ *  @sa c/stringzilla/utf8_normalize.h
  */
-#ifndef STRINGZILLA_UTF8_NORM_V128RELAXED_H_
-#define STRINGZILLA_UTF8_NORM_V128RELAXED_H_
+#ifndef STRINGZILLA_UTF8_NORMALIZE_V128RELAXED_H_
+#define STRINGZILLA_UTF8_NORMALIZE_V128RELAXED_H_
 
 #include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_WASM_
 #if STRINGZILLA_ARCH_WASM_V128RELAXED_
 
-#include "stringzilla/utf8_norm/serial.h" // `sz_size_t`
-#include "stringzilla/utf8_norm/v128.h"   // `sz_utf8_norm_classify_v128_`
+#include "stringzilla/utf8_normalize/serial.h" // `sz_size_t`
+#include "stringzilla/utf8_normalize/v128.h"   // `sz_utf8_normalize_classify_v128_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -31,16 +31,17 @@ extern "C" {
 #pragma region relaxed_simd
 
 #if STRINGZILLA_TARGET_V128RELAXED // Kernels only: an empty pragma region would fail under -Werror
-#if STRINGZILLA_FAMILY_UTF8_NORM
+#if STRINGZILLA_FAMILY_UTF8_NORMALIZE
 #if defined(__clang__)
 #pragma clang attribute push(__attribute__((target("relaxed-simd"))), apply_to = function)
 #endif
 
-STRINGZILLA_API sz_status_t sz_utf8_norm_v128relaxed(sz_cptr_t source, sz_size_t source_length, sz_normal_form_t form,
-                                                     sz_ptr_t target, sz_size_t *target_length, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_utf8_normalize_v128relaxed(sz_cptr_t source, sz_size_t source_length,
+                                                          sz_normal_form_t form, sz_ptr_t target,
+                                                          sz_size_t *target_length, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
-    *target_length = sz_utf8_norm_engine_(source, source_length, form, target, &sz_utf8_norm_classify_v128_,
-                                          &sz_utf8_uncased_fold_v128_);
+    *target_length = sz_utf8_normalize_engine_(source, source_length, form, target, &sz_utf8_normalize_classify_v128_,
+                                               &sz_utf8_uncased_fold_v128_);
     return sz_success_k;
 }
 
@@ -48,7 +49,7 @@ STRINGZILLA_API sz_status_t sz_utf8_find_denormalized_v128relaxed(sz_cptr_t sour
                                                                   sz_normal_form_t form, sz_cptr_t *match,
                                                                   sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
-    *match = sz_utf8_find_denormalized_engine_(source, source_length, form, &sz_utf8_norm_classify_v128_,
+    *match = sz_utf8_find_denormalized_engine_(source, source_length, form, &sz_utf8_normalize_classify_v128_,
                                                &sz_utf8_uncased_fold_v128_);
     return sz_success_k;
 }
@@ -58,7 +59,7 @@ STRINGZILLA_API sz_status_t sz_utf8_find_denormalized_v128relaxed(sz_cptr_t sour
 #if defined(__clang__)
 #pragma clang attribute pop
 #endif
-#endif // STRINGZILLA_FAMILY_UTF8_NORM
+#endif // STRINGZILLA_FAMILY_UTF8_NORMALIZE
 #endif // STRINGZILLA_TARGET_V128RELAXED
 
 #if defined(__cplusplus)
@@ -68,4 +69,4 @@ STRINGZILLA_API sz_status_t sz_utf8_find_denormalized_v128relaxed(sz_cptr_t sour
 #endif // STRINGZILLA_ARCH_WASM_V128RELAXED_
 #endif // STRINGZILLA_ARCH_WASM_
 
-#endif // STRINGZILLA_UTF8_NORM_V128RELAXED_H_
+#endif // STRINGZILLA_UTF8_NORMALIZE_V128RELAXED_H_

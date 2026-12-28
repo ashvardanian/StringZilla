@@ -359,7 +359,7 @@ export interface StringZilla {
      */
     utf8Seek(buffer: Buffer, index: number | bigint): bigint;
 
-    /** Unicode normalization form constants for `utf8Norm` and `utf8FindDenormalized`. */
+    /** Unicode normalization form constants for `utf8Normalize` and `utf8FindDenormalized`. */
     readonly Utf8NormalForm: { readonly NFD: 0; readonly NFC: 1; readonly NFKD: 2; readonly NFKC: 3 };
 
     /**
@@ -370,7 +370,7 @@ export interface StringZilla {
      *  @param validate - If true, validates UTF-8 and throws on invalid input
      *  @returns Normalized UTF-8 bytes
      */
-    utf8Norm(buffer: Buffer, form: Utf8NormalFormValue, validate?: boolean): Buffer;
+    utf8Normalize(buffer: Buffer, form: Utf8NormalFormValue, validate?: boolean): Buffer;
 
     /**
      *  Finds the first byte violating the requested Unicode normal form.

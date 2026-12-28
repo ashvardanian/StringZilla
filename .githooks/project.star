@@ -3,7 +3,7 @@
 # The library is C, CUDA tiers included: every include/stringzilla `.cuh` is C with `extern "C"` linkage.
 
 settings(
-    shared_sha256 = "cd2bdce4c7ac194ddd3cd8f504d3194d98445e77a4e648525732a46b35ff4296",
+    shared_sha256 = "8679e302dc54b33cd4b0423ef83d6acaf972bf09d1557f79a8648a4eb01b262c",
     project_name = "StringZilla",
     project_namespace = "ashvardanian::stringzilla",
     project_include_prefix = "stringzilla",
@@ -71,6 +71,10 @@ settings(
     release_sites = [
         {"kind": "equals", "path": "VERSION", "text": "{version}"},
         {"kind": "line", "path": "Cargo.toml", "text": "version = \"{version}\""},
+        {"kind": "stamped", "path": "pixi.toml", "text": "version = \"{version}\"", "prefix": "version = \""},
+        {"kind": "stamped", "path": "mojo/pixi.toml", "text": "version = \"{version}\"", "prefix": "version = \""},
+        {"kind": "line", "path": "mojo/stringzilla/library.mojo", "text": "comptime BINDING_MAJOR = {major}"},
+        {"kind": "contains", "path": "mojo/README.md", "text": "tag = \"v{version}\""},
         {"kind": "after", "path": "Cargo.lock", "anchor": "name = \"stringzilla\"", "text": "version = \"{version}\""},
         {"kind": "line", "path": "package.json", "text": "  \"version\": \"{version}\","},
         {"kind": "contains", "path": "package.json", "text": "\"@stringzilla/darwin-arm64\": \"{version}\"", "label": "package.json:@stringzilla/darwin-arm64"},
@@ -1640,6 +1644,10 @@ def _release_files(version, stale = None):
     files = {
         "VERSION": version + "\n",
         "Cargo.toml": "[package]\nname = \"stringzilla\"\nversion = \"%s\"\n" % version,
+        "pixi.toml": "[workspace]\nversion = \"%s\"\n\n[package]\nversion = \"%s\"\n" % (version, version),
+        "mojo/pixi.toml": "[package]\nversion = \"%s\"\n" % version,
+        "mojo/stringzilla/library.mojo": "comptime BINDING_MAJOR = %s\n" % major,
+        "mojo/README.md": "tag = \"v%s\"\n" % version,
         "Cargo.lock": "[[package]]\nname = \"stringzilla\"\nversion = \"%s\"\n" % version,
         "package.json": ("{\n  \"name\": \"stringzilla\",\n  \"version\": \"%s\",\n  \"optionalDependencies\": {\n" % version +
                          "".join(["    \"@stringzilla/%s\": \"%s\",\n" % (platform, version) for platform in platforms]) + "  }\n}\n"),
@@ -1894,6 +1902,20 @@ STRINGZILLA_DEVICE int sz_probe_ampere_(int value) { return value; }
 
 #endif // STRINGZILLA_ARCH_CUDA_AMPERE_
 #endif // STRINGZILLA_ARCH_CUDA_
+"""))
+
+check("statuses_checked_in_release", paths = ["include/*.hpp", "cpp/*.hpp"], view = "code",
+      patterns = {"asserted": r"\b\w*assert_?\(\s*(succeeded\(|status\s*==)"},
+      message = "{path} checks a status only in debug builds, so a release answers wrongly; return it or stop:")
+example(rejects = "statuses_checked_in_release", path = "cpp/@project_include_prefix@/probe.hpp", text = source_file("cpp/@project_include_prefix@/probe.hpp", r"""inline void probe(int status) { probe_assert_(status == 0); }
+"""))
+
+check("statuses_never_discarded", paths = ["src/*.c"], view = "code",
+      patterns = {"discarded": r"\bsz_unused_\(\s*sz_\w+\("},
+      message = "{path} discards the status of a call; report it, or chain it behind the earlier one:")
+example(rejects = "statuses_never_discarded", path = "src/probe.c", text = source_file("src/probe.c", r"""void probe(void) { sz_unused_(sz_probe_compiled(0)); }
+"""))
+example(accepts = "statuses_never_discarded", path = "src/probe.c", text = source_file("src/probe.c", r"""void probe(int value) { sz_unused_(value); }
 """))
 
 # endregion StringZilla Rules

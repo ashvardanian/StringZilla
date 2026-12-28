@@ -29,4 +29,4 @@
 #include "stringzilla/utf8_linebreaks/icelake.h"   // `sz_utf8_linebreaks_icelake`
 #include "stringzilla/utf8_uncased_fold/icelake.h" // `sz_utf8_uncased_fold_icelake`
 #include "stringzilla/utf8_uncased/icelake.h"      // `sz_utf8_uncased_search_icelake`
-#include "stringzilla/utf8_norm/icelake.h"         // `sz_utf8_norm_icelake`
+#include "stringzilla/utf8_normalize/icelake.h"    // `sz_utf8_normalize_icelake`

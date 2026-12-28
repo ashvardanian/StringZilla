@@ -288,7 +288,7 @@ STRINGZILLA_INLINE sz_regex_arena_simt_t sz_regex_arena_fit_cuda_(sz_regex_engin
 STRINGZILLA_INLINE sz_u32_t *sz_regex_images_cuda_(sz_regex_engine_t const *engine) {
     sz_size_t const stride = sz_regex_stride_(engine->classes_count, engine->lookarounds_count);
     sz_size_t const images_bytes = sz_regex_images_bytes_(stride, 1 + sz_regex_priming_states_simt_k);
-    return (sz_u32_t *)sz_advance_bytes_(engine->memory, engine->memory_bytes - 2 * images_bytes);
+    return (sz_u32_t *)sz_advance_bytes_(engine->tables.host, engine->tables.bytes - 2 * images_bytes);
 }
 
 /** Writes each column's image of both automata into the end of @p engine 's block, which the host
@@ -929,7 +929,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_rounds_cuda_(sz_regex_engine_t const *en
 /** Whether the engine and the haystacks the device verbs read are ones a kernel can address. */
 STRINGZILLA_INLINE sz_bool_t sz_regex_resident_cuda_(sz_regex_engine_t const *engine,
                                                      sz_strings_view_t const *haystacks) {
-    return (sz_bool_t)(sz_memory_accessible_cuda_(engine->memory_device, engine->memory_bytes) &&
+    return (sz_bool_t)(sz_memory_accessible_cuda_(engine->tables.device, engine->tables.bytes) &&
                        sz_strings_accessible_cuda_(haystacks));
 }
 
@@ -937,8 +937,8 @@ STRINGZILLA_INLINE sz_bool_t sz_regex_resident_cuda_(sz_regex_engine_t const *en
 STRINGZILLA_INLINE sz_status_t sz_regex_workspace_cuda_(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
                                                         sz_size_t haystacks_bytes, sz_workspace_t *workspace) {
     sz_size_t const positions = haystacks_bytes + haystacks_count;
-    if (!engine->memory) return sz_missing_kernel_k;
-    if (!sz_memory_accessible_cuda_(engine->memory_device, engine->memory_bytes)) return sz_device_memory_mismatch_k;
+    if (!engine->tables.host) return sz_missing_kernel_k;
+    if (!sz_memory_accessible_cuda_(engine->tables.device, engine->tables.bytes)) return sz_device_memory_mismatch_k;
     if (positions < haystacks_bytes) return sz_unexpected_dimensions_k;
     sz_size_t const fastest_bytes = sz_regex_arena_sized_cuda_(engine, positions).total;
     if (fastest_bytes == STRINGZILLA_SIZE_MAX) return sz_unexpected_dimensions_k;
@@ -951,7 +951,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_workspace_cuda_(sz_regex_engine_t const 
 STRINGZILLA_INLINE sz_status_t sz_regex_workspace_check_cuda_(sz_regex_engine_t const *engine,
                                                               sz_strings_view_t const *haystacks, sz_size_t *overflow,
                                                               void *workspace, sz_size_t workspace_bytes) {
-    if (!engine->memory) return sz_missing_kernel_k;
+    if (!engine->tables.host) return sz_missing_kernel_k;
     sz_regex_arena_simt_t arena;
     if (!overflow || !workspace) return sz_unexpected_dimensions_k;
     arena = sz_regex_arena_fit_cuda_(engine, workspace_bytes);
@@ -979,7 +979,6 @@ STRINGZILLA_INLINE sz_status_t sz_regex_engine_init_scoped_cuda_(sz_regex_engine
     sz_allocator_t host;
     sz_status_t status;
     memset(&built, 0, sizeof(built));
-    if (!sz_device_multiprocessors_cuda_()) return sz_missing_gpu_k;
     if (allocator) host = *allocator;
     else if ((status = sz_allocator_init_heap(&host)) != sz_success_k) return status;
     status = sz_regex_engine_compile_(&built, patterns, case_sensitivity, malformed_index, entry_points->capability,
@@ -988,7 +987,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_engine_init_scoped_cuda_(sz_regex_engine
                                       matches_budget ? matches_budget : sz_regex_gpu_matches_budget_default_k, stream);
     if (status != sz_success_k) return status;
     sz_regex_images_write_cuda_(&built);
-    status = sz_engine_mirror_cuda_(built.memory, built.memory_bytes, &built.memory_device, stream);
+    status = sz_engine_mirror_cuda_(&built.tables, stream);
     if (status == sz_success_k && built.bodies) {
         // The bodies hold pointers to their rows, so the device copy gets its own moved ones.
         sz_regex_body_t bodies[sz_regex_lookarounds_limit_k];
@@ -998,7 +997,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_engine_init_scoped_cuda_(sz_regex_engine
         sz_status_t const joined = sz_stream_synchronize_cuda_(stream);
         if (status == sz_success_k) status = joined;
         if (status != sz_success_k)
-            sz_free_device_cuda_(built.memory_device, built.memory_bytes, STRINGZILLA_NULL, stream);
+            sz_free_device_cuda_(built.tables.device, built.tables.bytes, STRINGZILLA_NULL, stream);
     }
     if (status != sz_success_k) sz_regex_engine_free_(&built, stream);
     else *engine = built;
@@ -1095,7 +1094,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_replace_scoped_cuda_(
     sz_size_t workspace_bytes, sz_regex_entry_points_cuda_t const *entry_points, sz_stream_t stream) {
     sz_regex_round_simt_t round;
     sz_status_t status;
-    if (!engine->memory) return sz_missing_kernel_k;
+    if (!engine->tables.host) return sz_missing_kernel_k;
     if (replacements->count != engine->patterns_count) return sz_unexpected_dimensions_k;
     status = sz_regex_workspace_check_cuda_(engine, haystacks, overflow, workspace, workspace_bytes);
     if (status != sz_success_k) return status;
@@ -1118,7 +1117,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_extract_scoped_cuda_(
     sz_size_t workspace_bytes, sz_regex_entry_points_cuda_t const *entry_points, sz_stream_t stream) {
     sz_regex_round_simt_t round;
     sz_status_t status;
-    if (!engine->memory) return sz_missing_kernel_k;
+    if (!engine->tables.host) return sz_missing_kernel_k;
     if (pattern_index >= engine->patterns_count) return sz_unexpected_dimensions_k;
     status = sz_regex_workspace_check_cuda_(engine, haystacks, overflow, workspace, workspace_bytes);
     if (status != sz_success_k) return status;
@@ -1599,9 +1598,9 @@ static sz_regex_entry_points_cuda_t const sz_regex_entry_points_cuda_ = {
 };
 
 STRINGZILLA_API sz_status_t sz_regex_engine_init_cuda(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
-                                                      sz_case_sensitivity_t case_sensitivity,
-                                                      sz_size_t *malformed_index, sz_size_t matches_budget,
-                                                      sz_allocator_t *allocator, sz_stream_t stream) {
+                                                      sz_case_sensitivity_t case_sensitivity, sz_size_t matches_budget,
+                                                      sz_size_t *malformed_index, sz_allocator_t *allocator,
+                                                      sz_stream_t stream) {
     int caller = 0;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;

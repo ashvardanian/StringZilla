@@ -1,5 +1,5 @@
 /**
- *  @file python/stringzilla/utf8_norm.c
+ *  @file python/stringzilla/utf8_normalize.c
  *  @author Ash Vardanian
  *  @date June 15, 2026
  *  @brief Unicode normalization of UTF-8 text — NFC, NFD, NFKC, NFKD and NFKC_Casefold.
@@ -31,45 +31,45 @@ int sz_py_export_normal_form(PyObject *form_object, char const *context, sz_norm
     return -1;
 }
 
-char const doc_utf8_norm[] =                                                                           //
-    "Normalize a UTF-8 string to a Unicode normalization form.\n"                                      //
-    "\n"                                                                                               //
-    "Transforms the input into NFD, NFC, NFKD, or NFKC, mirroring `unicodedata.normalize` but\n"       //
-    "returning raw UTF-8 bytes, or into NFKC_Casefold, the Unicode toNFKC_Casefold: NFKC with full\n"  //
-    "case folding and no default-ignorable codepoints.\n"                                              //
-    "\n"                                                                                               //
-    "Args:\n"                                                                                          //
-    "    text (String or str or bytes): The input UTF-8 string.\n"                                     //
-    "    form (str): One of 'NFC', 'NFD', 'NFKC', 'NFKD', 'NFKC_Casefold'.\n"                          //
-    "    validate (bool): If True, validate UTF-8 before processing. Default: False.\n"                //
-    "    capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
-    "        by default capabilities_enabled_cpu; a GPU's reads `text` as a\n"                         //
-    "        memoryview of `sz.copy`.\n"                                                               //
-    "    out (buffer, optional): Writable bytes, 3 times as long as `text` for NFD and NFC and 11\n"   //
-    "        times for the others, from `sz.copy` on a GPU; the call writes into it and returns the\n" //
-    "        written length.\n"                                                                        //
-    "    stream (Stream | int, optional): A stream of that vendor, naming the device, or None.\n"      //
-    "\n"                                                                                               //
-    "Returns:\n"                                                                                       //
-    "    bytes | int: The normalized UTF-8 string, or its length when written into `out`.\n"           //
-    "\n"                                                                                               //
-    "Example:\n"                                                                                       //
-    "    >>> sz.utf8_norm('caf\\u00e9', 'NFD')  # decompose\n"                                         //
-    "    b'cafe\\xcc\\x81'\n"                                                                          //
-    "    >>> sz.utf8_norm('\\ufb01', 'NFKD')  # fi ligature\n"                                         //
-    "    b'fi'\n"                                                                                      //
-    "    >>> sz.utf8_norm('Stra\\u00dfe\\u00ad', 'NFKC_Casefold')  # folded, soft hyphen dropped\n"    //
+char const doc_utf8_normalize[] =                                                                        //
+    "Normalize a UTF-8 string to a Unicode normalization form.\n"                                        //
+    "\n"                                                                                                 //
+    "Transforms the input into NFD, NFC, NFKD, or NFKC, mirroring `unicodedata.normalize` but\n"         //
+    "returning raw UTF-8 bytes, or into NFKC_Casefold, the Unicode toNFKC_Casefold: NFKC with full\n"    //
+    "case folding and no default-ignorable codepoints.\n"                                                //
+    "\n"                                                                                                 //
+    "Args:\n"                                                                                            //
+    "    text (String or str or bytes): The input UTF-8 string.\n"                                       //
+    "    form (str): One of 'NFC', 'NFD', 'NFKC', 'NFKD', 'NFKC_Casefold'.\n"                            //
+    "    validate (bool): If True, validate UTF-8 before processing. Default: False.\n"                  //
+    "    capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n"   //
+    "        by default capabilities_enabled_cpu; a GPU's reads `text` as a\n"                           //
+    "        memoryview of `sz.copy`.\n"                                                                 //
+    "    out (buffer, optional): Writable bytes, 3 times as long as `text` for NFD and NFC and 11\n"     //
+    "        times for the others, from `sz.copy` on a GPU; the call writes into it and returns the\n"   //
+    "        written length.\n"                                                                          //
+    "    stream (Stream, optional): A stream of that vendor, naming the device, or None.\n"              //
+    "\n"                                                                                                 //
+    "Returns:\n"                                                                                         //
+    "    bytes | int: The normalized UTF-8 string, or its length when written into `out`.\n"             //
+    "\n"                                                                                                 //
+    "Example:\n"                                                                                         //
+    "    >>> sz.utf8_normalize('caf\\u00e9', 'NFD')  # decompose\n"                                      //
+    "    b'cafe\\xcc\\x81'\n"                                                                            //
+    "    >>> sz.utf8_normalize('\\ufb01', 'NFKD')  # fi ligature\n"                                      //
+    "    b'fi'\n"                                                                                        //
+    "    >>> sz.utf8_normalize('Stra\\u00dfe\\u00ad', 'NFKC_Casefold')  # folded, soft hyphen dropped\n" //
     "    b'strasse'";
 
-PyObject *String_like_utf8_norm(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
-                                PyObject *args_names_tuple) {
+PyObject *String_like_utf8_normalize(PyObject *self, PyObject *const *args, Py_ssize_t positional_args_count,
+                                     PyObject *args_names_tuple) {
     int is_member = self != NULL && PyObject_TypeCheck(self, StringType);
     Py_ssize_t nargs_expected = !is_member + 1; // +1 for the `form` argument
     int validate = 0;                           // Default: no validation
-    PyObject *form_obj = NULL, *capabilities_object = NULL, *out_object = NULL, *stream_object = NULL;
+    PyObject *form_object = NULL, *capabilities_object = NULL, *out_object = NULL, *stream_object = NULL;
 
     if (positional_args_count < nargs_expected - 1 || positional_args_count > nargs_expected) {
-        PyErr_Format(PyExc_TypeError, "utf8_norm() takes %zd positional argument(s) (%zd given)", nargs_expected,
+        PyErr_Format(PyExc_TypeError, "utf8_normalize() takes %zd positional argument(s) (%zd given)", nargs_expected,
                      positional_args_count);
         return NULL;
     }
@@ -77,7 +77,7 @@ PyObject *String_like_utf8_norm(PyObject *self, PyObject *const *args, Py_ssize_
     // The `form` argument is always the last positional: args[nargs_expected - 1]
     // But it may also be supplied as a keyword if the user passes only `text` positionally.
     // We accept it either way.
-    if (positional_args_count == nargs_expected) { form_obj = args[nargs_expected - 1]; }
+    if (positional_args_count == nargs_expected) { form_object = args[nargs_expected - 1]; }
 
     // Parse keyword arguments: 'form' and 'validate'
     if (args_names_tuple) {
@@ -85,11 +85,11 @@ PyObject *String_like_utf8_norm(PyObject *self, PyObject *const *args, Py_ssize_
         for (Py_ssize_t i = 0; i < nkwargs; ++i) {
             PyObject *key = PyTuple_GetItem(args_names_tuple, i);
             if (PyUnicode_CompareWithASCIIString(key, "form") == 0) {
-                if (form_obj != NULL) {
-                    PyErr_SetString(PyExc_TypeError, "utf8_norm() got multiple values for argument 'form'");
+                if (form_object != NULL) {
+                    PyErr_SetString(PyExc_TypeError, "utf8_normalize() got multiple values for argument 'form'");
                     return NULL;
                 }
-                form_obj = args[positional_args_count + i];
+                form_object = args[positional_args_count + i];
             }
             else if (PyUnicode_CompareWithASCIIString(key, "validate") == 0) {
                 PyObject *val = args[positional_args_count + i];
@@ -106,22 +106,27 @@ PyObject *String_like_utf8_norm(PyObject *self, PyObject *const *args, Py_ssize_
                 stream_object = args[positional_args_count + i];
             }
             else {
-                PyErr_Format(PyExc_TypeError, "utf8_norm() got unexpected keyword argument '%U'", key);
+                PyErr_Format(PyExc_TypeError, "utf8_normalize() got unexpected keyword argument '%U'", key);
                 return NULL;
             }
         }
     }
 
-    if (form_obj == NULL) {
-        PyErr_SetString(PyExc_TypeError, "utf8_norm() missing required argument: 'form'");
+    if (form_object == NULL) {
+        PyErr_SetString(PyExc_TypeError, "utf8_normalize() missing required argument: 'form'");
         return NULL;
     }
     sz_capability_t capabilities;
     sz_stream_t stream;
     if (sz_py_export_engine_placement(capabilities_object, stream_object, &capabilities, &stream) != 0) return NULL;
+    if (out_object == Py_None) out_object = NULL;
+    if (!out_object && capabilities >= sz_cap_cuda_k) {
+        PyErr_SetString(PyExc_ValueError, "utf8_normalize() on a GPU needs out=, a buffer its device reaches");
+        return NULL;
+    }
 
     sz_normal_form_t form;
-    if (sz_py_export_normal_form(form_obj, "utf8_norm()", &form) != 0) return NULL;
+    if (sz_py_export_normal_form(form_object, "utf8_normalize()", &form) != 0) return NULL;
 
     PyObject *str_obj = is_member ? self : args[0];
 
@@ -137,9 +142,9 @@ PyObject *String_like_utf8_norm(PyObject *self, PyObject *const *args, Py_ssize_
         return NULL;
     }
 
-    sz_size_t const max_result_length = sz_utf8_norm_target_capacity(str.length, form);
+    sz_size_t const max_result_length = sz_utf8_normalize_target_capacity(str.length, form);
     if (max_result_length > (sz_size_t)PY_SSIZE_T_MAX) {
-        sz_py_raise_status(sz_overflow_risk_k, "utf8_norm()");
+        sz_py_raise_status(sz_overflow_risk_k, "utf8_normalize()");
         return NULL;
     }
     if (out_object) {
@@ -157,8 +162,8 @@ PyObject *String_like_utf8_norm(PyObject *self, PyObject *const *args, Py_ssize_
             if (!written) status = sz_bad_alloc_k;
         }
         if (status == sz_success_k)
-            status = sz_utf8_norm_best(str.start, str.length, form, (sz_ptr_t)out_view.buf, written, capabilities,
-                                       stream);
+            status = sz_utf8_normalize_best(str.start, str.length, form, (sz_ptr_t)out_view.buf, written, capabilities,
+                                            stream);
         joined = sz_stream_synchronize_best(capabilities, stream);
         if (status == sz_success_k) status = joined;
         if (status == sz_success_k) written_length = *written;
@@ -166,7 +171,7 @@ PyObject *String_like_utf8_norm(PyObject *self, PyObject *const *args, Py_ssize_
         Py_END_ALLOW_THREADS;
         PyBuffer_Release(&out_view);
         if (status != sz_success_k) {
-            sz_py_raise_status(status, "utf8_norm()");
+            sz_py_raise_status(status, "utf8_normalize()");
             return NULL;
         }
         return PyLong_FromSize_t(written_length);
@@ -178,11 +183,11 @@ PyObject *String_like_utf8_norm(PyObject *self, PyObject *const *args, Py_ssize_
 
     sz_ptr_t destination = (sz_ptr_t)PyBytes_AsString(result_bytes);
     sz_size_t actual_length = 0;
-    sz_status_t const status = sz_utf8_norm_best(str.start, str.length, form, destination, &actual_length, capabilities,
-                                                 NULL);
+    sz_status_t const status = sz_utf8_normalize_best(str.start, str.length, form, destination, &actual_length,
+                                                      capabilities, NULL);
     if (status != sz_success_k) {
         Py_DECREF(result_bytes);
-        sz_py_raise_status(status, "utf8_norm()");
+        sz_py_raise_status(status, "utf8_normalize()");
         return NULL;
     }
 
@@ -214,7 +219,7 @@ char const doc_utf8_find_denormalized[] =                                       
     "\n"                                                                                                 //
     "Example:\n"                                                                                         //
     "    >>> sz.utf8_find_denormalized('cafe\\u0301', 'NFC')  # 'e' + combining acute\n"                 //
-    "    3\n"                                                                                            //
+    "    4\n"                                                                                            //
     "    >>> sz.utf8_find_denormalized('caf\\u00e9', 'NFC') is None  # precomposed, already NFC\n"       //
     "    True";
 
@@ -222,7 +227,7 @@ PyObject *String_like_utf8_find_denormalized(PyObject *self, PyObject *const *ar
                                              PyObject *args_names_tuple) {
     int is_member = self != NULL && PyObject_TypeCheck(self, StringType);
     Py_ssize_t nargs_expected = !is_member + 1; // +1 for `form`
-    PyObject *form_obj = NULL, *capabilities_object = NULL;
+    PyObject *form_object = NULL, *capabilities_object = NULL;
 
     if (positional_args_count < nargs_expected - 1 || positional_args_count > nargs_expected) {
         PyErr_Format(PyExc_TypeError, "utf8_find_denormalized() takes %zd positional argument(s) (%zd given)",
@@ -230,7 +235,7 @@ PyObject *String_like_utf8_find_denormalized(PyObject *self, PyObject *const *ar
         return NULL;
     }
 
-    if (positional_args_count == nargs_expected) { form_obj = args[nargs_expected - 1]; }
+    if (positional_args_count == nargs_expected) { form_object = args[nargs_expected - 1]; }
 
     // Parse keyword arguments
     if (args_names_tuple) {
@@ -238,12 +243,12 @@ PyObject *String_like_utf8_find_denormalized(PyObject *self, PyObject *const *ar
         for (Py_ssize_t i = 0; i < nkwargs; ++i) {
             PyObject *key = PyTuple_GetItem(args_names_tuple, i);
             if (PyUnicode_CompareWithASCIIString(key, "form") == 0) {
-                if (form_obj != NULL) {
+                if (form_object != NULL) {
                     PyErr_SetString(PyExc_TypeError,
                                     "utf8_find_denormalized() got multiple values for argument 'form'");
                     return NULL;
                 }
-                form_obj = args[positional_args_count + i];
+                form_object = args[positional_args_count + i];
             }
             else if (PyUnicode_CompareWithASCIIString(key, "capabilities") == 0) {
                 capabilities_object = args[positional_args_count + i];
@@ -255,7 +260,7 @@ PyObject *String_like_utf8_find_denormalized(PyObject *self, PyObject *const *ar
         }
     }
 
-    if (form_obj == NULL) {
+    if (form_object == NULL) {
         PyErr_SetString(PyExc_TypeError, "utf8_find_denormalized() missing required argument: 'form'");
         return NULL;
     }
@@ -263,7 +268,7 @@ PyObject *String_like_utf8_find_denormalized(PyObject *self, PyObject *const *ar
     if (sz_py_export_capabilities(capabilities_object, &capabilities) != 0) return NULL;
 
     sz_normal_form_t form;
-    if (sz_py_export_normal_form(form_obj, "utf8_find_denormalized()", &form) != 0) return NULL;
+    if (sz_py_export_normal_form(form_object, "utf8_find_denormalized()", &form) != 0) return NULL;
 
     PyObject *str_obj = is_member ? self : args[0];
 

@@ -90,7 +90,7 @@
 #include <fmt/chrono.h> // `std::chrono::milliseconds` - the warm-up and time limits
 #include <fmt/format.h> // `fmt::format`
 #include <fmt/ranges.h> // `fmt::join`
-#include <fmt/std.h> // `std::byte`
+#include <fmt/std.h>    // `std::byte`
 
 #include "stringzilla/metal.h"       // `sz_device_enter_metal_`
 #include "stringzilla/stringzilla.h" // `sz_stream_t`
@@ -476,6 +476,26 @@ struct stream_t {
 template <typename value_type_>
 using device_policy_allocator = stream_allocator_<value_type_, sz_cap_cpus_k, nullptr, memory_access_t_::device_only_k>;
 
+/** @p count copies of @p value in memory from @p allocator, throwing when it is exhausted. */
+template <typename value_type_>
+vector<value_type_, policy_allocator<value_type_>> filled_vector(std::size_t count,
+                                                                 std::type_identity_t<value_type_> const &value,
+                                                                 policy_allocator<value_type_> allocator) {
+    vector<value_type_, policy_allocator<value_type_>> result(allocator);
+    if (failed(result.resize_uninitialized(count))) throw std::bad_alloc();
+    std::fill(result.begin(), result.end(), value);
+    return result;
+}
+
+/** A copy of @p source in memory from @p allocator, throwing when it is exhausted. */
+template <typename value_type_>
+vector<value_type_, policy_allocator<value_type_>> copied_vector(
+    std::span<std::type_identity_t<value_type_> const> source, policy_allocator<value_type_> allocator) {
+    vector<value_type_, policy_allocator<value_type_>> result(allocator);
+    if (failed(result.assign(source))) throw std::bad_alloc();
+    return result;
+}
+
 /** The heap policy as a container allocator, on the default alignment every workspace sits on. */
 template <typename value_type_>
 policy_allocator<value_type_> heap_allocator_() noexcept {
@@ -485,7 +505,7 @@ policy_allocator<value_type_> heap_allocator_() noexcept {
 }
 
 template <typename value_type_>
-using heap_vector = std::vector<value_type_, policy_allocator<value_type_>>;
+using heap_vector = vector<value_type_, policy_allocator<value_type_>>;
 
 /** The bytes @p strings spans together, saturating at @c STRINGZILLA_SIZE_MAX. */
 inline sz_size_t strings_bytes_(sz_strings_view_t const *strings) noexcept {
@@ -558,7 +578,7 @@ inline device_strings_t resident_strings(device_backend_t const &runtime, sz_str
 
 /** Page-locked host memory, which the host reads and the device writes over the bus. */
 template <typename value_type_>
-using pinned_vector = std::vector<value_type_, policy_allocator<value_type_>>;
+using pinned_vector = vector<value_type_, policy_allocator<value_type_>>;
 
 /**
  *  @brief Plain device memory a kernel can write and the host cannot touch.
@@ -602,8 +622,8 @@ struct round_output {
                  std::optional<std::reference_wrapper<device_backend_t const>> backend = {})
         : runtime(backend ? &backend->get() : nullptr), stream(runtime ? runtime->stream : nullptr) {
         bool const separate = runtime && runtime->separate();
-        host = pinned_vector<value_type_>(
-            count, value_type_ {}, policy_allocator<value_type_>(separate ? runtime->pinned : host_allocator, stream));
+        host = filled_vector(count, value_type_ {},
+                             policy_allocator<value_type_>(separate ? runtime->pinned : host_allocator, stream));
         if (!separate) return;
         device = device_vector<value_type_>(device_policy_allocator<value_type_>(runtime->device, stream));
         if (device.resize_uninitialized(count) != sz::status_t::success_k)
@@ -1534,7 +1554,7 @@ void bench_subdocuments(environment_t &env);
 void bench_utf8_traverse(environment_t &env);
 void bench_utf8_scan(environment_t &env);
 void bench_utf8_segment(environment_t &env);
-void bench_utf8_norm(environment_t &env);
+void bench_utf8_normalize(environment_t &env);
 void bench_utf8_uncased(environment_t &env);
 
 /*  The kernels by name, one file per architecture, each against its operation's serial kernel. */

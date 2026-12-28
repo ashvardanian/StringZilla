@@ -144,15 +144,17 @@ void test_cross_loongarch64() {
                       check_utf8_wordbreaks_equivalence_(generator, utf8_wordbreaks_loongsonasx);
                   });
 
-    constexpr utf8_norm_kernels_t utf8_norm_loongsonasx {sz_utf8_norm_loongsonasx,
-                                                         sz_utf8_find_denormalized_loongsonasx};
-    run_test_case("check_utf8_norm_unit_(utf8_norm_loongsonasx)", loongsonasx,
-                  [&] { check_utf8_norm_unit_(utf8_norm_loongsonasx); });
+    constexpr utf8_normalize_kernels_t utf8_normalize_loongsonasx {sz_utf8_normalize_loongsonasx,
+                                                                   sz_utf8_find_denormalized_loongsonasx};
+    run_test_case("check_utf8_normalize_unit_(utf8_normalize_loongsonasx)", loongsonasx,
+                  [&] { check_utf8_normalize_unit_(utf8_normalize_loongsonasx); });
+    run_test_case("check_utf8_normalize_equivalence_(utf8_normalize_loongsonasx)", loongsonasx,
+                  [&](split_mix_generator_t &generator) {
+                      check_utf8_normalize_equivalence_(generator, utf8_normalize_loongsonasx);
+                  });
     run_test_case(
-        "check_utf8_norm_equivalence_(utf8_norm_loongsonasx)", loongsonasx,
-        [&](split_mix_generator_t &generator) { check_utf8_norm_equivalence_(generator, utf8_norm_loongsonasx); });
-    run_test_case("check_utf8_norm_safety_(utf8_norm_loongsonasx)", loongsonasx,
-                  [&](split_mix_generator_t &generator) { check_utf8_norm_safety_(generator, utf8_norm_loongsonasx); });
+        "check_utf8_normalize_safety_(utf8_normalize_loongsonasx)", loongsonasx,
+        [&](split_mix_generator_t &generator) { check_utf8_normalize_safety_(generator, utf8_normalize_loongsonasx); });
 
     constexpr utf8_uncased_kernels_t utf8_uncased_loongsonasx {
         sz_utf8_uncased_fold_loongsonasx, sz_utf8_uncased_search_loongsonasx, sz_utf8_uncased_order_loongsonasx,

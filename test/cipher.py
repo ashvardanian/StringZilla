@@ -1,5 +1,5 @@
-"""AES-256 ciphers: the seekable `sz.Aes256CtrKey`, the authenticated `sz.Aes256GcmKey`, and its chunked
-`sz.Aes256GcmEncryptor` / `sz.Aes256GcmDecryptor`.
+"""AES-256 ciphers: the seekable `sz.AES256CTRKey`, the authenticated `sz.AES256GCMKey`, and its chunked
+`sz.AES256GCMEncryptor` / `sz.AES256GCMDecryptor`.
 
 Mirrors the C++ test/cipher.cpp translation unit, sweeping lengths, seek offsets, and chunk sizes far
 more densely than a compiled suite comfortably can.
@@ -51,7 +51,7 @@ AUTHENTICATED_NONCE = bytes((index + 9) & 0xFF for index in range(NONCE_LENGTH))
 
 COUNTER_VECTOR_SECRET = bytes.fromhex("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4")
 """NIST SP 800-38A F.5.5, CTR-AES256.Encrypt. That vector names a full 128-bit initial counter
-block incremented across its whole width, while `Aes256CtrKey` builds its counter from a 12-byte
+block incremented across its whole width, while `AES256CTRKey` builds its counter from a 12-byte
 nonce and a 32-bit block index starting at zero. The two coincide exactly when the stream is entered
 at the block index the published counter spells out, which is what `offset` reaches, and the low
 32 bits carry nowhere across these four blocks."""
@@ -158,7 +158,7 @@ def test_gcm_known_answers(vector):
     associated, plaintext = bytes.fromhex(associated_hex), bytes.fromhex(plaintext_hex)
     expected_ciphertext, expected_tag = bytes.fromhex(ciphertext_hex), bytes.fromhex(tag_hex)
 
-    key = sz.Aes256GcmKey(secret)
+    key = sz.AES256GCMKey(secret)
     ciphertext, tag = key.encrypt(plaintext, nonce, associated)
     assert ciphertext == expected_ciphertext
     assert tag == expected_tag
@@ -173,7 +173,7 @@ def test_gcm_known_answers(vector):
 def test_ctr_known_answer():
     """The counter-mode vector encrypts to its stated ciphertext, and the same call run again on that
     ciphertext returns the plaintext, since the mode is its own inverse."""
-    key = sz.Aes256CtrKey(COUNTER_VECTOR_SECRET)
+    key = sz.AES256CTRKey(COUNTER_VECTOR_SECRET)
     offset = COUNTER_VECTOR_BLOCK_INDEX * 16
     ciphertext = key.xor(COUNTER_VECTOR_PLAINTEXT, COUNTER_VECTOR_NONCE, offset=offset)
     assert ciphertext == COUNTER_VECTOR_CIPHERTEXT
@@ -187,7 +187,7 @@ def test_ctr_every_length_and_offset(rng: Random):
     every message length must transform without disturbing that alignment."""
     span = scaled_iterations(1024)
     body = random_bytes(rng, span)
-    key = sz.Aes256CtrKey(COUNTER_SECRET)
+    key = sz.AES256CTRKey(COUNTER_SECRET)
     whole = key.xor(body, COUNTER_NONCE)
     assert len(whole) == span
 
@@ -214,7 +214,7 @@ def test_ctr_every_length_and_offset(rng: Random):
 def test_ctr_every_length_round_trips(rng: Random):
     """Every length from zero up survives an encrypt followed by a decrypt, and yields as many bytes
     as it consumed."""
-    key = sz.Aes256CtrKey(COUNTER_SECRET)
+    key = sz.AES256CTRKey(COUNTER_SECRET)
     longest = scaled_iterations(200)
     for length in range(longest + 1):
         body = random_bytes(rng, length)
@@ -226,7 +226,7 @@ def test_ctr_every_length_round_trips(rng: Random):
 def test_gcm_every_length_round_trips(rng: Random):
     """Every length from zero up encrypts and decrypts back, with the associated-data length rotating
     across the sizes that bracket the 16-byte hash block."""
-    key = sz.Aes256GcmKey(AUTHENTICATED_SECRET)
+    key = sz.AES256GCMKey(AUTHENTICATED_SECRET)
     longest = scaled_iterations(200)
     for length in range(longest + 1):
         body = random_bytes(rng, length)
@@ -243,7 +243,7 @@ def test_gcm_every_length_round_trips(rng: Random):
 def test_gcm_associated_crossed_with_message(associated_length: int, rng: Random):
     """Every associated-data length crossed with every message length round-trips, and a message
     authenticated under one associated value is refused under any other."""
-    key = sz.Aes256GcmKey(AUTHENTICATED_SECRET)
+    key = sz.AES256GCMKey(AUTHENTICATED_SECRET)
     associated = random_bytes(rng, associated_length)
 
     for length in VECTOR_WIDTH_LENGTHS:
@@ -259,7 +259,7 @@ def test_gcm_associated_crossed_with_message(associated_length: int, rng: Random
 
 def test_gcm_omitted_associated_matches_empty(rng: Random):
     """Leaving `associated` out, passing None, and passing empty bytes are the same message."""
-    key = sz.Aes256GcmKey(AUTHENTICATED_SECRET)
+    key = sz.AES256GCMKey(AUTHENTICATED_SECRET)
     body = random_bytes(rng, 64)
     without = key.encrypt(body, AUTHENTICATED_NONCE)
     assert without == key.encrypt(body, AUTHENTICATED_NONCE, None)
@@ -269,7 +269,7 @@ def test_gcm_omitted_associated_matches_empty(rng: Random):
 def test_gcm_forged_inputs_are_refused(rng: Random):
     """A tag with any single byte disturbed, a mutated ciphertext, a different nonce, and a truncated
     ciphertext must every one of them raise rather than hand back plaintext."""
-    key = sz.Aes256GcmKey(AUTHENTICATED_SECRET)
+    key = sz.AES256GCMKey(AUTHENTICATED_SECRET)
     body = random_bytes(rng, 70)
     associated = random_bytes(rng, 17)
     ciphertext, tag = key.encrypt(body, AUTHENTICATED_NONCE, associated)
@@ -293,7 +293,7 @@ def test_gcm_forged_inputs_are_refused(rng: Random):
     with pytest.raises(sz.AuthenticationError):
         key.decrypt(ciphertext[:-1], AUTHENTICATED_NONCE, tag, associated)
 
-    other_key = sz.Aes256GcmKey(bytes([AUTHENTICATED_SECRET[0] ^ 0x01]) + AUTHENTICATED_SECRET[1:])
+    other_key = sz.AES256GCMKey(bytes([AUTHENTICATED_SECRET[0] ^ 0x01]) + AUTHENTICATED_SECRET[1:])
     with pytest.raises(sz.AuthenticationError):
         other_key.decrypt(ciphertext, AUTHENTICATED_NONCE, tag, associated)
 
@@ -302,7 +302,7 @@ def test_authentication_error_is_a_value_error():
     """The refusal is a `ValueError` subclass, so a caller guarding only against malformed input still
     stops a forgery instead of reading a sentinel."""
     assert issubclass(sz.AuthenticationError, ValueError)
-    key = sz.Aes256GcmKey(AUTHENTICATED_SECRET)
+    key = sz.AES256GCMKey(AUTHENTICATED_SECRET)
     ciphertext, _ = key.encrypt(b"payload", AUTHENTICATED_NONCE)
     with pytest.raises(ValueError, match="does not authenticate"):
         key.decrypt(ciphertext, AUTHENTICATED_NONCE, bytes(TAG_LENGTH))
@@ -312,20 +312,20 @@ def test_gcm_streaming_at_every_chunk_size(rng: Random):
     """A chunk boundary must be invisible: the keystream block and the hash block are both sixteen
     bytes wide and a caller's chunks are not, so every chunk size must reproduce the one-shot
     ciphertext and tag, encrypting and decrypting alike."""
-    key = sz.Aes256GcmKey(AUTHENTICATED_SECRET)
+    key = sz.AES256GCMKey(AUTHENTICATED_SECRET)
     span = scaled_iterations(512)
     body = random_bytes(rng, span)
     associated = random_bytes(rng, 23)
     expected_ciphertext, expected_tag = key.encrypt(body, AUTHENTICATED_NONCE, associated)
 
     for chunk_size in range(1, 41):
-        encryptor = sz.Aes256GcmEncryptor(key, AUTHENTICATED_NONCE)
+        encryptor = sz.AES256GCMEncryptor(key, AUTHENTICATED_NONCE)
         encryptor.associate(associated)
         pieces = [encryptor.encrypt(body[start : start + chunk_size]) for start in range(0, span, chunk_size)]
         assert b"".join(pieces) == expected_ciphertext
         assert encryptor.digest() == expected_tag
 
-        decryptor = sz.Aes256GcmDecryptor(key, AUTHENTICATED_NONCE)
+        decryptor = sz.AES256GCMDecryptor(key, AUTHENTICATED_NONCE)
         decryptor.associate(associated)
         pieces = [
             decryptor.decrypt_unverified(expected_ciphertext[start : start + chunk_size])
@@ -337,13 +337,13 @@ def test_gcm_streaming_at_every_chunk_size(rng: Random):
 
 def test_gcm_streaming_associated_in_chunks(rng: Random):
     """Associated data delivered in chunks of every size authenticates the same as one call."""
-    key = sz.Aes256GcmKey(AUTHENTICATED_SECRET)
+    key = sz.AES256GCMKey(AUTHENTICATED_SECRET)
     body = random_bytes(rng, 96)
     associated = random_bytes(rng, 40)
     expected_ciphertext, expected_tag = key.encrypt(body, AUTHENTICATED_NONCE, associated)
 
     for chunk_size in range(1, 21):
-        encryptor = sz.Aes256GcmEncryptor(key, AUTHENTICATED_NONCE)
+        encryptor = sz.AES256GCMEncryptor(key, AUTHENTICATED_NONCE)
         for start in range(0, len(associated), chunk_size):
             encryptor.associate(associated[start : start + chunk_size])
         assert encryptor.encrypt(body) == expected_ciphertext
@@ -352,13 +352,13 @@ def test_gcm_streaming_associated_in_chunks(rng: Random):
 
 def test_gcm_streaming_refuses_a_forged_tag(rng: Random):
     """A streaming decryption that consumed tampered ciphertext must refuse at `verify`."""
-    key = sz.Aes256GcmKey(AUTHENTICATED_SECRET)
+    key = sz.AES256GCMKey(AUTHENTICATED_SECRET)
     body = random_bytes(rng, 100)
     ciphertext, tag = key.encrypt(body, AUTHENTICATED_NONCE)
 
     mutated = bytearray(ciphertext)
     mutated[len(mutated) // 2] ^= 0x40
-    decryptor = sz.Aes256GcmDecryptor(key, AUTHENTICATED_NONCE)
+    decryptor = sz.AES256GCMDecryptor(key, AUTHENTICATED_NONCE)
     decryptor.decrypt_unverified(bytes(mutated))
     with pytest.raises(sz.AuthenticationError):
         decryptor.verify(tag)
@@ -366,10 +366,10 @@ def test_gcm_streaming_refuses_a_forged_tag(rng: Random):
 
 def test_gcm_streaming_refuses_bytes_out_of_order():
     """Associated data cannot follow the message, nor anything the tag, not even another tag."""
-    key = sz.Aes256GcmKey(AUTHENTICATED_SECRET)
+    key = sz.AES256GCMKey(AUTHENTICATED_SECRET)
     ciphertext, tag = key.encrypt(b"payload", AUTHENTICATED_NONCE, b"header")
 
-    encryptor = sz.Aes256GcmEncryptor(key, AUTHENTICATED_NONCE).associate(b"header")
+    encryptor = sz.AES256GCMEncryptor(key, AUTHENTICATED_NONCE).associate(b"header")
     assert encryptor.encrypt(b"payload") == ciphertext
     with pytest.raises(ValueError, match="associate"):
         encryptor.associate(b"late")
@@ -381,7 +381,7 @@ def test_gcm_streaming_refuses_bytes_out_of_order():
     with pytest.raises(OverflowError, match="digest"):
         encryptor.digest()
 
-    decryptor = sz.Aes256GcmDecryptor(key, AUTHENTICATED_NONCE).associate(b"header")
+    decryptor = sz.AES256GCMDecryptor(key, AUTHENTICATED_NONCE).associate(b"header")
     assert decryptor.decrypt_unverified(ciphertext) == b"payload"
     with pytest.raises(ValueError, match="associate"):
         decryptor.associate(b"late")
@@ -391,18 +391,18 @@ def test_gcm_streaming_refuses_bytes_out_of_order():
 def test_gcm_direction_is_carried_by_the_type():
     """The direction is the type, not a flag, so the operations belonging to the other direction are
     absent rather than guarded: neither object can be pointed the wrong way at all."""
-    key = sz.Aes256GcmKey(AUTHENTICATED_SECRET)
+    key = sz.AES256GCMKey(AUTHENTICATED_SECRET)
 
-    encryptor = sz.Aes256GcmEncryptor(key, AUTHENTICATED_NONCE)
+    encryptor = sz.AES256GCMEncryptor(key, AUTHENTICATED_NONCE)
     assert not hasattr(encryptor, "decrypt_unverified")
     assert not hasattr(encryptor, "verify")
 
-    decryptor = sz.Aes256GcmDecryptor(key, AUTHENTICATED_NONCE)
+    decryptor = sz.AES256GCMDecryptor(key, AUTHENTICATED_NONCE)
     assert not hasattr(decryptor, "encrypt")
     assert not hasattr(decryptor, "digest")
 
     # The retired flag must not survive as a silently ignored keyword on either type.
-    for chunked_type in (sz.Aes256GcmEncryptor, sz.Aes256GcmDecryptor):
+    for chunked_type in (sz.AES256GCMEncryptor, sz.AES256GCMDecryptor):
         with pytest.raises(TypeError, match="unexpected keyword argument"):
             chunked_type(key, AUTHENTICATED_NONCE, decrypting=True)
 
@@ -410,11 +410,11 @@ def test_gcm_direction_is_carried_by_the_type():
 def test_gcm_chunked_outlives_its_key():
     """Both chunked types copy the key, so dropping the key object cannot leave one reading freed
     memory or a wiped schedule."""
-    key = sz.Aes256GcmKey(AUTHENTICATED_SECRET)
+    key = sz.AES256GCMKey(AUTHENTICATED_SECRET)
     expected_ciphertext, expected_tag = key.encrypt(b"payload", AUTHENTICATED_NONCE)
 
-    encryptor = sz.Aes256GcmEncryptor(key, AUTHENTICATED_NONCE)
-    decryptor = sz.Aes256GcmDecryptor(key, AUTHENTICATED_NONCE)
+    encryptor = sz.AES256GCMEncryptor(key, AUTHENTICATED_NONCE)
+    decryptor = sz.AES256GCMDecryptor(key, AUTHENTICATED_NONCE)
     del key
     assert encryptor.encrypt(b"payload") == expected_ciphertext
     assert encryptor.digest() == expected_tag
@@ -430,7 +430,7 @@ def test_gcm_chunked_outlives_its_key():
 
 def test_secret_length_is_checked():
     """Both key types demand exactly 32 secret bytes and name the shortfall."""
-    for key_type in (sz.Aes256CtrKey, sz.Aes256GcmKey):
+    for key_type in (sz.AES256CTRKey, sz.AES256GCMKey):
         for wrong_length in (0, 1, 16, 31, 33, 64):
             with pytest.raises(ValueError, match="secret must be exactly 32 bytes"):
                 key_type(bytes(wrong_length))
@@ -445,8 +445,8 @@ def test_secret_length_is_checked():
 
 def test_nonce_and_tag_lengths_are_checked():
     """A nonce is 12 bytes and a tag is 16, everywhere they are accepted."""
-    counter_key = sz.Aes256CtrKey(COUNTER_SECRET)
-    authenticated_key = sz.Aes256GcmKey(AUTHENTICATED_SECRET)
+    counter_key = sz.AES256CTRKey(COUNTER_SECRET)
+    authenticated_key = sz.AES256GCMKey(AUTHENTICATED_SECRET)
     ciphertext, tag = authenticated_key.encrypt(b"payload", AUTHENTICATED_NONCE)
 
     for wrong_length in (0, 11, 13, 16):
@@ -457,9 +457,9 @@ def test_nonce_and_tag_lengths_are_checked():
         with pytest.raises(ValueError, match="nonce must be exactly 12 bytes"):
             authenticated_key.decrypt(ciphertext, bytes(wrong_length), tag)
         with pytest.raises(ValueError, match="nonce must be exactly 12 bytes"):
-            sz.Aes256GcmEncryptor(authenticated_key, bytes(wrong_length))
+            sz.AES256GCMEncryptor(authenticated_key, bytes(wrong_length))
         with pytest.raises(ValueError, match="nonce must be exactly 12 bytes"):
-            sz.Aes256GcmDecryptor(authenticated_key, bytes(wrong_length))
+            sz.AES256GCMDecryptor(authenticated_key, bytes(wrong_length))
 
     for wrong_length in (0, 15, 17, 32):
         with pytest.raises(ValueError, match="tag must be exactly 16 bytes"):
@@ -469,7 +469,7 @@ def test_nonce_and_tag_lengths_are_checked():
 def test_keyword_and_positional_arguments_agree():
     """Every entry point accepts its arguments positionally, by name, and mixed, and rejects a
     duplicate or unknown name."""
-    counter_key = sz.Aes256CtrKey(COUNTER_SECRET)
+    counter_key = sz.AES256CTRKey(COUNTER_SECRET)
     positional = counter_key.xor(b"payload", COUNTER_NONCE, 16)
     assert positional == counter_key.xor(b"payload", COUNTER_NONCE, offset=16)
     assert positional == counter_key.xor(b"payload", nonce=COUNTER_NONCE, offset=16)
@@ -482,7 +482,7 @@ def test_keyword_and_positional_arguments_agree():
     with pytest.raises(TypeError):
         counter_key.xor(b"payload")
 
-    authenticated_key = sz.Aes256GcmKey(AUTHENTICATED_SECRET)
+    authenticated_key = sz.AES256GCMKey(AUTHENTICATED_SECRET)
     ciphertext, tag = authenticated_key.encrypt(b"payload", AUTHENTICATED_NONCE, b"header")
     assert (ciphertext, tag) == authenticated_key.encrypt(
         text=b"payload", nonce=AUTHENTICATED_NONCE, associated=b"header"
@@ -497,22 +497,22 @@ def test_keyword_and_positional_arguments_agree():
     with pytest.raises(TypeError, match="unexpected keyword argument"):
         authenticated_key.encrypt(b"payload", AUTHENTICATED_NONCE, unknown=1)
 
-    encryptor = sz.Aes256GcmEncryptor(key=authenticated_key, nonce=AUTHENTICATED_NONCE)
+    encryptor = sz.AES256GCMEncryptor(key=authenticated_key, nonce=AUTHENTICATED_NONCE)
     assert encryptor.encrypt(b"payload") == ciphertext
-    decryptor = sz.Aes256GcmDecryptor(authenticated_key, nonce=AUTHENTICATED_NONCE)
+    decryptor = sz.AES256GCMDecryptor(authenticated_key, nonce=AUTHENTICATED_NONCE)
     assert decryptor.decrypt_unverified(ciphertext) == b"payload"
 
-    for chunked_type in (sz.Aes256GcmEncryptor, sz.Aes256GcmDecryptor):
-        with pytest.raises(TypeError, match="must be an Aes256GcmKey object"):
-            chunked_type(sz.Aes256CtrKey(COUNTER_SECRET), AUTHENTICATED_NONCE)
+    for chunked_type in (sz.AES256GCMEncryptor, sz.AES256GCMDecryptor):
+        with pytest.raises(TypeError, match="must be an AES256GCMKey object"):
+            chunked_type(sz.AES256CTRKey(COUNTER_SECRET), AUTHENTICATED_NONCE)
         with pytest.raises(TypeError, match="nonce specified twice"):
             chunked_type(authenticated_key, AUTHENTICATED_NONCE, nonce=AUTHENTICATED_NONCE)
 
 
 def test_buffer_protocol_inputs_agree():
     """`str`, `bytes`, `bytearray`, and `memoryview` carrying the same bytes are the same message."""
-    counter_key = sz.Aes256CtrKey(COUNTER_SECRET)
-    authenticated_key = sz.Aes256GcmKey(AUTHENTICATED_SECRET)
+    counter_key = sz.AES256CTRKey(COUNTER_SECRET)
+    authenticated_key = sz.AES256GCMKey(AUTHENTICATED_SECRET)
     text = "the second half is decrypted on its own"
     payload = text.encode()
 
@@ -530,8 +530,8 @@ def test_buffer_protocol_inputs_agree():
 
 def test_empty_inputs_are_accepted():
     """A zero-length message is a valid message in both modes, and still carries a tag."""
-    assert sz.Aes256CtrKey(COUNTER_SECRET).xor(b"", COUNTER_NONCE) == b""
-    ciphertext, tag = sz.Aes256GcmKey(AUTHENTICATED_SECRET).encrypt(b"", AUTHENTICATED_NONCE)
+    assert sz.AES256CTRKey(COUNTER_SECRET).xor(b"", COUNTER_NONCE) == b""
+    ciphertext, tag = sz.AES256GCMKey(AUTHENTICATED_SECRET).encrypt(b"", AUTHENTICATED_NONCE)
     assert ciphertext == b""
     assert len(tag) == TAG_LENGTH
 
@@ -552,13 +552,13 @@ def test_every_backend_reaches_the_known_answers(capabilities, vector):
     expected_ciphertext, expected_tag = bytes.fromhex(ciphertext_hex), bytes.fromhex(tag_hex)
 
     # A key keeps no mask, so the expansion and every call take it.
-    key = sz.Aes256GcmKey(secret, capabilities=capabilities)
+    key = sz.AES256GCMKey(secret, capabilities=capabilities)
     sealed = key.encrypt(plaintext, nonce, associated, capabilities=capabilities)
     assert sealed == (expected_ciphertext, expected_tag)
     opened = key.decrypt(expected_ciphertext, nonce, expected_tag, associated, capabilities=capabilities)
     assert opened == plaintext
 
-    counter_key = sz.Aes256CtrKey(COUNTER_VECTOR_SECRET, capabilities=capabilities)
+    counter_key = sz.AES256CTRKey(COUNTER_VECTOR_SECRET, capabilities=capabilities)
     offset = COUNTER_VECTOR_BLOCK_INDEX * 16
     transformed = counter_key.xor(
         COUNTER_VECTOR_PLAINTEXT, COUNTER_VECTOR_NONCE, offset=offset, capabilities=capabilities
@@ -575,7 +575,7 @@ def test_ctr_agrees_across_backends(backend_results, length: int, rng: Random):
         for offset in (0, 1, 15, 16, 17, 4096):
 
             def transform(capabilities, payload=payload, offset=offset):
-                key = sz.Aes256CtrKey(COUNTER_SECRET, capabilities=capabilities)
+                key = sz.AES256CTRKey(COUNTER_SECRET, capabilities=capabilities)
                 return key.xor(payload, COUNTER_NONCE, offset=offset, capabilities=capabilities)
 
             assert_backends_agree(
@@ -594,7 +594,7 @@ def test_gcm_agrees_across_backends(backend_results, length: int, rng: Random):
             associated = random_bytes(rng, associated_length)
 
             def encrypt(capabilities=None, payload=payload, associated=associated):
-                key = sz.Aes256GcmKey(AUTHENTICATED_SECRET, capabilities=capabilities)
+                key = sz.AES256GCMKey(AUTHENTICATED_SECRET, capabilities=capabilities)
                 return key.encrypt(payload, AUTHENTICATED_NONCE, associated, capabilities=capabilities)
 
             assert_backends_agree(
@@ -607,7 +607,7 @@ def test_gcm_agrees_across_backends(backend_results, length: int, rng: Random):
             ciphertext, tag = encrypt()
 
             def decrypt(capabilities, ciphertext=ciphertext, tag=tag, associated=associated):
-                key = sz.Aes256GcmKey(AUTHENTICATED_SECRET, capabilities=capabilities)
+                key = sz.AES256GCMKey(AUTHENTICATED_SECRET, capabilities=capabilities)
                 return key.decrypt(ciphertext, AUTHENTICATED_NONCE, tag, associated, capabilities=capabilities)
 
             assert_backends_agree(backend_results(decrypt), oracle=payload)
@@ -622,8 +622,8 @@ def test_gcm_streaming_agrees_across_backends(backend_results, chunk_size: int, 
     associated = random_bytes(rng, 19)
 
     def streamed(capabilities, body=body, associated=associated):
-        key = sz.Aes256GcmKey(AUTHENTICATED_SECRET, capabilities=capabilities)
-        encryptor = sz.Aes256GcmEncryptor(key, AUTHENTICATED_NONCE, capabilities=capabilities)
+        key = sz.AES256GCMKey(AUTHENTICATED_SECRET, capabilities=capabilities)
+        encryptor = sz.AES256GCMEncryptor(key, AUTHENTICATED_NONCE, capabilities=capabilities)
         encryptor.associate(associated, capabilities=capabilities)
         pieces = [
             encryptor.encrypt(body[start : start + chunk_size], capabilities=capabilities)
@@ -632,7 +632,7 @@ def test_gcm_streaming_agrees_across_backends(backend_results, chunk_size: int, 
         return b"".join(pieces), encryptor.digest(capabilities=capabilities)
 
     def one_shot(body=body, associated=associated):
-        return sz.Aes256GcmKey(AUTHENTICATED_SECRET).encrypt(body, AUTHENTICATED_NONCE, associated)
+        return sz.AES256GCMKey(AUTHENTICATED_SECRET).encrypt(body, AUTHENTICATED_NONCE, associated)
 
     assert_backends_agree(backend_results(streamed), oracle=one_shot())
 
@@ -642,7 +642,7 @@ def test_ctr_seek_holds_on_every_backend(capabilities, rng: Random):
     span = 512
     body = random_bytes(rng, span)
 
-    key = sz.Aes256CtrKey(COUNTER_SECRET, capabilities=capabilities)
+    key = sz.AES256CTRKey(COUNTER_SECRET, capabilities=capabilities)
     whole = key.xor(body, COUNTER_NONCE, capabilities=capabilities)
     for offset in range(130):
         assert key.xor(body[offset:], COUNTER_NONCE, offset=offset, capabilities=capabilities) == whole[offset:]
@@ -661,7 +661,7 @@ keystream block, inside a hash block, and astride both."""
 def counter_cipher_from_pycryptodome(aes, secret: bytes, nonce: bytes, byte_offset: int):
     """A pycryptodome counter-mode object entered at `byte_offset`, its partial block already spent.
 
-    `Aes256CtrKey` builds its counter block from the 12 nonce bytes followed by a big-endian 32-bit block
+    `AES256CTRKey` builds its counter block from the 12 nonce bytes followed by a big-endian 32-bit block
     index, which is what `initial_value` spells once `nonce` is emptied, and a byte offset inside a
     block is reached by discarding that many keystream bytes.
     """
@@ -677,7 +677,7 @@ def test_ctr_matches_pycryptodome(rng: Random):
     """Counter mode must reach byte for byte what an independent implementation reaches, at every
     length and every seek offset, including offsets that land mid-block."""
     aes = pytest.importorskip("Crypto.Cipher.AES", reason="pycryptodome is not installed")
-    key = sz.Aes256CtrKey(COUNTER_SECRET)
+    key = sz.AES256CTRKey(COUNTER_SECRET)
 
     for length in VECTOR_WIDTH_LENGTHS:
         body = random_bytes(rng, length)
@@ -691,7 +691,7 @@ def test_gcm_matches_pycryptodome(associated_length: int, rng: Random):
     """One-shot authenticated encryption must reach the same ciphertext and the same tag as an
     independent implementation, over every message length crossed with every associated length."""
     aes = pytest.importorskip("Crypto.Cipher.AES", reason="pycryptodome is not installed")
-    key = sz.Aes256GcmKey(AUTHENTICATED_SECRET)
+    key = sz.AES256GCMKey(AUTHENTICATED_SECRET)
     associated = random_bytes(rng, associated_length)
 
     for length in VECTOR_WIDTH_LENGTHS:
@@ -717,15 +717,15 @@ def test_gcm_streaming_matches_pycryptodome(chunk_size: int, rng: Random):
     oracle.update(associated)
     expected_ciphertext, expected_tag = oracle.encrypt_and_digest(body)
 
-    key = sz.Aes256GcmKey(AUTHENTICATED_SECRET)
-    encryptor = sz.Aes256GcmEncryptor(key, AUTHENTICATED_NONCE)
+    key = sz.AES256GCMKey(AUTHENTICATED_SECRET)
+    encryptor = sz.AES256GCMEncryptor(key, AUTHENTICATED_NONCE)
     for start in range(0, len(associated), chunk_size):
         encryptor.associate(associated[start : start + chunk_size])
     sealed = [encryptor.encrypt(body[start : start + chunk_size]) for start in range(0, span, chunk_size)]
     assert b"".join(sealed) == expected_ciphertext
     assert encryptor.digest() == expected_tag
 
-    decryptor = sz.Aes256GcmDecryptor(key, AUTHENTICATED_NONCE)
+    decryptor = sz.AES256GCMDecryptor(key, AUTHENTICATED_NONCE)
     for start in range(0, len(associated), chunk_size):
         decryptor.associate(associated[start : start + chunk_size])
     opened = [

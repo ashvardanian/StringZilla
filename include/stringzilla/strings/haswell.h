@@ -14,9 +14,9 @@
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_HASWELL_
 
-#include "stringzilla/find/haswell.h"      // `sz_find_byteset_haswell_`
-#include "stringzilla/utf8_norm/haswell.h" // `sz_utf8_norm_haswell`, `sz_utf8_find_denormalized_haswell`
-#include "stringzilla/strings/serial.h"    // `sz_strings_walks_t`
+#include "stringzilla/find/haswell.h"           // `sz_find_byteset_haswell_`
+#include "stringzilla/utf8_normalize/haswell.h" // `sz_utf8_normalize_haswell`, `sz_utf8_find_denormalized_haswell`
+#include "stringzilla/strings/serial.h"         // `sz_strings_walks_t`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -223,7 +223,7 @@ STRINGZILLA_API sz_status_t sz_strings_normalize_haswell(sz_strings_view_t const
                                                          sz_size_t workspace_bytes, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     return sz_strings_normalize_with_(strings, order, count, form, tape, workspace, workspace_bytes,
-                                      &sz_utf8_norm_haswell);
+                                      &sz_utf8_normalize_haswell);
 }
 #endif // STRINGZILLA_FAMILY_STRINGS
 

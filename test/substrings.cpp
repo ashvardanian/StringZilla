@@ -42,7 +42,7 @@ static sz_status_t substrings_engine_init_dispatched_(sz_substrings_engine_t *en
                                                       sz_size_t haystacks_budget, sz_allocator_t *allocator,
                                                       sz_stream_t stream) {
     return sz_substrings_engine_init(engine, needles, case_sensitivity, overlap_policy, hot_states, matches_budget,
-                                     haystacks_budget, sz_cap_cpus_k, allocator, stream);
+                                     haystacks_budget, allocator, sz_cap_cpus_k, stream);
 }
 
 /** The dispatched builder and the verbs that walk whatever capability it prepared for. */
@@ -56,7 +56,7 @@ static sz_status_t build_over_(std::vector<std::string> const &needles, sz_case_
     std::vector<sz_string_view_t> views;
     sz_strings_view_t const needle_strings = strings_over_(needles, views);
     return sz_substrings_engine_init(engine, &needle_strings, sensitivity, sz_substrings_overlapping_k,
-                                     STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO, 0, 0, sz_cap_cpus_k, allocator, nullptr);
+                                     STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO, 0, 0, allocator, sz_cap_cpus_k, nullptr);
 }
 
 /** An allocator granting its first @c grants requests and refusing the rest, tallying the
@@ -103,7 +103,7 @@ static void check_build_refusals_(std::vector<std::string> const &needles, sz_ca
             return;
         }
         expect_equal(status, sz_bad_alloc_k);
-        expect_equal(engine.memory, nullptr, "A refused build leaves the engine untouched");
+        expect_equal(engine.tables.host, nullptr, "A refused build leaves the engine untouched");
         expect_equal(rationed.bytes_held, 0, "A refused build returns everything it took");
     }
 }
@@ -182,7 +182,7 @@ void test_substrings_safety() {
     sz_strings_view_t const haystack_strings = strings_over_(haystacks, haystack_views);
     sz_strings_view_t const replacement_strings = strings_over_(replacements, replacement_views);
     expect_equal(sz_substrings_engine_init(&engine, &needle_strings, sz_cased_k, sz_substrings_overlapping_k,
-                                           STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO, 0, 0, sz_cap_cpus_k, &heap.allocator,
+                                           STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO, 0, 0, &heap.allocator, sz_cap_cpus_k,
                                            nullptr),
                  sz_success_k);
     substrings_workspace_t workspace(sz_substrings_workspace, engine, haystacks.size());
@@ -279,8 +279,8 @@ void test_substrings_safety() {
         std::vector<sz_size_t> offsets(haystacks.size() + 1, 0);
         sz_substrings_engine_t covering;
         expect_equal(sz_substrings_engine_init(&covering, &needle_strings, sz_cased_k, sz_substrings_leftmost_first_k,
-                                               STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO, 0, 0, sz_cap_cpus_k,
-                                               &heap.allocator, nullptr),
+                                               STRINGZILLA_SUBSTRINGS_HOT_STATES_AUTO, 0, 0, &heap.allocator,
+                                               sz_cap_cpus_k, nullptr),
                      sz_success_k);
         substrings_workspace_t covering_workspace(sz_substrings_workspace, covering, haystacks.size());
         expect_equal(sz_substrings_replace(&covering, &haystack_strings, &one_strings, nullptr, 0, offsets.data(),
@@ -303,7 +303,7 @@ void test_substrings_safety() {
         sz_allocator_t refusing = refusing_c_allocator();
         sz_substrings_engine_t refused {};
         expect_equal(build_over_(needles, sz_cased_k, &refusing, &refused), sz_bad_alloc_k);
-        expect_equal(refused.memory, nullptr);
+        expect_equal(refused.tables.host, nullptr);
     }
 
     // Every allocation site of the build refused in turn, past the trie's and the arena's first growth.

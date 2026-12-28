@@ -26,8 +26,9 @@
 #if STRINGZILLA_ARCH_ROCM_
 #include <hip/hip_runtime.h> // `hipLaunchKernel`, `hipMallocManaged`, `hipSetDevice`
 
-#if (STRINGZILLA_HEADER_ONLY || STRINGZILLA_TARGET_ROCM) && (STRINGZILLA_FAMILY_UTF8_NORM || STRINGZILLA_FAMILY_STRINGS)
-#include "stringzilla/utf8_norm/simt.cuh" // `sz_utf8_norm_tables_place_simt_`
+#if (STRINGZILLA_HEADER_ONLY || STRINGZILLA_TARGET_ROCM) && \
+    (STRINGZILLA_FAMILY_UTF8_NORMALIZE || STRINGZILLA_FAMILY_STRINGS)
+#include "stringzilla/utf8_normalize/simt.cuh" // `sz_utf8_normalize_tables_place_simt_`
 #endif
 
 #ifdef __cplusplus
@@ -37,12 +38,12 @@ extern "C" {
 #pragma region Device Memory
 
 /** A stream this library made or adopted. Freeing it destroys @c owned_queue, null for an adopted
- *  queue, and the normalization tables @c utf8_norm_tables uploaded. */
+ *  queue, and the normalization tables @c utf8_normalize_tables uploaded. */
 typedef struct sz_stream_rocm_t_ {
     hipStream_t queue;
     int device;
     hipStream_t owned_queue;
-    void *utf8_norm_tables;
+    void *utf8_normalize_tables;
 } sz_stream_rocm_t_;
 
 /** The @c hipStream_t of a stream record. */
@@ -363,20 +364,18 @@ STRINGZILLA_INLINE sz_status_t sz_fill_rocm_(void *target, sz_size_t length, sz_
                : sz_device_code_mismatch_k;
 }
 
-/** Allocates @p memory_bytes of the stream's device memory into @p memory_device and copies the
- *  host block @p memory into it on @p stream, waiting for the copy so a verb on any stream of the
- *  device reads it whole. @c sz_free_device_rocm_ releases the copy. */
-STRINGZILLA_INLINE sz_status_t sz_engine_mirror_rocm_(void const *memory, sz_size_t memory_bytes, void **memory_device,
-                                                      sz_stream_t stream) {
+/** Copies the host side of @p tables into the stream's device memory, waiting for the copy so a
+ *  verb on any stream of the device reads it whole. @c sz_free_device_rocm_ releases the copy. */
+STRINGZILLA_INLINE sz_status_t sz_engine_mirror_rocm_(sz_engine_tables_t *tables, sz_stream_t stream) {
     sz_status_t status;
-    *memory_device = sz_allocate_device_rocm_(memory_bytes, STRINGZILLA_NULL, stream);
-    if (!*memory_device) return sz_bad_alloc_k;
-    status = sz_copy_rocm_(*memory_device, memory, memory_bytes, stream);
+    tables->device = sz_allocate_device_rocm_(tables->bytes, STRINGZILLA_NULL, stream);
+    if (!tables->device) return sz_bad_alloc_k;
+    status = sz_copy_rocm_(tables->device, tables->host, tables->bytes, stream);
     if (status == sz_success_k && hipStreamSynchronize(sz_stream_queue_rocm_(stream)) != hipSuccess)
         status = sz_device_code_mismatch_k;
     if (status == sz_success_k) return status;
-    sz_free_device_rocm_(*memory_device, memory_bytes, STRINGZILLA_NULL, stream);
-    *memory_device = STRINGZILLA_NULL;
+    sz_free_device_rocm_(tables->device, tables->bytes, STRINGZILLA_NULL, stream);
+    tables->device = STRINGZILLA_NULL;
     return status;
 }
 
@@ -388,7 +387,7 @@ STRINGZILLA_INLINE void sz_stream_free_rocm_(sz_stream_t stream) {
     sz_allocator_t heap;
     int caller = 0;
     if (sz_device_enter_rocm_(stream, &caller) == sz_success_k) {
-        if (record->utf8_norm_tables) sz_unused_(hipFree(record->utf8_norm_tables));
+        if (record->utf8_normalize_tables) sz_unused_(hipFree(record->utf8_normalize_tables));
         if (record->owned_queue) sz_unused_(hipStreamDestroy(record->owned_queue));
         sz_device_leave_rocm_(caller);
     }
@@ -431,7 +430,7 @@ STRINGZILLA_INLINE sz_status_t sz_stream_fill_rocm_(hipStream_t queue, int devic
     record = (sz_stream_rocm_t_ *)heap.allocate(sizeof(sz_stream_rocm_t_), heap.handle, STRINGZILLA_NULL);
     if (!record) return sz_bad_alloc_k;
     record->queue = queue, record->device = device;
-    record->owned_queue = owned_queue, record->utf8_norm_tables = STRINGZILLA_NULL;
+    record->owned_queue = owned_queue, record->utf8_normalize_tables = STRINGZILLA_NULL;
     *stream = (sz_stream_t)record;
     return sz_success_k;
 }
@@ -451,29 +450,37 @@ STRINGZILLA_INLINE sz_status_t sz_stream_init_rocm_(sz_size_t ordinal, sz_stream
     return status;
 }
 
-/** Wraps the caller's @c hipStream_t @p vendor_stream in a record on the device it belongs to. */
-STRINGZILLA_INLINE sz_status_t sz_stream_adopt_rocm_(void *vendor_stream, sz_stream_t *stream) {
-    int device = 0;
+/** Wraps the caller's @c hipStream_t @p vendor_stream of device @p ordinal in a record, null for
+ *  that device's default queue. */
+STRINGZILLA_INLINE sz_status_t sz_stream_adopt_rocm_(sz_size_t ordinal, void *vendor_stream, sz_stream_t *stream) {
+    int caller = 0, device = 0;
     hipStreamCaptureStatus capture;
     *stream = STRINGZILLA_NULL;
-    if (!vendor_stream) return sz_missing_gpu_k;
+    if (ordinal >= sz_count_devices_rocm_()) return sz_missing_gpu_k;
+    if (hipGetDevice(&caller) != hipSuccess || hipSetDevice((int)ordinal) != hipSuccess) return sz_missing_gpu_k;
     // A capturing queue records the upload of the record's tables, which verbs then read empty. The
-    // legacy queue can't capture, but using it voids the captures of blocking ones.
+    // default queue can't capture, but using it voids the captures of blocking ones.
     hipError_t const queried = hipStreamIsCapturing((hipStream_t)vendor_stream, &capture);
-    if (queried == hipErrorStreamCaptureImplicit || (queried == hipSuccess && capture != hipStreamCaptureStatusNone))
-        return sz_device_code_mismatch_k;
-    if (hipStreamGetDevice((hipStream_t)vendor_stream, &device) != hipSuccess) return sz_missing_gpu_k;
+    sz_bool_t const capturing = (sz_bool_t)(queried == hipErrorStreamCaptureImplicit ||
+                                            (queried == hipSuccess && capture != hipStreamCaptureStatusNone));
+    sz_bool_t const reachable = (sz_bool_t)(!capturing && queried == hipSuccess &&
+                                            hipStreamGetDevice((hipStream_t)vendor_stream, &device) == hipSuccess &&
+                                            device == (int)ordinal);
+    sz_device_leave_rocm_(caller);
+    if (capturing) return sz_device_code_mismatch_k;
+    if (!reachable) return sz_device_memory_mismatch_k;
     return sz_stream_fill_rocm_((hipStream_t)vendor_stream, device, STRINGZILLA_NULL, stream);
 }
 
-#if (STRINGZILLA_HEADER_ONLY || STRINGZILLA_TARGET_ROCM) && (STRINGZILLA_FAMILY_UTF8_NORM || STRINGZILLA_FAMILY_STRINGS)
+#if (STRINGZILLA_HEADER_ONLY || STRINGZILLA_TARGET_ROCM) && \
+    (STRINGZILLA_FAMILY_UTF8_NORMALIZE || STRINGZILLA_FAMILY_STRINGS)
 
 /** Uploads every table the device lookups read into one block of the new record @p stream, one copy
  *  per table queued on it, so no verb allocates; a refusal frees the record and nulls @p stream. */
-STRINGZILLA_INLINE sz_status_t sz_utf8_norm_tables_upload_rocm_(sz_stream_t *stream) {
+STRINGZILLA_INLINE sz_status_t sz_utf8_normalize_tables_upload_rocm_(sz_stream_t *stream) {
     sz_stream_rocm_t_ *const record = (sz_stream_rocm_t_ *)*stream;
-    sz_utf8_norm_table_copy_simt_t copies[10];
-    sz_size_t const bytes = sz_utf8_norm_tables_place_simt_(STRINGZILLA_NULL, STRINGZILLA_NULL, copies);
+    sz_utf8_normalize_table_copy_simt_t copies[10];
+    sz_size_t const bytes = sz_utf8_normalize_tables_place_simt_(STRINGZILLA_NULL, STRINGZILLA_NULL, copies);
     void *block = STRINGZILLA_NULL;
     int caller = 0;
     sz_status_t status = sz_device_enter_rocm_(*stream, &caller);
@@ -487,14 +494,14 @@ STRINGZILLA_INLINE sz_status_t sz_utf8_norm_tables_upload_rocm_(sz_stream_t *str
                                    copies[index].bytes, *stream);
         sz_device_leave_rocm_(caller);
     }
-    record->utf8_norm_tables = block;
+    record->utf8_normalize_tables = block;
     if (status == sz_success_k) return status;
     sz_stream_free_rocm_(*stream);
     *stream = STRINGZILLA_NULL;
     return status;
 }
 #else
-STRINGZILLA_INLINE sz_status_t sz_utf8_norm_tables_upload_rocm_(sz_stream_t *stream) {
+STRINGZILLA_INLINE sz_status_t sz_utf8_normalize_tables_upload_rocm_(sz_stream_t *stream) {
     sz_unused_(stream);
     return sz_success_k;
 }
@@ -503,11 +510,11 @@ STRINGZILLA_INLINE sz_status_t sz_utf8_norm_tables_upload_rocm_(sz_stream_t *str
 #if STRINGZILLA_HEADER_ONLY
 STRINGZILLA_API sz_status_t sz_stream_init_rocm(sz_size_t ordinal, sz_stream_t *stream) {
     sz_status_t const status = sz_stream_init_rocm_(ordinal, stream);
-    return status == sz_success_k ? sz_utf8_norm_tables_upload_rocm_(stream) : status;
+    return status == sz_success_k ? sz_utf8_normalize_tables_upload_rocm_(stream) : status;
 }
-STRINGZILLA_API sz_status_t sz_stream_adopt_rocm(void *vendor_stream, sz_stream_t *stream) {
-    sz_status_t const status = sz_stream_adopt_rocm_(vendor_stream, stream);
-    return status == sz_success_k ? sz_utf8_norm_tables_upload_rocm_(stream) : status;
+STRINGZILLA_API sz_status_t sz_stream_adopt_rocm(sz_size_t ordinal, void *vendor_stream, sz_stream_t *stream) {
+    sz_status_t const status = sz_stream_adopt_rocm_(ordinal, vendor_stream, stream);
+    return status == sz_success_k ? sz_utf8_normalize_tables_upload_rocm_(stream) : status;
 }
 STRINGZILLA_API void sz_stream_free_rocm(sz_stream_t stream) { sz_stream_free_rocm_(stream); }
 STRINGZILLA_API sz_status_t sz_stream_synchronize_rocm(sz_stream_t stream) {

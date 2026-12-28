@@ -98,12 +98,12 @@ if let range = "Grüße".utf8UncasedFind(substring: "GRÜSSE") {
 }
 ```
 
-For repeated case-insensitive searches with the same needle, build a `Utf8UncasedNeedle` once and reuse it.
+For repeated case-insensitive searches with the same needle, build a `UTF8UncasedNeedle` once and reuse it.
 The needle is prepared once and never changes, so one needle can search from many threads at once.
 An empty needle matches at the start of any haystack with an empty range.
 
 ```swift
-let needle = Utf8UncasedNeedle("hello")
+let needle = try UTF8UncasedNeedle("hello")
 let r = needle.findFirst(in: "Say HELLO to the world")
 assert(r != nil)
 ```
@@ -111,17 +111,17 @@ assert(r != nil)
 `utf8UncasedFoldedBytes()` returns the fully case-folded UTF-8 bytes, which may be longer than the input since `"ß"` folds to `"ss"`.
 
 ```swift
-let folded = "Straße".utf8UncasedFoldedBytes()  // [UInt8] of "strasse"
+let folded = try "Straße".utf8UncasedFoldedBytes()  // [UInt8] of "strasse"
 assert(folded == Array("strasse".utf8))
 ```
 
 Normalization is driven by `StringZillaNormalizationForm`, one of `.nfc`, `.nfd`, `.nfkc`, or `.nfkd`.
-`utf8Normalized(_:)` returns the normalized UTF-8 bytes and defaults to `.nfc`, `utf8NormalizationViolation(_:)` returns the `Index?` of the first non-conforming byte, and `isUtf8Normalized(_:)` is a convenience `Bool`.
+`utf8Normalized(_:)` returns the normalized UTF-8 bytes and defaults to `.nfc`, `utf8NormalizationViolation(_:)` returns the `Index?` of the first non-conforming byte, and `isUTF8Normalized(_:)` is a convenience `Bool`.
 
 ```swift
-let nfc = "e\u{0301}".utf8Normalized(.nfc)  // composed "é" bytes
-assert("café".isUtf8Normalized(.nfc))       // already composed
-let fi = "\u{FB01}".utf8Normalized(.nfkc)   // ligature "ﬁ" → "fi" bytes
+let nfc = try "e\u{0301}".utf8Normalized(.nfc)  // composed "é" bytes
+assert("café".isUTF8Normalized(.nfc))       // already composed
+let fi = try "\u{FB01}".utf8Normalized(.nfkc)   // ligature "ﬁ" → "fi" bytes
 assert(fi == Array("fi".utf8))
 let bad = "e\u{0301}".utf8NormalizationViolation(.nfc) // Index of the violation
 assert(bad != nil)
@@ -160,11 +160,11 @@ let seeded = "the quick brown fox".hash(seed: 42)
 assert(h != seeded)  // a different seed yields a different hash
 ```
 
-For data arriving in chunks, `StringZillaHasher` hashes incrementally.
-`update(_:)` is chainable, `finalize()` and its alias `digest()` return the `UInt64` without consuming the state, and `reset(seed:)` restarts it.
+For data arriving in chunks, `Hasher` hashes incrementally.
+`update(_:)` is chainable, `finalize()` and its alias `digest()` return the `UInt64` without consuming the state, and `reset(seed:)` restarts it from the seed it is given.
 
 ```swift
-let hasher = StringZillaHasher(seed: 0)
+let hasher = Hasher(seed: 0)
 hasher.update("the quick ").update("brown fox")
 let digest = hasher.finalize()
 assert(digest == "the quick brown fox".hash())
@@ -177,11 +177,11 @@ let sum = "hello".sha256()  // [UInt8] of length 32
 assert(sum.count == 32)
 ```
 
-The streaming `StringZillaSha256` mirrors the incremental hasher.
+The streaming `SHA256` mirrors the incremental hasher.
 `update(_:)` accepts either a string view or a `[UInt8]`, `finalize()` and its alias `digest()` return the 32-byte digest, `hexdigest()` returns the 64-character lowercase hex string, and `reset()` restarts it.
 
 ```swift
-let sha = StringZillaSha256()
+let sha = SHA256()
 sha.update("hello, ").update("world")
 let hex = sha.hexdigest()  // 64-char hex string
 assert(hex.count == 64)

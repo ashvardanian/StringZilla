@@ -46,9 +46,9 @@ use super::*;
 /// With a prepared needle for repeated searches:
 ///
 /// ```
-/// use stringzilla::{utf8_uncased_search, Utf8UncasedNeedle};
+/// use stringzilla::{utf8_uncased_search, UTF8UncasedNeedle};
 ///
-/// let needle = Utf8UncasedNeedle::new(b"hello");
+/// let needle = UTF8UncasedNeedle::new(b"hello");
 ///
 /// // Analysed once in `new`, then only read by each search
 /// let result1 = utf8_uncased_search(b"Hello World", &needle);
@@ -61,7 +61,7 @@ use super::*;
 pub fn utf8_uncased_search<Haystack, Needle>(haystack: Haystack, needle: Needle) -> Option<(usize, usize)>
 where
     Haystack: AsRef<[u8]>,
-    Needle: Utf8UncasedNeedleArg,
+    Needle: UTF8UncasedNeedleArg,
 {
     needle.find_uncased_in(haystack.as_ref())
 }
@@ -75,14 +75,14 @@ where
 /// # Examples
 ///
 /// ```
-/// use stringzilla::{utf8_uncased_search, Utf8UncasedNeedle};
+/// use stringzilla::{utf8_uncased_search, UTF8UncasedNeedle};
 ///
-/// let needle = Utf8UncasedNeedle::new(b"hello");
+/// let needle = UTF8UncasedNeedle::new(b"hello");
 /// assert_eq!(utf8_uncased_search(b"Hello World", &needle), Some((0, 5)));
 /// assert_eq!(utf8_uncased_search(b"say HELLO", &needle), Some((4, 5)));
 /// ```
 #[repr(C)]
-pub struct Utf8UncasedNeedle<'a> {
+pub struct UTF8UncasedNeedle<'a> {
     start: *const u8,
     length: usize,
     offset_in_unfolded: usize,
@@ -96,10 +96,10 @@ pub struct Utf8UncasedNeedle<'a> {
 }
 
 // The pointer borrows `&'a [u8]` and searches never write through it or the analysis.
-unsafe impl Send for Utf8UncasedNeedle<'_> {}
-unsafe impl Sync for Utf8UncasedNeedle<'_> {}
+unsafe impl Send for UTF8UncasedNeedle<'_> {}
+unsafe impl Sync for UTF8UncasedNeedle<'_> {}
 
-impl<'a> Utf8UncasedNeedle<'a> {
+impl<'a> UTF8UncasedNeedle<'a> {
     /// Prepares `needle` for uncased search, analysing how it folds.
     pub fn new(needle: &'a [u8]) -> Self {
         let mut prepared = MaybeUninit::<Self>::zeroed();
@@ -139,19 +139,19 @@ impl<'a> Utf8UncasedNeedle<'a> {
 ///
 /// This trait is implemented for:
 /// - Any type implementing `AsRef<[u8]>`, such as strings and byte slices
-/// - [`Utf8UncasedNeedle`] references for efficient repeated searches
-pub trait Utf8UncasedNeedleArg {
+/// - [`UTF8UncasedNeedle`] references for efficient repeated searches
+pub trait UTF8UncasedNeedleArg {
     /// Performs the uncased search in the given haystack.
     fn find_uncased_in(self, haystack: &[u8]) -> Option<(usize, usize)>;
 }
 
-impl<Source: AsRef<[u8]>> Utf8UncasedNeedleArg for Source {
+impl<Source: AsRef<[u8]>> UTF8UncasedNeedleArg for Source {
     fn find_uncased_in(self, haystack: &[u8]) -> Option<(usize, usize)> {
-        utf8_uncased_search(haystack, &Utf8UncasedNeedle::new(self.as_ref()))
+        utf8_uncased_search(haystack, &UTF8UncasedNeedle::new(self.as_ref()))
     }
 }
 
-impl Utf8UncasedNeedleArg for &Utf8UncasedNeedle<'_> {
+impl UTF8UncasedNeedleArg for &UTF8UncasedNeedle<'_> {
     fn find_uncased_in(self, haystack: &[u8]) -> Option<(usize, usize)> {
         let mut match_length: usize = 0;
         let mut result = core::ptr::null();
@@ -243,10 +243,10 @@ where
 /// # Examples
 ///
 /// ```
-/// use stringzilla::{Utf8UncasedMatches, IndexSpan};
+/// use stringzilla::{UTF8UncasedMatches, IndexSpan};
 ///
 /// let haystack = b"Hello WORLD, hello world";
-/// let matches: Vec<IndexSpan> = Utf8UncasedMatches::new(haystack, b"hello").collect();
+/// let matches: Vec<IndexSpan> = UTF8UncasedMatches::new(haystack, b"hello").collect();
 /// assert_eq!(matches.len(), 2);
 /// assert_eq!(matches[0], IndexSpan::new(0, 5));
 /// assert_eq!(matches[1], IndexSpan::new(13, 5));
@@ -255,32 +255,32 @@ where
 /// With overlapping matches:
 ///
 /// ```
-/// use stringzilla::{Utf8UncasedMatches, IndexSpan};
+/// use stringzilla::{UTF8UncasedMatches, IndexSpan};
 ///
 /// let haystack = b"aAaAa";
-/// let matches: Vec<IndexSpan> = Utf8UncasedMatches::new(haystack, b"aA").overlapping().collect();
+/// let matches: Vec<IndexSpan> = UTF8UncasedMatches::new(haystack, b"aA").overlapping().collect();
 /// assert_eq!(matches.len(), 4); // Overlapping matches
 /// ```
-pub struct Utf8UncasedMatches<'a, O: Overlaps = NonOverlapping> {
-    needle: Utf8UncasedNeedle<'a>,
+pub struct UTF8UncasedMatches<'a, O: Overlaps = NonOverlapping> {
+    needle: UTF8UncasedNeedle<'a>,
     rest: Option<&'a [u8]>, // The text after the last match's stride, `None` once exhausted
     offset: usize,          // Bytes of the haystack before `rest`
     _overlaps: PhantomData<O>,
 }
 
-impl<'a> Utf8UncasedMatches<'a, NonOverlapping> {
+impl<'a> UTF8UncasedMatches<'a, NonOverlapping> {
     /// Creates a new iterator for non-overlapping uncased matches.
     pub fn new(haystack: &'a [u8], needle: &'a [u8]) -> Self {
-        Self { needle: Utf8UncasedNeedle::new(needle), rest: Some(haystack), offset: 0, _overlaps: PhantomData }
+        Self { needle: UTF8UncasedNeedle::new(needle), rest: Some(haystack), offset: 0, _overlaps: PhantomData }
     }
 
     /// Report overlapping matches too, a compile-time policy returning the `Overlapping` variant.
-    pub fn overlapping(self) -> Utf8UncasedMatches<'a, Overlapping> {
-        Utf8UncasedMatches { needle: self.needle, rest: self.rest, offset: self.offset, _overlaps: PhantomData }
+    pub fn overlapping(self) -> UTF8UncasedMatches<'a, Overlapping> {
+        UTF8UncasedMatches { needle: self.needle, rest: self.rest, offset: self.offset, _overlaps: PhantomData }
     }
 }
 
-impl<'a, O: Overlaps> Iterator for Utf8UncasedMatches<'a, O> {
+impl<'a, O: Overlaps> Iterator for UTF8UncasedMatches<'a, O> {
     type Item = IndexSpan;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -439,24 +439,24 @@ mod tests {
 
     #[test]
     fn utf8_uncased_matches_of_an_empty_needle_land_on_codepoint_boundaries() {
-        let matches: Vec<_> = Utf8UncasedMatches::new(b"abc", b"").collect();
+        let matches: Vec<_> = UTF8UncasedMatches::new(b"abc", b"").collect();
         assert_eq!(matches.len(), 4);
         assert!(matches.iter().all(|span| span.length == 0));
         assert_eq!(sz::utf8_uncased_search(b"abc", b""), Some((0, 0)));
         // One match per codepoint boundary, never inside the two-byte "é".
         let boundaries = [0, 1, 3].map(|offset| IndexSpan::new(offset, 0));
         let haystack = "a\u{e9}".as_bytes();
-        assert_eq!(Utf8UncasedMatches::new(haystack, b"").collect::<Vec<_>>(), boundaries);
-        assert_eq!(Utf8UncasedMatches::new(haystack, b"").overlapping().collect::<Vec<_>>(), boundaries);
+        assert_eq!(UTF8UncasedMatches::new(haystack, b"").collect::<Vec<_>>(), boundaries);
+        assert_eq!(UTF8UncasedMatches::new(haystack, b"").overlapping().collect::<Vec<_>>(), boundaries);
         // A truncated three-byte rune runs to the end as one step, and the end still matches.
         let truncated = [0, 1, 3].map(|offset| IndexSpan::new(offset, 0));
-        assert_eq!(Utf8UncasedMatches::new(b"a\xE4\xB8", b"").collect::<Vec<_>>(), truncated);
+        assert_eq!(UTF8UncasedMatches::new(b"a\xE4\xB8", b"").collect::<Vec<_>>(), truncated);
     }
 
     #[test]
     fn utf8_uncased_needle_is_shared_across_threads() {
         fn assert_shareable<Shared: Send + Sync>(_: &Shared) {}
-        let needle = Utf8UncasedNeedle::new("stra\u{df}e".as_bytes());
+        let needle = UTF8UncasedNeedle::new("stra\u{df}e".as_bytes());
         assert_shareable(&needle);
         assert_eq!(needle.as_bytes(), "stra\u{df}e".as_bytes());
         assert_eq!(sz::utf8_uncased_search(b"Die STRASSE", &needle), Some((4, 7)));

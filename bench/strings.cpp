@@ -40,7 +40,7 @@
 
 #include <fmt/format.h> // `fmt::format`
 
-#include "stringzilla/utf8_norm.h" // `sz_utf8_norm_target_capacity`
+#include "stringzilla/utf8_normalize.h" // `sz_utf8_normalize_target_capacity`
 
 #include "cross.hpp" // `strings_input_t`
 
@@ -198,17 +198,17 @@ void bench_strings_escape(environment_t const &env, corpus_t const &corpus, std:
 }
 
 /** Benchmarks normalizing batches of lines to NFC and NFKC_Casefold against a loop that normalizes
- *  each line alone through @c sz_utf8_norm_best, into scratch sized for its worst case. */
+ *  each line alone through @c sz_utf8_normalize_best, into scratch sized for its worst case. */
 void bench_strings_normalize(environment_t const &env, corpus_t const &corpus, std::size_t batch) {
     strings_input_t lines(corpus);
     auto const bench_form = [&](char const *name, sz_normal_form_t form) {
         strings_from_sz_t best {strings_normalize_call(cpu_best<sz_strings_normalize_best>, form), lines, batch};
         auto const normalize_alone = [form, scratch = std::string()](std::string &output,
                                                                      std::string_view line) mutable {
-            scratch.resize(max_of(scratch.size(), sz_utf8_norm_target_capacity(line.size(), form)));
+            scratch.resize(max_of(scratch.size(), sz_utf8_normalize_target_capacity(line.size(), form)));
             sz_size_t written = 0;
-            if (sz_utf8_norm_best(line.data(), line.size(), form, scratch.data(), &written, cpu_capabilities_enabled(),
-                                  nullptr) != sz_success_k)
+            if (sz_utf8_normalize_best(line.data(), line.size(), form, scratch.data(), &written,
+                                       cpu_capabilities_enabled(), nullptr) != sz_success_k)
                 throw std::runtime_error("A line would not normalize.");
             output.append(scratch.data(), written);
         };

@@ -21,4 +21,4 @@
 #include "stringzilla/utf8_wordbreaks/powervsx.h"   // `sz_utf8_wordbreaks_powervsx`
 #include "stringzilla/utf8_uncased_fold/powervsx.h" // `sz_utf8_uncased_fold_powervsx`
 #include "stringzilla/utf8_uncased/powervsx.h"      // `sz_utf8_uncased_search_powervsx`
-#include "stringzilla/utf8_norm/powervsx.h"         // `sz_utf8_norm_powervsx`
+#include "stringzilla/utf8_normalize/powervsx.h"    // `sz_utf8_normalize_powervsx`

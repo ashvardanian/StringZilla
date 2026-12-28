@@ -4,7 +4,7 @@
  *  @date September 29, 2026
  *  @brief Kernel benchmarks - Arm64 family: NEON, NEON AES, NEON SHA, SVE, SVE2, SVE2 AES.
  */
-#include "cross.hpp" // `bench_utf8_norm_kernels`
+#include "cross.hpp" // `bench_utf8_normalize_kernels`
 
 namespace ashvardanian::stringzilla::bench {
 
@@ -26,7 +26,7 @@ void bench_cross_arm64([[maybe_unused]] environment_t &env) {
         bench_utf8_graphemes_kernels<sz_utf8_graphemes_neon>(env, "neon");
         bench_utf8_sentences_kernels<sz_utf8_sentences_neon>(env, "neon");
         bench_utf8_linebreaks_kernels<sz_utf8_linebreaks_neon>(env, "neon");
-        bench_utf8_norm_kernels<sz_utf8_norm_neon>(env, "neon");
+        bench_utf8_normalize_kernels<sz_utf8_normalize_neon>(env, "neon");
         bench_utf8_find_denormalized_kernels<sz_utf8_find_denormalized_neon>(env, "neon");
         bench_utf8_uncased_fold_kernels<sz_utf8_uncased_fold_neon>(env, "neon");
         bench_utf8_uncased_search_kernels<sz_utf8_uncased_search_neon>(env, "neon");
@@ -78,7 +78,7 @@ void bench_cross_arm64([[maybe_unused]] environment_t &env) {
     if (section(env, "Cross SVE", sz_cap_sve_k)) {
         bench_find_kernels<sz_find_sve, sz_rfind_sve>(env, "sve");
         bench_find_byte_kernels<sz_find_byte_sve, sz_rfind_byte_sve>(env, "sve");
-        bench_utf8_norm_kernels<sz_utf8_norm_sve>(env, "sve");
+        bench_utf8_normalize_kernels<sz_utf8_normalize_sve>(env, "sve");
         bench_utf8_find_denormalized_kernels<sz_utf8_find_denormalized_sve>(env, "sve");
         bench_bytesum_kernels<sz_bytesum_sve>(env, "sve");
         bench_equal_kernels<sz_equal_sve>(env, "sve");
@@ -101,7 +101,7 @@ void bench_cross_arm64([[maybe_unused]] environment_t &env) {
         bench_utf8_graphemes_kernels<sz_utf8_graphemes_sve2>(env, "sve2");
         bench_utf8_sentences_kernels<sz_utf8_sentences_sve2>(env, "sve2");
         bench_utf8_linebreaks_kernels<sz_utf8_linebreaks_sve2>(env, "sve2");
-        bench_utf8_norm_kernels<sz_utf8_norm_sve2>(env, "sve2");
+        bench_utf8_normalize_kernels<sz_utf8_normalize_sve2>(env, "sve2");
         bench_utf8_find_denormalized_kernels<sz_utf8_find_denormalized_sve2>(env, "sve2");
         bench_utf8_uncased_fold_kernels<sz_utf8_uncased_fold_sve2>(env, "sve2");
         bench_utf8_uncased_search_kernels<sz_utf8_uncased_search_sve2>(env, "sve2");

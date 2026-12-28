@@ -4,9 +4,9 @@
  *  @date August 7, 2026
  *  @brief The shared iterator machinery behind the four UAX segmenters.
  */
-#include "stringzilla.h" // `Utf8Boundaries`
+#include "stringzilla.h" // `UTF8Boundaries`
 
-PyObject *Utf8Boundaries_make_(PyTypeObject *type, char const *name, sz_py_segmenter_t segmenter, PyObject *self,
+PyObject *UTF8Boundaries_make_(PyTypeObject *type, char const *name, sz_py_segmenter_t segmenter, PyObject *self,
                                PyObject *const *args, Py_ssize_t positional_args_count, PyObject *args_names_tuple) {
 
     int const is_member = self != NULL && PyObject_TypeCheck(self, StringType);
@@ -44,7 +44,7 @@ PyObject *Utf8Boundaries_make_(PyTypeObject *type, char const *name, sz_py_segme
         return NULL;
     }
 
-    Utf8Boundaries *iter = PyObject_New(Utf8Boundaries, type);
+    UTF8Boundaries *iter = PyObject_New(UTF8Boundaries, type);
     if (!iter) return PyErr_NoMemory();
 
     iter->text_obj = text_obj;
@@ -58,7 +58,7 @@ PyObject *Utf8Boundaries_make_(PyTypeObject *type, char const *name, sz_py_segme
     return (PyObject *)iter;
 }
 
-PyObject *Utf8Boundaries_next_(Utf8Boundaries *self) {
+PyObject *UTF8Boundaries_next_(UTF8Boundaries *self) {
     if (self->batch_index == self->batch_count) {
         if (self->start == self->end) return NULL;
         sz_status_t const status = self->segmenter(self->start, (sz_size_t)(self->end - self->start),
@@ -87,12 +87,12 @@ PyObject *Utf8Boundaries_next_(Utf8Boundaries *self) {
     return (PyObject *)result_obj;
 }
 
-void Utf8Boundaries_dealloc_(Utf8Boundaries *self) {
+void UTF8Boundaries_dealloc_(UTF8Boundaries *self) {
     Py_XDECREF(self->text_obj);
     sz_py_free_(self);
 }
 
-PyObject *Utf8Boundaries_iter_(PyObject *self) {
+PyObject *UTF8Boundaries_iterate_(PyObject *self) {
     Py_INCREF(self);
     return self;
 }

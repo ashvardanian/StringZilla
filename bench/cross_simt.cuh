@@ -86,7 +86,7 @@ struct simt_backend_t {
     sz_kernel_subdocuments_counts_t subdocuments_counts;
     sz_kernel_subdocuments_find_t subdocuments_find;
     sz_kernel_utf8_uncased_fold_t utf8_uncased_fold;
-    sz_kernel_utf8_norm_t utf8_norm;
+    sz_kernel_utf8_normalize_t utf8_normalize;
     sz_kernel_sha256_multistate_update_t sha256_multistate_update;
     sz_kernel_sha256_multistate_digest_t sha256_multistate_digest;
 };
@@ -463,8 +463,8 @@ inline bool substrings_fills_a_wave(sz_substrings_engine_t const &engine, substr
 inline std::size_t substrings_matches_emitted(simt_backend_t const &backend, substrings_prepared_t &engine,
                                               substrings_corpus_t const &resident,
                                               sz_strings_view_t const &device_haystacks) {
-    pinned_vector<sz_size_t> offsets(resident.views.size() + 1, 0,
-                                     policy_allocator<sz_size_t>(backend.runtime.pinned, backend.runtime.stream));
+    pinned_vector<sz_size_t> offsets = filled_vector(
+        resident.views.size() + 1, 0, policy_allocator<sz_size_t>(backend.runtime.pinned, backend.runtime.stream));
     substrings_workspace_t workspace(engine, resident, std::cref(backend.runtime));
     if (backend.substrings_find(&engine.raw(), &device_haystacks, nullptr, 0, offsets.data(), workspace.overflow.data(),
                                 workspace.block.data(), workspace.block.size(), backend.runtime.stream) != sz_success_k)
@@ -586,8 +586,8 @@ inline void bench_substrings_slice(simt_backend_t const &backend, environment_t 
         substrings_prepared_t probe = compiled_substrings(dictionary, sz_substrings_overlapping_k,
                                                           backend.substrings_engine_init, heap, matches_budget,
                                                           resident.views.size(), backend.runtime.stream);
-        fmt::println("Vocabulary {} holds {} needles over {} states, {} of them hot.", suffix.c_str(),
-                     dictionary.needles.size(), probe.raw().state_count, probe.raw().hot_count);
+        fmt::println("Vocabulary {} holds {} needles over {} slots, {} of them hot.", suffix.c_str(),
+                     dictionary.needles.size(), probe.raw().slots_count, probe.raw().hot_count);
         if (!substrings_fills_a_wave(probe.raw(), resident, resident_candidates_per_call(env, backend.runtime))) return;
         // A benchmark round must keep every match it finds, whatever the default budget.
         std::size_t const emitted = substrings_matches_emitted(backend, probe, resident, device_haystacks);
@@ -811,10 +811,11 @@ inline void bench_subdocuments_simt(simt_backend_t const &backend, environment_t
 
 #pragma endregion Regex and Subdocuments
 
-#pragma region UTF8 Norm and Fold
+#pragma region UTF8 Normalization and Fold
 
 /** Case folding and NFC normalization of every token, each device arm against the dispatch. */
-inline void bench_utf8_norm_and_fold(simt_backend_t const &backend, environment_t const &env, corpus_t const &corpus) {
+inline void bench_utf8_normalize_and_fold(simt_backend_t const &backend, environment_t const &env,
+                                          corpus_t const &corpus) {
     std::string const device_suffix = std::string(":") + backend.name + ":" +
                                       std::to_string(backend.runtime.selected.ordinal);
     {
@@ -827,17 +828,17 @@ inline void bench_utf8_norm_and_fold(simt_backend_t const &backend, environment_
               base);
     }
     {
-        auto dispatched = utf8_norm_from_sz {cpu_best<sz_utf8_norm_best>, corpus};
-        std::string const device_name = simt_arm(backend, "sz_utf8_norm");
-        std::optional<double> const base = bench_baseline(env, corpus, "sz_utf8_norm_best" + device_suffix,
+        auto dispatched = utf8_normalize_from_sz {cpu_best<sz_utf8_normalize_best>, corpus};
+        std::string const device_name = simt_arm(backend, "sz_utf8_normalize");
+        std::optional<double> const base = bench_baseline(env, corpus, "sz_utf8_normalize_best" + device_suffix,
                                                           {device_name}, dispatched);
         print(bench_unary(env, corpus, device_name, dispatched,
-                          utf8_norm_from_sz {backend.utf8_norm, corpus, std::cref(backend.runtime)}),
+                          utf8_normalize_from_sz {backend.utf8_normalize, corpus, std::cref(backend.runtime)}),
               base);
     }
 }
 
-#pragma endregion UTF8 Norm and Fold
+#pragma endregion UTF8 Normalization and Fold
 
 #pragma region SHA256
 
@@ -872,7 +873,8 @@ struct sha256_multistate_tape_from_sz_t {
         texts = resident_strings(runtime, strings);
         std::vector<sz_sha256_state_t> fresh(views.size());
         for (sz_sha256_state_t &state : fresh) sz_sha256_state_init_best(&state, cpu_capabilities_enabled(), nullptr);
-        digests.resize(views.size() * STRINGZILLA_SHA256_DIGEST_LENGTH);
+        if (failed(digests.resize_uninitialized(views.size() * STRINGZILLA_SHA256_DIGEST_LENGTH)))
+            throw std::bad_alloc();
         if (states.resize_uninitialized(fresh.size()) != sz::status_t::success_k ||
             runtime.copy(states.data(), fresh.data(), fresh.size() * sizeof(sz_sha256_state_t), runtime.stream) !=
                 sz_success_k ||
@@ -911,7 +913,7 @@ inline void bench_cross_simt(environment_t &env, simt_backend_t const &backend) 
     bench_regex_simt(backend, env, env.corpora.multilingual_slice());
     bench_subdocuments_simt(backend, env);
     fmt::println("Starting UTF-8 normalization and case folding benchmarks...");
-    bench_utf8_norm_and_fold(backend, env, env.corpora.multilingual_slice());
+    bench_utf8_normalize_and_fold(backend, env, env.corpora.multilingual_slice());
     bench_sha256_multistate_simt(backend, env);
 }
 

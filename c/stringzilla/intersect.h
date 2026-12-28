@@ -34,11 +34,11 @@ extern "C" {
  *
  *  @param[in] first_strings First immutable collection of strings to intersect, in any layout.
  *  @param[in] second_strings Second immutable collection of strings to intersect, in any layout.
- *  @param[in] allocator Source of temporary storage, or null for the heap.
  *  @param[in] seed Optional seed for the hash table to avoid attacks.
  *  @param[out] intersection_count Number of matching strings in both collections.
  *  @param[out] first_positions Offset positions of the matching strings from the @p first_strings.
  *  @param[out] second_positions Offset positions of the matching strings from @p second_strings.
+ *  @param[in] allocator Source of temporary storage, or null for the heap.
  *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *  @pre The @p first_positions array must fit as many items as the smaller collection holds.
@@ -58,8 +58,8 @@ extern "C" {
  *          sz_capabilities_enabled_cpu(&capabilities);
  *          sz_size_t intersection_count;
  *          sz_size_t first_positions[3], second_positions[3]; //? The smaller collection's size
- *          sz_status_t status = sz_intersect_best(&first_strings, &second_strings, NULL, 0,
- *              &intersection_count, first_positions, second_positions, capabilities, NULL);
+ *          sz_status_t status = sz_intersect_best(&first_strings, &second_strings, 0, *              &intersection_count,
+ first_positions, second_positions, NULL, capabilities, NULL);
  *          return status == sz_success_k && intersection_count == 2 ? 0 : 1;
  *      }
  *  @endcode
@@ -74,10 +74,11 @@ extern "C" {
  *  @par Statuses:
  *  - @c sz_missing_kernel_k No capability in @p capabilities has it.
  */
-STRINGZILLA_API sz_status_t sz_intersect_best(                                       //
-    sz_strings_view_t const *first_strings, sz_strings_view_t const *second_strings, //
-    sz_allocator_t *allocator, sz_u64_t seed, sz_size_t *intersection_count,         //
-    sz_size_t *first_positions, sz_size_t *second_positions,                         //
+STRINGZILLA_API sz_status_t sz_intersect_best( //
+    sz_strings_view_t const *first_strings, sz_strings_view_t const *second_strings, sz_u64_t seed,
+    sz_size_t *intersection_count,                           //
+    sz_size_t *first_positions, sz_size_t *second_positions, //
+    sz_allocator_t *allocator,                               //
     sz_capability_t capabilities, sz_stream_t stream);
 
 /**
@@ -241,38 +242,42 @@ typedef enum {
 } sz_join_semantics_t;
 
 /** @copydoc sz_intersect_best */
-STRINGZILLA_API sz_status_t sz_intersect_serial(                                     //
-    sz_strings_view_t const *first_strings, sz_strings_view_t const *second_strings, //
-    sz_allocator_t *allocator, sz_u64_t seed, sz_size_t *intersection_count,         //
-    sz_size_t *first_positions, sz_size_t *second_positions, sz_stream_t stream);
+STRINGZILLA_API sz_status_t sz_intersect_serial( //
+    sz_strings_view_t const *first_strings, sz_strings_view_t const *second_strings, sz_u64_t seed,
+    sz_size_t *intersection_count,                           //
+    sz_size_t *first_positions, sz_size_t *second_positions, //
+    sz_allocator_t *allocator, sz_stream_t stream);
 
 #if STRINGZILLA_TARGET_WESTMERE
 
 /** @copydoc sz_intersect_best */
-STRINGZILLA_API sz_status_t sz_intersect_westmere(                                   //
-    sz_strings_view_t const *first_strings, sz_strings_view_t const *second_strings, //
-    sz_allocator_t *allocator, sz_u64_t seed, sz_size_t *intersection_count,         //
-    sz_size_t *first_positions, sz_size_t *second_positions, sz_stream_t stream);
+STRINGZILLA_API sz_status_t sz_intersect_westmere( //
+    sz_strings_view_t const *first_strings, sz_strings_view_t const *second_strings, sz_u64_t seed,
+    sz_size_t *intersection_count,                           //
+    sz_size_t *first_positions, sz_size_t *second_positions, //
+    sz_allocator_t *allocator, sz_stream_t stream);
 
 #endif
 
 #if STRINGZILLA_TARGET_ICELAKE
 
 /** @copydoc sz_intersect_best */
-STRINGZILLA_API sz_status_t sz_intersect_icelake(                                    //
-    sz_strings_view_t const *first_strings, sz_strings_view_t const *second_strings, //
-    sz_allocator_t *allocator, sz_u64_t seed, sz_size_t *intersection_count,         //
-    sz_size_t *first_positions, sz_size_t *second_positions, sz_stream_t stream);
+STRINGZILLA_API sz_status_t sz_intersect_icelake( //
+    sz_strings_view_t const *first_strings, sz_strings_view_t const *second_strings, sz_u64_t seed,
+    sz_size_t *intersection_count,                           //
+    sz_size_t *first_positions, sz_size_t *second_positions, //
+    sz_allocator_t *allocator, sz_stream_t stream);
 
 #endif
 
 #if STRINGZILLA_TARGET_NEONAES
 
 /** @copydoc sz_intersect_best */
-STRINGZILLA_API sz_status_t sz_intersect_neonaes(                                    //
-    sz_strings_view_t const *first_strings, sz_strings_view_t const *second_strings, //
-    sz_allocator_t *allocator, sz_u64_t seed, sz_size_t *intersection_count,         //
-    sz_size_t *first_positions, sz_size_t *second_positions, sz_stream_t stream);
+STRINGZILLA_API sz_status_t sz_intersect_neonaes( //
+    sz_strings_view_t const *first_strings, sz_strings_view_t const *second_strings, sz_u64_t seed,
+    sz_size_t *intersection_count,                           //
+    sz_size_t *first_positions, sz_size_t *second_positions, //
+    sz_allocator_t *allocator, sz_stream_t stream);
 
 #endif
 
@@ -297,16 +302,17 @@ STRINGZILLA_API sz_status_t sz_intersect_find_kernel(sz_kernel_kind_t kind, sz_c
 #include "stringzilla/intersect/westmere.h" // `sz_intersect_westmere`
 #include "stringzilla/intersect/icelake.h"  // `sz_intersect_icelake`
 #include "stringzilla/intersect/neonaes.h"  // `sz_intersect_neonaes`
-#endif // STRINGZILLA_HEADER_ONLY
+#endif                                      // STRINGZILLA_HEADER_ONLY
 
 #pragma region Dispatch
 
 #if STRINGZILLA_HEADER_ONLY
 
-STRINGZILLA_API sz_status_t sz_intersect_best(                                       //
-    sz_strings_view_t const *first_strings, sz_strings_view_t const *second_strings, //
-    sz_allocator_t *allocator, sz_u64_t seed, sz_size_t *intersection_count,         //
-    sz_size_t *first_positions, sz_size_t *second_positions,                         //
+STRINGZILLA_API sz_status_t sz_intersect_best( //
+    sz_strings_view_t const *first_strings, sz_strings_view_t const *second_strings, sz_u64_t seed,
+    sz_size_t *intersection_count,                           //
+    sz_size_t *first_positions, sz_size_t *second_positions, //
+    sz_allocator_t *allocator,                               //
     sz_capability_t capabilities, sz_stream_t stream) {
     sz_unused_(first_strings), sz_unused_(second_strings), sz_unused_(allocator), sz_unused_(seed),
         sz_unused_(intersection_count), sz_unused_(first_positions), sz_unused_(second_positions),

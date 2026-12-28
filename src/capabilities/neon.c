@@ -24,4 +24,4 @@
 #include "stringzilla/utf8_linebreaks/neon.h"   // `sz_utf8_linebreaks_neon`
 #include "stringzilla/utf8_uncased_fold/neon.h" // `sz_utf8_uncased_fold_neon`
 #include "stringzilla/utf8_uncased/neon.h"      // `sz_utf8_uncased_search_neon`
-#include "stringzilla/utf8_norm/neon.h"         // `sz_utf8_norm_neon`
+#include "stringzilla/utf8_normalize/neon.h"    // `sz_utf8_normalize_neon`

@@ -14,9 +14,9 @@
 #if STRINGZILLA_ARCH_RISCV64_
 #if STRINGZILLA_ARCH_RISCV64_RVV_
 
-#include "stringzilla/find/rvv.h"      // `sz_find_byteset_rvv_`
-#include "stringzilla/utf8_norm/rvv.h" // `sz_utf8_norm_rvv`, `sz_utf8_find_denormalized_rvv`
-#include "stringzilla/strings/serial.h" // `sz_strings_walks_t`
+#include "stringzilla/find/rvv.h"           // `sz_find_byteset_rvv_`
+#include "stringzilla/utf8_normalize/rvv.h" // `sz_utf8_normalize_rvv`, `sz_utf8_find_denormalized_rvv`
+#include "stringzilla/strings/serial.h"     // `sz_strings_walks_t`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -103,7 +103,8 @@ STRINGZILLA_API sz_status_t sz_strings_normalize_rvv(sz_strings_view_t const *st
                                                      sz_strings_span_t const *tape, void *workspace,
                                                      sz_size_t workspace_bytes, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
-    return sz_strings_normalize_with_(strings, order, count, form, tape, workspace, workspace_bytes, &sz_utf8_norm_rvv);
+    return sz_strings_normalize_with_(strings, order, count, form, tape, workspace, workspace_bytes,
+                                      &sz_utf8_normalize_rvv);
 }
 #endif // STRINGZILLA_FAMILY_STRINGS
 

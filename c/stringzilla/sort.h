@@ -40,8 +40,8 @@ extern "C" {
  *  @param[in] strings Immutable collection of strings to sort, in any layout.
  *  @param[in] top_count Number of leading elements to fully order, or 0 to sort all of them.
  *  @param[in] reverse Whether to sort in descending order.
- *  @param[in] allocator Source of temporary storage, linear in the count, or null for the heap.
  *  @param[out] order Output permutation that sorts the elements.
+ *  @param[in] allocator Source of temporary storage, linear in the count, or null for the heap.
  *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *  @pre The @p order array must fit at least as many integers as @p strings holds.
@@ -61,7 +61,7 @@ extern "C" {
  *          sz_capabilities_enabled_cpu(&capabilities);
  *          sz_size_t order[3];
  *          sz_status_t status =
- *              sz_sort_order_best(&strings, 0, sz_false_k, NULL, order, capabilities, NULL);
+ *              sz_sort_order_best(&strings, 0, sz_false_k, order, NULL, capabilities, NULL);
  *          return status == sz_success_k && order[0] == 1 && order[1] == 0 && order[2] == 2 ? 0 : 1;
  *      }
  *  @endcode
@@ -79,7 +79,7 @@ extern "C" {
  *  - @c sz_missing_kernel_k No capability in @p capabilities has it.
  */
 STRINGZILLA_API sz_status_t sz_sort_order_best(sz_strings_view_t const *strings, sz_size_t top_count, sz_bool_t reverse,
-                                               sz_allocator_t *allocator, sz_size_t *order,
+                                               sz_size_t *order, sz_allocator_t *allocator,
                                                sz_capability_t capabilities, sz_stream_t stream);
 
 /**
@@ -92,8 +92,8 @@ STRINGZILLA_API sz_status_t sz_sort_order_best(sz_strings_view_t const *strings,
  *  @param[in] strings Immutable collection of UTF-8 strings to sort, in any layout.
  *  @param[in] top_count Number of leading elements to fully order, or 0 to sort all of them.
  *  @param[in] reverse Whether to sort in descending order.
- *  @param[in] allocator Source of temporary storage, linear in the count, or null for the heap.
  *  @param[out] order Output permutation that sorts the elements.
+ *  @param[in] allocator Source of temporary storage, linear in the count, or null for the heap.
  *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the GPU stream of that device to queue on.
  *  @pre The @p order array must fit at least as many integers as @p strings holds.
@@ -112,30 +112,30 @@ STRINGZILLA_API sz_status_t sz_sort_order_best(sz_strings_view_t const *strings,
  *  - @c sz_missing_kernel_k No capability in @p capabilities has it.
  */
 STRINGZILLA_API sz_status_t sz_sort_uncased_order_best(sz_strings_view_t const *strings, sz_size_t top_count,
-                                                       sz_bool_t reverse, sz_allocator_t *allocator, sz_size_t *order,
+                                                       sz_bool_t reverse, sz_size_t *order, sz_allocator_t *allocator,
                                                        sz_capability_t capabilities, sz_stream_t stream);
 
 /** @copydoc sz_sort_order_best */
 STRINGZILLA_API sz_status_t sz_sort_order_serial(sz_strings_view_t const *strings, sz_size_t top_count,
-                                                 sz_bool_t reverse, sz_allocator_t *allocator, sz_size_t *order,
+                                                 sz_bool_t reverse, sz_size_t *order, sz_allocator_t *allocator,
                                                  sz_stream_t stream);
 
 /** @copydoc sz_sort_uncased_order_best */
 STRINGZILLA_API sz_status_t sz_sort_uncased_order_serial(sz_strings_view_t const *strings, sz_size_t top_count,
-                                                         sz_bool_t reverse, sz_allocator_t *allocator, sz_size_t *order,
+                                                         sz_bool_t reverse, sz_size_t *order, sz_allocator_t *allocator,
                                                          sz_stream_t stream);
 
 #if STRINGZILLA_TARGET_HASWELL
 
 /** @copydoc sz_sort_order_best */
 STRINGZILLA_API sz_status_t sz_sort_order_haswell(sz_strings_view_t const *strings, sz_size_t top_count,
-                                                  sz_bool_t reverse, sz_allocator_t *allocator, sz_size_t *order,
+                                                  sz_bool_t reverse, sz_size_t *order, sz_allocator_t *allocator,
                                                   sz_stream_t stream);
 
 /** @copydoc sz_sort_uncased_order_best */
 STRINGZILLA_API sz_status_t sz_sort_uncased_order_haswell(sz_strings_view_t const *strings, sz_size_t top_count,
-                                                          sz_bool_t reverse, sz_allocator_t *allocator,
-                                                          sz_size_t *order, sz_stream_t stream);
+                                                          sz_bool_t reverse, sz_size_t *order,
+                                                          sz_allocator_t *allocator, sz_stream_t stream);
 
 #endif
 
@@ -143,13 +143,13 @@ STRINGZILLA_API sz_status_t sz_sort_uncased_order_haswell(sz_strings_view_t cons
 
 /** @copydoc sz_sort_order_best */
 STRINGZILLA_API sz_status_t sz_sort_order_skylake(sz_strings_view_t const *strings, sz_size_t top_count,
-                                                  sz_bool_t reverse, sz_allocator_t *allocator, sz_size_t *order,
+                                                  sz_bool_t reverse, sz_size_t *order, sz_allocator_t *allocator,
                                                   sz_stream_t stream);
 
 /** @copydoc sz_sort_uncased_order_best */
 STRINGZILLA_API sz_status_t sz_sort_uncased_order_skylake(sz_strings_view_t const *strings, sz_size_t top_count,
-                                                          sz_bool_t reverse, sz_allocator_t *allocator,
-                                                          sz_size_t *order, sz_stream_t stream);
+                                                          sz_bool_t reverse, sz_size_t *order,
+                                                          sz_allocator_t *allocator, sz_stream_t stream);
 
 #endif
 
@@ -157,11 +157,11 @@ STRINGZILLA_API sz_status_t sz_sort_uncased_order_skylake(sz_strings_view_t cons
 
 /** @copydoc sz_sort_order_best */
 STRINGZILLA_API sz_status_t sz_sort_order_sve(sz_strings_view_t const *strings, sz_size_t top_count, sz_bool_t reverse,
-                                              sz_allocator_t *allocator, sz_size_t *order, sz_stream_t stream);
+                                              sz_size_t *order, sz_allocator_t *allocator, sz_stream_t stream);
 
 /** @copydoc sz_sort_uncased_order_best */
 STRINGZILLA_API sz_status_t sz_sort_uncased_order_sve(sz_strings_view_t const *strings, sz_size_t top_count,
-                                                      sz_bool_t reverse, sz_allocator_t *allocator, sz_size_t *order,
+                                                      sz_bool_t reverse, sz_size_t *order, sz_allocator_t *allocator,
                                                       sz_stream_t stream);
 
 #endif
@@ -170,11 +170,11 @@ STRINGZILLA_API sz_status_t sz_sort_uncased_order_sve(sz_strings_view_t const *s
 
 /** @copydoc sz_sort_order_best */
 STRINGZILLA_API sz_status_t sz_sort_order_neon(sz_strings_view_t const *strings, sz_size_t top_count, sz_bool_t reverse,
-                                               sz_allocator_t *allocator, sz_size_t *order, sz_stream_t stream);
+                                               sz_size_t *order, sz_allocator_t *allocator, sz_stream_t stream);
 
 /** @copydoc sz_sort_uncased_order_best */
 STRINGZILLA_API sz_status_t sz_sort_uncased_order_neon(sz_strings_view_t const *strings, sz_size_t top_count,
-                                                       sz_bool_t reverse, sz_allocator_t *allocator, sz_size_t *order,
+                                                       sz_bool_t reverse, sz_size_t *order, sz_allocator_t *allocator,
                                                        sz_stream_t stream);
 
 #endif
@@ -183,11 +183,11 @@ STRINGZILLA_API sz_status_t sz_sort_uncased_order_neon(sz_strings_view_t const *
 
 /** @copydoc sz_sort_order_best */
 STRINGZILLA_API sz_status_t sz_sort_order_rvv(sz_strings_view_t const *strings, sz_size_t top_count, sz_bool_t reverse,
-                                              sz_allocator_t *allocator, sz_size_t *order, sz_stream_t stream);
+                                              sz_size_t *order, sz_allocator_t *allocator, sz_stream_t stream);
 
 /** @copydoc sz_sort_uncased_order_best */
 STRINGZILLA_API sz_status_t sz_sort_uncased_order_rvv(sz_strings_view_t const *strings, sz_size_t top_count,
-                                                      sz_bool_t reverse, sz_allocator_t *allocator, sz_size_t *order,
+                                                      sz_bool_t reverse, sz_size_t *order, sz_allocator_t *allocator,
                                                       sz_stream_t stream);
 
 #endif
@@ -215,14 +215,14 @@ STRINGZILLA_API sz_status_t sz_sort_find_kernel(sz_kernel_kind_t kind, sz_capabi
 #include "stringzilla/sort/sve.h"     // `sz_sort_order_sve`
 #include "stringzilla/sort/neon.h"    // `sz_sort_order_neon`
 #include "stringzilla/sort/rvv.h"     // `sz_sort_order_rvv`
-#endif // STRINGZILLA_HEADER_ONLY
+#endif                                // STRINGZILLA_HEADER_ONLY
 
 #pragma region Dispatch
 
 #if STRINGZILLA_HEADER_ONLY
 
 STRINGZILLA_API sz_status_t sz_sort_order_best(sz_strings_view_t const *strings, sz_size_t top_count, sz_bool_t reverse,
-                                               sz_allocator_t *allocator, sz_size_t *order,
+                                               sz_size_t *order, sz_allocator_t *allocator,
                                                sz_capability_t capabilities, sz_stream_t stream) {
     sz_unused_(strings), sz_unused_(top_count), sz_unused_(reverse), sz_unused_(allocator), sz_unused_(order),
         sz_unused_(capabilities), sz_unused_(stream);
@@ -230,7 +230,7 @@ STRINGZILLA_API sz_status_t sz_sort_order_best(sz_strings_view_t const *strings,
 }
 
 STRINGZILLA_API sz_status_t sz_sort_uncased_order_best(sz_strings_view_t const *strings, sz_size_t top_count,
-                                                       sz_bool_t reverse, sz_allocator_t *allocator, sz_size_t *order,
+                                                       sz_bool_t reverse, sz_size_t *order, sz_allocator_t *allocator,
                                                        sz_capability_t capabilities, sz_stream_t stream) {
     sz_unused_(strings), sz_unused_(top_count), sz_unused_(reverse), sz_unused_(allocator), sz_unused_(order),
         sz_unused_(capabilities), sz_unused_(stream);

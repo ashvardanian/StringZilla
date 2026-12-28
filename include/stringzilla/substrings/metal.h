@@ -132,7 +132,7 @@ static char const *const sz_substrings_kernels_metal_[] = {
 typedef struct {
     sz_u64_t engine_host, scratch_host;
     sz_u64_t hot_rows, byte_to_class, base, check, fail, accepts_words, outputs, outputs_counts, outputs_offsets;
-    sz_u64_t hot_count, classes_count, root, needles_count, max_source_match_bytes, overlap_policy, case_sensitivity;
+    sz_u64_t hot_count, classes_count, needles_count, max_source_match_bytes, overlap_policy, case_sensitivity;
     sz_u64_t found, exhausted, chunk_bytes, spilled, chunk_offsets, chunk_slots, tile_sums, kept, spills;
     sz_u64_t emitted, reported, keep_offsets, gap_offsets, jumps, doubled, overflow_rows;
     sz_u64_t slots_count, chunk_budget, chunk_floor, matches_budget, emitting;
@@ -274,7 +274,7 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_resident_metal_(sz_substrings_engin
     sz_status_t const status = sz_substrings_workspace_metal_(engine, haystacks->count, call, &required_bytes);
     if (status != sz_success_k) return status;
     if (!workspace || workspace_bytes < required_bytes) return sz_unexpected_dimensions_k;
-    if (!sz_metal_resolve_call_(call, engine->memory, engine->memory_bytes,
+    if (!sz_metal_resolve_call_(call, engine->tables.host, engine->tables.bytes,
                                 buffers + sz_substrings_memory_buffer_metal_k) ||
         !sz_metal_resolve_call_(call, workspace, workspace_bytes, buffers + sz_substrings_scratch_buffer_metal_k))
         return sz_device_memory_mismatch_k;
@@ -289,14 +289,14 @@ STRINGZILLA_INLINE void sz_substrings_arguments_metal_(sz_substrings_engine_t co
                                                        sz_strings_view_t const *haystacks, void *workspace,
                                                        sz_substrings_arguments_metal_t *arguments) {
     memset(arguments, 0, sizeof(*arguments));
-    arguments->engine_host = (sz_u64_t)engine->memory, arguments->scratch_host = (sz_u64_t)workspace;
+    arguments->engine_host = (sz_u64_t)engine->tables.host, arguments->scratch_host = (sz_u64_t)workspace;
     arguments->hot_rows = (sz_u64_t)engine->hot_rows, arguments->byte_to_class = (sz_u64_t)engine->byte_to_class;
     arguments->base = (sz_u64_t)engine->base, arguments->check = (sz_u64_t)engine->check;
     arguments->fail = (sz_u64_t)engine->fail, arguments->accepts_words = (sz_u64_t)engine->accepts_words;
     arguments->outputs = (sz_u64_t)engine->outputs, arguments->outputs_counts = (sz_u64_t)engine->outputs_counts;
     arguments->outputs_offsets = (sz_u64_t)engine->outputs_offsets;
     arguments->hot_count = engine->hot_count, arguments->classes_count = engine->classes_count;
-    arguments->root = engine->root, arguments->needles_count = engine->needles_count;
+    arguments->needles_count = engine->needles_count;
     arguments->max_source_match_bytes = engine->max_source_match_bytes;
     arguments->overlap_policy = (sz_u64_t)engine->overlap_policy;
     arguments->case_sensitivity = (sz_u64_t)engine->case_sensitivity;
@@ -445,7 +445,7 @@ STRINGZILLA_API sz_status_t sz_substrings_engine_init_metal(
     if (status != sz_success_k) return status;
     built.haystacks_budget = haystacks_budget;
 
-    if (!sz_metal_resolve_(record, built.memory, built.memory_bytes, &bound)) status = sz_device_memory_mismatch_k;
+    if (!sz_metal_resolve_(record, built.tables.host, built.tables.bytes, &bound)) status = sz_device_memory_mismatch_k;
     // Building every pipeline here keeps the compiles out of the rounds.
     for (sz_size_t index = 0; status == sz_success_k &&
                               index != sizeof(sz_substrings_kernels_metal_) / sizeof(sz_substrings_kernels_metal_[0]);
@@ -471,7 +471,7 @@ STRINGZILLA_API sz_status_t sz_substrings_workspace_metal(sz_substrings_engine_t
     sz_size_t bytes;
     sz_unused_(haystacks_bytes);
     if (!call.record) return sz_missing_gpu_k;
-    if (!sz_metal_resolve_(call.record, engine->memory, engine->memory_bytes, &bound))
+    if (!sz_metal_resolve_(call.record, engine->tables.host, engine->tables.bytes, &bound))
         return sz_device_memory_mismatch_k;
     sz_status_t const status = sz_substrings_workspace_metal_(engine, haystacks_count, &call, &bytes);
     if (status == sz_success_k) sz_workspace_fill_device_(workspace, bytes, bytes, 0);

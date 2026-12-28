@@ -8,9 +8,9 @@
  *  A verb measures its output with one thread per string, scans the lengths into offsets, decides
  *  on one thread how many whole strings the caller's tape takes, and writes every offset and those
  *  strings. Escaping, unescaping and normalizing run one thread per string through the very helper
- *  that measured it, @c sz_utf8_norm_span_simt_ for the last; copies and lookups run a warp per
- *  string through an order, and spread the bytes across the grid for a tape read in its own, as a
- *  lookup mapping a tape in place does.
+ *  that measured it, @c sz_utf8_normalize_span_simt_ for the last; copies and lookups run a warp
+ *  per string through an order, and spread the bytes across the grid for a tape read in its own, as
+ *  a lookup mapping a tape in place does.
  *
  *  The escape helpers repeat those of <tt>serial.h</tt> step for step, with a plain byte-set search in
  *  place of a tier's vectorized one, and decode UTF-8 through the same @c sz_rune_decode.
@@ -26,9 +26,9 @@
 #ifndef STRINGZILLA_STRINGS_SIMT_CUH_
 #define STRINGZILLA_STRINGS_SIMT_CUH_
 
-#include "stringzilla/types.cuh"          // `sz_strings_start_simt_`
-#include "stringzilla/strings/serial.h"   // `sz_escape_kind_t`, `sz_rune_decode`, `sz_rune_encode`
-#include "stringzilla/utf8_norm/simt.cuh" // `sz_utf8_norm_span_simt_`
+#include "stringzilla/types.cuh"               // `sz_strings_start_simt_`
+#include "stringzilla/strings/serial.h"        // `sz_escape_kind_t`, `sz_rune_decode`, `sz_rune_encode`
+#include "stringzilla/utf8_normalize/simt.cuh" // `sz_utf8_normalize_span_simt_`
 
 #if STRINGZILLA_ARCH_CUDA_ || STRINGZILLA_ARCH_ROCM_
 
@@ -664,19 +664,20 @@ STRINGZILLA_DEVICE void sz_strings_to_rows_simt_(sz_strings_view_t strings, sz_s
 
 STRINGZILLA_DEVICE void sz_strings_normalize_lengths_simt_(sz_strings_view_t strings, sz_size_t const *order,
                                                            sz_size_t count, sz_normal_form_t form, sz_u64_t *lengths,
-                                                           sz_utf8_norm_tables_simt_t const *tables) {
+                                                           sz_utf8_normalize_tables_simt_t const *tables) {
     sz_size_t const stride = (sz_size_t)gridDim.x * blockDim.x;
     for (sz_size_t position = (sz_size_t)blockIdx.x * blockDim.x + threadIdx.x; position < count; position += stride) {
         sz_size_t const index = order ? order[position] : position;
         sz_size_t const length = sz_strings_length_simt_(strings, index);
-        lengths[position] = sz_utf8_norm_span_simt_(tables, (sz_u8_t const *)sz_strings_start_simt_(strings, index),
-                                                    length, 0, length, form, STRINGZILLA_NULL);
+        lengths[position] = sz_utf8_normalize_span_simt_(
+            tables, (sz_u8_t const *)sz_strings_start_simt_(strings, index), length, 0, length, form, STRINGZILLA_NULL);
     }
 }
 
 STRINGZILLA_DEVICE void sz_strings_normalize_simt_(sz_strings_view_t strings, sz_size_t const *order, sz_size_t count,
                                                    sz_normal_form_t form, sz_u64_t const *offsets,
-                                                   sz_strings_span_t tape, sz_utf8_norm_tables_simt_t const *tables) {
+                                                   sz_strings_span_t tape,
+                                                   sz_utf8_normalize_tables_simt_t const *tables) {
     sz_u8_t *const payload = (sz_u8_t *)sz_strings_payload_simt_(tape);
     sz_size_t const stride = (sz_size_t)gridDim.x * blockDim.x, kept = (sz_size_t)offsets[count + 2];
     sz_size_t const malformed = (sz_size_t)offsets[count + 1];
@@ -684,8 +685,8 @@ STRINGZILLA_DEVICE void sz_strings_normalize_simt_(sz_strings_view_t strings, sz
         if (position < kept) {
             sz_size_t const index = order ? order[position] : position;
             sz_size_t const length = sz_strings_length_simt_(strings, index);
-            sz_utf8_norm_span_simt_(tables, (sz_u8_t const *)sz_strings_start_simt_(strings, index), length, 0, length,
-                                    form, payload + offsets[position]);
+            sz_utf8_normalize_span_simt_(tables, (sz_u8_t const *)sz_strings_start_simt_(strings, index), length, 0,
+                                         length, form, payload + offsets[position]);
         }
         sz_strings_offset_set_simt_(tape, position + 1, sz_strings_fitted_simt_(offsets, position + 1, malformed));
     }

@@ -12,7 +12,7 @@
  *  Streams code points by refilling a small inline buffer with @c sz_utf8_decode_best, which fills
  *  the whole buffer (or drains the input) per call regardless of script width, and substitutes
  *  U+FFFD for ill-formed bytes. The buffer lives in the iterator itself, so nothing is allocated,
- *  and @c cursor advances by the bytes consumed on each refill. Mirrors the @c Utf8Boundaries
+ *  and @c cursor advances by the bytes consumed on each refill. Mirrors the @c UTF8Boundaries
  *  batched model, but buffers decoded runes rather than segment lengths.
  */
 typedef struct {
@@ -27,7 +27,7 @@ typedef struct {
     sz_size_t batch_count;
     sz_size_t batch_index;
 
-} Utf8Codepoints;
+} UTF8Codepoints;
 
 char const doc_utf8_count[] =                                                                             //
     "Count the number of UTF-8 characters in a string.\n"                                                 //
@@ -206,7 +206,7 @@ PyObject *String_like_utf8_codepoints(PyObject *self, PyObject *const *args, Py_
         return NULL;
     }
 
-    Utf8Codepoints *iter = PyObject_New(Utf8Codepoints, Utf8CodepointsType);
+    UTF8Codepoints *iter = PyObject_New(UTF8Codepoints, UTF8CodepointsType);
     if (!iter) return PyErr_NoMemory();
 
     iter->text_obj = text_obj;
@@ -220,7 +220,7 @@ PyObject *String_like_utf8_codepoints(PyObject *self, PyObject *const *args, Py_
     return (PyObject *)iter;
 }
 
-static PyObject *Utf8CodepointsType_next(Utf8Codepoints *self) {
+static PyObject *UTF8CodepointsType_next(UTF8Codepoints *self) {
     if (self->batch_index == self->batch_count) {
         if (self->cursor == self->end) return NULL;
         sz_size_t unpacked = 0, bytes_consumed = 0;
@@ -240,18 +240,18 @@ static PyObject *Utf8CodepointsType_next(Utf8Codepoints *self) {
     return PyLong_FromUnsignedLong((unsigned long)rune);
 }
 
-static void Utf8CodepointsType_dealloc(Utf8Codepoints *self) {
+static void UTF8CodepointsType_dealloc(UTF8Codepoints *self) {
     Py_XDECREF(self->text_obj);
     sz_py_free_(self);
 }
 
-static PyObject *Utf8CodepointsType_iter(PyObject *self) {
+static PyObject *UTF8CodepointsType_iterate(PyObject *self) {
     Py_INCREF(self);
     return self;
 }
 
-static char const doc_Utf8Codepoints[] =                                       //
-    "Utf8Codepoints(string)\n"                                                 //
+static char const doc_UTF8Codepoints[] =                                       //
+    "UTF8Codepoints(string)\n"                                                 //
     "\n"                                                                       //
     "UTF-8 aware code point iterator yielding Unicode scalar values as int.\n" //
     "Ill-formed bytes decode to U+FFFD, so iteration is total.\n"              //
@@ -264,19 +264,19 @@ static char const doc_Utf8Codepoints[] =                                       /
     "  >>> list(sz.utf8_codepoints('AB'))\n"                                   //
     "  [65, 66]";
 
-PyTypeObject *Utf8CodepointsType;
+PyTypeObject *UTF8CodepointsType;
 
-static PyType_Slot Utf8CodepointsType_slots[] = {
-    {Py_tp_dealloc, (void *)Utf8CodepointsType_dealloc},
-    {Py_tp_doc, (void *)doc_Utf8Codepoints},
-    {Py_tp_iter, (void *)Utf8CodepointsType_iter},
-    {Py_tp_iternext, (void *)Utf8CodepointsType_next},
+static PyType_Slot UTF8CodepointsType_slots[] = {
+    {Py_tp_dealloc, (void *)UTF8CodepointsType_dealloc},
+    {Py_tp_doc, (void *)doc_UTF8Codepoints},
+    {Py_tp_iter, (void *)UTF8CodepointsType_iterate},
+    {Py_tp_iternext, (void *)UTF8CodepointsType_next},
     {0, NULL},
 };
 
-PyType_Spec Utf8CodepointsType_spec = {
-    .name = "stringzilla.Utf8Codepoints",
-    .basicsize = sizeof(Utf8Codepoints),
+PyType_Spec UTF8CodepointsType_spec = {
+    .name = "stringzilla.UTF8Codepoints",
+    .basicsize = sizeof(UTF8Codepoints),
     .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE | Py_TPFLAGS_DISALLOW_INSTANTIATION,
-    .slots = Utf8CodepointsType_slots,
+    .slots = UTF8CodepointsType_slots,
 };

@@ -172,7 +172,7 @@ A base's flag also holds wherever a flag built on it holds, so Haswell's buildin
 `STRINGZILLA_TARGET_<CAPABILITY>` says this unit has the capability's kernels, by default a literal from the same detection on the CPU, the vendor flag for `cuda` and `rocm`, and 0 for a GPU generation.
 Every capability header has one shape: its architecture or vendor guard, its `STRINGZILLA_ARCH_<ARCH>_<CAPABILITY>_` guard, its building blocks, then its kernels under `STRINGZILLA_TARGET_<CAPABILITY>`.
 Building blocks, the `STRINGZILLA_DEVICE` steps other families and products call, are `static __forceinline__` device functions, which a device never emits unless a kernel calls them.
-A table one building block alone reads lives inside it, so only units calling the block emit it, and a table only kernels read is copied once into device memory the stream record owns and reaches the steps through a pointer, as `sz_utf8_norm_tables_cuda_` places it.
+A table one building block alone reads lives inside it, so only units calling the block emit it, and a table only kernels read is copied once into device memory the stream record owns and reaches the steps through a pointer, as `sz_utf8_normalize_tables_cuda_` places it.
 `STRINGZILLA_TARGET_<CAPABILITY>` guards only what a launch reaches, as a device keeps every kernel a unit defines: kernels, tables only kernels read, entry-point tables, host launchers and `STRINGZILLA_API` entries, in regions after every building block.
 No kernel sits under an `||` of targets: a body several tiers launch is a `STRINGZILLA_DEVICE` building block, in the oldest of their files or in `simt.cuh` and `kernels.cuh` for both vendors, and each tier's file wraps it in its own kernel, like `sz_regex_bound_ampere_kernel_` over `sz_regex_bound_simt_`, which its entry-point table points at.
 Within the guards, `extern "C"` opens after the includes and before the pragma push, which wraps the building blocks and the target region; a header of kernels alone pushes it first inside the target region instead, with a comment on that `#if`, as an empty push region fails under -Werror.
@@ -190,6 +190,9 @@ A function that touches a device is either a producer or a consumer:
 - A __consumer__ takes the `capabilities` it picks from and, where it queues work, a trailing `sz_stream_t stream`, but never an ordinal, since the stream names its device: `sz_stream_synchronize_best(capabilities, stream)`.
   It ends in `best` like any dispatch point, and its twins end in their capability, like `sz_stream_synchronize_cuda(stream)`.
 
+Arguments come in one order: inputs, outputs, workspace, allocator, capabilities, stream, as in `sz_sort_order_best(strings, top_count, reverse, order, allocator, capabilities, stream)`.
+The exception is a copy, which takes its target first, like `memcpy`.
+
 A null stream is the CPU's, and a GPU verb refuses it with `sz_missing_gpu_k`, so a GPU caller makes a stream with `sz_stream_init_*` or wraps its own with `sz_stream_adopt_*`.
 
 No verb allocates.
@@ -197,8 +200,8 @@ A GPU verb takes any memory its device reaches, and the runtime checks that per 
 Every buffer has one side: `host`, pages the calling thread reads and writes without waiting for the stream, or `device`, memory where the stream computes.
 A sizing query reports one `sz_workspace_shape_t` per side in its `sz_workspace_t`, and scratch is device memory.
 Results the host reads are pinned, or land there through one `sz_memory_copy_best` queued on the stream.
-Unified memory is only what a caller asks for by name, through `sz_allocator_init_unified_best`, a `cuda_unified_allocator` in C++, `copy(..., memory=sz.MemoryKind.UNIFIED)` in Python, or `CudaUnifiedAllocator` in Rust.
-An allocator's prefix in C++ and Rust names the API it calls, so AMD memory is a `hip_device_allocator` or a `HipDeviceAllocator`, while its C function stays `sz_allocator_init_device_rocm` and its device `rocm:0`.
+Unified memory is only what a caller asks for by name, through `sz_allocator_init_unified_best`, a `cuda_unified_allocator` in C++, `copy(..., memory=sz.MemoryKind.UNIFIED)` in Python, or `CUDAUnifiedAllocator` in Rust.
+An allocator's prefix in C++ and Rust names the API it calls, so AMD memory is a `hip_device_allocator` or a `HIPDeviceAllocator`, while its C function stays `sz_allocator_init_device_rocm` and its device `rocm:0`.
 A GPU verb runs the capabilities the caller names.
 
 Each of these words has one meaning across the library:
@@ -261,7 +264,34 @@ These rules are shared by every sibling library, and the pre-commit hook enforce
   A type that only forwards to one member is a name for that member, so use an alias or a function instead.
 - Concepts are `a_`/`an_` noun phrases.
   A concept names what satisfies it, as `an_allocator` or `a_task_callback`: `an_` before a vowel sound, singular, with no `is_` or `has_` prefix and no `_concept` or `_t` suffix.
-  Checked by `check_concept_names`.
+  One that takes a caller's data says how a verb uses it, `a_readable_` or `a_writable_`.
+  Checked by `check_concept_names` and `check_concepts_say_readable`.
+
+## Failures and Lifetimes
+
+These rules are shared by every sibling library too, and hold in each language's own idiom.
+
+- Report what can fail.
+  A verb that takes sizes, memory, files or a GPU reports its status, while a CPU verb with nothing to refuse returns a plain value and stops the program if its kernel was left out of the build.
+  No failure becomes an empty mask, "not found", zero or a slower path.
+  Checked by `check_statuses_checked_in_release` and `check_statuses_never_discarded`.
+- One error type per binding.
+  It holds the status and a message, Swift spells it in every `throws(Error)`, and what a call must report beside its status, such as the index of a malformed string, is an output parameter.
+  Checked by `check_rust_one_error_type` and `check_swift_throws_typed`.
+- Allocators answer null.
+  `allocate` never throws, a container turns null into a status, and `construct` refuses standard containers, which would write through it.
+  Checked by `check_allocators_answer_null`.
+- Owners outlive views.
+  An object with live views, exported buffers or capsules refuses to move or free its storage, and is never initialized twice.
+- A borrow ends at the join.
+  A Rust stream's scope aborts when its join fails, since the device may still write what the scope borrowed, and it goes last in every signature.
+  Checked by `check_rust_scope_last`.
+- One path in, one path out.
+  Check the arguments, find the kernel, ask the size, allocate, call, and release everything in one place, with what is not held yet zeroed instead of flagged.
+  Checked by `check_ownership_flags_absent`.
+- Acronyms keep their capitals.
+  Rust and Mojo types say `CUDAStream` and `SHA256`.
+  Checked by `check_acronyms_capitalized`.
 
 ## C++ and C
 

@@ -282,7 +282,7 @@ public static unsafe class Sz {
 
     /// <summary>Folds into the caller's <paramref name="destination"/> (must hold ≥ text.Length*3
     /// bytes) and returns the bytes written. Allocation-free.</summary>
-    public static int CaseFold(ReadOnlySpan<byte> text, Span<byte> destination) {
+    public static int UncasedFold(ReadOnlySpan<byte> text, Span<byte> destination) {
         if (text.Length == 0) return 0;
         if (destination.Length < (long)text.Length * 3)
             throw new ArgumentException("destination must hold at least text.Length*3 bytes", nameof(destination));
@@ -297,7 +297,7 @@ public static unsafe class Sz {
     /// <summary>Full Unicode case folding (UAX #21, one-to-many, e.g. ß → "ss"). Returns folded UTF-8.</summary>
     /// <remarks>Fills a gap: .NET has no public case-folding API (only culture-sensitive
     /// ToLower/ToUpper). Use for caseless matching/indexing. Keywords: case fold, caseless, casefold.</remarks>
-    public static byte[] CaseFold(ReadOnlySpan<byte> text) {
+    public static byte[] UncasedFold(ReadOnlySpan<byte> text) {
         if (text.Length == 0) return Array.Empty<byte>();
         byte[] rent = ArrayPool<byte>.Shared.Rent(checked(text.Length * 3)); // worst-case 3x expansion
         try {
@@ -426,7 +426,7 @@ public static unsafe class Sz {
         nuint written;
         fixed (byte* s = text)
         fixed (byte* d = destination)
-            Check("sz_utf8_norm_best", Native.sz_utf8_norm_best(
+            Check("sz_utf8_normalize_best", Native.sz_utf8_normalize_best(
                 (nint)s, (nuint)text.Length, (int)form, (nint)d, &written, Cpus, nint.Zero));
         return (int)written;
     }
@@ -443,7 +443,7 @@ public static unsafe class Sz {
             fixed (byte* s = text)
             fixed (byte* d = rent) {
                 nuint n;
-                Check("sz_utf8_norm_best", Native.sz_utf8_norm_best(
+                Check("sz_utf8_normalize_best", Native.sz_utf8_normalize_best(
                     (nint)s, (nuint)text.Length, (int)form, (nint)d, &n, Cpus, nint.Zero));
                 return rent.AsSpan(0, (int)n).ToArray();
             }
@@ -534,10 +534,10 @@ public static unsafe class Sz {
     private static void ArgSortStrings(SzStringsView* strings, long* order, long top, bool reverse, bool uncased) {
         if (uncased)
             Check("sz_sort_uncased_order_best", Native.sz_sort_uncased_order_best(
-                strings, (nuint)top, reverse ? 1 : 0, nint.Zero, order, Cpus, nint.Zero));
+                strings, (nuint)top, reverse ? 1 : 0, order, nint.Zero, Cpus, nint.Zero));
         else
             Check("sz_sort_order_best", Native.sz_sort_order_best(
-                strings, (nuint)top, reverse ? 1 : 0, nint.Zero, order, Cpus, nint.Zero));
+                strings, (nuint)top, reverse ? 1 : 0, order, nint.Zero, Cpus, nint.Zero));
     }
 
     /// <summary>Inner-joins two de-duplicated sequences, writing matching index pairs into
@@ -561,7 +561,7 @@ public static unsafe class Sz {
             fixed (long* fp = firstPositions)
             fixed (long* sp = secondPositions)
                 Check("sz_intersect_best", Native.sz_intersect_best(
-                    &stringsA, &stringsB, nint.Zero, seed, &size, fp, sp, Cpus, nint.Zero));
+                    &stringsA, &stringsB, seed, &size, fp, sp, nint.Zero, Cpus, nint.Zero));
             return (int)size;
         }
         finally {
@@ -1335,6 +1335,7 @@ public unsafe struct Byteset {
 /// <summary>Incremental (streaming) StringZilla hash. Dispose to free the native state.</summary>
 public sealed unsafe class Hasher : IDisposable {
     // sz_hash_state_t is 216 bytes; over-allocate and 64-byte align for SIMD safety.
+    // The finalizer frees it, so every method keeps `this` alive past its native call.
     private void* _state;
 
     /// <summary>Allocates and initializes the native hash state with the given <paramref
@@ -1351,6 +1352,7 @@ public sealed unsafe class Hasher : IDisposable {
         fixed (byte* p = data)
             Sz.Check("sz_hash_state_update_best", Native.sz_hash_state_update_best(
                 (nint)_state, (nint)p, (nuint)data.Length, Sz.Cpus, nint.Zero));
+        GC.KeepAlive(this);
     }
 
     /// <summary>Finalize without mutating state (may be called repeatedly).</summary>
@@ -1358,6 +1360,7 @@ public sealed unsafe class Hasher : IDisposable {
         if (_state == null) throw new ObjectDisposedException(nameof(Hasher));
         ulong hash;
         Sz.Check("sz_hash_state_digest_best", Native.sz_hash_state_digest_best((nint)_state, &hash, Sz.Cpus, nint.Zero));
+        GC.KeepAlive(this);
         return hash;
     }
 
@@ -1388,7 +1391,9 @@ public sealed unsafe class UncasedNeedle : IDisposable {
     /// <summary>First byte offset of this needle in <paramref name="haystack"/> (caseless), or -1.</summary>
     public long IndexIn(ReadOnlySpan<byte> haystack, out long matchedLength) {
         if (_needle == null) throw new ObjectDisposedException(nameof(UncasedNeedle));
-        return Sz.UncasedSearch(haystack, _needle, out matchedLength);
+        long offset = Sz.UncasedSearch(haystack, _needle, out matchedLength);
+        GC.KeepAlive(this);
+        return offset;
     }
 
     /// <summary>Frees the native copy of the needle; calling it again does nothing.</summary>
@@ -1432,6 +1437,7 @@ public sealed unsafe class Sha256 : IDisposable {
         fixed (byte* p = data)
             Sz.Check("sz_sha256_state_update_best", Native.sz_sha256_state_update_best(
                 (nint)_state, (nint)p, (nuint)data.Length, Sz.Cpus, nint.Zero));
+        GC.KeepAlive(this);
     }
 
     /// <summary>Writes the 32-byte digest into <paramref name="destination"/> (must be ≥ 32 bytes;
@@ -1442,6 +1448,7 @@ public sealed unsafe class Sha256 : IDisposable {
         fixed (byte* o = destination)
             Sz.Check("sz_sha256_state_digest_best", Native.sz_sha256_state_digest_best(
                 (nint)_state, (nint)o, Sz.Cpus, nint.Zero));
+        GC.KeepAlive(this);
     }
 
     /// <summary>Finalize into a fresh 32-byte digest (non-mutating; may be called repeatedly).</summary>
@@ -1599,15 +1606,15 @@ internal static unsafe partial class Native {
     #endregion
 
     #region UTF-8 Normalization
-    [LibraryImport(Lib)] internal static partial int sz_utf8_norm_best(nint src, nuint len, int form, nint dst, nuint* written, ulong caps, nint stream);
+    [LibraryImport(Lib)] internal static partial int sz_utf8_normalize_best(nint src, nuint len, int form, nint dst, nuint* written, ulong caps, nint stream);
     [LibraryImport(Lib)] internal static partial int sz_utf8_find_denormalized_best(nint src, nuint len, int form, nint* violation, ulong caps, nint stream);
 
     #endregion
 
     #region Collections
-    [LibraryImport(Lib)] internal static partial int sz_sort_order_best(SzStringsView* strings, nuint top, int reverse, nint allocator, long* order, ulong caps, nint stream);
-    [LibraryImport(Lib)] internal static partial int sz_sort_uncased_order_best(SzStringsView* strings, nuint top, int reverse, nint allocator, long* order, ulong caps, nint stream);
-    [LibraryImport(Lib)] internal static partial int sz_intersect_best(SzStringsView* first, SzStringsView* second, nint allocator, ulong seed, nuint* size, long* firstPositions, long* secondPositions, ulong caps, nint stream);
+    [LibraryImport(Lib)] internal static partial int sz_sort_order_best(SzStringsView* strings, nuint top, int reverse, long* order, nint allocator, ulong caps, nint stream);
+    [LibraryImport(Lib)] internal static partial int sz_sort_uncased_order_best(SzStringsView* strings, nuint top, int reverse, long* order, nint allocator, ulong caps, nint stream);
+    [LibraryImport(Lib)] internal static partial int sz_intersect_best(SzStringsView* first, SzStringsView* second, ulong seed, nuint* size, long* firstPositions, long* secondPositions, nint allocator, ulong caps, nint stream);
 
     #endregion
 }

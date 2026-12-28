@@ -20,7 +20,7 @@
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_ICELAKE_
 
-#include "stringzilla/find/icelake.h" // `sz_find_byteset_icelake_`
+#include "stringzilla/find/icelake.h"      // `sz_find_byteset_icelake_`
 #include "stringzilla/substrings/serial.h" // `sz_substrings_walks_t`
 
 #if defined(__cplusplus)
@@ -85,7 +85,7 @@ STRINGZILLA_INLINE sz_bool_t sz_substrings_split_icelake_(sz_substrings_engine_t
     sz_size_t chain, primed;
     if (share <= warm_up) return sz_false_k;
     for (chain = 0; chain != sz_substrings_chains_icelake_k; ++chain)
-        slices[chain] = bytes + chain * share + sz_min_of_two(chain, remainder), states[chain] = engine->root;
+        slices[chain] = bytes + chain * share + sz_min_of_two(chain, remainder), states[chain] = sz_substrings_root_k;
     for (primed = 0; primed != warm_up; ++primed)
         for (chain = 1; chain != sz_substrings_chains_icelake_k; ++chain)
             states[chain] = sz_substrings_step(engine, states[chain], *(slices[chain] - warm_up + primed));
@@ -147,7 +147,7 @@ STRINGZILLA_INLINE void sz_substrings_find_ascending_icelake_(sz_substrings_engi
     sz_u8_t const *windows[sz_substrings_chains_icelake_k];
     sz_u32_t states[sz_substrings_chains_icelake_k];
     __m512i classes_map_u8x64[4];
-    sz_u32_t state = engine->root;
+    sz_u32_t state = sz_substrings_root_k;
     sz_size_t round = 0, chain, delta, primed, index;
 
     for (delta = 0; delta != 4; ++delta)
@@ -155,7 +155,7 @@ STRINGZILLA_INLINE void sz_substrings_find_ascending_icelake_(sz_substrings_engi
     for (; round + round_bytes <= length; round += round_bytes) {
         sz_u8_t const *const first = bytes + round;
         states[0] = state;
-        for (chain = 1; chain != sz_substrings_chains_icelake_k; ++chain) states[chain] = engine->root;
+        for (chain = 1; chain != sz_substrings_chains_icelake_k; ++chain) states[chain] = sz_substrings_root_k;
         for (chain = 0; chain != sz_substrings_chains_icelake_k; ++chain) windows[chain] = first + chain * window;
         for (primed = 0; primed != warm_up; ++primed)
             for (chain = 1; chain != sz_substrings_chains_icelake_k; ++chain)

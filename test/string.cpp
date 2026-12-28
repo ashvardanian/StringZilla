@@ -473,6 +473,19 @@ void test_strings_columns_unit() {
             expect_true(second.size() == 3 && second[2] == "gamma"_sv);
         }
         expect_equal(state.live_bytes, 0);
+        {
+            // An engine assigned over frees its blocks at once, not with the one it was moved from.
+            sz::strings_view_t const queries(payload, narrow_offsets, 3);
+            auto [kept, kept_status] = sz::levenshtein_engine_t::make(queries, sz_levenshtein_bytes_k, &counting);
+            sz_size_t const engine_bytes = state.live_bytes;
+            auto [replaced, replaced_status] = sz::levenshtein_engine_t::make(queries, sz_levenshtein_bytes_k,
+                                                                              &counting);
+            expect_true(sz::succeeded(kept_status) && sz::succeeded(replaced_status) && engine_bytes != 0);
+            replaced = std::move(kept);
+            expect_equal(state.live_bytes, engine_bytes);
+            expect_true(kept.queries_count() == 0 && replaced.queries_count() == 3);
+        }
+        expect_equal(state.live_bytes, 0);
         state.limit = 2 * sizeof(sz_u32_t);
         auto const [refused, refused_status] = sz::split_into("a"_sv, ","_bs, sz_split_each_k, allocator);
         expect_true(refused_status == sz::status_t::bad_alloc_k && refused.empty() && state.live_bytes == 0);
@@ -577,9 +590,9 @@ void test_allocator_unit() {
         expect_true(empty != nullptr);
         allocator.deallocate(empty, 0);
         policy_allocator<sz_size_t> words(allocator);
-        expect_throws<std::bad_alloc>([&] { return words.allocate(STRINGZILLA_SIZE_MAX); });
+        expect_true(words.allocate(STRINGZILLA_SIZE_MAX) == nullptr);
         device_policy_allocator<sz_size_t> const device_words(words.policy);
-        expect_true(device_words.allocate_nothrow(STRINGZILLA_SIZE_MAX) == nullptr);
+        expect_true(device_words.allocate(STRINGZILLA_SIZE_MAX) == nullptr);
         sz::vector<sz_size_t, policy_allocator<sz_size_t>> storage(words);
         expect_equal(storage.resize_uninitialized(STRINGZILLA_SIZE_MAX), sz::status_t::bad_alloc_k);
         char const source[6] = {'k', 'i', 't', 't', 'e', 'n'};
@@ -630,10 +643,13 @@ void check_device_allocators_(std::size_t devices) {
     if (!expect_true(sz::succeeded(device_status) && sz::succeeded(pinned_status) && sz::succeeded(unified_status)))
         return;
     std::string_view const kitten = "kitten";
-    std::vector<char, pinned_allocator_<char>> const source(kitten.begin(), kitten.end(), pinned);
-    std::vector<char, unified_allocator_<char>> target(kitten.size(), '#', unified);
+    sz::vector<char, pinned_allocator_<char>> source(pinned);
+    sz::vector<char, unified_allocator_<char>> target(unified);
     sz::vector<char, device_allocator_<char>> resident(device);
+    if (!expect_equal(source.assign({kitten.data(), kitten.size()}), sz::status_t::success_k)) return;
+    if (!expect_equal(target.resize_uninitialized(kitten.size()), sz::status_t::success_k)) return;
     if (!expect_equal(resident.resize_uninitialized(kitten.size()), sz::status_t::success_k)) return;
+    std::memset(target.data(), '#', target.size());
     expect_equal(sz::copy(resident.data(), source.data(), kitten.size(), stream), sz::status_t::success_k);
     expect_equal(sz::copy(target.data(), resident.data(), kitten.size(), stream), sz::status_t::success_k);
     expect_equal(sz_stream_synchronize_best(stream.capabilities(), stream.get()), sz_success_k);

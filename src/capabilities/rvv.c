@@ -19,4 +19,4 @@
 #include "stringzilla/utf8_wordbreaks/rvv.h"   // `sz_utf8_wordbreaks_rvv`
 #include "stringzilla/utf8_uncased_fold/rvv.h" // `sz_utf8_uncased_fold_rvv`
 #include "stringzilla/utf8_uncased/rvv.h"      // `sz_utf8_uncased_search_rvv`
-#include "stringzilla/utf8_norm/rvv.h"         // `sz_utf8_norm_rvv`
+#include "stringzilla/utf8_normalize/rvv.h"    // `sz_utf8_normalize_rvv`

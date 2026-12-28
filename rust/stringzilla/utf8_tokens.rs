@@ -12,7 +12,7 @@ use core::marker::PhantomData;
 use super::*;
 
 /// A zero-sized selector of a UTF-8 kernel reporting separator runs. Each implementor binds one
-/// FFI tokenizer, so the shared [`Utf8Split`] iterator monomorphizes to a direct, branch-free call
+/// FFI tokenizer, so the shared [`UTF8Split`] iterator monomorphizes to a direct, branch-free call
 /// rather than a function pointer.
 pub trait TokenizerKernel {
     /// Reports up to `capacity` separator runs of `text` into `offsets` / `lengths`, returning the
@@ -33,7 +33,7 @@ pub trait TokenizerKernel {
 }
 
 /// A zero-sized selector of a UTF-8 kernel tiling text into segments. Each implementor binds one
-/// FFI segmenter, so the shared [`Utf8Segments`] iterator monomorphizes to a direct call.
+/// FFI segmenter, so the shared [`UTF8Segments`] iterator monomorphizes to a direct call.
 pub trait SegmenterKernel {
     /// Reports the lengths of up to `capacity` segments tiling the front of `text`, returning the
     /// count; each segment starts where the previous one ends.
@@ -44,7 +44,7 @@ pub trait SegmenterKernel {
     unsafe fn segment(text: *const c_void, length: usize, lengths: *mut usize, capacity: usize) -> usize;
 }
 
-/// Kernel behind [`Utf8SplitNewlines`] (`sz_utf8_newlines_best`).
+/// Kernel behind [`UTF8SplitNewlines`] (`sz_utf8_newlines_best`).
 pub struct Newlines;
 impl TokenizerKernel for Newlines {
     unsafe fn tokenize(t: *const c_void, n: usize, o: *mut usize, l: *mut usize, c: usize, u: *mut usize) -> usize {
@@ -57,7 +57,7 @@ impl TokenizerKernel for Newlines {
     }
 }
 
-/// Kernel behind [`Utf8SplitWhitespaces`] (`sz_utf8_whitespaces_best`).
+/// Kernel behind [`UTF8SplitWhitespaces`] (`sz_utf8_whitespaces_best`).
 pub struct Whitespaces;
 impl TokenizerKernel for Whitespaces {
     unsafe fn tokenize(t: *const c_void, n: usize, o: *mut usize, l: *mut usize, c: usize, u: *mut usize) -> usize {
@@ -70,7 +70,7 @@ impl TokenizerKernel for Whitespaces {
     }
 }
 
-/// Kernel behind [`Utf8SplitDelimiters`] (`sz_utf8_delimiters_best`).
+/// Kernel behind [`UTF8SplitDelimiters`] (`sz_utf8_delimiters_best`).
 pub struct Delimiters;
 impl TokenizerKernel for Delimiters {
     unsafe fn tokenize(t: *const c_void, n: usize, o: *mut usize, l: *mut usize, c: usize, u: *mut usize) -> usize {
@@ -83,7 +83,7 @@ impl TokenizerKernel for Delimiters {
     }
 }
 
-/// Which parts a [`Utf8Split`] yields, as a compile-time `(FIRST, STRIDE)` over the
+/// Which parts a [`UTF8Split`] yields, as a compile-time `(FIRST, STRIDE)` over the
 /// span boundaries: the segments between separators, the separators themselves, or
 /// both interleaved losslessly.
 pub trait SplitParts {
@@ -118,7 +118,7 @@ impl SplitParts for Both {
 /// batch reaches it; part `k` spans boundaries `k` and `k + 1`, and `Parts` walks them as `(FIRST,
 /// STRIDE)`, so all three modes share one formula. A batch holding `STEPS` separators stops at the
 /// end of its last one, where the next batch begins.
-pub struct Utf8Split<
+pub struct UTF8Split<
     'a,
     Kernel: TokenizerKernel,
     Parts: SplitParts = Between,
@@ -134,7 +134,7 @@ pub struct Utf8Split<
 }
 
 impl<'a, Kernel: TokenizerKernel, Parts: SplitParts, Empty: EmptySegments>
-    Utf8Split<'a, Kernel, Parts, Empty, ITERATORS_DEFAULT_STEPS>
+    UTF8Split<'a, Kernel, Parts, Empty, ITERATORS_DEFAULT_STEPS>
 {
     /// Constructs an iterator with the default batch size ([`ITERATORS_DEFAULT_STEPS`]).
     /// For an explicit batch size use [`Self::with_steps`] with a turbofish.
@@ -144,7 +144,7 @@ impl<'a, Kernel: TokenizerKernel, Parts: SplitParts, Empty: EmptySegments>
 }
 
 impl<'a, Kernel: TokenizerKernel, Parts: SplitParts, Empty: EmptySegments, const STEPS: usize>
-    Utf8Split<'a, Kernel, Parts, Empty, STEPS>
+    UTF8Split<'a, Kernel, Parts, Empty, STEPS>
 {
     /// Constructs an iterator buffering up to `STEPS` separators per FFI call.
     pub fn with_steps(text: &'a [u8]) -> Self {
@@ -204,12 +204,12 @@ impl<'a, Kernel: TokenizerKernel, Parts: SplitParts, Empty: EmptySegments, const
 }
 
 impl<'a, Kernel: TokenizerKernel, Parts: SplitParts, const STEPS: usize>
-    Utf8Split<'a, Kernel, Parts, KeepEmpty, STEPS>
+    UTF8Split<'a, Kernel, Parts, KeepEmpty, STEPS>
 {
     /// Skips zero-length spans, returning the `SkipEmpty` variant. A compile-time policy rather
     /// than a runtime flag, so the keep-empties default stays branchless.
-    pub fn skip_empty(self) -> Utf8Split<'a, Kernel, Parts, SkipEmpty, STEPS> {
-        Utf8Split {
+    pub fn skip_empty(self) -> UTF8Split<'a, Kernel, Parts, SkipEmpty, STEPS> {
+        UTF8Split {
             rest: self.rest,
             starts: self.starts,
             lengths: self.lengths,
@@ -221,13 +221,13 @@ impl<'a, Kernel: TokenizerKernel, Parts: SplitParts, const STEPS: usize>
 }
 
 impl<'a, Kernel: TokenizerKernel, Empty: EmptySegments, const STEPS: usize>
-    Utf8Split<'a, Kernel, Between, Empty, STEPS>
+    UTF8Split<'a, Kernel, Between, Empty, STEPS>
 {
     /// The same split yielding segments __and__ separators interleaved. Lossless (concatenation
     /// reproduces the input) only when empties are kept; the `Empty` policy carries through the
     /// type, so `.skip_empty()` and `.with_separators()` compose in either order.
-    pub fn with_separators(self) -> Utf8Split<'a, Kernel, Both, Empty, STEPS> {
-        Utf8Split {
+    pub fn with_separators(self) -> UTF8Split<'a, Kernel, Both, Empty, STEPS> {
+        UTF8Split {
             rest: self.rest,
             starts: self.starts,
             lengths: self.lengths,
@@ -239,7 +239,7 @@ impl<'a, Kernel: TokenizerKernel, Empty: EmptySegments, const STEPS: usize>
 }
 
 impl<'a, Kernel: TokenizerKernel, Parts: SplitParts, Empty: EmptySegments, const STEPS: usize> Iterator
-    for Utf8Split<'a, Kernel, Parts, Empty, STEPS>
+    for UTF8Split<'a, Kernel, Parts, Empty, STEPS>
 {
     type Item = &'a [u8];
 
@@ -273,18 +273,18 @@ impl<'a, Kernel: TokenizerKernel, Parts: SplitParts, Empty: EmptySegments, const
 /// # Examples
 ///
 /// ```
-/// use stringzilla::{Utf8SplitNewlines};
+/// use stringzilla::{UTF8SplitNewlines};
 ///
 /// let text = b"Hello\nWorld\r\nRust";
-/// let lines: Vec<&[u8]> = Utf8SplitNewlines::new(text).collect();
+/// let lines: Vec<&[u8]> = UTF8SplitNewlines::new(text).collect();
 /// assert_eq!(lines, vec![&b"Hello"[..], &b"World"[..], &b"Rust"[..]]);
 /// ```
-pub type Utf8SplitNewlines<'a, const STEPS: usize = ITERATORS_DEFAULT_STEPS> =
-    Utf8Split<'a, Newlines, Between, KeepEmpty, STEPS>;
+pub type UTF8SplitNewlines<'a, const STEPS: usize = ITERATORS_DEFAULT_STEPS> =
+    UTF8Split<'a, Newlines, Between, KeepEmpty, STEPS>;
 
 /// An iterator over the newline runs themselves, the separators, in order.
-pub type Utf8Newlines<'a, const STEPS: usize = ITERATORS_DEFAULT_STEPS> =
-    Utf8Split<'a, Newlines, Separators, KeepEmpty, STEPS>;
+pub type UTF8Newlines<'a, const STEPS: usize = ITERATORS_DEFAULT_STEPS> =
+    UTF8Split<'a, Newlines, Separators, KeepEmpty, STEPS>;
 
 /// An iterator over segments of UTF-8 text split by whitespace characters.
 ///
@@ -296,49 +296,49 @@ pub type Utf8Newlines<'a, const STEPS: usize = ITERATORS_DEFAULT_STEPS> =
 /// # Examples
 ///
 /// ```
-/// use stringzilla::{Utf8SplitWhitespaces};
+/// use stringzilla::{UTF8SplitWhitespaces};
 ///
 /// // Default KEEP policy: empties around the words are preserved.
 /// let text = b"  hi  ";
-/// let segments: Vec<&[u8]> = Utf8SplitWhitespaces::new(text).collect();
+/// let segments: Vec<&[u8]> = UTF8SplitWhitespaces::new(text).collect();
 /// assert_eq!(segments, vec![&b""[..], &b""[..], &b"hi"[..], &b""[..], &b""[..]]);
 ///
 /// // Opt in to dropping empties for token-style splitting.
-/// let tokens: Vec<&[u8]> = Utf8SplitWhitespaces::new(text).skip_empty().collect();
+/// let tokens: Vec<&[u8]> = UTF8SplitWhitespaces::new(text).skip_empty().collect();
 /// assert_eq!(tokens, vec![&b"hi"[..]]);
 /// ```
-pub type Utf8SplitWhitespaces<'a, const STEPS: usize = ITERATORS_DEFAULT_STEPS> =
-    Utf8Split<'a, Whitespaces, Between, KeepEmpty, STEPS>;
+pub type UTF8SplitWhitespaces<'a, const STEPS: usize = ITERATORS_DEFAULT_STEPS> =
+    UTF8Split<'a, Whitespaces, Between, KeepEmpty, STEPS>;
 
 /// An iterator over the whitespace runs themselves, the separators, in order.
-pub type Utf8Whitespaces<'a, const STEPS: usize = ITERATORS_DEFAULT_STEPS> =
-    Utf8Split<'a, Whitespaces, Separators, KeepEmpty, STEPS>;
+pub type UTF8Whitespaces<'a, const STEPS: usize = ITERATORS_DEFAULT_STEPS> =
+    UTF8Split<'a, Whitespaces, Separators, KeepEmpty, STEPS>;
 
 /// An iterator over segments of UTF-8 text split by any Unicode delimiter codepoint.
 ///
 /// Splits on every codepoint whose Unicode general category is punctuation (`P*`), symbol (`S*`),
-/// or separator/whitespace (`Z*`) — the superset of [`Utf8SplitWhitespaces`]. N delimiters yield
+/// or separator/whitespace (`Z*`) — the superset of [`UTF8SplitWhitespaces`]. N delimiters yield
 /// N+1 segments; empty segments are __kept__ by default (call [`Self::skip_empty`] to drop them
 /// for token-style splitting).
 ///
 /// # Examples
 ///
 /// ```
-/// use stringzilla::{Utf8SplitDelimiters};
+/// use stringzilla::{UTF8SplitDelimiters};
 ///
 /// // "Hi, world—foo" splits on ',', ' ', and U+2014 EM DASH.
-/// let tokens: Vec<&[u8]> = Utf8SplitDelimiters::new("Hi, world\u{2014}foo".as_bytes()).skip_empty().collect();
+/// let tokens: Vec<&[u8]> = UTF8SplitDelimiters::new("Hi, world\u{2014}foo".as_bytes()).skip_empty().collect();
 /// assert_eq!(tokens, vec![&b"Hi"[..], &b"world"[..], &b"foo"[..]]);
 /// ```
-pub type Utf8SplitDelimiters<'a, const STEPS: usize = ITERATORS_DEFAULT_STEPS> =
-    Utf8Split<'a, Delimiters, Between, KeepEmpty, STEPS>;
+pub type UTF8SplitDelimiters<'a, const STEPS: usize = ITERATORS_DEFAULT_STEPS> =
+    UTF8Split<'a, Delimiters, Between, KeepEmpty, STEPS>;
 
 /// An iterator over the delimiter runs themselves, the separators, in order.
-pub type Utf8Delimiters<'a, const STEPS: usize = ITERATORS_DEFAULT_STEPS> =
-    Utf8Split<'a, Delimiters, Separators, KeepEmpty, STEPS>;
+pub type UTF8Delimiters<'a, const STEPS: usize = ITERATORS_DEFAULT_STEPS> =
+    UTF8Split<'a, Delimiters, Separators, KeepEmpty, STEPS>;
 
 /// An iterator over the segments a kernel tiles UTF-8 text into, in order.
-pub struct Utf8Segments<'a, Kernel: SegmenterKernel, const STEPS: usize = ITERATORS_DEFAULT_STEPS> {
+pub struct UTF8Segments<'a, Kernel: SegmenterKernel, const STEPS: usize = ITERATORS_DEFAULT_STEPS> {
     rest: &'a [u8],          // Text from the next segment to yield through the end
     lengths: [usize; STEPS], // Lengths of the buffered segments
     count: usize,            // Number of buffered segments
@@ -346,16 +346,16 @@ pub struct Utf8Segments<'a, Kernel: SegmenterKernel, const STEPS: usize = ITERAT
     _kernel: PhantomData<Kernel>,
 }
 
-impl<'a, Kernel: SegmenterKernel> Utf8Segments<'a, Kernel, ITERATORS_DEFAULT_STEPS> {
+impl<'a, Kernel: SegmenterKernel> UTF8Segments<'a, Kernel, ITERATORS_DEFAULT_STEPS> {
     /// Constructs an iterator with the default batch size ([`ITERATORS_DEFAULT_STEPS`]).
     /// For an explicit batch size use [`Self::with_steps`] with a turbofish, e.g.
-    /// `Utf8Wordbreaks::<1>::with_steps(text)`.
+    /// `UTF8Wordbreaks::<1>::with_steps(text)`.
     pub fn new(text: &'a [u8]) -> Self {
         Self::with_steps(text)
     }
 }
 
-impl<'a, Kernel: SegmenterKernel, const STEPS: usize> Utf8Segments<'a, Kernel, STEPS> {
+impl<'a, Kernel: SegmenterKernel, const STEPS: usize> UTF8Segments<'a, Kernel, STEPS> {
     /// Constructs an iterator buffering up to `STEPS` segments per FFI call.
     pub fn with_steps(text: &'a [u8]) -> Self {
         const { assert!(STEPS > 0, "STEPS must be positive") };
@@ -363,7 +363,7 @@ impl<'a, Kernel: SegmenterKernel, const STEPS: usize> Utf8Segments<'a, Kernel, S
     }
 }
 
-impl<'a, Kernel: SegmenterKernel, const STEPS: usize> Iterator for Utf8Segments<'a, Kernel, STEPS> {
+impl<'a, Kernel: SegmenterKernel, const STEPS: usize> Iterator for UTF8Segments<'a, Kernel, STEPS> {
     type Item = &'a [u8];
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -418,14 +418,14 @@ mod tests {
             let bytes = text.as_bytes();
             let expected: Vec<&[u8]> = vec![b"a", &bytes[2..2 + run], b"c"];
             for tiny in [
-                Utf8SplitDelimiters::<1>::with_steps(text.as_bytes()).collect::<Vec<_>>(),
-                Utf8SplitDelimiters::<2>::with_steps(text.as_bytes()).collect::<Vec<_>>(),
+                UTF8SplitDelimiters::<1>::with_steps(text.as_bytes()).collect::<Vec<_>>(),
+                UTF8SplitDelimiters::<2>::with_steps(text.as_bytes()).collect::<Vec<_>>(),
                 text.as_bytes().sz_utf8_split_delimiters().collect::<Vec<_>>(),
             ] {
                 assert_eq!(tiny, expected, "run of {} undelimited bytes", run);
             }
             // Separators included, the split is lossless however small the batch.
-            let both: Vec<&[u8]> = Utf8SplitDelimiters::<1>::with_steps(text.as_bytes()).with_separators().collect();
+            let both: Vec<&[u8]> = UTF8SplitDelimiters::<1>::with_steps(text.as_bytes()).with_separators().collect();
             assert_eq!(both.concat(), text.as_bytes());
         }
     }
@@ -453,11 +453,11 @@ mod tests {
         // boundaries for separators and both, not just between - the paths where a trailing gap
         // straddles a batch).
         let many = "w ".repeat(50) + "end";
-        let between_small: Vec<&[u8]> = Utf8SplitWhitespaces::<2>::with_steps(many.as_bytes()).collect();
+        let between_small: Vec<&[u8]> = UTF8SplitWhitespaces::<2>::with_steps(many.as_bytes()).collect();
         assert_eq!(between_small, many.as_bytes().sz_utf8_split_whitespaces().collect::<Vec<_>>());
-        let seps_small: Vec<&[u8]> = Utf8Whitespaces::<2>::with_steps(many.as_bytes()).collect();
+        let seps_small: Vec<&[u8]> = UTF8Whitespaces::<2>::with_steps(many.as_bytes()).collect();
         assert_eq!(seps_small, many.as_bytes().sz_utf8_whitespaces().collect::<Vec<_>>());
-        let both_small: Vec<&[u8]> = Utf8SplitWhitespaces::<2>::with_steps(many.as_bytes()).with_separators().collect();
+        let both_small: Vec<&[u8]> = UTF8SplitWhitespaces::<2>::with_steps(many.as_bytes()).with_separators().collect();
         assert_eq!(both_small.concat(), many.as_bytes()); // lossless even across many refills
         assert_eq!(both_small, many.as_bytes().sz_utf8_split_whitespaces().with_separators().collect::<Vec<_>>());
         // `with_separators` preserves `skip_empty` regardless of chaining order.
@@ -473,14 +473,14 @@ mod tests {
     #[test]
     fn utf8_split_newlines_yields_each_line() {
         let text = b"a\nb\r\nc\n\nd";
-        let lines: Vec<_> = Utf8SplitNewlines::new(text).collect();
+        let lines: Vec<_> = UTF8SplitNewlines::new(text).collect();
         assert_eq!(lines, vec![b"a", b"b", b"c", &b""[..], b"d"]);
     }
 
     #[test]
     fn utf8_split_newlines_breaks_at_unicode_separators() {
         let text = "Hello\u{2028}World".as_bytes(); // LINE SEPARATOR
-        let lines: Vec<_> = Utf8SplitNewlines::new(text).collect();
+        let lines: Vec<_> = UTF8SplitNewlines::new(text).collect();
         assert_eq!(lines, vec!["Hello".as_bytes(), "World".as_bytes()]);
     }
 
@@ -489,13 +489,13 @@ mod tests {
         // KEEP (default): every one of the 8 whitespace delimiters yields a segment, so leading,
         // trailing, and inner runs all surface empties (str::split semantics, matching C++/Python).
         let text = b"  a \t b\n\nc  ";
-        let segments: Vec<_> = Utf8SplitWhitespaces::new(text).collect();
+        let segments: Vec<_> = UTF8SplitWhitespaces::new(text).collect();
         assert_eq!(
             segments,
             vec![&b""[..], &b""[..], b"a", &b""[..], &b""[..], b"b", &b""[..], b"c", &b""[..], &b""[..],]
         );
         // skip_empty: recovers the str::split_whitespace token behavior.
-        let tokens: Vec<_> = Utf8SplitWhitespaces::new(text).skip_empty().collect();
+        let tokens: Vec<_> = UTF8SplitWhitespaces::new(text).skip_empty().collect();
         assert_eq!(tokens, vec![b"a", b"b", b"c"]);
     }
 
@@ -504,28 +504,28 @@ mod tests {
         // The simple example from the doc comment: KEEP yields the surrounding empties,
         // skip_empty drops them.
         let text = b"  hi  ";
-        let kept: Vec<_> = Utf8SplitWhitespaces::new(text).collect();
+        let kept: Vec<_> = UTF8SplitWhitespaces::new(text).collect();
         assert_eq!(kept, vec![&b""[..], &b""[..], b"hi", &b""[..], &b""[..]]);
-        let tokens: Vec<_> = Utf8SplitWhitespaces::new(text).skip_empty().collect();
+        let tokens: Vec<_> = UTF8SplitWhitespaces::new(text).skip_empty().collect();
         assert_eq!(tokens, vec![b"hi"]);
     }
 
     #[test]
     fn utf8_split_whitespaces_breaks_at_unicode_spaces() {
         let text = "a\u{3000}b\u{2000}c".as_bytes(); // IDEOGRAPHIC SPACE, EN QUAD
-        let segments: Vec<_> = Utf8SplitWhitespaces::new(text).collect();
+        let segments: Vec<_> = UTF8SplitWhitespaces::new(text).collect();
         assert_eq!(segments, vec![b"a", b"b", b"c"]); // single delimiters between words: no empties
-        let tokens: Vec<_> = Utf8SplitWhitespaces::new(text).skip_empty().collect();
+        let tokens: Vec<_> = UTF8SplitWhitespaces::new(text).skip_empty().collect();
         assert_eq!(tokens, vec![b"a", b"b", b"c"]);
     }
 
     #[test]
     fn utf8_split_whitespaces_of_only_whitespace_skips_to_nothing() {
         let text = b"   \t  ";
-        let kept: Vec<_> = Utf8SplitWhitespaces::new(text).collect();
+        let kept: Vec<_> = UTF8SplitWhitespaces::new(text).collect();
         assert_eq!(kept.len(), 7); // 6 delimiters → 7 (all empty) segments
         assert!(kept.iter().all(|segment| segment.is_empty()));
-        let tokens: Vec<&[u8]> = Utf8SplitWhitespaces::new(text).skip_empty().collect();
+        let tokens: Vec<&[u8]> = UTF8SplitWhitespaces::new(text).skip_empty().collect();
         assert!(tokens.is_empty());
     }
 
@@ -533,10 +533,10 @@ mod tests {
     fn utf8_split_newlines_skip_empty_drops_empty_lines() {
         let text = b"a\nb\r\nc\n\nd";
         // Default KEEP: the back-to-back "\n\n" yields an empty line.
-        let kept: Vec<_> = Utf8SplitNewlines::new(text).collect();
+        let kept: Vec<_> = UTF8SplitNewlines::new(text).collect();
         assert_eq!(kept, vec![b"a", b"b", b"c", &b""[..], b"d"]);
         // skip_empty: the empty line between "c" and "d" disappears.
-        let nonempty: Vec<_> = Utf8SplitNewlines::new(text).skip_empty().collect();
+        let nonempty: Vec<_> = UTF8SplitNewlines::new(text).skip_empty().collect();
         assert_eq!(nonempty, vec![b"a", b"b", b"c", b"d"]);
     }
 
@@ -547,36 +547,36 @@ mod tests {
         // batches fit the whole input in one call.
         let text = b"\r\na\r\n\r\nb\r\nc\nd\n";
         let expected: Vec<&[u8]> = vec![b"", b"a", b"", b"b", b"c", b"d", b""];
-        let from_1: Vec<_> = Utf8SplitNewlines::<1>::with_steps(text).collect();
-        let from_3: Vec<_> = Utf8SplitNewlines::<3>::with_steps(text).collect();
-        let from_65: Vec<_> = Utf8SplitNewlines::<65>::with_steps(text).collect();
+        let from_1: Vec<_> = UTF8SplitNewlines::<1>::with_steps(text).collect();
+        let from_3: Vec<_> = UTF8SplitNewlines::<3>::with_steps(text).collect();
+        let from_65: Vec<_> = UTF8SplitNewlines::<65>::with_steps(text).collect();
         assert_eq!(from_1, expected);
         assert_eq!(from_3, expected);
         assert_eq!(from_65, expected);
 
         // skip_empty across the same batch sizes.
         let nonempty: Vec<&[u8]> = vec![b"a", b"b", b"c", b"d"];
-        assert_eq!(Utf8SplitNewlines::<1>::with_steps(text).skip_empty().collect::<Vec<_>>(), nonempty);
-        assert_eq!(Utf8SplitNewlines::<3>::with_steps(text).skip_empty().collect::<Vec<_>>(), nonempty);
-        assert_eq!(Utf8SplitNewlines::<65>::with_steps(text).skip_empty().collect::<Vec<_>>(), nonempty);
+        assert_eq!(UTF8SplitNewlines::<1>::with_steps(text).skip_empty().collect::<Vec<_>>(), nonempty);
+        assert_eq!(UTF8SplitNewlines::<3>::with_steps(text).skip_empty().collect::<Vec<_>>(), nonempty);
+        assert_eq!(UTF8SplitNewlines::<65>::with_steps(text).skip_empty().collect::<Vec<_>>(), nonempty);
     }
 
     #[test]
     fn utf8_split_whitespaces_alike_at_every_batch_size() {
         let text = b"  a \t b\n\nc  ";
         let expected: Vec<&[u8]> = vec![b"", b"", b"a", b"", b"", b"b", b"", b"c", b"", b""];
-        assert_eq!(Utf8SplitWhitespaces::<1>::with_steps(text).collect::<Vec<_>>(), expected);
-        assert_eq!(Utf8SplitWhitespaces::<3>::with_steps(text).collect::<Vec<_>>(), expected);
-        assert_eq!(Utf8SplitWhitespaces::<65>::with_steps(text).collect::<Vec<_>>(), expected);
+        assert_eq!(UTF8SplitWhitespaces::<1>::with_steps(text).collect::<Vec<_>>(), expected);
+        assert_eq!(UTF8SplitWhitespaces::<3>::with_steps(text).collect::<Vec<_>>(), expected);
+        assert_eq!(UTF8SplitWhitespaces::<65>::with_steps(text).collect::<Vec<_>>(), expected);
         let tokens: Vec<&[u8]> = vec![b"a", b"b", b"c"];
-        assert_eq!(Utf8SplitWhitespaces::<1>::with_steps(text).skip_empty().collect::<Vec<_>>(), tokens);
+        assert_eq!(UTF8SplitWhitespaces::<1>::with_steps(text).skip_empty().collect::<Vec<_>>(), tokens);
     }
 
     #[test]
     fn utf8_split_newlines_ends_with_an_empty_line_after_a_trailing_break() {
         // "\r\na\r\n\r\nb\r\n" should produce ["", "a", "", "b", ""]
         let text = b"\r\na\r\n\r\nb\r\n";
-        let lines: Vec<&[u8]> = Utf8SplitNewlines::new(text).collect();
+        let lines: Vec<&[u8]> = UTF8SplitNewlines::new(text).collect();
         assert_eq!(lines.len(), 5, "Expected 5 lines");
         let expected: Vec<&[u8]> = vec![b"", b"a", b"", b"b", b""];
         assert_eq!(lines, expected);
@@ -585,7 +585,7 @@ mod tests {
     #[test]
     fn utf8_split_newlines_ends_at_the_last_line_without_a_trailing_break() {
         let text = b"a\nb\nc";
-        let lines: Vec<&[u8]> = Utf8SplitNewlines::new(text).collect();
+        let lines: Vec<&[u8]> = UTF8SplitNewlines::new(text).collect();
         assert_eq!(lines.len(), 3);
         assert_eq!(lines, vec![b"a", b"b", b"c"]);
     }
@@ -593,7 +593,7 @@ mod tests {
     #[test]
     fn utf8_split_newlines_of_nothing_yields_one_empty_line() {
         let text = b"";
-        let lines: Vec<&[u8]> = Utf8SplitNewlines::new(text).collect();
+        let lines: Vec<&[u8]> = UTF8SplitNewlines::new(text).collect();
         assert_eq!(lines.len(), 1);
         assert_eq!(lines, vec![b""]);
     }
@@ -601,7 +601,7 @@ mod tests {
     #[test]
     fn utf8_split_newlines_of_one_break_yields_two_empty_lines() {
         let text = b"\n";
-        let lines: Vec<&[u8]> = Utf8SplitNewlines::new(text).collect();
+        let lines: Vec<&[u8]> = UTF8SplitNewlines::new(text).collect();
         assert_eq!(lines.len(), 2);
         assert_eq!(lines, vec![b"", b""]);
     }

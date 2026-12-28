@@ -12,6 +12,8 @@
 #error "The StringZilla C++ SDK links the library; link stringzilla::cpp, not stringzilla::header"
 #endif
 
+#include <exception> // `std::terminate`
+
 #include "stringzilla/utf8_runes.h"      // `sz_utf8_count_best`, `sz_utf8_seek_best`, `sz_utf8_decode_best`
 #include "stringzilla/utf8_wordbreaks.h" // `sz_iterators_default_steps_k`
 
@@ -102,10 +104,9 @@ class utf8_runes_view {
 
         void decode_() noexcept {
             sz_size_t consumed = 0;
-            [[maybe_unused]] sz_status_t const status = sz_utf8_decode_best(next_, static_cast<size_type>(end_ - next_),
-                                                                            runes_, steps_, &runes_count_, &consumed,
-                                                                            sz_cap_cpus_k, nullptr);
-            sz_assert_(status == sz_success_k);
+            sz_status_t const status = sz_utf8_decode_best(next_, static_cast<size_type>(end_ - next_), runes_, steps_,
+                                                           &runes_count_, &consumed, sz_cap_cpus_k, nullptr);
+            if (status != sz_success_k) std::terminate();
             next_ += consumed;
             runes_index_ = 0;
         }
@@ -148,9 +149,9 @@ class utf8_runes_view {
             }
             // Past the batch, the remaining runes are counted from `next_`, the first one after it.
             sz_cptr_t target = nullptr;
-            [[maybe_unused]] sz_status_t const status = sz_utf8_seek_best(
-                next_, static_cast<size_type>(end_ - next_), n - buffered, &target, sz_cap_cpus_k, nullptr);
-            sz_assert_(status == sz_success_k);
+            sz_status_t const status = sz_utf8_seek_best(next_, static_cast<size_type>(end_ - next_), n - buffered,
+                                                         &target, sz_cap_cpus_k, nullptr);
+            if (status != sz_success_k) std::terminate();
             next_ = target ? target : end_;
             decode_();
             return *this;
@@ -294,9 +295,9 @@ class utf8_split_view {
         void refill_(char const *start) noexcept {
             sz_size_t offsets[steps_], lengths[steps_], count = 0, consumed = 0;
             size_type const length = static_cast<size_type>(end_ - start);
-            [[maybe_unused]] sz_status_t const status = tokenizer_(start, length, offsets, lengths, steps_, &count,
-                                                                   &consumed, sz_cap_cpus_k, nullptr);
-            sz_assert_(status == sz_success_k);
+            sz_status_t const status = tokenizer_(start, length, offsets, lengths, steps_, &count, &consumed,
+                                                  sz_cap_cpus_k, nullptr);
+            if (status != sz_success_k) std::terminate();
             bounds_[0] = start;
             for (size_type i = 0; i != count; ++i)
                 bounds_[2 * i + 1] = start + offsets[i], bounds_[2 * i + 2] = start + offsets[i] + lengths[i];
@@ -431,9 +432,9 @@ class utf8_segments_view {
         size_type index_;
 
         void fill_() noexcept {
-            [[maybe_unused]] sz_status_t const status = segmenter_(suffix_, static_cast<size_type>(end_ - suffix_),
-                                                                   lengths_, steps_, &count_, sz_cap_cpus_k, nullptr);
-            sz_assert_(status == sz_success_k);
+            sz_status_t const status = segmenter_(suffix_, static_cast<size_type>(end_ - suffix_), lengths_, steps_,
+                                                  &count_, sz_cap_cpus_k, nullptr);
+            if (status != sz_success_k) std::terminate();
             index_ = 0;
         }
 

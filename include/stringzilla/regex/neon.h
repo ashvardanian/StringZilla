@@ -22,7 +22,7 @@
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_NEON_
 
-#include "stringzilla/find/neon.h" // `sz_find_byteset_neon_`, `sz_rfind_byteset_neon_`
+#include "stringzilla/find/neon.h"    // `sz_find_byteset_neon_`, `sz_rfind_byteset_neon_`
 #include "stringzilla/regex/serial.h" // `sz_regex_look_lookaround_k`
 
 #if defined(__cplusplus)
@@ -131,9 +131,9 @@ STRINGZILLA_INLINE void sz_regex_fill_looks_neon_(sz_cptr_t text, sz_size_t leng
 #if STRINGZILLA_FAMILY_REGEX
 
 STRINGZILLA_API sz_status_t sz_regex_engine_init_neon(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
-                                                      sz_case_sensitivity_t case_sensitivity,
-                                                      sz_size_t *malformed_index, sz_size_t matches_budget,
-                                                      sz_allocator_t *allocator, sz_stream_t stream) {
+                                                      sz_case_sensitivity_t case_sensitivity, sz_size_t matches_budget,
+                                                      sz_size_t *malformed_index, sz_allocator_t *allocator,
+                                                      sz_stream_t stream) {
     sz_unused_(matches_budget);
     if (stream) return sz_device_memory_mismatch_k;
     return sz_regex_engine_compile_(engine, patterns, case_sensitivity, malformed_index, sz_cap_neon_k, allocator,
@@ -146,7 +146,7 @@ STRINGZILLA_API sz_status_t sz_regex_workspace_neon(sz_regex_engine_t const *eng
     sz_unused_(haystacks_count);
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_neon_k) return sz_device_code_mismatch_k;
-    if (!engine->memory) return sz_missing_kernel_k;
+    if (!engine->tables.host) return sz_missing_kernel_k;
     sz_size_t const bytes = sz_regex_workspace_bytes_(engine, haystacks_bytes);
     if (bytes == STRINGZILLA_SIZE_MAX) return sz_unexpected_dimensions_k;
     sz_workspace_fill_device_(workspace, bytes, bytes, 0);

@@ -44,7 +44,7 @@ void test_cross_metal(std::size_t ordinal) {
     // Every device tape a case gathers is carved from one block, which the case rewinds when done.
     std::size_t const arena_bytes = (std::size_t)512 << 20;
     device_policy_allocator<char> const arena_allocator(runtime.device, runtime.stream);
-    std::unique_ptr<char, device_block_release_t> const arena_block(arena_allocator.allocate_nothrow(arena_bytes),
+    std::unique_ptr<char, device_block_release_t> const arena_block(arena_allocator.allocate(arena_bytes),
                                                                     {arena_allocator, arena_bytes});
     if (!expect_true(arena_block != nullptr)) return;
     device_arena_t arena {arena_block.get(), arena_bytes, 0};
@@ -72,6 +72,7 @@ void test_cross_metal(std::size_t ordinal) {
         sz_metal_do_(device, "release");
         if (!expect_true(queue != nullptr)) return;
         check_stream_adopt_(runtime, queue, sz_stream_adopt_metal);
+        check_stream_adopt_(runtime, nullptr, sz_stream_adopt_metal);
         void *const pool = objc_autoreleasePoolPush();
         void *const commands = sz_metal_get_(queue, "commandBuffer");
         sz_metal_do_(commands, "commit");
@@ -82,8 +83,8 @@ void test_cross_metal(std::size_t ordinal) {
     });
     run_test_case("sz_stream_synchronize_metal", metal_gate, [&] {
         std::string_view const text = "a queue can release completed copies before the next join";
-        pinned_vector<char> const source(text.begin(), text.end(), pinned_allocator_<char>(runtime));
-        pinned_vector<char> target(text.size(), '#', pinned_allocator_<char>(runtime));
+        pinned_vector<char> const source = copied_vector({text.begin(), text.end()}, pinned_allocator_<char>(runtime));
+        pinned_vector<char> target = filled_vector(text.size(), '#', pinned_allocator_<char>(runtime));
         sz_stream_metal_t_ *const record = sz_stream_record_metal_(runtime.stream);
         expect_equal(sz_memory_copy_metal(target.data(), source.data(), text.size(), runtime.stream), sz_success_k);
         sz_size_t const capacity = record->commands_capacity;
@@ -128,7 +129,7 @@ void test_cross_metal(std::size_t ordinal) {
         sz_subdocuments_counts_metal,
         sz_subdocuments_find_metal,
         sz_utf8_uncased_fold_metal,
-        sz_utf8_norm_metal,
+        sz_utf8_normalize_metal,
         nullptr,
         nullptr,
         sz_levenshtein_engine_init_metal,

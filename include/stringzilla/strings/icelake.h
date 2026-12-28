@@ -14,9 +14,9 @@
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_ICELAKE_
 
-#include "stringzilla/find/icelake.h"      // `sz_find_byteset_icelake_`
-#include "stringzilla/utf8_norm/icelake.h" // `sz_utf8_norm_icelake`, `sz_utf8_find_denormalized_icelake`
-#include "stringzilla/strings/serial.h"    // `sz_strings_walks_t`
+#include "stringzilla/find/icelake.h"           // `sz_find_byteset_icelake_`
+#include "stringzilla/utf8_normalize/icelake.h" // `sz_utf8_normalize_icelake`, `sz_utf8_find_denormalized_icelake`
+#include "stringzilla/strings/serial.h"         // `sz_strings_walks_t`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -506,7 +506,7 @@ STRINGZILLA_API sz_status_t sz_strings_normalize_icelake(sz_strings_view_t const
                                                          sz_size_t workspace_bytes, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     return sz_strings_normalize_with_(strings, order, count, form, tape, workspace, workspace_bytes,
-                                      &sz_utf8_norm_icelake);
+                                      &sz_utf8_normalize_icelake);
 }
 
 STRINGZILLA_API sz_status_t sz_strings_split_icelake(sz_cptr_t text, sz_size_t length, sz_byteset_t const *delimiters,

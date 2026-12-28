@@ -64,9 +64,9 @@ expected<std::size_t> intersect(                                                
     using sz_alloc_type = sz_allocator_t;
     typename std::allocator_traits<allocator_type_>::template rebind_alloc<char> bytes_allocator(allocator);
     status_t status = with_allocator_(bytes_allocator, [&](sz_alloc_type &c_allocator) {
-        return sz_intersect_best(&first_strings, &second_strings, &c_allocator, static_cast<sz_u64_t>(seed),
-                                 &intersection_count, first_positions.data(), second_positions.data(),
-                                 stream.capabilities(), stream.get());
+        return sz_intersect_best(&first_strings, &second_strings, static_cast<sz_u64_t>(seed), &intersection_count,
+                                 first_positions.data(), second_positions.data(), &c_allocator, stream.capabilities(),
+                                 stream.get());
     });
     return {intersection_count, status};
 }
@@ -90,7 +90,7 @@ using intersect_result_t = intersect_result<>;
  *  @param[in] allocator Serves the returned indices and the scratch memory of the hash table.
  *  @param[in] stream The calling CPU thread by default, or a device to run on.
  *  @return Two arrays of indices, mapping the elements of the first and the second array that
- *      hold identical values, with @c bad_alloc_k if an allocation failed.
+ *      hold identical values, both empty beside the status of a failure.
  */
 template <typename first_type_, typename second_type_, a_string_extractor<first_type_> first_extractor_,
           a_string_extractor<second_type_> second_extractor_,
@@ -102,21 +102,21 @@ expected<intersect_result<allocator_type_>> intersect(                     //
     stream<vendor_> const &stream = {}) noexcept {
 
     std::size_t const max_count = sz_min_of_two(first.size(), second.size());
-    expected<intersect_result<allocator_type_>> result {
-        {sorted_indices<allocator_type_>(allocator), sorted_indices<allocator_type_>(allocator)},
-        status_t::success_k};
-    intersect_result<allocator_type_> &offsets = result.value;
-    result.status = resize_or_bad_alloc_(offsets.first_offsets, max_count);
-    if (succeeded(result.status)) result.status = resize_or_bad_alloc_(offsets.second_offsets, max_count);
-    if (failed(result.status)) return result;
-
-    auto [matched_count, status] = intersect( //
-        first, first_extractor, second, second_extractor, seed, {offsets.first_offsets.data(), max_count},
-        {offsets.second_offsets.data(), max_count}, allocator, stream);
-    result.status = status;
-    offsets.first_offsets.resize(matched_count);
-    offsets.second_offsets.resize(matched_count);
-    return result;
+    intersect_result<allocator_type_> offsets {sorted_indices<allocator_type_>(allocator),
+                                               sorted_indices<allocator_type_>(allocator)};
+    expected<std::size_t> matched {0, offsets.first_offsets.resize_uninitialized(max_count)};
+    if (succeeded(matched.status)) matched.status = offsets.second_offsets.resize_uninitialized(max_count);
+    if (succeeded(matched.status))
+        matched = intersect(first, first_extractor, second, second_extractor, seed,
+                            {offsets.first_offsets.data(), max_count}, {offsets.second_offsets.data(), max_count},
+                            allocator, stream);
+    if (succeeded(matched.status)) matched.status = offsets.first_offsets.resize_uninitialized(matched.value);
+    if (succeeded(matched.status)) matched.status = offsets.second_offsets.resize_uninitialized(matched.value);
+    if (failed(matched.status)) {
+        offsets.first_offsets.clear();
+        offsets.second_offsets.clear();
+    }
+    return {std::move(offsets), matched.status};
 }
 
 /** @overload */

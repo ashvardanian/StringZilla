@@ -26,14 +26,14 @@ stringzilla = "6.0.0-rc.1"
 
 The crate ships the C sources, and its `build.rs` builds them into `stringzilla_static` through CMake, so no system StringZilla install is required, but CMake and a C and C++ compiler are.
 `STRINGZILLA_LIBRARY_DIR` names a directory holding a `stringzilla_static` CMake already built, like a parent project's build tree, and skips that build.
-That build must keep every family, as the SDK reads a left-out family's empty output as no match.
+That build must keep every family, as a CPU verb of a left-out family stops the program.
 
 ### Feature Flags
 
 - `std`, on by default: `std` support, without which the crate is `no_std`.
-- `cuda`: the CUDA backend, so `Capabilities::count_devices_cuda` counts devices and engines can be built on a `CudaStream`.
-- `rocm`: the ROCm backend, compiled through HIP, so the `Capabilities::rocm_*` producers answer the same way.
-- `metal`: the Metal backend on Apple platforms, linking the Metal and Foundation frameworks, so the `Capabilities::metal_*` producers answer the same way.
+- `cuda`: the CUDA backend, so `Capabilities::count_devices_cuda` counts devices and engines can be built on a `CUDAStream`.
+- `rocm`: the ROCm backend, compiled through HIP, so the `Capabilities::*_rocm` producers answer the same way.
+- `metal`: the Metal backend on Apple platforms, linking the Metal and Foundation frameworks, so the `Capabilities::*_metal` producers answer the same way.
 
 Every GPU feature implies `std`, which is also required for the `BuildSzHasher` integration with `HashMap`/`HashSet`.
 Without one, the engines are host-only and every other verb is unchanged:
@@ -74,23 +74,24 @@ The `sz` module exposes a handful of public value types used throughout the API.
 - `Byteset` — a 256-bit set of bytes used by the byteset search and replace functions.
 - `IndexSpan` — a `{ offset, length }` byte span, returned by uncased match iterators.
 - `Hasher` — an incremental AES-based 64-bit hasher implementing `core::hash::Hasher`.
-- `Sha256` — an incremental SHA-256 hasher with a one-shot convenience constructor.
+- `SHA256` — an incremental SHA-256 hasher with a one-shot convenience constructor.
 - `BuildSzHasher` — a `std::hash::BuildHasher`, gated on feature `std`, for using `Hasher` with `HashMap`/`HashSet`.
-- `Utf8View`, `Utf8Runes`, `Utf8SplitNewlines`, `Utf8SplitWhitespaces`, `Utf8Wordbreaks`, `Utf8Graphemes`, `Utf8Sentences`, `Utf8Linebreaks` — lazy UTF-8 views and iterators.
-- `Utf8UncasedNeedle`, `Utf8UncasedMatches`, `NormalForm` — uncased search and Unicode normalization helpers.
-- `SemVer`, `Status` — version and error types.
+- `UTF8View`, `UTF8Runes`, `UTF8SplitNewlines`, `UTF8SplitWhitespaces`, `UTF8Wordbreaks`, `UTF8Graphemes`, `UTF8Sentences`, `UTF8Linebreaks` — lazy UTF-8 views and iterators.
+- `UTF8UncasedNeedle`, `UTF8UncasedMatches`, `NormalForm` — uncased search and Unicode normalization helpers.
+- `SemVer`, `Error`, `Status` — version and error types.
 - `Capability`, `Capabilities` — one CPU or GPU capability, and a set of them printed as their names, with the producers that report a device's set by its ordinal.
 - `Stream`, `Scope` — a stream of one device, which every engine, conversion and allocator takes, and the span its engine verbs queue in before one join.
-- `Cpu`, `Cuda`, `Hip`, `Metal` — the vendor in the type of a stream, its scopes and its engines, the CPU's by default, with aliases like `CudaStream`.
+- `CPU`, `CUDA`, `HIP`, `Metal` — the vendor in the type of a stream, its scopes and its engines, the CPU's by default, with aliases like `CUDAStream`; the GPU vendors need `std`.
 - `StringsView`, `StringsIter` — a borrowed column, an Arrow tape or slices read in place, which every engine verb and conversion reads.
 - `Strings` — an owned column in any `Allocator`.
-- `CudaPinnedAllocator`, `CudaUnifiedAllocator` — the host pages a GPU reads over the bus, and the memory the host and a GPU both address, with `Hip` and `Metal` twins.
-- `CudaDeviceAllocator`, `DeviceBuffer` — device memory, with the same twins, and the block of it, or of the heap for a CPU stream, a verb takes as its workspace.
-- `EscapeKind`, `SplitKind`, `StringsError` — the formats a column escapes for, whether a split ends a part at every delimiter or every run of them, and the first malformed string unescaping or UTF-8 validation stopped at.
+- `CUDAPinnedAllocator`, `CUDAUnifiedAllocator` — the host pages a GPU reads over the bus, and the memory the host and a GPU both address, with `HIP` and `Metal` twins.
+- `CUDADeviceAllocator`, `DeviceBuffer` — device memory, with the same twins, and the block of it, or of the heap for a CPU stream, a verb takes as its workspace.
+- `EscapeKind`, `SplitKind` — the formats a column escapes for, and whether a split ends a part at every delimiter or every run of them.
 - `ArgsortOptions` — knobs for sorting.
 
-`Status` is the error of every fallible call: one variant per failure code of C's `sz_status_t`, plus `Unrecognized` for a code this crate's header does not list.
-Success has no variant, being the `Ok` side of the `Result`, and `Status` implements `Display` and `core::error::Error`.
+Every fallible call returns this crate's `Result<Value>`, whose `Error` pairs a `status` with a static `message`, empty when the library itself reported the failure.
+`Status` has one variant per failure code of C's `sz_status_t`, plus `Unrecognized` for a code this crate's header does not list, while success is the `Ok` side.
+`Error` implements `Display` and `core::error::Error`, also without `std`.
 A buffer of the wrong length is reported as `Status::UnexpectedDimensions` rather than asserted.
 
 `Byteset` is constructed from bytes and supports inversion, useful for "not from" semantics:
@@ -306,7 +307,7 @@ The crate provides byte-level buffer transforms, lookup-table translation, in-pl
 `lookup` maps every byte of a source through a 256-entry table into a target, while `lookup_inplace` rewrites a buffer in place.
 
 ```rust
-pub fn lookup<T: AsMut<[u8]>, S: AsRef<[u8]>>(target: &mut T, source: &S, table: [u8; 256]) -> Result<(), Status>;
+pub fn lookup<T: AsMut<[u8]>, S: AsRef<[u8]>>(target: &mut T, source: &S, table: [u8; 256]) -> Result<()>;
 pub fn lookup_inplace<T: AsMut<[u8]>>(buffer: &mut T, table: [u8; 256]);
 ```
 
@@ -331,8 +332,8 @@ assert_eq!(&text, b"hello world!");
 These rewrite a `Vec<u8>` in place, replacing either a literal needle or any byte from a `Byteset` with a replacement slice.
 
 ```rust
-pub fn replace_all(buffer: &mut Vec<u8>, needle: &[u8], replacement: &[u8]) -> Result<usize, Status>;
-pub fn replace_all_byteset(buffer: &mut Vec<u8>, byteset: Byteset, replacement: &[u8]) -> Result<usize, Status>;
+pub fn replace_all(buffer: &mut Vec<u8>, needle: &[u8], replacement: &[u8]) -> Result<usize>;
+pub fn replace_all_byteset(buffer: &mut Vec<u8>, byteset: Byteset, replacement: &[u8]) -> Result<usize>;
 ```
 
 Both replace all non-overlapping occurrences in place, returning the replacement count.
@@ -353,19 +354,19 @@ assert_eq!(spaced, b"abc");
 
 ### Case Folding and Normalization
 
-`utf8_uncased_fold` case-folds into a target buffer, `utf8_norm` applies a Unicode normal form, and `utf8_find_denormalized` checks conformance without rewriting.
+`utf8_uncased_fold` case-folds into a target buffer, `utf8_normalize` applies a Unicode normal form, and `utf8_find_denormalized` checks conformance without rewriting.
 
 ```rust
-pub fn utf8_uncased_fold<S: AsRef<[u8]>, T: AsMut<[u8]>>(source: S, target: &mut T) -> Result<usize, Status>;
-pub fn utf8_norm<S: AsRef<[u8]>, T: AsMut<[u8]>>(source: S, form: NormalForm, target: &mut T) -> Result<usize, Status>;
+pub fn utf8_uncased_fold<S: AsRef<[u8]>, T: AsMut<[u8]>>(source: S, target: &mut T) -> Result<usize>;
+pub fn utf8_normalize<S: AsRef<[u8]>, T: AsMut<[u8]>>(source: S, form: NormalForm, target: &mut T) -> Result<usize>;
 pub fn utf8_find_denormalized<T: AsRef<[u8]>>(source: T, form: NormalForm) -> Option<usize>;
-pub fn utf8_uncased_fold_in<V: Vendor>(source: &[u8], target: &mut [u8], stream: &Stream<V>) -> Result<usize, Status>;
-pub fn utf8_norm_in<V: Vendor>(source: &[u8], form: NormalForm, target: &mut [u8], stream: &Stream<V>) -> Result<usize, Status>;
+pub fn utf8_uncased_fold_on<V: Vendor>(source: &[u8], target: &mut [u8], stream: &Stream<V>) -> Result<usize>;
+pub fn utf8_normalize_on<V: Vendor>(source: &[u8], form: NormalForm, target: &mut [u8], stream: &Stream<V>) -> Result<usize>;
 ```
 
 `utf8_uncased_fold` applies Unicode case folding, for example `ß` → `ss`, returning the number of bytes written.
-`utf8_norm` normalizes to one of the five `NormalForm` variants: `Nfd`, `Nfc`, `Nfkd`, `Nfkc`, and `NfkcCasefold`, the Unicode `toNFKC_Casefold` that caseless search keys match on.
-The `_in` twins run on the device of `stream` and join it before returning, reading and writing slices that device reaches, like a `Vec` of a `CudaPinnedAllocator`.
+`utf8_normalize` normalizes to one of the five `NormalForm` variants: `Nfd`, `Nfc`, `Nfkd`, `Nfkc`, and `NfkcCasefold`, the Unicode `toNFKC_Casefold` that caseless search keys match on.
+The `_on` twins run on the device of `stream` and join it before returning, reading and writing slices that device reaches, like a `Vec` of a `CUDAPinnedAllocator`.
 `utf8_find_denormalized` is a fast check returning the byte offset of the first non-conforming byte, or `None` if already normalized:
 
 ```rust
@@ -380,7 +381,7 @@ assert!(sz::utf8_find_denormalized("cafe\u{0301}", NormalForm::Nfc).is_some());
 assert!(sz::utf8_find_denormalized("caf\u{00E9}", NormalForm::Nfc).is_none());
 
 let mut out = vec![0u8; "cafe\u{0301}".len() * 3];
-let n = sz::utf8_norm("cafe\u{0301}", NormalForm::Nfc, &mut out).unwrap();
+let n = sz::utf8_normalize("cafe\u{0301}", NormalForm::Nfc, &mut out).unwrap();
 assert_eq!(&out[..n], "caf\u{00E9}".as_bytes());
 ```
 
@@ -396,35 +397,35 @@ Every conversion writes a new `Strings`, or a joined `Vec<u8, A>`, from the allo
 
 ```rust
 impl<A: Allocator> Strings<A> {
-    pub fn copy_in<V: Vendor>(strings: StringsView<'_>, allocator: A, stream: &Stream<V>) -> Result<Self, Status>;
-    pub fn split_in<V: Vendor>(text: &[u8], delimiters: Byteset, kind: SplitKind, allocator: A, stream: &Stream<V>) -> Result<Self, Status>;
-    pub fn split_lines_in<V: Vendor>(text: &[u8], allocator: A, stream: &Stream<V>) -> Result<Self, Status>;
+    pub fn copy_in<V: Vendor>(strings: StringsView<'_>, allocator: A, stream: &Stream<V>) -> Result<Self>;
+    pub fn split_in<V: Vendor>(text: &[u8], delimiters: Byteset, kind: SplitKind, allocator: A, stream: &Stream<V>) -> Result<Self>;
+    pub fn split_lines_in<V: Vendor>(text: &[u8], allocator: A, stream: &Stream<V>) -> Result<Self>;
     pub fn view(&self) -> StringsView<'_>;
 }
 impl<'a> StringsView<'a> {
-    pub fn from_u32_tape(data: &'a [u8], offsets: &'a [u32]) -> Result<Self, Status>;
-    pub fn from_u64_tape(data: &'a [u8], offsets: &'a [u64]) -> Result<Self, Status>;
+    pub fn from_u32_tape(data: &'a [u8], offsets: &'a [u32]) -> Result<Self>;
+    pub fn from_u64_tape(data: &'a [u8], offsets: &'a [u64]) -> Result<Self>;
     pub fn from_slices<T: AsRef<[u8]>>(texts: &'a [T]) -> Self;
     pub fn get(&self, index: usize) -> Option<&'a [u8]>;
     pub fn iter(&self) -> StringsIter<'a>;
-    pub fn escape_in<A: Allocator, V: Vendor>(&self, kind: EscapeKind, allocator: A, stream: &Stream<V>) -> Result<Strings<A>, Status>;
-    pub fn unescape_in<A: Allocator, V: Vendor>(&self, kind: EscapeKind, allocator: A, stream: &Stream<V>) -> Result<Strings<A>, StringsError>;
-    pub fn lookup_in<A: Allocator, V: Vendor>(&self, table: &[u8; 256], allocator: A, stream: &Stream<V>) -> Result<Strings<A>, Status>;
-    pub fn normalize_in<A: Allocator, V: Vendor>(&self, form: NormalForm, allocator: A, stream: &Stream<V>) -> Result<Strings<A>, Status>;
-    pub fn join_in<A: Allocator, V: Vendor>(&self, between: &[u8], allocator: A, stream: &Stream<V>) -> Result<Vec<u8, A>, Status>;
-    pub fn join_columns_in<A: Allocator, V: Vendor>(columns: &[StringsView<'_>], frames: &[&[u8]], between: &[u8], allocator: A, stream: &Stream<V>) -> Result<Vec<u8, A>, Status>;
-    pub fn to_rows<V: Vendor>(&self, rows: &mut [u8], width: usize, stream: &Stream<V>) -> Result<usize, Status>;
-    pub fn find<V: Vendor>(&self, needle: &[u8], positions: &mut [usize], stream: &Stream<V>) -> Result<(), Status>;
-    pub fn hashes<V: Vendor>(&self, seed: u64, hashes: &mut [u64], stream: &Stream<V>) -> Result<(), Status>;
-    pub fn utf8_count<V: Vendor>(&self, runes: Option<&mut [usize]>, stream: &Stream<V>) -> Result<(), StringsError>;
+    pub fn escape_in<A: Allocator, V: Vendor>(&self, kind: EscapeKind, allocator: A, stream: &Stream<V>) -> Result<Strings<A>>;
+    pub fn unescape_in<A: Allocator, V: Vendor>(&self, kind: EscapeKind, malformed_index: &mut usize, allocator: A, stream: &Stream<V>) -> Result<Strings<A>>;
+    pub fn lookup_in<A: Allocator, V: Vendor>(&self, table: &[u8; 256], allocator: A, stream: &Stream<V>) -> Result<Strings<A>>;
+    pub fn normalize_in<A: Allocator, V: Vendor>(&self, form: NormalForm, allocator: A, stream: &Stream<V>) -> Result<Strings<A>>;
+    pub fn join_in<A: Allocator, V: Vendor>(&self, between: &[u8], allocator: A, stream: &Stream<V>) -> Result<Vec<u8, A>>;
+    pub fn join_columns_in<A: Allocator, V: Vendor>(columns: &[StringsView<'_>], frames: &[&[u8]], between: &[u8], allocator: A, stream: &Stream<V>) -> Result<Vec<u8, A>>;
+    pub fn to_rows<V: Vendor>(&self, rows: &mut [u8], width: usize, stream: &Stream<V>) -> Result<usize>;
+    pub fn find<V: Vendor>(&self, needle: &[u8], positions: &mut [usize], stream: &Stream<V>) -> Result<()>;
+    pub fn hashes<V: Vendor>(&self, seed: u64, hashes: &mut [u64], stream: &Stream<V>) -> Result<()>;
+    pub fn utf8_count<V: Vendor>(&self, runes: Option<&mut [usize]>, malformed_index: &mut usize, stream: &Stream<V>) -> Result<()>;
 }
 ```
 
 `from_u32_tape` and `from_u64_tape` refuse offsets that fall or run past the data with `Status::UnexpectedDimensions`, and accept a sliced Arrow array whose first offset is past zero.
 `EscapeKind` names the format: `Json`, `JsonAscii`, `Csv`, `Html`, `Url`, `Hex` or `Console`, the last one keeping logs safe from control bytes and bidirectional overrides.
-`unescape_in` stops at the first malformed string, like a CSV field with an unbalanced quote, and reports its position as `StringsError::Malformed`.
+`unescape_in` stops at the first malformed string, like a CSV field with an unbalanced quote, and fails with `Status::InvalidUtf8`, writing its position into `malformed_index`.
 `find` writes each string's first match of one needle, `usize::MAX` where there is none, and `hashes` each string's `hash_with_seed`, both into a slice of exactly `len()` entries.
-`utf8_count` validates every string as UTF-8, reporting the first ill-formed one as `StringsError::Malformed`, and writes each one's rune count into such a slice unless given `None`.
+`utf8_count` validates every string as UTF-8, reporting the first ill-formed one the same way, and writes each one's rune count into such a slice unless given `None`.
 `split_in` cuts a text at the bytes of a `Byteset`, every delimiter ending a part with `SplitKind::Each`, like `slice::split`, or every run of them with `SplitKind::Runs`, like `str::split_ascii_whitespace`.
 `split_lines_in` cuts UTF-8 at the line breaks of Python's `str.splitlines()`, CR LF counting as one, leaving no empty line after the last.
 `join_columns_in` writes row `r` as `frames[0]`, `columns[0][r]`, `frames[1]` and so on, with `between` between rows, serializing CSV lines or JSON records without a string per cell, and `join_in` joins one column like `slice::join`.
@@ -432,14 +433,15 @@ impl<'a> StringsView<'a> {
 
 ```rust
 use std::alloc::Global;
-use stringzilla::{Byteset, EscapeKind, NormalForm, SplitKind, Stream, Strings, StringsError, StringsView};
+use stringzilla::{Byteset, EscapeKind, NormalForm, SplitKind, Status, Stream, Strings, StringsView};
 
 let cpu = Stream::default();
 let names = StringsView::from_slices(&["Ada", "Grace \"Amazing\" Hopper", "Stra\u{df}e"]);
 
 let fields = names.escape_in(EscapeKind::Csv, Global, &cpu)?;
 assert_eq!(fields.view().get(1), Some(&br#""Grace ""Amazing"" Hopper""#[..]));
-let restored = fields.view().unescape_in(EscapeKind::Csv, Global, &cpu).unwrap();
+let mut malformed_index = 0;
+let restored = fields.view().unescape_in(EscapeKind::Csv, &mut malformed_index, Global, &cpu)?;
 assert!(restored.view().iter().eq(names.iter()));
 
 let years = StringsView::from_slices(&["1815", "1906", "1984"]);
@@ -450,7 +452,7 @@ let cells = Strings::split_in(lines.view().get(2).unwrap(), Byteset::from(","), 
 assert!(cells.view().iter().eq(["Stra\u{df}e".as_bytes(), b"1984"]));
 
 let mut runes = [0; 3];
-names.utf8_count(Some(&mut runes), &cpu).unwrap();
+names.utf8_count(Some(&mut runes), &mut malformed_index, &cpu)?;
 assert_eq!(runes, [3, 22, 6]);
 
 let keys = names.normalize_in(NormalForm::NfkcCasefold, Global, &cpu)?;
@@ -460,7 +462,9 @@ let mut rows = [0u8; 3 * 8];
 assert_eq!(names.to_rows(&mut rows, 8, &cpu)?, 22); // "Grace \"Amazing\" Hopper" is 22 bytes long
 
 let broken = StringsView::from_slices(&["fine", "\"unbalanced"]);
-assert_eq!(broken.unescape_in(EscapeKind::Csv, Global, &cpu).err(), Some(StringsError::Malformed(1)));
+let refused = broken.unescape_in(EscapeKind::Csv, &mut malformed_index, Global, &cpu);
+assert_eq!(refused.err().map(|error| error.status), Some(Status::InvalidUtf8));
+assert_eq!(malformed_index, 1);
 
 // An Arrow array sliced from its second string, copied into a tape of its own.
 let arrow = StringsView::from_u32_tape(b"skipAdaGrace", &[4, 7, 12])?;
@@ -473,22 +477,22 @@ assert!(copy.view().iter().eq([&b"Ada"[..], b"Grace"]));
 `utf8_uncased_search` locates a needle in a haystack under Unicode case folding.
 
 ```rust
-pub fn utf8_uncased_search<H: AsRef<[u8]>, N: Utf8UncasedNeedleArg>(haystack: H, needle: N) -> Option<(usize, usize)>;
+pub fn utf8_uncased_search<H: AsRef<[u8]>, N: UTF8UncasedNeedleArg>(haystack: H, needle: N) -> Option<(usize, usize)>;
 ```
 
 Returns `Some((offset, match_length))`, where the matched length may differ from the needle length due to case folding — `ß` matching `SS`, for instance.
-A `Utf8UncasedNeedle` is prepared once and only read by every search, so one needle serves many haystacks and threads, and `Utf8UncasedMatches` iterates all matches as `IndexSpan`s.
+A `UTF8UncasedNeedle` is prepared once and only read by every search, so one needle serves many haystacks and threads, and `UTF8UncasedMatches` iterates all matches as `IndexSpan`s.
 Matches start on codepoint boundaries: overlapping iteration and any zero-length match advance one codepoint, so an empty needle matches at every codepoint boundary, the end included, three times in `"aé"`:
 
 ```rust
-use stringzilla::{self as sz, Utf8UncasedNeedle, Utf8UncasedMatches, IndexSpan};
+use stringzilla::{self as sz, UTF8UncasedNeedle, UTF8UncasedMatches, IndexSpan};
 
 assert_eq!(sz::utf8_uncased_search("Hello WORLD", "world"), Some((6, 5)));
 
-let needle = Utf8UncasedNeedle::new(b"hello");
+let needle = UTF8UncasedNeedle::new(b"hello");
 assert_eq!(sz::utf8_uncased_search(b"HELLO there", &needle), Some((0, 5)));
 
-let spans: Vec<IndexSpan> = Utf8UncasedMatches::new(b"Hello hello", b"hello").collect();
+let spans: Vec<IndexSpan> = UTF8UncasedMatches::new(b"Hello hello", b"hello").collect();
 assert_eq!(spans, vec![IndexSpan::new(0, 5), IndexSpan::new(6, 5)]);
 ```
 
@@ -500,7 +504,7 @@ These free functions cover a byte checksum, seeded and unseeded 64-bit hashes, a
 pub fn bytesum<T: AsRef<[u8]>>(text: T) -> u64;
 pub fn hash<T: AsRef<[u8]>>(text: T) -> u64;
 pub fn hash_with_seed<T: AsRef<[u8]>>(text: T, seed: u64) -> u64;
-pub fn hash_multiseed_into<T: AsRef<[u8]>>(text: T, seeds: &[u64], out: &mut [u64]) -> Result<(), Status>;
+pub fn hash_multiseed_into<T: AsRef<[u8]>>(text: T, seeds: &[u64], out: &mut [u64]) -> Result<()>;
 ```
 
 `bytesum` is an order-insensitive byte sum; `hash` / `hash_with_seed` are order-sensitive AES-based 64-bit hashes.
@@ -567,24 +571,24 @@ assert_eq!(seen.len(), 2);
 It allocates nothing, so it works under `no_std`: `states` is scratch of one state per message, reused for both passes, and only `tags` is written for keeps.
 
 ```rust
-pub fn hmac_sha256(key: &[u8], message: &[u8]) -> Sha256Digest;
+pub fn hmac_sha256(key: &[u8], message: &[u8]) -> SHA256Digest;
 pub fn hmac_sha256_multistate<Element: AsRef<[u8]>>(
     key: &[u8],
     messages: &[Element],
-    states: &mut [Sha256],
-    tags: &mut [Sha256Digest],
-) -> Result<(), Status>;
+    states: &mut [SHA256],
+    tags: &mut [SHA256Digest],
+) -> Result<()>;
 ```
 
-`Sha256` supports one-shot and incremental hashing, returning a 32-byte digest:
+`SHA256` supports one-shot and incremental hashing, returning a 32-byte digest:
 
 ```rust
-use stringzilla::{Sha256, hmac_sha256};
+use stringzilla::{SHA256, hmac_sha256};
 
-let digest = Sha256::hash(b"Hello, world!");
+let digest = SHA256::hash(b"Hello, world!");
 assert_eq!(digest.len(), 32);
 
-let mut hasher = Sha256::new();
+let mut hasher = SHA256::new();
 hasher.update(b"Hello, ").update(b"world!");
 assert_eq!(hasher.digest(), digest);
 
@@ -592,12 +596,12 @@ let mac = hmac_sha256(b"secret_key", b"important message");
 assert_eq!(mac.len(), 32);
 ```
 
-`Sha256` API: `new()`, `update(&mut self, &[u8]) -> &mut Self`, `digest(&self) -> Sha256Digest`, `hash(&[u8]) -> Sha256Digest`, where `Sha256Digest` is `[u8; SHA256_DIGEST_LENGTH]`.
+`SHA256` API: `new()`, `update(&mut self, &[u8]) -> &mut Self`, `digest(&self) -> SHA256Digest`, `hash(&[u8]) -> SHA256Digest`, where `SHA256Digest` is `[u8; SHA256_DIGEST_LENGTH]`.
 
 Digesting one message is a serial dependency chain, but independent messages compress in parallel lanes — sixteen at a time on AVX-512, eight on AVX2.
 `sha256_multistate_update` advances one hasher per message, taking anything that dereferences to bytes, so a `Vec<String>` needs no intermediate slice of slices.
 Use `sha256_multistate_update_by(&mut states, &records, |record| record.payload.as_bytes())` when each message is a field of a larger element.
-`sha256_multistate_update_in(&mut states, texts, &stream)` and `sha256_multistate_digest_in(&states, &mut digests, &stream)` run on the device of `stream` and join it, with the states, texts and digests in memory that device reaches.
+`sha256_multistate_update_on(&mut states, texts, &stream)` and `sha256_multistate_digest_on(&states, &mut digests, &stream)` run on the device of `stream` and join it, with the states, texts and digests in memory that device reaches.
 
 Lanes advance in lockstep within a group, so a group costs as much as its longest message.
 Every length is handled correctly, but throughput is best when messages of similar length share a group, which `argsort` arranges.
@@ -606,12 +610,12 @@ Every length is handled correctly, but throughput is best when messages of simil
 use stringzilla as sz;
 
 let texts: Vec<String> = vec!["alpha".into(), "beta".into()];
-let mut states = vec![sz::Sha256::new(); texts.len()];
+let mut states = vec![sz::SHA256::new(); texts.len()];
 let mut digests = vec![[0u8; 32]; texts.len()];
 
 sz::sha256_multistate_update(&mut states, &texts).unwrap();
 sz::sha256_multistate_digest(&states, &mut digests).unwrap();
-assert_eq!(digests[0], sz::Sha256::hash(b"alpha"));
+assert_eq!(digests[0], sz::SHA256::hash(b"alpha"));
 ```
 
 ## Sorting and Sets
@@ -621,8 +625,8 @@ assert_eq!(digests[0], sz::Sha256::hash(b"alpha"));
 `argsort` writes the sorted permutation of a slice into a caller-provided `order` slice, while `argsort_by` sorts by a byte-slice key extracted from each element.
 
 ```rust
-pub fn argsort<T: AsRef<[u8]>>(data: &[T], order: &mut [usize], options: ArgsortOptions) -> Result<(), Status>;
-pub fn argsort_by<T, K>(data: &[T], key: K, order: &mut [usize], options: ArgsortOptions) -> Result<(), Status>
+pub fn argsort<T: AsRef<[u8]>>(data: &[T], order: &mut [usize], options: ArgsortOptions) -> Result<()>;
+pub fn argsort_by<T, K>(data: &[T], key: K, order: &mut [usize], options: ArgsortOptions) -> Result<()>
 where K: Fn(&T) -> &[u8];
 ```
 
@@ -659,17 +663,17 @@ assert_eq!(&order, &[1, 2, 0]); // Alice, Bob, Charlie
 
 ### Intersection, an Inner Join
 
-`intersection` matches two collections directly, while `intersection_by` matches by a byte-slice key extracted from each element, both writing the matched positions of each side.
+`intersect` matches two collections directly, while `intersect_by` matches by a byte-slice key extracted from each element, both writing the matched positions of each side.
 
 ```rust
-pub fn intersection<T: AsRef<[u8]>>(data1: &[T], data2: &[T], seed: u64,
-    positions1: &mut [usize], positions2: &mut [usize]) -> Result<usize, Status>;
-pub fn intersection_by<T, U, K, L>(data1: &[T], key1: K, data2: &[U], key2: L, seed: u64,
-    positions1: &mut [usize], positions2: &mut [usize]) -> Result<usize, Status>
+pub fn intersect<T: AsRef<[u8]>>(data1: &[T], data2: &[T], seed: u64,
+    positions1: &mut [usize], positions2: &mut [usize]) -> Result<usize>;
+pub fn intersect_by<T, U, K, L>(data1: &[T], key1: K, data2: &[U], key2: L, seed: u64,
+    positions1: &mut [usize], positions2: &mut [usize]) -> Result<usize>
 where K: Fn(&T) -> &[u8], L: Fn(&U) -> &[u8];
 ```
 
-Both compute the intersection of two collections, which may differ in length and, for `intersection_by`, in element type.
+Both compute the intersection of two collections, which may differ in length and, for `intersect_by`, in element type.
 They write the matching positions into output buffers each sized at least `min(data1.len(), data2.len())`, or return `Status::UnexpectedDimensions`, and return the intersection size:
 
 ```rust
@@ -678,7 +682,7 @@ use stringzilla as sz;
 let set1 = ["banana", "apple", "cherry"];
 let set2 = ["cherry", "orange", "pineapple", "banana"];
 let (mut p1, mut p2) = ([0; 3], [0; 3]);
-let n = sz::intersection(&set1, &set2, 0, &mut p1, &mut p2).unwrap();
+let n = sz::intersect(&set1, &set2, 0, &mut p1, &mut p2).unwrap();
 assert_eq!(n, 2); // "banana" and "cherry"
 ```
 
@@ -709,11 +713,13 @@ Preparation is the expensive half, so a long-lived engine amortizes it across ev
 
 ```rust
 fn new<Q: AsRef<[u8]>>(queries: &[Q], symbol: LevenshteinSymbol,
-    stream: &Stream<V>) -> Result<LevenshteinEngine<V>, Status>;
+    stream: &Stream<V>) -> Result<LevenshteinEngine<V>>;
 
-fn distances<'scope>(&'scope self, scope: &'scope Scope<'scope, '_, V>,
-    candidates: StringsView<'scope>, bound: Option<usize>,
-    distances: &'scope mut MatrixSpan<'_, usize>) -> Result<(), Status>;
+fn distances<'scope>(&'scope self,
+    candidates: StringsView<'scope>, symbol_counts: Option<&'scope [usize]>,
+    order: Option<&'scope [usize]>, bound: Option<usize>, distances: &'scope mut MatrixSpan<'_, usize>,
+    workspace: impl StreamWrite<'scope, u8, V>,
+    scope: &'scope Scope<'scope, '_, V>) -> Result<()>;
 ```
 
 `LevenshteinSymbol::Bytes` counts bytes and `LevenshteinSymbol::Runes` counts UTF-8 runes, each maximal ill-formed subpart decoding to one `U+FFFD`; the two alphabets are one engine and one verb rather than two spellings.
@@ -738,20 +744,20 @@ let mut workspace = DeviceBuffer::<u8>::new(workspace_bytes).unwrap();
 let mut storage = [0usize; 4];
 let mut distances = MatrixSpan::from_slice(&mut storage, [2, 2]).unwrap();
 let candidates = StringsView::from_slices(&["sitting", "sunday"]);
-cpu.scope(|scope| engine.distances(scope, candidates, None, None, None, &mut distances, &mut workspace)).unwrap();
+cpu.scope(|scope| engine.distances(candidates, None, None, None, &mut distances, &mut workspace, scope)).unwrap();
 assert_eq!(storage, [3, 6, 6, 3]); // kitten vs sitting, saturday vs sunday
 
 // The same engine, a second round over an Arrow tape, no preparation repeated.
 let mut distances = MatrixSpan::from_slice(&mut storage, [2, 2]).unwrap();
 let arrow = StringsView::from_u32_tape(b"mittenkitten", &[0, 6, 12]).unwrap();
-cpu.scope(|scope| engine.distances(scope, arrow, None, None, None, &mut distances, &mut workspace)).unwrap();
+cpu.scope(|scope| engine.distances(arrow, None, None, None, &mut distances, &mut workspace, scope)).unwrap();
 assert_eq!(storage[..2], [1, 0]); // kitten vs mitten and kitten
 
 // Bounded at 1, into the left column of a `[2, 3]` block, a candidate two edits away reports exactly 2.
 let mut block = [0usize; 6];
 let mut distances = MatrixSpan::from_slice_strided(&mut block, [2, 1], [24, 8]).unwrap();
 let sitting = StringsView::from_slices(&["sitting"]);
-cpu.scope(|scope| engine.distances(scope, sitting, None, None, Some(1), &mut distances, &mut workspace)).unwrap();
+cpu.scope(|scope| engine.distances(sitting, None, None, Some(1), &mut distances, &mut workspace, scope)).unwrap();
 assert_eq!(block, [2, 0, 0, 2, 0, 0]); // kitten vs sitting is 3, past the bound
 
 // Runes rather than bytes, for text where a codepoint is the unit.
@@ -761,7 +767,7 @@ let mut runes_workspace = DeviceBuffer::<u8>::new(runes_bytes).unwrap();
 let mut one = [0usize; 1];
 let mut distances = MatrixSpan::from_slice(&mut one, [1, 1]).unwrap();
 let cafe = StringsView::from_slices(&["cafe"]);
-cpu.scope(|scope| unicode.distances(scope, cafe, None, None, None, &mut distances, &mut runes_workspace)).unwrap();
+cpu.scope(|scope| unicode.distances(cafe, None, None, None, &mut distances, &mut runes_workspace, scope)).unwrap();
 assert_eq!(one[0], 1);
 ```
 
@@ -773,14 +779,18 @@ Nothing is stored per candidate, so the candidates may change round to round whi
 
 ```rust
 fn new<Q: AsRef<[u8]>>(queries: &[Q], window_widths: &[usize], candidates_budget: usize,
-    stream: &Stream<V>) -> Result<NgramsEngine<V>, Status>;
+    stream: &Stream<V>) -> Result<NgramsEngine<V>>;
 
-fn overlaps<'scope>(&'scope self, scope: &'scope Scope<'scope, '_, V>,
+fn overlaps<'scope>(&'scope self,
     candidates: StringsView<'scope>, radius: Option<f32>,
-    shares: &'scope mut TensorSpan<'_, f32, 3>) -> Result<(), Status>;
+    shares: &'scope mut TensorSpan<'_, f32, 3>,
+    workspace: impl StreamWrite<'scope, u8, V>,
+    scope: &'scope Scope<'scope, '_, V>) -> Result<()>;
 
-fn sketches<'scope>(&'scope self, scope: &'scope Scope<'scope, '_, V>,
-    texts: StringsView<'scope>, sketches: &'scope mut MatrixSpan<'_, u8>) -> Result<(), Status>;
+fn sketches<'scope>(&'scope self,
+    texts: StringsView<'scope>, sketches: &'scope mut MatrixSpan<'_, u8>,
+    workspace: impl StreamWrite<'scope, u8, V>,
+    scope: &'scope Scope<'scope, '_, V>) -> Result<()>;
 ```
 
 Widths are in bytes and need not form a doubling chain, since a window hash comes from a prefix difference that costs one modular multiply-add at any width; a width past a text scores zero for every pair it spans.
@@ -805,12 +815,12 @@ let mut shares = TensorSpan::from_slice(&mut storage, [1, 1, 2]).unwrap();
 let candidates = StringsView::from_slices(&["the quick brown cat"]);
 let workspace_bytes = engine.overlaps_workspace(1, 19, &cpu).unwrap().device.fastest_bytes;
 let mut workspace = DeviceBuffer::<u8>::new(workspace_bytes).unwrap();
-cpu.scope(|scope| engine.overlaps(scope, candidates, None, &mut shares, &mut workspace)).unwrap();
+cpu.scope(|scope| engine.overlaps(candidates, None, &mut shares, &mut workspace, scope)).unwrap();
 assert_eq!(storage, [13.0 / 16.0, 9.0 / 12.0]);
 
 // A pair missing more than a tenth of the query's N-grams scores zero at every width.
 let mut shares = TensorSpan::from_slice(&mut storage, [1, 1, 2]).unwrap();
-cpu.scope(|scope| engine.overlaps(scope, candidates, Some(0.1), &mut shares, &mut workspace)).unwrap();
+cpu.scope(|scope| engine.overlaps(candidates, Some(0.1), &mut shares, &mut workspace, scope)).unwrap();
 assert_eq!(storage, [0.0, 0.0]);
 
 let mut storage = [0u8; 2 * 256];
@@ -818,7 +828,7 @@ let mut sketches = MatrixSpan::from_slice(&mut storage, [2, 256]).unwrap();
 let texts = StringsView::from_slices(&["hello world", "hello world"]);
 let workspace_bytes = engine.sketches_workspace(2, 22, 256, &cpu).unwrap().device.fastest_bytes;
 let mut workspace = DeviceBuffer::<u8>::new(workspace_bytes).unwrap();
-cpu.scope(|scope| engine.sketches(scope, texts, &mut sketches, &mut workspace)).unwrap();
+cpu.scope(|scope| engine.sketches(texts, &mut sketches, &mut workspace, scope)).unwrap();
 assert_eq!(storage[..256], storage[256..]);
 ```
 
@@ -830,27 +840,32 @@ Building it is the expensive half and the engine is reusable, so a long-lived on
 ```rust
 fn new<N: AsRef<[u8]>>(needles: &[N], case_sensitivity: CaseSensitivity,
     overlap_policy: SubstringsOverlapPolicy, hot_states: usize, matches_budget: usize,
-    haystacks_budget: usize, stream: &Stream<V>) -> Result<SubstringsEngine<V>, Status>;
+    haystacks_budget: usize, stream: &Stream<V>) -> Result<SubstringsEngine<V>>;
 
-fn workspace(&self, haystacks_count: usize, haystacks_bytes: usize, stream: &Stream<V>) -> Result<Workspace, Status>;
+fn workspace(&self, haystacks_count: usize, haystacks_bytes: usize, stream: &Stream<V>) -> Result<Workspace>;
 
-fn contains<'scope>(&'scope self, scope: &'scope Scope<'scope, '_, V>,
+fn contains<'scope>(&'scope self,
     haystacks: StringsView<'scope>, contained: &'scope mut [u8],
-    workspace: impl StreamWrite<'scope, u8, V>) -> Result<(), Status>;
-fn counts<'scope>(&'scope self, scope: &'scope Scope<'scope, '_, V>,
+    workspace: impl StreamWrite<'scope, u8, V>,
+    scope: &'scope Scope<'scope, '_, V>) -> Result<()>;
+fn counts<'scope>(&'scope self,
     haystacks: StringsView<'scope>, counts: &'scope mut VectorSpan<'_, usize>,
-    overflow: &'scope mut usize, workspace: impl StreamWrite<'scope, u8, V>) -> Result<(), Status>;
-fn find<'scope>(&'scope self, scope: &'scope Scope<'scope, '_, V>,
+    overflow: &'scope mut usize, workspace: impl StreamWrite<'scope, u8, V>,
+    scope: &'scope Scope<'scope, '_, V>) -> Result<()>;
+fn find<'scope>(&'scope self,
     haystacks: StringsView<'scope>, matches: &'scope mut [Match], matches_offsets: &'scope mut [usize],
-    overflow: &'scope mut usize, workspace: impl StreamWrite<'scope, u8, V>) -> Result<(), Status>;
-fn replace<'scope>(&'scope self, scope: &'scope Scope<'scope, '_, V>,
+    overflow: &'scope mut usize, workspace: impl StreamWrite<'scope, u8, V>,
+    scope: &'scope Scope<'scope, '_, V>) -> Result<()>;
+fn replace<'scope>(&'scope self,
     haystacks: StringsView<'scope>, replacements: StringsView<'scope>,
     target: &'scope mut [u8], offsets: &'scope mut [usize],
-    overflow: &'scope mut usize, workspace: impl StreamWrite<'scope, u8, V>) -> Result<(), Status>;
-fn bm25_scores<'scope>(&'scope self, scope: &'scope Scope<'scope, '_, V>,
-    haystacks: StringsView<'scope>, document_lengths: Option<&'scope [f32]>, parameters: &'scope Bm25Params,
+    overflow: &'scope mut usize, workspace: impl StreamWrite<'scope, u8, V>,
+    scope: &'scope Scope<'scope, '_, V>) -> Result<()>;
+fn bm25_scores<'scope>(&'scope self,
+    haystacks: StringsView<'scope>, document_lengths: Option<&'scope [f32]>, parameters: &'scope SubstringsBM25,
     needle_weights: &'scope [f32], scores: &'scope mut VectorSpan<'_, f32>,
-    workspace: impl StreamWrite<'scope, u8, V>) -> Result<(), Status>;
+    workspace: impl StreamWrite<'scope, u8, V>,
+    scope: &'scope Scope<'scope, '_, V>) -> Result<()>;
 ```
 
 `contains` writes one bit per haystack, eight to a byte and the lowest first, set when the haystack holds any needle, and `RegexEngine` and `SubdocumentsEngine` take the same verb.
@@ -898,13 +913,13 @@ let mut workspace = DeviceBuffer::<u8>::new(workspace_bytes).unwrap();
 let mut overflow = 0usize;
 let mut storage = [0usize; 2];
 let mut counts = VectorSpan::from_slice(&mut storage).unwrap();
-cpu.scope(|scope| engine.counts(scope, documents, &mut counts, &mut overflow, &mut workspace)).unwrap();
+cpu.scope(|scope| engine.counts(documents, &mut counts, &mut overflow, &mut workspace, scope)).unwrap();
 assert_eq!(storage, [3, 0]); // "catalog", the "cat" inside it, and the "cat" of "cats"
 
 // `find` fills one boundary per haystack plus a final total, whether or not the matches fit.
 let mut matches = [Match::default(); 3];
 let mut offsets = [0usize; 3];
-cpu.scope(|scope| engine.find(scope, documents, &mut matches, &mut offsets, &mut overflow, &mut workspace)).unwrap();
+cpu.scope(|scope| engine.find(documents, &mut matches, &mut offsets, &mut overflow, &mut workspace, scope)).unwrap();
 assert_eq!(offsets, [0, 3, 3]);
 assert_eq!(overflow, 0);
 ```
@@ -915,8 +930,8 @@ The same automaton scores documents with BM25 and rewrites them, each in a singl
 `bm25_scores` treats the dictionary itself as the query — `needle_weights[i]` is needle `i`'s IDF or boost — and writes one score per haystack, so a many-term query over a large corpus never materializes per-term frequency rows.
 Term frequencies are raw overlapping counts, which is classic BM25, so the engine's own policy does not apply here, and `document_lengths` falls back to each haystack's byte length when `None`.
 
-`Bm25Params` has no `Default`, because a corpus mean has no correct default value.
-Its two constructors name the two configurations that exist: `Bm25Params::normalized(mean)` is the literature's `k1 = 1.2` and `b = 0.75` against a corpus whose mean document length you know, and `Bm25Params::unnormalized()` switches length normalization off and leaves `document_lengths` unread.
+`SubstringsBM25` has no `Default`, because a corpus mean has no correct default value.
+Its two constructors name the two configurations that exist: `SubstringsBM25::normalized(mean)` is the literature's `k1 = 1.2` and `b = 0.75` against a corpus whose mean document length you know, and `SubstringsBM25::unnormalized()` switches length normalization off and leaves `document_lengths` unread.
 
 `replace` takes one replacement per needle, inserted verbatim, an empty one deleting its match, and writes every rewritten haystack into one `target` buffer beside their boundaries.
 Rewriting is defined only under a cover, so an engine built with `SubstringsOverlapPolicy::Overlapping` is refused there — an overlapping rewrite is not a function.
@@ -924,7 +939,7 @@ A `target` too small is not an error either: it receives the rewrite's leading b
 
 ```rust
 use stringzilla::{
-    Bm25Params, CaseSensitivity, DeviceBuffer, SUBSTRINGS_HOT_STATES_AUTO,
+    SubstringsBM25, CaseSensitivity, DeviceBuffer, SUBSTRINGS_HOT_STATES_AUTO,
     SUBSTRINGS_MATCHES_BUDGET_AUTO, Stream, StringsView, SubstringsEngine, SubstringsOverlapPolicy, VectorSpan,
 };
 
@@ -945,8 +960,8 @@ let workspace_bytes = engine.workspace(documents.len(), 23, &cpu).unwrap().devic
 let mut workspace = DeviceBuffer::<u8>::new(workspace_bytes).unwrap();
 let mut storage = [0.0f32; 2];
 let mut scores = VectorSpan::from_slice(&mut storage).unwrap();
-let parameters = Bm25Params::normalized(10.0);
-cpu.scope(|scope| engine.bm25_scores(scope, documents, None, &parameters, &[1.0, 1.0], &mut scores, &mut workspace))
+let parameters = SubstringsBM25::normalized(10.0);
+cpu.scope(|scope| engine.bm25_scores(documents, None, &parameters, &[1.0, 1.0], &mut scores, &mut workspace, scope))
     .unwrap();
 assert_eq!(storage[1], 0.0);
 
@@ -954,11 +969,11 @@ assert_eq!(storage[1], 0.0);
 let replacements = StringsView::from_slices(&["feline", "canine"]);
 let mut offsets = [0usize; 3];
 let mut overflow = 0usize;
-cpu.scope(|scope| engine.replace(scope, documents, replacements, &mut [], &mut offsets, &mut overflow, &mut workspace))
+cpu.scope(|scope| engine.replace(documents, replacements, &mut [], &mut offsets, &mut overflow, &mut workspace, scope))
     .unwrap();
 let mut target = vec![0u8; offsets[2]];
 cpu.scope(|scope| {
-    engine.replace(scope, documents, replacements, &mut target, &mut offsets, &mut overflow, &mut workspace)
+    engine.replace(documents, replacements, &mut target, &mut offsets, &mut overflow, &mut workspace, scope)
 })
 .unwrap();
 assert_eq!(&target[offsets[0]..offsets[1]], b"feline and canine");
@@ -967,33 +982,33 @@ assert_eq!(&target[offsets[0]..offsets[1]], b"feline and canine");
 ## Unicode Segmentation
 
 A single emoji such as the flag `🇺🇸` is 8 bytes and 2 codepoints, yet a reader sees one character — one grapheme cluster.
-StringZilla draws every one of these boundaries: `sz_utf8_runes` (`Utf8View`) walks codepoints, while `sz_utf8_graphemes` (`Utf8Graphemes`) walks user-perceived clusters.
+StringZilla draws every one of these boundaries: `sz_utf8_runes` (`UTF8View`) walks codepoints, while `sz_utf8_graphemes` (`UTF8Graphemes`) walks user-perceived clusters.
 The `StringZillableUnary` trait turns any `AsRef<[u8]>` into a broad family of lazy UTF-8 iterators and views, each yielding borrowed byte sub-slices or `char`s on demand:
 
 ```rust
-fn sz_utf8_runes(&self) -> Utf8View<'_>;                         // codepoints / random codepoint access
-fn sz_utf8_split_newlines(&self) -> Utf8SplitNewlines<'_>;       // content BETWEEN hard newlines (CRLF = one)
-fn sz_utf8_newlines(&self) -> Utf8Newlines<'_>;                  // the newline runs themselves
-fn sz_utf8_split_whitespaces(&self) -> Utf8SplitWhitespaces<'_>; // content BETWEEN Unicode whitespace
-fn sz_utf8_whitespaces(&self) -> Utf8Whitespaces<'_>;            // the whitespace runs themselves
-fn sz_utf8_split_delimiters(&self) -> Utf8SplitDelimiters<'_>;   // content BETWEEN whitespace/punctuation
-fn sz_utf8_delimiters(&self) -> Utf8Delimiters<'_>;              // the delimiter runs themselves
-fn sz_utf8_wordbreaks(&self) -> Utf8Wordbreaks<'_>;              // all UAX-29 word segments (tiling)
-fn sz_utf8_graphemes(&self) -> Utf8Graphemes<'_>;                // UAX-29 grapheme clusters
-fn sz_utf8_sentences(&self) -> Utf8Sentences<'_>;                // UAX-29 sentences
-fn sz_utf8_linebreaks(&self) -> Utf8Linebreaks<'_>;              // UAX-14 line-break opportunities
+fn sz_utf8_runes(&self) -> UTF8View<'_>;                         // codepoints / random codepoint access
+fn sz_utf8_split_newlines(&self) -> UTF8SplitNewlines<'_>;       // content BETWEEN hard newlines (CRLF = one)
+fn sz_utf8_newlines(&self) -> UTF8Newlines<'_>;                  // the newline runs themselves
+fn sz_utf8_split_whitespaces(&self) -> UTF8SplitWhitespaces<'_>; // content BETWEEN Unicode whitespace
+fn sz_utf8_whitespaces(&self) -> UTF8Whitespaces<'_>;            // the whitespace runs themselves
+fn sz_utf8_split_delimiters(&self) -> UTF8SplitDelimiters<'_>;   // content BETWEEN whitespace/punctuation
+fn sz_utf8_delimiters(&self) -> UTF8Delimiters<'_>;              // the delimiter runs themselves
+fn sz_utf8_wordbreaks(&self) -> UTF8Wordbreaks<'_>;              // all UAX-29 word segments (tiling)
+fn sz_utf8_graphemes(&self) -> UTF8Graphemes<'_>;                // UAX-29 grapheme clusters
+fn sz_utf8_sentences(&self) -> UTF8Sentences<'_>;                // UAX-29 sentences
+fn sz_utf8_linebreaks(&self) -> UTF8Linebreaks<'_>;              // UAX-14 line-break opportunities
 ```
 
 The naming follows one rule: the bare name (`newlines`/`whitespaces`/`delimiters`) yields the __separators__ the kernel finds, while `split_*` yields the content __between__ them.
 Chain `.with_separators()` on a `split_*` iterator to interleave both losslessly.
 
 Every member of this family is lazy and zero-copy.
-`Utf8View`, `Utf8Runes`, `Utf8SplitNewlines`, `Utf8SplitWhitespaces`, `Utf8Wordbreaks`, `Utf8Graphemes`, `Utf8Sentences`, and `Utf8Linebreaks`, together with the `sz_splits` / `sz_rsplits` iterators, all borrow from the source string and yield `&[u8]` or `&str` slices on demand without allocating.
+`UTF8View`, `UTF8Runes`, `UTF8SplitNewlines`, `UTF8SplitWhitespaces`, `UTF8Wordbreaks`, `UTF8Graphemes`, `UTF8Sentences`, and `UTF8Linebreaks`, together with the `sz_splits` / `sz_rsplits` iterators, all borrow from the source string and yield `&[u8]` or `&str` slices on demand without allocating.
 There is no backing vector and no per-element heap buffer.
 Contrast this with the standard library, where collecting into a `Vec<String>` allocates the vector and a fresh heap buffer for every element, and even a `Vec<&str>` allocates the backing vector up front.
 Because these iterators borrow from the input, you can stream over millions of words or grapheme clusters of a large document with effectively zero per-element allocation, and the borrow lifetimes keep the yielded slices zero-copy.
 
-`Utf8View` offers O(1) construction, `len()` counting the codepoints on demand, `offset_of(n)` for the byte offset of the Nth codepoint, and `iter()` for batched `char` iteration:
+`UTF8View` offers O(1) construction, `len()` counting the codepoints on demand, `offset_of(n)` for the byte offset of the Nth codepoint, and `iter()` for batched `char` iteration:
 
 ```rust
 use stringzilla::StringZillableUnary;
@@ -1032,8 +1047,8 @@ let tokens: Vec<&[u8]> = b"  hi  ".sz_utf8_split_whitespaces().skip_empty().coll
 assert_eq!(tokens, vec![&b"hi"[..]]);
 ```
 
-Every iterator is also constructible directly, for example `Utf8Wordbreaks::new(text)`.
-Each exposes a `STEPS` const-generic batch-size knob via `with_steps`, written with a turbofish such as `Utf8Runes::<256>::with_steps(bytes)`, that trades buffer size for FFI-call amortization without changing the yielded results.
+Every iterator is also constructible directly, for example `UTF8Wordbreaks::new(text)`.
+Each exposes a `STEPS` const-generic batch-size knob via `with_steps`, written with a turbofish such as `UTF8Runes::<256>::with_steps(bytes)`, that trades buffer size for FFI-call amortization without changing the yielded results.
 The default batch size is the public constant `ITERATORS_DEFAULT_STEPS = 64`.
 
 ### Low Level Decoding
@@ -1097,12 +1112,12 @@ The function is idempotent and cheap to call more than once on the same thread.
 ### Engines on a GPU
 
 Every engine constructor takes a `Stream`, whose capabilities it is built with, and a GPU stream builds it on that GPU, fixing the launch geometry once, while `SubstringsEngine` sizes the caller's workspace from `matches_budget` and the haystacks of a round.
-The type names the vendor and the stream names the device: `Stream::default()` is the null stream of the CPU, while `CudaStream::new(ordinal)` makes one on any device by its ordinal, with every capability enabled there, and frees it on drop.
-`Stream::adopt` wraps a `cudaStream_t`, a `hipStream_t` or an `id<MTLCommandQueue>` the caller made and keeps owning, and is `unsafe` because no type system checks that the handle is live, belongs to the vendor and sits on a device enabling the capabilities it is given.
-Scratch is device memory, so a workspace is a `DeviceBuffer` from a `CudaDeviceAllocator`, which the host never reads or writes, and results the host reads go in a `CudaPinnedAllocator`.
-AMD and Apple have the same allocators, named `Hip` and `Metal`, and a stream of another vendor or of the CPU does not compile with any of them.
+The type names the vendor and the stream names the device: `Stream::default()` is the null stream of the CPU, while `CUDAStream::new(ordinal)` makes one on any device by its ordinal, with every capability enabled there, and frees it on drop.
+`Stream::adopt(ordinal, handle)` wraps a `cudaStream_t`, a `hipStream_t` or an `id<MTLCommandQueue>` the caller made on that device and keeps owning, and is `unsafe` because no type system checks that the handle is live and belongs to that device.
+Scratch is device memory, so a workspace is a `DeviceBuffer` from a `CUDADeviceAllocator`, which the host never reads or writes, and results the host reads go in a `CUDAPinnedAllocator`.
+AMD and Apple have the same allocators, named `HIP` and `Metal`, and a stream of another vendor or of the CPU does not compile with any of them.
 A CPU stream also takes any `&mut [u8]` workspace on `DEFAULT_ALIGNMENT`, so a pool thread can keep one and reuse it across calls.
-Unified memory, the `CudaUnifiedAllocator`, is only what a caller asks for by name.
+Unified memory, the `CUDAUnifiedAllocator`, is only what a caller asks for by name.
 Inputs and outputs in device memory are not expressible in this crate version.
 
 Every verb only queues its round on the stream of the `Scope` it takes, which `Stream::scope` hands its body and joins once the body returns, even when it fails.
@@ -1111,28 +1126,28 @@ An engine carries the vendor of its stream in its type, so its verbs do not comp
 A `DeviceBuffer` of another stream of the same vendor is refused with `Status::DeviceMemoryMismatch`.
 
 A device engine reads its rounds where they lie, so its candidates and its outputs have to sit in memory the device reaches.
-`CudaPinnedAllocator::new(&stream)` is such memory for the stream's device, behind the standard `Allocator` trait, so `Vec::new_in`, `Strings` and any other allocator-aware collection lays its contents out there.
+`CUDAPinnedAllocator::new(&stream)` is such memory for the stream's device, behind the standard `Allocator` trait, so `Vec::new_in`, `Strings` and any other allocator-aware collection lays its contents out there.
 `Strings::copy_in` on a CPU stream gathers a batch into one tape of bytes and offsets in that memory, and every engine reads the tape in place, while slices, host tapes and blocks of another vendor are refused with `Status::DeviceMemoryMismatch`.
 The conversions of a column on a GPU stream, like `escape_in` or `normalize_in`, run on that GPU and write into the allocator they are given, which has to be one the GPU reaches.
 
 ```rust
 use stringzilla::{
-    CudaDeviceAllocator, CudaPinnedAllocator, CudaStream, DeviceBuffer, LevenshteinEngine, LevenshteinSymbol,
+    CUDADeviceAllocator, CUDAPinnedAllocator, CUDAStream, DeviceBuffer, LevenshteinEngine, LevenshteinSymbol,
     MatrixSpan, Stream, Strings, StringsView,
 };
 
 let cpu = Stream::default();
-let stream = CudaStream::new(0)?;
-let pinned = CudaPinnedAllocator::new(&stream)?;
+let stream = CUDAStream::new(0)?;
+let pinned = CUDAPinnedAllocator::new(&stream)?;
 let candidates = Strings::copy_in(StringsView::from_slices(&["sitting", "kitten"]), pinned, &cpu)?;
 let mut storage = Vec::new_in(pinned);
 storage.resize(2, 0usize);
 
 let engine = LevenshteinEngine::new(&["kitten"], LevenshteinSymbol::Bytes, &stream)?;
 let workspace_bytes = engine.distances_workspace(2, 13, &stream)?.device.fastest_bytes;
-let mut workspace = DeviceBuffer::<u8, _>::new_in(workspace_bytes, CudaDeviceAllocator::new(&stream)?)?;
+let mut workspace = DeviceBuffer::<u8, _>::new_in(workspace_bytes, CUDADeviceAllocator::new(&stream)?)?;
 let mut distances = MatrixSpan::from_slice(&mut storage, [1, 2])?;
-stream.scope(|scope| engine.distances(scope, candidates.view(), None, None, None, &mut distances, &mut workspace))?;
+stream.scope(|scope| engine.distances(candidates.view(), None, None, None, &mut distances, &mut workspace, scope))?;
 assert_eq!(storage[..], [3, 0]);
 ```
 
@@ -1147,5 +1162,5 @@ let cpu = Stream::default();
 let engine = LevenshteinEngine::new(&["kitten"], LevenshteinSymbol::Bytes, &cpu)?;
 let workspace_bytes = engine.distances_workspace(1, 7, &cpu)?.device.fastest_bytes;
 let mut workspace = DeviceBuffer::<u8>::new(workspace_bytes)?;
-# Ok::<(), stringzilla::Status>(())
+# Ok::<(), stringzilla::Error>(())
 ```

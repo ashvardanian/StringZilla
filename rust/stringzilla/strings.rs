@@ -10,7 +10,6 @@ use alloc::alloc::Global;
 use alloc::vec::Vec;
 use core::alloc::{Allocator, Layout};
 use core::ffi::c_void;
-use core::fmt;
 use core::marker::PhantomData;
 use core::ptr::NonNull;
 
@@ -44,7 +43,7 @@ use super::*;
 /// assert_eq!(result, "hello world!");
 /// ```
 ///
-pub fn lookup<Target, Source>(target: &mut Target, source: &Source, table: [u8; 256]) -> Result<(), Status>
+pub fn lookup<Target, Source>(target: &mut Target, source: &Source, table: [u8; 256]) -> Result<()>
 where
     Target: AsMut<[u8]> + ?Sized,
     Source: AsRef<[u8]> + ?Sized,
@@ -52,7 +51,7 @@ where
     let target_slice = target.as_mut();
     let source_slice = source.as_ref();
     if target_slice.len() < source_slice.len() {
-        return Err(Status::UnexpectedDimensions);
+        return Err(fail(Status::UnexpectedDimensions, "the target must be as long as the source"));
     }
     // Two empty slices may share one dangling address, which would read as a single tape.
     if source_slice.is_empty() {
@@ -173,7 +172,7 @@ fn replace_all_with_finder<FindNext, FindPrev>(
     replacement: &[u8],
     mut find_next: FindNext,
     mut find_prev: FindPrev,
-) -> Result<usize, Status>
+) -> Result<usize>
 where
     FindNext: FnMut(&[u8], usize) -> Option<usize>,
     FindPrev: FnMut(&[u8], usize) -> Option<usize>,
@@ -237,14 +236,14 @@ where
     let delta = replacement.len() - needle_length;
     let added = match match_count.checked_mul(delta) {
         Some(v) => v,
-        None => return Err(Status::OverflowRisk),
+        None => return Err(fail(Status::OverflowRisk, "the replaced length overflows")),
     };
     let new_len = match original_len.checked_add(added) {
         Some(v) => v,
-        None => return Err(Status::OverflowRisk),
+        None => return Err(fail(Status::OverflowRisk, "the replaced length overflows")),
     };
     if buffer.try_reserve_exact(added).is_err() {
-        return Err(Status::BadAlloc);
+        return Err(fail(Status::BadAlloc, "no memory for the replaced buffer"));
     }
     buffer.resize(new_len, 0);
 
@@ -273,7 +272,7 @@ where
 ///
 /// Returns the number of replacements performed.
 #[cfg(feature = "std")]
-pub fn replace_all(buffer: &mut Vec<u8>, needle: &[u8], replacement: &[u8]) -> Result<usize, Status> {
+pub fn replace_all(buffer: &mut Vec<u8>, needle: &[u8], replacement: &[u8]) -> Result<usize> {
     replace_all_with_finder(
         buffer,
         needle.len(),
@@ -292,7 +291,7 @@ pub fn replace_all(buffer: &mut Vec<u8>, needle: &[u8], replacement: &[u8]) -> R
 /// Uses the same three-way strategy as [`replace_all`]. If the byteset is empty, the buffer is
 /// left untouched. Returns the number of replacements performed.
 #[cfg(feature = "std")]
-pub fn replace_all_byteset(buffer: &mut Vec<u8>, byteset: Byteset, replacement: &[u8]) -> Result<usize, Status> {
+pub fn replace_all_byteset(buffer: &mut Vec<u8>, byteset: Byteset, replacement: &[u8]) -> Result<usize> {
     if byteset.bits.iter().all(|&b| b == 0) {
         return Ok(0);
     }
@@ -356,27 +355,6 @@ pub enum SplitKind {
     Runs = 1,
 }
 
-/// Why [`StringsView::unescape_in`] or [`StringsView::utf8_count`] failed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StringsError {
-    /// The position of the first string holding a malformed sequence, like a lone surrogate in
-    /// JSON, an unbalanced quote in a CSV field, or ill-formed UTF-8.
-    Malformed(usize),
-    /// Any other failure, like a block that could not grow.
-    Failed(Status),
-}
-
-impl fmt::Display for StringsError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            StringsError::Malformed(index) => write!(f, "string {index} holds a malformed sequence"),
-            StringsError::Failed(status) => fmt::Display::fmt(status, f),
-        }
-    }
-}
-
-impl core::error::Error for StringsError {}
-
 /// The alignment of every block lent to C, which asks for no more than `malloc` gives.
 const BLOCK_ALIGNMENT: usize = 16;
 
@@ -396,7 +374,7 @@ const BLOCK_ALIGNMENT: usize = 16;
 /// let names = Strings::copy_in(StringsView::from_slices(&["Ada", "Grace \"Amazing\" Hopper"]), Global, &cpu)?;
 /// let fields = names.view().escape_in(EscapeKind::Csv, Global, &cpu)?;
 /// assert_eq!(fields.view().get(1), Some(&br#""Grace ""Amazing"" Hopper""#[..]));
-/// # Ok::<(), stringzilla::Status>(())
+/// # Ok::<(), stringzilla::Error>(())
 /// ```
 pub struct Strings<A: Allocator = Global> {
     span: sz_strings_span_t,
@@ -406,7 +384,7 @@ pub struct Strings<A: Allocator = Global> {
 impl<A: Allocator> Strings<A> {
     /// Copies `strings` into a column from `allocator`, gathered on the device of `stream`, which
     /// on a GPU reads only tapes in memory it reaches.
-    pub fn copy_in<V: Vendor>(strings: StringsView<'_>, allocator: A, stream: &Stream<V>) -> Result<Self, Status> {
+    pub fn copy_in<V: Vendor>(strings: StringsView<'_>, allocator: A, stream: &Stream<V>) -> Result<Self> {
         let (count, capabilities) = (strings.view.count, stream.capabilities().bits());
         Self::filled(
             allocator,
@@ -452,7 +430,7 @@ impl<A: Allocator> Strings<A> {
     /// assert!(fields.view().iter().eq([&b"Ada"[..], b"", b"Grace"]));
     /// let words = Strings::split_in(b" Ada  Grace ", Byteset::from(" "), SplitKind::Runs, Global, &cpu)?;
     /// assert!(words.view().iter().eq([&b"Ada"[..], b"Grace"]));
-    /// # Ok::<(), stringzilla::Status>(())
+    /// # Ok::<(), stringzilla::Error>(())
     /// ```
     pub fn split_in<V: Vendor>(
         text: &[u8],
@@ -460,7 +438,7 @@ impl<A: Allocator> Strings<A> {
         kind: SplitKind,
         allocator: A,
         stream: &Stream<V>,
-    ) -> Result<Self, Status> {
+    ) -> Result<Self> {
         Self::split_by(allocator, text.len(), stream, |span, count| unsafe {
             sz_strings_split_best(
                 text.as_ptr(),
@@ -477,7 +455,7 @@ impl<A: Allocator> Strings<A> {
 
     /// Splits UTF-8 `text` into a column of its lines without their breaks, like Python's
     /// `str.splitlines()`, which takes CR LF as one break and leaves no empty line after the last.
-    pub fn split_lines_in<V: Vendor>(text: &[u8], allocator: A, stream: &Stream<V>) -> Result<Self, Status> {
+    pub fn split_lines_in<V: Vendor>(text: &[u8], allocator: A, stream: &Stream<V>) -> Result<Self> {
         Self::split_by(allocator, text.len(), stream, |span, count| unsafe {
             sz_strings_split_lines_best(
                 text.as_ptr(),
@@ -509,7 +487,7 @@ impl<A: Allocator> Strings<A> {
         bound: usize,
         stream: &Stream<V>,
         split: impl Fn(&sz_strings_span_t, *mut usize) -> sz_status_t,
-    ) -> Result<Self, Status> {
+    ) -> Result<Self> {
         let mut first = 0u64;
         let measuring = sz_strings_span_t {
             layout: sz_strings_layout_t::U64Tape,
@@ -545,7 +523,7 @@ impl<A: Allocator> Strings<A> {
         count: usize,
         query: impl FnOnce(&mut usize, &mut Workspace) -> sz_status_t,
         write: impl FnOnce(&sz_strings_span_t, *mut usize, *mut c_void, usize) -> sz_status_t,
-    ) -> Result<(Self, usize), Status> {
+    ) -> Result<(Self, usize)> {
         let (mut capacity, mut needed) = (0, Workspace::default());
         query(&mut capacity, &mut needed).check()?;
         // A 32-bit payload stays below `u32::MAX`, which a saturated last offset then exceeds.
@@ -555,7 +533,7 @@ impl<A: Allocator> Strings<A> {
             (sz_strings_layout_t::U64Tape, size_of::<u64>())
         };
         let offsets_bytes = count.checked_add(1).and_then(|entries| entries.checked_mul(width));
-        let offsets_bytes = offsets_bytes.ok_or(Status::OverflowRisk)?;
+        let offsets_bytes = offsets_bytes.ok_or(fail(Status::OverflowRisk, "the offsets overflow"))?;
         let mut strings = Strings {
             span: sz_strings_span_t {
                 layout,
@@ -569,13 +547,13 @@ impl<A: Allocator> Strings<A> {
         unsafe {
             let offsets = allocate_in::<A>(offsets_bytes, lent.handle, core::ptr::null_mut());
             if offsets.is_null() {
-                return Err(Status::BadAlloc);
+                return Err(fail(Status::BadAlloc, "no memory for the offsets"));
             }
             strings.span.count = count;
             strings.span.tape.offsets = offsets;
             let data = allocate_in::<A>(capacity, lent.handle, core::ptr::null_mut());
             if capacity != 0 && data.is_null() {
-                return Err(Status::BadAlloc);
+                return Err(fail(Status::BadAlloc, "no memory for the payload"));
             }
             strings.span.payload_bytes = capacity;
             strings.span.tape.data = data.cast();
@@ -589,25 +567,24 @@ impl<A: Allocator> Strings<A> {
         let pinned = StreamMemory::pinned(stream)?;
         let word_layout = Layout::new::<usize>();
         let word = if device {
-            pinned.allocate(word_layout).map_err(|_| Status::BadAlloc)?.cast::<usize>()
+            pinned
+                .allocate(word_layout)
+                .map_err(|_| fail(Status::BadAlloc, "no memory for the malformed index"))?
+                .cast::<usize>()
         } else {
             NonNull::from(&mut stack_word)
         };
-        let status = unsafe {
-            word.write(count);
-            write(&strings.span, word.as_ptr(), scratch.cast(), scratch_bytes)
-        };
-        let joined = stream.synchronize();
+        unsafe { word.write(count) };
+        let written = stream.scope(|_| write(&strings.span, word.as_ptr(), scratch.cast(), scratch_bytes).check());
         let malformed = unsafe { word.read() };
         if device {
             unsafe { pinned.deallocate(word.cast(), word_layout) };
         }
         drop(workspace);
-        match status.check() {
-            Ok(()) | Err(Status::InvalidUtf8) => joined?,
-            Err(status) => return Err(status),
+        match written {
+            Ok(()) | Err(Error { status: Status::InvalidUtf8, .. }) => Ok((strings, malformed)),
+            Err(error) => Err(error),
         }
-        Ok((strings, malformed))
     }
 }
 
@@ -719,7 +696,7 @@ unsafe extern "C" fn free_in<A: Allocator>(
 /// let (data, offsets) = (b"catsittingkitten", [3u32, 10, 16]);
 /// let candidates = StringsView::from_u32_tape(data, &offsets)?;
 /// assert!(candidates.iter().eq([&b"sitting"[..], b"kitten"]));
-/// assert_eq!(StringsView::from_u32_tape(data, &[3, 17]).err(), Some(Status::UnexpectedDimensions));
+/// assert_eq!(StringsView::from_u32_tape(data, &[3, 17]).err().map(|error| error.status), Some(Status::UnexpectedDimensions));
 ///
 /// let cpu = Stream::default();
 /// let engine = LevenshteinEngine::new(&["kitten"], LevenshteinSymbol::Bytes, &cpu)?;
@@ -727,9 +704,9 @@ unsafe extern "C" fn free_in<A: Allocator>(
 /// let mut workspace = DeviceBuffer::<u8>::new(workspace_bytes)?;
 /// let mut storage = [0usize; 2];
 /// let mut distances = MatrixSpan::from_slice(&mut storage, [1, 2])?;
-/// cpu.scope(|scope| engine.distances(scope, candidates, None, None, None, &mut distances, &mut workspace))?;
+/// cpu.scope(|scope| engine.distances(candidates, None, None, None, &mut distances, &mut workspace, scope))?;
 /// assert_eq!(storage, [3, 0]);
-/// # Ok::<(), stringzilla::Status>(())
+/// # Ok::<(), stringzilla::Error>(())
 /// ```
 // A slice of views reaches C as an array of its `sz_strings_view_t`.
 #[repr(transparent)]
@@ -744,12 +721,12 @@ impl<'a> StringsView<'a> {
     ///
     /// Offsets that are empty, fall, or run past `data` are refused with
     /// [`Status::UnexpectedDimensions`].
-    pub fn from_u32_tape(data: &'a [u8], offsets: &'a [u32]) -> Result<Self, Status> {
+    pub fn from_u32_tape(data: &'a [u8], offsets: &'a [u32]) -> Result<Self> {
         Self::from_tape(data, offsets, sz_strings_layout_t::U32Tape)
     }
 
     /// [`StringsView::from_u32_tape`], for an Arrow `LargeString` tape.
-    pub fn from_u64_tape(data: &'a [u8], offsets: &'a [u64]) -> Result<Self, Status> {
+    pub fn from_u64_tape(data: &'a [u8], offsets: &'a [u64]) -> Result<Self> {
         Self::from_tape(data, offsets, sz_strings_layout_t::U64Tape)
     }
 
@@ -794,7 +771,7 @@ impl<'a> StringsView<'a> {
         kind: EscapeKind,
         allocator: A,
         stream: &Stream<V>,
-    ) -> Result<Strings<A>, Status> {
+    ) -> Result<Strings<A>> {
         let (count, capabilities) = (self.view.count, stream.capabilities().bits());
         Strings::filled(
             allocator,
@@ -829,13 +806,16 @@ impl<'a> StringsView<'a> {
     }
 
     /// Reverses [`StringsView::escape_in`] for `kind`, stopping at the first string holding a
-    /// malformed sequence, whose position [`StringsError::Malformed`] reports.
+    /// malformed sequence with [`Status::InvalidUtf8`].
+    ///
+    /// `malformed_index` receives that string's position, or `len()` when none is malformed.
     pub fn unescape_in<A: Allocator, V: Vendor>(
         &self,
         kind: EscapeKind,
+        malformed_index: &mut usize,
         allocator: A,
         stream: &Stream<V>,
-    ) -> Result<Strings<A>, StringsError> {
+    ) -> Result<Strings<A>> {
         let (count, capabilities) = (self.view.count, stream.capabilities().bits());
         let (strings, malformed) = Strings::filled(
             allocator,
@@ -865,10 +845,10 @@ impl<'a> StringsView<'a> {
                     stream.as_raw(),
                 )
             },
-        )
-        .map_err(StringsError::Failed)?;
+        )?;
+        *malformed_index = malformed;
         if malformed < count {
-            return Err(StringsError::Malformed(malformed));
+            return Err(fail(Status::InvalidUtf8, "a string holds a malformed sequence"));
         }
         Ok(strings)
     }
@@ -880,7 +860,7 @@ impl<'a> StringsView<'a> {
         table: &[u8; 256],
         allocator: A,
         stream: &Stream<V>,
-    ) -> Result<Strings<A>, Status> {
+    ) -> Result<Strings<A>> {
         let (count, capabilities) = (self.view.count, stream.capabilities().bits());
         Strings::filled(
             allocator,
@@ -913,14 +893,14 @@ impl<'a> StringsView<'a> {
         .map(|(strings, _)| strings)
     }
 
-    /// Brings every string into the Unicode `form` into a new column, as [`utf8_norm`] does for one
-    /// string, copying the strings already in it as they are.
+    /// Brings every string into the Unicode `form` into a new column, as [`utf8_normalize`] does
+    /// for one string, copying the strings already in it as they are.
     pub fn normalize_in<A: Allocator, V: Vendor>(
         &self,
         form: NormalForm,
         allocator: A,
         stream: &Stream<V>,
-    ) -> Result<Strings<A>, Status> {
+    ) -> Result<Strings<A>> {
         let (count, capabilities) = (self.view.count, stream.capabilities().bits());
         Strings::filled(
             allocator,
@@ -961,7 +941,7 @@ impl<'a> StringsView<'a> {
         between: &[u8],
         allocator: A,
         stream: &Stream<V>,
-    ) -> Result<Vec<u8, A>, Status> {
+    ) -> Result<Vec<u8, A>> {
         Self::join_columns_in(&[*self], &[b"", b""], between, allocator, stream)
     }
 
@@ -983,7 +963,7 @@ impl<'a> StringsView<'a> {
     /// let years = StringsView::from_u32_tape(b"18151906", &[0, 4, 8])?;
     /// let csv = StringsView::join_columns_in(&[names, years], &[b"", b",", b""], b"\n", Global, &cpu)?;
     /// assert_eq!(csv, b"Ada,1815\nGrace,1906");
-    /// # Ok::<(), stringzilla::Status>(())
+    /// # Ok::<(), stringzilla::Error>(())
     /// ```
     pub fn join_columns_in<A: Allocator, V: Vendor>(
         columns: &[StringsView<'_>],
@@ -991,13 +971,13 @@ impl<'a> StringsView<'a> {
         between: &[u8],
         allocator: A,
         stream: &Stream<V>,
-    ) -> Result<Vec<u8, A>, Status> {
+    ) -> Result<Vec<u8, A>> {
         let rows = columns.first().map_or(0, StringsView::len);
         if frames.len() != columns.len() + 1 || columns.iter().any(|column| column.len() != rows) {
-            return Err(Status::UnexpectedDimensions);
+            return Err(fail(Status::UnexpectedDimensions, "the columns or frames have the wrong length"));
         }
         let mut views = Vec::new_in(&allocator);
-        views.try_reserve_exact(frames.len()).map_err(|_| Status::BadAlloc)?;
+        views.try_reserve_exact(frames.len()).map_err(|_| fail(Status::BadAlloc, "no memory for the frames"))?;
         views.extend(frames.iter().map(|frame| sz_string_view_t { start: frame.as_ptr(), length: frame.len() }));
         let join = |output: *mut u8, length: &mut usize| unsafe {
             sz_strings_join_best(
@@ -1015,10 +995,8 @@ impl<'a> StringsView<'a> {
         let mut length = 0;
         join(core::ptr::null_mut(), &mut length).check()?;
         let mut output = Vec::new_in(&allocator);
-        output.try_reserve_exact(length).map_err(|_| Status::BadAlloc)?;
-        let status = join(output.as_mut_ptr(), &mut length);
-        let joined = stream.synchronize();
-        status.check().and(joined)?;
+        output.try_reserve_exact(length).map_err(|_| fail(Status::BadAlloc, "no memory for the joined strings"))?;
+        stream.scope(|_| join(output.as_mut_ptr(), &mut length).check())?;
         // A block from `&A` is a block from `A`, which takes it over once nothing borrows `A`.
         let (pointer, capacity) = (output.as_mut_ptr(), output.capacity());
         core::mem::forget(output);
@@ -1032,16 +1010,19 @@ impl<'a> StringsView<'a> {
     /// `rows` holds at least `len() * width` bytes, or [`Status::UnexpectedDimensions`] is
     /// returned, and on a GPU it lies in memory the device reaches, like a `Vec` in a
     /// [`PinnedAllocator`].
-    pub fn to_rows<V: Vendor>(&self, rows: &mut [u8], width: usize, stream: &Stream<V>) -> Result<usize, Status> {
-        let rows_bytes = self.view.count.checked_mul(width).ok_or(Status::OverflowRisk)?;
+    pub fn to_rows<V: Vendor>(&self, rows: &mut [u8], width: usize, stream: &Stream<V>) -> Result<usize> {
+        let rows_bytes = self.view.count.checked_mul(width).ok_or(fail(Status::OverflowRisk, "the rows overflow"))?;
         if rows.len() < rows_bytes {
-            return Err(Status::UnexpectedDimensions);
+            return Err(fail(Status::UnexpectedDimensions, "the rows are shorter than the strings times their width"));
         }
         let target = sz_strings_rows_t { data: rows.as_mut_ptr(), stride: width, width };
         // A device writes the longest length too, so it lands in memory that device reaches.
         let pinned = StreamMemory::pinned(stream)?;
         let layout = Layout::new::<usize>();
-        let longest = pinned.allocate(layout).map_err(|_| Status::BadAlloc)?.cast::<usize>();
+        let longest = pinned
+            .allocate(layout)
+            .map_err(|_| fail(Status::BadAlloc, "no memory for the longest length"))?
+            .cast::<usize>();
         let status = unsafe {
             longest.write(0);
             sz_strings_to_rows_best(
@@ -1054,8 +1035,7 @@ impl<'a> StringsView<'a> {
                 stream.as_raw(),
             )
         };
-        let joined = stream.synchronize();
-        let result = status.check().and(joined).map(|()| unsafe { longest.read() });
+        let result = stream.scope(|_| status.check()).map(|()| unsafe { longest.read() });
         unsafe { pinned.deallocate(longest.cast(), layout) };
         result
     }
@@ -1076,11 +1056,11 @@ impl<'a> StringsView<'a> {
     /// let mut positions = [0usize; 3];
     /// requests.find(b"login", &mut positions, &cpu)?;
     /// assert_eq!(positions, [usize::MAX, 6, 5]);
-    /// # Ok::<(), stringzilla::Status>(())
+    /// # Ok::<(), stringzilla::Error>(())
     /// ```
-    pub fn find<V: Vendor>(&self, needle: &[u8], positions: &mut [usize], stream: &Stream<V>) -> Result<(), Status> {
+    pub fn find<V: Vendor>(&self, needle: &[u8], positions: &mut [usize], stream: &Stream<V>) -> Result<()> {
         if positions.len() != self.view.count {
-            return Err(Status::UnexpectedDimensions);
+            return Err(fail(Status::UnexpectedDimensions, "the positions must hold one entry per string"));
         }
         let status = unsafe {
             sz_find_strings_best(
@@ -1094,8 +1074,7 @@ impl<'a> StringsView<'a> {
                 stream.as_raw(),
             )
         };
-        let joined = stream.synchronize();
-        status.check().and(joined)
+        stream.scope(|_| status.check())
     }
 
     /// Hashes every string under `seed` into `hashes`, each exactly as [`hash_with_seed`] would.
@@ -1112,11 +1091,11 @@ impl<'a> StringsView<'a> {
     /// let mut hashes = [0u64; 2];
     /// keys.hashes(42, &mut hashes, &cpu)?;
     /// assert_eq!(hashes, [sz::hash_with_seed("ada", 42), sz::hash_with_seed("grace", 42)]);
-    /// # Ok::<(), stringzilla::Status>(())
+    /// # Ok::<(), stringzilla::Error>(())
     /// ```
-    pub fn hashes<V: Vendor>(&self, seed: u64, hashes: &mut [u64], stream: &Stream<V>) -> Result<(), Status> {
+    pub fn hashes<V: Vendor>(&self, seed: u64, hashes: &mut [u64], stream: &Stream<V>) -> Result<()> {
         if hashes.len() != self.view.count {
-            return Err(Status::UnexpectedDimensions);
+            return Err(fail(Status::UnexpectedDimensions, "the hashes must hold one entry per string"));
         }
         let status = unsafe {
             sz_hash_strings_best(
@@ -1129,37 +1108,38 @@ impl<'a> StringsView<'a> {
                 stream.as_raw(),
             )
         };
-        let joined = stream.synchronize();
-        status.check().and(joined)
+        stream.scope(|_| status.check())
     }
 
-    /// Checks that every string is well-formed UTF-8, reporting the first one that is not as
-    /// [`StringsError::Malformed`], and writes each one's rune count into `runes`, unless it is
-    /// `None`, leaving the counts from the malformed string on unspecified.
+    /// Checks that every string is well-formed UTF-8, or fails with [`Status::InvalidUtf8`], and
+    /// writes each one's rune count into `runes`, unless it is `None`, leaving the counts from the
+    /// first malformed string on unspecified.
+    ///
+    /// `malformed_index` receives that string's position, or `len()` when none is malformed.
     ///
     /// `runes` holds exactly `len()` entries, or [`Status::UnexpectedDimensions`] is returned. A
     /// sequence crossing from one string of a tape into the next is ill-formed.
-    pub fn utf8_count<V: Vendor>(&self, runes: Option<&mut [usize]>, stream: &Stream<V>) -> Result<(), StringsError> {
+    pub fn utf8_count<V: Vendor>(
+        &self,
+        runes: Option<&mut [usize]>,
+        malformed_index: &mut usize,
+        stream: &Stream<V>,
+    ) -> Result<()> {
         if runes.as_ref().is_some_and(|runes| runes.len() != self.view.count) {
-            return Err(StringsError::Failed(Status::UnexpectedDimensions));
+            return Err(fail(Status::UnexpectedDimensions, "the runes must hold one entry per string"));
         }
-        let mut malformed = 0;
         let status = unsafe {
             sz_utf8_count_strings_best(
                 &self.view,
                 core::ptr::null(),
                 self.view.count,
                 runes.map_or(core::ptr::null_mut(), |runes| runes.as_mut_ptr()),
-                &mut malformed,
+                malformed_index,
                 stream.capabilities().bits(),
                 stream.as_raw(),
             )
         };
-        let joined = stream.synchronize();
-        status.check().and(joined).map_err(|status| match status {
-            Status::InvalidUtf8 => StringsError::Malformed(malformed),
-            status => StringsError::Failed(status),
-        })
+        stream.scope(|_| status.check())
     }
 
     /// Builds a tape view over `offsets` of the width `layout` names, if they ascend within `data`.
@@ -1167,11 +1147,14 @@ impl<'a> StringsView<'a> {
         data: &'a [u8],
         offsets: &'a [Offset],
         layout: sz_strings_layout_t,
-    ) -> Result<Self, Status> {
-        let count = offsets.len().checked_sub(1).ok_or(Status::UnexpectedDimensions)?;
+    ) -> Result<Self> {
+        let count = offsets
+            .len()
+            .checked_sub(1)
+            .ok_or(fail(Status::UnexpectedDimensions, "the offsets must hold at least one entry"))?;
         let ascending = offsets.windows(2).all(|pair| pair[0].into() <= pair[1].into());
         if !ascending || offsets[count].into() > data.len() as u64 {
-            return Err(Status::UnexpectedDimensions);
+            return Err(fail(Status::UnexpectedDimensions, "the offsets must ascend within the data"));
         }
         Ok(StringsView {
             view: sz_strings_view_t {
@@ -1273,7 +1256,8 @@ mod tests {
     use core::ptr::NonNull;
 
     use crate as sz;
-    use crate::{Byteset, EscapeKind, SplitKind, Status, Strings, StringsError, StringsView};
+    use crate::testing::status_of;
+    use crate::{Byteset, EscapeKind, SplitKind, Status, Strings, StringsView};
 
     const KINDS: [EscapeKind; 7] = [
         EscapeKind::Json,
@@ -1309,7 +1293,7 @@ mod tests {
         let mut less_long: Vec<u8> = vec![0; 10];
         let lut: [u8; 256] = core::array::from_fn(|i| i as u8);
 
-        assert_eq!(sz::lookup(&mut less_long, &long, lut), Err(sz::Status::UnexpectedDimensions));
+        assert_eq!(status_of(sz::lookup(&mut less_long, &long, lut)), Some(sz::Status::UnexpectedDimensions));
         assert_eq!(less_long, vec![0; 10]);
 
         assert_eq!(sz::lookup(&mut less_long, &long[..10], lut), Ok(()));
@@ -1323,11 +1307,11 @@ mod tests {
     #[test]
     fn tapes_refuse_offsets_that_are_empty_fall_or_overrun_their_data() {
         let data = b"kittensitting";
-        assert_eq!(StringsView::from_u32_tape(data, &[]).err(), Some(Status::UnexpectedDimensions));
-        assert_eq!(StringsView::from_u32_tape(data, &[0, 6, 4]).err(), Some(Status::UnexpectedDimensions));
-        assert_eq!(StringsView::from_u32_tape(data, &[0, 6, 14]).err(), Some(Status::UnexpectedDimensions));
-        assert_eq!(StringsView::from_u64_tape(data, &[7, 6]).err(), Some(Status::UnexpectedDimensions));
-        assert_eq!(StringsView::from_u64_tape(data, &[0, u64::MAX]).err(), Some(Status::UnexpectedDimensions));
+        assert_eq!(status_of(StringsView::from_u32_tape(data, &[])), Some(Status::UnexpectedDimensions));
+        assert_eq!(status_of(StringsView::from_u32_tape(data, &[0, 6, 4])), Some(Status::UnexpectedDimensions));
+        assert_eq!(status_of(StringsView::from_u32_tape(data, &[0, 6, 14])), Some(Status::UnexpectedDimensions));
+        assert_eq!(status_of(StringsView::from_u64_tape(data, &[7, 6])), Some(Status::UnexpectedDimensions));
+        assert_eq!(status_of(StringsView::from_u64_tape(data, &[0, u64::MAX])), Some(Status::UnexpectedDimensions));
 
         let single = StringsView::from_u32_tape(data, &[13]).unwrap();
         assert!(single.is_empty() && single.get(0).is_none());
@@ -1373,7 +1357,7 @@ mod tests {
 
         for kind in KINDS {
             let escaped = view.escape_in(kind, Global, &cpu).unwrap();
-            let restored = escaped.view().unescape_in(kind, Global, &cpu).unwrap();
+            let restored = escaped.view().unescape_in(kind, &mut 0, Global, &cpu).unwrap();
             assert!(restored.view().iter().eq(view.iter()), "{kind:?}");
         }
     }
@@ -1381,7 +1365,9 @@ mod tests {
     #[test]
     fn unescape_reports_the_first_malformed_string() {
         let fields = StringsView::from_slices(&["plain", "\"closed\"", "\"open", "\"also open"]);
-        assert_eq!(fields.unescape_in(EscapeKind::Csv, Global, &cpu()).err(), Some(StringsError::Malformed(2)));
+        let mut malformed = usize::MAX;
+        let refused = fields.unescape_in(EscapeKind::Csv, &mut malformed, Global, &cpu());
+        assert_eq!((status_of(refused), malformed), (Some(Status::InvalidUtf8), 2));
     }
 
     /// Lookup, normalization and rows read a column like the strings it was copied from.
@@ -1400,7 +1386,7 @@ mod tests {
         let mut rows = [0xFF; 12];
         assert_eq!(words.to_rows(&mut rows, 4, &cpu), Ok(7));
         assert_eq!(&rows, b"Stra\xEF\xAC\x81lAb\0\0");
-        assert_eq!(words.to_rows(&mut rows[..11], 4, &cpu), Err(Status::UnexpectedDimensions));
+        assert_eq!(status_of(words.to_rows(&mut rows[..11], 4, &cpu)), Some(Status::UnexpectedDimensions));
     }
 
     /// Texts past one SIMD block, with delimiters leading, trailing, neighbouring, or absent.
@@ -1482,10 +1468,10 @@ mod tests {
 
         let refused = Some(Status::UnexpectedDimensions);
         let unframed = StringsView::join_columns_in(&[names, years], &[b"", b""], b"\n", Global, &cpu);
-        assert_eq!(unframed.err(), refused);
+        assert_eq!(status_of(unframed), refused);
         let short = StringsView::from_slices(&["Ada"]);
         let ragged = StringsView::join_columns_in(&[names, short], &[b"", b",", b""], b"\n", Global, &cpu);
-        assert_eq!(ragged.err(), refused);
+        assert_eq!(status_of(ragged), refused);
     }
 
     // endregion
@@ -1558,10 +1544,12 @@ mod tests {
         let cpu = cpu();
         every_layout(|texts| {
             let mut runes = vec![0; texts.len()];
-            texts.utf8_count(Some(&mut runes), &cpu).unwrap();
+            let mut malformed = usize::MAX;
+            texts.utf8_count(Some(&mut runes), &mut malformed, &cpu).unwrap();
+            assert_eq!(malformed, texts.len());
             let expected = texts.iter().map(|text| core::str::from_utf8(text).unwrap().chars().count());
             assert!(runes.iter().copied().eq(expected));
-            assert_eq!(texts.utf8_count(None, &cpu), Ok(()));
+            assert_eq!(texts.utf8_count(None, &mut malformed, &cpu), Ok(()));
         });
     }
 
@@ -1570,10 +1558,14 @@ mod tests {
         let cpu = cpu();
         let rows: [&[u8]; 4] = [b"fine", "caf\u{e9}".as_bytes(), b"\xFF", b"\xC0\x80"];
         let rows = StringsView::from_slices(&rows);
-        assert_eq!(rows.utf8_count(None, &cpu), Err(StringsError::Malformed(2)));
-        assert_eq!(rows.utf8_count(Some(&mut [0; 4]), &cpu), Err(StringsError::Malformed(2)));
+        let refused = |rows: StringsView<'_>, runes: Option<&mut [usize]>| {
+            let mut malformed = usize::MAX;
+            (status_of(rows.utf8_count(runes, &mut malformed, &cpu)), malformed)
+        };
+        assert_eq!(refused(rows, None), (Some(Status::InvalidUtf8), 2));
+        assert_eq!(refused(rows, Some(&mut [0; 4])), (Some(Status::InvalidUtf8), 2));
         let crossing = StringsView::from_u32_tape("caf\u{e9}".as_bytes(), &[0, 4, 5]).unwrap();
-        assert_eq!(crossing.utf8_count(None, &cpu), Err(StringsError::Malformed(0)));
+        assert_eq!(refused(crossing, None), (Some(Status::InvalidUtf8), 0));
     }
 
     #[test]
@@ -1581,10 +1573,10 @@ mod tests {
         let cpu = cpu();
         let column = StringsView::from_slices(&HAYSTACKS);
         for length in [HAYSTACKS.len() - 1, HAYSTACKS.len() + 1] {
-            let refused = Err(Status::UnexpectedDimensions);
-            assert_eq!(column.find(b"needle", &mut vec![0; length], &cpu), refused);
-            assert_eq!(column.hashes(0, &mut vec![0; length], &cpu), refused);
-            assert_eq!(column.utf8_count(Some(&mut vec![0; length]), &cpu), refused.map_err(StringsError::Failed));
+            let refused = Some(Status::UnexpectedDimensions);
+            assert_eq!(status_of(column.find(b"needle", &mut vec![0; length], &cpu)), refused);
+            assert_eq!(status_of(column.hashes(0, &mut vec![0; length], &cpu)), refused);
+            assert_eq!(status_of(column.utf8_count(Some(&mut vec![0; length]), &mut 0, &cpu)), refused);
         }
     }
 
@@ -1640,7 +1632,7 @@ mod tests {
 
     /// Runs `convert` refusing each of its allocations in turn, every attempt either succeeding or
     /// failing with [`Status::BadAlloc`], and leaving no block behind once its column drops.
-    fn sweep_allocation_failures(convert: impl Fn(&Budget) -> Result<(), StringsError>) {
+    fn sweep_allocation_failures(convert: impl Fn(&Budget) -> sz::Result<()>) {
         let unlimited = Budget::new(usize::MAX);
         convert(&unlimited).unwrap();
         let needed = unlimited.requests.get();
@@ -1648,7 +1640,7 @@ mod tests {
         for refused in 0..needed {
             let budget = Budget::new(refused);
             match convert(&budget) {
-                Ok(()) | Err(StringsError::Failed(Status::BadAlloc)) => {}
+                Ok(()) | Err(sz::Error { status: Status::BadAlloc, .. }) => {}
                 Err(other) => panic!("refusing request {refused} failed with {other:?}"),
             }
             assert_eq!(budget.live.get(), 0, "refusing request {refused} leaked");
@@ -1664,7 +1656,7 @@ mod tests {
         let tape = Strings::copy_in(slices, Global, &cpu).unwrap();
         for source in [slices, tape.view()] {
             sweep_allocation_failures(|budget| {
-                let copy = Strings::copy_in(source, budget, &cpu).map_err(StringsError::Failed)?;
+                let copy = Strings::copy_in(source, budget, &cpu)?;
                 assert!(copy.view().iter().eq(slices.iter()));
                 Ok(())
             });
@@ -1678,12 +1670,12 @@ mod tests {
         for kind in KINDS {
             let escaped = names.escape_in(kind, Global, &cpu).unwrap();
             sweep_allocation_failures(|budget| {
-                let copy = names.escape_in(kind, budget, &cpu).map_err(StringsError::Failed)?;
+                let copy = names.escape_in(kind, budget, &cpu)?;
                 assert!(copy.view().iter().eq(escaped.view().iter()));
                 Ok(())
             });
             sweep_allocation_failures(|budget| {
-                let restored = escaped.view().unescape_in(kind, budget, &cpu)?;
+                let restored = escaped.view().unescape_in(kind, &mut 0, budget, &cpu)?;
                 assert!(restored.view().iter().eq(names.iter()));
                 Ok(())
             });
@@ -1695,10 +1687,9 @@ mod tests {
         let cpu = cpu();
         let text = b"Ada,Grace,,Linus,";
         sweep_allocation_failures(|budget| {
-            let parts = Strings::split_in(text, Byteset::from(","), SplitKind::Each, budget, &cpu)
-                .map_err(StringsError::Failed)?;
+            let parts = Strings::split_in(text, Byteset::from(","), SplitKind::Each, budget, &cpu)?;
             assert!(parts.view().iter().eq(text.split(|&byte| byte == b',')));
-            let joined = parts.view().join_in(b",", budget, &cpu).map_err(StringsError::Failed)?;
+            let joined = parts.view().join_in(b",", budget, &cpu)?;
             assert_eq!(joined, text);
             Ok(())
         });
@@ -1743,7 +1734,7 @@ mod tests {
         let cpu = cpu();
         let column = Strings::copy_in(StringsView::from_slices(&NAMES), Passthrough, &cpu).unwrap();
         let escaped = column.view().escape_in(EscapeKind::Url, Passthrough, &cpu).unwrap();
-        let restored = escaped.view().unescape_in(EscapeKind::Url, Passthrough, &cpu).unwrap();
+        let restored = escaped.view().unescape_in(EscapeKind::Url, &mut 0, Passthrough, &cpu).unwrap();
         assert!(restored.view().iter().eq(NAMES.iter().map(|name| name.as_bytes())));
     }
 
@@ -1755,7 +1746,7 @@ mod tests {
     /// engines read it in place, and blocks or views the GPU cannot reach are refused.
     #[test]
     fn gpu_columns_convert_like_host_ones() {
-        fn check<V: sz::Gpu>(gpu: &sz::Stream<V>) {
+        fn check<V: sz::GPU>(gpu: &sz::Stream<V>) {
             let cpu = cpu();
             let pinned = sz::PinnedAllocator::new(gpu).unwrap();
             let words = ["Grace \"Amazing\" Hopper", "", "Stra\u{df}e", "a,b\r\n", "kitten"];
@@ -1765,14 +1756,17 @@ mod tests {
             let host = Strings::copy_in(slices, Global, &cpu).unwrap();
             let (device_view, host_view) = (device.view(), host.view());
             assert!(Strings::copy_in(device_view, pinned, gpu).unwrap().view().iter().eq(slices.iter()));
-            assert_eq!(slices.escape_in(EscapeKind::Json, pinned, gpu).err(), Some(Status::DeviceMemoryMismatch));
-            assert_eq!(device_view.escape_in(EscapeKind::Json, Global, gpu).err(), Some(Status::DeviceMemoryMismatch));
+            assert_eq!(status_of(slices.escape_in(EscapeKind::Json, pinned, gpu)), Some(Status::DeviceMemoryMismatch));
+            assert_eq!(
+                status_of(device_view.escape_in(EscapeKind::Json, Global, gpu)),
+                Some(Status::DeviceMemoryMismatch)
+            );
 
             for kind in [EscapeKind::Json, EscapeKind::Csv, EscapeKind::Url] {
                 let device_escaped = device_view.escape_in(kind, pinned, gpu).unwrap();
                 let host_escaped = host_view.escape_in(kind, Global, &cpu).unwrap();
                 assert!(device_escaped.view().iter().eq(host_escaped.view().iter()), "{kind:?}");
-                let restored = device_escaped.view().unescape_in(kind, pinned, gpu).unwrap();
+                let restored = device_escaped.view().unescape_in(kind, &mut 0, pinned, gpu).unwrap();
                 assert!(restored.view().iter().eq(slices.iter()));
             }
             let upper: [u8; 256] = core::array::from_fn(|byte| (byte as u8).to_ascii_uppercase());
@@ -1797,14 +1791,14 @@ mod tests {
             let mut storage = Vec::new_in(pinned);
             storage.resize(words.len(), usize::MAX);
             let mut distances = sz::MatrixSpan::from_slice(&mut storage, [1, words.len()]).unwrap();
-            gpu.scope(|scope| engine.distances(scope, device_view, None, None, None, &mut distances, &mut workspace))
+            gpu.scope(|scope| engine.distances(device_view, None, None, None, &mut distances, &mut workspace, scope))
                 .unwrap();
             assert_eq!(storage[4], 0);
 
             let patterns = ["(\\w)(\\w+)"];
             let replacements = Strings::copy_in(StringsView::from_slices(&["$2$1"]), pinned, &cpu).unwrap();
-            let host_regex = sz::RegexEngine::new(&patterns, sz::CaseSensitivity::Cased, 0, &cpu).unwrap();
-            let device_regex = sz::RegexEngine::new(&patterns, sz::CaseSensitivity::Cased, 0, gpu).unwrap();
+            let host_regex = sz::RegexEngine::new(&patterns, sz::CaseSensitivity::Cased, 0, &mut 0, &cpu).unwrap();
+            let device_regex = sz::RegexEngine::new(&patterns, sz::CaseSensitivity::Cased, 0, &mut 0, gpu).unwrap();
             let (mut host_target, mut host_offsets, mut host_marks) = (vec![0u8; 64], [0usize; 6], [0xFFu8]);
             let haystacks_bytes = words.iter().map(|word| word.len()).sum::<usize>();
             let host_bytes = host_regex.workspace(words.len(), haystacks_bytes, &cpu).unwrap().device.fastest_bytes;
@@ -1824,39 +1818,39 @@ mod tests {
             let replaced = replacements.view();
             cpu.scope(|scope| {
                 host_regex.replace(
-                    scope,
                     host_view,
                     replaced,
                     &mut host_target,
                     &mut host_offsets,
                     &mut host_overflow,
                     &mut host_workspace,
+                    scope,
                 )
             })
             .unwrap();
             cpu.scope(|scope| {
-                host_regex.contains(scope, host_view, &mut host_marks, &mut host_overflow, &mut host_workspace)
+                host_regex.contains(host_view, &mut host_marks, &mut host_overflow, &mut host_workspace, scope)
             })
             .unwrap();
             gpu.scope(|scope| {
                 device_regex.replace(
-                    scope,
                     device_view,
                     replaced,
                     &mut device_target,
                     &mut device_offsets,
                     &mut device_overflow[0],
                     &mut device_workspace,
+                    scope,
                 )
             })
             .unwrap();
             gpu.scope(|scope| {
                 device_regex.contains(
-                    scope,
                     device_view,
                     &mut device_marks,
                     &mut device_overflow[0],
                     &mut device_workspace,
+                    scope,
                 )
             })
             .unwrap();
@@ -1868,9 +1862,9 @@ mod tests {
             source.extend_from_slice("Stra\u{df}e".as_bytes());
             let mut target = Vec::new_in(pinned);
             target.resize(source.len() * 11, 0u8);
-            let folded = sz::utf8_uncased_fold_in(&source, &mut target, gpu).unwrap();
+            let folded = sz::utf8_uncased_fold_on(&source, &mut target, gpu).unwrap();
             assert_eq!(&target[..folded], b"strasse");
-            let normalized = sz::utf8_norm_in(&source, form, &mut target, gpu).unwrap();
+            let normalized = sz::utf8_normalize_on(&source, form, &mut target, gpu).unwrap();
             assert_eq!(&target[..normalized], b"strasse");
         }
         crate::testing::on_first_gpu(check, check, check);

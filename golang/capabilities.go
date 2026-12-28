@@ -7,11 +7,15 @@
 package sz
 
 // #include <stringzilla/stringzilla.h>
+//
+// typedef sz_status_t (*cpu_query_t)(sz_capability_t *);
+// typedef sz_status_t (*gpu_query_t)(sz_size_t, sz_capability_t *);
+// static sz_status_t query_cpu(cpu_query_t query, sz_capability_t *mask) { return query(mask); }
+// static sz_status_t query_gpu(gpu_query_t query, sz_size_t ordinal, sz_capability_t *mask) {
+//     return query(ordinal, mask);
+// }
 import "C"
-import (
-	"errors"
-	"runtime"
-)
+import "runtime"
 
 // Capability is one capability of a CPU or a GPU, or a set of them.
 type Capability uint64
@@ -105,92 +109,91 @@ func NewDevice(kind DeviceKind, ordinal int) (Device, error) {
 	return Device{Kind: kind, Ordinal: ordinal}, err
 }
 
-// CapabilitiesDetected returns the capabilities d runs, whether or not they were compiled in.
-func (d Device) CapabilitiesDetected() (Capability, error) {
-	var capabilities C.sz_capability_t
+// query returns the mask that the query of d's kind writes.
+func (d Device) query(cpu C.cpu_query_t, cuda, rocm, metal C.gpu_query_t) (Capability, error) {
+	var mask C.sz_capability_t
 	ordinal := C.sz_size_t(d.Ordinal)
-	var status C.sz_status_t
+	var status C.sz_status_t = C.sz_missing_gpu_k
 	switch d.Kind {
 	case DeviceCPU:
-		status = C.sz_capabilities_detected_cpu(&capabilities)
+		status = C.query_cpu(cpu, &mask)
 	case DeviceCUDA:
-		status = C.sz_capabilities_detected_cuda(ordinal, &capabilities)
+		status = C.query_gpu(cuda, ordinal, &mask)
 	case DeviceROCm:
-		status = C.sz_capabilities_detected_rocm(ordinal, &capabilities)
+		status = C.query_gpu(rocm, ordinal, &mask)
 	case DeviceMetal:
-		status = C.sz_capabilities_detected_metal(ordinal, &capabilities)
-	default:
-		status = C.sz_missing_gpu_k
+		status = C.query_gpu(metal, ordinal, &mask)
 	}
-	return Capability(capabilities), statusError(status)
+	return Capability(mask), statusError(status)
+}
+
+// CapabilitiesDetected returns the capabilities d runs, whether or not they were compiled in.
+func (d Device) CapabilitiesDetected() (Capability, error) {
+	return d.query(C.cpu_query_t(C.sz_capabilities_detected_cpu), C.gpu_query_t(C.sz_capabilities_detected_cuda),
+		C.gpu_query_t(C.sz_capabilities_detected_rocm), C.gpu_query_t(C.sz_capabilities_detected_metal))
 }
 
 // CapabilitiesCompiled returns the capabilities whose kernels this binary holds code for that d
 // runs, whether or not d offers them.
 func (d Device) CapabilitiesCompiled() (Capability, error) {
-	var capabilities C.sz_capability_t
-	ordinal := C.sz_size_t(d.Ordinal)
-	var status C.sz_status_t
-	switch d.Kind {
-	case DeviceCPU:
-		status = C.sz_capabilities_compiled_cpu(&capabilities)
-	case DeviceCUDA:
-		status = C.sz_capabilities_compiled_cuda(ordinal, &capabilities)
-	case DeviceROCm:
-		status = C.sz_capabilities_compiled_rocm(ordinal, &capabilities)
-	case DeviceMetal:
-		status = C.sz_capabilities_compiled_metal(ordinal, &capabilities)
-	default:
-		status = C.sz_missing_gpu_k
-	}
-	return Capability(capabilities), statusError(status)
+	return d.query(C.cpu_query_t(C.sz_capabilities_compiled_cpu), C.gpu_query_t(C.sz_capabilities_compiled_cuda),
+		C.gpu_query_t(C.sz_capabilities_compiled_rocm), C.gpu_query_t(C.sz_capabilities_compiled_metal))
 }
 
 // CapabilitiesEnabled returns the mask for d's calls: [Device.CapabilitiesDetected] and
 // [Device.CapabilitiesCompiled] at once. On the CPU it always has [CapSerial].
 func (d Device) CapabilitiesEnabled() (Capability, error) {
-	var capabilities C.sz_capability_t
-	ordinal := C.sz_size_t(d.Ordinal)
-	var status C.sz_status_t
-	switch d.Kind {
-	case DeviceCPU:
-		status = C.sz_capabilities_enabled_cpu(&capabilities)
-	case DeviceCUDA:
-		status = C.sz_capabilities_enabled_cuda(ordinal, &capabilities)
-	case DeviceROCm:
-		status = C.sz_capabilities_enabled_rocm(ordinal, &capabilities)
-	case DeviceMetal:
-		status = C.sz_capabilities_enabled_metal(ordinal, &capabilities)
-	default:
-		status = C.sz_missing_gpu_k
-	}
-	return Capability(capabilities), statusError(status)
+	return d.query(C.cpu_query_t(C.sz_capabilities_enabled_cpu), C.gpu_query_t(C.sz_capabilities_enabled_cuda),
+		C.gpu_query_t(C.sz_capabilities_enabled_rocm), C.gpu_query_t(C.sz_capabilities_enabled_metal))
 }
 
 // ConfigureThread pins the goroutine to an OS thread, configures it for capabilities, usually the
 // CPU's [Device.CapabilitiesEnabled], and returns the unlock function. Call it, typically via
-// defer, once the work is done. GPUs have no thread state to configure.
+// defer, once the work is done. An error leaves the thread unlocked, and GPUs have no thread state
+// to configure.
 func (d Device) ConfigureThread(capabilities Capability) (func(), error) {
 	if d.Kind != DeviceCPU {
 		return func() {}, statusError(C.sz_missing_kernel_k)
 	}
 	runtime.LockOSThread()
-	return runtime.UnlockOSThread, statusError(C.sz_configure_thread_cpu(C.sz_capability_t(capabilities)))
+	if err := statusError(C.sz_configure_thread_cpu(C.sz_capability_t(capabilities))); err != nil {
+		runtime.UnlockOSThread()
+		return func() {}, err
+	}
+	return runtime.UnlockOSThread, nil
 }
 
-// ErrMissingKernel reports that no kernel serves the call under its capabilities, as on a GPU
-// device or under a mask a build without multiversioning folded away. Match it with [errors.Is].
-var ErrMissingKernel = errors.New(C.GoString(C.sz_status_name(C.sz_missing_kernel_k)))
+// Status is the failed sz_status_t of a call. Match it with [errors.Is] and the constants below.
+type Status int32
 
-// statusError names a failed call's status, or returns nil on success.
+// The statuses a failed call returns.
+const (
+	ErrBadAlloc             Status = C.sz_bad_alloc_k              // memory ran out
+	ErrInvalidUTF8          Status = C.sz_invalid_utf8_k           // the input is not valid UTF-8
+	ErrContainsDuplicates   Status = C.sz_contains_duplicates_k    // a collection of unique elements repeats one
+	ErrOverflowRisk         Status = C.sz_overflow_risk_k          // the input is too large for the integers that index it
+	ErrUnexpectedDimensions Status = C.sz_unexpected_dimensions_k  // lengths, counts or shapes contradict each other
+	ErrMissingGPU           Status = C.sz_missing_gpu_k            // no such GPU of this vendor answers
+	ErrDeviceCodeMismatch   Status = C.sz_device_code_mismatch_k   // device code lacks the kernel or failed to run it
+	ErrDeviceMemoryMismatch Status = C.sz_device_memory_mismatch_k // the device cannot address an operand
+	ErrMissingKernel        Status = C.sz_missing_kernel_k         // no capability in the mask has the kernel
+	ErrMisaligned           Status = C.sz_misaligned_k             // an operand breaks the alignment contract
+	ErrMissingLibrary       Status = C.sz_missing_library_k        // the build links no library
+	ErrUnsupported          Status = C.sz_unsupported_k            // the build leaves out the kernel
+	ErrAuthenticationFailed Status = C.sz_authentication_failed_k  // a tag does not match its ciphertext
+	ErrInvalidSyntax        Status = C.sz_invalid_syntax_k         // a pattern, path or document breaks its grammar
+	ErrUnknown              Status = C.sz_status_unknown_k         // no other status describes the failure
+)
+
+// Error describes the status, implementing the error interface.
+func (s Status) Error() string { return C.GoString(C.sz_status_name(C.sz_status_t(s))) }
+
+// statusError returns a failed status as an error, or nil on success.
 func statusError(status C.sz_status_t) error {
-	switch status {
-	case C.sz_success_k:
+	if status == C.sz_success_k {
 		return nil
-	case C.sz_missing_kernel_k:
-		return ErrMissingKernel
 	}
-	return errors.New(C.GoString(C.sz_status_name(status)))
+	return Status(status)
 }
 
 // check panics when a call without an error result reports a failure, as the package does on

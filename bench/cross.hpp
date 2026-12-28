@@ -683,7 +683,7 @@ struct argsort_strings_via_sz {
         sz_allocator_t allocator;
         if (sz_allocator_init_heap(&allocator) != sz_success_k)
             throw std::runtime_error("The heap allocator could not be initialized.");
-        if (func_(&array, 0, sz_false_k, &allocator, output.data(), nullptr) != sz_success_k)
+        if (func_(&array, 0, sz_false_k, output.data(), &allocator, nullptr) != sz_success_k)
             throw std::runtime_error("The argsort failed.");
 
         // Prepare stats and hash the permutation to compare with the reference.
@@ -732,7 +732,7 @@ struct argsort_ci_strings_via_sz {
         sz_allocator_t allocator;
         if (sz_allocator_init_heap(&allocator) != sz_success_k)
             throw std::runtime_error("The heap allocator could not be initialized.");
-        if (func_(&array, 0, sz_false_k, &allocator, output.data(), nullptr) != sz_success_k)
+        if (func_(&array, 0, sz_false_k, output.data(), &allocator, nullptr) != sz_success_k)
             throw std::runtime_error("The uncased argsort failed.");
 
         std::size_t ops_performed = input.size() * std::log2(input.size());
@@ -774,7 +774,7 @@ struct intersect_strings_via_sz {
         sz_allocator_t allocator;
         if (sz_allocator_init_heap(&allocator) != sz_success_k)
             throw std::runtime_error("The heap allocator could not be initialized.");
-        if (func_(&array_a, &array_b, &allocator, 0, &intersections, output_a.data(), output_b.data(), nullptr) !=
+        if (func_(&array_a, &array_b, 0, &intersections, output_a.data(), output_b.data(), &allocator, nullptr) !=
             sz_success_k)
             throw std::runtime_error("The intersection failed.");
 
@@ -1680,7 +1680,7 @@ inline check_value_t levenshtein_check_value_rolling_(std::span<sz_size_t const>
 inline sz_status_t levenshtein_engine_init_cpu_(sz_levenshtein_engine_t *engine, sz_strings_view_t const *queries,
                                                 sz_levenshtein_symbol_t symbol, sz_allocator_t *allocator,
                                                 sz_stream_t stream) {
-    return sz_levenshtein_engine_init(engine, queries, symbol, cpu_capabilities_enabled(), allocator, stream);
+    return sz_levenshtein_engine_init(engine, queries, symbol, allocator, cpu_capabilities_enabled(), stream);
 }
 
 /** A prepared batch over rolling corpus tokens or a borrowed resident tape. */
@@ -1748,7 +1748,7 @@ struct levenshtein_distances_from_sz {
 
     /** Builds the engine, its answer buffers and its workspace, once the filter keeps the row. */
     void preprocess() {
-        if (engine.raw().memory) return;
+        if (engine.raw().block.host) return;
         std::size_t const candidates = std::holds_alternative<sz_strings_view_t>(source)
                                            ? std::get<sz_strings_view_t>(source).count
                                            : views.size();
@@ -1878,8 +1878,8 @@ inline check_value_t overlap_check_value_(std::span<sz_f32_t const> shares) {
 inline sz_status_t ngrams_engine_init_cpu_(sz_ngrams_engine_t *engine, sz_strings_view_t const *queries,
                                            sz_size_t const *window_widths, sz_size_t window_widths_count,
                                            sz_size_t candidates_budget, sz_allocator_t *allocator, sz_stream_t stream) {
-    return sz_ngrams_engine_init(engine, queries, window_widths, window_widths_count, candidates_budget,
-                                 cpu_capabilities_enabled(), allocator, stream);
+    return sz_ngrams_engine_init(engine, queries, window_widths, window_widths_count, candidates_budget, allocator,
+                                 cpu_capabilities_enabled(), stream);
 }
 
 /** The same prepared tables score rolling corpus tokens or a borrowed resident tape. */
@@ -1941,7 +1941,7 @@ struct overlaps_from_sz {
 
     /** Builds the tables and their share buffers, once the filter keeps the row. */
     void preprocess() {
-        if (engine.raw().memory) return;
+        if (engine.raw().block.host) return;
         std::size_t const candidates = std::holds_alternative<sz_strings_view_t>(source)
                                            ? std::get<sz_strings_view_t>(source).count
                                            : views.size();
@@ -2000,7 +2000,7 @@ inline sz_status_t substrings_engine_init_cpu_(sz_substrings_engine_t *engine, s
                                                sz_size_t haystacks_budget, sz_allocator_t *allocator,
                                                sz_stream_t stream) {
     return sz_substrings_engine_init(engine, needles, sensitivity, policy, hot_states, matches_budget, haystacks_budget,
-                                     cpu_capabilities_enabled(), allocator, stream);
+                                     allocator, cpu_capabilities_enabled(), stream);
 }
 
 /** One vocabulary slice of the corpus, compiled, with the label every row over it carries. */
@@ -2157,8 +2157,8 @@ inline bool regex_selects(environment_t const &env, std::string_view kit, vocabu
 inline sz_status_t regex_engine_init_cpu_(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
                                           sz_case_sensitivity_t sensitivity, sz_size_t *malformed_index,
                                           sz_size_t matches_budget, sz_allocator_t *allocator, sz_stream_t stream) {
-    return sz_regex_engine_init(engine, patterns, sensitivity, malformed_index, matches_budget,
-                                cpu_capabilities_enabled(), allocator, stream);
+    return sz_regex_engine_init(engine, patterns, sensitivity, matches_budget, malformed_index, allocator,
+                                cpu_capabilities_enabled(), stream);
 }
 
 /** The workspace @p sizing reports for @p engine over @p corpus, or the dispatch point by the
@@ -2171,7 +2171,7 @@ struct regex_round_scratch_t {
     regex_round_scratch_t(sz_kernel_regex_workspace_t sizing, regex_prepared_t &engine,
                           substrings_corpus_t const &corpus, sz_stream_t stream)
         : workspace(device_policy_allocator<sz_byte_t>(workspace_policy_(engine.raw().capability), stream)),
-          overflow(1, 0, policy_allocator<sz_size_t>(round_policy_(engine.raw().capability), stream)) {
+          overflow(filled_vector(1, 0, policy_allocator<sz_size_t>(round_policy_(engine.raw().capability), stream))) {
         sz_workspace_t needed {};
 #if STRINGZILLA_HEADER_ONLY
         // A header-only build links no dispatch point, and its CPU tiers all size alike.
@@ -2256,7 +2256,8 @@ struct regex_find_from_sz {
                        sz_strings_view_t const &haystacks, sz_stream_t stream = nullptr,
                        sz_kernel_regex_workspace_t sizing = nullptr)
         : engine(engine), find_kernel(kernel), corpus(corpus), haystacks(haystacks),
-          offsets(corpus.views.size() + 1, policy_allocator<sz_size_t>(round_policy_(engine.raw().capability), stream)),
+          offsets(filled_vector(corpus.views.size() + 1, {},
+                                policy_allocator<sz_size_t>(round_policy_(engine.raw().capability), stream))),
           stream(stream), matches(policy_allocator<sz_match_t>(round_policy_(engine.raw().capability), stream)),
           scratch(sizing, engine, corpus, stream) {}
 
@@ -2267,7 +2268,7 @@ struct regex_find_from_sz {
                         scratch.workspace.data(), scratch.workspace.size(), stream) != sz_success_k)
             throw std::runtime_error("The reporting round could not be sized.");
         join_engine(engine.raw().capability, stream);
-        matches.resize(offsets[corpus.views.size()]);
+        if (failed(matches.resize_uninitialized(offsets[corpus.views.size()]))) throw std::bad_alloc();
         sized = true;
     }
 
@@ -2309,7 +2310,8 @@ struct regex_replace_from_sz {
                           sz_strings_view_t const &haystacks, sz_strings_view_t const &replacements,
                           sz_stream_t stream = nullptr, sz_kernel_regex_workspace_t sizing = nullptr)
         : engine(engine), replace_kernel(kernel), corpus(corpus), haystacks(haystacks), replacements(replacements),
-          offsets(corpus.views.size() + 1, policy_allocator<sz_size_t>(round_policy_(engine.raw().capability), stream)),
+          offsets(filled_vector(corpus.views.size() + 1, {},
+                                policy_allocator<sz_size_t>(round_policy_(engine.raw().capability), stream))),
           stream(stream), tape(policy_allocator<char>(round_policy_(engine.raw().capability), stream)),
           scratch(sizing, engine, corpus, stream) {}
 
@@ -2321,7 +2323,7 @@ struct regex_replace_from_sz {
                            stream) != sz_success_k)
             throw std::runtime_error("The rewriting round could not be sized.");
         join_engine(engine.raw().capability, stream);
-        tape.resize(offsets[corpus.views.size()]);
+        if (failed(tape.resize_uninitialized(offsets[corpus.views.size()]))) throw std::bad_alloc();
         sized = true;
     }
 
@@ -2361,7 +2363,8 @@ struct regex_extract_from_sz {
                           sz_strings_view_t const &haystacks, sz_stream_t stream = nullptr,
                           sz_kernel_regex_workspace_t sizing = nullptr)
         : engine(engine), extract_kernel(kernel), corpus(corpus), haystacks(haystacks),
-          offsets(corpus.views.size() + 1, policy_allocator<sz_size_t>(round_policy_(engine.raw().capability), stream)),
+          offsets(filled_vector(corpus.views.size() + 1, {},
+                                policy_allocator<sz_size_t>(round_policy_(engine.raw().capability), stream))),
           stream(stream), rows(policy_allocator<sz_match_t>(round_policy_(engine.raw().capability), stream)),
           scratch(sizing, engine, corpus, stream) {}
 
@@ -2372,7 +2375,7 @@ struct regex_extract_from_sz {
                            scratch.workspace.data(), scratch.workspace.size(), stream) != sz_success_k)
             throw std::runtime_error("The extracting round could not be sized.");
         join_engine(engine.raw().capability, stream);
-        rows.resize(offsets[corpus.views.size()]);
+        if (failed(rows.resize_uninitialized(offsets[corpus.views.size()]))) throw std::bad_alloc();
         sized = true;
     }
 
@@ -2488,8 +2491,8 @@ inline sz_status_t subdocuments_engine_init_cpu_(sz_subdocuments_engine_t *engin
                                                  sz_subdocuments_format_t format, sz_subdocuments_options_t options,
                                                  sz_size_t *malformed_index, sz_allocator_t *allocator,
                                                  sz_stream_t stream) {
-    return sz_subdocuments_engine_init(engine, paths, format, options, malformed_index, cpu_capabilities_enabled(),
-                                       allocator, stream);
+    return sz_subdocuments_engine_init(engine, paths, format, options, malformed_index, allocator,
+                                       cpu_capabilities_enabled(), stream);
 }
 
 /** Compiles @p vocabulary of @p format through @p init, the one kernel a row times. */
@@ -2513,7 +2516,7 @@ struct subdocuments_round_scratch_t {
 
     subdocuments_round_scratch_t(subdocuments_prepared_t &engine, substrings_corpus_t const &corpus, sz_stream_t stream)
         : workspace(device_policy_allocator<sz_byte_t>(workspace_policy_(engine.raw().capability), stream)),
-          words(2, 0, policy_allocator<sz_size_t>(round_policy_(engine.raw().capability), stream)) {
+          words(filled_vector(2, 0, policy_allocator<sz_size_t>(round_policy_(engine.raw().capability), stream))) {
         sz_workspace_t needed {};
 #if STRINGZILLA_HEADER_ONLY
         // A header-only build links no dispatch point, and its CPU tiers all size alike.
@@ -2589,7 +2592,8 @@ struct subdocuments_find_from_sz {
     subdocuments_find_from_sz(function_type_ kernel, subdocuments_prepared_t &engine, substrings_corpus_t const &corpus,
                               sz_strings_view_t const &documents, sz_stream_t stream = nullptr)
         : engine(engine), find_kernel(kernel), corpus(corpus), documents(documents),
-          offsets(corpus.views.size() + 1, policy_allocator<sz_size_t>(round_policy_(engine.raw().capability), stream)),
+          offsets(filled_vector(corpus.views.size() + 1, {},
+                                policy_allocator<sz_size_t>(round_policy_(engine.raw().capability), stream))),
           stream(stream), matches(policy_allocator<sz_match_t>(round_policy_(engine.raw().capability), stream)),
           scratch(engine, corpus, stream) {}
 
@@ -2600,7 +2604,7 @@ struct subdocuments_find_from_sz {
                         scratch.workspace.data(), scratch.workspace.size(), stream) != sz_success_k)
             throw std::runtime_error("The reporting round could not be sized.");
         join_engine(engine.raw().capability, stream);
-        matches.resize(offsets[corpus.views.size()]);
+        if (failed(matches.resize_uninitialized(offsets[corpus.views.size()]))) throw std::bad_alloc();
         sized = true;
     }
 
@@ -2855,7 +2859,7 @@ void bench_utf8_linebreaks_kernels(environment_t &env, std::string_view kit) {
 
 #pragma endregion UTF8 Segment
 
-#pragma region UTF8 Norm
+#pragma region UTF8 Normalization
 
 /** Gives the device buffers the allocators of @p backend, which they keep empty until staged. */
 inline void utf8_outputs_allocators_(device_backend_t const &backend, device_vector<char> &device_text,
@@ -2881,7 +2885,7 @@ inline void utf8_outputs_prepare_(corpus_t const &corpus,
         throw std::runtime_error("The device has no memory of its own to stage the corpus in.");
     device_backend_t const *backend = runtime ? &runtime->get() : nullptr;
     sz_stream_t const stream = backend ? backend->stream : nullptr;
-    output = pinned_vector<char>(capacity, 0, policy_allocator<char>(backend ? backend->pinned : heap, stream));
+    output = filled_vector(capacity, 0, policy_allocator<char>(backend ? backend->pinned : heap, stream));
     if (!backend) return;
     if (device_text.resize_uninitialized(corpus.dataset.size()) != sz::status_t::success_k ||
         device_output.resize_uninitialized(capacity) != sz::status_t::success_k ||
@@ -2907,7 +2911,7 @@ inline std::span<char const> utf8_outputs_fetch_(device_backend_t const &backend
 
 /** Normalizes every token to NFC on the host or, given a @p runtime, on its device. */
 template <typename function_type_>
-struct utf8_norm_from_sz {
+struct utf8_normalize_from_sz {
 
     function_type_ function;
     corpus_t const &corpus;
@@ -2915,20 +2919,20 @@ struct utf8_norm_from_sz {
     device_vector<char> device_text, device_output;
     device_vector<sz_size_t> device_length;
 
-    /** Room for the worst NFC growth, @c sz_utf8_norm_canonical_growth_k bytes per token byte. */
+    /** Room for the worst NFC growth, @c sz_utf8_normalize_canonical_growth_k per token byte. */
     pinned_vector<char> output;
     sz_kernel_bytesum_t checksum = output_checksum_kernel();
 
-    utf8_norm_from_sz(function_type_ function, corpus_t const &corpus,
-                      std::optional<std::reference_wrapper<device_backend_t const>> runtime = {})
+    utf8_normalize_from_sz(function_type_ function, corpus_t const &corpus,
+                           std::optional<std::reference_wrapper<device_backend_t const>> runtime = {})
         : function(function), corpus(corpus), runtime(runtime) {
         if (runtime) utf8_outputs_allocators_(runtime->get(), device_text, device_output, device_length);
     }
 
     /** Sizes the output and stages the corpus on the device, once the filter keeps the row. */
     void preprocess() {
-        if (!output.empty() || device_text.size() != 0) return;
-        utf8_outputs_prepare_(corpus, runtime, sz_utf8_norm_canonical_growth_k, output, device_text, device_output,
+        if (output.size() != 0 || device_text.size() != 0) return;
+        utf8_outputs_prepare_(corpus, runtime, sz_utf8_normalize_canonical_growth_k, output, device_text, device_output,
                               device_length);
     }
 
@@ -2977,11 +2981,12 @@ struct utf8_find_denormalized_from_sz {
 };
 
 /** Times one capability's NFC normalization over the multilingual slice. */
-template <sz_kernel_utf8_norm_t norm_>
-void bench_utf8_norm_kernels(environment_t &env, std::string_view kit) {
+template <sz_kernel_utf8_normalize_t norm_>
+void bench_utf8_normalize_kernels(environment_t &env, std::string_view kit) {
     corpus_t const &corpus = env.corpora.multilingual_slice();
-    bench_kernel_unary(env, corpus, fmt::format("sz_utf8_norm_{}", kit), "sz_utf8_norm_serial",
-                       utf8_norm_from_sz {sz_utf8_norm_serial, corpus}, utf8_norm_from_sz {norm_, corpus});
+    bench_kernel_unary(env, corpus, fmt::format("sz_utf8_normalize_{}", kit), "sz_utf8_normalize_serial",
+                       utf8_normalize_from_sz {sz_utf8_normalize_serial, corpus},
+                       utf8_normalize_from_sz {norm_, corpus});
 }
 
 /** Times one capability's NFC quick-check scan over the multilingual slice. */
@@ -2994,7 +2999,7 @@ void bench_utf8_find_denormalized_kernels(environment_t &env, std::string_view k
                        utf8_find_denormalized_from_sz<find_denormalized_> {corpus});
 }
 
-#pragma endregion UTF8 Norm
+#pragma endregion UTF8 Normalization
 
 #pragma region UTF8 Uncased
 
@@ -3020,7 +3025,7 @@ struct utf8_uncased_fold_from_sz {
 
     /** Sizes the output and stages the corpus on the device, once the filter keeps the row. */
     void preprocess() {
-        if (!output.empty() || device_text.size() != 0) return;
+        if (output.size() != 0 || device_text.size() != 0) return;
         utf8_outputs_prepare_(corpus, runtime, 3, output, device_text, device_output, device_length);
     }
 

@@ -65,7 +65,8 @@ A `Device` is the host CPU or one GPU of a runtime, `DeviceCUDA`, `DeviceROCm` o
 `CapabilitiesEnabled` is both at once, and on the CPU always keeps `CapSerial`.
 `ConfigureThread` pins the goroutine to an OS thread and prepares it for the kernels of its argument, returning the function that unpins it; it fails on a GPU, which has no thread state to configure.
 Every capability is a typed `Capability` constant, like `CapSerial`, `CapHaswell`, `CapNEON`, `CapSVE2` or `CapCUDA`, and `CapCPUs`, `CapGPUs` and `CapAny` group them.
-A call that reports a failure status returns it as an `error` where the function has one, and panics otherwise.
+Verbs that allocate or take a device return an `error`, a `Status` such as `ErrMissingKernel`, `ErrMissingGPU` or `ErrInvalidUTF8` that `errors.Is` matches.
+Verbs that only read their strings, such as `Index` and `Hash`, return plain values, and panic when the build leaves their kernel out.
 
 ## Searching and Counting
 
@@ -140,25 +141,25 @@ digest := h.Sum64()
 A cryptographic SHA-256 is available both as a one-shot and as a streaming hasher implementing `hash.Hash` and `io.Writer`:
 
 ```go
-func HashSha256(data []byte) [32]byte
+func HashSHA256(data []byte) [32]byte
 
-func NewSha256() *Sha256
-func (h *Sha256) Write(p []byte) (n int, err error)
-func (h *Sha256) Sum(b []byte) []byte
-func (h *Sha256) Digest() [32]byte
-func (h *Sha256) Hexdigest() string
-func (h *Sha256) Reset()
-func (h *Sha256) Size() int
-func (h *Sha256) BlockSize() int
+func NewSHA256() *SHA256
+func (h *SHA256) Write(p []byte) (n int, err error)
+func (h *SHA256) Sum(b []byte) []byte
+func (h *SHA256) Digest() [32]byte
+func (h *SHA256) Hexdigest() string
+func (h *SHA256) Reset()
+func (h *SHA256) Size() int
+func (h *SHA256) BlockSize() int
 ```
 
 `Digest` returns the raw 32-byte hash and `Hexdigest` returns its lowercase hex string, both without consuming the state.
-Create a `Sha256` with `NewSha256()`; its zero value is not ready to use.
+Create a `SHA256` with `NewSHA256()`; its zero value is not ready to use.
 
 ```go
-sum := sz.HashSha256([]byte("hello"))
+sum := sz.HashSHA256([]byte("hello"))
 
-h := sz.NewSha256()
+h := sz.NewSHA256()
 h.Write([]byte("hello"))
 fmt.Println(h.Hexdigest())
 ```
@@ -169,11 +170,11 @@ The binding exposes codepoint counting, Unicode normalization, and full case fol
 Counts are scalar values, not bytes; normalization covers all four forms (`NFC`, `NFD`, `NFKC`, `NFKD`).
 
 ```go
-sz.Utf8Count("你好世界")    // 4 codepoints
-sz.Utf8Count("Hello🌍")     // 6 — the astral emoji is one scalar
+sz.UTF8Count("你好世界")    // 4 codepoints
+sz.UTF8Count("Hello🌍")     // 6 — the astral emoji is one scalar
 
-sz.Utf8Normalize("é", sz.NFC)   // "e" + U+0301 → precomposed "é"
-sz.Utf8Normalize("ﬁ", sz.NFKC)  // ligature "ﬁ" → "fi"
+composed, _ := sz.UTF8Normalize("é", sz.NFC)   // "e" + U+0301 → precomposed "é"
+compatible, _ := sz.UTF8Normalize("ﬁ", sz.NFKC) // ligature "ﬁ" → "fi"
 ```
 
 ### Case Folding
@@ -182,34 +183,32 @@ These helpers apply full Unicode case folding.
 Each takes a `validate` flag; when set, inputs are checked and `ErrInvalidUTF8` is returned for malformed UTF-8.
 
 ```go
-var ErrInvalidUTF8 = errors.New("invalid UTF-8")
-
-func Utf8CaseFold(str string, validate bool) (string, error)
-func Utf8CaseInsensitiveFind(haystack, needle string, validate bool) (index int64, length int64, err error)
+func UTF8UncasedFold(str string, validate bool) (string, error)
+func UTF8UncasedFind(haystack, needle string, validate bool) (index int64, length int64, err error)
 ```
 
-`Utf8CaseFold` returns the case-folded string; folding may expand the output, so `"ß"` becomes `"ss"`.
-`Utf8CaseInsensitiveFind` returns the byte `index` and matched byte `length` of the first case-insensitive match, or `index == -1` when no match is found; an empty needle returns `0, 0`.
+`UTF8UncasedFold` returns the case-folded string; folding may expand the output, so `"ß"` becomes `"ss"`.
+`UTF8UncasedFind` returns the byte `index` and matched byte `length` of the first uncased match, or `index == -1` when no match is found; an empty needle returns `0, 0`.
 
 ```go
-folded, _ := sz.Utf8CaseFold("Straße", false) // "strasse"
-idx, length, _ := sz.Utf8CaseInsensitiveFind("Hello WÖRLD", "wörld", false)
+folded, _ := sz.UTF8UncasedFold("Straße", false) // "strasse"
+idx, length, _ := sz.UTF8UncasedFind("Hello WÖRLD", "wörld", false)
 // idx == 6, length == 6
 ```
 
-For repeated searches with the same needle, `Utf8CaseInsensitiveNeedle` prepares it once, over its own copy of the bytes.
+For repeated searches with the same needle, `UTF8UncasedNeedle` prepares it once, over its own copy of the bytes.
 It is safe for concurrent use, since searches only read it.
 
 ```go
-type Utf8CaseInsensitiveNeedle struct { /* ... */ }
+type UTF8UncasedNeedle struct { /* ... */ }
 
-func NewUtf8CaseInsensitiveNeedle(needle string, validate bool) (*Utf8CaseInsensitiveNeedle, error)
-func (n *Utf8CaseInsensitiveNeedle) FindIn(haystack string, validate bool) (index int64, length int64, err error)
+func NewUTF8UncasedNeedle(needle string, validate bool) (*UTF8UncasedNeedle, error)
+func (n *UTF8UncasedNeedle) FindIn(haystack string, validate bool) (index int64, length int64, err error)
 ```
 
 Prepare the needle once, then search any number of haystacks with it:
 
 ```go
-needle, _ := sz.NewUtf8CaseInsensitiveNeedle("wörld", false)
+needle, _ := sz.NewUTF8UncasedNeedle("wörld", false)
 idx, length, _ := needle.FindIn("Hello WÖRLD", false)
 ```

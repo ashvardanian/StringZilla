@@ -11,8 +11,8 @@
  *  strings that fit the payload, the first malformed one, and for unescape one report per measuring
  *  threadgroup, its first malformed position, as Apple7 has no 64-bit atomics.
  *
- *  It compiles behind <tt>utf8_norm/tables.h</tt> and <tt>utf8_norm/metal.metal</tt>, whose
- *  @c sz_utf8_norm_span_metal_ normalizes a string to a thread.
+ *  It compiles behind <tt>utf8_normalize/tables.h</tt> and <tt>utf8_normalize/metal.metal</tt>, whose
+ *  @c sz_utf8_normalize_span_metal_ normalizes a string to a thread.
  *
  *  @sa include/stringzilla/strings/metal.h, which embeds and launches this source
  *  @sa include/stringzilla/strings/simt.cuh, the CUDA sibling this mirrors
@@ -600,8 +600,8 @@ kernel void sz_strings_normalize_lengths_metal_kernel_(
          position += stride) {
         ulong const index = arguments.order ? order[position] : position;
         ulong const length = sz_strings_length_metal_(strings, index);
-        lengths[position] = sz_utf8_norm_span_metal_(sz_strings_start_metal_(strings, index), length, 0, length,
-                                                     uint(arguments.mode), nullptr);
+        lengths[position] = sz_utf8_normalize_span_metal_(sz_strings_start_metal_(strings, index), length, 0, length,
+                                                          uint(arguments.mode), nullptr);
     }
 }
 
@@ -697,8 +697,8 @@ kernel void sz_strings_normalize_metal_kernel_(
         if (position < fit) {
             ulong const index = arguments.order ? order[position] : position;
             ulong const length = sz_strings_length_metal_(strings, index);
-            sz_utf8_norm_span_metal_(sz_strings_start_metal_(strings, index), length, 0, length, uint(arguments.mode),
-                                     target + scanned[position]);
+            sz_utf8_normalize_span_metal_(sz_strings_start_metal_(strings, index), length, 0, length,
+                                          uint(arguments.mode), target + scanned[position]);
         }
         sz_strings_offset_set_metal_(target_offsets, arguments.target_layout, position + 1,
                                      scanned[min(position + 1, malformed)]);

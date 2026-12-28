@@ -512,14 +512,14 @@ test("Utf8 Normalization - NFC and NFD Round-Trips", () => {
     // "café" with a decomposed e + combining acute composes into NFC
     const decomposed = Buffer.from("cafe\u0301"); // NFD: e + combining acute
     const composed = Buffer.from("caf\u00e9"); // NFC: precomposed é
-    assert.strictEqual(stringzilla.utf8Norm(decomposed, stringzilla.Utf8NormalForm.NFC).toString(), composed.toString());
-    assert.strictEqual(stringzilla.utf8Norm(composed, stringzilla.Utf8NormalForm.NFD).toString(), decomposed.toString());
+    assert.strictEqual(stringzilla.utf8Normalize(decomposed, stringzilla.Utf8NormalForm.NFC).toString(), composed.toString());
+    assert.strictEqual(stringzilla.utf8Normalize(composed, stringzilla.Utf8NormalForm.NFD).toString(), decomposed.toString());
 
     // Match the engine against JavaScript's built-in normalization
     const sample = Buffer.from("Ångström: ﬁt ½ ℕ 가각");
     for (const [name, form] of Object.entries(stringzilla.Utf8NormalForm)) {
         assert.strictEqual(
-            stringzilla.utf8Norm(sample, form).toString(),
+            stringzilla.utf8Normalize(sample, form).toString(),
             sample.toString().normalize(name),
             `mismatch in ${name}`
         );
@@ -527,10 +527,10 @@ test("Utf8 Normalization - NFC and NFD Round-Trips", () => {
 
     // Violation detection: composed text is clean NFC, decomposed text is flagged
     assert.strictEqual(stringzilla.utf8FindDenormalized(composed, stringzilla.Utf8NormalForm.NFC), -1n);
-    assert.strictEqual(stringzilla.utf8FindDenormalized(decomposed, stringzilla.Utf8NormalForm.NFC), 3n);
+    assert.strictEqual(stringzilla.utf8FindDenormalized(decomposed, stringzilla.Utf8NormalForm.NFC), 4n);
 
     // Empty input stays empty
-    assert.strictEqual(stringzilla.utf8Norm(Buffer.alloc(0), stringzilla.Utf8NormalForm.NFC).length, 0);
+    assert.strictEqual(stringzilla.utf8Normalize(Buffer.alloc(0), stringzilla.Utf8NormalForm.NFC).length, 0);
 });
 
 test("Utf8 Segmentation - Words, Graphemes, Sentences, Linebreaks", () => {

@@ -622,9 +622,13 @@ endif ()
 if (STRINGZILLA_METAL_ARCH)
     # Metal compiles on the device, so its codes name the families the unit serves.
     stringzilla_add_gpu_unit(
-        src/capabilities/metal.c "${stringzilla_metal_resolved_architectures_}"
-        stringzilla_metal_capabilities_compiled_ "-framework Metal" "-framework Foundation"
-        "$<$<PLATFORM_ID:Darwin>:-framework IOKit>" "$<$<PLATFORM_ID:Darwin>:-framework CoreFoundation>"
+        src/capabilities/metal.c
+        "${stringzilla_metal_resolved_architectures_}"
+        stringzilla_metal_capabilities_compiled_
+        "-framework Metal"
+        "-framework Foundation"
+        "$<$<PLATFORM_ID:Darwin>:-framework IOKit>"
+        "$<$<PLATFORM_ID:Darwin>:-framework CoreFoundation>"
     )
     target_compile_options(stringzilla_metal_ PRIVATE ${stringzilla_embed_options_})
     foreach (library_ IN LISTS stringzilla_libraries_)
@@ -672,7 +676,7 @@ if (STRINGZILLA_BUILD_PYTHON)
         python/stringzilla/utf8_linebreaks.c
         python/stringzilla/utf8_uncased_fold.c
         python/stringzilla/utf8_uncased.c
-        python/stringzilla/utf8_norm.c
+        python/stringzilla/utf8_normalize.c
         src/parallel.c
     )
     set_target_properties(stringzilla_python PROPERTIES OUTPUT_NAME stringzilla)
@@ -770,7 +774,7 @@ if (STRINGZILLA_BUILD_BENCH)
         bench/utf8_traverse.cpp
         bench/utf8_scan.cpp
         bench/utf8_segment.cpp
-        bench/utf8_norm.cpp
+        bench/utf8_normalize.cpp
         bench/utf8_uncased.cpp
         ${stringzilla_cross_bench_sources_}
     )
@@ -820,7 +824,7 @@ elseif (STRINGZILLA_BUILD_TEST)
         test/utf8_graphemes.cpp
         test/utf8_sentences.cpp
         test/utf8_linebreaks.cpp
-        test/utf8_norm.cpp
+        test/utf8_normalize.cpp
         test/utf8_uncased.cpp
         ${stringzilla_cross_test_sources_}
     )

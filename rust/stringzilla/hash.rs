@@ -30,8 +30,8 @@ pub const SHA256_DIGEST_LENGTH: usize = 32;
 /// Bytes in a SHA256 message block, fixed by FIPS 180-4.
 pub const SHA256_BLOCK_LENGTH: usize = 64;
 
-/// One SHA256 digest, as produced by [`Sha256::digest`] and [`sha256_multistate_digest`].
-pub type Sha256Digest = [u8; SHA256_DIGEST_LENGTH];
+/// One SHA256 digest, as produced by [`SHA256::digest`] and [`sha256_multistate_digest`].
+pub type SHA256Digest = [u8; SHA256_DIGEST_LENGTH];
 
 /// Incremental SHA256 hasher state for cryptographic hashing.
 ///
@@ -40,32 +40,32 @@ pub type Sha256Digest = [u8; SHA256_DIGEST_LENGTH];
 /// One-shot hashing:
 ///
 /// ```
-/// use stringzilla::Sha256;
-/// let digest = Sha256::hash(b"Hello, world!");
+/// use stringzilla::SHA256;
+/// let digest = SHA256::hash(b"Hello, world!");
 /// assert_eq!(digest.len(), 32); // 256 bits = 32 bytes
 /// ```
 ///
 /// Incremental hashing:
 ///
 /// ```
-/// use stringzilla::Sha256;
-/// let mut hasher = Sha256::new();
+/// use stringzilla::SHA256;
+/// let mut hasher = SHA256::new();
 /// hasher.update(b"Hello, ");
 /// hasher.update(b"world!");
 /// let digest = hasher.digest();
-/// assert_eq!(digest, Sha256::hash(b"Hello, world!"));
+/// assert_eq!(digest, SHA256::hash(b"Hello, world!"));
 /// ```
 /*  Mirrors the C `sz_sha256_state_t` by size and alignment only. Every operation on it is an FFI call, so
  *  restating the C fields here would buy nothing and would let a field change in `hash.h` desynchronize
  *  silently. Deliberately not over-aligned: forcing 64-byte alignment would change the array stride
- *  relative to C and silently misplace every element of a `&mut [Sha256]` handed to the batched kernels. */
+ *  relative to C and silently misplace every element of a `&mut [SHA256]` handed to the batched kernels. */
 #[repr(C, align(8))]
 #[derive(Debug, Clone, Copy)]
-pub struct Sha256([u8; 128]);
+pub struct SHA256([u8; 128]);
 
 /*  Guards the layout the batched kernels depend on: they index a contiguous array with the C stride. */
-const _: () = assert!(core::mem::size_of::<Sha256>() == 128);
-const _: () = assert!(core::mem::align_of::<Sha256>() == 8);
+const _: () = assert!(core::mem::size_of::<SHA256>() == 128);
+const _: () = assert!(core::mem::align_of::<SHA256>() == 8);
 
 impl Hasher {
     /// Creates a new hasher initialized with `seed`.
@@ -127,10 +127,10 @@ impl Default for Hasher {
     }
 }
 
-impl Sha256 {
+impl SHA256 {
     /// Creates a new SHA256 hasher with the initial state.
     pub fn new() -> Self {
-        let mut state = Sha256([0; 128]);
+        let mut state = SHA256([0; 128]);
         unsafe {
             sz_sha256_state_init_best(
                 &mut state as *mut _ as *mut c_void,
@@ -158,7 +158,7 @@ impl Sha256 {
     }
 
     /// Returns the current SHA256 digest, leaving the hasher able to accept more data.
-    pub fn digest(&self) -> Sha256Digest {
+    pub fn digest(&self) -> SHA256Digest {
         let mut digest = [0u8; SHA256_DIGEST_LENGTH];
         unsafe {
             sz_sha256_state_digest_best(
@@ -173,17 +173,17 @@ impl Sha256 {
     }
 
     /// Convenience method to hash data in one call.
-    pub fn hash(data: &[u8]) -> Sha256Digest {
-        let mut hasher = Sha256::new();
+    pub fn hash(data: &[u8]) -> SHA256Digest {
+        let mut hasher = SHA256::new();
         hasher.update(data);
         hasher.digest()
     }
 }
 
-impl Default for Sha256 {
+impl Default for SHA256 {
     #[inline]
     fn default() -> Self {
-        Sha256::new()
+        SHA256::new()
     }
 }
 
@@ -208,7 +208,7 @@ impl Default for Sha256 {
 /// ```
 /// use stringzilla as sz;
 ///
-/// let mut states = vec![sz::Sha256::new(); 2];
+/// let mut states = vec![sz::SHA256::new(); 2];
 /// let heads: Vec<String> = vec!["Hello, ".into(), "Goodbye, ".into()];
 /// let tails: Vec<String> = vec!["world!".into(), "world!".into()];
 /// sz::sha256_multistate_update(&mut states, &heads).unwrap();
@@ -216,10 +216,10 @@ impl Default for Sha256 {
 ///
 /// let mut digests = vec![[0u8; 32]; 2];
 /// sz::sha256_multistate_digest(&states, &mut digests).unwrap();
-/// assert_eq!(digests[0], sz::Sha256::hash(b"Hello, world!"));
-/// assert_eq!(digests[1], sz::Sha256::hash(b"Goodbye, world!"));
+/// assert_eq!(digests[0], sz::SHA256::hash(b"Hello, world!"));
+/// assert_eq!(digests[1], sz::SHA256::hash(b"Goodbye, world!"));
 /// ```
-pub fn sha256_multistate_update<Element: AsRef<[u8]>>(states: &mut [Sha256], chunks: &[Element]) -> Result<(), Status> {
+pub fn sha256_multistate_update<Element: AsRef<[u8]>>(states: &mut [SHA256], chunks: &[Element]) -> Result<()> {
     sha256_multistate_update_by(states, chunks, |chunk| chunk.as_ref())
 }
 
@@ -240,23 +240,19 @@ pub fn sha256_multistate_update<Element: AsRef<[u8]>>(states: &mut [Sha256], chu
 /// struct Record { payload: &'static str }
 /// let records = [Record { payload: "alpha" }, Record { payload: "beta" }];
 ///
-/// let mut states = vec![sz::Sha256::new(); 2];
+/// let mut states = vec![sz::SHA256::new(); 2];
 /// sz::sha256_multistate_update_by(&mut states, &records, |record| record.payload.as_bytes()).unwrap();
 ///
 /// let mut digests = vec![[0u8; 32]; 2];
 /// sz::sha256_multistate_digest(&states, &mut digests).unwrap();
-/// assert_eq!(digests[0], sz::Sha256::hash(b"alpha"));
+/// assert_eq!(digests[0], sz::SHA256::hash(b"alpha"));
 /// ```
-pub fn sha256_multistate_update_by<Element, Key>(
-    states: &mut [Sha256],
-    chunks: &[Element],
-    key: Key,
-) -> Result<(), Status>
+pub fn sha256_multistate_update_by<Element, Key>(states: &mut [SHA256], chunks: &[Element], key: Key) -> Result<()>
 where
     Key: Fn(&Element) -> &[u8],
 {
     if chunks.len() != states.len() {
-        return Err(Status::UnexpectedDimensions);
+        return Err(fail(Status::UnexpectedDimensions, "the chunks must hold one entry per state"));
     }
     if states.is_empty() {
         return Ok(());
@@ -278,9 +274,9 @@ where
 /// # Errors
 ///
 /// Returns [`Status::UnexpectedDimensions`] if `digests` does not have exactly one entry per lane.
-pub fn sha256_multistate_digest(states: &[Sha256], digests: &mut [Sha256Digest]) -> Result<(), Status> {
+pub fn sha256_multistate_digest(states: &[SHA256], digests: &mut [SHA256Digest]) -> Result<()> {
     if digests.len() != states.len() {
-        return Err(Status::UnexpectedDimensions);
+        return Err(fail(Status::UnexpectedDimensions, "the digests must hold one entry per state"));
     }
     if states.is_empty() {
         return Ok(());
@@ -303,13 +299,13 @@ pub fn sha256_multistate_digest(states: &[Sha256], digests: &mut [Sha256Digest])
 /// On a GPU, `states` and `texts` lie in memory the device reaches, like a `Vec` of a
 /// [`PinnedAllocator`] and a [`Strings::copy_in`] column, or [`Status::DeviceMemoryMismatch`] is
 /// returned.
-pub fn sha256_multistate_update_in<V: Vendor>(
-    states: &mut [Sha256],
+pub fn sha256_multistate_update_on<V: Vendor>(
+    states: &mut [SHA256],
     texts: StringsView<'_>,
     stream: &Stream<V>,
-) -> Result<(), Status> {
+) -> Result<()> {
     if texts.len() != states.len() {
-        return Err(Status::UnexpectedDimensions);
+        return Err(fail(Status::UnexpectedDimensions, "the texts must hold one entry per state"));
     }
     let status = unsafe {
         sz_sha256_multistate_update_best(
@@ -319,19 +315,18 @@ pub fn sha256_multistate_update_in<V: Vendor>(
             stream.as_raw(),
         )
     };
-    let joined = stream.synchronize();
-    status.check().and(joined)
+    stream.scope(|_| status.check())
 }
 
 /// [`sha256_multistate_digest`] on the device of `stream`, into `digests` that device reaches,
 /// joining the stream before returning.
-pub fn sha256_multistate_digest_in<V: Vendor>(
-    states: &[Sha256],
-    digests: &mut [Sha256Digest],
+pub fn sha256_multistate_digest_on<V: Vendor>(
+    states: &[SHA256],
+    digests: &mut [SHA256Digest],
     stream: &Stream<V>,
-) -> Result<(), Status> {
+) -> Result<()> {
     if digests.len() != states.len() {
-        return Err(Status::UnexpectedDimensions);
+        return Err(fail(Status::UnexpectedDimensions, "the digests must hold one entry per state"));
     }
     let status = unsafe {
         sz_sha256_multistate_digest_best(
@@ -342,8 +337,7 @@ pub fn sha256_multistate_digest_in<V: Vendor>(
             stream.as_raw(),
         )
     };
-    let joined = stream.synchronize();
-    status.check().and(joined)
+    stream.scope(|_| status.check())
 }
 
 /// Computes HMAC-SHA256, the Hash-based Message Authentication Code, for the given key and message.
@@ -366,33 +360,34 @@ pub fn sha256_multistate_digest_in<V: Vendor>(
 /// let mac = hmac_sha256(key, message);
 /// assert_eq!(mac.len(), 32);
 /// ```
-pub fn hmac_sha256(key: &[u8], message: &[u8]) -> Sha256Digest {
-    let (mut inner, outer) = _hmac_sha256_primed(key);
+pub fn hmac_sha256(key: &[u8], message: &[u8]) -> SHA256Digest {
+    let (mut inner, mut outer) = _hmac_sha256_primed(key);
     inner.update(message);
-    _hmac_sha256_wrap(&inner, &outer)
+    outer.update(&inner.digest());
+    outer.digest()
 }
 
 /// Primes the inner and outer states with the HMAC key pads, per FIPS 198-1.
 ///
 /// The message enters only the inner hash, as the suffix of the ipad block, so authenticating many
 /// messages under one key is as lane-parallel as digesting them: prime once, then broadcast.
-fn _hmac_sha256_primed(key: &[u8]) -> (Sha256, Sha256) {
+fn _hmac_sha256_primed(key: &[u8]) -> (SHA256, SHA256) {
     // Keys longer than one block are replaced by their digest; shorter ones are zero-padded.
     let mut key_pad = [0u8; SHA256_BLOCK_LENGTH];
     if key.len() > SHA256_BLOCK_LENGTH {
-        key_pad[..SHA256_DIGEST_LENGTH].copy_from_slice(&Sha256::hash(key));
+        key_pad[..SHA256_DIGEST_LENGTH].copy_from_slice(&SHA256::hash(key));
     } else {
         key_pad[..key.len()].copy_from_slice(key);
     }
 
     let mut block = [0u8; SHA256_BLOCK_LENGTH];
-    let mut inner = Sha256::new();
+    let mut inner = SHA256::new();
     for byte_index in 0..SHA256_BLOCK_LENGTH {
         block[byte_index] = key_pad[byte_index] ^ 0x36;
     }
     inner.update(&block);
 
-    let mut outer = Sha256::new();
+    let mut outer = SHA256::new();
     for byte_index in 0..SHA256_BLOCK_LENGTH {
         block[byte_index] = key_pad[byte_index] ^ 0x5c;
     }
@@ -407,13 +402,6 @@ fn _hmac_sha256_primed(key: &[u8]) -> (Sha256, Sha256) {
     }
     core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
     (inner, outer)
-}
-
-/// Wraps the inner state's digest with the primed outer state, completing one tag.
-fn _hmac_sha256_wrap(inner: &Sha256, outer: &Sha256) -> Sha256Digest {
-    let mut wrapping = *outer;
-    wrapping.update(&inner.digest());
-    wrapping.digest()
 }
 
 /// Authenticates many messages under one key at once, one message per lane.
@@ -439,7 +427,7 @@ fn _hmac_sha256_wrap(inner: &Sha256, outer: &Sha256) -> Sha256Digest {
 /// use stringzilla as sz;
 ///
 /// let messages: Vec<String> = vec!["alpha".into(), "beta".into()];
-/// let mut states = vec![sz::Sha256::new(); messages.len()];
+/// let mut states = vec![sz::SHA256::new(); messages.len()];
 /// let mut tags = vec![[0u8; 32]; messages.len()];
 ///
 /// sz::hmac_sha256_multistate(b"secret", &messages, &mut states, &mut tags).unwrap();
@@ -448,11 +436,11 @@ fn _hmac_sha256_wrap(inner: &Sha256, outer: &Sha256) -> Sha256Digest {
 pub fn hmac_sha256_multistate<Element: AsRef<[u8]>>(
     key: &[u8],
     messages: &[Element],
-    states: &mut [Sha256],
-    tags: &mut [Sha256Digest],
-) -> Result<(), Status> {
+    states: &mut [SHA256],
+    tags: &mut [SHA256Digest],
+) -> Result<()> {
     if messages.len() != states.len() || messages.len() != tags.len() {
-        return Err(Status::UnexpectedDimensions);
+        return Err(fail(Status::UnexpectedDimensions, "the messages, states and tags must have one length"));
     }
     if messages.is_empty() {
         return Ok(());
@@ -600,7 +588,7 @@ where
 }
 
 /// Computes a 64-bit AES-based hash value for a given byte slice `text`.
-/// It suits hash tables and other data structures, but is not cryptographic, unlike [`Sha256`].
+/// It suits hash tables and other data structures, but is not cryptographic, unlike [`SHA256`].
 /// Unlike the bytesum function, the hash function is order-sensitive.
 ///
 /// # Arguments
@@ -633,7 +621,7 @@ where
 }
 
 /// Computes a 64-bit AES-based hash value for a given byte slice `text`.
-/// It suits hash tables and other data structures, but is not cryptographic, unlike [`Sha256`].
+/// It suits hash tables and other data structures, but is not cryptographic, unlike [`SHA256`].
 /// Unlike the bytesum function, the hash function is order-sensitive.
 ///
 /// # Arguments
@@ -666,12 +654,12 @@ where
 ///
 /// Returns [`Status::UnexpectedDimensions`] if `out.len() != seeds.len()`.
 #[inline(always)]
-pub fn hash_multiseed_into<Text>(text: Text, seeds: &[u64], out: &mut [u64]) -> Result<(), Status>
+pub fn hash_multiseed_into<Text>(text: Text, seeds: &[u64], out: &mut [u64]) -> Result<()>
 where
     Text: AsRef<[u8]>,
 {
     if seeds.len() != out.len() {
-        return Err(Status::UnexpectedDimensions);
+        return Err(fail(Status::UnexpectedDimensions, "the output must hold one hash per seed"));
     }
     let text_ref = text.as_ref();
     unsafe {
@@ -703,6 +691,7 @@ mod tests {
     use std::collections::{HashMap, HashSet};
 
     use crate as sz;
+    use crate::testing::status_of;
 
     #[test]
     fn bytesum_adds_the_bytes() {
@@ -760,7 +749,10 @@ mod tests {
                 }
             }
         }
-        assert_eq!(sz::hash_multiseed_into("token", &seeds, &mut [0u64; 2]), Err(sz::Status::UnexpectedDimensions));
+        assert_eq!(
+            status_of(sz::hash_multiseed_into("token", &seeds, &mut [0u64; 2])),
+            Some(sz::Status::UnexpectedDimensions)
+        );
     }
 
     #[test]
@@ -792,7 +784,7 @@ mod tests {
 
     #[test]
     fn sha256_of_nothing_matches_the_standard() {
-        let hash = sz::Sha256::hash(b"");
+        let hash = sz::SHA256::hash(b"");
         let expected = [
             0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14, 0x9a, 0xfb, 0xf4, 0xc8, 0x99, 0x6f, 0xb9, 0x24, 0x27, 0xae,
             0x41, 0xe4, 0x64, 0x9b, 0x93, 0x4c, 0xa4, 0x95, 0x99, 0x1b, 0x78, 0x52, 0xb8, 0x55,
@@ -802,7 +794,7 @@ mod tests {
 
     #[test]
     fn sha256_of_abc_matches_the_standard() {
-        let hash = sz::Sha256::hash(b"abc");
+        let hash = sz::SHA256::hash(b"abc");
         let expected = [
             0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40, 0xde, 0x5d, 0xae, 0x22, 0x23, 0xb0, 0x03,
             0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c, 0xb4, 0x10, 0xff, 0x61, 0xf2, 0x00, 0x15, 0xad,
@@ -812,7 +804,7 @@ mod tests {
 
     #[test]
     fn sha256_updates_match_one_shot() {
-        let mut hasher = sz::Sha256::new();
+        let mut hasher = sz::SHA256::new();
         hasher.update(b"ab");
         hasher.update(b"c");
         let hash = hasher.digest();
@@ -831,7 +823,7 @@ mod tests {
                 .map(|lane_index| vec![b'a' + (lane_index % 26) as u8; lane_index * 137 % 5000])
                 .collect();
 
-            let mut states = vec![sz::Sha256::new(); lanes_count];
+            let mut states = vec![sz::SHA256::new(); lanes_count];
 
             // Feed each lane in three uneven slices, so partial blocks carry across calls
             let mut offsets = vec![0usize; lanes_count];
@@ -852,7 +844,7 @@ mod tests {
             let mut digests = vec![[0u8; 32]; lanes_count];
             sz::sha256_multistate_digest(&states, &mut digests).expect("one digest per lane");
             for lane_index in 0..lanes_count {
-                assert_eq!(digests[lane_index], sz::Sha256::hash(&messages[lane_index]));
+                assert_eq!(digests[lane_index], sz::SHA256::hash(&messages[lane_index]));
             }
         }
     }
@@ -863,30 +855,36 @@ mod tests {
         let heads: Vec<String> = vec!["Hello, ".into(), "Goodbye, ".into()];
         let tails: Vec<Vec<u8>> = vec![b"world!".to_vec(), b"world!".to_vec()];
 
-        let mut states = vec![sz::Sha256::new(); 2];
+        let mut states = vec![sz::SHA256::new(); 2];
         sz::sha256_multistate_update(&mut states, &heads).expect("one chunk per lane");
         sz::sha256_multistate_update(&mut states, &tails).expect("one chunk per lane");
 
         let mut digests = vec![[0u8; sz::SHA256_DIGEST_LENGTH]; 2];
         sz::sha256_multistate_digest(&states, &mut digests).expect("one digest per lane");
-        assert_eq!(digests[0], sz::Sha256::hash(b"Hello, world!"));
-        assert_eq!(digests[1], sz::Sha256::hash(b"Goodbye, world!"));
+        assert_eq!(digests[0], sz::SHA256::hash(b"Hello, world!"));
+        assert_eq!(digests[1], sz::SHA256::hash(b"Goodbye, world!"));
     }
 
     #[test]
     fn sha256_multistate_refuses_mismatched_lengths() {
-        let mut states = vec![sz::Sha256::new(); 3];
+        let mut states = vec![sz::SHA256::new(); 3];
         let too_few: Vec<&[u8]> = vec![b"a".as_slice(), b"b".as_slice()];
-        assert_eq!(sz::sha256_multistate_update(&mut states, &too_few), Err(sz::Status::UnexpectedDimensions));
+        assert_eq!(
+            status_of(sz::sha256_multistate_update(&mut states, &too_few)),
+            Some(sz::Status::UnexpectedDimensions)
+        );
 
         let mut too_few_digests = vec![[0u8; sz::SHA256_DIGEST_LENGTH]; 2];
-        assert_eq!(sz::sha256_multistate_digest(&states, &mut too_few_digests), Err(sz::Status::UnexpectedDimensions));
+        assert_eq!(
+            status_of(sz::sha256_multistate_digest(&states, &mut too_few_digests)),
+            Some(sz::Status::UnexpectedDimensions)
+        );
     }
 
     #[test]
     fn sha256_of_a_two_block_message_matches_the_standard() {
         let msg = b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
-        let hash = sz::Sha256::hash(msg);
+        let hash = sz::SHA256::hash(msg);
         let expected = [
             0x24, 0x8d, 0x6a, 0x61, 0xd2, 0x06, 0x38, 0xb8, 0xe5, 0xc0, 0x26, 0x93, 0x0c, 0x3e, 0x60, 0x39, 0xa3, 0x3c,
             0xe4, 0x59, 0x64, 0xff, 0x21, 0x67, 0xf6, 0xec, 0xed, 0xd4, 0x19, 0xdb, 0x06, 0xc1,
@@ -921,7 +919,7 @@ mod tests {
                     .map(|lane_index| vec![b'a' + (lane_index % 26) as u8; lane_index * 137 % 5000])
                     .collect();
 
-                let mut states = vec![sz::Sha256::new(); lanes_count];
+                let mut states = vec![sz::SHA256::new(); lanes_count];
                 let mut tags = vec![[0u8; sz::SHA256_DIGEST_LENGTH]; lanes_count];
                 sz::hmac_sha256_multistate(&key, &messages, &mut states, &mut tags).expect("one tag per message");
 
@@ -935,11 +933,11 @@ mod tests {
     #[test]
     fn hmac_sha256_multistate_refuses_mismatched_lengths() {
         let messages: Vec<&[u8]> = vec![b"a".as_slice(), b"b".as_slice()];
-        let mut states = vec![sz::Sha256::new(); 2];
+        let mut states = vec![sz::SHA256::new(); 2];
         let mut too_few = vec![[0u8; sz::SHA256_DIGEST_LENGTH]; 1];
         assert_eq!(
-            sz::hmac_sha256_multistate(b"k", &messages, &mut states, &mut too_few),
-            Err(sz::Status::UnexpectedDimensions)
+            status_of(sz::hmac_sha256_multistate(b"k", &messages, &mut states, &mut too_few)),
+            Some(sz::Status::UnexpectedDimensions)
         );
     }
 

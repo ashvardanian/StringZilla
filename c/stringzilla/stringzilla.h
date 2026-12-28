@@ -40,7 +40,7 @@
  *  - @c utf8_tokens.h - newlines, whitespace and delimiters in UTF-8.
  *  - @c utf8_wordbreaks.h, @c utf8_graphemes.h, @c utf8_sentences.h, @c utf8_linebreaks.h - Unicode
  *    segmentation.
- *  - @c utf8_norm.h - Unicode normalization forms, on a CPU or GPU.
+ *  - @c utf8_normalize.h - Unicode normalization forms, on a CPU or GPU.
  *  - @c utf8_uncased_fold.h - Unicode case folding, on a CPU or GPU.
  *  - @c utf8_uncased.h - case-insensitive search and comparison.
  *  - @c small_string.h - "Small String Optimization" in C 99.
@@ -130,7 +130,7 @@
 #include "stringzilla/utf8_linebreaks.h"   // `sz_utf8_linebreaks_best`
 #include "stringzilla/utf8_uncased_fold.h" // `sz_utf8_uncased_fold_best`
 #include "stringzilla/utf8_uncased.h"      // `sz_utf8_uncased_{search,order}_best`, `sz_utf8_find_cased_best`
-#include "stringzilla/utf8_norm.h"         // `sz_utf8_norm_best`, `sz_utf8_find_denormalized_best`
+#include "stringzilla/utf8_normalize.h"    // `sz_utf8_normalize_best`, `sz_utf8_find_denormalized_best`
 
 #ifdef __cplusplus
 extern "C" {

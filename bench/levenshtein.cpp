@@ -68,13 +68,13 @@ struct levenshtein_pair_from_sz {
         sz_strings_from_string_views(&candidate_view, 1, &candidates);
 
         sz_levenshtein_engine_t engine {};
-        if (sz_levenshtein_engine_init(&engine, &queries, symbol, cpu_capabilities_enabled(), nullptr, nullptr) !=
+        if (sz_levenshtein_engine_init(&engine, &queries, symbol, nullptr, cpu_capabilities_enabled(), nullptr) !=
             sz_success_k)
             throw std::runtime_error("The engine could not be prepared.");
         sz_size_t distance = 0;
         sz_workspace_t needed {};
         sz_status_t status = sz_levenshtein_distances_workspace(&engine, 1, candidate.size(), &needed, nullptr);
-        heap_vector<sz_byte_t> workspace(needed.device.fastest_bytes, heap_allocator_<sz_byte_t>());
+        heap_vector<sz_byte_t> workspace = filled_vector(needed.device.fastest_bytes, {}, heap_allocator_<sz_byte_t>());
         if (status == sz_success_k)
             status = sz_levenshtein_distances(&engine, &candidates, nullptr, nullptr, STRINGZILLA_SIZE_MAX, &distance,
                                               sizeof(distance), workspace.data(), workspace.size(), nullptr);

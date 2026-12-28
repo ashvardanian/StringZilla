@@ -1254,30 +1254,18 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_compile_patterns_(sz_regex_engine
 
 /** Zeroes @p engine 's arrays and returns its block to the allocator that built it. */
 STRINGZILLA_INLINE void sz_subdocuments_engine_free_(sz_subdocuments_engine_t *engine, sz_stream_t stream) {
-    sz_allocator_t *const allocator = &engine->allocator;
-    if (engine->memory) allocator->free(engine->memory, engine->memory_bytes, allocator->handle, stream);
-    if (engine->patterns_count) sz_regex_engine_free(&engine->regex, stream);
-    engine->memory = STRINGZILLA_NULL, engine->memory_bytes = 0, engine->memory_device = STRINGZILLA_NULL;
-    engine->names_data = STRINGZILLA_NULL, engine->names_offsets = STRINGZILLA_NULL;
-    engine->names_slots = STRINGZILLA_NULL, engine->names_steps = STRINGZILLA_NULL;
-    engine->wildcard_steps = STRINGZILLA_NULL, engine->descendant_steps = STRINGZILLA_NULL;
-    engine->relative_steps = STRINGZILLA_NULL, engine->attribute_steps = STRINGZILLA_NULL;
-    engine->text_steps = STRINGZILLA_NULL, engine->filter_steps = STRINGZILLA_NULL;
-    engine->filters_roots = STRINGZILLA_NULL, engine->filters = STRINGZILLA_NULL;
-    engine->instructions = STRINGZILLA_NULL, engine->strings_data = STRINGZILLA_NULL;
-    engine->final_steps = STRINGZILLA_NULL, engine->root_steps = STRINGZILLA_NULL;
-    engine->holder_steps = STRINGZILLA_NULL;
-    engine->slices = STRINGZILLA_NULL, engine->slices_offsets = STRINGZILLA_NULL;
-    engine->steps_paths = STRINGZILLA_NULL;
-    engine->steps_count = 0, engine->words_count = 0, engine->names_slots_count = 0, engine->paths_count = 0;
-    engine->filters_count = 0, engine->patterns_count = 0, engine->capability = 0;
+    if (engine->tables.host)
+        engine->tables.allocator.free(engine->tables.host, engine->tables.bytes, engine->tables.allocator.handle,
+                                      stream);
+    if (engine->regex.patterns_count) sz_regex_engine_free(&engine->regex, stream);
+    memset(engine, 0, sizeof(*engine));
 }
 
-/** @p engine as kernels read it, its block, tables and patterns rebased onto @c memory_device. */
+/** @p engine as kernels read it, its block, tables and patterns rebased onto @c tables.device. */
 STRINGZILLA_INLINE sz_subdocuments_engine_t sz_subdocuments_engine_on_device_(sz_subdocuments_engine_t const *engine) {
     sz_subdocuments_engine_t moved = *engine;
-    sz_size_t const shift = (sz_size_t)engine->memory_device - (sz_size_t)engine->memory;
-    moved.memory = engine->memory_device;
+    sz_size_t const shift = (sz_size_t)engine->tables.device - (sz_size_t)engine->tables.host;
+    moved.tables.host = engine->tables.device;
     if (moved.names_data) moved.names_data = (sz_cptr_t)((sz_size_t)moved.names_data + shift);
     if (moved.names_offsets) moved.names_offsets = (sz_u32_t const *)((sz_size_t)moved.names_offsets + shift);
     if (moved.names_slots) moved.names_slots = (sz_u32_t const *)((sz_size_t)moved.names_slots + shift);
@@ -1299,7 +1287,7 @@ STRINGZILLA_INLINE sz_subdocuments_engine_t sz_subdocuments_engine_on_device_(sz
     if (moved.slices) moved.slices = (sz_subdocuments_slice_t const *)((sz_size_t)moved.slices + shift);
     if (moved.slices_offsets) moved.slices_offsets = (sz_u32_t const *)((sz_size_t)moved.slices_offsets + shift);
     if (moved.steps_paths) moved.steps_paths = (sz_u32_t const *)((sz_size_t)moved.steps_paths + shift);
-    if (engine->patterns_count) moved.regex = sz_regex_engine_on_device_(&engine->regex);
+    if (engine->regex.patterns_count) moved.regex = sz_regex_engine_on_device_(&engine->regex);
     return moved;
 }
 
@@ -1425,6 +1413,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_engine_compile_(
                          views[path_index % sz_strings_block_views_k].length, path_index, &builder));
     }
 
+    memset(&regex, 0, sizeof(regex));
     if (builder.patterns_count) {
         sz_size_t malformed_pattern = 0;
         status = sz_subdocuments_compile_patterns_(&regex, builder.instructions, builder.instructions_count,
@@ -1445,7 +1434,6 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_engine_compile_(
             allocator.free(block, total_bytes, allocator.handle, stream);
             return status;
         }
-        engine->regex = regex;
     }
 
     engine->names_data = builder.names_data;
@@ -1473,14 +1461,14 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_engine_compile_(
     engine->names_slots_count = (sz_u32_t)builder.names_slots_count;
     engine->paths_count = (sz_u32_t)paths->count;
     engine->filters_count = (sz_u32_t)filters_bound;
-    engine->patterns_count = (sz_u32_t)builder.patterns_count;
+    engine->regex = regex;
     engine->format = format;
     engine->options = options;
     engine->capability = capability;
-    engine->allocator = allocator;
-    engine->memory = block;
-    engine->memory_bytes = total_bytes;
-    engine->memory_device = STRINGZILLA_NULL;
+    engine->tables.allocator = allocator;
+    engine->tables.host = block;
+    engine->tables.bytes = total_bytes;
+    engine->tables.device = STRINGZILLA_NULL;
     return sz_success_k;
 }
 
@@ -3061,7 +3049,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_walk_markup_(sz_subdocuments_engi
  *  workspace for that string, when <tt>match()</tt> or <tt>search()</tt> may copy one there. */
 STRINGZILLA_INLINE sz_size_t sz_subdocuments_buffer_bytes_(sz_subdocuments_engine_t const *engine, sz_size_t key_bytes,
                                                            sz_size_t length) {
-    if (!engine->patterns_count) return key_bytes;
+    if (!engine->regex.patterns_count) return key_bytes;
     sz_size_t const tagged_words = sz_size_divide_round_up(sz_size_saturating_add(length, 24), sizeof(sz_u64_t));
     sz_size_t const tagged_bytes = sz_size_saturating_mul(tagged_words, sizeof(sz_u64_t));
     sz_size_t const regex_bytes = sz_regex_workspace_bytes_(&engine->regex, tagged_bytes);

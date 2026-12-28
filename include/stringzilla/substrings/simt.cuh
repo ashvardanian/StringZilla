@@ -254,7 +254,7 @@ STRINGZILLA_DEVICE sz_u32_t sz_substrings_step_simt_(sz_substrings_engine_t cons
             return __ldg(engine->hot_rows + (sz_size_t)state * engine->classes_count + byte_class);
         sz_size_t const candidate = (sz_size_t)__ldg(engine->base + state) + byte;
         if (__ldg(engine->check + candidate) == state) return (sz_u32_t)candidate;
-        if (state == engine->root) return engine->root;
+        if (state == sz_substrings_root_k) return sz_substrings_root_k;
         state = __ldg(engine->fail + state);
     }
 }
@@ -288,7 +288,7 @@ STRINGZILLA_DEVICE sz_u32_t sz_substrings_prime_simt_(sz_substrings_engine_t con
     sz_size_t const warm_up = engine->max_source_match_bytes > 0 ? (sz_size_t)engine->max_source_match_bytes - 1 : 0;
     sz_u8_t const *const bytes = (sz_u8_t const *)text;
     sz_size_t position = chunk_begin >= warm_up ? chunk_begin - warm_up : 0;
-    sz_u32_t state = engine->root;
+    sz_u32_t state = sz_substrings_root_k;
     for (; position < chunk_begin; ++position) state = sz_substrings_step_simt_(engine, staged, state, bytes[position]);
     return state;
 }
@@ -674,7 +674,7 @@ STRINGZILLA_DEVICE void sz_substrings_copy_clipped_simt_(sz_ptr_t output, sz_siz
  *  into @c sz_substrings_staged_bytes_simt_ bytes. Its engine is one
  *  @c sz_substrings_engine_init_serial compiled into memory the host writes and the device reads,
  *  taken by value with its tables read where they were compiled, or moved by
- *  @c sz_substrings_engine_on_device_ onto the device copy its @c memory_device names; the @c first
+ *  @c sz_substrings_engine_on_device_ onto the device copy its @c tables.device names; the @c first
  *  walks take a byte-exact one. */
 #pragma region Walks
 
@@ -748,7 +748,7 @@ STRINGZILLA_DEVICE sz_size_t sz_substrings_walk_chunk_uncased_simt_(sz_substring
     sz_u8_t const *const haystack_bytes = (sz_u8_t const *)haystack;
     sz_substrings_folded_byte_t step;
     sz_utf8_folded_image_t image;
-    sz_u32_t state = engine->root;
+    sz_u32_t state = sz_substrings_root_k;
     sz_size_t folded = 0, last_break_folded_end = 0, found = 0, position;
     sz_substrings_last_simt_t last = {STRINGZILLA_SIZE_MAX, 0, 0, STRINGZILLA_SIZE_MAX};
     sz_u8_t image_index = 0, previous_rune_end = 0;
@@ -786,7 +786,7 @@ STRINGZILLA_DEVICE sz_size_t sz_substrings_walk_chunk_uncased_simt_(sz_substring
         ++folded;
         // A byte beginning no codepoint is its own folded byte, and no match runs through it.
         if (!image.rune_ends) {
-            ++image_index, state = engine->root;
+            ++image_index, state = sz_substrings_root_k;
             continue;
         }
         state = sz_substrings_step_simt_(engine, staged, state, (sz_u8_t)(image.bytes >> (8 * image_index)));
@@ -905,7 +905,7 @@ STRINGZILLA_DEVICE sz_bool_t sz_substrings_first_chunk_simt_(sz_substrings_engin
 STRINGZILLA_DEVICE sz_bool_t sz_substrings_first_thread_simt_(sz_substrings_engine_t const *engine,
                                                               sz_substrings_staged_simt_t const *staged, sz_cptr_t text,
                                                               sz_size_t length) {
-    sz_u32_t carried = engine->root;
+    sz_u32_t carried = sz_substrings_root_k;
     return sz_substrings_first_chunk_simt_(engine, staged, text, length, 0, length, &carried);
 }
 

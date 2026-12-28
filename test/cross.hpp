@@ -186,15 +186,16 @@ inline std::vector<strings_verb_t> strings_verbs_() {
     return verbs;
 }
 
-/** Each of @p strings brought into @p form alone by @c sz_utf8_norm_serial, the oracle a normalized
- *  collection must match, demanding it stay within the bound the collection sizes scratch by. */
+/** Each of @p strings brought into @p form alone by @c sz_utf8_normalize_serial, the oracle a
+ *  normalized collection must match, demanding it stay within the bound that sizes the
+ *  collection's scratch. */
 inline std::vector<std::string> normalized_alone_(std::vector<std::string> const &strings, sz_normal_form_t form) {
     std::vector<std::string> normalized;
     for (std::string const &string : strings) {
-        std::string output(sz_utf8_norm_target_capacity(string.size() + 1, form), '\0');
-        sz_size_t const length = kernel_result<sz_size_t>(sz_utf8_norm_serial, string.data(), string.size(), form,
+        std::string output(sz_utf8_normalize_target_capacity(string.size() + 1, form), '\0');
+        sz_size_t const length = kernel_result<sz_size_t>(sz_utf8_normalize_serial, string.data(), string.size(), form,
                                                           output.data());
-        expect_true(length <= sz_utf8_norm_target_capacity(string.size(), form));
+        expect_true(length <= sz_utf8_normalize_target_capacity(string.size(), form));
         output.resize(length);
         normalized.push_back(std::move(output));
     }
@@ -1377,8 +1378,8 @@ inline void check_strings_verb_equivalence_(strings_backend_t const &candidate, 
 
         std::vector<sz_size_t> const lengths = strings_lengths_(layouts.u32_tape(), selection, count);
         sz_size_t const longest = lengths.empty() ? 0 : *std::max_element(lengths.begin(), lengths.end());
-        heap_vector<char> scratch(normalizes ? sz_utf8_norm_target_capacity(longest, verb.form) : 0,
-                                  heap_allocator_<char>());
+        heap_vector<char> scratch = filled_vector(
+            normalizes ? sz_utf8_normalize_target_capacity(longest, verb.form) : 0, {}, heap_allocator_<char>());
         sz_size_t needed = 0;
         for (std::string const &string : expected.strings) needed += string.size();
         sz_size_t const bound = strings_bound_(verb, count,
@@ -1573,7 +1574,8 @@ inline void check_strings_borrowed_exactly_(strings_backend_t const &backend, st
     strings_outcome_t const sizing = strings_bounded_(backend, verb, layouts.u32_tape(), nullptr, 1);
     expect_equal(sizing.status, sz_success_k);
     sz_size_t const payload_bytes = sizing.strings.front().size();
-    heap_vector<char> scratch(sz_utf8_norm_target_capacity(input.size(), verb.form), heap_allocator_<char>());
+    heap_vector<char> scratch = filled_vector(sz_utf8_normalize_target_capacity(input.size(), verb.form), {},
+                                              heap_allocator_<char>());
     sz_u32_t const input_offsets[2] = {0, static_cast<sz_u32_t>(input.size())};
     for_each_cacheline_offset_(input.size(), [&](sz_ptr_t data, std::size_t) {
         std::memcpy(data, input.data(), input.size());
@@ -1649,7 +1651,8 @@ inline void check_strings_long_normalization_(strings_backend_t const &backend) 
 
         std::size_t payload_bytes = 0;
         for (std::string const &string : expected) payload_bytes += string.size();
-        heap_vector<char> scratch(sz_utf8_norm_target_capacity(marks.size(), form), heap_allocator_<char>());
+        heap_vector<char> scratch = filled_vector(sz_utf8_normalize_target_capacity(marks.size(), form), {},
+                                                  heap_allocator_<char>());
         with_guarded_span_(3, payload_bytes, [&](sz_strings_span_t &borrowed) {
             sz_size_t reports[2];
             expect_equal(strings_outcome_(backend, verb, layouts.u32_tape(), nullptr, 3, borrowed, reports,
@@ -3305,7 +3308,7 @@ inline void check_argsort_order_(sz_kernel_sort_order_t argsort, sz_strings_view
                                  std::vector<sz_size_t> const &expected) {
     std::vector<sz_size_t> order(expected.size());
     handle_checked_heap_t heap;
-    expect_equal(argsort(strings, 0, sz_false_k, &heap.allocator, order.data(), nullptr), sz_success_k,
+    expect_equal(argsort(strings, 0, sz_false_k, order.data(), &heap.allocator, nullptr), sz_success_k,
                  "Kernel call failed");
     expect_equal(heap.live_allocations, 0);
     expect_equal(order, expected);
@@ -3342,7 +3345,7 @@ inline void check_sort_safety_(sort_backend_t const &backend) {
         sz_strings_view_t const strings = strings_from_(input);
         std::vector<sz_size_t> order(input.size());
         handle_checked_heap_t heap;
-        expect_equal(argsort(&strings, 0, sz_false_k, &heap.allocator, order.data(), nullptr), sz_success_k,
+        expect_equal(argsort(&strings, 0, sz_false_k, order.data(), &heap.allocator, nullptr), sz_success_k,
                      "Kernel call failed");
         expect_equal(heap.live_allocations, 0);
         std::vector<bool> seen(input.size(), false);
@@ -3441,20 +3444,20 @@ inline void check_sort_equivalence_(split_mix_generator_t &generator, sort_backe
 
                 // Byte arg-sort is stable, so the permutations must match exactly over the prefix.
                 expect_equal(
-                    reference.argsort(&accessed, top, reverse, &heap.allocator, order_reference.data(), nullptr),
+                    reference.argsort(&accessed, top, reverse, order_reference.data(), &heap.allocator, nullptr),
                     sz_success_k);
                 expect_equal(
-                    candidate.argsort(&strings, top, reverse, &heap.allocator, order_candidate.data(), nullptr),
+                    candidate.argsort(&strings, top, reverse, order_candidate.data(), &heap.allocator, nullptr),
                     sz_success_k);
                 for (std::size_t i = 0; i < head; ++i)
                     expect_equal(order_reference[i], order_candidate[i], "SIMD byte arg-sort disagrees with serial");
 
                 // Uncased arg-sort: also stable, same exact-match requirement.
-                expect_equal(reference.argsort_uncased(&accessed, top, reverse, &heap.allocator, order_reference.data(),
+                expect_equal(reference.argsort_uncased(&accessed, top, reverse, order_reference.data(), &heap.allocator,
                                                        nullptr),
                              sz_success_k);
                 expect_equal(
-                    candidate.argsort_uncased(&strings, top, reverse, &heap.allocator, order_candidate.data(), nullptr),
+                    candidate.argsort_uncased(&strings, top, reverse, order_candidate.data(), &heap.allocator, nullptr),
                     sz_success_k);
                 for (std::size_t i = 0; i < head; ++i)
                     expect_equal(order_reference[i], order_candidate[i], "SIMD uncased arg-sort disagrees with serial");
@@ -3496,8 +3499,8 @@ inline void check_intersect_pairs_(sz_kernel_intersect_t intersect, std::vector<
         std::vector<sz_size_t> first_positions(capacity), second_positions(capacity);
         sz_size_t intersection_count = 0;
         handle_checked_heap_t heap;
-        expect_equal(intersect(&first_strings, &second_strings, &heap.allocator, 0u, &intersection_count, //
-                               first_positions.data(), second_positions.data(), nullptr),
+        expect_equal(intersect(&first_strings, &second_strings, 0u, &intersection_count, //
+                               first_positions.data(), second_positions.data(), &heap.allocator, nullptr),
                      sz_success_k, "Kernel call failed");
         expect_equal(heap.live_allocations, 0);
         expect_equal(intersection_count, expected_pairs.size(), "Kernel reported the wrong intersection size");
@@ -3629,7 +3632,7 @@ inline sz_status_t levenshtein_scored_(levenshtein_backend_t const &backend, sz_
     if (needed.device.smallest_bytes > needed.device.fastest_bytes)
         fail_backend_(backend.name, "the smallest workspace exceeds the fastest");
     sz_size_t const workspace_bytes = needed.device.smallest_bytes;
-    heap_vector<sz_byte_t> workspace(workspace_bytes + 8, heap_allocator_<sz_byte_t>());
+    heap_vector<sz_byte_t> workspace = filled_vector(workspace_bytes + 8, {}, heap_allocator_<sz_byte_t>());
     if (engine->count && candidates->count && distances_stride >= candidates->count * sizeof(sz_size_t)) {
         sz_byte_t *const misaligned = workspace.data() + 8;
         for (auto const &[pointer, bytes] :
@@ -3836,7 +3839,7 @@ inline void check_levenshtein_safety_(levenshtein_backend_t const &backend) {
         sz_levenshtein_engine_t engine {};
         if (backend.init(&engine, &refused_strings, symbol, &refusing, nullptr) != sz_bad_alloc_k)
             fail_backend_(backend.name, "the builder did not report the refused allocation");
-        if (engine.memory != nullptr) fail_backend_(backend.name, "a refused build still kept a block");
+        if (engine.tables.host != nullptr) fail_backend_(backend.name, "a refused build still kept a block");
     }
 }
 
@@ -4093,7 +4096,7 @@ inline sz_status_t ngrams_overlapped_(ngrams_backend_t const &backend, sz_ngrams
     if (needed.device.smallest_bytes > needed.device.fastest_bytes)
         fail_backend_(backend.name, "the smallest workspace exceeds the fastest");
     sz_size_t const workspace_bytes = needed.device.smallest_bytes;
-    heap_vector<sz_byte_t> workspace(workspace_bytes + 8, heap_allocator_<sz_byte_t>());
+    heap_vector<sz_byte_t> workspace = filled_vector(workspace_bytes + 8, {}, heap_allocator_<sz_byte_t>());
     sz_byte_t *const misaligned = workspace.data() + 8;
     if (workspace_bytes) {
         for (auto const &[pointer, bytes] :
@@ -4128,7 +4131,7 @@ inline sz_status_t ngrams_sketched_(ngrams_backend_t const &backend, sz_ngrams_e
     if (needed.device.smallest_bytes > needed.device.fastest_bytes)
         fail_backend_(backend.name, "the smallest workspace exceeds the fastest");
     sz_size_t const workspace_bytes = needed.device.smallest_bytes;
-    heap_vector<sz_byte_t> workspace(workspace_bytes + 8, heap_allocator_<sz_byte_t>());
+    heap_vector<sz_byte_t> workspace = filled_vector(workspace_bytes + 8, {}, heap_allocator_<sz_byte_t>());
     sz_byte_t *const misaligned = workspace.data() + 8;
     if (workspace_bytes) {
         for (auto const &[pointer, bytes] : {std::pair<void *, sz_size_t> {workspace.data(), workspace_bytes - 1},
@@ -4646,7 +4649,7 @@ struct substrings_workspace_t {
         sz_workspace_t needed {};
         expect_equal(sizing(&engine, haystacks_count, 0, &needed, nullptr), sz_success_k);
         expect_true(needed.device.smallest_bytes <= needed.device.fastest_bytes);
-        block.resize(needed.device.smallest_bytes);
+        expect_equal(block.resize_uninitialized(needed.device.smallest_bytes), status_t::success_k);
     }
     void *data() noexcept { return block.data(); }
     sz_size_t bytes() const noexcept { return block.size(); }
@@ -4912,7 +4915,6 @@ inline void check_corpus_(substrings_tier_t const &tier, std::vector<std::string
     expect_equal(tier.init(&engine, &needle_strings, sensitivity, policy, hot_states, 0, 0, &heap.allocator, nullptr),
                  sz_success_k);
     expect_equal(engine.needles_count, needles.size());
-    expect_equal(engine.root, 0);
     substrings_workspace_t workspace(tier.workspace, engine, haystacks.size());
 
     std::vector<substrings_case_t> const overlapping = oracle_overlapping_(haystacks, needles, sensitivity);
@@ -5231,7 +5233,7 @@ struct regex_workspace_t {
         for (sz_string_view_t const &view : views) haystacks_bytes += view.length;
         expect_equal(sizing(engine, views.size(), haystacks_bytes, &needed, nullptr), sz_success_k);
         expect_true(needed.device.smallest_bytes <= needed.device.fastest_bytes);
-        block.resize(needed.device.smallest_bytes);
+        expect_equal(block.resize_uninitialized(needed.device.smallest_bytes), status_t::success_k);
     }
     void *data() noexcept { return block.data(); }
     sz_size_t bytes() const noexcept { return block.size(); }
@@ -5264,7 +5266,7 @@ inline sz_status_t regex_compile_(sz_kernel_regex_engine_init_t init, std::vecto
     patterns.insert(patterns.begin(), forcing.begin(), forcing.end());
     std::vector<sz_string_view_t> views;
     sz_strings_view_t const strings = strings_over_(patterns, views);
-    return init(engine, &strings, sensitivity, nullptr, 0, allocator, nullptr);
+    return init(engine, &strings, sensitivity, 0, nullptr, allocator, nullptr);
 }
 
 /** Every match @p tier finds, sized by one call and written by a second,
@@ -5352,7 +5354,7 @@ inline void check_regex_known_(regex_tier_t const &tier, regex_known_t const &kn
     std::vector<sz_string_view_t> views;
     sz_strings_view_t const patterns = strings_over_(known.patterns, views);
     sz_regex_engine_t engine;
-    expect_equal(tier.init(&engine, &patterns, sensitivity, nullptr, 0, &heap.allocator, nullptr), sz_success_k);
+    expect_equal(tier.init(&engine, &patterns, sensitivity, 0, nullptr, &heap.allocator, nullptr), sz_success_k);
     expect_equal(regex_matches_(tier, &engine, known.haystacks), known.expected);
     sz_regex_engine_free(&engine, nullptr);
     expect_equal(
@@ -5379,7 +5381,7 @@ inline void check_regex_replace_(regex_tier_t const &tier, sz_kernel_regex_repla
     std::vector<sz_string_view_t> views;
     sz_strings_view_t const strings = strings_over_(patterns, views);
     sz_regex_engine_t engine;
-    expect_equal(tier.init(&engine, &strings, sensitivity, nullptr, 0, &heap.allocator, nullptr), sz_success_k);
+    expect_equal(tier.init(&engine, &strings, sensitivity, 0, nullptr, &heap.allocator, nullptr), sz_success_k);
     expect_equal(regex_replaced_(tier.workspace, replace, &engine, haystacks, replacements), expected);
     sz_regex_engine_free(&engine, nullptr);
     std::vector<std::string> const forcing = {regex_past_reverse_budget_k, regex_past_forward_budget_k};
@@ -5435,7 +5437,7 @@ inline void check_regex_extract_(regex_tier_t const &tier, sz_kernel_regex_extra
     std::vector<sz_string_view_t> views;
     sz_strings_view_t const strings = strings_over_(patterns, views);
     sz_regex_engine_t engine;
-    expect_equal(tier.init(&engine, &strings, sensitivity, nullptr, 0, &heap.allocator, nullptr), sz_success_k);
+    expect_equal(tier.init(&engine, &strings, sensitivity, 0, nullptr, &heap.allocator, nullptr), sz_success_k);
     expect_equal(regex_extracted_(tier.workspace, extract, &engine, pattern, haystacks), expected);
     sz_regex_engine_free(&engine, nullptr);
     expect_equal(regex_compile_(tier.init, {regex_past_reverse_budget_k, regex_past_forward_budget_k}, patterns,
@@ -5456,7 +5458,7 @@ inline void check_regex_against_serial_(regex_tier_t const &tier, regex_rewritin
     std::vector<sz_string_view_t> views;
     sz_strings_view_t const strings = strings_over_(patterns, views);
     sz_regex_engine_t engine, reference;
-    expect_equal(tier.init(&engine, &strings, sensitivity, nullptr, 0, &heap.allocator, nullptr), sz_success_k);
+    expect_equal(tier.init(&engine, &strings, sensitivity, 0, nullptr, &heap.allocator, nullptr), sz_success_k);
     expect_equal(regex_compile_(regex_serial_.init, forcing, patterns, sensitivity, &heap.allocator, &reference),
                  sz_success_k);
     expect_equal(regex_matches_(tier, &engine, haystacks),
@@ -5604,7 +5606,7 @@ inline void check_regex_unit_(regex_tier_t const &tier, regex_rewriting_t const 
         std::vector<sz_string_view_t> views;
         sz_strings_view_t const patterns = strings_over_(exploding, views);
         sz_regex_engine_t engine;
-        expect_equal(tier.init(&engine, &patterns, sz_cased_k, nullptr, 0, &heap.allocator, nullptr), sz_success_k);
+        expect_equal(tier.init(&engine, &patterns, sz_cased_k, 0, nullptr, &heap.allocator, nullptr), sz_success_k);
         expect_equal(engine.forward_rows, nullptr);
         expect_equal(regex_matches_(tier, &engine, {"abc abc ab\na", "b c a", "    a\n", "xyz"}),
                      cases_t({{0, 0, 0, 12}, {1, 0, 0, 5}, {2, 0, 0, 5}}));
@@ -5762,7 +5764,7 @@ inline void check_regex_unit_(regex_tier_t const &tier, regex_rewriting_t const 
             sz_strings_view_t const patterns = strings_over_(refusal.patterns, views);
             sz_regex_engine_t engine;
             sz_size_t malformed = STRINGZILLA_SIZE_MAX;
-            expect_equal(tier.init(&engine, &patterns, sz_cased_k, &malformed, 0, &heap.allocator, nullptr),
+            expect_equal(tier.init(&engine, &patterns, sz_cased_k, 0, &malformed, &heap.allocator, nullptr),
                          sz_invalid_syntax_k);
             expect_equal(malformed, refusal.index);
         }
@@ -5771,7 +5773,7 @@ inline void check_regex_unit_(regex_tier_t const &tier, regex_rewriting_t const 
         std::vector<sz_string_view_t> views;
         sz_strings_view_t const patterns = strings_over_(cased_scope, views);
         sz_regex_engine_t engine;
-        expect_equal(tier.init(&engine, &patterns, uncased, nullptr, 0, &heap.allocator, nullptr), sz_invalid_syntax_k);
+        expect_equal(tier.init(&engine, &patterns, uncased, 0, nullptr, &heap.allocator, nullptr), sz_invalid_syntax_k);
         expect_equal(heap.live_allocations, 0);
     }
 
@@ -5784,7 +5786,7 @@ inline void check_regex_unit_(regex_tier_t const &tier, regex_rewriting_t const 
         sz_strings_view_t const pattern_strings = strings_over_(patterns, pattern_views);
         sz_strings_view_t const haystack_strings = strings_over_(haystacks, haystack_views);
         sz_regex_engine_t engine;
-        expect_equal(tier.init(&engine, &pattern_strings, sz_cased_k, nullptr, 0, &heap.allocator, nullptr),
+        expect_equal(tier.init(&engine, &pattern_strings, sz_cased_k, 0, nullptr, &heap.allocator, nullptr),
                      sz_success_k);
         std::vector<substrings_case_t> const all = regex_matches_(tier, &engine, haystacks);
         regex_workspace_t workspace(tier.workspace, &engine, haystack_views);
@@ -5854,7 +5856,7 @@ inline void check_regex_unit_(regex_tier_t const &tier, regex_rewriting_t const 
         sz_strings_view_t const pattern_strings = strings_over_(patterns, pattern_views);
         sz_strings_view_t const haystack_strings = strings_over_(haystacks, haystack_views);
         sz_regex_engine_t engine;
-        expect_equal(tier.init(&engine, &pattern_strings, sz_cased_k, nullptr, 0, &heap.allocator, nullptr),
+        expect_equal(tier.init(&engine, &pattern_strings, sz_cased_k, 0, nullptr, &heap.allocator, nullptr),
                      sz_success_k);
         regex_workspace_t workspace(tier.workspace, &engine, haystack_views);
         sz_size_t count = 0;
@@ -5868,7 +5870,7 @@ inline void check_regex_unit_(regex_tier_t const &tier, regex_rewriting_t const 
         // A workspace of the reported size passes; one a byte short of what the longest haystack
         // needs, null or 8 bytes off the default alignment, and a null overflow word are refused.
         count = 777;
-        heap_vector<sz_byte_t> padded(workspace.bytes() + 8, heap_allocator_<sz_byte_t>());
+        heap_vector<sz_byte_t> padded = filled_vector(workspace.bytes() + 8, {}, heap_allocator_<sz_byte_t>());
         expect_equal(tier.counts(&engine, &haystack_strings, &count, sizeof(count), &workspace.overflow, padded.data(),
                                  workspace.bytes() - 1, nullptr),
                      sz_unexpected_dimensions_k);
@@ -6001,7 +6003,7 @@ struct subdocuments_workspace_t {
         expect_equal(sizing(engine, documents->count, strings_bytes_(documents), &needed, nullptr), sz_success_k);
         expect_true(needed.device.smallest_bytes <= needed.device.fastest_bytes);
         bytes = needed.device.fastest_bytes;
-        block.resize(bytes + 8);
+        expect_equal(block.resize_uninitialized(bytes + 8), status_t::success_k);
     }
     void *data() noexcept { return block.data(); }
 };
@@ -8462,11 +8464,11 @@ inline void check_utf8_linebreaks_equivalence_(split_mix_generator_t &generator,
 
 #pragma endregion UTF8 Linebreaks
 
-#pragma region UTF8 Norm
+#pragma region UTF8 Normalization
 
 /** One backend's normalizer and normalization-violation finder, taken by pointer. */
-struct utf8_norm_kernels_t {
-    sz_kernel_utf8_norm_t norm;
+struct utf8_normalize_kernels_t {
+    sz_kernel_utf8_normalize_t normalize;
     sz_kernel_utf8_find_denormalized_t find_denormalized;
 };
 
@@ -8476,20 +8478,31 @@ struct utf8_norm_kernels_t {
  *  "café" with a precomposed é (U+00E9) is already NFC but breaks NFD, where é decomposes into
  *  e + U+0301: NFC normalization is a no-op, and NFD expands it to 6 bytes.
  */
-inline void check_utf8_norm_unit_(utf8_norm_kernels_t kernels) {
+inline void check_utf8_normalize_unit_(utf8_normalize_kernels_t kernels) {
     char const cafe_nfc[] = "caf\xC3\xA9"; // U+00E9 (precomposed é), 5 bytes
     sz_size_t const cafe_length = (sz_size_t)(sizeof(cafe_nfc) - 1);
     expect_equal(kernel_result<sz_cptr_t>(kernels.find_denormalized, cafe_nfc, cafe_length, sz_normal_form_nfc_k),
                  STRINGZILLA_NULL_CHAR);
-    expect_true(kernel_result<sz_cptr_t>(kernels.find_denormalized, cafe_nfc, cafe_length, sz_normal_form_nfd_k) !=
-                STRINGZILLA_NULL_CHAR);
+    expect_equal(kernel_result<sz_cptr_t>(kernels.find_denormalized, cafe_nfc, cafe_length, sz_normal_form_nfd_k),
+                 (sz_cptr_t)cafe_nfc + 3);
+    char const cafe_nfd[] = "cafe\xCC\x81"; // U+0301 (combining acute), 6 bytes
+    expect_equal(kernel_result<sz_cptr_t>(kernels.find_denormalized, cafe_nfd, (sz_size_t)(sizeof(cafe_nfd) - 1),
+                                          sz_normal_form_nfc_k),
+                 (sz_cptr_t)cafe_nfd + 4);
+    expect_equal(kernel_result<sz_cptr_t>(kernels.find_denormalized, cafe_nfd, (sz_size_t)(sizeof(cafe_nfd) - 1),
+                                          sz_normal_form_nfkc_casefold_k),
+                 (sz_cptr_t)cafe_nfd + 4);
+    char const misordered[] = "a\xCC\x81\xCC\xA3"; // U+0301 of class 230 ahead of U+0323 of class 220
+    expect_equal(kernel_result<sz_cptr_t>(kernels.find_denormalized, misordered, (sz_size_t)(sizeof(misordered) - 1),
+                                          sz_normal_form_nfd_k),
+                 (sz_cptr_t)misordered + 3);
 
     char norm_buffer[64];
-    sz_size_t const nfc_length = kernel_result<sz_size_t>(kernels.norm, cafe_nfc, cafe_length, sz_normal_form_nfc_k,
-                                                          norm_buffer);
+    sz_size_t const nfc_length = kernel_result<sz_size_t>(kernels.normalize, cafe_nfc, cafe_length,
+                                                          sz_normal_form_nfc_k, norm_buffer);
     expect_true(nfc_length == cafe_length && std::memcmp(norm_buffer, cafe_nfc, cafe_length) == 0);
-    sz_size_t const nfd_length = kernel_result<sz_size_t>(kernels.norm, cafe_nfc, cafe_length, sz_normal_form_nfd_k,
-                                                          norm_buffer);
+    sz_size_t const nfd_length = kernel_result<sz_size_t>(kernels.normalize, cafe_nfc, cafe_length,
+                                                          sz_normal_form_nfd_k, norm_buffer);
     expect_equal(nfd_length, 6u); // "caf" + 'e' + U+0301 (2-byte combining acute)
 }
 
@@ -8503,7 +8516,8 @@ inline void check_utf8_norm_unit_(utf8_norm_kernels_t kernels) {
  *  The normalizer may stage device buffers while retaining the same callable interface.
  */
 template <typename normalize_type_>
-inline void check_utf8_normalize_equivalence_(split_mix_generator_t &generator, normalize_type_ const &normalize) {
+inline void check_utf8_normalized_text_equivalence_(split_mix_generator_t &generator,
+                                                    normalize_type_ const &normalize) {
     std::size_t const codepoint_stride = sweep_stride(test_run.settings.scale / 10);
     std::vector<sz_rune_t> all_runes;
     all_runes.reserve(0x110000 / codepoint_stride);
@@ -8526,13 +8540,14 @@ inline void check_utf8_normalize_equivalence_(split_mix_generator_t &generator, 
         sz_size_t input_length = (sz_size_t)(write_cursor - input_buffer.data());
 
         for (sz_normal_form_t normal_form : norm_forms) {
-            sz_size_t reference_length = kernel_result<sz_size_t>(sz_utf8_norm_serial, input_buffer.data(),
+            sz_size_t reference_length = kernel_result<sz_size_t>(sz_utf8_normalize_serial, input_buffer.data(),
                                                                   input_length, normal_form, output_reference.data());
             sz_size_t candidate_length = kernel_result<sz_size_t>(normalize, input_buffer.data(), input_length,
                                                                   normal_form, output_candidate.data());
             if (reference_length != candidate_length ||
                 std::memcmp(output_reference.data(), output_candidate.data(), reference_length) != 0) {
-                fmt::println(stderr, "norm mismatch (form={}, iteration={}): reference_length={} candidate_length={}",
+                fmt::println(stderr,
+                             "normalize mismatch (form={}, iteration={}): reference_length={} candidate_length={}",
                              (int)normal_form, iteration, (size_t)reference_length, (size_t)candidate_length);
                 expect_true(false);
             }
@@ -8542,16 +8557,16 @@ inline void check_utf8_normalize_equivalence_(split_mix_generator_t &generator, 
 
 /** Checks normalization and quick-check results on the same generated inputs. */
 template <typename kernels_type_>
-inline void check_utf8_norm_equivalence_(split_mix_generator_t &generator, kernels_type_ const &candidate) {
-    check_utf8_normalize_equivalence_(generator, [&](sz_cptr_t input, sz_size_t length, sz_normal_form_t form,
-                                                     sz_ptr_t output, sz_size_t *written, sz_stream_t stream) {
+inline void check_utf8_normalize_equivalence_(split_mix_generator_t &generator, kernels_type_ const &candidate) {
+    check_utf8_normalized_text_equivalence_(generator, [&](sz_cptr_t input, sz_size_t length, sz_normal_form_t form,
+                                                           sz_ptr_t output, sz_size_t *written, sz_stream_t stream) {
         sz_cptr_t const reference = kernel_result<sz_cptr_t>(sz_utf8_find_denormalized_serial, input, length, form);
         sz_cptr_t const produced = kernel_result<sz_cptr_t>(candidate.find_denormalized, input, length, form);
         if (reference != produced) {
-            fmt::println(stderr, "norm violation mismatch (form={})", (int)form);
+            fmt::println(stderr, "normalize violation mismatch (form={})", (int)form);
             expect_true(false);
         }
-        return candidate.norm(input, length, form, output, written, stream);
+        return candidate.normalize(input, length, form, output, written, stream);
     });
 }
 
@@ -8563,10 +8578,10 @@ inline void check_utf8_norm_equivalence_(split_mix_generator_t &generator, kerne
  *  `[text, text + length]`. The normalizer instead documents a valid-UTF-8 precondition (the
  *  decoder "performs no validity checks") and asserts internally on garbage, so it only faces the
  *  @c sz_utf8_find_malformed subset of the same adversarial shapes - its output must stay within
- *  @c sz_utf8_norm_target_capacity, and @c with_guarded_buffer_ brackets the destination with
+ *  @c sz_utf8_normalize_target_capacity, and @c with_guarded_buffer_ brackets the destination with
  *  canaries and asserts they survive, like @c check_utf8_uncased_safety_.
  */
-inline void check_utf8_norm_safety_(split_mix_generator_t &generator, utf8_norm_kernels_t kernels) {
+inline void check_utf8_normalize_safety_(split_mix_generator_t &generator, utf8_normalize_kernels_t kernels) {
 
     auto check = [&](char const *input, std::size_t input_length) {
         // The bounds-safe violation finder only has to survive and keep any returned pointer
@@ -8576,8 +8591,8 @@ inline void check_utf8_norm_safety_(split_mix_generator_t &generator, utf8_norm_
                                                              normal_form);
             if (found == STRINGZILLA_NULL_CHAR) continue;
             if (found >= input && found <= input + input_length) continue;
-            fmt::println(stderr, "norm violation returned out-of-bounds pointer (form={}, input={})", (int)normal_form,
-                         input_length);
+            fmt::println(stderr, "normalize violation returned out-of-bounds pointer (form={}, input={})",
+                         (int)normal_form, input_length);
             print_utf8_test_bytes_("input", {input, input_length});
             expect_true(false, "Normalization-violation finder returned a pointer outside the input");
         }
@@ -8586,10 +8601,10 @@ inline void check_utf8_norm_safety_(split_mix_generator_t &generator, utf8_norm_
         // `sz_utf8_find_malformed`, and its output must still stay within the bound.
         if (sz_utf8_find_malformed(input, (sz_size_t)input_length) == STRINGZILLA_NULL_CHAR) {
             for (sz_normal_form_t normal_form : normal_forms_) {
-                std::size_t const bound = sz_utf8_norm_target_capacity(input_length, normal_form);
+                std::size_t const bound = sz_utf8_normalize_target_capacity(input_length, normal_form);
                 with_guarded_buffer_(bound, [&](sz_ptr_t output, std::size_t) {
-                    sz_size_t const normalized = kernel_result<sz_size_t>(kernels.norm, input, (sz_size_t)input_length,
-                                                                          normal_form, output);
+                    sz_size_t const normalized = kernel_result<sz_size_t>(kernels.normalize, input,
+                                                                          (sz_size_t)input_length, normal_form, output);
                     if (normalized > bound) {
                         fmt::println(stderr, "Norm returned {} bytes for {} input bytes (form={}, bound {})",
                                      (std::size_t)normalized, input_length, (int)normal_form, bound);
@@ -8604,7 +8619,7 @@ inline void check_utf8_norm_safety_(split_mix_generator_t &generator, utf8_norm_
     for_each_adversarial_utf8_input_(generator, scaled_iterations(10000), check);
 }
 
-#pragma endregion UTF8 Norm
+#pragma endregion UTF8 Normalization
 
 #pragma region UTF8 Uncased
 

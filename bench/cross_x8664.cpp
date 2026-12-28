@@ -54,7 +54,7 @@ void bench_cross_x8664([[maybe_unused]] environment_t &env) {
         bench_utf8_graphemes_kernels<sz_utf8_graphemes_haswell>(env, "haswell");
         bench_utf8_sentences_kernels<sz_utf8_sentences_haswell>(env, "haswell");
         bench_utf8_linebreaks_kernels<sz_utf8_linebreaks_haswell>(env, "haswell");
-        bench_utf8_norm_kernels<sz_utf8_norm_haswell>(env, "haswell");
+        bench_utf8_normalize_kernels<sz_utf8_normalize_haswell>(env, "haswell");
         bench_utf8_find_denormalized_kernels<sz_utf8_find_denormalized_haswell>(env, "haswell");
         bench_utf8_uncased_fold_kernels<sz_utf8_uncased_fold_haswell>(env, "haswell");
         bench_utf8_uncased_search_kernels<sz_utf8_uncased_search_haswell>(env, "haswell");
@@ -92,7 +92,7 @@ void bench_cross_x8664([[maybe_unused]] environment_t &env) {
         bench_find_kernels<sz_find_skylake, sz_rfind_skylake>(env, "skylake");
         bench_find_strings_kernels<sz_find_strings_skylake>(env, "skylake");
         bench_find_byte_kernels<sz_find_byte_skylake, sz_rfind_byte_skylake>(env, "skylake");
-        bench_utf8_norm_kernels<sz_utf8_norm_skylake>(env, "skylake");
+        bench_utf8_normalize_kernels<sz_utf8_normalize_skylake>(env, "skylake");
         bench_utf8_find_denormalized_kernels<sz_utf8_find_denormalized_skylake>(env, "skylake");
         bench_bytesum_kernels<sz_bytesum_skylake>(env, "skylake");
         bench_hash_kernels<sz_hash_skylake>(env, "skylake");
@@ -128,7 +128,7 @@ void bench_cross_x8664([[maybe_unused]] environment_t &env) {
         bench_utf8_graphemes_kernels<sz_utf8_graphemes_icelake>(env, "icelake");
         bench_utf8_sentences_kernels<sz_utf8_sentences_icelake>(env, "icelake");
         bench_utf8_linebreaks_kernels<sz_utf8_linebreaks_icelake>(env, "icelake");
-        bench_utf8_norm_kernels<sz_utf8_norm_icelake>(env, "icelake");
+        bench_utf8_normalize_kernels<sz_utf8_normalize_icelake>(env, "icelake");
         bench_utf8_find_denormalized_kernels<sz_utf8_find_denormalized_icelake>(env, "icelake");
         bench_utf8_uncased_fold_kernels<sz_utf8_uncased_fold_icelake>(env, "icelake");
         bench_utf8_uncased_search_kernels<sz_utf8_uncased_search_icelake>(env, "icelake");

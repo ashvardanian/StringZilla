@@ -121,7 +121,7 @@ def test_hash_multiseed_errors():
 
 @pytest.mark.parametrize("length", [0, 1, 3, 7, 15, 31, 63, 64, 65, 127, 128, 129, 255, 256, 1000, 4096, 10000])
 def test_sha256(length: int, rng: Random):
-    """One-shot, progressive, reset, and copied `sz.Sha256` all match `hashlib.sha256` for the same input."""
+    """One-shot, progressive, reset, and copied `sz.SHA256` all match `hashlib.sha256` for the same input."""
 
     text = get_random_string(rng, length=length)
     expected = hashlib.sha256(text.encode()).digest()
@@ -136,14 +136,14 @@ def test_sha256(length: int, rng: Random):
     assert sz.sha256(text.encode()) == expected
 
     # Progressive: single update
-    h = sz.Sha256()
+    h = sz.SHA256()
     h.update(text)
     assert h.digest() == expected
     assert h.hexdigest() == expected.hex()
 
     # Progressive: chunked updates
     if length > 0:
-        h = sz.Sha256()
+        h = sz.SHA256()
         chunk_size = max(1, length // 3)
         for i in range(0, length, chunk_size):
             h.update(text[i : i + chunk_size])
@@ -156,7 +156,7 @@ def test_sha256(length: int, rng: Random):
 
     # Copy
     mid = length // 2
-    h1 = sz.Sha256().update(text[:mid])
+    h1 = sz.SHA256().update(text[:mid])
     h2 = h1.copy()
     h1.update(text[mid:])
     h2.update(text[mid:])
@@ -165,14 +165,14 @@ def test_sha256(length: int, rng: Random):
 
 @pytest.mark.parametrize("lanes_count", [0, 1, 7, 8, 9, 15, 16, 17, 33])
 def test_sha256_lanes(lanes_count: int, rng: Random):
-    """`sz.Sha256s` matches per-message `hashlib.sha256` across lane counts, ragged lengths and streaming."""
+    """`sz.SHA256s` matches per-message `hashlib.sha256` across lane counts, ragged lengths and streaming."""
 
     # Lengths span empty lanes, sub-block lanes, block-boundary straddles and multi-block lanes
     lengths = [(index * 137) % 4096 for index in range(lanes_count)]
     messages = [get_random_string(rng, length=length).encode() for length in lengths]
     expected = [hashlib.sha256(message).digest() for message in messages]
 
-    lanes = sz.Sha256s(lanes_count)
+    lanes = sz.SHA256s(lanes_count)
     assert len(lanes) == lanes_count
 
     # Feed every lane in three uneven slices, so buffered partial blocks carry across calls
@@ -208,7 +208,7 @@ def test_sha256_lanes(lanes_count: int, rng: Random):
 
 @pytest.mark.parametrize("lanes_count", [0, 1, 8, 17])
 def test_sha256_lanes_strings(lanes_count: int, rng: Random):
-    """`sz.Sha256s.update` reads a `Strings` in place, whether it owns its tape or borrows a slice of one, and a
+    """`sz.SHA256s.update` reads a `Strings` in place, whether it owns its tape or borrows a slice of one, and a
     GPU's lanes read one from `Strings.copy`."""
 
     messages = [get_random_string(rng, length=(index * 137) % 4096) for index in range(lanes_count)]
@@ -216,11 +216,11 @@ def test_sha256_lanes_strings(lanes_count: int, rng: Random):
     padded = sz.Strings([""] + messages)
     for texts in (sz.Strings(messages), padded[1:]):
         expected = [hashlib.sha256(str(text).encode()).digest() for text in texts]
-        assert sz.Sha256s(lanes_count).update(texts).digest() == expected
+        assert sz.SHA256s(lanes_count).update(texts).digest() == expected
     for vendor, gpu in enabled_gpus.items():
         stream = getattr(sz.Stream, vendor)(0)
         tape = sz.Strings(messages).copy(gpu, stream=stream)
-        lanes = sz.Sha256s(lanes_count, capabilities=gpu, stream=stream).update(tape, capabilities=gpu, stream=stream)
+        lanes = sz.SHA256s(lanes_count, capabilities=gpu, stream=stream).update(tape, capabilities=gpu, stream=stream)
         assert lanes.hexdigest(capabilities=gpu, stream=stream) == [digest.hex() for digest in expected]
         sz.synchronize(gpu, stream)
 
@@ -233,8 +233,8 @@ def test_sha256_digests_into_matrix(lanes_count: int):
     messages = [f"message-{index}".encode() * (index + 1) for index in range(lanes_count)]
     expected = [hashlib.sha256(message).digest() for message in messages]
 
-    lanes = sz.Sha256s(lanes_count)
-    digests = np.empty((lanes_count, sz.Sha256.digest_length), np.uint8)
+    lanes = sz.SHA256s(lanes_count)
+    digests = np.empty((lanes_count, sz.SHA256.digest_length), np.uint8)
     assert lanes.update(messages).digest(out=digests) is digests
     assert [bytes(row) for row in digests] == expected
 
@@ -242,9 +242,9 @@ def test_sha256_digests_into_matrix(lanes_count: int):
 def test_sha256_lanes_recycling():
     """A finished lane can be replaced mid-stream without disturbing the lanes around it."""
 
-    lanes = sz.Sha256s(4)
+    lanes = sz.SHA256s(4)
     lanes.update([b"aa", b"bb", b"cc", b"dd"])
-    lanes[1] = sz.Sha256()
+    lanes[1] = sz.SHA256()
     lanes.update([b"11", b"22", b"33", b"44"])
 
     digests = lanes.digest()
@@ -254,21 +254,21 @@ def test_sha256_lanes_recycling():
 
 
 def test_sha256_lanes_errors():
-    """`sz.Sha256s` rejects mismatched lane counts and unusable output buffers."""
+    """`sz.SHA256s` rejects mismatched lane counts and unusable output buffers."""
 
     with pytest.raises(ValueError, match="one chunk per lane"):
-        sz.Sha256s(2).update([b"only-one-chunk"])
+        sz.SHA256s(2).update([b"only-one-chunk"])
     with pytest.raises(ValueError, match="one chunk per lane"):
-        sz.Sha256s(2).update(sz.Strings(["only-one-chunk"]))
+        sz.SHA256s(2).update(sz.Strings(["only-one-chunk"]))
     with pytest.raises(ValueError, match="need 64 for 2 digests"):
-        sz.Sha256s(2).digest(out=bytearray(63))
+        sz.SHA256s(2).digest(out=bytearray(63))
     with pytest.raises(TypeError):
-        sz.Sha256s(2).digest(out=array("Q", [0] * 8))
-    hashers = sz.Sha256s(2)
+        sz.SHA256s(2).digest(out=array("Q", [0] * 8))
+    hashers = sz.SHA256s(2)
     with pytest.raises(TypeError):
         hashers[0] = b"not-a-hasher"
     with pytest.raises(RuntimeError, match="already initialized"):
-        sz.Sha256s(2).__init__(2)
+        sz.SHA256s(2).__init__(2)
 
 
 # endregion Unit
@@ -330,11 +330,11 @@ def test_hmac_sha256_into_matrix():
     messages = [f"message-{index}".encode() for index in range(9)]
     expected = [hmac.new(key, message, hashlib.sha256).digest() for message in messages]
 
-    tags = np.empty((len(messages), sz.Sha256.digest_length), np.uint8)
+    tags = np.empty((len(messages), sz.SHA256.digest_length), np.uint8)
     assert sz.hmac_sha256(key, messages, out=tags) is tags
     assert [bytes(row) for row in tags] == expected
 
-    one = bytearray(sz.Sha256.digest_length)
+    one = bytearray(sz.SHA256.digest_length)
     sz.hmac_sha256(key, messages[0], out=one)
     assert bytes(one) == expected[0]
 
@@ -436,7 +436,7 @@ def test_hash_multiseed_agrees_across_backends(backend_results, length: int, rng
 @pytest.mark.parametrize("length", VECTOR_WIDTH_LENGTHS)
 def test_sha256_matches_hashlib_on_every_backend(capabilities, length: int, rng: Random):
     """`sz.sha256` and the `String.sha256()` method must match `hashlib.sha256`, and so must the
-    incremental `sz.Sha256` class under every individual backend config, not merely agree with each
+    incremental `sz.SHA256` class under every individual backend config, not merely agree with each
     other, since SHA-256 has a fully independent, standard-library oracle."""
     text = get_random_string(rng, length=length)
     expected_digest = hashlib.sha256(text.encode()).digest()
@@ -445,7 +445,7 @@ def test_sha256_matches_hashlib_on_every_backend(capabilities, length: int, rng:
     assert sz.sha256(text.encode()) == expected_digest
     assert String(text).sha256() == expected_digest
 
-    incremental = sz.Sha256(capabilities=capabilities)
+    incremental = sz.SHA256(capabilities=capabilities)
     incremental.update(text, capabilities=capabilities)
     assert incremental.digest(capabilities=capabilities) == expected_digest
     assert incremental.hexdigest(capabilities=capabilities) == expected_hex
@@ -453,14 +453,14 @@ def test_sha256_matches_hashlib_on_every_backend(capabilities, length: int, rng:
 
 @pytest.mark.parametrize("length", [0, 1, 31, 32, 33, 64, 65, 128, 257, 1024])
 def test_chunked_sha256_matches_hashlib_on_every_backend(capabilities, length: int, rng: Random):
-    """Chunked `sz.Sha256.update()`, `.reset()`, and `.copy()` must reach the oracle digest under every
+    """Chunked `sz.SHA256.update()`, `.reset()`, and `.copy()` must reach the oracle digest under every
     backend config, exercising the streaming state machine rather than just the one-shot entry point."""
     text = get_random_string(rng, length=length)
     expected_digest = hashlib.sha256(text.encode()).digest()
 
     chunk_size = max(1, length // 3)
 
-    chunked = sz.Sha256(capabilities=capabilities)
+    chunked = sz.SHA256(capabilities=capabilities)
     for chunk_start in range(0, length, chunk_size):
         chunked.update(text[chunk_start : chunk_start + chunk_size], capabilities=capabilities)
     assert chunked.digest(capabilities=capabilities) == expected_digest
@@ -471,7 +471,7 @@ def test_chunked_sha256_matches_hashlib_on_every_backend(capabilities, length: i
 
     # A `.copy()` taken mid-stream must independently reach the same digest as the original.
     midpoint = length // 2
-    first_half = sz.Sha256(capabilities=capabilities).update(text[:midpoint], capabilities=capabilities)
+    first_half = sz.SHA256(capabilities=capabilities).update(text[:midpoint], capabilities=capabilities)
     second_half = first_half.copy()
     first_half.update(text[midpoint:], capabilities=capabilities)
     second_half.update(text[midpoint:], capabilities=capabilities)

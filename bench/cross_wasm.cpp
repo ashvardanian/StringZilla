@@ -21,7 +21,7 @@ void bench_cross_wasm([[maybe_unused]] environment_t &env) {
         bench_utf8_whitespaces_kernels<sz_utf8_whitespaces_v128>(env, "v128");
         bench_utf8_delimiters_kernels<sz_utf8_delimiters_v128>(env, "v128");
         bench_utf8_wordbreaks_kernels<sz_utf8_wordbreaks_v128>(env, "v128");
-        bench_utf8_norm_kernels<sz_utf8_norm_v128>(env, "v128");
+        bench_utf8_normalize_kernels<sz_utf8_normalize_v128>(env, "v128");
         bench_utf8_find_denormalized_kernels<sz_utf8_find_denormalized_v128>(env, "v128");
         bench_utf8_uncased_fold_kernels<sz_utf8_uncased_fold_v128>(env, "v128");
         bench_utf8_uncased_search_kernels<sz_utf8_uncased_search_v128>(env, "v128");
@@ -53,7 +53,7 @@ void bench_cross_wasm([[maybe_unused]] environment_t &env) {
         bench_find_byteset_kernels<sz_find_byteset_v128relaxed, sz_rfind_byteset_v128relaxed>(env, "v128relaxed");
         bench_utf8_count_kernels<sz_utf8_count_v128relaxed>(env, "v128relaxed");
         bench_utf8_seek_kernels<sz_utf8_seek_v128relaxed>(env, "v128relaxed");
-        bench_utf8_norm_kernels<sz_utf8_norm_v128relaxed>(env, "v128relaxed");
+        bench_utf8_normalize_kernels<sz_utf8_normalize_v128relaxed>(env, "v128relaxed");
         bench_utf8_find_denormalized_kernels<sz_utf8_find_denormalized_v128relaxed>(env, "v128relaxed");
         bench_bytesum_kernels<sz_bytesum_v128relaxed>(env, "v128relaxed");
         bench_hash_kernels<sz_hash_v128relaxed>(env, "v128relaxed");

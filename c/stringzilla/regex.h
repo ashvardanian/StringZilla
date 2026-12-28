@@ -105,14 +105,14 @@ extern "C" {
  *      its matches report, and the lower index wins between patterns matching at one position.
  *  @param[in] case_sensitivity Whether patterns match bytes as written, or both sides are folded
  *      first, as the section on case folding describes.
- *  @param[out] malformed_index Where the index of the first refused pattern is written, only when
- *      the call returns @c sz_invalid_syntax_k; may be @c STRINGZILLA_NULL.
  *  @param[in] matches_budget Candidate starts a segment of a device call may mark, or zero for a
  *      default; a host tier ignores it.
- *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu reports.
+ *  @param[out] malformed_index Where the index of the first refused pattern is written, only when
+ *      the call returns @c sz_invalid_syntax_k; may be @c STRINGZILLA_NULL.
  *  @param[in] allocator Where the host block comes from, or @c STRINGZILLA_NULL for the heap, or
  *      Metal shared memory; on CUDA and ROCm kernels read a copy queued into device memory.
  *      Stored by value, so @ref sz_regex_engine_free needs none.
+ *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu reports.
  *  @param[in] stream Null on the CPU, or the device stream the call is enqueued on.
  *
  *  A device tier sizes the workspace by the matches budget, and a segment marking more candidate
@@ -125,9 +125,9 @@ extern "C" {
  *  - @c sz_device_memory_mismatch_k A @p stream or @p allocator its capability cannot use.
  */
 STRINGZILLA_API sz_status_t sz_regex_engine_init(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
-                                                 sz_case_sensitivity_t case_sensitivity, sz_size_t *malformed_index,
-                                                 sz_size_t matches_budget, sz_capability_t capabilities,
-                                                 sz_allocator_t *allocator, sz_stream_t stream);
+                                                 sz_case_sensitivity_t case_sensitivity, sz_size_t matches_budget,
+                                                 sz_size_t *malformed_index, sz_allocator_t *allocator,
+                                                 sz_capability_t capabilities, sz_stream_t stream);
 
 /** Returns the engine's block to the allocator that built it, once the work queued on @p stream is
  *  done with it, emptying @p engine. Join every other stream using it first. */
@@ -347,7 +347,7 @@ STRINGZILLA_API sz_status_t sz_regex_extract(sz_regex_engine_t const *engine, sz
 /** @copydoc sz_regex_engine_init */
 STRINGZILLA_API sz_status_t sz_regex_engine_init_serial(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
                                                         sz_case_sensitivity_t case_sensitivity,
-                                                        sz_size_t *malformed_index, sz_size_t matches_budget,
+                                                        sz_size_t matches_budget, sz_size_t *malformed_index,
                                                         sz_allocator_t *allocator, sz_stream_t stream);
 /** @copydoc sz_regex_workspace */
 STRINGZILLA_API sz_status_t sz_regex_workspace_serial(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
@@ -383,7 +383,7 @@ STRINGZILLA_API sz_status_t sz_regex_extract_serial(sz_regex_engine_t const *eng
 /** @copydoc sz_regex_engine_init */
 STRINGZILLA_API sz_status_t sz_regex_engine_init_haswell(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
                                                          sz_case_sensitivity_t case_sensitivity,
-                                                         sz_size_t *malformed_index, sz_size_t matches_budget,
+                                                         sz_size_t matches_budget, sz_size_t *malformed_index,
                                                          sz_allocator_t *allocator, sz_stream_t stream);
 /** @copydoc sz_regex_workspace */
 STRINGZILLA_API sz_status_t sz_regex_workspace_haswell(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
@@ -421,7 +421,7 @@ STRINGZILLA_API sz_status_t sz_regex_extract_haswell(sz_regex_engine_t const *en
 /** @copydoc sz_regex_engine_init */
 STRINGZILLA_API sz_status_t sz_regex_engine_init_icelake(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
                                                          sz_case_sensitivity_t case_sensitivity,
-                                                         sz_size_t *malformed_index, sz_size_t matches_budget,
+                                                         sz_size_t matches_budget, sz_size_t *malformed_index,
                                                          sz_allocator_t *allocator, sz_stream_t stream);
 /** @copydoc sz_regex_workspace */
 STRINGZILLA_API sz_status_t sz_regex_workspace_icelake(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
@@ -458,9 +458,9 @@ STRINGZILLA_API sz_status_t sz_regex_extract_icelake(sz_regex_engine_t const *en
 #if STRINGZILLA_TARGET_NEON
 /** @copydoc sz_regex_engine_init */
 STRINGZILLA_API sz_status_t sz_regex_engine_init_neon(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
-                                                      sz_case_sensitivity_t case_sensitivity,
-                                                      sz_size_t *malformed_index, sz_size_t matches_budget,
-                                                      sz_allocator_t *allocator, sz_stream_t stream);
+                                                      sz_case_sensitivity_t case_sensitivity, sz_size_t matches_budget,
+                                                      sz_size_t *malformed_index, sz_allocator_t *allocator,
+                                                      sz_stream_t stream);
 /** @copydoc sz_regex_workspace */
 STRINGZILLA_API sz_status_t sz_regex_workspace_neon(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
                                                     sz_size_t haystacks_bytes, sz_workspace_t *workspace,
@@ -495,7 +495,7 @@ STRINGZILLA_API sz_status_t sz_regex_extract_neon(sz_regex_engine_t const *engin
 /** @copydoc sz_regex_engine_init */
 STRINGZILLA_API sz_status_t sz_regex_engine_init_powervsx(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
                                                           sz_case_sensitivity_t case_sensitivity,
-                                                          sz_size_t *malformed_index, sz_size_t matches_budget,
+                                                          sz_size_t matches_budget, sz_size_t *malformed_index,
                                                           sz_allocator_t *allocator, sz_stream_t stream);
 /** @copydoc sz_regex_workspace */
 STRINGZILLA_API sz_status_t sz_regex_workspace_powervsx(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
@@ -534,9 +534,9 @@ STRINGZILLA_API sz_status_t sz_regex_extract_powervsx(sz_regex_engine_t const *e
 #if STRINGZILLA_TARGET_CUDA
 /** @copydoc sz_regex_engine_init */
 STRINGZILLA_API sz_status_t sz_regex_engine_init_cuda(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
-                                                      sz_case_sensitivity_t case_sensitivity,
-                                                      sz_size_t *malformed_index, sz_size_t matches_budget,
-                                                      sz_allocator_t *allocator, sz_stream_t stream);
+                                                      sz_case_sensitivity_t case_sensitivity, sz_size_t matches_budget,
+                                                      sz_size_t *malformed_index, sz_allocator_t *allocator,
+                                                      sz_stream_t stream);
 /** @copydoc sz_regex_workspace */
 STRINGZILLA_API sz_status_t sz_regex_workspace_cuda(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
                                                     sz_size_t haystacks_bytes, sz_workspace_t *workspace,
@@ -571,7 +571,7 @@ STRINGZILLA_API sz_status_t sz_regex_extract_cuda(sz_regex_engine_t const *engin
 /** @copydoc sz_regex_engine_init */
 STRINGZILLA_API sz_status_t sz_regex_engine_init_ampere(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
                                                         sz_case_sensitivity_t case_sensitivity,
-                                                        sz_size_t *malformed_index, sz_size_t matches_budget,
+                                                        sz_size_t matches_budget, sz_size_t *malformed_index,
                                                         sz_allocator_t *allocator, sz_stream_t stream);
 /** @copydoc sz_regex_workspace */
 STRINGZILLA_API sz_status_t sz_regex_workspace_ampere(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
@@ -608,7 +608,7 @@ STRINGZILLA_API sz_status_t sz_regex_extract_ampere(sz_regex_engine_t const *eng
 /** @copydoc sz_regex_engine_init */
 STRINGZILLA_API sz_status_t sz_regex_engine_init_hopper(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
                                                         sz_case_sensitivity_t case_sensitivity,
-                                                        sz_size_t *malformed_index, sz_size_t matches_budget,
+                                                        sz_size_t matches_budget, sz_size_t *malformed_index,
                                                         sz_allocator_t *allocator, sz_stream_t stream);
 /** @copydoc sz_regex_workspace */
 STRINGZILLA_API sz_status_t sz_regex_workspace_hopper(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
@@ -644,9 +644,9 @@ STRINGZILLA_API sz_status_t sz_regex_extract_hopper(sz_regex_engine_t const *eng
 #if STRINGZILLA_TARGET_ROCM
 /** @copydoc sz_regex_engine_init */
 STRINGZILLA_API sz_status_t sz_regex_engine_init_rocm(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
-                                                      sz_case_sensitivity_t case_sensitivity,
-                                                      sz_size_t *malformed_index, sz_size_t matches_budget,
-                                                      sz_allocator_t *allocator, sz_stream_t stream);
+                                                      sz_case_sensitivity_t case_sensitivity, sz_size_t matches_budget,
+                                                      sz_size_t *malformed_index, sz_allocator_t *allocator,
+                                                      sz_stream_t stream);
 /** @copydoc sz_regex_workspace */
 STRINGZILLA_API sz_status_t sz_regex_workspace_rocm(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
                                                     sz_size_t haystacks_bytes, sz_workspace_t *workspace,
@@ -680,9 +680,9 @@ STRINGZILLA_API sz_status_t sz_regex_extract_rocm(sz_regex_engine_t const *engin
 #if STRINGZILLA_TARGET_METAL
 /** @copydoc sz_regex_engine_init */
 STRINGZILLA_API sz_status_t sz_regex_engine_init_metal(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
-                                                       sz_case_sensitivity_t case_sensitivity,
-                                                       sz_size_t *malformed_index, sz_size_t matches_budget,
-                                                       sz_allocator_t *allocator, sz_stream_t stream);
+                                                       sz_case_sensitivity_t case_sensitivity, sz_size_t matches_budget,
+                                                       sz_size_t *malformed_index, sz_allocator_t *allocator,
+                                                       sz_stream_t stream);
 /** @copydoc sz_regex_workspace */
 STRINGZILLA_API sz_status_t sz_regex_workspace_metal(sz_regex_engine_t const *engine, sz_size_t haystacks_count,
                                                      sz_size_t haystacks_bytes, sz_workspace_t *workspace,
@@ -738,21 +738,21 @@ STRINGZILLA_API sz_status_t sz_regex_find_kernel(sz_kernel_kind_t kind, sz_capab
 #include "stringzilla/regex/cuda.cuh"   // `sz_regex_engine_init_cuda`
 #include "stringzilla/regex/rocm.cuh"   // `sz_regex_engine_init_rocm`
 #include "stringzilla/regex/metal.h"    // `sz_regex_engine_init_metal`
-#endif // STRINGZILLA_HEADER_ONLY
+#endif                                  // STRINGZILLA_HEADER_ONLY
 
 #if STRINGZILLA_HEADER_ONLY
 
 STRINGZILLA_API sz_status_t sz_regex_engine_init(sz_regex_engine_t *engine, sz_strings_view_t const *patterns,
-                                                 sz_case_sensitivity_t case_sensitivity, sz_size_t *malformed_index,
-                                                 sz_size_t matches_budget, sz_capability_t capabilities,
-                                                 sz_allocator_t *allocator, sz_stream_t stream) {
+                                                 sz_case_sensitivity_t case_sensitivity, sz_size_t matches_budget,
+                                                 sz_size_t *malformed_index, sz_allocator_t *allocator,
+                                                 sz_capability_t capabilities, sz_stream_t stream) {
     sz_unused_(engine), sz_unused_(patterns), sz_unused_(case_sensitivity), sz_unused_(malformed_index),
         sz_unused_(matches_budget), sz_unused_(capabilities), sz_unused_(allocator), sz_unused_(stream);
     return sz_missing_library_k;
 }
 
 STRINGZILLA_API void sz_regex_engine_free(sz_regex_engine_t *engine, sz_stream_t stream) {
-    sz_engine_release_device_(engine->memory_device, engine->memory_bytes, engine->capability, stream);
+    sz_engine_release_device_(&engine->tables, engine->capability, stream);
     sz_regex_engine_free_(engine, stream);
 }
 

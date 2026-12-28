@@ -1,42 +1,42 @@
 /**
- *  @file include/stringzilla/utf8_norm/metal.h
+ *  @file include/stringzilla/utf8_normalize/metal.h
  *  @author Ash Vardanian
  *  @date October 4, 2026
  *  @brief Unicode normalization in caller-owned Metal buffers.
  */
-#ifndef STRINGZILLA_UTF8_NORM_METAL_H_
-#define STRINGZILLA_UTF8_NORM_METAL_H_
+#ifndef STRINGZILLA_UTF8_NORMALIZE_METAL_H_
+#define STRINGZILLA_UTF8_NORMALIZE_METAL_H_
 
 #include "stringzilla/types.h" // `sz_size_t`
 
 #if STRINGZILLA_ARCH_METAL_
 
-#include "stringzilla/metal.h"            // `sz_metal_size_t`
-#include "stringzilla/utf8_norm/serial.h" // `sz_size_t`
+#include "stringzilla/metal.h"                 // `sz_metal_size_t`
+#include "stringzilla/utf8_normalize/serial.h" // `sz_size_t`
 
 #if defined(__cplusplus)
 extern "C" {
 #endif
 
 #if STRINGZILLA_TARGET_METAL
-#if STRINGZILLA_FAMILY_UTF8_NORM
+#if STRINGZILLA_FAMILY_UTF8_NORMALIZE
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wc23-extensions"
-static char const sz_utf8_norm_source_metal_[] = {
-#embed "stringzilla/utf8_norm/tables.h"
+static char const sz_utf8_normalize_source_metal_[] = {
+#embed "stringzilla/utf8_normalize/tables.h"
     , '\n',
-#embed "stringzilla/utf8_norm/metal.metal"
+#embed "stringzilla/utf8_normalize/metal.metal"
     , 0};
 #pragma clang diagnostic pop
 
-typedef struct sz_utf8_norm_arguments_metal_t {
+typedef struct sz_utf8_normalize_arguments_metal_t {
     sz_u64_t length, form, chunks;
-} sz_utf8_norm_arguments_metal_t;
+} sz_utf8_normalize_arguments_metal_t;
 
-STRINGZILLA_API sz_status_t sz_utf8_norm_metal(sz_cptr_t source, sz_size_t source_length, sz_normal_form_t form,
-                                               sz_ptr_t target, sz_size_t *target_length, sz_stream_t stream) {
-    sz_size_t const capacity = sz_utf8_norm_target_capacity(source_length, form);
+STRINGZILLA_API sz_status_t sz_utf8_normalize_metal(sz_cptr_t source, sz_size_t source_length, sz_normal_form_t form,
+                                                    sz_ptr_t target, sz_size_t *target_length, sz_stream_t stream) {
+    sz_size_t const capacity = sz_utf8_normalize_target_capacity(source_length, form);
     if (capacity == STRINGZILLA_SIZE_MAX) return sz_unexpected_dimensions_k;
     sz_metal_call_t call;
     sz_status_t status = sz_device_enter_metal_(stream, &call);
@@ -49,10 +49,10 @@ STRINGZILLA_API sz_status_t sz_utf8_norm_metal(sz_cptr_t source, sz_size_t sourc
                           !sz_metal_resolve_call_(&call, target, capacity, buffers + 1)))
         return sz_metal_commit_(&call, sz_device_memory_mismatch_k);
     sz_size_t const chunks = sz_size_divide_round_up(source_length, (sz_size_t)64);
-    sz_utf8_norm_arguments_metal_t const arguments = {source_length, (sz_u64_t)form, chunks};
+    sz_utf8_normalize_arguments_metal_t const arguments = {source_length, (sz_u64_t)form, chunks};
     if (source_length <= 16384) {
-        void *const pipeline = sz_metal_pipeline_(call.record, sz_utf8_norm_source_metal_,
-                                                  "sz_utf8_norm_metal_kernel_");
+        void *const pipeline = sz_metal_pipeline_(call.record, sz_utf8_normalize_source_metal_,
+                                                  "sz_utf8_normalize_metal_kernel_");
         sz_size_t const ceiling = pipeline ? sz_metal_count_(pipeline, "maxTotalThreadsPerThreadgroup") : 0;
         if (!ceiling) return sz_metal_commit_(&call, sz_device_code_mismatch_k);
         sz_size_t const threads = sz_min_of_two(
@@ -64,10 +64,12 @@ STRINGZILLA_API sz_status_t sz_utf8_norm_metal(sz_cptr_t source, sz_size_t sourc
     }
     sz_size_t const groups = sz_size_divide_round_up(chunks, (sz_size_t)32);
     if (groups > 0xFFFFFFFFu) return sz_metal_commit_(&call, sz_unexpected_dimensions_k);
-    void *const count = sz_metal_pipeline_(call.record, sz_utf8_norm_source_metal_, "sz_utf8_norm_count_metal_kernel_");
-    void *const offsets = sz_metal_pipeline_(call.record, sz_utf8_norm_source_metal_,
-                                             "sz_utf8_norm_offsets_metal_kernel_");
-    void *const write = sz_metal_pipeline_(call.record, sz_utf8_norm_source_metal_, "sz_utf8_norm_write_metal_kernel_");
+    void *const count = sz_metal_pipeline_(call.record, sz_utf8_normalize_source_metal_,
+                                           "sz_utf8_normalize_count_metal_kernel_");
+    void *const offsets = sz_metal_pipeline_(call.record, sz_utf8_normalize_source_metal_,
+                                             "sz_utf8_normalize_offsets_metal_kernel_");
+    void *const write = sz_metal_pipeline_(call.record, sz_utf8_normalize_source_metal_,
+                                           "sz_utf8_normalize_write_metal_kernel_");
     if (!count || !offsets || !write || sz_metal_count_(count, "threadExecutionWidth") != 32 ||
         sz_metal_count_(offsets, "threadExecutionWidth") != 32 ||
         sz_metal_count_(count, "maxTotalThreadsPerThreadgroup") < 32 ||
@@ -90,7 +92,7 @@ STRINGZILLA_API sz_status_t sz_utf8_norm_metal(sz_cptr_t source, sz_size_t sourc
     sz_metal_do_(scratch, "release");
     return sz_metal_commit_(&call, sz_success_k);
 }
-#endif // STRINGZILLA_FAMILY_UTF8_NORM
+#endif // STRINGZILLA_FAMILY_UTF8_NORMALIZE
 
 #endif // STRINGZILLA_TARGET_METAL
 
@@ -99,4 +101,4 @@ STRINGZILLA_API sz_status_t sz_utf8_norm_metal(sz_cptr_t source, sz_size_t sourc
 #endif
 
 #endif // STRINGZILLA_ARCH_METAL_
-#endif // STRINGZILLA_UTF8_NORM_METAL_H_
+#endif // STRINGZILLA_UTF8_NORMALIZE_METAL_H_

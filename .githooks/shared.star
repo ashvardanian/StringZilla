@@ -7592,10 +7592,12 @@ def _clang_format_on_changed_lines(c):
     if c.read("worktree", ".clang-format") == None:
         return []
     ranges = ["--lines=%d:%d" % (start, end) for start, end in c.ranges()]
-    result = c.tool(["clang-format", "--dry-run", "-Werror", "--assume-filename=" + c.path()] + ranges,
-                    c.read("index", c.path()) or "")
-    if result == None or result[0] == 0:
-        return []
+    command = ["clang-format", "--dry-run", "-Werror", "--assume-filename=" + c.path()]
+    # Ranges misalign a trailing comment against its unchanged neighbors, so a file clean as a whole passes too.
+    for arguments in [ranges, []]:
+        result = c.tool(command + arguments, c.read("index", c.path()) or "")
+        if result == None or result[0] == 0:
+            return []
     return [c.deny(None, "%s is not clang-format clean on its changed lines;\n" % c.path() +
                          "            run: git clang-format --staged, or clang-format -i %s for the whole file, then restage" % c.path())]
 
@@ -8751,13 +8753,13 @@ def _binding_callbacks_never_raise(c):
                             "            non-throwing in a typed binding, or report through the unraisable hook and cancel in a dynamic one:")]
 
 check("binding_callbacks_never_raise", _binding_callbacks_never_raise, paths = SDK_BINDING_SOURCES, exclude = BINDING_TESTS)
-example(rejects = "binding_callbacks_never_raise", path = "swift/Probe.swift", text = source_file("swift/Probe.swift", r"""public typealias Progress = @Sendable (_ completed: Int, _ total: Int) throws -> Bool
+example(rejects = "binding_callbacks_never_raise", path = "swift/Probe.swift", text = source_file("swift/Probe.swift", r"""public typealias Progress = @Sendable (_ completed: Int, _ total: Int) throws(Error) -> Bool
 """), settings = {"shared_bindings": True})
 example(accepts = "binding_callbacks_never_raise", path = "swift/Probe.swift", text = source_file("swift/Probe.swift", r"""public typealias Progress = @Sendable (_ completed: Int, _ total: Int) -> Bool
 
-public func open(path: String, progress: Progress) throws -> Index { try Index(path: path) }
+public func open(path: String, progress: Progress) throws(Error) -> Index { try Index(path: path) }
 
-func withBytes<Result>(_ body: (UnsafeRawBufferPointer) throws -> Result) rethrows -> Result { try body(bytes) }
+func withBytes<Result>(_ body: (UnsafeRawBufferPointer) throws(Error) -> Result) rethrows -> Result { try body(bytes) }
 """), settings = {"shared_bindings": True})
 example(rejects = "binding_callbacks_never_raise", path = "rust/probe.rs", text = source_file("rust/probe.rs", r"""fn admit(handler: &dyn Fn(u64) -> bool, key: u64) -> bool {
     std::panic::catch_unwind(|| handler(key)).unwrap_or(false)
@@ -8986,7 +8988,7 @@ def _static_objects_absent(c):
     code = c.lines(view = "code")
     for number in added_hit_lines(c, ["static"]):
         line = re.sub(r"^\s+", "", code[number - 1], 1)
-        if not re.search(r"^((inline|constinit)\s+)*static\s", line) or re.search(r"(^|[^A-Za-z0-9_])(constexpr|thread_local)([^A-Za-z0-9_]|$)", line):
+        if not re.search(r"^((inline|constinit)\s+)*static\s", line) or re.search(r"(^|[^A-Za-z0-9_])(constexpr|thread_local|__global__)([^A-Za-z0-9_]|$)", line):
             continue
         declared = re.sub(r"[={;].*$", "", line, 1)
         parenthesis = declared.find("(")
@@ -9083,6 +9085,11 @@ static_assert(sizeof(probe_t) <= 64,
 example(accepts = "static_objects_absent", path = "src/probe.cuh", text = source_file("src/probe.cuh", r"""static __device__ __forceinline__ float probe_bound(int, float const&,
                                                     float const& target) noexcept {
     return target;
+}
+"""), settings = {"shared_bindings": True})
+example(accepts = "static_objects_absent", path = "src/probe.cuh", text = source_file("src/probe.cuh", r"""static __global__ void __launch_bounds__(probe_block_size_k, 1)
+    probe_kernel_(float* values, unsigned count) {
+    for (unsigned index = 0; index != count; ++index) values[index] = 0.0f;
 }
 """), settings = {"shared_bindings": True})
 example(rejects = "static_objects_absent", path = "src/probe.hpp", text = source_file("src/probe.hpp", r"""inline int probe_count() noexcept {
@@ -10065,7 +10072,7 @@ example(rejects = "mojo_skips_through_helper", path = "mojo/probe.mojo", text = 
 example(accepts = "mojo_skips_through_helper", path = "mojo/probe.mojo", text = source_file("mojo/probe.mojo", "def _skipped(reason: String):\n    \"\"\"Announces a skipped test.\"\"\"\n    print(\"skipped:\", reason)\n\n\ndef test_probe() raises:\n    \"\"\"Probes nothing.\"\"\"\n    _skipped(\"needs a GPU\")\n"))
 
 def _tests_avoid_serial_references(c):
-    if c.path() in c.setting("private_surface_tests"):
+    if c.path() in c.setting("private_surface_tests") or re.search(r"/cross_serial\.\w+$", c.path()):
         return []
     serial_uses = []
     pending = []
@@ -10093,6 +10100,8 @@ def _tests_avoid_serial_references(c):
 
 check("tests_avoid_serial_references", _tests_avoid_serial_references, paths = within(["test", "bench"], HARNESS_C_EXTENSIONS),
       patterns = {"serial": "serial|_oracle|_naive|_golden"})
+example(accepts = "tests_avoid_serial_references", path = "test/cross_serial.cpp", text = source_file("test/cross_serial.cpp", r"""constexpr probe_kernels_t probe_serial {sz_probe_serial};
+"""))
 example(rejects = "tests_avoid_serial_references", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""#include <@sibling_projects@/probe/serial.h>
 """))
 example(rejects = "tests_avoid_serial_references", path = "test/probe.cpp", text = source_file("test/probe.cpp", r"""int probe_reference(int value) { return sz_probe_serial(value); }
@@ -11500,6 +11509,86 @@ example(accepts = "math_spellings", path = "include/@project_include_prefix@/pro
         text = source_file("include/@project_include_prefix@/probe.cu", "__device__ inline float probe(float value) { return std::fmax(rsqrt(value), 0.0f); }\n"))
 
 # endregion Pointers and Types
+
+# region Failures, Lifetimes and Names
+
+check("swift_throws_typed", paths = ["swift/*.swift"], exclude = BINDING_TESTS, view = "code",
+      patterns = {"untyped": r"\bthrows(\s*$|\s+[^\s(]|\s*\{)"},
+      message = "{path} throws without a type, which boxes every error on the heap; write `throws(Error)`, in closures too:")
+example(rejects = "swift_throws_typed", path = "swift/Probe.swift", text = source_file("swift/Probe.swift", r"""public func probe() throws -> Int { 1 }
+"""))
+example(accepts = "swift_throws_typed", path = "swift/Probe.swift", text = source_file("swift/Probe.swift", r"""public func probe() throws(Error) -> Int { 1 }
+public func borrow<R>(_ body: () throws(Error) -> R) rethrows -> R { try body() }
+"""))
+
+check("rust_one_error_type", paths = ["rust/*.rs"], view = "code",
+      patterns = {"another": r"\bpub\s+(enum\s+\w*Error|struct\s+\w+Error)\b"},
+      message = "{path} declares another error type; return the crate's `Error { status, message }`:")
+example(rejects = "rust_one_error_type", path = "rust/probe.rs", text = source_file("rust/probe.rs", r"""pub enum ProbeError { Malformed(usize) }
+"""))
+example(accepts = "rust_one_error_type", path = "rust/probe.rs", text = source_file("rust/probe.rs", r"""pub struct Error { pub status: Status, pub message: &'static str }
+"""))
+
+check("acronyms_capitalized", paths = ["rust/*.rs", "*.mojo"], view = "code",
+      patterns = {"humped": r"\b(struct|enum|trait|type|union|comptime)\s+\w*?(Cpu|Gpu|Cuda|Hip|Rocm|Sha|Hmac|Aes|Gcm|Utf|Ram|Vram|Nvme|Glu)([A-Z0-9<({:;=\s]|$)"},
+      message = "{path} declares a type with a lowercased acronym; write CPU, CUDA, SHA256 or UTF8 whole:")
+example(rejects = "acronyms_capitalized", path = "rust/probe.rs", text = source_file("rust/probe.rs", r"""pub struct CudaStream;
+"""))
+example(accepts = "acronyms_capitalized", path = "rust/probe.rs", text = source_file("rust/probe.rs", r"""pub struct CUDAStream;
+pub struct Shape;
+"""))
+
+check("waits_never_discarded", paths = C_FAMILY, view = "code",
+      patterns = {"dropped": r"\[\[maybe_unused\]\]\s+status_t\s+const\s+\w+\s*=.*\bwait\("},
+      message = "{path} ignores a failed wait; memory the device may still write must be abandoned:")
+example(rejects = "waits_never_discarded", path = "include/probe.hpp", text = source_file("include/probe.hpp", r"""inline void probe(stream_t &stream) noexcept { [[maybe_unused]] status_t const waited = stream.wait(); }
+"""))
+example(accepts = "waits_never_discarded", path = "include/probe.hpp", text = source_file("include/probe.hpp", r"""inline bool probe(stream_t &stream) noexcept { return stream.wait() == status_t::success_k; }
+"""))
+
+check("allocators_answer_null", paths = ["include/*.hpp", "cpp/*.hpp"], view = "code",
+      patterns = {"thrown": r"\bthrow\s+[A-Za-z_:]|\ballocate_(or_throw|nothrow)\w*"},
+      message = "{path} throws from library code; `allocate` answers null and a container turns it into a status:")
+example(rejects = "allocators_answer_null", path = "include/@project_include_prefix@/probe.hpp", text = source_file("include/@project_include_prefix@/probe.hpp", r"""inline void probe() { throw std::bad_alloc(); }
+"""))
+example(accepts = "allocators_answer_null", path = "include/@project_include_prefix@/probe.hpp", text = source_file("include/@project_include_prefix@/probe.hpp", r"""inline int *probe() noexcept { return nullptr; }
+"""))
+
+check("concepts_say_readable", paths = ["*.hpp", "*.cuh"], view = "code",
+      patterns = {"access": r"\bconcept\s+an?_(mutable|const)_"},
+      message = "{path} names a concept's access `mutable` or `const`; say `a_writable_` or `a_readable_`:")
+example(rejects = "concepts_say_readable", path = "include/@project_include_prefix@/probe.hpp", text = source_file("include/@project_include_prefix@/probe.hpp", r"""template <typename type_>
+concept a_mutable_probe = requires(type_ &value) { value.reset(); };
+"""))
+
+check("ownership_flags_absent", paths = ["python/*.c", "python/*.h", "javascript/*.c", "rust/*.rs", "*.mojo", "swift/*.swift"], view = "code",
+      patterns = {"flag": r"\b(int|bool)\s+(const\s+)?(got|have|owns)_\w+|\b(owned|owns_\w+)\s*:\s*[Bb]ool\b"},
+      message = "{path} tracks ownership in a flag; zero what is not held yet, so one cleanup releases it all:")
+example(rejects = "ownership_flags_absent", path = "python/probe.c", text = source_file("python/probe.c", r"""static int probe(void) { int got_buffer = 0; return got_buffer; }
+"""))
+
+def _rust_scope_last(c):
+    lines = c.lines(view = "code")
+    early = [line for line in added_hit_lines(c, ["scope"])
+             if re.search(r"Scope<[^>]*>,\s*[a-z_]\w*\s*:", lines[line - 1]) or
+                (re.search(r"Scope<[^>]*>,\s*$", lines[line - 1]) and line < len(lines) and re.match(r"\s*[a-z_]\w*\s*:", lines[line]))]
+    if not early:
+        return []
+    return [c.deny(early, "%s takes the stream's scope before other arguments; it goes last in every verb:" % c.path())]
+
+check("rust_scope_last", _rust_scope_last, paths = ["rust/*.rs"], view = "code", patterns = {"scope": r"\bscope\s*:.*Scope<"})
+example(rejects = "rust_scope_last", path = "rust/probe.rs", text = source_file("rust/probe.rs", r"""pub fn probe<'scope>(
+    scope: &'scope Scope<'scope, '_, CUDA>,
+    count: usize,
+) {}
+"""))
+example(accepts = "rust_scope_last", path = "rust/probe.rs", text = source_file("rust/probe.rs", r"""pub fn probe<'scope>(
+    count: usize,
+    scope: &'scope Scope<'scope, '_, CUDA>,
+) {}
+"""))
+
+# endregion Failures, Lifetimes and Names
 
 # region Commit Messages
 

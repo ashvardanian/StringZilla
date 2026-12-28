@@ -606,7 +606,7 @@ static sz_capability_kernels_t const *sz_subdocuments_find_capabilities(void) {
 STRINGZILLA_API sz_status_t sz_subdocuments_engine_init(sz_subdocuments_engine_t *engine,
                                                         sz_strings_view_t const *paths, sz_subdocuments_format_t format,
                                                         sz_subdocuments_options_t options, sz_size_t *malformed_index,
-                                                        sz_capability_t capabilities, sz_allocator_t *allocator,
+                                                        sz_allocator_t *allocator, sz_capability_t capabilities,
                                                         sz_stream_t stream) {
     sz_capability_kernels_t const *lists = sz_subdocuments_engine_init_capabilities();
     sz_kernel_subdocuments_engine_init_t const kernel = (sz_kernel_subdocuments_engine_init_t)sz_kernel_pick_(
@@ -615,7 +615,7 @@ STRINGZILLA_API sz_status_t sz_subdocuments_engine_init(sz_subdocuments_engine_t
 }
 
 STRINGZILLA_API void sz_subdocuments_engine_free(sz_subdocuments_engine_t *engine, sz_stream_t stream) {
-    sz_engine_release_device_(engine->memory_device, engine->memory_bytes, engine->capability, stream);
+    sz_engine_release_device_(&engine->tables, engine->capability, stream);
     sz_subdocuments_engine_free_(engine, stream);
 }
 

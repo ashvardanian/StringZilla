@@ -45,7 +45,7 @@ Each family can also be included on its own when you only need a slice of the AP
 #include <stringzilla/utf8_graphemes.h> // `sz_utf8_graphemes_best`
 #include <stringzilla/utf8_sentences.h> // `sz_utf8_sentences_best`
 #include <stringzilla/utf8_linebreaks.h> // `sz_utf8_linebreaks_best`
-#include <stringzilla/utf8_norm.h> // `sz_utf8_norm_best`, `sz_utf8_find_denormalized_best`
+#include <stringzilla/utf8_normalize.h> // `sz_utf8_normalize_best`, `sz_utf8_find_denormalized_best`
 #include <stringzilla/utf8_uncased.h> // `sz_utf8_uncased_needle_init_best`, `sz_utf8_uncased_search_best`
 #include <stringzilla/utf8_uncased_fold.h> // `sz_utf8_uncased_fold_best`
 ```
@@ -363,12 +363,12 @@ The C API fills a caller-owned `order` array and reports success through a `sz_s
 ```c
 sz_status_t sz_sort_order_best(
     sz_strings_view_t const *strings, sz_size_t top_count, sz_bool_t reverse,
-    sz_allocator_t *allocator, sz_size_t *order,
+    sz_size_t *order, sz_allocator_t *allocator,
     sz_capability_t capabilities, sz_stream_t stream);
 
 sz_status_t sz_sort_uncased_order_best(
     sz_strings_view_t const *strings, sz_size_t top_count, sz_bool_t reverse,
-    sz_allocator_t *allocator, sz_size_t *order,
+    sz_size_t *order, sz_allocator_t *allocator,
     sz_capability_t capabilities, sz_stream_t stream);
 ```
 
@@ -387,7 +387,7 @@ int main(void) {
     sz_strings_from_null_terminated_strings(fruits, 3, &strings);
 
     sz_size_t order[3];
-    sz_status_t status = sz_sort_order_best(&strings, /*top_count*/ 0, sz_false_k, NULL, order, capabilities, NULL);
+    sz_status_t status = sz_sort_order_best(&strings, /*top_count*/ 0, sz_false_k, order, NULL, capabilities, NULL);
     assert(status == sz_success_k);
     assert(order[0] == 1 && order[1] == 0 && order[2] == 2); // apple, banana, cherry
     return 0;
@@ -401,8 +401,8 @@ int main(void) {
 ```c
 sz_status_t sz_intersect_best(
     sz_strings_view_t const *first_strings, sz_strings_view_t const *second_strings,
-    sz_allocator_t *allocator, sz_u64_t seed, sz_size_t *intersection_count,
-    sz_size_t *first_positions, sz_size_t *second_positions,
+    sz_u64_t seed, sz_size_t *intersection_count, sz_size_t *first_positions,
+    sz_size_t *second_positions, sz_allocator_t *allocator,
     sz_capability_t capabilities, sz_stream_t stream);
 ```
 
@@ -418,7 +418,7 @@ sz_strings_from_null_terminated_strings(second, 4, &b);
 
 sz_size_t intersection_count;
 sz_size_t a_positions[3], b_positions[3];  // sized to the smaller collection
-sz_status_t status = sz_intersect_best(&a, &b, NULL, /*seed*/ 0, &intersection_count, a_positions, b_positions,
+sz_status_t status = sz_intersect_best(&a, &b, /*seed*/ 0, &intersection_count, a_positions, b_positions, NULL,
                                        capabilities, NULL);
 assert(intersection_count == 2); // "banana" and "cherry"
 ```
@@ -453,7 +453,7 @@ sz_status_t sz_strings_to_rows_best(sz_strings_view_t const *strings, sz_size_t 
 
 No conversion allocates: `tape->count` is how many strings its offsets block holds and `tape->payload_bytes` how many bytes its payload block holds, and the offsets width is the one the span names.
 Each verb has a sizing query, like `sz_strings_escape_workspace_best`, that reports from the count and total bytes alone the payload that always suffices and the workspace a GPU needs, which is none on the CPU.
-The bound is the input for gathering, lookups and unescaping, 6x for JSON and HTML escapes, 4x for terminals, 3x for URLs, 2x for hexadecimal, 2x plus 2 bytes per string for CSV, and `sz_utf8_norm_target_capacity` for normalization.
+The bound is the input for gathering, lookups and unescaping, 6x for JSON and HTML escapes, 4x for terminals, 3x for URLs, 2x for hexadecimal, 2x plus 2 bytes per string for CSV, and `sz_utf8_normalize_target_capacity` for normalization.
 A smaller payload is accepted, and is no error: every offset is still written as the bytes the strings before it need, so `offsets[count]` names the payload the whole output needs, and only the strings ending within the payload get their bytes.
 A caller that sized to the bound never needs to look; any other compares `offsets[count]` with `payload_bytes` after the call, or after joining the stream on a GPU, and retries with that many bytes.
 A 32-bit tape saturates its offsets at `UINT32_MAX`, so its payload must stay below that, and a 64-bit one takes the rest.
@@ -584,8 +584,8 @@ Each init takes the mask, the allocator and a stream last, and each round is a s
 
 ```c
 sz_status_t sz_levenshtein_engine_init(sz_levenshtein_engine_t *engine, sz_strings_view_t const *queries,
-                                       sz_levenshtein_symbol_t symbol, sz_capability_t capabilities,
-                                       sz_allocator_t *allocator, sz_stream_t stream);
+                                       sz_levenshtein_symbol_t symbol, sz_allocator_t *allocator,
+                                       sz_capability_t capabilities, sz_stream_t stream);
 sz_status_t sz_levenshtein_distances_workspace(sz_levenshtein_engine_t const *engine, sz_size_t candidates_count,
                                                sz_size_t candidates_bytes, sz_workspace_t *workspace,
                                                sz_stream_t stream);
@@ -637,7 +637,7 @@ sz_stream_t stream;
 sz_stream_init_cuda(0, &stream);
 sz_strings_view_t candidates;
 sz_strings_from_span(&tape, &candidates);
-sz_levenshtein_engine_init(&engine, &queries, sz_levenshtein_bytes_k, caps, NULL, stream);
+sz_levenshtein_engine_init(&engine, &queries, sz_levenshtein_bytes_k, NULL, caps, stream);
 sz_workspace_t needed;
 sz_levenshtein_distances_workspace(&engine, candidates.count, 0, &needed, stream);
 sz_allocator_init_device_best(&device, caps);
@@ -666,7 +666,7 @@ It returns `sz_missing_kernel_k` when no capability in the mask has the kernel, 
   This is how the prebuilt libraries ship, so a single binary runs optimally on any CPU.
 - __Header-only builds, `STRINGZILLA_HEADER_ONLY=1`.__
   The kernels your compiler flags enable inline into your translation unit, so calling one of them by name, like `sz_find_haswell`, costs no indirection at all.
-  The dispatch points and finders compile to stubs returning `sz_missing_library_k`, while the C++ layer runs the serial kernels over its default mask, which is empty here.
+  The dispatch points and finders compile to stubs returning `sz_missing_library_k`, and the C++ verbs of `cpp/` refuse to compile there.
 
 Capabilities are introspectable at both compile and run time.
 `sz_capability_t` is a 64-bit mask from `capabilities.h`, one bit per capability.

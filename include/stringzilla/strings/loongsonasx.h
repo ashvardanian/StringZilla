@@ -14,9 +14,9 @@
 #if STRINGZILLA_ARCH_LOONGARCH64_
 #if STRINGZILLA_ARCH_LOONGARCH64_LOONGSONASX_
 
-#include "stringzilla/find/loongsonasx.h"      // `sz_find_byteset_loongsonasx_`
-#include "stringzilla/utf8_norm/loongsonasx.h" // `sz_utf8_norm_loongsonasx`, `sz_utf8_find_denormalized_loongsonasx`
-#include "stringzilla/strings/serial.h"        // `sz_strings_walks_t`
+#include "stringzilla/find/loongsonasx.h"           // `sz_find_byteset_loongsonasx_`
+#include "stringzilla/utf8_normalize/loongsonasx.h" // `sz_utf8_normalize_loongsonasx`, `sz_utf8_find_denormalized_loongsonasx`
+#include "stringzilla/strings/serial.h"             // `sz_strings_walks_t`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -223,7 +223,7 @@ STRINGZILLA_API sz_status_t sz_strings_normalize_loongsonasx(sz_strings_view_t c
                                                              sz_size_t workspace_bytes, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     return sz_strings_normalize_with_(strings, order, count, form, tape, workspace, workspace_bytes,
-                                      &sz_utf8_norm_loongsonasx);
+                                      &sz_utf8_normalize_loongsonasx);
 }
 #endif // STRINGZILLA_FAMILY_STRINGS
 

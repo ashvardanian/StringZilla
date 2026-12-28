@@ -166,7 +166,7 @@ STRINGZILLA_CONSTEXPR sz_bool_t sz_levenshtein_long_tiled_metal_(sz_levenshtein_
  */
 STRINGZILLA_INLINE sz_status_t sz_levenshtein_bind_head_metal_(sz_levenshtein_engine_t *engine, sz_size_t buckets_bound,
                                                                sz_stream_metal_t_ *context) {
-    char *const block = (char *)engine->memory;
+    char *const block = (char *)engine->tables.host;
     sz_levenshtein_head_metal_t *const head = (sz_levenshtein_head_metal_t *)block;
     head->buckets = sz_min_of_two(sz_levenshtein_engine_words_max_(engine), (sz_size_t)sz_levenshtein_gpu_words_max_k);
     head->bucket_offsets = sizeof(sz_levenshtein_head_metal_t);
@@ -305,17 +305,18 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_metal(sz_levenshtein_engi
                                           aligned_head_bytes + offsets_bytes + text_bytes, &unified, stream, &built);
     if (status != sz_success_k) return status;
     sz_metal_bound_t memory;
-    if (!sz_metal_resolve_(record, built.memory, built.memory_bytes, &memory)) status = sz_device_memory_mismatch_k;
+    if (!sz_metal_resolve_(record, built.tables.host, built.tables.bytes, &memory))
+        status = sz_device_memory_mismatch_k;
     else status = sz_levenshtein_bind_head_metal_(&built, buckets_bound, record);
     if (status != sz_success_k) {
         sz_levenshtein_engine_free_(&built, stream);
         return status;
     }
-    sz_levenshtein_head_metal_t *const head = (sz_levenshtein_head_metal_t *)built.memory;
+    sz_levenshtein_head_metal_t *const head = (sz_levenshtein_head_metal_t *)built.tables.host;
     head->query_offsets = aligned_head_bytes;
     head->query_text = head->query_offsets + offsets_bytes;
-    sz_size_t *const offsets = (sz_size_t *)sz_advance_bytes_(built.memory, head->query_offsets);
-    char *const text = (char *)built.memory + head->query_text;
+    sz_size_t *const offsets = (sz_size_t *)sz_advance_bytes_(built.tables.host, head->query_offsets);
+    char *const text = (char *)built.tables.host + head->query_text;
     sz_size_t cursor = 0;
     for (sz_size_t index = 0; index != queries->count; ++index) {
         offsets[index] = cursor;
@@ -421,8 +422,8 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_long_pass_metal_(sz_levenshtein_en
                                                                sz_levenshtein_long_layout_metal_t layout,
                                                                sz_levenshtein_long_arguments_metal_t batch,
                                                                sz_metal_bound_t const *buffers, sz_metal_call_t *call) {
-    sz_levenshtein_head_metal_t const *const head = (sz_levenshtein_head_metal_t const *)engine->memory;
-    sz_u32_t const *const query_order = (sz_u32_t const *)sz_advance_bytes_const_(engine->memory, head->order);
+    sz_levenshtein_head_metal_t const *const head = (sz_levenshtein_head_metal_t const *)engine->tables.host;
+    sz_u32_t const *const query_order = (sz_u32_t const *)sz_advance_bytes_const_(engine->tables.host, head->order);
     char const *const kernel = engine->symbol == sz_levenshtein_runes_k ? "sz_levenshtein_long_utf8_metal_kernel_"
                                                                         : "sz_levenshtein_long_metal_kernel_";
     sz_metal_size_t const threads = {32, 1, 1};
@@ -460,7 +461,7 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_long_metal_(sz_levenshtein_engine_
                                                           sz_metal_bound_t const *buffers,
                                                           sz_levenshtein_arguments_metal_t arguments,
                                                           sz_metal_call_t *call) {
-    sz_levenshtein_head_metal_t const *const head = (sz_levenshtein_head_metal_t const *)engine->memory;
+    sz_levenshtein_head_metal_t const *const head = (sz_levenshtein_head_metal_t const *)engine->tables.host;
     sz_levenshtein_long_arguments_metal_t batch = {0};
     batch.common = arguments;
     batch.query_offsets = head->query_offsets, batch.query_text = head->query_text;
@@ -494,7 +495,7 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_rounds_metal_(sz_levenshtein_engin
                                                             sz_metal_bound_t const *buffers,
                                                             sz_levenshtein_arguments_metal_t arguments,
                                                             sz_metal_call_t *call) {
-    char const *const block = (char const *)engine->memory;
+    char const *const block = (char const *)engine->tables.host;
     sz_levenshtein_head_metal_t const *const head = (sz_levenshtein_head_metal_t const *)block;
     sz_size_t const *const bucket_offsets = (sz_size_t const *)sz_advance_bytes_const_(block, head->bucket_offsets);
     sz_size_t const *const per_group = (sz_size_t const *)sz_advance_bytes_const_(block, head->per_group);
@@ -526,8 +527,8 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_rounds_metal_(sz_levenshtein_engin
 /** Whether a round launches a threaded rung, which draws its candidates in the longest-first
  *  order. */
 STRINGZILLA_INLINE sz_bool_t sz_levenshtein_threaded_metal_(sz_levenshtein_engine_t const *engine) {
-    sz_levenshtein_head_metal_t const *const head = (sz_levenshtein_head_metal_t const *)engine->memory;
-    sz_size_t const *const bucket_offsets = (sz_size_t const *)sz_advance_bytes_const_(engine->memory,
+    sz_levenshtein_head_metal_t const *const head = (sz_levenshtein_head_metal_t const *)engine->tables.host;
+    sz_size_t const *const bucket_offsets = (sz_size_t const *)sz_advance_bytes_const_(engine->tables.host,
                                                                                        head->bucket_offsets);
     for (sz_size_t bucket = 0; bucket != head->buckets && bucket + 1 < sz_levenshtein_gpu_warp_words_min_k; ++bucket)
         if (bucket_offsets[bucket] != bucket_offsets[bucket + 1]) return sz_true_k;
@@ -540,8 +541,8 @@ STRINGZILLA_INLINE sz_bool_t sz_levenshtein_threaded_metal_(sz_levenshtein_engin
 STRINGZILLA_INLINE sz_status_t sz_levenshtein_workspace_metal_(sz_levenshtein_engine_t const *engine,
                                                                sz_size_t candidates_count, sz_size_t *order_bytes,
                                                                sz_size_t *workspace_bytes) {
-    sz_levenshtein_head_metal_t const *const head = (sz_levenshtein_head_metal_t const *)engine->memory;
-    sz_size_t const *const bucket_offsets = (sz_size_t const *)sz_advance_bytes_const_(engine->memory,
+    sz_levenshtein_head_metal_t const *const head = (sz_levenshtein_head_metal_t const *)engine->tables.host;
+    sz_size_t const *const bucket_offsets = (sz_size_t const *)sz_advance_bytes_const_(engine->tables.host,
                                                                                        head->bucket_offsets);
     *order_bytes = 0, *workspace_bytes = 0;
     if (!candidates_count || !engine->count) return sz_success_k;
@@ -592,7 +593,7 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_distances_metal_(sz_levenshtein_en
     // The engine's block, the candidates' payload and offsets, the distances, the long queries'
     // scratch and the candidates' order, in kernel order.
     sz_metal_bound_t buffers[6] = {{0}};
-    if (!sz_metal_resolve_call_(call, engine->memory, engine->memory_bytes, &buffers[0]) ||
+    if (!sz_metal_resolve_call_(call, engine->tables.host, engine->tables.bytes, &buffers[0]) ||
         !sz_metal_resolve_call_(call, distances, distances_count * sizeof(sz_size_t), &buffers[3]))
         return sz_device_memory_mismatch_k;
     status = sz_metal_tape_call_(call, candidates, &buffers[1], &buffers[2]);
@@ -618,7 +619,7 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_distances_metal_(sz_levenshtein_en
         status = sz_levenshtein_order_longest_metal_(*candidates, order_buffers, call);
     }
     sz_levenshtein_arguments_metal_t arguments;
-    arguments.engine_host = (sz_u64_t)engine->memory;
+    arguments.engine_host = (sz_u64_t)engine->tables.host;
     arguments.masks = (sz_u64_t)engine->masks, arguments.masks_offsets = (sz_u64_t)engine->masks_offsets;
     arguments.symbol_to_class = (sz_u64_t)engine->symbol_to_class, arguments.lengths = (sz_u64_t)engine->lengths;
     arguments.order = 0;
@@ -627,8 +628,8 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_distances_metal_(sz_levenshtein_en
     arguments.candidates_layout = (sz_u64_t)candidates->layout;
     if (status == sz_success_k) status = sz_levenshtein_rounds_metal_(engine, candidates, buffers, arguments, call);
     if (status != sz_success_k) return status;
-    sz_levenshtein_head_metal_t const *const head = (sz_levenshtein_head_metal_t const *)engine->memory;
-    sz_size_t const *const bucket_offsets = (sz_size_t const *)sz_advance_bytes_const_(engine->memory,
+    sz_levenshtein_head_metal_t const *const head = (sz_levenshtein_head_metal_t const *)engine->tables.host;
+    sz_size_t const *const bucket_offsets = (sz_size_t const *)sz_advance_bytes_const_(engine->tables.host,
                                                                                        head->bucket_offsets);
     if (bucket_offsets[head->buckets] == engine->count) return sz_success_k;
     return sz_levenshtein_long_metal_(engine, candidates, buffers, arguments, call);
@@ -643,7 +644,8 @@ STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace_metal(sz_levensht
     sz_stream_metal_t_ *const record = sz_stream_record_metal_(stream);
     sz_metal_bound_t memory;
     if (!record) return sz_missing_gpu_k;
-    if (!sz_metal_resolve_(record, engine->memory, engine->memory_bytes, &memory)) return sz_device_memory_mismatch_k;
+    if (!sz_metal_resolve_(record, engine->tables.host, engine->tables.bytes, &memory))
+        return sz_device_memory_mismatch_k;
     sz_size_t order_bytes, bytes;
     sz_status_t const status = sz_levenshtein_workspace_metal_(engine, candidates_count, &order_bytes, &bytes);
     if (status == sz_success_k) sz_workspace_fill_device_(workspace, bytes, bytes, 0);

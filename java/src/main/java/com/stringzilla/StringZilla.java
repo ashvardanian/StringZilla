@@ -203,8 +203,8 @@ public final class StringZilla {
     // endregion
 
     // region Normalization and Collections
-    private static final MethodHandle STRINGZILLA_UTF8_NORM = downCritical(
-            "sz_utf8_norm_best",
+    private static final MethodHandle STRINGZILLA_UTF8_NORMALIZE = downCritical(
+            "sz_utf8_normalize_best",
             FunctionDescriptor.of(JAVA_INT, ADDRESS, JAVA_LONG, JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
     private static final MethodHandle STRINGZILLA_UTF8_FIND_DENORMALIZED = downCritical(
             "sz_utf8_find_denormalized_best",
@@ -218,7 +218,7 @@ public final class StringZilla {
     private static final MethodHandle STRINGZILLA_INTERSECT = down(
             "sz_intersect_best",
             FunctionDescriptor.of(
-                    JAVA_INT, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
+                    JAVA_INT, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS, ADDRESS, ADDRESS, ADDRESS, JAVA_LONG, ADDRESS));
 
     /** {@code sz_strings_layout_t}: Apache Arrow tapes with 32-bit or 64-bit offsets, or an accessor. */
     private static final int STRINGS_U32_TAPE = 0, STRINGS_U64_TAPE = 1, STRINGS_ACCESSOR = 2;
@@ -603,7 +603,7 @@ public final class StringZilla {
 
     /** Folds into the caller's {@code destination} (must hold ≥ text.length*3 bytes) and returns the
      *  bytes written. Allocation-free. */
-    public static int caseFold(byte[] text, byte[] destination) {
+    public static int uncasedFold(byte[] text, byte[] destination) {
         if (destination.length < (long) text.length * 3)
             throw new IllegalArgumentException("destination must hold at least text.length*3 bytes");
         try {
@@ -623,10 +623,10 @@ public final class StringZilla {
 
     /** Full Unicode case folding (UAX #21, one-to-many, e.g. ß → "ss"). Fills a gap: the JDK ships
      *  no case folding (only locale {@code toLowerCase}/{@code toUpperCase}). */
-    public static byte[] caseFold(byte[] text) {
+    public static byte[] uncasedFold(byte[] text) {
         if (text.length == 0) return new byte[0];
         byte[] dst = new byte[Math.multiplyExact(text.length, 3)]; // worst-case 3x expansion
-        return java.util.Arrays.copyOf(dst, caseFold(text, dst));
+        return java.util.Arrays.copyOf(dst, uncasedFold(text, dst));
     }
 
     /** Result of a case-insensitive search: byte {@code offset} (-1 if not found) and the matched
@@ -812,7 +812,7 @@ public final class StringZilla {
             throw new IllegalArgumentException("destination must hold at least text.length*" + growth(form) + " bytes");
         try {
             long[] written = new long[1];
-            check("sz_utf8_norm_best", (int) STRINGZILLA_UTF8_NORM.invokeExact(
+            check("sz_utf8_normalize_best", (int) STRINGZILLA_UTF8_NORMALIZE.invokeExact(
                     MemorySegment.ofArray(text),
                     (long) text.length,
                     formCode(form),
@@ -877,7 +877,7 @@ public final class StringZilla {
         MemorySegment orderSeg = arena.allocate(JAVA_LONG, n);
         MethodHandle mh = uncased ? STRINGZILLA_SORT_UNCASED_ORDER : STRINGZILLA_SORT_ORDER;
         check(uncased ? "sz_sort_uncased_order_best" : "sz_sort_order_best", (int)
-                mh.invokeExact(strings, top, reverse ? 1 : 0, MemorySegment.NULL, orderSeg, CPUS, MemorySegment.NULL));
+                mh.invokeExact(strings, top, reverse ? 1 : 0, orderSeg, MemorySegment.NULL, CPUS, MemorySegment.NULL));
         int count = top > 0 ? (int) Math.min(top, n) : n;
         MemorySegment.copy(orderSeg, JAVA_LONG, 0, order, 0, count);
         return count;
@@ -937,7 +937,7 @@ public final class StringZilla {
             MemorySegment fp = ar.allocate(JAVA_LONG.byteSize() * minN);
             MemorySegment sp = ar.allocate(JAVA_LONG.byteSize() * minN);
             check("sz_intersect_best", (int) STRINGZILLA_INTERSECT.invokeExact(
-                    tapeOf(a, ar), tapeOf(b, ar), MemorySegment.NULL, seed, size, fp, sp, CPUS, MemorySegment.NULL));
+                    tapeOf(a, ar), tapeOf(b, ar), seed, size, fp, sp, MemorySegment.NULL, CPUS, MemorySegment.NULL));
             int count = (int) size.get(JAVA_LONG, 0);
             MemorySegment.copy(fp, JAVA_LONG, 0, firstPositions, 0, count);
             MemorySegment.copy(sp, JAVA_LONG, 0, secondPositions, 0, count);
@@ -1422,10 +1422,10 @@ public final class StringZilla {
             }
         }
 
-        /** Frees the native state. */
+        /** Frees the native state; calling it again does nothing. */
         @Override
         public void close() {
-            arena.close();
+            if (arena.scope().isAlive()) arena.close();
         }
     }
 
@@ -1447,10 +1447,10 @@ public final class StringZilla {
             }
         }
 
-        /** Frees the native memory of the prepared needle. */
+        /** Frees the native memory of the prepared needle; calling it again does nothing. */
         @Override
         public void close() {
-            arena.close();
+            if (arena.scope().isAlive()) arena.close();
         }
     }
 
@@ -1505,10 +1505,10 @@ public final class StringZilla {
             }
         }
 
-        /** Frees the native state. */
+        /** Frees the native state; calling it again does nothing. */
         @Override
         public void close() {
-            arena.close();
+            if (arena.scope().isAlive()) arena.close();
         }
     }
 

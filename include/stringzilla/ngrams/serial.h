@@ -217,7 +217,7 @@ STRINGZILLA_CONSTEXPR sz_f64_t sz_ngrams_prefix_serial_(sz_cptr_t text, sz_size_
 /** The tier's own record at the head of @p engine 's block, where @ref sz_ngrams_engine_open_
  *  reserved it. */
 STRINGZILLA_INLINE void *sz_ngrams_engine_head_(sz_ngrams_engine_t const *engine) {
-    return (void *)(((sz_size_t)engine->memory + 63) & ~(sz_size_t)63);
+    return (void *)(((sz_size_t)engine->tables.host + 63) & ~(sz_size_t)63);
 }
 
 /** The most N-grams any query of @p engine holds, which sizes a candidate's hit words. */
@@ -324,27 +324,25 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_engine_open_(sz_strings_view_t const *q
     engine->widths = widths, engine->powers = powers, engine->lengths = lengths;
     engine->count = count, engine->widths_count = window_widths_count;
     engine->capability = 0;
-    engine->allocator = *allocator;
-    engine->memory = allocation, engine->memory_bytes = total_bytes, engine->memory_device = STRINGZILLA_NULL;
+    engine->tables.allocator = *allocator;
+    engine->tables.host = allocation, engine->tables.bytes = total_bytes, engine->tables.device = STRINGZILLA_NULL;
     return sz_success_k;
 }
 
 /** Returns @p engine 's block to the allocator it was built with, once the work queued on @p stream
  *  is done with it, and leaves it empty. */
 STRINGZILLA_INLINE void sz_ngrams_engine_close_(sz_ngrams_engine_t *engine, sz_stream_t stream) {
-    if (engine->memory) engine->allocator.free(engine->memory, engine->memory_bytes, engine->allocator.handle, stream);
-    engine->slots = STRINGZILLA_NULL, engine->slots_offsets = STRINGZILLA_NULL, engine->filters = STRINGZILLA_NULL;
-    engine->distinct_counts = STRINGZILLA_NULL;
-    engine->widths = STRINGZILLA_NULL, engine->powers = STRINGZILLA_NULL, engine->lengths = STRINGZILLA_NULL;
-    engine->count = 0, engine->widths_count = 0, engine->capability = 0;
-    engine->memory = STRINGZILLA_NULL, engine->memory_bytes = 0, engine->memory_device = STRINGZILLA_NULL;
+    if (engine->tables.host)
+        engine->tables.allocator.free(engine->tables.host, engine->tables.bytes, engine->tables.allocator.handle,
+                                      stream);
+    memset(engine, 0, sizeof(*engine));
 }
 
-/** @p engine with @c memory and every table moved onto the device copy @c memory_device names. */
+/** @p engine with its block and every table moved onto the device copy @c memory names. */
 STRINGZILLA_INLINE sz_ngrams_engine_t sz_ngrams_engine_on_device_(sz_ngrams_engine_t const *engine) {
     sz_ngrams_engine_t moved = *engine;
-    sz_size_t const shift = (sz_size_t)engine->memory_device - (sz_size_t)engine->memory;
-    if (!engine->memory) return moved;
+    sz_size_t const shift = (sz_size_t)engine->tables.device - (sz_size_t)engine->tables.host;
+    if (!engine->tables.host) return moved;
     moved.slots = (sz_u64_t const *)((sz_size_t)engine->slots + shift);
     moved.slots_offsets = (sz_size_t const *)((sz_size_t)engine->slots_offsets + shift);
     moved.filters = (sz_u32_t const *)((sz_size_t)engine->filters + shift);
@@ -352,7 +350,7 @@ STRINGZILLA_INLINE sz_ngrams_engine_t sz_ngrams_engine_on_device_(sz_ngrams_engi
     moved.widths = (sz_size_t const *)((sz_size_t)engine->widths + shift);
     moved.powers = (sz_u32_t const *)((sz_size_t)engine->powers + shift);
     moved.lengths = (sz_u32_t const *)((sz_size_t)engine->lengths + shift);
-    moved.memory = engine->memory_device;
+    moved.tables.host = engine->tables.device;
     return moved;
 }
 
@@ -386,7 +384,7 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_engine_query_scratch_(sz_ngrams_engine_
         longest_query = sz_max_of_two(longest_query, (sz_size_t)engine->lengths[index]);
     sz_size_t const ngrams = sz_ngrams_count(longest_query, engine->widths, engine->widths_count);
     *bytes = (longest_query + 1) * sizeof(sz_f64_t) + (ngrams + 1) * sizeof(sz_u32_t);
-    *prefixes = (sz_f64_t *)engine->allocator.allocate(*bytes, engine->allocator.handle, stream);
+    *prefixes = (sz_f64_t *)engine->tables.allocator.allocate(*bytes, engine->tables.allocator.handle, stream);
     if (!*prefixes) {
         sz_ngrams_engine_close_(engine, stream);
         return sz_bad_alloc_k;
@@ -864,7 +862,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_serial(sz_ngrams_engine_t *eng
     sz_status_t const grown = sz_ngrams_engine_query_scratch_(&built, stream, &prefixes, &residues, &residues_bytes);
     if (grown != sz_success_k) return grown;
     sz_ngrams_engine_fill_serial_(&built, queries, prefixes, residues);
-    built.allocator.free(prefixes, residues_bytes, built.allocator.handle, stream);
+    built.tables.allocator.free(prefixes, residues_bytes, built.tables.allocator.handle, stream);
     built.capability = sz_cap_serial_k;
     *engine = built;
     return sz_success_k;

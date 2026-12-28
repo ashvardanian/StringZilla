@@ -93,6 +93,17 @@ class StringZillaTest {
     }
 
     @Test
+    void close_twiceDoesNothing() {
+        for (AutoCloseable handle : new AutoCloseable[] {
+            new StringZilla.Hasher(7), new StringZilla.UncasedNeedle(b("fox")), new StringZilla.Sha256()
+        })
+            assertDoesNotThrow(() -> {
+                handle.close();
+                handle.close();
+            });
+    }
+
+    @Test
     void byteSum_matchesManual() {
         byte[] d = b("StringZilla ÿþ");
         long expected = 0;
@@ -213,10 +224,11 @@ class StringZillaTest {
     // region Case Folding and Uncased
 
     @Test
-    void caseFold_fullFolding() {
-        assertEquals("ss", new String(StringZilla.caseFold(b("ß")), StandardCharsets.UTF_8));
-        assertEquals("hello", new String(StringZilla.caseFold(b("HELLO")), StandardCharsets.UTF_8));
-        assertEquals("strasse", new String(StringZilla.caseFold(b("Straße")), StandardCharsets.UTF_8)); // ß folds to ss
+    void uncasedFold_fullFolding() {
+        assertEquals("ss", new String(StringZilla.uncasedFold(b("ß")), StandardCharsets.UTF_8));
+        assertEquals("hello", new String(StringZilla.uncasedFold(b("HELLO")), StandardCharsets.UTF_8));
+        assertEquals(
+                "strasse", new String(StringZilla.uncasedFold(b("Straße")), StandardCharsets.UTF_8)); // ß folds to ss
     }
 
     @Test

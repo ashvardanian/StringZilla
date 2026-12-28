@@ -93,6 +93,9 @@ enum {
  *  unplaced state alike. */
 static sz_u32_t const sz_substrings_no_state_k = 0xFFFFFFFFu;
 
+/** The root's published id: the unique shallowest state, so it always sorts first. */
+enum { sz_substrings_root_k = 0 };
+
 /** Independent transition chains one counting walk keeps in flight, so their loads overlap. */
 enum { sz_substrings_chains_serial_k = 8 };
 
@@ -206,7 +209,7 @@ STRINGZILLA_CONSTEXPR sz_u32_t sz_substrings_step(sz_substrings_engine_t const *
         // `STRINGZILLA_U8_MAX` slots of headroom past the last state for exactly this reach.
         sz_size_t const candidate = (sz_size_t)engine->base[state] + byte;
         if (engine->check[candidate] == state) return (sz_u32_t)candidate;
-        if (state == engine->root) return engine->root;
+        if (state == sz_substrings_root_k) return sz_substrings_root_k;
         state = engine->fail[state];
     }
 }
@@ -613,12 +616,6 @@ typedef struct sz_substrings_builder_t {
     /** Worst-case haystack span of one match; a fold contracting three bytes into one widens it. */
     sz_u32_t max_source_match_bytes;
 
-    /** The mirror bound, in haystack bytes, of the shortest match any needle can make. */
-    sz_u32_t min_source_match_bytes;
-
-    /** Most outputs any one state carries once failure links have merged them. */
-    sz_u32_t max_outputs_per_state;
-
     /** Whether this vocabulary matches byte-exact or case-folded. */
     sz_case_sensitivity_t case_sensitivity;
 
@@ -761,9 +758,7 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_builder_add_output_(sz_substrings_b
                                                                  sz_u32_t needle_index, sz_size_t folded_match_bytes) {
     sz_size_t const contraction = builder->case_sensitivity == sz_uncased_k ? (sz_size_t)sz_utf8_fold_max_contraction_k
                                                                             : 1;
-    sz_size_t const expansion = builder->case_sensitivity == sz_uncased_k ? (sz_size_t)sz_utf8_fold_max_expansion_k : 1;
     sz_size_t const source_ceiling = folded_match_bytes * contraction;
-    sz_size_t const source_floor = sz_size_divide_round_up(folded_match_bytes, expansion);
     if (folded_match_bytes > (sz_size_t)sz_substrings_no_state_k) return sz_overflow_risk_k;
     // A folded walk snaps both ends of a match outward to whole codepoints, so a reported source span
     // reaches one rune past this ceiling. Refusing that much earlier keeps every staged length in 32 bits.
@@ -775,9 +770,6 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_builder_add_output_(sz_substrings_b
     ++builder->nodes[state].output_own_count;
 
     builder->max_source_match_bytes = sz_max_of_two(builder->max_source_match_bytes, (sz_u32_t)source_ceiling);
-    builder->min_source_match_bytes = builder->min_source_match_bytes
-                                          ? sz_min_of_two(builder->min_source_match_bytes, (sz_u32_t)source_floor)
-                                          : (sz_u32_t)source_floor;
     return sz_success_k;
 }
 
@@ -1183,7 +1175,6 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_builder_size_outputs_(sz_substrings
         node->output_total_count = (sz_u32_t)total;
         node->output_total_offset = running;
         running += total;
-        builder->max_outputs_per_state = sz_max_of_two(builder->max_outputs_per_state, node->output_total_count);
     }
     *outputs_total = running;
     return sz_success_k;
@@ -1348,26 +1339,17 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_publish_hot_rows_(sz_substrings_bui
 #pragma region Building
 
 STRINGZILLA_INLINE void sz_substrings_engine_free_(sz_substrings_engine_t *engine, sz_stream_t stream) {
-    sz_allocator_t *const allocator = &engine->allocator;
-    if (engine->memory) allocator->free(engine->memory, engine->memory_bytes, allocator->handle, stream);
-    engine->memory = STRINGZILLA_NULL, engine->memory_bytes = 0, engine->memory_device = STRINGZILLA_NULL;
-    engine->hot_rows = STRINGZILLA_NULL, engine->base = STRINGZILLA_NULL, engine->check = STRINGZILLA_NULL,
-    engine->fail = STRINGZILLA_NULL;
-    engine->byte_to_class = STRINGZILLA_NULL, engine->classes_count = 0;
-    engine->accepts_words = STRINGZILLA_NULL, engine->outputs = STRINGZILLA_NULL;
-    engine->outputs_counts = STRINGZILLA_NULL, engine->outputs_offsets = STRINGZILLA_NULL;
-    engine->outputs_total = 0, engine->slots_count = 0;
-    engine->hot_count = 0, engine->state_count = 0, engine->root = 0, engine->needles_count = 0;
-    engine->max_source_match_bytes = 0, engine->min_source_match_bytes = 0, engine->max_outputs_per_state = 0;
-    engine->matches_budget = 0, engine->chunk_budget = 0, engine->haystacks_budget = 0;
-    engine->capability = 0;
+    if (engine->tables.host)
+        engine->tables.allocator.free(engine->tables.host, engine->tables.bytes, engine->tables.allocator.handle,
+                                      stream);
+    memset(engine, 0, sizeof(*engine));
 }
 
-/** @p engine as kernels read it, with its block and tables rebased onto @c memory_device. */
+/** @p engine as kernels read it, with its block and tables rebased onto @c tables.device. */
 STRINGZILLA_INLINE sz_substrings_engine_t sz_substrings_engine_on_device_(sz_substrings_engine_t const *engine) {
     sz_substrings_engine_t moved = *engine;
-    sz_size_t const shift = (sz_size_t)engine->memory_device - (sz_size_t)engine->memory;
-    moved.memory = engine->memory_device;
+    sz_size_t const shift = (sz_size_t)engine->tables.device - (sz_size_t)engine->tables.host;
+    moved.tables.host = engine->tables.device;
     if (moved.hot_rows) moved.hot_rows = (sz_u32_t const *)((sz_size_t)moved.hot_rows + shift);
     if (moved.byte_to_class) moved.byte_to_class = (sz_u8_t const *)((sz_size_t)moved.byte_to_class + shift);
     if (moved.base) moved.base = (sz_u32_t const *)((sz_size_t)moved.base + shift);
@@ -1415,7 +1397,7 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_engine_compile_(sz_strings_view_t c
     builder.occupied = STRINGZILLA_NULL;
     builder.slots_capacity = 0, builder.lowest_free_cursor = 0, builder.arena_frontier = 0;
     builder.needles_count = needles->count;
-    builder.max_source_match_bytes = 0, builder.min_source_match_bytes = 0, builder.max_outputs_per_state = 0;
+    builder.max_source_match_bytes = 0;
     builder.case_sensitivity = case_sensitivity, builder.hot_count = 0, builder.allocator = allocator;
     builder.stream = stream;
     if (!needles->count) return sz_unexpected_dimensions_k;
@@ -1548,31 +1530,27 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_engine_compile_(sz_strings_view_t c
         engine->outputs_offsets = outputs_offsets;
     }
 
-    engine->outputs_total = outputs_total;
     engine->slots_count = slots_count;
     engine->hot_count = (sz_u32_t)builder.hot_count;
     engine->classes_count = (sz_u32_t)builder.classes_count;
-    engine->state_count = (sz_u32_t)state_count_published;
-    engine->root = builder.nodes[0].published;
     engine->needles_count = (sz_u32_t)needles->count;
     engine->max_source_match_bytes = builder.max_source_match_bytes;
-    engine->min_source_match_bytes = builder.min_source_match_bytes;
-    engine->max_outputs_per_state = builder.max_outputs_per_state;
     engine->case_sensitivity = case_sensitivity;
     engine->overlap_policy = overlap_policy;
     engine->matches_budget = matches_budget;
     engine->chunk_budget = 0, engine->haystacks_budget = 0;
     engine->capability = capability;
-    engine->allocator = resolved;
-    engine->memory = block;
-    engine->memory_bytes = layout.total;
-    engine->memory_device = STRINGZILLA_NULL;
-    sz_assert_(engine->root == 0 && "The root is the unique shallowest state, so it always sorts first");
+    engine->tables.allocator = resolved;
+    engine->tables.host = block;
+    engine->tables.bytes = layout.total;
+    engine->tables.device = STRINGZILLA_NULL;
+    sz_assert_(builder.nodes[0].published == sz_substrings_root_k &&
+               "The root is the unique shallowest state, so it always sorts first");
     {
         sz_size_t byte;
         sz_byteset_init(&engine->root_live);
         for (byte = 0; byte != STRINGZILLA_U8_MAX + 1; ++byte)
-            if (sz_substrings_step(engine, engine->root, (sz_u8_t)byte) != engine->root)
+            if (sz_substrings_step(engine, sz_substrings_root_k, (sz_u8_t)byte) != sz_substrings_root_k)
                 sz_byteset_add_u8(&engine->root_live, (sz_u8_t)byte);
     }
     sz_substrings_builder_free_(&builder);
@@ -1601,7 +1579,7 @@ STRINGZILLA_INLINE sz_size_t sz_substrings_count_bytes_serial_(sz_substrings_eng
     sz_size_t total = 0, chain, delta, primed;
 
     if (share <= warm_up) {
-        sz_u32_t state = engine->root;
+        sz_u32_t state = sz_substrings_root_k;
         for (delta = 0; delta != length; ++delta) total += sz_substrings_step_counting(engine, &state, bytes[delta]);
         return total;
     }
@@ -1609,7 +1587,7 @@ STRINGZILLA_INLINE sz_size_t sz_substrings_count_bytes_serial_(sz_substrings_eng
     // The fair split hands the first slices one byte more than the last ones, and never two.
     for (chain = 0; chain != sz_substrings_chains_serial_k; ++chain) {
         sz_size_t const first = chain * share + sz_min_of_two(chain, remainder);
-        slices[chain] = bytes + first, states[chain] = engine->root;
+        slices[chain] = bytes + first, states[chain] = sz_substrings_root_k;
     }
     // Priming reports nothing, so once it ends the report test is gone from the round rather than being
     // re-asked per byte. The first slice starts where a whole-haystack walk starts and primes nothing.
@@ -1689,14 +1667,14 @@ STRINGZILLA_INLINE void sz_substrings_find_ascending_(sz_substrings_engine_t con
     sz_substrings_pending_end_t pending[sz_substrings_chains_serial_k][sz_substrings_ordered_window_serial_k];
     sz_size_t pending_counts[sz_substrings_chains_serial_k];
     sz_u32_t states[sz_substrings_chains_serial_k];
-    sz_u32_t state = engine->root;
+    sz_u32_t state = sz_substrings_root_k;
     sz_size_t round = 0, chain, delta, primed, index;
 
     for (; round + round_bytes <= length; round += round_bytes) {
         sz_u8_t const *const first = bytes + round;
         // Chain zero continues from the state the previous round's last chain ended on, so it primes nothing.
         states[0] = state;
-        for (chain = 1; chain != sz_substrings_chains_serial_k; ++chain) states[chain] = engine->root;
+        for (chain = 1; chain != sz_substrings_chains_serial_k; ++chain) states[chain] = sz_substrings_root_k;
         for (primed = 0; primed != warm_up; ++primed)
             for (chain = 1; chain != sz_substrings_chains_serial_k; ++chain)
                 states[chain] = sz_substrings_step(
@@ -1750,7 +1728,7 @@ STRINGZILLA_OUTLINED void sz_substrings_find_bytes_serial_(sz_substrings_engine_
 
     // One chain keeps its state in a register, which an array indexed by a runtime chain count cannot.
     if (order == sz_substrings_ascending_ends_k || length / sz_substrings_chains_serial_k <= warm_up) {
-        sz_u32_t state = engine->root;
+        sz_u32_t state = sz_substrings_root_k;
         for (delta = 0; delta != length; ++delta) {
             sz_u32_t const output_count = sz_substrings_step_counting(engine, &state, bytes[delta]);
             if (output_count == 0) continue;
@@ -1765,7 +1743,7 @@ STRINGZILLA_OUTLINED void sz_substrings_find_bytes_serial_(sz_substrings_engine_
     share = length / sz_substrings_chains_serial_k, remainder = length % sz_substrings_chains_serial_k;
     for (chain = 0; chain != sz_substrings_chains_serial_k; ++chain) {
         sz_size_t const first = chain * share + sz_min_of_two(chain, remainder);
-        slices[chain] = bytes + first, states[chain] = engine->root;
+        slices[chain] = bytes + first, states[chain] = sz_substrings_root_k;
     }
     // Priming reports nothing, so once it ends the report test is gone from the round rather than being
     // re-asked per byte. The first slice starts where a whole-haystack walk starts and primes nothing.
@@ -1841,10 +1819,10 @@ STRINGZILLA_INLINE sz_size_t sz_substrings_count_skipping_(sz_substrings_engine_
                                                            sz_cptr_t (*find_live)(sz_cptr_t, sz_size_t,
                                                                                   sz_byteset_t const *)) {
     sz_u8_t const *const bytes = (sz_u8_t const *)haystack;
-    sz_u32_t state = engine->root;
+    sz_u32_t state = sz_substrings_root_k;
     sz_size_t position = 0, total = 0;
     while (position != length) {
-        if (state == engine->root) {
+        if (state == sz_substrings_root_k) {
             sz_cptr_t const live = find_live(haystack + position, length - position, &engine->root_live);
             if (!live) break;
             position = (sz_size_t)(live - haystack);
@@ -1862,11 +1840,11 @@ STRINGZILLA_INLINE void sz_substrings_find_skipping_(sz_substrings_engine_t cons
                                                      sz_cptr_t (*find_live)(sz_cptr_t, sz_size_t,
                                                                             sz_byteset_t const *)) {
     sz_u8_t const *const bytes = (sz_u8_t const *)haystack;
-    sz_u32_t state = engine->root;
+    sz_u32_t state = sz_substrings_root_k;
     sz_size_t position = 0;
     while (position != length) {
         sz_u32_t output_count;
-        if (state == engine->root) {
+        if (state == sz_substrings_root_k) {
             sz_cptr_t const live = find_live(haystack + position, length - position, &engine->root_live);
             if (!live) return;
             position = (sz_size_t)(live - haystack);
@@ -1921,7 +1899,7 @@ STRINGZILLA_INLINE void sz_substrings_find_uncased_(sz_substrings_engine_t const
                                                     void *context) {
     sz_substrings_folded_cursor_t cursor;
     sz_substrings_folded_byte_t step;
-    sz_u32_t state = engine->root;
+    sz_u32_t state = sz_substrings_root_k;
     sz_size_t folded = 0, last_break_folded_end = 0;
 
     sz_substrings_folded_cursor_init(&cursor, haystack, length);
@@ -1931,7 +1909,7 @@ STRINGZILLA_INLINE void sz_substrings_find_uncased_(sz_substrings_engine_t const
         if (step.malformed) {
             // A malformed byte can never sit inside a match, so the walk drops back to the root and
             // resynchronizes one byte at a time, exactly as the folded iterators do.
-            state = engine->root;
+            state = sz_substrings_root_k;
             continue;
         }
 

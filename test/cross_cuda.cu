@@ -50,7 +50,7 @@ void test_cross_cuda(std::size_t ordinal) {
     // Every device tape a case gathers is carved from one block, which the case rewinds when done.
     std::size_t const arena_bytes = (std::size_t)512 << 20;
     device_policy_allocator<char> const arena_allocator(runtime.device, runtime.stream);
-    std::unique_ptr<char, device_block_release_t> const arena_block(arena_allocator.allocate_nothrow(arena_bytes),
+    std::unique_ptr<char, device_block_release_t> const arena_block(arena_allocator.allocate(arena_bytes),
                                                                     {arena_allocator, arena_bytes});
     if (!expect_true(arena_block != nullptr)) return;
     join_(runtime, runtime.stream); // The cases write the block from other streams too
@@ -65,11 +65,18 @@ void test_cross_cuda(std::size_t ordinal) {
         cudaStream_t queue = nullptr;
         if (expect_equal(cudaStreamCreate(&queue), cudaSuccess)) {
             check_stream_adopt_(runtime, queue, sz_stream_adopt_cuda);
+            check_stream_adopt_(runtime, nullptr, sz_stream_adopt_cuda);
+            {
+                auto const [wrapped, adopt_status] = cuda_stream_t::adopt(ordinal, queue);
+                expect_equal(adopt_status, status_t::success_k);
+                expect_true(wrapped.get() && (wrapped.capabilities() & sz_cap_cuda_k));
+                expect_equal(cuda_stream_t::adopt(STRINGZILLA_SIZE_MAX, queue).status, status_t::missing_gpu_k);
+            }
             cudaGraph_t graph = nullptr;
             sz_stream_t adopted = nullptr;
             expect_equal(cudaStreamBeginCapture(queue, cudaStreamCaptureModeRelaxed), cudaSuccess);
-            expect_equal(sz_stream_adopt_cuda(queue, &adopted), sz_device_code_mismatch_k);
-            expect_equal(sz_stream_adopt_cuda(cudaStreamLegacy, &adopted), sz_device_code_mismatch_k);
+            expect_equal(sz_stream_adopt_cuda(ordinal, queue, &adopted), sz_device_code_mismatch_k);
+            expect_equal(sz_stream_adopt_cuda(ordinal, nullptr, &adopted), sz_device_code_mismatch_k);
             expect_true(adopted == nullptr);
             if (expect_equal(cudaStreamEndCapture(queue, &graph), cudaSuccess))
                 expect_equal(cudaGraphDestroy(graph), cudaSuccess);
@@ -118,15 +125,15 @@ void test_cross_cuda(std::size_t ordinal) {
     run_test_case("device_policy_allocator", [&] {
         with_adopted_queue_(runtime, [&](cudaStream_t held, sz_stream_t stream) {
             device_policy_allocator<char> const allocator(runtime.device, stream);
-            char *const block = allocator.allocate_nothrow(1);
+            char *const block = allocator.allocate(1);
             std::vector<std::string> const words {"kitten"};
             sz_strings_view_t const queries = strings_from_(words);
             handle_checked_heap_t heap;
             sz_levenshtein_engine_t engine {};
-            expect_equal(sz_levenshtein_engine_init(&engine, &queries, sz_levenshtein_bytes_k, runtime.capabilities,
-                                                    &heap.allocator, stream),
+            expect_equal(sz_levenshtein_engine_init(&engine, &queries, sz_levenshtein_bytes_k, &heap.allocator,
+                                                    runtime.capabilities, stream),
                          sz_success_k);
-            expect_true(engine.memory_device != nullptr);
+            expect_true(engine.tables.device != nullptr);
             std::binary_semaphore freed {0};
             auto const hold = [](void *gate) {
                 static_cast<std::binary_semaphore *>(gate)->try_acquire_for(std::chrono::seconds(10));
@@ -205,7 +212,7 @@ void test_cross_cuda(std::size_t ordinal) {
         sz_subdocuments_counts_cuda,
         sz_subdocuments_find_cuda,
         sz_utf8_uncased_fold_cuda,
-        sz_utf8_norm_cuda,
+        sz_utf8_normalize_cuda,
         sz_sha256_multistate_update_cuda,
         sz_sha256_multistate_digest_cuda,
         sz_levenshtein_engine_init_cuda,
@@ -252,7 +259,7 @@ void test_cross_cuda(std::size_t ordinal) {
         sz_subdocuments_counts_ampere,
         sz_subdocuments_find_ampere,
         sz_utf8_uncased_fold_cuda,
-        sz_utf8_norm_cuda,
+        sz_utf8_normalize_cuda,
         sz_sha256_multistate_update_cuda,
         sz_sha256_multistate_digest_cuda,
         sz_levenshtein_engine_init_ampere,
@@ -295,7 +302,7 @@ void test_cross_cuda(std::size_t ordinal) {
         sz_subdocuments_counts_hopper,
         sz_subdocuments_find_hopper,
         sz_utf8_uncased_fold_cuda,
-        sz_utf8_norm_cuda,
+        sz_utf8_normalize_cuda,
         sz_sha256_multistate_update_cuda,
         sz_sha256_multistate_digest_cuda,
         sz_levenshtein_engine_init_cuda,
@@ -336,7 +343,7 @@ void test_cross_cuda(std::size_t ordinal) {
         sz_subdocuments_counts_cuda,
         sz_subdocuments_find_cuda,
         sz_utf8_uncased_fold_cuda,
-        sz_utf8_norm_cuda,
+        sz_utf8_normalize_cuda,
         sz_sha256_multistate_update_cuda,
         sz_sha256_multistate_digest_cuda,
         sz_levenshtein_engine_init_blackwell,

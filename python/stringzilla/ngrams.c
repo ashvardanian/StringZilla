@@ -119,8 +119,8 @@ static int NgramsEngine_init(NgramsEngine *self, PyObject *args, PyObject *kwarg
 
     sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
-    status = sz_ngrams_engine_init(&self->engine, &queries, widths, widths_count, candidates_budget, capabilities,
-                                   STRINGZILLA_NULL, stream);
+    status = sz_ngrams_engine_init(&self->engine, &queries, widths, widths_count, candidates_budget, STRINGZILLA_NULL,
+                                   capabilities, stream);
     Py_END_ALLOW_THREADS;
     free(widths);
     if (status != sz_success_k) {
@@ -133,17 +133,6 @@ static int NgramsEngine_init(NgramsEngine *self, PyObject *args, PyObject *kwarg
 #pragma endregion Construction
 
 #pragma region Operations
-
-/** Bytes @p strings span together, which sizes a host call's workspace. */
-static sz_size_t NgramsEngine_strings_bytes_(sz_strings_view_t const *strings) {
-    sz_string_view_t views[sz_strings_block_views_k];
-    sz_size_t bytes = 0;
-    for (sz_size_t index = 0; index != strings->count; ++index) {
-        if (index % sz_strings_block_views_k == 0) sz_strings_get_block_(strings, index, views);
-        bytes += views[index % sz_strings_block_views_k].length;
-    }
-    return bytes;
-}
 
 static char const doc_NgramsEngine_overlaps_workspace[] =                                     //
     "overlaps_workspace(candidates_count, candidates_bytes=0, *, stream=None) -> Workspace\n" //
@@ -252,7 +241,7 @@ static char const doc_NgramsEngine_overlaps[] =                                 
     "  radius (float, optional): The furthest distance a pair may lie at and still score exactly,\n"       //
     "    a distance being the misses over the query's distinct N-grams, summed over every width.\n"        //
     "    A pair past it scores 0.0 at every width, and None or 1.0 keep every score exact.\n"              //
-    "  stream (Stream | int, optional): A stream of the engine's device, or None on the\n"                 //
+    "  stream (Stream, optional): A stream of the engine's device, or None on the\n"                       //
     "    CPU. A device engine only enqueues there; a host engine raises BufferError.\n"                    //
     "  workspace (buffer, optional): At least `overlaps_workspace(...).device.smallest_bytes` for these\n" //
     "    candidates, which the call writes; without it a CPU call takes one of its own.\n"                 //
@@ -330,7 +319,7 @@ static PyObject *NgramsEngine_overlaps(NgramsEngine *self, PyObject *const *args
     sz_workspace_t needed = {0};
     // A host round strides its chains by the longest candidate, so their bytes size it; a device
     // round takes none, and summing a device tape's lengths here would pull its pages to the host.
-    sz_size_t const candidates_bytes = capability <= sz_cap_cpus_k ? NgramsEngine_strings_bytes_(&candidates) : 0;
+    sz_size_t const candidates_bytes = capability <= sz_cap_cpus_k ? sz_py_strings_bytes(&candidates) : 0;
     sz_status_t status = sz_ngrams_overlaps_workspace(&self->engine, candidates.count, candidates_bytes, &needed,
                                                       stream);
     if (status != sz_success_k) {
@@ -376,7 +365,7 @@ static char const doc_NgramsEngine_sketches[] =                                 
     "  texts (Strings): Texts to sketch.\n"                                                                //
     "  out (buffer): Writable 2-D buffer of unsigned bytes, at least len(texts) rows, contiguous\n"        //
     "    along its column axis; its column count is the number of slots, at least 1.\n"                    //
-    "  stream (Stream | int, optional): A stream of the engine's device, or None on the\n"                 //
+    "  stream (Stream, optional): A stream of the engine's device, or None on the\n"                       //
     "    CPU. A device engine only enqueues there; a host engine raises BufferError.\n"                    //
     "  workspace (buffer, optional): At least `sketches_workspace(...).device.smallest_bytes` for these\n" //
     "    texts and slots, which the call writes; without it a CPU call takes one of its own.\n"            //
@@ -442,7 +431,7 @@ static PyObject *NgramsEngine_sketches(NgramsEngine *self, PyObject *const *args
     }
     sz_size_t const slots = (sz_size_t)out_view.shape[1];
     sz_workspace_t needed = {0};
-    sz_size_t const texts_bytes = capability <= sz_cap_cpus_k ? NgramsEngine_strings_bytes_(&texts) : 0;
+    sz_size_t const texts_bytes = capability <= sz_cap_cpus_k ? sz_py_strings_bytes(&texts) : 0;
     sz_status_t status = sz_ngrams_sketches_workspace(&self->engine, texts.count, texts_bytes, slots, &needed, stream);
     if (status != sz_success_k) {
         PyBuffer_Release(&out_view);
@@ -495,7 +484,7 @@ static char const doc_NgramsEngine[] =                                          
     "    ignored on the CPU.\n"                                                                      //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
     "    defaulting to capabilities_enabled_cpu.\n"                                                  //
-    "  stream (Stream | int, optional): A stream of that vendor, naming the device, or None\n"       //
+    "  stream (Stream, optional): A stream of that vendor, naming the device, or None\n"             //
     "    on the CPU.\n"                                                                              //
     "Example:\n"                                                                                     //
     "  >>> engine = sz.NgramsEngine(sz.Strings(['abcdef']), [3, 4])\n"                               //
@@ -514,12 +503,26 @@ static PyMethodDef NgramsEngine_methods[] = {
     {NULL, NULL, 0, NULL},
 };
 
+static PyMemberDef NgramsEngine_members[] = {
+    {"count", Py_T_PYSSIZET, offsetof(NgramsEngine, engine.count), Py_READONLY,
+     "Queries prepared, the first axis of every overlap output."},
+    {"nbytes", Py_T_PYSSIZET, offsetof(NgramsEngine, engine.tables.bytes), Py_READONLY, "Bytes of the prepared block."},
+    {NULL, 0, 0, 0, NULL},
+};
+
+static PyGetSetDef NgramsEngine_getset[] = {
+    {"capabilities", sz_py_engine_capabilities, NULL, "The Capability every round runs with.",
+     (void *)offsetof(NgramsEngine, engine.capability)},
+    {NULL, NULL, NULL, NULL, NULL},
+};
+
 PyTypeObject *NgramsEngineType;
 
 static PyType_Slot NgramsEngineType_slots[] = {
     {Py_tp_doc, (void *)doc_NgramsEngine},         {Py_tp_new, (void *)PyType_GenericNew},
     {Py_tp_init, (void *)NgramsEngine_init},       {Py_tp_dealloc, (void *)NgramsEngine_dealloc},
-    {Py_tp_methods, (void *)NgramsEngine_methods}, {0, NULL},
+    {Py_tp_methods, (void *)NgramsEngine_methods}, {Py_tp_members, (void *)NgramsEngine_members},
+    {Py_tp_getset, (void *)NgramsEngine_getset},   {0, NULL},
 };
 
 PyType_Spec NgramsEngineType_spec = {

@@ -830,11 +830,16 @@ STRINGZILLA_INLINE sz_status_t sz_stream_init_metal_(sz_size_t ordinal, sz_strea
     return status;
 }
 
-/** Wraps @p vendor_stream, a caller-kept @c id<MTLCommandQueue> , in a record on its device. */
-STRINGZILLA_INLINE sz_status_t sz_stream_adopt_metal_(void *vendor_stream, sz_stream_t *stream) {
+/** Wraps @p vendor_stream, a caller-kept @c id<MTLCommandQueue> of Metal device @p ordinal, in a
+ *  record, null for a queue of the library's own there, as Metal has no default one. */
+STRINGZILLA_INLINE sz_status_t sz_stream_adopt_metal_(sz_size_t ordinal, void *vendor_stream, sz_stream_t *stream) {
     *stream = STRINGZILLA_NULL;
-    if (!vendor_stream) return sz_missing_gpu_k;
-    return sz_stream_fill_metal_(vendor_stream, stream);
+    if (!vendor_stream) return sz_stream_init_metal_(ordinal, stream);
+    if (ordinal >= sz_metal_list_devices_()) return sz_missing_gpu_k;
+    void *const metal_device = sz_metal_device_(ordinal);
+    sz_bool_t const reachable = (sz_bool_t)(sz_metal_get_(vendor_stream, "device") == metal_device);
+    sz_metal_do_(metal_device, "release");
+    return reachable ? sz_stream_fill_metal_(vendor_stream, stream) : sz_device_memory_mismatch_k;
 }
 
 /** Waits for the command buffers of the record @p stream, then releases its queue and the record;
@@ -881,6 +886,19 @@ STRINGZILLA_INLINE sz_status_t sz_memory_copy_metal_(void *target, void const *s
     objc_autoreleasePoolPop(pool);
     return sz_metal_commit_(&call, call.encoder ? sz_success_k : sz_device_code_mismatch_k);
 }
+
+#if STRINGZILLA_HEADER_ONLY
+STRINGZILLA_API sz_status_t sz_stream_init_metal(sz_size_t ordinal, sz_stream_t *stream) {
+    return sz_stream_init_metal_(ordinal, stream);
+}
+STRINGZILLA_API sz_status_t sz_stream_adopt_metal(sz_size_t ordinal, void *vendor_stream, sz_stream_t *stream) {
+    return sz_stream_adopt_metal_(ordinal, vendor_stream, stream);
+}
+STRINGZILLA_API void sz_stream_free_metal(sz_stream_t stream) { sz_stream_free_metal_(stream); }
+STRINGZILLA_API sz_status_t sz_stream_synchronize_metal(sz_stream_t stream) {
+    return sz_stream_synchronize_metal_(stream);
+}
+#endif
 
 #pragma endregion Producers
 

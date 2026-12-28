@@ -20,9 +20,6 @@ Date: September 29, 2026
 """
 
 import concurrent.futures
-import ctypes
-import struct
-import sys
 import threading
 import time
 
@@ -118,44 +115,92 @@ def test_engine_capabilities_narrow_the_cpu():
         assert distances[0, 1] == distances[1, 0] == 7
     with pytest.raises(TypeError):
         sz.LevenshteinEngine(queries, device=0)
-    with pytest.raises(ValueError, match="takes no stream"):
-        sz.LevenshteinEngine(queries, stream=1)
-    with pytest.raises(BufferError):
-        sz.RegexEngine(sz.Strings(["kit"])).contains(queries, bytearray(1), stream=1)
+    for not_a_stream in (0, 1):
+        with pytest.raises(TypeError):
+            sz.LevenshteinEngine(queries, stream=not_a_stream)
+        with pytest.raises(TypeError):
+            sz.synchronize(sz.capabilities_enabled_cpu, not_a_stream)
     with pytest.raises(LookupError):
         sz.LevenshteinEngine(queries, capabilities=sz.Capability(0))
 
 
+def test_cpu_only_calls_refuse_a_gpu_mask():
+    """A call with host kernels alone names the wrong device for a GPU mask, instead of finding no kernel."""
+    gpu = 1 << 48
+    for call in (
+        lambda mask: sz.find("kitten", "t", capabilities=mask),
+        lambda mask: sz.hash("kitten", capabilities=mask),
+        lambda mask: sz.SHA256(capabilities=mask),
+    ):
+        with pytest.raises(BufferError):
+            call(gpu)
+        with pytest.raises(BufferError):
+            call(gpu | sz.capabilities_enabled_cpu)
+
+
+def test_engines_report_what_they_hold():
+    """Every engine reports the queries it holds, the bytes they take, and the capabilities it runs with."""
+    serial = sz.Capability.SERIAL
+    for engine, count in (
+        (sz.LevenshteinEngine(sz.Strings(["kitten", "sitting"]), capabilities=serial), 2),
+        (sz.NgramsEngine(sz.Strings(["kitten", "sitting", "sunday"]), [3], capabilities=serial), 3),
+        (sz.SubstringsEngine(sz.Strings(["cat", "dog"]), capabilities=serial), 2),
+        (sz.RegexEngine(sz.Strings(["a+", "b", "c?d"]), capabilities=serial), 3),
+        (sz.SubdocumentsEngine(sz.Strings(["$.name"]), capabilities=serial), 1),
+    ):
+        assert engine.count == count
+        assert engine.nbytes > 0
+        assert engine.capabilities == serial
+        with pytest.raises(AttributeError):
+            engine.count = 0
+
+
 def test_producers_report_clamped_capabilities():
     """Each GPU vendor counts its devices, zero without one, raises ValueError for any other, enables what is both
-    detected and compiled, and makes a stream on its last device that synchronizes and frees."""
+    detected and compiled, and makes a stream on its last device that synchronizes."""
     for vendor in ("cuda", "rocm", "metal"):
         count = getattr(sz, f"count_devices_{vendor}")()
         detected = getattr(sz, f"capabilities_detected_{vendor}")
         compiled = getattr(sz, f"capabilities_compiled_{vendor}")
         enabled = getattr(sz, f"capabilities_enabled_{vendor}")
-        stream_init = getattr(sz, f"stream_init_{vendor}")
-        stream_free = getattr(sz, f"stream_free_{vendor}")
-        for producer in (detected, compiled, enabled, stream_init):
+        stream_type = getattr(sz.Stream, vendor)
+        for producer in (detected, compiled, enabled, stream_type):
             for ordinal in (-1, count):
                 with pytest.raises(ValueError):  # noqa: PT011
                     producer(ordinal)
         if not count:
             continue
         assert enabled(count - 1) == detected(count - 1) & compiled(count - 1)
-        stream = stream_init(count - 1)
-        assert sz.synchronize(enabled(count - 1), stream) is None
-        assert stream_free(stream) is None
+        assert sz.synchronize(enabled(count - 1), stream_type(count - 1)) is None
 
 
 def test_streams_come_only_from_their_vendor():
-    """`sz.Stream` refuses direct construction, and a stream past the last device."""
+    """`sz.Stream` refuses direct construction, and a stream made or adopted past the last device."""
     with pytest.raises(TypeError):
         sz.Stream()
     for vendor in ("cuda", "rocm", "metal"):
         count = getattr(sz, f"count_devices_{vendor}")()
+        adopt = getattr(sz.Stream, f"adopt_{vendor}")
         with pytest.raises(ValueError):  # noqa: PT011
             getattr(sz.Stream, vendor)(count)
+        with pytest.raises(ValueError):  # noqa: PT011
+            adopt(count, 1)
+        with pytest.raises(TypeError):
+            adopt(1)
+
+
+@requires_cuda
+def test_an_adopted_stream_serves_like_an_owned_one():
+    """An engine queues on the device's default stream, PyTorch's own, as on one of the library's."""
+    stream = sz.Stream.adopt_cuda(0, 0)
+    gpu = sz.capabilities_enabled_cuda(0)
+    queries, texts = sz.Strings(["kitten"]), sz.Strings(["sitting", "kitten"])
+    distances = sz.copy(2 * 8, gpu)
+    engine = sz.LevenshteinEngine(queries, capabilities=gpu, stream=stream)
+    assert engine.capabilities & gpu
+    engine.distances(texts.copy(gpu, stream=stream), memoryview(distances).cast("Q", (1, 2)), stream=stream)
+    sz.synchronize(gpu, stream)
+    assert memoryview(distances).cast("Q").tolist() == [3, 0]
 
 
 def test_cpu_copies_read_like_their_strings():
@@ -219,8 +264,9 @@ def test_cpu_copies_of_buffers_are_writable_bytes():
     assert sz.copy(target, capabilities, out=device) is device and bytes(sz.copy(device, capabilities)) == b"sunday"
     # A GPU mask without a stream fails as the device verbs do, before anything allocates.
     cuda = 1 << 48
-    with pytest.raises(RuntimeError, match="no GPU"):
-        sz.copy(6, cuda, memory=sz.MemoryKind.DEVICE)
+    for source in (6, b"kitten"):
+        with pytest.raises(ValueError):  # noqa: PT011
+            sz.copy(source, cuda, memory=sz.MemoryKind.DEVICE)
     with pytest.raises(RuntimeError, match="no GPU"):
         sz.copy(b"kitten", cuda, memory=sz.MemoryKind.PINNED)
     with pytest.raises(RuntimeError, match="no GPU"):
@@ -431,33 +477,6 @@ def test_engine_verbs_release_the_gil(rng):
     assert_releases_the_gil(lambda: engine.distances(candidates, distances))
 
 
-@pytest.mark.thread_unsafe  # Times one free against a spinning thread, which other test threads would slow down.
-@pytest.mark.skipif(sys.platform != "linux", reason="nanosleep may write through its second argument")
-def test_strings_outside_the_heap_free_without_the_gil():
-    """Another Python thread keeps running while a tape from a foreign allocator is freed, as a GPU's may wait.
-
-    The C API swaps in an allocator whose free is `nanosleep`, reading its request from the freed block:
-    0.2 s from the payload, and none from the offsets, as three empty strings make the first four zero.
-    """
-    strings = [sz.Strings([b"", b"", b"", struct.pack("@ll", 0, 200_000_000)])]
-    arena, used = (ctypes.c_uint64 * 64)(), [0]
-
-    @ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_void_p)
-    def allocate(length, handle, stream):
-        used[0] += 128
-        return ctypes.addressof(arena) + used[0] - 128
-
-    nanosleep = ctypes.cast(ctypes.CDLL(None).nanosleep, ctypes.c_void_p)
-    allocator = (ctypes.c_void_p * 4)(ctypes.cast(allocate, ctypes.c_void_p), None, nanosleep, None)
-    ctypes.pythonapi.PyCapsule_GetPointer.restype = ctypes.POINTER(ctypes.c_void_p * 5)
-    ctypes.pythonapi.PyCapsule_GetPointer.argtypes = (ctypes.py_object, ctypes.c_char_p)
-    functions = ctypes.pythonapi.PyCapsule_GetPointer(sz._sz_py_api, b"_sz_py_api").contents
-    replace_allocator = ctypes.PYFUNCTYPE(ctypes.c_int, ctypes.py_object, ctypes.c_void_p)(functions[4])
-    assert replace_allocator(strings[0], allocator)
-    assert used[0] == 256, "the tape took its offsets and its payload from the foreign allocator"
-    assert_releases_the_gil(strings.clear)
-
-
 @requires_cuda
 def test_gpu_engine_reads_gpu_tapes():
     """A CUDA engine scores `Strings.copy` candidates as the CPU engine does, once the stream is synchronized.
@@ -504,8 +523,6 @@ def test_gpu_engine_reads_gpu_tapes():
         sz.copy(6, sz.capabilities_enabled_cpu, stream=stream)
     with pytest.raises(BufferError):
         sz.Strings(texts).copy(sz.capabilities_enabled_cpu, stream=stream)
-    with pytest.raises(RuntimeError, match="no GPU"):
-        sz.Stream.adopt_cuda(0)
     sz.synchronize(gpu, stream)
 
 

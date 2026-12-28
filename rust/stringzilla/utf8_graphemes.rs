@@ -6,7 +6,7 @@
 
 use super::*;
 
-/// Kernel behind [`Utf8Graphemes`] (`sz_utf8_graphemes_best`).
+/// Kernel behind [`UTF8Graphemes`] (`sz_utf8_graphemes_best`).
 pub struct Graphemes;
 impl SegmenterKernel for Graphemes {
     unsafe fn segment(t: *const c_void, n: usize, l: *mut usize, c: usize) -> usize {
@@ -28,12 +28,12 @@ impl SegmenterKernel for Graphemes {
 /// # Examples
 ///
 /// ```
-/// use stringzilla::Utf8Graphemes;
+/// use stringzilla::UTF8Graphemes;
 ///
-/// let graphemes: Vec<&[u8]> = Utf8Graphemes::new(b"Hi!").collect();
+/// let graphemes: Vec<&[u8]> = UTF8Graphemes::new(b"Hi!").collect();
 /// assert_eq!(graphemes, vec![&b"H"[..], &b"i"[..], &b"!"[..]]);
 /// ```
-pub type Utf8Graphemes<'a, const STEPS: usize = ITERATORS_DEFAULT_STEPS> = Utf8Segments<'a, Graphemes, STEPS>;
+pub type UTF8Graphemes<'a, const STEPS: usize = ITERATORS_DEFAULT_STEPS> = UTF8Segments<'a, Graphemes, STEPS>;
 
 #[cfg(test)]
 mod tests {

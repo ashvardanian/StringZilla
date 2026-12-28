@@ -120,7 +120,7 @@ An empty separator yields the whole text, a trailing separator leaves a final em
 Case folding fills a gap: .NET has no public Unicode case-folding API.
 
 ```csharp
-byte[] folded = Sz.CaseFold("Straße"u8);                                  // -> "strasse"
+byte[] folded = Sz.UncasedFold("Straße"u8);                               // -> "strasse"
 long position = Sz.UncasedIndexOf(haystack, "WÖRLD"u8, out long matched); // caseless search
 
 using UncasedNeedle needle = new("fox"u8); // prepared once, reusable across haystacks and threads

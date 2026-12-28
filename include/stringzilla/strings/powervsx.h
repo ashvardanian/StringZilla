@@ -14,9 +14,9 @@
 #if STRINGZILLA_ARCH_PPC64_
 #if STRINGZILLA_ARCH_PPC64_POWERVSX_
 
-#include "stringzilla/find/powervsx.h"      // `sz_find_byteset_powervsx_`
-#include "stringzilla/utf8_norm/powervsx.h" // `sz_utf8_norm_powervsx`, `sz_utf8_find_denormalized_powervsx`
-#include "stringzilla/strings/serial.h"     // `sz_strings_walks_t`
+#include "stringzilla/find/powervsx.h"           // `sz_find_byteset_powervsx_`
+#include "stringzilla/utf8_normalize/powervsx.h" // `sz_utf8_normalize_powervsx`, `sz_utf8_find_denormalized_powervsx`
+#include "stringzilla/strings/serial.h"          // `sz_strings_walks_t`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -147,7 +147,7 @@ STRINGZILLA_API sz_status_t sz_strings_normalize_powervsx(sz_strings_view_t cons
                                                           sz_size_t workspace_bytes, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     return sz_strings_normalize_with_(strings, order, count, form, tape, workspace, workspace_bytes,
-                                      &sz_utf8_norm_powervsx);
+                                      &sz_utf8_normalize_powervsx);
 }
 #endif // STRINGZILLA_FAMILY_STRINGS
 

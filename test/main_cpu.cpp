@@ -72,7 +72,7 @@ void test_find_kernel_unit() {
         sz_utf8_graphemes_find_kernel,
         sz_utf8_sentences_find_kernel,
         sz_utf8_linebreaks_find_kernel,
-        sz_utf8_norm_find_kernel,
+        sz_utf8_normalize_find_kernel,
         sz_utf8_uncased_fold_find_kernel,
         sz_utf8_uncased_find_kernel,
         sz_levenshtein_find_kernel,
@@ -252,7 +252,7 @@ int main(int argc, char **argv) {
     run_test_case("test_missing_library<sz_utf8_graphemes_best>", test_missing_library<sz_utf8_graphemes_best>);
     run_test_case("test_missing_library<sz_utf8_sentences_best>", test_missing_library<sz_utf8_sentences_best>);
     run_test_case("test_missing_library<sz_utf8_linebreaks_best>", test_missing_library<sz_utf8_linebreaks_best>);
-    run_test_case("test_missing_library<sz_utf8_norm_best>", test_missing_library<sz_utf8_norm_best>);
+    run_test_case("test_missing_library<sz_utf8_normalize_best>", test_missing_library<sz_utf8_normalize_best>);
     run_test_case("test_missing_library<sz_utf8_find_denormalized_best>",
                   test_missing_library<sz_utf8_find_denormalized_best>);
     run_test_case("test_missing_library<sz_utf8_uncased_fold_best>", test_missing_library<sz_utf8_uncased_fold_best>);
@@ -357,10 +357,10 @@ int main(int argc, char **argv) {
     run_test_case("test_utf8_delimiters_safety", test_utf8_delimiters_safety);
     run_test_case("test_utf8_delimiters_all", test_utf8_delimiters_all);
 
-    run_test_case("test_utf8_norm_unit", test_utf8_norm_unit);
-    run_test_case("test_utf8_norm_capacity", test_utf8_norm_capacity);
-    run_test_case("test_utf8_norm_safety", test_utf8_norm_safety);
-    run_test_case("test_utf8_norm_all", test_utf8_norm_all);
+    run_test_case("test_utf8_normalize_unit", test_utf8_normalize_unit);
+    run_test_case("test_utf8_normalize_capacity", test_utf8_normalize_capacity);
+    run_test_case("test_utf8_normalize_safety", test_utf8_normalize_safety);
+    run_test_case("test_utf8_normalize_all", test_utf8_normalize_all);
     run_test_case("test_utf8_uncased_unit", test_utf8_uncased_unit);
     run_test_case("test_utf8_uncased_scripts_unit", test_utf8_uncased_scripts_unit);
     run_test_case("test_utf8_uncased_regressions_unit", test_utf8_uncased_regressions_unit);

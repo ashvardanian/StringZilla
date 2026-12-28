@@ -134,10 +134,13 @@ static_assert(std::is_same_v<std::allocator_traits<sz::cuda_pinned_allocator<cha
                                  sz::cuda_device_allocator<int>>,
               "A container rebinding an allocator stays in the same memory of its vendor");
 template <typename allocator_type_>
-concept a_throwing_allocator = requires(allocator_type_ allocator) { allocator.allocate(1); };
-static_assert(a_throwing_allocator<sz::cuda_pinned_allocator<int>> &&
-                  !a_throwing_allocator<sz::cuda_device_allocator<int>>,
-              "No standard container compiles over device memory, as it has no `allocate`");
+concept a_nullable_allocator = requires(allocator_type_ allocator) {
+    { allocator.allocate(1) } noexcept;
+};
+static_assert(a_nullable_allocator<sz::heap_allocator<int>> && a_nullable_allocator<sz::policy_allocator<int>> &&
+                  a_nullable_allocator<sz::cuda_pinned_allocator<int>> &&
+                  a_nullable_allocator<sz::cuda_device_allocator<int>>,
+              "Every allocator answers exhaustion with null, which our containers turn into a status");
 static_assert(a_host_indexed_vector<sz::vector<char, sz::cuda_pinned_allocator<char>>> &&
                   a_host_iterated_vector<sz::vector<char, sz::cuda_pinned_allocator<char>>> &&
                   a_host_assigned_vector<sz::vector<char, sz::cuda_pinned_allocator<char>>> &&

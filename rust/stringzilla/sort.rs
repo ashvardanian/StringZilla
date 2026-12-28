@@ -71,11 +71,7 @@ impl ArgsortOptions {
 /// sz::argsort(&labels, &mut order, sz::ArgsortOptions::default().reversed().uncased()).unwrap();
 /// assert_eq!(labels[order[0]], "beta"); // "beta"/"BETA" (fold-equal) before "Alpha", stable on ties
 /// ```
-pub fn argsort<Element: AsRef<[u8]>>(
-    data: &[Element],
-    order: &mut [usize],
-    options: ArgsortOptions,
-) -> Result<(), Status> {
+pub fn argsort<Element: AsRef<[u8]>>(data: &[Element], order: &mut [usize], options: ArgsortOptions) -> Result<()> {
     argsort_by(data, |item| item.as_ref(), order, options)
 }
 
@@ -99,16 +95,13 @@ pub fn argsort<Element: AsRef<[u8]>>(
 /// sz::argsort_by(&people, |person| person.name.as_bytes(), &mut order, Default::default()).expect("sort failed");
 /// assert_eq!(&order, &[1, 2, 0]); // "Alice", "Bob", "Charlie"
 /// ```
-pub fn argsort_by<Element, Key>(
-    data: &[Element],
-    key: Key,
-    order: &mut [usize],
-    options: ArgsortOptions,
-) -> Result<(), Status>
+pub fn argsort_by<Element, Key>(data: &[Element], key: Key, order: &mut [usize], options: ArgsortOptions) -> Result<()>
 where
     Key: Fn(&Element) -> &[u8],
 {
-    let order = order.get_mut(..data.len()).ok_or(Status::UnexpectedDimensions)?;
+    let order = order
+        .get_mut(..data.len())
+        .ok_or(fail(Status::UnexpectedDimensions, "the order must hold one entry per string"))?;
     let top_count = options.top.unwrap_or(0);
     let reverse = options.reverse as i32;
     let argsort = if options.uncased { sz_sort_uncased_order_best } else { sz_sort_order_best };
@@ -117,8 +110,8 @@ where
             strings,
             top_count,
             reverse,
-            core::ptr::null(),
             order.as_mut_ptr(),
+            core::ptr::null(),
             Capabilities::CPUS.bits(),
             core::ptr::null_mut(),
         )
@@ -133,6 +126,7 @@ mod tests {
     use alloc::vec::Vec;
 
     use crate as sz;
+    use crate::testing::status_of;
 
     #[test]
     fn argsort_orders_strings_lexicographically() {
@@ -151,7 +145,10 @@ mod tests {
         assert_eq!(sorted_from_api, expected);
 
         let mut short_order = [0; 2];
-        assert_eq!(sz::argsort(&fruits, &mut short_order, Default::default()), Err(sz::Status::UnexpectedDimensions));
+        assert_eq!(
+            status_of(sz::argsort(&fruits, &mut short_order, Default::default())),
+            Some(sz::Status::UnexpectedDimensions)
+        );
     }
 
     #[test]

@@ -1,8 +1,9 @@
 /**
- *  @file bench/utf8_norm.cpp
+ *  @file bench/utf8_normalize.cpp
  *  @author Ash Vardanian
  *  @date June 26, 2026
- *  @brief Benchmarks the @b sz_utf8_norm_* family: Unicode normalization and quick-check scans.
+ *  @brief Benchmarks the @b sz_utf8_normalize_* family: Unicode normalization
+ *      and quick-check scans.
  *
  *  Times the normalization dispatch points over the multilingual lines. Every capability's kernels
  *  are timed and validated against the serial ones by the `cross_<arch>.cpp` files.
@@ -11,7 +12,7 @@
  *  exercises every path on the multilingual corpus.
  *
  *  Benchmarks include:
- *  - Unicode normalization for UTF-8 text - @b utf8_norm.
+ *  - Unicode normalization for UTF-8 text - @b utf8_normalize.
  *  - Normalization-form violation scanning (quick-check) - @b utf8_find_denormalized.
  *
  *  Both sections normalize to @b NFC, the most common interchange form.
@@ -28,7 +29,7 @@
  *  cmake -D STRINGZILLA_BUILD_BENCH=1 -D CMAKE_BUILD_TYPE=Release -B build_release
  *  cmake --build build_release --config Release --target stringzilla_bench
  *  STRINGWARS_DATASET=xlsum.csv STRINGWARS_TOKENS=lines STRINGWARS_UNIQUE=1 \
- *      STRINGWARS_FILTER='utf8_(norm|find_denormalized)' build_release/stringzilla_bench
+ *      STRINGWARS_FILTER='utf8_(normalize|find_denormalized)' build_release/stringzilla_bench
  *  @endcode
  *
  *  This file is the sibling of `utf8_uncased.cpp`, `utf8_traverse.cpp`, `utf8_scan.cpp`,
@@ -36,12 +37,13 @@
  */
 #include <fmt/format.h> // `fmt::println`
 
-#include "cross.hpp" // `utf8_norm_from_sz`
+#include "cross.hpp" // `utf8_normalize_from_sz`
 
 namespace ashvardanian::stringzilla::bench {
 
 void bench_utf8_normalize(environment_t const &env, corpus_t const &corpus) {
-    print(bench_unary(env, corpus, "sz_utf8_norm_best", utf8_norm_from_sz {cpu_best<sz_utf8_norm_best>, corpus}));
+    print(bench_unary(env, corpus, "sz_utf8_normalize_best",
+                      utf8_normalize_from_sz {cpu_best<sz_utf8_normalize_best>, corpus}));
 }
 
 void bench_utf8_find_denormalized(environment_t const &env, corpus_t const &corpus) {
@@ -49,7 +51,7 @@ void bench_utf8_find_denormalized(environment_t const &env, corpus_t const &corp
                       utf8_find_denormalized_from_sz<cpu_best<sz_utf8_find_denormalized_best>> {corpus}));
 }
 
-void bench_utf8_norm(environment_t &env) {
+void bench_utf8_normalize(environment_t &env) {
     corpus_t const &corpus = env.corpora.multilingual_slice();
     fmt::println("Starting UTF-8 normalization benchmarks...");
     bench_utf8_normalize(env, corpus);

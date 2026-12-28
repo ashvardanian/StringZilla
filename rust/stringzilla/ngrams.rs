@@ -5,7 +5,6 @@
 //! Author: Ash Vardanian
 //! Date: September 24, 2026
 
-use core::ffi::c_void;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 
@@ -35,7 +34,7 @@ use super::*;
 /// let candidates = StringsView::from_slices(&["the quick brown cat"]);
 /// let workspace_bytes = engine.overlaps_workspace(1, 19, &cpu).unwrap().device.fastest_bytes;
 /// let mut workspace = DeviceBuffer::<u8>::new(workspace_bytes).unwrap();
-/// cpu.scope(|scope| engine.overlaps(scope, candidates, None, &mut shares, &mut workspace)).unwrap();
+/// cpu.scope(|scope| engine.overlaps(candidates, None, &mut shares, &mut workspace, scope)).unwrap();
 /// assert_eq!(storage, [13.0 / 16.0, 9.0 / 12.0]);
 ///
 /// // Two equal texts sketch alike.
@@ -44,14 +43,14 @@ use super::*;
 /// let texts = StringsView::from_slices(&["hello world", "hello world"]);
 /// let workspace_bytes = engine.sketches_workspace(2, 22, 256, &cpu).unwrap().device.fastest_bytes;
 /// let mut workspace = DeviceBuffer::<u8>::new(workspace_bytes).unwrap();
-/// cpu.scope(|scope| engine.sketches(scope, texts, &mut sketches, &mut workspace)).unwrap();
+/// cpu.scope(|scope| engine.sketches(texts, &mut sketches, &mut workspace, scope)).unwrap();
 /// assert_eq!(storage[..256], storage[256..]);
 /// ```
 // The fields mirror `sz_ngrams_engine_t` one for one and only the counts are read from Rust, so the
 // layout is load-bearing and the engine travels to C by pointer.
 #[repr(C)]
 #[allow(dead_code)] // Every member is the C side's to write; the layout is what Rust keeps.
-pub struct NgramsEngine<V: Vendor = Cpu> {
+pub struct NgramsEngine<V: Vendor = CPU> {
     slots: *const u64,
     slots_offsets: *const usize,
     filters: *const u32,
@@ -62,10 +61,7 @@ pub struct NgramsEngine<V: Vendor = Cpu> {
     count: usize,
     widths_count: usize,
     capability: Capabilities,
-    allocator: sz_allocator_t,
-    memory: *mut c_void,
-    memory_bytes: usize,
-    memory_device: *mut c_void,
+    tables: EngineTables,
     vendor: PhantomData<V>,
 }
 
@@ -88,7 +84,7 @@ impl<V: Vendor> NgramsEngine<V> {
         window_widths: &[usize],
         candidates_budget: usize,
         stream: &Stream<V>,
-    ) -> Result<Self, Status>
+    ) -> Result<Self>
     where
         Query: AsRef<[u8]>,
     {
@@ -100,8 +96,8 @@ impl<V: Vendor> NgramsEngine<V> {
                 window_widths.as_ptr(),
                 window_widths.len(),
                 candidates_budget,
-                stream.capabilities().bits(),
                 core::ptr::null(),
+                stream.capabilities().bits(),
                 stream.as_raw(),
             )
         }
@@ -128,7 +124,7 @@ impl<V: Vendor> NgramsEngine<V> {
         candidates_count: usize,
         candidates_bytes: usize,
         stream: &Stream<V>,
-    ) -> Result<Workspace, Status> {
+    ) -> Result<Workspace> {
         let mut workspace = Workspace::default();
         unsafe {
             sz_ngrams_overlaps_workspace(
@@ -152,7 +148,7 @@ impl<V: Vendor> NgramsEngine<V> {
         texts_bytes: usize,
         slots: usize,
         stream: &Stream<V>,
-    ) -> Result<Workspace, Status> {
+    ) -> Result<Workspace> {
         let mut workspace = Workspace::default();
         unsafe {
             sz_ngrams_sketches_workspace(
@@ -186,16 +182,19 @@ impl<V: Vendor> NgramsEngine<V> {
     /// default alignment with [`Status::Misaligned`], both before anything is queued.
     pub fn overlaps<'scope>(
         &'scope self,
-        scope: &'scope Scope<'scope, '_, V>,
         candidates: StringsView<'scope>,
         radius: Option<f32>,
         shares: &'scope mut TensorSpan<'_, f32, 3>,
         workspace: impl StreamWrite<'scope, u8, V>,
-    ) -> Result<(), Status> {
-        let stream = scope.stream;
+        scope: &'scope Scope<'scope, '_, V>,
+    ) -> Result<()> {
+        let stream = scope.stream();
         let (scratch, scratch_bytes) = workspace.as_raw_mut(stream)?;
         if shares.shape() != [self.count, candidates.len(), self.widths_count] {
-            return Err(Status::UnexpectedDimensions);
+            return Err(fail(
+                Status::UnexpectedDimensions,
+                "the shares must be shaped as queries, candidates and widths",
+            ));
         }
         unsafe {
             sz_ngrams_overlaps(
@@ -224,16 +223,16 @@ impl<V: Vendor> NgramsEngine<V> {
     /// refused the same way, one off the default alignment with [`Status::Misaligned`].
     pub fn sketches<'scope>(
         &'scope self,
-        scope: &'scope Scope<'scope, '_, V>,
         texts: StringsView<'scope>,
         sketches: &'scope mut MatrixSpan<'_, u8>,
         workspace: impl StreamWrite<'scope, u8, V>,
-    ) -> Result<(), Status> {
-        let stream = scope.stream;
+        scope: &'scope Scope<'scope, '_, V>,
+    ) -> Result<()> {
+        let stream = scope.stream();
         let (scratch, scratch_bytes) = workspace.as_raw_mut(stream)?;
         let [texts_count, slots] = sketches.shape();
         if texts_count != texts.len() || slots == 0 {
-            return Err(Status::UnexpectedDimensions);
+            return Err(fail(Status::UnexpectedDimensions, "the sketches must hold a row of slots per text"));
         }
         let stride = sketches.stride_bytes(0) as usize;
         unsafe {
@@ -261,6 +260,7 @@ impl<V: Vendor> Drop for NgramsEngine<V> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::status_of;
 
     const SLOTS: usize = 512;
 
@@ -281,7 +281,7 @@ mod tests {
         let mut overlaps_for = |radius: Option<f32>| {
             let mut storage = [f32::NAN; 6];
             let mut shares = TensorSpan::from_slice(&mut storage, [1, 3, 2]).unwrap();
-            cpu.scope(|scope| engine.overlaps(scope, candidates, radius, &mut shares, &mut workspace)).unwrap();
+            cpu.scope(|scope| engine.overlaps(candidates, radius, &mut shares, &mut workspace, scope)).unwrap();
             storage
         };
         let exact = overlaps_for(None);
@@ -310,7 +310,7 @@ mod tests {
             let texts = StringsView::from_slices(&texts);
             let workspace_bytes = engine.sketches_workspace(5, 0, SLOTS, &cpu).unwrap().device.fastest_bytes;
             let mut workspace = DeviceBuffer::<u8>::new(workspace_bytes).unwrap();
-            cpu.scope(|scope| engine.sketches(scope, texts, &mut span, &mut workspace)).unwrap();
+            cpu.scope(|scope| engine.sketches(texts, &mut span, &mut workspace, scope)).unwrap();
             let row = |index: usize| &sketches[index * STRIDE..index * STRIDE + SLOTS];
             assert_eq!(row(0), row(1));
             assert!(agreements(row(0), row(2)) > agreements(row(0), row(3)));
@@ -331,11 +331,11 @@ mod tests {
         let mut sketches = [0u8; 2 * SLOTS];
         let mut sketch = |shape: [usize; 2], workspace: &mut DeviceBuffer<u8>| {
             let mut sketches = MatrixSpan::from_slice(&mut sketches[..shape[0] * shape[1]], shape).unwrap();
-            cpu.scope(|scope| engine.sketches(scope, texts, &mut sketches, workspace))
+            cpu.scope(|scope| engine.sketches(texts, &mut sketches, workspace, scope))
         };
-        assert_eq!(sketch([2, 0], &mut workspace), Err(Status::UnexpectedDimensions));
-        assert_eq!(sketch([1, SLOTS], &mut workspace), Err(Status::UnexpectedDimensions));
-        assert_eq!(sketch([2, SLOTS], &mut short), Err(Status::UnexpectedDimensions));
+        assert_eq!(status_of(sketch([2, 0], &mut workspace)), Some(Status::UnexpectedDimensions));
+        assert_eq!(status_of(sketch([1, SLOTS], &mut workspace)), Some(Status::UnexpectedDimensions));
+        assert_eq!(status_of(sketch([2, SLOTS], &mut short)), Some(Status::UnexpectedDimensions));
         assert_eq!(sketch([2, SLOTS], &mut workspace), Ok(()));
     }
 
@@ -350,8 +350,8 @@ mod tests {
         let mut storage = [0.0f32; 4];
         for shape in [[2, 1, 2], [1, 2, 1]] {
             let mut shares = TensorSpan::from_slice(&mut storage[..shape.iter().product::<usize>()], shape).unwrap();
-            let refused = cpu.scope(|scope| engine.overlaps(scope, candidates, None, &mut shares, &mut workspace));
-            assert_eq!(refused, Err(Status::UnexpectedDimensions));
+            let refused = cpu.scope(|scope| engine.overlaps(candidates, None, &mut shares, &mut workspace, scope));
+            assert_eq!(status_of(refused), Some(Status::UnexpectedDimensions));
         }
     }
 }

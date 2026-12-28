@@ -75,17 +75,6 @@ static void Strings_free_tape_(sz_strings_span_t *tape, sz_allocator_t *allocato
     sz_py_free_end_(released);
 }
 
-/** Gives @p strings the blocks of @p tape first, then frees the ones it owned, which may let other
- *  threads read it, or drops its reference to the object it borrowed them from. */
-static void Strings_replace_(Strings *strings, sz_strings_span_t tape, sz_allocator_t allocator) {
-    sz_strings_span_t old_tape = strings->tape;
-    sz_allocator_t old_allocator = strings->allocator;
-    PyObject *const old_parent = strings->parent;
-    strings->tape = tape, strings->allocator = allocator, strings->parent = NULL;
-    if (!old_parent) Strings_free_tape_(&old_tape, &old_allocator);
-    Py_XDECREF(old_parent);
-}
-
 /** The object holding the blocks of @p strings: the one it borrows them from, or itself. */
 static PyObject *Strings_owner_(Strings *strings) { return strings->parent ? strings->parent : (PyObject *)strings; }
 
@@ -105,18 +94,12 @@ typedef struct sz_py_tape_call_t {
 
 /** Bytes the strings of @p call span together, which size its tape. */
 static sz_size_t sz_py_tape_call_bytes_(sz_py_tape_call_t const *call) {
-    sz_strings_view_t const *strings = call->strings;
     sz_string_view_t views[sz_strings_block_views_k];
     sz_size_t bytes = 0;
-    if (!call->count) return 0;
-    if (!call->order && strings->layout == sz_strings_u64_tape_k)
-        return (sz_size_t)(strings->data.u64_tape.offsets[call->count] - strings->data.u64_tape.offsets[0]);
-    if (!call->order && strings->layout == sz_strings_u32_tape_k)
-        return (sz_size_t)(strings->data.u32_tape.offsets[call->count] - strings->data.u32_tape.offsets[0]);
+    if (!call->order) return sz_py_strings_bytes(call->strings);
     for (sz_size_t start = 0; start < call->count; start += sz_strings_block_views_k) {
         sz_size_t const block = sz_min_of_two(call->count - start, (sz_size_t)sz_strings_block_views_k);
-        if (call->order) sz_strings_get_(strings, call->order + start, block, views);
-        else sz_strings_get_block_(strings, start, views);
+        sz_strings_get_(call->strings, call->order + start, block, views);
         for (sz_size_t index = 0; index != block; ++index) bytes = sz_size_saturating_add(bytes, views[index].length);
     }
     return bytes;
@@ -207,20 +190,6 @@ static sz_status_t sz_py_tape_fill_(sz_py_tape_call_t const *call, sz_allocator_
     }
     sz_strings_span_free(&output, allocator, capabilities, stream);
     return status;
-}
-
-sz_bool_t sz_py_replace_strings_allocator(PyObject *object, sz_allocator_t *allocator) {
-    if (!allocator || !PyObject_TypeCheck(object, StringsType)) return sz_false_k;
-    Strings *strings = (Strings *)object;
-    if (!strings->parent && sz_allocator_equal(&strings->allocator, allocator)) return sz_true_k;
-    sz_strings_view_t view;
-    sz_strings_from_span(&strings->tape, &view);
-    sz_strings_span_t tape = {0};
-    sz_py_tape_call_t const call = {.verb = sz_py_to_tape_k, .strings = &view, .order = NULL, .count = view.count};
-    sz_size_t malformed;
-    if (sz_py_tape_fill_(&call, allocator, sz_cap_cpus_k, NULL, &tape, &malformed) != sz_success_k) return sz_false_k;
-    Strings_replace_(strings, tape, *allocator);
-    return sz_true_k;
 }
 
 PyObject *Strings_from_tape_(sz_status_t status, sz_strings_span_t *tape, sz_allocator_t *allocator,
@@ -360,166 +329,51 @@ static int Strings_in(Strings *self, PyObject *needle_object) {
     return 0;
 }
 
+/** Orders string @p index of @p strings against @p other; 0 with an exception set on failure. */
+static int Strings_order_(Strings const *strings, Py_ssize_t index, sz_string_view_t other, sz_ordering_t *order) {
+    sz_string_view_t const string = sz_py_tape_string_(&strings->tape, (sz_size_t)index);
+    sz_status_t const status = sz_order_best(string.start, string.length, other.start, other.length, order,
+                                             sz_cap_cpus_k, NULL);
+    if (status != sz_success_k) sz_py_raise_status(status, "Strings comparison");
+    return status == sz_success_k;
+}
+
 static PyObject *Strings_richcompare(PyObject *self, PyObject *other, int op) {
+    Strings const *const a = (Strings *)self;
+    Py_ssize_t const a_length = (Py_ssize_t)a->tape.count;
+    sz_ordering_t order = sz_equal_k;
 
-    Strings *a = (Strings *)self;
-    Py_ssize_t a_length = Strings_length(a);
-
-    // If the other object is also a Strings, we can compare them much faster,
-    // avoiding the CPython API entirely
+    // Another `Strings` is compared without the CPython API
     if (PyObject_TypeCheck(other, StringsType)) {
-        Strings *b = (Strings *)other;
-
-        // Check if lengths are equal
-        Py_ssize_t b_length = Strings_length(b);
-        if (a_length != b_length) {
-            if (op == Py_EQ) { Py_RETURN_FALSE; }
-            if (op == Py_NE) { Py_RETURN_TRUE; }
+        Strings const *const b = (Strings *)other;
+        Py_ssize_t const b_length = (Py_ssize_t)b->tape.count;
+        if (a_length != b_length && (op == Py_EQ || op == Py_NE)) return PyBool_FromLong(op == Py_NE);
+        for (Py_ssize_t i = 0; i < a_length && i < b_length; ++i) {
+            if (!Strings_order_(a, i, sz_py_tape_string_(&b->tape, (sz_size_t)i), &order)) return NULL;
+            if (order != sz_equal_k) Py_RETURN_RICHCOMPARE((int)order, 0, op);
         }
-
-        // Check each item for equality
-        Py_ssize_t min_length = sz_min_of_two(a_length, b_length);
-        for (Py_ssize_t i = 0; i < min_length; i++) {
-            sz_string_view_t const ai = sz_py_tape_string_(&a->tape, (sz_size_t)i);
-            sz_string_view_t const bi = sz_py_tape_string_(&b->tape, (sz_size_t)i);
-
-            // When dealing with arrays, early exists make sense only in some cases
-            sz_ordering_t ordering = sz_equal_k;
-            sz_status_t const status = sz_order_best(ai.start, ai.length, bi.start, bi.length, &ordering, sz_cap_cpus_k,
-                                                     NULL);
-            if (status != sz_success_k) {
-                sz_py_raise_status(status, "Strings comparison");
-                return NULL;
-            }
-            int const order = (int)ordering;
-            switch (op) {
-            case Py_LT:
-            case Py_LE:
-                if (order > 0) { Py_RETURN_FALSE; }
-                break;
-            case Py_EQ:
-                if (order != 0) { Py_RETURN_FALSE; }
-                break;
-            case Py_NE:
-                if (order == 0) { Py_RETURN_TRUE; }
-                break;
-            case Py_GT:
-            case Py_GE:
-                if (order < 0) { Py_RETURN_FALSE; }
-                break;
-            default: break;
-            }
-        }
-
-        // Prefixes are identical, compare lengths
-        switch (op) {
-        case Py_LT: return PyBool_FromLong(a_length < b_length);
-        case Py_LE: return PyBool_FromLong(a_length <= b_length);
-        case Py_EQ: return PyBool_FromLong(a_length == b_length);
-        case Py_NE: return PyBool_FromLong(a_length != b_length);
-        case Py_GT: return PyBool_FromLong(a_length > b_length);
-        case Py_GE: return PyBool_FromLong(a_length >= b_length);
-        default: Py_RETURN_NOTIMPLEMENTED;
-        }
+        Py_RETURN_RICHCOMPARE(a_length, b_length, op);
     }
 
-    // The second argument is a sequence, but not a `Strings` object,
-    // so we need to iterate through it.
-    PyObject *other_iterator = PyObject_GetIter(other);
-    if (!other_iterator) {
-        PyErr_Clear();
-        PyErr_SetString(PyExc_TypeError, "The second argument is not iterable");
-        return NULL;
-    }
+    PyObject *const iterator = PyObject_GetIter(other);
+    if (!iterator) return NULL;
 
-    // We may not even know the length of the second sequence, so
-    // let's just iterate as far as we can.
+    // The length of the other sequence may be unknown, so walk it until either one ends
     Py_ssize_t i = 0;
-    PyObject *other_item;
-    for (; (other_item = PyIter_Next(other_iterator)); ++i) {
-        // Check if the second array is longer than the first
-        if (a_length <= i) {
-            Py_DECREF(other_item);
-            Py_DECREF(other_iterator);
-            switch (op) {
-            case Py_LT: Py_RETURN_TRUE;
-            case Py_LE: Py_RETURN_TRUE;
-            case Py_EQ: Py_RETURN_FALSE;
-            case Py_NE: Py_RETURN_TRUE;
-            case Py_GT: Py_RETURN_FALSE;
-            case Py_GE: Py_RETURN_FALSE;
-            default: Py_RETURN_NOTIMPLEMENTED;
-            }
-        }
-
-        // Try unpacking the element from the second sequence
-        sz_string_view_t bi;
-        if (!sz_py_export_string_like(other_item, &bi.start, &bi.length)) {
-            Py_DECREF(other_item);
-            Py_DECREF(other_iterator);
+    PyObject *item;
+    while (order == sz_equal_k && (item = PyIter_Next(iterator))) {
+        sz_string_view_t string;
+        if (i == a_length) order = sz_less_k;
+        else if (!sz_py_export_string_like(item, &string.start, &string.length))
             wrap_current_exception("The second container must contain string-like objects");
-            return NULL;
-        }
-
-        // Both sequences aren't exhausted yet
-        sz_string_view_t const ai = sz_py_tape_string_(&a->tape, (sz_size_t)i);
-
-        // When dealing with arrays, early exists make sense only in some cases
-        sz_ordering_t ordering = sz_equal_k;
-        sz_status_t const status = sz_order_best(ai.start, ai.length, bi.start, bi.length, &ordering, sz_cap_cpus_k,
-                                                 NULL);
-        if (status != sz_success_k) {
-            Py_DECREF(other_item);
-            Py_DECREF(other_iterator);
-            sz_py_raise_status(status, "Strings comparison");
-            return NULL;
-        }
-        int const order = (int)ordering;
-        switch (op) {
-        case Py_LT:
-        case Py_LE:
-            if (order > 0) {
-                Py_DECREF(other_item);
-                Py_DECREF(other_iterator);
-                Py_RETURN_FALSE;
-            }
-            break;
-        case Py_EQ:
-            if (order != 0) {
-                Py_DECREF(other_item);
-                Py_DECREF(other_iterator);
-                Py_RETURN_FALSE;
-            }
-            break;
-        case Py_NE:
-            if (order == 0) {
-                Py_DECREF(other_item);
-                Py_DECREF(other_iterator);
-                Py_RETURN_TRUE;
-            }
-            break;
-        case Py_GT:
-        case Py_GE:
-            if (order < 0) {
-                Py_DECREF(other_item);
-                Py_DECREF(other_iterator);
-                Py_RETURN_FALSE;
-            }
-            break;
-        default: break;
-        }
+        else if (Strings_order_(a, i, string, &order)) ++i;
+        Py_DECREF(item);
+        if (PyErr_Occurred()) break;
     }
-
-    // The prefixes are equal and the second sequence is exhausted, but the first one may not be
-    switch (op) {
-    case Py_LT: return PyBool_FromLong(i < a_length);
-    case Py_LE: Py_RETURN_TRUE;
-    case Py_EQ: return PyBool_FromLong(i == a_length);
-    case Py_NE: return PyBool_FromLong(i != a_length);
-    case Py_GT: Py_RETURN_FALSE;
-    case Py_GE: return PyBool_FromLong(i == a_length);
-    default: Py_RETURN_NOTIMPLEMENTED;
-    }
+    Py_DECREF(iterator);
+    if (PyErr_Occurred()) return NULL;
+    if (order != sz_equal_k) Py_RETURN_RICHCOMPARE((int)order, 0, op);
+    Py_RETURN_RICHCOMPARE(a_length, i, op);
 }
 
 static PyObject *Strings_shuffled(Strings *self, PyObject *const *args, Py_ssize_t positional_args_count,
@@ -1150,8 +1004,11 @@ static int Strings_init(Strings *self, PyObject *args, PyObject *kwargs) {
         }
     }
 
-    // A second `__init__` rebinds the collection, so whatever the first one bound is released
-    Strings_replace_(self, (sz_strings_span_t) {0}, self->allocator);
+    // Slices of this collection read its tape, so binding another under them is refused.
+    if (self->parent || sz_strings_offsets_block_(&self->tape)) {
+        PyErr_SetString(PyExc_RuntimeError, "Strings() is already initialized");
+        return -1;
+    }
     PyObject *const arrow_method = sequence_object ? PyObject_GetAttrString(sequence_object, "__arrow_c_array__")
                                                    : NULL;
     if (!arrow_method) {
@@ -1203,7 +1060,7 @@ static char const doc_Strings_copy[] =                                          
     "\n"                                                                                                 //
     "Args:\n"                                                                                            //
     "  capabilities (int): A producer's mask, like sz.capabilities_enabled_cuda(0).\n"                   //
-    "  stream (Stream | int, optional): A stream of that vendor, naming the device the tape is\n"        //
+    "  stream (Stream, optional): A stream of that vendor, naming the device the tape is\n"              //
     "    made on, or None on the CPU.\n"                                                                 //
     "  memory (MemoryKind, optional): `PINNED` host pages the device reads, the default, or\n"           //
     "    `UNIFIED`; a `DEVICE` tape is refused, as the host reads every Strings.\n"                      //
@@ -1291,7 +1148,7 @@ static char const doc_Strings_to_rows[] =                                       
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
     "    defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.copy` and\n"    //
     "    writes into an `out` from `sz.copy`.\n"                                                     //
-    "  stream (Stream | int, optional): A stream of that vendor, naming the device, or None\n"       //
+    "  stream (Stream, optional): A stream of that vendor, naming the device, or None\n"             //
     "    on the CPU.\n"                                                                              //
     "Returns:\n"                                                                                     //
     "  int: The length of the longest string.\n"                                                     //
@@ -1365,7 +1222,8 @@ static PyObject *Strings_to_rows(Strings *self, PyObject *const *args, Py_ssize_
 }
 
 static void Strings_dealloc(Strings *self) {
-    Strings_replace_(self, (sz_strings_span_t) {0}, self->allocator);
+    if (!self->parent) Strings_free_tape_(&self->tape, &self->allocator);
+    Py_CLEAR(self->parent);
 
     // Park the dead header on the free-list instead of freeing it, threading the `next` link
     // through the now-unused `parent`; free it for real when the cache is full or absent.
@@ -1875,7 +1733,7 @@ char const doc_Strings_translate[] =                                            
     "  table (str or bytes or dict): A 256-byte table, or a dict mapping characters below U+0100.\n" //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
     "    defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.copy`.\n"       //
-    "  stream (Stream | int, optional): A stream of that vendor, naming the device, or None\n"       //
+    "  stream (Stream, optional): A stream of that vendor, naming the device, or None\n"             //
     "    on the CPU.\n"                                                                              //
     "Returns:\n"                                                                                     //
     "  Strings: A new collection, each string as long as its source.\n"                              //
@@ -1977,7 +1835,7 @@ char const doc_Strings_escape[] =                                               
     "  kind (str, optional): One of the kinds above, defaulting to 'json'.\n"                             //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n"      //
     "    defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.copy`.\n"            //
-    "  stream (Stream | int, optional): A stream of that vendor, naming the device, or None\n"            //
+    "  stream (Stream, optional): A stream of that vendor, naming the device, or None\n"                  //
     "    on the CPU.\n"                                                                                   //
     "Returns:\n"                                                                                          //
     "  Strings: A new collection of the escaped strings.\n"                                               //
@@ -2035,7 +1893,7 @@ char const doc_Strings_unescape[] =                                             
     "  kind (str, optional): One of the kinds `escape` takes, defaulting to 'json'.\n"               //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
     "    defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.copy`.\n"       //
-    "  stream (Stream | int, optional): A stream of that vendor, naming the device, or None\n"       //
+    "  stream (Stream, optional): A stream of that vendor, naming the device, or None\n"             //
     "    on the CPU.\n"                                                                              //
     "Returns:\n"                                                                                     //
     "  Strings: A new collection of the unescaped strings.\n"                                        //
@@ -2101,7 +1959,7 @@ char const doc_Strings_normalize[] =                                            
     "  form (str, optional): 'NFC', 'NFD', 'NFKC', 'NFKD' or 'NFKC_Casefold', defaulting to 'NFC'.\n"    //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n"     //
     "    defaulting to capabilities_enabled_cpu; a GPU's reads strings from `Strings.copy`.\n"           //
-    "  stream (Stream | int, optional): A stream of that vendor, naming the device, or None\n"           //
+    "  stream (Stream, optional): A stream of that vendor, naming the device, or None\n"                 //
     "    on the CPU.\n"                                                                                  //
     "Returns:\n"                                                                                         //
     "  Strings: A new collection of the normalized strings.\n"                                           //

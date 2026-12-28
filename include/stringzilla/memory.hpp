@@ -9,10 +9,8 @@
 
 #include <cstddef> // `std::size_t`, `std::ptrdiff_t`
 
-#include <exception>   // `std::terminate`
 #include <limits>      // `std::numeric_limits`
-#include <new>         // `std::bad_alloc`
-#include <type_traits> // `std::true_type`, `std::false_type`
+#include <type_traits> // `std::true_type`
 
 #include "stringzilla/capabilities.h" // `sz_capability_t`, `sz_cap_cpus_k`
 
@@ -24,36 +22,6 @@ namespace stringzilla {
 template <sz_capability_t vendor_ = sz_cap_cpus_k>
 class stream;
 
-/** Allocates @p count elements through @p policy on @p stream, freeing a block off the element's
- *  alignment; null on failure. */
-template <typename value_type_>
-value_type_ *allocate_aligned_(sz_allocator_t const &policy, sz_stream_t stream, std::size_t count) noexcept {
-    count = count ? count : 1;
-    if (!policy.allocate || !policy.free || count > (std::numeric_limits<std::size_t>::max)() / sizeof(value_type_))
-        return nullptr;
-    value_type_ *result = static_cast<value_type_ *>(
-        policy.allocate(count * sizeof(value_type_), policy.handle, stream));
-    if (!result || reinterpret_cast<sz_size_t>(result) % alignof(value_type_) == 0) return result;
-    policy.free(result, count * sizeof(value_type_), policy.handle, stream);
-    return nullptr;
-}
-
-/** @ref allocate_aligned_ as a standard allocator must, never returning null: a throw of
- *  @c std::bad_alloc on failure, or @c std::terminate in builds without exceptions, as standard
- *  libraries do. The library's own containers call @c allocate_nothrow instead. */
-template <typename value_type_>
-value_type_ *allocate_or_throw_(sz_allocator_t const &policy, sz_stream_t stream, std::size_t count) {
-    value_type_ *result = allocate_aligned_<value_type_>(policy, stream, count);
-    if (!result) {
-#if defined(__cpp_exceptions) || defined(__EXCEPTIONS) || defined(_CPPUNWIND)
-        throw std::bad_alloc();
-#else
-        std::terminate();
-#endif
-    }
-    return result;
-}
-
 /** Who reads and writes the blocks of a @ref stream_allocator_ . */
 enum class memory_access_t_ { host_and_device_k, device_only_k };
 
@@ -64,9 +32,10 @@ enum class memory_access_t_ { host_and_device_k, device_only_k };
  *  @tparam init_ The C function filling the policy, or null when the caller brings one.
  *  @tparam access_ Who reads and writes the blocks.
  *
- *  On failure @c allocate throws, as standard containers need, and @c allocate_nothrow returns
- *  @c nullptr instead. Containers hold and move blocks the host can't access, but refuse to compile
- *  what would read or write them.
+ *  Allocation returns @c nullptr on failure instead of throwing, so most standard containers refuse
+ *  to compile over it; @c std::basic_string and @c std::vector<bool> skip that check, and must not
+ *  use it either. Our own containers hold and move blocks the host can't access, but refuse to
+ *  compile what would read or write them.
  *
  *  Blocks only the device reaches free behind the work queued on the stream, without waiting, so it
  *  must outlive them, and equality compares its handle. Blocks the host reaches name no stream to
@@ -78,16 +47,12 @@ struct stream_allocator_ {
     static constexpr sz_capability_t vendor_k = vendor_;
     static constexpr bool host_accessible_k = access_ == memory_access_t_::host_and_device_k;
     using value_type = value_type_;
-    using pointer = value_type *;
     using size_type = std::size_t;
     using difference_type = std::ptrdiff_t;
     using propagate_on_container_move_assignment = std::true_type;
-    using propagate_on_container_copy_assignment = std::false_type;
     using propagate_on_container_swap = std::true_type;
-    using is_always_equal = std::false_type;
 
     sz_allocator_t policy {};
-    sz_capability_t capabilities = vendor_;
     sz_stream_t handle = nullptr;
 
     template <typename other_type_>
@@ -96,38 +61,43 @@ struct stream_allocator_ {
     };
 
     constexpr stream_allocator_() noexcept = default;
-    constexpr stream_allocator_(sz_allocator_t const &policy, sz_stream_t handle = nullptr,
-                                sz_capability_t capabilities = vendor_) noexcept
-        : policy(policy), capabilities(capabilities), handle(handle) {}
+    constexpr stream_allocator_(sz_allocator_t const &policy, sz_stream_t handle = nullptr) noexcept
+        : policy(policy), handle(handle) {}
     template <typename other_type_>
     constexpr stream_allocator_(stream_allocator_<other_type_, vendor_, init_, access_> const &other) noexcept
-        : policy(other.policy), capabilities(other.capabilities), handle(other.handle) {}
+        : policy(other.policy), handle(other.handle) {}
 
-    /** Allocates on @p stream, or @c missing_gpu_k without its GPU. A null handle is the vendor's
-     *  default, which memory only the device reaches refuses with the same status. */
+    /** Allocates on @p stream, or @c missing_gpu_k without its GPU. A null handle allocates memory
+     *  the host reaches on the current device, and gets the same status for memory it doesn't. */
     static expected<stream_allocator_> make(stream<vendor_> const &stream) noexcept
         requires(!std::is_same_v<stream_allocator_, stream_allocator_<value_type_, vendor_, nullptr, access_>>)
     {
         sz_allocator_t policy {};
         sz_status_t const status = host_accessible_k || stream.get() ? init_(&policy) : sz_missing_gpu_k;
-        return {stream_allocator_(policy, stream.get(), stream.capabilities()), static_cast<status_t>(status)};
+        return {stream_allocator_(policy, stream.get()), static_cast<status_t>(status)};
     }
 
-    value_type *allocate(size_type count) const
-        requires host_accessible_k
-    {
-        return allocate_or_throw_<value_type>(policy, handle, count);
+    [[nodiscard]] value_type *allocate(size_type count) const noexcept {
+        if (!policy.allocate || !policy.free || count > (std::numeric_limits<std::size_t>::max)() / sizeof(value_type))
+            return nullptr;
+        count = count ? count : 1;
+        void *result = policy.allocate(count * sizeof(value_type), policy.handle, handle);
+        if (!result || reinterpret_cast<std::size_t>(result) % alignof(value_type) == 0)
+            return static_cast<value_type *>(result);
+        policy.free(result, count * sizeof(value_type), policy.handle, handle);
+        return nullptr;
     }
-
-    /** @ref allocate for the status-returning containers: null on failure, in every build. */
-    value_type *allocate_nothrow(size_type count) const noexcept {
-        return allocate_aligned_<value_type>(policy, handle, count);
-    }
-    void deallocate(pointer start, size_type count) const noexcept {
+    void deallocate(value_type *start, size_type count) const noexcept {
         if (!start) return;
         // A free reads the stream it names, which blocks the host writes may outlive.
         sz_stream_t const queue = host_accessible_k ? nullptr : handle;
         policy.free(start, (count ? count : 1) * sizeof(value_type), policy.handle, queue);
+    }
+
+    /** Refuses standard containers, which write through the null of a failed @c allocate . */
+    template <typename element_type_, typename... arguments_types_>
+    void construct(element_type_ *, arguments_types_ &&...) const noexcept {
+        static_assert(sizeof(element_type_) == 0, "Standard containers don't check for null, use sz::vector");
     }
 
     template <typename other_type_>

@@ -47,7 +47,7 @@ package sz
 // #cgo nocallback sz_utf8_uncased_search_best
 // #cgo noescape sz_utf8_count_best
 // #cgo nocallback sz_utf8_count_best
-// #cgo noescape sz_utf8_norm_best
-// #cgo nocallback sz_utf8_norm_best
+// #cgo noescape sz_utf8_normalize_best
+// #cgo nocallback sz_utf8_normalize_best
 // #include <stringzilla/stringzilla.h>
 import "C"

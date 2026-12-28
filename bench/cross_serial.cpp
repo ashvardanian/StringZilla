@@ -25,7 +25,7 @@ void bench_cross_serial(environment_t &env) {
     bench_utf8_graphemes_kernels<sz_utf8_graphemes_serial>(env, "serial");
     bench_utf8_sentences_kernels<sz_utf8_sentences_serial>(env, "serial");
     bench_utf8_linebreaks_kernels<sz_utf8_linebreaks_serial>(env, "serial");
-    bench_utf8_norm_kernels<sz_utf8_norm_serial>(env, "serial");
+    bench_utf8_normalize_kernels<sz_utf8_normalize_serial>(env, "serial");
     bench_utf8_find_denormalized_kernels<sz_utf8_find_denormalized_serial>(env, "serial");
     bench_utf8_uncased_fold_kernels<sz_utf8_uncased_fold_serial>(env, "serial");
     bench_utf8_uncased_search_kernels<sz_utf8_uncased_search_serial>(env, "serial");

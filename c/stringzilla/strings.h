@@ -45,7 +45,7 @@ extern "C" {
  *  Every tape-writing verb has its own query, as its bound follows its options: the gathered bytes
  *  for @c sz_strings_to_tape_best and @c sz_strings_lookup_best, at most the input for
  *  @c sz_strings_unescape_best, a factor per @c sz_escape_kind_t for @c sz_strings_escape_best,
- *  and @c sz_utf8_norm_target_capacity for @c sz_strings_normalize_best.
+ *  and @c sz_utf8_normalize_target_capacity for @c sz_strings_normalize_best.
  *
  *  @param[in] count The most strings one call will write.
  *  @param[in] bytes The most input bytes they will span together.
@@ -1002,10 +1002,10 @@ STRINGZILLA_API sz_status_t sz_strings_normalize_workspace_metal(sz_size_t count
  *  folding and without default-ignorable codepoints, the Unicode toNFKC_Casefold.
  *
  *  Writes the caller's @p tape like @c sz_strings_to_tape_best, a string growing as much as
- *  @c sz_utf8_norm_target_capacity allows, and passes malformed UTF-8 through. On the CPU a payload
- *  below that bound normalizes a string whose worst case does not fit the room left into scratch
- *  first: the stack's for short strings, or @p workspace, which must then hold the worst case of
- *  the longest string.
+ *  @c sz_utf8_normalize_target_capacity allows, and passes malformed UTF-8 through. On the CPU a
+ *  payload below that bound normalizes a string whose worst case does not fit the room left into
+ *  scratch first: the stack's for short strings, or @p workspace, which must then hold the worst
+ *  case of the longest string.
  *
  *  @param[in] strings The strings to normalize, in any layout.
  *  @param[in] order Indices into @p strings, possibly repeated, or null for the first @p count.
@@ -1410,7 +1410,7 @@ STRINGZILLA_CONSTEXPR void sz_strings_lookup_init_ascii(char lut[sz_at_least_(25
 #include "stringzilla/strings/cuda.cuh"      // `sz_strings_to_tape_cuda`
 #include "stringzilla/strings/rocm.cuh"      // `sz_strings_to_tape_rocm`
 #include "stringzilla/strings/metal.h"       // `sz_strings_to_tape_metal`
-#endif // STRINGZILLA_HEADER_ONLY
+#endif                                       // STRINGZILLA_HEADER_ONLY
 
 /*  Header-only builds link no library, so their dispatch points only report it missing. */
 #if STRINGZILLA_HEADER_ONLY

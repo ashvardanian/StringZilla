@@ -18,23 +18,31 @@ extern crate std;
 use alloc::vec::Vec;
 use std::{eprintln, format};
 
-use crate::{Capabilities, CudaStream, HipStream, ITERATORS_DEFAULT_STEPS, MetalStream, SegmenterKernel, Utf8Segments};
+use crate::{
+    CUDAStream, Capabilities, HIPStream, ITERATORS_DEFAULT_STEPS, MetalStream, Result, SegmenterKernel, Status,
+    UTF8Segments,
+};
 
 /// The variable [`seed`] reads, the one the C++ suites read.
 const SEED_VARIABLE: &str = "STRINGZILLA_SEED";
 
 /// Runs the test of the first GPU's vendor on a stream of that GPU, and announces a skip without
 /// one.
-pub(crate) fn on_first_gpu(cuda: fn(&CudaStream), hip: fn(&HipStream), metal: fn(&MetalStream)) {
+pub(crate) fn on_first_gpu(cuda: fn(&CUDAStream), hip: fn(&HIPStream), metal: fn(&MetalStream)) {
     if Capabilities::enabled_cuda(0).is_ok() {
-        cuda(&CudaStream::new(0).unwrap());
+        cuda(&CUDAStream::new(0).unwrap());
     } else if Capabilities::enabled_rocm(0).is_ok() {
-        hip(&HipStream::new(0).unwrap());
+        hip(&HIPStream::new(0).unwrap());
     } else if Capabilities::enabled_metal(0).is_ok() {
         metal(&MetalStream::new(0).unwrap());
     } else {
         skipped("no GPU device");
     }
+}
+
+/// The status a call failed with, or `None` for a success.
+pub(crate) fn status_of<Value>(result: Result<Value>) -> Option<Status> {
+    result.err().map(|error| error.status)
 }
 
 // region Shared Testing
@@ -142,10 +150,10 @@ pub(crate) fn block_on<F: core::future::Future>(future: F) -> F::Output {
 /// size `STEPS`; a tiny batch (STEPS == 1) exercises the refill seam on every boundary
 /// the kernel reports.
 pub(crate) fn assert_steps_invariant<Kernel: SegmenterKernel>(text: &[u8]) {
-    let forward: Vec<&[u8]> = Utf8Segments::<Kernel, ITERATORS_DEFAULT_STEPS>::new(text).collect();
-    assert_eq!(Utf8Segments::<Kernel, 1>::with_steps(text).collect::<Vec<_>>(), forward);
-    assert_eq!(Utf8Segments::<Kernel, 3>::with_steps(text).collect::<Vec<_>>(), forward);
-    assert_eq!(Utf8Segments::<Kernel, 65>::with_steps(text).collect::<Vec<_>>(), forward);
+    let forward: Vec<&[u8]> = UTF8Segments::<Kernel, ITERATORS_DEFAULT_STEPS>::new(text).collect();
+    assert_eq!(UTF8Segments::<Kernel, 1>::with_steps(text).collect::<Vec<_>>(), forward);
+    assert_eq!(UTF8Segments::<Kernel, 3>::with_steps(text).collect::<Vec<_>>(), forward);
+    assert_eq!(UTF8Segments::<Kernel, 65>::with_steps(text).collect::<Vec<_>>(), forward);
 }
 
 // Hotel review (German + Japanese): NFD cafe, NBSP-glued units, a sentence-ending abbreviation,

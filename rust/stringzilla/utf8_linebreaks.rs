@@ -6,7 +6,7 @@
 
 use super::*;
 
-/// Kernel behind [`Utf8Linebreaks`] (`sz_utf8_linebreaks_best`).
+/// Kernel behind [`UTF8Linebreaks`] (`sz_utf8_linebreaks_best`).
 pub struct Linebreaks;
 impl SegmenterKernel for Linebreaks {
     unsafe fn segment(t: *const c_void, n: usize, l: *mut usize, c: usize) -> usize {
@@ -32,12 +32,12 @@ impl SegmenterKernel for Linebreaks {
 /// # Examples
 ///
 /// ```
-/// use stringzilla::Utf8Linebreaks;
+/// use stringzilla::UTF8Linebreaks;
 ///
-/// let lines: Vec<&[u8]> = Utf8Linebreaks::new(b"Hi\nBye").collect();
+/// let lines: Vec<&[u8]> = UTF8Linebreaks::new(b"Hi\nBye").collect();
 /// assert_eq!(lines, vec![&b"Hi\n"[..], &b"Bye"[..]]);
 /// ```
-pub type Utf8Linebreaks<'a, const STEPS: usize = ITERATORS_DEFAULT_STEPS> = Utf8Segments<'a, Linebreaks, STEPS>;
+pub type UTF8Linebreaks<'a, const STEPS: usize = ITERATORS_DEFAULT_STEPS> = UTF8Segments<'a, Linebreaks, STEPS>;
 
 #[cfg(test)]
 mod tests {

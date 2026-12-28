@@ -6,7 +6,7 @@
 
 use super::*;
 
-/// Kernel behind [`Utf8Sentences`] (`sz_utf8_sentences_best`).
+/// Kernel behind [`UTF8Sentences`] (`sz_utf8_sentences_best`).
 pub struct Sentences;
 impl SegmenterKernel for Sentences {
     unsafe fn segment(t: *const c_void, n: usize, l: *mut usize, c: usize) -> usize {
@@ -28,12 +28,12 @@ impl SegmenterKernel for Sentences {
 /// # Examples
 ///
 /// ```
-/// use stringzilla::Utf8Sentences;
+/// use stringzilla::UTF8Sentences;
 ///
-/// let sentences: Vec<&[u8]> = Utf8Sentences::new(b"Hi. Bye.").collect();
+/// let sentences: Vec<&[u8]> = UTF8Sentences::new(b"Hi. Bye.").collect();
 /// assert_eq!(sentences, vec![&b"Hi. "[..], &b"Bye."[..]]);
 /// ```
-pub type Utf8Sentences<'a, const STEPS: usize = ITERATORS_DEFAULT_STEPS> = Utf8Segments<'a, Sentences, STEPS>;
+pub type UTF8Sentences<'a, const STEPS: usize = ITERATORS_DEFAULT_STEPS> = UTF8Segments<'a, Sentences, STEPS>;
 
 #[cfg(test)]
 mod tests {

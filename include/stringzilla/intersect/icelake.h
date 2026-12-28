@@ -70,10 +70,11 @@ STRINGZILLA_INLINE int sz_u64x4_contains_collisions_haswell_(__m256i values_u64x
 #if STRINGZILLA_TARGET_ICELAKE
 #if STRINGZILLA_FAMILY_INTERSECT
 
-STRINGZILLA_API sz_status_t sz_intersect_icelake(                                    //
-    sz_strings_view_t const *first_strings, sz_strings_view_t const *second_strings, //
-    sz_allocator_t *allocator, sz_u64_t seed, sz_size_t *intersection_count_ptr,     //
-    sz_size_t *first_positions, sz_size_t *second_positions, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_intersect_icelake( //
+    sz_strings_view_t const *first_strings, sz_strings_view_t const *second_strings, sz_u64_t seed,
+    sz_size_t *intersection_count_ptr,                       //
+    sz_size_t *first_positions, sz_size_t *second_positions, //
+    sz_allocator_t *allocator, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
 
     // To join to unordered sets of strings, the simplest approach would be to hash them into a dynamically

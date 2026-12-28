@@ -54,10 +54,10 @@ extern "C" {
  *  @param[in] queries The patterns every candidate is scored against, in any layout over
  *      host-readable texts, whose symbols and classes size the block.
  *  @param[in] symbol Whether a distance counts bytes or UTF-8 runes.
- *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu or
- *      @c sz_capabilities_enabled_cuda report; its group picks the CPU or a GPU vendor.
  *  @param[in] allocator Where the host block comes from, or @c STRINGZILLA_NULL for the heap, or
  *      Metal shared memory; on CUDA and ROCm kernels read a device copy queued by the init.
+ *  @param[in] capabilities One device's capabilities, like @c sz_capabilities_enabled_cpu or
+ *      @c sz_capabilities_enabled_cuda report; its group picks the CPU or a GPU vendor.
  *  @param[in] stream Null on the CPU. On a GPU, the stream to queue on, also naming the device:
  *      a record of @c sz_stream_init_cuda, @c sz_stream_adopt_cuda or their twins, required.
  *
@@ -71,7 +71,7 @@ extern "C" {
  */
 STRINGZILLA_API sz_status_t sz_levenshtein_engine_init(sz_levenshtein_engine_t *engine,
                                                        sz_strings_view_t const *queries, sz_levenshtein_symbol_t symbol,
-                                                       sz_capability_t capabilities, sz_allocator_t *allocator,
+                                                       sz_allocator_t *allocator, sz_capability_t capabilities,
                                                        sz_stream_t stream);
 
 /** Returns @p engine 's block to the allocator that built it, once the work queued on @p stream is
@@ -483,13 +483,13 @@ STRINGZILLA_API sz_status_t sz_levenshtein_find_kernel(sz_kernel_kind_t kind, sz
 #include "stringzilla/levenshtein/blackwell.cuh" // `sz_levenshtein_engine_init_blackwell`
 #include "stringzilla/levenshtein/rocm.cuh"      // `sz_levenshtein_engine_init_rocm`
 #include "stringzilla/levenshtein/metal.h"       // `sz_levenshtein_engine_init_metal`
-#endif // STRINGZILLA_HEADER_ONLY
+#endif                                           // STRINGZILLA_HEADER_ONLY
 
 #if STRINGZILLA_HEADER_ONLY
 
 STRINGZILLA_API sz_status_t sz_levenshtein_engine_init(sz_levenshtein_engine_t *engine,
                                                        sz_strings_view_t const *queries, sz_levenshtein_symbol_t symbol,
-                                                       sz_capability_t capabilities, sz_allocator_t *allocator,
+                                                       sz_allocator_t *allocator, sz_capability_t capabilities,
                                                        sz_stream_t stream) {
     sz_unused_(engine), sz_unused_(queries), sz_unused_(symbol), sz_unused_(capabilities), sz_unused_(allocator),
         sz_unused_(stream);
@@ -497,7 +497,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init(sz_levenshtein_engine_t *
 }
 
 STRINGZILLA_API void sz_levenshtein_engine_free(sz_levenshtein_engine_t *engine, sz_stream_t stream) {
-    sz_engine_release_device_(engine->memory_device, engine->memory_bytes, engine->capability, stream);
+    sz_engine_release_device_(&engine->tables, engine->capability, stream);
     sz_levenshtein_engine_free_(engine, stream);
 }
 

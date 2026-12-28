@@ -37,9 +37,9 @@ extern "C" {
 /** The MSL source of the strings kernels, compiled once per device behind the shared prelude and
  *  the normalization tables and engine its normalizing kernels call. */
 static char const sz_strings_source_metal_[] = {
-#embed "stringzilla/utf8_norm/tables.h"
+#embed "stringzilla/utf8_normalize/tables.h"
     ,
-#embed "stringzilla/utf8_norm/metal.metal"
+#embed "stringzilla/utf8_normalize/metal.metal"
     ,
 #embed "stringzilla/strings/metal.metal"
     , 0};
@@ -372,7 +372,7 @@ STRINGZILLA_API sz_status_t sz_strings_unescape_workspace_metal(sz_size_t count,
 STRINGZILLA_API sz_status_t sz_strings_normalize_workspace_metal(sz_size_t count, sz_size_t bytes,
                                                                  sz_normal_form_t form, sz_size_t *payload_capacity,
                                                                  sz_workspace_t *workspace, sz_stream_t stream) {
-    return sz_strings_workspace_metal_(count, sz_utf8_norm_target_capacity(bytes, form), STRINGZILLA_NULL,
+    return sz_strings_workspace_metal_(count, sz_utf8_normalize_target_capacity(bytes, form), STRINGZILLA_NULL,
                                        payload_capacity, workspace, stream);
 }
 

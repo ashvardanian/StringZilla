@@ -1,5 +1,5 @@
 /**
- *  @file test/utf8_norm.cpp
+ *  @file test/utf8_normalize.cpp
  *  @author Ash Vardanian
  *  @date June 15, 2026
  *  @brief UTF-8 normalization (NFC/NFD/NFKC/NFKD) known-answer, differential and safety tests.
@@ -13,16 +13,16 @@
 
 /*  Make sure to include the StringZilla headers before anything else, to intercept missing
  *  `#include` directives and other issues. */
-#include "stringzilla/stringzilla.h"   // `sz_utf8_norm_best`, `sz_utf8_find_denormalized_best`
+#include "stringzilla/stringzilla.h"   // `sz_utf8_normalize_best`, `sz_utf8_find_denormalized_best`
 #include "stringzilla/stringzilla.hpp" // `sz::utf8_normalize`, `sz::is_normalized`
 
-#include "cross.hpp" // `check_utf8_norm_unit_`, `check_utf8_norm_equivalence_`, `check_utf8_norm_safety_`
+#include "cross.hpp" // `check_utf8_normalize_unit_`, `check_utf8_normalize_equivalence_`, `check_utf8_normalize_safety_`
 
 namespace ashvardanian::stringzilla::test {
 
 /** The normalization dispatch points, in the shape of one backend's kernels. */
-static utf8_norm_kernels_t const utf8_norm_dispatched {cpu_best<sz_utf8_norm_best>,
-                                                       cpu_best<sz_utf8_find_denormalized_best>};
+static utf8_normalize_kernels_t const utf8_normalize_dispatched {cpu_best<sz_utf8_normalize_best>,
+                                                                 cpu_best<sz_utf8_find_denormalized_best>};
 
 /**
  *  @brief Known-answer unit tests for UTF-8 normalization on simple, hand-verifiable inputs.
@@ -33,8 +33,8 @@ static utf8_norm_kernels_t const utf8_norm_dispatched {cpu_best<sz_utf8_norm_bes
  *  agreement tests would miss - because both share a wrong constant - is still caught against an
  *  external ground truth.
  */
-void test_utf8_norm_unit() {
-    check_utf8_norm_unit_(utf8_norm_dispatched);
+void test_utf8_normalize_unit() {
+    check_utf8_normalize_unit_(utf8_normalize_dispatched);
 
     // C++ binding round-trip: NFC → NFD → NFC should recover the original NFC string.
     char const cafe_nfc[] = "caf\xC3\xA9"; // U+00E9 (precomposed é), 5 bytes
@@ -68,13 +68,14 @@ void test_utf8_norm_unit() {
     expect_true(sz::contains(fi_str, 'i'));
 }
 
-/** Each scalar value alone fits @c sz_utf8_norm_target_capacity in every form; one reaches it. */
-void test_utf8_norm_capacity() {
+/** Each scalar value alone fits @c sz_utf8_normalize_target_capacity in every form;
+ *  one reaches it. */
+void test_utf8_normalize_capacity() {
     for (sz_normal_form_t const form : normal_forms_) {
         sz_size_t const growth = form == sz_normal_form_nfd_k || form == sz_normal_form_nfc_k ? 3 : 11;
         sz_size_t const limit = STRINGZILLA_SIZE_MAX / growth;
-        expect_equal(sz_utf8_norm_target_capacity(limit, form), limit * growth);
-        expect_equal(sz_utf8_norm_target_capacity(limit + 1, form), STRINGZILLA_SIZE_MAX);
+        expect_equal(sz_utf8_normalize_target_capacity(limit, form), limit * growth);
+        expect_equal(sz_utf8_normalize_target_capacity(limit + 1, form), STRINGZILLA_SIZE_MAX);
 
         bool reached = false;
         for (sz_rune_t rune = 0; rune <= 0x10FFFF; ++rune) {
@@ -82,9 +83,10 @@ void test_utf8_norm_capacity() {
             char source[4], target[64];
             sz_size_t const length = (sz_size_t)sz_rune_encode(rune, (sz_u8_t *)source);
             sz_size_t const capacity = length * growth;
-            expect_equal(sz_utf8_norm_target_capacity(length, form), capacity);
+            expect_equal(sz_utf8_normalize_target_capacity(length, form), capacity);
             std::fill_n(target, sizeof(target), char(0x5A));
-            sz_size_t const written = kernel_result<sz_size_t>(utf8_norm_dispatched.norm, source, length, form, target);
+            sz_size_t const written = kernel_result<sz_size_t>(utf8_normalize_dispatched.normalize, source, length,
+                                                               form, target);
             expect_true(written <= capacity, "A codepoint outgrew the per-form normalization bound");
             expect_true(std::all_of(target + capacity, target + sizeof(target), [](char byte) { return byte == 0x5A; }),
                         "A codepoint wrote past the per-form normalization bound");
@@ -95,15 +97,15 @@ void test_utf8_norm_capacity() {
 }
 
 /** Malformed-input normalization safety probe through the dispatch points. */
-void test_utf8_norm_safety() {
+void test_utf8_normalize_safety() {
     split_mix_generator_t generator {case_stream_key()};
-    check_utf8_norm_safety_(generator, utf8_norm_dispatched);
+    check_utf8_normalize_safety_(generator, utf8_normalize_dispatched);
 }
 
 /** The normalization differential fuzz of the dispatch points against the serial kernels. */
-void test_utf8_norm_all() {
+void test_utf8_normalize_all() {
     split_mix_generator_t generator {case_stream_key()};
-    check_utf8_norm_equivalence_(generator, utf8_norm_dispatched);
+    check_utf8_normalize_equivalence_(generator, utf8_normalize_dispatched);
 }
 
 } // namespace ashvardanian::stringzilla::test

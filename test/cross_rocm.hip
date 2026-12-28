@@ -50,7 +50,7 @@ void test_cross_rocm(std::size_t ordinal) {
     // Every device tape a case gathers is carved from one block, which the case rewinds when done.
     std::size_t const arena_bytes = (std::size_t)512 << 20;
     device_policy_allocator<char> const arena_allocator(runtime.device, runtime.stream);
-    std::unique_ptr<char, device_block_release_t> const arena_block(arena_allocator.allocate_nothrow(arena_bytes),
+    std::unique_ptr<char, device_block_release_t> const arena_block(arena_allocator.allocate(arena_bytes),
                                                                     {arena_allocator, arena_bytes});
     if (!expect_true(arena_block != nullptr)) return;
     join_(runtime, runtime.stream); // The cases write the block from other streams too
@@ -65,11 +65,18 @@ void test_cross_rocm(std::size_t ordinal) {
         hipStream_t queue = nullptr;
         if (expect_equal(hipStreamCreate(&queue), hipSuccess)) {
             check_stream_adopt_(runtime, queue, sz_stream_adopt_rocm);
+            check_stream_adopt_(runtime, nullptr, sz_stream_adopt_rocm);
+            {
+                auto const [wrapped, adopt_status] = hip_stream_t::adopt(ordinal, queue);
+                expect_equal(adopt_status, status_t::success_k);
+                expect_true(wrapped.get() && (wrapped.capabilities() & sz_cap_rocm_k));
+                expect_equal(hip_stream_t::adopt(STRINGZILLA_SIZE_MAX, queue).status, status_t::missing_gpu_k);
+            }
             hipGraph_t graph = nullptr;
             sz_stream_t adopted = nullptr;
             expect_equal(hipStreamBeginCapture(queue, hipStreamCaptureModeRelaxed), hipSuccess);
-            expect_equal(sz_stream_adopt_rocm(queue, &adopted), sz_device_code_mismatch_k);
-            expect_equal(sz_stream_adopt_rocm(hipStreamLegacy, &adopted), sz_device_code_mismatch_k);
+            expect_equal(sz_stream_adopt_rocm(ordinal, queue, &adopted), sz_device_code_mismatch_k);
+            expect_equal(sz_stream_adopt_rocm(ordinal, nullptr, &adopted), sz_device_code_mismatch_k);
             expect_true(adopted == nullptr);
             if (expect_equal(hipStreamEndCapture(queue, &graph), hipSuccess))
                 expect_equal(hipGraphDestroy(graph), hipSuccess);
@@ -118,15 +125,15 @@ void test_cross_rocm(std::size_t ordinal) {
     run_test_case("device_policy_allocator", [&] {
         with_adopted_queue_(runtime, [&](hipStream_t held, sz_stream_t stream) {
             device_policy_allocator<char> const allocator(runtime.device, stream);
-            char *const block = allocator.allocate_nothrow(1);
+            char *const block = allocator.allocate(1);
             std::vector<std::string> const words {"kitten"};
             sz_strings_view_t const queries = strings_from_(words);
             handle_checked_heap_t heap;
             sz_levenshtein_engine_t engine {};
-            expect_equal(sz_levenshtein_engine_init(&engine, &queries, sz_levenshtein_bytes_k, runtime.capabilities,
-                                                    &heap.allocator, stream),
+            expect_equal(sz_levenshtein_engine_init(&engine, &queries, sz_levenshtein_bytes_k, &heap.allocator,
+                                                    runtime.capabilities, stream),
                          sz_success_k);
-            expect_true(engine.memory_device != nullptr);
+            expect_true(engine.tables.device != nullptr);
             std::binary_semaphore freed {0};
             auto const hold = [](void *gate) {
                 static_cast<std::binary_semaphore *>(gate)->try_acquire_for(std::chrono::seconds(10));
@@ -211,7 +218,7 @@ void test_cross_rocm(std::size_t ordinal) {
         sz_subdocuments_counts_rocm,
         sz_subdocuments_find_rocm,
         sz_utf8_uncased_fold_rocm,
-        sz_utf8_norm_rocm,
+        sz_utf8_normalize_rocm,
         sz_sha256_multistate_update_rocm,
         sz_sha256_multistate_digest_rocm,
         sz_levenshtein_engine_init_rocm,
@@ -258,7 +265,7 @@ void test_cross_rocm(std::size_t ordinal) {
         sz_subdocuments_counts_rocm,
         sz_subdocuments_find_rocm,
         sz_utf8_uncased_fold_rocm,
-        sz_utf8_norm_rocm,
+        sz_utf8_normalize_rocm,
         sz_sha256_multistate_update_rocm,
         sz_sha256_multistate_digest_rocm,
         sz_levenshtein_engine_init_cdna3,
@@ -298,7 +305,7 @@ void test_cross_rocm(std::size_t ordinal) {
         sz_subdocuments_counts_rocm,
         sz_subdocuments_find_rocm,
         sz_utf8_uncased_fold_rocm,
-        sz_utf8_norm_rocm,
+        sz_utf8_normalize_rocm,
         sz_sha256_multistate_update_rocm,
         sz_sha256_multistate_digest_rocm,
         sz_levenshtein_engine_init_cdna4,
@@ -338,7 +345,7 @@ void test_cross_rocm(std::size_t ordinal) {
         sz_subdocuments_counts_rocm,
         sz_subdocuments_find_rocm,
         sz_utf8_uncased_fold_rocm,
-        sz_utf8_norm_rocm,
+        sz_utf8_normalize_rocm,
         sz_sha256_multistate_update_rocm,
         sz_sha256_multistate_digest_rocm,
         sz_levenshtein_engine_init_cdna5,

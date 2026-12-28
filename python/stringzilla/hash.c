@@ -16,7 +16,7 @@
  *
  *  @return A new reference pinning the strings, to outlive the kernel call, or @c NULL on failure.
  */
-static PyObject *Sha256_bind_texts_(PyObject *texts, sz_strings_view_t *strings, sz_string_view_t *scratch,
+static PyObject *SHA256_bind_texts_(PyObject *texts, sz_strings_view_t *strings, sz_string_view_t *scratch,
                                     sz_size_t scratch_capacity) {
 
     if (sz_py_export_strings_as_view(texts, strings)) {
@@ -58,7 +58,7 @@ static PyObject *Sha256_bind_texts_(PyObject *texts, sz_strings_view_t *strings,
  *  @brief Binds a writable buffer of at least @p digests_count digests, or reports why it can't.
  *  @return Whether @p out_view was filled and must later be released.
  */
-static sz_bool_t Sha256_bind_digests_(PyObject *out, sz_size_t digests_count, Py_buffer *out_view) {
+static sz_bool_t SHA256_bind_digests_(PyObject *out, sz_size_t digests_count, Py_buffer *out_view) {
     // PyBUF_CONTIG = writable + C-contiguous; rejects strided and read-only targets up front.
     if (PyObject_GetBuffer(out, out_view, PyBUF_CONTIG) != 0) return sz_false_k;
     if (out_view->itemsize != 1) {
@@ -76,7 +76,7 @@ static sz_bool_t Sha256_bind_digests_(PyObject *out, sz_size_t digests_count, Py
 }
 
 /** Packs @p digests_count digests into a list of @c bytes, in lane order. */
-static PyObject *Sha256_digests_to_list_(sz_u8_t const *digests, sz_size_t digests_count) {
+static PyObject *SHA256_digests_to_list_(sz_u8_t const *digests, sz_size_t digests_count) {
     PyObject *result = PyList_New((Py_ssize_t)digests_count);
     if (!result) return NULL;
     for (sz_size_t index = 0; index != digests_count; ++index) {
@@ -357,7 +357,7 @@ PyObject *String_like_hash_multiseed(PyObject *self, PyObject *const *args, Py_s
 
     // Write the hashes into the caller buffer (zero allocation), or build a tuple via a stack scratch.
     if (out_obj && out_obj != Py_None) {
-        Py_buffer out_view;
+        Py_buffer out_view = {0};
         // PyBUF_CONTIG = writable + C-contiguous; rejects strided/non-contiguous targets up front.
         if (PyObject_GetBuffer(out_obj, &out_view, PyBUF_CONTIG) != 0) {
             PyBuffer_Release(&seeds_view);
@@ -932,13 +932,13 @@ PyObject *hmac_sha256(PyObject *self, PyObject *const *args, Py_ssize_t position
         wrap_current_exception("Key must be string-like");
         return NULL;
     }
-    sz_bool_t const have_out = (out_obj && out_obj != Py_None) ? sz_true_k : sz_false_k;
+    if (out_obj == Py_None) out_obj = NULL;
 
     // A string-like message is one message; anything else is a collection of them.
     sz_string_view_t message;
     if (sz_py_export_string_like(message_obj, &message.start, &message.length)) {
-        Py_buffer out_view;
-        if (have_out && !Sha256_bind_digests_(out_obj, 1, &out_view)) return NULL;
+        Py_buffer out_view = {0};
+        if (out_obj && !SHA256_bind_digests_(out_obj, 1, &out_view)) return NULL;
 
         sz_sha256_state_t inner_state, outer_state;
         sz_u8_t digest[STRINGZILLA_SHA256_DIGEST_LENGTH];
@@ -946,15 +946,15 @@ PyObject *hmac_sha256(PyObject *self, PyObject *const *args, Py_ssize_t position
         if (status == sz_success_k)
             status = sz_sha256_state_update_best(&inner_state, message.start, message.length, capabilities, NULL);
         if (status == sz_success_k)
-            status = Hmac_digest_one_(&inner_state, &outer_state, have_out ? (sz_u8_t *)out_view.buf : digest,
+            status = Hmac_digest_one_(&inner_state, &outer_state, out_obj ? (sz_u8_t *)out_view.buf : digest,
                                       capabilities);
         if (status != sz_success_k) {
-            if (have_out) PyBuffer_Release(&out_view);
+            if (out_obj) PyBuffer_Release(&out_view);
             sz_py_raise_status(status, "hmac_sha256()");
             return NULL;
         }
 
-        if (!have_out) return PyBytes_FromStringAndSize((char const *)digest, STRINGZILLA_SHA256_DIGEST_LENGTH);
+        if (!out_obj) return PyBytes_FromStringAndSize((char const *)digest, STRINGZILLA_SHA256_DIGEST_LENGTH);
         PyBuffer_Release(&out_view);
         Py_INCREF(out_obj);
         return out_obj;
@@ -979,21 +979,21 @@ PyObject *hmac_sha256(PyObject *self, PyObject *const *args, Py_ssize_t position
     }
 
     sz_strings_view_t texts;
-    PyObject *pin = Sha256_bind_texts_(message_obj, &texts, views, (sz_size_t)messages_count);
+    PyObject *pin = SHA256_bind_texts_(message_obj, &texts, views, (sz_size_t)messages_count);
     if (!pin) {
         free(views), free(states);
         return NULL;
     }
 
-    Py_buffer out_view;
-    if (have_out && !Sha256_bind_digests_(out_obj, texts.count, &out_view)) {
+    Py_buffer out_view = {0};
+    if (out_obj && !SHA256_bind_digests_(out_obj, texts.count, &out_view)) {
         Py_DECREF(pin);
         free(views), free(states);
         return NULL;
     }
 
     sz_u8_t *digests = NULL;
-    if (have_out) { digests = (sz_u8_t *)out_view.buf; }
+    if (out_obj) { digests = (sz_u8_t *)out_view.buf; }
     else if (texts.count) {
         digests = (sz_u8_t *)malloc((size_t)texts.count * STRINGZILLA_SHA256_DIGEST_LENGTH);
         if (!digests) {
@@ -1022,17 +1022,17 @@ PyObject *hmac_sha256(PyObject *self, PyObject *const *args, Py_ssize_t position
     Py_DECREF(pin);
     free(views), free(states);
     if (status != sz_success_k) {
-        if (have_out) PyBuffer_Release(&out_view);
+        if (out_obj) PyBuffer_Release(&out_view);
         else free(digests);
         sz_py_raise_status(status, "hmac_sha256()");
         return NULL;
     }
-    if (have_out) {
+    if (out_obj) {
         PyBuffer_Release(&out_view);
         Py_INCREF(out_obj);
         return out_obj;
     }
-    PyObject *result = Sha256_digests_to_list_(digests, digests_count);
+    PyObject *result = SHA256_digests_to_list_(digests, digests_count);
     free(digests);
     return result;
 }
@@ -1266,27 +1266,27 @@ PyType_Spec HasherType_spec = {
 typedef struct {
     PyObject ob_base;
     sz_sha256_state_t state;
-} Sha256;
+} SHA256;
 
-static void Sha256_dealloc(Sha256 *self) { sz_py_free_(self); }
+static void SHA256_dealloc(SHA256 *self) { sz_py_free_(self); }
 
-static PyObject *Sha256_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
+static PyObject *SHA256_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
     sz_unused_(args), sz_unused_(kwds);
-    Sha256 *self = (Sha256 *)PyType_GenericAlloc(type, 0);
+    SHA256 *self = (SHA256 *)PyType_GenericAlloc(type, 0);
     if (!self) return NULL;
     sz_status_t const status = sz_sha256_state_init_best(&self->state, sz_cap_cpus_k, NULL);
     if (status != sz_success_k) {
         Py_DECREF(self);
-        sz_py_raise_status(status, "Sha256()");
+        sz_py_raise_status(status, "SHA256()");
         return NULL;
     }
     return (PyObject *)self;
 }
 
-static int Sha256_init(Sha256 *self, PyObject *args, PyObject *kwargs) {
+static int SHA256_init(SHA256 *self, PyObject *args, PyObject *kwargs) {
     Py_ssize_t nargs = PyTuple_Size(args);
     if (nargs > 0) {
-        PyErr_SetString(PyExc_TypeError, "Sha256() takes no positional arguments");
+        PyErr_SetString(PyExc_TypeError, "SHA256() takes no positional arguments");
         return -1;
     }
     PyObject *capabilities_object = NULL;
@@ -1305,15 +1305,15 @@ static int Sha256_init(Sha256 *self, PyObject *args, PyObject *kwargs) {
     if (sz_py_export_capabilities(capabilities_object, &capabilities) != 0) return -1;
     sz_status_t const status = sz_sha256_state_init_best(&self->state, capabilities, NULL);
     if (status != sz_success_k) {
-        sz_py_raise_status(status, "Sha256()");
+        sz_py_raise_status(status, "SHA256()");
         return -1;
     }
     return 0;
 }
 
-static PyObject *Sha256_update(PyObject *self_obj, PyObject *const *args, Py_ssize_t positional_args_count,
+static PyObject *SHA256_update(PyObject *self_obj, PyObject *const *args, Py_ssize_t positional_args_count,
                                PyObject *args_names_tuple) {
-    Sha256 *self = (Sha256 *)self_obj;
+    SHA256 *self = (SHA256 *)self_obj;
     sz_capability_t capabilities;
     if (sz_py_export_method_capabilities(args, positional_args_count, args_names_tuple, 1, "update", &capabilities))
         return NULL;
@@ -1331,9 +1331,9 @@ static PyObject *Sha256_update(PyObject *self_obj, PyObject *const *args, Py_ssi
     return self_obj;
 }
 
-static PyObject *Sha256_digest(PyObject *self_obj, PyObject *const *args, Py_ssize_t positional_args_count,
+static PyObject *SHA256_digest(PyObject *self_obj, PyObject *const *args, Py_ssize_t positional_args_count,
                                PyObject *args_names_tuple) {
-    Sha256 *self = (Sha256 *)self_obj;
+    SHA256 *self = (SHA256 *)self_obj;
     sz_capability_t capabilities;
     if (sz_py_export_method_capabilities(args, positional_args_count, args_names_tuple, 0, "digest", &capabilities))
         return NULL;
@@ -1346,9 +1346,9 @@ static PyObject *Sha256_digest(PyObject *self_obj, PyObject *const *args, Py_ssi
     return PyBytes_FromStringAndSize((char const *)digest, 32);
 }
 
-static PyObject *Sha256_hexdigest(PyObject *self_obj, PyObject *const *args, Py_ssize_t positional_args_count,
+static PyObject *SHA256_hexdigest(PyObject *self_obj, PyObject *const *args, Py_ssize_t positional_args_count,
                                   PyObject *args_names_tuple) {
-    Sha256 *self = (Sha256 *)self_obj;
+    SHA256 *self = (SHA256 *)self_obj;
     sz_capability_t capabilities;
     if (sz_py_export_method_capabilities(args, positional_args_count, args_names_tuple, 0, "hexdigest", &capabilities))
         return NULL;
@@ -1363,9 +1363,9 @@ static PyObject *Sha256_hexdigest(PyObject *self_obj, PyObject *const *args, Py_
     return PyUnicode_FromString(buf);
 }
 
-static PyObject *Sha256_reset(PyObject *self_obj, PyObject *const *args, Py_ssize_t positional_args_count,
+static PyObject *SHA256_reset(PyObject *self_obj, PyObject *const *args, Py_ssize_t positional_args_count,
                               PyObject *args_names_tuple) {
-    Sha256 *self = (Sha256 *)self_obj;
+    SHA256 *self = (SHA256 *)self_obj;
     sz_capability_t capabilities;
     if (sz_py_export_method_capabilities(args, positional_args_count, args_names_tuple, 0, "reset", &capabilities))
         return NULL;
@@ -1378,17 +1378,17 @@ static PyObject *Sha256_reset(PyObject *self_obj, PyObject *const *args, Py_ssiz
     return self_obj;
 }
 
-static PyObject *Sha256_copy(PyObject *self_obj, PyObject *noargs) {
+static PyObject *SHA256_copy(PyObject *self_obj, PyObject *noargs) {
     sz_unused_(noargs);
-    Sha256 *self = (Sha256 *)self_obj;
-    Sha256 *copy = (Sha256 *)Sha256_new(Sha256Type, NULL, NULL);
+    SHA256 *self = (SHA256 *)self_obj;
+    SHA256 *copy = (SHA256 *)SHA256_new(SHA256Type, NULL, NULL);
     if (!copy) return NULL;
     copy->state = self->state;
     return (PyObject *)copy;
 }
 
-static char const doc_Sha256[] =                                                             //
-    "Sha256(*, capabilities=None)\n"                                                         //
+static char const doc_SHA256[] =                                                             //
+    "SHA256(*, capabilities=None)\n"                                                         //
     "\n"                                                                                     //
     "Incremental SHA-256 hasher with a hashlib-compatible interface, hardware-accelerated\n" //
     "where available. Feed data with `update()`, then read `digest()` or `hexdigest()`.\n"   //
@@ -1396,24 +1396,24 @@ static char const doc_Sha256[] =                                                
     "\n"                                                                                     //
     "Example:\n"                                                                             //
     "  >>> import hashlib\n"                                                                 //
-    "  >>> sz.Sha256().update(b'abc').hexdigest() == hashlib.sha256(b'abc').hexdigest()\n"   //
+    "  >>> sz.SHA256().update(b'abc').hexdigest() == hashlib.sha256(b'abc').hexdigest()\n"   //
     "  True";
 
-static char const doc_Sha256_update[] =                                                //
-    "update(data, *, capabilities=None) -> Sha256\n"                                   //
+static char const doc_SHA256_update[] =                                                //
+    "update(data, *, capabilities=None) -> SHA256\n"                                   //
     "\n"                                                                               //
     "Absorb more bytes into the running SHA-256 state and return self for chaining.\n" //
     "\n"                                                                               //
     "Args:\n"                                                                          //
     "  data (str | bytes): Chunk to mix into the state.\n"                             //
     "Returns:\n"                                                                       //
-    "  Sha256: The same object, enabling `h.update(a).update(b)`.\n"                   //
+    "  SHA256: The same object, enabling `h.update(a).update(b)`.\n"                   //
     "Example:\n"                                                                       //
-    "  >>> hexdigest = sz.Sha256().update(b'a').update(b'bc').hexdigest()\n"           //
+    "  >>> hexdigest = sz.SHA256().update(b'a').update(b'bc').hexdigest()\n"           //
     "  >>> hexdigest[:8]\n"                                                            //
     "  'ba7816bf'";
 
-static char const doc_Sha256_digest[] =                                    //
+static char const doc_SHA256_digest[] =                                    //
     "digest(*, capabilities=None) -> bytes\n"                              //
     "\n"                                                                   //
     "Return the current 32-byte SHA-256 digest without consuming state.\n" //
@@ -1421,10 +1421,10 @@ static char const doc_Sha256_digest[] =                                    //
     "Returns:\n"                                                           //
     "  bytes: The 32-byte digest.\n"                                       //
     "Example:\n"                                                           //
-    "  >>> len(sz.Sha256().update(b'abc').digest())\n"                     //
+    "  >>> len(sz.SHA256().update(b'abc').digest())\n"                     //
     "  32";
 
-static char const doc_Sha256_hexdigest[] =                                                 //
+static char const doc_SHA256_hexdigest[] =                                                 //
     "hexdigest(*, capabilities=None) -> str\n"                                             //
     "\n"                                                                                   //
     "Return the current SHA-256 digest as a 64-character lowercase hex string.\n"          //
@@ -1433,58 +1433,58 @@ static char const doc_Sha256_hexdigest[] =                                      
     "  str: 64-digit hex of the 32-byte digest.\n"                                         //
     "Example:\n"                                                                           //
     "  >>> import hashlib\n"                                                               //
-    "  >>> sz.Sha256().update(b'abc').hexdigest() == hashlib.sha256(b'abc').hexdigest()\n" //
+    "  >>> sz.SHA256().update(b'abc').hexdigest() == hashlib.sha256(b'abc').hexdigest()\n" //
     "  True";
 
-static char const doc_Sha256_reset[] =                                    //
-    "reset(*, capabilities=None) -> Sha256\n"                             //
+static char const doc_SHA256_reset[] =                                    //
+    "reset(*, capabilities=None) -> SHA256\n"                             //
     "\n"                                                                  //
     "Reset the state to the initial SHA-256 constants and return self.\n" //
     "\n"                                                                  //
     "Returns:\n"                                                          //
-    "  Sha256: The same object, emptied and reusable.\n"                  //
+    "  SHA256: The same object, emptied and reusable.\n"                  //
     "Example:\n"                                                          //
-    "  >>> h = sz.Sha256().update(b'x').reset()\n"                        //
-    "  >>> h.hexdigest() == sz.Sha256().hexdigest()\n"                    //
+    "  >>> h = sz.SHA256().update(b'x').reset()\n"                        //
+    "  >>> h.hexdigest() == sz.SHA256().hexdigest()\n"                    //
     "  True";
 
-static char const doc_Sha256_copy[] =                                                     //
-    "copy() -> Sha256\n"                                                                  //
+static char const doc_SHA256_copy[] =                                                     //
+    "copy() -> SHA256\n"                                                                  //
     "\n"                                                                                  //
     "Return an independent copy of the hasher with identical internal state.\n"           //
     "\n"                                                                                  //
     "Returns:\n"                                                                          //
-    "  Sha256: A new object that can be advanced separately from the original.\n"         //
+    "  SHA256: A new object that can be advanced separately from the original.\n"         //
     "Example:\n"                                                                          //
-    "  >>> a = sz.Sha256().update(b'ab')\n"                                               //
-    "  >>> a.copy().update(b'c').hexdigest() == sz.Sha256().update(b'abc').hexdigest()\n" //
+    "  >>> a = sz.SHA256().update(b'ab')\n"                                               //
+    "  >>> a.copy().update(b'c').hexdigest() == sz.SHA256().update(b'abc').hexdigest()\n" //
     "  True";
 
-static PyMethodDef Sha256_methods[] = {
-    {"update", (PyCFunction)Sha256_update, STRINGZILLA_METHOD_FLAGS, doc_Sha256_update},          //
-    {"digest", (PyCFunction)Sha256_digest, STRINGZILLA_METHOD_FLAGS, doc_Sha256_digest},          //
-    {"hexdigest", (PyCFunction)Sha256_hexdigest, STRINGZILLA_METHOD_FLAGS, doc_Sha256_hexdigest}, //
-    {"reset", (PyCFunction)Sha256_reset, STRINGZILLA_METHOD_FLAGS, doc_Sha256_reset},             //
-    {"copy", (PyCFunction)Sha256_copy, METH_NOARGS, doc_Sha256_copy},                             //
+static PyMethodDef SHA256_methods[] = {
+    {"update", (PyCFunction)SHA256_update, STRINGZILLA_METHOD_FLAGS, doc_SHA256_update},          //
+    {"digest", (PyCFunction)SHA256_digest, STRINGZILLA_METHOD_FLAGS, doc_SHA256_digest},          //
+    {"hexdigest", (PyCFunction)SHA256_hexdigest, STRINGZILLA_METHOD_FLAGS, doc_SHA256_hexdigest}, //
+    {"reset", (PyCFunction)SHA256_reset, STRINGZILLA_METHOD_FLAGS, doc_SHA256_reset},             //
+    {"copy", (PyCFunction)SHA256_copy, METH_NOARGS, doc_SHA256_copy},                             //
     {NULL, NULL, 0, NULL},
 };
 
-PyTypeObject *Sha256Type;
+PyTypeObject *SHA256Type;
 
-static PyObject *Sha256_digest_length(PyObject *self_or_type, void *closure) {
+static PyObject *SHA256_digest_length(PyObject *self_or_type, void *closure) {
     sz_unused_(self_or_type), sz_unused_(closure);
     return PyLong_FromSize_t(STRINGZILLA_SHA256_DIGEST_LENGTH);
 }
 
 /** The digest width, on a hasher and on its class, so callers size an output matrix by it. */
-static PyGetSetDef Sha256_getset[] = {
-    {"digest_length", Sha256_digest_length, NULL, "Bytes in one SHA-256 digest.", NULL},
+static PyGetSetDef SHA256_getset[] = {
+    {"digest_length", SHA256_digest_length, NULL, "Bytes in one SHA-256 digest.", NULL},
     {NULL, NULL, NULL, NULL, NULL},
 };
 
 static PyType_Slot HasherMetaType_slots[] = {
     {Py_tp_base, (void *)&PyType_Type},
-    {Py_tp_getset, (void *)Sha256_getset},
+    {Py_tp_getset, (void *)SHA256_getset},
     {0, NULL},
 };
 
@@ -1496,21 +1496,21 @@ PyType_Spec HasherMetaType_spec = {
     .slots = HasherMetaType_slots,
 };
 
-static PyType_Slot Sha256Type_slots[] = {
-    {Py_tp_doc, (void *)doc_Sha256},
-    {Py_tp_new, (void *)Sha256_new},
-    {Py_tp_init, (void *)Sha256_init},
-    {Py_tp_dealloc, (void *)Sha256_dealloc},
-    {Py_tp_methods, (void *)Sha256_methods},
-    {Py_tp_getset, (void *)Sha256_getset},
+static PyType_Slot SHA256Type_slots[] = {
+    {Py_tp_doc, (void *)doc_SHA256},
+    {Py_tp_new, (void *)SHA256_new},
+    {Py_tp_init, (void *)SHA256_init},
+    {Py_tp_dealloc, (void *)SHA256_dealloc},
+    {Py_tp_methods, (void *)SHA256_methods},
+    {Py_tp_getset, (void *)SHA256_getset},
     {0, NULL},
 };
 
-PyType_Spec Sha256Type_spec = {
-    .name = "stringzilla.Sha256",
-    .basicsize = sizeof(Sha256),
+PyType_Spec SHA256Type_spec = {
+    .name = "stringzilla.SHA256",
+    .basicsize = sizeof(SHA256),
     .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE,
-    .slots = Sha256Type_slots,
+    .slots = SHA256Type_slots,
 };
 
 typedef struct {
@@ -1526,18 +1526,18 @@ typedef struct {
 
     /** The pinned allocator of the capabilities the lanes were placed for, which frees them. */
     sz_allocator_t placement;
-} Sha256s;
+} SHA256s;
 
 /** Starts @p lanes_count lanes over, on the host, which alone has single-state kernels. */
-static sz_status_t Sha256s_restart_lanes_(sz_sha256_state_t *states, sz_size_t lanes_count) {
+static sz_status_t SHA256s_restart_lanes_(sz_sha256_state_t *states, sz_size_t lanes_count) {
     sz_status_t status = sz_success_k;
     for (sz_size_t lane_index = 0; lane_index != lanes_count && status == sz_success_k; ++lane_index)
         status = sz_sha256_state_init_best(&states[lane_index], sz_cap_cpus_k, NULL);
     return status;
 }
 
-/** Frees what @c Sha256s_init allocated for @p lanes_count lanes in @p placement. */
-static void Sha256s_free_lanes_(sz_sha256_state_t *states, sz_string_view_t *chunks, sz_size_t lanes_count,
+/** Frees what @c SHA256s_init allocated for @p lanes_count lanes in @p placement. */
+static void SHA256s_free_lanes_(sz_sha256_state_t *states, sz_string_view_t *chunks, sz_size_t lanes_count,
                                 sz_allocator_t placement) {
     free(chunks);
     if (!states) return;
@@ -1547,29 +1547,29 @@ static void Sha256s_free_lanes_(sz_sha256_state_t *states, sz_string_view_t *chu
     sz_py_free_end_(released);
 }
 
-static void Sha256s_dealloc(Sha256s *self) {
-    Sha256s_free_lanes_(self->states, self->chunks, self->lanes_count, self->placement);
+static void SHA256s_dealloc(SHA256s *self) {
+    SHA256s_free_lanes_(self->states, self->chunks, self->lanes_count, self->placement);
     sz_py_free_(self);
 }
 
-static PyObject *Sha256s_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
+static PyObject *SHA256s_new(PyTypeObject *type, PyObject *args, PyObject *kwds) {
     sz_unused_(args), sz_unused_(kwds);
-    Sha256s *self = (Sha256s *)PyType_GenericAlloc(type, 0);
+    SHA256s *self = (SHA256s *)PyType_GenericAlloc(type, 0);
     if (!self) return NULL;
     self->states = NULL, self->chunks = NULL, self->lanes_count = 0;
     sz_unused_(sz_allocator_init_heap(&self->placement));
     return (PyObject *)self;
 }
 
-static int Sha256s_init(Sha256s *self, PyObject *args, PyObject *kwargs) {
+static int SHA256s_init(SHA256s *self, PyObject *args, PyObject *kwargs) {
     // Calls hold the lanes without a lock, so rebuilding them under them is refused.
     if (self->states) {
-        PyErr_SetString(PyExc_RuntimeError, "Sha256s() is already initialized");
+        PyErr_SetString(PyExc_RuntimeError, "SHA256s() is already initialized");
         return -1;
     }
     Py_ssize_t const positional_args_count = PyTuple_Size(args);
     if (positional_args_count != 1) {
-        PyErr_SetString(PyExc_TypeError, "Sha256s() takes exactly one positional argument: the lane count");
+        PyErr_SetString(PyExc_TypeError, "SHA256s() takes exactly one positional argument: the lane count");
         return -1;
     }
     PyObject *capabilities_object = NULL, *stream_object = NULL;
@@ -1597,7 +1597,7 @@ static int Sha256s_init(Sha256s *self, PyObject *args, PyObject *kwargs) {
     if (sz_py_export_engine_placement(capabilities_object, stream_object, &capabilities, &stream) != 0) return -1;
     sz_status_t status = sz_allocator_init_pinned_best(&allocator, capabilities);
     if (status != sz_success_k) {
-        sz_py_raise_status(status, "Sha256s()");
+        sz_py_raise_status(status, "SHA256s()");
         return -1;
     }
 
@@ -1608,15 +1608,15 @@ static int Sha256s_init(Sha256s *self, PyObject *args, PyObject *kwargs) {
                                                          allocator.handle, stream);
         chunks = (sz_string_view_t *)malloc((size_t)lanes_count * sizeof(sz_string_view_t));
         if (!states || !chunks) {
-            Sha256s_free_lanes_(states, chunks, (sz_size_t)lanes_count, allocator);
+            SHA256s_free_lanes_(states, chunks, (sz_size_t)lanes_count, allocator);
             PyErr_NoMemory();
             return -1;
         }
     }
-    status = Sha256s_restart_lanes_(states, (sz_size_t)lanes_count);
+    status = SHA256s_restart_lanes_(states, (sz_size_t)lanes_count);
     if (status != sz_success_k) {
-        Sha256s_free_lanes_(states, chunks, (sz_size_t)lanes_count, allocator);
-        sz_py_raise_status(status, "Sha256s()");
+        SHA256s_free_lanes_(states, chunks, (sz_size_t)lanes_count, allocator);
+        sz_py_raise_status(status, "SHA256s()");
         return -1;
     }
     self->states = states, self->chunks = chunks, self->lanes_count = (sz_size_t)lanes_count;
@@ -1624,9 +1624,9 @@ static int Sha256s_init(Sha256s *self, PyObject *args, PyObject *kwargs) {
     return 0;
 }
 
-static PyObject *Sha256s_update(PyObject *self_obj, PyObject *const *args, Py_ssize_t positional_args_count,
+static PyObject *SHA256s_update(PyObject *self_obj, PyObject *const *args, Py_ssize_t positional_args_count,
                                 PyObject *args_names_tuple) {
-    Sha256s *self = (Sha256s *)self_obj;
+    SHA256s *self = (SHA256s *)self_obj;
     if (positional_args_count != 1) {
         PyErr_SetString(PyExc_TypeError, "update() takes exactly one positional argument: the chunks");
         return NULL;
@@ -1647,7 +1647,7 @@ static PyObject *Sha256s_update(PyObject *self_obj, PyObject *const *args, Py_ss
     sz_stream_t stream;
     if (sz_py_export_engine_placement(capabilities_object, stream_object, &capabilities, &stream) != 0) return NULL;
     sz_strings_view_t texts;
-    PyObject *pin = Sha256_bind_texts_(args[0], &texts, self->chunks, self->lanes_count);
+    PyObject *pin = SHA256_bind_texts_(args[0], &texts, self->chunks, self->lanes_count);
     if (!pin) return NULL;
     if (texts.count != self->lanes_count) {
         Py_DECREF(pin);
@@ -1675,9 +1675,9 @@ static PyObject *Sha256s_update(PyObject *self_obj, PyObject *const *args, Py_ss
     return self_obj;
 }
 
-static PyObject *Sha256s_digest(PyObject *self_obj, PyObject *const *args, Py_ssize_t positional_args_count,
+static PyObject *SHA256s_digest(PyObject *self_obj, PyObject *const *args, Py_ssize_t positional_args_count,
                                 PyObject *args_names_tuple) {
-    Sha256s *self = (Sha256s *)self_obj;
+    SHA256s *self = (SHA256s *)self_obj;
     PyObject *out_obj = NULL;
     if (positional_args_count > 1) {
         PyErr_SetString(PyExc_TypeError, "digest() takes at most one positional argument: the output buffer");
@@ -1707,7 +1707,7 @@ static PyObject *Sha256s_digest(PyObject *self_obj, PyObject *const *args, Py_ss
     sz_status_t status = sz_success_k;
     if (out_obj && out_obj != Py_None) {
         Py_buffer out_view;
-        if (!Sha256_bind_digests_(out_obj, self->lanes_count, &out_view)) return NULL;
+        if (!SHA256_bind_digests_(out_obj, self->lanes_count, &out_view)) return NULL;
         if (self->lanes_count) {
             Py_BEGIN_ALLOW_THREADS;
             status = sz_sha256_multistate_digest_best(self->states, self->lanes_count, (sz_u8_t *)out_view.buf,
@@ -1738,14 +1738,14 @@ static PyObject *Sha256s_digest(PyObject *self_obj, PyObject *const *args, Py_ss
     Py_END_ALLOW_THREADS;
     PyObject *result = NULL;
     if (status != sz_success_k) sz_py_raise_status(status, "digest()");
-    else result = Sha256_digests_to_list_(digests, self->lanes_count);
+    else result = SHA256_digests_to_list_(digests, self->lanes_count);
     PyThreadState *const released = sz_py_free_begin_(&placement);
     placement.free(digests, digests_bytes, placement.handle, stream);
     sz_py_free_end_(released);
     return result;
 }
 
-static PyObject *Sha256s_hexdigest(PyObject *self_obj, PyObject *const *args, Py_ssize_t positional_args_count,
+static PyObject *SHA256s_hexdigest(PyObject *self_obj, PyObject *const *args, Py_ssize_t positional_args_count,
                                    PyObject *args_names_tuple) {
     Py_ssize_t const args_names_count = args_names_tuple ? PyTuple_Size(args_names_tuple) : 0;
     int takes_out = 0;
@@ -1755,7 +1755,7 @@ static PyObject *Sha256s_hexdigest(PyObject *self_obj, PyObject *const *args, Py
         PyErr_SetString(PyExc_TypeError, "hexdigest() takes only the `capabilities` and `stream` keywords");
         return NULL;
     }
-    PyObject *result = Sha256s_digest(self_obj, args, 0, args_names_tuple);
+    PyObject *result = SHA256s_digest(self_obj, args, 0, args_names_tuple);
     for (Py_ssize_t lane_index = 0; result && lane_index != PyList_Size(result); ++lane_index) {
         sz_u8_t const *digest = (sz_u8_t const *)PyBytes_AsString(PyList_GetItem(result, lane_index));
         char text[STRINGZILLA_SHA256_DIGEST_LENGTH * 2 + 1];
@@ -1768,10 +1768,10 @@ static PyObject *Sha256s_hexdigest(PyObject *self_obj, PyObject *const *args, Py
     return result;
 }
 
-static PyObject *Sha256s_reset(PyObject *self_obj, PyObject *noargs) {
+static PyObject *SHA256s_reset(PyObject *self_obj, PyObject *noargs) {
     sz_unused_(noargs);
-    Sha256s *self = (Sha256s *)self_obj;
-    sz_status_t const status = Sha256s_restart_lanes_(self->states, self->lanes_count);
+    SHA256s *self = (SHA256s *)self_obj;
+    sz_status_t const status = SHA256s_restart_lanes_(self->states, self->lanes_count);
     if (status != sz_success_k) {
         sz_py_raise_status(status, "reset()");
         return NULL;
@@ -1780,10 +1780,10 @@ static PyObject *Sha256s_reset(PyObject *self_obj, PyObject *noargs) {
     return self_obj;
 }
 
-static PyObject *Sha256s_copy(PyObject *self_obj, PyObject *noargs) {
+static PyObject *SHA256s_copy(PyObject *self_obj, PyObject *noargs) {
     sz_unused_(noargs);
-    Sha256s *self = (Sha256s *)self_obj;
-    Sha256s *copy = (Sha256s *)Sha256s_new(Sha256sType, NULL, NULL);
+    SHA256s *self = (SHA256s *)self_obj;
+    SHA256s *copy = (SHA256s *)SHA256s_new(SHA256sType, NULL, NULL);
     if (!copy) return NULL;
     copy->lanes_count = self->lanes_count, copy->placement = self->placement;
     if (self->lanes_count) {
@@ -1799,15 +1799,15 @@ static PyObject *Sha256s_copy(PyObject *self_obj, PyObject *noargs) {
     return (PyObject *)copy;
 }
 
-static Py_ssize_t Sha256s_length(PyObject *self_obj) { return (Py_ssize_t)((Sha256s *)self_obj)->lanes_count; }
+static Py_ssize_t SHA256s_length(PyObject *self_obj) { return (Py_ssize_t)((SHA256s *)self_obj)->lanes_count; }
 
-static PyObject *Sha256s_lane(PyObject *self_obj, Py_ssize_t lane_index) {
-    Sha256s *self = (Sha256s *)self_obj;
+static PyObject *SHA256s_lane(PyObject *self_obj, Py_ssize_t lane_index) {
+    SHA256s *self = (SHA256s *)self_obj;
     if (lane_index < 0 || (sz_size_t)lane_index >= self->lanes_count) {
         PyErr_SetString(PyExc_IndexError, "Lane index out of range");
         return NULL;
     }
-    Sha256 *lane = (Sha256 *)Sha256_new(Sha256Type, NULL, NULL);
+    SHA256 *lane = (SHA256 *)SHA256_new(SHA256Type, NULL, NULL);
     if (!lane) return NULL;
     lane->state = self->states[lane_index];
     return (PyObject *)lane;
@@ -1815,8 +1815,8 @@ static PyObject *Sha256s_lane(PyObject *self_obj, Py_ssize_t lane_index) {
 
 /** Installs @p lane_obj into a lane, so a finished lane can be retired without disturbing its
  *  neighbours - the pattern that lets a fixed pool of lanes stream a longer list of files. */
-static int Sha256s_set_lane(PyObject *self_obj, Py_ssize_t lane_index, PyObject *lane_obj) {
-    Sha256s *self = (Sha256s *)self_obj;
+static int SHA256s_set_lane(PyObject *self_obj, Py_ssize_t lane_index, PyObject *lane_obj) {
+    SHA256s *self = (SHA256s *)self_obj;
     if (lane_index < 0 || (sz_size_t)lane_index >= self->lanes_count) {
         PyErr_SetString(PyExc_IndexError, "Lane index out of range");
         return -1;
@@ -1825,19 +1825,19 @@ static int Sha256s_set_lane(PyObject *self_obj, Py_ssize_t lane_index, PyObject 
         PyErr_SetString(PyExc_TypeError, "Lanes cannot be deleted, only replaced");
         return -1;
     }
-    if (!PyObject_TypeCheck(lane_obj, Sha256Type)) {
+    if (!PyObject_TypeCheck(lane_obj, SHA256Type)) {
         PyObject *type_name = sz_py_type_name_(Py_TYPE(lane_obj));
-        PyErr_Format(PyExc_TypeError, "Expected a Sha256, got %V", type_name, "?");
+        PyErr_Format(PyExc_TypeError, "Expected a SHA256, got %V", type_name, "?");
         Py_XDECREF(type_name);
         return -1;
     }
 
-    self->states[lane_index] = ((Sha256 const *)lane_obj)->state;
+    self->states[lane_index] = ((SHA256 const *)lane_obj)->state;
     return 0;
 }
 
-static char const doc_Sha256s[] =                                                                    //
-    "Sha256s(lanes, *, capabilities=None, stream=None)\n"                                            //
+static char const doc_SHA256s[] =                                                                    //
+    "SHA256s(lanes, *, capabilities=None, stream=None)\n"                                            //
     "\n"                                                                                             //
     "Incremental SHA-256 over many independent messages at once, one message per lane.\n"            //
     "\n"                                                                                             //
@@ -1846,25 +1846,25 @@ static char const doc_Sha256s[] =                                               
     "AVX-512, eight on AVX2. Feed at least a few kilobytes per lane per call, as shorter\n"          //
     "chunks never reach the lane-parallel path.\n"                                                   //
     "\n"                                                                                             //
-    "Lanes are workers rather than messages: assigning `lanes[i] = sz.Sha256()` retires a\n"         //
+    "Lanes are workers rather than messages: assigning `lanes[i] = sz.SHA256()` retires a\n"         //
     "finished lane and starts the next message in it, leaving every other lane streaming.\n"         //
     "\n"                                                                                             //
     "Args:\n"                                                                                        //
     "  lanes (int): How many independent messages to advance together.\n"                            //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n" //
     "    defaulting to capabilities_enabled_cpu; a GPU's lanes live in its pinned memory.\n"         //
-    "  stream (Stream | int, optional): A stream of that vendor, naming the device, or None\n"       //
+    "  stream (Stream, optional): A stream of that vendor, naming the device, or None\n"             //
     "    on the CPU. `update` and `digest` take their own capabilities and stream.\n"                //
     "Example:\n"                                                                                     //
-    "  >>> lanes = sz.Sha256s(2)\n"                                                                  //
+    "  >>> lanes = sz.SHA256s(2)\n"                                                                  //
     "  >>> _ = lanes.update([b'Hello, ', b'Goodbye, '])\n"                                           //
     "  >>> _ = lanes.update([b'world!', b'world!'])\n"                                               //
     "  >>> hello, goodbye = lanes.digest()\n"                                                        //
-    "  >>> hello == sz.Sha256().update(b'Hello, world!').digest()\n"                                 //
+    "  >>> hello == sz.SHA256().update(b'Hello, world!').digest()\n"                                 //
     "  True";
 
-static char const doc_Sha256s_update[] =                                                               //
-    "update(chunks, *, capabilities=None, stream=None) -> Sha256s\n"                                   //
+static char const doc_SHA256s_update[] =                                                               //
+    "update(chunks, *, capabilities=None, stream=None) -> SHA256s\n"                                   //
     "\n"                                                                                               //
     "Append the next chunk of every lane's message.\n"                                                 //
     "\n"                                                                                               //
@@ -1873,11 +1873,11 @@ static char const doc_Sha256s_update[] =                                        
     "       is read in place, whatever its layout, so a tape never leaves its buffer.\n"               //
     "  capabilities (Capability, optional): Capabilities to run, defaulting to the CPU's enabled\n"    //
     "       ones; a GPU mask reads chunks from `Strings.copy`.\n"                                      //
-    "  stream (Stream | int, optional): A stream of that vendor, joined before returning.\n"           //
+    "  stream (Stream, optional): A stream of that vendor, joined before returning.\n"                 //
     "Returns:\n"                                                                                       //
-    "  Sha256s: The same object, to allow chaining.";
+    "  SHA256s: The same object, to allow chaining.";
 
-static char const doc_Sha256s_digest[] =                                                          //
+static char const doc_SHA256s_digest[] =                                                          //
     "digest(out=None, *, capabilities=None, stream=None) -> list[bytes] | buffer\n"               //
     "\n"                                                                                          //
     "Return each lane's 32-byte digest, leaving every lane able to accept more data.\n"           //
@@ -1887,17 +1887,17 @@ static char const doc_Sha256s_digest[] =                                        
     "       `len(lanes) * 32` of them - a `(len(lanes), 32)` numpy.uint8 matrix receives one\n"   //
     "       digest per row with zero allocation. Defaults to None.\n"                             //
     "  capabilities (Capability, optional): Capabilities to run, as for `update`.\n"              //
-    "  stream (Stream | int, optional): A stream of that vendor, joined before returning.\n"      //
+    "  stream (Stream, optional): A stream of that vendor, joined before returning.\n"            //
     "Returns:\n"                                                                                  //
     "  list[bytes]: One digest per lane in lane order, or `out` itself when a buffer is given.\n" //
     "Example:\n"                                                                                  //
-    "  >>> lanes = sz.Sha256s(2)\n"                                                               //
-    "  >>> digests = bytearray(len(lanes) * sz.Sha256.digest_length)\n"                           //
+    "  >>> lanes = sz.SHA256s(2)\n"                                                               //
+    "  >>> digests = bytearray(len(lanes) * sz.SHA256.digest_length)\n"                           //
     "  >>> _ = lanes.update([b'abc', b'abc']).digest(out=digests)\n"                              //
-    "  >>> bytes(digests[:sz.Sha256.digest_length]) == sz.Sha256().update(b'abc').digest()\n"     //
+    "  >>> bytes(digests[:sz.SHA256.digest_length]) == sz.SHA256().update(b'abc').digest()\n"     //
     "  True";
 
-static char const doc_Sha256s_hexdigest[] =                                              //
+static char const doc_SHA256s_hexdigest[] =                                              //
     "hexdigest(*, capabilities=None, stream=None) -> list[str]\n"                        //
     "\n"                                                                                 //
     "Return each lane's digest as a 64-character lowercase hex string, in lane order.\n" //
@@ -1905,44 +1905,44 @@ static char const doc_Sha256s_hexdigest[] =                                     
     "Returns:\n"                                                                         //
     "  list[str]: One 64-digit hex string per lane.";
 
-static char const doc_Sha256s_reset[] =                                 //
-    "reset() -> Sha256s\n"                                              //
+static char const doc_SHA256s_reset[] =                                 //
+    "reset() -> SHA256s\n"                                              //
     "\n"                                                                //
     "Return every lane to the initial state, reusing the allocation.\n" //
     "\n"                                                                //
     "Returns:\n"                                                        //
-    "  Sha256s: The same object, to allow chaining.";
+    "  SHA256s: The same object, to allow chaining.";
 
-static char const doc_Sha256s_copy[] =                                         //
-    "copy() -> Sha256s\n"                                                      //
+static char const doc_SHA256s_copy[] =                                         //
+    "copy() -> SHA256s\n"                                                      //
     "\n"                                                                       //
     "Return an independent batch whose lanes hold identical internal state.\n" //
     "\n"                                                                       //
     "Returns:\n"                                                               //
-    "  Sha256s: A new object that can be advanced separately from the original.";
+    "  SHA256s: A new object that can be advanced separately from the original.";
 
-static PyMethodDef Sha256s_methods[] = {
-    {"update", (PyCFunction)Sha256s_update, STRINGZILLA_METHOD_FLAGS, doc_Sha256s_update},          //
-    {"digest", (PyCFunction)Sha256s_digest, STRINGZILLA_METHOD_FLAGS, doc_Sha256s_digest},          //
-    {"hexdigest", (PyCFunction)Sha256s_hexdigest, STRINGZILLA_METHOD_FLAGS, doc_Sha256s_hexdigest}, //
-    {"reset", (PyCFunction)Sha256s_reset, METH_NOARGS, doc_Sha256s_reset},                          //
-    {"copy", (PyCFunction)Sha256s_copy, METH_NOARGS, doc_Sha256s_copy},                             //
+static PyMethodDef SHA256s_methods[] = {
+    {"update", (PyCFunction)SHA256s_update, STRINGZILLA_METHOD_FLAGS, doc_SHA256s_update},          //
+    {"digest", (PyCFunction)SHA256s_digest, STRINGZILLA_METHOD_FLAGS, doc_SHA256s_digest},          //
+    {"hexdigest", (PyCFunction)SHA256s_hexdigest, STRINGZILLA_METHOD_FLAGS, doc_SHA256s_hexdigest}, //
+    {"reset", (PyCFunction)SHA256s_reset, METH_NOARGS, doc_SHA256s_reset},                          //
+    {"copy", (PyCFunction)SHA256s_copy, METH_NOARGS, doc_SHA256s_copy},                             //
     {NULL, NULL, 0, NULL},
 };
 
-PyTypeObject *Sha256sType;
+PyTypeObject *SHA256sType;
 
-static PyType_Slot Sha256sType_slots[] = {
-    {Py_tp_doc, (void *)doc_Sha256s},           {Py_tp_new, (void *)Sha256s_new},
-    {Py_tp_init, (void *)Sha256s_init},         {Py_tp_dealloc, (void *)Sha256s_dealloc},
-    {Py_tp_methods, (void *)Sha256s_methods},   {Py_tp_getset, (void *)Sha256_getset},
-    {Py_sq_length, (void *)Sha256s_length},     {Py_sq_item, (void *)Sha256s_lane},
-    {Py_sq_ass_item, (void *)Sha256s_set_lane}, {0, NULL},
+static PyType_Slot SHA256sType_slots[] = {
+    {Py_tp_doc, (void *)doc_SHA256s},           {Py_tp_new, (void *)SHA256s_new},
+    {Py_tp_init, (void *)SHA256s_init},         {Py_tp_dealloc, (void *)SHA256s_dealloc},
+    {Py_tp_methods, (void *)SHA256s_methods},   {Py_tp_getset, (void *)SHA256_getset},
+    {Py_sq_length, (void *)SHA256s_length},     {Py_sq_item, (void *)SHA256s_lane},
+    {Py_sq_ass_item, (void *)SHA256s_set_lane}, {0, NULL},
 };
 
-PyType_Spec Sha256sType_spec = {
-    .name = "stringzilla.Sha256s",
-    .basicsize = sizeof(Sha256s),
+PyType_Spec SHA256sType_spec = {
+    .name = "stringzilla.SHA256s",
+    .basicsize = sizeof(SHA256s),
     .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_IMMUTABLETYPE,
-    .slots = Sha256sType_slots,
+    .slots = SHA256sType_slots,
 };

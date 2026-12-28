@@ -720,7 +720,7 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_walk_cuda_(
 /** Whether every argument the device verbs read or write is one a kernel can address. */
 STRINGZILLA_INLINE sz_bool_t sz_substrings_resident_cuda_(sz_substrings_engine_t const *engine,
                                                           sz_strings_view_t const *haystacks) {
-    return (sz_bool_t)(sz_memory_accessible_cuda_(engine->memory_device, engine->memory_bytes) &&
+    return (sz_bool_t)(sz_memory_accessible_cuda_(engine->tables.device, engine->tables.bytes) &&
                        sz_strings_accessible_cuda_(haystacks));
 }
 
@@ -740,7 +740,6 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_engine_init_cuda_(
     sz_allocator_t host;
     sz_size_t staged_bytes;
     sz_status_t status;
-    if (!sz_device_multiprocessors_cuda_()) return sz_missing_gpu_k;
     if (!allocator) {
         if ((status = sz_allocator_init_heap(&host)) != sz_success_k) return status;
         allocator = &host;
@@ -756,7 +755,7 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_engine_init_cuda_(
                                sz_substrings_walk_kernel_cuda_(engine, sz_false_k, entry_points), staged_bytes) *
                            sz_substrings_chunks_per_thread_simt_k;
     engine->haystacks_budget = haystacks_budget;
-    status = sz_engine_mirror_cuda_(engine->memory, engine->memory_bytes, &engine->memory_device, stream);
+    status = sz_engine_mirror_cuda_(&engine->tables, stream);
     if (status != sz_success_k) sz_substrings_engine_free_(engine, stream);
     return status;
 }
@@ -1094,7 +1093,7 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_workspace_scoped_cuda_(
     sz_size_t bytes;
     sz_status_t status = sz_device_enter_cuda_(stream, &caller);
     if (status != sz_success_k) return status;
-    status = sz_memory_accessible_cuda_(engine->memory_device, engine->memory_bytes)
+    status = sz_memory_accessible_cuda_(engine->tables.device, engine->tables.bytes)
                  ? sz_substrings_workspace_cuda_(engine, haystacks_count, &bytes, entry_points)
                  : sz_device_memory_mismatch_k;
     sz_device_leave_cuda_(caller);

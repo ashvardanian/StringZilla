@@ -24,7 +24,17 @@ static bool check_status(napi_env env, sz_status_t status) {
     return false;
 }
 
-static void external_buffer_cleanup(napi_env env, void *data, void *hint) { free(data); }
+static void free_cleanup(napi_env env, void *data, void *hint) { free(data); }
+
+/** Hands @p data to a new external Buffer that frees it, or frees it and throws, as a runtime with
+ *  sandboxed pointers refuses external memory. */
+static napi_value adopt_buffer(napi_env env, void *data, size_t length) {
+    napi_value js_buffer;
+    if (napi_create_external_buffer(env, length, data, free_cleanup, NULL, &js_buffer) == napi_ok) return js_buffer;
+    free(data);
+    napi_throw_error(env, NULL, "This runtime refuses external Buffers");
+    return NULL;
+}
 
 /** Unwraps the native state from @p js_this, or throws and returns NULL for a foreign receiver. */
 static void *unwrap_this(napi_env env, napi_value js_this) {
@@ -70,36 +80,43 @@ static napi_value makeFindResultObject(napi_env env, int64_t index, uint64_t len
     return js_obj;
 }
 
-napi_value indexOfAPI(napi_env env, napi_callback_info info) {
+/** Reads both arguments as Buffers, or throws. */
+static bool read_two_buffers(napi_env env, napi_callback_info info, sz_string_view_t *first, sz_string_view_t *second) {
     size_t argc = 2;
     napi_value args[2];
     napi_get_cb_info(env, info, &argc, args, NULL, NULL);
-
-    void *haystack_data, *needle_data;
-    size_t haystack_length, needle_length;
-    napi_status status = napi_get_buffer_info(env, args[0], &haystack_data, &haystack_length);
-    if (status != napi_ok) {
+    if (napi_get_buffer_info(env, args[0], (void **)&first->start, &first->length) != napi_ok) {
         napi_throw_error(env, NULL, "First argument must be a Buffer");
-        return NULL;
+        return false;
     }
-    status = napi_get_buffer_info(env, args[1], &needle_data, &needle_length);
-    if (status != napi_ok) {
+    if (napi_get_buffer_info(env, args[1], (void **)&second->start, &second->length) != napi_ok) {
         napi_throw_error(env, NULL, "Second argument must be a Buffer");
+        return false;
+    }
+    return true;
+}
+
+/** The offset of @p found from @p start as a BigInt, or -1 when nothing was found. */
+static napi_value offset_or_minus_one(napi_env env, sz_cptr_t start, sz_cptr_t found) {
+    napi_value result;
+    napi_create_bigint_int64(env, found ? (int64_t)(found - start) : -1, &result);
+    return result;
+}
+
+napi_value indexOfAPI(napi_env env, napi_callback_info info) {
+    sz_string_view_t haystack, needle;
+    if (!read_two_buffers(env, info, &haystack, &needle)) return NULL;
+    // An empty needle matches at the start, even of an empty haystack without a pointer
+    if (!needle.length) {
+        napi_value js_result;
+        napi_create_bigint_int64(env, 0, &js_result);
+        return js_result;
+    }
+    sz_cptr_t found;
+    if (!check_status(env, sz_find_best(haystack.start, haystack.length, needle.start, needle.length, &found,
+                                        sz_cap_cpus_k, NULL)))
         return NULL;
-    }
-
-    napi_value js_result;
-    if (needle_length == 0) { napi_create_bigint_int64(env, 0, &js_result); }
-    else {
-        sz_cptr_t result;
-        if (!check_status(env, sz_find_best((sz_cptr_t)haystack_data, haystack_length, (sz_cptr_t)needle_data,
-                                            needle_length, &result, sz_cap_cpus_k, NULL)))
-            return NULL;
-        if (result == NULL) { napi_create_bigint_int64(env, -1, &js_result); }
-        else { napi_create_bigint_uint64(env, result - (sz_cptr_t)haystack_data, &js_result); }
-    }
-
-    return js_result;
+    return offset_or_minus_one(env, haystack.start, found);
 }
 
 napi_value utf8UncasedFoldAPI(napi_env env, napi_callback_info info) {
@@ -155,9 +172,7 @@ napi_value utf8UncasedFoldAPI(napi_env env, napi_callback_info info) {
     void *shrunk = realloc(destination, (size_t)out_length);
     if (shrunk) destination = shrunk;
 
-    napi_value js_result;
-    napi_create_external_buffer(env, (size_t)out_length, destination, external_buffer_cleanup, NULL, &js_result);
-    return js_result;
+    return adopt_buffer(env, destination, (size_t)out_length);
 }
 
 napi_value utf8UncasedFindAPI(napi_env env, napi_callback_info info) {
@@ -244,7 +259,7 @@ napi_value utf8UncasedNeedleConstructor(napi_env env, napi_callback_info info) {
         return NULL;
     }
 
-    napi_wrap(env, js_this, needle, external_buffer_cleanup, NULL, NULL);
+    napi_wrap(env, js_this, needle, free_cleanup, NULL, NULL);
     return js_this;
 }
 
@@ -286,13 +301,13 @@ napi_value utf8UncasedNeedleFindIn(napi_env env, napi_callback_info info) {
     return makeFindResultObject(env, (int64_t)(match - (sz_cptr_t)haystack_data), (uint64_t)match_length);
 }
 
-napi_value utf8NormAPI(napi_env env, napi_callback_info info) {
+napi_value utf8NormalizeAPI(napi_env env, napi_callback_info info) {
     size_t argc = 3;
     napi_value args[3];
     napi_get_cb_info(env, info, &argc, args, NULL, NULL);
 
     if (argc < 2) {
-        napi_throw_error(env, NULL, "utf8Norm(buffer, form, validate?) expects at least 2 arguments");
+        napi_throw_error(env, NULL, "utf8Normalize(buffer, form, validate?) expects at least 2 arguments");
         return NULL;
     }
 
@@ -319,7 +334,7 @@ napi_value utf8NormAPI(napi_env env, napi_callback_info info) {
         return NULL;
     }
 
-    size_t const capacity = sz_utf8_norm_target_capacity(source_length, form);
+    size_t const capacity = sz_utf8_normalize_target_capacity(source_length, form);
     if (capacity > (sz_size_t)STRINGZILLA_SSIZE_MAX) {
         napi_throw_range_error(env, NULL, "Normalization target capacity overflows");
         return NULL;
@@ -332,8 +347,8 @@ napi_value utf8NormAPI(napi_env env, napi_callback_info info) {
 
     sz_size_t out_length = 0;
     if (source_length &&
-        !check_status(env, sz_utf8_norm_best((sz_cptr_t)source_data, source_length, form, (sz_ptr_t)destination,
-                                             &out_length, sz_cap_cpus_k, NULL))) {
+        !check_status(env, sz_utf8_normalize_best((sz_cptr_t)source_data, source_length, form, (sz_ptr_t)destination,
+                                                  &out_length, sz_cap_cpus_k, NULL))) {
         free(destination);
         return NULL;
     }
@@ -350,9 +365,7 @@ napi_value utf8NormAPI(napi_env env, napi_callback_info info) {
     void *shrunk = realloc(destination, (size_t)out_length);
     if (shrunk) destination = shrunk;
 
-    napi_value js_result;
-    napi_create_external_buffer(env, (size_t)out_length, destination, external_buffer_cleanup, NULL, &js_result);
-    return js_result;
+    return adopt_buffer(env, destination, (size_t)out_length);
 }
 
 napi_value utf8FindDenormalizedAPI(napi_env env, napi_callback_info info) {
@@ -579,7 +592,6 @@ napi_value hashAPI(napi_env env, napi_callback_info info) {
     return js_result;
 }
 
-static void hasher_cleanup(napi_env env, void *data, void *hint) { free(data); }
 typedef struct {
     sz_hash_state_t state;
 
@@ -606,7 +618,7 @@ napi_value hasherConstructor(napi_env env, napi_callback_info info) {
         free(hasher);
         return NULL;
     }
-    napi_wrap(env, js_this, hasher, hasher_cleanup, NULL, NULL);
+    napi_wrap(env, js_this, hasher, free_cleanup, NULL, NULL);
 
     return js_this;
 }
@@ -691,25 +703,20 @@ napi_value sha256API(napi_env env, napi_callback_info info) {
     return js_result;
 }
 
-static void sha256_hasher_cleanup(napi_env env, void *data, void *hint) { free(data); }
-typedef struct {
-    sz_sha256_state_t state;
-} sha256_hasher_t;
-
 napi_value sha256HasherConstructor(napi_env env, napi_callback_info info) {
     napi_value js_this;
     napi_get_cb_info(env, info, NULL, NULL, &js_this, NULL);
 
-    sha256_hasher_t *hasher = malloc(sizeof(sha256_hasher_t));
-    if (!hasher) {
+    sz_sha256_state_t *state = malloc(sizeof(sz_sha256_state_t));
+    if (!state) {
         napi_throw_error(env, NULL, "Memory allocation failed");
         return NULL;
     }
-    if (!check_status(env, sz_sha256_state_init_best(&hasher->state, sz_cap_cpus_k, NULL))) {
-        free(hasher);
+    if (!check_status(env, sz_sha256_state_init_best(state, sz_cap_cpus_k, NULL))) {
+        free(state);
         return NULL;
     }
-    napi_wrap(env, js_this, hasher, sha256_hasher_cleanup, NULL, NULL);
+    napi_wrap(env, js_this, state, free_cleanup, NULL, NULL);
 
     return js_this;
 }
@@ -720,8 +727,8 @@ napi_value sha256HasherUpdate(napi_env env, napi_callback_info info) {
     napi_value js_this;
     napi_get_cb_info(env, info, &argc, args, &js_this, NULL);
 
-    sha256_hasher_t *hasher = unwrap_this(env, js_this);
-    if (!hasher) return NULL;
+    sz_sha256_state_t *state = unwrap_this(env, js_this);
+    if (!state) return NULL;
 
     void *buffer_data;
     size_t buffer_length;
@@ -731,8 +738,8 @@ napi_value sha256HasherUpdate(napi_env env, napi_callback_info info) {
         return NULL;
     }
 
-    if (!check_status(env, sz_sha256_state_update_best(&hasher->state, (sz_cptr_t)buffer_data, buffer_length,
-                                                       sz_cap_cpus_k, NULL)))
+    if (!check_status(env,
+                      sz_sha256_state_update_best(state, (sz_cptr_t)buffer_data, buffer_length, sz_cap_cpus_k, NULL)))
         return NULL;
     return js_this;
 }
@@ -741,11 +748,11 @@ napi_value sha256HasherDigest(napi_env env, napi_callback_info info) {
     napi_value js_this;
     napi_get_cb_info(env, info, NULL, NULL, &js_this, NULL);
 
-    sha256_hasher_t *hasher = unwrap_this(env, js_this);
-    if (!hasher) return NULL;
+    sz_sha256_state_t *state = unwrap_this(env, js_this);
+    if (!state) return NULL;
 
     sz_u8_t digest[32];
-    if (!check_status(env, sz_sha256_state_digest_best(&hasher->state, digest, sz_cap_cpus_k, NULL))) return NULL;
+    if (!check_status(env, sz_sha256_state_digest_best(state, digest, sz_cap_cpus_k, NULL))) return NULL;
 
     // Convert result to JavaScript Buffer
     napi_value js_result;
@@ -759,11 +766,11 @@ napi_value sha256HasherHexdigest(napi_env env, napi_callback_info info) {
     napi_value js_this;
     napi_get_cb_info(env, info, NULL, NULL, &js_this, NULL);
 
-    sha256_hasher_t *hasher = unwrap_this(env, js_this);
-    if (!hasher) return NULL;
+    sz_sha256_state_t *state = unwrap_this(env, js_this);
+    if (!state) return NULL;
 
     sz_u8_t digest[32];
-    if (!check_status(env, sz_sha256_state_digest_best(&hasher->state, digest, sz_cap_cpus_k, NULL))) return NULL;
+    if (!check_status(env, sz_sha256_state_digest_best(state, digest, sz_cap_cpus_k, NULL))) return NULL;
 
     // Convert to hex string
     char hex[65];
@@ -780,281 +787,99 @@ napi_value sha256HasherReset(napi_env env, napi_callback_info info) {
     napi_value js_this;
     napi_get_cb_info(env, info, NULL, NULL, &js_this, NULL);
 
-    sha256_hasher_t *hasher = unwrap_this(env, js_this);
-    if (!hasher) return NULL;
+    sz_sha256_state_t *state = unwrap_this(env, js_this);
+    if (!state) return NULL;
 
-    if (!check_status(env, sz_sha256_state_init_best(&hasher->state, sz_cap_cpus_k, NULL))) return NULL;
+    if (!check_status(env, sz_sha256_state_init_best(state, sz_cap_cpus_k, NULL))) return NULL;
     return js_this;
 }
 
 napi_value findLastAPI(napi_env env, napi_callback_info info) {
-    size_t argc = 2;
-    napi_value args[2];
-    napi_get_cb_info(env, info, &argc, args, NULL, NULL);
-
-    // Get buffer info for haystack (zero-copy)
-    void *haystack_data;
-    size_t haystack_length;
-    napi_status status = napi_get_buffer_info(env, args[0], &haystack_data, &haystack_length);
-    if (status != napi_ok) {
-        napi_throw_error(env, NULL, "First argument must be a Buffer");
+    sz_string_view_t haystack, needle;
+    if (!read_two_buffers(env, info, &haystack, &needle)) return NULL;
+    // An empty needle matches at the end, even of an empty haystack without a pointer
+    if (!needle.length) {
+        napi_value js_result;
+        napi_create_bigint_int64(env, (int64_t)haystack.length, &js_result);
+        return js_result;
+    }
+    sz_cptr_t found;
+    if (!check_status(env, sz_rfind_best(haystack.start, haystack.length, needle.start, needle.length, &found,
+                                         sz_cap_cpus_k, NULL)))
         return NULL;
-    }
-
-    // Get buffer info for needle (zero-copy)
-    void *needle_data;
-    size_t needle_length;
-    status = napi_get_buffer_info(env, args[1], &needle_data, &needle_length);
-    if (status != napi_ok) {
-        napi_throw_error(env, NULL, "Second argument must be a Buffer");
-        return NULL;
-    }
-
-    // Convert the result to JavaScript BigInt and return
-    napi_value js_result;
-    if (needle_length == 0) { napi_create_bigint_int64(env, haystack_length, &js_result); }
-    else {
-        sz_cptr_t result;
-        if (!check_status(env, sz_rfind_best((sz_cptr_t)haystack_data, haystack_length, (sz_cptr_t)needle_data,
-                                             needle_length, &result, sz_cap_cpus_k, NULL)))
-            return NULL;
-
-        // In JavaScript, if `lastIndexOf` is unable to find the specified value, then it should return -1
-        if (result == NULL) { napi_create_bigint_int64(env, -1, &js_result); }
-        else { napi_create_bigint_uint64(env, result - (sz_cptr_t)haystack_data, &js_result); }
-    }
-
-    return js_result;
+    return offset_or_minus_one(env, haystack.start, found);
 }
 
-napi_value findByteAPI(napi_env env, napi_callback_info info) {
+typedef sz_status_t (*find_byte_kernel_t)(sz_cptr_t, sz_size_t, sz_cptr_t, sz_cptr_t *, sz_capability_t, sz_stream_t);
+typedef sz_status_t (*find_byteset_kernel_t)(sz_cptr_t, sz_size_t, sz_byteset_t const *, sz_cptr_t *, sz_capability_t,
+                                             sz_stream_t);
+
+/** Finds the byte of the second argument in the Buffer of the first with @p find. */
+static napi_value find_byte(napi_env env, napi_callback_info info, find_byte_kernel_t find) {
     size_t argc = 2;
     napi_value args[2];
     napi_get_cb_info(env, info, &argc, args, NULL, NULL);
-
-    // Get buffer info for haystack (zero-copy)
-    void *haystack_data;
-    size_t haystack_length;
-    napi_status status = napi_get_buffer_info(env, args[0], &haystack_data, &haystack_length);
-    if (status != napi_ok) {
+    sz_string_view_t haystack;
+    double value;
+    if (napi_get_buffer_info(env, args[0], (void **)&haystack.start, &haystack.length) != napi_ok) {
         napi_throw_error(env, NULL, "First argument must be a Buffer");
         return NULL;
     }
-
-    // Get byte value (as number)
-    double byte_value_double;
-    status = napi_get_value_double(env, args[1], &byte_value_double);
-    if (status != napi_ok) {
+    if (napi_get_value_double(env, args[1], &value) != napi_ok) {
         napi_throw_error(env, NULL, "Second argument must be a number");
         return NULL;
     }
-
-    sz_u8_t byte_value = (sz_u8_t)byte_value_double;
-
-    // Find the byte using sz_find_byte_best (needs pointer to byte)
-    char byte_char = (char)byte_value;
-    sz_cptr_t result;
-    if (!check_status(env, sz_find_byte_best((sz_cptr_t)haystack_data, haystack_length, &byte_char, &result,
-                                             sz_cap_cpus_k, NULL)))
-        return NULL;
-
-    // Convert the result to JavaScript BigInt and return
-    napi_value js_result;
-    if (result == NULL) { napi_create_bigint_int64(env, -1, &js_result); }
-    else { napi_create_bigint_uint64(env, result - (sz_cptr_t)haystack_data, &js_result); }
-
-    return js_result;
+    char const byte = (char)(sz_u8_t)value;
+    sz_cptr_t found;
+    if (!check_status(env, find(haystack.start, haystack.length, &byte, &found, sz_cap_cpus_k, NULL))) return NULL;
+    return offset_or_minus_one(env, haystack.start, found);
 }
 
-napi_value findLastByteAPI(napi_env env, napi_callback_info info) {
-    size_t argc = 2;
-    napi_value args[2];
-    napi_get_cb_info(env, info, &argc, args, NULL, NULL);
-
-    // Get buffer info for haystack (zero-copy)
-    void *haystack_data;
-    size_t haystack_length;
-    napi_status status = napi_get_buffer_info(env, args[0], &haystack_data, &haystack_length);
-    if (status != napi_ok) {
-        napi_throw_error(env, NULL, "First argument must be a Buffer");
-        return NULL;
-    }
-
-    // Get byte value (as number)
-    double byte_value_double;
-    status = napi_get_value_double(env, args[1], &byte_value_double);
-    if (status != napi_ok) {
-        napi_throw_error(env, NULL, "Second argument must be a number");
-        return NULL;
-    }
-
-    sz_u8_t byte_value = (sz_u8_t)byte_value_double;
-
-    // Find the last byte using sz_rfind_byte_best (needs pointer to byte)
-    char byte_char = (char)byte_value;
-    sz_cptr_t result;
-    if (!check_status(env, sz_rfind_byte_best((sz_cptr_t)haystack_data, haystack_length, &byte_char, &result,
-                                              sz_cap_cpus_k, NULL)))
-        return NULL;
-
-    // Convert the result to JavaScript BigInt and return
-    napi_value js_result;
-    if (result == NULL) { napi_create_bigint_int64(env, -1, &js_result); }
-    else { napi_create_bigint_uint64(env, result - (sz_cptr_t)haystack_data, &js_result); }
-
-    return js_result;
-}
-
-napi_value findByteFromAPI(napi_env env, napi_callback_info info) {
-    size_t argc = 2;
-    napi_value args[2];
-    napi_get_cb_info(env, info, &argc, args, NULL, NULL);
-
-    // Get buffer info for haystack (zero-copy)
-    void *haystack_data;
-    size_t haystack_length;
-    napi_status status = napi_get_buffer_info(env, args[0], &haystack_data, &haystack_length);
-    if (status != napi_ok) {
-        napi_throw_error(env, NULL, "First argument must be a Buffer");
-        return NULL;
-    }
-
-    // Get buffer info for allowed bytes (zero-copy)
-    void *allowed_data;
-    size_t allowed_length;
-    status = napi_get_buffer_info(env, args[1], &allowed_data, &allowed_length);
-    if (status != napi_ok) {
-        napi_throw_error(env, NULL, "Second argument must be a Buffer");
-        return NULL;
-    }
-
-    // Find first byte that is in the allowed set using sz_find_byteset_best
+/** Finds any byte of the second Buffer in the first with @p find. */
+static napi_value find_byte_from(napi_env env, napi_callback_info info, find_byteset_kernel_t find) {
+    sz_string_view_t haystack, allowed;
+    if (!read_two_buffers(env, info, &haystack, &allowed)) return NULL;
     sz_byteset_t byteset;
     sz_byteset_init(&byteset);
-    for (size_t i = 0; i < allowed_length; i++) { sz_byteset_add_u8(&byteset, ((sz_u8_t *)allowed_data)[i]); }
-    sz_cptr_t result;
-    if (!check_status(env, sz_find_byteset_best((sz_cptr_t)haystack_data, haystack_length, &byteset, &result,
-                                                sz_cap_cpus_k, NULL)))
-        return NULL;
+    for (size_t i = 0; i < allowed.length; i++) sz_byteset_add(&byteset, allowed.start[i]);
+    sz_cptr_t found;
+    if (!check_status(env, find(haystack.start, haystack.length, &byteset, &found, sz_cap_cpus_k, NULL))) return NULL;
+    return offset_or_minus_one(env, haystack.start, found);
+}
 
-    // Convert the result to JavaScript BigInt and return
-    napi_value js_result;
-    if (result == NULL) { napi_create_bigint_int64(env, -1, &js_result); }
-    else { napi_create_bigint_uint64(env, result - (sz_cptr_t)haystack_data, &js_result); }
+napi_value findByteAPI(napi_env env, napi_callback_info info) { return find_byte(env, info, sz_find_byte_best); }
 
-    return js_result;
+napi_value findLastByteAPI(napi_env env, napi_callback_info info) { return find_byte(env, info, sz_rfind_byte_best); }
+
+napi_value findByteFromAPI(napi_env env, napi_callback_info info) {
+    return find_byte_from(env, info, sz_find_byteset_best);
 }
 
 napi_value findLastByteFromAPI(napi_env env, napi_callback_info info) {
-    size_t argc = 2;
-    napi_value args[2];
-    napi_get_cb_info(env, info, &argc, args, NULL, NULL);
-
-    // Get buffer info for haystack (zero-copy)
-    void *haystack_data;
-    size_t haystack_length;
-    napi_status status = napi_get_buffer_info(env, args[0], &haystack_data, &haystack_length);
-    if (status != napi_ok) {
-        napi_throw_error(env, NULL, "First argument must be a Buffer");
-        return NULL;
-    }
-
-    // Get buffer info for allowed bytes (zero-copy)
-    void *allowed_data;
-    size_t allowed_length;
-    status = napi_get_buffer_info(env, args[1], &allowed_data, &allowed_length);
-    if (status != napi_ok) {
-        napi_throw_error(env, NULL, "Second argument must be a Buffer");
-        return NULL;
-    }
-
-    // Find last byte that is in the allowed set using sz_rfind_byteset_best
-    sz_byteset_t byteset;
-    sz_byteset_init(&byteset);
-    for (size_t i = 0; i < allowed_length; i++) { sz_byteset_add_u8(&byteset, ((sz_u8_t *)allowed_data)[i]); }
-    sz_cptr_t result;
-    if (!check_status(env, sz_rfind_byteset_best((sz_cptr_t)haystack_data, haystack_length, &byteset, &result,
-                                                 sz_cap_cpus_k, NULL)))
-        return NULL;
-
-    // Convert the result to JavaScript BigInt and return
-    napi_value js_result;
-    if (result == NULL) { napi_create_bigint_int64(env, -1, &js_result); }
-    else { napi_create_bigint_uint64(env, result - (sz_cptr_t)haystack_data, &js_result); }
-
-    return js_result;
+    return find_byte_from(env, info, sz_rfind_byteset_best);
 }
 
 napi_value equalAPI(napi_env env, napi_callback_info info) {
-    size_t argc = 2;
-    napi_value args[2];
-    napi_get_cb_info(env, info, &argc, args, NULL, NULL);
-
-    // Get buffer info for first buffer (zero-copy)
-    void *first_data;
-    size_t first_length;
-    napi_status status = napi_get_buffer_info(env, args[0], &first_data, &first_length);
-    if (status != napi_ok) {
-        napi_throw_error(env, NULL, "First argument must be a Buffer");
+    sz_string_view_t first, second;
+    if (!read_two_buffers(env, info, &first, &second)) return NULL;
+    sz_bool_t equal = first.length == second.length ? sz_true_k : sz_false_k;
+    if (equal && first.length &&
+        !check_status(env, sz_equal_best(first.start, second.start, first.length, &equal, sz_cap_cpus_k, NULL)))
         return NULL;
-    }
-
-    // Get buffer info for second buffer (zero-copy)
-    void *second_data;
-    size_t second_length;
-    status = napi_get_buffer_info(env, args[1], &second_data, &second_length);
-    if (status != napi_ok) {
-        napi_throw_error(env, NULL, "Second argument must be a Buffer");
-        return NULL;
-    }
-
-    // Compare for equality - need to check length first, then content
-    sz_bool_t equal = first_length == second_length ? sz_true_k : sz_false_k;
-    if (equal && first_length &&
-        !check_status(env, sz_equal_best((sz_cptr_t)first_data, (sz_cptr_t)second_data, first_length, &equal,
-                                         sz_cap_cpus_k, NULL)))
-        return NULL;
-
-    // Convert to JavaScript boolean and return
     napi_value js_result;
     napi_get_boolean(env, equal, &js_result);
-
     return js_result;
 }
 
 napi_value compareAPI(napi_env env, napi_callback_info info) {
-    size_t argc = 2;
-    napi_value args[2];
-    napi_get_cb_info(env, info, &argc, args, NULL, NULL);
-
-    // Get buffer info for first buffer (zero-copy)
-    void *first_data;
-    size_t first_length;
-    napi_status status = napi_get_buffer_info(env, args[0], &first_data, &first_length);
-    if (status != napi_ok) {
-        napi_throw_error(env, NULL, "First argument must be a Buffer");
-        return NULL;
-    }
-
-    // Get buffer info for second buffer (zero-copy)
-    void *second_data;
-    size_t second_length;
-    status = napi_get_buffer_info(env, args[1], &second_data, &second_length);
-    if (status != napi_ok) {
-        napi_throw_error(env, NULL, "Second argument must be a Buffer");
-        return NULL;
-    }
-
-    // Compare using sz_order_best
+    sz_string_view_t first, second;
+    if (!read_two_buffers(env, info, &first, &second)) return NULL;
     sz_ordering_t order;
-    if (!check_status(env, sz_order_best((sz_cptr_t)first_data, first_length, (sz_cptr_t)second_data, second_length,
-                                         &order, sz_cap_cpus_k, NULL)))
+    if (!check_status(
+            env, sz_order_best(first.start, first.length, second.start, second.length, &order, sz_cap_cpus_k, NULL)))
         return NULL;
-
-    // Convert to JavaScript number and return
     napi_value js_result;
     napi_create_int32(env, order, &js_result);
-
     return js_result;
 }
 
@@ -1152,34 +977,43 @@ napi_value utf8SeekAPI(napi_env env, napi_callback_info info) {
                       sz_utf8_seek_best(start, buffer_length, (sz_size_t)codepoint_index, &found, sz_cap_cpus_k, NULL)))
         return NULL;
 
-    napi_value js_result;
-    if (found == NULL) napi_create_bigint_int64(env, -1, &js_result);
-    else napi_create_bigint_uint64(env, (uint64_t)(found - start), &js_result);
-
-    return js_result;
+    return offset_or_minus_one(env, start, found);
 }
 
 /** Device kinds, numbered as the JavaScript @c Device passes them. */
 enum { device_cpu_k, device_cuda_k, device_rocm_k, device_metal_k };
 
-/** Reads the @p count leading arguments of a @c Device call: a kind, then an ordinal or a mask. */
+/** Reads the @p count leading arguments of a @c Device call: a kind, then an ordinal. */
 static bool read_device_arguments(napi_env env, napi_callback_info info, size_t count, uint32_t *kind,
-                                  uint32_t *ordinal, uint64_t *mask) {
+                                  uint32_t *ordinal) {
     size_t argc = 2;
     napi_value args[2];
-    bool lossless;
     if (napi_get_cb_info(env, info, &argc, args, NULL, NULL) != napi_ok || argc < count ||
         napi_get_value_uint32(env, args[0], kind) != napi_ok ||
-        (count == 2 && ordinal && napi_get_value_uint32(env, args[1], ordinal) != napi_ok) ||
-        (count == 2 && mask && napi_get_value_bigint_uint64(env, args[1], mask, &lossless) != napi_ok)) {
-        napi_throw_type_error(env, NULL, "Expected a device kind, then an ordinal or a BigInt capability mask");
+        (count == 2 && napi_get_value_uint32(env, args[1], ordinal) != napi_ok)) {
+        napi_throw_type_error(env, NULL, "Expected a device kind, then an ordinal");
         return false;
     }
     return true;
 }
 
-/** Returns @p capabilities as a BigInt, or throws when @p status failed. */
-static napi_value capabilities_or_throw(napi_env env, sz_status_t status, sz_capability_t capabilities) {
+typedef sz_status_t (*cpu_query_t)(sz_capability_t *);
+typedef sz_status_t (*gpu_query_t)(sz_size_t, sz_capability_t *);
+
+/** Returns the mask that the query of the device's kind writes as a BigInt, or throws. */
+static napi_value query_capabilities(napi_env env, napi_callback_info info, cpu_query_t cpu, gpu_query_t cuda,
+                                     gpu_query_t rocm, gpu_query_t metal) {
+    uint32_t kind, ordinal;
+    if (!read_device_arguments(env, info, 2, &kind, &ordinal)) return NULL;
+    sz_capability_t capabilities = 0;
+    sz_status_t status;
+    switch (kind) {
+    case device_cpu_k: status = cpu(&capabilities); break;
+    case device_cuda_k: status = cuda(ordinal, &capabilities); break;
+    case device_rocm_k: status = rocm(ordinal, &capabilities); break;
+    case device_metal_k: status = metal(ordinal, &capabilities); break;
+    default: status = sz_missing_gpu_k;
+    }
     if (!check_status(env, status)) return NULL;
     napi_value result;
     napi_create_bigint_uint64(env, (uint64_t)capabilities, &result);
@@ -1189,7 +1023,7 @@ static napi_value capabilities_or_throw(napi_env env, sz_status_t status, sz_cap
 /** Counts the devices of a kind: one CPU, or the GPUs its runtime sees, zero without one. */
 napi_value deviceCountAPI(napi_env env, napi_callback_info info) {
     uint32_t kind;
-    if (!read_device_arguments(env, info, 1, &kind, NULL, NULL)) return NULL;
+    if (!read_device_arguments(env, info, 1, &kind, NULL)) return NULL;
     sz_size_t count = 1;
     sz_status_t status = sz_success_k;
     switch (kind) {
@@ -1208,50 +1042,20 @@ napi_value deviceCountAPI(napi_env env, napi_callback_info info) {
 
 /** The capabilities a device of a kind and ordinal runs, whether or not they were compiled in. */
 napi_value capabilitiesDetectedAPI(napi_env env, napi_callback_info info) {
-    uint32_t kind, ordinal;
-    if (!read_device_arguments(env, info, 2, &kind, &ordinal, NULL)) return NULL;
-    sz_capability_t capabilities = 0;
-    sz_status_t status;
-    switch (kind) {
-    case device_cpu_k: status = sz_capabilities_detected_cpu(&capabilities); break;
-    case device_cuda_k: status = sz_capabilities_detected_cuda(ordinal, &capabilities); break;
-    case device_rocm_k: status = sz_capabilities_detected_rocm(ordinal, &capabilities); break;
-    case device_metal_k: status = sz_capabilities_detected_metal(ordinal, &capabilities); break;
-    default: status = sz_missing_gpu_k;
-    }
-    return capabilities_or_throw(env, status, capabilities);
+    return query_capabilities(env, info, sz_capabilities_detected_cpu, sz_capabilities_detected_cuda,
+                              sz_capabilities_detected_rocm, sz_capabilities_detected_metal);
 }
 
 /** The capabilities compiled in that a device of a kind and ordinal runs, offered or not. */
 napi_value capabilitiesCompiledAPI(napi_env env, napi_callback_info info) {
-    uint32_t kind, ordinal;
-    if (!read_device_arguments(env, info, 2, &kind, &ordinal, NULL)) return NULL;
-    sz_capability_t capabilities = 0;
-    sz_status_t status;
-    switch (kind) {
-    case device_cpu_k: status = sz_capabilities_compiled_cpu(&capabilities); break;
-    case device_cuda_k: status = sz_capabilities_compiled_cuda(ordinal, &capabilities); break;
-    case device_rocm_k: status = sz_capabilities_compiled_rocm(ordinal, &capabilities); break;
-    case device_metal_k: status = sz_capabilities_compiled_metal(ordinal, &capabilities); break;
-    default: status = sz_missing_gpu_k;
-    }
-    return capabilities_or_throw(env, status, capabilities);
+    return query_capabilities(env, info, sz_capabilities_compiled_cpu, sz_capabilities_compiled_cuda,
+                              sz_capabilities_compiled_rocm, sz_capabilities_compiled_metal);
 }
 
 /** The mask a device's calls pass; on the CPU, the one every call of this addon dispatches over. */
 napi_value capabilitiesEnabledAPI(napi_env env, napi_callback_info info) {
-    uint32_t kind, ordinal;
-    if (!read_device_arguments(env, info, 2, &kind, &ordinal, NULL)) return NULL;
-    sz_capability_t capabilities = 0;
-    sz_status_t status;
-    switch (kind) {
-    case device_cpu_k: status = sz_capabilities_enabled_cpu(&capabilities); break;
-    case device_cuda_k: status = sz_capabilities_enabled_cuda(ordinal, &capabilities); break;
-    case device_rocm_k: status = sz_capabilities_enabled_rocm(ordinal, &capabilities); break;
-    case device_metal_k: status = sz_capabilities_enabled_metal(ordinal, &capabilities); break;
-    default: status = sz_missing_gpu_k;
-    }
-    return capabilities_or_throw(env, status, capabilities);
+    return query_capabilities(env, info, sz_capabilities_enabled_cpu, sz_capabilities_enabled_cuda,
+                              sz_capabilities_enabled_rocm, sz_capabilities_enabled_metal);
 }
 
 /** Builds the @c Capability object, mapping each capability's name to its BigInt bit, and the
@@ -1346,7 +1150,7 @@ napi_value Init(napi_env env, napi_value exports) {
     napi_property_descriptor byteSumDesc = {"byteSum", 0, byteSumAPI, 0, 0, 0, napi_default, 0};
     napi_property_descriptor utf8UncasedFoldDesc = {"utf8UncasedFold", 0, utf8UncasedFoldAPI, 0, 0, 0, napi_default, 0};
     napi_property_descriptor utf8UncasedFindDesc = {"utf8UncasedFind", 0, utf8UncasedFindAPI, 0, 0, 0, napi_default, 0};
-    napi_property_descriptor utf8NormDesc = {"utf8Norm", 0, utf8NormAPI, 0, 0, 0, napi_default, 0};
+    napi_property_descriptor utf8NormalizeDesc = {"utf8Normalize", 0, utf8NormalizeAPI, 0, 0, 0, napi_default, 0};
     napi_property_descriptor utf8CountDesc = {"utf8Count", 0, utf8CountAPI, 0, 0, 0, napi_default, 0};
     napi_property_descriptor utf8SeekDesc = {"utf8Seek", 0, utf8SeekAPI, 0, 0, 0, napi_default, 0};
     napi_property_descriptor utf8FindDenormalizedDesc = {"utf8FindDenormalized", 0, utf8FindDenormalizedAPI, 0, 0, 0,
@@ -1385,7 +1189,7 @@ napi_value Init(napi_env env, napi_value exports) {
         byteSumDesc,
         utf8UncasedFoldDesc,
         utf8UncasedFindDesc,
-        utf8NormDesc,
+        utf8NormalizeDesc,
         utf8CountDesc,
         utf8SeekDesc,
         utf8FindDenormalizedDesc,

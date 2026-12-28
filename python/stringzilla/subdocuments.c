@@ -59,7 +59,7 @@ static void SubdocumentsEngine_dealloc(SubdocumentsEngine *self) {
 
 static int SubdocumentsEngine_init(SubdocumentsEngine *self, PyObject *args, PyObject *kwargs) {
     // Calls hold the engine without a lock, so rebuilding it under them is refused.
-    if (self->engine.memory) {
+    if (self->engine.tables.host) {
         PyErr_SetString(PyExc_RuntimeError, "SubdocumentsEngine() is already initialized");
         return -1;
     }
@@ -104,7 +104,7 @@ static int SubdocumentsEngine_init(SubdocumentsEngine *self, PyObject *args, PyO
     sz_status_t status;
     Py_BEGIN_ALLOW_THREADS;
     status = sz_subdocuments_engine_init(&self->engine, &paths, format, sz_subdocuments_options_none_k,
-                                         &malformed_index, capabilities, STRINGZILLA_NULL, stream);
+                                         &malformed_index, STRINGZILLA_NULL, capabilities, stream);
     Py_END_ALLOW_THREADS;
     if (status != sz_success_k) {
         SubdocumentsEngine_raise_(status, "SubdocumentsEngine()", "path", malformed_index);
@@ -119,20 +119,9 @@ static int SubdocumentsEngine_init(SubdocumentsEngine *self, PyObject *args, PyO
 
 /** Refuses a verb called on an object whose vocabulary was never compiled. */
 static int SubdocumentsEngine_ready_(SubdocumentsEngine *self) {
-    if (self->engine.memory) return 0;
+    if (self->engine.tables.host) return 0;
     PyErr_SetString(PyExc_ValueError, "SubdocumentsEngine holds no compiled vocabulary");
     return -1;
-}
-
-/** Bytes the documents span together, which sizes a host call's workspace. */
-static sz_size_t SubdocumentsEngine_documents_bytes_(sz_strings_view_t const *documents) {
-    sz_string_view_t views[sz_strings_block_views_k];
-    sz_size_t bytes = 0;
-    for (sz_size_t index = 0; index != documents->count; ++index) {
-        if (index % sz_strings_block_views_k == 0) sz_strings_get_block_(documents, index, views);
-        bytes += views[index % sz_strings_block_views_k].length;
-    }
-    return bytes;
 }
 
 /** One call's workspace and its two verdict words: the caller's, or, on a CPU, ones the binding
@@ -150,7 +139,6 @@ typedef struct {
 
     /** The verdicts a CPU call writes when the caller passed no words. */
     sz_size_t read[2];
-    sz_bool_t caller_words;
 } SubdocumentsRound;
 
 /** Binds a verb's optional @p workspace_object, @p malformed_object and @p overflow_object for
@@ -175,8 +163,7 @@ static int SubdocumentsRound_open_(SubdocumentsRound *round, SubdocumentsEngine 
     }
     // Only a workspace the binding allocates sums the documents' bytes; C refuses a short one.
     status = sz_subdocuments_workspace(&self->engine, documents->count,
-                                       has_workspace ? 0 : SubdocumentsEngine_documents_bytes_(documents),
-                                       &round->needed, stream);
+                                       has_workspace ? 0 : sz_py_strings_bytes(documents), &round->needed, stream);
     if (status != sz_success_k) {
         sz_py_raise_status(status, "workspace");
         return -1;
@@ -190,7 +177,7 @@ static int SubdocumentsRound_open_(SubdocumentsRound *round, SubdocumentsEngine 
         if (sz_py_export_contiguous_buffer(overflow_object, "overflow", PyBUF_CONTIG, (Py_ssize_t)sizeof(sz_size_t), 1,
                                            &round->overflow_view) == 0) {
             round->malformed = (sz_size_t *)round->malformed_view.buf;
-            round->overflow = (sz_size_t *)round->overflow_view.buf, round->caller_words = sz_true_k;
+            round->overflow = (sz_size_t *)round->overflow_view.buf;
             return 0;
         }
         PyBuffer_Release(&round->malformed_view);
@@ -210,12 +197,12 @@ static int SubdocumentsRound_close_(SubdocumentsRound *round, sz_status_t status
     // Only a finished CPU walk returns this status, so the words a device stream fills stay unread.
     sz_size_t const malformed_index = status == sz_invalid_syntax_k ? *round->malformed : 0;
     sz_py_workspace_close(&round->scratch);
-    if (round->caller_words) PyBuffer_Release(&round->malformed_view), PyBuffer_Release(&round->overflow_view);
+    PyBuffer_Release(&round->malformed_view), PyBuffer_Release(&round->overflow_view);
     if (status != sz_success_k) {
         SubdocumentsEngine_raise_(status, context, "document", malformed_index);
         return -1;
     }
-    if (round->caller_words || !round->read[1]) return 0;
+    if (!round->read[1]) return 0;
     PyErr_Format(PyExc_RuntimeError, "%s left %zu documents past its workspace, so its outputs are undefined", context,
                  (size_t)round->read[1]);
     return -1;
@@ -276,7 +263,7 @@ static char const doc_SubdocumentsEngine_contains[] =                           
     "Args:\n"                                                                                           //
     "  documents (Strings): Documents to walk, from `Strings.copy` on a GPU.\n"                         //
     "  out (buffer): Writable 1-D buffer of (len(documents) + 7) // 8 bytes.\n"                         //
-    "  stream (Stream | int, optional): A stream of the engine's device, or None.\n"                    //
+    "  stream (Stream, optional): A stream of the engine's device, or None.\n"                          //
     "  workspace (buffer, optional): At least `workspace(...).device.smallest_bytes` for these\n"       //
     "    documents, which the call writes; a CPU call without one takes its own, a device call\n"       //
     "    without one refuses.\n"                                                                        //
@@ -366,7 +353,7 @@ static char const doc_SubdocumentsEngine_counts[] =                             
     "Args:\n"                                                                                         //
     "  documents (Strings): Documents to walk, from `Strings.copy` on a GPU.\n"                       //
     "  out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per document.\n"     //
-    "  stream (Stream | int, optional): A stream of the engine's device, or None.\n"                  //
+    "  stream (Stream, optional): A stream of the engine's device, or None.\n"                        //
     "    A device engine enqueues there and returns, so `out` must be device-reachable\n"             //
     "    and read only after the caller joins the stream; a host engine raises BufferError.\n"        //
     "  workspace (buffer, optional): At least `workspace(...).device.smallest_bytes` for these\n"     //
@@ -469,7 +456,7 @@ static char const doc_SubdocumentsEngine_find[] =                               
     "    None makes the call a pure size query.\n"                                                         //
     "  offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding\n"     //
     "    len(documents) + 1 boundaries into `matches`, the last being the total.\n"                        //
-    "  stream (Stream | int, optional): A stream of the engine's device, or None.\n"                       //
+    "  stream (Stream, optional): A stream of the engine's device, or None.\n"                             //
     "    A device engine enqueues there and returns, so both buffers must be device-reachable\n"           //
     "    and read only after the caller joins the stream; a host engine raises BufferError.\n"             //
     "  workspace (buffer, optional): At least `workspace(...).device.smallest_bytes` for these\n"          //
@@ -542,8 +529,7 @@ static PyObject *SubdocumentsEngine_find(SubdocumentsEngine *self, PyObject *con
     // One match is four pointer-width fields back to back, so rows must be packed like the columns.
     sz_match_t *matches = STRINGZILLA_NULL;
     sz_size_t matches_capacity = 0;
-    Py_buffer matches_view;
-    sz_bool_t have_matches = sz_false_k;
+    Py_buffer matches_view = {0};
     if (matches_object && matches_object != Py_None) {
         sz_size_t const matches_extents[2] = {0, 4};
         sz_size_t matches_strides[2];
@@ -557,7 +543,6 @@ static PyObject *SubdocumentsEngine_find(SubdocumentsEngine *self, PyObject *con
         }
         matches = (sz_match_t *)matches_view.buf;
         matches_capacity = (sz_size_t)matches_view.shape[0];
-        have_matches = sz_true_k;
     }
 
     sz_size_t const offsets_extents[1] = {documents.count + 1};
@@ -565,13 +550,13 @@ static PyObject *SubdocumentsEngine_find(SubdocumentsEngine *self, PyObject *con
     Py_buffer offsets_view;
     if (sz_py_export_output_buffer(offsets_object, "offsets", (Py_ssize_t)sizeof(sz_size_t), 1, offsets_extents,
                                    &offsets_view, offsets_strides) != 0) {
-        if (have_matches) PyBuffer_Release(&matches_view);
+        PyBuffer_Release(&matches_view);
         return NULL;
     }
     if (offsets_strides[0] != sizeof(sz_size_t)) {
         PyErr_SetString(PyExc_ValueError, "offsets must be contiguous");
         PyBuffer_Release(&offsets_view);
-        if (have_matches) PyBuffer_Release(&matches_view);
+        PyBuffer_Release(&matches_view);
         return NULL;
     }
 
@@ -579,7 +564,7 @@ static PyObject *SubdocumentsEngine_find(SubdocumentsEngine *self, PyObject *con
     if (SubdocumentsRound_open_(&round, self, workspace_object, malformed_object, overflow_object, &documents,
                                 stream) != 0) {
         PyBuffer_Release(&offsets_view);
-        if (have_matches) PyBuffer_Release(&matches_view);
+        PyBuffer_Release(&matches_view);
         return NULL;
     }
     sz_status_t status;
@@ -591,7 +576,7 @@ static PyObject *SubdocumentsEngine_find(SubdocumentsEngine *self, PyObject *con
     sz_py_workspace_end(&round.scratch, stream);
     Py_END_ALLOW_THREADS;
     PyBuffer_Release(&offsets_view);
-    if (have_matches) PyBuffer_Release(&matches_view);
+    PyBuffer_Release(&matches_view);
     if (SubdocumentsRound_close_(&round, status, "find()") != 0) return NULL;
     Py_RETURN_NONE;
 }
@@ -615,7 +600,7 @@ static char const doc_SubdocumentsEngine[] =                                    
     "  format (str, optional): 'json' or 'xml', the grammar of every document.\n"                     //
     "  capabilities (Capability, optional): A producer's mask, like capabilities_enabled_cuda(0),\n"  //
     "    defaulting to capabilities_enabled_cpu.\n"                                                   //
-    "  stream (Stream | int, optional): A stream of that vendor, naming the device, or None\n"        //
+    "  stream (Stream, optional): A stream of that vendor, naming the device, or None\n"              //
     "    on the CPU.\n"                                                                               //
     "Raises:\n"                                                                                       //
     "  ValueError: Naming the first path that breaks its grammar or leaves the supported subset.\n"   //
@@ -635,12 +620,31 @@ static PyMethodDef SubdocumentsEngine_methods[] = {
     {NULL, NULL, 0, NULL},
 };
 
+static PyMemberDef SubdocumentsEngine_members[] = {
+    {"count", Py_T_UINT, offsetof(SubdocumentsEngine, engine.paths_count), Py_READONLY, "Paths the vocabulary holds."},
+    {NULL, 0, 0, 0, NULL},
+};
+
+static PyObject *SubdocumentsEngine_get_nbytes(SubdocumentsEngine *self, void *closure) {
+    sz_unused_(closure);
+    return PyLong_FromSize_t(self->engine.tables.bytes + self->engine.regex.tables.bytes);
+}
+
+static PyGetSetDef SubdocumentsEngine_getset[] = {
+    {"capabilities", sz_py_engine_capabilities, NULL, "The Capability every round runs with.",
+     (void *)offsetof(SubdocumentsEngine, engine.capability)},
+    {"nbytes", (getter)SubdocumentsEngine_get_nbytes, NULL,
+     "Bytes of the prepared blocks, the filters' patterns included.", NULL},
+    {NULL, NULL, NULL, NULL, NULL},
+};
+
 PyTypeObject *SubdocumentsEngineType;
 
 static PyType_Slot SubdocumentsEngineType_slots[] = {
     {Py_tp_doc, (void *)doc_SubdocumentsEngine},         {Py_tp_new, (void *)PyType_GenericNew},
     {Py_tp_init, (void *)SubdocumentsEngine_init},       {Py_tp_dealloc, (void *)SubdocumentsEngine_dealloc},
-    {Py_tp_methods, (void *)SubdocumentsEngine_methods}, {0, NULL},
+    {Py_tp_methods, (void *)SubdocumentsEngine_methods}, {Py_tp_members, (void *)SubdocumentsEngine_members},
+    {Py_tp_getset, (void *)SubdocumentsEngine_getset},   {0, NULL},
 };
 
 PyType_Spec SubdocumentsEngineType_spec = {

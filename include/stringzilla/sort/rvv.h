@@ -328,7 +328,7 @@ STRINGZILLA_OUTLINED void sz_sort_casefold_windows_rvv_(
 #if STRINGZILLA_FAMILY_SORT
 
 STRINGZILLA_API sz_status_t sz_sort_order_rvv(sz_strings_view_t const *strings, sz_size_t top_count, sz_bool_t reverse,
-                                              sz_allocator_t *allocator, sz_size_t *order, sz_stream_t stream) {
+                                              sz_size_t *order, sz_allocator_t *allocator, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     sz_size_t count = strings->count;
     for (sz_size_t strings_index = 0; strings_index != count; ++strings_index) order[strings_index] = strings_index;
@@ -361,9 +361,9 @@ STRINGZILLA_API sz_status_t sz_sort_order_rvv(sz_strings_view_t const *strings, 
     return sz_success_k;
 }
 
-STRINGZILLA_API sz_status_t sz_sort_uncased_order_rvv(                        //
-    sz_strings_view_t const *strings, sz_size_t top_count, sz_bool_t reverse, //
-    sz_allocator_t *allocator, sz_size_t *order, sz_stream_t stream) {
+STRINGZILLA_API sz_status_t sz_sort_uncased_order_rvv(                                          //
+    sz_strings_view_t const *strings, sz_size_t top_count, sz_bool_t reverse, sz_size_t *order, //
+    sz_allocator_t *allocator, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
 
     sz_size_t const count = strings->count;

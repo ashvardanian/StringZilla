@@ -63,7 +63,7 @@ void bench_cross_rocm(environment_t &env, std::size_t ordinal) {
                                   sz_subdocuments_counts_rocm,
                                   sz_subdocuments_find_rocm,
                                   sz_utf8_uncased_fold_rocm,
-                                  sz_utf8_norm_rocm,
+                                  sz_utf8_normalize_rocm,
                                   sz_sha256_multistate_update_rocm,
                                   sz_sha256_multistate_digest_rocm};
     bench_cross_simt(env, backend);
@@ -93,7 +93,7 @@ void bench_cross_rocm(environment_t &env, std::size_t ordinal) {
                                     sz_subdocuments_counts_rocm,
                                     sz_subdocuments_find_rocm,
                                     sz_utf8_uncased_fold_rocm,
-                                    sz_utf8_norm_rocm,
+                                    sz_utf8_normalize_rocm,
                                     sz_sha256_multistate_update_rocm,
                                     sz_sha256_multistate_digest_rocm};
         bench_cross_simt_levenshtein_ngrams(env, cdna3);
@@ -122,7 +122,7 @@ void bench_cross_rocm(environment_t &env, std::size_t ordinal) {
                                     sz_subdocuments_counts_rocm,
                                     sz_subdocuments_find_rocm,
                                     sz_utf8_uncased_fold_rocm,
-                                    sz_utf8_norm_rocm,
+                                    sz_utf8_normalize_rocm,
                                     sz_sha256_multistate_update_rocm,
                                     sz_sha256_multistate_digest_rocm};
         bench_cross_simt_levenshtein_ngrams(env, cdna4);
@@ -151,7 +151,7 @@ void bench_cross_rocm(environment_t &env, std::size_t ordinal) {
                                     sz_subdocuments_counts_rocm,
                                     sz_subdocuments_find_rocm,
                                     sz_utf8_uncased_fold_rocm,
-                                    sz_utf8_norm_rocm,
+                                    sz_utf8_normalize_rocm,
                                     sz_sha256_multistate_update_rocm,
                                     sz_sha256_multistate_digest_rocm};
         bench_cross_simt_levenshtein_ngrams(env, cdna5);

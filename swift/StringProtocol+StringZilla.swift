@@ -66,11 +66,13 @@ extension Int8: SingleByte {}  // This would match `CChar` as well.
 /// Passes UTF-8 code units to `body` as a C pointer and length, lending a valid pointer even for
 /// an empty buffer, whose `baseAddress` may be `nil`.
 @inlinable
-func withStringZillaBuffer<R>(
+func withStringZillaBuffer<R, Failure: Swift.Error>(
     _ buffer: UnsafeBufferPointer<UInt8>,
-    _ body: (sz_cptr_t, sz_size_t) throws -> R
-) rethrows -> R {
-    guard let baseAddress = buffer.baseAddress else { return try "".withCString { try body($0, 0) } }
+    _ body: (sz_cptr_t, sz_size_t) throws(Failure) -> R
+) throws(Failure) -> R {
+    guard let baseAddress = buffer.baseAddress else {
+        return try "".withCString { (empty) throws(Failure) in try body(empty, 0) }
+    }
     return try body(UnsafeRawPointer(baseAddress).assumingMemoryBound(to: CChar.self), sz_size_t(buffer.count))
 }
 
@@ -107,7 +109,9 @@ public protocol StringZillaViewable: Collection {
     ///   - body: A closure that takes a pointer to a C string and its length.
     /// - Throws: Can throw an error.
     /// - Returns: Returns a value of type R, which is the result of the closure.
-    func withStringZillaScope<R>(_ body: (sz_cptr_t, sz_size_t) throws -> R) rethrows -> R
+    func withStringZillaScope<R, Failure: Swift.Error>(
+        _ body: (sz_cptr_t, sz_size_t) throws(Failure) -> R
+    ) throws(Failure) -> R
 
     /// Calculates the offset index for a given byte pointer relative to a start pointer.
     ///
@@ -122,9 +126,11 @@ extension String: StringZillaViewable {
     public typealias Index = String.Index
 
     @_transparent
-    public func withStringZillaScope<R>(_ body: (sz_cptr_t, sz_size_t) throws -> R) rethrows -> R {
+    public func withStringZillaScope<R, Failure: Swift.Error>(
+        _ body: (sz_cptr_t, sz_size_t) throws(Failure) -> R
+    ) throws(Failure) -> R {
         let cLength = sz_size_t(utf8.count)
-        return try withCString { cString in
+        return try withCString { (cString) throws(Failure) in
             try body(cString, cLength)
         }
     }
@@ -137,18 +143,27 @@ extension String: StringZillaViewable {
     }
 }
 
-extension Substring.UTF8View: StringZillaViewable {
-    public typealias Index = Substring.UTF8View.Index
+extension Substring.UTF8View: StringZillaViewable {}
+extension String.UTF8View: StringZillaViewable {}
 
+extension StringZillaViewable where Element == UInt8 {
     /// Executes a closure with a pointer to the UTF8View's contiguous storage of single-byte
     /// elements, the UTF-8 code units, copying them first when the storage is not contiguous,
     /// as for a lazily bridged `NSString`.
     /// - Parameters:
     ///   - body: A closure that takes a pointer to the contiguous storage and its size.
     @_transparent
-    public func withStringZillaScope<R>(_ body: (sz_cptr_t, sz_size_t) throws -> R) rethrows -> R {
-        if let result = try withContiguousStorageIfAvailable({ try withStringZillaBuffer($0, body) }) { return result }
-        return try Array(self).withUnsafeBufferPointer { try withStringZillaBuffer($0, body) }
+    public func withStringZillaScope<R, Failure: Swift.Error>(
+        _ body: (sz_cptr_t, sz_size_t) throws(Failure) -> R
+    ) throws(Failure) -> R {
+        // The standard library declares `withContiguousStorageIfAvailable` without typed throws.
+        let outcome = withContiguousStorageIfAvailable { buffer in
+            Result { () throws(Failure) in try withStringZillaBuffer(buffer, body) }
+        }
+        if let outcome { return try outcome.get() }
+        return try Array(self).withUnsafeBufferPointer { (buffer) throws(Failure) in
+            try withStringZillaBuffer(buffer, body)
+        }
     }
 
     /// Calculates the offset index for a given byte pointer relative to a start pointer.
@@ -157,31 +172,6 @@ extension Substring.UTF8View: StringZillaViewable {
     ///   - startPointer: The starting pointer, as obtained from `withStringZillaScope`.
     /// - Returns: The calculated index offset.
     @_transparent
-    public func stringZillaByteOffset(forByte bytePointer: sz_cptr_t, after startPointer: sz_cptr_t)
-        -> Index
-    {
-        return index(startIndex, offsetBy: bytePointer - startPointer)
-    }
-}
-
-extension String.UTF8View: StringZillaViewable {
-    public typealias Index = String.UTF8View.Index
-
-    /// Executes a closure with a pointer to the UTF8View's contiguous storage of single-byte
-    /// elements, the UTF-8 code units, copying them first when the storage is not contiguous,
-    /// as for a lazily bridged `NSString`.
-    /// - Parameters:
-    ///   - body: A closure that takes a pointer to the contiguous storage and its size.
-    public func withStringZillaScope<R>(_ body: (sz_cptr_t, sz_size_t) throws -> R) rethrows -> R {
-        if let result = try withContiguousStorageIfAvailable({ try withStringZillaBuffer($0, body) }) { return result }
-        return try Array(self).withUnsafeBufferPointer { try withStringZillaBuffer($0, body) }
-    }
-
-    /// Calculates the offset index for a given byte pointer relative to a start pointer.
-    /// - Parameters:
-    ///   - bytePointer: A pointer to the byte for which the offset is calculated.
-    ///   - startPointer: The starting pointer, as obtained from `withStringZillaScope`.
-    /// - Returns: The calculated index offset.
     public func stringZillaByteOffset(forByte bytePointer: sz_cptr_t, after startPointer: sz_cptr_t)
         -> Index
     {
@@ -351,33 +341,17 @@ extension StringZillaViewable {
 
     /// Applies full Unicode case folding to the content's UTF-8 bytes.
     /// The returned bytes are UTF-8 and may be longer than the input, as "ß" → "ss" is.
-    public func utf8UncasedFoldedBytes() -> [UInt8] {
-        var folded: [UInt8] = []
-        withStringZillaScope { pointer, length in
-            if length == 0 {
-                folded = []
-                return
-            }
-            let capacity = Int(length) * 3
-            var destination = [UInt8](repeating: 0, count: capacity)
-            var outLen: sz_size_t = 0
-            destination.withUnsafeMutableBufferPointer { bufferPointer in
-                stringZillaCheck(
-                    sz_utf8_uncased_fold_best(
-                        pointer,
-                        length,
-                        bufferPointer.baseAddress,
-                        &outLen,
-                        Capabilities.cpus.native,
-                        nil
-                    )
-                )
-            }
-            let actual = Int(outLen)
-            if actual < destination.count { destination.removeLast(destination.count - actual) }
-            folded = destination
+    public func utf8UncasedFoldedBytes() throws(Error) -> [UInt8] {
+        try withStringZillaScope { (pointer, length) throws(Error) in
+            if length == 0 { return [] }
+            var folded = [UInt8](repeating: 0, count: Int(length) * 3)
+            var foldedLength: sz_size_t = 0
+            try check(
+                sz_utf8_uncased_fold_best(pointer, length, &folded, &foldedLength, Capabilities.cpus.native, nil)
+            )
+            folded.removeLast(folded.count - Int(foldedLength))
+            return folded
         }
-        return folded
     }
 
     /// Produces the UTF-8 bytes of the receiver after applying a Unicode normalization form.
@@ -385,34 +359,26 @@ extension StringZillaViewable {
     /// byte under NFD and NFC, and 11× under the other forms.
     /// - Parameter form: The normalization form to apply, defaulting to `.nfc`.
     /// - Returns: The normalized UTF-8 bytes.
-    public func utf8Normalized(_ form: StringZillaNormalizationForm = .nfc) -> [UInt8] {
-        var normalized: [UInt8] = []
-        withStringZillaScope { pointer, length in
-            if length == 0 {
-                normalized = []
-                return
-            }
-            let capacity = Int(sz_utf8_norm_target_capacity(length, form.rawValue))
-            var destination = [UInt8](repeating: 0, count: capacity)
-            var outLen: sz_size_t = 0
-            destination.withUnsafeMutableBufferPointer { bufferPointer in
-                stringZillaCheck(
-                    sz_utf8_norm_best(
-                        pointer,
-                        length,
-                        form.rawValue,
-                        bufferPointer.baseAddress,
-                        &outLen,
-                        Capabilities.cpus.native,
-                        nil
-                    )
+    public func utf8Normalized(_ form: StringZillaNormalizationForm = .nfc) throws(Error) -> [UInt8] {
+        try withStringZillaScope { (pointer, length) throws(Error) in
+            if length == 0 { return [] }
+            let capacity = Int(sz_utf8_normalize_target_capacity(length, form.rawValue))
+            var normalized = [UInt8](repeating: 0, count: capacity)
+            var normalizedLength: sz_size_t = 0
+            try check(
+                sz_utf8_normalize_best(
+                    pointer,
+                    length,
+                    form.rawValue,
+                    &normalized,
+                    &normalizedLength,
+                    Capabilities.cpus.native,
+                    nil
                 )
-            }
-            let actual = Int(outLen)
-            if actual < destination.count { destination.removeLast(destination.count - actual) }
-            normalized = destination
+            )
+            normalized.removeLast(normalized.count - Int(normalizedLength))
+            return normalized
         }
-        return normalized
     }
 
     /// Returns the index of the first byte violating the given normalization form, or `nil`
@@ -444,7 +410,7 @@ extension StringZillaViewable {
     /// Returns `true` if the content is already in the given Unicode normalization form.
     /// - Parameter form: The normalization form to test.
     /// - Returns: `true` when no normalization violation is found.
-    public func isUtf8Normalized(_ form: StringZillaNormalizationForm) -> Bool {
+    public func isUTF8Normalized(_ form: StringZillaNormalizationForm) -> Bool {
         utf8NormalizationViolation(form) == nil
     }
 
@@ -669,21 +635,25 @@ extension StringZillaViewable {
 
 /// Uncased search pattern for UTF-8 strings, prepared once for many searches.
 /// It is immutable once built, so one needle can search from many threads at once.
-public final class Utf8UncasedNeedle: @unchecked Sendable {
-    private let bytes: UnsafeMutablePointer<CChar>  // The needle copy that `prepared` points into.
-    private let prepared: sz_utf8_uncased_needle_t
+public final class UTF8UncasedNeedle: @unchecked Sendable {
+    private let bytes: UnsafeMutableBufferPointer<CChar>  // The needle copy that `prepared` points into.
+    private var prepared = sz_utf8_uncased_needle_t()
 
-    public init<S: StringZillaViewable>(_ needle: S) {
-        var prepared = sz_utf8_uncased_needle_t()
+    public init<S: StringZillaViewable>(_ needle: S) throws(Error) {
         bytes = needle.withStringZillaScope { pointer, length in
-            let copy = UnsafeMutablePointer<CChar>.allocate(capacity: max(Int(length), 1))
-            copy.initialize(from: pointer, count: Int(length))
-            stringZillaCheck(
-                sz_utf8_uncased_needle_init_best(copy, length, &prepared, Capabilities.cpus.native, nil)
-            )
+            let copy = UnsafeMutableBufferPointer<CChar>.allocate(capacity: Int(length))
+            _ = copy.initialize(from: UnsafeBufferPointer(start: pointer, count: Int(length)))
             return copy
         }
-        self.prepared = prepared
+        try check(
+            sz_utf8_uncased_needle_init_best(
+                bytes.baseAddress,
+                sz_size_t(bytes.count),
+                &prepared,
+                Capabilities.cpus.native,
+                nil
+            )
+        )
     }
 
     deinit { bytes.deallocate() }
@@ -721,7 +691,7 @@ public final class Utf8UncasedNeedle: @unchecked Sendable {
 
 /// A progressive hasher for computing StringZilla hashes incrementally. Use this class when you
 /// need to hash data that arrives in chunks or when building up a hash over time.
-public class StringZillaHasher {
+public class Hasher {
     private var state: sz_hash_state_t
 
     /// Creates a new hasher with the specified seed.
@@ -739,7 +709,7 @@ public class StringZillaHasher {
     /// - Parameter content: The string content to add to the hash.
     /// - Returns: Self for method chaining.
     @discardableResult
-    public func update<S: StringZillaViewable>(_ content: S) -> StringZillaHasher {
+    public func update<S: StringZillaViewable>(_ content: S) -> Hasher {
         content.withStringZillaScope { pointer, length in
             stringZillaCheck(sz_hash_state_update_best(&state, pointer, length, Capabilities.cpus.native, nil))
         }
@@ -758,18 +728,16 @@ public class StringZillaHasher {
     /// Alias for `finalize()`.
     public func digest() -> UInt64 { return finalize() }
 
-    /// Resets the hasher to its initial state.
-    /// - Parameter seed: New seed value; the original seed is not retained, so omitting this
-    ///   re-seeds with 0.
-    public func reset(seed: UInt64? = nil) {
-        let newSeed = seed ?? 0  // Default to 0 if no seed provided
-        stringZillaCheck(sz_hash_state_init_best(&state, sz_u64_t(newSeed), Capabilities.cpus.native, nil))
+    /// Restarts the hasher.
+    /// - Parameter seed: The seed value, required as the original one is not retained.
+    public func reset(seed: UInt64) {
+        stringZillaCheck(sz_hash_state_init_best(&state, sz_u64_t(seed), Capabilities.cpus.native, nil))
     }
 }
 
 /// A progressive SHA-256 hasher for computing cryptographic checksums incrementally. Use this class
 /// when you need to hash data that arrives in chunks or when building up a hash over time.
-public class StringZillaSha256 {
+public class SHA256 {
     private var state: sz_sha256_state_t
 
     /// Creates a new SHA-256 hasher.
@@ -786,7 +754,7 @@ public class StringZillaSha256 {
     /// - Parameter content: The data to add to the hash.
     /// - Returns: Self for method chaining.
     @discardableResult
-    public func update<S: StringZillaViewable>(_ content: S) -> StringZillaSha256 {
+    public func update<S: StringZillaViewable>(_ content: S) -> SHA256 {
         content.withStringZillaScope { pointer, length in
             stringZillaCheck(sz_sha256_state_update_best(&state, pointer, length, Capabilities.cpus.native, nil))
         }
@@ -797,7 +765,7 @@ public class StringZillaSha256 {
     /// - Parameter data: The byte data to add to the hash.
     /// - Returns: Self for method chaining.
     @discardableResult
-    public func update(_ data: [UInt8]) -> StringZillaSha256 {
+    public func update(_ data: [UInt8]) -> SHA256 {
         data.withUnsafeBufferPointer { bufferPointer in
             withStringZillaBuffer(bufferPointer) { pointer, length in
                 stringZillaCheck(sz_sha256_state_update_best(&state, pointer, length, Capabilities.cpus.native, nil))
@@ -925,11 +893,11 @@ public enum DeviceKind: Sendable {
 /// Why a call failed, one case per failing `sz_status_t`, which `sz_status_name` spells.
 public enum Status: Int32, Sendable {
     case badAllocation = -10
-    case invalidUtf8 = -12
+    case invalidUTF8 = -12
     case containsDuplicates = -13
     case overflowRisk = -14
     case unexpectedDimensions = -15
-    case missingGpu = -16
+    case missingGPU = -16
     case deviceCodeMismatch = -17
     case deviceMemoryMismatch = -18
     case missingKernel = -19
@@ -987,9 +955,9 @@ public struct Device: Sendable, Equatable {
 
     /// Device `ordinal` of `kind`.
     /// - Throws: ``Error`` past the last device of `kind`.
-    public init(kind: DeviceKind, ordinal: Int) throws {
+    public init(kind: DeviceKind, ordinal: Int) throws(Error) {
         guard ordinal >= 0, ordinal < (try Device.count(kind)) else {
-            throw fail(.missingGpu, "no \(kind) device \(ordinal)")
+            throw fail(.missingGPU, "no \(kind) device \(ordinal)")
         }
         self.init(kind: kind, unchecked: ordinal)
     }
@@ -997,7 +965,7 @@ public struct Device: Sendable, Equatable {
     /// How many devices of `kind` the process sees: one CPU, or the GPUs its runtime counts,
     /// zero without one.
     /// - Throws: ``Error`` when the runtime can't be queried.
-    public static func count(_ kind: DeviceKind) throws -> Int {
+    public static func count(_ kind: DeviceKind) throws(Error) -> Int {
         var count: sz_size_t = 1
         var status = sz_success_k
         switch kind {
@@ -1011,56 +979,56 @@ public struct Device: Sendable, Equatable {
         return Int(count)
     }
 
+    /// The mask that the query of this device's kind writes.
+    private func query(
+        _ cpu: (UnsafeMutablePointer<sz_capability_t>?) -> sz_status_t, _ cuda: GPUQuery, _ rocm: GPUQuery,
+        _ metal: GPUQuery
+    ) throws(Error) -> Capabilities {
+        var mask: sz_capability_t = 0
+        let device = sz_size_t(ordinal)
+        switch kind {
+        case .cpu: try check(cpu(&mask))
+        case .cuda: try check(cuda(device, &mask))
+        case .rocm: try check(rocm(device, &mask))
+        case .metal: try check(metal(device, &mask))
+        }
+        return Capabilities(rawValue: UInt64(mask))
+    }
+
+    private typealias GPUQuery = (sz_size_t, UnsafeMutablePointer<sz_capability_t>?) -> sz_status_t
+
     /// What this device runs, whether or not this binary holds kernels for it.
     public var capabilitiesDetected: Capabilities {
-        get throws {
-            var mask: sz_capability_t = 0
-            let device = sz_size_t(ordinal)
-            switch kind {
-            case .cpu: try check(sz_capabilities_detected_cpu(&mask))
-            case .cuda: try check(sz_capabilities_detected_cuda(device, &mask))
-            case .rocm: try check(sz_capabilities_detected_rocm(device, &mask))
-            case .metal: try check(sz_capabilities_detected_metal(device, &mask))
-            }
-            return Capabilities(rawValue: UInt64(mask))
+        get throws(Error) {
+            try query(
+                sz_capabilities_detected_cpu, sz_capabilities_detected_cuda,
+                sz_capabilities_detected_rocm, sz_capabilities_detected_metal)
         }
     }
 
     /// What this binary holds kernels for that this device runs, whether or not it offers them.
     public var capabilitiesCompiled: Capabilities {
-        get throws {
-            var mask: sz_capability_t = 0
-            let device = sz_size_t(ordinal)
-            switch kind {
-            case .cpu: try check(sz_capabilities_compiled_cpu(&mask))
-            case .cuda: try check(sz_capabilities_compiled_cuda(device, &mask))
-            case .rocm: try check(sz_capabilities_compiled_rocm(device, &mask))
-            case .metal: try check(sz_capabilities_compiled_metal(device, &mask))
-            }
-            return Capabilities(rawValue: UInt64(mask))
+        get throws(Error) {
+            try query(
+                sz_capabilities_compiled_cpu, sz_capabilities_compiled_cuda,
+                sz_capabilities_compiled_rocm, sz_capabilities_compiled_metal)
         }
     }
 
     /// What this device's calls run: ``capabilitiesDetected`` and ``capabilitiesCompiled`` at
     /// once. On the CPU it always contains ``Capabilities/serial``.
     public var capabilitiesEnabled: Capabilities {
-        get throws {
-            var mask: sz_capability_t = 0
-            let device = sz_size_t(ordinal)
-            switch kind {
-            case .cpu: try check(sz_capabilities_enabled_cpu(&mask))
-            case .cuda: try check(sz_capabilities_enabled_cuda(device, &mask))
-            case .rocm: try check(sz_capabilities_enabled_rocm(device, &mask))
-            case .metal: try check(sz_capabilities_enabled_metal(device, &mask))
-            }
-            return Capabilities(rawValue: UInt64(mask))
+        get throws(Error) {
+            try query(
+                sz_capabilities_enabled_cpu, sz_capabilities_enabled_cuda,
+                sz_capabilities_enabled_rocm, sz_capabilities_enabled_metal)
         }
     }
 
     /// Configures the current thread for `capabilities`, usually ``capabilitiesEnabled``. Call it
     /// once on every thread that runs kernels.
     /// - Throws: ``Error`` on a GPU, which has no thread state to configure.
-    public func configureThread(_ capabilities: Capabilities) throws {
+    public func configureThread(_ capabilities: Capabilities) throws(Error) {
         guard kind == .cpu else { throw fail(.missingKernel, "GPUs have no thread state to configure") }
         try check(sz_configure_thread_cpu(capabilities.native))
     }
