@@ -3,56 +3,44 @@
 # The rules naming no component form `sdk`, the install tree a release's Build Core job hands every binding.
 set(CMAKE_INSTALL_DEFAULT_COMPONENT_NAME sdk)
 
-# The static library as SwiftPM links it, beside the headers and their module map: an XCFramework on Apple platforms,
-# and elsewhere an SE-0482 artifact bundle. Each build adds its target to the one in STRINGZILLA_SWIFT_DIRECTORY, so a
-# release fills one artifact from a build per target.
+# The static library as SwiftPM links it, beside the headers and their module map, in an SE-0482 artifact bundle. Each
+# build adds its target to the one in STRINGZILLA_SWIFT_DIRECTORY, so a release fills one bundle from a build per target.
 if (STRINGZILLA_BUILD_SWIFT)
     set(STRINGZILLA_SWIFT_DIRECTORY
         "${PROJECT_BINARY_DIR}"
         CACHE PATH "Where the Swift artifact lands"
     )
-    if (APPLE)
-        # The SDK names the XCFramework library an archive joins, and Mac Catalyst builds with the macOS one.
-        get_filename_component(stringzilla_swift_sysroot_name_ "${CMAKE_OSX_SYSROOT}" NAME)
-        string(TOLOWER "${stringzilla_swift_sysroot_name_}" stringzilla_swift_sysroot_lowercase_)
-        string(REGEX REPLACE "[0-9.]*\\.sdk$" "" stringzilla_swift_sdk_ "${stringzilla_swift_sysroot_lowercase_}")
-        if (CMAKE_C_FLAGS MATCHES "-macabi")
-            set(stringzilla_swift_sdk_ maccatalyst)
-        elseif (NOT stringzilla_swift_sdk_)
-            set(stringzilla_swift_sdk_ macosx)
-        endif ()
-        set(stringzilla_swift_target_ -D "STRINGZILLA_SWIFT_SDK=${stringzilla_swift_sdk_}" -D
-                                      "STRINGZILLA_SWIFT_ARCHITECTURE=${CMAKE_SYSTEM_PROCESSOR}"
-        )
+    # SwiftPM matches a variant by the exact triple it builds for, spelled as Swift spells it.
+    if (stringzilla_arch_x8664_)
+        set(stringzilla_swift_arch_ x86_64)
+    elseif (stringzilla_arch_arm64_)
+        set(stringzilla_swift_arch_ aarch64)
     else ()
-        # SwiftPM matches a variant by the exact triple it builds for, spelled as Swift spells it.
-        if (stringzilla_arch_x8664_)
-            set(stringzilla_swift_arch_ x86_64)
-        elseif (stringzilla_arch_arm64_)
-            set(stringzilla_swift_arch_ aarch64)
+        set(stringzilla_swift_arch_ "${CMAKE_SYSTEM_PROCESSOR}")
+    endif ()
+    set(stringzilla_swift_triple_)
+    if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        set(stringzilla_swift_triple_ "${stringzilla_swift_arch_}-unknown-linux-gnu")
+    elseif (CMAKE_SYSTEM_NAME STREQUAL "Android")
+        set(stringzilla_swift_triple_ "${stringzilla_swift_arch_}-unknown-linux-android${ANDROID_NATIVE_API_LEVEL}")
+    elseif (CMAKE_SYSTEM_NAME STREQUAL "Windows")
+        set(stringzilla_swift_triple_ "${stringzilla_swift_arch_}-unknown-windows-msvc")
+    elseif (CMAKE_SYSTEM_NAME STREQUAL "WASI")
+        set(stringzilla_swift_triple_ "wasm32-unknown-wasip1")
+    elseif (CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+        # Apple's triples spell `arm64`, and one build serves one architecture
+        if (CMAKE_OSX_ARCHITECTURES)
+            set(stringzilla_swift_triple_ "${CMAKE_OSX_ARCHITECTURES}-apple-macosx")
         else ()
-            set(stringzilla_swift_arch_ "${CMAKE_SYSTEM_PROCESSOR}")
+            set(stringzilla_swift_triple_ "${CMAKE_SYSTEM_PROCESSOR}-apple-macosx")
         endif ()
-        set(stringzilla_swift_triple_)
-        if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
-            set(stringzilla_swift_triple_ "${stringzilla_swift_arch_}-unknown-linux-gnu")
-        elseif (CMAKE_SYSTEM_NAME STREQUAL "Android")
-            set(stringzilla_swift_triple_ "${stringzilla_swift_arch_}-unknown-linux-android${ANDROID_NATIVE_API_LEVEL}")
-        elseif (CMAKE_SYSTEM_NAME STREQUAL "Windows")
-            set(stringzilla_swift_triple_ "${stringzilla_swift_arch_}-unknown-windows-msvc")
-        elseif (CMAKE_SYSTEM_NAME STREQUAL "WASI")
-            set(stringzilla_swift_triple_ "wasm32-unknown-wasip1")
-        endif ()
-        set(STRINGZILLA_SWIFT_TRIPLES
-            "${stringzilla_swift_triple_}"
-            CACHE STRING "Swift target triples the artifact bundle serves"
-        )
-        if (NOT STRINGZILLA_SWIFT_TRIPLES)
-            message(FATAL_ERROR "STRINGZILLA_BUILD_SWIFT needs STRINGZILLA_SWIFT_TRIPLES on ${CMAKE_SYSTEM_NAME}")
-        endif ()
-        set(stringzilla_swift_target_ -D "STRINGZILLA_SWIFT_TRIPLES=$<JOIN:${STRINGZILLA_SWIFT_TRIPLES},,>" -D
-                                      "STRINGZILLA_SWIFT_VERSION=${PROJECT_VERSION}"
-        )
+    endif ()
+    set(STRINGZILLA_SWIFT_TRIPLES
+        "${stringzilla_swift_triple_}"
+        CACHE STRING "Swift target triples the artifact bundle serves"
+    )
+    if (NOT STRINGZILLA_SWIFT_TRIPLES)
+        message(FATAL_ERROR "STRINGZILLA_BUILD_SWIFT needs STRINGZILLA_SWIFT_TRIPLES on ${CMAKE_SYSTEM_NAME}")
     endif ()
     # The C headers reach the kernels' inline helpers, so the artifact ships both header roots as one.
     set(stringzilla_swift_headers_ "${PROJECT_BINARY_DIR}/stringzilla_swift_headers")
@@ -64,7 +52,9 @@ if (STRINGZILLA_BUILD_SWIFT)
         COMMAND
             "${CMAKE_COMMAND}" -D "STRINGZILLA_SWIFT_ARCHIVE=$<TARGET_FILE:stringzilla_static>" -D
             "STRINGZILLA_SWIFT_HEADERS=${stringzilla_swift_headers_}" -D
-            "STRINGZILLA_SWIFT_DIRECTORY=${STRINGZILLA_SWIFT_DIRECTORY}" ${stringzilla_swift_target_} -P
+            "STRINGZILLA_SWIFT_DIRECTORY=${STRINGZILLA_SWIFT_DIRECTORY}" -D
+            "STRINGZILLA_SWIFT_TRIPLES=$<JOIN:${STRINGZILLA_SWIFT_TRIPLES},$<COMMA>>" -D
+            "STRINGZILLA_SWIFT_VERSION=${PROJECT_VERSION}" -P
             "${PROJECT_SOURCE_DIR}/cmake/stringzilla_swift_artifact.cmake"
         DEPENDS stringzilla_static
         VERBATIM

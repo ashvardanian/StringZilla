@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 jobs:
-  # Every job links the zipped XCFramework or artifact bundle a release would ship, built by CMake from this commit.
+  # Every job links the zipped artifact bundle a release would ship, built by CMake from this commit.
   build_swift_artifacts:
     name: Build Swift Artifacts
     uses: ./.github/workflows/build-swift.yml
@@ -50,14 +50,14 @@ jobs:
       matrix:
         arch: [arm64, x86_64]
     env:
-      STRINGZILLA_SWIFT_ARTIFACT: StringZillaC.xcframework.zip
+      STRINGZILLA_SWIFT_ARTIFACT: StringZillaC.artifactbundle.zip
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
-      - name: Download XCFramework
+      - name: Download Artifact Bundle
         uses: actions/download-artifact@v8
         with:
-          name: swift-xcframework
+          name: swift-artifactbundle
       # The `x86_64` destination runs the Intel build under Rosetta, as no Intel image ships Xcode 27
       - name: Test Swift
         run: xcodebuild test -scheme StringZilla -destination 'platform=macOS,arch=${{ matrix.arch }}'
@@ -72,14 +72,14 @@ jobs:
       matrix:
         platform: [iOS, tvOS, watchOS, visionOS]
     env:
-      STRINGZILLA_SWIFT_ARTIFACT: StringZillaC.xcframework.zip
+      STRINGZILLA_SWIFT_ARTIFACT: StringZillaC.artifactbundle.zip
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
-      - name: Download XCFramework
+      - name: Download Artifact Bundle
         uses: actions/download-artifact@v8
         with:
-          name: swift-xcframework
+          name: swift-artifactbundle
       - name: Build for Simulator
         run: xcodebuild build -scheme StringZilla -destination 'generic/platform=${{ matrix.platform }} Simulator' CODE_SIGNING_ALLOWED=NO
       - name: Test on iPhone Simulator

@@ -1169,16 +1169,16 @@ npm pack --dry-run
 
 ## Swift
 
-SwiftPM links the C library prebuilt, as the `StringZillaC` XCFramework on Apple platforms and as an SE-0482 artifact bundle elsewhere, which the `swift` preset builds for the host.
+SwiftPM links the C library prebuilt, as the `StringZillaC` SE-0482 artifact bundle, which the `swift` preset builds for the host.
 `STRINGZILLA_SWIFT_ARTIFACT` points `Package.swift` at it, relative to the package root; without it, SwiftPM downloads the release's:
 
 ```bash
 cmake --preset swift
 cmake --build --preset swift
-STRINGZILLA_SWIFT_ARTIFACT=build_swift/StringZillaC.xcframework swift test # StringZillaC.artifactbundle off Apple platforms
+STRINGZILLA_SWIFT_ARTIFACT=build_swift/StringZillaC.artifactbundle swift test
 ```
 
-Each build adds its slice or variant to the artifact in `STRINGZILLA_SWIFT_DIRECTORY`, so the release fills one XCFramework and one bundle from a build per target, as `.github/workflows/build-swift.yml` does.
+Each build adds its variant to the bundle in `STRINGZILLA_SWIFT_DIRECTORY`, so the release fills one bundle from a build per target, as `.github/workflows/build-swift.yml` does.
 
 Running Swift on Linux requires a couple of extra steps - [`swift.org/install` page](https://www.swift.org/install).
 Alternatively, on Linux, the official Swift Docker image can be used for builds and tests:

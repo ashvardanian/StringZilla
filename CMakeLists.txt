@@ -127,7 +127,7 @@ option(STRINGZILLA_BUILD_LIBRARIES
 )
 option(STRINGZILLA_BUILD_PYTHON "Compile the CPython extension over the static library" OFF)
 option(STRINGZILLA_BUILD_NODE "Compile the Node addon over the static library; cmake-js switches it on" OFF)
-option(STRINGZILLA_BUILD_SWIFT "Package the static library for SwiftPM, as an XCFramework or an artifact bundle" OFF)
+option(STRINGZILLA_BUILD_SWIFT "Package the static library for SwiftPM, as an artifact bundle" OFF)
 set(STRINGZILLA_CUDA_ARCH
     ""
     CACHE STRING "NVIDIA code the libraries, tests and benchmarks build for: all, native or one"

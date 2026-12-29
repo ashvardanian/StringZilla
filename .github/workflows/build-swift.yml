@@ -1,8 +1,7 @@
 name: Build Swift Artifacts
 
-# The XCFramework and the artifact bundle `Package.swift` links, each filled by one CMake build per target, zipped as
-# the release ships them. A release bumps the version first, as its commit will, so the headers and the bundle
-# carry the version they ship under.
+# The artifact bundle `Package.swift` links, filled by one CMake build per target and zipped as the release ships it. A
+# release bumps the version first, as its commit will, so the headers and the bundle carry the version they ship under.
 on:
   workflow_call:
     inputs:
@@ -20,7 +19,7 @@ permissions:
   contents: read
 
 jobs:
-  # The files the release commit bumps that land in the artifacts: the headers' version macros and the bundle's.
+  # The files the release commit bumps that land in the bundle: the headers' version macros and the bundle's.
   bump_version:
     name: Bump Swift Artifacts Version
     if: inputs.version != ''
@@ -47,9 +46,8 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Each build adds its slice, and `lipo` joins the architectures of one SDK.
-  build_xcframework:
-    name: Build Swift XCFramework
+  build_apple:
+    name: Build Swift Artifact Bundle for Apple Platforms
     needs: bump_version
     if: ${{ !failure() && !cancelled() }}
     runs-on: xcode-27
@@ -67,43 +65,43 @@ jobs:
         run: |
           set -euo pipefail
           slice() {
-            local name=$1
-            shift
-            cmake -S . -B "build_$name" --preset swift -D STRINGZILLA_SWIFT_DIRECTORY="$PWD/build_swift" "$@"
+            local name=$1 triple=$2
+            shift 2
+            cmake -S . -B "build_$name" --preset swift -D STRINGZILLA_SWIFT_DIRECTORY="$PWD/build_swift" \
+              -D STRINGZILLA_SWIFT_TRIPLES="$triple" "$@"
             cmake --build "build_$name"
           }
           for arch in arm64 x86_64; do
-            slice "macos_$arch" -D CMAKE_OSX_ARCHITECTURES=$arch
+            slice "macos_$arch" "$arch-apple-macosx" -D CMAKE_OSX_ARCHITECTURES=$arch
             # The `-target` names the deployment version, which the preset's macOS one would contradict.
-            slice "catalyst_$arch" -D CMAKE_OSX_ARCHITECTURES=$arch -D CMAKE_OSX_DEPLOYMENT_TARGET= \
+            slice "catalyst_$arch" "$arch-apple-ios-macabi" -D CMAKE_OSX_ARCHITECTURES=$arch -D CMAKE_OSX_DEPLOYMENT_TARGET= \
               -D "CMAKE_C_FLAGS=-target $arch-apple-ios26.0-macabi" -D "CMAKE_CXX_FLAGS=-target $arch-apple-ios26.0-macabi"
-            slice "iossim_$arch" -D CMAKE_SYSTEM_NAME=iOS -D CMAKE_OSX_SYSROOT=iphonesimulator \
+            slice "iossim_$arch" "$arch-apple-ios-simulator" -D CMAKE_SYSTEM_NAME=iOS -D CMAKE_OSX_SYSROOT=iphonesimulator \
               -D CMAKE_OSX_ARCHITECTURES=$arch -D CMAKE_OSX_DEPLOYMENT_TARGET=26.0
-            slice "tvossim_$arch" -D CMAKE_SYSTEM_NAME=tvOS -D CMAKE_OSX_SYSROOT=appletvsimulator \
+            slice "tvossim_$arch" "$arch-apple-tvos-simulator" -D CMAKE_SYSTEM_NAME=tvOS -D CMAKE_OSX_SYSROOT=appletvsimulator \
               -D CMAKE_OSX_ARCHITECTURES=$arch -D CMAKE_OSX_DEPLOYMENT_TARGET=26.0
-            slice "watchsim_$arch" -D CMAKE_SYSTEM_NAME=watchOS -D CMAKE_OSX_SYSROOT=watchsimulator \
+            slice "watchsim_$arch" "$arch-apple-watchos-simulator" -D CMAKE_SYSTEM_NAME=watchOS -D CMAKE_OSX_SYSROOT=watchsimulator \
               -D CMAKE_OSX_ARCHITECTURES=$arch -D CMAKE_OSX_DEPLOYMENT_TARGET=26.0
-            slice "xrsim_$arch" -D CMAKE_SYSTEM_NAME=visionOS -D CMAKE_OSX_SYSROOT=xrsimulator \
+            slice "xrsim_$arch" "$arch-apple-xros-simulator" -D CMAKE_SYSTEM_NAME=visionOS -D CMAKE_OSX_SYSROOT=xrsimulator \
               -D CMAKE_OSX_ARCHITECTURES=$arch -D CMAKE_OSX_DEPLOYMENT_TARGET=26.0
           done
-          slice watchos_arm64_32 -D CMAKE_SYSTEM_NAME=watchOS -D CMAKE_OSX_SYSROOT=watchos \
+          slice watchos_arm64_32 arm64_32-apple-watchos -D CMAKE_SYSTEM_NAME=watchOS -D CMAKE_OSX_SYSROOT=watchos \
             -D CMAKE_OSX_ARCHITECTURES=arm64_32 -D CMAKE_OSX_DEPLOYMENT_TARGET=26.0
-          slice watchos_arm64 -D CMAKE_SYSTEM_NAME=watchOS -D CMAKE_OSX_SYSROOT=watchos \
+          slice watchos_arm64 arm64-apple-watchos -D CMAKE_SYSTEM_NAME=watchOS -D CMAKE_OSX_SYSROOT=watchos \
             -D CMAKE_OSX_ARCHITECTURES=arm64 -D CMAKE_OSX_DEPLOYMENT_TARGET=26.0
-          slice ios -D CMAKE_SYSTEM_NAME=iOS -D CMAKE_OSX_SYSROOT=iphoneos \
+          slice ios arm64-apple-ios -D CMAKE_SYSTEM_NAME=iOS -D CMAKE_OSX_SYSROOT=iphoneos \
             -D CMAKE_OSX_ARCHITECTURES=arm64 -D CMAKE_OSX_DEPLOYMENT_TARGET=26.0
-          slice tvos -D CMAKE_SYSTEM_NAME=tvOS -D CMAKE_OSX_SYSROOT=appletvos \
+          slice tvos arm64-apple-tvos -D CMAKE_SYSTEM_NAME=tvOS -D CMAKE_OSX_SYSROOT=appletvos \
             -D CMAKE_OSX_ARCHITECTURES=arm64 -D CMAKE_OSX_DEPLOYMENT_TARGET=26.0
-          slice xros -D CMAKE_SYSTEM_NAME=visionOS -D CMAKE_OSX_SYSROOT=xros \
+          slice xros arm64-apple-xros -D CMAKE_SYSTEM_NAME=visionOS -D CMAKE_OSX_SYSROOT=xros \
             -D CMAKE_OSX_ARCHITECTURES=arm64 -D CMAKE_OSX_DEPLOYMENT_TARGET=26.0
-          (cd build_swift && zip -qry ../StringZillaC.xcframework.zip StringZillaC.xcframework)
-      - name: Upload XCFramework
+      - name: Upload Artifact Bundle
         uses: actions/upload-artifact@v7
         with:
-          name: swift-xcframework
-          path: StringZillaC.xcframework.zip
+          name: swift-part-apple
+          path: build_swift/StringZillaC.artifactbundle
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
 
   build_linux:
     name: Build Swift Artifact Bundle for Linux ${{ matrix.arch }}
@@ -269,15 +267,13 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Each part's variants go through the same CMake script that wrote them, into one bundle.
+  # Every part holds its own variants beside the same headers, so merging joins their files and lists.
   merge_artifact_bundle:
     name: Merge Swift Artifact Bundle
-    needs: [audit_linux, build_windows, build_android, build_wasi]
+    needs: [build_apple, audit_linux, build_windows, build_android, build_wasi]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v7
       - name: Download Artifact Bundle Parts
         uses: actions/download-artifact@v8
         with:
@@ -286,15 +282,10 @@ jobs:
       - name: Merge Artifact Bundle Parts
         run: |
           set -euo pipefail
-          for part in parts/*; do
-            version=$(jq -r '.artifacts.StringZillaC.version' "$part/info.json")
-            jq -r '.artifacts.StringZillaC.variants[] | [.path, (.supportedTriples | join(","))] | @tsv' "$part/info.json" |
-              while IFS=$'\t' read -r path triples; do
-                cmake -D STRINGZILLA_SWIFT_ARCHIVE="$part/$path" -D STRINGZILLA_SWIFT_HEADERS="$part/include" \
-                  -D STRINGZILLA_SWIFT_DIRECTORY="$PWD/merged" -D STRINGZILLA_SWIFT_TRIPLES="$triples" \
-                  -D STRINGZILLA_SWIFT_VERSION="$version" -P cmake/stringzilla_swift_artifact.cmake
-              done
-          done
+          mkdir -p merged/StringZillaC.artifactbundle
+          for part in parts/*; do cp -R "$part/." merged/StringZillaC.artifactbundle/; done
+          jq -s '.[0].artifacts.StringZillaC.variants = map(.artifacts.StringZillaC.variants[]) | .[0]' parts/*/info.json \
+            > merged/StringZillaC.artifactbundle/info.json
           (cd merged && zip -qry ../StringZillaC.artifactbundle.zip StringZillaC.artifactbundle)
       - name: Upload Artifact Bundle
         uses: actions/upload-artifact@v7

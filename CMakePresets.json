@@ -109,7 +109,7 @@
     {
       "name": "swift",
       "inherits": "base",
-      "displayName": "Release, the XCFramework or artifact bundle SwiftPM links",
+      "displayName": "Release, the artifact bundle SwiftPM links",
       "cacheVariables": {
         "STRINGZILLA_BUILD_TEST": "OFF",
         "STRINGZILLA_BUILD_BENCH": "OFF",

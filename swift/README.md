@@ -30,13 +30,13 @@ let package = Package(
 )
 ```
 
-SwiftPM downloads the C kernels prebuilt, as the release's `StringZillaC` XCFramework on Apple platforms and as its artifact bundle on Linux, Android, Windows and WebAssembly, so no C toolchain is needed.
+SwiftPM downloads the C kernels prebuilt, as the release's `StringZillaC` artifact bundle for Apple platforms, Linux, Android, Windows and WebAssembly, so no C toolchain is needed.
 A checkout builds its own with CMake and points `STRINGZILLA_SWIFT_ARTIFACT` at it, relative to the package root:
 
 ```sh
 cmake --preset swift
 cmake --build --preset swift
-STRINGZILLA_SWIFT_ARTIFACT=build_swift/StringZillaC.xcframework swift test # StringZillaC.artifactbundle off Apple platforms
+STRINGZILLA_SWIFT_ARTIFACT=build_swift/StringZillaC.artifactbundle swift test
 ```
 
 Then import the module where you need it.
