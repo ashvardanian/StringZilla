@@ -6,6 +6,8 @@
  */
 #include "stringzilla.h" // `sz_status_t`, `sz_py_workspace_t`
 
+#include "parallel.h" // `sz_parallel_subdocuments_find`
+
 /** A vocabulary of paths compiled once and never written again, pulling what they select out of
  *  any number of document collections from any number of threads, each call in its own workspace,
  *  so no lock guards it. */
@@ -147,7 +149,7 @@ typedef struct {
  *  Holds the GIL. */
 static int SubdocumentsRound_open_(SubdocumentsRound *round, SubdocumentsEngine *self, PyObject *workspace_object,
                                    PyObject *malformed_object, PyObject *overflow_object,
-                                   sz_strings_view_t const *documents, sz_stream_t stream) {
+                                   sz_strings_view_t const *documents, sz_stream_or_threads_t stream) {
     sz_capability_t const capability = self->engine.capability;
     sz_bool_t const has_workspace = (sz_bool_t)(workspace_object && workspace_object != Py_None);
     sz_bool_t const has_malformed = (sz_bool_t)(malformed_object && malformed_object != Py_None);
@@ -161,9 +163,9 @@ static int SubdocumentsRound_open_(SubdocumentsRound *round, SubdocumentsEngine 
                         "a `malformed=` word needs an `overflow=` word too");
         return -1;
     }
-    // Only a workspace the binding allocates sums the documents' bytes; C refuses a short one.
-    status = sz_subdocuments_workspace(&self->engine, documents->count,
-                                       has_workspace ? 0 : sz_py_strings_bytes(documents), &round->needed, stream);
+    // Only a workspace the binding allocates reads the documents' lengths; C refuses a short one.
+    status = sz_parallel_subdocuments_workspace(
+        &self->engine, documents->count, has_workspace ? 0 : sz_py_strings_longest(documents), &round->needed, stream);
     if (status != sz_success_k) {
         sz_py_raise_status(status, "workspace");
         return -1;
@@ -187,8 +189,9 @@ static int SubdocumentsRound_open_(SubdocumentsRound *round, SubdocumentsEngine 
 }
 
 /** Takes the call's workspace from the helper. Called without the GIL. */
-static sz_status_t SubdocumentsRound_begin_(SubdocumentsRound *round, sz_capability_t capability, sz_stream_t stream) {
-    return sz_py_workspace_begin(&round->scratch, round->needed.device.fastest_bytes, capability, stream);
+static sz_status_t SubdocumentsRound_begin_(SubdocumentsRound *round, sz_capability_t capability,
+                                            sz_stream_or_threads_t stream) {
+    return sz_py_workspace_begin(&round->scratch, round->needed.device.fastest_bytes, capability, stream.handle);
 }
 
 /** Releases the call's buffers and raises for a failed @p status, naming a malformed document, or
@@ -208,15 +211,17 @@ static int SubdocumentsRound_close_(SubdocumentsRound *round, sz_status_t status
     return -1;
 }
 
-static char const doc_SubdocumentsEngine_workspace[] =                                         //
-    "workspace(documents_count, documents_bytes=0, *, stream=None) -> Workspace\n"             //
-    "\n"                                                                                       //
-    "The `workspace=` that every verb takes for up to that many documents of that many\n"      //
-    "bytes together, from those sizes alone. One size serves every verb, and no call joins.\n" //
-    "\n"                                                                                       //
-    "Example:\n"                                                                               //
-    "  >>> engine = sz.SubdocumentsEngine(sz.Strings(['$..name']))\n"                          //
-    "  >>> engine.workspace(2, 64).device.fastest_bytes > 0\n"                                 //
+static char const doc_SubdocumentsEngine_workspace[] =                                             //
+    "workspace(documents_count, documents_bytes=0, *, stream=None) -> Workspace\n"                 //
+    "\n"                                                                                           //
+    "The `workspace=` that every verb takes for up to that many documents of that many\n"          //
+    "bytes together, from those sizes alone. One size serves every verb, and no call joins.\n"     //
+    "\n"                                                                                           //
+    "Pass the stream the verb will take: every thread of a CPU one writes a scratch of its own.\n" //
+    "\n"                                                                                           //
+    "Example:\n"                                                                                   //
+    "  >>> engine = sz.SubdocumentsEngine(sz.Strings(['$..name']))\n"                              //
+    "  >>> engine.workspace(2, 64).device.fastest_bytes > 0\n"                                     //
     "  True";
 
 static PyObject *SubdocumentsEngine_workspace(SubdocumentsEngine *self, PyObject *const *args,
@@ -241,12 +246,12 @@ static PyObject *SubdocumentsEngine_workspace(SubdocumentsEngine *self, PyObject
     if (SubdocumentsEngine_ready_(self) != 0) return NULL;
     sz_size_t documents_count = 0, documents_bytes = 0;
     sz_workspace_t needed;
-    sz_stream_t stream = NULL;
+    sz_stream_or_threads_t stream;
     if (!sz_py_export_optional_size(count_object, "documents_count", 0, &documents_count)) return NULL;
     if (!sz_py_export_optional_size(bytes_object, "documents_bytes", 0, &documents_bytes)) return NULL;
-    if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
-    sz_status_t const status = sz_subdocuments_workspace(&self->engine, documents_count, documents_bytes, &needed,
-                                                         stream);
+    if (sz_py_export_parallel_stream(stream_object, self->engine.capability, &stream) != 0) return NULL;
+    sz_status_t const status = sz_parallel_subdocuments_workspace(&self->engine, documents_count, documents_bytes,
+                                                                  &needed, stream);
     if (status != sz_success_k) {
         sz_py_raise_status(status, "workspace()");
         return NULL;
@@ -263,7 +268,7 @@ static char const doc_SubdocumentsEngine_contains[] =                           
     "Args:\n"                                                                                           //
     "  documents (Strings): Documents to walk, from `Strings.copy` on a GPU.\n"                         //
     "  out (buffer): Writable 1-D buffer of (len(documents) + 7) // 8 bytes.\n"                         //
-    "  stream (Stream, optional): A stream of the engine's device, or None.\n"                          //
+    "  stream (Stream, optional): A stream of the engine's device, or None for the calling thread.\n"   //
     "  workspace (buffer, optional): At least `workspace(...).device.smallest_bytes` for these\n"       //
     "    documents, which the call writes; a CPU call without one takes its own, a device call\n"       //
     "    without one refuses.\n"                                                                        //
@@ -318,8 +323,8 @@ static PyObject *SubdocumentsEngine_contains(SubdocumentsEngine *self, PyObject 
     sz_capability_t const capability = self->engine.capability;
     SubdocumentsRound round;
     sz_strings_view_t documents;
-    sz_stream_t stream = NULL;
-    if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
+    sz_stream_or_threads_t stream;
+    if (sz_py_export_parallel_stream(stream_object, self->engine.capability, &stream) != 0) return NULL;
     if (sz_py_export_strings(documents_object, "documents", &documents) != 0) return NULL;
 
     Py_buffer out_view;
@@ -336,9 +341,10 @@ static PyObject *SubdocumentsEngine_contains(SubdocumentsEngine *self, PyObject 
     Py_BEGIN_ALLOW_THREADS;
     status = SubdocumentsRound_begin_(&round, capability, stream);
     if (status == sz_success_k)
-        status = sz_subdocuments_contains(&self->engine, &documents, (sz_u1x8_t *)out_view.buf, round.malformed,
-                                          round.overflow, round.scratch.data, round.scratch.bytes, stream);
-    sz_py_workspace_end(&round.scratch, stream);
+        status = sz_parallel_subdocuments_contains(&self->engine, &documents, (sz_u1x8_t *)out_view.buf,
+                                                   round.malformed, round.overflow, round.scratch.data,
+                                                   round.scratch.bytes, stream);
+    sz_py_workspace_end(&round.scratch, stream.handle);
     Py_END_ALLOW_THREADS;
     PyBuffer_Release(&out_view);
     if (SubdocumentsRound_close_(&round, status, "contains()") != 0) return NULL;
@@ -353,9 +359,9 @@ static char const doc_SubdocumentsEngine_counts[] =                             
     "Args:\n"                                                                                         //
     "  documents (Strings): Documents to walk, from `Strings.copy` on a GPU.\n"                       //
     "  out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per document.\n"     //
-    "  stream (Stream, optional): A stream of the engine's device, or None.\n"                        //
+    "  stream (Stream, optional): A stream of the engine's device, or None for the calling thread.\n" //
     "    A device engine enqueues there and returns, so `out` must be device-reachable\n"             //
-    "    and read only after the caller joins the stream; a host engine raises BufferError.\n"        //
+    "    and read only after the caller joins the stream; a host engine takes only `Stream.cpu`.\n"   //
     "  workspace (buffer, optional): At least `workspace(...).device.smallest_bytes` for these\n"     //
     "    documents, which the call writes; a CPU call without one takes its own, a device call\n"     //
     "    without one refuses.\n"                                                                      //
@@ -410,8 +416,8 @@ static PyObject *SubdocumentsEngine_counts(SubdocumentsEngine *self, PyObject *c
     sz_capability_t const capability = self->engine.capability;
     SubdocumentsRound round;
     sz_strings_view_t documents;
-    sz_stream_t stream = NULL;
-    if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
+    sz_stream_or_threads_t stream;
+    if (sz_py_export_parallel_stream(stream_object, self->engine.capability, &stream) != 0) return NULL;
     if (sz_py_export_strings(documents_object, "documents", &documents) != 0) return NULL;
 
     sz_size_t const extents[1] = {documents.count};
@@ -431,9 +437,9 @@ static PyObject *SubdocumentsEngine_counts(SubdocumentsEngine *self, PyObject *c
     Py_BEGIN_ALLOW_THREADS;
     status = SubdocumentsRound_begin_(&round, capability, stream);
     if (status == sz_success_k)
-        status = sz_subdocuments_counts(&self->engine, &documents, counts, strides[0], round.malformed, round.overflow,
-                                        round.scratch.data, round.scratch.bytes, stream);
-    sz_py_workspace_end(&round.scratch, stream);
+        status = sz_parallel_subdocuments_counts(&self->engine, &documents, counts, strides[0], round.malformed,
+                                                 round.overflow, round.scratch.data, round.scratch.bytes, stream);
+    sz_py_workspace_end(&round.scratch, stream.handle);
     Py_END_ALLOW_THREADS;
     PyBuffer_Release(&out_view);
     if (SubdocumentsRound_close_(&round, status, "counts()") != 0) return NULL;
@@ -456,9 +462,9 @@ static char const doc_SubdocumentsEngine_find[] =                               
     "    None makes the call a pure size query.\n"                                                         //
     "  offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding\n"     //
     "    len(documents) + 1 boundaries into `matches`, the last being the total.\n"                        //
-    "  stream (Stream, optional): A stream of the engine's device, or None.\n"                             //
+    "  stream (Stream, optional): A stream of the engine's device, or None for the calling thread.\n"      //
     "    A device engine enqueues there and returns, so both buffers must be device-reachable\n"           //
-    "    and read only after the caller joins the stream; a host engine raises BufferError.\n"             //
+    "    and read only after the caller joins the stream; a host engine takes only `Stream.cpu`.\n"        //
     "  workspace (buffer, optional): At least `workspace(...).device.smallest_bytes` for these\n"          //
     "    documents, which the call writes; a CPU call without one takes its own, a device call\n"          //
     "    without one refuses.\n"                                                                           //
@@ -522,8 +528,8 @@ static PyObject *SubdocumentsEngine_find(SubdocumentsEngine *self, PyObject *con
     sz_capability_t const capability = self->engine.capability;
     SubdocumentsRound round;
     sz_strings_view_t documents;
-    sz_stream_t stream = NULL;
-    if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
+    sz_stream_or_threads_t stream;
+    if (sz_py_export_parallel_stream(stream_object, self->engine.capability, &stream) != 0) return NULL;
     if (sz_py_export_strings(documents_object, "documents", &documents) != 0) return NULL;
 
     // One match is four pointer-width fields back to back, so rows must be packed like the columns.
@@ -571,9 +577,10 @@ static PyObject *SubdocumentsEngine_find(SubdocumentsEngine *self, PyObject *con
     Py_BEGIN_ALLOW_THREADS;
     status = SubdocumentsRound_begin_(&round, capability, stream);
     if (status == sz_success_k)
-        status = sz_subdocuments_find(&self->engine, &documents, matches, matches_capacity, offsets, round.malformed,
-                                      round.overflow, round.scratch.data, round.scratch.bytes, stream);
-    sz_py_workspace_end(&round.scratch, stream);
+        status = sz_parallel_subdocuments_find(&self->engine, &documents, matches, matches_capacity, offsets,
+                                               round.malformed, round.overflow, round.scratch.data, round.scratch.bytes,
+                                               stream);
+    sz_py_workspace_end(&round.scratch, stream.handle);
     Py_END_ALLOW_THREADS;
     PyBuffer_Release(&offsets_view);
     PyBuffer_Release(&matches_view);

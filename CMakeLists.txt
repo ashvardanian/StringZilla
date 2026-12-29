@@ -8,10 +8,11 @@
 # * stringzilla_header: A header-only library with the C headers, the containers and the kernels they inline.
 # * stringzilla_static: A static library with dynamic SIMD dispatch, and the GPU backends STRINGZILLA_CUDA_ARCH,
 #   STRINGZILLA_ROCM_ARCH and STRINGZILLA_METAL_ARCH ask for, side by side.
-# * stringzilla_shared: The same as a shared library, on every platform but WASI. Both are always declared, and
+# * stringzilla_shared: The same as a shared library, on every platform but WebAssembly. Both are always declared, and
 #   STRINGZILLA_BUILD_LIBRARIES builds them by default and installs them.
 # * stringzilla_python: The CPython extension over `stringzilla_static`, with STRINGZILLA_BUILD_PYTHON.
 # * stringzilla_node: The Node addon over `stringzilla_static`, with STRINGZILLA_BUILD_NODE, which cmake-js sets.
+# * stringzilla_wasm: The JavaScript module over `stringzilla_static`, under Emscripten.
 # * stringzilla_swift: `stringzilla_static` packaged for SwiftPM, with STRINGZILLA_BUILD_SWIFT.
 #
 # Consumers link the same namespaced spellings whether pulled in with `add_subdirectory` or found with `find_package`:
@@ -23,6 +24,7 @@
 #
 # * stringzilla_test: The dispatch points, the C++ interface, and every kernel the static library defines.
 # * stringzilla_shared_test: The dispatch points and GPU kernels, through the shared library.
+# * stringzilla_parallel_test: The tile scheduler and batch verbs of the Python and Node packages.
 # * stringzilla_cpu_header_test: The kernels compiled inline, header-only, and the dispatch-point stubs.
 # * stringzilla_cuda_header_test, stringzilla_rocm_header_test: Header-only normalization on a stream another unit made.
 #
@@ -396,13 +398,13 @@ function (stringzilla_add_library target_ public_name_ library_type_)
 endfunction ()
 
 # The dispatch core as an archive, which the tests, the benchmarks, and the Go and Python bindings link, and as a
-# shared library, which WASI, without a dynamic loader, skips. Without `STRINGZILLA_BUILD_LIBRARIES`, they build only for the targets that
+# shared library, which WebAssembly, without a dynamic loader, skips. Without `STRINGZILLA_BUILD_LIBRARIES`, they build only for the targets that
 # link them.
 if (NOT STRINGZILLA_BUILD_LIBRARIES)
     set(stringzilla_library_exclusion_ EXCLUDE_FROM_ALL)
 endif ()
 stringzilla_add_library(stringzilla_static static STATIC ${stringzilla_library_exclusion_} ${stringzilla_shim_sources_})
-if (CMAKE_SYSTEM_NAME STREQUAL "WASI")
+if (stringzilla_arch_wasm_)
     set(stringzilla_libraries_ stringzilla_static)
 else ()
     # Both compile alike, so the shared library links the archive's objects, except where sanitizers, a monoversioned
@@ -681,6 +683,7 @@ if (STRINGZILLA_BUILD_PYTHON)
     )
     set_target_properties(stringzilla_python PROPERTIES OUTPUT_NAME stringzilla)
     target_compile_features(stringzilla_python PRIVATE c_std_11)
+    target_include_directories(stringzilla_python PRIVATE src)
     # Strict C11 hides `mmap` from glibc and musl headers included ahead of <Python.h>; 32-bit glibc also needs 64-bit
     # `off_t` ahead of <sys/stat.h> so `fstat` reports large file sizes instead of failing with `EOVERFLOW`.
     target_compile_definitions(stringzilla_python PRIVATE $<$<PLATFORM_ID:Linux>:_GNU_SOURCE>)
@@ -736,12 +739,126 @@ if (STRINGZILLA_BUILD_NODE)
                    OUTPUT_NAME stringzilla
     )
     target_compile_features(stringzilla_node PRIVATE c_std_11)
+    target_include_directories(stringzilla_node PRIVATE src)
     target_include_directories(stringzilla_node PRIVATE ${CMAKE_JS_INC})
     # The BigInt conversions need Node-API 6.
     target_compile_definitions(stringzilla_node PRIVATE NAPI_VERSION=8)
     target_link_libraries(
         stringzilla_node PRIVATE stringzilla::static ${CMAKE_JS_LIB} Threads::Threads
                                  $<$<AND:$<BOOL:${OpenMP_C_FOUND}>,$<PLATFORM_ID:Linux,FreeBSD>>:OpenMP::OpenMP_C>
+    )
+endif ()
+
+# The JavaScript module of the `stringzilla/wasm` entries, a loader and a `.wasm` binary named after the address width and
+# the one SIMD capability they carry. A dispatch point missing here is missing from `javascript/stringzilla-wasm.ts` too.
+if (CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
+    set(stringzilla_wasm_exports_
+        _malloc
+        _free
+        _realloc
+        _sz_find_best
+        _sz_rfind_best
+        _sz_find_byte_best
+        _sz_rfind_byte_best
+        _sz_find_byteset_best
+        _sz_rfind_byteset_best
+        _sz_equal_best
+        _sz_order_best
+        _sz_bytesum_best
+        _sz_hash_best
+        _sz_hash_state_init_best
+        _sz_hash_state_update_best
+        _sz_hash_state_digest_best
+        _sz_sha256_state_init_best
+        _sz_sha256_state_update_best
+        _sz_sha256_state_digest_best
+        _sz_utf8_count_best
+        _sz_utf8_seek_best
+        _sz_utf8_uncased_fold_best
+        _sz_utf8_uncased_needle_init_best
+        _sz_utf8_uncased_search_best
+        _sz_utf8_normalize_best
+        _sz_utf8_find_denormalized_best
+        _sz_utf8_wordbreaks_best
+        _sz_utf8_graphemes_best
+        _sz_utf8_sentences_best
+        _sz_utf8_linebreaks_best
+        _sz_levenshtein_engine_init
+        _sz_levenshtein_engine_free
+        _sz_levenshtein_distances
+        _sz_levenshtein_distances_workspace
+        _sz_ngrams_engine_init
+        _sz_ngrams_engine_free
+        _sz_ngrams_overlaps
+        _sz_ngrams_overlaps_workspace
+        _sz_ngrams_sketches
+        _sz_ngrams_sketches_workspace
+        _sz_substrings_engine_init
+        _sz_substrings_engine_free
+        _sz_substrings_workspace
+        _sz_substrings_contains
+        _sz_substrings_counts
+        _sz_substrings_find
+        _sz_substrings_replace
+        _sz_regex_engine_init
+        _sz_regex_engine_free
+        _sz_regex_workspace
+        _sz_regex_contains
+        _sz_regex_counts
+        _sz_regex_find
+        _sz_regex_replace
+        _sz_regex_extract
+        _sz_subdocuments_engine_init
+        _sz_subdocuments_engine_free
+        _sz_subdocuments_workspace
+        _sz_subdocuments_contains
+        _sz_subdocuments_counts
+        _sz_subdocuments_find
+        _sz_capabilities_detected_cpu
+        _sz_capabilities_compiled_cpu
+        _sz_capabilities_enabled_cpu
+        _sz_capabilities_name
+        _sz_status_name
+        _sz_wasm_hash_state_bytes
+        _sz_wasm_sha256_state_bytes
+        _sz_wasm_utf8_uncased_needle_bytes
+        _sz_wasm_utf8_find_malformed
+        _sz_wasm_utf8_normalize_target_capacity
+        _sz_wasm_levenshtein_engine_bytes
+        _sz_wasm_ngrams_engine_bytes
+        _sz_wasm_substrings_engine_bytes
+        _sz_wasm_regex_engine_bytes
+        _sz_wasm_subdocuments_engine_bytes
+        _sz_wasm_levenshtein_engine_tables
+        _sz_wasm_ngrams_engine_tables
+        _sz_wasm_substrings_engine_tables
+        _sz_wasm_regex_engine_tables
+        _sz_wasm_subdocuments_engine_tables
+        _sz_wasm_strings_view_bytes
+        _sz_wasm_strings_from_tape
+        _sz_wasm_strings_longest
+        _sz_wasm_workspace_bytes
+        _sz_wasm_workspace_fastest_bytes
+        _sz_wasm_substrings_bm25_scores
+    )
+
+    add_executable(stringzilla_wasm ${stringzilla_library_exclusion_} javascript/stringzilla-wasm.c)
+    set_target_properties(
+        stringzilla_wasm PROPERTIES SUFFIX ".js" OUTPUT_NAME
+                                                 "stringzilla-${CMAKE_SYSTEM_PROCESSOR}-${stringzilla_wasm_simd_}"
+    )
+    target_compile_features(stringzilla_wasm PRIVATE c_std_11)
+    target_link_libraries(stringzilla_wasm PRIVATE stringzilla::static)
+    # The module only answers calls, so its `main` needs no worker of its own and never ends the runtime.
+    target_link_options(
+        stringzilla_wasm
+        PRIVATE
+        "SHELL:-sEXPORT_ES6 -sMODULARIZE -sEXPORT_NAME=StringZillaModule"
+        "SHELL:-sENVIRONMENT=web,worker,node"
+        "SHELL:-sEXPORTED_FUNCTIONS=_main,$<JOIN:${stringzilla_wasm_exports_},$<COMMA>>"
+        "SHELL:-sEXPORTED_RUNTIME_METHODS=wasmMemory"
+        "SHELL:-sPROXY_TO_PTHREAD=0 -sEXIT_RUNTIME=0"
+        "SHELL:-sSTACK_SIZE=1MB -sALLOW_MEMORY_GROWTH -sMAXIMUM_MEMORY=$<IF:$<EQUAL:${CMAKE_SIZEOF_VOID_P},8>,16GB,2GB>"
     )
 endif ()
 
@@ -831,6 +948,15 @@ elseif (STRINGZILLA_BUILD_TEST)
 
     stringzilla_add_cpu_launcher(stringzilla_test stringzilla_cpp COMPILE ${stringzilla_cpu_test_sources_})
     add_test(NAME stringzilla_test COMMAND stringzilla_test)
+    # The tile scheduler the bindings share, on every thread count, under whatever sanitizer the build enables.
+    if (NOT CMAKE_SYSTEM_NAME STREQUAL "WASI")
+        find_package(Threads REQUIRED)
+        add_executable(stringzilla_parallel_test test/parallel.cpp src/parallel.c)
+        stringzilla_set_compiler_flags(stringzilla_parallel_test 23)
+        target_include_directories(stringzilla_parallel_test PRIVATE src)
+        target_link_libraries(stringzilla_parallel_test PRIVATE stringzilla_cpp fmt::fmt Threads::Threads)
+        add_test(NAME stringzilla_parallel_test COMMAND stringzilla_parallel_test)
+    endif ()
     if (STRINGZILLA_BUILD_LIBRARIES AND TARGET stringzilla_shared)
         stringzilla_add_cpu_launcher(stringzilla_shared_test stringzilla_shared SERIAL ${stringzilla_cpu_test_sources_})
         # The SDK's verbs reach the shared library, which `stringzilla::cpp` would swap for the archive.

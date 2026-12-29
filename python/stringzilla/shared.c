@@ -148,6 +148,16 @@ sz_size_t sz_py_strings_bytes(sz_strings_view_t const *strings) {
     return bytes;
 }
 
+sz_size_t sz_py_strings_longest(sz_strings_view_t const *strings) {
+    sz_string_view_t views[sz_strings_block_views_k];
+    sz_size_t longest = 0;
+    for (sz_size_t index = 0; index != strings->count; ++index) {
+        if (index % sz_strings_block_views_k == 0) sz_strings_get_block_(strings, index, views);
+        longest = sz_max_of_two(longest, views[index % sz_strings_block_views_k].length);
+    }
+    return longest;
+}
+
 /** Helper function to export a Python string-like object into a @c sz_string_view_t. On failure,
  *  sets a Python exception and returns 0. */
 sz_bool_t sz_py_export_string_like(PyObject *object, sz_cptr_t *start, sz_size_t *length) {

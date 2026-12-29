@@ -6,6 +6,8 @@
  */
 #include "stringzilla.h" // `sz_status_t`, `sz_py_workspace_t`
 
+#include "parallel.h" // `sz_parallel_levenshtein_distances`
+
 /** A batch of queries prepared once and never written again, scored against any number of candidate
  *  collections from any number of threads, each round in its own workspace. */
 typedef struct {
@@ -104,15 +106,17 @@ static int LevenshteinEngine_init(LevenshteinEngine *self, PyObject *args, PyObj
 
 #pragma region Operations
 
-static char const doc_LevenshteinEngine_distances_workspace[] =                                   //
-    "distances_workspace(candidates_count, candidates_bytes=0, *, stream=None) -> Workspace\n"    //
-    "\n"                                                                                          //
-    "The `workspace=` that `distances` takes for up to that many candidates of that many bytes\n" //
-    "together, from those sizes alone. A device engine ignores the bytes and never joins.\n"      //
-    "\n"                                                                                          //
-    "Example:\n"                                                                                  //
-    "  >>> engine = sz.LevenshteinEngine(sz.Strings(['hello']))\n"                                //
-    "  >>> engine.distances_workspace(2, 9).device.fastest_bytes > 0\n"                           //
+static char const doc_LevenshteinEngine_distances_workspace[] =                                    //
+    "distances_workspace(candidates_count, candidates_bytes=0, *, stream=None) -> Workspace\n"     //
+    "\n"                                                                                           //
+    "The `workspace=` that `distances` takes for up to that many candidates of that many bytes\n"  //
+    "together, from those sizes alone. A device engine ignores the bytes and never joins.\n"       //
+    "\n"                                                                                           //
+    "Pass the stream the verb will take: every thread of a CPU one writes a scratch of its own.\n" //
+    "\n"                                                                                           //
+    "Example:\n"                                                                                   //
+    "  >>> engine = sz.LevenshteinEngine(sz.Strings(['hello']))\n"                                 //
+    "  >>> engine.distances_workspace(2, 9).device.fastest_bytes > 0\n"                            //
     "  True";
 
 static PyObject *LevenshteinEngine_distances_workspace(LevenshteinEngine *self, PyObject *const *args,
@@ -138,12 +142,12 @@ static PyObject *LevenshteinEngine_distances_workspace(LevenshteinEngine *self, 
     }
     sz_size_t candidates_count = 0, candidates_bytes = 0;
     sz_workspace_t needed;
-    sz_stream_t stream = NULL;
+    sz_stream_or_threads_t stream;
     if (!sz_py_export_optional_size(count_object, "candidates_count", 0, &candidates_count)) return NULL;
     if (!sz_py_export_optional_size(bytes_object, "candidates_bytes", 0, &candidates_bytes)) return NULL;
-    if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
-    sz_status_t const status = sz_levenshtein_distances_workspace(&self->engine, candidates_count, candidates_bytes,
-                                                                  &needed, stream);
+    if (sz_py_export_parallel_stream(stream_object, self->engine.capability, &stream) != 0) return NULL;
+    sz_status_t const status = sz_parallel_levenshtein_distances_workspace(&self->engine, candidates_count,
+                                                                           candidates_bytes, &needed, stream);
     if (status != sz_success_k) {
         sz_py_raise_status(status, "distances_workspace()");
         return NULL;
@@ -168,9 +172,9 @@ static char const doc_LevenshteinEngine_distances[] =                           
     "    shorter. A GPU engine reads neither hint.\n"                                                     //
     "  bound (int, optional): The largest distance reported exactly. A candidate past it reports\n"       //
     "    exactly bound + 1, and None keeps every distance exact.\n"                                       //
-    "  stream (Stream, optional): A stream of the engine's device, or None on the\n"                      //
-    "    CPU. A device engine enqueues there, so `out` must be device-reachable; a host\n"                //
-    "    engine raises BufferError.\n"                                                                    //
+    "  stream (Stream, optional): A stream of the engine's device, or None for the\n"                     //
+    "    calling thread. A device engine enqueues there, so `out` must be device-reachable; a host\n"     //
+    "    engine takes only `Stream.cpu`.\n"                                                               //
     "  workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at\n"         //
     "    least the `device.smallest_bytes` of `distances_workspace(len(candidates), candidates_bytes)`\n" //
     "    for the candidates' total bytes. With it the call allocates nothing and, on a GPU,\n"            //
@@ -226,10 +230,10 @@ static PyObject *LevenshteinEngine_distances(LevenshteinEngine *self, PyObject *
 
     sz_capability_t const capability = self->engine.capability;
     sz_strings_view_t candidates;
-    sz_stream_t stream = NULL;
+    sz_stream_or_threads_t stream;
     sz_size_t bound = STRINGZILLA_SIZE_MAX;
     if (!sz_py_export_optional_size(bound_object, "bound", STRINGZILLA_SIZE_MAX, &bound)) return NULL;
-    if (sz_py_export_stream(stream_object, &stream) != 0) return NULL;
+    if (sz_py_export_parallel_stream(stream_object, self->engine.capability, &stream) != 0) return NULL;
     if (sz_py_export_strings(candidates_obj, "candidates", &candidates) != 0) return NULL;
 
     sz_size_t const extents[2] = {self->engine.count, candidates.count};
@@ -266,8 +270,8 @@ static PyObject *LevenshteinEngine_distances(LevenshteinEngine *self, PyObject *
     // A host round decodes rune candidates into its workspace, so their bytes size it.
     sz_size_t const candidates_bytes = capability <= sz_cap_cpus_k ? sz_py_strings_bytes(&candidates) : 0;
     sz_workspace_t needed = {0};
-    sz_status_t status = sz_levenshtein_distances_workspace(&self->engine, candidates.count, candidates_bytes, &needed,
-                                                            stream);
+    sz_status_t status = sz_parallel_levenshtein_distances_workspace(&self->engine, candidates.count, candidates_bytes,
+                                                                     &needed, stream);
     if (status != sz_success_k) {
         PyBuffer_Release(&hint_views[0]), PyBuffer_Release(&hint_views[1]), PyBuffer_Release(&out_view);
         sz_py_raise_status(status, "distances()");
@@ -283,11 +287,11 @@ static PyObject *LevenshteinEngine_distances(LevenshteinEngine *self, PyObject *
     sz_size_t *const distances = (sz_size_t *)out_view.buf;
     Py_BEGIN_ALLOW_THREADS;
     if (status == sz_success_k)
-        status = sz_py_workspace_begin(&scratch, needed.device.fastest_bytes, capability, stream);
+        status = sz_py_workspace_begin(&scratch, needed.device.fastest_bytes, capability, stream.handle);
     if (status == sz_success_k)
-        status = sz_levenshtein_distances(&self->engine, &candidates, symbol_counts, order, bound, distances,
-                                          strides[0], scratch.data, scratch.bytes, stream);
-    sz_py_workspace_end(&scratch, stream);
+        status = sz_parallel_levenshtein_distances(&self->engine, &candidates, symbol_counts, order, bound, distances,
+                                                   strides[0], scratch.data, scratch.bytes, stream);
+    sz_py_workspace_end(&scratch, stream.handle);
     Py_END_ALLOW_THREADS;
     sz_py_workspace_close(&scratch);
     PyBuffer_Release(&hint_views[0]), PyBuffer_Release(&hint_views[1]), PyBuffer_Release(&out_view);

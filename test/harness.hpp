@@ -564,9 +564,10 @@ inline void report_test_case(char const *label, std::size_t failed_checks, char 
 
 /** Runs one case unless the filter leaves it out, and records whether it passed or skipped. */
 template <typename case_function_type_, typename... argument_types_>
-void run_test_case(char const *label, case_function_type_ &&case_function, argument_types_ &&...arguments) noexcept {
+void run_test_case(std::string const &label, case_function_type_ &&case_function,
+                   argument_types_ &&...arguments) noexcept {
     if (!test_run.settings.regex_filter.selects(label)) return;
-    test_run.current_case = label;
+    test_run.current_case = label.c_str();
     std::size_t const failed_before = test_run.failed_checks.load();
     auto const started = std::chrono::steady_clock::now();
     case_result_t result {};
@@ -579,7 +580,7 @@ void run_test_case(char const *label, case_function_type_ &&case_function, argum
     if (result.skip_reason) ++test_run.skipped_cases;
     else if (failed_checks != 0) ++test_run.failed_cases;
     else ++test_run.passed_cases;
-    report_test_case(label, failed_checks, result.skip_reason, elapsed.count());
+    report_test_case(label.c_str(), failed_checks, result.skip_reason, elapsed.count());
     test_run.current_case = nullptr;
 }
 
@@ -833,7 +834,7 @@ bool expect_throws(callable_type_ &&, std::source_location = std::source_locatio
  *  @param[in] name The row's spelling in its family's backend table.
  *  @param[in] what What the row disagreed with: its oracle, known answer, or reference backend.
  */
-inline void fail_backend_(char const *name, char const *what,
+inline void fail_backend_(char const *name, std::string const &what,
                           std::source_location where = std::source_location::current()) {
     record_failed_check(where);
     fmt::println(stderr, "    backend {} failed: {}", name, what);

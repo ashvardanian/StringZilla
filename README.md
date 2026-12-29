@@ -140,13 +140,14 @@ The crate adds SIMD search, sorting, hashing, and UTF-8 segmentation to any `AsR
 `npm install stringzilla` &centerdot; guide: [`javascript/README.md`](https://github.com/ashvardanian/StringZilla/blob/main/javascript/README.md)
 
 ```js
-import sz from "stringzilla";
+import { find, hash } from "stringzilla";
 
-sz.find(Buffer.from("the quick brown fox"), Buffer.from("brown")); // => 10n
-sz.hash(Buffer.from("hello"));                                     // 64-bit BigInt
+find(Buffer.from("the quick brown fox"), Buffer.from("brown")); // 10
+hash(Buffer.from("hello"));                                     // 64-bit BigInt
 ```
 
-The Node-API addon runs on Node, Bun, and Deno, exposing zero-copy search, hashing, SHA-256, and Unicode case-folding over `Buffer` objects.
+The Node-API addon runs on Node, Bun, and Deno, and `stringzilla/wasm` offers the same functions in browsers.
+Both expose search, hashing, SHA-256, Unicode case-folding, and the batch engines over any `Uint8Array`, without a copy in the addon.
 
 ### Swift
 

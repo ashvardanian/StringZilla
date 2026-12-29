@@ -46,7 +46,7 @@ test/                          C++ and Python tests — see test/README.md
 bench/                         C++ benchmarks — see bench/README.md
 python/                        CPython extension, one unit per kernel family, with python/stringzilla/stringzilla.h as its private header
 rust/                          Rust crate, one module per kernel family under rust/stringzilla/, re-exported by rust/stringzilla.rs
-javascript/                    Node.js native addon
+javascript/                    Node.js native addon, Emscripten WASM modules and their TypeScript API
 swift/                         Swift package sources and tests
 mojo/                          Mojo package and tests, over the shared library root pixi.toml builds
 golang/                        Go cgo bindings
@@ -635,7 +635,7 @@ cmake --build build_artifacts --config Release --parallel
 
 ### WebAssembly
 
-Two toolchain files under `cmake/` cover WebAssembly, and both need the [wasi-sdk](https://github.com/WebAssembly/wasi-sdk/releases) and [Wasmtime](https://wasmtime.dev).
+Two toolchain files under `cmake/` cover WASI, and both need the [wasi-sdk](https://github.com/WebAssembly/wasi-sdk/releases) and [Wasmtime](https://wasmtime.dev).
 `toolchain-wasm32-wasi.cmake` builds `wasm32-wasip1` modules, single-threaded, for the single-string core.
 `toolchain-wasm32-wasi-threads.cmake` builds `wasm32-wasip1-threads` modules over one shared memory, for a caller that shards work across threads itself; nothing in the library needs them, and the CI wasm jobs use the single-threaded file above.
 Point either file at the SDK with `-DWASI_SDK_PREFIX=...` or the `WASI_SDK_PATH` environment variable.
@@ -686,7 +686,7 @@ A CPU call and a GPU call split work differently, and on the CPU the split is th
 - A bit-packed output, like the one `contains` writes, splits only at multiples of 8 strings.
 - A call that writes its own offsets, as `find`, `extract`, `replace` and the tape verbs do, writes one output per part, whose offsets the caller shifts by the totals before it.
 - A GPU entry schedules the whole device inside one call, including any split of one long input across segments.
-- The SDKs choose the threads: each may split batches across its own pool.
+- Python and JavaScript split a batch across the threads of a CPU stream, and other languages leave the split to the caller.
 
 ## Test Suites
 
@@ -1131,16 +1131,34 @@ The addon is the `stringzilla_node` target, which `cmake-js` builds through `CMa
 ```bash
 npm install --ignore-scripts --omit=optional
 npm run prebuild
+npm run build-js
 npm test
 ```
 
 On Linux the addon links OpenMP, so staging copies the runtime beside it and `patchelf` points its run path at `$ORIGIN`, as no base system carries one.
 
+The WASM modules need [Emscripten](https://emscripten.org).
+The package loads the best of three 32-bit ones from `wasm/`, so build all of them before its tests:
+
+```bash
+mkdir -p wasm
+for simd in serial v128 v128relaxed; do
+    cmake --preset wasm32_emscripten -D STRINGZILLA_MARCH=$simd
+    cmake --build --preset wasm32_emscripten
+    cp build_wasm32_emscripten/stringzilla-wasm32-$simd.* wasm/
+done
+npm run build-browser
+npm run test:wasm
+npm run test:browser
+```
+
+The `wasm64_emscripten` preset builds the 64-bit one, which needs Node.js 24 and `STRINGZILLA_RUNTIME=wasm64-v128relaxed`.
+
 Log capabilities:
 
 ```bash
 npm link stringzilla
-node --input-type=module -e "import('stringzilla').then(m=>console.log(m.default.Device.cpu.capabilitiesEnabled))"
+node --input-type=module -e "import('stringzilla').then(m=>console.log(m.Device.cpu.capabilitiesEnabled))"
 ```
 
 Check files that would be included in the package:

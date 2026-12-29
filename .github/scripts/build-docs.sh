@@ -33,7 +33,7 @@ mapfile -t swift_sources < <(git ls-files 'swift/*.swift' ':!swift/Test.swift')
 swiftc -emit-module -emit-module-path build/docs-scratch/StringZilla.swiftmodule -module-name StringZilla \
     -package-name StringZilla -parse-as-library -I c -I include \
     -emit-symbol-graph -emit-symbol-graph-dir "$out/swift" "${swift_sources[@]}"
-cp javascript/stringzilla.js javascript/stringzilla.d.ts "$out/javascript/"
+cp javascript/*.ts "$out/javascript/"
 cp golang/*.go golang/go.mod "$out/go/" && rm -f "$out"/go/*_test.go
 # `mojo doc` needs only the compiler, not the environment `pixi.toml` builds the library in.
 pixi exec -c conda-forge -c https://conda.modular.com/max --spec 'mojo>=1.3.0,<1.4' \

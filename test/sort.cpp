@@ -63,14 +63,13 @@ static sort_backend_t const sort_dispatched {"dispatched", cpu_best<sz_sort_orde
  *  live in @c test_sort_reference_equivalence, as this tier costs the same at any multiplier.
  */
 void test_sort_unit() {
-    using strs_t = std::vector<std::string>;
     using order_t = std::vector<sz_size_t>;
 
     // Byte arg-sort: {"banana","apple","cherry"} sorts lexicographically to {1, 0, 2}, and uncased
     // {"Banana","apple"} case-folds to {"banana","apple"}, ordering them {1, 0}.
     check_sort_unit_(sort_dispatched);
-    auto const [fruit_order, fruit_status] = sz::argsort(strs_t {"banana", "apple", "cherry"});
-    auto const [uncased_order, uncased_status] = sz::argsort_utf8_uncased(strs_t {"Banana", "apple"});
+    auto const [fruit_order, fruit_status] = sz::argsort(std::vector<std::string> {"banana", "apple", "cherry"});
+    auto const [uncased_order, uncased_status] = sz::argsort_utf8_uncased(std::vector<std::string> {"Banana", "apple"});
     expect_true(sz::succeeded(fruit_status) && sz::succeeded(uncased_status));
     expect_equal(order_t(fruit_order.begin(), fruit_order.end()), order_t({1u, 0u, 2u}));
     expect_equal(order_t(uncased_order.begin(), uncased_order.end()), order_t({1u, 0u}));
@@ -126,9 +125,9 @@ void test_sort_unit() {
     }
 
     // Basic tests with predetermined orders.
-    auto const [sorted_order, sorted_status] = sz::argsort(strs_t({"a", "b", "c", "d"}));
-    auto const [rotated_order, rotated_status] = sz::argsort(strs_t({"b", "c", "d", "a"}));
-    auto const [swapped_order, swapped_status] = sz::argsort(strs_t({"b", "a", "d", "c"}));
+    auto const [sorted_order, sorted_status] = sz::argsort(std::vector<std::string>({"a", "b", "c", "d"}));
+    auto const [rotated_order, rotated_status] = sz::argsort(std::vector<std::string>({"b", "c", "d", "a"}));
+    auto const [swapped_order, swapped_status] = sz::argsort(std::vector<std::string>({"b", "a", "d", "c"}));
     expect_true(sz::succeeded(sorted_status) && sz::succeeded(rotated_status) && sz::succeeded(swapped_status));
     expect_equal(order_t(sorted_order.begin(), sorted_order.end()), order_t({0u, 1u, 2u, 3u}));
     expect_equal(order_t(rotated_order.begin(), rotated_order.end()), order_t({3u, 0u, 1u, 2u}));
@@ -136,25 +135,25 @@ void test_sort_unit() {
 
     // A failed sort answers nothing, never the strings in their original order.
     sz::cpu_stream_t const kernelless = sz::cpu_stream_t::from_raw(0, nullptr);
-    auto const [failed_order, failed_status] = sz::argsort(strs_t({"b", "a"}), 0, sort_direction_t::ascending_k,
-                                                           std::allocator<char>(), kernelless);
+    auto const [failed_order, failed_status] = sz::argsort(
+        std::vector<std::string>({"b", "a"}), 0, sort_direction_t::ascending_k, std::allocator<char>(), kernelless);
     expect_equal(failed_status, sz::status_t::missing_kernel_k);
     expect_equal(failed_order.size(), 0u);
 
     // Single character vs multi-character strings
-    auto const [length_order, length_status] = sz::argsort(strs_t({"aa", "a", "aaa", "aa"}));
+    auto const [length_order, length_status] = sz::argsort(std::vector<std::string>({"aa", "a", "aaa", "aa"}));
     expect_true(sz::succeeded(length_status));
     expect_equal(order_t(length_order.begin(), length_order.end()), order_t({1u, 0u, 3u, 2u}));
 
     // Mix of short and long strings with common prefixes
-    strs_t const prefixed_words = {"test", "t", "testing", "te", "tests", "testify", "tea", "team"};
+    std::vector<std::string> const prefixed_words = {"test", "t", "testing", "te", "tests", "testify", "tea", "team"};
     auto const [prefix_order, prefix_status] = sz::argsort(prefixed_words);
     expect_true(sz::succeeded(prefix_status));
     expect_equal(order_t(prefix_order.begin(), prefix_order.end()), order_t({1u, 3u, 6u, 7u, 0u, 5u, 2u, 4u}));
 
     // A prefix spanning dozens of pgram windows, so only the numeric tail decides the order.
     {
-        strs_t shared_prefix;
+        std::vector<std::string> shared_prefix;
         for (std::size_t i = 0; i < 33; ++i) shared_prefix.push_back(std::string(400, 'a') + std::to_string(i));
         order_t expected(shared_prefix.size());
         std::iota(expected.begin(), expected.end(), 0u);
@@ -173,21 +172,21 @@ void test_sort_unit() {
     }
 
     // Single character vs multi-character strings with varied patterns
-    auto const [pattern_order, pattern_status] = sz::argsort(
-        strs_t({"zebra", "z", "zoo", "zip", "zap", "a", "apple", "ant", "ark", "mango", "m", "maple"}));
+    auto const [pattern_order, pattern_status] = sz::argsort(std::vector<std::string>(
+        {"zebra", "z", "zoo", "zip", "zap", "a", "apple", "ant", "ark", "mango", "m", "maple"}));
     expect_true(sz::succeeded(pattern_status));
     expect_equal(order_t(pattern_order.begin(), pattern_order.end()),
                  order_t({5u, 7u, 6u, 8u, 10u, 9u, 11u, 1u, 4u, 0u, 3u, 2u}));
 
     // Numeric-like strings of varying lengths
-    strs_t const numerals = {"100", "1", "10", "1000", "11", "111", "101", "110"};
+    std::vector<std::string> const numerals = {"100", "1", "10", "1000", "11", "111", "101", "110"};
     auto const [numeric_order, numeric_status] = sz::argsort(numerals);
     expect_true(sz::succeeded(numeric_status));
     expect_equal(order_t(numeric_order.begin(), numeric_order.end()), order_t({1u, 2u, 0u, 3u, 6u, 4u, 7u, 5u}));
 
     // Real names with varied lengths and prefixes
     auto const [name_order, name_status] = sz::argsort(
-        strs_t({"Anna", "Andrew", "Alex", "Bob", "Bobby", "Charlie", "Chris", "David", "Dan"}));
+        std::vector<std::string>({"Anna", "Andrew", "Alex", "Bob", "Bobby", "Charlie", "Chris", "David", "Dan"}));
     expect_true(sz::succeeded(name_status));
     expect_equal(order_t(name_order.begin(), name_order.end()), order_t({2u, 1u, 0u, 3u, 4u, 5u, 6u, 8u, 7u}));
 }
@@ -196,7 +195,6 @@ void test_sort_unit() {
 void test_intersect_unit() {
     check_intersect_unit_(cpu_best<sz_intersect_best>);
 
-    using strs_t = std::vector<std::string>;
     using result_t = sz::intersect_result_t;
 
     // The mapping aren't guaranteed to be in any specific order, so we will sort them for comparisons.
@@ -210,10 +208,10 @@ void test_intersect_unit() {
 
     // Predetermined simple cases
     {
-        strs_t abcd({"a", "b", "c", "d"});
-        strs_t dcba({"d", "c", "b", "a"});
-        strs_t abs({"a", "b", "s"});
-        strs_t empty;
+        std::vector<std::string> abcd({"a", "b", "c", "d"});
+        std::vector<std::string> dcba({"d", "c", "b", "a"});
+        std::vector<std::string> abs({"a", "b", "s"});
+        std::vector<std::string> empty;
         // Empty sets
         {
             auto const [both_empty, both_empty_status] = sz::intersect(empty, empty);
@@ -255,7 +253,6 @@ void test_intersect_unit() {
  */
 void test_intersect_equivalence() {
     split_mix_generator_t generator {case_stream_key()};
-    using strs_t = std::vector<std::string>;
 
     struct {
         std::size_t min_length;
@@ -273,8 +270,8 @@ void test_intersect_equivalence() {
                 generator, experiment.min_length + generator() % (experiment.max_length - experiment.min_length + 1),
                 "ab"));
 
-        strs_t all_strings(random_strings.begin(), random_strings.end());
-        strs_t first_half(all_strings.begin(), all_strings.begin() + all_strings.size() / 2);
+        std::vector<std::string> all_strings(random_strings.begin(), random_strings.end());
+        std::vector<std::string> first_half(all_strings.begin(), all_strings.begin() + all_strings.size() / 2);
 
         // Try different joins
         auto const [result, intersect_status] = sz::intersect(all_strings, first_half);
@@ -296,7 +293,6 @@ void test_intersect_equivalence() {
  */
 void test_sort_reference_equivalence() {
     split_mix_generator_t generator {case_stream_key()};
-    using strs_t = std::vector<std::string>;
     using order_t = std::vector<sz_size_t>;
 
     // Sizes scale with the multiplier, as this tier's contract requires. The largest crosses 100k strings
@@ -307,7 +303,7 @@ void test_sort_reference_equivalence() {
     // Test on long strings of identical length.
     for (std::size_t string_length : {5u, 25u}) {
         for (std::size_t dataset_size : dataset_sizes) {
-            strs_t dataset;
+            std::vector<std::string> dataset;
             dataset.reserve(dataset_size);
             for (std::size_t i = 0; i < dataset_size; ++i)
                 dataset.push_back(sz::test::random_string(generator, string_length, "ab"));
@@ -324,7 +320,7 @@ void test_sort_reference_equivalence() {
 
     // Test on random very small strings of varying lengths, likely with many equal inputs.
     for (std::size_t dataset_size : dataset_sizes) {
-        strs_t dataset;
+        std::vector<std::string> dataset;
         dataset.reserve(dataset_size);
         for (std::size_t i = 0; i < dataset_size; ++i)
             dataset.push_back(sz::test::random_string(generator, i % 6, "ab"));
@@ -341,7 +337,7 @@ void test_sort_reference_equivalence() {
 
     // Test on random strings of varying lengths.
     for (std::size_t dataset_size : dataset_sizes) {
-        strs_t dataset;
+        std::vector<std::string> dataset;
         dataset.reserve(dataset_size);
         constexpr std::size_t min_length = 6;
         for (std::size_t i = 0; i < dataset_size; ++i)
@@ -359,7 +355,7 @@ void test_sort_reference_equivalence() {
 
     // Test on random strings of varying lengths with zero characters.
     for (std::size_t dataset_size : dataset_sizes) {
-        strs_t dataset;
+        std::vector<std::string> dataset;
         dataset.reserve(dataset_size);
         for (std::size_t i = 0; i < dataset_size; ++i)
             dataset.push_back(sz::test::random_string(generator, i % 32, std::string_view("ab\0", 3)));
@@ -391,7 +387,7 @@ void test_sort_reference_equivalence() {
     };
 
     // A duplicate-heavy, mixed-case, multi-script dataset exercising every new knob.
-    strs_t mixed;
+    std::vector<std::string> mixed;
     {
         char const *seed_words[] = {"apple",  "Apple",   "APPLE",  "banana", "BANANA", "ab",     "AB", "Ab", "aB",
                                     "straße", "STRASSE", "Straße", "Привет", "привет", "ПРИВЕТ", "",   "a",  "A"};

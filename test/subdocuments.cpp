@@ -189,7 +189,7 @@ void test_subdocuments_safety() {
     // a 64-bit one asks the allocator for all of it, here one that refuses everything.
     std::string deep_path = "$";
     for (std::size_t step = 0; step != 64; ++step) deep_path += ".a";
-    sized_heap_t refusing;
+    size_checked_heap_t refusing;
     refusing.growths_left = 0;
     sz_subdocuments_engine_t engine;
     expect_equal(subdocuments_compile_(subdocuments_dispatched, &engine, std::vector<std::string>(10000, deep_path),

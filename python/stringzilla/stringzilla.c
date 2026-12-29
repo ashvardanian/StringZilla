@@ -137,7 +137,9 @@ int sz_py_export_engine_placement(PyObject *capabilities_object, PyObject *strea
     // Dispatch picks the group of the highest bit, so only a mask below every GPU's runs on the CPU
     if (*capabilities >= sz_cap_cuda_k) {
         if (*stream) return 0;
-        sz_py_raise_status(sz_missing_gpu_k, "a GPU capability without a stream");
+        if (stream_object && stream_object != Py_None)
+            PyErr_SetString(PyExc_BufferError, "a CPU stream can't run a call on a GPU");
+        else sz_py_raise_status(sz_missing_gpu_k, "a GPU capability without a stream");
         return -1;
     }
     if (*stream) {
@@ -187,11 +189,12 @@ static PyObject *capabilities_read_(sz_status_t (*query)(sz_capability_t *), cha
     return capabilities_reported_(status, capabilities, context);
 }
 
-/** A stream that owns its handle. */
+/** A GPU stream that owns its handle, or a CPU one with a null handle and its thread count. */
 typedef struct {
     PyObject ob_base;
     sz_stream_t handle;
     void (*free)(sz_stream_t);
+    sz_size_t threads;
 } Stream;
 
 static PyTypeObject *StreamType;
@@ -204,7 +207,7 @@ static PyObject *stream_wrapped_(PyObject *type, sz_stream_t handle, void (*rele
         release(handle);
         return NULL;
     }
-    wrapped->handle = handle, wrapped->free = release;
+    wrapped->handle = handle, wrapped->free = release, wrapped->threads = 1;
     return (PyObject *)wrapped;
 }
 
@@ -422,10 +425,13 @@ static PyObject *module_synchronize(PyObject *unused_module, PyObject *const *ar
 
 static char const doc_Stream[] =                                                                     //
     "A stream on one device, freed with this object once its work is done, for every `stream=`.\n\n" //
-    "Its vendor opens it by the ordinal its runtime numbers the device with. The CPU needs none.\n"  //
+    "A GPU vendor opens it by the ordinal its runtime numbers the device with, and the CPU by its\n" //
+    "threads. Verbs only enqueue on a GPU stream, but finish on a CPU one before they return.\n"     //
     "One that adopts a vendor stream leaves it to the caller and frees only its own record.\n\n"     //
     "Signature:\n"                                                                                   //
     "    >>> class Stream:\n"                                                                        //
+    "    ...     @classmethod\n"                                                                     //
+    "    ...     def cpu(cls, threads=0, /) -> Stream: ...\n"                                        //
     "    ...     @classmethod\n"                                                                     //
     "    ...     def cuda(cls, ordinal, /) -> Stream: ...\n"                                         //
     "    ...     @classmethod\n"                                                                     //
@@ -438,6 +444,19 @@ static char const doc_Stream[] =                                                
     "    ...     def adopt_rocm(cls, ordinal, handle, /) -> Stream: ...\n"                           //
     "    ...     @classmethod\n"                                                                     //
     "    ...     def adopt_metal(cls, ordinal, handle, /) -> Stream: ...";
+
+static char const doc_Stream_cpu[] =                                                              //
+    "Open a stream that splits each call's strings over CPU threads.\n\n"                         //
+    "A call given no stream runs on the calling thread alone. Outputs match for any count, but\n" //
+    "`find`, `replace` and `extract` walk the strings twice when more than one runs.\n\n"         //
+    "Args:\n"                                                                                     //
+    "    threads (int): The most threads a call runs on, or 0 for every core allowed.\n\n"        //
+    "Example:\n"                                                                                  //
+    "    >>> engine = sz.LevenshteinEngine(sz.Strings(['hello']))\n"                              //
+    "    >>> out = memoryview(bytearray(16)).cast('Q', (1, 2))\n"                                 //
+    "    >>> engine.distances(sz.Strings(['hallo', 'help']), out, stream=sz.Stream.cpu(2))\n"     //
+    "    >>> out.tolist()\n"                                                                      //
+    "    [[1, 2]]";
 
 static char const doc_Stream_open[] =                                                       //
     "Open a stream on one device of this vendor, raising ValueError past the last one.\n\n" //
@@ -453,6 +472,20 @@ static char const doc_Stream_adopt[] =                                          
     "        or 0 for the default stream of that device, a new queue on Metal.\n\n"                 //
     "Example:\n"                                                                                    //
     "    >>> sz.Stream.adopt_cuda(0, torch.cuda.current_stream().cuda_stream)  # doctest: +SKIP";
+
+static void stream_free_cpu_(sz_stream_t stream) { sz_unused_(stream); }
+
+static PyObject *Stream_cpu(PyObject *type, PyObject *const *args, Py_ssize_t args_count) {
+    if (args_count > 1)
+        return PyErr_Format(PyExc_TypeError, "Stream.cpu() takes at most 1 argument, got %zd", args_count);
+    Py_ssize_t const threads = args_count ? PyLong_AsSsize_t(args[0]) : 0;
+    if (threads == -1 && PyErr_Occurred()) return NULL;
+    if (threads < 0)
+        return PyErr_Format(PyExc_ValueError, "Stream.cpu(): threads must be non-negative, got %zd", threads);
+    PyObject *const stream = stream_wrapped_(type, NULL, stream_free_cpu_);
+    if (stream) ((Stream *)stream)->threads = threads ? (sz_size_t)threads : sz_parallel_concurrency();
+    return stream;
+}
 
 static PyObject *Stream_cuda(PyObject *type, PyObject *ordinal) {
     return stream_created_(type, sz_stream_init_cuda, sz_stream_free_cuda, ordinal, "Stream.cuda()");
@@ -486,6 +519,7 @@ static void Stream_dealloc(Stream *self) {
 }
 
 static PyMethodDef Stream_methods[] = {
+    {"cpu", (PyCFunction)Stream_cpu, METH_CLASS | METH_FASTCALL, doc_Stream_cpu},
     {"cuda", Stream_cuda, METH_CLASS | METH_O, doc_Stream_open},
     {"rocm", Stream_rocm, METH_CLASS | METH_O, doc_Stream_open},
     {"metal", Stream_metal, METH_CLASS | METH_O, doc_Stream_open},
@@ -928,6 +962,18 @@ int sz_py_export_stream(PyObject *stream_object, sz_stream_t *stream) {
         return -1;
     }
     *stream = absent ? NULL : ((Stream *)stream_object)->handle;
+    return 0;
+}
+
+int sz_py_export_parallel_stream(PyObject *stream_object, sz_capability_t capability, sz_stream_or_threads_t *stream) {
+    if (sz_py_export_stream(stream_object, &stream->handle) != 0) return -1;
+    int const absent = !stream_object || stream_object == Py_None, on_gpu = capability >= sz_cap_cuda_k;
+    if (!absent && on_gpu != (stream->handle != NULL)) {
+        PyErr_SetString(PyExc_BufferError,
+                        on_gpu ? "a CPU stream can't run a call on a GPU" : "a GPU stream can't run a call on the CPU");
+        return -1;
+    }
+    stream->threads = absent ? 1 : ((Stream *)stream_object)->threads;
     return 0;
 }
 

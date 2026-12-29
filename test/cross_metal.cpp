@@ -145,7 +145,7 @@ void test_cross_metal(std::size_t ordinal) {
         sz_subdocuments_workspace_metal,
     };
     run_test_case("check_ngrams_sketches_device_grid_(metal)", metal_gate,
-                  rewound_(runtime, [&](split_mix_generator_t &generator) {
+                  with_rewound_arena_(runtime, [&](split_mix_generator_t &generator) {
                       sz_metal_call_t const call {sz_stream_record_metal_(runtime.stream), nullptr, nullptr};
                       // Using over half the memory leaves room for one SIMD group.
                       sz_size_t const bytes = sz_metal_count_(call.record->state->device, "maxThreadgroupMemoryLength");

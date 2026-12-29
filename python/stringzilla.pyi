@@ -1571,8 +1571,15 @@ def synchronize(capabilities: Capability, stream: Stream | None = None) -> None:
 class Stream:
     """A stream on one device, freed with this object once its work is done, for every `stream=`.
 
+    Verbs only enqueue on a GPU stream, but finish on a CPU one before they return.
     One that adopts a vendor stream leaves it to the caller and frees only its own record.
     """
+
+    @classmethod
+    def cpu(cls, threads: int = 0, /) -> Stream:
+        """A stream that splits each call's strings over CPU threads, 0 for every processor this
+        process may use. A call given no stream runs on the calling thread alone, and `find`,
+        `replace` and `extract` walk the strings twice when more than one thread runs."""
 
     @classmethod
     def cuda(cls, ordinal: int, /) -> Stream:
@@ -2499,6 +2506,8 @@ class LevenshteinEngine:
         The `workspace=` that `distances` takes for up to that many candidates of that many bytes
         together, from those sizes alone. A device engine ignores the bytes and never joins.
 
+        Pass the stream the verb will take: every thread of a CPU one writes a scratch of its own.
+
         Example:
           >>> engine = sz.LevenshteinEngine(sz.Strings(['hello']))
           >>> engine.distances_workspace(2, 9).device.fastest_bytes > 0
@@ -2532,9 +2541,9 @@ class LevenshteinEngine:
             shorter. A GPU engine reads neither hint.
           bound (int, optional): The largest distance reported exactly. A candidate past it reports
             exactly bound + 1, and None keeps every distance exact.
-          stream (Stream, optional): A stream of the engine's device, or None on the
-            CPU. A device engine enqueues there, so `out` must be device-reachable; a host
-            engine raises BufferError.
+          stream (Stream, optional): A stream of the engine's device, or None for the
+            calling thread. A device engine enqueues there, so `out` must be device-reachable; a host
+            engine takes only `Stream.cpu`.
           workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at
             least the `device.smallest_bytes` of `distances_workspace(len(candidates), candidates_bytes)`
             for the candidates' total bytes. With it the call allocates nothing and, on a GPU,
@@ -2605,6 +2614,8 @@ class NgramsEngine:
         The `workspace=` that `overlaps` takes for up to that many candidates of that many
         bytes together, from those sizes alone; zero on a GPU.
 
+        Pass the stream the verb will take: every thread of a CPU one writes a scratch of its own.
+
         Example:
           >>> engine = sz.NgramsEngine(sz.Strings(['abcdef']), [3])
           >>> engine.overlaps_workspace(2, 9).device.fastest_bytes > 0
@@ -2635,8 +2646,8 @@ class NgramsEngine:
           radius (float, optional): The furthest distance a pair may lie at and still score exactly,
             a distance being the misses over the query's distinct N-grams, summed over every width.
             A pair past it scores 0.0 at every width, and None or 1.0 keep every score exact.
-          stream (Stream, optional): A stream of the engine's device, or None on the
-            CPU. A device engine only enqueues there; a host engine raises BufferError.
+          stream (Stream, optional): A stream of the engine's device, or None for the
+            calling thread. A device engine only enqueues there; a host engine takes only `Stream.cpu`.
           workspace (buffer, optional): At least `overlaps_workspace(...).device.smallest_bytes` for these
             candidates, which the call writes; without it a CPU call takes one of its own.
         Example:
@@ -2654,13 +2665,21 @@ class NgramsEngine:
         The `workspace=` that `sketches` takes for up to that many texts of that many bytes
         together at that many slots a sketch: 4 bytes a slot on the CPU, zero on a GPU.
 
+        Pass the stream the verb will take: every thread of a CPU one writes a scratch of its own.
+
         Example:
           >>> engine = sz.NgramsEngine(sz.Strings([]), [4])
           >>> engine.sketches_workspace(2, 22, 512).device.fastest_bytes >= 2048
           True
         """
     def sketches(
-        self, texts: Strings, /, out: _Buffer, *, stream: Stream | None = None, workspace: _Buffer | None = None
+        self,
+        texts: Strings,
+        /,
+        out: _Buffer,
+        *,
+        stream: Stream | None = None,
+        workspace: _Buffer | None = None,
     ) -> None:
         """sketches(texts, out, *, stream=None, workspace=None) -> None
 
@@ -2675,8 +2694,8 @@ class NgramsEngine:
           texts (Strings): Texts to sketch.
           out (buffer): Writable 2-D buffer of unsigned bytes, at least len(texts) rows, contiguous
             along its column axis; its column count is the number of slots, at least 1.
-          stream (Stream, optional): A stream of the engine's device, or None on the
-            CPU. A device engine only enqueues there; a host engine raises BufferError.
+          stream (Stream, optional): A stream of the engine's device, or None for the
+            calling thread. A device engine only enqueues there; a host engine takes only `Stream.cpu`.
           workspace (buffer, optional): At least `sketches_workspace(...).device.smallest_bytes` for these
             texts and slots, which the call writes; without it a CPU call takes one of its own.
         Example:
@@ -2923,6 +2942,8 @@ class RegexEngine:
         The `workspace=` that every verb takes for up to that many haystacks of that many bytes
         together, from those sizes alone. One size serves every verb, and no call joins.
 
+        Pass the stream the verb will take: every thread of a CPU one writes a scratch of its own.
+
         Example:
           >>> engine = sz.RegexEngine(sz.Strings(['[0-9]+']))
           >>> engine.workspace(2, 9).device.fastest_bytes > 0
@@ -2946,7 +2967,7 @@ class RegexEngine:
         Args:
           haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.
           out (buffer): Writable 1-D buffer of (len(haystacks) + 7) // 8 bytes.
-          stream (Stream, optional): A stream of the engine's device, or None.
+          stream (Stream, optional): A stream of the engine's device, or None for the calling thread.
           workspace (buffer, optional): At least `workspace().device.smallest_bytes` for these haystacks, which the
             engine's device reaches; required on a GPU, allocated per call on a CPU.
           overflow (buffer, optional): One pointer-width word the call writes in stream order,
@@ -2977,7 +2998,7 @@ class RegexEngine:
         Args:
           haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.
           out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per haystack.
-          stream (Stream, optional): A stream of the engine's device, or None.
+          stream (Stream, optional): A stream of the engine's device, or None for the calling thread.
           workspace (buffer, optional): At least `workspace().device.smallest_bytes` for these haystacks, which the
             engine's device reaches; required on a GPU, allocated per call on a CPU.
           overflow (buffer, optional): One pointer-width word the call writes in stream order,
@@ -3015,7 +3036,7 @@ class RegexEngine:
             None makes the call a pure size query.
           offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding
             len(haystacks) + 1 boundaries into `matches`, the last being the total.
-          stream (Stream, optional): A stream of the engine's device, or None.
+          stream (Stream, optional): A stream of the engine's device, or None for the calling thread.
           workspace (buffer, optional): At least `workspace().device.smallest_bytes` for these haystacks, which the
             engine's device reaches; required on a GPU, allocated per call on a CPU.
           overflow (buffer, optional): One pointer-width word the call writes in stream order,
@@ -3055,7 +3076,7 @@ class RegexEngine:
           target (buffer or None): Writable, contiguous byte buffer; None makes the call a size query.
           offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding
             len(haystacks) + 1 rewritten boundaries, the last being the total.
-          stream (Stream, optional): A stream of the engine's device, or None.
+          stream (Stream, optional): A stream of the engine's device, or None for the calling thread.
           workspace (buffer, optional): At least `workspace().device.smallest_bytes` for these haystacks, which the
             engine's device reaches; required on a GPU, allocated per call on a CPU.
           overflow (buffer, optional): One pointer-width word the call writes in stream order,
@@ -3099,7 +3120,7 @@ class RegexEngine:
             None makes the call a pure size query.
           offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding
             len(haystacks) + 1 boundaries into `groups`, the last being the total.
-          stream (Stream, optional): A stream of the engine's device, or None.
+          stream (Stream, optional): A stream of the engine's device, or None for the calling thread.
           workspace (buffer, optional): At least `workspace().device.smallest_bytes` for these haystacks, which the
             engine's device reaches; required on a GPU, allocated per call on a CPU.
           overflow (buffer, optional): One pointer-width word the call writes in stream order,
@@ -3172,6 +3193,8 @@ class SubdocumentsEngine:
         the documents nesting deeper than it seats in `overflow=`. On a device, which documents
         count as overflow at such a size can differ between calls.
 
+        Pass the stream the verb will take: every thread of a CPU one writes a scratch of its own.
+
         Example:
           >>> engine = sz.SubdocumentsEngine(sz.Strings(['$..name']))
           >>> engine.workspace(2, 64).device.fastest_bytes > 0
@@ -3196,7 +3219,7 @@ class SubdocumentsEngine:
         Args:
           documents (Strings): Documents to walk, from `Strings.copy` on a GPU.
           out (buffer): Writable 1-D buffer of (len(documents) + 7) // 8 bytes.
-          stream (Stream, optional): A stream of the engine's device, or None.
+          stream (Stream, optional): A stream of the engine's device, or None for the calling thread.
           workspace (buffer, optional): At least `workspace(...).device.smallest_bytes` for these documents,
             which the call writes; without it a CPU call takes one of its own, and a device call
             refuses.
@@ -3231,9 +3254,9 @@ class SubdocumentsEngine:
         Args:
           documents (Strings): Documents to walk, from `Strings.copy` on a GPU.
           out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per document.
-          stream (Stream, optional): A stream of the engine's device, or None.
+          stream (Stream, optional): A stream of the engine's device, or None for the calling thread.
             A device engine enqueues there and returns, so `out` must be device-reachable
-            and read only after the caller joins the stream; a host engine raises BufferError.
+            and read only after the caller joins the stream; a host engine takes only `Stream.cpu`.
           workspace (buffer, optional): At least `workspace(...).device.smallest_bytes` for these documents,
             which the call writes; without it a CPU call takes one of its own, and a device call
             refuses.
@@ -3277,9 +3300,9 @@ class SubdocumentsEngine:
             None makes the call a pure size query.
           offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding
             len(documents) + 1 boundaries into `matches`, the last being the total.
-          stream (Stream, optional): A stream of the engine's device, or None.
+          stream (Stream, optional): A stream of the engine's device, or None for the calling thread.
             A device engine enqueues there and returns, so both buffers must be device-reachable
-            and read only after the caller joins the stream; a host engine raises BufferError.
+            and read only after the caller joins the stream; a host engine takes only `Stream.cpu`.
           workspace (buffer, optional): At least `workspace(...).device.smallest_bytes` for these documents,
             which the call writes; without it a CPU call takes one of its own, and a device call
             refuses.
@@ -3363,6 +3386,8 @@ class SubstringsEngine:
         The `workspace=` that every verb takes for up to that many haystacks of that many bytes
         together, from those sizes alone. One size serves every verb, and no call joins.
 
+        Pass the stream the verb will take: every thread of a CPU one writes a scratch of its own.
+
         Example:
           >>> engine = sz.SubstringsEngine(sz.Strings(['he', 'she']))
           >>> engine.workspace(2, 9).device.fastest_bytes > 0
@@ -3384,7 +3409,7 @@ class SubstringsEngine:
         Args:
           haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.
           out (buffer): Writable 1-D buffer of (len(haystacks) + 7) // 8 bytes.
-          stream (Stream, optional): A stream of the engine's device, or None.
+          stream (Stream, optional): A stream of the engine's device, or None for the calling thread.
           workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at
             least `workspace(len(haystacks)).device.smallest_bytes`. With it the call allocates nothing
             and, on a GPU, enqueues and returns; without it the call allocates `device.fastest_bytes`
@@ -3413,9 +3438,9 @@ class SubstringsEngine:
         Args:
           haystacks (Strings): Texts to search, from `Strings.copy` on a GPU.
           out (buffer): Writable 1-D buffer of pointer-width unsigned integers, one per haystack.
-          stream (Stream, optional): A stream of the engine's device, or None.
+          stream (Stream, optional): A stream of the engine's device, or None for the calling thread.
             A device engine enqueues there, so `out` must be device-reachable; a host engine
-            raises BufferError.
+            takes only `Stream.cpu`.
           workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at
             least `workspace(len(haystacks)).device.smallest_bytes`. With it the call allocates nothing
             and, on a GPU, enqueues and returns; without it the call allocates `device.fastest_bytes`
@@ -3457,9 +3482,9 @@ class SubstringsEngine:
             None makes the call a pure size query.
           offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding
             len(haystacks) + 1 boundaries into `matches`, the last being the total after the cover.
-          stream (Stream, optional): A stream of the engine's device, or None.
+          stream (Stream, optional): A stream of the engine's device, or None for the calling thread.
             A device engine enqueues there, so both buffers must be device-reachable; a host engine
-            raises BufferError.
+            takes only `Stream.cpu`.
           workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at
             least `workspace(len(haystacks)).device.smallest_bytes`. With it the call allocates nothing
             and, on a GPU, enqueues and returns; without it the call allocates `device.fastest_bytes`
@@ -3503,9 +3528,9 @@ class SubstringsEngine:
           target (buffer or None): Writable, contiguous byte buffer; None makes the call a size query.
           offsets (buffer): Writable, contiguous 1-D buffer of pointer-width unsigned integers holding
             len(haystacks) + 1 rewritten boundaries, the last being the total.
-          stream (Stream, optional): A stream of the engine's device, or None.
+          stream (Stream, optional): A stream of the engine's device, or None for the calling thread.
             A device engine enqueues there, so both buffers must be device-reachable; a host engine
-            raises BufferError.
+            takes only `Stream.cpu`.
           workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at
             least `workspace(len(haystacks)).device.smallest_bytes`. With it the call allocates nothing
             and, on a GPU, enqueues and returns; without it the call allocates `device.fastest_bytes`
@@ -3554,9 +3579,9 @@ class SubstringsEngine:
           length_normalization (float, optional): The literature's b, in [0, 1].
           average_document_length (float, optional): Corpus-wide mean of the lengths above; required
             whenever length_normalization is positive.
-          stream (Stream, optional): A stream of the engine's device, or None.
+          stream (Stream, optional): A stream of the engine's device, or None for the calling thread.
             A device engine enqueues there, so `out` must be device-reachable; a host engine
-            raises BufferError.
+            takes only `Stream.cpu`.
           workspace (buffer, optional): Writable contiguous scratch the call's device reaches, at
             least `workspace(len(haystacks)).device.smallest_bytes`. With it the call allocates nothing
             and, on a GPU, enqueues and returns; without it the call allocates `device.fastest_bytes`

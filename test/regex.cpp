@@ -106,7 +106,6 @@ void test_regex_unit() {
 
     // The password rules of the known answers with a nested fourth lookaround and two more become
     // columns of both DFAs on CPUs, and with a seventh leave both DFAs, matching alike either way.
-    using cases_t = std::vector<substrings_case_t>;
     std::vector<std::string> const rules {"^(?<!x)(?=.*\\d)(?=.*[a-z])(?=.*[A-Z](?!\\s))(?!.*\\s).{8,}\\z",
                                           "^(?<!x)(?=.*\\d)(?=.*[a-z])(?=.*[A-Z](?!\\s))(?!.*\\s)(?=.{8}).{8,}\\z"};
     for (std::size_t index = 0; index != rules.size(); ++index) {
@@ -121,7 +120,7 @@ void test_regex_unit() {
         expect_true((engine.forward_rows != nullptr) == (index == 0) &&
                     (engine.reverse_rows != nullptr) == (index == 0));
         expect_equal(regex_matches_(regex_dispatched, &engine, {"Passw0rdX", "password1", "Sh0rt", "NODIGITS"}),
-                     cases_t({{0, 0, 0, 9}}));
+                     expected_matches_t({{0, 0, 0, 9}}));
         sz_regex_engine_free(&engine, nullptr);
         expect_equal(heap.live_allocations, 0);
     }
@@ -160,8 +159,8 @@ void test_regex_safety() {
                      sz_success_k);
         std::vector<std::string> const malformed {std::string("ab\xFF\xC3" "1\xE2\x82", 7), // `\xC3` ends before `1`
                                                   std::string("\x80\x80", 2)};
-        using cases_t = std::vector<substrings_case_t>;
-        expect_equal(regex_matches_(regex_dispatched, &engine, malformed), cases_t({{0, 0, 0, 2}, {0, 1, 4, 1}}));
+        expect_equal(regex_matches_(regex_dispatched, &engine, malformed),
+                     expected_matches_t({{0, 0, 0, 2}, {0, 1, 4, 1}}));
 
         // A stride of zero addresses no entry.
         regex_workspace_t workspace(sz_regex_workspace, &engine, haystack_views);

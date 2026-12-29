@@ -1,0 +1,29 @@
+{
+  "compileOnSave": false,
+  "exclude": ["node_modules", "dist"],
+  "include": [
+    "emscripten-glue.d.ts",
+    "native-addon.cjs",
+    "stringzilla.ts",
+    "stringzilla-wasm.ts",
+    "stringzilla-browser.ts",
+    "stringzilla-browser-extended.ts",
+    "wasm-probes.ts",
+    "types.ts"
+  ],
+  "compilerOptions": {
+    "allowJs": true,
+    "allowSyntheticDefaultImports": true,
+    "declaration": true,
+    "esModuleInterop": true,
+    "lib": ["ES2022"],
+    "target": "ES2022",
+    "moduleResolution": "node",
+    "noFallthroughCasesInSwitch": true,
+    "pretty": true,
+    "rootDir": ".",
+    "skipLibCheck": true,
+    "strict": true,
+    "types": ["node"]
+  }
+}

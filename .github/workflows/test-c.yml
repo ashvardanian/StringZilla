@@ -90,6 +90,28 @@ jobs:
           STRINGZILLA_SCALE: "0.1"
         run: ctest --preset debug
 
+  # The bindings' tile scheduler, the only code here that runs threads of its own.
+  test_ubuntu_tsan:
+    name: Test Tile Scheduler under ThreadSanitizer
+    runs-on: ubuntu-26.04
+    container: ghcr.io/ashvardanian/fatwheels:core-cpu@sha256:93472cd443a241391adf8e56c2c4b29ffd7535931eed38ede2018ccccf0e0295
+    timeout-minutes: 20
+    env:
+      CC: clang-23
+      CXX: clang++-23
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+      - name: Build with Clang 23
+        run: |
+          cmake -S . -B build_tsan -G Ninja -D CMAKE_BUILD_TYPE=RelWithDebInfo \
+            -D STRINGZILLA_BUILD_TEST=ON -D STRINGZILLA_BUILD_SANITIZERS=thread
+          cmake --build build_tsan --target stringzilla_parallel_test
+      - name: Test
+        run: ctest --test-dir build_tsan -R '^stringzilla_parallel_test$' --output-on-failure
+        env:
+          TSAN_OPTIONS: halt_on_error=1
+
   test_macos:
     name: Test on macOS
     runs-on: macos-26
@@ -338,7 +360,6 @@ jobs:
           grep ': skipped, ' qemu.log | sort -u >> "$GITHUB_STEP_SUMMARY" || true
 
   # The C++ suite every native platform runs; the strict rows' modules run with relaxed SIMD refused.
-  # The `utf8` filter stays until `test_hash_unit` stops asserting on wasm.
   test_wasm:
     name: Test on WebAssembly wasm32-wasip1 ${{ matrix.tier }}
     runs-on: ubuntu-26.04
@@ -361,9 +382,8 @@ jobs:
         run: |
           cmake --preset wasm32_wasi -D STRINGZILLA_MARCH=${{ matrix.tier }}
           cmake --build --preset wasm32_wasi
-      - name: Test UTF-8 Suites under Wasmtime
+      - name: Test under Wasmtime
         env:
-          STRINGZILLA_FILTER: utf8
           STRINGZILLA_SCALE: "0.05"
         run: |
           wasmtime -W relaxed-simd=${{ matrix.relaxed_simd }} -W exceptions=y \

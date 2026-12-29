@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig-base.json",
+  "compilerOptions": {
+    "module": "commonjs",
+    "outDir": "dist/cjs"
+  },
+  "exclude": [
+    "node_modules",
+    "dist",
+    "stringzilla-browser.ts",
+    "stringzilla-browser-extended.ts"
+  ]
+}

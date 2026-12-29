@@ -48,4 +48,5 @@ The Python modules follow the C++ translation units, with `string_types.py` cove
 
 ## JavaScript
 
-- `main.js` — Node test runner, invoked with `node --test`.
+- `main.js` — the suite of the native addon and every WebAssembly module, invoked with `node --test` and pointed at one of them by `STRINGZILLA_RUNTIME`.
+- `browser-runner.mjs`, `browser.html`, `browser.js`, `playwright.config.ts` — the same suite in Chromium and WebKit, invoked with `npm run test:browser`.

@@ -203,6 +203,19 @@ def test_an_adopted_stream_serves_like_an_owned_one():
     assert memoryview(distances).cast("Q").tolist() == [3, 0]
 
 
+@requires_cuda
+def test_engines_refuse_streams_of_the_other_kind():
+    """A CPU engine refuses a GPU stream and a GPU engine a CPU one, instead of running elsewhere."""
+    gpu, gpu_stream, cpu_stream = sz.capabilities_enabled_cuda(0), sz.Stream.cuda(0), sz.Stream.cpu(1)
+    queries, texts = sz.Strings(["kitten"]), sz.Strings(["sitting"])
+    distances = memoryview(sz.copy(8, gpu)).cast("Q", (1, 1))
+    with pytest.raises(BufferError):
+        sz.LevenshteinEngine(queries).distances(texts, distances, stream=gpu_stream)
+    engine = sz.LevenshteinEngine(queries, capabilities=gpu, stream=gpu_stream)
+    with pytest.raises(BufferError):
+        engine.distances(texts.copy(gpu, stream=gpu_stream), distances, stream=cpu_stream)
+
+
 def test_cpu_copies_read_like_their_strings():
     """A tape copied for the CPU reads like the strings it came from, on the host and in an engine."""
     texts = ["kitten", "", "sitting"]
@@ -271,6 +284,9 @@ def test_cpu_copies_of_buffers_are_writable_bytes():
         sz.copy(b"kitten", cuda, memory=sz.MemoryKind.PINNED)
     with pytest.raises(RuntimeError, match="no GPU"):
         sz.LevenshteinEngine(sz.Strings(["kitten"]), capabilities=cuda)
+    # A CPU stream names the wrong device instead of none.
+    with pytest.raises(BufferError):
+        sz.LevenshteinEngine(sz.Strings(["kitten"]), capabilities=cuda, stream=sz.Stream.cpu(8))
     with pytest.raises(RuntimeError, match="no GPU"):
         sz.Strings(texts).to_rows(memoryview(bytearray(16)).cast("B", (2, 8)), capabilities=cuda)
     for not_a_kind in ("pinned", 0):
@@ -370,9 +386,9 @@ def test_ngrams_radius_zeroes_pairs_past_it():
     with pytest.raises(ValueError, match="radius must be a share"):
         overlaps_for(radius=-0.5)
 
-    # A workspace of exactly the reported bytes scores alike, a byte less is refused, and the engine
-    # is never rebuilt under the calls that share it.
-    needed = engine.overlaps_workspace(len(candidates), 24).device.smallest_bytes
+    # A workspace for the longest candidate scores alike, a byte less is refused, and the engine is
+    # never rebuilt under the calls that share it.
+    needed = engine.overlaps_workspace(len(candidates), 8).device.smallest_bytes
     assert overlaps_for(workspace=bytearray(needed)) == exact
     with pytest.raises(ValueError, match="workspace needs at least"):
         overlaps_for(workspace=bytearray(needed - 1))

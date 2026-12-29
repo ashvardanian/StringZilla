@@ -184,15 +184,15 @@ Each takes a `validate` flag; when set, inputs are checked and `ErrInvalidUTF8` 
 
 ```go
 func UTF8UncasedFold(str string, validate bool) (string, error)
-func UTF8UncasedFind(haystack, needle string, validate bool) (index int64, length int64, err error)
+func UTF8UncasedSearch(haystack, needle string, validate bool) (index int64, length int64, err error)
 ```
 
 `UTF8UncasedFold` returns the case-folded string; folding may expand the output, so `"ß"` becomes `"ss"`.
-`UTF8UncasedFind` returns the byte `index` and matched byte `length` of the first uncased match, or `index == -1` when no match is found; an empty needle returns `0, 0`.
+`UTF8UncasedSearch` returns the byte `index` and matched byte `length` of the first uncased match, or `index == -1` when no match is found; an empty needle returns `0, 0`.
 
 ```go
 folded, _ := sz.UTF8UncasedFold("Straße", false) // "strasse"
-idx, length, _ := sz.UTF8UncasedFind("Hello WÖRLD", "wörld", false)
+idx, length, _ := sz.UTF8UncasedSearch("Hello WÖRLD", "wörld", false)
 // idx == 6, length == 6
 ```
 

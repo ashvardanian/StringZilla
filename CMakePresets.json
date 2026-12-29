@@ -200,20 +200,21 @@
     {
       "name": "wasm32_emscripten",
       "inherits": "base",
-      "displayName": "WebAssembly 32-bit under Emscripten - compile only",
+      "displayName": "WebAssembly 32-bit under Emscripten",
       "description": "The minimal module: one thread, SIMD128.",
       "toolchainFile": "${sourceDir}/cmake/toolchain-wasm32-emscripten.cmake",
       "cacheVariables": {
         "STRINGZILLA_MARCH": "v128",
+        "STRINGZILLA_MULTIVERSIONED": "OFF",
         "STRINGZILLA_BUILD_TEST": "OFF",
         "STRINGZILLA_BUILD_BENCH": "OFF",
-        "STRINGZILLA_BUILD_LIBRARIES": "OFF"
+        "STRINGZILLA_BUILD_LIBRARIES": "ON"
       }
     },
     {
       "name": "wasm64_emscripten",
       "inherits": "wasm32_emscripten",
-      "displayName": "WebAssembly 64-bit under Emscripten - compile only",
+      "displayName": "WebAssembly 64-bit under Emscripten",
       "description": "The extended module: Memory64, threads and Relaxed SIMD.",
       "toolchainFile": "${sourceDir}/cmake/toolchain-wasm64-emscripten.cmake",
       "cacheVariables": { "STRINGZILLA_MARCH": "v128relaxed" }

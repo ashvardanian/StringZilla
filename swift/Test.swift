@@ -87,21 +87,21 @@ func search(_ search: Search) throws {
     #expect(try "Straße".utf8UncasedFoldedBytes() == Array("strasse".utf8))
 }
 
-@Test func utf8UncasedFind() throws {
+@Test func utf8UncasedSearch() throws {
     let haystack =
         "Die Temperaturschwankungen im kosmischen Mikrowellenhintergrund sind ein Maß von etwa 20 µK.\n"
         + "Typografisch sieht man auch: ein Maß von etwa 20 μK."
     let needle = "EIN MASS VON ETWA 20 μK"
-    let first = try #require(haystack.utf8UncasedFind(substring: needle))
+    let first = try #require(haystack.utf8UncasedSearch(substring: needle))
     #expect(haystack[first] == "ein Maß von etwa 20 µK")
     let rest = String(haystack[first.upperBound...])
     let second = try #require(try UTF8UncasedNeedle(needle).findFirst(in: rest))
     #expect(rest[second] == "ein Maß von etwa 20 μK")
 }
 
-@Test func utf8UncasedFindEmptyNeedle() throws {
+@Test func utf8UncasedSearchEmptyNeedle() throws {
     let empty = "aé".startIndex ..< "aé".startIndex
-    #expect("aé".utf8UncasedFind(substring: "") == empty)
+    #expect("aé".utf8UncasedSearch(substring: "") == empty)
     #expect(try UTF8UncasedNeedle("").findFirst(in: "aé") == empty)
 }
 

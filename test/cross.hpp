@@ -235,7 +235,7 @@ inline std::string format_as(strings_outcome_t const &outcome) {
  *  for a failed allocation. A pointer it never handed out is left alone and counted. Growths and
  *  shrinks can be rationed, to refuse one at every step a kernel takes; freeing always succeeds.
  */
-struct sized_heap_t {
+struct size_checked_heap_t {
     std::map<void *, sz_size_t> blocks;
     std::size_t mismatches = 0;
 
@@ -246,21 +246,21 @@ struct sized_heap_t {
     std::size_t shrinks_left = (std::numeric_limits<std::size_t>::max)();
     sz_allocator_t allocator {};
 
-    sized_heap_t() noexcept {
+    size_checked_heap_t() noexcept {
         allocator.allocate = +[](sz_size_t bytes, void *handle, sz_stream_t) -> void * {
-            return static_cast<sized_heap_t *>(handle)->resize(nullptr, 0, bytes);
+            return static_cast<size_checked_heap_t *>(handle)->resize(nullptr, 0, bytes);
         };
         allocator.reallocate = +[](void *pointer, sz_size_t old_bytes, sz_size_t new_bytes, void *handle,
                                    sz_stream_t) -> void * {
-            return static_cast<sized_heap_t *>(handle)->resize(pointer, old_bytes, new_bytes);
+            return static_cast<size_checked_heap_t *>(handle)->resize(pointer, old_bytes, new_bytes);
         };
         allocator.free = +[](void *pointer, sz_size_t bytes, void *handle, sz_stream_t) {
-            static_cast<sized_heap_t *>(handle)->resize(pointer, bytes, 0);
+            static_cast<size_checked_heap_t *>(handle)->resize(pointer, bytes, 0);
         };
         allocator.handle = this;
     }
-    sized_heap_t(sized_heap_t const &) = delete;
-    sized_heap_t &operator=(sized_heap_t const &) = delete;
+    size_checked_heap_t(size_checked_heap_t const &) = delete;
+    size_checked_heap_t &operator=(size_checked_heap_t const &) = delete;
 
     /** Resizes the block at @p pointer, null when empty, from @p old_bytes to @p new_bytes. */
     void *resize(void *pointer, sz_size_t old_bytes, sz_size_t new_bytes) noexcept {
@@ -396,12 +396,12 @@ class strings_layouts_t {
 
 /** A caller's tape of 32-bit offsets, or 64-bit ones in @p layout, for @p count strings over
  *  @p payload_bytes, every byte and offset filled so that one a verb leaves unwritten shows. */
-struct caller_tape_t {
+struct tape_buffers_t {
     std::vector<char> payload;
     std::vector<sz_u32_t> offsets;
     std::vector<sz_u64_t> wide_offsets;
 
-    caller_tape_t(sz_size_t count, sz_size_t payload_bytes, sz_strings_layout_t layout = sz_strings_u32_tape_k)
+    tape_buffers_t(sz_size_t count, sz_size_t payload_bytes, sz_strings_layout_t layout = sz_strings_u32_tape_k)
         : payload(payload_bytes, '#') {
         if (layout == sz_strings_u32_tape_k) offsets.assign(count + 1, 0xFFFFFFFFu);
         else wide_offsets.assign(count + 1, ~sz_u64_t {0});
@@ -515,7 +515,7 @@ inline strings_outcome_t strings_bounded_(strings_backend_t const &backend, stri
                                           sz_strings_view_t const &strings, sz_size_t const *order, sz_size_t count) {
     std::vector<sz_size_t> const lengths = strings_lengths_(strings, order, count);
     sz_size_t const bytes = std::accumulate(lengths.begin(), lengths.end(), sz_size_t {0});
-    caller_tape_t tape(count, strings_bound_(verb, count, bytes));
+    tape_buffers_t tape(count, strings_bound_(verb, count, bytes));
     sz_size_t reports[2];
     return strings_outcome_(backend, verb, strings, order, count, tape.span(), reports);
 }
@@ -645,11 +645,11 @@ inline strings_outcome_t split_outcome_(strings_backend_t const &backend, split_
  *  offset, and a third fills blocks of both sizes, which must fit. */
 inline strings_outcome_t split_exact_(strings_backend_t const &backend, split_verb_t const &verb, std::string_view text,
                                       sz_strings_layout_t layout) {
-    caller_tape_t measuring(0, 0, layout);
+    tape_buffers_t measuring(0, 0, layout);
     strings_outcome_t const measured = split_outcome_(backend, verb, text.data(), text.size(), measuring.span());
-    caller_tape_t sizing(measured.count, 0, layout);
+    tape_buffers_t sizing(measured.count, 0, layout);
     strings_outcome_t const sized = split_outcome_(backend, verb, text.data(), text.size(), sizing.span());
-    caller_tape_t exact(measured.count, sized.overflow, layout);
+    tape_buffers_t exact(measured.count, sized.overflow, layout);
     strings_outcome_t const outcome = split_outcome_(backend, verb, text.data(), text.size(), exact.span());
     expect_true(measured.status == sz_success_k && outcome.count == measured.count && outcome.overflow == 0 &&
                 outcome.strings.size() == outcome.count);
@@ -687,7 +687,7 @@ inline void check_split_spans_(strings_backend_t const &backend, split_verb_t co
         std::vector<std::string> kept(held);
         for (sz_size_t index = 0, room = payload_bytes; index != held && expected[index].size() <= room; ++index)
             room -= expected[index].size(), kept[index] = expected[index];
-        caller_tape_t tape(held, payload_bytes);
+        tape_buffers_t tape(held, payload_bytes);
         strings_outcome_t const outcome = split_outcome_(backend, verb, text.data(), length, tape.span());
         if (outcome.status == sz_success_k && outcome.strings == kept && outcome.count == expected.size() &&
             outcome.overflow == (payload_bytes < bytes ? bytes : 0))
@@ -787,7 +787,7 @@ inline void check_strings_split_unit_(strings_backend_t const &backend) {
 
     // No bytes at a null text make one empty part at each delimiter, and no part at all otherwise.
     for (split_verb_t const &verb : split_verbs_()) {
-        caller_tape_t tape(1, 0);
+        tape_buffers_t tape(1, 0);
         expect_equal(split_outcome_(backend, verb, nullptr, 0, tape.span()).strings, split_oracle_(verb, ""));
     }
 
@@ -800,7 +800,7 @@ inline void check_strings_split_unit_(strings_backend_t const &backend) {
         expect_equal(split_outcome_(backend, comma, "ab,c,d", 6, measuring),
                      strings_outcome_t {sz_success_k, 0, {}, 0, 3});
         expect_equal(first, sz_u32_t {0});
-        caller_tape_t short_offsets(2, 3), no_payload(2, 0), short_payload(3, 2);
+        tape_buffers_t short_offsets(2, 3), no_payload(2, 0), short_payload(3, 2);
         expect_equal(split_outcome_(backend, comma, "a,b,c", 5, short_offsets.span()),
                      strings_outcome_t {sz_success_k, 0, {"a", "b"}, 0, 3});
         expect_equal(split_outcome_(backend, comma, ",,,", 3, no_payload.span()),
@@ -810,14 +810,14 @@ inline void check_strings_split_unit_(strings_backend_t const &backend) {
 
         // So do blocks running out past the first 64 or 128 bytes, a CR LF across byte 64 included.
         std::string const first_line(63, 'a'), crossing = first_line + "\r\nb\nc";
-        caller_tape_t short_lines(3, first_line.size());
+        tape_buffers_t short_lines(3, first_line.size());
         expect_equal(split_outcome_(backend, lines, crossing.data(), crossing.size(), short_lines.span()),
                      strings_outcome_t {sz_success_k, 0, {first_line, "", ""}, 65, 3});
         std::string const left(130, 'a'), right(130, 'b');
         for (split_verb_t const &verb : {comma, lines}) {
             std::string const cut = verb.delimiters.empty() ? "\r\n" : verb.delimiters;
             std::string const wide = left + cut + right + cut + "tail";
-            caller_tape_t wide_short_payload(3, left.size()), wide_short_offsets(1, wide.size());
+            tape_buffers_t wide_short_payload(3, left.size()), wide_short_offsets(1, wide.size());
             expect_equal(split_outcome_(backend, verb, wide.data(), wide.size(), wide_short_payload.span()),
                          strings_outcome_t {sz_success_k, 0, {left, "", ""}, 264, 3});
             expect_equal(split_outcome_(backend, verb, wide.data(), wide.size(), wide_short_offsets.span()),
@@ -831,7 +831,7 @@ inline void check_strings_split_unit_(strings_backend_t const &backend) {
     // block, and 32-bit offsets over `UINT32_MAX` bytes or more, ahead of any overlap, are refused
     // before anything is written.
     {
-        caller_tape_t tape(3, 8);
+        tape_buffers_t tape(3, 8);
         sz_strings_span_t const span = tape.span();
         sz_size_t word = 7;
         expect_equal(split_call_(backend, comma, "a,b", 3, span, nullptr), sz_unexpected_dimensions_k);
@@ -851,7 +851,7 @@ inline void check_strings_split_unit_(strings_backend_t const &backend) {
         expect_true(tape.payload == std::vector<char>(8, '#') && tape.offsets == std::vector<sz_u32_t>(4, 0xFFFFFFFFu));
         // A saturated last offset must exceed any 32-bit payload, so a payload of
         // `UINT32_MAX` is refused.
-        caller_tape_t widest(1, 1);
+        tape_buffers_t widest(1, 1);
         sz_strings_span_t reach = widest.span();
         reach.payload_bytes = static_cast<sz_size_t>(0xFFFFFFFFull);
         expect_equal(split_call_(backend, comma, nullptr, 0, reach, &word), sz_overflow_risk_k);
@@ -977,8 +977,7 @@ inline void check_strings_split_safety_(strings_backend_t const &backend) {
                 with_guarded_span_(expected.size(), payload_bytes, [&](sz_strings_span_t &borrowed) {
                     if (split_outcome_(backend, verb, data, text.size(), borrowed).strings == expected) return;
                     fail_backend_(backend.name, fmt::format("{} of {} bytes into borrowed blocks differs",
-                                                            split_verb_name_(verb), text.size())
-                                                    .c_str());
+                                                            split_verb_name_(verb), text.size()));
                 });
             });
         }
@@ -996,9 +995,8 @@ inline void check_strings_split_safety_(strings_backend_t const &backend) {
                                                  split_verb_t {sz_kernel_strings_split_k, sz_split_runs_k, "\r\n"}})
                     if (split_exact_(backend, verb, {exact.data(), exact.size()}, sz_strings_u32_tape_k).strings !=
                         split_oracle_(verb, text))
-                        fail_backend_(
-                            backend.name,
-                            fmt::format("{} misread a break at byte {}", split_verb_name_(verb), position).c_str());
+                        fail_backend_(backend.name,
+                                      fmt::format("{} misread a break at byte {}", split_verb_name_(verb), position));
             }
 }
 
@@ -1117,16 +1115,16 @@ inline void check_strings_unit_(strings_backend_t const &backend) {
     }
     // A malformed string writes none of the bytes it decodes before its bad sequence, as a device.
     {
-        struct late_malformed_t {
+        struct malformed_escape_t {
             sz_escape_kind_t kind;
             char const *text;
         } const late_malformed[] = {
             {sz_escape_json_k, R"(a\nb\q)"},    {sz_escape_hex_k, "41zz"},        {sz_escape_url_k, "a%41%2"},
             {sz_escape_console_k, R"(a\nb\q)"}, {sz_escape_csv_k, R"("a""b"c")"},
         };
-        for (late_malformed_t const &late : late_malformed) {
+        for (malformed_escape_t const &late : late_malformed) {
             strings_layouts_t const layouts({"", late.text});
-            caller_tape_t tape(2, 64);
+            tape_buffers_t tape(2, 64);
             sz_size_t reports[2];
             expect_equal(strings_outcome_(backend, {sz_kernel_strings_unescape_k, late.kind}, layouts.u32_tape(),
                                           nullptr, 2, tape.span(), reports),
@@ -1139,7 +1137,7 @@ inline void check_strings_unit_(strings_backend_t const &backend) {
     {
         sz_u32_t const offsets[] = {0, 0};
         sz_strings_view_t const empty = strings_view_t(nullptr, offsets, 1).raw;
-        caller_tape_t tape(1, 8);
+        tape_buffers_t tape(1, 8);
         sz_size_t reports[2];
         expect_equal(strings_outcome_(backend, {sz_kernel_strings_escape_k, sz_escape_url_k}, empty, nullptr, 1,
                                       tape.span(), reports),
@@ -1169,7 +1167,7 @@ inline void check_strings_unit_(strings_backend_t const &backend) {
     // workspace are refused before anything is written.
     {
         sz_size_t reports[2];
-        caller_tape_t short_payload(4, 10), short_offsets(3, 15), exact(4, 15);
+        tape_buffers_t short_payload(4, 10), short_offsets(3, 15), exact(4, 15);
         strings_verb_t const verb {sz_kernel_strings_to_tape_k};
         sz_strings_view_t const view = fruit_layouts.u32_tape();
         expect_equal(strings_outcome_(backend, verb, view, nullptr, 4, short_payload.span(), reports),
@@ -1244,13 +1242,13 @@ inline void check_strings_unit_(strings_backend_t const &backend) {
         strings_t const shouted {"HELLO,", "DEAR", "WORLD!", ""};
         strings_layouts_t const layouts(greeting);
         for (named_strings_t const &layout : layouts.all()) {
-            caller_tape_t tape(4, 16);
+            tape_buffers_t tape(4, 16);
             sz_strings_span_t const span = tape.span();
             expect_equal(backend.lookup(&layout.view, nullptr, 4, upper_table, &span, nullptr, 0, nullptr),
                          sz_success_k);
             expect_equal(strings_in_(span), shouted);
         }
-        caller_tape_t tape(4, 16);
+        tape_buffers_t tape(4, 16);
         std::memcpy(tape.payload.data(), "Hello,dearWorld!", 16);
         tape.offsets = {0, 6, 10, 16, 16};
         sz_strings_span_t const span = tape.span();
@@ -1333,8 +1331,7 @@ inline void check_strings_rows_equivalence_(strings_backend_t const &candidate, 
                     sz_success_k);
                 if (written != expected || written_longest != expected_longest)
                     fail_backend_(candidate.name, fmt::format("rows {} wide from {} {} differ from serial", width,
-                                                              layout.name, selection ? "reordered" : "in order")
-                                                      .c_str());
+                                                              layout.name, selection ? "reordered" : "in order"));
             }
 }
 
@@ -1387,7 +1384,7 @@ inline void check_strings_verb_equivalence_(strings_backend_t const &candidate, 
         for (named_strings_t const &layout : layouts.all())
             for (sz_size_t const capacity : {bound, needed, needed / 2}) {
                 sz_size_t reports[2];
-                caller_tape_t serial_tape(count, capacity), candidate_tape(count, capacity);
+                tape_buffers_t serial_tape(count, capacity), candidate_tape(count, capacity);
                 strings_outcome_t const reference = strings_outcome_(serial, verb, layout.view, selection, count,
                                                                      serial_tape.span(), reports, scratch.data(),
                                                                      scratch.size());
@@ -1399,10 +1396,10 @@ inline void check_strings_verb_equivalence_(strings_backend_t const &candidate, 
                     fail_backend_(candidate.name, "a strings kernel wrote other payload bytes than serial");
             }
 
-        caller_tape_t aliased(strings.size(), std::accumulate(strings.begin(), strings.end(), std::size_t {0},
-                                                              [](std::size_t sum, std::string const &string) {
-                                                                  return sum + string.size();
-                                                              }));
+        tape_buffers_t aliased(strings.size(), std::accumulate(strings.begin(), strings.end(), std::size_t {0},
+                                                               [](std::size_t sum, std::string const &string) {
+                                                                   return sum + string.size();
+                                                               }));
         for (std::size_t index = 0, offset = 0; index != strings.size(); ++index) {
             aliased.offsets[index] = static_cast<sz_u32_t>(offset);
             std::copy(strings[index].begin(), strings[index].end(), aliased.payload.begin() + offset);
@@ -1504,8 +1501,7 @@ inline void check_strings_equivalence_(split_mix_generator_t &generator, strings
                                             (characters == &bytes || characters == &composing);
                 if (round_trip.status != sz_success_k || (!replaces_bytes && round_trip.strings != strings))
                     fail_backend_(candidate.name, fmt::format("unescaping {} did not give back what escaping wrote",
-                                                              escape_kind_name_(kind))
-                                                      .c_str());
+                                                              escape_kind_name_(kind)));
 
                 std::vector<std::string> spoiled = escaped.strings;
                 if (spoiled.empty()) continue;
@@ -1558,7 +1554,7 @@ inline void check_strings_empty_(strings_backend_t const &backend) {
     sz_strings_view_t zeroed {};
     zeroed.layout = sz_strings_u32_tape_k;
     for (strings_verb_t const verb : strings_verbs_()) {
-        caller_tape_t tape(0, 0);
+        tape_buffers_t tape(0, 0);
         sz_size_t reports[2];
         expect_equal(strings_outcome_(backend, verb, zeroed, nullptr, 0, tape.span(), reports),
                      strings_outcome_t {sz_success_k, 0, {}, 0});
@@ -1645,9 +1641,8 @@ inline void check_strings_long_normalization_(strings_backend_t const &backend) 
         strings_verb_t const verb {sz_kernel_strings_normalize_k, {}, form};
         std::vector<std::string> const expected = normalized_alone_(long_strings, form);
         if (strings_bounded_(backend, verb, layouts.u32_tape(), nullptr, 3).strings != expected)
-            fail_backend_(
-                backend.name,
-                fmt::format("long strings normalized to {} differ from each alone", strings_verb_name_(verb)).c_str());
+            fail_backend_(backend.name, fmt::format("long strings normalized to {} differ from each alone",
+                                                    strings_verb_name_(verb)));
 
         std::size_t payload_bytes = 0;
         for (std::string const &string : expected) payload_bytes += string.size();
@@ -1665,11 +1660,11 @@ inline void check_strings_long_normalization_(strings_backend_t const &backend) 
 /** Unescapes an escape cut short at the end of its string, after a string that is not and before
  *  one that is empty or starts with the digits it lacks, naming it the first malformed. */
 inline void check_strings_cut_short_escapes_(strings_backend_t const &backend) {
-    struct cut_short_t {
+    struct truncated_escape_t {
         sz_escape_kind_t kind;
         char const *text;
     };
-    cut_short_t const cut_short[] = {
+    truncated_escape_t const cut_short[] = {
         {sz_escape_json_k, R"(\)"},
         {sz_escape_json_k, R"(\u)"},
         {sz_escape_json_k, R"(\u00e)"},
@@ -1688,7 +1683,7 @@ inline void check_strings_cut_short_escapes_(strings_backend_t const &backend) {
         {sz_escape_csv_k, R"(")"},
         {sz_escape_csv_k, R"("open)"},
     };
-    for (cut_short_t const &malformed : span_over(cut_short))
+    for (truncated_escape_t const &malformed : span_over(cut_short))
         for (char const *next : {"", "41"}) {
             strings_layouts_t const layouts({"", malformed.text, next});
             strings_outcome_t const outcome = strings_bounded_(backend, {sz_kernel_strings_unescape_k, malformed.kind},
@@ -3340,8 +3335,7 @@ inline void check_sort_unit_(sort_backend_t const &backend) {
  *  report a tie, since any ordering of it looks sorted and only the permutation property fails.
  */
 inline void check_sort_safety_(sort_backend_t const &backend) {
-    using strs_t = std::vector<std::string>;
-    auto check_is_permutation_ = [&](sz_kernel_sort_order_t argsort, strs_t const &input) {
+    auto check_is_permutation_ = [&](sz_kernel_sort_order_t argsort, std::vector<std::string> const &input) {
         sz_strings_view_t const strings = strings_from_(input);
         std::vector<sz_size_t> order(input.size());
         handle_checked_heap_t heap;
@@ -3360,20 +3354,21 @@ inline void check_sort_safety_(sort_backend_t const &backend) {
         }
     };
 
-    strs_t degenerate_inputs[] = {
-        strs_t {},                                  // Empty collection
-        strs_t {"only"},                            // One element
-        strs_t(17, "same"),                         // All equal, so only the shape can fail
-        strs_t(129, "same"),                        // Past the insertion-sort cutover, still equal
-        strs_t {"", "a", "", "aa", "a", "", "aaa"}, // Empty strings and prefixes, tied by length
+    std::vector<std::string> degenerate_inputs[] = {
+        std::vector<std::string> {},                                  // Empty collection
+        std::vector<std::string> {"only"},                            // One element
+        std::vector<std::string>(17, "same"),                         // All equal, so only the shape can fail
+        std::vector<std::string>(129, "same"),                        // Past the insertion-sort cutover, still equal
+        std::vector<std::string> {"", "a", "", "aa", "a", "", "aaa"}, // Empty strings and prefixes, tied by length
     };
     // Differing only past an embedded NUL, which a length-truncating comparison would call equal.
-    strs_t embedded;
+    std::vector<std::string> embedded;
     embedded.push_back(std::string("a\0b", 3));
     embedded.push_back(std::string("a\0a", 3));
 
     for (sz_kernel_sort_order_t argsort : {backend.argsort, backend.argsort_uncased}) {
-        for (strs_t const &input : span_over(degenerate_inputs)) check_is_permutation_(argsort, input);
+        for (std::vector<std::string> const &input : span_over(degenerate_inputs))
+            check_is_permutation_(argsort, input);
         check_is_permutation_(argsort, embedded);
     }
 }
@@ -3389,7 +3384,6 @@ inline void check_sort_equivalence_(split_mix_generator_t &generator, sort_backe
     std::size_t const repetition_count = scaled_iterations(4);
     sort_backend_t const reference {"serial", sz_sort_order_serial, sz_sort_uncased_order_serial};
 
-    using strs_t = std::vector<std::string>;
     handle_checked_heap_t heap;
 
     // Each repetition draws fresh random datasets and covers one top-K mode, so a larger count
@@ -3397,37 +3391,37 @@ inline void check_sort_equivalence_(split_mix_generator_t &generator, sort_backe
     // vectorized block, the scalar tail, and the slack-region boundaries, and the largest crosses
     // into the large-input partitioning path.
     for (std::size_t repetition = 0; repetition < repetition_count; ++repetition) {
-        std::vector<strs_t> datasets;
+        std::vector<std::vector<std::string>> datasets;
         for (std::size_t full_count : {33u, 64u, 100u, 1000u, 5000u, 100000u}) {
             // Only the repetition count rides the multiplier; scaling the sizes too would make the
             // dial multiplicative, so a 10x run would cost a hundredfold. Never below 33, so the
             // QuickSort partition rather than the insertion-sort fallback keeps running.
             std::size_t const count = max_of<std::size_t>(33, full_count);
             // Short strings over a tiny alphabet, so many exact duplicates fill the equal region.
-            strs_t fixed_dups;
+            std::vector<std::string> fixed_dups;
             for (std::size_t i = 0; i < count; ++i) fixed_dups.push_back(random_string(generator, i % 5, "ab"));
             datasets.push_back(fixed_dups);
-            strs_t varied; // Longer, common-prefix strings => deep pgram recursion.
+            std::vector<std::string> varied; // Longer, common-prefix strings => deep pgram recursion.
             for (std::size_t i = 0; i < count; ++i) varied.push_back(random_string(generator, 6 + i % 40, "abc"));
             datasets.push_back(varied);
         }
         { // Deterministic mixed-case / multi-script set so the uncased path sees real folds.
             char const *seed[] = {"Apple",   "apple",  "BANANA", "banana", "Straße",
                                   "STRASSE", "Привет", "ПРИВЕТ", "Ab",     "aB"};
-            strs_t mixed;
+            std::vector<std::string> mixed;
             for (std::size_t r = 0; r < 50; ++r)
                 for (char const *word : seed) mixed.push_back(word);
             std::shuffle(mixed.begin(), mixed.end(), generator);
             datasets.push_back(mixed);
         }
         { // A shared prefix spanning dozens of pgram windows, decided only at the tail.
-            strs_t shared_prefix;
+            std::vector<std::string> shared_prefix;
             for (std::size_t i = 0; i < 33; ++i) shared_prefix.push_back(std::string(400, 'a') + std::to_string(i));
             datasets.push_back(shared_prefix);
         }
 
         for (std::size_t dataset_index = 0; dataset_index != datasets.size(); ++dataset_index) {
-            strs_t const &dataset = datasets[dataset_index];
+            std::vector<std::string> const &dataset = datasets[dataset_index];
             std::size_t const count = dataset.size();
             sz_strings_view_t const accessed = strings_from_(dataset);
             // Every other dataset reaches the candidate as a tape, so both layouts meet every tier.
@@ -3514,11 +3508,10 @@ inline void check_intersect_pairs_(sz_kernel_intersect_t intersect, std::vector<
 /** Holds one intersect kernel to known pairs: a shared pair of fruits, an identity, a reversal, and
  *  two sets sharing a prefix. */
 inline void check_intersect_unit_(sz_kernel_intersect_t intersect) {
-    using strs_t = std::vector<std::string>;
     // Banana sits at (1, 2) and cherry at (2, 0).
-    check_intersect_pairs_(intersect, strs_t {"apple", "banana", "cherry"}, strs_t {"cherry", "date", "banana"},
-                           {{1u, 2u}, {2u, 0u}});
-    strs_t const abcd {"a", "b", "c", "d"}, dcba {"d", "c", "b", "a"}, abs {"a", "b", "s"};
+    check_intersect_pairs_(intersect, std::vector<std::string> {"apple", "banana", "cherry"},
+                           std::vector<std::string> {"cherry", "date", "banana"}, {{1u, 2u}, {2u, 0u}});
+    std::vector<std::string> const abcd {"a", "b", "c", "d"}, dcba {"d", "c", "b", "a"}, abs {"a", "b", "s"};
     check_intersect_pairs_(intersect, abcd, abcd, {{0u, 0u}, {1u, 1u}, {2u, 2u}, {3u, 3u}});
     check_intersect_pairs_(intersect, abcd, dcba, {{0u, 3u}, {1u, 2u}, {2u, 1u}, {3u, 0u}});
     check_intersect_pairs_(intersect, abcd, abs, {{0u, 0u}, {1u, 1u}});
@@ -4617,6 +4610,9 @@ struct substrings_case_t {
     }
 };
 
+/** Every match a call should report, in order. */
+using expected_matches_t = std::vector<substrings_case_t>;
+
 /** One tier's engine builder and the verbs it then answers, so every compiled tier meets the
  *  oracle, not only the dispatched one. */
 struct substrings_tier_t {
@@ -5482,44 +5478,44 @@ inline void check_regex_against_serial_(regex_tier_t const &tier, regex_rewritin
 /** Known answers on leftmost-first priority, greed, anchors, boundaries, UTF-8, empty matches, case
  *  folding, refusals, capacities, rewriting and groups. */
 inline void check_regex_unit_(regex_tier_t const &tier, regex_rewriting_t const &rewriting = {}) {
-    using cases_t = std::vector<substrings_case_t>;
     sz_case_sensitivity_t const uncased = sz_uncased_k;
 
     // Priority across patterns: at one start the lower index wins, whatever the length.
-    check_regex_known_(tier, {{"abc", "ab"}, {"abcab"}, cases_t {{0, 0, 0, 3}, {0, 1, 3, 2}}});
-    check_regex_known_(tier, {{"ab", "abc"}, {"abc"}, cases_t {{0, 0, 0, 2}}});
-    check_regex_known_(tier, {{"b", "ab"}, {"ab"}, cases_t {{0, 1, 0, 2}}});
+    check_regex_known_(tier, {{"abc", "ab"}, {"abcab"}, expected_matches_t {{0, 0, 0, 3}, {0, 1, 3, 2}}});
+    check_regex_known_(tier, {{"ab", "abc"}, {"abc"}, expected_matches_t {{0, 0, 0, 2}}});
+    check_regex_known_(tier, {{"b", "ab"}, {"ab"}, expected_matches_t {{0, 1, 0, 2}}});
 
     // Lazy against greedy, and `(?U)` swapping them.
-    check_regex_known_(tier, {{"a+?"}, {"aaa"}, cases_t {{0, 0, 0, 1}, {0, 0, 1, 1}, {0, 0, 2, 1}}});
-    check_regex_known_(tier, {{"a{2,3}"}, {"aaaaa"}, cases_t {{0, 0, 0, 3}, {0, 0, 3, 2}}});
-    check_regex_known_(tier, {{"(?U)a+"}, {"aa"}, cases_t {{0, 0, 0, 1}, {0, 0, 1, 1}}});
-    check_regex_known_(tier, {{"<.*?>"}, {"<a><b>"}, cases_t {{0, 0, 0, 3}, {0, 0, 3, 3}}});
+    check_regex_known_(tier, {{"a+?"}, {"aaa"}, expected_matches_t {{0, 0, 0, 1}, {0, 0, 1, 1}, {0, 0, 2, 1}}});
+    check_regex_known_(tier, {{"a{2,3}"}, {"aaaaa"}, expected_matches_t {{0, 0, 0, 3}, {0, 0, 3, 2}}});
+    check_regex_known_(tier, {{"(?U)a+"}, {"aa"}, expected_matches_t {{0, 0, 0, 1}, {0, 0, 1, 1}}});
+    check_regex_known_(tier, {{"<.*?>"}, {"<a><b>"}, expected_matches_t {{0, 0, 0, 3}, {0, 0, 3, 3}}});
 
     // Alternation order inside one pattern.
-    check_regex_known_(tier, {{"a|ab"}, {"ab"}, cases_t {{0, 0, 0, 1}}});
-    check_regex_known_(tier, {{"ab|a"}, {"ab"}, cases_t {{0, 0, 0, 2}}});
+    check_regex_known_(tier, {{"a|ab"}, {"ab"}, expected_matches_t {{0, 0, 0, 1}}});
+    check_regex_known_(tier, {{"ab|a"}, {"ab"}, expected_matches_t {{0, 0, 0, 2}}});
 
     // Anchors with and without `(?m)`.
-    check_regex_known_(tier, {{"^a"}, {"a\na"}, cases_t {{0, 0, 0, 1}}});
-    check_regex_known_(tier, {{"(?m)^a"}, {"a\na"}, cases_t {{0, 0, 0, 1}, {0, 0, 2, 1}}});
-    check_regex_known_(tier, {{"(?m)a$"}, {"a\na"}, cases_t {{0, 0, 0, 1}, {0, 0, 2, 1}}});
-    check_regex_known_(tier, {{"\\Aa|a\\z"}, {"aba"}, cases_t {{0, 0, 0, 1}, {0, 0, 2, 1}}});
-    check_regex_known_(tier, {{"(?m)^$"}, {"\n\n"}, cases_t {{0, 0, 0, 0}, {0, 0, 1, 0}, {0, 0, 2, 0}}});
+    check_regex_known_(tier, {{"^a"}, {"a\na"}, expected_matches_t {{0, 0, 0, 1}}});
+    check_regex_known_(tier, {{"(?m)^a"}, {"a\na"}, expected_matches_t {{0, 0, 0, 1}, {0, 0, 2, 1}}});
+    check_regex_known_(tier, {{"(?m)a$"}, {"a\na"}, expected_matches_t {{0, 0, 0, 1}, {0, 0, 2, 1}}});
+    check_regex_known_(tier, {{"\\Aa|a\\z"}, {"aba"}, expected_matches_t {{0, 0, 0, 1}, {0, 0, 2, 1}}});
+    check_regex_known_(tier, {{"(?m)^$"}, {"\n\n"}, expected_matches_t {{0, 0, 0, 0}, {0, 0, 1, 0}, {0, 0, 2, 0}}});
 
     // ASCII word boundaries, where a non-ASCII codepoint is no word byte.
-    check_regex_known_(tier, {{"\\bab\\b"}, {"ab ab_ abc ab"}, cases_t {{0, 0, 0, 2}, {0, 0, 11, 2}}});
-    check_regex_known_(tier, {{"\\b"}, {"ab"}, cases_t {{0, 0, 0, 0}, {0, 0, 2, 0}}});
-    check_regex_known_(tier, {{"\\b\xC3\xA9"}, {"a\xC3\xA9 \xC3\xA9"}, cases_t {{0, 0, 1, 2}}});
+    check_regex_known_(tier, {{"\\bab\\b"}, {"ab ab_ abc ab"}, expected_matches_t {{0, 0, 0, 2}, {0, 0, 11, 2}}});
+    check_regex_known_(tier, {{"\\b"}, {"ab"}, expected_matches_t {{0, 0, 0, 0}, {0, 0, 2, 0}}});
+    check_regex_known_(tier, {{"\\b\xC3\xA9"}, {"a\xC3\xA9 \xC3\xA9"}, expected_matches_t {{0, 0, 1, 2}}});
 
     // Classes and the dot consume whole codepoints.
     check_regex_known_(tier, {{"[\xD0\xB0-\xD1\x8F]+"},
                               {"abc \xD0\xBF\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82 \xD0\xBC\xD0\xB8\xD1\x80"},
-                              cases_t {{0, 0, 4, 12}, {0, 0, 17, 6}}});
-    check_regex_known_(tier, {{"."}, {"\xC3\xA9\n\xE2\x82\xAC"}, cases_t {{0, 0, 0, 2}, {0, 0, 3, 3}}});
+                              expected_matches_t {{0, 0, 4, 12}, {0, 0, 17, 6}}});
+    check_regex_known_(tier, {{"."}, {"\xC3\xA9\n\xE2\x82\xAC"}, expected_matches_t {{0, 0, 0, 2}, {0, 0, 3, 3}}});
     check_regex_known_(
-        tier, {{"\\x{1F600}"}, {"a\xF0\x9F\x98\x80" "b"}, cases_t {{0, 0, 1, 4}}}); // "\x80b" would be one escape
-    check_regex_known_(tier, {{"\\W"}, {"a\xE2\x82\xAC_"}, cases_t {{0, 0, 1, 3}}});
+        tier,
+        {{"\\x{1F600}"}, {"a\xF0\x9F\x98\x80" "b"}, expected_matches_t {{0, 0, 1, 4}}}); // "\x80b" would be one escape
+    check_regex_known_(tier, {{"\\W"}, {"a\xE2\x82\xAC_"}, expected_matches_t {{0, 0, 1, 3}}});
 
     // Unicode properties: general categories by one letter or in braces, under counted repetitions,
     // negated, inside classes, and scripts, where the prolonged sound mark U+30FC is Common.
@@ -5527,77 +5523,81 @@ inline void check_regex_unit_(regex_tier_t const &tier, regex_rewriting_t const 
                               {"Hello W\xC3\xB6rld \xC3\x89T\xC3\x89 \xC7\x84" // "\x84e" would be one escape
                                "emal \xC7\x85"                                 // "\x85e" would be one escape
                                "emal \xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82"},
-                              cases_t {{0, 0, 0, 5}, {0, 0, 6, 6}, {0, 0, 19, 6}, {0, 0, 33, 12}}});
+                              expected_matches_t {{0, 0, 0, 5}, {0, 0, 6, 6}, {0, 0, 19, 6}, {0, 0, 33, 12}}});
     check_regex_known_(tier, {{"\\pN{1,3}"},
                               {"12345 \xD9\xA3\xD9\xA4\xD9\xA5 \xE2\x85\xAB\xC2\xBD"},
-                              cases_t {{0, 0, 0, 3}, {0, 0, 3, 2}, {0, 0, 6, 6}, {0, 0, 13, 5}}});
-    check_regex_known_(tier, {{"\\P{N}+"}, {"ab12 cd\xC2\xBD"}, cases_t {{0, 0, 0, 2}, {0, 0, 4, 3}}});
-    check_regex_known_(tier, {{"[\\p{Lu}\\d]+"}, {"aB3c\xC3\x89"}, cases_t {{0, 0, 1, 2}, {0, 0, 4, 2}}});
+                              expected_matches_t {{0, 0, 0, 3}, {0, 0, 3, 2}, {0, 0, 6, 6}, {0, 0, 13, 5}}});
+    check_regex_known_(tier, {{"\\P{N}+"}, {"ab12 cd\xC2\xBD"}, expected_matches_t {{0, 0, 0, 2}, {0, 0, 4, 3}}});
+    check_regex_known_(tier, {{"[\\p{Lu}\\d]+"}, {"aB3c\xC3\x89"}, expected_matches_t {{0, 0, 1, 2}, {0, 0, 4, 2}}});
     check_regex_known_(
         tier, {{"[\\p{Han}\\p{Hiragana}\\p{Katakana}]+|\\p{Hangul}+"},
                {"\xE6\x9D\xB1\xE4\xBA\xAC\xE3\x82\xBF\xE3\x83\xAF\xE3\x83\xBC\xE3\x81\xB8 " // Han, Katakana, Hiragana
                 "\xED\x95\x9C\xEA\xB5\xAD\xEC\x96\xB4 abc"},
-               cases_t {{0, 0, 0, 12}, {0, 0, 15, 3}, {0, 0, 19, 9}}});
+               expected_matches_t {{0, 0, 0, 12}, {0, 0, 15, 3}, {0, 0, 19, 9}}});
 
     // Nested classes and `&&` intersections, a negation applying to the whole intersection.
     check_regex_known_(tier, {{"[\\p{L}&&[^\\p{Han}]]+"},
                               {"abc\xE6\xBC\xA2\xE5\xAD\x97" "def"}, // "\x97d" would be one escape
-                              cases_t {{0, 0, 0, 3}, {0, 0, 9, 3}}});
-    check_regex_known_(tier, {{"[a-z&&[^aeiou]]+"}, {"strength"}, cases_t {{0, 0, 0, 3}, {0, 0, 4, 4}}});
-    check_regex_known_(tier, {{"[^a-z&&[^b]]"}, {"abc1"}, cases_t {{0, 0, 1, 1}, {0, 0, 3, 1}}});
-    check_regex_known_(tier, {{"[[ab][cd]]+"}, {"abcde"}, cases_t {{0, 0, 0, 4}}});
-    check_regex_known_(tier, {{"[a&&b&&c&&c]"}, {"abc"}, cases_t {}});
-    check_regex_known_(tier, {{"[a-c&&b-d&&c-e]"}, {"abcde"}, cases_t {{0, 0, 2, 1}}});
-    check_regex_known_(tier, {{"[&a&&&]"}, {"a&b"}, cases_t {{0, 0, 1, 1}}});
-    check_regex_known_(tier, {{"[a&b&&&]"}, {"a&b"}, cases_t {{0, 0, 1, 1}}});
+                              expected_matches_t {{0, 0, 0, 3}, {0, 0, 9, 3}}});
+    check_regex_known_(tier, {{"[a-z&&[^aeiou]]+"}, {"strength"}, expected_matches_t {{0, 0, 0, 3}, {0, 0, 4, 4}}});
+    check_regex_known_(tier, {{"[^a-z&&[^b]]"}, {"abc1"}, expected_matches_t {{0, 0, 1, 1}, {0, 0, 3, 1}}});
+    check_regex_known_(tier, {{"[[ab][cd]]+"}, {"abcde"}, expected_matches_t {{0, 0, 0, 4}}});
+    check_regex_known_(tier, {{"[a&&b&&c&&c]"}, {"abc"}, expected_matches_t {}});
+    check_regex_known_(tier, {{"[a-c&&b-d&&c-e]"}, {"abcde"}, expected_matches_t {{0, 0, 2, 1}}});
+    check_regex_known_(tier, {{"[&a&&&]"}, {"a&b"}, expected_matches_t {{0, 0, 1, 1}}});
+    check_regex_known_(tier, {{"[a&b&&&]"}, {"a&b"}, expected_matches_t {{0, 0, 1, 1}}});
 
     // Unicode whitespace: `\s`, `[^\s…]` and `\p{Zs}` take the no-break space, `\v` and U+3000.
     check_regex_known_(
         tier, {{"\\s+"},
                {"a\xC2\xA0\x0B" "b\xE3\x80\x80" "c\xC2\x85" "d"}, // "\x0Bb", "\x80c", "\x85d" would be one escape
-               cases_t {{0, 0, 1, 3}, {0, 0, 5, 3}, {0, 0, 9, 2}}});
+               expected_matches_t {{0, 0, 1, 3}, {0, 0, 5, 3}, {0, 0, 9, 2}}});
     check_regex_known_(tier, {{"[^\\s\\p{N}]+"},
                               {"a1 b\xC2\xA0" "c\xD9\xA3" "d"}, // "\xA0c" and "\xA3d" would be one escape
-                              cases_t {{0, 0, 0, 1}, {0, 0, 3, 1}, {0, 0, 6, 1}, {0, 0, 9, 1}}});
-    check_regex_known_(tier, {{"\\s+(?!\\S)|\\s+"},
-                              {"a \xC2\xA0 b\xE2\x80\x83\xE2\x80\x83" "c "}, // "\x83c" would be one escape
-                              cases_t {{0, 0, 1, 3}, {0, 0, 4, 1}, {0, 0, 6, 3}, {0, 0, 9, 3}, {0, 0, 13, 1}}});
+                              expected_matches_t {{0, 0, 0, 1}, {0, 0, 3, 1}, {0, 0, 6, 1}, {0, 0, 9, 1}}});
+    check_regex_known_(tier,
+                       {{"\\s+(?!\\S)|\\s+"},
+                        {"a \xC2\xA0 b\xE2\x80\x83\xE2\x80\x83" "c "}, // "\x83c" would be one escape
+                        expected_matches_t {{0, 0, 1, 3}, {0, 0, 4, 1}, {0, 0, 6, 3}, {0, 0, 9, 3}, {0, 0, 13, 1}}});
     check_regex_known_(tier, {{"\\p{Zs}+"},
                               {"a\xC2\xA0\xE2\x80\x83" "b c"}, // "\x83b" would be one escape
-                              cases_t {{0, 0, 1, 5}, {0, 0, 7, 1}}});
+                              expected_matches_t {{0, 0, 1, 5}, {0, 0, 7, 1}}});
 
     // Scoped and inline `(?i)` in a cased engine: a codepoint matches whatever folds as it does,
     // the long `s` and the Kelvin sign among them, and a negated class folds before it complements.
     check_regex_known_(tier, {{"(?i:'s|'t|'re)"},
                               {"IT'S it'\xC5\xBF we'RE 'T 'x"},
-                              cases_t {{0, 0, 2, 2}, {0, 0, 7, 3}, {0, 0, 13, 3}, {0, 0, 17, 2}}});
-    check_regex_known_(tier, {{"(?i)k"}, {"kK\xE2\x84\xAAx"}, cases_t {{0, 0, 0, 1}, {0, 0, 1, 1}, {0, 0, 2, 3}}});
-    check_regex_known_(tier, {{"(?i)[^k]"}, {"kK\xE2\x84\xAAx"}, cases_t {{0, 0, 5, 1}}});
-    check_regex_known_(tier, {{"(?i)[k&&K]"}, {"kK\xE2\x84\xAAx"}, cases_t {{0, 0, 0, 1}, {0, 0, 1, 1}, {0, 0, 2, 3}}});
-    check_regex_known_(tier, {{"(?i)\xC3\x9F"}, {"\xC3\x9F \xE1\xBA\x9E ss"}, cases_t {{0, 0, 0, 2}, {0, 0, 3, 3}}});
-    check_regex_known_(tier, {{"a(?i)b"}, {"aB AB ab"}, cases_t {{0, 0, 0, 2}, {0, 0, 6, 2}}});
-    check_regex_known_(tier, {{"(?i)."}, {"\xE2\x84\xAA\xC3\x9F\n"}, cases_t {{0, 0, 0, 3}, {0, 0, 3, 2}}});
-    check_regex_known_(tier, {{"(?i)[^a]"}, {"aAb\xE1\xBA\x9E"}, cases_t {{0, 0, 2, 1}, {0, 0, 3, 3}}});
-    check_regex_known_(tier, {{"\\p{Lu}+"}, {"Ab"}, cases_t {{0, 0, 0, 2}}}, uncased);
-    check_regex_known_(tier, {{"\\P{Lu}"}, {"\xE1\xBA\x9E", "ss"}, cases_t {}}, uncased);
+                              expected_matches_t {{0, 0, 2, 2}, {0, 0, 7, 3}, {0, 0, 13, 3}, {0, 0, 17, 2}}});
+    check_regex_known_(tier,
+                       {{"(?i)k"}, {"kK\xE2\x84\xAAx"}, expected_matches_t {{0, 0, 0, 1}, {0, 0, 1, 1}, {0, 0, 2, 3}}});
+    check_regex_known_(tier, {{"(?i)[^k]"}, {"kK\xE2\x84\xAAx"}, expected_matches_t {{0, 0, 5, 1}}});
+    check_regex_known_(
+        tier, {{"(?i)[k&&K]"}, {"kK\xE2\x84\xAAx"}, expected_matches_t {{0, 0, 0, 1}, {0, 0, 1, 1}, {0, 0, 2, 3}}});
+    check_regex_known_(
+        tier, {{"(?i)\xC3\x9F"}, {"\xC3\x9F \xE1\xBA\x9E ss"}, expected_matches_t {{0, 0, 0, 2}, {0, 0, 3, 3}}});
+    check_regex_known_(tier, {{"a(?i)b"}, {"aB AB ab"}, expected_matches_t {{0, 0, 0, 2}, {0, 0, 6, 2}}});
+    check_regex_known_(tier, {{"(?i)."}, {"\xE2\x84\xAA\xC3\x9F\n"}, expected_matches_t {{0, 0, 0, 3}, {0, 0, 3, 2}}});
+    check_regex_known_(tier, {{"(?i)[^a]"}, {"aAb\xE1\xBA\x9E"}, expected_matches_t {{0, 0, 2, 1}, {0, 0, 3, 3}}});
+    check_regex_known_(tier, {{"\\p{Lu}+"}, {"Ab"}, expected_matches_t {{0, 0, 0, 2}}}, uncased);
+    check_regex_known_(tier, {{"\\P{Lu}"}, {"\xE1\xBA\x9E", "ss"}, expected_matches_t {}}, uncased);
 
     // Empty matches: never where the previous match ended, nor before a continuation byte.
-    check_regex_known_(tier, {{""}, {"ab"}, cases_t {{0, 0, 0, 0}, {0, 0, 1, 0}, {0, 0, 2, 0}}});
-    check_regex_known_(tier, {{"a*"}, {"baaa"}, cases_t {{0, 0, 0, 0}, {0, 0, 1, 3}}});
-    check_regex_known_(tier, {{"a*"}, {"\xC3\xA9"}, cases_t {{0, 0, 0, 0}, {0, 0, 2, 0}}});
-    check_regex_known_(tier, {{"a*"}, {"a\x80"}, cases_t {{0, 0, 0, 1}, {0, 0, 2, 0}}});
-    check_regex_known_(tier, {{"ab|a|"}, {"ab\x80"}, cases_t {{0, 0, 0, 2}, {0, 0, 3, 0}}});
-    check_regex_known_(tier,
-                       {{"a+"}, {"a\x80" "a"}, cases_t {{0, 0, 0, 1}, {0, 0, 2, 1}}}); // "\x80a" would be one escape
-    check_regex_known_(tier, {{"."}, {"\xFF" "a"}, cases_t {{0, 0, 1, 1}}});           // "\xFFa" would be one escape
+    check_regex_known_(tier, {{""}, {"ab"}, expected_matches_t {{0, 0, 0, 0}, {0, 0, 1, 0}, {0, 0, 2, 0}}});
+    check_regex_known_(tier, {{"a*"}, {"baaa"}, expected_matches_t {{0, 0, 0, 0}, {0, 0, 1, 3}}});
+    check_regex_known_(tier, {{"a*"}, {"\xC3\xA9"}, expected_matches_t {{0, 0, 0, 0}, {0, 0, 2, 0}}});
+    check_regex_known_(tier, {{"a*"}, {"a\x80"}, expected_matches_t {{0, 0, 0, 1}, {0, 0, 2, 0}}});
+    check_regex_known_(tier, {{"ab|a|"}, {"ab\x80"}, expected_matches_t {{0, 0, 0, 2}, {0, 0, 3, 0}}});
+    check_regex_known_(
+        tier, {{"a+"}, {"a\x80" "a"}, expected_matches_t {{0, 0, 0, 1}, {0, 0, 2, 1}}}); // "\x80a" would be one escape
+    check_regex_known_(tier, {{"."}, {"\xFF" "a"}, expected_matches_t {{0, 0, 1, 1}}});  // "\xFFa" would be one escape
 
     // Several haystacks, the empty one among them.
-    check_regex_known_(tier, {{"b"}, {"", "b", "abba"}, cases_t {{1, 0, 0, 1}, {2, 0, 1, 1}, {2, 0, 2, 1}}});
+    check_regex_known_(tier, {{"b"}, {"", "b", "abba"}, expected_matches_t {{1, 0, 0, 1}, {2, 0, 1, 1}, {2, 0, 2, 1}}});
 
     // A proximity vocabulary, whose start-finding automaton explodes with the gap.
     check_regex_known_(tier, {{"\\b(?:error|warning)\\b.{0,8}\\b(?:disk|memory)\\b"},
                               {"error: disk full; warning about memory; fatal disk"},
-                              cases_t {{0, 0, 0, 11}, {0, 0, 18, 20}}});
+                              expected_matches_t {{0, 0, 0, 11}, {0, 0, 18, 20}}});
 
     // A gap under an unbounded repetition explodes the end-finding DFA, so walks run the PikeVM.
     {
@@ -5609,7 +5609,7 @@ inline void check_regex_unit_(regex_tier_t const &tier, regex_rewriting_t const 
         expect_equal(tier.init(&engine, &patterns, sz_cased_k, 0, nullptr, &heap.allocator, nullptr), sz_success_k);
         expect_equal(engine.forward_rows, nullptr);
         expect_equal(regex_matches_(tier, &engine, {"abc abc ab\na", "b c a", "    a\n", "xyz"}),
-                     cases_t({{0, 0, 0, 12}, {1, 0, 0, 5}, {2, 0, 0, 5}}));
+                     expected_matches_t({{0, 0, 0, 12}, {1, 0, 0, 5}, {2, 0, 0, 5}}));
         sz_regex_engine_free(&engine, nullptr);
         expect_equal(heap.live_allocations, 0);
     }
@@ -5619,68 +5619,76 @@ inline void check_regex_unit_(regex_tier_t const &tier, regex_rewriting_t const 
     check_regex_known_(tier,
                        {{"\xC3\x9F"},
                         {"ss", "SS", "\xC3\x9F", "\xE1\xBA\x9E", "STRASSE"},
-                        cases_t {{0, 0, 0, 2}, {1, 0, 0, 2}, {2, 0, 0, 2}, {3, 0, 0, 3}, {4, 0, 4, 2}}},
+                        expected_matches_t {{0, 0, 0, 2}, {1, 0, 0, 2}, {2, 0, 0, 2}, {3, 0, 0, 3}, {4, 0, 4, 2}}},
                        uncased);
-    check_regex_known_(tier, {{"s"}, {"\xC3\x9Fs"}, cases_t {{0, 0, 0, 2}, {0, 0, 2, 1}}}, uncased);
-    check_regex_known_(tier, {{"sx"}, {"\xC3\x9Fx"}, cases_t {{0, 0, 0, 3}}}, uncased);
+    check_regex_known_(tier, {{"s"}, {"\xC3\x9Fs"}, expected_matches_t {{0, 0, 0, 2}, {0, 0, 2, 1}}}, uncased);
+    check_regex_known_(tier, {{"sx"}, {"\xC3\x9Fx"}, expected_matches_t {{0, 0, 0, 3}}}, uncased);
     check_regex_known_(
-        tier, {{"\xE2\x84\xAA"}, {"k", "K", "\xE2\x84\xAA"}, cases_t {{0, 0, 0, 1}, {1, 0, 0, 1}, {2, 0, 0, 3}}},
+        tier,
+        {{"\xE2\x84\xAA"}, {"k", "K", "\xE2\x84\xAA"}, expected_matches_t {{0, 0, 0, 1}, {1, 0, 0, 1}, {2, 0, 0, 3}}},
         uncased);
-    check_regex_known_(tier,
-                       {{"[a-z]+"}, {"\xE2\x84\xAA" "elvin"}, cases_t {{0, 0, 0, 8}}}, // "\xAAe" would be one escape
+    check_regex_known_(
+        tier, {{"[a-z]+"}, {"\xE2\x84\xAA" "elvin"}, expected_matches_t {{0, 0, 0, 8}}}, // "\xAAe" would be one escape
+        uncased);
+    check_regex_known_(tier, {{"Hello"}, {"hELLO world HeLLo"}, expected_matches_t {{0, 0, 0, 5}, {0, 0, 12, 5}}},
                        uncased);
-    check_regex_known_(tier, {{"Hello"}, {"hELLO world HeLLo"}, cases_t {{0, 0, 0, 5}, {0, 0, 12, 5}}}, uncased);
 
     // A class matches the multi-codepoint folds of its members,
     // a negated class the single-codepoint ones only.
-    check_regex_known_(tier, {{"[\xC3\x9F]"}, {"ss", "s", "\xC3\x9F"}, cases_t {{0, 0, 0, 2}, {2, 0, 0, 2}}}, uncased);
-    check_regex_known_(tier, {{"[^\xC3\x9F]"}, {"\xC3\x9F", "a"}, cases_t {{0, 0, 0, 2}, {1, 0, 0, 1}}}, uncased);
+    check_regex_known_(tier, {{"[\xC3\x9F]"}, {"ss", "s", "\xC3\x9F"}, expected_matches_t {{0, 0, 0, 2}, {2, 0, 0, 2}}},
+                       uncased);
+    check_regex_known_(tier, {{"[^\xC3\x9F]"}, {"\xC3\x9F", "a"}, expected_matches_t {{0, 0, 0, 2}, {1, 0, 0, 1}}},
+                       uncased);
 
     // Boundaries are judged on folded bytes, and no empty match falls inside one codepoint's folds.
-    check_regex_known_(tier, {{"\\b"}, {"\xC3\x9F"}, cases_t {{0, 0, 0, 0}, {0, 0, 2, 0}}}, uncased);
-    check_regex_known_(tier, {{"a\\b"}, {"a\xC3\x9F", "a\xC3\xA9"}, cases_t {{1, 0, 0, 1}}}, uncased);
-    check_regex_known_(tier, {{""}, {"\xC3\x9F"}, cases_t {{0, 0, 0, 0}, {0, 0, 2, 0}}}, uncased);
+    check_regex_known_(tier, {{"\\b"}, {"\xC3\x9F"}, expected_matches_t {{0, 0, 0, 0}, {0, 0, 2, 0}}}, uncased);
+    check_regex_known_(tier, {{"a\\b"}, {"a\xC3\x9F", "a\xC3\xA9"}, expected_matches_t {{1, 0, 0, 1}}}, uncased);
+    check_regex_known_(tier, {{""}, {"\xC3\x9F"}, expected_matches_t {{0, 0, 0, 0}, {0, 0, 2, 0}}}, uncased);
 
     // Skipping dead bytes down to offset 0, the start pass still judges the empty match by byte 0.
-    check_regex_known_(tier, {{"\\b^"}, {"b  ", "  b"}, cases_t {{0, 0, 0, 0}}}, uncased);
+    check_regex_known_(tier, {{"\\b^"}, {"b  ", "  b"}, expected_matches_t {{0, 0, 0, 0}}}, uncased);
 
     // Lookarounds: an excluding line filter, a price after a dollar, whitespace not followed by a
     // word as GPT tokenizers split it, chained password rules, a nested pair, a negative lookbehind
     // at the haystack's start, lookarounds beside `\b`, and folded text.
+    check_regex_known_(
+        tier, {{"(?m)^(?!.*foo).*$"}, {"bar\nfoo bar\nbaz\nfood"}, expected_matches_t {{0, 0, 0, 3}, {0, 0, 12, 3}}});
     check_regex_known_(tier,
-                       {{"(?m)^(?!.*foo).*$"}, {"bar\nfoo bar\nbaz\nfood"}, cases_t {{0, 0, 0, 3}, {0, 0, 12, 3}}});
-    check_regex_known_(tier, {{"(?<=\\$)\\d+"}, {"cost $42 and 7 or $8"}, cases_t {{0, 0, 6, 2}, {0, 0, 19, 1}}});
-    check_regex_known_(tier, {{"\\s+(?!\\S)"}, {"a  b   \nc "}, cases_t {{0, 0, 1, 1}, {0, 0, 4, 3}, {0, 0, 9, 1}}});
+                       {{"(?<=\\$)\\d+"}, {"cost $42 and 7 or $8"}, expected_matches_t {{0, 0, 6, 2}, {0, 0, 19, 1}}});
+    check_regex_known_(
+        tier, {{"\\s+(?!\\S)"}, {"a  b   \nc "}, expected_matches_t {{0, 0, 1, 1}, {0, 0, 4, 3}, {0, 0, 9, 1}}});
     check_regex_known_(tier, {{"^(?=.*\\d)(?=.*[a-z])(?=.*[A-Z]).{8,}\\z"},
                               {"Passw0rdX", "password1", "Sh0rt", "NODIGITS"},
-                              cases_t {{0, 0, 0, 9}}});
-    check_regex_known_(tier, {{"a(?=b(?!c))"}, {"abc abd ab"}, cases_t {{0, 0, 4, 1}, {0, 0, 8, 1}}});
-    check_regex_known_(tier, {{"(?<!a)b"}, {"bab", "ab"}, cases_t {{0, 0, 0, 1}}});
-    check_regex_known_(tier, {{"\\b(?=\\d)\\w+\\b(?!-)"}, {"12-34 56 a7"}, cases_t {{0, 0, 3, 2}, {0, 0, 6, 2}}});
+                              expected_matches_t {{0, 0, 0, 9}}});
+    check_regex_known_(tier, {{"a(?=b(?!c))"}, {"abc abd ab"}, expected_matches_t {{0, 0, 4, 1}, {0, 0, 8, 1}}});
+    check_regex_known_(tier, {{"(?<!a)b"}, {"bab", "ab"}, expected_matches_t {{0, 0, 0, 1}}});
+    check_regex_known_(tier,
+                       {{"\\b(?=\\d)\\w+\\b(?!-)"}, {"12-34 56 a7"}, expected_matches_t {{0, 0, 3, 2}, {0, 0, 6, 2}}});
     check_regex_known_(tier,
                        {{"stra\xC3\x9F" "e(?=\\d)"},              // "\x9Fe" would be one escape
                         {"STRASSE1 strasse 2 Stra\xC3\x9F" "e3"}, // "\x9Fe" would be one escape
-                        cases_t {{0, 0, 0, 7}, {0, 0, 19, 7}}},
+                        expected_matches_t {{0, 0, 0, 7}, {0, 0, 19, 7}}},
                        uncased);
 
     // One-byte lookarounds, which a table fills, at both edges and beside a multi-byte codepoint,
     // and StringWars' lookaround vocabulary, whose five lookarounds all become DFA columns on CPUs.
-    check_regex_known_(tier,
-                       {{"(?<!x)abc"}, {"abc", "xabc", "abcabc"}, cases_t {{0, 0, 0, 3}, {2, 0, 0, 3}, {2, 0, 3, 3}}});
-    check_regex_known_(tier, {{"abc(?!x)"}, {"abc", "abcx"}, cases_t {{0, 0, 0, 3}}});
+    check_regex_known_(
+        tier,
+        {{"(?<!x)abc"}, {"abc", "xabc", "abcabc"}, expected_matches_t {{0, 0, 0, 3}, {2, 0, 0, 3}, {2, 0, 3, 3}}});
+    check_regex_known_(tier, {{"abc(?!x)"}, {"abc", "abcx"}, expected_matches_t {{0, 0, 0, 3}}});
     check_regex_known_(tier, {{"(?<![a-z])\\d"},
                               {"\xC3\xA9" "1", "a1"}, // "\xA91" would be one escape
-                              cases_t {{0, 0, 2, 1}}});
+                              expected_matches_t {{0, 0, 2, 1}}});
     check_regex_known_(tier, {{"(?<=\\$)[0-9]+(?:\\.[0-9]{2})?", "[0-9]+(?=%)", "[A-Z][a-z]+(?= [A-Z][a-z]+)",
                                "(?<![A-Za-z])[A-Z]{2,}(?![a-z])"},
                               {"The US Federal Reserve raised rates 5% to $12.50 at NASA.", "$7", "NASA"},
-                              cases_t {{0, 3, 4, 2},
-                                       {0, 2, 7, 7},
-                                       {0, 1, 36, 1},
-                                       {0, 0, 43, 5},
-                                       {0, 3, 52, 4},
-                                       {1, 0, 1, 1},
-                                       {2, 3, 0, 4}}});
+                              expected_matches_t {{0, 3, 4, 2},
+                                                  {0, 2, 7, 7},
+                                                  {0, 1, 36, 1},
+                                                  {0, 0, 43, 5},
+                                                  {0, 3, 52, 4},
+                                                  {1, 0, 1, 1},
+                                                  {2, 3, 0, 4}}});
 
     // Kilobyte haystacks split into windows and body stretches, each entered with a guessed state:
     // a body or a pattern whose partial match spans every stretch, so a walk settles each guess,
@@ -5690,19 +5698,19 @@ inline void check_regex_unit_(regex_tier_t const &tier, regex_rewriting_t const 
     check_regex_known_(tier, {{"(?<=a[^\n]*)z", "y(?![^\n]*a)"},
                               {"a" + run_3000 + "z", run_3000 + "z", "a" + run_3000 + "\n" + run_3000 + "z",
                                "y" + run_3000 + "a", "y" + run_3000, "y" + run_3000 + "\na"},
-                              cases_t {{0, 0, 3001, 1}, {4, 1, 0, 1}, {5, 1, 0, 1}}});
+                              expected_matches_t {{0, 0, 3001, 1}, {4, 1, 0, 1}, {5, 1, 0, 1}}});
     check_regex_known_(tier, {{"a[^\n]*z", "\"[^\"]*\""},
                               {"a" + run_3000 + "z", run_1500 + "a" + run_1500 + "z" + run_1500,
                                "a" + run_3000 + "\n" + run_3000 + "z", "\"" + run_3000 + "\"" + run_3000},
-                              cases_t {{0, 0, 0, 3002}, {1, 0, 1500, 1502}, {3, 1, 0, 3002}}});
+                              expected_matches_t {{0, 0, 0, 3002}, {1, 0, 1500, 1502}, {3, 1, 0, 3002}}});
     check_regex_known_(
         tier, {{"[A-Z][a-z]+(?= [A-Z][a-z]+)"},
                {"Ab Cd Ef gh", "." + dots_1021 + "Ab Cd" + dots_1021, dots_2043 + "Ab Cd", "Ab Cd" + dots_2043},
-               cases_t {{0, 0, 0, 2}, {0, 0, 3, 2}, {1, 0, 1022, 2}, {2, 0, 2043, 2}, {3, 0, 0, 2}}});
+               expected_matches_t {{0, 0, 0, 2}, {0, 0, 3, 2}, {1, 0, 1022, 2}, {2, 0, 2043, 2}, {3, 0, 0, 2}}});
     check_regex_known_(tier, {{"(?<=\\$)[0-9]+", "(?<![a-z])[A-Z](?![a-z])"},
                               {std::string(63, '.') + "$12" + std::string(60, '.') + "$7", std::string(127, '.') + "$5",
                                std::string(64, '.') + "Q" + std::string(63, '.') + "Rb"},
-                              cases_t {{0, 0, 64, 2}, {0, 0, 127, 1}, {1, 0, 128, 1}, {2, 1, 64, 1}}});
+                              expected_matches_t {{0, 0, 64, 2}, {0, 0, 127, 1}, {1, 0, 128, 1}, {2, 1, 64, 1}}});
 
     // Vocabularies whose matches start with a few literal bytes skip to them: candidates straddling
     // vector blocks or near the haystack's end, overlapping candidates, prefixes past a lookbehind,
@@ -5712,54 +5720,58 @@ inline void check_regex_unit_(regex_tier_t const &tier, regex_rewriting_t const 
     check_regex_known_(tier,
                        {{"government", "minister", "president", "police"},
                         {padding_59 + "government" + padding_30 + "police", padding_30 + "minister", "polic", "police"},
-                        cases_t {{0, 0, 59, 10}, {0, 3, 99, 6}, {1, 1, 30, 8}, {3, 3, 0, 6}}});
-    check_regex_known_(tier, {{"abcd", "bcde", "cd"}, {"abcde", "xbcdex"}, cases_t {{0, 0, 0, 4}, {1, 1, 1, 4}}});
-    check_regex_known_(tier, {{"aab"}, {"aaab", std::string(70, 'a') + "b"}, cases_t {{0, 0, 1, 3}, {1, 0, 68, 3}}});
-    check_regex_known_(tier, {{"president"}, {"prepresident"}, cases_t {{0, 0, 3, 9}}});
-    check_regex_known_(tier, {{"(?<=a)bc"}, {"bc", "abc"}, cases_t {{1, 0, 1, 2}}});
-    check_regex_known_(tier, {{"\\bgov"}, {"xgov gov"}, cases_t {{0, 0, 5, 3}}});
+                        expected_matches_t {{0, 0, 59, 10}, {0, 3, 99, 6}, {1, 1, 30, 8}, {3, 3, 0, 6}}});
+    check_regex_known_(tier,
+                       {{"abcd", "bcde", "cd"}, {"abcde", "xbcdex"}, expected_matches_t {{0, 0, 0, 4}, {1, 1, 1, 4}}});
     check_regex_known_(
-        tier,
-        {{"\xE2\x82\xACuro"}, {"a\xE2\x82\xACuro\xE2\x82\xAC\xE2\x82\xACuro"}, cases_t {{0, 0, 1, 6}, {0, 0, 10, 6}}});
-    check_regex_known_(tier, {{"government", "police"}, {"GOVERNMENT Police"}, cases_t {{0, 0, 0, 10}, {0, 1, 11, 6}}},
-                       uncased);
+        tier, {{"aab"}, {"aaab", std::string(70, 'a') + "b"}, expected_matches_t {{0, 0, 1, 3}, {1, 0, 68, 3}}});
+    check_regex_known_(tier, {{"president"}, {"prepresident"}, expected_matches_t {{0, 0, 3, 9}}});
+    check_regex_known_(tier, {{"(?<=a)bc"}, {"bc", "abc"}, expected_matches_t {{1, 0, 1, 2}}});
+    check_regex_known_(tier, {{"\\bgov"}, {"xgov gov"}, expected_matches_t {{0, 0, 5, 3}}});
+    check_regex_known_(tier, {{"\xE2\x82\xACuro"},
+                              {"a\xE2\x82\xACuro\xE2\x82\xAC\xE2\x82\xACuro"},
+                              expected_matches_t {{0, 0, 1, 6}, {0, 0, 10, 6}}});
+    check_regex_known_(
+        tier, {{"government", "police"}, {"GOVERNMENT Police"}, expected_matches_t {{0, 0, 0, 10}, {0, 1, 11, 6}}},
+        uncased);
     check_regex_known_(tier,
                        {{"kelvin"},
                         {"\xE2\x84\xAA" "elvin"}, // "\xAAe" would be one escape
-                        cases_t {{0, 0, 0, 8}}},
+                        expected_matches_t {{0, 0, 0, 8}}},
                        uncased);
-    check_regex_known_(tier, {{"", "abc"}, {"abc"}, cases_t {{0, 0, 0, 0}, {0, 0, 1, 0}, {0, 0, 2, 0}, {0, 0, 3, 0}}});
-    check_regex_known_(tier, {{"abc", "x*"}, {"abc"}, cases_t {{0, 0, 0, 3}}});
+    check_regex_known_(
+        tier, {{"", "abc"}, {"abc"}, expected_matches_t {{0, 0, 0, 0}, {0, 0, 1, 0}, {0, 0, 2, 0}, {0, 0, 3, 0}}});
+    check_regex_known_(tier, {{"abc", "x*"}, {"abc"}, expected_matches_t {{0, 0, 0, 3}}});
 
     // Refusals name the first malformed pattern, and an empty vocabulary is refused at zero;
     // a lookaround holds no capturing group, and a vocabulary no more lookarounds than look
     // bits are left.
     {
-        struct refusal_t {
+        struct refused_patterns_t {
             std::vector<std::string> patterns;
             sz_size_t index;
         };
         handle_checked_heap_t heap;
         std::string many_lookaheads;
         for (std::size_t index = 0; index <= sz_regex_lookarounds_limit_k; ++index) many_lookaheads += "(?=a)";
-        for (refusal_t const &refusal : std::vector<refusal_t> {{{}, 0},
-                                                                {{"a", "(b"}, 1},
-                                                                {{"a", "b", "(?x)a"}, 2},
-                                                                {{"(a)\\1"}, 0},
-                                                                {{"(?=(a))"}, 0},
-                                                                {{"a", many_lookaheads}, 1},
-                                                                {{"\\p{Greek}"}, 0},
-                                                                {{"\\p{L"}, 0},
-                                                                {{"[\\p{L}-z]"}, 0},
-                                                                {{"a**"}, 0},
-                                                                {{"\xFF"}, 0},
-                                                                {{"[a--b]"}, 0},
-                                                                {{"[&&a]"}, 0},
-                                                                {{"[a&&]b]"}, 0},
-                                                                {{"[a&&b&&]"}, 0},
-                                                                {{"[a&&&&b]"}, 0},
-                                                                {{"(?P<n>a)(?P<n>b)"}, 0},
-                                                                {{"(?:a{100}){100}"}, 0}}) {
+        for (refused_patterns_t const &refusal : std::vector<refused_patterns_t> {{{}, 0},
+                                                                                  {{"a", "(b"}, 1},
+                                                                                  {{"a", "b", "(?x)a"}, 2},
+                                                                                  {{"(a)\\1"}, 0},
+                                                                                  {{"(?=(a))"}, 0},
+                                                                                  {{"a", many_lookaheads}, 1},
+                                                                                  {{"\\p{Greek}"}, 0},
+                                                                                  {{"\\p{L"}, 0},
+                                                                                  {{"[\\p{L}-z]"}, 0},
+                                                                                  {{"a**"}, 0},
+                                                                                  {{"\xFF"}, 0},
+                                                                                  {{"[a--b]"}, 0},
+                                                                                  {{"[&&a]"}, 0},
+                                                                                  {{"[a&&]b]"}, 0},
+                                                                                  {{"[a&&b&&]"}, 0},
+                                                                                  {{"[a&&&&b]"}, 0},
+                                                                                  {{"(?P<n>a)(?P<n>b)"}, 0},
+                                                                                  {{"(?:a{100}){100}"}, 0}}) {
             std::vector<sz_string_view_t> views;
             sz_strings_view_t const patterns = strings_over_(refusal.patterns, views);
             sz_regex_engine_t engine;
@@ -5835,17 +5847,21 @@ inline void check_regex_unit_(regex_tier_t const &tier, regex_rewriting_t const 
         // for the whole match, then one per group that took part, so a group left out differs from
         // an empty one.
         check_regex_extract_(tier, rewriting.extract, {"(\\d+)-(\\d+)", "x(y)?"}, 0,
-                             {"a 12-34 b 5-6", "none", "x", "xy"}, cases_t {{0, 0, 2, 5}, {0, 1, 2, 2}, {0, 2, 5, 2}});
+                             {"a 12-34 b 5-6", "none", "x", "xy"},
+                             expected_matches_t {{0, 0, 2, 5}, {0, 1, 2, 2}, {0, 2, 5, 2}});
         check_regex_extract_(tier, rewriting.extract, {"(\\d+)-(\\d+)", "x(y)?"}, 1,
-                             {"a 12-34 b 5-6", "none", "x", "xy"}, cases_t {{2, 0, 0, 1}, {3, 0, 0, 2}, {3, 1, 1, 1}});
-        check_regex_extract_(tier, rewriting.extract, {"x(y*)"}, 0, {"x"}, cases_t {{0, 0, 0, 1}, {0, 1, 1, 0}});
+                             {"a 12-34 b 5-6", "none", "x", "xy"},
+                             expected_matches_t {{2, 0, 0, 1}, {3, 0, 0, 2}, {3, 1, 1, 1}});
+        check_regex_extract_(tier, rewriting.extract, {"x(y*)"}, 0, {"x"},
+                             expected_matches_t {{0, 0, 0, 1}, {0, 1, 1, 0}});
 
         // A match another pattern wins at the same start is not one.
-        check_regex_extract_(tier, rewriting.extract, {"ab", "(a)b"}, 1, {"ab", "b"}, cases_t {});
+        check_regex_extract_(tier, rewriting.extract, {"ab", "(a)b"}, 1, {"ab", "b"}, expected_matches_t {});
         check_regex_extract_(
             tier, rewriting.extract, {"(?P<k>K)(\\w)"}, 0,
             {"\xE2\x84\xAA" "a", "ka", "x"}, // "\xAAa" would be one escape
-            cases_t {{0, 0, 0, 4}, {0, 1, 0, 3}, {0, 2, 3, 1}, {1, 0, 0, 2}, {1, 1, 0, 1}, {1, 2, 1, 1}}, uncased);
+            expected_matches_t {{0, 0, 0, 4}, {0, 1, 0, 3}, {0, 2, 3, 1}, {1, 0, 0, 2}, {1, 1, 0, 1}, {1, 2, 1, 1}},
+            uncased);
     }
 
     // A CPU tier refuses any stream, and the serial tier an engine another tier built.
@@ -6421,7 +6437,7 @@ inline void check_subdocuments_safety_(subdocuments_tier_t const &tier) {
                                     sz_subdocuments_format_t format) {
         for (std::size_t growths = 0;; ++growths) {
             if (!expect_true(growths != 64, "A walk must succeed once the allocator grants it enough")) break;
-            sized_heap_t heap;
+            size_checked_heap_t heap;
             heap.growths_left = growths;
             sz_subdocuments_engine_t engine;
             sz_status_t status = subdocuments_compile_(tier, &engine, paths, format, &malformed_index, &heap.allocator);
@@ -6697,20 +6713,20 @@ struct utf8_runes_backend_t {
 };
 
 /** What a column count reports: its status, the first ill-formed string and the runes before it. */
-struct counted_strings_t {
+struct rune_counts_t {
     sz_status_t status;
     sz_size_t malformed_index;
     std::vector<sz_size_t> runes;
-    bool operator==(counted_strings_t const &) const = default;
+    bool operator==(rune_counts_t const &) const = default;
 };
 
 /** Counts `strings[order[i]]`, or every string, through @p count_strings over @p view, checking
  *  that validating alone, without runes, reports the same. */
-inline counted_strings_t counted_strings_(sz_kernel_utf8_count_strings_t count_strings, sz_strings_view_t const &view,
-                                          std::vector<sz_size_t> const *order) {
+inline rune_counts_t counted_strings_(sz_kernel_utf8_count_strings_t count_strings, sz_strings_view_t const &view,
+                                      std::vector<sz_size_t> const *order) {
     sz_size_t const count = order ? order->size() : view.count;
     sz_size_t const *const indices = order ? order->data() : nullptr;
-    counted_strings_t counted {sz_success_k, 42, std::vector<sz_size_t>(count, 42)};
+    rune_counts_t counted {sz_success_k, 42, std::vector<sz_size_t>(count, 42)};
     counted.status = count_strings(&view, indices, count, counted.runes.data(), &counted.malformed_index, nullptr);
     if (counted.malformed_index < count) counted.runes.resize(counted.malformed_index);
     sz_size_t malformed_alone = 42;
@@ -6720,9 +6736,9 @@ inline counted_strings_t counted_strings_(sz_kernel_utf8_count_strings_t count_s
 }
 
 /** The same, one string at a time by the serial validator and counter, the oracle. */
-inline counted_strings_t counted_alone_(std::vector<std::string> const &strings, std::vector<sz_size_t> const *order) {
+inline rune_counts_t counted_alone_(std::vector<std::string> const &strings, std::vector<sz_size_t> const *order) {
     std::size_t const count = order ? order->size() : strings.size();
-    counted_strings_t counted {sz_success_k, count, {}};
+    rune_counts_t counted {sz_success_k, count, {}};
     for (std::size_t position = 0; position != count; ++position) {
         std::string const &string = strings[order ? order->at(position) : position];
         if (sz_utf8_find_malformed(string.data(), string.size()) != STRINGZILLA_NULL_CHAR) {
@@ -6737,7 +6753,7 @@ inline counted_strings_t counted_alone_(std::vector<std::string> const &strings,
 /** Holds a column count to known answers: every ill-formed class at the start, middle and end of a
  *  string, runes cut between strings, empty strings, and positions reported through an order. */
 inline void check_utf8_count_strings_unit_(sz_kernel_utf8_count_strings_t count_strings) {
-    auto const expect = [&](std::vector<std::string> strings, counted_strings_t expected,
+    auto const expect = [&](std::vector<std::string> strings, rune_counts_t expected,
                             std::vector<sz_size_t> const *order = nullptr) {
         strings_layouts_t const layouts(strings);
         expect_equal(counted_strings_(count_strings, layouts.u32_tape(), order), expected);
@@ -6775,7 +6791,7 @@ inline void check_utf8_count_strings_unit_(sz_kernel_utf8_count_strings_t count_
         "\xE2\x82",         // truncated 3-byte
         "\xF0\x9F\x98",     // truncated 4-byte
     };
-    counted_strings_t const second_malformed {sz_invalid_utf8_k, 1, {2}};
+    rune_counts_t const second_malformed {sz_invalid_utf8_k, 1, {2}};
     for (std::string const ill : ill_formed) {
         expect({"ok", ill + "tail", "fine"}, second_malformed);
         expect({"ok", "head" + ill + "tail", "fine"}, second_malformed);
@@ -6829,7 +6845,7 @@ inline void check_utf8_count_strings_equivalence_(split_mix_generator_t &generat
         strings_layouts_t const layouts(strings);
         std::vector<sz_size_t> const *const selections[] = {nullptr, &order};
         for (std::vector<sz_size_t> const *selection : selections) {
-            counted_strings_t const expected = counted_alone_(strings, selection);
+            rune_counts_t const expected = counted_alone_(strings, selection);
             for (named_strings_t const &layout : layouts.all()) {
                 if (counted_strings_(count_strings, layout.view, selection) == expected) continue;
                 fmt::println(stderr, "{}: utf8_count_strings over {} {} differs from each string alone", name,
@@ -7630,11 +7646,11 @@ inline void check_utf8_wordbreaks_deferred_mid_(utf8_segment_backend_t const &ba
     static char const zwj[] = "\xE2\x80\x8D";           // U+200D, ZWJ
     static char const math_five[] = "\xF0\x9D\x9F\x97"; // U+1D7D7, astral Numeric
 
-    struct golden_t {
+    struct word_lengths_case_t {
         std::string text;
         std::vector<sz_size_t> lengths;
     };
-    std::vector<golden_t> goldens;
+    std::vector<word_lengths_case_t> goldens;
     for (sz_size_t const run : run_lengths) {
         std::string marks;
         for (sz_size_t i = 0; i != run; ++i) marks += combining_grave;
@@ -7655,7 +7671,7 @@ inline void check_utf8_wordbreaks_deferred_mid_(utf8_segment_backend_t const &ba
     goldens.push_back({std::string("5,") + emoji, {1, 1, 4}}); // astral lookahead right after the mid
 
     static sz_size_t const capacities[] = {utf8_segment_batch_k, 1};
-    for (golden_t const &golden : goldens)
+    for (word_lengths_case_t const &golden : goldens)
         for (sz_size_t const capacity : capacities)
             check_utf8_wordbreaks_lengths_(backend.name, backend.finder, golden.text, golden.lengths, capacity);
 }
@@ -9347,11 +9363,11 @@ inline void check_uncased_find_crossing_(std::vector<uncased_fold_t> const &fold
  */
 inline void check_uncased_find_long_crossing_fuzz_(sz_kernel_utf8_uncased_search_t find_base,
                                                    sz_kernel_utf8_uncased_search_t find_simd) {
-    struct expander_t {
+    struct folded_rune_t {
         char const *utf8;
         char const *folded;
     };
-    expander_t const expanders[] = {
+    folded_rune_t const expanders[] = {
         {"\xC3\x9F", "ss"},      // ß
         {"\xEF\xAC\x80", "ff"},  // ﬀ
         {"\xEF\xAC\x83", "ffi"}, // ﬃ
@@ -9362,7 +9378,7 @@ inline void check_uncased_find_long_crossing_fuzz_(sz_kernel_utf8_uncased_search
     char haystack[256];
     char needle[64];
 
-    for (expander_t const &expander : expanders) {
+    for (folded_rune_t const &expander : expanders) {
         std::size_t const utf8_length = std::strlen(expander.utf8);
         std::size_t const folded_length = std::strlen(expander.folded);
         for (std::size_t copies = 3; copies <= 6; ++copies) {

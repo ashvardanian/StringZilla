@@ -24,17 +24,17 @@ func TestUTF8UncasedFold(t *testing.T) {
 	}
 }
 
-func TestUTF8UncasedFind(t *testing.T) {
+func TestUTF8UncasedSearch(t *testing.T) {
 	haystack := "Die Temperaturschwankungen im kosmischen Mikrowellenhintergrund sind ein Maß von etwa 20 µK.\n" +
 		"Typografisch sieht man auch: ein Maß von etwa 20 μK."
 	needle := "EIN MASS VON ETWA 20 μK"
 
-	firstIndex, firstLength, err := sz.UTF8UncasedFind(haystack, needle, true)
+	firstIndex, firstLength, err := sz.UTF8UncasedSearch(haystack, needle, true)
 	if err != nil {
-		t.Fatalf("UTF8UncasedFind returned error: %v", err)
+		t.Fatalf("UTF8UncasedSearch returned error: %v", err)
 	}
 	if firstIndex < 0 || firstLength <= 0 {
-		t.Fatalf("UTF8UncasedFind failed: index=%d length=%d", firstIndex, firstLength)
+		t.Fatalf("UTF8UncasedSearch failed: index=%d length=%d", firstIndex, firstLength)
 	}
 	firstMatch := haystack[firstIndex : firstIndex+firstLength]
 	if firstMatch != "ein Maß von etwa 20 µK" {
@@ -61,8 +61,8 @@ func TestUTF8UncasedFind(t *testing.T) {
 
 	// A needle built at run time lives on the Go heap, where cgo checks what points at it
 	heapNeedle := strings.ToUpper("ein mass")
-	if index, _, err := sz.UTF8UncasedFind(haystack, heapNeedle, false); err != nil || index != firstIndex {
-		t.Fatalf("UTF8UncasedFind with a heap needle = %d, %v, want %d", index, err, firstIndex)
+	if index, _, err := sz.UTF8UncasedSearch(haystack, heapNeedle, false); err != nil || index != firstIndex {
+		t.Fatalf("UTF8UncasedSearch with a heap needle = %d, %v, want %d", index, err, firstIndex)
 	}
 	heapCompiled, _ := sz.NewUTF8UncasedNeedle(heapNeedle, false)
 	if index, _, err := heapCompiled.FindIn(haystack, false); err != nil || index != firstIndex {
@@ -70,13 +70,13 @@ func TestUTF8UncasedFind(t *testing.T) {
 	}
 
 	// An empty needle matches at the start, even of an empty haystack
-	if index, length, err := sz.UTF8UncasedFind("", "", false); index != 0 || length != 0 || err != nil {
-		t.Fatalf("UTF8UncasedFind(\"\", \"\") = %d, %d, %v, want 0, 0, nil", index, length, err)
+	if index, length, err := sz.UTF8UncasedSearch("", "", false); index != 0 || length != 0 || err != nil {
+		t.Fatalf("UTF8UncasedSearch(\"\", \"\") = %d, %d, %v, want 0, 0, nil", index, length, err)
 	}
 
 	// An empty needle still validates the haystack
-	if _, _, err := sz.UTF8UncasedFind("\xff", "", true); !errors.Is(err, sz.ErrInvalidUTF8) {
-		t.Fatalf("UTF8UncasedFind with an empty needle returned %v, want ErrInvalidUTF8", err)
+	if _, _, err := sz.UTF8UncasedSearch("\xff", "", true); !errors.Is(err, sz.ErrInvalidUTF8) {
+		t.Fatalf("UTF8UncasedSearch with an empty needle returned %v, want ErrInvalidUTF8", err)
 	}
 	emptyNeedle, _ := sz.NewUTF8UncasedNeedle("", true)
 	if _, _, err := emptyNeedle.FindIn("\xff", true); err != sz.ErrInvalidUTF8 {

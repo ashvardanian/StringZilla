@@ -418,7 +418,7 @@ extension StringZillaViewable {
     /// Returns a byte-accurate range into the receiver.
     @_specialize(where Self == String, S == String)
     @_specialize(where Self == String.UTF8View, S == String.UTF8View)
-    public func utf8UncasedFind<S: StringZillaViewable>(substring needle: S) -> Range<Index>? {
+    public func utf8UncasedSearch<S: StringZillaViewable>(substring needle: S) -> Range<Index>? {
         var result: Range<Index>?
         withStringZillaScope { hPointer, hLength in
             needle.withStringZillaScope { nPointer, nLength in
@@ -981,7 +981,9 @@ public struct Device: Sendable, Equatable {
 
     /// The mask that the query of this device's kind writes.
     private func query(
-        _ cpu: (UnsafeMutablePointer<sz_capability_t>?) -> sz_status_t, _ cuda: GPUQuery, _ rocm: GPUQuery,
+        _ cpu: (UnsafeMutablePointer<sz_capability_t>?) -> sz_status_t,
+        _ cuda: GPUQuery,
+        _ rocm: GPUQuery,
         _ metal: GPUQuery
     ) throws(Error) -> Capabilities {
         var mask: sz_capability_t = 0
@@ -1001,8 +1003,11 @@ public struct Device: Sendable, Equatable {
     public var capabilitiesDetected: Capabilities {
         get throws(Error) {
             try query(
-                sz_capabilities_detected_cpu, sz_capabilities_detected_cuda,
-                sz_capabilities_detected_rocm, sz_capabilities_detected_metal)
+                sz_capabilities_detected_cpu,
+                sz_capabilities_detected_cuda,
+                sz_capabilities_detected_rocm,
+                sz_capabilities_detected_metal
+            )
         }
     }
 
@@ -1010,8 +1015,11 @@ public struct Device: Sendable, Equatable {
     public var capabilitiesCompiled: Capabilities {
         get throws(Error) {
             try query(
-                sz_capabilities_compiled_cpu, sz_capabilities_compiled_cuda,
-                sz_capabilities_compiled_rocm, sz_capabilities_compiled_metal)
+                sz_capabilities_compiled_cpu,
+                sz_capabilities_compiled_cuda,
+                sz_capabilities_compiled_rocm,
+                sz_capabilities_compiled_metal
+            )
         }
     }
 
@@ -1020,8 +1028,11 @@ public struct Device: Sendable, Equatable {
     public var capabilitiesEnabled: Capabilities {
         get throws(Error) {
             try query(
-                sz_capabilities_enabled_cpu, sz_capabilities_enabled_cuda,
-                sz_capabilities_enabled_rocm, sz_capabilities_enabled_metal)
+                sz_capabilities_enabled_cpu,
+                sz_capabilities_enabled_cuda,
+                sz_capabilities_enabled_rocm,
+                sz_capabilities_enabled_metal
+            )
         }
     }
 

@@ -69,6 +69,8 @@ typedef SSIZE_T ssize_t;
 
 #include "stringzilla/stringzilla.h" // `sz_capability_t`
 
+#include "parallel.h" // `sz_stream_or_threads_t`
+
 /** Fast-call with keywords, the convention every `String_like_*` and `Strings_*` method uses. */
 #define STRINGZILLA_METHOD_FLAGS METH_FASTCALL | METH_KEYWORDS
 
@@ -122,6 +124,9 @@ extern int sz_py_export_case_sensitivity(PyObject *sensitivity, sz_case_sensitiv
 
 /** Bytes @p strings span together: a tape's last offset past its first, else the lengths summed. */
 extern sz_size_t sz_py_strings_bytes(sz_strings_view_t const *strings);
+
+/** Bytes of the longest of @p strings, all a CPU round needs, as a thread walks one at a time. */
+extern sz_size_t sz_py_strings_longest(sz_strings_view_t const *strings);
 
 /* Heap types `PyInit_stringzilla` creates from these specs; the limited API has no static types. */
 extern PyTypeObject *FileType;
@@ -697,8 +702,13 @@ extern void sz_py_raise_status(sz_status_t status, char const *context);
  *  read only tapes in memory their device reaches, as from @c Strings.copy, and refuse the rest. */
 extern int sz_py_export_strings(PyObject *object, char const *name, sz_strings_view_t *strings);
 
-/** Reads the handle of a @c stringzilla.Stream, or @c NULL for None. */
+/** Reads the handle of a @c stringzilla.Stream, or @c NULL for None and for a CPU one. */
 extern int sz_py_export_stream(PyObject *stream_object, sz_stream_t *stream);
+
+/** Reads where a batch verb runs, on the calling thread for None, refusing a stream of the wrong
+ *  device in both directions. */
+extern int sz_py_export_parallel_stream(PyObject *stream_object, sz_capability_t capability,
+                                        sz_stream_or_threads_t *stream);
 
 /** Gets the @c capabilities of an engine object, whose C engine keeps them @p offset bytes in. */
 extern PyObject *sz_py_engine_capabilities(PyObject *engine, void *offset);

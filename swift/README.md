@@ -89,11 +89,11 @@ assert("STRASSE".utf8UncasedOrder("straße") == .equal)
 
 ## Case Folding and Normalization
 
-`utf8UncasedFind(substring:)` performs a case-insensitive search using full Unicode folding and returns a byte-accurate `Range<Index>?`.
+`utf8UncasedSearch(substring:)` performs a case-insensitive search using full Unicode folding and returns a byte-accurate `Range<Index>?`.
 The matched length can differ from the needle length, since folding can change byte counts.
 
 ```swift
-if let range = "Grüße".utf8UncasedFind(substring: "GRÜSSE") {
+if let range = "Grüße".utf8UncasedSearch(substring: "GRÜSSE") {
     print("matched", "Grüße"[range])
 }
 ```

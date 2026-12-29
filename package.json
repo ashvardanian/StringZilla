@@ -4,8 +4,28 @@
   "description": "Search, hash, sort, and fuzzy-match strings faster via SWAR, SIMD, and GPGPU",
   "author": "Ash Vardanian",
   "license": "Apache-2.0",
-  "main": "javascript/stringzilla.js",
-  "types": "javascript/stringzilla.d.ts",
+  "main": "javascript/dist/cjs/stringzilla.js",
+  "module": "javascript/dist/esm/stringzilla.js",
+  "types": "javascript/dist/esm/stringzilla.d.ts",
+  "exports": {
+    ".": {
+      "import": "./javascript/dist/esm/stringzilla.js",
+      "require": "./javascript/dist/cjs/stringzilla.js"
+    },
+    "./wasm": {
+      "types": "./javascript/dist/esm/stringzilla-browser.d.ts",
+      "import": "./wasm/stringzilla.js"
+    },
+    "./wasm-extended": {
+      "types": "./javascript/dist/esm/stringzilla-browser-extended.d.ts",
+      "import": "./wasm/stringzilla-extended.js"
+    },
+    "./wasm32-serial": "./wasm/stringzilla-wasm32-serial.js",
+    "./wasm32-v128": "./wasm/stringzilla-wasm32-v128.js",
+    "./wasm32-v128relaxed": "./wasm/stringzilla-wasm32-v128relaxed.js",
+    "./wasm64-v128relaxed": "./wasm/stringzilla-wasm64-v128relaxed.js",
+    "./package.json": "./package.json"
+  },
   "type": "module",
   "repository": {
     "type": "git",
@@ -38,10 +58,13 @@
     "include/",
     "src/",
     "probes/*.c",
-    "javascript/stringzilla.js",
-    "javascript/stringzilla.d.ts",
-    "javascript/stringzilla.c",
-    "javascript/stage-prebuild.cjs",
+    "javascript/dist/",
+    "javascript/*.ts",
+    "javascript/*.json",
+    "javascript/*.c",
+    "javascript/*.h",
+    "javascript/*.cjs",
+    "wasm/",
     "VERSION",
     "LICENSE",
     "README.md"
@@ -59,7 +82,11 @@
     "@stringzilla/win32-x64": "6.0.0-rc.1"
   },
   "devDependencies": {
-    "@types/node": "^24.0.0"
+    "@playwright/test": "^1.58.0",
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.25.0",
+    "http-server": "^14.1.1",
+    "typescript": "^5.9.3"
   },
   "scripts": {
     "install": "node -e \"require('@stringzilla/' + process.platform + '-' + process.arch)\" || node-gyp-build-test || npm run prebuild",
@@ -67,6 +94,12 @@
     "prebuild": "npm run build-native && node javascript/stage-prebuild.cjs build_node",
     "prebuild-arm64": "cmake-js compile --out build_node_arm64 --arch arm64 --CDSTRINGZILLA_BUILD_NODE=ON --CDCMAKE_OSX_DEPLOYMENT_TARGET=26.0 --target stringzilla_node && node javascript/stage-prebuild.cjs build_node_arm64 arm64",
     "prebuild-x64": "cmake-js compile --out build_node_x64 --arch x64 --CDSTRINGZILLA_BUILD_NODE=ON --CDCMAKE_OSX_DEPLOYMENT_TARGET=26.0 --target stringzilla_node && node javascript/stage-prebuild.cjs build_node_x64 x64",
-    "test": "node --test ./test/main.js"
+    "build-js": "node -e \"require('fs').rmSync('javascript/dist', {recursive: true, force: true})\" && tsc -p javascript/tsconfig-esm.json && tsc -p javascript/tsconfig-cjs.json && node -e \"for (const f of ['esm', 'cjs']) require('fs').copyFileSync('javascript/dist-package-' + f + '.json', 'javascript/dist/' + f + '/package.json')\"",
+    "build-browser": "esbuild stringzilla=javascript/dist/esm/stringzilla-browser.js stringzilla-extended=javascript/dist/esm/stringzilla-browser-extended.js --bundle --format=esm --platform=browser --target=es2022 --external:stringzilla --outdir=wasm",
+    "test": "node --test ./test/main.js",
+    "test:bun": "bun test ./test/main.js",
+    "test:deno": "deno test -A --no-check test/main.js",
+    "test:wasm": "STRINGZILLA_RUNTIME=wasm node --test ./test/main.js",
+    "test:browser": "npm run build-browser && playwright test --config test/playwright.config.ts"
   }
 }

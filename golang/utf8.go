@@ -87,9 +87,9 @@ func UTF8Normalize(str string, form NormalForm) (string, error) {
 	return string(dst[:outLen]), nil
 }
 
-// UTF8UncasedFind finds the first uncased occurrence of `needle` in `haystack`
+// UTF8UncasedSearch finds the first uncased occurrence of `needle` in `haystack`
 // using full Unicode case folding and returns byte offsets.
-func UTF8UncasedFind(haystack, needle string, validate bool) (index int64, length int64, err error) {
+func UTF8UncasedSearch(haystack, needle string, validate bool) (index int64, length int64, err error) {
 	if validate {
 		if !isValidUTF8String(haystack) || !isValidUTF8String(needle) {
 			return -1, 0, ErrInvalidUTF8
@@ -105,7 +105,7 @@ func UTF8UncasedFind(haystack, needle string, validate bool) (index int64, lengt
 		C.sz_size_t(len(needle)), &prepared, C.sz_cap_cpus_k, nil)); err != nil {
 		return -1, 0, err
 	}
-	return utf8UncasedSearch(haystack, &prepared)
+	return searchPreparedNeedle(haystack, &prepared)
 }
 
 // UTF8UncasedNeedle is a needle prepared once for repeated uncased UTF-8 searches.
@@ -140,11 +140,11 @@ func (n *UTF8UncasedNeedle) FindIn(haystack string, validate bool) (index int64,
 	if validate && !isValidUTF8String(haystack) {
 		return -1, 0, ErrInvalidUTF8
 	}
-	return utf8UncasedSearch(haystack, &n.prepared)
+	return searchPreparedNeedle(haystack, &n.prepared)
 }
 
-// utf8UncasedSearch finds a prepared needle in haystack, returning byte offsets like FindIn.
-func utf8UncasedSearch(haystack string, needle *C.sz_utf8_uncased_needle_t) (index int64, length int64, err error) {
+// searchPreparedNeedle finds a prepared needle in haystack, returning byte offsets like FindIn.
+func searchPreparedNeedle(haystack string, needle *C.sz_utf8_uncased_needle_t) (index int64, length int64, err error) {
 	// An empty haystack may have no data pointer to report the empty needle's match against.
 	if needle.length == 0 {
 		return 0, 0, nil

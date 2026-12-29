@@ -24,4 +24,105 @@ jobs:
           node-version: 22
       # Without `--omit=optional`, the published `@stringzilla/*` addon satisfies the install and shadows this tree's.
       - name: Build and Test
-        run: npm install --ignore-scripts --omit=optional && npm run prebuild && npm test
+        run: npm install --ignore-scripts --omit=optional && npm run prebuild && npm run build-js && npm test
+
+      - name: Set Up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Test with Deno
+        run: npm run test:deno
+
+      - name: Set Up Bun
+        uses: oven-sh/setup-bun@v2
+      - name: Test with Bun
+        run: npm run test:bun
+
+  # Every module runs the suite of the addon, and the wasm32 ones go on to the browsers.
+  test_wasm:
+    name: Test ${{ matrix.width }}-emscripten ${{ matrix.simd }} under Node.js ${{ matrix.node }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    container: ghcr.io/ashvardanian/fatwheels:sdk-wasm@sha256:1cc2261b3d63f3a16beb3d569e8ed7e96eaeef5ec0e262aaaf0606d77285d721
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - width: wasm32
+            simd: serial
+            node: 22
+          - width: wasm32
+            simd: v128
+            node: 22
+          - width: wasm32
+            simd: v128relaxed
+            node: 22
+          # Memory64 takes 64-bit sizes only from Node 24 on.
+          - width: wasm64
+            simd: v128relaxed
+            node: 24
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+      - name: Set Up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Build Module
+        run: |
+          cmake --preset ${{ matrix.width }}_emscripten -B build_wasm -D STRINGZILLA_MARCH=${{ matrix.simd }}
+          cmake --build build_wasm
+          mkdir -p wasm
+          cp build_wasm/stringzilla-${{ matrix.width }}-${{ matrix.simd }}.* wasm/
+      - name: Upload Module
+        uses: actions/upload-artifact@v7
+        with:
+          name: wasm-module-${{ matrix.width }}-${{ matrix.simd }}
+          path: wasm
+          if-no-files-found: error
+          retention-days: 1
+      - name: Build JavaScript
+        run: npm install --ignore-scripts --omit=optional && npm run build-js
+      - name: Test with Node.js
+        run: npm test
+        env:
+          STRINGZILLA_RUNTIME: ${{ matrix.width }}-${{ matrix.simd }}
+
+  test_browsers:
+    name: Test WebAssembly in Browsers
+    needs: test_wasm
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+      - name: Set Up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Download Modules
+        uses: actions/download-artifact@v8
+        with:
+          pattern: wasm-module-*
+          path: wasm
+          merge-multiple: true
+      - name: Build JavaScript and Browser Bundles
+        run: npm install --ignore-scripts && npm run build-js && npm run build-browser
+      - name: Test the Bundled Entries with Node.js
+        run: npm run test:wasm
+      - name: Install Playwright
+        uses: nick-fields/retry@v4
+        with:
+          max_attempts: 3
+          retry_wait_seconds: 15
+          timeout_minutes: 10
+          command: npx playwright install --with-deps chromium webkit
+      - name: Test in Browsers
+        run: npm run test:browser
+      - name: Upload Test Report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 7

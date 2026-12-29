@@ -41,6 +41,10 @@ package-lock.json
 prebuilds/
 # Per-platform npm prebuilts are filled in CI, never committed
 javascript/@stringzilla-*/*.node
+javascript/dist/
+/wasm/
+playwright-report/
+test-results/
 
 # Mojo
 .pixi/

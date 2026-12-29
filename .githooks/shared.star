@@ -4132,6 +4132,21 @@ export function probe(): void {
 example(accepts = "tsdoc_above_declarations", path = ".cmake-format.py", text = r"""# How wide a line may run.
 line_width = 120
 """)
+check("javascript_exports_named", paths = ["javascript/*.ts"], exclude = ["*.d.ts"], view = "code",
+      patterns = {"default": r"^export\s+default\b"},
+      message = "{path} exports a default, which every new name would have to join by hand; export each name:")
+example(rejects = "javascript_exports_named", path = "javascript/probe.ts", text = source_file("javascript/probe.ts", r"""export default { probe };
+"""))
+example(accepts = "javascript_exports_named", path = "javascript/probe.ts", text = source_file("javascript/probe.ts", r"""export { probe, probes } from "./types.js";
+"""))
+check("javascript_entry_imported_by_name", paths = within(["test", "bench"], [".js", ".mjs", ".ts", ".mts"]), view = "raw",
+      patterns = {"path": r"[\"'](\.\./)+javascript/(dist/(esm|cjs)/)?(numkong|stringzilla|usearch|ustore|uform|ucall)\.(js|ts)[\"']"},
+      message = "{path} imports the package's entry by its path; import it by the package's name, as users do:")
+example(rejects = "javascript_entry_imported_by_name", path = "test/probe.mjs", text = source_file("test/probe.mjs", r"""import { dot } from "../javascript/dist/esm/numkong.js";
+"""))
+example(accepts = "javascript_entry_imported_by_name", path = "test/probe.mjs", text = source_file("test/probe.mjs", r"""import { dot } from "numkong";
+import { relaxedProbe } from "../javascript/dist/esm/wasm-probes.js";
+"""))
 check("python_module_fields", _python_module_fields, paths = ["*.py", "*.pyi"], view = "raw")
 example(rejects = "python_module_fields", path = "python/probe.py", text = "\"\"\"Probes a value.\"\"\"\n")
 example(accepts = "python_module_fields", path = "python/probe.py", text = source_file("python/probe.py", r"""PROBE_VALUE = 1

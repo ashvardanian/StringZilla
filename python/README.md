@@ -715,7 +715,7 @@ assert out[1] == 0.0
 Every engine constructor takes keyword-only `capabilities=` and `stream=`.
 `capabilities=` defaults to every CPU capability, clamped to what this CPU runs, and a GPU producer's mask, like `sz.capabilities_enabled_cuda(0)`, builds the engine on that vendor.
 It prepares the batch where a kernel reaches it and resolves the launch geometry once, and every later round of that engine runs there.
-`stream=` is an `sz.Stream`, which names the device, and it carries only the preparation: the engine does not keep it; a CPU engine takes no stream, and a GPU one refuses `None`.
+`stream=` is an `sz.Stream`, which names the device, and it carries only the preparation: the engine does not keep it; a CPU engine takes no GPU stream, and a GPU one refuses `None`.
 `SubstringsEngine` also takes a `haystacks_budget` and `NgramsEngine` a `candidates_budget`, the most one round may carry on a device, which the CPU ignores.
 A substrings workspace is sized from those budgets and a round past its budget is refused, while CUDA overlap keeps no per-candidate arena and ignores its budget.
 
@@ -725,6 +725,7 @@ Every verb then takes its own keyword-only `stream`, so one engine can be scored
 `RegexEngine` keeps its round state there as well, and on a device every call needs its `workspace=` of at least `engine.workspace(haystacks_count, haystacks_bytes).device.smallest_bytes` and an `overflow=` word, as sizing one would read the haystacks on the host.
 
 A device engine reads its inputs in place, so they come from `sz.Strings(texts).copy(gpu)`, and a host `Strings` raises `BufferError`, while a host engine reads a copy made for any capabilities.
+`sz.Stream.cpu(threads)` runs the batch verbs of a CPU engine on that many threads, or on every core for 0, and finishes before the verb returns.
 `sz.Stream.cuda(ordinal)`, beside `rocm` and `metal`, owns a stream on one device and serves every `stream=`.
 `sz.Stream.adopt_cuda(ordinal, handle)`, beside `adopt_rocm` and `adopt_metal`, wraps a `cudaStream_t` the caller keeps owning.
 Every engine reports its `count` of queries or patterns, the `nbytes` it holds, and the `capabilities` its rounds run with.
@@ -744,7 +745,8 @@ sz.synchronize(gpu, stream)  # before `scores` is read or `candidates` dropped
 A device round enqueues and returns, so its `out` buffer has to be memory the device reaches, has to outlive the launch, and must not be read before the caller joins the stream.
 A plain NumPy array is host memory and is refused; one over a pinned `sz.Buffer` or a `cudaMallocManaged` allocation works.
 A substrings `workspace=` and `overflow=` are written by the device too, so they obey the same rule, and a device call given a `workspace` needs an `overflow` word to report an overrun in.
-A host engine given a `stream` raises `BufferError`, and otherwise has always finished writing by the time it answers.
+A CPU engine given a GPU `stream` and a GPU engine given a CPU one raise `BufferError`.
+A CPU engine has always finished writing by the time it answers.
 
 ### Memory Kinds
 

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>StringZilla WASM Browser Tests</title>
+        <script type="importmap">
+            {
+                "imports": {
+                    "node:test": "./browser.js",
+                    "node:assert": "./browser.js",
+                    "stringzilla/wasm": "../wasm/stringzilla.js",
+                    "stringzilla/wasm-extended": "../wasm/stringzilla-extended.js",
+                    "stringzilla/wasm32-serial": "../wasm/stringzilla-wasm32-serial.js",
+                    "stringzilla/wasm32-v128": "../wasm/stringzilla-wasm32-v128.js",
+                    "stringzilla/wasm32-v128relaxed": "../wasm/stringzilla-wasm32-v128relaxed.js",
+                    "stringzilla/wasm64-v128relaxed": "../wasm/stringzilla-wasm64-v128relaxed.js"
+                }
+            }
+        </script>
+    </head>
+    <body>
+        <script type="module">
+            import { results } from "./browser.js";
+            await import("./main.js").catch((error) =>
+                results.push({ name: "Load", error: String(error) }),
+            );
+            window.testResults = results;
+        </script>
+    </body>
+</html>

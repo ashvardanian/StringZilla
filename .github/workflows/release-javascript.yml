@@ -106,6 +106,68 @@ jobs:
           path: javascript/@stringzilla-${{ matrix.platform }}/
           retention-days: 1
 
+  build_wasm_module:
+    name: Build WebAssembly Module ${{ matrix.width }} ${{ matrix.simd }}
+    needs: hooks
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    container: ghcr.io/ashvardanian/fatwheels:sdk-wasm@sha256:1cc2261b3d63f3a16beb3d569e8ed7e96eaeef5ec0e262aaaf0606d77285d721
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - width: wasm32
+            simd: serial
+          - width: wasm32
+            simd: v128
+          - width: wasm32
+            simd: v128relaxed
+          - width: wasm64
+            simd: v128relaxed
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+      - name: Build Module
+        run: |
+          cmake --preset ${{ matrix.width }}_emscripten -B build_wasm -D STRINGZILLA_MARCH=${{ matrix.simd }}
+          cmake --build build_wasm
+      - name: Upload Module
+        uses: actions/upload-artifact@v7
+        with:
+          name: wasm-module-${{ matrix.width }}-${{ matrix.simd }}
+          path: build_wasm/stringzilla-${{ matrix.width }}-${{ matrix.simd }}.*
+          if-no-files-found: error
+          retention-days: 1
+
+  build_wasm:
+    name: Build WebAssembly Bundle
+    needs: build_wasm_module
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+      - name: Set Up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Download Modules
+        uses: actions/download-artifact@v8
+        with:
+          pattern: wasm-module-*
+          path: wasm
+          merge-multiple: true
+      - name: Build JavaScript and Browser Bundles
+        run: npm install --ignore-scripts && npm run build-js && npm run build-browser
+      - name: Test the Bundled Entries
+        run: npm run test:wasm
+      - name: Upload Bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: wasm-bundle
+          path: wasm
+          retention-days: 1
+
   publish_javascript_platform:
     name: Publish JavaScript Platform Package for ${{ matrix.platform }} to npm
     needs: build_native
@@ -144,8 +206,9 @@ jobs:
 
   publish_javascript:
     name: Publish JavaScript to npm
-    needs: publish_javascript_platform
-    if: ${{ !cancelled() }}
+    # A version on npm is final, and this one advertises `stringzilla/wasm`, so it never ships without the bundle.
+    needs: [publish_javascript_platform, build_wasm]
+    if: ${{ !cancelled() && needs.build_wasm.result == 'success' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     environment:
@@ -162,8 +225,15 @@ jobs:
         with:
           node-version: "24"
           registry-url: "https://registry.npmjs.org"
+      - name: Download WebAssembly Bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: wasm-bundle
+          path: wasm
       - name: Install Dependencies
         run: npm install
+      - name: Build JavaScript
+        run: npm run build-js
       - name: Test
         run: npm test
       - name: Publish to npm
