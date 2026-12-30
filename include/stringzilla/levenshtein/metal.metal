@@ -422,7 +422,7 @@ inline long sz_levenshtein_group_score_metal_(thread sz_levenshtein_query_metal_
 }
 
 /** One candidate per thread against one query per grid row, the query's @c words_ verticals in
- *  the thread's registers, as @c sz_levenshtein_sweep_simt_ runs on CUDA. */
+ *  the thread's registers, as @c sz_levenshtein_walk_simt_ runs on CUDA. */
 template <uint words_, sz_levenshtein_symbol_metal_t symbol_>
 kernel void sz_levenshtein_threaded_metal_kernel_(device uchar *engine [[buffer(0)]],
                                                   device uchar const *candidates [[buffer(1)]],
@@ -465,7 +465,7 @@ kernel void sz_levenshtein_threaded_metal_kernel_(device uchar *engine [[buffer(
 /**
  *  @brief One candidate per simdgroup, @c words_per_lane_ words to a lane, skewed by one symbol per
  *      lane so the carry between words walks one lane per step, as
- *      @c sz_levenshtein_warp_sweep_simt_ and its rune twin run on CUDA.
+ *      @c sz_levenshtein_walk_warp_simt_ and its rune twin run on CUDA.
  *
  *  Over bytes every lane indexes the candidate itself. Over runes lane zero decodes one rune per
  *  step and hands its class up the lanes beside the carry, the class plus one, so zero marks a step
@@ -739,82 +739,82 @@ sz_levenshtein_threaded_metal_kernel_<15, sz_levenshtein_runes_metal_k>(device u
 
 /*  One warped entry point per words-per-lane above the crossing, over bytes then runes, named as
  *  the host's tables spell it. */
-template [[host_name("sz_levenshtein_distances_k1_metal_kernel_")]] kernel void
+template [[host_name("sz_levenshtein_distances_warp_w1_metal_kernel_")]] kernel void
 sz_levenshtein_warped_metal_kernel_<1, sz_levenshtein_bytes_metal_k>(device uchar *, device uchar const *,
                                                                      device uchar const *, device ulong *,
                                                                      constant sz_levenshtein_arguments_metal_t &, uint2,
                                                                      uint, uint, uint);
-template [[host_name("sz_levenshtein_distances_k2_metal_kernel_")]] kernel void
+template [[host_name("sz_levenshtein_distances_warp_w2_metal_kernel_")]] kernel void
 sz_levenshtein_warped_metal_kernel_<2, sz_levenshtein_bytes_metal_k>(device uchar *, device uchar const *,
                                                                      device uchar const *, device ulong *,
                                                                      constant sz_levenshtein_arguments_metal_t &, uint2,
                                                                      uint, uint, uint);
-template [[host_name("sz_levenshtein_distances_k3_metal_kernel_")]] kernel void
+template [[host_name("sz_levenshtein_distances_warp_w3_metal_kernel_")]] kernel void
 sz_levenshtein_warped_metal_kernel_<3, sz_levenshtein_bytes_metal_k>(device uchar *, device uchar const *,
                                                                      device uchar const *, device ulong *,
                                                                      constant sz_levenshtein_arguments_metal_t &, uint2,
                                                                      uint, uint, uint);
-template [[host_name("sz_levenshtein_distances_k4_metal_kernel_")]] kernel void
+template [[host_name("sz_levenshtein_distances_warp_w4_metal_kernel_")]] kernel void
 sz_levenshtein_warped_metal_kernel_<4, sz_levenshtein_bytes_metal_k>(device uchar *, device uchar const *,
                                                                      device uchar const *, device ulong *,
                                                                      constant sz_levenshtein_arguments_metal_t &, uint2,
                                                                      uint, uint, uint);
-template [[host_name("sz_levenshtein_distances_k5_metal_kernel_")]] kernel void
+template [[host_name("sz_levenshtein_distances_warp_w5_metal_kernel_")]] kernel void
 sz_levenshtein_warped_metal_kernel_<5, sz_levenshtein_bytes_metal_k>(device uchar *, device uchar const *,
                                                                      device uchar const *, device ulong *,
                                                                      constant sz_levenshtein_arguments_metal_t &, uint2,
                                                                      uint, uint, uint);
-template [[host_name("sz_levenshtein_distances_k6_metal_kernel_")]] kernel void
+template [[host_name("sz_levenshtein_distances_warp_w6_metal_kernel_")]] kernel void
 sz_levenshtein_warped_metal_kernel_<6, sz_levenshtein_bytes_metal_k>(device uchar *, device uchar const *,
                                                                      device uchar const *, device ulong *,
                                                                      constant sz_levenshtein_arguments_metal_t &, uint2,
                                                                      uint, uint, uint);
-template [[host_name("sz_levenshtein_distances_k7_metal_kernel_")]] kernel void
+template [[host_name("sz_levenshtein_distances_warp_w7_metal_kernel_")]] kernel void
 sz_levenshtein_warped_metal_kernel_<7, sz_levenshtein_bytes_metal_k>(device uchar *, device uchar const *,
                                                                      device uchar const *, device ulong *,
                                                                      constant sz_levenshtein_arguments_metal_t &, uint2,
                                                                      uint, uint, uint);
-template [[host_name("sz_levenshtein_distances_k8_metal_kernel_")]] kernel void
+template [[host_name("sz_levenshtein_distances_warp_w8_metal_kernel_")]] kernel void
 sz_levenshtein_warped_metal_kernel_<8, sz_levenshtein_bytes_metal_k>(device uchar *, device uchar const *,
                                                                      device uchar const *, device ulong *,
                                                                      constant sz_levenshtein_arguments_metal_t &, uint2,
                                                                      uint, uint, uint);
-template [[host_name("sz_levenshtein_distances_utf8_k1_metal_kernel_")]] kernel void
+template [[host_name("sz_levenshtein_distances_utf8_warp_w1_metal_kernel_")]] kernel void
 sz_levenshtein_warped_metal_kernel_<1, sz_levenshtein_runes_metal_k>(device uchar *, device uchar const *,
                                                                      device uchar const *, device ulong *,
                                                                      constant sz_levenshtein_arguments_metal_t &, uint2,
                                                                      uint, uint, uint);
-template [[host_name("sz_levenshtein_distances_utf8_k2_metal_kernel_")]] kernel void
+template [[host_name("sz_levenshtein_distances_utf8_warp_w2_metal_kernel_")]] kernel void
 sz_levenshtein_warped_metal_kernel_<2, sz_levenshtein_runes_metal_k>(device uchar *, device uchar const *,
                                                                      device uchar const *, device ulong *,
                                                                      constant sz_levenshtein_arguments_metal_t &, uint2,
                                                                      uint, uint, uint);
-template [[host_name("sz_levenshtein_distances_utf8_k3_metal_kernel_")]] kernel void
+template [[host_name("sz_levenshtein_distances_utf8_warp_w3_metal_kernel_")]] kernel void
 sz_levenshtein_warped_metal_kernel_<3, sz_levenshtein_runes_metal_k>(device uchar *, device uchar const *,
                                                                      device uchar const *, device ulong *,
                                                                      constant sz_levenshtein_arguments_metal_t &, uint2,
                                                                      uint, uint, uint);
-template [[host_name("sz_levenshtein_distances_utf8_k4_metal_kernel_")]] kernel void
+template [[host_name("sz_levenshtein_distances_utf8_warp_w4_metal_kernel_")]] kernel void
 sz_levenshtein_warped_metal_kernel_<4, sz_levenshtein_runes_metal_k>(device uchar *, device uchar const *,
                                                                      device uchar const *, device ulong *,
                                                                      constant sz_levenshtein_arguments_metal_t &, uint2,
                                                                      uint, uint, uint);
-template [[host_name("sz_levenshtein_distances_utf8_k5_metal_kernel_")]] kernel void
+template [[host_name("sz_levenshtein_distances_utf8_warp_w5_metal_kernel_")]] kernel void
 sz_levenshtein_warped_metal_kernel_<5, sz_levenshtein_runes_metal_k>(device uchar *, device uchar const *,
                                                                      device uchar const *, device ulong *,
                                                                      constant sz_levenshtein_arguments_metal_t &, uint2,
                                                                      uint, uint, uint);
-template [[host_name("sz_levenshtein_distances_utf8_k6_metal_kernel_")]] kernel void
+template [[host_name("sz_levenshtein_distances_utf8_warp_w6_metal_kernel_")]] kernel void
 sz_levenshtein_warped_metal_kernel_<6, sz_levenshtein_runes_metal_k>(device uchar *, device uchar const *,
                                                                      device uchar const *, device ulong *,
                                                                      constant sz_levenshtein_arguments_metal_t &, uint2,
                                                                      uint, uint, uint);
-template [[host_name("sz_levenshtein_distances_utf8_k7_metal_kernel_")]] kernel void
+template [[host_name("sz_levenshtein_distances_utf8_warp_w7_metal_kernel_")]] kernel void
 sz_levenshtein_warped_metal_kernel_<7, sz_levenshtein_runes_metal_k>(device uchar *, device uchar const *,
                                                                      device uchar const *, device ulong *,
                                                                      constant sz_levenshtein_arguments_metal_t &, uint2,
                                                                      uint, uint, uint);
-template [[host_name("sz_levenshtein_distances_utf8_k8_metal_kernel_")]] kernel void
+template [[host_name("sz_levenshtein_distances_utf8_warp_w8_metal_kernel_")]] kernel void
 sz_levenshtein_warped_metal_kernel_<8, sz_levenshtein_runes_metal_k>(device uchar *, device uchar const *,
                                                                      device uchar const *, device ulong *,
                                                                      constant sz_levenshtein_arguments_metal_t &, uint2,

@@ -58,7 +58,7 @@ STRINGZILLA_INLINE void sz_hash_state_short_init_aligned_westmere_(sz_hash_state
  *  @param[in,out] state_ptr Pointer to the aligned minimal hash state.
  *  @param[in] block_u8x16 128-bit data block to absorb.
  *  @param[in] order_u8x16 Shuffle permutation for the additive accumulator lane (loaded
- *      from @c sz_hash_u8x16x4_shuffle_).
+ *      from @c sz_hash_shuffle_u8x16x4_).
  */
 STRINGZILLA_INLINE void sz_hash_state_short_update_aligned_westmere_(sz_hash_state_aligned_for_short_t *state_ptr,
                                                                      __m128i block_u8x16, __m128i order_u8x16) {
@@ -143,7 +143,7 @@ STRINGZILLA_INLINE void sz_hash_state_store_westmere_(sz_hash_state_t *packed, s
  *  @param[in,out] state Pointer to the aligned hash state whose @c ins lanes are consumed.
  */
 STRINGZILLA_INLINE void sz_hash_state_absorb_westmere_(sz_hash_state_aligned_t *state) {
-    __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_u8x16x4_shuffle_());
+    __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_shuffle_u8x16x4_());
     state->aes.xmms[0] = _mm_aesenc_si128(state->aes.xmms[0], state->ins.xmms[0]);
     state->aes.xmms[1] = _mm_aesenc_si128(state->aes.xmms[1], state->ins.xmms[1]);
     state->aes.xmms[2] = _mm_aesenc_si128(state->aes.xmms[2], state->ins.xmms[2]);
@@ -166,7 +166,7 @@ STRINGZILLA_INLINE sz_u64_t sz_hash_state_finalize_westmere_(sz_hash_state_align
     // Fold the deferred final block (still buffered in `ins` - a full 64 bytes or a zero-padded tail) into each
     // lane. Folding the last block here, rather than in `update`, lets both one-shot `sz_hash` and the streaming
     // digest defer it and share this single finalization with no state copy.
-    __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_u8x16x4_shuffle_());
+    __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_shuffle_u8x16x4_());
     __m128i ins0_u8x16 = state->ins.xmms[0];
     __m128i ins1_u8x16 = state->ins.xmms[1];
     __m128i ins2_u8x16 = state->ins.xmms[2];
@@ -209,7 +209,7 @@ STRINGZILLA_INLINE STRINGZILLA_NO_STACK_PROTECTOR_ sz_u64_t sz_hash_westmere_(sz
         __m128i const data_u8x16 = sz_load_short_westmere_(start, length);
 
         // Shuffle with the same mask
-        __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_u8x16x4_shuffle_());
+        __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_shuffle_u8x16x4_());
         sz_hash_state_short_update_aligned_westmere_(&state, data_u8x16, order_u8x16);
         return sz_hash_state_short_finalize_aligned_westmere_(&state, length);
     }
@@ -225,7 +225,7 @@ STRINGZILLA_INLINE STRINGZILLA_NO_STACK_PROTECTOR_ sz_u64_t sz_hash_westmere_(sz
         sz_hash_shift_in_register_serial_(&data1_vec, (int)(32 - length));
 
         // Shuffle with the same mask
-        __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_u8x16x4_shuffle_());
+        __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_shuffle_u8x16x4_());
         sz_hash_state_short_update_aligned_westmere_(&state, data0_vec.xmm, order_u8x16);
         sz_hash_state_short_update_aligned_westmere_(&state, data1_vec.xmm, order_u8x16);
         return sz_hash_state_short_finalize_aligned_westmere_(&state, length);
@@ -243,7 +243,7 @@ STRINGZILLA_INLINE STRINGZILLA_NO_STACK_PROTECTOR_ sz_u64_t sz_hash_westmere_(sz
         sz_hash_shift_in_register_serial_(&data2_vec, (int)(48 - length));
 
         // Shuffle with the same mask
-        __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_u8x16x4_shuffle_());
+        __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_shuffle_u8x16x4_());
         sz_hash_state_short_update_aligned_westmere_(&state, data0_vec.xmm, order_u8x16);
         sz_hash_state_short_update_aligned_westmere_(&state, data1_vec.xmm, order_u8x16);
         sz_hash_state_short_update_aligned_westmere_(&state, data2_vec.xmm, order_u8x16);
@@ -263,7 +263,7 @@ STRINGZILLA_INLINE STRINGZILLA_NO_STACK_PROTECTOR_ sz_u64_t sz_hash_westmere_(sz
         sz_hash_shift_in_register_serial_(&data3_vec, (int)(64 - length));
 
         // Shuffle with the same mask
-        __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_u8x16x4_shuffle_());
+        __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_shuffle_u8x16x4_());
         sz_hash_state_short_update_aligned_westmere_(&state, data0_vec.xmm, order_u8x16);
         sz_hash_state_short_update_aligned_westmere_(&state, data1_vec.xmm, order_u8x16);
         sz_hash_state_short_update_aligned_westmere_(&state, data2_vec.xmm, order_u8x16);
@@ -335,7 +335,7 @@ STRINGZILLA_INLINE sz_u64_t sz_hash_state_digest_westmere_(sz_hash_state_t const
     minimal_state.sum = state.sum.u128s[0];
 
     // The logic is different depending on the length of the input
-    __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_u8x16x4_shuffle_());
+    __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_shuffle_u8x16x4_());
     if (length <= 16) {
         sz_hash_state_short_update_aligned_westmere_(&minimal_state, state.ins.xmms[0], order_u8x16);
         return sz_hash_state_short_finalize_aligned_westmere_(&minimal_state, length);
@@ -512,7 +512,7 @@ STRINGZILLA_API sz_status_t sz_hash_multiseed_westmere(sz_cptr_t text, sz_size_t
 
     sz_u512_vec_t text_lanes_vec;
     sz_size_t const text_lanes_count = sz_hash_multiseed_prepare_westmere_(text, length, &text_lanes_vec);
-    __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_u8x16x4_shuffle_());
+    __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_shuffle_u8x16x4_());
 
     sz_size_t seed_index = 0;
     for (; seed_index + 2 <= seeds_count; seed_index += 2) {

@@ -309,8 +309,8 @@ STRINGZILLA_INLINE sz_u8_t sz_utf8_max_reduce_powervsx_(__vector unsigned char v
 }
 
 /** Per-lane single-bit test <tt>(bitmap_byte >> (low & 7)) & 1</tt>, returned as 0x00/0xFF lanes. */
-STRINGZILLA_INLINE __vector unsigned char sz_delimiter_test_bit_powervsx_(__vector unsigned char bitmap_byte_u8x16,
-                                                                          __vector unsigned char low_u8x16) {
+STRINGZILLA_INLINE __vector unsigned char sz_utf8_tokens_test_bit_powervsx_(__vector unsigned char bitmap_byte_u8x16,
+                                                                            __vector unsigned char low_u8x16) {
     static sz_u8_t const bit_for_low3[16] = {1, 2, 4, 8, 16, 32, 64, 128, 0, 0, 0, 0, 0, 0, 0, 0};
     __vector unsigned char const bit_table_u8x16 = vec_xl(0, bit_for_low3);
     __vector unsigned char const bit_mask_u8x16 = vec_perm(bit_table_u8x16, bit_table_u8x16,
@@ -321,20 +321,20 @@ STRINGZILLA_INLINE __vector unsigned char sz_delimiter_test_bit_powervsx_(__vect
 }
 
 /** Looks up <tt>row[index]</tt> per lane in a 32-byte bitmap row with one @c vec_perm. */
-STRINGZILLA_INLINE __vector unsigned char sz_delimiter_row_lookup_powervsx_(sz_u8_t const *row,
-                                                                            __vector unsigned char index_u8x16) {
+STRINGZILLA_INLINE __vector unsigned char sz_utf8_tokens_row_lookup_powervsx_(sz_u8_t const *row,
+                                                                              __vector unsigned char index_u8x16) {
     return vec_perm(vec_xl(0, row), vec_xl(0, row + 16), index_u8x16);
 }
 
 /**
  *  @brief BMP (codepoint < 0x10000) delimiter membership for one quarter, as 0x00/0xFF lanes.
  *
- *  The POWER twin of @c sz_delimiter_bmp_membership_neon_. ASCII lanes read row 0, blocks without
+ *  The POWER twin of @c sz_utf8_tokens_bmp_membership_neon_. ASCII lanes read row 0, blocks without
  *  delimiters drop out in a pre-filter, and the survivors resolve one distinct high byte at a time.
  */
-STRINGZILLA_INLINE __vector unsigned char sz_delimiter_bmp_membership_powervsx_(__vector unsigned char window_u8x16,
-                                                                                __vector unsigned char high_in_u8x16,
-                                                                                __vector unsigned char low_in_u8x16) {
+STRINGZILLA_INLINE __vector unsigned char sz_utf8_tokens_bmp_membership_powervsx_(__vector unsigned char window_u8x16,
+                                                                                  __vector unsigned char high_in_u8x16,
+                                                                                  __vector unsigned char low_in_u8x16) {
     __vector unsigned char const is_ascii_u8x16 = (__vector unsigned char)vec_cmplt(window_u8x16,
                                                                                     vec_splats((unsigned char)0x80));
     __vector unsigned char const high_u8x16 = vec_andc(high_in_u8x16, is_ascii_u8x16);
@@ -342,28 +342,28 @@ STRINGZILLA_INLINE __vector unsigned char sz_delimiter_bmp_membership_powervsx_(
     __vector unsigned char const high_is_zero_u8x16 = (__vector unsigned char)vec_cmpeq(high_u8x16,
                                                                                         vec_splats((unsigned char)0));
 
-    __vector unsigned char const row0_byte_u8x16 = sz_delimiter_row_lookup_powervsx_(
-        sz_utf8_delimiter_bmp_bitmaps_, sz_utf8_srl8_powervsx_(low_u8x16, 3, 0x1F));
-    __vector unsigned char result_u8x16 = vec_and(sz_delimiter_test_bit_powervsx_(row0_byte_u8x16, low_u8x16),
+    __vector unsigned char const row0_byte_u8x16 = sz_utf8_tokens_row_lookup_powervsx_(
+        sz_utf8_tokens_bmp_bitmaps_, sz_utf8_srl8_powervsx_(low_u8x16, 3, 0x1F));
+    __vector unsigned char result_u8x16 = vec_and(sz_utf8_tokens_test_bit_powervsx_(row0_byte_u8x16, low_u8x16),
                                                   high_is_zero_u8x16);
 
-    __vector unsigned char const suspicious_byte_u8x16 = sz_delimiter_row_lookup_powervsx_(
-        sz_utf8_delimiter_bmp_suspicious_highs_, sz_utf8_srl8_powervsx_(high_u8x16, 3, 0x1F));
+    __vector unsigned char const suspicious_byte_u8x16 = sz_utf8_tokens_row_lookup_powervsx_(
+        sz_utf8_tokens_bmp_suspicious_highs_, sz_utf8_srl8_powervsx_(high_u8x16, 3, 0x1F));
     __vector unsigned char const is_continuation_u8x16 = (__vector unsigned char)vec_cmpeq(
         vec_and(window_u8x16, vec_splats((unsigned char)0xC0)), vec_splats((unsigned char)0x80));
     __vector unsigned char unresolved_u8x16 = vec_andc(
-        vec_andc(sz_delimiter_test_bit_powervsx_(suspicious_byte_u8x16, high_u8x16), high_is_zero_u8x16),
+        vec_andc(sz_utf8_tokens_test_bit_powervsx_(suspicious_byte_u8x16, high_u8x16), high_is_zero_u8x16),
         is_continuation_u8x16);
     for (;;) {
         sz_u8_t const shared_high = sz_utf8_max_reduce_powervsx_(vec_and(high_u8x16, unresolved_u8x16));
         if (!shared_high) break;
-        sz_u8_t const *row = sz_utf8_delimiter_bmp_bitmaps_ + (sz_size_t)sz_utf8_delimiter_bmp_block_[shared_high] * 32;
+        sz_u8_t const *row = sz_utf8_tokens_bmp_bitmaps_ + (sz_size_t)sz_utf8_tokens_bmp_block_[shared_high] * 32;
         __vector unsigned char const same_u8x16 = vec_and(
             unresolved_u8x16, (__vector unsigned char)vec_cmpeq(high_u8x16, vec_splats(shared_high)));
-        __vector unsigned char const row_byte_u8x16 = sz_delimiter_row_lookup_powervsx_(
+        __vector unsigned char const row_byte_u8x16 = sz_utf8_tokens_row_lookup_powervsx_(
             row, sz_utf8_srl8_powervsx_(low_u8x16, 3, 0x1F));
         result_u8x16 = vec_or(result_u8x16,
-                              vec_and(sz_delimiter_test_bit_powervsx_(row_byte_u8x16, low_u8x16), same_u8x16));
+                              vec_and(sz_utf8_tokens_test_bit_powervsx_(row_byte_u8x16, low_u8x16), same_u8x16));
         unresolved_u8x16 = vec_andc(unresolved_u8x16, same_u8x16);
     }
     return result_u8x16;
@@ -407,20 +407,20 @@ STRINGZILLA_INLINE __vector unsigned char sz_delimiter_astral_membership_powervs
                 32;
         __vector unsigned char const same_u8x16 = vec_and(
             plane_same_u8x16, (__vector unsigned char)vec_cmpeq(sub_u8x16, vec_splats(shared_sub)));
-        __vector unsigned char const row_byte_u8x16 = sz_delimiter_row_lookup_powervsx_(
+        __vector unsigned char const row_byte_u8x16 = sz_utf8_tokens_row_lookup_powervsx_(
             row, sz_utf8_srl8_powervsx_(low8_u8x16, 3, 0x1F));
         result_u8x16 = vec_or(result_u8x16,
-                              vec_and(sz_delimiter_test_bit_powervsx_(row_byte_u8x16, low8_u8x16), same_u8x16));
+                              vec_and(sz_utf8_tokens_test_bit_powervsx_(row_byte_u8x16, low8_u8x16), same_u8x16));
         remaining_u8x16 = vec_andc(remaining_u8x16, same_u8x16);
     }
     return result_u8x16;
 }
 
 /** Per-lane UTF-8 validity of codepoint starts, as @ref sz_rune_decode judges it. */
-STRINGZILLA_INLINE sz_u64_t sz_delimiter_valid_starts_powervsx_(sz_utf8_rune_window_powervsx_t const *decoded,
-                                                                __vector unsigned char const *next1_u8x16,
-                                                                __vector unsigned char const *next2_u8x16,
-                                                                __vector unsigned char const *next3_u8x16) {
+STRINGZILLA_INLINE sz_u64_t sz_utf8_tokens_valid_starts_powervsx_(sz_utf8_rune_window_powervsx_t const *decoded,
+                                                                  __vector unsigned char const *next1_u8x16,
+                                                                  __vector unsigned char const *next2_u8x16,
+                                                                  __vector unsigned char const *next3_u8x16) {
     __vector unsigned char const continuation_mask_u8x16 = vec_splats((unsigned char)0xC0);
     __vector unsigned char const continuation_pattern_u8x16 = vec_splats((unsigned char)0x80);
     __vector unsigned char valid_bool_u8x16[4];
@@ -511,14 +511,14 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_powervsx_( //
         int const all_ascii = decoded.codepoint_starts == loaded_mask &&
                               !(decoded.two_byte_starts | decoded.three_byte_starts | decoded.four_byte_starts);
         if (all_ascii) {
-            __vector unsigned char const row0_u8x16 = vec_xl(0, sz_utf8_delimiter_bmp_bitmaps_);
+            __vector unsigned char const row0_u8x16 = vec_xl(0, sz_utf8_tokens_bmp_bitmaps_);
             __vector unsigned char member_bool_u8x16[4];
             for (int quarter = 0; quarter < 4; ++quarter) {
                 // @c vec_perm wraps its index modulo 32, so stray non-ASCII bytes are masked out.
                 __vector unsigned char const is_ascii_u8x16 = (__vector unsigned char)vec_cmplt(
                     decoded.window_u8x16s[quarter], vec_splats((unsigned char)0x80));
                 member_bool_u8x16[quarter] = vec_and(
-                    sz_delimiter_test_bit_powervsx_(
+                    sz_utf8_tokens_test_bit_powervsx_(
                         vec_perm(row0_u8x16, row0_u8x16,
                                  sz_utf8_srl8_powervsx_(decoded.window_u8x16s[quarter], 3, 0x1F)),
                         decoded.window_u8x16s[quarter]),
@@ -533,18 +533,18 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_powervsx_( //
             // A multi-byte lead near the 64-byte edge whose span runs past `loaded`
             // would decode against a wrapped neighbour; defer it to the next window.
             if (loaded >= 64)
-                byte_span = sz_utf8_delimiter_complete_span_(decoded.two_byte_starts, decoded.three_byte_starts,
-                                                             decoded.four_byte_starts, loaded);
+                byte_span = sz_utf8_tokens_complete_span_(decoded.two_byte_starts, decoded.three_byte_starts,
+                                                          decoded.four_byte_starts, loaded);
             sz_u64_t const span_mask = sz_u64_mask_until_serial_(byte_span);
 
-            sz_u64_t const valid_starts = sz_delimiter_valid_starts_powervsx_(&decoded, next1_u8x16, next2_u8x16,
-                                                                              next3_u8x16) &
+            sz_u64_t const valid_starts = sz_utf8_tokens_valid_starts_powervsx_(&decoded, next1_u8x16, next2_u8x16,
+                                                                                next3_u8x16) &
                                           decoded.codepoint_starts & span_mask;
 
             sz_u64_t const four_byte = decoded.four_byte_starts & span_mask;
             sz_u64_t member = 0;
             for (int quarter = 0; quarter < 4; ++quarter) {
-                __vector unsigned char const bmp_u8x16 = sz_delimiter_bmp_membership_powervsx_(
+                __vector unsigned char const bmp_u8x16 = sz_utf8_tokens_bmp_membership_powervsx_(
                     decoded.window_u8x16s[quarter], decoded.high_byte_u8x16s[quarter],
                     decoded.low_byte_u8x16s[quarter]);
                 member |= (sz_u64_t)sz_utf8_movemask16_powervsx_(bmp_u8x16) << (16 * quarter);

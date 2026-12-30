@@ -47,27 +47,28 @@ STRINGZILLA_INLINE sz_size_t sz_substrings_count_bytes_loongsonasx(sz_substrings
     return sz_substrings_count_bytes_loongsonasx_(engine, haystack, length);
 }
 
-STRINGZILLA_INLINE void sz_substrings_find_bytes_loongsonasx_(sz_substrings_engine_t const *engine, sz_cptr_t haystack,
-                                                              sz_size_t length, sz_substrings_report_order_t order,
-                                                              sz_substrings_reporter_t reporter, void *context) {
+STRINGZILLA_INLINE void sz_substrings_search_bytes_loongsonasx_(sz_substrings_engine_t const *engine,
+                                                                sz_cptr_t haystack, sz_size_t length,
+                                                                sz_substrings_report_order_t order,
+                                                                sz_substrings_reporter_t reporter, void *context) {
     // One chain reports in ascending end order, which satisfies either order a consumer asks for.
     if (sz_substrings_skipping_pays_(engine, haystack, length))
-        sz_substrings_find_skipping_(engine, haystack, length, reporter, context, &sz_find_byteset_loongsonasx_);
-    else sz_substrings_find_bytes_serial_(engine, haystack, length, order, reporter, context);
+        sz_substrings_search_skipping_(engine, haystack, length, reporter, context, &sz_find_byteset_loongsonasx_);
+    else sz_substrings_search_bytes_serial_(engine, haystack, length, order, reporter, context);
 }
 
 /** Overlapping reports of one haystack, skipping from the root wherever live bytes are sparse. */
 STRINGZILLA_INLINE void sz_substrings_search_bytes_loongsonasx(sz_substrings_engine_t const *engine, sz_cptr_t haystack,
                                                                sz_size_t length, sz_substrings_report_order_t order,
                                                                sz_substrings_reporter_t reporter, void *context) {
-    sz_substrings_find_bytes_loongsonasx_(engine, haystack, length, order, reporter, context);
+    sz_substrings_search_bytes_loongsonasx_(engine, haystack, length, order, reporter, context);
 }
 
 /** The LASX stages. */
 STRINGZILLA_INLINE sz_substrings_walks_t sz_substrings_walks_loongsonasx_(void) {
     sz_substrings_walks_t walks;
     walks.count_bytes = &sz_substrings_count_bytes_loongsonasx_;
-    walks.find_bytes = &sz_substrings_find_bytes_loongsonasx_;
+    walks.find_bytes = &sz_substrings_search_bytes_loongsonasx_;
     return walks;
 }
 
@@ -120,8 +121,8 @@ STRINGZILLA_API sz_status_t sz_substrings_search_loongsonasx(sz_substrings_engin
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_loongsonasx_k) return sz_device_code_mismatch_k;
     sz_substrings_walks_t const walks = sz_substrings_walks_loongsonasx_();
-    return sz_substrings_find_with_(engine, &walks, haystacks, matches, matches_capacity, matches_offsets, overflow,
-                                    workspace, workspace_bytes);
+    return sz_substrings_search_with_(engine, &walks, haystacks, matches, matches_capacity, matches_offsets, overflow,
+                                      workspace, workspace_bytes);
 }
 
 STRINGZILLA_API sz_status_t sz_substrings_replace_loongsonasx(sz_substrings_engine_t const *engine,

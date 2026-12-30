@@ -104,7 +104,7 @@ STRINGZILLA_INLINE sz_u64_t sz_hash_state_short_finalize_neon_(sz_hash_state_ali
  */
 STRINGZILLA_INLINE void sz_hash_state_short_update_neon_(sz_hash_state_aligned_for_short_t *state,
                                                          uint8x16_t block_u8x16) {
-    uint8x16_t const order_u8x16 = vld1q_u8(sz_hash_u8x16x4_shuffle_());
+    uint8x16_t const order_u8x16 = vld1q_u8(sz_hash_shuffle_u8x16x4_());
     state->aes.u8x16 = sz_emulate_aesenc_u8x16_neon_(state->aes.u8x16, block_u8x16);
     uint8x16_t sum_shuffled_u8x16 = vqtbl1q_u8(vreinterpretq_u8_u64(state->sum.u64x2), order_u8x16);
     state->sum.u64x2 = vaddq_u64(vreinterpretq_u64_u8(sum_shuffled_u8x16), vreinterpretq_u64_u8(block_u8x16));
@@ -161,7 +161,7 @@ STRINGZILLA_INLINE void sz_hash_state_store_neonaes_(sz_hash_state_t *packed, sz
  *  @param[in,out] state Pointer to the aligned hash state whose @c ins lanes are consumed.
  */
 STRINGZILLA_INLINE void sz_hash_state_absorb_neonaes_(sz_hash_state_aligned_t *state) {
-    uint8x16_t const order_u8x16 = vld1q_u8(sz_hash_u8x16x4_shuffle_());
+    uint8x16_t const order_u8x16 = vld1q_u8(sz_hash_shuffle_u8x16x4_());
     state->aes.u8x16s[0] = sz_emulate_aesenc_u8x16_neon_(state->aes.u8x16s[0], state->ins.u8x16s[0]);
     uint8x16_t sum_shuffled_0_u8x16 = vqtbl1q_u8(vreinterpretq_u8_u64(state->sum.u64x2s[0]), order_u8x16);
     state->sum.u64x2s[0] = vaddq_u64(vreinterpretq_u64_u8(sum_shuffled_0_u8x16), state->ins.u64x2s[0]);
@@ -189,7 +189,7 @@ STRINGZILLA_INLINE sz_u64_t sz_hash_state_finalize_neonaes_(sz_hash_state_aligne
     // Fold the deferred final block (still buffered in `ins` - a full 64 bytes or a zero-padded tail) into each
     // lane. Folding the last block here, rather than in `update`, lets both one-shot `sz_hash` and the streaming
     // digest defer it and share this single finalization with no state copy.
-    uint8x16_t const order_u8x16 = vld1q_u8(sz_hash_u8x16x4_shuffle_());
+    uint8x16_t const order_u8x16 = vld1q_u8(sz_hash_shuffle_u8x16x4_());
     uint8x16_t aes_0_u8x16 = sz_emulate_aesenc_u8x16_neon_(state.aes.u8x16s[0], state.ins.u8x16s[0]);
     uint8x16_t aes_1_u8x16 = sz_emulate_aesenc_u8x16_neon_(state.aes.u8x16s[1], state.ins.u8x16s[1]);
     uint8x16_t aes_2_u8x16 = sz_emulate_aesenc_u8x16_neon_(state.aes.u8x16s[2], state.ins.u8x16s[2]);
@@ -533,7 +533,7 @@ STRINGZILLA_INLINE uint8x16_t sz_hash_window_block_neon_(uint8x16x4_t window_u8x
 STRINGZILLA_INLINE sz_u64_t sz_hash_window_key_neon_(sz_strings_view_t const *strings, sz_size_t row, sz_size_t window,
                                                      uint8x16x4_t window_u8x16x4, sz_size_t blocks,
                                                      uint8x16_t aes_u8x16, uint64x2_t sum_u64x2, uint64x2_t key_u64x2) {
-    uint8x16_t const order_u8x16 = vld1q_u8(sz_hash_u8x16x4_shuffle_());
+    uint8x16_t const order_u8x16 = vld1q_u8(sz_hash_shuffle_u8x16x4_());
     sz_size_t const start = sz_strings_view_offset_(strings, row) - window;
     sz_size_t const end = sz_strings_view_offset_(strings, row + 1) - window, length = end - start;
     uint8x16_t const first_u8x16 = sz_hash_window_block_neon_(window_u8x16x4, start, end);
@@ -617,7 +617,7 @@ STRINGZILLA_API sz_status_t sz_hash_strings_neonaes(sz_strings_view_t const *str
     sz_hash_state_short_init_neon_(&state, seed);
     uint8x16_t const aes_u8x16 = sz_emulate_aesenc_u8x16_neon_(state.aes.u8x16, vdupq_n_u8(0));
     uint64x2_t const sum_u64x2 = vreinterpretq_u64_u8(
-        vqtbl1q_u8(state.sum.u8x16, vld1q_u8(sz_hash_u8x16x4_shuffle_())));
+        vqtbl1q_u8(state.sum.u8x16, vld1q_u8(sz_hash_shuffle_u8x16x4_())));
     // Each window starts at the first unhashed key and takes every key ending in its 64 bytes.
     for (sz_size_t row = 0; row != count;) {
         sz_size_t const window = sz_strings_view_offset_(strings, row);

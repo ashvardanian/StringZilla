@@ -144,7 +144,7 @@ STRINGZILLA_API sz_status_t sz_subdocuments_search_neon(sz_subdocuments_engine_t
                                                         sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_neon_k) return sz_device_code_mismatch_k;
-    return sz_subdocuments_find_with_(
+    return sz_subdocuments_search_with_(
         engine, &sz_subdocuments_classify_neon_, &sz_subdocuments_classify_neon_, &sz_find_byte_neon_,
         &sz_rfind_byteset_neon_, &sz_find_byteset_neon_, &sz_regex_find_prefixes_neon_, &sz_regex_fill_looks_neon_,
         documents, matches, matches_capacity, matches_offsets, malformed_index, overflow, workspace, workspace_bytes);

@@ -5696,7 +5696,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_counts_with_(
 
 /** Reports the matches of every haystack, skipping with @p rfind_live,
  *  which is every CPU tier's finding verb. */
-STRINGZILLA_INLINE sz_status_t sz_regex_find_with_(
+STRINGZILLA_INLINE sz_status_t sz_regex_search_with_(
     sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks, sz_match_t *matches,
     sz_size_t matches_capacity, sz_size_t *matches_offsets,
     sz_cptr_t (*rfind_live)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
@@ -5863,7 +5863,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_replace_with_(
  *      @p rfind_live, which is every CPU tier's extracting verb.
  *
  *  One walk per haystack finds the match, then a PikeVM over its own span reads its groups; rows
- *  past @p groups_capacity are counted and not written, as @c sz_regex_find_with_ counts matches.
+ *  past @p groups_capacity are counted and not written, as @c sz_regex_search_with_ counts matches.
  */
 STRINGZILLA_INLINE sz_status_t sz_regex_extract_with_(
     sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks, sz_size_t pattern_index, sz_match_t *groups,
@@ -5975,9 +5975,9 @@ STRINGZILLA_API sz_status_t sz_regex_search_serial(sz_regex_engine_t const *engi
                                                    sz_size_t workspace_bytes, sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
-    return sz_regex_find_with_(engine, haystacks, matches, matches_capacity, matches_offsets, &sz_rfind_byteset_serial_,
-                               STRINGZILLA_NULL, &sz_regex_find_prefixes_serial_, &sz_regex_fill_looks_serial_,
-                               overflow, workspace, workspace_bytes);
+    return sz_regex_search_with_(engine, haystacks, matches, matches_capacity, matches_offsets,
+                                 &sz_rfind_byteset_serial_, STRINGZILLA_NULL, &sz_regex_find_prefixes_serial_,
+                                 &sz_regex_fill_looks_serial_, overflow, workspace, workspace_bytes);
 }
 
 STRINGZILLA_API sz_status_t sz_regex_replace_serial(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,

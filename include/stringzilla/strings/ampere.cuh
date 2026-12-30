@@ -82,14 +82,14 @@ STRINGZILLA_DEVICE sz_u32_t sz_shared_address_ampere_(void const *pointer) {
 
 /** Copies 4 bytes from @p global to @p shared , both 4-byte aligned, zero-filling past
  *  @p valid_bytes , with @c cp.async.ca . */
-STRINGZILLA_DEVICE void sz_copy_b32_async_ampere_(sz_u32_t shared, void const *global, sz_u32_t valid_bytes) {
+STRINGZILLA_DEVICE void sz_copy_async_b32_ampere_(sz_u32_t shared, void const *global, sz_u32_t valid_bytes) {
     asm volatile("cp.async.ca.shared.global [%0], [%1], 4, %2;\n" ::"r"(shared), "l"(global), "r"(valid_bytes)
                  : "memory");
 }
 
 /** Copies 16 bytes from @p global to @p shared , both 16-byte aligned, zero-filling past
  *  @p valid_bytes , with @c cp.async.cg , which bypasses L1. */
-STRINGZILLA_DEVICE void sz_copy_b128_async_ampere_(sz_u32_t shared, void const *global, sz_u32_t valid_bytes) {
+STRINGZILLA_DEVICE void sz_copy_async_b128_ampere_(sz_u32_t shared, void const *global, sz_u32_t valid_bytes) {
     asm volatile("cp.async.cg.shared.global [%0], [%1], 16, %2;\n" ::"r"(shared), "l"(global), "r"(valid_bytes)
                  : "memory");
 }

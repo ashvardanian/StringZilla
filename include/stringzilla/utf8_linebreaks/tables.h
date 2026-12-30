@@ -20,154 +20,154 @@ extern "C" {
  *  Used by <tt>sz_rune_line_break_property()</tt> for full UAX-14-compliant line break detection.
  *  The two-letter names match the canonical UAX-14 property abbreviations.
  */
-enum sz_line_break_t {
+enum sz_utf8_linebreaks_t {
 
     /** Unknown / unassigned (treated as AL) */
-    sz_line_break_xx_k = 0,
+    sz_utf8_linebreaks_xx_k = 0,
 
     /** Mandatory Break (U+000C, U+2028, U+2029) */
-    sz_line_break_bk_k = 1,
+    sz_utf8_linebreaks_bk_k = 1,
 
     /** Carriage Return (U+000D) */
-    sz_line_break_cr_k = 2,
+    sz_utf8_linebreaks_cr_k = 2,
 
     /** Line Feed (U+000A) */
-    sz_line_break_lf_k = 3,
+    sz_utf8_linebreaks_lf_k = 3,
 
     /** Combining Mark */
-    sz_line_break_cm_k = 4,
+    sz_utf8_linebreaks_cm_k = 4,
 
     /** Next Line (U+0085) */
-    sz_line_break_nl_k = 5,
+    sz_utf8_linebreaks_nl_k = 5,
 
     /** Surrogate (invalid in UTF-8) */
-    sz_line_break_sg_k = 6,
+    sz_utf8_linebreaks_sg_k = 6,
 
     /** Word Joiner (U+2060) */
-    sz_line_break_wj_k = 7,
+    sz_utf8_linebreaks_wj_k = 7,
 
     /** Zero Width Space (U+200B) */
-    sz_line_break_zw_k = 8,
+    sz_utf8_linebreaks_zw_k = 8,
 
     /** Non-breaking ("Glue") */
-    sz_line_break_gl_k = 9,
+    sz_utf8_linebreaks_gl_k = 9,
 
     /** Space (U+0020) */
-    sz_line_break_sp_k = 10,
+    sz_utf8_linebreaks_sp_k = 10,
 
     /** Break Opportunity Before and After (em dash) */
-    sz_line_break_b2_k = 11,
+    sz_utf8_linebreaks_b2_k = 11,
 
     /** Break After */
-    sz_line_break_ba_k = 12,
+    sz_utf8_linebreaks_ba_k = 12,
 
     /** Break Before */
-    sz_line_break_bb_k = 13,
+    sz_utf8_linebreaks_bb_k = 13,
 
     /** Hyphen (U+002D) */
-    sz_line_break_hy_k = 14,
+    sz_utf8_linebreaks_hy_k = 14,
 
     /** Contingent Break Opportunity (object replacement) */
-    sz_line_break_cb_k = 15,
+    sz_utf8_linebreaks_cb_k = 15,
 
     /** Close Punctuation */
-    sz_line_break_cl_k = 16,
+    sz_utf8_linebreaks_cl_k = 16,
 
     /** Close Parenthesis */
-    sz_line_break_cp_k = 17,
+    sz_utf8_linebreaks_cp_k = 17,
 
     /** Exclamation / Interrogation */
-    sz_line_break_ex_k = 18,
+    sz_utf8_linebreaks_ex_k = 18,
 
     /** Inseparable (ellipsis) */
-    sz_line_break_in_k = 19,
+    sz_utf8_linebreaks_in_k = 19,
 
     /** Nonstarter */
-    sz_line_break_ns_k = 20,
+    sz_utf8_linebreaks_ns_k = 20,
 
     /** Open Punctuation */
-    sz_line_break_op_k = 21,
+    sz_utf8_linebreaks_op_k = 21,
 
     /** Quotation */
-    sz_line_break_qu_k = 22,
+    sz_utf8_linebreaks_qu_k = 22,
 
     /** Infix Numeric Separator (period, comma) */
-    sz_line_break_is_k = 23,
+    sz_utf8_linebreaks_is_k = 23,
 
     /** Numeric */
-    sz_line_break_nu_k = 24,
+    sz_utf8_linebreaks_nu_k = 24,
 
     /** Postfix Numeric */
-    sz_line_break_po_k = 25,
+    sz_utf8_linebreaks_po_k = 25,
 
     /** Prefix Numeric */
-    sz_line_break_pr_k = 26,
+    sz_utf8_linebreaks_pr_k = 26,
 
     /** Symbols Allowing Break After (solidus) */
-    sz_line_break_sy_k = 27,
+    sz_utf8_linebreaks_sy_k = 27,
 
     /** Ambiguous (Alphabetic or Ideograph) */
-    sz_line_break_ai_k = 28,
+    sz_utf8_linebreaks_ai_k = 28,
 
     /** Alphabetic */
-    sz_line_break_al_k = 29,
+    sz_utf8_linebreaks_al_k = 29,
 
     /** Conditional Japanese Starter */
-    sz_line_break_cj_k = 30,
+    sz_utf8_linebreaks_cj_k = 30,
 
     /** Emoji Base */
-    sz_line_break_eb_k = 31,
+    sz_utf8_linebreaks_eb_k = 31,
 
     /** Emoji Modifier */
-    sz_line_break_em_k = 32,
+    sz_utf8_linebreaks_em_k = 32,
 
     /** Hangul LV Syllable */
-    sz_line_break_h2_k = 33,
+    sz_utf8_linebreaks_h2_k = 33,
 
     /** Hangul LVT Syllable */
-    sz_line_break_h3_k = 34,
+    sz_utf8_linebreaks_h3_k = 34,
 
     /** Hebrew Letter */
-    sz_line_break_hl_k = 35,
+    sz_utf8_linebreaks_hl_k = 35,
 
     /** Ideographic */
-    sz_line_break_id_k = 36,
+    sz_utf8_linebreaks_id_k = 36,
 
     /** Hangul L Jamo */
-    sz_line_break_jl_k = 37,
+    sz_utf8_linebreaks_jl_k = 37,
 
     /** Hangul V Jamo */
-    sz_line_break_jv_k = 38,
+    sz_utf8_linebreaks_jv_k = 38,
 
     /** Hangul T Jamo */
-    sz_line_break_jt_k = 39,
+    sz_utf8_linebreaks_jt_k = 39,
 
     /** Regional Indicator */
-    sz_line_break_ri_k = 40,
+    sz_utf8_linebreaks_ri_k = 40,
 
     /** Complex Context Dependent (South East Asian) */
-    sz_line_break_sa_k = 41,
+    sz_utf8_linebreaks_sa_k = 41,
 
     /** Zero Width Joiner (U+200D) */
-    sz_line_break_zwj_k = 42,
+    sz_utf8_linebreaks_zwj_k = 42,
 
     /** Aksara (Brahmic consonant) */
-    sz_line_break_ak_k = 43,
+    sz_utf8_linebreaks_ak_k = 43,
 
     /** Aksara Pre-Base */
-    sz_line_break_ap_k = 44,
+    sz_utf8_linebreaks_ap_k = 44,
 
     /** Aksara Start */
-    sz_line_break_as_k = 45,
+    sz_utf8_linebreaks_as_k = 45,
 
     /** Virama Final */
-    sz_line_break_vf_k = 46,
+    sz_utf8_linebreaks_vf_k = 46,
 
     /** Virama */
-    sz_line_break_vi_k = 47,
+    sz_utf8_linebreaks_vi_k = 47,
 
     /** Unambiguous Hyphen */
-    sz_line_break_hh_k = 48,
+    sz_utf8_linebreaks_hh_k = 48,
 };
 
 #pragma region Line_Break tables
@@ -195,28 +195,28 @@ enum sz_line_break_t {
  *  @endcode
  */
 enum {
-    sz_utf8_line_break_palette_count_k = 62,
-    sz_utf8_line_break_big_count_k = 50,
-    sz_utf8_line_break_trie_block_k = 8,
-    sz_utf8_line_break_trie_subblock_k = 8,
-    sz_utf8_line_break_astral_count_k = 618,
+    sz_utf8_linebreaks_palette_count_k = 62,
+    sz_utf8_linebreaks_big_count_k = 50,
+    sz_utf8_linebreaks_trie_block_k = 8,
+    sz_utf8_linebreaks_trie_subblock_k = 8,
+    sz_utf8_linebreaks_astral_count_k = 618,
 };
 
-static const sz_u16_t sz_utf8_line_break_palette_[62] = {
+static const sz_u16_t sz_utf8_linebreaks_palette_[62] = {
     0x1004, 0xC,    0x3,   0x1,    0x2,   0xA,   0x12,  0x16,  0x1D,  0x1A,  0x19,  0x15,  0x11,   0x17,  0xE,   0x1B,
     0x18,   0x10,   0x5,   0x9,    0x56,  0xD,   0x96,  0x30,  0x23,  0x125, 0x26,  0x27,  0x14,   0x2B,  0x2F,  0x2D,
     0x24,   0x2E,   0x8,   0x182A, 0xB,   0x13,  0x7,   0x11A, 0x124, 0x115, 0x110, 0x11D, 0x201D, 0x1F,  0x11F, 0x10C,
     0x114,  0x1104, 0x121, 0x122,  0x112, 0x113, 0x119, 0xF,   0x2C,  0x109, 0x224, 0x428, 0x120,  0x21D,
 };
 
-static const sz_u32_t sz_utf8_line_break_big_lo_[50] = {
+static const sz_u32_t sz_utf8_linebreaks_big_low_[50] = {
     0xC0,    0x37F,   0x1200,  0x1401,  0x1E00,  0x23F4,  0x2801,  0x29FE,  0x2B56,  0x3250,  0x4E00,  0xA016,  0xA500,
     0xA6F8,  0xD7FC,  0xF900,  0xFB50,  0xFFFD,  0x104AA, 0x10B40, 0x10D6F, 0x12000, 0x12475, 0x13456, 0x145D0, 0x1613A,
     0x16B5A, 0x16D7A, 0x17000, 0x18B00, 0x18DF3, 0x1B000, 0x1B170, 0x1B2FC, 0x1BCA4, 0x1CCFA, 0x1CF47, 0x1D377, 0x1D800,
     0x1DAB0, 0x1E14A, 0x1E300, 0x1E6F6, 0x1E960, 0x1ECB1, 0x1FC00, 0x20000, 0x30000, 0x3FFFE, 0xE01F0,
 };
 
-static const sz_u32_t sz_utf8_line_break_big_hi_[50] = {
+static const sz_u32_t sz_utf8_linebreaks_big_high_[50] = {
     0x2C7,   0x482,   0x135C,  0x167F,  0x1FFC,  0x25CB,  0x2982,  0x2B1A,  0x2CEE,  0x4DBF,
     0xA014,  0xA48C,  0xA60C,  0xA801,  0xF8FF,  0xFAFF,  0xFD3D,  0x100FF, 0x10856, 0x10D23,
     0x10EAA, 0x1246F, 0x13257, 0x145CD, 0x160FF, 0x16A5F, 0x16D6D, 0x16E96, 0x18AFF, 0x18CD5,
@@ -224,13 +224,13 @@ static const sz_u32_t sz_utf8_line_break_big_hi_[50] = {
     0x1E2AD, 0x1E4EB, 0x1E8CF, 0x1ECAB, 0x1EFFF, 0x1FFFD, 0x2FFFD, 0x3FFFD, 0xE0000, 0x10FFFF,
 };
 
-static const sz_u8_t sz_utf8_line_break_big_idx_[50] = {
+static const sz_u8_t sz_utf8_linebreaks_big_index_[50] = {
     0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x28, 0x28, 0x28, 0x8,  0x8,  0x8,  0x28, 0x8,
     0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8,  0x8,  0x28, 0x2B, 0x8,  0x28, 0x28, 0x8,
     0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8,  0x8,  0x3A, 0x28, 0x28, 0x8,  0x8,
 };
 
-static const sz_u8_t sz_utf8_line_break_page_lut_[0x800] = {
+static const sz_u8_t sz_utf8_linebreaks_page_lut_[0x800] = {
     0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x1,  0x2,  0x3,  0x3,  0x4,  0x0,  0x0,  0x0,  0x0,  0x0,
     0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x5,  0x6,  0x7,  0x8,  0x9,  0xA,
     0x8,  0x7,  0xB,  0xC,  0x8,  0x9,  0xD,  0xE,  0xD,  0xF,  0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10,
@@ -341,7 +341,7 @@ static const sz_u8_t sz_utf8_line_break_page_lut_[0x800] = {
     0x0,  0x0,  0x0,  0x8,  0x8,  0x8,  0x8,  0xD,  0x6,  0x8,  0x8,  0x8,  0x0,  0x9,  0x9,
 };
 
-static const sz_u8_t sz_utf8_line_break_trie_leaf_[2248] = {
+static const sz_u8_t sz_utf8_linebreaks_trie_leaf_[2248] = {
     0x8,  0x8,  0x8,  0x8,  0x8,  0x8,  0x8,  0x8,  0x8,  0x8,  0x8,  0x8,  0x8,  0x8,  0x0,  0x0,  0x0,  0x0,  0x8,
     0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x8,  0x0,  0x0,  0x0,  0x8,  0x0,  0x0,  0x0,  0x0,  0x0,
     0x8,  0x8,  0x8,  0x0,  0x0,  0x0,  0x8,  0x8,  0x8,  0x8,  0x10, 0x10, 0x8,  0x8,  0x8,  0x8,  0x8,  0x0,  0x0,
@@ -463,7 +463,7 @@ static const sz_u8_t sz_utf8_line_break_trie_leaf_[2248] = {
     0x0,  0x0,  0x37, 0x0,  0x0,  0x0,
 };
 
-static const sz_u16_t sz_utf8_line_break_trie_l2_[1168] = {
+static const sz_u16_t sz_utf8_linebreaks_trie_l2_[1168] = {
     0,   0,   1,   2,   3,   4,   0,   0,   0,   0,   0,   5,   0,   0,   0,   0,   0,   0,   6,   7,   0,   0,   0,
     0,   0,   8,   7,   7,   9,   7,   7,   7,   10,  0,   0,   0,   0,   0,   0,   11,  7,   7,   12,  0,   13,  14,
     0,   0,   5,   0,   0,   0,   0,   0,   0,   15,  16,  17,  18,  0,   19,  14,  20,  21,  22,  17,  23,  0,   24,
@@ -517,7 +517,7 @@ static const sz_u16_t sz_utf8_line_break_trie_l2_[1168] = {
     274, 192, 192, 192, 192, 275, 192, 192, 192, 215, 276, 276, 276, 277, 278, 279, 0,   280,
 };
 
-static const sz_u8_t sz_utf8_line_break_trie_l1_[992] = {
+static const sz_u8_t sz_utf8_linebreaks_trie_l1_[992] = {
     0x0,  0x1,  0x2,  0x3,  0x4,  0x5,  0x6,  0x7,  0x6,  0x8,  0x6,  0x9,  0x6,  0xA,  0xB,  0xC,  0xD,  0xE,  0xF,
     0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F, 0x20, 0x21, 0x22,
     0x23, 0x24, 0x25, 0x25, 0x25, 0x25, 0x25, 0x26, 0x20, 0x20, 0x27, 0x25, 0x25, 0x25, 0x25, 0x25, 0x25, 0x25, 0x25,
@@ -573,7 +573,7 @@ static const sz_u8_t sz_utf8_line_break_trie_l1_[992] = {
     0x8E, 0x8F, 0x90, 0x91,
 };
 
-static const sz_u32_t sz_utf8_line_break_astral_lo_[618] = {
+static const sz_u32_t sz_utf8_linebreaks_astral_low_[618] = {
     0x10100, 0x10103, 0x101FE, 0x102E1, 0x1037B, 0x1039F, 0x103A0, 0x103D0, 0x103D1, 0x104A0, 0x10857, 0x10858, 0x1091F,
     0x10920, 0x10A04, 0x10A07, 0x10A10, 0x10A3B, 0x10A40, 0x10A50, 0x10A58, 0x10AE7, 0x10AF0, 0x10AF6, 0x10AF7, 0x10B39,
     0x10D28, 0x10D30, 0x10D3A, 0x10D40, 0x10D4A, 0x10D6E, 0x10EAD, 0x10EAE, 0x10ED0, 0x10ED1, 0x10F00, 0x10F51, 0x10F86,
@@ -624,7 +624,7 @@ static const sz_u32_t sz_utf8_line_break_astral_lo_[618] = {
     0x1FB00, 0x1FBF0, 0x1FBFA, 0x1FFFE, 0x2FFFE, 0xE0002, 0xE0080,
 };
 
-static const sz_u32_t sz_utf8_line_break_astral_hi_[618] = {
+static const sz_u32_t sz_utf8_linebreaks_astral_high_[618] = {
     0x10102, 0x101FC, 0x102DF, 0x10375, 0x1039E, 0x1039F, 0x103CF, 0x103D0, 0x1049F, 0x104A9, 0x10857, 0x1091E, 0x1091F,
     0x10A00, 0x10A04, 0x10A0B, 0x10A37, 0x10A3E, 0x10A4F, 0x10A57, 0x10AE4, 0x10AEF, 0x10AF5, 0x10AF6, 0x10B38, 0x10B3F,
     0x10D2F, 0x10D39, 0x10D3F, 0x10D49, 0x10D68, 0x10D6E, 0x10EAD, 0x10ECF, 0x10ED0, 0x10EF9, 0x10F45, 0x10F81, 0x10FFF,
@@ -675,7 +675,7 @@ static const sz_u32_t sz_utf8_line_break_astral_hi_[618] = {
     0x1FBEF, 0x1FBF9, 0x1FBFF, 0x1FFFF, 0x2FFFF, 0xE001F, 0xE00FF,
 };
 
-static const sz_u8_t sz_utf8_line_break_astral_idx_[618] = {
+static const sz_u8_t sz_utf8_linebreaks_astral_index_[618] = {
     0x1,  0x8,  0x8,  0x8,  0x8,  0x1,  0x8,  0x1,  0x8,  0x10, 0x1,  0x8,  0x1,  0x8,  0x8,  0x8,  0x8,  0x8,  0x8,
     0x1,  0x8,  0x8,  0x1,  0x25, 0x8,  0x1,  0x8,  0x10, 0x8,  0x10, 0x8,  0x17, 0x17, 0x8,  0x1,  0x8,  0x8,  0x8,
     0x8,  0x38, 0x1D, 0x1E, 0x1,  0x20, 0x8,  0x20, 0x1F, 0x1D, 0x1D, 0x8,  0x13, 0x8,  0x8,  0x10, 0x1,  0x8,  0x10,
@@ -719,7 +719,7 @@ static const sz_u8_t sz_utf8_line_break_astral_idx_[618] = {
  *  .rodata via the substrate @c permute256_ and @c lut_cascade_ helpers. Tile counts: s1 = 6,
  *  s2 = 20, leaf = 62.
  */
-sz_align_(64) static const sz_u8_t sz_utf8_line_break_astral_s2_[1280] = {
+sz_align_(64) static const sz_u8_t sz_utf8_linebreaks_astral_s2_[1280] = {
     0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   1,   0,   0,   0,   0,   0,   0,
     0,   0,   0,   0,   0,   0,   0,   0,   2,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
     3,   0,   0,   0,   0,   0,   0,   0,   0,   4,   0,   5,   0,   0,   0,   6,   0,   0,   0,   0,   0,   0,   0,
@@ -777,7 +777,7 @@ sz_align_(64) static const sz_u8_t sz_utf8_line_break_astral_s2_[1280] = {
     0,   0,   0,   0,   0,   0,   61,  61,  61,  61,  61,  61,  61,  61,  61,  61,  61,  61,  61,  61,  61,  0,   0,
     0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
 };
-sz_align_(64) static const sz_u8_t sz_utf8_line_break_astral_leaf_[3968] = {
+sz_align_(64) static const sz_u8_t sz_utf8_linebreaks_astral_leaf_[3968] = {
     8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  1,  1,  1,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,
     8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  0,  8,  8,  0,  8,  8,  8,  8,  8,  8,  8,  8,  8,
     8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  0,  0,  0,  0,  0,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,
@@ -918,8 +918,8 @@ sz_align_(64) static const sz_u8_t sz_utf8_line_break_astral_leaf_[3968] = {
 };
 
 enum {
-    sz_utf8_line_break_astral_s2_tiles_k = 20,
-    sz_utf8_line_break_astral_leaf_tiles_k = 62,
+    sz_utf8_linebreaks_astral_s2_tiles_k = 20,
+    sz_utf8_linebreaks_astral_leaf_tiles_k = 62,
 };
 
 /**
@@ -932,16 +932,16 @@ enum {
  *  zero bytes are never selected, and the padding only removes an out-of-bounds read over the
  *  named object. Ice Lake loads exactly 64.
  */
-sz_align_(64) static const sz_u8_t sz_utf8_line_break_palette_class_[256] = {
+sz_align_(64) static const sz_u8_t sz_utf8_linebreaks_palette_class_[256] = {
     4,  12, 3,  1,  2,  10, 18, 22, 29, 26, 25, 21, 17, 23, 14, 27, 24, 16, 5,  9,  22, 13,
     22, 48, 35, 37, 38, 39, 20, 43, 47, 45, 36, 46, 8,  42, 11, 19, 7,  26, 36, 21, 16, 29,
     29, 31, 31, 12, 20, 4,  33, 34, 18, 19, 25, 15, 44, 9,  36, 40, 32, 29, 0,  0,
 };
-sz_align_(64) static const sz_u8_t sz_utf8_line_break_palette_side_[256] = {
+sz_align_(64) static const sz_u8_t sz_utf8_linebreaks_palette_side_[256] = {
     128, 0, 0, 0,   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,   0, 0, 1, 0, 2, 0, 0, 4, 0,  0,  0, 0,  0, 0,
     0,   0, 0, 192, 0, 0, 0, 4, 4, 4, 4, 4, 0, 0, 4, 4, 4, 132, 4, 4, 4, 4, 4, 0, 0, 4, 24, 32, 4, 24, 0, 0,
 };
-sz_align_(64) static const sz_u8_t sz_utf8_line_break_palette_dotted_[256] = {
+sz_align_(64) static const sz_u8_t sz_utf8_linebreaks_palette_dotted_[256] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 };
@@ -953,7 +953,7 @@ sz_align_(64) static const sz_u8_t sz_utf8_line_break_palette_dotted_[256] = {
  *  @brief SIMD palette-index tables mapping a codepoint to the 6-bit palette index to unpack.
  *
  *  @c bmp_page_lut_ maps <tt>cp >> 8</tt> to a page index and doubles as the page LUT of the flat BMP
- *  classifier below; <tt>sz_utf8_line_break_palette_*</tt> unpacks the resulting index. Astral codepoints,
+ *  classifier below; <tt>sz_utf8_linebreaks_palette_*</tt> unpacks the resulting index. Astral codepoints,
  *  cp ≥ 0x10000 addressed by <tt>cp - 0x10000</tt>, resolve via a 5-nibble in-register @c vpshufb cascade
  *  over stage1, stage2 in low and high planes, stage3 in low and high planes, and stage4,
  *  exhaustively bit-exact with the serial oracle. Derived by:
@@ -963,7 +963,7 @@ sz_align_(64) static const sz_u8_t sz_utf8_line_break_palette_dotted_[256] = {
  *  # Leaf ids exceed 255, so stage2/stage3 are split into lo/hi byte planes; stage3/stage4 group by (leaf>>4).
  *  @endcode
  */
-sz_align_(64) static const sz_u8_t sz_utf8_line_break_bmp_page_lut_[256] = {
+sz_align_(64) static const sz_u8_t sz_utf8_linebreaks_bmp_page_lut_[256] = {
     0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15, 16, 17, 1,  18, 19, 1,  20, 21, 22, 23, 24, 25, 26,
     27, 1,  28, 29, 30, 31, 32, 1,  33, 34, 35, 36, 37, 1,  38, 39, 40, 41, 42, 43, 44, 45, 46, 46, 46, 46, 46, 46, 46,
     46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 46, 47, 46, 46, 46, 46, 46, 46, 46, 46, 46,
@@ -977,12 +977,12 @@ sz_align_(64) static const sz_u8_t sz_utf8_line_break_bmp_page_lut_[256] = {
 /** The bit-exact Haswell @c vpshufb nibble cascade mapping an astral codepoint →
  *  UAX-14 palette index. */
 enum {
-    sz_utf8_line_break_astral_stage2_low_count_k = 288,
-    sz_utf8_line_break_astral_stage3_low_count_k = 1280,
-    sz_utf8_line_break_astral_stage3_high_count_k = 1280,
-    sz_utf8_line_break_astral_leaf_groups_k = 16,
+    sz_utf8_linebreaks_astral_stage2_low_count_k = 288,
+    sz_utf8_linebreaks_astral_stage3_low_count_k = 1280,
+    sz_utf8_linebreaks_astral_stage3_high_count_k = 1280,
+    sz_utf8_linebreaks_astral_leaf_groups_k = 16,
 };
-sz_align_(64) static const sz_u8_t sz_utf8_line_break_astral_stage1_[256] = {
+sz_align_(64) static const sz_u8_t sz_utf8_linebreaks_astral_stage1_[256] = {
     0, 1, 2, 3, 4, 5, 6, 7, 8, 5, 9, 10, 11, 12, 13, 14, 7,  7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 15,
     7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,  7,  7,  7,  15, 5,  5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5,
     5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5,  5,  5,  5,  5,  5,  5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5,
@@ -993,7 +993,7 @@ sz_align_(64) static const sz_u8_t sz_utf8_line_break_astral_stage1_[256] = {
     5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5,  5,  5,  5,  5,  5,  5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5};
 
 /** Zero-padded to 64-byte tiles for the Ice Lake cascade; @c _count_k holds the live length. */
-sz_align_(64) static const sz_u8_t sz_utf8_line_break_astral_stage2_low_[384] = {
+sz_align_(64) static const sz_u8_t sz_utf8_linebreaks_astral_stage2_low_[384] = {
     0,  1,  2,  3,  4,  0,  0,  0,  5,  6,  7,  8,  0,  9,  10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
     24, 25, 26, 27, 0,  0,  0,  0,  28, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  29, 30, 31, 0,  0,  0,
     0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  32, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
@@ -1008,7 +1008,7 @@ sz_align_(64) static const sz_u8_t sz_utf8_line_break_astral_stage2_low_[384] = 
     0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
     0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
     0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0};
-static const sz_u8_t sz_utf8_line_break_astral_stage3_low_[1280] = {
+static const sz_u8_t sz_utf8_linebreaks_astral_stage3_low_[1280] = {
     0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   1,   0,   0,   0,   0,   0,   0,
     0,   0,   0,   0,   0,   0,   0,   0,   2,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
     3,   0,   0,   0,   0,   0,   0,   0,   0,   4,   0,   5,   0,   0,   0,   6,   0,   0,   0,   0,   0,   0,   0,
@@ -1065,7 +1065,7 @@ static const sz_u8_t sz_utf8_line_break_astral_stage3_low_[1280] = {
     128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 244, 40,  0,   61,  61,  61,  61,  61,  61,  0,   0,
     0,   0,   0,   0,   0,   0,   61,  61,  61,  61,  61,  61,  61,  61,  61,  61,  61,  61,  61,  61,  61,  0,   0,
     0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0};
-static const sz_u8_t sz_utf8_line_break_astral_stage3_high_[1280] = {
+static const sz_u8_t sz_utf8_linebreaks_astral_stage3_high_[1280] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -1099,7 +1099,7 @@ static const sz_u8_t sz_utf8_line_break_astral_stage3_high_[1280] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
-static const sz_u8_t sz_utf8_line_break_astral_stage4_groups_[4096] = {
+static const sz_u8_t sz_utf8_linebreaks_astral_stage4_groups_[4096] = {
     8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  1,  1,  1,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,
     8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  0,  8,  8,  0,  8,  8,  8,  8,  8,  8,  8,  8,  8,
     8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  0,  0,  0,  0,  0,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,
@@ -1278,16 +1278,16 @@ static const sz_u8_t sz_utf8_line_break_astral_stage4_groups_[4096] = {
 enum {
 
     /** Distinct 256-byte pages the BMP compresses to. */
-    sz_utf8_line_break_flat_pages_k = 67,
+    sz_utf8_linebreaks_flat_pages_k = 67,
 
     /** Logical entries of the flat leaf (the array is padded). */
-    sz_utf8_line_break_flat_count_k = 17152,
+    sz_utf8_linebreaks_flat_count_k = 17152,
 
     /** Distinct wide descriptors. */
-    sz_utf8_line_break_flat_palette_count_k = 56,
+    sz_utf8_linebreaks_flat_palette_count_k = 56,
 };
 
-sz_align_(64) static const sz_u8_t sz_utf8_line_break_flat_bmp_[17216] = {
+sz_align_(64) static const sz_u8_t sz_utf8_linebreaks_flat_bmp_[17216] = {
     0x34, 0x34, 0x34, 0x34, 0x34, 0x34, 0x34, 0x34, 0x34, 0x9, 0x2, 0x0, 0x0, 0x1, 0x34, 0x34,
     0x34, 0x34, 0x34, 0x34, 0x34, 0x34, 0x34, 0x34, 0x34, 0x34, 0x34, 0x34, 0x34, 0x34, 0x34, 0x34,
     0x7, 0xF, 0x13, 0x19, 0x17, 0x16, 0x19, 0x13, 0x12, 0xE, 0x19, 0x17, 0x14, 0xB, 0x14, 0x18,
@@ -2366,7 +2366,7 @@ sz_align_(64) static const sz_u8_t sz_utf8_line_break_flat_bmp_[17216] = {
     0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
 };
 
-sz_align_(64) static const sz_u16_t sz_utf8_line_break_flat_palette_[64] = {
+sz_align_(64) static const sz_u16_t sz_utf8_linebreaks_flat_palette_[64] = {
     0x1, 0x2, 0x3, 0x5, 0x7, 0x8, 0x9, 0xA, 0xB, 0xC, 0xD, 0xE, 0xF, 0x10, 0x11, 0x12,
     0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1D, 0x1F, 0x23, 0x24, 0x26, 0x27, 0x2B,
     0x2D, 0x2E, 0x2F, 0x30, 0x56, 0x96, 0x10C, 0x110, 0x112, 0x113, 0x114, 0x115, 0x119, 0x11A, 0x11D, 0x11F,

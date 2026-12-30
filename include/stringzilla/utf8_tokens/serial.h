@@ -118,8 +118,8 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_whitespaces_serial_( //
 /** Largest byte prefix of a 64-lane decode window whose multi-byte leads are fully loaded: the
  *  first 2-/3-/4-byte start whose declared span runs past @p loaded defers to the next window.
  *  Shared u64 mask math for every windowed ISA front-end. */
-STRINGZILLA_INLINE sz_size_t sz_utf8_delimiter_complete_span_(sz_u64_t two_byte_starts, sz_u64_t three_byte_starts,
-                                                              sz_u64_t four_byte_starts, sz_size_t loaded) {
+STRINGZILLA_INLINE sz_size_t sz_utf8_tokens_complete_span_(sz_u64_t two_byte_starts, sz_u64_t three_byte_starts,
+                                                           sz_u64_t four_byte_starts, sz_size_t loaded) {
     sz_u64_t const overrun = (two_byte_starts & ~sz_u64_mask_until_serial_(loaded - 1)) |
                              (three_byte_starts & ~sz_u64_mask_until_serial_(loaded - 2)) |
                              (four_byte_starts & ~sz_u64_mask_until_serial_(loaded - 3));
@@ -129,7 +129,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiter_complete_span_(sz_u64_t two_byte_
 /** Emits already-decided delimiter starts from a vector tile's lane mask and returns how many it
  *  appended, as the portable ctz-drain twin of @ref sz_utf8_rune_drain_forward_serial_. Bit @c i of
  *  @p hits marks a verified match at <tt>base + i</tt>, its length read from the lead's high nibble. */
-STRINGZILLA_INLINE sz_size_t sz_utf8_delimiter_emit_matches_( //
+STRINGZILLA_INLINE sz_size_t sz_utf8_tokens_emit_matches_( //
     sz_u8_t const *text, sz_size_t base, sz_u64_t hits, sz_size_t *match_offsets, sz_size_t *match_lengths,
     sz_size_t capacity) {
     static sz_u8_t const length_by_nibble[16] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 3, 4};

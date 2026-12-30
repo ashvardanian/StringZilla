@@ -38,128 +38,128 @@ static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max
     sz_levenshtein_distances_w1_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 1,
-                               sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 1,
+                              sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
     sz_levenshtein_distances_w2_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 2,
-                               sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 2,
+                              sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
     sz_levenshtein_distances_w3_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 3,
-                               sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 3,
+                              sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
     sz_levenshtein_distances_w4_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 4,
-                               sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 4,
+                              sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
     sz_levenshtein_distances_w5_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 5,
-                               sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 5,
+                              sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
     sz_levenshtein_distances_w6_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 6,
-                               sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 6,
+                              sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
     sz_levenshtein_distances_w7_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 7,
-                               sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 7,
+                              sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
     sz_levenshtein_distances_w8_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 8,
-                               sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 8,
+                              sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
     sz_levenshtein_distances_w9_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 9,
-                               sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 9,
+                              sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
     sz_levenshtein_distances_w10_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 10,
-                               sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 10,
+                              sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
     sz_levenshtein_distances_w11_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 11,
-                               sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 11,
+                              sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
     sz_levenshtein_distances_w12_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 12,
-                               sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 12,
+                              sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
     sz_levenshtein_distances_w13_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 13,
-                               sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 13,
+                              sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
     sz_levenshtein_distances_w14_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 14,
-                               sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 14,
+                              sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
     sz_levenshtein_distances_w15_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 15,
-                               sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 15,
+                              sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
     sz_levenshtein_distances_w16_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 16,
-                               sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 16,
+                              sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 /*  Threaded rune rung: one entry point per word count. */
@@ -167,128 +167,128 @@ static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max
     sz_levenshtein_distances_utf8_w1_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 1,
-                                    sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 1,
+                                   sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
     sz_levenshtein_distances_utf8_w2_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 2,
-                                    sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 2,
+                                   sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
     sz_levenshtein_distances_utf8_w3_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 3,
-                                    sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 3,
+                                   sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
     sz_levenshtein_distances_utf8_w4_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 4,
-                                    sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 4,
+                                   sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
     sz_levenshtein_distances_utf8_w5_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 5,
-                                    sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 5,
+                                   sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
     sz_levenshtein_distances_utf8_w6_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 6,
-                                    sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 6,
+                                   sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
     sz_levenshtein_distances_utf8_w7_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 7,
-                                    sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 7,
+                                   sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
     sz_levenshtein_distances_utf8_w8_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 8,
-                                    sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 8,
+                                   sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
     sz_levenshtein_distances_utf8_w9_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 9,
-                                    sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 9,
+                                   sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
     sz_levenshtein_distances_utf8_w10_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 10,
-                                    sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 10,
+                                   sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
     sz_levenshtein_distances_utf8_w11_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 11,
-                                    sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 11,
+                                   sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
     sz_levenshtein_distances_utf8_w12_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 12,
-                                    sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 12,
+                                   sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
     sz_levenshtein_distances_utf8_w13_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 13,
-                                    sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 13,
+                                   sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
     sz_levenshtein_distances_utf8_w14_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 14,
-                                    sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 14,
+                                   sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
     sz_levenshtein_distances_utf8_w15_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 15,
-                                    sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 15,
+                                   sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
     sz_levenshtein_distances_utf8_w16_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order) {
-    sz_levenshtein_sweep_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 16,
-                                    sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, candidate_order, 16,
+                                   sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 /*  Narrow byte rungs: one entry point per lane width. */
@@ -296,14 +296,14 @@ static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max
     sz_levenshtein_distances_u8x4_ampere_kernel_(sz_levenshtein_engine_t engine, sz_u32_t const *order,
                                                  sz_strings_view_t candidates, sz_size_t *distances,
                                                  sz_size_t distances_stride, sz_size_t bound) {
-    sz_levenshtein_lanes_sweep_simt_(engine, order, candidates, distances, distances_stride, bound, 8, 4);
+    sz_levenshtein_walk_lanes_simt_(engine, order, candidates, distances, distances_stride, bound, 8, 4);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
     sz_levenshtein_distances_u16x2_ampere_kernel_(sz_levenshtein_engine_t engine, sz_u32_t const *order,
                                                   sz_strings_view_t candidates, sz_size_t *distances,
                                                   sz_size_t distances_stride, sz_size_t bound) {
-    sz_levenshtein_lanes_sweep_simt_(engine, order, candidates, distances, distances_stride, bound, 16, 2);
+    sz_levenshtein_walk_lanes_simt_(engine, order, candidates, distances, distances_stride, bound, 16, 2);
 }
 
 /** @ref sz_levenshtein_masks_simt_ , one block per query. */
@@ -342,156 +342,156 @@ static __global__ void __launch_bounds__(sz_levenshtein_long_threads_simt_k)
 
 /*  Warped byte rung: one entry point per words-per-lane. */
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
-    sz_levenshtein_distances_k1_ampere_kernel_( //
+    sz_levenshtein_distances_warp_w1_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound) {
-    sz_levenshtein_warp_sweep_simt_(engine, order, candidates, distances, distances_stride, bound, 1,
-                                    sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_, sz_u32_lanes_sum_ampere,
-                                    sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_warp_simt_(engine, order, candidates, distances, distances_stride, bound, 1,
+                                   sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_, sz_u32_lanes_sum_ampere,
+                                   sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
-    sz_levenshtein_distances_k2_ampere_kernel_( //
+    sz_levenshtein_distances_warp_w2_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound) {
-    sz_levenshtein_warp_sweep_simt_(engine, order, candidates, distances, distances_stride, bound, 2,
-                                    sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_, sz_u32_lanes_sum_ampere,
-                                    sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_warp_simt_(engine, order, candidates, distances, distances_stride, bound, 2,
+                                   sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_, sz_u32_lanes_sum_ampere,
+                                   sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
-    sz_levenshtein_distances_k3_ampere_kernel_( //
+    sz_levenshtein_distances_warp_w3_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound) {
-    sz_levenshtein_warp_sweep_simt_(engine, order, candidates, distances, distances_stride, bound, 3,
-                                    sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_, sz_u32_lanes_sum_ampere,
-                                    sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_warp_simt_(engine, order, candidates, distances, distances_stride, bound, 3,
+                                   sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_, sz_u32_lanes_sum_ampere,
+                                   sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
-    sz_levenshtein_distances_k4_ampere_kernel_( //
+    sz_levenshtein_distances_warp_w4_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound) {
-    sz_levenshtein_warp_sweep_simt_(engine, order, candidates, distances, distances_stride, bound, 4,
-                                    sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_, sz_u32_lanes_sum_ampere,
-                                    sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_warp_simt_(engine, order, candidates, distances, distances_stride, bound, 4,
+                                   sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_, sz_u32_lanes_sum_ampere,
+                                   sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
-    sz_levenshtein_distances_k5_ampere_kernel_( //
+    sz_levenshtein_distances_warp_w5_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound) {
-    sz_levenshtein_warp_sweep_simt_(engine, order, candidates, distances, distances_stride, bound, 5,
-                                    sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_, sz_u32_lanes_sum_ampere,
-                                    sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_warp_simt_(engine, order, candidates, distances, distances_stride, bound, 5,
+                                   sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_, sz_u32_lanes_sum_ampere,
+                                   sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
-    sz_levenshtein_distances_k6_ampere_kernel_( //
+    sz_levenshtein_distances_warp_w6_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound) {
-    sz_levenshtein_warp_sweep_simt_(engine, order, candidates, distances, distances_stride, bound, 6,
-                                    sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_, sz_u32_lanes_sum_ampere,
-                                    sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_warp_simt_(engine, order, candidates, distances, distances_stride, bound, 6,
+                                   sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_, sz_u32_lanes_sum_ampere,
+                                   sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
-    sz_levenshtein_distances_k7_ampere_kernel_( //
+    sz_levenshtein_distances_warp_w7_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound) {
-    sz_levenshtein_warp_sweep_simt_(engine, order, candidates, distances, distances_stride, bound, 7,
-                                    sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_, sz_u32_lanes_sum_ampere,
-                                    sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_warp_simt_(engine, order, candidates, distances, distances_stride, bound, 7,
+                                   sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_, sz_u32_lanes_sum_ampere,
+                                   sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
-    sz_levenshtein_distances_k8_ampere_kernel_( //
+    sz_levenshtein_distances_warp_w8_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound) {
-    sz_levenshtein_warp_sweep_simt_(engine, order, candidates, distances, distances_stride, bound, 8,
-                                    sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_, sz_u32_lanes_sum_ampere,
-                                    sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_warp_simt_(engine, order, candidates, distances, distances_stride, bound, 8,
+                                   sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_, sz_u32_lanes_sum_ampere,
+                                   sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_, sz_tile_queue_draw_simt_);
 }
 
 /*  Warped rune rung: one entry point per words-per-lane. */
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
-    sz_levenshtein_distances_utf8_k1_ampere_kernel_( //
+    sz_levenshtein_distances_utf8_warp_w1_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound) {
-    sz_levenshtein_warp_sweep_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, 1,
-                                         sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_,
-                                         sz_u32_lanes_sum_ampere, sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_,
-                                         sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_utf8_warp_simt_(engine, order, candidates, distances, distances_stride, bound, 1,
+                                        sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_,
+                                        sz_u32_lanes_sum_ampere, sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_,
+                                        sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
-    sz_levenshtein_distances_utf8_k2_ampere_kernel_( //
+    sz_levenshtein_distances_utf8_warp_w2_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound) {
-    sz_levenshtein_warp_sweep_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, 2,
-                                         sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_,
-                                         sz_u32_lanes_sum_ampere, sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_,
-                                         sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_utf8_warp_simt_(engine, order, candidates, distances, distances_stride, bound, 2,
+                                        sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_,
+                                        sz_u32_lanes_sum_ampere, sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_,
+                                        sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
-    sz_levenshtein_distances_utf8_k3_ampere_kernel_( //
+    sz_levenshtein_distances_utf8_warp_w3_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound) {
-    sz_levenshtein_warp_sweep_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, 3,
-                                         sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_,
-                                         sz_u32_lanes_sum_ampere, sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_,
-                                         sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_utf8_warp_simt_(engine, order, candidates, distances, distances_stride, bound, 3,
+                                        sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_,
+                                        sz_u32_lanes_sum_ampere, sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_,
+                                        sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
-    sz_levenshtein_distances_utf8_k4_ampere_kernel_( //
+    sz_levenshtein_distances_utf8_warp_w4_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound) {
-    sz_levenshtein_warp_sweep_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, 4,
-                                         sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_,
-                                         sz_u32_lanes_sum_ampere, sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_,
-                                         sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_utf8_warp_simt_(engine, order, candidates, distances, distances_stride, bound, 4,
+                                        sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_,
+                                        sz_u32_lanes_sum_ampere, sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_,
+                                        sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
-    sz_levenshtein_distances_utf8_k5_ampere_kernel_( //
+    sz_levenshtein_distances_utf8_warp_w5_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound) {
-    sz_levenshtein_warp_sweep_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, 5,
-                                         sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_,
-                                         sz_u32_lanes_sum_ampere, sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_,
-                                         sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_utf8_warp_simt_(engine, order, candidates, distances, distances_stride, bound, 5,
+                                        sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_,
+                                        sz_u32_lanes_sum_ampere, sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_,
+                                        sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
-    sz_levenshtein_distances_utf8_k6_ampere_kernel_( //
+    sz_levenshtein_distances_utf8_warp_w6_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound) {
-    sz_levenshtein_warp_sweep_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, 6,
-                                         sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_,
-                                         sz_u32_lanes_sum_ampere, sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_,
-                                         sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_utf8_warp_simt_(engine, order, candidates, distances, distances_stride, bound, 6,
+                                        sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_,
+                                        sz_u32_lanes_sum_ampere, sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_,
+                                        sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
-    sz_levenshtein_distances_utf8_k7_ampere_kernel_( //
+    sz_levenshtein_distances_utf8_warp_w7_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound) {
-    sz_levenshtein_warp_sweep_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, 7,
-                                         sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_,
-                                         sz_u32_lanes_sum_ampere, sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_,
-                                         sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_utf8_warp_simt_(engine, order, candidates, distances, distances_stride, bound, 7,
+                                        sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_,
+                                        sz_u32_lanes_sum_ampere, sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_,
+                                        sz_tile_queue_draw_simt_);
 }
 
 static __global__ void __launch_bounds__(sz_levenshtein_candidates_per_block_max_simt_k)
-    sz_levenshtein_distances_utf8_k8_ampere_kernel_( //
+    sz_levenshtein_distances_utf8_warp_w8_ampere_kernel_( //
         sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
         sz_size_t distances_stride, sz_size_t bound) {
-    sz_levenshtein_warp_sweep_utf8_simt_(engine, order, candidates, distances, distances_stride, bound, 8,
-                                         sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_,
-                                         sz_u32_lanes_sum_ampere, sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_,
-                                         sz_tile_queue_draw_simt_);
+    sz_levenshtein_walk_utf8_warp_simt_(engine, order, candidates, distances, distances_stride, bound, 8,
+                                        sz_group_shuffle_up_cuda_, sz_group_shuffle_index_cuda_,
+                                        sz_u32_lanes_sum_ampere, sz_lanes_broadcast_cuda_, sz_tile_queue_open_simt_,
+                                        sz_tile_queue_draw_simt_);
 }
 
 static __global__
@@ -542,24 +542,24 @@ static sz_levenshtein_entry_points_cuda_t const sz_levenshtein_entry_points_ampe
         (void const *)sz_levenshtein_distances_utf8_w16_ampere_kernel_,
     },
     {
-        (void const *)sz_levenshtein_distances_k1_ampere_kernel_,
-        (void const *)sz_levenshtein_distances_k2_ampere_kernel_,
-        (void const *)sz_levenshtein_distances_k3_ampere_kernel_,
-        (void const *)sz_levenshtein_distances_k4_ampere_kernel_,
-        (void const *)sz_levenshtein_distances_k5_ampere_kernel_,
-        (void const *)sz_levenshtein_distances_k6_ampere_kernel_,
-        (void const *)sz_levenshtein_distances_k7_ampere_kernel_,
-        (void const *)sz_levenshtein_distances_k8_ampere_kernel_,
+        (void const *)sz_levenshtein_distances_warp_w1_ampere_kernel_,
+        (void const *)sz_levenshtein_distances_warp_w2_ampere_kernel_,
+        (void const *)sz_levenshtein_distances_warp_w3_ampere_kernel_,
+        (void const *)sz_levenshtein_distances_warp_w4_ampere_kernel_,
+        (void const *)sz_levenshtein_distances_warp_w5_ampere_kernel_,
+        (void const *)sz_levenshtein_distances_warp_w6_ampere_kernel_,
+        (void const *)sz_levenshtein_distances_warp_w7_ampere_kernel_,
+        (void const *)sz_levenshtein_distances_warp_w8_ampere_kernel_,
     },
     {
-        (void const *)sz_levenshtein_distances_utf8_k1_ampere_kernel_,
-        (void const *)sz_levenshtein_distances_utf8_k2_ampere_kernel_,
-        (void const *)sz_levenshtein_distances_utf8_k3_ampere_kernel_,
-        (void const *)sz_levenshtein_distances_utf8_k4_ampere_kernel_,
-        (void const *)sz_levenshtein_distances_utf8_k5_ampere_kernel_,
-        (void const *)sz_levenshtein_distances_utf8_k6_ampere_kernel_,
-        (void const *)sz_levenshtein_distances_utf8_k7_ampere_kernel_,
-        (void const *)sz_levenshtein_distances_utf8_k8_ampere_kernel_,
+        (void const *)sz_levenshtein_distances_utf8_warp_w1_ampere_kernel_,
+        (void const *)sz_levenshtein_distances_utf8_warp_w2_ampere_kernel_,
+        (void const *)sz_levenshtein_distances_utf8_warp_w3_ampere_kernel_,
+        (void const *)sz_levenshtein_distances_utf8_warp_w4_ampere_kernel_,
+        (void const *)sz_levenshtein_distances_utf8_warp_w5_ampere_kernel_,
+        (void const *)sz_levenshtein_distances_utf8_warp_w6_ampere_kernel_,
+        (void const *)sz_levenshtein_distances_utf8_warp_w7_ampere_kernel_,
+        (void const *)sz_levenshtein_distances_utf8_warp_w8_ampere_kernel_,
     },
     (void const *)sz_levenshtein_tiled_batch_ampere_kernel_,
     {

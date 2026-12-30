@@ -104,7 +104,7 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_engine_init_cuda_(sz_ngrams_engine_t *e
     sz_allocator_t host;
     sz_status_t status = sz_allocator_init_heap(&host);
     if (status != sz_success_k) return status;
-    status = sz_ngrams_engine_open_(queries, window_widths, window_widths_count, sizeof(sz_ngrams_geometry_cuda_t),
+    status = sz_ngrams_engine_init_(queries, window_widths, window_widths_count, sizeof(sz_ngrams_geometry_cuda_t),
                                     allocator ? allocator : &host, stream, engine);
     if (status != sz_success_k) return status;
 
@@ -116,7 +116,7 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_engine_init_cuda_(sz_ngrams_engine_t *e
                                          sizeof(sz_u32_t);
     sz_f64_t *const prefixes = (sz_f64_t *)host.allocate(prefixes_bytes, host.handle, stream);
     if (!prefixes) {
-        sz_ngrams_engine_close_(engine, stream);
+        sz_ngrams_engine_free_(engine, stream);
         return sz_bad_alloc_k;
     }
     sz_ngrams_engine_fill_serial_(engine, queries, prefixes, (sz_u32_t *)(prefixes + longest_query + 1));
@@ -132,7 +132,7 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_engine_init_cuda_(sz_ngrams_engine_t *e
     sz_size_t const shared_ceiling = sz_device_shared_bytes_per_block_cuda_();
     sz_size_t const hit_words = sz_size_divide_round_up(sz_ngrams_engine_widest_ngrams_(engine), 32);
     if (sz_ngrams_shared_bytes_cuda_(0, 32, hit_words) > shared_ceiling) {
-        sz_ngrams_engine_close_(engine, stream);
+        sz_ngrams_engine_free_(engine, stream);
         return sz_unexpected_dimensions_k;
     }
     geometry->shared_bytes_per_block = shared_ceiling;
@@ -156,7 +156,7 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_engine_init_cuda_(sz_ngrams_engine_t *e
 
     engine->capability = capability;
     status = sz_engine_mirror_cuda_(&engine->tables, stream);
-    if (status != sz_success_k) sz_ngrams_engine_close_(engine, stream);
+    if (status != sz_success_k) sz_ngrams_engine_free_(engine, stream);
     return status;
 }
 

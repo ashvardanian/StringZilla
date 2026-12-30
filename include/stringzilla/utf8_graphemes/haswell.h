@@ -20,8 +20,8 @@
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_HASWELL_
 
-#include "stringzilla/utf8_graphemes/tables.h" // `sz_utf8_grapheme_break_astral_stage3_low_count_k`
-#include "stringzilla/utf8_graphemes/serial.h" // `sz_grapheme_window_masks_t`
+#include "stringzilla/utf8_graphemes/tables.h" // `sz_utf8_graphemes_astral_stage3_low_count_k`
+#include "stringzilla/utf8_graphemes/serial.h" // `sz_utf8_graphemes_window_masks_t`
 #include "stringzilla/utf8_runes/haswell.h"    // `sz_utf8_rune_window_haswell_t`
 
 #if defined(__cplusplus)
@@ -42,7 +42,8 @@ extern "C" {
  *  @c flat_bmp_ is fetched by @c vpgatherdd. The leaf carries the descriptor directly, folding
  *  in the serial @c id_to_desc permute. Bit-exact with @c sz_rune_grapheme_break_property over
  *  the whole BMP, Hangul included, with no separate formula. */
-STRINGZILLA_INLINE __m256i sz_grapheme_bmp_descriptor_haswell_(__m256i high_bytes_u8x32, __m256i low_bytes_u8x32) {
+STRINGZILLA_INLINE __m256i sz_utf8_graphemes_bmp_descriptor_haswell_(__m256i high_bytes_u8x32,
+                                                                     __m256i low_bytes_u8x32) {
     return sz_utf8_rune_flat_lookup_haswell_(sz_utf8_grapheme_break_bmp_page_lut_, sz_utf8_grapheme_break_flat_bmp_,
                                              high_bytes_u8x32, low_bytes_u8x32);
 }
@@ -57,20 +58,18 @@ STRINGZILLA_INLINE __m256i sz_grapheme_astral_descriptor_haswell_(__m256i plane_
     __m256i const n4_u8x32 = _mm256_and_si256(plane_u8x32, low_nibble_mask_u8x32);
     __m256i const n3_u8x32 = _mm256_and_si256(_mm256_srli_epi16(high_u8x32, 4), low_nibble_mask_u8x32);
     __m256i const stage1_index_u8x32 = _mm256_or_si256(_mm256_slli_epi16(n4_u8x32, 4), n3_u8x32);
-    __m256i const page_u8x32 = sz_utf8_rune_lut256_haswell_(sz_utf8_grapheme_break_astral_stage1_, stage1_index_u8x32);
+    __m256i const page_u8x32 = sz_utf8_rune_lut256_haswell_(sz_utf8_graphemes_astral_stage1_, stage1_index_u8x32);
     __m256i const n2_u8x32 = _mm256_and_si256(high_u8x32, low_nibble_mask_u8x32);
     // leaf2 ids fit in a byte (n_leaf2 <= 255), so only the lo plane carries information; the stage3 cascade selects
     // on `leaf2` directly with a tile_count covering every leaf2 id (the hi plane is all-zero and unused).
     __m256i const leaf2_u8x32 = sz_utf8_rune_cascade_stage_haswell_(
-        sz_utf8_grapheme_break_astral_stage2_low_, sz_utf8_grapheme_break_astral_stage2_low_count_k / 16, page_u8x32,
-        n2_u8x32);
+        sz_utf8_graphemes_astral_stage2_low_, sz_utf8_graphemes_astral_stage2_low_count_k / 16, page_u8x32, n2_u8x32);
     __m256i const n1_u8x32 = _mm256_and_si256(_mm256_srli_epi16(low_u8x32, 4), low_nibble_mask_u8x32);
     __m256i const leaf_lo_u8x32 = sz_utf8_rune_cascade_stage_haswell_(
-        sz_utf8_grapheme_break_astral_stage3_low_, sz_utf8_grapheme_break_astral_stage3_low_count_k / 16, leaf2_u8x32,
-        n1_u8x32);
-    __m256i const leaf_hi_u8x32 = sz_utf8_rune_cascade_stage_haswell_(
-        sz_utf8_grapheme_break_astral_stage3_high_, sz_utf8_grapheme_break_astral_stage3_high_count_k / 16, leaf2_u8x32,
-        n1_u8x32);
+        sz_utf8_graphemes_astral_stage3_low_, sz_utf8_graphemes_astral_stage3_low_count_k / 16, leaf2_u8x32, n1_u8x32);
+    __m256i const leaf_hi_u8x32 = sz_utf8_rune_cascade_stage_haswell_(sz_utf8_graphemes_astral_stage3_high_,
+                                                                      sz_utf8_graphemes_astral_stage3_high_count_k / 16,
+                                                                      leaf2_u8x32, n1_u8x32);
     __m256i const n0_u8x32 = _mm256_and_si256(low_u8x32, low_nibble_mask_u8x32);
     __m256i const leaf_group_u8x32 = _mm256_or_si256(
         _mm256_and_si256(_mm256_srli_epi16(leaf_lo_u8x32, 4), low_nibble_mask_u8x32),
@@ -78,9 +77,9 @@ STRINGZILLA_INLINE __m256i sz_grapheme_astral_descriptor_haswell_(__m256i plane_
     __m256i const leaf_low_nibble_u8x32 = _mm256_and_si256(leaf_lo_u8x32, low_nibble_mask_u8x32);
     __m256i const stage4_lut_index_u8x32 = _mm256_or_si256(_mm256_slli_epi16(leaf_low_nibble_u8x32, 4), n0_u8x32);
     __m256i result_u8x32 = _mm256_setzero_si256();
-    for (int group = 0; group < (int)sz_utf8_grapheme_break_astral_leaf_groups_k; ++group) {
-        __m256i const value_u8x32 = sz_utf8_rune_lut256_haswell_(
-            sz_utf8_grapheme_break_astral_stage4_groups_ + group * 256, stage4_lut_index_u8x32);
+    for (int group = 0; group < (int)sz_utf8_graphemes_astral_leaf_groups_k; ++group) {
+        __m256i const value_u8x32 = sz_utf8_rune_lut256_haswell_(sz_utf8_graphemes_astral_stage4_groups_ + group * 256,
+                                                                 stage4_lut_index_u8x32);
         __m256i const here_u8x32 = _mm256_cmpeq_epi8(leaf_group_u8x32, _mm256_set1_epi8((char)group));
         result_u8x32 = _mm256_blendv_epi8(result_u8x32, value_u8x32, here_u8x32);
     }
@@ -89,7 +88,7 @@ STRINGZILLA_INLINE __m256i sz_grapheme_astral_descriptor_haswell_(__m256i plane_
 
 /** Per-half unsigned <tt>value >= bound</tt> mask, as AVX2 lacks an unsigned byte compare:
  *  <tt>max_epu8(value, bound) == value</tt>. */
-STRINGZILLA_INLINE __m256i sz_grapheme_cmpge_epu8_haswell_(__m256i value_u8x32, __m256i bound_u8x32) {
+STRINGZILLA_INLINE __m256i sz_utf8_graphemes_cmpge_epu8_haswell_(__m256i value_u8x32, __m256i bound_u8x32) {
     return _mm256_cmpeq_epi8(_mm256_max_epu8(value_u8x32, bound_u8x32), value_u8x32);
 }
 
@@ -97,9 +96,9 @@ STRINGZILLA_INLINE __m256i sz_grapheme_cmpge_epu8_haswell_(__m256i value_u8x32, 
  *  @p high_byte and @p low_byte halves. With cp = (high << 8) | low, the inclusive 16-bit range
  *  test passes a high byte strictly between the bounds unconditionally, and on the boundary high
  *  bytes checks the low byte against its bound. Two halves, branchless. */
-STRINGZILLA_INLINE sz_u64_t sz_grapheme_cp_in_range_haswell_(__m256i high_lo_u8x32, __m256i low_lo_u8x32,
-                                                             __m256i high_hi_u8x32, __m256i low_hi_u8x32, sz_u16_t lo,
-                                                             sz_u16_t hi) {
+STRINGZILLA_INLINE sz_u64_t sz_utf8_graphemes_cp_in_range_haswell_(__m256i high_lo_u8x32, __m256i low_lo_u8x32,
+                                                                   __m256i high_hi_u8x32, __m256i low_hi_u8x32,
+                                                                   sz_u16_t lo, sz_u16_t hi) {
     sz_u8_t const lo_h = (sz_u8_t)(lo >> 8), lo_l = (sz_u8_t)(lo & 0xFF);
     sz_u8_t const hi_h = (sz_u8_t)(hi >> 8), hi_l = (sz_u8_t)(hi & 0xFF);
     __m256i const lo_h_v_u8x32 = _mm256_set1_epi8((char)lo_h), lo_l_v_u8x32 = _mm256_set1_epi8((char)lo_l);
@@ -107,24 +106,24 @@ STRINGZILLA_INLINE sz_u64_t sz_grapheme_cp_in_range_haswell_(__m256i high_lo_u8x
     // ge_low: high>lo_h, or (high==lo_h and low>=lo_l). le_high: high<hi_h, or (high==hi_h and low<=hi_l).
     __m256i const ge_low_lo_u8x32 = _mm256_or_si256(
         _mm256_andnot_si256(_mm256_cmpeq_epi8(high_lo_u8x32, lo_h_v_u8x32),
-                            sz_grapheme_cmpge_epu8_haswell_(high_lo_u8x32, lo_h_v_u8x32)),
+                            sz_utf8_graphemes_cmpge_epu8_haswell_(high_lo_u8x32, lo_h_v_u8x32)),
         _mm256_and_si256(_mm256_cmpeq_epi8(high_lo_u8x32, lo_h_v_u8x32),
-                         sz_grapheme_cmpge_epu8_haswell_(low_lo_u8x32, lo_l_v_u8x32)));
+                         sz_utf8_graphemes_cmpge_epu8_haswell_(low_lo_u8x32, lo_l_v_u8x32)));
     __m256i const ge_low_hi_u8x32 = _mm256_or_si256(
         _mm256_andnot_si256(_mm256_cmpeq_epi8(high_hi_u8x32, lo_h_v_u8x32),
-                            sz_grapheme_cmpge_epu8_haswell_(high_hi_u8x32, lo_h_v_u8x32)),
+                            sz_utf8_graphemes_cmpge_epu8_haswell_(high_hi_u8x32, lo_h_v_u8x32)),
         _mm256_and_si256(_mm256_cmpeq_epi8(high_hi_u8x32, lo_h_v_u8x32),
-                         sz_grapheme_cmpge_epu8_haswell_(low_hi_u8x32, lo_l_v_u8x32)));
+                         sz_utf8_graphemes_cmpge_epu8_haswell_(low_hi_u8x32, lo_l_v_u8x32)));
     __m256i const le_high_lo_u8x32 = _mm256_or_si256(
         _mm256_andnot_si256(_mm256_cmpeq_epi8(high_lo_u8x32, hi_h_v_u8x32),
-                            sz_grapheme_cmpge_epu8_haswell_(hi_h_v_u8x32, high_lo_u8x32)),
+                            sz_utf8_graphemes_cmpge_epu8_haswell_(hi_h_v_u8x32, high_lo_u8x32)),
         _mm256_and_si256(_mm256_cmpeq_epi8(high_lo_u8x32, hi_h_v_u8x32),
-                         sz_grapheme_cmpge_epu8_haswell_(hi_l_v_u8x32, low_lo_u8x32)));
+                         sz_utf8_graphemes_cmpge_epu8_haswell_(hi_l_v_u8x32, low_lo_u8x32)));
     __m256i const le_high_hi_u8x32 = _mm256_or_si256(
         _mm256_andnot_si256(_mm256_cmpeq_epi8(high_hi_u8x32, hi_h_v_u8x32),
-                            sz_grapheme_cmpge_epu8_haswell_(hi_h_v_u8x32, high_hi_u8x32)),
+                            sz_utf8_graphemes_cmpge_epu8_haswell_(hi_h_v_u8x32, high_hi_u8x32)),
         _mm256_and_si256(_mm256_cmpeq_epi8(high_hi_u8x32, hi_h_v_u8x32),
-                         sz_grapheme_cmpge_epu8_haswell_(hi_l_v_u8x32, low_hi_u8x32)));
+                         sz_utf8_graphemes_cmpge_epu8_haswell_(hi_l_v_u8x32, low_hi_u8x32)));
     return sz_utf8_mask_combine_haswell_(_mm256_and_si256(ge_low_lo_u8x32, le_high_lo_u8x32),
                                          _mm256_and_si256(ge_low_hi_u8x32, le_high_hi_u8x32));
 }
@@ -135,37 +134,37 @@ STRINGZILLA_INLINE sz_u64_t sz_grapheme_cp_in_range_haswell_(__m256i high_lo_u8x
  *  lanes need no cold cascade, as their descriptor is 0. */
 STRINGZILLA_INLINE sz_u64_t sz_grapheme_cjk_other_haswell_(__m256i high_lo_u8x32, __m256i low_lo_u8x32,
                                                            __m256i high_hi_u8x32, __m256i low_hi_u8x32) {
-    sz_u64_t const run_a = sz_grapheme_cp_in_range_haswell_(high_lo_u8x32, low_lo_u8x32, high_hi_u8x32, low_hi_u8x32,
-                                                            0x3000, 0xA66E);
-    sz_u64_t const run_b = sz_grapheme_cp_in_range_haswell_(high_lo_u8x32, low_lo_u8x32, high_hi_u8x32, low_hi_u8x32,
-                                                            0xD7FC, 0xFB1D);
-    sz_u64_t const exc_a = sz_grapheme_cp_in_range_haswell_(high_lo_u8x32, low_lo_u8x32, high_hi_u8x32, low_hi_u8x32,
-                                                            0x302A, 0x3030);
-    sz_u64_t const exc_b = sz_grapheme_cp_in_range_haswell_(high_lo_u8x32, low_lo_u8x32, high_hi_u8x32, low_hi_u8x32,
-                                                            0x3099, 0x309A);
-    sz_u64_t const exc_c = sz_grapheme_cp_in_range_haswell_(high_lo_u8x32, low_lo_u8x32, high_hi_u8x32, low_hi_u8x32,
-                                                            0x303D, 0x303D);
-    sz_u64_t const exc_d = sz_grapheme_cp_in_range_haswell_(high_lo_u8x32, low_lo_u8x32, high_hi_u8x32, low_hi_u8x32,
-                                                            0x3297, 0x3297);
-    sz_u64_t const exc_e = sz_grapheme_cp_in_range_haswell_(high_lo_u8x32, low_lo_u8x32, high_hi_u8x32, low_hi_u8x32,
-                                                            0x3299, 0x3299);
+    sz_u64_t const run_a = sz_utf8_graphemes_cp_in_range_haswell_(high_lo_u8x32, low_lo_u8x32, high_hi_u8x32,
+                                                                  low_hi_u8x32, 0x3000, 0xA66E);
+    sz_u64_t const run_b = sz_utf8_graphemes_cp_in_range_haswell_(high_lo_u8x32, low_lo_u8x32, high_hi_u8x32,
+                                                                  low_hi_u8x32, 0xD7FC, 0xFB1D);
+    sz_u64_t const exc_a = sz_utf8_graphemes_cp_in_range_haswell_(high_lo_u8x32, low_lo_u8x32, high_hi_u8x32,
+                                                                  low_hi_u8x32, 0x302A, 0x3030);
+    sz_u64_t const exc_b = sz_utf8_graphemes_cp_in_range_haswell_(high_lo_u8x32, low_lo_u8x32, high_hi_u8x32,
+                                                                  low_hi_u8x32, 0x3099, 0x309A);
+    sz_u64_t const exc_c = sz_utf8_graphemes_cp_in_range_haswell_(high_lo_u8x32, low_lo_u8x32, high_hi_u8x32,
+                                                                  low_hi_u8x32, 0x303D, 0x303D);
+    sz_u64_t const exc_d = sz_utf8_graphemes_cp_in_range_haswell_(high_lo_u8x32, low_lo_u8x32, high_hi_u8x32,
+                                                                  low_hi_u8x32, 0x3297, 0x3297);
+    sz_u64_t const exc_e = sz_utf8_graphemes_cp_in_range_haswell_(high_lo_u8x32, low_lo_u8x32, high_hi_u8x32,
+                                                                  low_hi_u8x32, 0x3299, 0x3299);
     return (run_a | run_b) & ~(exc_a | exc_b | exc_c | exc_d | exc_e);
 }
 
 /** Computes <tt>next3[i] = window[i+3]</tt> over all 64 lanes with mod-64 wrap, the AVX2 twin
  *  of the Ice Lake <tt>_mm512_permutexvar_epi8(lane_identity+3)</tt>, the idiom of the
  *  substrate forward neighbours. */
-STRINGZILLA_INLINE void sz_grapheme_next3_haswell_(__m256i window_lo_u8x32, __m256i window_hi_u8x32,
-                                                   __m256i *next3_lo_u8x32, __m256i *next3_hi_u8x32) {
+STRINGZILLA_INLINE void sz_utf8_graphemes_next3_haswell_(__m256i window_lo_u8x32, __m256i window_hi_u8x32,
+                                                         __m256i *next3_lo_u8x32, __m256i *next3_hi_u8x32) {
     __m256i const low_successor_u8x32 = _mm256_permute2x128_si256(window_lo_u8x32, window_hi_u8x32, 0x21);
     *next3_lo_u8x32 = _mm256_alignr_epi8(low_successor_u8x32, window_lo_u8x32, 3);
     __m256i const high_successor_u8x32 = _mm256_permute2x128_si256(window_hi_u8x32, window_lo_u8x32, 0x21);
     *next3_hi_u8x32 = _mm256_alignr_epi8(high_successor_u8x32, window_hi_u8x32, 3);
 }
 
-/** Per-window per-lane descriptors as two @c __m256i halves, plus the codepoint-start lane mask
- *  and geometry: the AVX2 twin of the @c sz_grapheme_classify_window_full_icelake_ outputs. */
-typedef struct sz_grapheme_classified_haswell_t {
+/** Per-window per-lane descriptors as two @c __m256i halves, plus the codepoint-start lane mask and
+ *  geometry: the AVX2 twin of the @c sz_utf8_graphemes_classify_window_full_icelake_ outputs. */
+typedef struct sz_utf8_graphemes_classified_haswell_t {
 
     /** Packed descriptor per byte-lane for lanes [0,32), valid only on start lanes. */
     __m256i descriptors_low_u8x32;
@@ -181,13 +180,13 @@ typedef struct sz_grapheme_classified_haswell_t {
 
     /** Bytes consumed by the resolved codepoints, the offset of the next start. */
     sz_size_t byte_span;
-} sz_grapheme_classified_haswell_t;
+} sz_utf8_graphemes_classified_haswell_t;
 
 /** Decodes a 64-byte window, classifies every lane to a packed descriptor, and emits the
  *  per-lane descriptor halves with the trimmed codepoint-start geometry. Mirrors the Ice Lake
  *  decode and classify path, a value-based blind reconstruction so malformed input agrees
  *  byte-for-byte, without @c vpermb or @c vpgather. */
-STRINGZILLA_INLINE sz_grapheme_classified_haswell_t sz_grapheme_classify_window_haswell_( //
+STRINGZILLA_INLINE sz_utf8_graphemes_classified_haswell_t sz_utf8_graphemes_classify_window_haswell_( //
     sz_u8_t const *text, sz_size_t length, sz_size_t base) {
 
     sz_utf8_rune_window_haswell_t const decoded = sz_utf8_rune_decode_window_haswell_(text + base, length - base);
@@ -213,7 +212,7 @@ STRINGZILLA_INLINE sz_grapheme_classified_haswell_t sz_grapheme_classify_window_
     __m256i next1_lo_u8x32, next1_hi_u8x32, next2_lo_u8x32, next2_hi_u8x32, next3_lo_u8x32, next3_hi_u8x32;
     sz_utf8_forward_neighbours_haswell_(raw_lo_u8x32, raw_hi_u8x32, &next1_lo_u8x32, &next1_hi_u8x32, &next2_lo_u8x32,
                                         &next2_hi_u8x32);
-    sz_grapheme_next3_haswell_(raw_lo_u8x32, raw_hi_u8x32, &next3_lo_u8x32, &next3_hi_u8x32);
+    sz_utf8_graphemes_next3_haswell_(raw_lo_u8x32, raw_hi_u8x32, &next3_lo_u8x32, &next3_hi_u8x32);
 
     // Zero each `next k` lane whose source byte index reaches `loaded` (short final window only),
     // matching the icelake maskz neighbour fetch / serial blind decode that pads out-of-window
@@ -238,8 +237,8 @@ STRINGZILLA_INLINE sz_grapheme_classified_haswell_t sz_grapheme_classify_window_
     }
 
     // Reconstruct per-lane high/low (BMP) and plane/mid/low (astral) blindly from the raw lead and
-    // its zeroed neighbours, mirroring `sz_grapheme_classify_window_icelake_` byte-for-byte. ASCII
-    // lanes take identity (high=0, low=raw).
+    // its zeroed neighbours, mirroring `sz_utf8_graphemes_classify_window_icelake_` byte-for-byte.
+    // ASCII lanes take identity (high=0, low=raw).
     __m256i const c03_u8x32 = _mm256_set1_epi8(0x03), c07_u8x32 = _mm256_set1_epi8(0x07),
                   c0f_u8x32 = _mm256_set1_epi8(0x0F), c1f_u8x32 = _mm256_set1_epi8(0x1F),
                   c3f_u8x32 = _mm256_set1_epi8(0x3F);
@@ -317,10 +316,8 @@ STRINGZILLA_INLINE sz_grapheme_classified_haswell_t sz_grapheme_classify_window_
 
     // ASCII descriptor (cp < 0x80) via a single 256-LUT over the raw byte — the cheap gated fast path so a pure-ASCII
     // window (the common English case) never pays the full BMP nibble cascade. Mirrors icelake's `ascii_desc` vpermb.
-    __m256i const ascii_desc_lo_u8x32 = sz_utf8_rune_lut256_haswell_(sz_utf8_grapheme_break_ascii_desc_lut_,
-                                                                     raw_lo_u8x32);
-    __m256i const ascii_desc_hi_u8x32 = sz_utf8_rune_lut256_haswell_(sz_utf8_grapheme_break_ascii_desc_lut_,
-                                                                     raw_hi_u8x32);
+    __m256i const ascii_desc_lo_u8x32 = sz_utf8_rune_lut256_haswell_(sz_utf8_graphemes_ascii_desc_lut_, raw_lo_u8x32);
+    __m256i const ascii_desc_hi_u8x32 = sz_utf8_rune_lut256_haswell_(sz_utf8_graphemes_ascii_desc_lut_, raw_hi_u8x32);
     // Any non-ASCII lead present? gate the cold full-BMP cascade behind it. The CJK / Kana arithmetic ranges resolve
     // to GCB=Other (descriptor 0, the ASCII fast path's value on those lanes is overwritten to 0), so a pure-CJK or
     // pure-ASCII window skips the 13-group cascade entirely (mirrors icelake's `cjk_other` cold-gate).
@@ -342,8 +339,8 @@ STRINGZILLA_INLINE sz_grapheme_classified_haswell_t sz_grapheme_classify_window_
         // full-BMP cascade (Hangul / 2-byte / 3-byte), overwriting the ASCII fast path. ASCII and
         // CJK-other lanes resolve identically (the cascade reproduces 0 for the carved CJK ranges),
         // so the blend below is exact.
-        __m256i const bmp_lo_u8x32 = sz_grapheme_bmp_descriptor_haswell_(high_lo_u8x32, low_lo_u8x32);
-        __m256i const bmp_hi_u8x32 = sz_grapheme_bmp_descriptor_haswell_(high_hi_u8x32, low_hi_u8x32);
+        __m256i const bmp_lo_u8x32 = sz_utf8_graphemes_bmp_descriptor_haswell_(high_lo_u8x32, low_lo_u8x32);
+        __m256i const bmp_hi_u8x32 = sz_utf8_graphemes_bmp_descriptor_haswell_(high_hi_u8x32, low_hi_u8x32);
         __m256i const ascii_sel2_lo_u8x32 = sz_utf8_byte_mask_from_bits_haswell_((sz_u32_t)ascii);
         __m256i const ascii_sel2_hi_u8x32 = sz_utf8_byte_mask_from_bits_haswell_((sz_u32_t)(ascii >> 32));
         desc_lo_u8x32 = _mm256_blendv_epi8(bmp_lo_u8x32, ascii_desc_lo_u8x32, ascii_sel2_lo_u8x32);
@@ -360,8 +357,8 @@ STRINGZILLA_INLINE sz_grapheme_classified_haswell_t sz_grapheme_classify_window_
         _mm256_cmpgt_epi8(plane_lo_u8x32, _mm256_setzero_si256()),
         _mm256_cmpgt_epi8(plane_hi_u8x32, _mm256_setzero_si256()));
     sz_u64_t const plane_le_16 = sz_utf8_mask_combine_haswell_(
-        sz_grapheme_cmpge_epu8_haswell_(_mm256_set1_epi8(0x10), plane_lo_u8x32),
-        sz_grapheme_cmpge_epu8_haswell_(_mm256_set1_epi8(0x10), plane_hi_u8x32));
+        sz_utf8_graphemes_cmpge_epu8_haswell_(_mm256_set1_epi8(0x10), plane_lo_u8x32),
+        sz_utf8_graphemes_cmpge_epu8_haswell_(_mm256_set1_epi8(0x10), plane_hi_u8x32));
     sz_u64_t const is_astral = four_byte & plane_nonzero & plane_le_16 & loaded_mask;
     sz_u64_t const is_overrange = four_byte & plane_nonzero & ~plane_le_16 & loaded_mask;
     if (is_astral) {
@@ -398,7 +395,7 @@ STRINGZILLA_INLINE sz_grapheme_classified_haswell_t sz_grapheme_classify_window_
     desc_lo_u8x32 = _mm256_and_si256(desc_lo_u8x32, valid_sel_lo_u8x32);
     desc_hi_u8x32 = _mm256_and_si256(desc_hi_u8x32, valid_sel_hi_u8x32);
 
-    sz_grapheme_classified_haswell_t result;
+    sz_utf8_graphemes_classified_haswell_t result;
     result.descriptors_low_u8x32 = desc_lo_u8x32;
     result.descriptors_high_u8x32 = desc_hi_u8x32;
     result.start_lanes = start_lanes;
@@ -412,19 +409,19 @@ STRINGZILLA_INLINE sz_grapheme_classified_haswell_t sz_grapheme_classify_window_
 #pragma region Boundary algebra extractor
 
 /** Builds the codepoint-dense per-class window masks from the per-lane descriptor halves at the
- *  codepoint-start lanes, the AVX2 twin of @c sz_grapheme_build_masks_icelake_ feeding the same
- *  portable engine. Each per-class membership mask is built in the byte-lane domain, from
+ *  codepoint-start lanes, the AVX2 twin of @c sz_utf8_graphemes_build_masks_icelake_ feeding the
+ *  same portable engine. Each per-class membership mask is built in the byte-lane domain, from
  *  @c vpcmpeqb halves into @c mask_combine, then compacted to the codepoint-dense domain by a
  *  single @c _pext_u64 over the start lanes, the analogue without @c vpcompressb of the Ice Lake
  *  per-class <tt>& valid</tt> after the dense compress. No scalar loop and no rule control flow. */
-STRINGZILLA_INLINE sz_grapheme_window_masks_t sz_grapheme_build_masks_haswell_(
-    sz_grapheme_classified_haswell_t classified, sz_u64_t valid) {
+STRINGZILLA_INLINE sz_utf8_graphemes_window_masks_t sz_utf8_graphemes_build_masks_haswell_(
+    sz_utf8_graphemes_classified_haswell_t classified, sz_u64_t valid) {
     sz_u64_t const starts = classified.start_lanes;
     __m256i const desc_lo_u8x32 = classified.descriptors_low_u8x32, desc_hi_u8x32 = classified.descriptors_high_u8x32;
     __m256i const class_lo_u8x32 = _mm256_and_si256(desc_lo_u8x32, _mm256_set1_epi8(0x0F));
     __m256i const class_hi_u8x32 = _mm256_and_si256(desc_hi_u8x32, _mm256_set1_epi8(0x0F));
 
-    sz_grapheme_window_masks_t masks;
+    sz_utf8_graphemes_window_masks_t masks;
     for (int class_index = 0; class_index < 14; ++class_index) {
         __m256i const class_value_u8x32 = _mm256_set1_epi8((char)class_index);
         sz_u64_t const byte_mask = sz_utf8_mask_combine_haswell_(_mm256_cmpeq_epi8(class_lo_u8x32, class_value_u8x32),
@@ -440,9 +437,9 @@ STRINGZILLA_INLINE sz_grapheme_window_masks_t sz_grapheme_build_masks_haswell_(
                                                    _mm256_set1_epi8(0x03));
     __m256i const incb_hi_u8x32 = _mm256_and_si256(sz_utf8_srl8_haswell_(desc_hi_u8x32, 4, 0x0F),
                                                    _mm256_set1_epi8(0x03));
-    __m256i const incb_consonant_u8x32 = _mm256_set1_epi8((char)sz_grapheme_incb_consonant_k);
-    __m256i const incb_extend_u8x32 = _mm256_set1_epi8((char)sz_grapheme_incb_extend_k);
-    __m256i const incb_linker_u8x32 = _mm256_set1_epi8((char)sz_grapheme_incb_linker_k);
+    __m256i const incb_consonant_u8x32 = _mm256_set1_epi8((char)sz_utf8_graphemes_incb_consonant_k);
+    __m256i const incb_extend_u8x32 = _mm256_set1_epi8((char)sz_utf8_graphemes_incb_extend_k);
+    __m256i const incb_linker_u8x32 = _mm256_set1_epi8((char)sz_utf8_graphemes_incb_linker_k);
     masks.indic_consonant = _pext_u64(
                                 sz_utf8_mask_combine_haswell_(_mm256_cmpeq_epi8(incb_lo_u8x32, incb_consonant_u8x32),
                                                               _mm256_cmpeq_epi8(incb_hi_u8x32, incb_consonant_u8x32)),
@@ -471,17 +468,18 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_graphemes_haswell_( //
     if (length < 64) return sz_utf8_graphemes_serial_(text, length, cluster_lengths, clusters_capacity);
     if (length == 0 || clusters_capacity == 0) return 0;
     sz_u8_t const *text_u8 = (sz_u8_t const *)text;
-    sz_grapheme_carry_t carry = sz_grapheme_carry_empty_();
+    sz_utf8_graphemes_carry_t carry = sz_utf8_graphemes_carry_empty_();
     sz_size_t cluster_start = 0;
     sz_size_t base = 0;
 
     while (base < length) {
-        sz_grapheme_classified_haswell_t const window = sz_grapheme_classify_window_haswell_(text_u8, length, base);
+        sz_utf8_graphemes_classified_haswell_t const window = sz_utf8_graphemes_classify_window_haswell_(text_u8,
+                                                                                                         length, base);
         if (window.codepoint_count == 0) break; // defensive: cannot happen for valid input
 
         int const codepoint_count = (int)window.codepoint_count;
         sz_u64_t const valid = (codepoint_count >= 64) ? ~0ull : ((1ull << codepoint_count) - 1);
-        sz_grapheme_window_masks_t const masks = sz_grapheme_build_masks_haswell_(window, valid);
+        sz_utf8_graphemes_window_masks_t const masks = sz_utf8_graphemes_build_masks_haswell_(window, valid);
         sz_u64_t const dense_boundary = sz_grapheme_window_boundaries_(&masks, codepoint_count, valid, &carry);
         // Scatter dense boundary bits back to codepoint-start byte lanes (`_pdep_u64` deposits the j-th dense bit into
         // the j-th set start lane), recovering the byte-domain boundary mask the drain consumes.

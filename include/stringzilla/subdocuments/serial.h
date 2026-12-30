@@ -3227,7 +3227,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_counts_with_(
 }
 
 /** Every match through a tier's classifiers, which is every CPU tier's locating verb. */
-STRINGZILLA_INLINE sz_status_t sz_subdocuments_find_with_(
+STRINGZILLA_INLINE sz_status_t sz_subdocuments_search_with_(
     sz_subdocuments_engine_t const *engine, sz_subdocuments_classify_t classify, sz_subdocuments_classify_t skim,
     sz_subdocuments_find_byte_t find_byte, sz_cptr_t (*rfind_live)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
     sz_cptr_t (*find_escape)(sz_cptr_t, sz_size_t, sz_byteset_t const *),
@@ -3326,7 +3326,7 @@ STRINGZILLA_API sz_status_t sz_subdocuments_search_serial(sz_subdocuments_engine
                                                           sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
-    return sz_subdocuments_find_with_(
+    return sz_subdocuments_search_with_(
         engine, &sz_subdocuments_classify_serial_, &sz_subdocuments_skim_serial_, &sz_find_byte_serial_,
         &sz_rfind_byteset_serial_, STRINGZILLA_NULL, &sz_regex_find_prefixes_serial_, &sz_regex_fill_looks_serial_,
         documents, matches, matches_capacity, matches_offsets, malformed_index, overflow, workspace, workspace_bytes);

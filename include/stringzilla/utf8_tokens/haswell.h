@@ -14,7 +14,7 @@
 
 #include "stringzilla/utf8_tokens/serial.h" // `sz_utf8_whitespaces_serial_`
 #include "stringzilla/utf8_runes/haswell.h" // `sz_utf8_rune_window_haswell_t`
-#include "stringzilla/utf8_tokens/tables.h" // `sz_utf8_delimiter_bmp_bitmaps_`
+#include "stringzilla/utf8_tokens/tables.h" // `sz_utf8_tokens_bmp_bitmaps_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -244,14 +244,14 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_whitespaces_haswell_( //
 
 /** Per-half unsigned <tt>value >= bound</tt> mask, as AVX2 has no unsigned compare:
  *  <tt>max_epu8(value, bound) == value</tt>. */
-STRINGZILLA_INLINE __m256i sz_delimiter_cmpge_epu8_haswell_(__m256i value_u8x32, __m256i bound_u8x32) {
+STRINGZILLA_INLINE __m256i sz_utf8_tokens_cmpge_epu8_haswell_(__m256i value_u8x32, __m256i bound_u8x32) {
     return _mm256_cmpeq_epi8(_mm256_max_epu8(value_u8x32, bound_u8x32), value_u8x32);
 }
 
 /** Per-half "third forward neighbour" <tt>next3[i] = window[i + 3]</tt> for the 4-byte astral codepoint
  *  reconstruction, wrapping modulo 64 to mirror the substrate neighbour helper that only emits
  *  next1 and next2. */
-STRINGZILLA_INLINE void sz_delimiter_forward_neighbour3_haswell_( //
+STRINGZILLA_INLINE void sz_utf8_tokens_forward_neighbour3_haswell_( //
     __m256i window_lo_u8x32, __m256i window_hi_u8x32, __m256i *next3_lo_u8x32, __m256i *next3_hi_u8x32) {
     __m256i const low_successor_u8x32 = _mm256_permute2x128_si256(window_lo_u8x32, window_hi_u8x32, 0x21);
     *next3_lo_u8x32 = _mm256_alignr_epi8(low_successor_u8x32, window_lo_u8x32, 3);
@@ -261,7 +261,7 @@ STRINGZILLA_INLINE void sz_delimiter_forward_neighbour3_haswell_( //
 
 /** Per-lane single-bit test <tt>(bitmap_byte >> (low & 7)) & 1</tt> for one 32-lane half as a 0xFF/0x00
  *  byte mask; the bit <tt>1 << (low & 7)</tt> is a @c vpshufb over the resident power-of-two table. */
-STRINGZILLA_INLINE __m256i sz_delimiter_test_bit_haswell_(__m256i bitmap_byte_u8x32, __m256i low_u8x32) {
+STRINGZILLA_INLINE __m256i sz_utf8_tokens_test_bit_haswell_(__m256i bitmap_byte_u8x32, __m256i low_u8x32) {
     __m256i const bit_table_u8x32 = _mm256_setr_epi8(              //
         1, 2, 4, 8, 16, 32, 64, (char)128, 0, 0, 0, 0, 0, 0, 0, 0, //
         1, 2, 4, 8, 16, 32, 64, (char)128, 0, 0, 0, 0, 0, 0, 0, 0);
@@ -276,8 +276,8 @@ STRINGZILLA_INLINE __m256i sz_delimiter_test_bit_haswell_(__m256i bitmap_byte_u8
  *  which column <tt>(low >> 3)</tt> selects. The transposed <tt>..._columns_</tt> layout, where column @c c holds
  *  <tt>bitmaps[id * 32 + c]</tt>, makes each column lut256-addressable for <tt>block_id < 64</tt> without needing
  *  a page network. */
-STRINGZILLA_INLINE __m256i sz_delimiter_bitmap_byte_haswell_(sz_u8_t const *columns, __m256i block_id_u8x32,
-                                                             __m256i low_u8x32) {
+STRINGZILLA_INLINE __m256i sz_utf8_tokens_bitmap_byte_haswell_(sz_u8_t const *columns, __m256i block_id_u8x32,
+                                                               __m256i low_u8x32) {
     __m256i const selector_u8x32 = _mm256_and_si256(_mm256_srli_epi16(block_id_u8x32, 4),
                                                     _mm256_set1_epi8(0x0F));               // block_id>>4 (0..3)
     __m256i const within_u8x32 = _mm256_and_si256(block_id_u8x32, _mm256_set1_epi8(0x0F)); // block_id&15
@@ -296,16 +296,16 @@ STRINGZILLA_INLINE __m256i sz_delimiter_bitmap_byte_haswell_(sz_u8_t const *colu
 /** BMP (codepoint < 0x10000) delimiter membership for one 32-lane half, as a 0xFF/0x00 byte mask.
  *  ASCII lanes (top bit clear) carry their codepoint in the raw byte, so are overridden to (high =
  *  0, low = byte). */
-STRINGZILLA_INLINE __m256i sz_delimiter_bmp_membership_haswell_(__m256i window_u8x32, __m256i high_in_u8x32,
-                                                                __m256i low_in_u8x32) {
+STRINGZILLA_INLINE __m256i sz_utf8_tokens_bmp_membership_haswell_(__m256i window_u8x32, __m256i high_in_u8x32,
+                                                                  __m256i low_in_u8x32) {
     __m256i const ascii_u8x32 = _mm256_cmpeq_epi8(_mm256_and_si256(window_u8x32, _mm256_set1_epi8((char)0x80)),
                                                   _mm256_setzero_si256());
     __m256i const high_u8x32 = _mm256_andnot_si256(ascii_u8x32, high_in_u8x32);
     __m256i const low_u8x32 = _mm256_blendv_epi8(low_in_u8x32, window_u8x32, ascii_u8x32);
-    __m256i const block_id_u8x32 = sz_utf8_rune_lut256_haswell_(sz_utf8_delimiter_bmp_block_, high_u8x32);
-    __m256i const bitmap_byte_u8x32 = sz_delimiter_bitmap_byte_haswell_(sz_utf8_delimiter_bmp_bitmaps_columns_,
-                                                                        block_id_u8x32, low_u8x32);
-    return sz_delimiter_test_bit_haswell_(bitmap_byte_u8x32, low_u8x32);
+    __m256i const block_id_u8x32 = sz_utf8_rune_lut256_haswell_(sz_utf8_tokens_bmp_block_, high_u8x32);
+    __m256i const bitmap_byte_u8x32 = sz_utf8_tokens_bitmap_byte_haswell_(sz_utf8_tokens_bmp_bitmaps_columns_,
+                                                                          block_id_u8x32, low_u8x32);
+    return sz_utf8_tokens_test_bit_haswell_(bitmap_byte_u8x32, low_u8x32);
 }
 
 /** Astral (codepoint ≥ 0x10000) delimiter membership for one 32-lane half, as a 0xFF/0x00 byte
@@ -343,16 +343,16 @@ STRINGZILLA_INLINE __m256i sz_delimiter_astral_membership_haswell_( //
     __m256i const page1_u8x32 = sz_utf8_rune_lut256_haswell_(sz_utf8_delimiter_astral_l2_ + 256, sub_u8x32);
     __m256i const pick_page1_u8x32 = _mm256_cmpeq_epi8(group_u8x32, _mm256_set1_epi8(1));
     __m256i const row_u8x32 = _mm256_blendv_epi8(page0_u8x32, page1_u8x32, pick_page1_u8x32);
-    __m256i const bitmap_byte_u8x32 = sz_delimiter_bitmap_byte_haswell_(sz_utf8_delimiter_astral_bitmaps_columns_,
-                                                                        row_u8x32, low8_u8x32);
-    return sz_delimiter_test_bit_haswell_(bitmap_byte_u8x32, low8_u8x32);
+    __m256i const bitmap_byte_u8x32 = sz_utf8_tokens_bitmap_byte_haswell_(sz_utf8_tokens_astral_bitmaps_columns_,
+                                                                          row_u8x32, low8_u8x32);
+    return sz_utf8_tokens_test_bit_haswell_(bitmap_byte_u8x32, low8_u8x32);
 }
 
 /** Per-lane UTF-8 validity for codepoint-start lanes, mirroring @ref sz_rune_decode exactly: a
  *  2/3/4-byte lead is valid only when its continuation bytes are present (within the loaded span)
  *  and well-formed, and it is not overlong, a surrogate, or beyond U+10FFFF. Returned as a @c
  *  sz_u64_t lane mask. */
-STRINGZILLA_INLINE sz_u64_t sz_delimiter_valid_starts_haswell_( //
+STRINGZILLA_INLINE sz_u64_t sz_utf8_tokens_valid_starts_haswell_( //
     sz_utf8_rune_window_haswell_t const *decoded, __m256i next1_lo_u8x32, __m256i next1_hi_u8x32,
     __m256i next2_lo_u8x32, __m256i next2_hi_u8x32, __m256i next3_lo_u8x32, __m256i next3_hi_u8x32) {
     sz_size_t const loaded = decoded->loaded;
@@ -372,8 +372,8 @@ STRINGZILLA_INLINE sz_u64_t sz_delimiter_valid_starts_haswell_( //
 
     // 2-byte: lead >= 0xC2 (reject C0/C1 overlong).
     sz_u64_t const lead_ge_c2 = sz_utf8_mask_combine_haswell_(
-        sz_delimiter_cmpge_epu8_haswell_(decoded->window_low_u8x32, _mm256_set1_epi8((char)0xC2)),
-        sz_delimiter_cmpge_epu8_haswell_(decoded->window_high_u8x32, _mm256_set1_epi8((char)0xC2)));
+        sz_utf8_tokens_cmpge_epu8_haswell_(decoded->window_low_u8x32, _mm256_set1_epi8((char)0xC2)),
+        sz_utf8_tokens_cmpge_epu8_haswell_(decoded->window_high_u8x32, _mm256_set1_epi8((char)0xC2)));
 
     // 3-byte: not overlong (E0 with next1 < 0xA0), not surrogate (ED with next1 >= 0xA0).
     sz_u64_t const lead_e0 = sz_utf8_mask_combine_haswell_(
@@ -382,17 +382,18 @@ STRINGZILLA_INLINE sz_u64_t sz_delimiter_valid_starts_haswell_( //
     sz_u64_t const lead_ed = sz_utf8_mask_combine_haswell_(
         _mm256_cmpeq_epi8(decoded->window_low_u8x32, _mm256_set1_epi8((char)0xED)),
         _mm256_cmpeq_epi8(decoded->window_high_u8x32, _mm256_set1_epi8((char)0xED)));
-    __m256i const n1_lo_ge_a0_u8x32 = sz_delimiter_cmpge_epu8_haswell_(next1_lo_u8x32, _mm256_set1_epi8((char)0xA0));
-    __m256i const n1_hi_ge_a0_u8x32 = sz_delimiter_cmpge_epu8_haswell_(next1_hi_u8x32, _mm256_set1_epi8((char)0xA0));
+    __m256i const n1_lo_ge_a0_u8x32 = sz_utf8_tokens_cmpge_epu8_haswell_(next1_lo_u8x32, _mm256_set1_epi8((char)0xA0));
+    __m256i const n1_hi_ge_a0_u8x32 = sz_utf8_tokens_cmpge_epu8_haswell_(next1_hi_u8x32, _mm256_set1_epi8((char)0xA0));
     sz_u64_t const n1_ge_a0 = sz_utf8_mask_combine_haswell_(n1_lo_ge_a0_u8x32, n1_hi_ge_a0_u8x32);
     sz_u64_t const n1_lt_a0 = ~n1_ge_a0;
 
     // 4-byte: lead <= 0xF4, not overlong (F0 with next1 < 0x90), not > U+10FFFF (F4 with next1 >= 0x90).
     sz_u64_t const lead_le_f4 = sz_utf8_mask_combine_haswell_(
-        _mm256_andnot_si256(sz_delimiter_cmpge_epu8_haswell_(decoded->window_low_u8x32, _mm256_set1_epi8((char)0xF5)),
+        _mm256_andnot_si256(sz_utf8_tokens_cmpge_epu8_haswell_(decoded->window_low_u8x32, _mm256_set1_epi8((char)0xF5)),
                             _mm256_set1_epi8((char)0xFF)),
-        _mm256_andnot_si256(sz_delimiter_cmpge_epu8_haswell_(decoded->window_high_u8x32, _mm256_set1_epi8((char)0xF5)),
-                            _mm256_set1_epi8((char)0xFF)));
+        _mm256_andnot_si256(
+            sz_utf8_tokens_cmpge_epu8_haswell_(decoded->window_high_u8x32, _mm256_set1_epi8((char)0xF5)),
+            _mm256_set1_epi8((char)0xFF)));
     sz_u64_t const lead_f0 = sz_utf8_mask_combine_haswell_(
         _mm256_cmpeq_epi8(decoded->window_low_u8x32, _mm256_set1_epi8((char)0xF0)),
         _mm256_cmpeq_epi8(decoded->window_high_u8x32, _mm256_set1_epi8((char)0xF0)));
@@ -400,8 +401,8 @@ STRINGZILLA_INLINE sz_u64_t sz_delimiter_valid_starts_haswell_( //
         _mm256_cmpeq_epi8(decoded->window_low_u8x32, _mm256_set1_epi8((char)0xF4)),
         _mm256_cmpeq_epi8(decoded->window_high_u8x32, _mm256_set1_epi8((char)0xF4)));
     sz_u64_t const n1_ge_90 = sz_utf8_mask_combine_haswell_(
-        sz_delimiter_cmpge_epu8_haswell_(next1_lo_u8x32, _mm256_set1_epi8((char)0x90)),
-        sz_delimiter_cmpge_epu8_haswell_(next1_hi_u8x32, _mm256_set1_epi8((char)0x90)));
+        sz_utf8_tokens_cmpge_epu8_haswell_(next1_lo_u8x32, _mm256_set1_epi8((char)0x90)),
+        sz_utf8_tokens_cmpge_epu8_haswell_(next1_hi_u8x32, _mm256_set1_epi8((char)0x90)));
     sz_u64_t const n1_lt_90 = ~n1_ge_90;
 
     sz_u64_t const ascii =
@@ -436,7 +437,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_haswell_( //
     sz_size_t base = 0, count = 0;
 
     __m256i const row0_u8x32 = _mm256_broadcastsi128_si256(
-        _mm_loadu_si128((__m128i const *)sz_utf8_delimiter_bmp_bitmaps_));
+        _mm_loadu_si128((__m128i const *)sz_utf8_tokens_bmp_bitmaps_));
     while (base < length && count < matches_capacity) {
         sz_size_t const window_length = sz_min_of_two(length - base, (sz_size_t)64);
         __m256i window_low_u8x32, window_high_u8x32;
@@ -455,10 +456,10 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_haswell_( //
             __m256i const columns_high_u8x32 = _mm256_and_si256(_mm256_srli_epi16(window_high_u8x32, 3),
                                                                 column_mask_u8x32);
             hits = sz_utf8_mask_combine_haswell_(
-                       sz_delimiter_test_bit_haswell_(_mm256_shuffle_epi8(row0_u8x32, columns_low_u8x32),
-                                                      window_low_u8x32),
-                       sz_delimiter_test_bit_haswell_(_mm256_shuffle_epi8(row0_u8x32, columns_high_u8x32),
-                                                      window_high_u8x32)) &
+                       sz_utf8_tokens_test_bit_haswell_(_mm256_shuffle_epi8(row0_u8x32, columns_low_u8x32),
+                                                        window_low_u8x32),
+                       sz_utf8_tokens_test_bit_haswell_(_mm256_shuffle_epi8(row0_u8x32, columns_high_u8x32),
+                                                        window_high_u8x32)) &
                    sz_u64_mask_until_serial_(window_length);
         }
         else {
@@ -470,8 +471,8 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_haswell_( //
             sz_utf8_forward_neighbours_haswell_(decoded.window_low_u8x32, decoded.window_high_u8x32, &next1_lo_u8x32,
                                                 &next1_hi_u8x32, &next2_lo_u8x32, &next2_hi_u8x32);
             __m256i next3_lo_u8x32, next3_hi_u8x32;
-            sz_delimiter_forward_neighbour3_haswell_(decoded.window_low_u8x32, decoded.window_high_u8x32,
-                                                     &next3_lo_u8x32, &next3_hi_u8x32);
+            sz_utf8_tokens_forward_neighbour3_haswell_(decoded.window_low_u8x32, decoded.window_high_u8x32,
+                                                       &next3_lo_u8x32, &next3_hi_u8x32);
 
             // Effective-window trim: a multi-byte lead near the 64-byte edge whose span runs past
             // `loaded` would decode against a wrapped neighbour; defer it to the next window. The
@@ -484,18 +485,18 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_haswell_( //
             }
             sz_u64_t const span_mask = sz_u64_mask_until_serial_(byte_span);
 
-            sz_u64_t const valid_starts = sz_delimiter_valid_starts_haswell_(&decoded, next1_lo_u8x32, next1_hi_u8x32,
-                                                                             next2_lo_u8x32, next2_hi_u8x32,
-                                                                             next3_lo_u8x32, next3_hi_u8x32) &
+            sz_u64_t const valid_starts = sz_utf8_tokens_valid_starts_haswell_(&decoded, next1_lo_u8x32, next1_hi_u8x32,
+                                                                               next2_lo_u8x32, next2_hi_u8x32,
+                                                                               next3_lo_u8x32, next3_hi_u8x32) &
                                           decoded.codepoint_starts & span_mask;
 
             // BMP membership for every lane; astral membership blended onto the four-byte lanes,
             // gated on presence.
             sz_u64_t member = sz_utf8_mask_combine_haswell_(
-                sz_delimiter_bmp_membership_haswell_(decoded.window_low_u8x32, decoded.high_byte_low_u8x32,
-                                                     decoded.low_byte_low_u8x32),
-                sz_delimiter_bmp_membership_haswell_(decoded.window_high_u8x32, decoded.high_byte_high_u8x32,
-                                                     decoded.low_byte_high_u8x32));
+                sz_utf8_tokens_bmp_membership_haswell_(decoded.window_low_u8x32, decoded.high_byte_low_u8x32,
+                                                       decoded.low_byte_low_u8x32),
+                sz_utf8_tokens_bmp_membership_haswell_(decoded.window_high_u8x32, decoded.high_byte_high_u8x32,
+                                                       decoded.low_byte_high_u8x32));
             sz_u64_t const four_byte = decoded.four_byte_starts & span_mask;
             if (four_byte) {
                 sz_u64_t const astral_member = sz_utf8_mask_combine_haswell_(

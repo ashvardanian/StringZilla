@@ -25,7 +25,7 @@
 #if STRINGZILLA_ARCH_CUDA_AMPERE_
 
 #include "stringzilla/regex/cuda.cuh"     // `sz_regex_entry_points_cuda_t`
-#include "stringzilla/strings/ampere.cuh" // `sz_commit_async_ampere_`, `sz_copy_b32_async_ampere_` & kin
+#include "stringzilla/strings/ampere.cuh" // `sz_commit_async_ampere_`, `sz_copy_async_b32_ampere_` & kin
 
 #if defined(__cplusplus)
 extern "C" {
@@ -50,7 +50,7 @@ STRINGZILLA_DEVICE sz_u8_t const *sz_regex_stage_text_async_ampere_(sz_u8_t *sta
         sz_u8_t const *const source = origin + word;
         sz_u8_t *const target = staged + word + word / 64 * 4;
         if (source >= tape && source < tape_end)
-            sz_copy_b32_async_ampere_(sz_shared_address_ampere_(target), source,
+            sz_copy_async_b32_ampere_(sz_shared_address_ampere_(target), source,
                                       (sz_u32_t)sz_min_of_two((sz_size_t)(tape_end - source), (sz_size_t)4));
         else if (source < tape && source + 4 > tape)
             for (sz_size_t byte = (sz_size_t)(tape - source); byte != 4 && source + byte < tape_end; ++byte)

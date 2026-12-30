@@ -11,7 +11,7 @@
  *  a page-compressed flat table for the scattered cold BMP residue, and an aligned <tt>.rodata</tt> astral
  *  trie for the Supplementary Plane. Rules WB3-WB16 then run as branchless 64-lane bit algebra. The
  *  driver emits the boundaries it can fully trust and advances to the last resolved codepoint
- *  start; a small register carry, @ref sz_utf8_word_break_carry_t, threads the cross-window state.
+ *  start; a small register carry, @ref sz_utf8_wordbreaks_carry_t, threads the cross-window state.
  *
  *  Design note: the cold BMP classifier is <tt>bmp_page_lut_[cp >> 8]</tt> selecting one of 52 distinct
  *  256-byte pages, then <tt>flat_bmp_[page * 256 + (cp & 0xFF)]</tt> fetched by one @c vpgatherdd - a
@@ -81,8 +81,8 @@
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_ICELAKE_
 
-#include "stringzilla/utf8_wordbreaks/tables.h" // `sz_utf8_word_break_other_k`
-#include "stringzilla/utf8_wordbreaks/serial.h" // `sz_utf8_word_break_carry_t`
+#include "stringzilla/utf8_wordbreaks/tables.h" // `sz_utf8_wordbreaks_other_k`
+#include "stringzilla/utf8_wordbreaks/serial.h" // `sz_utf8_wordbreaks_carry_t`
 #include "stringzilla/utf8_runes/icelake.h"     // `sz_utf8_rune_window_t`
 
 #if defined(__cplusplus)
@@ -109,9 +109,9 @@ extern "C" {
 /** 64-byte ZMM tile counts spanning the flattened astral stage tables (the BMP resolves through the
  *  cheap arithmetic ranges, the 2-byte page LUT, and the flat-table gather). */
 enum {
-    sz_utf8_word_break_astral_stage1_tiles_k = sizeof(sz_utf8_word_break_astral_stage2_low_) / 64,
-    sz_utf8_word_break_astral_stage2_tiles_k = sizeof(sz_utf8_word_break_astral_s2_) / 64,
-    sz_utf8_word_break_astral_leaf_packed_tiles_k = sizeof(sz_utf8_word_break_astral_leaf_packed_) / 64,
+    sz_utf8_wordbreaks_astral_stage1_tiles_k = sizeof(sz_utf8_wordbreaks_astral_stage2_low_) / 64,
+    sz_utf8_wordbreaks_astral_stage2_tiles_k = sizeof(sz_utf8_wordbreaks_astral_s2_) / 64,
+    sz_utf8_wordbreaks_astral_leaf_packed_tiles_k = sizeof(sz_utf8_wordbreaks_astral_leaf_packed_) / 64,
 };
 
 /** Classify 16 astral codepoints (u32 lanes) into 16 Word_Break classes via the 4-stage astral
@@ -119,33 +119,33 @@ enum {
  *  <tt>offset = codepoint − 0x10000</tt>, every tile read straight from aligned <tt>.rodata</tt> (re-init-free —
  *  no per-call @c luts). Byte-identical to @c sz_rune_word_break_property for astral codepoints,
  *  replacing the 476-range linear fold. */
-STRINGZILLA_INLINE __m512i sz_utf8_word_break_classify_astral16_icelake_(__m512i codepoints_u32x16) {
+STRINGZILLA_INLINE __m512i sz_utf8_wordbreaks_classify_astral16_icelake_(__m512i codepoints_u32x16) {
     __m512i const offset_u32x16 = _mm512_sub_epi32(codepoints_u32x16, _mm512_set1_epi32(0x10000));
     __m512i const stage1_u32x16 = sz_utf8_rune_permute256_icelake_(
-        sz_utf8_word_break_astral_stage1_,
+        sz_utf8_wordbreaks_astral_stage1_,
         _mm512_and_si512(_mm512_srli_epi32(offset_u32x16, 12), _mm512_set1_epi32(0xFF)));
     __m512i const stage2_index_u32x16 = _mm512_add_epi32(
         _mm512_slli_epi32(stage1_u32x16, 4),
         _mm512_and_si512(_mm512_srli_epi32(offset_u32x16, 8), _mm512_set1_epi32(0xF)));
     __m512i const stage2_u32x16 = sz_utf8_rune_lut_cascade_icelake_(
-        sz_utf8_word_break_astral_stage2_low_, sz_utf8_word_break_astral_stage1_tiles_k, stage2_index_u32x16);
+        sz_utf8_wordbreaks_astral_stage2_low_, sz_utf8_wordbreaks_astral_stage1_tiles_k, stage2_index_u32x16);
     __m512i const leaf_index_u32x16 = _mm512_add_epi32(
         _mm512_slli_epi32(stage2_u32x16, 4),
         _mm512_and_si512(_mm512_srli_epi32(offset_u32x16, 4), _mm512_set1_epi32(0xF)));
     __m512i const leaf_u32x16 = sz_utf8_rune_lut_cascade_icelake_(
-        sz_utf8_word_break_astral_s2_, sz_utf8_word_break_astral_stage2_tiles_k, leaf_index_u32x16);
+        sz_utf8_wordbreaks_astral_s2_, sz_utf8_wordbreaks_astral_stage2_tiles_k, leaf_index_u32x16);
     __m512i const class_index_u32x16 = _mm512_add_epi32(_mm512_slli_epi32(leaf_u32x16, 4),
                                                         _mm512_and_si512(offset_u32x16, _mm512_set1_epi32(0xF)));
     // The Word_Break class fits in 4 bits, so the leaf is stored two cells per byte (half the tiles); the nibble
     // cascade halves this stage's port-5 cost on the astral / emoji path.
-    return sz_utf8_rune_lut_cascade_nibble_icelake_(sz_utf8_word_break_astral_leaf_packed_,
-                                                    sz_utf8_word_break_astral_leaf_packed_tiles_k, class_index_u32x16);
+    return sz_utf8_rune_lut_cascade_nibble_icelake_(sz_utf8_wordbreaks_astral_leaf_packed_,
+                                                    sz_utf8_wordbreaks_astral_leaf_packed_tiles_k, class_index_u32x16);
 }
 
 /** AVX-512 classification of an all-ASCII 64-byte vector to WB properties via table lookup. */
-STRINGZILLA_INLINE __m512i sz_utf8_word_break_classify_ascii_icelake_(__m512i ascii_bytes_u8x64) {
-    __m512i const low_table_u8x64 = _mm512_loadu_epi8(sz_utf8_word_break_property_ascii_);
-    __m512i const high_table_u8x64 = _mm512_loadu_epi8(sz_utf8_word_break_property_ascii_ + 64);
+STRINGZILLA_INLINE __m512i sz_utf8_wordbreaks_classify_ascii_icelake_(__m512i ascii_bytes_u8x64) {
+    __m512i const low_table_u8x64 = _mm512_loadu_epi8(sz_utf8_wordbreaks_property_ascii_);
+    __m512i const high_table_u8x64 = _mm512_loadu_epi8(sz_utf8_wordbreaks_property_ascii_ + 64);
     __mmask64 const high_half_m64 = _mm512_test_epi8_mask(ascii_bytes_u8x64, _mm512_set1_epi8(0x40));
     __m512i const low_result_u8x64 = _mm512_permutexvar_epi8(ascii_bytes_u8x64, low_table_u8x64);
     __m512i const high_result_u8x64 = _mm512_permutexvar_epi8(ascii_bytes_u8x64, high_table_u8x64);
@@ -153,13 +153,13 @@ STRINGZILLA_INLINE __m512i sz_utf8_word_break_classify_ascii_icelake_(__m512i as
 }
 
 /** 64-lane mask of bytes whose class equals @p value. */
-STRINGZILLA_INLINE sz_u64_t sz_utf8_word_break_class_mask_icelake_(__m512i classes_u8x64, sz_u8_t value) {
+STRINGZILLA_INLINE sz_u64_t sz_utf8_wordbreaks_class_mask_icelake_(__m512i classes_u8x64, sz_u8_t value) {
     return _cvtmask64_u64(_mm512_cmpeq_epi8_mask(classes_u8x64, _mm512_set1_epi8((char)value)));
 }
 
 /** 64-lane mask of lanes whose @b (high,low) 16-bit value lies inside any sorted <tt>[lo, hi]</tt> range
  *  (WSegSpace WB3d and Extended_Pictographic WB3c, outside the 4-bit Word_Break model). */
-STRINGZILLA_INLINE sz_u64_t sz_utf8_word_break_range16_mask_icelake_( //
+STRINGZILLA_INLINE sz_u64_t sz_utf8_wordbreaks_range16_mask_icelake_( //
     __m512i high_u8x64, __m512i low_u8x64, sz_u16_t const *lo_table, sz_u16_t const *hi_table, int count) {
     __mmask64 hit_m64 = _cvtu64_mask64(0);
     for (int range = 0; range < count; ++range) {
@@ -180,16 +180,16 @@ STRINGZILLA_INLINE sz_u64_t sz_utf8_word_break_range16_mask_icelake_( //
     return _cvtmask64_u64(hit_m64);
 }
 
-/** Look up one cp < 0x800 page over @ref sz_utf8_word_break_flat_lut_0800_ via an in-register
+/** Look up one cp < 0x800 page over @ref sz_utf8_wordbreaks_flat_lut_0800_ via an in-register
  *  @c vpermi2b network (cheaper than the flat gather for the dense 2-byte scripts). */
-STRINGZILLA_INLINE __m512i sz_utf8_word_break_small_page_icelake_(__m512i high_u8x64, __m512i low_u8x64) {
+STRINGZILLA_INLINE __m512i sz_utf8_wordbreaks_small_page_icelake_(__m512i high_u8x64, __m512i low_u8x64) {
     __m512i const in_seven_u8x64 = _mm512_and_si512(low_u8x64, _mm512_set1_epi8(0x7F));
     __m512i const low_high_bit_u8x64 = sz_utf8_srl8_icelake_(low_u8x64, 7, 0x01);
     __m512i const page_u8x64 = _mm512_or_si512(
         _mm512_slli_epi16(_mm512_and_si512(high_u8x64, _mm512_set1_epi8(0x07)), 1), low_high_bit_u8x64);
     __m512i segment_u8x64[32];
     for (int segment_index = 0; segment_index < 32; ++segment_index)
-        segment_u8x64[segment_index] = _mm512_loadu_si512(sz_utf8_word_break_flat_lut_0800_ + segment_index * 64);
+        segment_u8x64[segment_index] = _mm512_loadu_si512(sz_utf8_wordbreaks_flat_lut_0800_ + segment_index * 64);
     __m512i candidate_u8x64[16];
     for (int pair = 0; pair < 16; ++pair)
         candidate_u8x64[pair] = _mm512_permutex2var_epi8(segment_u8x64[2 * pair], in_seven_u8x64,
@@ -214,14 +214,14 @@ STRINGZILLA_INLINE __m512i sz_utf8_word_break_small_page_icelake_(__m512i high_u
  *  16-lane chunks reconstruct the 21-bit codepoint and walk the 4-stage trie; the caller blends the
  *  result onto @c is_four_byte lanes. Bit-exact over the astral planes with
  *  @c sz_rune_word_break_property. */
-STRINGZILLA_INLINE __m512i sz_utf8_word_break_classify_four_byte_icelake_(__m512i window_u8x64, __m512i next1_u8x64,
+STRINGZILLA_INLINE __m512i sz_utf8_wordbreaks_classify_four_byte_icelake_(__m512i window_u8x64, __m512i next1_u8x64,
                                                                           __m512i next2_u8x64, __m512i next3_u8x64) {
     __m512i const byte0_u8x64 = _mm512_and_si512(window_u8x64, _mm512_set1_epi8(0x07));
     __m512i const byte1_u8x64 = _mm512_and_si512(next1_u8x64, _mm512_set1_epi8(0x3F));
     __m512i const byte2_u8x64 = _mm512_and_si512(next2_u8x64, _mm512_set1_epi8(0x3F));
     __m512i const byte3_u8x64 = _mm512_and_si512(next3_u8x64, _mm512_set1_epi8(0x3F));
     __m512i const lane_identity_u8x64 = sz_utf8_lane_identity_icelake_();
-    __m512i astral_class_u8x64 = _mm512_set1_epi8((char)sz_utf8_word_break_other_k);
+    __m512i astral_class_u8x64 = _mm512_set1_epi8((char)sz_utf8_wordbreaks_other_k);
     for (int chunk = 0; chunk < 4; ++chunk) {
         __m512i const select_u8x64 = _mm512_add_epi8(lane_identity_u8x64, _mm512_set1_epi8((char)(chunk * 16)));
         __m512i const lead_bits_u32x16 = _mm512_cvtepu8_epi32(
@@ -235,7 +235,7 @@ STRINGZILLA_INLINE __m512i sz_utf8_word_break_classify_four_byte_icelake_(__m512
         __m512i const codepoint_u32x16 = _mm512_or_si512(
             _mm512_or_si512(_mm512_slli_epi32(lead_bits_u32x16, 18), _mm512_slli_epi32(continuation1_u32x16, 12)),
             _mm512_or_si512(_mm512_slli_epi32(continuation2_u32x16, 6), continuation3_u32x16));
-        __m512i const chunk_class_u32x16 = sz_utf8_word_break_classify_astral16_icelake_(codepoint_u32x16);
+        __m512i const chunk_class_u32x16 = sz_utf8_wordbreaks_classify_astral16_icelake_(codepoint_u32x16);
         __m128i const class_bytes_u8x16 = _mm512_cvtepi32_epi8(chunk_class_u32x16);
         __m512i const class_broadcast_u8x64 = _mm512_maskz_expand_epi8(_cvtu64_mask64(0xFFFFull << (chunk * 16)),
                                                                        _mm512_castsi128_si512(class_bytes_u8x16));
@@ -254,7 +254,7 @@ STRINGZILLA_INLINE __m512i sz_utf8_word_break_classify_four_byte_icelake_(__m512
  *  their original byte-lane positions. The second half only runs when more than sixteen cold starts
  *  are present. Cold continuation lanes are don't-cares (decide reads only start lanes) and keep
  *  their prior value. */
-STRINGZILLA_INLINE __m512i sz_utf8_word_break_cold_compact_icelake_( //
+STRINGZILLA_INLINE __m512i sz_utf8_wordbreaks_cold_compact_icelake_( //
     __m512i classes_u8x64, __m512i high_bytes_u8x64, __m512i low_bytes_u8x64, sz_u64_t cold_starts) {
     __mmask64 const cold_start_mask_m64 = _cvtu64_mask64(cold_starts);
     __m512i const high_packed_u8x64 = _mm512_maskz_compress_epi8(cold_start_mask_m64, high_bytes_u8x64);
@@ -265,7 +265,7 @@ STRINGZILLA_INLINE __m512i sz_utf8_word_break_cold_compact_icelake_( //
         _mm512_slli_epi32(_mm512_cvtepu8_epi32(_mm512_castsi512_si128(high_packed_u8x64)), 8),
         _mm512_cvtepu8_epi32(_mm512_castsi512_si128(low_packed_u8x64)));
     __m128i const classes_first_u8x16 = _mm512_cvtepi32_epi8(sz_utf8_rune_flat_lookup_icelake_(
-        sz_utf8_word_break_bmp_page_lut_, sz_utf8_word_break_flat_bmp_, codepoints_first_u32x16));
+        sz_utf8_wordbreaks_bmp_page_lut_, sz_utf8_wordbreaks_flat_bmp_, codepoints_first_u32x16));
     __m512i classes_packed_u8x64 = _mm512_castsi128_si512(classes_first_u8x16);
 
     if (_mm_popcnt_u64(cold_starts) > 16) {
@@ -273,7 +273,7 @@ STRINGZILLA_INLINE __m512i sz_utf8_word_break_cold_compact_icelake_( //
             _mm512_slli_epi32(_mm512_cvtepu8_epi32(_mm512_extracti32x4_epi32(high_packed_u8x64, 1)), 8),
             _mm512_cvtepu8_epi32(_mm512_extracti32x4_epi32(low_packed_u8x64, 1)));
         __m128i const classes_second_u8x16 = _mm512_cvtepi32_epi8(sz_utf8_rune_flat_lookup_icelake_(
-            sz_utf8_word_break_bmp_page_lut_, sz_utf8_word_break_flat_bmp_, codepoints_second_u32x16));
+            sz_utf8_wordbreaks_bmp_page_lut_, sz_utf8_wordbreaks_flat_bmp_, codepoints_second_u32x16));
         classes_packed_u8x64 = _mm512_inserti32x4(classes_packed_u8x64, classes_second_u8x16, 1);
     }
     return _mm512_mask_expand_epi8(classes_u8x64, cold_start_mask_m64, classes_packed_u8x64);
@@ -283,7 +283,7 @@ STRINGZILLA_INLINE __m512i sz_utf8_word_break_cold_compact_icelake_( //
  *  BMP through arithmetic big ranges (Latin / Hangul / CJK) + the codepoint < 0x800 page LUT + the
  *  start-compacted flat table for the residue; 4-byte leads through the aligned <tt>.rodata</tt> astral
  *  trie. All cheap paths are rare-class gated. */
-STRINGZILLA_INLINE __m512i sz_utf8_word_break_classify_window_icelake_( //
+STRINGZILLA_INLINE __m512i sz_utf8_wordbreaks_classify_window_icelake_( //
     __m512i window_u8x64, __m512i high_u8x64, __m512i low_u8x64, __mmask64 is_four_byte_m64, __m512i next1_u8x64,
     __m512i next2_u8x64, __m512i next3_u8x64) {
     __mmask64 const is_ascii_m64 = ~_mm512_movepi8_mask(window_u8x64);
@@ -303,29 +303,29 @@ STRINGZILLA_INLINE __m512i sz_utf8_word_break_classify_window_icelake_( //
 
     __m512i classes_u8x64 = _mm512_setzero_si512();
     classes_u8x64 = _mm512_mask_blend_epi8(cjk_combined_m64, classes_u8x64,
-                                           _mm512_set1_epi8((char)sz_utf8_word_break_other_k));
+                                           _mm512_set1_epi8((char)sz_utf8_wordbreaks_other_k));
     classes_u8x64 = _mm512_mask_blend_epi8(fast_aletter_m64, classes_u8x64,
-                                           _mm512_set1_epi8((char)sz_utf8_word_break_aletter_k));
+                                           _mm512_set1_epi8((char)sz_utf8_wordbreaks_aletter_k));
     if (is_four_byte_m64)
         classes_u8x64 = _mm512_mask_mov_epi8(
             classes_u8x64, is_four_byte_m64,
-            sz_utf8_word_break_classify_four_byte_icelake_(window_u8x64, next1_u8x64, next2_u8x64, next3_u8x64));
+            sz_utf8_wordbreaks_classify_four_byte_icelake_(window_u8x64, next1_u8x64, next2_u8x64, next3_u8x64));
     if (is_ascii_m64)
         classes_u8x64 = _mm512_mask_blend_epi8(is_ascii_m64, classes_u8x64,
-                                               sz_utf8_word_break_classify_ascii_icelake_(window_u8x64));
+                                               sz_utf8_wordbreaks_classify_ascii_icelake_(window_u8x64));
 
     __mmask64 const is_small_m64 = _mm512_cmp_epu8_mask(high_u8x64, _mm512_set1_epi8(0x08), _MM_CMPINT_LT) &
                                    ~is_ascii_m64 & ~is_four_byte_m64;
     if (is_small_m64)
         classes_u8x64 = _mm512_mask_mov_epi8(classes_u8x64, is_small_m64,
-                                             sz_utf8_word_break_small_page_icelake_(high_u8x64, low_u8x64));
+                                             sz_utf8_wordbreaks_small_page_icelake_(high_u8x64, low_u8x64));
 
     __mmask64 const is_bmp_three_m64 = _mm512_cmp_epu8_mask(high_u8x64, _mm512_set1_epi8(0x08), _MM_CMPINT_NLT);
     __mmask64 const cold_m64 = is_bmp_three_m64 & ~(cjk_combined_m64 | fast_aletter_m64 | is_four_byte_m64);
     if (cold_m64) {
         __mmask64 const continuation_m64 = _mm512_cmpeq_epi8_mask(
             _mm512_and_si512(window_u8x64, _mm512_set1_epi8((char)0xC0)), _mm512_set1_epi8((char)0x80));
-        classes_u8x64 = sz_utf8_word_break_cold_compact_icelake_(classes_u8x64, high_u8x64, low_u8x64,
+        classes_u8x64 = sz_utf8_wordbreaks_cold_compact_icelake_(classes_u8x64, high_u8x64, low_u8x64,
                                                                  _cvtmask64_u64(cold_m64 & ~continuation_m64));
     }
     return classes_u8x64;
@@ -338,10 +338,10 @@ STRINGZILLA_INLINE __m512i sz_utf8_word_break_classify_window_icelake_( //
 /** Resolve one window into the canonical maximal-subpart codepoint partition (the serial
  *  reference's model: ill-formed bytes become 1-byte U+FFFD): compute the per-ISA @c sz_u64_t masks
  *  (real continuation, high-nibble declared lengths, bad-second-byte overlong/surrogate/range) and
- *  delegate the partition algebra to the portable @ref sz_utf8_word_break_partition_from_masks_.
+ *  delegate the partition algebra to the portable @ref sz_utf8_wordbreaks_partition_from_masks_.
  *  @p at_end_of_text distinguishes a benign interior straddle (the next window completes it) from a
  *  true end-of-text truncation. */
-STRINGZILLA_INLINE sz_utf8_word_break_partition_t sz_utf8_word_break_partition_icelake_( //
+STRINGZILLA_INLINE sz_utf8_wordbreaks_partition_t sz_utf8_wordbreaks_partition_icelake_( //
     __m512i window_u8x64, __m512i next1_u8x64, sz_u64_t valid, int at_end_of_text) {
     sz_u64_t const real_continuation = _cvtmask64_u64(_mm512_cmpeq_epi8_mask(
                                            _mm512_and_si512(window_u8x64, _mm512_set1_epi8((char)0xC0)),
@@ -381,7 +381,7 @@ STRINGZILLA_INLINE sz_utf8_word_break_partition_t sz_utf8_word_break_partition_i
         bad_second_byte = lead_c0_c1 | (lead_e0 & ~next1_at_least_a0) | (lead_ed & next1_at_least_a0) |
                           (lead_f0 & ~next1_at_least_90) | (lead_f4 & next1_at_least_90) | lead_f5_or_more;
     }
-    return sz_utf8_word_break_partition_from_masks_(real_continuation, length_two, length_three, length_four,
+    return sz_utf8_wordbreaks_partition_from_masks_(real_continuation, length_two, length_three, length_four,
                                                     bad_second_byte, valid, at_end_of_text);
 }
 
@@ -390,11 +390,11 @@ STRINGZILLA_INLINE sz_utf8_word_break_partition_t sz_utf8_word_break_partition_i
 #pragma region Word_Break Boundary Algebra
 
 /** Per-ISA extractor: lower one classified 64-byte window to the portable
- *  @ref sz_utf8_word_break_frame_t. Applies the truncated-edge U+FFFD reclassify to the class
+ *  @ref sz_utf8_wordbreaks_frame_t. Applies the truncated-edge U+FFFD reclassify to the class
  *  vector, then materializes every per-class lane mask, the raw-byte WSegSpace /
  *  Extended_Pictographic / Single_Quote / Double_Quote membership masks, and the per-lane class
  *  byte array the carry edge reads. */
-STRINGZILLA_INLINE sz_utf8_word_break_frame_t sz_utf8_word_break_build_frame_icelake_( //
+STRINGZILLA_INLINE sz_utf8_wordbreaks_frame_t sz_utf8_wordbreaks_build_frame_icelake_( //
     __m512i window_u8x64, __m512i high_u8x64, __m512i low_u8x64, __mmask64 four_byte_starts_m64, __m512i next1_u8x64,
     __m512i next2_u8x64, __m512i next3_u8x64, __m512i classes_u8x64, sz_u64_t start_bytes_all, sz_u64_t length_two,
     sz_u64_t length_three, sz_u64_t length_four, sz_size_t loaded, int want_pictographic) {
@@ -415,24 +415,24 @@ STRINGZILLA_INLINE sz_utf8_word_break_frame_t sz_utf8_word_break_build_frame_ice
                                    valid;
     if (truncated_raw)
         classes_u8x64 = _mm512_mask_mov_epi8(classes_u8x64, _cvtu64_mask64(truncated_raw),
-                                             _mm512_set1_epi8((char)sz_utf8_word_break_other_k));
+                                             _mm512_set1_epi8((char)sz_utf8_wordbreaks_other_k));
 
-    sz_utf8_word_break_frame_t frame;
-    frame.class_aletter = sz_utf8_word_break_class_mask_icelake_(classes_u8x64, sz_utf8_word_break_aletter_k);
-    frame.class_hebrew = sz_utf8_word_break_class_mask_icelake_(classes_u8x64, sz_utf8_word_break_hebrew_letter_k);
-    frame.class_numeric = sz_utf8_word_break_class_mask_icelake_(classes_u8x64, sz_utf8_word_break_numeric_k);
-    frame.class_katakana = sz_utf8_word_break_class_mask_icelake_(classes_u8x64, sz_utf8_word_break_katakana_k);
-    frame.class_extendnumlet = sz_utf8_word_break_class_mask_icelake_(classes_u8x64, sz_utf8_word_break_extendnumlet_k);
-    frame.class_extend = sz_utf8_word_break_class_mask_icelake_(classes_u8x64, sz_utf8_word_break_extend_k);
-    frame.class_zwj = sz_utf8_word_break_class_mask_icelake_(classes_u8x64, sz_utf8_word_break_zwj_k);
-    frame.class_format = sz_utf8_word_break_class_mask_icelake_(classes_u8x64, sz_utf8_word_break_format_k);
-    frame.class_midletter = sz_utf8_word_break_class_mask_icelake_(classes_u8x64, sz_utf8_word_break_midletter_k);
-    frame.class_midnum = sz_utf8_word_break_class_mask_icelake_(classes_u8x64, sz_utf8_word_break_midnum_k);
-    frame.class_mid_quotes = sz_utf8_word_break_class_mask_icelake_(classes_u8x64, sz_utf8_word_break_mid_quotes_k);
-    frame.class_cr = sz_utf8_word_break_class_mask_icelake_(classes_u8x64, sz_utf8_word_break_cr_k);
-    frame.class_lf = sz_utf8_word_break_class_mask_icelake_(classes_u8x64, sz_utf8_word_break_lf_k);
-    frame.class_newline = sz_utf8_word_break_class_mask_icelake_(classes_u8x64, sz_utf8_word_break_newline_k);
-    frame.class_regional = sz_utf8_word_break_class_mask_icelake_(classes_u8x64, sz_utf8_word_break_regional_ind_k);
+    sz_utf8_wordbreaks_frame_t frame;
+    frame.class_aletter = sz_utf8_wordbreaks_class_mask_icelake_(classes_u8x64, sz_utf8_wordbreaks_aletter_k);
+    frame.class_hebrew = sz_utf8_wordbreaks_class_mask_icelake_(classes_u8x64, sz_utf8_wordbreaks_hebrew_letter_k);
+    frame.class_numeric = sz_utf8_wordbreaks_class_mask_icelake_(classes_u8x64, sz_utf8_wordbreaks_numeric_k);
+    frame.class_katakana = sz_utf8_wordbreaks_class_mask_icelake_(classes_u8x64, sz_utf8_wordbreaks_katakana_k);
+    frame.class_extendnumlet = sz_utf8_wordbreaks_class_mask_icelake_(classes_u8x64, sz_utf8_wordbreaks_extendnumlet_k);
+    frame.class_extend = sz_utf8_wordbreaks_class_mask_icelake_(classes_u8x64, sz_utf8_wordbreaks_extend_k);
+    frame.class_zwj = sz_utf8_wordbreaks_class_mask_icelake_(classes_u8x64, sz_utf8_wordbreaks_zwj_k);
+    frame.class_format = sz_utf8_wordbreaks_class_mask_icelake_(classes_u8x64, sz_utf8_wordbreaks_format_k);
+    frame.class_midletter = sz_utf8_wordbreaks_class_mask_icelake_(classes_u8x64, sz_utf8_wordbreaks_midletter_k);
+    frame.class_midnum = sz_utf8_wordbreaks_class_mask_icelake_(classes_u8x64, sz_utf8_wordbreaks_midnum_k);
+    frame.class_mid_quotes = sz_utf8_wordbreaks_class_mask_icelake_(classes_u8x64, sz_utf8_wordbreaks_mid_quotes_k);
+    frame.class_cr = sz_utf8_wordbreaks_class_mask_icelake_(classes_u8x64, sz_utf8_wordbreaks_cr_k);
+    frame.class_lf = sz_utf8_wordbreaks_class_mask_icelake_(classes_u8x64, sz_utf8_wordbreaks_lf_k);
+    frame.class_newline = sz_utf8_wordbreaks_class_mask_icelake_(classes_u8x64, sz_utf8_wordbreaks_newline_k);
+    frame.class_regional = sz_utf8_wordbreaks_class_mask_icelake_(classes_u8x64, sz_utf8_wordbreaks_regional_ind_k);
 
     sz_u64_t const non_ascii_lanes = _cvtmask64_u64(_mm512_movepi8_mask(window_u8x64)) & valid;
     frame.non_ascii_lanes = non_ascii_lanes;
@@ -442,9 +442,9 @@ STRINGZILLA_INLINE sz_utf8_word_break_frame_t sz_utf8_word_break_build_frame_ice
     // WB3d WSegSpace raw membership (the ASCII U+0020 byte compare OR the multibyte (high,low) range scan).
     sz_u64_t wseg_multibyte = 0ull;
     if (non_ascii_lanes)
-        wseg_multibyte = sz_utf8_word_break_range16_mask_icelake_(high_u8x64, low_u8x64, sz_utf8_word_break_wseg_lo_,
-                                                                  sz_utf8_word_break_wseg_hi_,
-                                                                  sz_utf8_word_break_wseg_count_k) &
+        wseg_multibyte = sz_utf8_wordbreaks_range16_mask_icelake_(high_u8x64, low_u8x64, sz_utf8_wordbreaks_wseg_low_,
+                                                                  sz_utf8_wordbreaks_wseg_high_,
+                                                                  sz_utf8_wordbreaks_wseg_count_k) &
                          non_ascii_lanes;
     frame.wseg = (wseg_multibyte |
                   (_cvtmask64_u64(_mm512_cmpeq_epi8_mask(window_u8x64, _mm512_set1_epi8(0x20))) & valid));
@@ -460,18 +460,18 @@ STRINGZILLA_INLINE sz_utf8_word_break_frame_t sz_utf8_word_break_build_frame_ice
             _mm512_slli_epi16(_mm512_and_si512(window_u8x64, _mm512_set1_epi8(0x07)), 2),
             sz_utf8_srl8_icelake_(next1_u8x64, 4, 0x03));
         sz_u64_t const plane_one = _cvtmask64_u64(_mm512_cmpeq_epi8_mask(plane_u8x64, _mm512_set1_epi8(0x01)));
-        sz_u64_t const pictographic_bmp = sz_utf8_word_break_range16_mask_icelake_( //
-            high_u8x64, low_u8x64, sz_utf8_word_break_pict_bmp_lo_, sz_utf8_word_break_pict_bmp_hi_,
-            sz_utf8_word_break_pict_bmp_count_k);
+        sz_u64_t const pictographic_bmp = sz_utf8_wordbreaks_range16_mask_icelake_( //
+            high_u8x64, low_u8x64, sz_utf8_wordbreaks_pict_bmp_low_, sz_utf8_wordbreaks_pict_bmp_high_,
+            sz_utf8_wordbreaks_pict_bmp_count_k);
         __m512i const smp_mid_u8x64 = _mm512_or_si512(
             _mm512_slli_epi16(_mm512_and_si512(next1_u8x64, _mm512_set1_epi8(0x0F)), 4),
             sz_utf8_srl8_icelake_(next2_u8x64, 2, 0x0F));
         __m512i const smp_low_u8x64 = _mm512_or_si512(
             _mm512_slli_epi16(_mm512_and_si512(next2_u8x64, _mm512_set1_epi8(0x03)), 6),
             _mm512_and_si512(next3_u8x64, _mm512_set1_epi8(0x3F)));
-        sz_u64_t const pictographic_smp = sz_utf8_word_break_range16_mask_icelake_( //
-            smp_mid_u8x64, smp_low_u8x64, sz_utf8_word_break_pict_smp_lo_, sz_utf8_word_break_pict_smp_hi_,
-            sz_utf8_word_break_pict_smp_count_k);
+        sz_u64_t const pictographic_smp = sz_utf8_wordbreaks_range16_mask_icelake_( //
+            smp_mid_u8x64, smp_low_u8x64, sz_utf8_wordbreaks_pict_smp_low_, sz_utf8_wordbreaks_pict_smp_high_,
+            sz_utf8_wordbreaks_pict_smp_count_k);
         frame.pictographic = (pictographic_bmp & non_ascii_lanes & ~four_byte) |
                              (pictographic_smp & four_byte & plane_one);
     }
@@ -481,20 +481,20 @@ STRINGZILLA_INLINE sz_utf8_word_break_frame_t sz_utf8_word_break_build_frame_ice
 }
 
 /** Byte-level UAX-29 rule engine, Ice Lake entry: extract the portable frame in-register, then
- *  delegate every WB1-WB16 decision to the portable @ref sz_utf8_word_break_decide_window_.
+ *  delegate every WB1-WB16 decision to the portable @ref sz_utf8_wordbreaks_decide_window_.
  *  Bit-exact with the serial reference. */
-STRINGZILLA_INLINE sz_utf8_word_break_window_t sz_utf8_word_break_block_breaks_icelake_( //
+STRINGZILLA_INLINE sz_utf8_wordbreaks_window_t sz_utf8_wordbreaks_block_breaks_icelake_( //
     __m512i window_u8x64, __m512i high_u8x64, __m512i low_u8x64, __mmask64 four_byte_starts_m64, __m512i next1_u8x64,
     __m512i next2_u8x64, __m512i next3_u8x64, __m512i classes_u8x64, sz_u64_t start_bytes_all,
     sz_u64_t continuation_all, sz_u64_t forced_other, sz_u64_t length_two, sz_u64_t length_three, sz_u64_t length_four,
-    sz_size_t loaded, sz_utf8_word_break_carry_t *carry, sz_bool_t more_text) {
-    int const want_pictographic = sz_utf8_word_break_class_mask_icelake_(classes_u8x64, sz_utf8_word_break_zwj_k) !=
+    sz_size_t loaded, sz_utf8_wordbreaks_carry_t *carry, sz_bool_t more_text) {
+    int const want_pictographic = sz_utf8_wordbreaks_class_mask_icelake_(classes_u8x64, sz_utf8_wordbreaks_zwj_k) !=
                                       0 ||
                                   carry->prev_ends_in_zwj;
-    sz_utf8_word_break_frame_t const frame = sz_utf8_word_break_build_frame_icelake_(
+    sz_utf8_wordbreaks_frame_t const frame = sz_utf8_wordbreaks_build_frame_icelake_(
         window_u8x64, high_u8x64, low_u8x64, four_byte_starts_m64, next1_u8x64, next2_u8x64, next3_u8x64, classes_u8x64,
         start_bytes_all, length_two, length_three, length_four, loaded, want_pictographic);
-    return sz_utf8_word_break_decide_window_(&frame, start_bytes_all, continuation_all, forced_other, length_two,
+    return sz_utf8_wordbreaks_decide_window_(&frame, start_bytes_all, continuation_all, forced_other, length_two,
                                              length_three, length_four, loaded, carry, more_text);
 }
 
@@ -523,7 +523,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_wordbreaks_icelake_( //
     sz_size_t bridge_anchor = 0; // byte offset of the consumed, still-unresolved Mid* (valid while bridge_open)
     sz_size_t position = 0;      // codepoint-aligned anchor of the next window (advances cleanly)
 
-    sz_utf8_word_break_carry_t carry = sz_utf8_word_break_carry_sot_();
+    sz_utf8_wordbreaks_carry_t carry = sz_utf8_wordbreaks_carry_sot_();
 
     while (position < length) {
         sz_utf8_rune_window_t const decoded = sz_utf8_rune_decode_window_icelake_(text_u8 + position, length - position,
@@ -539,7 +539,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_wordbreaks_icelake_( //
                                                             window_u8x64);
         __m512i const next3_u8x64 = _mm512_permutexvar_epi8(_mm512_add_epi8(lane_identity_u8x64, _mm512_set1_epi8(3)),
                                                             window_u8x64);
-        __m512i classes_u8x64 = sz_utf8_word_break_classify_window_icelake_(
+        __m512i classes_u8x64 = sz_utf8_wordbreaks_classify_window_icelake_(
             window_u8x64, high_u8x64, low_u8x64, decoded.four_byte_starts, next1_u8x64, next2_u8x64, next3_u8x64);
 
         // Canonical maximal-subpart partition (the serial reference's exact model after its
@@ -547,7 +547,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_wordbreaks_icelake_( //
         // non-continuation OR its declared length, and every unclaimed byte is its own 1-byte
         // U+FFFD start. On well-formed UTF-8 this equals the decoder's continuation-bit partition,
         // so the no-break algebra (which reads the per-codepoint classes) is unchanged.
-        sz_utf8_word_break_partition_t const partition = sz_utf8_word_break_partition_icelake_(
+        sz_utf8_wordbreaks_partition_t const partition = sz_utf8_wordbreaks_partition_icelake_(
             window_u8x64, next1_u8x64, valid, position + loaded >= length);
         sz_u64_t const start_bytes_all = partition.start_bytes;
         sz_u64_t const continuation_all = partition.continuation;
@@ -557,7 +557,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_wordbreaks_icelake_( //
         sz_u64_t const length_four = partition.length_four;
         if (forced_other)
             classes_u8x64 = _mm512_mask_mov_epi8(classes_u8x64, _cvtu64_mask64(forced_other),
-                                                 _mm512_set1_epi8((char)sz_utf8_word_break_other_k));
+                                                 _mm512_set1_epi8((char)sz_utf8_wordbreaks_other_k));
 
         sz_bool_t const more_text = (position + loaded < length) ? sz_true_k : sz_false_k;
 
@@ -595,8 +595,8 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_wordbreaks_icelake_( //
         }
 
         // Resolve over the complete region; `carry_full` is the exact run-state at the complete edge.
-        sz_utf8_word_break_carry_t carry_full = carry;
-        sz_utf8_word_break_window_t const win = sz_utf8_word_break_block_breaks_icelake_(
+        sz_utf8_wordbreaks_carry_t carry_full = carry;
+        sz_utf8_wordbreaks_window_t const win = sz_utf8_wordbreaks_block_breaks_icelake_(
             window_u8x64, high_u8x64, low_u8x64, decoded.four_byte_starts, next1_u8x64, next2_u8x64, next3_u8x64,
             classes_u8x64, start_bytes_all, continuation_all, forced_other, length_two, length_three, length_four,
             complete_limit, &carry_full, more_text);
@@ -617,8 +617,8 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_wordbreaks_icelake_( //
         if (adv > 0 && adv < complete_limit) {
             // Bridge-shadow clamp strictly before the complete edge: rebuild the carry to the clamp byte so the next
             // window's left context + open-shadow run-state are exact (break bits discarded; carry side-effect only).
-            sz_utf8_word_break_carry_t carry_to_edge = carry;
-            sz_utf8_word_break_block_breaks_icelake_(window_u8x64, high_u8x64, low_u8x64, decoded.four_byte_starts,
+            sz_utf8_wordbreaks_carry_t carry_to_edge = carry;
+            sz_utf8_wordbreaks_block_breaks_icelake_(window_u8x64, high_u8x64, low_u8x64, decoded.four_byte_starts,
                                                      next1_u8x64, next2_u8x64, next3_u8x64, classes_u8x64,
                                                      start_bytes_all, continuation_all, forced_other, length_two,
                                                      length_three, length_four, adv, &carry_to_edge, sz_true_k);

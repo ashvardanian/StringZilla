@@ -213,7 +213,7 @@ STRINGZILLA_INLINE sz_u128_vec_t sz_emulate_shuffle_epi8_v128relaxed_(sz_u128_ve
 
 STRINGZILLA_INLINE void sz_hash_state_short_update_v128relaxed_(sz_hash_state_aligned_for_short_t *state,
                                                                 sz_u128_vec_t block_vec) {
-    v128_t shuffle_u8x16 = wasm_v128_load(sz_hash_u8x16x4_shuffle_());
+    v128_t shuffle_u8x16 = wasm_v128_load(sz_hash_shuffle_u8x16x4_());
     state->aes = sz_emulate_aesenc_v128relaxed_(state->aes, block_vec);
     state->sum = sz_emulate_shuffle_epi8_v128relaxed_(state->sum, shuffle_u8x16);
     state->sum.v128 = wasm_i64x2_add(state->sum.v128, block_vec.v128);
@@ -258,7 +258,7 @@ STRINGZILLA_INLINE void sz_hash_state_store_v128relaxed_(sz_hash_state_t *packed
 }
 
 STRINGZILLA_INLINE void sz_hash_state_absorb_v128relaxed_(sz_hash_state_aligned_t *state) {
-    v128_t shuffle_u8x16 = wasm_v128_load(sz_hash_u8x16x4_shuffle_());
+    v128_t shuffle_u8x16 = wasm_v128_load(sz_hash_shuffle_u8x16x4_());
     for (sz_size_t lane_index = 0; lane_index < 4; ++lane_index) {
         sz_u128_vec_t ins_vec = state->ins.u128s[lane_index];
         state->aes.u128s[lane_index] = sz_emulate_aesenc_v128relaxed_(state->aes.u128s[lane_index], ins_vec);
@@ -269,7 +269,7 @@ STRINGZILLA_INLINE void sz_hash_state_absorb_v128relaxed_(sz_hash_state_aligned_
 }
 
 STRINGZILLA_INLINE sz_u64_t sz_hash_state_finalize_v128relaxed_(sz_hash_state_aligned_t state) {
-    v128_t shuffle_u8x16 = wasm_v128_load(sz_hash_u8x16x4_shuffle_());
+    v128_t shuffle_u8x16 = wasm_v128_load(sz_hash_shuffle_u8x16x4_());
     sz_u128_vec_t key_with_length_vec;
     key_with_length_vec.u64s[0] = state.key.u64s[0] + state.ins_length;
     key_with_length_vec.u64s[1] = state.key.u64s[1];

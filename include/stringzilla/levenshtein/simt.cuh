@@ -80,7 +80,7 @@ extern "C" {
  *  @param[in] open The tile queue's opening step, which differs per generation.
  *  @param[in] draw The tile queue's drawing step, which differs per generation.
  */
-STRINGZILLA_DEVICE void sz_levenshtein_sweep_simt_(
+STRINGZILLA_DEVICE void sz_levenshtein_walk_simt_(
     sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
     sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order, sz_size_t words,
     void (*open)(sz_tile_queue_t *, sz_size_t, sz_size_t, sz_size_t),
@@ -504,7 +504,7 @@ STRINGZILLA_DEVICE int sz_levenshtein_warp_first_simt_(
  *  @param[in] open The tile queue's opening step, which differs per generation.
  *  @param[in] draw The tile queue's drawing step, which differs per generation.
  */
-STRINGZILLA_DEVICE void sz_levenshtein_warp_sweep_simt_(
+STRINGZILLA_DEVICE void sz_levenshtein_walk_warp_simt_(
     sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
     sz_size_t distances_stride, sz_size_t bound, sz_size_t words_per_lane,
     sz_u32_t (*shuffle_up)(sz_u32_t, unsigned, unsigned), sz_u32_t (*shuffle_index)(sz_u32_t, unsigned, unsigned),
@@ -613,10 +613,10 @@ STRINGZILLA_DEVICE sz_size_t sz_levenshtein_lane_distance_simt_(sz_u32_t positiv
  *  @param[in] lanes Lanes the register carries - a literal too, which is what folds the guards on
  *      the lane arrays' capacity.
  */
-STRINGZILLA_DEVICE void sz_levenshtein_lanes_sweep_simt_(sz_levenshtein_engine_t engine, sz_u32_t const *order,
-                                                         sz_strings_view_t candidates, sz_size_t *distances,
-                                                         sz_size_t distances_stride, sz_size_t bound,
-                                                         sz_size_t lane_bits, sz_size_t lanes) {
+STRINGZILLA_DEVICE void sz_levenshtein_walk_lanes_simt_(sz_levenshtein_engine_t engine, sz_u32_t const *order,
+                                                        sz_strings_view_t candidates, sz_size_t *distances,
+                                                        sz_size_t distances_stride, sz_size_t bound,
+                                                        sz_size_t lane_bits, sz_size_t lanes) {
     sz_size_t const query_index = order[blockIdx.y];
     sz_levenshtein_query_t const query = sz_levenshtein_engine_row_(&engine, query_index);
     sz_size_t *const row = distances + query_index * distances_stride;
@@ -737,7 +737,7 @@ STRINGZILLA_DEVICE void sz_levenshtein_lanes_sweep_simt_(sz_levenshtein_engine_t
  *  @param[in] open The tile queue's opening step, which differs per generation.
  *  @param[in] draw The tile queue's drawing step, which differs per generation.
  */
-STRINGZILLA_DEVICE void sz_levenshtein_sweep_utf8_simt_(
+STRINGZILLA_DEVICE void sz_levenshtein_walk_utf8_simt_(
     sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
     sz_size_t distances_stride, sz_size_t bound, sz_size_t const *candidate_order, sz_size_t words,
     void (*open)(sz_tile_queue_t *, sz_size_t, sz_size_t, sz_size_t),
@@ -789,7 +789,7 @@ STRINGZILLA_DEVICE void sz_levenshtein_sweep_utf8_simt_(
 
 /** One block's tile of rune candidates, a warp to each, a warp done with one taking the next; each
  *  vendor's kernels pass @p bound, @p words_per_lane and their steps as the byte rung's do. */
-STRINGZILLA_DEVICE void sz_levenshtein_warp_sweep_utf8_simt_(
+STRINGZILLA_DEVICE void sz_levenshtein_walk_utf8_warp_simt_(
     sz_levenshtein_engine_t engine, sz_u32_t const *order, sz_strings_view_t candidates, sz_size_t *distances,
     sz_size_t distances_stride, sz_size_t bound, sz_size_t words_per_lane,
     sz_u32_t (*shuffle_up)(sz_u32_t, unsigned, unsigned), sz_u32_t (*shuffle_index)(sz_u32_t, unsigned, unsigned),

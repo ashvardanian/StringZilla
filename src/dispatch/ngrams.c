@@ -5,7 +5,7 @@
  *  @brief The ngrams engine's dispatch points, their lists and finder.
  */
 #include "stringzilla/ngrams.h"        // `sz_ngrams_find_kernel`
-#include "stringzilla/ngrams/serial.h" // `sz_ngrams_engine_close_`
+#include "stringzilla/ngrams/serial.h" // `sz_ngrams_engine_free_`
 
 #include "dispatch.h" // `sz_capability_kernels_t`
 
@@ -523,7 +523,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init(sz_ngrams_engine_t *engine, sz
 
 STRINGZILLA_API void sz_ngrams_engine_free(sz_ngrams_engine_t *engine, sz_stream_t stream) {
     sz_engine_release_device_(&engine->tables, engine->capability, stream);
-    sz_ngrams_engine_close_(engine, stream);
+    sz_ngrams_engine_free_(engine, stream);
 }
 
 STRINGZILLA_API sz_status_t sz_ngrams_overlaps_workspace(sz_ngrams_engine_t const *engine, sz_size_t candidates_count,

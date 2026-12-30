@@ -1658,9 +1658,9 @@ typedef struct sz_substrings_pending_end_t {
  *  reproduces one chain's stream. The last chain ends exactly where the next round begins, so the
  *  tail continues from its state unprimed.
  */
-STRINGZILLA_INLINE void sz_substrings_find_ascending_(sz_substrings_engine_t const *engine, sz_cptr_t haystack,
-                                                      sz_size_t length, sz_substrings_reporter_t reporter,
-                                                      void *context) {
+STRINGZILLA_INLINE void sz_substrings_search_ascending_(sz_substrings_engine_t const *engine, sz_cptr_t haystack,
+                                                        sz_size_t length, sz_substrings_reporter_t reporter,
+                                                        void *context) {
     sz_size_t const warm_up = sz_substrings_bytes_warm_up_(engine);
     sz_size_t const round_bytes = (sz_size_t)sz_substrings_chains_serial_k * sz_substrings_ordered_window_serial_k;
     sz_u8_t const *const bytes = (sz_u8_t const *)haystack;
@@ -1711,9 +1711,9 @@ STRINGZILLA_INLINE void sz_substrings_find_ascending_(sz_substrings_engine_t con
     }
 }
 
-STRINGZILLA_OUTLINED void sz_substrings_find_bytes_serial_(sz_substrings_engine_t const *engine, sz_cptr_t haystack,
-                                                           sz_size_t length, sz_substrings_report_order_t order,
-                                                           sz_substrings_reporter_t reporter, void *context) {
+STRINGZILLA_OUTLINED void sz_substrings_search_bytes_serial_(sz_substrings_engine_t const *engine, sz_cptr_t haystack,
+                                                             sz_size_t length, sz_substrings_report_order_t order,
+                                                             sz_substrings_reporter_t reporter, void *context) {
     sz_size_t const warm_up = sz_substrings_bytes_warm_up_(engine);
     sz_u8_t const *const bytes = (sz_u8_t const *)haystack;
     sz_u8_t const *slices[sz_substrings_chains_serial_k];
@@ -1722,7 +1722,7 @@ STRINGZILLA_OUTLINED void sz_substrings_find_bytes_serial_(sz_substrings_engine_
 
     // Rounds re-prime every window, which pays only while the priming is a small share of it.
     if (order == sz_substrings_ascending_ends_k && warm_up * 4 <= sz_substrings_ordered_window_serial_k) {
-        sz_substrings_find_ascending_(engine, haystack, length, reporter, context);
+        sz_substrings_search_ascending_(engine, haystack, length, reporter, context);
         return;
     }
 
@@ -1785,7 +1785,7 @@ STRINGZILLA_OUTLINED void sz_substrings_find_bytes_serial_(sz_substrings_engine_
 STRINGZILLA_INLINE void sz_substrings_search_bytes_serial(sz_substrings_engine_t const *engine, sz_cptr_t haystack,
                                                           sz_size_t length, sz_substrings_report_order_t order,
                                                           sz_substrings_reporter_t reporter, void *context) {
-    sz_substrings_find_bytes_serial_(engine, haystack, length, order, reporter, context);
+    sz_substrings_search_bytes_serial_(engine, haystack, length, order, reporter, context);
 }
 
 /**
@@ -1835,10 +1835,9 @@ STRINGZILLA_INLINE sz_size_t sz_substrings_count_skipping_(sz_substrings_engine_
 
 /** Reports every match in @p haystack in ascending end order, skipping from the root to the
  *  next live byte. */
-STRINGZILLA_INLINE void sz_substrings_find_skipping_(sz_substrings_engine_t const *engine, sz_cptr_t haystack,
-                                                     sz_size_t length, sz_substrings_reporter_t reporter, void *context,
-                                                     sz_cptr_t (*find_live)(sz_cptr_t, sz_size_t,
-                                                                            sz_byteset_t const *)) {
+STRINGZILLA_INLINE void sz_substrings_search_skipping_(
+    sz_substrings_engine_t const *engine, sz_cptr_t haystack, sz_size_t length, sz_substrings_reporter_t reporter,
+    void *context, sz_cptr_t (*find_live)(sz_cptr_t, sz_size_t, sz_byteset_t const *)) {
     sz_u8_t const *const bytes = (sz_u8_t const *)haystack;
     sz_u32_t state = sz_substrings_root_k;
     sz_size_t position = 0;
@@ -1878,7 +1877,7 @@ typedef struct sz_substrings_walks_t {
 STRINGZILLA_INLINE sz_substrings_walks_t sz_substrings_walks_serial_(void) {
     sz_substrings_walks_t walks;
     walks.count_bytes = &sz_substrings_count_bytes_serial_;
-    walks.find_bytes = &sz_substrings_find_bytes_serial_;
+    walks.find_bytes = &sz_substrings_search_bytes_serial_;
     return walks;
 }
 
@@ -1894,9 +1893,9 @@ STRINGZILLA_INLINE sz_bool_t sz_substrings_walks_bytes_(sz_substrings_engine_t c
  *  Only a byte ending a folded rune can end a match, so a reported end is always
  *  a whole codepoint's.
  */
-STRINGZILLA_INLINE void sz_substrings_find_uncased_(sz_substrings_engine_t const *engine, sz_cptr_t haystack,
-                                                    sz_size_t length, sz_substrings_reporter_t reporter,
-                                                    void *context) {
+STRINGZILLA_INLINE void sz_substrings_search_uncased_(sz_substrings_engine_t const *engine, sz_cptr_t haystack,
+                                                      sz_size_t length, sz_substrings_reporter_t reporter,
+                                                      void *context) {
     sz_substrings_folded_cursor_t cursor;
     sz_substrings_folded_byte_t step;
     sz_u32_t state = sz_substrings_root_k;
@@ -1941,12 +1940,12 @@ STRINGZILLA_INLINE void sz_substrings_find_uncased_(sz_substrings_engine_t const
  *  @note A folded walk keeps one chain whatever @p order names, since a fold consumes a variable
  *      number of source bytes per step and so cannot be indexed in lockstep.
  */
-STRINGZILLA_INLINE void sz_substrings_find_all_(sz_substrings_engine_t const *engine,
-                                                sz_substrings_walks_t const *walks, sz_cptr_t haystack,
-                                                sz_size_t length, sz_substrings_report_order_t order,
-                                                sz_substrings_reporter_t reporter, void *context) {
+STRINGZILLA_INLINE void sz_substrings_search_all_(sz_substrings_engine_t const *engine,
+                                                  sz_substrings_walks_t const *walks, sz_cptr_t haystack,
+                                                  sz_size_t length, sz_substrings_report_order_t order,
+                                                  sz_substrings_reporter_t reporter, void *context) {
     if (sz_substrings_walks_bytes_(engine)) walks->find_bytes(engine, haystack, length, order, reporter, context);
-    else sz_substrings_find_uncased_(engine, haystack, length, reporter, context);
+    else sz_substrings_search_uncased_(engine, haystack, length, reporter, context);
 }
 
 /**
@@ -2077,11 +2076,11 @@ STRINGZILLA_OUTLINED sz_substrings_walk_t sz_substrings_leftmost_report_(void *c
  *  {"bc", "abcd"}, "bc" completes first and "abcd" starts before it. A start settles only once the
  *  walk is @c max_source_match_bytes past it, which is what the ring holds.
  */
-STRINGZILLA_INLINE void sz_substrings_find_leftmost_(sz_substrings_engine_t const *engine,
-                                                     sz_substrings_walks_t const *walks, sz_cptr_t haystack,
-                                                     sz_size_t length, sz_substrings_ring_t *ring,
-                                                     sz_substrings_overlap_policy_t policy,
-                                                     sz_substrings_reporter_t reporter, void *context) {
+STRINGZILLA_INLINE void sz_substrings_search_leftmost_(sz_substrings_engine_t const *engine,
+                                                       sz_substrings_walks_t const *walks, sz_cptr_t haystack,
+                                                       sz_size_t length, sz_substrings_ring_t *ring,
+                                                       sz_substrings_overlap_policy_t policy,
+                                                       sz_substrings_reporter_t reporter, void *context) {
     sz_substrings_leftmost_context_t leftmost;
     leftmost.ring = ring, leftmost.policy = policy;
     leftmost.reporter = reporter, leftmost.context = context;
@@ -2090,8 +2089,8 @@ STRINGZILLA_INLINE void sz_substrings_find_leftmost_(sz_substrings_engine_t cons
     sz_assert_(policy != sz_substrings_overlapping_k && "Overlapping matches are reported through `find_all`");
     sz_assert_((ring->width & (ring->width - 1)) == 0 && "A power-of-two width turns the lookup into a mask");
 
-    sz_substrings_find_all_(engine, walks, haystack, length, sz_substrings_ascending_ends_k,
-                            &sz_substrings_leftmost_report_, &leftmost);
+    sz_substrings_search_all_(engine, walks, haystack, length, sz_substrings_ascending_ends_k,
+                              &sz_substrings_leftmost_report_, &leftmost);
     // Draining stops at the last start any match claimed rather than at the haystack's end.
     sz_substrings_leftmost_drain_(&leftmost, leftmost.undrained_end);
     // A consumer that stopped the walk left its undecided starts behind, so they are cleared here.
@@ -2111,8 +2110,8 @@ STRINGZILLA_INLINE void sz_substrings_visit_(sz_substrings_engine_t const *engin
                                              sz_substrings_overlap_policy_t policy, sz_substrings_report_order_t order,
                                              sz_substrings_reporter_t reporter, void *context) {
     if (policy == sz_substrings_overlapping_k)
-        sz_substrings_find_all_(engine, walks, haystack, length, order, reporter, context);
-    else sz_substrings_find_leftmost_(engine, walks, haystack, length, ring, policy, reporter, context);
+        sz_substrings_search_all_(engine, walks, haystack, length, order, reporter, context);
+    else sz_substrings_search_leftmost_(engine, walks, haystack, length, ring, policy, reporter, context);
 }
 
 #pragma endregion Matching
@@ -2243,8 +2242,8 @@ STRINGZILLA_INLINE sz_size_t sz_substrings_rewrite_(sz_substrings_engine_t const
     rewriter.haystack = haystack, rewriter.haystack_length = length, rewriter.replacements = replacements;
     rewriter.output = output, rewriter.output_capacity = output_capacity;
     rewriter.cursor = 0, rewriter.written = 0, rewriter.removed = 0, rewriter.added = 0;
-    sz_substrings_find_leftmost_(engine, walks, haystack, length, ring, policy, &sz_substrings_rewrite_report_,
-                                 &rewriter);
+    sz_substrings_search_leftmost_(engine, walks, haystack, length, ring, policy, &sz_substrings_rewrite_report_,
+                                   &rewriter);
     sz_substrings_rewriter_emit_(&rewriter, haystack + rewriter.cursor, length - rewriter.cursor);
     // Accumulated apart rather than netted per match, so a shrinking rewrite never wraps the unsigned sum.
     return length - rewriter.removed + rewriter.added;
@@ -2360,9 +2359,9 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_contains_with_(sz_substrings_engine
         if (haystack_index % sz_strings_block_views_k == 0) sz_strings_get_block_(haystacks, haystack_index, views);
         sz_bool_t found = sz_false_k;
         // Any match implies a leftmost one, so the overlapping walk answers every policy, first.
-        sz_substrings_find_all_(engine, walks, views[haystack_index % sz_strings_block_views_k].start,
-                                views[haystack_index % sz_strings_block_views_k].length, sz_substrings_unordered_k,
-                                &sz_substrings_first_report_, &found);
+        sz_substrings_search_all_(engine, walks, views[haystack_index % sz_strings_block_views_k].start,
+                                  views[haystack_index % sz_strings_block_views_k].length, sz_substrings_unordered_k,
+                                  &sz_substrings_first_report_, &found);
         if ((haystack_index & 7) == 0) contained[haystack_index >> 3] = 0;
         if (found == sz_true_k) contained[haystack_index >> 3] |= (sz_u1x8_t)(1u << (haystack_index & 7));
     }
@@ -2409,12 +2408,12 @@ STRINGZILLA_INLINE sz_status_t sz_substrings_counts_with_(sz_substrings_engine_t
 }
 
 /** Every match through @p walks, which is every CPU tier's locating verb. */
-STRINGZILLA_INLINE sz_status_t sz_substrings_find_with_(sz_substrings_engine_t const *engine,
-                                                        sz_substrings_walks_t const *walks,
-                                                        sz_strings_view_t const *haystacks, sz_match_t *matches,
-                                                        sz_size_t matches_capacity, sz_size_t *matches_offsets,
-                                                        sz_size_t *overflow, void *workspace,
-                                                        sz_size_t workspace_bytes) {
+STRINGZILLA_INLINE sz_status_t sz_substrings_search_with_(sz_substrings_engine_t const *engine,
+                                                          sz_substrings_walks_t const *walks,
+                                                          sz_strings_view_t const *haystacks, sz_match_t *matches,
+                                                          sz_size_t matches_capacity, sz_size_t *matches_offsets,
+                                                          sz_size_t *overflow, void *workspace,
+                                                          sz_size_t workspace_bytes) {
     sz_substrings_collector_t collector;
     sz_substrings_ring_t ring;
     sz_size_t haystack_index;
@@ -2542,8 +2541,8 @@ STRINGZILLA_INLINE void sz_substrings_bm25_count_(sz_substrings_engine_t const *
                                                   sz_substrings_walks_t const *walks, sz_cptr_t haystack,
                                                   sz_size_t length, sz_substrings_frequencies_t *frequencies) {
     // Raw overlapping frequencies: a leftmost cover would hide a needle nested inside another.
-    sz_substrings_find_all_(engine, walks, haystack, length, sz_substrings_unordered_k,
-                            &sz_substrings_frequencies_report_, frequencies);
+    sz_substrings_search_all_(engine, walks, haystack, length, sz_substrings_unordered_k,
+                              &sz_substrings_frequencies_report_, frequencies);
 }
 
 /**
@@ -2691,8 +2690,8 @@ STRINGZILLA_API sz_status_t sz_substrings_search_serial(sz_substrings_engine_t c
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
     sz_substrings_walks_t const walks = sz_substrings_walks_serial_();
-    return sz_substrings_find_with_(engine, &walks, haystacks, matches, matches_capacity, matches_offsets, overflow,
-                                    workspace, workspace_bytes);
+    return sz_substrings_search_with_(engine, &walks, haystacks, matches, matches_capacity, matches_offsets, overflow,
+                                      workspace, workspace_bytes);
 }
 
 STRINGZILLA_API sz_status_t sz_substrings_replace_serial(sz_substrings_engine_t const *engine,

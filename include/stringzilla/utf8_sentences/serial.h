@@ -8,7 +8,7 @@
 #define STRINGZILLA_UTF8_SENTENCES_SERIAL_H_
 
 #include "stringzilla/types.h"                 // `sz_u64_t`
-#include "stringzilla/utf8_sentences/tables.h" // `sz_sentence_break_other_k`
+#include "stringzilla/utf8_sentences/tables.h" // `sz_utf8_sentences_other_k`
 #include "stringzilla/utf8_runes/serial.h"     // `sz_u64_fill_right_`
 
 #ifdef __cplusplus
@@ -19,54 +19,52 @@ extern "C" {
 
 /** Returns the UAX-29 Sentence_Break property, 0-14, for a codepoint. */
 STRINGZILLA_CONSTEXPR sz_u8_t sz_rune_sentence_break_property(sz_rune_t rune) {
-    for (sz_size_t range = 0; range < sz_utf8_sentence_break_big_oletter_count_k; ++range)
-        if (rune >= sz_utf8_sentence_break_big_oletter_lo_[range] &&
-            rune <= sz_utf8_sentence_break_big_oletter_hi_[range])
-            return sz_sentence_break_oletter_k;
+    for (sz_size_t range = 0; range < sz_utf8_sentences_big_oletter_count_k; ++range)
+        if (rune >= sz_utf8_sentences_big_oletter_low_[range] && rune <= sz_utf8_sentences_big_oletter_high_[range])
+            return sz_utf8_sentences_oletter_k;
 
     if (rune < 0x800u) return sz_utf8_sentence_break_flat_lut_0800_[rune];
 
     if (rune < 0x10000u) {
         sz_u32_t const offset = (sz_u32_t)(rune - 0x800u);
-        sz_u32_t const block = offset / sz_utf8_sentence_break_trie_block_k;
-        sz_u32_t const within = offset % sz_utf8_sentence_break_trie_block_k;
-        sz_u32_t const super = block / sz_utf8_sentence_break_trie_subblock_k;
-        sz_u32_t const super_offset = block % sz_utf8_sentence_break_trie_subblock_k;
-        sz_u8_t const level1 = sz_utf8_sentence_break_trie_l1_[super];
-        sz_u16_t const leaf =
-            sz_utf8_sentence_break_trie_l2_[level1 * sz_utf8_sentence_break_trie_subblock_k + super_offset];
-        return sz_utf8_sentence_break_trie_leaf_[leaf * sz_utf8_sentence_break_trie_block_k + within];
+        sz_u32_t const block = offset / sz_utf8_sentences_trie_block_k;
+        sz_u32_t const within = offset % sz_utf8_sentences_trie_block_k;
+        sz_u32_t const super = block / sz_utf8_sentences_trie_subblock_k;
+        sz_u32_t const super_offset = block % sz_utf8_sentences_trie_subblock_k;
+        sz_u8_t const level1 = sz_utf8_sentences_trie_l1_[super];
+        sz_u16_t const leaf = sz_utf8_sentences_trie_l2_[level1 * sz_utf8_sentences_trie_subblock_k + super_offset];
+        return sz_utf8_sentences_trie_leaf_[leaf * sz_utf8_sentences_trie_block_k + within];
     }
 
-    for (sz_size_t range = 0; range < sz_utf8_sentence_break_astral_count_k; ++range)
-        if (rune >= sz_utf8_sentence_break_astral_lo_[range] && rune <= sz_utf8_sentence_break_astral_hi_[range])
-            return sz_utf8_sentence_break_astral_cls_[range];
+    for (sz_size_t range = 0; range < sz_utf8_sentences_astral_count_k; ++range)
+        if (rune >= sz_utf8_sentences_astral_low_[range] && rune <= sz_utf8_sentences_astral_high_[range])
+            return sz_utf8_sentences_astral_cls_[range];
 
-    return sz_sentence_break_other_k;
+    return sz_utf8_sentences_other_k;
 }
 
 /** True for a Sentence_Break ParaSep: Sep, CR, or LF. */
-STRINGZILLA_CONSTEXPR sz_bool_t sz_sentence_break_is_parasep_(sz_u8_t property) {
-    return (sz_bool_t)(property == sz_sentence_break_sep_k || property == sz_sentence_break_cr_k ||
-                       property == sz_sentence_break_lf_k);
+STRINGZILLA_CONSTEXPR sz_bool_t sz_utf8_sentences_is_parasep_(sz_u8_t property) {
+    return (sz_bool_t)(property == sz_utf8_sentences_sep_k || property == sz_utf8_sentences_cr_k ||
+                       property == sz_utf8_sentences_lf_k);
 }
 
 /** True for a Sentence_Break SATerm: STerm or ATerm. */
-STRINGZILLA_CONSTEXPR sz_bool_t sz_sentence_break_is_saterm_(sz_u8_t property) {
-    return (sz_bool_t)(property == sz_sentence_break_sterm_k || property == sz_sentence_break_aterm_k);
+STRINGZILLA_CONSTEXPR sz_bool_t sz_utf8_sentences_is_saterm_(sz_u8_t property) {
+    return (sz_bool_t)(property == sz_utf8_sentences_sterm_k || property == sz_utf8_sentences_aterm_k);
 }
 
 /** True for an SB5-transparent character: Extend or Format. */
-STRINGZILLA_CONSTEXPR sz_bool_t sz_sentence_break_is_transparent_(sz_u8_t property) {
-    return (sz_bool_t)(property == sz_sentence_break_extend_k || property == sz_sentence_break_format_k);
+STRINGZILLA_CONSTEXPR sz_bool_t sz_utf8_sentences_is_transparent_(sz_u8_t property) {
+    return (sz_bool_t)(property == sz_utf8_sentences_extend_k || property == sz_utf8_sentences_format_k);
 }
 
 /** SB8 stop set excluding Lower: OLetter, Upper, ParaSep, or SATerm, a significant class that
  *  ends the ATerm neutral run and confirms the deferred SB11 break, while a Lower in the run
  *  suppresses it instead. */
-STRINGZILLA_CONSTEXPR sz_bool_t sz_sentence_break_sb8_stops_(sz_u8_t property) {
-    return (sz_bool_t)(property == sz_sentence_break_oletter_k || property == sz_sentence_break_upper_k ||
-                       sz_sentence_break_is_parasep_(property) || sz_sentence_break_is_saterm_(property));
+STRINGZILLA_CONSTEXPR sz_bool_t sz_utf8_sentences_sb8_stops_(sz_u8_t property) {
+    return (sz_bool_t)(property == sz_utf8_sentences_oletter_k || property == sz_utf8_sentences_upper_k ||
+                       sz_utf8_sentences_is_parasep_(property) || sz_utf8_sentences_is_saterm_(property));
 }
 
 /**
@@ -76,7 +74,7 @@ STRINGZILLA_CONSTEXPR sz_bool_t sz_sentence_break_sb8_stops_(sz_u8_t property) {
  *  Mirrors the SIMD @c sz_utf8_rune_decode_window_ codepoint-start convention so the serial and Ice
  *  Lake backends segment malformed input identically, as UAX-29 leaves ill-formed bytes undefined.
  */
-STRINGZILLA_CONSTEXPR sz_size_t sz_sentence_break_next_start_(sz_cptr_t text, sz_size_t length, sz_size_t position) {
+STRINGZILLA_CONSTEXPR sz_size_t sz_utf8_sentences_next_start_(sz_cptr_t text, sz_size_t length, sz_size_t position) {
     sz_size_t next = position + 1;
     while (next < length && ((sz_u8_t)text[next] & 0xC0) == 0x80) ++next;
     return next;
@@ -91,7 +89,7 @@ STRINGZILLA_CONSTEXPR sz_size_t sz_sentence_break_next_start_(sz_cptr_t text, sz
  *  continuation, overlong, or surrogate validation; missing trailing bytes read as zero. Valid
  *  UTF-8 decodes identically to the checked path; only ill-formed input differs, by design.
  */
-STRINGZILLA_INLINE sz_u8_t sz_sentence_break_property_at_(sz_cptr_t text, sz_size_t length, sz_size_t start) {
+STRINGZILLA_INLINE sz_u8_t sz_utf8_sentences_property_at_(sz_cptr_t text, sz_size_t length, sz_size_t start) {
     sz_u8_t const lead = (sz_u8_t)text[start];
     int const lead_length = ((lead & 0xE0u) == 0xC0u)   ? 2
                             : ((lead & 0xF0u) == 0xE0u) ? 3
@@ -117,12 +115,12 @@ STRINGZILLA_INLINE sz_u8_t sz_sentence_break_property_at_(sz_cptr_t text, sz_siz
  *  @brief Forward run-state carried across codepoints by the bulk segmenter so the SB3..SB11 rules
  *      resolve in O(1) per codepoint.
  *
- *  The scalar twin of the Ice Lake register carry, mirroring @c sz_grapheme_state_serial_t.
+ *  The scalar twin of the Ice Lake register carry, mirroring @c sz_utf8_graphemes_state_serial_t.
  *  The trailing <tt>SATerm Close* Sp*</tt> context and the Extend- and Format-transparent
  *  significant chain are tracked forward here, so the bulk driver decodes each codepoint once
  *  with no backward re-scan.
  */
-typedef struct sz_sentence_state_serial_t {
+typedef struct sz_utf8_sentences_state_serial_t {
 
     /** Raw SB property of the immediately previous codepoint (SB3 CR x LF, SB4). */
     sz_u8_t previous_property;
@@ -144,27 +142,27 @@ typedef struct sz_sentence_state_serial_t {
 
     /** A codepoint has been processed. */
     sz_bool_t has_previous;
-} sz_sentence_state_serial_t;
+} sz_utf8_sentences_state_serial_t;
 
 /** Advances @p state by the @p current codepoint property, updating the significant chain
  *  and the <tt>SATerm Close* Sp*</tt> terminator context; Extend and Format are transparent and
  *  leave both unchanged. */
-STRINGZILLA_CONSTEXPR void sz_sentence_advance_serial_(sz_sentence_state_serial_t *state, sz_u8_t current) {
-    if (!sz_sentence_break_is_transparent_(current)) {
+STRINGZILLA_CONSTEXPR void sz_utf8_sentences_advance_serial_(sz_utf8_sentences_state_serial_t *state, sz_u8_t current) {
+    if (!sz_utf8_sentences_is_transparent_(current)) {
         state->before_significant = state->previous_significant;
         state->previous_significant = current;
-        if (sz_sentence_break_is_saterm_(current)) { // ATerm / STerm opens a fresh terminator context
+        if (sz_utf8_sentences_is_saterm_(current)) { // ATerm / STerm opens a fresh terminator context
             state->terminator = current;
             state->terminator_saw_close = sz_false_k;
             state->terminator_saw_space = sz_false_k;
         }
-        else if (state->terminator != (sz_u8_t)sz_sentence_break_other_k) {
+        else if (state->terminator != (sz_u8_t)sz_utf8_sentences_other_k) {
             // The context is `terminator Close* Sp*`: a Close extends it only before any Sp, an Sp extends it, and
             // any other significant codepoint (including a ParaSep) closes it.
-            if (current == sz_sentence_break_close_k && !state->terminator_saw_space)
+            if (current == sz_utf8_sentences_close_k && !state->terminator_saw_space)
                 state->terminator_saw_close = sz_true_k;
-            else if (current == sz_sentence_break_sp_k) state->terminator_saw_space = sz_true_k;
-            else state->terminator = (sz_u8_t)sz_sentence_break_other_k;
+            else if (current == sz_utf8_sentences_sp_k) state->terminator_saw_space = sz_true_k;
+            else state->terminator = (sz_u8_t)sz_utf8_sentences_other_k;
         }
     }
     state->previous_property = current;
@@ -175,56 +173,56 @@ STRINGZILLA_CONSTEXPR void sz_sentence_advance_serial_(sz_sentence_state_serial_
  *  @c after alone, so the ATerm-neutral case yields @c pending: the driver carries it forward
  *  and resolves it at the next significant codepoint, where a Lower suppresses and an SB8 stop
  *  confirms, settling as a break at end-of-text. */
-typedef enum sz_sentence_decision_t {
-    sz_sentence_decision_no_break_k = 0,
-    sz_sentence_decision_break_k = 1,
-    sz_sentence_decision_pending_k = 2,
-} sz_sentence_decision_t;
+typedef enum sz_utf8_sentences_decision_t {
+    sz_utf8_sentences_decision_no_break_k = 0,
+    sz_utf8_sentences_decision_break_k = 1,
+    sz_utf8_sentences_decision_pending_k = 2,
+} sz_utf8_sentences_decision_t;
 
 /** Boundary decision, SB3..SB998, between @p state's previous codepoint and the @p after
  *  codepoint, in O(1) with no forward re-scan: SB8's Lower-lookahead is deferred as @c pending
  *  and resolved forward by the driver. */
-STRINGZILLA_CONSTEXPR sz_sentence_decision_t sz_sentence_boundary_serial_(sz_sentence_state_serial_t const *state,
-                                                                          sz_u8_t after) {
+STRINGZILLA_CONSTEXPR sz_utf8_sentences_decision_t sz_utf8_sentences_boundary_serial_(
+    sz_utf8_sentences_state_serial_t const *state, sz_u8_t after) {
     sz_u8_t const before = state->previous_property;
-    if (before == sz_sentence_break_cr_k && after == sz_sentence_break_lf_k)
-        return sz_sentence_decision_no_break_k;                                     // SB3
-    if (sz_sentence_break_is_parasep_(before)) return sz_sentence_decision_break_k; // SB4
-    if (after == sz_sentence_break_extend_k || after == sz_sentence_break_format_k)
-        return sz_sentence_decision_no_break_k; // SB5
+    if (before == sz_utf8_sentences_cr_k && after == sz_utf8_sentences_lf_k)
+        return sz_utf8_sentences_decision_no_break_k;                                     // SB3
+    if (sz_utf8_sentences_is_parasep_(before)) return sz_utf8_sentences_decision_break_k; // SB4
+    if (after == sz_utf8_sentences_extend_k || after == sz_utf8_sentences_format_k)
+        return sz_utf8_sentences_decision_no_break_k; // SB5
 
     sz_u8_t const eff_before = state->previous_significant; // Extend/Format-transparent effective preceding class
-    if (eff_before == sz_sentence_break_aterm_k && after == sz_sentence_break_numeric_k)
-        return sz_sentence_decision_no_break_k; // SB6
-    if (eff_before == sz_sentence_break_aterm_k && after == sz_sentence_break_upper_k &&
-        (state->before_significant == sz_sentence_break_upper_k ||
-         state->before_significant == sz_sentence_break_lower_k))
-        return sz_sentence_decision_no_break_k; // SB7
+    if (eff_before == sz_utf8_sentences_aterm_k && after == sz_utf8_sentences_numeric_k)
+        return sz_utf8_sentences_decision_no_break_k; // SB6
+    if (eff_before == sz_utf8_sentences_aterm_k && after == sz_utf8_sentences_upper_k &&
+        (state->before_significant == sz_utf8_sentences_upper_k ||
+         state->before_significant == sz_utf8_sentences_lower_k))
+        return sz_utf8_sentences_decision_no_break_k; // SB7
 
-    if (sz_sentence_break_is_saterm_(
+    if (sz_utf8_sentences_is_saterm_(
             state->terminator)) { // an `SATerm Close* Sp*` context ends at the previous codepoint
-        if (state->terminator == sz_sentence_break_aterm_k && after == sz_sentence_break_lower_k)
-            return sz_sentence_decision_no_break_k; // SB8, Lower immediately after the context: never a boundary
-        if (after == sz_sentence_break_scontinue_k || sz_sentence_break_is_saterm_(after))
-            return sz_sentence_decision_no_break_k; // SB8a
-        if (!state->terminator_saw_space && (after == sz_sentence_break_close_k || after == sz_sentence_break_sp_k ||
-                                             sz_sentence_break_is_parasep_(after)))
-            return sz_sentence_decision_no_break_k; // SB9
-        if (after == sz_sentence_break_sp_k || sz_sentence_break_is_parasep_(after))
-            return sz_sentence_decision_no_break_k; // SB10
-        if (state->terminator == sz_sentence_break_aterm_k && !sz_sentence_break_sb8_stops_(after))
-            return sz_sentence_decision_pending_k; // SB8 undecided: a Lower may still follow through the neutral run
-        return sz_sentence_decision_break_k;       // SB11
+        if (state->terminator == sz_utf8_sentences_aterm_k && after == sz_utf8_sentences_lower_k)
+            return sz_utf8_sentences_decision_no_break_k; // SB8, Lower immediately after the context: never a boundary
+        if (after == sz_utf8_sentences_scontinue_k || sz_utf8_sentences_is_saterm_(after))
+            return sz_utf8_sentences_decision_no_break_k; // SB8a
+        if (!state->terminator_saw_space && (after == sz_utf8_sentences_close_k || after == sz_utf8_sentences_sp_k ||
+                                             sz_utf8_sentences_is_parasep_(after)))
+            return sz_utf8_sentences_decision_no_break_k; // SB9
+        if (after == sz_utf8_sentences_sp_k || sz_utf8_sentences_is_parasep_(after))
+            return sz_utf8_sentences_decision_no_break_k; // SB10
+        if (state->terminator == sz_utf8_sentences_aterm_k && !sz_utf8_sentences_sb8_stops_(after))
+            return sz_utf8_sentences_decision_pending_k; // SB8 undecided: a Lower may still follow through the neutral run
+        return sz_utf8_sentences_decision_break_k;       // SB11
     }
-    return sz_sentence_decision_no_break_k; // SB998
+    return sz_utf8_sentences_decision_no_break_k; // SB998
 }
 
 /** Appends the length of the sentence ending at @p boundary to the output and re-anchors the
  *  running start. Returns @c sz_false_k when the capacity is exhausted: the caller stops and
  *  reports the emitted prefix. */
-STRINGZILLA_CONSTEXPR sz_bool_t sz_sentence_emit_serial_(sz_size_t boundary, sz_size_t *sentence_lengths,
-                                                         sz_size_t sentences_capacity, sz_size_t *sentences,
-                                                         sz_size_t *sentence_start) {
+STRINGZILLA_CONSTEXPR sz_bool_t sz_utf8_sentences_emit_serial_(sz_size_t boundary, sz_size_t *sentence_lengths,
+                                                               sz_size_t sentences_capacity, sz_size_t *sentences,
+                                                               sz_size_t *sentence_start) {
     if (*sentences == sentences_capacity) return sz_false_k;
     sentence_lengths[*sentences] = boundary - *sentence_start;
     ++(*sentences);
@@ -242,54 +240,55 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_sentences_serial_( //
     sz_size_t sentences = 0;
     if (length == 0 || sentences_capacity == 0) return 0;
 
-    sz_sentence_state_serial_t state;
-    state.previous_property = (sz_u8_t)sz_sentence_break_other_k;
-    state.previous_significant = (sz_u8_t)sz_sentence_break_other_k;
-    state.before_significant = (sz_u8_t)sz_sentence_break_other_k;
-    state.terminator = (sz_u8_t)sz_sentence_break_other_k;
+    sz_utf8_sentences_state_serial_t state;
+    state.previous_property = (sz_u8_t)sz_utf8_sentences_other_k;
+    state.previous_significant = (sz_u8_t)sz_utf8_sentences_other_k;
+    state.before_significant = (sz_u8_t)sz_utf8_sentences_other_k;
+    state.terminator = (sz_u8_t)sz_utf8_sentences_other_k;
     state.terminator_saw_close = sz_false_k;
     state.terminator_saw_space = sz_false_k;
     state.has_previous = sz_false_k;
-    sz_sentence_advance_serial_(&state, sz_sentence_break_property_at_(text, length, 0)); // seed from codepoint 0
+    sz_utf8_sentences_advance_serial_(&state, sz_utf8_sentences_property_at_(text, length, 0)); // seed from codepoint 0
 
     sz_size_t sentence_start = 0;
-    sz_size_t position = sz_sentence_break_next_start_(text, length, 0);
+    sz_size_t position = sz_utf8_sentences_next_start_(text, length, 0);
     sz_bool_t boundary_pending = sz_false_k; // a deferred SB8 verdict awaits the next significant codepoint
     sz_size_t boundary_pending_position = 0; // the byte offset that boundary would carry if confirmed
     while (position < length) {
-        sz_u8_t const after = sz_sentence_break_property_at_(text, length, position);
+        sz_u8_t const after = sz_utf8_sentences_property_at_(text, length, position);
         if (boundary_pending) {
-            if (after == sz_sentence_break_lower_k) { boundary_pending = sz_false_k; } // SB8: Lower → suppress
-            else if (sz_sentence_break_sb8_stops_(after)) { // stop → confirm the deferred break
-                if (!sz_sentence_emit_serial_(boundary_pending_position, sentence_lengths, sentences_capacity,
-                                              &sentences, &sentence_start))
+            if (after == sz_utf8_sentences_lower_k) { boundary_pending = sz_false_k; } // SB8: Lower → suppress
+            else if (sz_utf8_sentences_sb8_stops_(after)) { // stop → confirm the deferred break
+                if (!sz_utf8_sentences_emit_serial_(boundary_pending_position, sentence_lengths, sentences_capacity,
+                                                    &sentences, &sentence_start))
                     return sentences;
                 boundary_pending = sz_false_k;
             }
             else { // a neutral codepoint extends the SB8 run: keep the deferred verdict, no boundary here
-                sz_sentence_advance_serial_(&state, after);
-                position = sz_sentence_break_next_start_(text, length, position);
+                sz_utf8_sentences_advance_serial_(&state, after);
+                position = sz_utf8_sentences_next_start_(text, length, position);
                 continue;
             }
         }
-        sz_sentence_decision_t const decision = sz_sentence_boundary_serial_(&state, after);
-        if (decision == sz_sentence_decision_break_k) {
-            if (!sz_sentence_emit_serial_(position, sentence_lengths, sentences_capacity, &sentences, &sentence_start))
+        sz_utf8_sentences_decision_t const decision = sz_utf8_sentences_boundary_serial_(&state, after);
+        if (decision == sz_utf8_sentences_decision_break_k) {
+            if (!sz_utf8_sentences_emit_serial_(position, sentence_lengths, sentences_capacity, &sentences,
+                                                &sentence_start))
                 return sentences;
         }
-        else if (decision == sz_sentence_decision_pending_k) {
+        else if (decision == sz_utf8_sentences_decision_pending_k) {
             boundary_pending = sz_true_k;
             boundary_pending_position = position;
         }
-        sz_sentence_advance_serial_(&state, after);
-        position = sz_sentence_break_next_start_(text, length, position);
+        sz_utf8_sentences_advance_serial_(&state, after);
+        position = sz_utf8_sentences_next_start_(text, length, position);
     }
 
     // End of text: no Lower can follow, so any deferred SB8 verdict settles as a break before the final sentence.
-    if (boundary_pending && !sz_sentence_emit_serial_(boundary_pending_position, sentence_lengths, sentences_capacity,
-                                                      &sentences, &sentence_start))
+    if (boundary_pending && !sz_utf8_sentences_emit_serial_(boundary_pending_position, sentence_lengths,
+                                                            sentences_capacity, &sentences, &sentence_start))
         return sentences;
-    sz_sentence_emit_serial_(length, sentence_lengths, sentences_capacity, &sentences, &sentence_start);
+    sz_utf8_sentences_emit_serial_(length, sentence_lengths, sentences_capacity, &sentences, &sentence_start);
     return sentences;
 }
 
@@ -307,7 +306,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_sentences_serial_( //
  *  across windows without any serial re-walk or oracle call. The Ice Lake and Haswell extractors
  *  only build the dense class stream that feeds it.
  */
-typedef struct sz_utf8_sentence_break_carry_t {
+typedef struct sz_utf8_sentences_carry_t {
 
     /** A SATerm has opened a shadow that is still open at the previous block's edge. */
     sz_u8_t in_shadow;
@@ -334,11 +333,11 @@ typedef struct sz_utf8_sentence_break_carry_t {
      *  or Sp shadow, ran past the block edge; the awaited Lower-vs-stop verdict threads
      *  here across blocks. */
     sz_u8_t sb8_pending;
-} sz_utf8_sentence_break_carry_t;
+} sz_utf8_sentences_carry_t;
 
 /** One classified block resolved into per-dense-codepoint break bits plus the metadata
  *  the driver stitches. */
-typedef struct sz_utf8_sentence_break_window_t {
+typedef struct sz_utf8_sentences_window_t {
 
     /** Bit i set → a boundary begins before dense codepoint i, scattered to byte lanes
      *  by the driver. */
@@ -350,7 +349,7 @@ typedef struct sz_utf8_sentence_break_window_t {
 
     /** Verdict for an entering @c carry->sb8_pending: 0 still pending, 1 break, 2 no break. */
     sz_u8_t sb8_resolution;
-} sz_utf8_sentence_break_window_t;
+} sz_utf8_sentences_window_t;
 
 /**
  *  @brief Per-class membership masks of the dense codepoint stream, the ISA-independent dense frame
@@ -360,17 +359,17 @@ typedef struct sz_utf8_sentence_break_window_t {
  *  one of the 15 classes 0..14. Built in one pass over @c dense_classes; a backend may instead fill
  *  it with vector compares, as the engine only reads <tt>by_class[...]</tt>.
  */
-typedef struct sz_utf8_sentence_break_frame_t {
+typedef struct sz_utf8_sentences_frame_t {
 
     /** Lanes whose class is c, restricted to @c valid, in <tt>by_class[c]</tt>. */
     sz_u64_t by_class[15];
-} sz_utf8_sentence_break_frame_t;
+} sz_utf8_sentences_frame_t;
 
-/** Builds @ref sz_utf8_sentence_break_frame_t from the dense class byte stream in
+/** Builds @ref sz_utf8_sentences_frame_t from the dense class byte stream in
  *  one forward pass. */
-STRINGZILLA_CONSTEXPR sz_utf8_sentence_break_frame_t sz_utf8_sentence_break_frame_from_dense_(
-    sz_u8_t const *dense_classes, sz_u64_t valid) {
-    sz_utf8_sentence_break_frame_t frame;
+STRINGZILLA_CONSTEXPR sz_utf8_sentences_frame_t sz_utf8_sentences_frame_from_dense_(sz_u8_t const *dense_classes,
+                                                                                    sz_u64_t valid) {
+    sz_utf8_sentences_frame_t frame;
     for (int cls = 0; cls < 15; ++cls) frame.by_class[cls] = 0;
     sz_u64_t remaining = valid;
     while (remaining) {
@@ -404,26 +403,26 @@ STRINGZILLA_CONSTEXPR sz_utf8_sentence_break_frame_t sz_utf8_sentence_break_fram
  *  ISA-specific work, decode, classify, dense compaction, and byte-lane scatter, lives in the
  *  backend extractor; this engine is shared by serial, Ice Lake, and Haswell verbatim.
  */
-STRINGZILLA_CONSTEXPR sz_utf8_sentence_break_window_t sz_utf8_sentence_break_decide_block_( //
-    sz_utf8_sentence_break_frame_t const *frame, sz_u8_t const *dense_classes, sz_size_t count,
-    sz_utf8_sentence_break_carry_t *carry, sz_bool_t more_text) {
+STRINGZILLA_CONSTEXPR sz_utf8_sentences_window_t sz_utf8_sentences_decide_block_( //
+    sz_utf8_sentences_frame_t const *frame, sz_u8_t const *dense_classes, sz_size_t count,
+    sz_utf8_sentences_carry_t *carry, sz_bool_t more_text) {
 
     sz_u64_t const valid = (count >= 64) ? ~0ull : ((1ull << count) - 1);
-    sz_u64_t const m_extend = frame->by_class[sz_sentence_break_extend_k];
-    sz_u64_t const m_format = frame->by_class[sz_sentence_break_format_k];
+    sz_u64_t const m_extend = frame->by_class[sz_utf8_sentences_extend_k];
+    sz_u64_t const m_format = frame->by_class[sz_utf8_sentences_format_k];
     sz_u64_t const m_ignorable = m_extend | m_format;
-    sz_u64_t const m_cr = frame->by_class[sz_sentence_break_cr_k];
-    sz_u64_t const m_lf = frame->by_class[sz_sentence_break_lf_k];
-    sz_u64_t const m_sep = frame->by_class[sz_sentence_break_sep_k];
-    sz_u64_t const m_sp = frame->by_class[sz_sentence_break_sp_k];
-    sz_u64_t const m_lower = frame->by_class[sz_sentence_break_lower_k];
-    sz_u64_t const m_upper = frame->by_class[sz_sentence_break_upper_k];
-    sz_u64_t const m_oletter = frame->by_class[sz_sentence_break_oletter_k];
-    sz_u64_t const m_numeric = frame->by_class[sz_sentence_break_numeric_k];
-    sz_u64_t const m_aterm = frame->by_class[sz_sentence_break_aterm_k];
-    sz_u64_t const m_scont = frame->by_class[sz_sentence_break_scontinue_k];
-    sz_u64_t const m_sterm = frame->by_class[sz_sentence_break_sterm_k];
-    sz_u64_t const m_close = frame->by_class[sz_sentence_break_close_k];
+    sz_u64_t const m_cr = frame->by_class[sz_utf8_sentences_cr_k];
+    sz_u64_t const m_lf = frame->by_class[sz_utf8_sentences_lf_k];
+    sz_u64_t const m_sep = frame->by_class[sz_utf8_sentences_sep_k];
+    sz_u64_t const m_sp = frame->by_class[sz_utf8_sentences_sp_k];
+    sz_u64_t const m_lower = frame->by_class[sz_utf8_sentences_lower_k];
+    sz_u64_t const m_upper = frame->by_class[sz_utf8_sentences_upper_k];
+    sz_u64_t const m_oletter = frame->by_class[sz_utf8_sentences_oletter_k];
+    sz_u64_t const m_numeric = frame->by_class[sz_utf8_sentences_numeric_k];
+    sz_u64_t const m_aterm = frame->by_class[sz_utf8_sentences_aterm_k];
+    sz_u64_t const m_scont = frame->by_class[sz_utf8_sentences_scontinue_k];
+    sz_u64_t const m_sterm = frame->by_class[sz_utf8_sentences_sterm_k];
+    sz_u64_t const m_close = frame->by_class[sz_utf8_sentences_close_k];
     sz_u64_t const m_parasep = m_sep | m_cr | m_lf;
     sz_u64_t const m_saterm = m_aterm | m_sterm;
     sz_u64_t const significant = valid & ~m_ignorable;
@@ -444,18 +443,18 @@ STRINGZILLA_CONSTEXPR sz_utf8_sentence_break_window_t sz_utf8_sentence_break_dec
 
     // Effective-previous significant codepoint (SB6 ATerm, SB7 Upper/Lower two-back seeds).
     sz_u64_t const eb_aterm = (sz_u64_fill_right_(m_aterm & significant, flow) << 1) |
-                              sz_u64_or_if_(0ull, edge_region, have_prev && prev_eff == sz_sentence_break_aterm_k);
+                              sz_u64_or_if_(0ull, edge_region, have_prev && prev_eff == sz_utf8_sentences_aterm_k);
     sz_u64_t const eb_upper = (sz_u64_fill_right_(m_upper & significant, flow) << 1) |
-                              sz_u64_or_if_(0ull, edge_region, have_prev && prev_eff == sz_sentence_break_upper_k);
+                              sz_u64_or_if_(0ull, edge_region, have_prev && prev_eff == sz_utf8_sentences_upper_k);
     sz_u64_t const eb_lower = (sz_u64_fill_right_(m_lower & significant, flow) << 1) |
-                              sz_u64_or_if_(0ull, edge_region, have_prev && prev_eff == sz_sentence_break_lower_k);
+                              sz_u64_or_if_(0ull, edge_region, have_prev && prev_eff == sz_utf8_sentences_lower_k);
 
     sz_u64_t const eb2_upper = (sz_u64_fill_right_(eb_upper & significant, flow) << 1) |
                                sz_u64_or_if_(0ull, edge_region,
-                                             have_prev && prev_prev_eff == sz_sentence_break_upper_k);
+                                             have_prev && prev_prev_eff == sz_utf8_sentences_upper_k);
     sz_u64_t const eb2_lower = (sz_u64_fill_right_(eb_lower & significant, flow) << 1) |
                                sz_u64_or_if_(0ull, edge_region,
-                                             have_prev && prev_prev_eff == sz_sentence_break_lower_k);
+                                             have_prev && prev_prev_eff == sz_utf8_sentences_lower_k);
 
     // Two-phase monotone `SATerm Close* Sp*` shadow. `flow` spans ignorables; only Close / Sp lead classes widen
     // each phase's gate. The carried open-run state seeds lane 0.
@@ -495,11 +494,11 @@ STRINGZILLA_CONSTEXPR sz_utf8_sentence_break_window_t sz_utf8_sentence_break_dec
     // Extend/Format (raw, not SB5-skipped). Lane 0 seeds from the carried raw class.
     sz_u64_t raw_before_cr = (m_cr << 1);
     sz_u64_t raw_before_parasep = (m_parasep << 1);
-    raw_before_cr = sz_u64_or_if_(raw_before_cr, 1ull, have_prev && prev_raw == sz_sentence_break_cr_k);
+    raw_before_cr = sz_u64_or_if_(raw_before_cr, 1ull, have_prev && prev_raw == sz_utf8_sentences_cr_k);
     raw_before_parasep = sz_u64_or_if_(
         raw_before_parasep, 1ull,
-        have_prev && (prev_raw == sz_sentence_break_sep_k || prev_raw == sz_sentence_break_cr_k ||
-                      prev_raw == sz_sentence_break_lf_k));
+        have_prev && (prev_raw == sz_utf8_sentences_sep_k || prev_raw == sz_utf8_sentences_cr_k ||
+                      prev_raw == sz_utf8_sentences_lf_k));
 
     sz_u64_t const r_sb3 = raw_before_cr & m_lf;
     sz_u64_t const r_sb4 = raw_before_parasep & valid;
@@ -570,7 +569,7 @@ STRINGZILLA_CONSTEXPR sz_utf8_sentence_break_window_t sz_utf8_sentence_break_dec
     }
     carry->sb8_pending = (sz_u8_t)(was_sb8_pending && sb8_resolution == 0);
 
-    sz_utf8_sentence_break_window_t result;
+    sz_utf8_sentences_window_t result;
     result.breaks = breaks;
     result.resolved = resolved;
     result.sb8_resolution = sb8_resolution;
@@ -581,7 +580,7 @@ STRINGZILLA_CONSTEXPR sz_utf8_sentence_break_window_t sz_utf8_sentence_break_dec
  *  plain u64 lane masks: the mask-domain twin of the per-ISA @c complete_limit helpers,
  *  shared by backends that carry their window state as scalars. Never below 1 when the
  *  window is non-empty. */
-STRINGZILLA_CONSTEXPR sz_size_t sz_utf8_sentence_break_complete_limit_masks_( //
+STRINGZILLA_CONSTEXPR sz_size_t sz_utf8_sentences_complete_limit_masks_( //
     sz_size_t loaded, sz_u64_t start_bytes, sz_u64_t two_byte_starts, sz_u64_t three_byte_starts,
     sz_u64_t four_byte_starts, sz_u8_t byte_after, sz_bool_t more_text) {
     if (!more_text || !start_bytes) return loaded;
@@ -608,7 +607,7 @@ STRINGZILLA_CONSTEXPR sz_size_t sz_utf8_sentence_break_complete_limit_masks_( //
  *  @return Number of segments produced; sets @p advance_lane_out to the byte lane of start
  *      @p dense_limit, or @p loaded when every start resolved.
  */
-STRINGZILLA_CONSTEXPR sz_size_t sz_utf8_sentence_break_emit_dense_serial_(                              //
+STRINGZILLA_CONSTEXPR sz_size_t sz_utf8_sentences_emit_dense_serial_(                                   //
     sz_u64_t start_lanes, sz_u64_t dense_breaks, sz_size_t dense_limit, sz_size_t base, int skip_lane0, //
     sz_size_t loaded, sz_size_t *lengths, sz_size_t produced, sz_size_t capacity, sz_size_t *segment_start_io,
     sz_size_t *advance_lane_out) {
@@ -635,13 +634,13 @@ STRINGZILLA_CONSTEXPR sz_size_t sz_utf8_sentence_break_emit_dense_serial_(      
 }
 
 /** Convenience entry for backends without vector class compares: builds the dense frame in one
- *  pass, then runs @ref sz_utf8_sentence_break_decide_block_. The vector backends build the
- *  frame with @c vpcmpeqb instead. */
-STRINGZILLA_CONSTEXPR sz_utf8_sentence_break_window_t sz_utf8_sentence_break_decide_dense_( //
-    sz_u8_t const *dense_classes, sz_size_t count, sz_utf8_sentence_break_carry_t *carry, sz_bool_t more_text) {
+ *  pass, then runs @ref sz_utf8_sentences_decide_block_. The vector backends build the frame with
+ *  @c vpcmpeqb instead. */
+STRINGZILLA_CONSTEXPR sz_utf8_sentences_window_t sz_utf8_sentences_decide_dense_( //
+    sz_u8_t const *dense_classes, sz_size_t count, sz_utf8_sentences_carry_t *carry, sz_bool_t more_text) {
     sz_u64_t const valid = (count >= 64) ? ~0ull : ((1ull << count) - 1);
-    sz_utf8_sentence_break_frame_t const frame = sz_utf8_sentence_break_frame_from_dense_(dense_classes, valid);
-    return sz_utf8_sentence_break_decide_block_(&frame, dense_classes, count, carry, more_text);
+    sz_utf8_sentences_frame_t const frame = sz_utf8_sentences_frame_from_dense_(dense_classes, valid);
+    return sz_utf8_sentences_decide_block_(&frame, dense_classes, count, carry, more_text);
 }
 
 #pragma endregion Portable dense rule engine

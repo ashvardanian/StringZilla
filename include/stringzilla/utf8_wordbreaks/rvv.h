@@ -13,8 +13,8 @@
  *  walk), and the Supplementary Plane through the same 5-nibble cascade as chained indexed loads,
  *  bit-identical to @c sz_rune_word_break_property over the whole code space.
  *
- *  The classified window is lowered to the portable @ref sz_utf8_word_break_frame_t and handed to
- *  the SHARED @c sz_utf8_word_break_decide_window_ rule engine, so WB1-WB16 (including the
+ *  The classified window is lowered to the portable @ref sz_utf8_wordbreaks_frame_t and handed to
+ *  the SHARED @c sz_utf8_wordbreaks_decide_window_ rule engine, so WB1-WB16 (including the
  *  cross-window bridge shadow / RI parity / left-context carry / WB3c neighbour coupling) run once
  *  in portable @c sz_u64_t bit algebra. Malformed input is handled in-vector: ill-formed leads and
  *  strays become @c forced_other in the portable partition resolver, truncated-edge leads are
@@ -35,8 +35,8 @@
 #if STRINGZILLA_ARCH_RISCV64_
 #if STRINGZILLA_ARCH_RISCV64_RVV_
 
-#include "stringzilla/utf8_wordbreaks/tables.h" // `sz_utf8_word_break_zwj_k`
-#include "stringzilla/utf8_wordbreaks/serial.h" // `sz_utf8_word_break_frame_t`
+#include "stringzilla/utf8_wordbreaks/tables.h" // `sz_utf8_wordbreaks_zwj_k`
+#include "stringzilla/utf8_wordbreaks/serial.h" // `sz_utf8_wordbreaks_frame_t`
 #include "stringzilla/utf8_runes/rvv.h"         // `sz_utf8_rune_window_rvv_t`
 
 #if defined(__cplusplus)
@@ -57,38 +57,38 @@ extern "C" {
 /** Word_Break class byte for the ASCII lanes (cp < 0x80) via the 128-entry property table, one
  *  masked @c vluxei8 gather (index <tt>byte & 0x7F</tt> is always in-bounds); masked-off lanes keep
  *  @p inactive_u8m4. The window byte equals the codepoint on ASCII lanes. */
-STRINGZILLA_INLINE vuint8m4_t sz_utf8_word_break_ascii_class_rvv_(vuint8m4_t raw_u8m4, vbool2_t active_b2,
+STRINGZILLA_INLINE vuint8m4_t sz_utf8_wordbreaks_ascii_class_rvv_(vuint8m4_t raw_u8m4, vbool2_t active_b2,
                                                                   vuint8m4_t inactive_u8m4) {
     vuint8m4_t const indices_u8m4 = __riscv_vand_vx_u8m4(raw_u8m4, 0x7F, 64);
-    return __riscv_vluxei8_v_u8m4_mu(active_b2, inactive_u8m4, &sz_utf8_word_break_property_ascii_[0], indices_u8m4,
+    return __riscv_vluxei8_v_u8m4_mu(active_b2, inactive_u8m4, &sz_utf8_wordbreaks_property_ascii_[0], indices_u8m4,
                                      64);
 }
 
 /** Word_Break class byte for the astral lanes over the 20-bit offset = cp - 0x10000 (5-nibble
- *  cascade), the RVV twin of @ref sz_utf8_word_break_astral_class_neon_ with the four table stages
+ *  cascade), the RVV twin of @ref sz_utf8_wordbreaks_astral_class_neon_ with the four table stages
  *  resolved by chained indexed loads instead of @c vqtbl scans. Garbage lanes stay in-bounds by
  *  stage-table totality (stage-1 values < 14, stage-2 values below the stage-3 row count) except at
  *  stage 4, where @c leaf_group is clamped for the address and the result zeroed on out-of-range
  *  groups, matching the NEON blend loop. Bit-exact with @c sz_rune_word_break_property over the
  *  Supplementary Planes. */
-STRINGZILLA_INLINE vuint8m4_t sz_utf8_word_break_astral_class_rvv_( //
+STRINGZILLA_INLINE vuint8m4_t sz_utf8_wordbreaks_astral_class_rvv_( //
     vuint8m4_t plane_off_u8m4, vuint8m4_t high_u8m4, vuint8m4_t low_u8m4) {
     vuint8m4_t const n4_u8m4 = __riscv_vand_vx_u8m4(plane_off_u8m4, 0x0F, 64);
     vuint8m4_t const n3_u8m4 = __riscv_vsrl_vx_u8m4(high_u8m4, 4, 64);
     vuint8m4_t const stage1_index_u8m4 = __riscv_vor_vv_u8m4(__riscv_vsll_vx_u8m4(n4_u8m4, 4, 64), n3_u8m4, 64);
-    vuint8m4_t const page_u8m4 = __riscv_vluxei8_v_u8m4(&sz_utf8_word_break_astral_stage1_[0], stage1_index_u8m4, 64);
+    vuint8m4_t const page_u8m4 = __riscv_vluxei8_v_u8m4(&sz_utf8_wordbreaks_astral_stage1_[0], stage1_index_u8m4, 64);
 
     vuint8m4_t const n2_u8m4 = __riscv_vand_vx_u8m4(high_u8m4, 0x0F, 64);
     vuint8m4_t const stage2_index_u8m4 = __riscv_vor_vv_u8m4(__riscv_vsll_vx_u8m4(page_u8m4, 4, 64), n2_u8m4, 64);
-    vuint8m4_t const leaf2_u8m4 = __riscv_vluxei8_v_u8m4(&sz_utf8_word_break_astral_stage2_low_[0], stage2_index_u8m4,
+    vuint8m4_t const leaf2_u8m4 = __riscv_vluxei8_v_u8m4(&sz_utf8_wordbreaks_astral_stage2_low_[0], stage2_index_u8m4,
                                                          64);
 
     vuint8m4_t const n1_u8m4 = __riscv_vand_vx_u8m4(__riscv_vsrl_vx_u8m4(low_u8m4, 4, 64), 0x0F, 64);
     vuint16m8_t const stage3_index_u16m8 = __riscv_vwaddu_wv_u16m8(
         __riscv_vsll_vx_u16m8(__riscv_vzext_vf2_u16m8(leaf2_u8m4, 64), 4, 64), n1_u8m4, 64);
-    vuint8m4_t const leaf_lo_u8m4 = __riscv_vluxei16_v_u8m4(&sz_utf8_word_break_astral_stage3_low_[0],
+    vuint8m4_t const leaf_lo_u8m4 = __riscv_vluxei16_v_u8m4(&sz_utf8_wordbreaks_astral_stage3_low_[0],
                                                             stage3_index_u16m8, 64);
-    vuint8m4_t const leaf_hi_u8m4 = __riscv_vluxei16_v_u8m4(&sz_utf8_word_break_astral_stage3_high_[0],
+    vuint8m4_t const leaf_hi_u8m4 = __riscv_vluxei16_v_u8m4(&sz_utf8_wordbreaks_astral_stage3_high_[0],
                                                             stage3_index_u16m8, 64);
 
     vuint8m4_t const n0_u8m4 = __riscv_vand_vx_u8m4(low_u8m4, 0x0F, 64);
@@ -98,14 +98,14 @@ STRINGZILLA_INLINE vuint8m4_t sz_utf8_word_break_astral_class_rvv_( //
     vuint8m4_t const stage4_lut_index_u8m4 = __riscv_vor_vv_u8m4(
         __riscv_vsll_vx_u8m4(__riscv_vand_vx_u8m4(leaf_lo_u8m4, 0x0F, 64), 4, 64), n0_u8m4, 64);
     vbool2_t const group_bad_b2 = __riscv_vmsgtu_vx_u8m4_b2(leaf_group_u8m4,
-                                                            sz_utf8_word_break_astral_leaf_groups_k - 1, 64);
+                                                            sz_utf8_wordbreaks_astral_leaf_groups_k - 1, 64);
     vuint16m8_t const stage4_index_u16m8 = __riscv_vwaddu_wv_u16m8(
         __riscv_vsll_vx_u16m8(
             __riscv_vzext_vf2_u16m8(
-                __riscv_vminu_vx_u8m4(leaf_group_u8m4, sz_utf8_word_break_astral_leaf_groups_k - 1, 64), 64),
+                __riscv_vminu_vx_u8m4(leaf_group_u8m4, sz_utf8_wordbreaks_astral_leaf_groups_k - 1, 64), 64),
             8, 64),
         stage4_lut_index_u8m4, 64);
-    vuint8m4_t const gathered_u8m4 = __riscv_vluxei16_v_u8m4(&sz_utf8_word_break_astral_stage4_groups_[0],
+    vuint8m4_t const gathered_u8m4 = __riscv_vluxei16_v_u8m4(&sz_utf8_wordbreaks_astral_stage4_groups_[0],
                                                              stage4_index_u16m8, 64);
     return __riscv_vmerge_vxm_u8m4(gathered_u8m4, 0, group_bad_b2, 64);
 }
@@ -113,7 +113,7 @@ STRINGZILLA_INLINE vuint8m4_t sz_utf8_word_break_astral_class_rvv_( //
 /**
  *  @brief Per-window byte-lane classification (RVV): the Word_Break class byte per lane, valid only
  *      on codepoint-start lanes (the engine reads classes only at starts). The RVV twin of
- *      @ref sz_utf8_word_break_classify_window_neon_, bit-identical on every start lane.
+ *      @ref sz_utf8_wordbreaks_classify_window_neon_, bit-identical on every start lane.
  *
  *  The lead-class lane masks are recomputed here in @c vbool2_t registers straight from the
  *  threaded @p raw_u8m4 (four @c vand/vmseq compares), rather than raising the window struct's
@@ -124,7 +124,7 @@ STRINGZILLA_INLINE vuint8m4_t sz_utf8_word_break_astral_class_rvv_( //
  *  safety comes from table totality, never from the mask — so only the rare 4-gather astral
  *  cascade keeps a branch.
  */
-STRINGZILLA_INLINE vuint8m4_t sz_utf8_word_break_classify_window_rvv_(vuint8m4_t const raw_u8m4,
+STRINGZILLA_INLINE vuint8m4_t sz_utf8_wordbreaks_classify_window_rvv_(vuint8m4_t const raw_u8m4,
                                                                       sz_utf8_rune_window_rvv_t const *window) {
     // In-register lead classes and the `loaded` clamp, mirroring the struct fields `decode_window` lowered for the
     // engine but kept as masks so no `sz_u64_t` is raised back to a `vbool2_t` here.
@@ -138,11 +138,11 @@ STRINGZILLA_INLINE vuint8m4_t sz_utf8_word_break_classify_window_rvv_(vuint8m4_t
 
     // The three start masks are mutually exclusive by construction, so the blend order is immaterial: ASCII fills
     // over the zero splat, the BMP flat gather rides the ASCII lanes through its inactive operand, astral merges.
-    vuint8m4_t classes_u8m4 = sz_utf8_word_break_ascii_class_rvv_(raw_u8m4, ascii_start_b2,
+    vuint8m4_t classes_u8m4 = sz_utf8_wordbreaks_ascii_class_rvv_(raw_u8m4, ascii_start_b2,
                                                                   __riscv_vmv_v_x_u8m4(0, 64));
 
     vuint8m4x2_t const halves_u8m4x2 = sz_utf8_rune_bmp_halves_rvv_(raw_u8m4);
-    classes_u8m4 = sz_utf8_rune_flat_lookup_rvv_(&sz_utf8_word_break_bmp_page_lut_[0], &sz_utf8_word_break_flat_bmp_[0],
+    classes_u8m4 = sz_utf8_rune_flat_lookup_rvv_(&sz_utf8_wordbreaks_bmp_page_lut_[0], &sz_utf8_wordbreaks_flat_bmp_[0],
                                                  __riscv_vget_v_u8m4x2_u8m4(halves_u8m4x2, 0),
                                                  __riscv_vget_v_u8m4x2_u8m4(halves_u8m4x2, 1), bmp_start_b2,
                                                  classes_u8m4);
@@ -165,7 +165,7 @@ STRINGZILLA_INLINE vuint8m4_t sz_utf8_word_break_classify_window_rvv_(vuint8m4_t
         vbool2_t const four_start_b2 = __riscv_vmand_mm_b2(
             within_loaded_b2, __riscv_vmseq_vx_u8m4_b2(__riscv_vand_vx_u8m4(raw_u8m4, 0xF8, 64), 0xF0, 64), 64);
         vuint8m4_t const plane_off_u8m4 = __riscv_vsub_vx_u8m4(plane_u8m4, 1, 64);
-        vuint8m4_t const astral_u8m4 = sz_utf8_word_break_astral_class_rvv_(plane_off_u8m4, high_four_u8m4,
+        vuint8m4_t const astral_u8m4 = sz_utf8_wordbreaks_astral_class_rvv_(plane_off_u8m4, high_four_u8m4,
                                                                             low_four_u8m4);
         classes_u8m4 = __riscv_vmerge_vvm_u8m4(classes_u8m4, astral_u8m4, four_start_b2, 64);
     }
@@ -177,30 +177,30 @@ STRINGZILLA_INLINE vuint8m4_t sz_utf8_word_break_classify_window_rvv_(vuint8m4_t
 #pragma region Mask algebra extractor
 
 /** A 64-bit "class byte == @p value" lane mask over the classified window (vmseq → mask bits). */
-STRINGZILLA_INLINE sz_u64_t sz_utf8_word_break_class_mask_rvv_(vuint8m4_t classes_u8m4, sz_u8_t value) {
+STRINGZILLA_INLINE sz_u64_t sz_utf8_wordbreaks_class_mask_rvv_(vuint8m4_t classes_u8m4, sz_u8_t value) {
     return sz_utf8_rune_mask_to_bits_rvv_(__riscv_vmseq_vx_u8m4_b2(classes_u8m4, value, 64));
 }
 
 /** A 64-bit "raw window byte == @p value" lane mask. */
-STRINGZILLA_INLINE sz_u64_t sz_utf8_word_break_byte_equal_rvv_(vuint8m4_t raw_u8m4, sz_u8_t value) {
+STRINGZILLA_INLINE sz_u64_t sz_utf8_wordbreaks_byte_equal_rvv_(vuint8m4_t raw_u8m4, sz_u8_t value) {
     return sz_utf8_rune_mask_to_bits_rvv_(__riscv_vmseq_vx_u8m4_b2(raw_u8m4, value, 64));
 }
 
 /** A 64-bit "raw window byte >= @p bound" (unsigned) lane mask. */
-STRINGZILLA_INLINE sz_u64_t sz_utf8_word_break_byte_ge_rvv_(vuint8m4_t raw_u8m4, sz_u8_t bound) {
+STRINGZILLA_INLINE sz_u64_t sz_utf8_wordbreaks_byte_ge_rvv_(vuint8m4_t raw_u8m4, sz_u8_t bound) {
     return sz_utf8_rune_mask_to_bits_rvv_(__riscv_vmsgeu_vx_u8m4_b2(raw_u8m4, bound, 64));
 }
 
 /** Assemble the per-lane BMP codepoint <tt>(high << 8) | low</tt> at @c e16m8 for the 16-bit range
  *  scans. */
-STRINGZILLA_INLINE vuint16m8_t sz_utf8_word_break_codepoint16_rvv_(vuint8m4_t high_u8m4, vuint8m4_t low_u8m4) {
+STRINGZILLA_INLINE vuint16m8_t sz_utf8_wordbreaks_codepoint16_rvv_(vuint8m4_t high_u8m4, vuint8m4_t low_u8m4) {
     return __riscv_vwaddu_wv_u16m8(__riscv_vsll_vx_u16m8(__riscv_vzext_vf2_u16m8(high_u8m4, 64), 8, 64), low_u8m4, 64);
 }
 
 /** A 64-bit "codepoint16 in any sorted <tt>[lo, hi]</tt> range" lane mask, the RVV twin of
- *  @ref sz_utf8_word_break_range16_mask_neon_ over native 16-bit lanes (WSegSpace /
+ *  @ref sz_utf8_wordbreaks_range16_mask_neon_ over native 16-bit lanes (WSegSpace /
  *  Extended_Pictographic). */
-STRINGZILLA_INLINE sz_u64_t sz_utf8_word_break_range16_mask_rvv_( //
+STRINGZILLA_INLINE sz_u64_t sz_utf8_wordbreaks_range16_mask_rvv_( //
     vuint16m8_t values_u16m8, sz_u16_t const *lo_table, sz_u16_t const *hi_table, int count) {
     vbool2_t hit_b2 = __riscv_vmclr_m_b2(64);
     for (int range = 0; range < count; ++range) {
@@ -216,9 +216,9 @@ STRINGZILLA_INLINE sz_u64_t sz_utf8_word_break_range16_mask_rvv_( //
 #pragma region Codepoint partition
 
 /** Resolve one window into the maximal-subpart partition — the RVV twin of
- *  @ref sz_utf8_word_break_partition_neon_: compute the per-ISA @c sz_u64_t masks and delegate to
- *  the portable @ref sz_utf8_word_break_partition_from_masks_. */
-STRINGZILLA_INLINE sz_utf8_word_break_partition_t sz_utf8_word_break_partition_rvv_( //
+ *  @ref sz_utf8_wordbreaks_partition_neon_: compute the per-ISA @c sz_u64_t masks and delegate to
+ *  the portable @ref sz_utf8_wordbreaks_partition_from_masks_. */
+STRINGZILLA_INLINE sz_utf8_wordbreaks_partition_t sz_utf8_wordbreaks_partition_rvv_( //
     vuint8m4_t const raw_u8m4, sz_utf8_rune_window_rvv_t const *window, sz_u64_t valid, int at_end_of_text) {
     sz_u64_t const real_continuation = window->continuation & valid;
     // Declared length follows the serial high-nibble rule: 0xC/0xD -> 2, 0xE -> 3, 0xF -> 4. The strict
@@ -226,25 +226,25 @@ STRINGZILLA_INLINE sz_utf8_word_break_partition_t sz_utf8_word_break_partition_r
     // fold the ill-formed leads 0xF8-0xFF so they collapse to U+FFFD like serial/Haswell instead of leaking.
     sz_u64_t const length_two = window->two_byte_starts & valid;
     sz_u64_t const length_three = window->three_byte_starts & valid;
-    sz_u64_t const length_four = (window->four_byte_starts | sz_utf8_word_break_byte_ge_rvv_(raw_u8m4, 0xF8)) & valid;
+    sz_u64_t const length_four = (window->four_byte_starts | sz_utf8_wordbreaks_byte_ge_rvv_(raw_u8m4, 0xF8)) & valid;
     sz_u64_t const length_ge_two = length_two | length_three | length_four;
     sz_u64_t bad_second_byte = 0ull;
     if (length_ge_two) {
         vuint8m4_t const next1_u8m4 = sz_utf8_rune_forward_neighbour_rvv_(raw_u8m4, 1);
-        sz_u64_t const next1_at_least_a0 = sz_utf8_word_break_byte_ge_rvv_(next1_u8m4, 0xA0);
-        sz_u64_t const next1_at_least_90 = sz_utf8_word_break_byte_ge_rvv_(next1_u8m4, 0x90);
-        sz_u64_t const lead_c0_c1 = (sz_utf8_word_break_byte_equal_rvv_(raw_u8m4, 0xC0) |
-                                     sz_utf8_word_break_byte_equal_rvv_(raw_u8m4, 0xC1)) &
+        sz_u64_t const next1_at_least_a0 = sz_utf8_wordbreaks_byte_ge_rvv_(next1_u8m4, 0xA0);
+        sz_u64_t const next1_at_least_90 = sz_utf8_wordbreaks_byte_ge_rvv_(next1_u8m4, 0x90);
+        sz_u64_t const lead_c0_c1 = (sz_utf8_wordbreaks_byte_equal_rvv_(raw_u8m4, 0xC0) |
+                                     sz_utf8_wordbreaks_byte_equal_rvv_(raw_u8m4, 0xC1)) &
                                     valid;
-        sz_u64_t const lead_e0 = sz_utf8_word_break_byte_equal_rvv_(raw_u8m4, 0xE0) & valid;
-        sz_u64_t const lead_ed = sz_utf8_word_break_byte_equal_rvv_(raw_u8m4, 0xED) & valid;
-        sz_u64_t const lead_f0 = sz_utf8_word_break_byte_equal_rvv_(raw_u8m4, 0xF0) & valid;
-        sz_u64_t const lead_f4 = sz_utf8_word_break_byte_equal_rvv_(raw_u8m4, 0xF4) & valid;
-        sz_u64_t const lead_f5_or_more = sz_utf8_word_break_byte_ge_rvv_(raw_u8m4, 0xF5) & valid;
+        sz_u64_t const lead_e0 = sz_utf8_wordbreaks_byte_equal_rvv_(raw_u8m4, 0xE0) & valid;
+        sz_u64_t const lead_ed = sz_utf8_wordbreaks_byte_equal_rvv_(raw_u8m4, 0xED) & valid;
+        sz_u64_t const lead_f0 = sz_utf8_wordbreaks_byte_equal_rvv_(raw_u8m4, 0xF0) & valid;
+        sz_u64_t const lead_f4 = sz_utf8_wordbreaks_byte_equal_rvv_(raw_u8m4, 0xF4) & valid;
+        sz_u64_t const lead_f5_or_more = sz_utf8_wordbreaks_byte_ge_rvv_(raw_u8m4, 0xF5) & valid;
         bad_second_byte = lead_c0_c1 | (lead_e0 & ~next1_at_least_a0) | (lead_ed & next1_at_least_a0) |
                           (lead_f0 & ~next1_at_least_90) | (lead_f4 & next1_at_least_90) | lead_f5_or_more;
     }
-    return sz_utf8_word_break_partition_from_masks_(real_continuation, length_two, length_three, length_four,
+    return sz_utf8_wordbreaks_partition_from_masks_(real_continuation, length_two, length_three, length_four,
                                                     bad_second_byte, valid, at_end_of_text);
 }
 
@@ -253,11 +253,11 @@ STRINGZILLA_INLINE sz_utf8_word_break_partition_t sz_utf8_word_break_partition_r
 #pragma region Mask algebra frame builder
 
 /** Per-ISA extractor: lower one classified 64-byte window to the portable
- *  @ref sz_utf8_word_break_frame_t — the RVV twin of @ref sz_utf8_word_break_build_frame_neon_.
+ *  @ref sz_utf8_wordbreaks_frame_t — the RVV twin of @ref sz_utf8_wordbreaks_build_frame_neon_.
  *  Applies the truncated-edge U+FFFD reclassify to the class lanes, materializes every per-class
  *  lane mask + the raw-byte membership masks, the Extended_Pictographic mask (BMP + SMP range
  *  scan), and the per-lane class byte array. */
-STRINGZILLA_INLINE sz_utf8_word_break_frame_t sz_utf8_word_break_build_frame_rvv_( //
+STRINGZILLA_INLINE sz_utf8_wordbreaks_frame_t sz_utf8_wordbreaks_build_frame_rvv_( //
     vuint8m4_t const raw_u8m4, sz_utf8_rune_window_rvv_t const *window, vuint8m4_t classes_u8m4,
     sz_u64_t start_bytes_all, sz_u64_t length_two, sz_u64_t length_three, sz_u64_t length_four, int want_pictographic) {
 
@@ -276,30 +276,30 @@ STRINGZILLA_INLINE sz_utf8_word_break_frame_t sz_utf8_word_break_build_frame_rvv
     // `vlm.v` #1 of 3: `truncated_raw` mixes the partition's `sz_u64_t` masks with the scalar `loaded` clamp, so it
     // is genuinely engine-domain; a single edge-gated raise merges Other over the affected leads.
     if (truncated_raw)
-        classes_u8m4 = __riscv_vmerge_vxm_u8m4(classes_u8m4, (sz_u8_t)sz_utf8_word_break_other_k,
+        classes_u8m4 = __riscv_vmerge_vxm_u8m4(classes_u8m4, (sz_u8_t)sz_utf8_wordbreaks_other_k,
                                                sz_utf8_rune_bits_to_mask_rvv_(truncated_raw), 64);
 
-    sz_utf8_word_break_frame_t frame;
-    frame.class_aletter = sz_utf8_word_break_class_mask_rvv_(classes_u8m4, sz_utf8_word_break_aletter_k);
-    frame.class_hebrew = sz_utf8_word_break_class_mask_rvv_(classes_u8m4, sz_utf8_word_break_hebrew_letter_k);
-    frame.class_numeric = sz_utf8_word_break_class_mask_rvv_(classes_u8m4, sz_utf8_word_break_numeric_k);
-    frame.class_katakana = sz_utf8_word_break_class_mask_rvv_(classes_u8m4, sz_utf8_word_break_katakana_k);
-    frame.class_extendnumlet = sz_utf8_word_break_class_mask_rvv_(classes_u8m4, sz_utf8_word_break_extendnumlet_k);
-    frame.class_extend = sz_utf8_word_break_class_mask_rvv_(classes_u8m4, sz_utf8_word_break_extend_k);
-    frame.class_zwj = sz_utf8_word_break_class_mask_rvv_(classes_u8m4, sz_utf8_word_break_zwj_k);
-    frame.class_format = sz_utf8_word_break_class_mask_rvv_(classes_u8m4, sz_utf8_word_break_format_k);
-    frame.class_midletter = sz_utf8_word_break_class_mask_rvv_(classes_u8m4, sz_utf8_word_break_midletter_k);
-    frame.class_midnum = sz_utf8_word_break_class_mask_rvv_(classes_u8m4, sz_utf8_word_break_midnum_k);
-    frame.class_mid_quotes = sz_utf8_word_break_class_mask_rvv_(classes_u8m4, sz_utf8_word_break_mid_quotes_k);
-    frame.class_cr = sz_utf8_word_break_class_mask_rvv_(classes_u8m4, sz_utf8_word_break_cr_k);
-    frame.class_lf = sz_utf8_word_break_class_mask_rvv_(classes_u8m4, sz_utf8_word_break_lf_k);
-    frame.class_newline = sz_utf8_word_break_class_mask_rvv_(classes_u8m4, sz_utf8_word_break_newline_k);
-    frame.class_regional = sz_utf8_word_break_class_mask_rvv_(classes_u8m4, sz_utf8_word_break_regional_ind_k);
+    sz_utf8_wordbreaks_frame_t frame;
+    frame.class_aletter = sz_utf8_wordbreaks_class_mask_rvv_(classes_u8m4, sz_utf8_wordbreaks_aletter_k);
+    frame.class_hebrew = sz_utf8_wordbreaks_class_mask_rvv_(classes_u8m4, sz_utf8_wordbreaks_hebrew_letter_k);
+    frame.class_numeric = sz_utf8_wordbreaks_class_mask_rvv_(classes_u8m4, sz_utf8_wordbreaks_numeric_k);
+    frame.class_katakana = sz_utf8_wordbreaks_class_mask_rvv_(classes_u8m4, sz_utf8_wordbreaks_katakana_k);
+    frame.class_extendnumlet = sz_utf8_wordbreaks_class_mask_rvv_(classes_u8m4, sz_utf8_wordbreaks_extendnumlet_k);
+    frame.class_extend = sz_utf8_wordbreaks_class_mask_rvv_(classes_u8m4, sz_utf8_wordbreaks_extend_k);
+    frame.class_zwj = sz_utf8_wordbreaks_class_mask_rvv_(classes_u8m4, sz_utf8_wordbreaks_zwj_k);
+    frame.class_format = sz_utf8_wordbreaks_class_mask_rvv_(classes_u8m4, sz_utf8_wordbreaks_format_k);
+    frame.class_midletter = sz_utf8_wordbreaks_class_mask_rvv_(classes_u8m4, sz_utf8_wordbreaks_midletter_k);
+    frame.class_midnum = sz_utf8_wordbreaks_class_mask_rvv_(classes_u8m4, sz_utf8_wordbreaks_midnum_k);
+    frame.class_mid_quotes = sz_utf8_wordbreaks_class_mask_rvv_(classes_u8m4, sz_utf8_wordbreaks_mid_quotes_k);
+    frame.class_cr = sz_utf8_wordbreaks_class_mask_rvv_(classes_u8m4, sz_utf8_wordbreaks_cr_k);
+    frame.class_lf = sz_utf8_wordbreaks_class_mask_rvv_(classes_u8m4, sz_utf8_wordbreaks_lf_k);
+    frame.class_newline = sz_utf8_wordbreaks_class_mask_rvv_(classes_u8m4, sz_utf8_wordbreaks_newline_k);
+    frame.class_regional = sz_utf8_wordbreaks_class_mask_rvv_(classes_u8m4, sz_utf8_wordbreaks_regional_ind_k);
 
-    sz_u64_t const non_ascii_lanes = sz_utf8_word_break_byte_ge_rvv_(raw_u8m4, 0x80) & valid;
+    sz_u64_t const non_ascii_lanes = sz_utf8_wordbreaks_byte_ge_rvv_(raw_u8m4, 0x80) & valid;
     frame.non_ascii_lanes = non_ascii_lanes;
-    frame.double_quote_byte = sz_utf8_word_break_byte_equal_rvv_(raw_u8m4, 0x22) & valid;
-    frame.single_quote_byte = sz_utf8_word_break_byte_equal_rvv_(raw_u8m4, 0x27) & valid;
+    frame.double_quote_byte = sz_utf8_wordbreaks_byte_equal_rvv_(raw_u8m4, 0x22) & valid;
+    frame.single_quote_byte = sz_utf8_wordbreaks_byte_equal_rvv_(raw_u8m4, 0x27) & valid;
 
     // One shared BMP codepoint derivation for both 16-bit range scans: WB3d WSegSpace and the WB3c
     // Extended_Pictographic BMP scan read the same `codepoint16`, differing only in the range
@@ -311,18 +311,18 @@ STRINGZILLA_INLINE sz_utf8_word_break_frame_t sz_utf8_word_break_build_frame_rvv
     sz_u64_t pictographic_bmp = 0ull;
     if (non_ascii_lanes) {
         vuint8m4x2_t const halves_u8m4x2 = sz_utf8_rune_bmp_halves_rvv_(raw_u8m4);
-        vuint16m8_t const codepoint16_u16m8 = sz_utf8_word_break_codepoint16_rvv_(
+        vuint16m8_t const codepoint16_u16m8 = sz_utf8_wordbreaks_codepoint16_rvv_(
             __riscv_vget_v_u8m4x2_u8m4(halves_u8m4x2, 0), __riscv_vget_v_u8m4x2_u8m4(halves_u8m4x2, 1));
-        wseg_multibyte = sz_utf8_word_break_range16_mask_rvv_(codepoint16_u16m8, sz_utf8_word_break_wseg_lo_,
-                                                              sz_utf8_word_break_wseg_hi_,
-                                                              sz_utf8_word_break_wseg_count_k) &
+        wseg_multibyte = sz_utf8_wordbreaks_range16_mask_rvv_(codepoint16_u16m8, sz_utf8_wordbreaks_wseg_low_,
+                                                              sz_utf8_wordbreaks_wseg_high_,
+                                                              sz_utf8_wordbreaks_wseg_count_k) &
                          non_ascii_lanes;
         if (want_pictographic)
-            pictographic_bmp = sz_utf8_word_break_range16_mask_rvv_(codepoint16_u16m8, sz_utf8_word_break_pict_bmp_lo_,
-                                                                    sz_utf8_word_break_pict_bmp_hi_,
-                                                                    sz_utf8_word_break_pict_bmp_count_k);
+            pictographic_bmp = sz_utf8_wordbreaks_range16_mask_rvv_(codepoint16_u16m8, sz_utf8_wordbreaks_pict_bmp_low_,
+                                                                    sz_utf8_wordbreaks_pict_bmp_high_,
+                                                                    sz_utf8_wordbreaks_pict_bmp_count_k);
     }
-    frame.wseg = (wseg_multibyte | (sz_utf8_word_break_byte_equal_rvv_(raw_u8m4, 0x20) & valid));
+    frame.wseg = (wseg_multibyte | (sz_utf8_wordbreaks_byte_equal_rvv_(raw_u8m4, 0x20) & valid));
 
     // WB3c Extended_Pictographic SMP membership (range scan on plane-one 4-byte lanes). Rare-class gated on
     // `want_pictographic` (an in-window ZWJ or the carried `prev_ends_in_zwj`), so the ~156-range scan is skipped on
@@ -343,9 +343,9 @@ STRINGZILLA_INLINE sz_utf8_word_break_frame_t sz_utf8_word_break_build_frame_rvv
             __riscv_vsll_vx_u8m4(__riscv_vand_vx_u8m4(next2_u8m4, 0x03, 64), 6, 64),
             __riscv_vand_vx_u8m4(next3_u8m4, 0x3F, 64), 64);
         sz_u64_t const plane_one = sz_utf8_rune_mask_to_bits_rvv_(__riscv_vmseq_vx_u8m4_b2(plane_u8m4, 1, 64));
-        sz_u64_t const pictographic_smp = sz_utf8_word_break_range16_mask_rvv_(
-            sz_utf8_word_break_codepoint16_rvv_(smp_high_u8m4, smp_low_u8m4), sz_utf8_word_break_pict_smp_lo_,
-            sz_utf8_word_break_pict_smp_hi_, sz_utf8_word_break_pict_smp_count_k);
+        sz_u64_t const pictographic_smp = sz_utf8_wordbreaks_range16_mask_rvv_(
+            sz_utf8_wordbreaks_codepoint16_rvv_(smp_high_u8m4, smp_low_u8m4), sz_utf8_wordbreaks_pict_smp_low_,
+            sz_utf8_wordbreaks_pict_smp_high_, sz_utf8_wordbreaks_pict_smp_count_k);
         frame.pictographic = (pictographic_bmp & non_ascii_lanes & ~four_byte) |
                              (pictographic_smp & four_byte & plane_one);
     }
@@ -375,7 +375,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_wordbreaks_rvv_( //
     sz_size_t bridge_anchor = 0; // byte offset of the consumed, still-unresolved Mid* (valid while bridge_open)
     sz_size_t position = 0;      // codepoint-aligned anchor of the next window (advances cleanly)
 
-    sz_utf8_word_break_carry_t carry = sz_utf8_word_break_carry_sot_();
+    sz_utf8_wordbreaks_carry_t carry = sz_utf8_wordbreaks_carry_sot_();
 
     while (position < length) {
         // The one raw-window materialization: the `loaded` clamp stays adjacent to the load, so the
@@ -386,9 +386,9 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_wordbreaks_rvv_( //
         sz_utf8_rune_window_rvv_t const window = sz_utf8_rune_decode_window_rvv_(raw_u8m4, loaded);
         sz_u64_t const valid = sz_u64_mask_until_serial_(loaded);
 
-        vuint8m4_t classes_u8m4 = sz_utf8_word_break_classify_window_rvv_(raw_u8m4, &window);
+        vuint8m4_t classes_u8m4 = sz_utf8_wordbreaks_classify_window_rvv_(raw_u8m4, &window);
 
-        sz_utf8_word_break_partition_t const partition = sz_utf8_word_break_partition_rvv_(raw_u8m4, &window, valid,
+        sz_utf8_wordbreaks_partition_t const partition = sz_utf8_wordbreaks_partition_rvv_(raw_u8m4, &window, valid,
                                                                                            position + loaded >= length);
         sz_u64_t const start_bytes_all = partition.start_bytes;
         sz_u64_t const continuation_all = partition.continuation;
@@ -399,7 +399,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_wordbreaks_rvv_( //
         // `vlm.v` #2 of 3: `forced_other` originates in the portable partition resolver, so its merge of Other over
         // the strays/short leads is a genuine engine-domain raise.
         if (forced_other)
-            classes_u8m4 = __riscv_vmerge_vxm_u8m4(classes_u8m4, (sz_u8_t)sz_utf8_word_break_other_k,
+            classes_u8m4 = __riscv_vmerge_vxm_u8m4(classes_u8m4, (sz_u8_t)sz_utf8_wordbreaks_other_k,
                                                    sz_utf8_rune_bits_to_mask_rvv_(forced_other), 64);
 
         sz_bool_t const more_text = (position + loaded < length) ? sz_true_k : sz_false_k;
@@ -427,13 +427,13 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_wordbreaks_rvv_( //
             if (limit > 0) complete_limit = limit;
         }
 
-        int const want_pictographic = sz_utf8_word_break_class_mask_rvv_(classes_u8m4, sz_utf8_word_break_zwj_k) != 0 ||
+        int const want_pictographic = sz_utf8_wordbreaks_class_mask_rvv_(classes_u8m4, sz_utf8_wordbreaks_zwj_k) != 0 ||
                                       carry.prev_ends_in_zwj;
-        sz_utf8_word_break_frame_t const frame = sz_utf8_word_break_build_frame_rvv_(
+        sz_utf8_wordbreaks_frame_t const frame = sz_utf8_wordbreaks_build_frame_rvv_(
             raw_u8m4, &window, classes_u8m4, start_bytes_all, length_two, length_three, length_four, want_pictographic);
 
-        sz_utf8_word_break_carry_t carry_full = carry;
-        sz_utf8_word_break_window_t const win = sz_utf8_word_break_decide_window_(
+        sz_utf8_wordbreaks_carry_t carry_full = carry;
+        sz_utf8_wordbreaks_window_t const win = sz_utf8_wordbreaks_decide_window_(
             &frame, start_bytes_all, continuation_all, forced_other, length_two, length_three, length_four,
             complete_limit, &carry_full, more_text);
 
@@ -451,8 +451,8 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_wordbreaks_rvv_( //
         if (words == words_capacity) return words;
 
         if (adv > 0 && adv < complete_limit) {
-            sz_utf8_word_break_carry_t carry_to_edge = carry;
-            sz_utf8_word_break_decide_window_(&frame, start_bytes_all, continuation_all, forced_other, length_two,
+            sz_utf8_wordbreaks_carry_t carry_to_edge = carry;
+            sz_utf8_wordbreaks_decide_window_(&frame, start_bytes_all, continuation_all, forced_other, length_two,
                                               length_three, length_four, adv, &carry_to_edge, sz_true_k);
             carry = carry_to_edge;
             position += adv;

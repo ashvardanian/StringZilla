@@ -37,7 +37,7 @@ extern "C" {
 #pragma region Skylake
 
 /** Positions one ZMM step advances the chain by: the eight prefix residues ending in one word. */
-enum { sz_ngrams_f64x8_positions_per_step_skylake_k = 8 };
+enum { sz_ngrams_positions_per_step_f64x8_skylake_k = 8 };
 
 /**
  *  @brief (multiplier · multiplicand + addend) mod p, in [0, p), exact for every input below 2³²:
@@ -64,7 +64,7 @@ STRINGZILLA_INLINE __m512d sz_ngrams_multiply_add_skylake_(__m512d multiplier_f6
 }
 
 /** Advances a chain over one step of bytes, writing the prefix residue past each. */
-STRINGZILLA_INLINE sz_f64_t sz_ngrams_f64x8_prefix_step_skylake_(sz_f64_t prior, sz_cptr_t text, sz_f64_t *prefixes) {
+STRINGZILLA_INLINE sz_f64_t sz_ngrams_prefix_step_f64x8_skylake_(sz_f64_t prior, sz_cptr_t text, sz_f64_t *prefixes) {
 
     // The word's halves as big-endian integers, each exact in `f64`; shifts past 32 answer zero.
     sz_u32_t const high_word = sz_u32_bytes_reverse(sz_u32_load(text).u32);
@@ -88,15 +88,15 @@ STRINGZILLA_INLINE sz_f64_t sz_ngrams_f64x8_prefix_step_skylake_(sz_f64_t prior,
 }
 
 /** Advances a chain over the last @p count bytes, fewer than a step. */
-STRINGZILLA_INLINE sz_f64_t sz_ngrams_f64x8_prefix_step_tail_skylake_(sz_f64_t prior, sz_cptr_t text, sz_size_t count,
+STRINGZILLA_INLINE sz_f64_t sz_ngrams_prefix_step_tail_f64x8_skylake_(sz_f64_t prior, sz_cptr_t text, sz_size_t count,
                                                                       sz_f64_t *prefixes) {
     for (sz_size_t position = 0; position != count; ++position)
-        prior = sz_ngrams_f64x1_prefix_step_serial_(prior, text + position, prefixes + position);
+        prior = sz_ngrams_prefix_step_f64x1_serial_(prior, text + position, prefixes + position);
     return prior;
 }
 
 /** The residues of one step of N-grams, R(i, w) = P(i + w) − P(i) · bʷ mod p. */
-STRINGZILLA_INLINE void sz_ngrams_f64x8_residue_step_skylake_(sz_f64_t const *starts, sz_f64_t const *ends,
+STRINGZILLA_INLINE void sz_ngrams_residue_step_f64x8_skylake_(sz_f64_t const *starts, sz_f64_t const *ends,
                                                               sz_f64_t power, sz_u32_t *residues) {
     sz_u512_vec_t start_vec, end_vec, shifted_vec, difference_vec, residues_vec;
     start_vec.zmm_pd = _mm512_loadu_pd(starts);
@@ -110,7 +110,7 @@ STRINGZILLA_INLINE void sz_ngrams_f64x8_residue_step_skylake_(sz_f64_t const *st
 }
 
 /** The residues of the last @p count N-grams, fewer than a step. */
-STRINGZILLA_INLINE void sz_ngrams_f64x8_residue_step_tail_skylake_(sz_f64_t const *starts, sz_f64_t const *ends,
+STRINGZILLA_INLINE void sz_ngrams_residue_step_tail_f64x8_skylake_(sz_f64_t const *starts, sz_f64_t const *ends,
                                                                    sz_f64_t power, sz_size_t count,
                                                                    sz_u32_t *residues) {
     __mmask8 const tail_mask_m8 = sz_u8_mask_until_(count);
@@ -130,10 +130,10 @@ STRINGZILLA_INLINE void sz_ngrams_f64x8_residue_step_tail_skylake_(sz_f64_t cons
 STRINGZILLA_INLINE sz_f64_t sz_ngrams_prefixes_skylake_(sz_f64_t prior, sz_cptr_t text, sz_size_t count,
                                                         sz_f64_t *prefixes) {
     sz_size_t position = 0;
-    for (; position + sz_ngrams_f64x8_positions_per_step_skylake_k <= count;
-         position += sz_ngrams_f64x8_positions_per_step_skylake_k)
-        prior = sz_ngrams_f64x8_prefix_step_skylake_(prior, text + position, prefixes + position);
-    return position != count ? sz_ngrams_f64x8_prefix_step_tail_skylake_(prior, text + position, count - position,
+    for (; position + sz_ngrams_positions_per_step_f64x8_skylake_k <= count;
+         position += sz_ngrams_positions_per_step_f64x8_skylake_k)
+        prior = sz_ngrams_prefix_step_f64x8_skylake_(prior, text + position, prefixes + position);
+    return position != count ? sz_ngrams_prefix_step_tail_f64x8_skylake_(prior, text + position, count - position,
                                                                          prefixes + position)
                              : prior;
 }
@@ -143,11 +143,11 @@ STRINGZILLA_INLINE sz_f64_t sz_ngrams_prefixes_skylake_(sz_f64_t prior, sz_cptr_
 STRINGZILLA_INLINE void sz_ngrams_residues_span_skylake_(sz_f64_t const *starts, sz_f64_t const *ends, sz_f64_t power,
                                                          sz_size_t count, sz_u32_t *residues) {
     sz_size_t window = 0;
-    for (; window + sz_ngrams_f64x8_positions_per_step_skylake_k <= count;
-         window += sz_ngrams_f64x8_positions_per_step_skylake_k)
-        sz_ngrams_f64x8_residue_step_skylake_(starts + window, ends + window, power, residues + window);
+    for (; window + sz_ngrams_positions_per_step_f64x8_skylake_k <= count;
+         window += sz_ngrams_positions_per_step_f64x8_skylake_k)
+        sz_ngrams_residue_step_f64x8_skylake_(starts + window, ends + window, power, residues + window);
     if (window != count)
-        sz_ngrams_f64x8_residue_step_tail_skylake_(starts + window, ends + window, power, count - window,
+        sz_ngrams_residue_step_tail_f64x8_skylake_(starts + window, ends + window, power, count - window,
                                                    residues + window);
 }
 
@@ -225,7 +225,7 @@ STRINGZILLA_INLINE void sz_ngrams_sketch_close_skylake_(sz_u32_t *ranks, sz_size
 STRINGZILLA_INLINE void sz_ngrams_sketch_wide_skylake_(sz_cptr_t text, sz_size_t length, sz_size_t const *widths,
                                                        sz_size_t widths_count, sz_f64_t const *powers, sz_u32_t *ranks,
                                                        sz_size_t slots) {
-    sz_size_t const step = sz_ngrams_f64x8_positions_per_step_skylake_k;
+    sz_size_t const step = sz_ngrams_positions_per_step_f64x8_skylake_k;
     sz_f64_t starts[sz_ngrams_sketch_block_k + 1], ends[sz_ngrams_sketch_block_k];
     sz_u32_t residues[sz_ngrams_sketch_block_k];
     for (sz_size_t width_index = 0; width_index != widths_count; ++width_index) {
@@ -239,8 +239,8 @@ STRINGZILLA_INLINE void sz_ngrams_sketch_wide_skylake_(sz_cptr_t text, sz_size_t
             sz_size_t window = 0;
             starts[0] = trailing;
             for (; window + step <= count; window += step) {
-                trailing = sz_ngrams_f64x8_prefix_step_skylake_(trailing, first_bytes + window, starts + window + 1);
-                leading = sz_ngrams_f64x8_prefix_step_skylake_(leading, last_bytes + window, ends + window);
+                trailing = sz_ngrams_prefix_step_f64x8_skylake_(trailing, first_bytes + window, starts + window + 1);
+                leading = sz_ngrams_prefix_step_f64x8_skylake_(leading, last_bytes + window, ends + window);
             }
             trailing = sz_ngrams_prefixes_skylake_(trailing, first_bytes + window, count - window, starts + window + 1);
             leading = sz_ngrams_prefixes_skylake_(leading, last_bytes + window, count - window, ends + window);
@@ -313,9 +313,9 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_skylake(sz_ngrams_engine_t *en
 #endif // STRINGZILLA_FAMILY_NGRAMS
 
 /** Hashes the candidates of @p round, four chains at a time, and scores each as @p round says. */
-STRINGZILLA_INLINE void sz_ngrams_round_skylake_(sz_ngrams_engine_t const *engine, sz_strings_view_t const *candidates,
-                                                 sz_size_t longest_candidate, sz_ngrams_round_t const *round) {
-    sz_size_t const step = sz_ngrams_f64x8_positions_per_step_skylake_k;
+STRINGZILLA_INLINE void sz_ngrams_walk_skylake_(sz_ngrams_engine_t const *engine, sz_strings_view_t const *candidates,
+                                                sz_size_t longest_candidate, sz_ngrams_round_t const *round) {
+    sz_size_t const step = sz_ngrams_positions_per_step_f64x8_skylake_k;
     sz_size_t const chains = sz_ngrams_interleaved_chains_k;
     sz_size_t const chain_stride = longest_candidate + 1;
     sz_f64_t *const prefixes = round->prefixes;
@@ -343,7 +343,7 @@ STRINGZILLA_INLINE void sz_ngrams_round_skylake_(sz_ngrams_engine_t const *engin
         sz_size_t walked = 0;
         for (; walked + step <= shortest; walked += step)
             for (chain = 0; chain != chains; ++chain)
-                priors[chain] = sz_ngrams_f64x8_prefix_step_skylake_(priors[chain], texts[chain] + walked,
+                priors[chain] = sz_ngrams_prefix_step_f64x8_skylake_(priors[chain], texts[chain] + walked,
                                                                      prefixes + chain * chain_stride + walked + 1);
 
         // One candidate's residues at every width serve every query's table, so the hashing runs
@@ -403,7 +403,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_overlaps_skylake(sz_ngrams_engine_t const 
         engine, candidates, radius, STRINGZILLA_NULL, shares, shares_query_stride, shares_candidate_stride,
         sz_ngrams_interleaved_chains_k, workspace, workspace_bytes, &round, &longest_candidate);
     if (prepared != sz_success_k) return prepared;
-    sz_ngrams_round_skylake_(engine, candidates, longest_candidate, &round);
+    sz_ngrams_walk_skylake_(engine, candidates, longest_candidate, &round);
     return sz_success_k;
 }
 #endif // STRINGZILLA_FAMILY_NGRAMS
@@ -421,7 +421,7 @@ STRINGZILLA_OUTLINED sz_status_t sz_ngrams_overlap_counts_skylake_(sz_ngrams_eng
         engine, candidates, radius, counts, STRINGZILLA_NULL, counts_query_stride, counts_candidate_stride,
         sz_ngrams_interleaved_chains_k, workspace, workspace_bytes, &round, &longest_candidate);
     if (prepared != sz_success_k) return prepared;
-    sz_ngrams_round_skylake_(engine, candidates, longest_candidate, &round);
+    sz_ngrams_walk_skylake_(engine, candidates, longest_candidate, &round);
     return sz_success_k;
 }
 
@@ -432,7 +432,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_sketch_skylake(sz_cptr_t text, sz_size_t l
     sz_status_t const status = sz_ngrams_sketch_dimensions_(widths, widths_count, slots);
     if (status != sz_success_k) return status;
     for (sz_size_t slot = 0; slot != slots; ++slot) ranks[slot] = 0xFFFFFFFFu;
-    sz_size_t const step = sz_ngrams_f64x8_positions_per_step_skylake_k;
+    sz_size_t const step = sz_ngrams_positions_per_step_f64x8_skylake_k;
     sz_size_t const chains = sz_ngrams_interleaved_chains_k, block = sz_ngrams_sketch_block_k;
     sz_f64_t powers[sz_ngrams_widths_max_k];
     sz_f64_t prefixes[sz_ngrams_interleaved_chains_k][(sz_size_t)sz_ngrams_sketch_block_k + sz_ngrams_sketch_reach_k];
@@ -454,7 +454,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_sketch_skylake(sz_cptr_t text, sz_size_t l
         sz_size_t walked = 0;
         for (; walked + step <= shortest; walked += step)
             for (chain = 0; chain != chains; ++chain)
-                priors[chain] = sz_ngrams_f64x8_prefix_step_skylake_(priors[chain], text + firsts[chain] + walked,
+                priors[chain] = sz_ngrams_prefix_step_f64x8_skylake_(priors[chain], text + firsts[chain] + walked,
                                                                      prefixes[chain] + walked + 1);
         for (chain = 0; chain != chains; ++chain) {
             sz_ngrams_prefixes_skylake_(priors[chain], text + firsts[chain] + walked, covered[chain] - walked,

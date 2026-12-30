@@ -293,9 +293,9 @@ STRINGZILLA_INLINE void sz_levenshtein_u64m2_distances_rvv_(
         sz_cptr_t texts[candidates_max_k];
         sz_u64_t byte_counts[candidates_max_k], sweep_symbol_counts[candidates_max_k];
         sz_size_t indices[candidates_max_k], sweep_distances[candidates_max_k];
-        sz_size_t const sweep_count = sz_levenshtein_sweep_seed_(candidates, symbol_counts, order, query, bound,
-                                                                 &next_rank, lanes, indices, texts, byte_counts,
-                                                                 sweep_symbol_counts, distances);
+        sz_size_t const sweep_count = sz_levenshtein_walk_seed_(candidates, symbol_counts, order, query, bound,
+                                                                &next_rank, lanes, indices, texts, byte_counts,
+                                                                sweep_symbol_counts, distances);
         if (!sweep_count) break;
         if (words == 1)
             sz_levenshtein_u64m2_sweep_rvv_(query, texts, byte_counts, sweep_symbol_counts, sweep_count, transpose,

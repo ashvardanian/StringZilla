@@ -214,7 +214,7 @@ STRINGZILLA_CONSTEXPR sz_f64_t sz_ngrams_prefix_serial_(sz_cptr_t text, sz_size_
 
 #pragma region Engine
 
-/** The tier's own record at the head of @p engine 's block, where @ref sz_ngrams_engine_open_
+/** The tier's own record at the head of @p engine 's block, where @ref sz_ngrams_engine_init_
  *  reserved it. */
 STRINGZILLA_INLINE void *sz_ngrams_engine_head_(sz_ngrams_engine_t const *engine) {
     return (void *)(((sz_size_t)engine->tables.host + 63) & ~(sz_size_t)63);
@@ -256,7 +256,7 @@ STRINGZILLA_INLINE sz_size_t sz_ngrams_longest_(sz_strings_view_t const *strings
  *      @ref sz_ngrams_widths_max_k of them, a width of zero or past 32 bits, or a query past
  *      @ref sz_ngrams_query_bytes_max_k; or @c sz_bad_alloc_k when the block cannot be taken.
  */
-STRINGZILLA_INLINE sz_status_t sz_ngrams_engine_open_(sz_strings_view_t const *queries, sz_size_t const *window_widths,
+STRINGZILLA_INLINE sz_status_t sz_ngrams_engine_init_(sz_strings_view_t const *queries, sz_size_t const *window_widths,
                                                       sz_size_t window_widths_count, sz_size_t head_bytes,
                                                       sz_allocator_t const *allocator, sz_stream_t stream,
                                                       sz_ngrams_engine_t *engine) {
@@ -331,7 +331,7 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_engine_open_(sz_strings_view_t const *q
 
 /** Returns @p engine 's block to the allocator it was built with, once the work queued on @p stream
  *  is done with it, and leaves it empty. */
-STRINGZILLA_INLINE void sz_ngrams_engine_close_(sz_ngrams_engine_t *engine, sz_stream_t stream) {
+STRINGZILLA_INLINE void sz_ngrams_engine_free_(sz_ngrams_engine_t *engine, sz_stream_t stream) {
     if (engine->tables.host)
         engine->tables.allocator.free(engine->tables.host, engine->tables.bytes, engine->tables.allocator.handle,
                                       stream);
@@ -365,7 +365,7 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_engine_open_host_(sz_strings_view_t con
         sz_status_t const status = sz_allocator_init_heap(&host);
         if (status != sz_success_k) return status;
     }
-    return sz_ngrams_engine_open_(queries, window_widths, window_widths_count, 0, &host, STRINGZILLA_NULL, engine);
+    return sz_ngrams_engine_init_(queries, window_widths, window_widths_count, 0, &host, STRINGZILLA_NULL, engine);
 }
 
 /**
@@ -386,7 +386,7 @@ STRINGZILLA_INLINE sz_status_t sz_ngrams_engine_query_scratch_(sz_ngrams_engine_
     *bytes = (longest_query + 1) * sizeof(sz_f64_t) + (ngrams + 1) * sizeof(sz_u32_t);
     *prefixes = (sz_f64_t *)engine->tables.allocator.allocate(*bytes, engine->tables.allocator.handle, stream);
     if (!*prefixes) {
-        sz_ngrams_engine_close_(engine, stream);
+        sz_ngrams_engine_free_(engine, stream);
         return sz_bad_alloc_k;
     }
     *residues = (sz_u32_t *)(*prefixes + longest_query + 1);
@@ -643,7 +643,7 @@ STRINGZILLA_CONSTEXPR sz_f64_t sz_ngrams_multiply_add_serial_(sz_f64_t multiplie
 }
 
 /** Advances a prefix chain over one byte, writing @c P(k+1) and answering it for the next step. */
-STRINGZILLA_INLINE sz_f64_t sz_ngrams_f64x1_prefix_step_serial_(sz_f64_t prior, sz_cptr_t text, sz_f64_t *prefixes) {
+STRINGZILLA_INLINE sz_f64_t sz_ngrams_prefix_step_f64x1_serial_(sz_f64_t prior, sz_cptr_t text, sz_f64_t *prefixes) {
     sz_f64_t const next = sz_ngrams_multiply_add_serial_(prior, sz_ngrams_powers_of_256_k[1],
                                                          (sz_f64_t)(sz_u8_t)text[0]);
     prefixes[0] = next;
@@ -652,7 +652,7 @@ STRINGZILLA_INLINE sz_f64_t sz_ngrams_f64x1_prefix_step_serial_(sz_f64_t prior, 
 
 /** One window's residue, R(i, w) = P(i + w) − P(i) · bʷ mod p, from the prefix residues at its
  *  first byte and past its last. */
-STRINGZILLA_CONSTEXPR void sz_ngrams_f64x1_residue_step_serial_(sz_f64_t const *starts, sz_f64_t const *ends,
+STRINGZILLA_CONSTEXPR void sz_ngrams_residue_step_f64x1_serial_(sz_f64_t const *starts, sz_f64_t const *ends,
                                                                 sz_f64_t power, sz_u32_t *residues) {
     sz_f64_t const shifted = sz_ngrams_multiply_add_serial_(starts[0], power, 0.0);
     sz_f64_t residue = ends[0] - shifted;
@@ -665,14 +665,14 @@ STRINGZILLA_CONSTEXPR void sz_ngrams_f64x1_residue_step_serial_(sz_f64_t const *
 STRINGZILLA_INLINE void sz_ngrams_residues_span_serial_(sz_f64_t const *starts, sz_f64_t const *ends, sz_f64_t power,
                                                         sz_size_t count, sz_u32_t *residues) {
     for (sz_size_t window = 0; window != count; ++window)
-        sz_ngrams_f64x1_residue_step_serial_(starts + window, ends + window, power, residues + window);
+        sz_ngrams_residue_step_f64x1_serial_(starts + window, ends + window, power, residues + window);
 }
 
 /** Writes the @p length + 1 prefix residues of @p text into @p prefixes, from zero. */
 STRINGZILLA_INLINE void sz_ngrams_prefixes_serial_(sz_cptr_t text, sz_size_t length, sz_f64_t *prefixes) {
     sz_f64_t prior = prefixes[0] = 0.0;
     for (sz_size_t position = 0; position != length; ++position)
-        prior = sz_ngrams_f64x1_prefix_step_serial_(prior, text + position, prefixes + position + 1);
+        prior = sz_ngrams_prefix_step_f64x1_serial_(prior, text + position, prefixes + position + 1);
 }
 
 /** The residues of every window of @p text at every width into @p residues, width after width,
@@ -726,8 +726,8 @@ STRINGZILLA_INLINE void sz_ngrams_sketch_wide_serial_(sz_cptr_t text, sz_size_t 
             count = sz_min_of_two(ngrams - first, (sz_size_t)sz_ngrams_sketch_block_k);
             starts[0] = trailing;
             for (sz_size_t window = 0; window != count; ++window) {
-                trailing = sz_ngrams_f64x1_prefix_step_serial_(trailing, text + first + window, starts + window + 1);
-                leading = sz_ngrams_f64x1_prefix_step_serial_(leading, text + first + width - 1 + window,
+                trailing = sz_ngrams_prefix_step_f64x1_serial_(trailing, text + first + window, starts + window + 1);
+                leading = sz_ngrams_prefix_step_f64x1_serial_(leading, text + first + width - 1 + window,
                                                               ends + window);
             }
             sz_ngrams_residues_span_serial_(starts, ends, power, count, residues);
@@ -765,8 +765,8 @@ STRINGZILLA_INLINE void sz_ngrams_sketch_segment_serial_(sz_size_t first, sz_siz
 }
 
 /** Hashes the candidates of @p round, four chains at a time, and scores each as @p round says. */
-STRINGZILLA_INLINE void sz_ngrams_round_serial_(sz_ngrams_engine_t const *engine, sz_strings_view_t const *candidates,
-                                                sz_size_t longest_candidate, sz_ngrams_round_t const *round) {
+STRINGZILLA_INLINE void sz_ngrams_walk_serial_(sz_ngrams_engine_t const *engine, sz_strings_view_t const *candidates,
+                                               sz_size_t longest_candidate, sz_ngrams_round_t const *round) {
     sz_size_t const chains = sz_ngrams_interleaved_chains_k;
     sz_size_t const chain_stride = longest_candidate + 1;
     sz_f64_t *const prefixes = round->prefixes;
@@ -795,7 +795,7 @@ STRINGZILLA_INLINE void sz_ngrams_round_serial_(sz_ngrams_engine_t const *engine
         sz_size_t position = 0;
         for (; position != shortest; ++position)
             for (chain = 0; chain != chains; ++chain)
-                priors[chain] = sz_ngrams_f64x1_prefix_step_serial_(priors[chain], texts[chain] + position,
+                priors[chain] = sz_ngrams_prefix_step_f64x1_serial_(priors[chain], texts[chain] + position,
                                                                     prefixes + chain * chain_stride + position + 1);
 
         // One candidate's residues at every width serve every query's table, so the hashing runs
@@ -805,7 +805,7 @@ STRINGZILLA_INLINE void sz_ngrams_round_serial_(sz_ngrams_engine_t const *engine
             sz_size_t const length = lengths[chain];
             sz_f64_t running = priors[chain];
             for (sz_size_t walked = position; walked != length; ++walked)
-                running = sz_ngrams_f64x1_prefix_step_serial_(running, texts[chain] + walked,
+                running = sz_ngrams_prefix_step_f64x1_serial_(running, texts[chain] + walked,
                                                               chain_prefixes + walked + 1);
             sz_u32_t *keys = residues;
             for (sz_size_t width_index = 0; width_index != engine->widths_count; ++width_index) {
@@ -833,7 +833,7 @@ STRINGZILLA_OUTLINED sz_status_t sz_ngrams_overlap_counts_serial_(sz_ngrams_engi
         engine, candidates, radius, counts, STRINGZILLA_NULL, counts_query_stride, counts_candidate_stride,
         sz_ngrams_interleaved_chains_k, workspace, workspace_bytes, &round, &longest_candidate);
     if (prepared != sz_success_k) return prepared;
-    sz_ngrams_round_serial_(engine, candidates, longest_candidate, &round);
+    sz_ngrams_walk_serial_(engine, candidates, longest_candidate, &round);
     return sz_success_k;
 }
 
@@ -903,7 +903,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_overlaps_serial(sz_ngrams_engine_t const *
         engine, candidates, radius, STRINGZILLA_NULL, shares, shares_query_stride, shares_candidate_stride,
         sz_ngrams_interleaved_chains_k, workspace, workspace_bytes, &round, &longest_candidate);
     if (prepared != sz_success_k) return prepared;
-    sz_ngrams_round_serial_(engine, candidates, longest_candidate, &round);
+    sz_ngrams_walk_serial_(engine, candidates, longest_candidate, &round);
     return sz_success_k;
 }
 
@@ -934,11 +934,11 @@ STRINGZILLA_API sz_status_t sz_ngrams_sketch_serial(sz_cptr_t text, sz_size_t le
         sz_size_t walked = 0;
         for (; walked != shortest; ++walked)
             for (chain = 0; chain != chains; ++chain)
-                priors[chain] = sz_ngrams_f64x1_prefix_step_serial_(priors[chain], text + firsts[chain] + walked,
+                priors[chain] = sz_ngrams_prefix_step_f64x1_serial_(priors[chain], text + firsts[chain] + walked,
                                                                     prefixes[chain] + walked + 1);
         for (chain = 0; chain != chains; ++chain) {
             for (sz_size_t own = walked; own != covered[chain]; ++own)
-                priors[chain] = sz_ngrams_f64x1_prefix_step_serial_(priors[chain], text + firsts[chain] + own,
+                priors[chain] = sz_ngrams_prefix_step_f64x1_serial_(priors[chain], text + firsts[chain] + own,
                                                                     prefixes[chain] + own + 1);
             sz_ngrams_sketch_segment_serial_(firsts[chain], length, widths, widths_count, powers, prefixes[chain],
                                              residues, ranks, slots);

@@ -163,7 +163,7 @@ STRINGZILLA_INLINE STRINGZILLA_NO_STACK_PROTECTOR_ sz_u64_t sz_hash_skylake_(sz_
         data_vec.xmm = _mm_maskz_loadu_epi8(sz_u16_mask_until_(length), start);
 
         // Shuffle with the same mask
-        __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_u8x16x4_shuffle_());
+        __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_shuffle_u8x16x4_());
         sz_hash_state_short_update_aligned_westmere_(&state, data_vec.xmm, order_u8x16);
         return sz_hash_state_short_finalize_aligned_westmere_(&state, length);
     }
@@ -178,7 +178,7 @@ STRINGZILLA_INLINE STRINGZILLA_NO_STACK_PROTECTOR_ sz_u64_t sz_hash_skylake_(sz_
         data1_vec.xmm = _mm_maskz_loadu_epi8(sz_u16_mask_until_(length - 16), start + 16);
 
         // Shuffle with the same mask
-        __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_u8x16x4_shuffle_());
+        __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_shuffle_u8x16x4_());
         sz_hash_state_short_update_aligned_westmere_(&state, data0_vec.xmm, order_u8x16);
         sz_hash_state_short_update_aligned_westmere_(&state, data1_vec.xmm, order_u8x16);
         return sz_hash_state_short_finalize_aligned_westmere_(&state, length);
@@ -195,7 +195,7 @@ STRINGZILLA_INLINE STRINGZILLA_NO_STACK_PROTECTOR_ sz_u64_t sz_hash_skylake_(sz_
         data2_vec.xmm = _mm_maskz_loadu_epi8(sz_u16_mask_until_(length - 32), start + 32);
 
         // Shuffle with the same mask
-        __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_u8x16x4_shuffle_());
+        __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_shuffle_u8x16x4_());
         sz_hash_state_short_update_aligned_westmere_(&state, data0_vec.xmm, order_u8x16);
         sz_hash_state_short_update_aligned_westmere_(&state, data1_vec.xmm, order_u8x16);
         sz_hash_state_short_update_aligned_westmere_(&state, data2_vec.xmm, order_u8x16);
@@ -214,7 +214,7 @@ STRINGZILLA_INLINE STRINGZILLA_NO_STACK_PROTECTOR_ sz_u64_t sz_hash_skylake_(sz_
         data3_vec.xmm = _mm_maskz_loadu_epi8(sz_u16_mask_until_(length - 48), start + 48);
 
         // Shuffle with the same mask
-        __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_u8x16x4_shuffle_());
+        __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_shuffle_u8x16x4_());
         sz_hash_state_short_update_aligned_westmere_(&state, data0_vec.xmm, order_u8x16);
         sz_hash_state_short_update_aligned_westmere_(&state, data1_vec.xmm, order_u8x16);
         sz_hash_state_short_update_aligned_westmere_(&state, data2_vec.xmm, order_u8x16);

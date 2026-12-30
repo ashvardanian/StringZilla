@@ -24,8 +24,8 @@
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_NEON_
 
-#include "stringzilla/utf8_sentences/tables.h" // `sz_utf8_sentence_break_flat_pages_k`
-#include "stringzilla/utf8_sentences/serial.h" // `sz_utf8_sentence_break_carry_t`
+#include "stringzilla/utf8_sentences/tables.h" // `sz_utf8_sentences_flat_pages_k`
+#include "stringzilla/utf8_sentences/serial.h" // `sz_utf8_sentences_carry_t`
 #include "stringzilla/utf8_runes/neon.h"       // `sz_utf8_rune_window_neon_t`
 
 #if defined(__cplusplus)
@@ -47,7 +47,7 @@ extern "C" {
  *  low end, so bit j of the result is the j-th set bit of @p value within @p selector. NEON has
  *  no @c pext; the sparse loop trips once per set @p selector bit, the codepoint-dense
  *  compaction over the start lanes. Bit-exact with BMI2. */
-STRINGZILLA_INLINE sz_u64_t sz_sentence_break_pext_neon_(sz_u64_t value, sz_u64_t selector) {
+STRINGZILLA_INLINE sz_u64_t sz_utf8_sentences_pext_neon_(sz_u64_t value, sz_u64_t selector) {
     sz_u64_t result = 0;
     sz_u64_t out_bit = 1;
     while (selector) {
@@ -63,7 +63,7 @@ STRINGZILLA_INLINE sz_u64_t sz_sentence_break_pext_neon_(sz_u64_t value, sz_u64_
  *  @p selector, so the j-th set bit of @p selector receives bit j of @p value. NEON has no
  *  @c pdep; the sparse loop trips once per set @p selector bit, the dense-boundary scatter back
  *  onto codepoint-start lanes. Bit-exact with BMI2. */
-STRINGZILLA_INLINE sz_u64_t sz_sentence_break_pdep_neon_(sz_u64_t value, sz_u64_t selector) {
+STRINGZILLA_INLINE sz_u64_t sz_utf8_sentences_pdep_neon_(sz_u64_t value, sz_u64_t selector) {
     sz_u64_t result = 0;
     while (selector) {
         sz_u64_t const low = selector & (~selector + 1); // lowest set bit of `selector`
@@ -80,7 +80,7 @@ STRINGZILLA_INLINE sz_u64_t sz_sentence_break_pdep_neon_(sz_u64_t value, sz_u64_
 
 /** Expands a 16-bit lane mask into a @c uint8x16_t select vector, byte i = 0xFF when bit i is
  *  set, the NEON twin of @ref sz_utf8_byte_mask_from_bits_haswell_ confined to one quarter. */
-STRINGZILLA_INLINE uint8x16_t sz_sentence_break_byte_mask_from_bits_neon_(sz_u64_t bits) {
+STRINGZILLA_INLINE uint8x16_t sz_utf8_sentences_byte_mask_from_bits_neon_(sz_u64_t bits) {
     static sz_u8_t const byte_router_lanes[16] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1};
     static sz_u8_t const bit_select_lanes[16] = {1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128};
     uint8x16_t const broadcast_u8x16 = vreinterpretq_u8_u16(vdupq_n_u16((sz_u16_t)bits));
@@ -94,7 +94,7 @@ STRINGZILLA_INLINE uint8x16_t sz_sentence_break_byte_mask_from_bits_neon_(sz_u64
 /**
  *  @brief Reconstructs the BMP 2- and 3-byte codepoint high and low bytes for one 16-lane quarter
  *      from edge-masked forward neighbours: the NEON twin of
- *      @ref sz_utf8_sentence_break_bmp_highlow_haswell_.
+ *      @ref sz_utf8_sentences_bmp_highlow_haswell_.
  *
  *  The shared rune-window decode built <tt>window.{high,low}</tt> from its own mod-64-wrapping
  *  neighbours, so a 2- or 3-byte lead straddling the loaded edge would read a wrapped byte as its
@@ -105,7 +105,7 @@ STRINGZILLA_INLINE uint8x16_t sz_sentence_break_byte_mask_from_bits_neon_(sz_u64
  *  nor a 3-byte lead keep @p raw_u8x16 as the low byte and zero as the high byte; the classifier
  *  re-seats raw and 4-byte lanes anyway.
  */
-STRINGZILLA_INLINE void sz_utf8_sentence_break_bmp_highlow_neon_( //
+STRINGZILLA_INLINE void sz_utf8_sentences_bmp_highlow_neon_( //
     uint8x16_t raw_u8x16, uint8x16_t next1_u8x16, uint8x16_t next2_u8x16, sz_u64_t two_bits, sz_u64_t three_bits,
     uint8x16_t *out_high_u8x16, uint8x16_t *out_low_u8x16) {
     uint8x16_t const low_two_bits_u8x16 = vdupq_n_u8(0x03);
@@ -121,8 +121,8 @@ STRINGZILLA_INLINE void sz_utf8_sentence_break_bmp_highlow_neon_( //
                                                  sz_utf8_srl8_neon_(next1_u8x16, 2, 0x0F));
     uint8x16_t const three_low_u8x16 = vorrq_u8(vshlq_n_u8(vandq_u8(next1_u8x16, low_two_bits_u8x16), 6),
                                                 vandq_u8(next2_u8x16, low_six_bits_u8x16));
-    uint8x16_t const two_select_u8x16 = sz_sentence_break_byte_mask_from_bits_neon_(two_bits);
-    uint8x16_t const three_select_u8x16 = sz_sentence_break_byte_mask_from_bits_neon_(three_bits);
+    uint8x16_t const two_select_u8x16 = sz_utf8_sentences_byte_mask_from_bits_neon_(two_bits);
+    uint8x16_t const three_select_u8x16 = sz_utf8_sentences_byte_mask_from_bits_neon_(three_bits);
     uint8x16_t high_u8x16 = vdupq_n_u8(0);
     uint8x16_t low_u8x16 = raw_u8x16;
     high_u8x16 = vbslq_u8(two_select_u8x16, two_high_u8x16, high_u8x16);
@@ -134,47 +134,46 @@ STRINGZILLA_INLINE void sz_utf8_sentence_break_bmp_highlow_neon_( //
 
 /** Sentence_Break class byte for sixteen BMP codepoints, with per-lane high = cp >> 8 and low =
  *  cp & 0xFF, from the flat page-compressed table via @c sz_utf8_rune_flat_lookup_neon_, the
- *  NEON twin of @ref sz_utf8_sentence_break_bmp_class_haswell_. Bit-exact with
+ *  NEON twin of @ref sz_utf8_sentences_bmp_class_haswell_. Bit-exact with
  *  @c sz_rune_sentence_break_property over the whole BMP. Operates on one quarter; the caller
  *  iterates the four quarters. */
-STRINGZILLA_INLINE uint8x16_t sz_utf8_sentence_break_bmp_class_neon_(uint8x16_t high_bytes_u8x16,
-                                                                     uint8x16_t low_bytes_u8x16) {
-    return sz_utf8_rune_flat_lookup_neon_(sz_utf8_sentence_break_bmp_page_lut_, sz_utf8_sentence_break_flat_bmp_,
-                                          (int)sz_utf8_sentence_break_flat_pages_k, high_bytes_u8x16, low_bytes_u8x16);
+STRINGZILLA_INLINE uint8x16_t sz_utf8_sentences_bmp_class_neon_(uint8x16_t high_bytes_u8x16,
+                                                                uint8x16_t low_bytes_u8x16) {
+    return sz_utf8_rune_flat_lookup_neon_(sz_utf8_sentences_bmp_page_lut_, sz_utf8_sentences_flat_bmp_,
+                                          (int)sz_utf8_sentences_flat_pages_k, high_bytes_u8x16, low_bytes_u8x16);
 }
 
 /** Sentence_Break class byte for sixteen astral codepoints over the 20-bit <tt>offset = cp - 0x10000</tt>
- *  with a 5-nibble cascade, the NEON twin of @ref sz_utf8_sentence_break_astral_class_haswell_.
+ *  with a 5-nibble cascade, the NEON twin of @ref sz_utf8_sentences_astral_class_haswell_.
  *  Per-lane bytes: @p plane holds <tt>(offset >> 16) & 0xFF</tt>, of which only the low nibble matters,
  *  @p high holds <tt>(offset >> 8) & 0xFF</tt>, and @p low holds <tt>offset & 0xFF</tt>. Operates on one quarter
  *  and is bit-exact with @c sz_rune_sentence_break_property over all of the astral planes. */
-STRINGZILLA_INLINE uint8x16_t sz_utf8_sentence_break_astral_class_neon_(uint8x16_t plane_u8x16, uint8x16_t high_u8x16,
-                                                                        uint8x16_t low_u8x16) {
+STRINGZILLA_INLINE uint8x16_t sz_utf8_sentences_astral_class_neon_(uint8x16_t plane_u8x16, uint8x16_t high_u8x16,
+                                                                   uint8x16_t low_u8x16) {
     uint8x16_t const low_nibble_mask_u8x16 = vdupq_n_u8(0x0F);
     uint8x16_t const n4_u8x16 = vandq_u8(plane_u8x16, low_nibble_mask_u8x16);
     uint8x16_t const n3_u8x16 = vandq_u8(vshrq_n_u8(high_u8x16, 4), low_nibble_mask_u8x16);
     uint8x16_t const stage1_index_u8x16 = vorrq_u8(vshlq_n_u8(n4_u8x16, 4), n3_u8x16);
-    uint8x16_t const page_u8x16 = sz_utf8_rune_lut256_neon_(sz_utf8_sentence_break_astral_stage1_, stage1_index_u8x16);
+    uint8x16_t const page_u8x16 = sz_utf8_rune_lut256_neon_(sz_utf8_sentences_astral_stage1_, stage1_index_u8x16);
     uint8x16_t const n2_u8x16 = vandq_u8(high_u8x16, low_nibble_mask_u8x16);
     uint8x16_t const leaf2_lo_u8x16 = sz_utf8_rune_cascade_stage_neon_(
-        sz_utf8_sentence_break_astral_stage2_low_, sz_utf8_sentence_break_astral_stage2_low_count_k / 16, page_u8x16,
-        n2_u8x16);
+        sz_utf8_sentences_astral_stage2_low_, sz_utf8_sentences_astral_stage2_low_count_k / 16, page_u8x16, n2_u8x16);
     uint8x16_t const n1_u8x16 = vandq_u8(vshrq_n_u8(low_u8x16, 4), low_nibble_mask_u8x16);
-    uint8x16_t const leaf_lo_u8x16 = sz_utf8_rune_cascade_stage_neon_(
-        sz_utf8_sentence_break_astral_stage3_low_, sz_utf8_sentence_break_astral_stage3_low_count_k / 16,
-        leaf2_lo_u8x16, n1_u8x16);
-    uint8x16_t const leaf_hi_u8x16 = sz_utf8_rune_cascade_stage_neon_(
-        sz_utf8_sentence_break_astral_stage3_high_, sz_utf8_sentence_break_astral_stage3_high_count_k / 16,
-        leaf2_lo_u8x16, n1_u8x16);
+    uint8x16_t const leaf_lo_u8x16 = sz_utf8_rune_cascade_stage_neon_(sz_utf8_sentences_astral_stage3_low_,
+                                                                      sz_utf8_sentences_astral_stage3_low_count_k / 16,
+                                                                      leaf2_lo_u8x16, n1_u8x16);
+    uint8x16_t const leaf_hi_u8x16 = sz_utf8_rune_cascade_stage_neon_(sz_utf8_sentences_astral_stage3_high_,
+                                                                      sz_utf8_sentences_astral_stage3_high_count_k / 16,
+                                                                      leaf2_lo_u8x16, n1_u8x16);
     uint8x16_t const n0_u8x16 = vandq_u8(low_u8x16, low_nibble_mask_u8x16);
     uint8x16_t const leaf_group_u8x16 = vorrq_u8(vandq_u8(vshrq_n_u8(leaf_lo_u8x16, 4), low_nibble_mask_u8x16),
                                                  vshlq_n_u8(leaf_hi_u8x16, 4));
     uint8x16_t const leaf_low_nibble_u8x16 = vandq_u8(leaf_lo_u8x16, low_nibble_mask_u8x16);
     uint8x16_t const stage4_lut_index_u8x16 = vorrq_u8(vshlq_n_u8(leaf_low_nibble_u8x16, 4), n0_u8x16);
     uint8x16_t result_u8x16 = vdupq_n_u8(0);
-    for (int group = 0; group < (int)sz_utf8_sentence_break_astral_leaf_groups_k; ++group) {
-        uint8x16_t const value_u8x16 = sz_utf8_rune_lut256_neon_(
-            sz_utf8_sentence_break_astral_stage4_groups_ + group * 256, stage4_lut_index_u8x16);
+    for (int group = 0; group < (int)sz_utf8_sentences_astral_leaf_groups_k; ++group) {
+        uint8x16_t const value_u8x16 = sz_utf8_rune_lut256_neon_(sz_utf8_sentences_astral_stage4_groups_ + group * 256,
+                                                                 stage4_lut_index_u8x16);
         uint8x16_t const here_u8x16 = vceqq_u8(leaf_group_u8x16, vdupq_n_u8((sz_u8_t)group));
         result_u8x16 = vbslq_u8(here_u8x16, value_u8x16, result_u8x16);
     }
@@ -183,7 +182,7 @@ STRINGZILLA_INLINE uint8x16_t sz_utf8_sentence_break_astral_class_neon_(uint8x16
 
 /**
  *  @brief Per-byte-lane Sentence_Break class for one decoded window quarter, fully in-register and
- *      zero-scalar: the NEON twin of @ref sz_utf8_sentence_break_classify_half_haswell_.
+ *      zero-scalar: the NEON twin of @ref sz_utf8_sentences_classify_half_haswell_.
  *
  *  The decoded window only carries the 2- and 3-byte high and low reconstruction; this leaf
  *  rebuilds the ASCII codepoint bytes, <tt>low = raw</tt> and <tt>high = 0</tt>, and the 4-byte ones, high and
@@ -192,7 +191,7 @@ STRINGZILLA_INLINE uint8x16_t sz_utf8_sentence_break_astral_class_neon_(uint8x16
  *  through the astral cascade. The class on non-codepoint-start lanes is irrelevant, as the dense
  *  compaction only reads start lanes, so those lanes are never selected.
  */
-STRINGZILLA_INLINE uint8x16_t sz_utf8_sentence_break_classify_quarter_neon_( //
+STRINGZILLA_INLINE uint8x16_t sz_utf8_sentences_classify_quarter_neon_( //
     uint8x16_t window_high_u8x16, uint8x16_t window_low_u8x16, uint8x16_t raw_u8x16, uint8x16_t next1_u8x16,
     uint8x16_t next2_u8x16, uint8x16_t next3_u8x16, sz_u64_t four_byte_bits) {
     uint8x16_t const low_two_bits_u8x16 = vdupq_n_u8(0x03);
@@ -222,7 +221,7 @@ STRINGZILLA_INLINE uint8x16_t sz_utf8_sentence_break_classify_quarter_neon_( //
         uint8x16_t const four_high_u8x16 = vorrq_u8(
             vandq_u8(vshlq_n_u8(vandq_u8(next1_u8x16, low_four_bits_u8x16), 4), vdupq_n_u8(0xF0)),
             sz_utf8_srl8_neon_(next2_u8x16, 2, 0x0F));
-        uint8x16_t const four_select_u8x16 = sz_sentence_break_byte_mask_from_bits_neon_(four_byte_bits);
+        uint8x16_t const four_select_u8x16 = sz_utf8_sentences_byte_mask_from_bits_neon_(four_byte_bits);
         low_u8x16 = vbslq_u8(four_select_u8x16, four_low_u8x16, low_u8x16);
         high_u8x16 = vbslq_u8(four_select_u8x16, four_high_u8x16, high_u8x16);
 
@@ -243,13 +242,12 @@ STRINGZILLA_INLINE uint8x16_t sz_utf8_sentence_break_classify_quarter_neon_( //
         uint8x16_t const is_astral_u8x16 = vandq_u8(plane_nonzero_u8x16, plane_le_16_u8x16);
         uint8x16_t const is_overrange_u8x16 = vbicq_u8(plane_nonzero_u8x16, plane_le_16_u8x16); // plane != 0 && > 16
         uint8x16_t const plane_off_u8x16 = vsubq_u8(vandq_u8(is_astral_u8x16, plane_u8x16), vdupq_n_u8(1));
-        uint8x16_t const bmp_u8x16 = sz_utf8_sentence_break_bmp_class_neon_(high_u8x16, low_u8x16);
-        uint8x16_t const astral_u8x16 = sz_utf8_sentence_break_astral_class_neon_(plane_off_u8x16, high_u8x16,
-                                                                                  low_u8x16);
+        uint8x16_t const bmp_u8x16 = sz_utf8_sentences_bmp_class_neon_(high_u8x16, low_u8x16);
+        uint8x16_t const astral_u8x16 = sz_utf8_sentences_astral_class_neon_(plane_off_u8x16, high_u8x16, low_u8x16);
         uint8x16_t const classed_u8x16 = vbslq_u8(is_astral_u8x16, astral_u8x16, bmp_u8x16); // BMP@0, astral@[1,16]
         return vbicq_u8(classed_u8x16, is_overrange_u8x16); // force plane >= 17 lanes to Other (0)
     }
-    return sz_utf8_sentence_break_bmp_class_neon_(high_u8x16, low_u8x16);
+    return sz_utf8_sentences_bmp_class_neon_(high_u8x16, low_u8x16);
 }
 
 #pragma endregion In register vectorized classifier
@@ -258,16 +256,16 @@ STRINGZILLA_INLINE uint8x16_t sz_utf8_sentence_break_classify_quarter_neon_( //
 
 /** Builds the per-class membership frame from the dense class byte stream with NEON compares:
  *  each class is one @c vceqq_u8 per quarter OR-combined to a u64, the NEON twin of
- *  @ref sz_utf8_sentence_break_frame_haswell_ with no scalar pass. The dense stream is at most
+ *  @ref sz_utf8_sentences_frame_haswell_ with no scalar pass. The dense stream is at most
  *  64 lanes, held as four @c uint8x16_t quarters. */
-STRINGZILLA_INLINE sz_utf8_sentence_break_frame_t sz_utf8_sentence_break_frame_neon_(sz_u8_t const *dense_classes,
-                                                                                     sz_u64_t valid) {
+STRINGZILLA_INLINE sz_utf8_sentences_frame_t sz_utf8_sentences_frame_neon_(sz_u8_t const *dense_classes,
+                                                                           sz_u64_t valid) {
     uint8x16_t dense_u8x16[4];
     dense_u8x16[0] = vld1q_u8(dense_classes + 0);
     dense_u8x16[1] = vld1q_u8(dense_classes + 16);
     dense_u8x16[2] = vld1q_u8(dense_classes + 32);
     dense_u8x16[3] = vld1q_u8(dense_classes + 48);
-    sz_utf8_sentence_break_frame_t frame;
+    sz_utf8_sentences_frame_t frame;
     for (int cls = 0; cls < 15; ++cls) {
         uint8x16_t const value_u8x16 = vdupq_n_u8((sz_u8_t)cls);
         frame.by_class[cls] = sz_utf8_mask_combine_neon_(
@@ -280,19 +278,18 @@ STRINGZILLA_INLINE sz_utf8_sentence_break_frame_t sz_utf8_sentence_break_frame_n
 
 /** Runs the portable rule engine over a dense class stream, building the frame with
  *  NEON compares first. */
-STRINGZILLA_INLINE sz_utf8_sentence_break_window_t sz_utf8_sentence_break_decide_dense_neon_( //
-    sz_u8_t const *dense_classes, sz_size_t count, sz_utf8_sentence_break_carry_t *carry, sz_bool_t more_text) {
+STRINGZILLA_INLINE sz_utf8_sentences_window_t sz_utf8_sentences_decide_dense_neon_( //
+    sz_u8_t const *dense_classes, sz_size_t count, sz_utf8_sentences_carry_t *carry, sz_bool_t more_text) {
     sz_u64_t const valid = (count >= 64) ? ~0ull : ((1ull << count) - 1);
-    sz_utf8_sentence_break_frame_t const frame = sz_utf8_sentence_break_frame_neon_(dense_classes, valid);
-    return sz_utf8_sentence_break_decide_block_(&frame, dense_classes, count, carry, more_text);
+    sz_utf8_sentences_frame_t const frame = sz_utf8_sentences_frame_neon_(dense_classes, valid);
+    return sz_utf8_sentences_decide_block_(&frame, dense_classes, count, carry, more_text);
 }
 
 /** Largest byte prefix of the window whose codepoints are all fully loaded, the NEON twin of
- *  @ref sz_utf8_sentence_break_complete_limit_haswell_ over the NEON window struct. Never below
- *  1 when the window is non-empty. */
-STRINGZILLA_INLINE sz_size_t sz_utf8_sentence_break_complete_limit_neon_(sz_utf8_rune_window_neon_t window,
-                                                                         sz_u8_t const *bytes_after,
-                                                                         sz_bool_t more_text) {
+ *  @ref sz_utf8_sentences_complete_limit_haswell_ over the NEON window struct. Never below 1 when
+ *  the window is non-empty. */
+STRINGZILLA_INLINE sz_size_t sz_utf8_sentences_complete_limit_neon_(sz_utf8_rune_window_neon_t window,
+                                                                    sz_u8_t const *bytes_after, sz_bool_t more_text) {
     sz_size_t const loaded = window.loaded;
     if (!more_text) return loaded;
     sz_u64_t const valid = sz_u64_mask_until_serial_(loaded);
@@ -322,7 +319,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_sentence_break_complete_limit_neon_(sz_utf8
  *
  *  Bit-exact with @c sz_utf8_sentences_serial, @c sz_utf8_sentences_haswell, and
  *  @c sz_utf8_sentences_icelake: a NEON window, classify, and dense-compaction front-end feeds the
- *  shared portable rule engine @ref sz_utf8_sentence_break_decide_block_, whose dense breaks are
+ *  shared portable rule engine @ref sz_utf8_sentences_decide_block_, whose dense breaks are
  *  scattered back to byte lanes.
  */
 STRINGZILLA_INLINE sz_size_t sz_utf8_sentences_neon_( //
@@ -337,9 +334,9 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_sentences_neon_( //
     sz_size_t sentence_start = 0;
     sz_size_t position = 0;
 
-    sz_utf8_sentence_break_carry_t carry;
+    sz_utf8_sentences_carry_t carry;
     carry.have_prev = 0;
-    carry.prev_raw = carry.prev_eff = carry.prev_prev_eff = (sz_u8_t)sz_sentence_break_other_k;
+    carry.prev_raw = carry.prev_eff = carry.prev_prev_eff = (sz_u8_t)sz_utf8_sentences_other_k;
     carry.in_shadow = carry.shadow_aterm = carry.shadow_saw_sp = 0;
     carry.sb8_pending = 0;
 
@@ -368,11 +365,11 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_sentences_neon_( //
         for (int quarter = 0; quarter < 4; ++quarter) {
             int const lane_base = quarter * 16;
             next1_u8x16[quarter] = vandq_u8(next1_u8x16[quarter],
-                                            sz_sentence_break_byte_mask_from_bits_neon_(keep1 >> lane_base));
+                                            sz_utf8_sentences_byte_mask_from_bits_neon_(keep1 >> lane_base));
             next2_u8x16[quarter] = vandq_u8(next2_u8x16[quarter],
-                                            sz_sentence_break_byte_mask_from_bits_neon_(keep2 >> lane_base));
+                                            sz_utf8_sentences_byte_mask_from_bits_neon_(keep2 >> lane_base));
             next3_u8x16[quarter] = vandq_u8(next3_u8x16[quarter],
-                                            sz_sentence_break_byte_mask_from_bits_neon_(keep3 >> lane_base));
+                                            sz_utf8_sentences_byte_mask_from_bits_neon_(keep3 >> lane_base));
         }
 
         //  Classify every byte-lane to a Sentence_Break class byte, one quarter at a time, and store to a 64-byte
@@ -384,18 +381,17 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_sentences_neon_( //
         for (int quarter = 0; quarter < 4; ++quarter) {
             int const lane_base = quarter * 16;
             uint8x16_t high_q_u8x16, low_q_u8x16;
-            sz_utf8_sentence_break_bmp_highlow_neon_(window.window_u8x16s[quarter], next1_u8x16[quarter],
-                                                     next2_u8x16[quarter], window.two_byte_starts >> lane_base,
-                                                     window.three_byte_starts >> lane_base, &high_q_u8x16,
-                                                     &low_q_u8x16);
-            uint8x16_t const classes_q_u8x16 = sz_utf8_sentence_break_classify_quarter_neon_(
+            sz_utf8_sentences_bmp_highlow_neon_(window.window_u8x16s[quarter], next1_u8x16[quarter],
+                                                next2_u8x16[quarter], window.two_byte_starts >> lane_base,
+                                                window.three_byte_starts >> lane_base, &high_q_u8x16, &low_q_u8x16);
+            uint8x16_t const classes_q_u8x16 = sz_utf8_sentences_classify_quarter_neon_(
                 high_q_u8x16, low_q_u8x16, window.window_u8x16s[quarter], next1_u8x16[quarter], next2_u8x16[quarter],
                 next3_u8x16[quarter], window.four_byte_starts >> lane_base);
             vst1q_u8(class_bytes + lane_base, classes_q_u8x16);
         }
 
-        sz_size_t const complete_limit = sz_utf8_sentence_break_complete_limit_neon_(
-            window, text_u8 + position + loaded, more_text);
+        sz_size_t const complete_limit = sz_utf8_sentences_complete_limit_neon_(window, text_u8 + position + loaded,
+                                                                                more_text);
 
         //  Dense compaction: pack the start-lane classes into a dense `0..count-1` array via software-`pext` lane
         //  shuffles (NEON has no `vpcompressb`).
@@ -413,9 +409,9 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_sentences_neon_( //
             }
         }
 
-        sz_utf8_sentence_break_carry_t carry_full = carry;
-        sz_utf8_sentence_break_window_t const win = sz_utf8_sentence_break_decide_dense_neon_(
-            dense_classes, dense_count, &carry_full, more_text);
+        sz_utf8_sentences_carry_t carry_full = carry;
+        sz_utf8_sentences_window_t const win = sz_utf8_sentences_decide_dense_neon_(dense_classes, dense_count,
+                                                                                    &carry_full, more_text);
 
         //  Resolve a previously deferred SB8 boundary before any of this window's boundaries.
         if (sb8_pending_active && win.sb8_resolution != 0) {
@@ -431,13 +427,13 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_sentences_neon_( //
         //  Scatter the trusted dense breaks back to byte lanes (software-`pdep` into the dense start lanes).
         sz_size_t const dense_adv = win.resolved;
         sz_u64_t const dense_breaks = win.breaks & sz_u64_mask_until_serial_(dense_adv);
-        sz_u64_t boundary_lanes = sz_sentence_break_pdep_neon_(dense_breaks, dense_start_lanes);
+        sz_u64_t boundary_lanes = sz_utf8_sentences_pdep_neon_(dense_breaks, dense_start_lanes);
         if (!carry.have_prev) boundary_lanes &= ~1ull;
 
         sz_size_t byte_adv;
         if (dense_adv >= dense_count) { byte_adv = complete_limit ? complete_limit : loaded; }
         else {
-            sz_u64_t const upto = sz_sentence_break_pdep_neon_((1ull << dense_adv), dense_start_lanes);
+            sz_u64_t const upto = sz_utf8_sentences_pdep_neon_((1ull << dense_adv), dense_start_lanes);
             byte_adv = (sz_size_t)sz_u64_ctz_neon_(upto);
         }
 
@@ -450,8 +446,8 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_sentences_neon_( //
             position += byte_adv;
         }
         else if (dense_adv > 0) {
-            sz_utf8_sentence_break_carry_t carry_to_edge = carry;
-            sz_utf8_sentence_break_decide_dense_neon_(dense_classes, dense_adv, &carry_to_edge, sz_true_k);
+            sz_utf8_sentences_carry_t carry_to_edge = carry;
+            sz_utf8_sentences_decide_dense_neon_(dense_classes, dense_adv, &carry_to_edge, sz_true_k);
             carry = carry_to_edge;
             position += byte_adv;
         }

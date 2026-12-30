@@ -14,7 +14,7 @@
 
 #include "stringzilla/utf8_tokens/serial.h" // `sz_utf8_newlines_serial`
 #include "stringzilla/utf8_runes/icelake.h" // `sz_utf8_rune_window_t`, `sz_utf8_lane_identity_icelake_`
-#include "stringzilla/utf8_tokens/tables.h" // `sz_utf8_delimiter_bmp_bitmaps_count_k`
+#include "stringzilla/utf8_tokens/tables.h" // `sz_utf8_tokens_bmp_bitmaps_count_k`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -237,7 +237,7 @@ STRINGZILLA_API sz_status_t sz_utf8_whitespaces_icelake(                        
 
 /** Per-lane single-bit test <tt>(bitmap_byte >> (low & 7)) & 1</tt> over all 64 lanes of
  *  @p bitmap_byte_u8x64 and @p low_u8x64, as a mask. */
-STRINGZILLA_INLINE __mmask64 sz_delimiter_test_bit_icelake_(__m512i bitmap_byte_u8x64, __m512i low_u8x64) {
+STRINGZILLA_INLINE __mmask64 sz_utf8_tokens_test_bit_icelake_(__m512i bitmap_byte_u8x64, __m512i low_u8x64) {
     __m512i const bit_table_u8x64 = _mm512_broadcast_i32x4(_mm_setr_epi8( //
         1, 2, 4, 8, 16, 32, 64, (char)128, 0, 0, 0, 0, 0, 0, 0, 0));
     __m512i const bit_mask_u8x64 = _mm512_permutexvar_epi8(_mm512_and_si512(low_u8x64, _mm512_set1_epi8(0x07)),
@@ -245,8 +245,8 @@ STRINGZILLA_INLINE __mmask64 sz_delimiter_test_bit_icelake_(__m512i bitmap_byte_
     return _mm512_test_epi8_mask(bitmap_byte_u8x64, bit_mask_u8x64);
 }
 
-STRINGZILLA_INLINE __m512i sz_delimiter_pack_chunks_epi8_icelake_(__m512i chunk0_u32x16, __m512i chunk1_u32x16,
-                                                                  __m512i chunk2_u32x16, __m512i chunk3_u32x16) {
+STRINGZILLA_INLINE __m512i sz_utf8_tokens_pack_chunks_epi8_icelake_(__m512i chunk0_u32x16, __m512i chunk1_u32x16,
+                                                                    __m512i chunk2_u32x16, __m512i chunk3_u32x16) {
     // Each chunk holds 16 byte-domain results in its low 16 32-bit lanes; place them in byte order [0,64).
     __m512i result_u8x64 = _mm512_castsi128_si512(_mm512_cvtepi32_epi8(chunk0_u32x16));
     result_u8x64 = _mm512_mask_expand_epi8(result_u8x64, _cvtu64_mask64((sz_u64_t)0xFFFFull << 16),
@@ -267,8 +267,8 @@ STRINGZILLA_INLINE __m512i sz_delimiter_pack_chunks_epi8_icelake_(__m512i chunk0
  *  bit <tt>(low & 7)</tt> is tested. ASCII lanes (high == 0) fall through naturally, as block 0 encodes
  *  the ASCII delimiter set.
  */
-STRINGZILLA_INLINE __mmask64 sz_delimiter_bmp_membership_icelake_(__m512i window_u8x64, __m512i high_in_u8x64,
-                                                                  __m512i low_in_u8x64) {
+STRINGZILLA_INLINE __mmask64 sz_utf8_tokens_bmp_membership_icelake_(__m512i window_u8x64, __m512i high_in_u8x64,
+                                                                    __m512i low_in_u8x64) {
     // The decode window only reconstructs `high`/`low` for 2-/3-byte leads; ASCII lanes (top bit clear) carry their
     // codepoint in the raw byte itself, so override them with (high=0, low=byte) before addressing the BMP tables.
     __mmask64 const ascii_m64 = ~_mm512_movepi8_mask(window_u8x64);
@@ -280,11 +280,11 @@ STRINGZILLA_INLINE __mmask64 sz_delimiter_bmp_membership_icelake_(__m512i window
     __m512i const high1_u32x16 = _mm512_cvtepu8_epi32(_mm512_extracti32x4_epi32(high_u8x64, 1));
     __m512i const high2_u32x16 = _mm512_cvtepu8_epi32(_mm512_extracti32x4_epi32(high_u8x64, 2));
     __m512i const high3_u32x16 = _mm512_cvtepu8_epi32(_mm512_extracti32x4_epi32(high_u8x64, 3));
-    __m512i const block_id_u8x64 = sz_delimiter_pack_chunks_epi8_icelake_(
-        sz_utf8_rune_permute256_icelake_(sz_utf8_delimiter_bmp_block_, high0_u32x16),
-        sz_utf8_rune_permute256_icelake_(sz_utf8_delimiter_bmp_block_, high1_u32x16),
-        sz_utf8_rune_permute256_icelake_(sz_utf8_delimiter_bmp_block_, high2_u32x16),
-        sz_utf8_rune_permute256_icelake_(sz_utf8_delimiter_bmp_block_, high3_u32x16));
+    __m512i const block_id_u8x64 = sz_utf8_tokens_pack_chunks_epi8_icelake_(
+        sz_utf8_rune_permute256_icelake_(sz_utf8_tokens_bmp_block_, high0_u32x16),
+        sz_utf8_rune_permute256_icelake_(sz_utf8_tokens_bmp_block_, high1_u32x16),
+        sz_utf8_rune_permute256_icelake_(sz_utf8_tokens_bmp_block_, high2_u32x16),
+        sz_utf8_rune_permute256_icelake_(sz_utf8_tokens_bmp_block_, high3_u32x16));
 
     // bit_index = block_id*32 + (low>>3), as 16-bit indices in [0, 1664); read through the page network.
     __m512i const nibble_u8x64 = _mm512_srli_epi16(_mm512_and_si512(low_u8x64, _mm512_set1_epi8((char)0xF8)), 3);
@@ -298,12 +298,12 @@ STRINGZILLA_INLINE __mmask64 sz_delimiter_bmp_membership_icelake_(__m512i window
             _mm512_and_si512(_mm512_unpackhi_epi8(block_id_u8x64, _mm512_setzero_si512()), _mm512_set1_epi16(0x00FF)),
             5),
         _mm512_and_si512(_mm512_unpackhi_epi8(nibble_u8x64, _mm512_setzero_si512()), _mm512_set1_epi16(0x001F)));
-    __m512i const byte_lo_u16x32 = sz_utf8_rune_gather_byte_(sz_utf8_delimiter_bmp_bitmaps_,
-                                                             sz_utf8_delimiter_bmp_bitmaps_count_k * 32, idx_lo_u16x32);
-    __m512i const byte_hi_u16x32 = sz_utf8_rune_gather_byte_(sz_utf8_delimiter_bmp_bitmaps_,
-                                                             sz_utf8_delimiter_bmp_bitmaps_count_k * 32, idx_hi_u16x32);
+    __m512i const byte_lo_u16x32 = sz_utf8_rune_gather_byte_(sz_utf8_tokens_bmp_bitmaps_,
+                                                             sz_utf8_tokens_bmp_bitmaps_count_k * 32, idx_lo_u16x32);
+    __m512i const byte_hi_u16x32 = sz_utf8_rune_gather_byte_(sz_utf8_tokens_bmp_bitmaps_,
+                                                             sz_utf8_tokens_bmp_bitmaps_count_k * 32, idx_hi_u16x32);
     __m512i const bitmap_byte_u8x64 = _mm512_packus_epi16(byte_lo_u16x32, byte_hi_u16x32);
-    return sz_delimiter_test_bit_icelake_(bitmap_byte_u8x64, low_u8x64);
+    return sz_utf8_tokens_test_bit_icelake_(bitmap_byte_u8x64, low_u8x64);
 }
 
 /**
@@ -343,8 +343,8 @@ STRINGZILLA_INLINE __mmask64 sz_delimiter_astral_membership_icelake_(__m512i win
         __m512i const sub_u32x16 = _mm512_and_si512(_mm512_srli_epi32(offset_u32x16, 8), _mm512_set1_epi32(0xFF));
         __m512i const l2_index_u32x16 = _mm512_add_epi32(_mm512_slli_epi32(group_u32x16, 8), sub_u32x16);
         __m512i const row_u32x16 = sz_utf8_rune_lut_cascade_icelake_(
-            sz_utf8_delimiter_astral_l2_,
-            (int)sz_size_divide_round_up(sz_utf8_delimiter_astral_groups_count_k * 256, 64), l2_index_u32x16);
+            sz_utf8_delimiter_astral_l2_, (int)sz_size_divide_round_up(sz_utf8_tokens_astral_groups_count_k * 256, 64),
+            l2_index_u32x16);
         __m512i const low8_u32x16 = _mm512_and_si512(offset_u32x16, _mm512_set1_epi32(0xFF));
         __m128i const row_packed_u8x16 = _mm512_cvtepi32_epi8(row_u32x16);
         __m128i const low_packed_u8x16 = _mm512_cvtepi32_epi8(low8_u32x16);
@@ -365,12 +365,12 @@ STRINGZILLA_INLINE __mmask64 sz_delimiter_astral_membership_icelake_(__m512i win
             _mm512_and_si512(_mm512_unpackhi_epi8(row_bytes_u8x64, _mm512_setzero_si512()), _mm512_set1_epi16(0x00FF)),
             5),
         _mm512_and_si512(_mm512_unpackhi_epi8(nibble_u8x64, _mm512_setzero_si512()), _mm512_set1_epi16(0x001F)));
-    __m512i const byte_lo_u16x32 = sz_utf8_rune_gather_byte_(
-        sz_utf8_delimiter_astral_bitmaps_, sz_utf8_delimiter_astral_bitmaps_count_k * 32, idx_lo_u16x32);
-    __m512i const byte_hi_u16x32 = sz_utf8_rune_gather_byte_(
-        sz_utf8_delimiter_astral_bitmaps_, sz_utf8_delimiter_astral_bitmaps_count_k * 32, idx_hi_u16x32);
+    __m512i const byte_lo_u16x32 = sz_utf8_rune_gather_byte_(sz_utf8_delimiter_astral_bitmaps_,
+                                                             sz_utf8_tokens_astral_bitmaps_count_k * 32, idx_lo_u16x32);
+    __m512i const byte_hi_u16x32 = sz_utf8_rune_gather_byte_(sz_utf8_delimiter_astral_bitmaps_,
+                                                             sz_utf8_tokens_astral_bitmaps_count_k * 32, idx_hi_u16x32);
     __m512i const bitmap_byte_u8x64 = _mm512_packus_epi16(byte_lo_u16x32, byte_hi_u16x32);
-    return sz_delimiter_test_bit_icelake_(bitmap_byte_u8x64, low_bytes_u8x64);
+    return sz_utf8_tokens_test_bit_icelake_(bitmap_byte_u8x64, low_bytes_u8x64);
 }
 
 /**
@@ -380,7 +380,7 @@ STRINGZILLA_INLINE __mmask64 sz_delimiter_astral_membership_icelake_(__m512i win
  *  and well-formed, and it is not overlong, a surrogate, or beyond U+10FFFF. Invalid leads are
  *  never reported: serial advances one byte and re-syncs, which never matches the cleared lane.
  */
-STRINGZILLA_INLINE __mmask64 sz_delimiter_valid_starts_icelake_( //
+STRINGZILLA_INLINE __mmask64 sz_utf8_tokens_valid_starts_icelake_( //
     __m512i window_u8x64, __m512i next1_u8x64, __m512i next2_u8x64, __m512i next3_u8x64,
     sz_utf8_rune_window_t const *decoded) {
     __mmask64 const loaded_m64 = sz_u64_clamp_mask_until_(decoded->loaded);
@@ -461,13 +461,13 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_icelake_( //
         }
         __mmask64 const span_mask_m64 = _cvtu64_mask64(sz_u64_mask_until_serial_(byte_span));
 
-        __mmask64 const valid_starts_m64 = sz_delimiter_valid_starts_icelake_(window_u8x64, next1_u8x64, next2_u8x64,
-                                                                              next3_u8x64, &decoded) &
+        __mmask64 const valid_starts_m64 = sz_utf8_tokens_valid_starts_icelake_(window_u8x64, next1_u8x64, next2_u8x64,
+                                                                                next3_u8x64, &decoded) &
                                            decoded.codepoint_starts & span_mask_m64;
 
         // BMP membership for every lane; astral membership blended onto the four-byte lanes (gated on presence).
-        __mmask64 member_m64 = sz_delimiter_bmp_membership_icelake_(window_u8x64, decoded.high_byte_u8x64,
-                                                                    decoded.low_byte_u8x64);
+        __mmask64 member_m64 = sz_utf8_tokens_bmp_membership_icelake_(window_u8x64, decoded.high_byte_u8x64,
+                                                                      decoded.low_byte_u8x64);
         __mmask64 const four_byte_m64 = decoded.four_byte_starts & span_mask_m64;
         if (four_byte_m64) {
             __mmask64 const astral_member_m64 = sz_delimiter_astral_membership_icelake_(window_u8x64, next1_u8x64,

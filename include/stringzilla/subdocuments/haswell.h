@@ -164,11 +164,11 @@ STRINGZILLA_API sz_status_t sz_subdocuments_search_haswell(sz_subdocuments_engin
                                                            sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_haswell_k) return sz_device_code_mismatch_k;
-    return sz_subdocuments_find_with_(engine, &sz_subdocuments_classify_haswell_, &sz_subdocuments_skim_haswell_,
-                                      &sz_find_byte_haswell_, &sz_rfind_byteset_haswell_, &sz_find_byteset_haswell_,
-                                      &sz_regex_find_prefixes_haswell_, &sz_regex_fill_looks_serial_, documents,
-                                      matches, matches_capacity, matches_offsets, malformed_index, overflow, workspace,
-                                      workspace_bytes);
+    return sz_subdocuments_search_with_(engine, &sz_subdocuments_classify_haswell_, &sz_subdocuments_skim_haswell_,
+                                        &sz_find_byte_haswell_, &sz_rfind_byteset_haswell_, &sz_find_byteset_haswell_,
+                                        &sz_regex_find_prefixes_haswell_, &sz_regex_fill_looks_serial_, documents,
+                                        matches, matches_capacity, matches_offsets, malformed_index, overflow,
+                                        workspace, workspace_bytes);
 }
 #endif // STRINGZILLA_FAMILY_SUBDOCUMENTS
 

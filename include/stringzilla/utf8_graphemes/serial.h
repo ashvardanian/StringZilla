@@ -8,7 +8,7 @@
 #define STRINGZILLA_UTF8_GRAPHEMES_SERIAL_H_
 
 #include "stringzilla/types.h"                 // `sz_u64_t`
-#include "stringzilla/utf8_graphemes/tables.h" // `sz_grapheme_break_regional_indicator_k`
+#include "stringzilla/utf8_graphemes/tables.h" // `sz_utf8_graphemes_regional_indicator_k`
 #include "stringzilla/utf8_runes/serial.h"     // `sz_utf8_previous_rune_start_`, `sz_u64_fill_right_`
 
 #ifdef __cplusplus
@@ -21,17 +21,17 @@ extern "C" {
  *  for a codepoint. */
 STRINGZILLA_CONSTEXPR sz_u8_t sz_rune_grapheme_break_property(sz_rune_t rune) {
     if (rune >= 0xAC00u && rune <= 0xD7A3u)
-        return ((rune - 0xAC00u) % 28u == 0u) ? (sz_u8_t)(sz_grapheme_break_hangul_lv_k)
-                                              : (sz_u8_t)(sz_grapheme_break_hangul_lvt_k);
+        return ((rune - 0xAC00u) % 28u == 0u) ? (sz_u8_t)(sz_utf8_graphemes_hangul_lv_k)
+                                              : (sz_u8_t)(sz_utf8_graphemes_hangul_lvt_k);
     if (rune < 0x10000u) {
-        sz_u8_t const mid = sz_utf8_grapheme_break_stage_hi_[rune >> 8];
-        sz_u8_t const sub = sz_utf8_grapheme_break_stage_mid_[mid * 16u + ((rune >> 4) & 0xFu)];
-        sz_u8_t const index = sz_utf8_grapheme_break_stage_sub_[sub * 16u + (rune & 0xFu)];
-        return sz_utf8_grapheme_break_id_to_desc_[index];
+        sz_u8_t const mid = sz_utf8_graphemes_stage_high_[rune >> 8];
+        sz_u8_t const sub = sz_utf8_graphemes_stage_mid_[mid * 16u + ((rune >> 4) & 0xFu)];
+        sz_u8_t const index = sz_utf8_graphemes_stage_sub_[sub * 16u + (rune & 0xFu)];
+        return sz_utf8_graphemes_id_to_desc_[index];
     }
-    for (sz_size_t range = 0; range < sz_utf8_grapheme_break_astral_count_k; ++range)
-        if (rune >= sz_utf8_grapheme_break_astral_lo_[range] && rune <= sz_utf8_grapheme_break_astral_hi_[range])
-            return sz_utf8_grapheme_break_id_to_desc_[sz_utf8_grapheme_break_astral_id_[range]];
+    for (sz_size_t range = 0; range < sz_utf8_graphemes_astral_count_k; ++range)
+        if (rune >= sz_utf8_graphemes_astral_low_[range] && rune <= sz_utf8_graphemes_astral_high_[range])
+            return sz_utf8_graphemes_id_to_desc_[sz_utf8_graphemes_astral_id_[range]];
     return 0;
 }
 
@@ -44,7 +44,7 @@ STRINGZILLA_CONSTEXPR sz_u8_t sz_rune_grapheme_break_property(sz_rune_t rune) {
  *  malformed input identically. Stepping by the lead's declared byte length would skip past
  *  trailing non-continuation bytes of a truncated lead, diverging from the window decoder.
  */
-STRINGZILLA_CONSTEXPR sz_size_t sz_grapheme_break_next_start_(sz_cptr_t text, sz_size_t length, sz_size_t position) {
+STRINGZILLA_CONSTEXPR sz_size_t sz_utf8_graphemes_next_start_(sz_cptr_t text, sz_size_t length, sz_size_t position) {
     sz_size_t next = position + 1;
     while (next < length && ((sz_u8_t)text[next] & 0xC0) == 0x80) ++next;
     return next;
@@ -63,7 +63,7 @@ STRINGZILLA_CONSTEXPR sz_size_t sz_grapheme_break_next_start_(sz_cptr_t text, sz
  *  ill-formed input, which UAX-29 leaves undefined. Valid UTF-8 decodes identically to the checked
  *  path; only malformed input differs, by design.
  */
-STRINGZILLA_INLINE sz_u8_t sz_grapheme_break_property_at_(sz_cptr_t text, sz_size_t length, sz_size_t start) {
+STRINGZILLA_INLINE sz_u8_t sz_utf8_graphemes_property_at_(sz_cptr_t text, sz_size_t length, sz_size_t start) {
     sz_u8_t const lead = (sz_u8_t)text[start];
     sz_u8_t const byte1 = (start + 1 < length) ? (sz_u8_t)text[start + 1] : 0;
     sz_u8_t const byte2 = (start + 2 < length) ? (sz_u8_t)text[start + 2] : 0;
@@ -96,17 +96,17 @@ STRINGZILLA_INLINE sz_u8_t sz_grapheme_break_property_at_(sz_cptr_t text, sz_siz
 }
 
 /** Extracts the Grapheme_Cluster_Break class, bits 0-3, from a packed descriptor. */
-STRINGZILLA_INLINE sz_u8_t sz_grapheme_break_descriptor_gcb_(sz_u8_t descriptor) {
+STRINGZILLA_INLINE sz_u8_t sz_utf8_graphemes_descriptor_gcb_(sz_u8_t descriptor) {
     return (sz_u8_t)(descriptor & 0x0Fu);
 }
 
 /** Extracts the Indic_Conjunct_Break value, bits 4-5, from a packed descriptor. */
-STRINGZILLA_INLINE sz_u8_t sz_grapheme_break_descriptor_incb_(sz_u8_t descriptor) {
+STRINGZILLA_INLINE sz_u8_t sz_utf8_graphemes_descriptor_incb_(sz_u8_t descriptor) {
     return (sz_u8_t)((descriptor >> 4) & 0x03u);
 }
 
 /** Extracts the Extended_Pictographic flag, bit 6, from a packed descriptor. */
-STRINGZILLA_INLINE sz_bool_t sz_grapheme_break_descriptor_extpict_(sz_u8_t descriptor) {
+STRINGZILLA_INLINE sz_bool_t sz_utf8_graphemes_descriptor_extpict_(sz_u8_t descriptor) {
     return (sz_bool_t)((descriptor >> 6) & 1u);
 }
 
@@ -128,50 +128,50 @@ STRINGZILLA_CONSTEXPR sz_bool_t sz_utf8_is_grapheme_boundary_serial(sz_cptr_t te
     // codepoint at `position` is the first real codepoint with no left context and the leading
     // orphan bytes form their own cluster. Force a boundary to match.
     if (((sz_u8_t)text[before_start] & 0xC0u) == 0x80u) return sz_true_k;
-    sz_u8_t before_descriptor = sz_grapheme_break_property_at_(text, length, before_start);
-    sz_u8_t after_descriptor = sz_grapheme_break_property_at_(text, length, position);
-    sz_u8_t before_class = sz_grapheme_break_descriptor_gcb_(before_descriptor);
-    sz_u8_t after_class = sz_grapheme_break_descriptor_gcb_(after_descriptor);
+    sz_u8_t before_descriptor = sz_utf8_graphemes_property_at_(text, length, before_start);
+    sz_u8_t after_descriptor = sz_utf8_graphemes_property_at_(text, length, position);
+    sz_u8_t before_class = sz_utf8_graphemes_descriptor_gcb_(before_descriptor);
+    sz_u8_t after_class = sz_utf8_graphemes_descriptor_gcb_(after_descriptor);
 
-    if (before_class == sz_grapheme_break_cr_k && after_class == sz_grapheme_break_lf_k) return sz_false_k; // GB3
-    if (before_class == sz_grapheme_break_control_k || before_class == sz_grapheme_break_cr_k ||
-        before_class == sz_grapheme_break_lf_k)
+    if (before_class == sz_utf8_graphemes_cr_k && after_class == sz_utf8_graphemes_lf_k) return sz_false_k; // GB3
+    if (before_class == sz_utf8_graphemes_control_k || before_class == sz_utf8_graphemes_cr_k ||
+        before_class == sz_utf8_graphemes_lf_k)
         return sz_true_k; // GB4
-    if (after_class == sz_grapheme_break_control_k || after_class == sz_grapheme_break_cr_k ||
-        after_class == sz_grapheme_break_lf_k)
+    if (after_class == sz_utf8_graphemes_control_k || after_class == sz_utf8_graphemes_cr_k ||
+        after_class == sz_utf8_graphemes_lf_k)
         return sz_true_k; // GB5
-    if (before_class == sz_grapheme_break_hangul_l_k &&
-        (after_class == sz_grapheme_break_hangul_l_k || after_class == sz_grapheme_break_hangul_v_k ||
-         after_class == sz_grapheme_break_hangul_lv_k || after_class == sz_grapheme_break_hangul_lvt_k))
+    if (before_class == sz_utf8_graphemes_hangul_l_k &&
+        (after_class == sz_utf8_graphemes_hangul_l_k || after_class == sz_utf8_graphemes_hangul_v_k ||
+         after_class == sz_utf8_graphemes_hangul_lv_k || after_class == sz_utf8_graphemes_hangul_lvt_k))
         return sz_false_k; // GB6
-    if ((before_class == sz_grapheme_break_hangul_lv_k || before_class == sz_grapheme_break_hangul_v_k) &&
-        (after_class == sz_grapheme_break_hangul_v_k || after_class == sz_grapheme_break_hangul_t_k))
+    if ((before_class == sz_utf8_graphemes_hangul_lv_k || before_class == sz_utf8_graphemes_hangul_v_k) &&
+        (after_class == sz_utf8_graphemes_hangul_v_k || after_class == sz_utf8_graphemes_hangul_t_k))
         return sz_false_k; // GB7
-    if ((before_class == sz_grapheme_break_hangul_lvt_k || before_class == sz_grapheme_break_hangul_t_k) &&
-        after_class == sz_grapheme_break_hangul_t_k)
+    if ((before_class == sz_utf8_graphemes_hangul_lvt_k || before_class == sz_utf8_graphemes_hangul_t_k) &&
+        after_class == sz_utf8_graphemes_hangul_t_k)
         return sz_false_k;                                                                                      // GB8
-    if (after_class == sz_grapheme_break_extend_k || after_class == sz_grapheme_break_zwj_k) return sz_false_k; // GB9
-    if (after_class == sz_grapheme_break_spacingmark_k) return sz_false_k;                                      // GB9a
-    if (before_class == sz_grapheme_break_prepend_k) return sz_false_k;                                         // GB9b
+    if (after_class == sz_utf8_graphemes_extend_k || after_class == sz_utf8_graphemes_zwj_k) return sz_false_k; // GB9
+    if (after_class == sz_utf8_graphemes_spacingmark_k) return sz_false_k;                                      // GB9a
+    if (before_class == sz_utf8_graphemes_prepend_k) return sz_false_k;                                         // GB9b
 
     // GB9c: Indic conjunct Consonant [Extend Linker]* Linker [Extend Linker]* x Consonant.
-    if (sz_grapheme_break_descriptor_incb_(after_descriptor) == sz_grapheme_incb_consonant_k) {
+    if (sz_utf8_graphemes_descriptor_incb_(after_descriptor) == sz_utf8_graphemes_incb_consonant_k) {
         sz_bool_t seen_linker = sz_false_k;
         sz_size_t scan = position;
         while (scan > 0) {
             sz_size_t scan_start = sz_utf8_previous_rune_start_(text, scan);
-            sz_u8_t scan_incb = sz_grapheme_break_descriptor_incb_(
-                sz_grapheme_break_property_at_(text, length, scan_start));
-            if (scan_incb == sz_grapheme_incb_linker_k) {
+            sz_u8_t scan_incb = sz_utf8_graphemes_descriptor_incb_(
+                sz_utf8_graphemes_property_at_(text, length, scan_start));
+            if (scan_incb == sz_utf8_graphemes_incb_linker_k) {
                 seen_linker = sz_true_k;
                 scan = scan_start;
                 continue;
             }
-            if (scan_incb == sz_grapheme_incb_extend_k) {
+            if (scan_incb == sz_utf8_graphemes_incb_extend_k) {
                 scan = scan_start;
                 continue;
             }
-            if (scan_incb == sz_grapheme_incb_consonant_k) {
+            if (scan_incb == sz_utf8_graphemes_incb_consonant_k) {
                 if (seen_linker) return sz_false_k;
                 break;
             }
@@ -181,33 +181,33 @@ STRINGZILLA_CONSTEXPR sz_bool_t sz_utf8_is_grapheme_boundary_serial(sz_cptr_t te
 
     // GB11: Extended_Pictographic Extend* ZWJ x Extended_Pictographic. Walk strictly before the ZWJ over
     // Extend* and require an Extended_Pictographic base.
-    if (before_class == sz_grapheme_break_zwj_k && sz_grapheme_break_descriptor_extpict_(after_descriptor) &&
+    if (before_class == sz_utf8_graphemes_zwj_k && sz_utf8_graphemes_descriptor_extpict_(after_descriptor) &&
         before_start > 0) {
         sz_size_t walk = before_start; // we always inspect the codepoint that starts before `walk`
         sz_bool_t found = sz_false_k;
         for (;;) {
             sz_size_t walk_start = sz_utf8_previous_rune_start_(text, walk);
-            sz_u8_t walk_descriptor = sz_grapheme_break_property_at_(text, length, walk_start);
-            if (sz_grapheme_break_descriptor_gcb_(walk_descriptor) == sz_grapheme_break_extend_k && walk_start > 0) {
+            sz_u8_t walk_descriptor = sz_utf8_graphemes_property_at_(text, length, walk_start);
+            if (sz_utf8_graphemes_descriptor_gcb_(walk_descriptor) == sz_utf8_graphemes_extend_k && walk_start > 0) {
                 walk = walk_start;
                 continue;
             }
-            if (sz_grapheme_break_descriptor_gcb_(walk_descriptor) != sz_grapheme_break_extend_k)
-                found = sz_grapheme_break_descriptor_extpict_(walk_descriptor);
+            if (sz_utf8_graphemes_descriptor_gcb_(walk_descriptor) != sz_utf8_graphemes_extend_k)
+                found = sz_utf8_graphemes_descriptor_extpict_(walk_descriptor);
             break;
         }
         if (found) return sz_false_k;
     }
 
     // GB12/GB13: Regional_Indicator x Regional_Indicator only across even-count runs (pairs).
-    if (before_class == sz_grapheme_break_regional_indicator_k &&
-        after_class == sz_grapheme_break_regional_indicator_k) {
+    if (before_class == sz_utf8_graphemes_regional_indicator_k &&
+        after_class == sz_utf8_graphemes_regional_indicator_k) {
         sz_size_t ri_count = 0;
         sz_size_t scan = position;
         while (scan > 0) {
             sz_size_t scan_start = sz_utf8_previous_rune_start_(text, scan);
-            if (sz_grapheme_break_descriptor_gcb_(sz_grapheme_break_property_at_(text, length, scan_start)) ==
-                sz_grapheme_break_regional_indicator_k) {
+            if (sz_utf8_graphemes_descriptor_gcb_(sz_utf8_graphemes_property_at_(text, length, scan_start)) ==
+                sz_utf8_graphemes_regional_indicator_k) {
                 ++ri_count;
                 scan = scan_start;
             }
@@ -222,7 +222,7 @@ STRINGZILLA_CONSTEXPR sz_bool_t sz_utf8_is_grapheme_boundary_serial(sz_cptr_t te
 /** Forward run-state carried across codepoints by the bulk segmenter, so the GB9c, GB11, and
  *  GB12-13 unbounded runs resolve in O(1) per codepoint instead of a backward re-walk: the
  *  scalar twin of the Ice Lake register carry. */
-typedef struct sz_grapheme_state_serial_t {
+typedef struct sz_utf8_graphemes_state_serial_t {
 
     /** Packed descriptor of the previous codepoint. */
     sz_u8_t previous_descriptor;
@@ -241,61 +241,62 @@ typedef struct sz_grapheme_state_serial_t {
 
     /** A Linker has appeared in that open InCB run. */
     sz_bool_t indic_conjunct_seen_linker;
-} sz_grapheme_state_serial_t;
+} sz_utf8_graphemes_state_serial_t;
 
 /** Boundary decision between @p state's previous codepoint and the @p after codepoint,
  *  GB3..GB13 in O(1). */
-STRINGZILLA_INLINE sz_bool_t sz_grapheme_boundary_serial_(sz_grapheme_state_serial_t const *state, sz_u8_t after) {
-    sz_u8_t const before_class = sz_grapheme_break_descriptor_gcb_(state->previous_descriptor);
-    sz_u8_t const after_class = sz_grapheme_break_descriptor_gcb_(after);
-    if (before_class == sz_grapheme_break_cr_k && after_class == sz_grapheme_break_lf_k) return sz_false_k; // GB3
-    if (before_class == sz_grapheme_break_control_k || before_class == sz_grapheme_break_cr_k ||
-        before_class == sz_grapheme_break_lf_k)
+STRINGZILLA_INLINE sz_bool_t sz_utf8_graphemes_boundary_serial_(sz_utf8_graphemes_state_serial_t const *state,
+                                                                sz_u8_t after) {
+    sz_u8_t const before_class = sz_utf8_graphemes_descriptor_gcb_(state->previous_descriptor);
+    sz_u8_t const after_class = sz_utf8_graphemes_descriptor_gcb_(after);
+    if (before_class == sz_utf8_graphemes_cr_k && after_class == sz_utf8_graphemes_lf_k) return sz_false_k; // GB3
+    if (before_class == sz_utf8_graphemes_control_k || before_class == sz_utf8_graphemes_cr_k ||
+        before_class == sz_utf8_graphemes_lf_k)
         return sz_true_k; // GB4
-    if (after_class == sz_grapheme_break_control_k || after_class == sz_grapheme_break_cr_k ||
-        after_class == sz_grapheme_break_lf_k)
+    if (after_class == sz_utf8_graphemes_control_k || after_class == sz_utf8_graphemes_cr_k ||
+        after_class == sz_utf8_graphemes_lf_k)
         return sz_true_k; // GB5
-    if (before_class == sz_grapheme_break_hangul_l_k &&
-        (after_class == sz_grapheme_break_hangul_l_k || after_class == sz_grapheme_break_hangul_v_k ||
-         after_class == sz_grapheme_break_hangul_lv_k || after_class == sz_grapheme_break_hangul_lvt_k))
+    if (before_class == sz_utf8_graphemes_hangul_l_k &&
+        (after_class == sz_utf8_graphemes_hangul_l_k || after_class == sz_utf8_graphemes_hangul_v_k ||
+         after_class == sz_utf8_graphemes_hangul_lv_k || after_class == sz_utf8_graphemes_hangul_lvt_k))
         return sz_false_k; // GB6
-    if ((before_class == sz_grapheme_break_hangul_lv_k || before_class == sz_grapheme_break_hangul_v_k) &&
-        (after_class == sz_grapheme_break_hangul_v_k || after_class == sz_grapheme_break_hangul_t_k))
+    if ((before_class == sz_utf8_graphemes_hangul_lv_k || before_class == sz_utf8_graphemes_hangul_v_k) &&
+        (after_class == sz_utf8_graphemes_hangul_v_k || after_class == sz_utf8_graphemes_hangul_t_k))
         return sz_false_k; // GB7
-    if ((before_class == sz_grapheme_break_hangul_lvt_k || before_class == sz_grapheme_break_hangul_t_k) &&
-        after_class == sz_grapheme_break_hangul_t_k)
+    if ((before_class == sz_utf8_graphemes_hangul_lvt_k || before_class == sz_utf8_graphemes_hangul_t_k) &&
+        after_class == sz_utf8_graphemes_hangul_t_k)
         return sz_false_k;                                                                                      // GB8
-    if (after_class == sz_grapheme_break_extend_k || after_class == sz_grapheme_break_zwj_k) return sz_false_k; // GB9
-    if (after_class == sz_grapheme_break_spacingmark_k) return sz_false_k;                                      // GB9a
-    if (before_class == sz_grapheme_break_prepend_k) return sz_false_k;                                         // GB9b
+    if (after_class == sz_utf8_graphemes_extend_k || after_class == sz_utf8_graphemes_zwj_k) return sz_false_k; // GB9
+    if (after_class == sz_utf8_graphemes_spacingmark_k) return sz_false_k;                                      // GB9a
+    if (before_class == sz_utf8_graphemes_prepend_k) return sz_false_k;                                         // GB9b
     // GB9c: Consonant [Extend|Linker]* Linker [Extend|Linker]* x Consonant -- the open run carries the state.
-    if (sz_grapheme_break_descriptor_incb_(after) == sz_grapheme_incb_consonant_k && state->indic_conjunct_open &&
+    if (sz_utf8_graphemes_descriptor_incb_(after) == sz_utf8_graphemes_incb_consonant_k && state->indic_conjunct_open &&
         state->indic_conjunct_seen_linker)
         return sz_false_k;
     // GB11: ...ExtPict Extend* ZWJ x ExtPict -- the previous ZWJ-connector carries the run.
-    if (state->zero_width_joiner_connector && sz_grapheme_break_descriptor_extpict_(after)) return sz_false_k;
+    if (state->zero_width_joiner_connector && sz_utf8_graphemes_descriptor_extpict_(after)) return sz_false_k;
     // GB12/GB13: RI x RI when the run ending at the previous RI is odd (so this RI completes a pair).
-    if (before_class == sz_grapheme_break_regional_indicator_k &&
-        after_class == sz_grapheme_break_regional_indicator_k && state->regional_indicator_run_odd)
+    if (before_class == sz_utf8_graphemes_regional_indicator_k &&
+        after_class == sz_utf8_graphemes_regional_indicator_k && state->regional_indicator_run_odd)
         return sz_false_k;
     return sz_true_k; // GB999
 }
 
 /** Advances @p state by the @p after codepoint, toggling or closing the RI, ExtPict-ZWJ,
  *  and InCB runs. */
-STRINGZILLA_INLINE void sz_grapheme_advance_serial_(sz_grapheme_state_serial_t *state, sz_u8_t after) {
-    sz_u8_t const after_class = sz_grapheme_break_descriptor_gcb_(after);
-    state->regional_indicator_run_odd = (after_class == sz_grapheme_break_regional_indicator_k)
+STRINGZILLA_INLINE void sz_utf8_graphemes_advance_serial_(sz_utf8_graphemes_state_serial_t *state, sz_u8_t after) {
+    sz_u8_t const after_class = sz_utf8_graphemes_descriptor_gcb_(after);
+    state->regional_indicator_run_odd = (after_class == sz_utf8_graphemes_regional_indicator_k)
                                             ? (sz_bool_t)(!state->regional_indicator_run_odd)
                                             : sz_false_k;
-    if (sz_grapheme_break_descriptor_extpict_(after)) {
+    if (sz_utf8_graphemes_descriptor_extpict_(after)) {
         state->extended_pictographic_run = sz_true_k;
         state->zero_width_joiner_connector = sz_false_k;
     }
-    else if (after_class == sz_grapheme_break_extend_k && state->extended_pictographic_run) {
+    else if (after_class == sz_utf8_graphemes_extend_k && state->extended_pictographic_run) {
         state->zero_width_joiner_connector = sz_false_k; // Extend continues the ExtPict run
     }
-    else if (after_class == sz_grapheme_break_zwj_k && state->extended_pictographic_run) {
+    else if (after_class == sz_utf8_graphemes_zwj_k && state->extended_pictographic_run) {
         state->zero_width_joiner_connector = sz_true_k; // ZWJ closes the run, opens the connector
         state->extended_pictographic_run = sz_false_k;
     }
@@ -303,15 +304,15 @@ STRINGZILLA_INLINE void sz_grapheme_advance_serial_(sz_grapheme_state_serial_t *
         state->extended_pictographic_run = sz_false_k;
         state->zero_width_joiner_connector = sz_false_k;
     }
-    sz_u8_t const after_incb = sz_grapheme_break_descriptor_incb_(after);
-    if (after_incb == sz_grapheme_incb_consonant_k) {
+    sz_u8_t const after_incb = sz_utf8_graphemes_descriptor_incb_(after);
+    if (after_incb == sz_utf8_graphemes_incb_consonant_k) {
         state->indic_conjunct_open = sz_true_k;
         state->indic_conjunct_seen_linker = sz_false_k;
     }
-    else if (after_incb == sz_grapheme_incb_linker_k && state->indic_conjunct_open) {
+    else if (after_incb == sz_utf8_graphemes_incb_linker_k && state->indic_conjunct_open) {
         state->indic_conjunct_seen_linker = sz_true_k;
     }
-    else if (after_incb == sz_grapheme_incb_extend_k && state->indic_conjunct_open) {
+    else if (after_incb == sz_utf8_graphemes_incb_extend_k && state->indic_conjunct_open) {
         // Extend continues the open conjunct run unchanged.
     }
     else {
@@ -333,31 +334,31 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_graphemes_serial_( //
     if (length == 0 || clusters_capacity == 0) return 0;
 
     sz_size_t cluster_start = 0;
-    sz_grapheme_state_serial_t state;
+    sz_utf8_graphemes_state_serial_t state;
     state.regional_indicator_run_odd = sz_false_k;
     state.extended_pictographic_run = sz_false_k;
     state.zero_width_joiner_connector = sz_false_k;
     state.indic_conjunct_open = sz_false_k;
     state.indic_conjunct_seen_linker = sz_false_k;
-    sz_grapheme_advance_serial_(&state, sz_grapheme_break_property_at_(text, length, 0)); // seed from codepoint 0
+    sz_utf8_graphemes_advance_serial_(&state, sz_utf8_graphemes_property_at_(text, length, 0)); // seed from codepoint 0
 
-    sz_size_t position = sz_grapheme_break_next_start_(text, length, 0);
+    sz_size_t position = sz_utf8_graphemes_next_start_(text, length, 0);
     while (position < length) {
-        sz_u8_t const after_descriptor = sz_grapheme_break_property_at_(text, length, position);
+        sz_u8_t const after_descriptor = sz_utf8_graphemes_property_at_(text, length, position);
         // A leading orphan continuation before `position` has no real left codepoint: force a boundary (matches the
         // window decoder, which excludes continuation bytes from codepoint starts). Bounded back-scan, amortized O(n).
         sz_size_t const before_start = sz_utf8_previous_rune_start_(text, position);
         sz_bool_t const boundary = (((sz_u8_t)text[before_start] & 0xC0u) == 0x80u)
                                        ? sz_true_k
-                                       : sz_grapheme_boundary_serial_(&state, after_descriptor);
+                                       : sz_utf8_graphemes_boundary_serial_(&state, after_descriptor);
         if (boundary) {
             if (clusters == clusters_capacity) return clusters;
             cluster_lengths[clusters] = position - cluster_start;
             ++clusters;
             cluster_start = position;
         }
-        sz_grapheme_advance_serial_(&state, after_descriptor);
-        position = sz_grapheme_break_next_start_(text, length, position);
+        sz_utf8_graphemes_advance_serial_(&state, after_descriptor);
+        position = sz_utf8_graphemes_next_start_(text, length, position);
     }
 
     if (clusters == clusters_capacity) return clusters;
@@ -373,8 +374,8 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_graphemes_serial_( //
  *  first 2-, 3-, or 4-byte start whose declared span crosses the window edge defers to the next
  *  window. Shared u64 mask math for the windowed ISA fronts; short final windows keep
  *  everything, as their neighbours read 0. */
-STRINGZILLA_INLINE sz_size_t sz_grapheme_byte_span_serial_(sz_u64_t two_byte_starts, sz_u64_t three_byte_starts,
-                                                           sz_u64_t four_byte_starts, sz_size_t loaded) {
+STRINGZILLA_INLINE sz_size_t sz_utf8_graphemes_byte_span_serial_(sz_u64_t two_byte_starts, sz_u64_t three_byte_starts,
+                                                                 sz_u64_t four_byte_starts, sz_size_t loaded) {
     sz_u64_t const overrun = (two_byte_starts & ~sz_u64_mask_until_serial_(loaded - 1)) |
                              (three_byte_starts & ~sz_u64_mask_until_serial_(loaded - 2)) |
                              (four_byte_starts & ~sz_u64_mask_until_serial_(loaded - 3));
@@ -386,15 +387,15 @@ STRINGZILLA_INLINE sz_size_t sz_grapheme_byte_span_serial_(sz_u64_t two_byte_sta
  *  window applies the same @c start_lanes selector to 18 class masks plus the boundary scatter,
  *  so the six routing masks are built once and reused, and the apply stays branchless and
  *  constant-time. Bit-exact with BMI2. */
-typedef struct sz_grapheme_bit_route_t {
+typedef struct sz_utf8_graphemes_bit_route_t {
     sz_u64_t selector;
     sz_u64_t move_masks[6];
-} sz_grapheme_bit_route_t;
+} sz_utf8_graphemes_bit_route_t;
 
 /** Builds the per-selector routing plan once; reuse it for every gather or scatter sharing
  *  this @p selector. */
-STRINGZILLA_CONSTEXPR sz_grapheme_bit_route_t sz_grapheme_bit_route_build_(sz_u64_t selector) {
-    sz_grapheme_bit_route_t route;
+STRINGZILLA_CONSTEXPR sz_utf8_graphemes_bit_route_t sz_utf8_graphemes_bit_route_build_(sz_u64_t selector) {
+    sz_utf8_graphemes_bit_route_t route;
     route.selector = selector;
     sz_u64_t routing_selector = selector;
     sz_u64_t shifted_complement = ~selector << 1;
@@ -415,7 +416,8 @@ STRINGZILLA_CONSTEXPR sz_grapheme_bit_route_t sz_grapheme_bit_route_build_(sz_u6
 
 /** A @c pext via a precomputed @p route: gathers the bits of @p value at the selector positions
  *  to the low end. */
-STRINGZILLA_CONSTEXPR sz_u64_t sz_grapheme_bit_gather_(sz_u64_t value, sz_grapheme_bit_route_t const *route) {
+STRINGZILLA_CONSTEXPR sz_u64_t sz_utf8_graphemes_bit_gather_(sz_u64_t value,
+                                                             sz_utf8_graphemes_bit_route_t const *route) {
     value &= route->selector;
     for (int step = 0; step < 6; ++step) {
         sz_u64_t const movable_value = value & route->move_masks[step];
@@ -426,7 +428,8 @@ STRINGZILLA_CONSTEXPR sz_u64_t sz_grapheme_bit_gather_(sz_u64_t value, sz_graphe
 
 /** A @c pdep via a precomputed @p route: scatters the low bits of @p value into
  *  the selector positions. */
-STRINGZILLA_CONSTEXPR sz_u64_t sz_grapheme_bit_scatter_(sz_u64_t value, sz_grapheme_bit_route_t const *route) {
+STRINGZILLA_CONSTEXPR sz_u64_t sz_utf8_graphemes_bit_scatter_(sz_u64_t value,
+                                                              sz_utf8_graphemes_bit_route_t const *route) {
     for (int step = 5; step >= 0; --step) {
         sz_u64_t const movable_value = value << (1u << step);
         value = (value & ~route->move_masks[step]) | (movable_value & route->move_masks[step]);
@@ -437,7 +440,7 @@ STRINGZILLA_CONSTEXPR sz_u64_t sz_grapheme_bit_scatter_(sz_u64_t value, sz_graph
 /** Cross-window left-context carry: the situation just after the previous window's
  *  last codepoint, so this window's codepoint 0 sees an exact (i-1) context for all
  *  of GB3..GB13. ISA-independent. */
-typedef struct sz_grapheme_carry_t {
+typedef struct sz_utf8_graphemes_carry_t {
 
     /** The stream has emitted at least one codepoint already. */
     int has_previous;
@@ -459,12 +462,12 @@ typedef struct sz_grapheme_carry_t {
 
     /** A Linker has appeared in that open InCB run. */
     int indic_conjunct_seen_linker;
-} sz_grapheme_carry_t;
+} sz_utf8_graphemes_carry_t;
 
 /** A zero-initialized cross-window carry for the stream start: no previous codepoint,
  *  no open runs. */
-STRINGZILLA_CONSTEXPR sz_grapheme_carry_t sz_grapheme_carry_empty_(void) {
-    sz_grapheme_carry_t carry;
+STRINGZILLA_CONSTEXPR sz_utf8_graphemes_carry_t sz_utf8_graphemes_carry_empty_(void) {
+    sz_utf8_graphemes_carry_t carry;
     carry.has_previous = 0;
     for (int class_index = 0; class_index < 14; ++class_index) carry.previous_class_bit[class_index] = 0;
     carry.regional_indicator_run_odd = 0;
@@ -477,14 +480,14 @@ STRINGZILLA_CONSTEXPR sz_grapheme_carry_t sz_grapheme_carry_empty_(void) {
 
 /** Per-window class membership masks derived once from the codepoint-dense
  *  packed descriptor bytes. */
-typedef struct sz_grapheme_window_masks_t {
+typedef struct sz_utf8_graphemes_window_masks_t {
 
     /** Bit i of <tt>class_bit[c]</tt> set → dense codepoint i is grapheme class c. */
     sz_u64_t class_bit[14];
 
     sz_u64_t extended_pictographic;
     sz_u64_t indic_consonant, indic_extend, indic_linker;
-} sz_grapheme_window_masks_t;
+} sz_utf8_graphemes_window_masks_t;
 
 /**
  *  @brief The three unbounded run-carries, GB12/13 RI parity, GB11 ExtPict-ZWJ, and GB9c InCB,
@@ -494,12 +497,13 @@ typedef struct sz_grapheme_window_masks_t {
  *  result set → a no-break suppression sits before dense codepoint i. ISA-independent: pure
  *  @c sz_u64_t bit-mask algebra over the substrate scan primitives.
  */
-STRINGZILLA_CONSTEXPR sz_u64_t sz_grapheme_stateful_joins_(sz_grapheme_window_masks_t const *window,
-                                                           int codepoint_count, sz_grapheme_carry_t const *previous,
-                                                           sz_grapheme_carry_t *next) {
-    sz_u64_t const regional = window->class_bit[sz_grapheme_break_regional_indicator_k];
-    sz_u64_t const extend = window->class_bit[sz_grapheme_break_extend_k];
-    sz_u64_t const zero_width_joiner = window->class_bit[sz_grapheme_break_zwj_k];
+STRINGZILLA_CONSTEXPR sz_u64_t sz_utf8_graphemes_stateful_joins_(sz_utf8_graphemes_window_masks_t const *window,
+                                                                 int codepoint_count,
+                                                                 sz_utf8_graphemes_carry_t const *previous,
+                                                                 sz_utf8_graphemes_carry_t *next) {
+    sz_u64_t const regional = window->class_bit[sz_utf8_graphemes_regional_indicator_k];
+    sz_u64_t const extend = window->class_bit[sz_utf8_graphemes_extend_k];
+    sz_u64_t const zero_width_joiner = window->class_bit[sz_utf8_graphemes_zwj_k];
     int const last = codepoint_count - 1;
     sz_u64_t const last_bit = (codepoint_count > 0) ? (1ull << last) : 0;
     sz_u64_t join = 0;
@@ -510,7 +514,7 @@ STRINGZILLA_CONSTEXPR sz_u64_t sz_grapheme_stateful_joins_(sz_grapheme_window_ma
     // overwhelmingly common case).
     if (regional) {
         sz_u64_t const previous_ri = (regional << 1) |
-                                     (previous->previous_class_bit[sz_grapheme_break_regional_indicator_k] & 1ull);
+                                     (previous->previous_class_bit[sz_utf8_graphemes_regional_indicator_k] & 1ull);
         sz_u64_t const starts = regional & ~previous_ri;
         // Seed lane 0 from the inbound run parity, branchless: a lane-0 RI that is not a fresh run
         // start continues a previous-window run, so XOR in the carried odd-parity bit. Then a
@@ -571,8 +575,8 @@ STRINGZILLA_CONSTEXPR sz_u64_t sz_grapheme_stateful_joins_(sz_grapheme_window_ma
 
 /** Per-class shift of @p current into the (i-1) position, seeding lane 0 from the inbound
  *  carry's last class. */
-STRINGZILLA_INLINE sz_u64_t sz_grapheme_previous_(sz_u64_t current, sz_grapheme_carry_t const *previous,
-                                                  int class_index) {
+STRINGZILLA_INLINE sz_u64_t sz_utf8_graphemes_previous_(sz_u64_t current, sz_utf8_graphemes_carry_t const *previous,
+                                                        int class_index) {
     return (current << 1) | (previous->previous_class_bit[class_index] & 1ull);
 }
 
@@ -584,35 +588,36 @@ STRINGZILLA_INLINE sz_u64_t sz_grapheme_previous_(sz_u64_t current, sz_grapheme_
  *  twin of the Ice Lake fused window-boundaries; a per-ISA extractor builds @p window from
  *  descriptors, then calls this. Pure @c sz_u64_t algebra, no intrinsics.
  */
-STRINGZILLA_INLINE sz_u64_t sz_grapheme_window_boundaries_(sz_grapheme_window_masks_t const *window,
+STRINGZILLA_INLINE sz_u64_t sz_grapheme_window_boundaries_(sz_utf8_graphemes_window_masks_t const *window,
                                                            int codepoint_count, sz_u64_t valid,
-                                                           sz_grapheme_carry_t *carry) {
-    sz_grapheme_carry_t const previous = *carry;
+                                                           sz_utf8_graphemes_carry_t *carry) {
+    sz_utf8_graphemes_carry_t const previous = *carry;
 
-    sz_u64_t const carriage_return = window->class_bit[sz_grapheme_break_cr_k];
-    sz_u64_t const line_feed = window->class_bit[sz_grapheme_break_lf_k];
-    sz_u64_t const control = window->class_bit[sz_grapheme_break_control_k];
-    sz_u64_t const extend = window->class_bit[sz_grapheme_break_extend_k];
-    sz_u64_t const zero_width_joiner = window->class_bit[sz_grapheme_break_zwj_k];
-    sz_u64_t const prepend = window->class_bit[sz_grapheme_break_prepend_k];
-    sz_u64_t const spacing_mark = window->class_bit[sz_grapheme_break_spacingmark_k];
-    sz_u64_t const hangul_lead = window->class_bit[sz_grapheme_break_hangul_l_k];
-    sz_u64_t const hangul_vowel = window->class_bit[sz_grapheme_break_hangul_v_k];
-    sz_u64_t const hangul_trailing = window->class_bit[sz_grapheme_break_hangul_t_k];
-    sz_u64_t const hangul_lead_vowel = window->class_bit[sz_grapheme_break_hangul_lv_k];
-    sz_u64_t const hangul_lead_vowel_trailing = window->class_bit[sz_grapheme_break_hangul_lvt_k];
+    sz_u64_t const carriage_return = window->class_bit[sz_utf8_graphemes_cr_k];
+    sz_u64_t const line_feed = window->class_bit[sz_utf8_graphemes_lf_k];
+    sz_u64_t const control = window->class_bit[sz_utf8_graphemes_control_k];
+    sz_u64_t const extend = window->class_bit[sz_utf8_graphemes_extend_k];
+    sz_u64_t const zero_width_joiner = window->class_bit[sz_utf8_graphemes_zwj_k];
+    sz_u64_t const prepend = window->class_bit[sz_utf8_graphemes_prepend_k];
+    sz_u64_t const spacing_mark = window->class_bit[sz_utf8_graphemes_spacingmark_k];
+    sz_u64_t const hangul_lead = window->class_bit[sz_utf8_graphemes_hangul_l_k];
+    sz_u64_t const hangul_vowel = window->class_bit[sz_utf8_graphemes_hangul_v_k];
+    sz_u64_t const hangul_trailing = window->class_bit[sz_utf8_graphemes_hangul_t_k];
+    sz_u64_t const hangul_lead_vowel = window->class_bit[sz_utf8_graphemes_hangul_lv_k];
+    sz_u64_t const hangul_lead_vowel_trailing = window->class_bit[sz_utf8_graphemes_hangul_lvt_k];
 
-    sz_u64_t const previous_cr = sz_grapheme_previous_(carriage_return, &previous, sz_grapheme_break_cr_k);
-    sz_u64_t const previous_lf = sz_grapheme_previous_(line_feed, &previous, sz_grapheme_break_lf_k);
-    sz_u64_t const previous_control = sz_grapheme_previous_(control, &previous, sz_grapheme_break_control_k);
-    sz_u64_t const previous_prepend = sz_grapheme_previous_(prepend, &previous, sz_grapheme_break_prepend_k);
-    sz_u64_t const previous_lead = sz_grapheme_previous_(hangul_lead, &previous, sz_grapheme_break_hangul_l_k);
-    sz_u64_t const previous_vowel = sz_grapheme_previous_(hangul_vowel, &previous, sz_grapheme_break_hangul_v_k);
-    sz_u64_t const previous_trailing = sz_grapheme_previous_(hangul_trailing, &previous, sz_grapheme_break_hangul_t_k);
-    sz_u64_t const previous_lead_vowel = sz_grapheme_previous_(hangul_lead_vowel, &previous,
-                                                               sz_grapheme_break_hangul_lv_k);
-    sz_u64_t const previous_lead_vowel_trailing = sz_grapheme_previous_(hangul_lead_vowel_trailing, &previous,
-                                                                        sz_grapheme_break_hangul_lvt_k);
+    sz_u64_t const previous_cr = sz_utf8_graphemes_previous_(carriage_return, &previous, sz_utf8_graphemes_cr_k);
+    sz_u64_t const previous_lf = sz_utf8_graphemes_previous_(line_feed, &previous, sz_utf8_graphemes_lf_k);
+    sz_u64_t const previous_control = sz_utf8_graphemes_previous_(control, &previous, sz_utf8_graphemes_control_k);
+    sz_u64_t const previous_prepend = sz_utf8_graphemes_previous_(prepend, &previous, sz_utf8_graphemes_prepend_k);
+    sz_u64_t const previous_lead = sz_utf8_graphemes_previous_(hangul_lead, &previous, sz_utf8_graphemes_hangul_l_k);
+    sz_u64_t const previous_vowel = sz_utf8_graphemes_previous_(hangul_vowel, &previous, sz_utf8_graphemes_hangul_v_k);
+    sz_u64_t const previous_trailing = sz_utf8_graphemes_previous_(hangul_trailing, &previous,
+                                                                   sz_utf8_graphemes_hangul_t_k);
+    sz_u64_t const previous_lead_vowel = sz_utf8_graphemes_previous_(hangul_lead_vowel, &previous,
+                                                                     sz_utf8_graphemes_hangul_lv_k);
+    sz_u64_t const previous_lead_vowel_trailing = sz_utf8_graphemes_previous_(hangul_lead_vowel_trailing, &previous,
+                                                                              sz_utf8_graphemes_hangul_lvt_k);
 
     sz_u64_t join = 0;
     join |= previous_cr & line_feed; // GB3  CR x LF
@@ -623,7 +628,7 @@ STRINGZILLA_INLINE sz_u64_t sz_grapheme_window_boundaries_(sz_grapheme_window_ma
     join |= spacing_mark;                 // GB9a x SpacingMark
     join |= previous_prepend;             // GB9b Prepend x
 
-    join |= sz_grapheme_stateful_joins_(window, codepoint_count, &previous, carry); // GB9c, GB11, GB12/13
+    join |= sz_utf8_graphemes_stateful_joins_(window, codepoint_count, &previous, carry); // GB9c, GB11, GB12/13
 
     // GB4/GB5 force a break around Control/CR/LF (except CR x LF kept by GB3).
     sz_u64_t const force = ((previous_control | previous_cr | previous_lf) | (control | carriage_return | line_feed)) &

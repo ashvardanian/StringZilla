@@ -12,8 +12,8 @@
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_SVE2_
 
-#include "stringzilla/utf8_graphemes/tables.h" // `sz_utf8_grapheme_break_astral_stage3_low_count_k`
-#include "stringzilla/utf8_graphemes/serial.h" // `sz_grapheme_window_masks_t`
+#include "stringzilla/utf8_graphemes/tables.h" // `sz_utf8_graphemes_astral_stage3_low_count_k`
+#include "stringzilla/utf8_graphemes/serial.h" // `sz_utf8_graphemes_window_masks_t`
 #include "stringzilla/utf8_runes/sve2.h"       // `sz_utf8_rune_pred_to_u64_sve2_`
 
 #if defined(__cplusplus)
@@ -39,18 +39,16 @@ STRINGZILLA_INLINE svuint8_t sz_grapheme_astral_descriptor_sve2_(svuint8_t plane
     svuint8_t const n4_u8x = svand_n_u8_x(all_b8x, plane_u8x, 0x0F);
     svuint8_t const n3_u8x = svand_n_u8_x(all_b8x, svlsr_n_u8_x(all_b8x, high_u8x, 4), 0x0F);
     svuint8_t const stage1_index_u8x = svorr_u8_x(all_b8x, svlsl_n_u8_x(all_b8x, n4_u8x, 4), n3_u8x);
-    svuint8_t const page_u8x = sz_utf8_rune_lut_sve2_(sz_utf8_grapheme_break_astral_stage1_, 256, stage1_index_u8x);
+    svuint8_t const page_u8x = sz_utf8_rune_lut_sve2_(sz_utf8_graphemes_astral_stage1_, 256, stage1_index_u8x);
     svuint8_t const n2_u8x = svand_n_u8_x(all_b8x, high_u8x, 0x0F);
-    svuint8_t const leaf2_u8x = sz_utf8_rune_cascade_sve2_(sz_utf8_grapheme_break_astral_stage2_low_,
-                                                           (int)sz_utf8_grapheme_break_astral_stage2_low_count_k / 16,
-                                                           page_u8x, n2_u8x);
+    svuint8_t const leaf2_u8x = sz_utf8_rune_cascade_sve2_(
+        sz_utf8_graphemes_astral_stage2_low_, (int)sz_utf8_graphemes_astral_stage2_low_count_k / 16, page_u8x, n2_u8x);
     svuint8_t const n1_u8x = svand_n_u8_x(all_b8x, svlsr_n_u8_x(all_b8x, low_u8x, 4), 0x0F);
-    svuint8_t const leaf_lo_u8x = sz_utf8_rune_cascade_sve2_(sz_utf8_grapheme_break_astral_stage3_low_,
-                                                             (int)sz_utf8_grapheme_break_astral_stage3_low_count_k / 16,
+    svuint8_t const leaf_lo_u8x = sz_utf8_rune_cascade_sve2_(
+        sz_utf8_graphemes_astral_stage3_low_, (int)sz_utf8_graphemes_astral_stage3_low_count_k / 16, leaf2_u8x, n1_u8x);
+    svuint8_t const leaf_hi_u8x = sz_utf8_rune_cascade_sve2_(sz_utf8_graphemes_astral_stage3_high_,
+                                                             (int)sz_utf8_graphemes_astral_stage3_high_count_k / 16,
                                                              leaf2_u8x, n1_u8x);
-    svuint8_t const leaf_hi_u8x = sz_utf8_rune_cascade_sve2_(
-        sz_utf8_grapheme_break_astral_stage3_high_, (int)sz_utf8_grapheme_break_astral_stage3_high_count_k / 16,
-        leaf2_u8x, n1_u8x);
     svuint8_t const n0_u8x = svand_n_u8_x(all_b8x, low_u8x, 0x0F);
     svuint8_t const leaf_group_u8x = svorr_u8_x(all_b8x,
                                                 svand_n_u8_x(all_b8x, svlsr_n_u8_x(all_b8x, leaf_lo_u8x, 4), 0x0F),
@@ -58,9 +56,9 @@ STRINGZILLA_INLINE svuint8_t sz_grapheme_astral_descriptor_sve2_(svuint8_t plane
     svuint8_t const stage4_index_u8x = svorr_u8_x(
         all_b8x, svlsl_n_u8_x(all_b8x, svand_n_u8_x(all_b8x, leaf_lo_u8x, 0x0F), 4), n0_u8x);
     svuint8_t result_u8x = svdup_n_u8(0);
-    for (int group = 0; group < (int)sz_utf8_grapheme_break_astral_leaf_groups_k; ++group) {
-        svuint8_t const value_u8x = sz_utf8_rune_lut_sve2_(sz_utf8_grapheme_break_astral_stage4_groups_ + group * 256,
-                                                           256, stage4_index_u8x);
+    for (int group = 0; group < (int)sz_utf8_graphemes_astral_leaf_groups_k; ++group) {
+        svuint8_t const value_u8x = sz_utf8_rune_lut_sve2_(sz_utf8_graphemes_astral_stage4_groups_ + group * 256, 256,
+                                                           stage4_index_u8x);
         result_u8x = svsel_u8(svcmpeq_n_u8(all_b8x, leaf_group_u8x, (sz_u8_t)group), value_u8x, result_u8x);
     }
     return result_u8x;
@@ -68,8 +66,8 @@ STRINGZILLA_INLINE svuint8_t sz_grapheme_astral_descriptor_sve2_(svuint8_t plane
 
 /** Predicate of lanes whose BMP codepoint <tt>(high << 8) | low</tt> lies in the inclusive range from
  *  @p lo to @p hi, confined to one chunk. */
-STRINGZILLA_INLINE svbool_t sz_grapheme_cp_in_range_sve2_(svuint8_t high_u8x, svuint8_t low_u8x, sz_u16_t lo,
-                                                          sz_u16_t hi) {
+STRINGZILLA_INLINE svbool_t sz_utf8_graphemes_cp_in_range_sve2_(svuint8_t high_u8x, svuint8_t low_u8x, sz_u16_t lo,
+                                                                sz_u16_t hi) {
     svbool_t const all_b8x = svptrue_b8();
     sz_u8_t const lo_high = (sz_u8_t)(lo >> 8), lo_low = (sz_u8_t)(lo & 0xFF);
     sz_u8_t const hi_high = (sz_u8_t)(hi >> 8), hi_low = (sz_u8_t)(hi & 0xFF);
@@ -88,16 +86,16 @@ STRINGZILLA_INLINE svbool_t sz_grapheme_cp_in_range_sve2_(svuint8_t high_u8x, sv
  *  ranges. Such lanes need no cold cascade, as their descriptor is 0. */
 STRINGZILLA_INLINE svbool_t sz_grapheme_cjk_other_sve2_(svuint8_t high_u8x, svuint8_t low_u8x) {
     svbool_t const all_b8x = svptrue_b8();
-    svbool_t const run_a_b8x = sz_grapheme_cp_in_range_sve2_(high_u8x, low_u8x, 0x3000, 0xA66E);
-    svbool_t const run_b_b8x = sz_grapheme_cp_in_range_sve2_(high_u8x, low_u8x, 0xD7FC, 0xFB1D);
+    svbool_t const run_a_b8x = sz_utf8_graphemes_cp_in_range_sve2_(high_u8x, low_u8x, 0x3000, 0xA66E);
+    svbool_t const run_b_b8x = sz_utf8_graphemes_cp_in_range_sve2_(high_u8x, low_u8x, 0xD7FC, 0xFB1D);
     svbool_t const exc_b8x = svorr_b_z(
         all_b8x,
-        svorr_b_z(all_b8x, sz_grapheme_cp_in_range_sve2_(high_u8x, low_u8x, 0x302A, 0x3030),
-                  sz_grapheme_cp_in_range_sve2_(high_u8x, low_u8x, 0x3099, 0x309A)),
+        svorr_b_z(all_b8x, sz_utf8_graphemes_cp_in_range_sve2_(high_u8x, low_u8x, 0x302A, 0x3030),
+                  sz_utf8_graphemes_cp_in_range_sve2_(high_u8x, low_u8x, 0x3099, 0x309A)),
         svorr_b_z(all_b8x,
-                  svorr_b_z(all_b8x, sz_grapheme_cp_in_range_sve2_(high_u8x, low_u8x, 0x303D, 0x303D),
-                            sz_grapheme_cp_in_range_sve2_(high_u8x, low_u8x, 0x3297, 0x3297)),
-                  sz_grapheme_cp_in_range_sve2_(high_u8x, low_u8x, 0x3299, 0x3299)));
+                  svorr_b_z(all_b8x, sz_utf8_graphemes_cp_in_range_sve2_(high_u8x, low_u8x, 0x303D, 0x303D),
+                            sz_utf8_graphemes_cp_in_range_sve2_(high_u8x, low_u8x, 0x3297, 0x3297)),
+                  sz_utf8_graphemes_cp_in_range_sve2_(high_u8x, low_u8x, 0x3299, 0x3299)));
     return svbic_b_z(all_b8x, svorr_b_z(all_b8x, run_a_b8x, run_b_b8x), exc_b8x);
 }
 
@@ -139,7 +137,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_graphemes_sve2_( //
     sz_size_t const window_capacity = (64 / chunk_bytes) * chunk_bytes;
     svbool_t const all_b8x = svptrue_b8();
 
-    sz_grapheme_carry_t carry = sz_grapheme_carry_empty_();
+    sz_utf8_graphemes_carry_t carry = sz_utf8_graphemes_carry_empty_();
     sz_size_t cluster_start = 0;
     sz_size_t base = 0;
     sz_size_t bytes_per_cluster = 2; // running density estimate, updated from each window's own yield
@@ -220,7 +218,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_graphemes_sve2_( //
 
                 // ASCII fast path: one 256-LUT on the raw byte; the cold full-BMP cascade only runs when the
                 // chunk holds a non-ASCII, non-CJK-other lane (a pure-ASCII or pure-CJK chunk skips it).
-                svuint8_t const ascii_desc_u8x = sz_utf8_rune_lut_sve2_(sz_utf8_grapheme_break_ascii_desc_lut_, 256,
+                svuint8_t const ascii_desc_u8x = sz_utf8_rune_lut_sve2_(sz_utf8_graphemes_ascii_desc_lut_, 256,
                                                                         bytes_u8x);
                 svuint8_t desc_u8x = ascii_desc_u8x;
                 svbool_t const non_ascii_b8x = svbic_b_z(loaded_b8x, loaded_b8x, ascii_b8x);
@@ -272,15 +270,15 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_graphemes_sve2_( //
             sz_u64_t start_lanes = loaded_mask & ~continuation;
             sz_size_t byte_span = loaded;
             if (loaded >= window_capacity || clamped) {
-                byte_span = sz_grapheme_byte_span_serial_(two_byte, three_byte, four_byte, loaded);
+                byte_span = sz_utf8_graphemes_byte_span_serial_(two_byte, three_byte, four_byte, loaded);
                 start_lanes &= sz_u64_mask_until_serial_(byte_span);
             }
 
             // One shared bit-route compacts the seven descriptor planes to the codepoint-dense
             // domain; the class, InCB, and Extended_Pictographic masks then assemble from the dense
             // planes with scalar algebra.
-            sz_grapheme_bit_route_t const route = sz_grapheme_bit_route_build_(start_lanes);
-            sz_u64_t const dense_ones = sz_grapheme_bit_gather_(start_lanes, &route);
+            sz_utf8_graphemes_bit_route_t const route = sz_utf8_graphemes_bit_route_build_(start_lanes);
+            sz_u64_t const dense_ones = sz_utf8_graphemes_bit_gather_(start_lanes, &route);
             if (!dense_ones) {
                 base = length;
                 break;
@@ -288,9 +286,10 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_graphemes_sve2_( //
             int const count = (int)(64 - __clzll(dense_ones));
             sz_u64_t const valid = dense_ones;
             sz_u64_t dense_planes[7];
-            for (int bit = 0; bit < 7; ++bit) dense_planes[bit] = sz_grapheme_bit_gather_(desc_planes[bit], &route);
+            for (int bit = 0; bit < 7; ++bit)
+                dense_planes[bit] = sz_utf8_graphemes_bit_gather_(desc_planes[bit], &route);
 
-            sz_grapheme_window_masks_t masks;
+            sz_utf8_graphemes_window_masks_t masks;
             for (int cls = 0; cls < 14; ++cls)
                 masks.class_bit[cls] = ((cls & 1) ? dense_planes[0] : ~dense_planes[0]) &
                                        ((cls & 2) ? dense_planes[1] : ~dense_planes[1]) &
@@ -302,7 +301,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_graphemes_sve2_( //
             masks.extended_pictographic = dense_planes[6] & valid;
 
             sz_u64_t const dense_boundary = sz_grapheme_window_boundaries_(&masks, count, valid, &carry);
-            sz_u64_t boundary = sz_grapheme_bit_scatter_(dense_boundary, &route);
+            sz_u64_t boundary = sz_utf8_graphemes_bit_scatter_(dense_boundary, &route);
             if (base == 0) boundary &= ~1ull; // GB1: the first cluster's own start is not a new break
 
             sz_size_t const clusters_before = clusters;

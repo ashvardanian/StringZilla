@@ -12,8 +12,8 @@
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_SVE2_
 
-#include "stringzilla/utf8_linebreaks/tables.h" // `sz_line_break_zwj_k`
-#include "stringzilla/utf8_linebreaks/serial.h" // `sz_line_break_carry_t`
+#include "stringzilla/utf8_linebreaks/tables.h" // `sz_utf8_linebreaks_zwj_k`
+#include "stringzilla/utf8_linebreaks/serial.h" // `sz_utf8_linebreaks_carry_t`
 #include "stringzilla/utf8_linebreaks/neon.h"   // `sz_utf8_linebreaks_neon_`
 #include "stringzilla/utf8_runes/sve2.h"        // `sz_utf8_rune_pred_to_u64_sve2_`
 
@@ -34,27 +34,27 @@ extern "C" {
  *  @brief Flat-palette index for one chunk of astral codepoints over the 20-bit offset = cp -
  *      0x10000, a 5-nibble cascade.
  *
- *  The SVE2 twin of @ref sz_line_break_classify_astral_neon_.
+ *  The SVE2 twin of @ref sz_utf8_linebreaks_classify_astral_neon_.
  *
  *  @return 62-entry palette indices.
  */
-STRINGZILLA_INLINE svuint8_t sz_line_break_classify_astral_sve2_(svuint8_t plane_u8x, svuint8_t high_u8x,
-                                                                 svuint8_t low_u8x) {
+STRINGZILLA_INLINE svuint8_t sz_utf8_linebreaks_classify_astral_sve2_(svuint8_t plane_u8x, svuint8_t high_u8x,
+                                                                      svuint8_t low_u8x) {
     svbool_t const all_b8x = svptrue_b8();
     svuint8_t const n4_u8x = svand_n_u8_x(all_b8x, plane_u8x, 0x0F);
     svuint8_t const n3_u8x = svand_n_u8_x(all_b8x, svlsr_n_u8_x(all_b8x, high_u8x, 4), 0x0F);
     svuint8_t const stage1_index_u8x = svorr_u8_x(all_b8x, svlsl_n_u8_x(all_b8x, n4_u8x, 4), n3_u8x);
-    svuint8_t const page_u8x = sz_utf8_rune_lut_sve2_(sz_utf8_line_break_astral_stage1_, 256, stage1_index_u8x);
+    svuint8_t const page_u8x = sz_utf8_rune_lut_sve2_(sz_utf8_linebreaks_astral_stage1_, 256, stage1_index_u8x);
     svuint8_t const n2_u8x = svand_n_u8_x(all_b8x, high_u8x, 0x0F);
-    svuint8_t const leaf2_lo_u8x = sz_utf8_rune_cascade_sve2_(sz_utf8_line_break_astral_stage2_low_,
-                                                              (int)sz_utf8_line_break_astral_stage2_low_count_k / 16,
+    svuint8_t const leaf2_lo_u8x = sz_utf8_rune_cascade_sve2_(sz_utf8_linebreaks_astral_stage2_low_,
+                                                              (int)sz_utf8_linebreaks_astral_stage2_low_count_k / 16,
                                                               page_u8x, n2_u8x);
     svuint8_t const n1_u8x = svand_n_u8_x(all_b8x, svlsr_n_u8_x(all_b8x, low_u8x, 4), 0x0F);
-    svuint8_t const leaf_lo_u8x = sz_utf8_rune_cascade_sve2_(sz_utf8_line_break_astral_stage3_low_,
-                                                             (int)sz_utf8_line_break_astral_stage3_low_count_k / 16,
+    svuint8_t const leaf_lo_u8x = sz_utf8_rune_cascade_sve2_(sz_utf8_linebreaks_astral_stage3_low_,
+                                                             (int)sz_utf8_linebreaks_astral_stage3_low_count_k / 16,
                                                              leaf2_lo_u8x, n1_u8x);
-    svuint8_t const leaf_hi_u8x = sz_utf8_rune_cascade_sve2_(sz_utf8_line_break_astral_stage3_high_,
-                                                             (int)sz_utf8_line_break_astral_stage3_high_count_k / 16,
+    svuint8_t const leaf_hi_u8x = sz_utf8_rune_cascade_sve2_(sz_utf8_linebreaks_astral_stage3_high_,
+                                                             (int)sz_utf8_linebreaks_astral_stage3_high_count_k / 16,
                                                              leaf2_lo_u8x, n1_u8x);
     svuint8_t const n0_u8x = svand_n_u8_x(all_b8x, low_u8x, 0x0F);
     svuint8_t const leaf_group_u8x = svorr_u8_x(all_b8x,
@@ -63,8 +63,8 @@ STRINGZILLA_INLINE svuint8_t sz_line_break_classify_astral_sve2_(svuint8_t plane
     svuint8_t const stage4_index_u8x = svorr_u8_x(
         all_b8x, svlsl_n_u8_x(all_b8x, svand_n_u8_x(all_b8x, leaf_lo_u8x, 0x0F), 4), n0_u8x);
     svuint8_t result_u8x = svdup_n_u8(0);
-    for (int group = 0; group < (int)sz_utf8_line_break_astral_leaf_groups_k; ++group) {
-        svuint8_t const value_u8x = sz_utf8_rune_lut_sve2_(sz_utf8_line_break_astral_stage4_groups_ + group * 256, 256,
+    for (int group = 0; group < (int)sz_utf8_linebreaks_astral_leaf_groups_k; ++group) {
+        svuint8_t const value_u8x = sz_utf8_rune_lut_sve2_(sz_utf8_linebreaks_astral_stage4_groups_ + group * 256, 256,
                                                            stage4_index_u8x);
         result_u8x = svsel_u8(svcmpeq_n_u8(all_b8x, leaf_group_u8x, (sz_u8_t)group), value_u8x, result_u8x);
     }
@@ -74,11 +74,11 @@ STRINGZILLA_INLINE svuint8_t sz_line_break_classify_astral_sve2_(svuint8_t plane
 /** Split one chunk of flat-palette indices into the low and high bytes of their 16-bit Line_Break
  *  descriptors, gathered straight from the 64-word palette by one @c svld1uh_gather per 32-bit
  *  quarter: the SVE2 stand-in for the NEON resident @c vqtbl4q pair and the AVX2 @c vpgatherdd. */
-STRINGZILLA_INLINE void sz_line_break_flat_descriptors_sve2_(svuint8_t palette_indices_u8x,
-                                                             svuint8_t *descriptor_low_out_u8x,
-                                                             svuint8_t *descriptor_high_out_u8x) {
+STRINGZILLA_INLINE void sz_utf8_linebreaks_flat_descriptors_sve2_(svuint8_t palette_indices_u8x,
+                                                                  svuint8_t *descriptor_low_out_u8x,
+                                                                  svuint8_t *descriptor_high_out_u8x) {
     svbool_t const all_b32x = svptrue_b32();
-    sz_u16_t const *palette = sz_utf8_line_break_flat_palette_;
+    sz_u16_t const *palette = sz_utf8_linebreaks_flat_palette_;
     svuint16_t const indices_lo_u16x = svunpklo_u16(palette_indices_u8x),
                      indices_hi_u16x = svunpkhi_u16(palette_indices_u8x);
 
@@ -108,48 +108,49 @@ STRINGZILLA_INLINE void sz_line_break_flat_descriptors_sve2_(svuint8_t palette_i
  *  @brief Expand one chunk of flat-palette indices to the LB1-resolved class byte, the engine side
  *      byte and the DottedCircle predicate.
  *
- *  The SVE2 twin of @ref sz_line_break_flat_palette_unpack_neon_. Applies the serial resolution
- *  aliasing (SA → AL/CM, AI/SG/XX → AL, CJ → NS); the RI and ZWJ side bits come from the raw class,
- *  the mark side bit from the resolved class.
+ *  The SVE2 twin of @ref sz_utf8_linebreaks_flat_palette_unpack_neon_. Applies the serial
+ *  resolution aliasing (SA → AL/CM, AI/SG/XX → AL, CJ → NS); the RI and ZWJ side bits come from the
+ *  raw class, the mark side bit from the resolved class.
  */
-STRINGZILLA_INLINE void sz_line_break_flat_palette_unpack_sve2_(svuint8_t palette_indices_u8x,
-                                                                svuint8_t *classes_out_u8x, svuint8_t *side_out_u8x,
-                                                                svbool_t *dotted_out_b8x) {
+STRINGZILLA_INLINE void sz_utf8_linebreaks_flat_palette_unpack_sve2_(svuint8_t palette_indices_u8x,
+                                                                     svuint8_t *classes_out_u8x,
+                                                                     svuint8_t *side_out_u8x,
+                                                                     svbool_t *dotted_out_b8x) {
     svbool_t const all_b8x = svptrue_b8();
     svuint8_t descriptor_low_u8x, descriptor_high_u8x;
-    sz_line_break_flat_descriptors_sve2_(palette_indices_u8x, &descriptor_low_u8x, &descriptor_high_u8x);
+    sz_utf8_linebreaks_flat_descriptors_sve2_(palette_indices_u8x, &descriptor_low_u8x, &descriptor_high_u8x);
 
     svuint8_t const raw_classes_u8x = svand_n_u8_x(all_b8x, descriptor_low_u8x, 0x3F);
-    svbool_t const is_sa_b8x = svcmpeq_n_u8(all_b8x, raw_classes_u8x, (sz_u8_t)sz_line_break_sa_k);
+    svbool_t const is_sa_b8x = svcmpeq_n_u8(all_b8x, raw_classes_u8x, (sz_u8_t)sz_utf8_linebreaks_sa_k);
     svbool_t const sa_is_mark_b8x = svcmpne_n_u8(all_b8x, svand_n_u8_x(all_b8x, descriptor_high_u8x, 1 << 4), 0);
-    svuint8_t classes_u8x = svsel_u8(is_sa_b8x, svdup_n_u8((sz_u8_t)sz_line_break_al_k), raw_classes_u8x);
-    classes_u8x = svsel_u8(svand_b_z(all_b8x, is_sa_b8x, sa_is_mark_b8x), svdup_n_u8((sz_u8_t)sz_line_break_cm_k),
+    svuint8_t classes_u8x = svsel_u8(is_sa_b8x, svdup_n_u8((sz_u8_t)sz_utf8_linebreaks_al_k), raw_classes_u8x);
+    classes_u8x = svsel_u8(svand_b_z(all_b8x, is_sa_b8x, sa_is_mark_b8x), svdup_n_u8((sz_u8_t)sz_utf8_linebreaks_cm_k),
                            classes_u8x);
     svbool_t const is_alias_b8x = svorr_b_z(
         all_b8x,
-        svorr_b_z(all_b8x, svcmpeq_n_u8(all_b8x, classes_u8x, (sz_u8_t)sz_line_break_ai_k),
-                  svcmpeq_n_u8(all_b8x, classes_u8x, (sz_u8_t)sz_line_break_sg_k)),
-        svcmpeq_n_u8(all_b8x, classes_u8x, (sz_u8_t)sz_line_break_xx_k));
-    classes_u8x = svsel_u8(is_alias_b8x, svdup_n_u8((sz_u8_t)sz_line_break_al_k), classes_u8x);
-    classes_u8x = svsel_u8(svcmpeq_n_u8(all_b8x, classes_u8x, (sz_u8_t)sz_line_break_cj_k),
-                           svdup_n_u8((sz_u8_t)sz_line_break_ns_k), classes_u8x);
+        svorr_b_z(all_b8x, svcmpeq_n_u8(all_b8x, classes_u8x, (sz_u8_t)sz_utf8_linebreaks_ai_k),
+                  svcmpeq_n_u8(all_b8x, classes_u8x, (sz_u8_t)sz_utf8_linebreaks_sg_k)),
+        svcmpeq_n_u8(all_b8x, classes_u8x, (sz_u8_t)sz_utf8_linebreaks_xx_k));
+    classes_u8x = svsel_u8(is_alias_b8x, svdup_n_u8((sz_u8_t)sz_utf8_linebreaks_al_k), classes_u8x);
+    classes_u8x = svsel_u8(svcmpeq_n_u8(all_b8x, classes_u8x, (sz_u8_t)sz_utf8_linebreaks_cj_k),
+                           svdup_n_u8((sz_u8_t)sz_utf8_linebreaks_ns_k), classes_u8x);
 
     svuint8_t side_u8x = svdup_u8_z(svcmpne_n_u8(all_b8x, svand_n_u8_x(all_b8x, descriptor_low_u8x, 1 << 6), 0),
-                                    (sz_u8_t)sz_line_break_side_pi_k);
+                                    (sz_u8_t)sz_utf8_linebreaks_side_pi_k);
     side_u8x = svorr_u8_m(svcmpne_n_u8(all_b8x, svand_n_u8_x(all_b8x, descriptor_low_u8x, 1 << 7), 0), side_u8x,
-                          svdup_n_u8((sz_u8_t)sz_line_break_side_pf_k));
+                          svdup_n_u8((sz_u8_t)sz_utf8_linebreaks_side_pf_k));
     side_u8x = svorr_u8_m(svcmpne_n_u8(all_b8x, svand_n_u8_x(all_b8x, descriptor_high_u8x, 1 << 0), 0), side_u8x,
-                          svdup_n_u8((sz_u8_t)sz_line_break_side_eaw_k));
+                          svdup_n_u8((sz_u8_t)sz_utf8_linebreaks_side_eaw_k));
     side_u8x = svorr_u8_m(svcmpne_n_u8(all_b8x, svand_n_u8_x(all_b8x, descriptor_high_u8x, 1 << 1), 0), side_u8x,
-                          svdup_n_u8((sz_u8_t)(sz_line_break_side_cn_k | sz_line_break_side_ext_k)));
-    side_u8x = svorr_u8_m(svcmpeq_n_u8(all_b8x, raw_classes_u8x, (sz_u8_t)sz_line_break_ri_k), side_u8x,
-                          svdup_n_u8((sz_u8_t)sz_line_break_side_ri_k));
-    side_u8x = svorr_u8_m(svcmpeq_n_u8(all_b8x, raw_classes_u8x, (sz_u8_t)sz_line_break_zwj_k), side_u8x,
-                          svdup_n_u8((sz_u8_t)sz_line_break_side_zwj_k));
+                          svdup_n_u8((sz_u8_t)(sz_utf8_linebreaks_side_cn_k | sz_utf8_linebreaks_side_extpict_k)));
+    side_u8x = svorr_u8_m(svcmpeq_n_u8(all_b8x, raw_classes_u8x, (sz_u8_t)sz_utf8_linebreaks_ri_k), side_u8x,
+                          svdup_n_u8((sz_u8_t)sz_utf8_linebreaks_side_ri_k));
+    side_u8x = svorr_u8_m(svcmpeq_n_u8(all_b8x, raw_classes_u8x, (sz_u8_t)sz_utf8_linebreaks_zwj_k), side_u8x,
+                          svdup_n_u8((sz_u8_t)sz_utf8_linebreaks_side_zwj_k));
     svbool_t const class_is_mark_b8x = svorr_b_z(all_b8x,
-                                                 svcmpeq_n_u8(all_b8x, classes_u8x, (sz_u8_t)sz_line_break_cm_k),
-                                                 svcmpeq_n_u8(all_b8x, classes_u8x, (sz_u8_t)sz_line_break_zwj_k));
-    side_u8x = svorr_u8_m(class_is_mark_b8x, side_u8x, svdup_n_u8((sz_u8_t)sz_line_break_side_mark_k));
+                                                 svcmpeq_n_u8(all_b8x, classes_u8x, (sz_u8_t)sz_utf8_linebreaks_cm_k),
+                                                 svcmpeq_n_u8(all_b8x, classes_u8x, (sz_u8_t)sz_utf8_linebreaks_zwj_k));
+    side_u8x = svorr_u8_m(class_is_mark_b8x, side_u8x, svdup_n_u8((sz_u8_t)sz_utf8_linebreaks_side_mark_k));
 
     *classes_out_u8x = classes_u8x;
     *side_out_u8x = side_u8x;
@@ -157,7 +158,7 @@ STRINGZILLA_INLINE void sz_line_break_flat_palette_unpack_sve2_(svuint8_t palett
 }
 
 /** Membership mask of class @p cls over the six class bit-planes, as class ids are below 64. */
-STRINGZILLA_INLINE sz_u64_t sz_line_break_plane_class_sve2_(sz_u64_t const *planes, sz_u8_t cls) {
+STRINGZILLA_INLINE sz_u64_t sz_utf8_linebreaks_plane_class_sve2_(sz_u64_t const *planes, sz_u8_t cls) {
     sz_u64_t members = ~0ull;
     for (int bit = 0; bit < 6; ++bit) members &= ((cls >> bit) & 1) ? planes[bit] : ~planes[bit];
     return members;
@@ -168,7 +169,7 @@ STRINGZILLA_INLINE sz_u64_t sz_line_break_plane_class_sve2_(sz_u64_t const *plan
  *
  *  Bit-exact with @c sz_utf8_linebreaks_serial and the other ISA fronts: a
  *  chunked-window classify and mask-lowering front-end feeds the shared portable rule
- *  engine @ref sz_line_break_decide_window_.
+ *  engine @ref sz_utf8_linebreaks_decide_window_.
  *
  *  Two streaming passes run per 64-byte window. The first lowers the byte-shape predicates -
  *  continuation, lead lengths, the dangerous-lead validity refinements - to @c sz_u64_t masks, so
@@ -198,7 +199,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_linebreaks_sve2_( //
     sz_size_t produced = 0;
     sz_size_t line_start = 0;
     sz_size_t position = 0;
-    sz_line_break_carry_t carry = sz_line_break_carry_sot_();
+    sz_utf8_linebreaks_carry_t carry = sz_utf8_linebreaks_carry_sot_();
 
     while (position < length) {
         sz_size_t const available = length - position;
@@ -284,7 +285,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_linebreaks_sve2_( //
         sz_u64_t const replacement = starts_mask & ~valid_start;
         sz_u64_t const non_start = loaded_mask & ~starts_mask;
         sz_u64_t const raw_starts = loaded_mask & ~continuation;
-        sz_size_t const complete_limit = sz_line_break_complete_limit_masks_(
+        sz_size_t const complete_limit = sz_utf8_linebreaks_complete_limit_masks_(
             loaded, raw_starts, two_byte & raw_starts, three_byte & raw_starts, four_byte & raw_starts, more_text);
 
         // Second pass: classify every byte lane, store the class/side bytes the engine's carry extraction reads,
@@ -340,18 +341,18 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_linebreaks_sve2_( //
 
             sz_u64_t const chunk_lanes = sz_u64_mask_until_serial_(chunk_span);
             svuint8_t bmp_index_u8x = sz_utf8_rune_flat_lookup_ascii_gated_sve2_(
-                sz_utf8_line_break_bmp_page_lut_, sz_utf8_line_break_flat_bmp_, bytes_u8x, high_u8x, low_u8x);
+                sz_utf8_linebreaks_bmp_page_lut_, sz_utf8_linebreaks_flat_bmp_, bytes_u8x, high_u8x, low_u8x);
             if ((replacement >> chunk_base) & chunk_lanes) {
                 svbool_t const replacement_b8x = sz_utf8_rune_u64_to_pred_sve2_(replacement >> chunk_base,
                                                                                 lane_iota_u8x);
                 svuint8_t const fffd_index_u8x = sz_utf8_rune_flat_lookup_sve2_(
-                    sz_utf8_line_break_bmp_page_lut_, sz_utf8_line_break_flat_bmp_, svdup_n_u8(0xFF), svdup_n_u8(0xFD));
+                    sz_utf8_linebreaks_bmp_page_lut_, sz_utf8_linebreaks_flat_bmp_, svdup_n_u8(0xFF), svdup_n_u8(0xFD));
                 bmp_index_u8x = svsel_u8(replacement_b8x, fffd_index_u8x, bmp_index_u8x);
             }
 
             svuint8_t classes_u8x, side_u8x;
             svbool_t dotted_b8x;
-            sz_line_break_flat_palette_unpack_sve2_(bmp_index_u8x, &classes_u8x, &side_u8x, &dotted_b8x);
+            sz_utf8_linebreaks_flat_palette_unpack_sve2_(bmp_index_u8x, &classes_u8x, &side_u8x, &dotted_b8x);
 
             if ((is_astral >> chunk_base) & chunk_lanes) {
                 // The astral cascade speaks the 62-entry palette, whose class/side/dotted byte tables carry the
@@ -362,13 +363,13 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_linebreaks_sve2_( //
                     svand_n_u8_x(all_b8x, svlsr_n_u8_x(all_b8x, next1_u8x, 4), 0x03));
                 svuint8_t const plane_off_u8x = svsub_n_u8_x(all_b8x, svsel_u8(astral_b8x, plane_u8x, svdup_n_u8(1)),
                                                              1);
-                svuint8_t const astral_index_u8x = sz_line_break_classify_astral_sve2_(plane_off_u8x, high_u8x,
-                                                                                       low_u8x);
-                svuint8_t const astral_classes_u8x = sz_utf8_rune_lut_sve2_(sz_utf8_line_break_palette_class_, 256,
+                svuint8_t const astral_index_u8x = sz_utf8_linebreaks_classify_astral_sve2_(plane_off_u8x, high_u8x,
+                                                                                            low_u8x);
+                svuint8_t const astral_classes_u8x = sz_utf8_rune_lut_sve2_(sz_utf8_linebreaks_palette_class_, 256,
                                                                             astral_index_u8x);
-                svuint8_t const astral_side_u8x = sz_utf8_rune_lut_sve2_(sz_utf8_line_break_palette_side_, 256,
+                svuint8_t const astral_side_u8x = sz_utf8_rune_lut_sve2_(sz_utf8_linebreaks_palette_side_, 256,
                                                                          astral_index_u8x);
-                svuint8_t const astral_dotted_u8x = sz_utf8_rune_lut_sve2_(sz_utf8_line_break_palette_dotted_, 256,
+                svuint8_t const astral_dotted_u8x = sz_utf8_rune_lut_sve2_(sz_utf8_linebreaks_palette_dotted_, 256,
                                                                            astral_index_u8x);
                 classes_u8x = svsel_u8(astral_b8x, astral_classes_u8x, classes_u8x);
                 side_u8x = svsel_u8(astral_b8x, astral_side_u8x, side_u8x);
@@ -383,36 +384,38 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_linebreaks_sve2_( //
                                          loaded_b8x, svand_n_u8_x(loaded_b8x, classes_u8x, (sz_u8_t)(1 << bit)), 0))
                                      << chunk_base;
             side_pi |= sz_utf8_rune_pred_to_u64_sve2_(svcmpne_n_u8(
-                           loaded_b8x, svand_n_u8_x(loaded_b8x, side_u8x, (sz_u8_t)sz_line_break_side_pi_k), 0))
+                           loaded_b8x, svand_n_u8_x(loaded_b8x, side_u8x, (sz_u8_t)sz_utf8_linebreaks_side_pi_k), 0))
                        << chunk_base;
             side_pf |= sz_utf8_rune_pred_to_u64_sve2_(svcmpne_n_u8(
-                           loaded_b8x, svand_n_u8_x(loaded_b8x, side_u8x, (sz_u8_t)sz_line_break_side_pf_k), 0))
+                           loaded_b8x, svand_n_u8_x(loaded_b8x, side_u8x, (sz_u8_t)sz_utf8_linebreaks_side_pf_k), 0))
                        << chunk_base;
             side_eaw |= sz_utf8_rune_pred_to_u64_sve2_(svcmpne_n_u8(
-                            loaded_b8x, svand_n_u8_x(loaded_b8x, side_u8x, (sz_u8_t)sz_line_break_side_eaw_k), 0))
+                            loaded_b8x, svand_n_u8_x(loaded_b8x, side_u8x, (sz_u8_t)sz_utf8_linebreaks_side_eaw_k), 0))
                         << chunk_base;
             side_cn |= sz_utf8_rune_pred_to_u64_sve2_(svcmpne_n_u8(
-                           loaded_b8x, svand_n_u8_x(loaded_b8x, side_u8x, (sz_u8_t)sz_line_break_side_cn_k), 0))
+                           loaded_b8x, svand_n_u8_x(loaded_b8x, side_u8x, (sz_u8_t)sz_utf8_linebreaks_side_cn_k), 0))
                        << chunk_base;
             side_ext |= sz_utf8_rune_pred_to_u64_sve2_(svcmpne_n_u8(
-                            loaded_b8x, svand_n_u8_x(loaded_b8x, side_u8x, (sz_u8_t)sz_line_break_side_ext_k), 0))
+                            loaded_b8x, svand_n_u8_x(loaded_b8x, side_u8x, (sz_u8_t)sz_utf8_linebreaks_side_extpict_k),
+                            0))
                         << chunk_base;
             dotted |= sz_utf8_rune_pred_to_u64_sve2_(svand_b_z(loaded_b8x, dotted_b8x, loaded_b8x)) << chunk_base;
         }
 
         // Byte-level cluster frame (LB9/LB10) as scalar mask algebra over the lowered planes.
-        sz_u64_t const cm_mask = sz_line_break_plane_class_sve2_(class_planes, (sz_u8_t)sz_line_break_cm_k) &
+        sz_u64_t const cm_mask = sz_utf8_linebreaks_plane_class_sve2_(class_planes, (sz_u8_t)sz_utf8_linebreaks_cm_k) &
                                  loaded_mask;
-        sz_u64_t const zwj_mask = sz_line_break_plane_class_sve2_(class_planes, (sz_u8_t)sz_line_break_zwj_k) &
-                                  loaded_mask;
+        sz_u64_t const zwj_mask =
+            sz_utf8_linebreaks_plane_class_sve2_(class_planes, (sz_u8_t)sz_utf8_linebreaks_zwj_k) & loaded_mask;
         sz_u64_t const mark_start = (cm_mask | zwj_mask) & starts_mask;
-        sz_u64_t const excluded = (sz_line_break_plane_class_sve2_(class_planes, (sz_u8_t)sz_line_break_bk_k) |
-                                   sz_line_break_plane_class_sve2_(class_planes, (sz_u8_t)sz_line_break_cr_k) |
-                                   sz_line_break_plane_class_sve2_(class_planes, (sz_u8_t)sz_line_break_lf_k) |
-                                   sz_line_break_plane_class_sve2_(class_planes, (sz_u8_t)sz_line_break_nl_k) |
-                                   sz_line_break_plane_class_sve2_(class_planes, (sz_u8_t)sz_line_break_sp_k) |
-                                   sz_line_break_plane_class_sve2_(class_planes, (sz_u8_t)sz_line_break_zw_k)) &
-                                  starts_mask;
+        sz_u64_t const excluded =
+            (sz_utf8_linebreaks_plane_class_sve2_(class_planes, (sz_u8_t)sz_utf8_linebreaks_bk_k) |
+             sz_utf8_linebreaks_plane_class_sve2_(class_planes, (sz_u8_t)sz_utf8_linebreaks_cr_k) |
+             sz_utf8_linebreaks_plane_class_sve2_(class_planes, (sz_u8_t)sz_utf8_linebreaks_lf_k) |
+             sz_utf8_linebreaks_plane_class_sve2_(class_planes, (sz_u8_t)sz_utf8_linebreaks_nl_k) |
+             sz_utf8_linebreaks_plane_class_sve2_(class_planes, (sz_u8_t)sz_utf8_linebreaks_sp_k) |
+             sz_utf8_linebreaks_plane_class_sve2_(class_planes, (sz_u8_t)sz_utf8_linebreaks_zw_k)) &
+            starts_mask;
         sz_u64_t const good_base = starts_mask & ~excluded & ~mark_start;
         sz_u64_t const mark_bytes = sz_u64_fill_right_(mark_start, non_start) | mark_start;
         sz_u64_t const flood = sz_u64_fill_right_(good_base, non_start | mark_bytes);
@@ -430,11 +433,11 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_linebreaks_sve2_( //
                 svuint8_t const classes_u8x = svld1_u8(loaded_b8x, effective_class_byte + chunk_base);
                 svuint8_t const side_u8x = svld1_u8(loaded_b8x, side_byte + chunk_base);
                 svst1_u8(loaded_b8x, effective_class_byte + chunk_base,
-                         svsel_u8(lone_b8x, svdup_n_u8((sz_u8_t)sz_line_break_al_k), classes_u8x));
+                         svsel_u8(lone_b8x, svdup_n_u8((sz_u8_t)sz_utf8_linebreaks_al_k), classes_u8x));
                 svst1_u8(loaded_b8x, side_byte + chunk_base, svsel_u8(lone_b8x, svdup_n_u8(0), side_u8x));
             }
 
-        sz_line_break_frame_t frame;
+        sz_utf8_linebreaks_frame_t frame;
         frame.base = starts_mask & ~attached;
         frame.gate = non_start | attached;
         frame.attached = attached;
@@ -445,12 +448,12 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_linebreaks_sve2_( //
         frame.replacement = replacement;
         //  Full unroll is load-bearing (mirrors the other fronts): the per-class combos are pure scalar algebra,
         //  so the ones the engine never reads fold away.
-#pragma GCC unroll sz_line_break_class_count_k
-        for (sz_size_t cls = 0; cls != sz_line_break_class_count_k; ++cls)
-            frame.effective_class[cls] = sz_line_break_plane_class_sve2_(class_planes, (sz_u8_t)cls) & loaded_mask;
-        frame.effective_class[sz_line_break_cm_k] &= ~lone_mark;
-        frame.effective_class[sz_line_break_zwj_k] &= ~lone_mark;
-        frame.effective_class[sz_line_break_al_k] |= lone_mark;
+#pragma GCC unroll sz_utf8_linebreaks_class_count_k
+        for (sz_size_t cls = 0; cls != sz_utf8_linebreaks_class_count_k; ++cls)
+            frame.effective_class[cls] = sz_utf8_linebreaks_plane_class_sve2_(class_planes, (sz_u8_t)cls) & loaded_mask;
+        frame.effective_class[sz_utf8_linebreaks_cm_k] &= ~lone_mark;
+        frame.effective_class[sz_utf8_linebreaks_zwj_k] &= ~lone_mark;
+        frame.effective_class[sz_utf8_linebreaks_al_k] |= lone_mark;
         frame.raw_zwj = zwj_mask;
         frame.side_pi = side_pi & ~lone_mark;
         frame.side_pf = side_pf & ~lone_mark;
@@ -458,9 +461,9 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_linebreaks_sve2_( //
         frame.side_cn = side_cn & ~lone_mark;
         frame.side_ext = side_ext & ~lone_mark;
 
-        sz_line_break_carry_t carry_next = carry;
-        sz_line_break_window_t const win = sz_line_break_decide_window_(&frame, effective_class_byte, side_byte, carry,
-                                                                        &carry_next, complete_limit, more_text);
+        sz_utf8_linebreaks_carry_t carry_next = carry;
+        sz_utf8_linebreaks_window_t const win = sz_utf8_linebreaks_decide_window_(
+            &frame, effective_class_byte, side_byte, carry, &carry_next, complete_limit, more_text);
         sz_u64_t const commit = win.breaks & sz_u64_mask_until_serial_(win.resolved);
 
         produced = sz_utf8_rune_drain_forward_serial_(commit, position, lengths, produced, capacity, &line_start);

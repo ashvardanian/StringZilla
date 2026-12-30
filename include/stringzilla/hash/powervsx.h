@@ -139,7 +139,7 @@ STRINGZILLA_INLINE sz_u128_vec_t sz_shuffle_epi8_powervsx_(sz_u128_vec_t state_v
 
 STRINGZILLA_INLINE void sz_hash_state_short_update_powervsx_(sz_hash_state_aligned_for_short_t *state,
                                                              sz_u128_vec_t block_vec) {
-    sz_u8_t const *shuffle = sz_hash_u8x16x4_shuffle_();
+    sz_u8_t const *shuffle = sz_hash_shuffle_u8x16x4_();
     state->aes = sz_aesenc_powervsx_(state->aes, block_vec);
     state->sum = sz_shuffle_epi8_powervsx_(state->sum, shuffle);
     state->sum.u64s[0] += block_vec.u64s[0], state->sum.u64s[1] += block_vec.u64s[1];
@@ -216,7 +216,7 @@ STRINGZILLA_INLINE void sz_hash_state_store_powervsx_(sz_hash_state_t *packed, s
 }
 
 STRINGZILLA_INLINE void sz_hash_state_absorb_powervsx_(sz_hash_state_aligned_t *state) {
-    sz_u8_t const *shuffle = sz_hash_u8x16x4_shuffle_();
+    sz_u8_t const *shuffle = sz_hash_shuffle_u8x16x4_();
     for (sz_size_t lane_index = 0; lane_index < 4; ++lane_index) {
         state->aes.u128s[lane_index] = sz_aesenc_powervsx_(state->aes.u128s[lane_index], state->ins.u128s[lane_index]);
         state->sum.u128s[lane_index] = sz_shuffle_epi8_powervsx_(state->sum.u128s[lane_index], shuffle);
@@ -226,7 +226,7 @@ STRINGZILLA_INLINE void sz_hash_state_absorb_powervsx_(sz_hash_state_aligned_t *
 }
 
 STRINGZILLA_INLINE sz_u64_t sz_hash_state_finalize_powervsx_(sz_hash_state_aligned_t state) {
-    sz_u8_t const *shuffle = sz_hash_u8x16x4_shuffle_();
+    sz_u8_t const *shuffle = sz_hash_shuffle_u8x16x4_();
     sz_u128_vec_t key_with_length_vec;
     key_with_length_vec.u64s[0] = state.key.u64s[0] + state.ins_length;
     key_with_length_vec.u64s[1] = state.key.u64s[1];
@@ -398,7 +398,7 @@ STRINGZILLA_API sz_status_t sz_hash_multiseed_powervsx(sz_cptr_t text, sz_size_t
     // reversal, so the AES chains live in the reversed domain: every round is one `vcipher`
     // keyed by a text-lane reversed once up front.
     __vector unsigned char const reverse_u8x16 = sz_aes_byte_reverse_mask_powervsx_();
-    __vector unsigned char const shuffle_u8x16 = vec_xl(0, (unsigned char const *)sz_hash_u8x16x4_shuffle_());
+    __vector unsigned char const shuffle_u8x16 = vec_xl(0, (unsigned char const *)sz_hash_shuffle_u8x16x4_());
     sz_u64_t const *pi_constants = sz_hash_pi_constants_();
     __vector unsigned long long const aes_pi_u64x2 = vec_xl(0, (unsigned long long const *)&pi_constants[0]);
     __vector unsigned long long const sum_pi_u64x2 = vec_xl(0, (unsigned long long const *)&pi_constants[8]);

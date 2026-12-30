@@ -14,7 +14,7 @@
 
 #include "stringzilla/utf8_tokens/serial.h" // `sz_utf8_whitespaces_serial_`
 #include "stringzilla/utf8_runes/v128.h"    // `sz_utf8_rune_window_v128_t`
-#include "stringzilla/utf8_tokens/tables.h" // `sz_utf8_delimiter_bmp_bitmaps_`
+#include "stringzilla/utf8_tokens/tables.h" // `sz_utf8_tokens_bmp_bitmaps_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -279,14 +279,14 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_whitespaces_v128_( //
 #pragma region Membership
 
 /** Lookup in a 32-byte table, as two 16-byte swizzles; an index outside a half reads zero there. */
-STRINGZILLA_INLINE v128_t sz_delimiter_lookup32_v128_(sz_u8_t const *table, v128_t index_u8x16) {
+STRINGZILLA_INLINE v128_t sz_utf8_tokens_lookup32_v128_(sz_u8_t const *table, v128_t index_u8x16) {
     v128_t const low_half_u8x16 = wasm_v128_load(table), high_half_u8x16 = wasm_v128_load(table + 16);
     return wasm_v128_or(wasm_i8x16_swizzle(low_half_u8x16, index_u8x16),
                         wasm_i8x16_swizzle(high_half_u8x16, wasm_i8x16_sub(index_u8x16, wasm_i8x16_splat(16))));
 }
 
 /** Per-lane single-bit test <tt>(bitmap_byte >> (low & 7)) & 1</tt>, returned as 0x00/0xFF lanes. */
-STRINGZILLA_INLINE v128_t sz_delimiter_test_bit_v128_(v128_t bitmap_byte_u8x16, v128_t low_u8x16) {
+STRINGZILLA_INLINE v128_t sz_utf8_tokens_test_bit_v128_(v128_t bitmap_byte_u8x16, v128_t low_u8x16) {
     static sz_u8_t const bit_for_low3[16] = {1, 2, 4, 8, 16, 32, 64, 128, 0, 0, 0, 0, 0, 0, 0, 0};
     v128_t const bit_mask_u8x16 = wasm_i8x16_swizzle(wasm_v128_load(bit_for_low3),
                                                      wasm_v128_and(low_u8x16, wasm_i8x16_splat(0x07)));
@@ -294,23 +294,23 @@ STRINGZILLA_INLINE v128_t sz_delimiter_test_bit_v128_(v128_t bitmap_byte_u8x16, 
 }
 
 /** BMP delimiter membership of one quarter as 0x00/0xFF lanes, one distinct high byte per round. */
-STRINGZILLA_INLINE v128_t sz_delimiter_bmp_membership_v128_(v128_t window_u8x16, v128_t high_in_u8x16,
-                                                            v128_t low_in_u8x16) {
+STRINGZILLA_INLINE v128_t sz_utf8_tokens_bmp_membership_v128_(v128_t window_u8x16, v128_t high_in_u8x16,
+                                                              v128_t low_in_u8x16) {
     v128_t const is_ascii_u8x16 = wasm_u8x16_lt(window_u8x16, wasm_i8x16_splat((sz_i8_t)0x80));
     v128_t const high_u8x16 = wasm_v128_andnot(high_in_u8x16, is_ascii_u8x16);
     v128_t const low_u8x16 = wasm_v128_bitselect(window_u8x16, low_in_u8x16, is_ascii_u8x16);
 
     v128_t const high_is_zero_u8x16 = wasm_i8x16_eq(high_u8x16, wasm_i8x16_splat(0));
-    v128_t const row0_byte_u8x16 = sz_delimiter_lookup32_v128_(sz_utf8_delimiter_bmp_bitmaps_,
-                                                               wasm_u8x16_shr(low_u8x16, 3));
-    v128_t result_u8x16 = wasm_v128_and(sz_delimiter_test_bit_v128_(row0_byte_u8x16, low_u8x16), high_is_zero_u8x16);
+    v128_t const row0_byte_u8x16 = sz_utf8_tokens_lookup32_v128_(sz_utf8_tokens_bmp_bitmaps_,
+                                                                 wasm_u8x16_shr(low_u8x16, 3));
+    v128_t result_u8x16 = wasm_v128_and(sz_utf8_tokens_test_bit_v128_(row0_byte_u8x16, low_u8x16), high_is_zero_u8x16);
 
-    v128_t const suspicious_byte_u8x16 = sz_delimiter_lookup32_v128_(sz_utf8_delimiter_bmp_suspicious_highs_,
-                                                                     wasm_u8x16_shr(high_u8x16, 3));
+    v128_t const suspicious_byte_u8x16 = sz_utf8_tokens_lookup32_v128_(sz_utf8_tokens_bmp_suspicious_highs_,
+                                                                       wasm_u8x16_shr(high_u8x16, 3));
     v128_t const is_continuation_u8x16 = wasm_i8x16_eq(wasm_v128_and(window_u8x16, wasm_i8x16_splat((sz_i8_t)0xC0)),
                                                        wasm_i8x16_splat((sz_i8_t)0x80));
     v128_t unresolved_u8x16 = wasm_v128_andnot(
-        wasm_v128_andnot(sz_delimiter_test_bit_v128_(suspicious_byte_u8x16, high_u8x16), high_is_zero_u8x16),
+        wasm_v128_andnot(sz_utf8_tokens_test_bit_v128_(suspicious_byte_u8x16, high_u8x16), high_is_zero_u8x16),
         is_continuation_u8x16);
     sz_u8_t high_bytes[16];
     wasm_v128_store(high_bytes, high_u8x16);
@@ -318,11 +318,11 @@ STRINGZILLA_INLINE v128_t sz_delimiter_bmp_membership_v128_(v128_t window_u8x16,
         sz_u8_t const shared_high = high_bytes[sz_u64_ctz(sz_utf8_movemask16_v128_(unresolved_u8x16))];
         v128_t const same_u8x16 = wasm_v128_and(unresolved_u8x16,
                                                 wasm_i8x16_eq(high_u8x16, wasm_i8x16_splat((sz_i8_t)shared_high)));
-        v128_t const row_byte_u8x16 = sz_delimiter_lookup32_v128_(
-            sz_utf8_delimiter_bmp_bitmaps_ + (sz_size_t)sz_utf8_delimiter_bmp_block_[shared_high] * 32,
+        v128_t const row_byte_u8x16 = sz_utf8_tokens_lookup32_v128_(
+            sz_utf8_tokens_bmp_bitmaps_ + (sz_size_t)sz_utf8_tokens_bmp_block_[shared_high] * 32,
             wasm_u8x16_shr(low_u8x16, 3));
-        result_u8x16 = wasm_v128_or(result_u8x16,
-                                    wasm_v128_and(sz_delimiter_test_bit_v128_(row_byte_u8x16, low_u8x16), same_u8x16));
+        result_u8x16 = wasm_v128_or(
+            result_u8x16, wasm_v128_and(sz_utf8_tokens_test_bit_v128_(row_byte_u8x16, low_u8x16), same_u8x16));
         unresolved_u8x16 = wasm_v128_andnot(unresolved_u8x16, same_u8x16);
     }
     return result_u8x16;
@@ -359,18 +359,18 @@ STRINGZILLA_INLINE v128_t sz_delimiter_astral_membership_v128_(v128_t window_u8x
         v128_t const same_u8x16 = wasm_v128_and(
             remaining_u8x16, wasm_v128_and(wasm_i8x16_eq(codepoint_high_u8x16, wasm_i8x16_splat((sz_i8_t)shared_plane)),
                                            wasm_i8x16_eq(sub_u8x16, wasm_i8x16_splat((sz_i8_t)shared_sub))));
-        v128_t const row_byte_u8x16 = sz_delimiter_lookup32_v128_(row, wasm_u8x16_shr(low8_u8x16, 3));
-        result_u8x16 = wasm_v128_or(result_u8x16,
-                                    wasm_v128_and(sz_delimiter_test_bit_v128_(row_byte_u8x16, low8_u8x16), same_u8x16));
+        v128_t const row_byte_u8x16 = sz_utf8_tokens_lookup32_v128_(row, wasm_u8x16_shr(low8_u8x16, 3));
+        result_u8x16 = wasm_v128_or(
+            result_u8x16, wasm_v128_and(sz_utf8_tokens_test_bit_v128_(row_byte_u8x16, low8_u8x16), same_u8x16));
         remaining_u8x16 = wasm_v128_andnot(remaining_u8x16, same_u8x16);
     }
     return result_u8x16;
 }
 
 /** Per-lane UTF-8 validity of codepoint-start lanes, mirroring @ref sz_rune_decode. */
-STRINGZILLA_INLINE sz_u64_t sz_delimiter_valid_starts_v128_(sz_utf8_rune_window_v128_t const *decoded,
-                                                            v128_t const *next1_u8x16, v128_t const *next2_u8x16,
-                                                            v128_t const *next3_u8x16) {
+STRINGZILLA_INLINE sz_u64_t sz_utf8_tokens_valid_starts_v128_(sz_utf8_rune_window_v128_t const *decoded,
+                                                              v128_t const *next1_u8x16, v128_t const *next2_u8x16,
+                                                              v128_t const *next3_u8x16) {
     v128_t const continuation_mask_u8x16 = wasm_i8x16_splat((sz_i8_t)0xC0),
                  continuation_pattern_u8x16 = wasm_i8x16_splat((sz_i8_t)0x80);
     v128_t valid_bool_u8x16[4];
@@ -449,10 +449,10 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_v128_(  //
         int const all_ascii = decoded.codepoint_starts == loaded_mask &&
                               !(decoded.two_byte_starts | decoded.three_byte_starts | decoded.four_byte_starts);
         if (all_ascii) {
-            v128_t const row0_u8x16 = wasm_v128_load(sz_utf8_delimiter_bmp_bitmaps_);
+            v128_t const row0_u8x16 = wasm_v128_load(sz_utf8_tokens_bmp_bitmaps_);
             v128_t member_bool_u8x16[4];
             for (int quarter = 0; quarter < 4; ++quarter)
-                member_bool_u8x16[quarter] = sz_delimiter_test_bit_v128_(
+                member_bool_u8x16[quarter] = sz_utf8_tokens_test_bit_v128_(
                     wasm_i8x16_swizzle(row0_u8x16, wasm_u8x16_shr(decoded.window_u8x16s[quarter], 3)),
                     decoded.window_u8x16s[quarter]);
             hits = sz_utf8_mask_combine_v128_(member_bool_u8x16[0], member_bool_u8x16[1], member_bool_u8x16[2],
@@ -466,20 +466,20 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_v128_(  //
             // A multi-byte lead near the 64-byte edge whose span runs past `loaded`
             // is deferred to the next window.
             if (loaded >= 64)
-                byte_span = sz_utf8_delimiter_complete_span_(decoded.two_byte_starts, decoded.three_byte_starts,
-                                                             decoded.four_byte_starts, loaded);
+                byte_span = sz_utf8_tokens_complete_span_(decoded.two_byte_starts, decoded.three_byte_starts,
+                                                          decoded.four_byte_starts, loaded);
             sz_u64_t const span_mask = sz_u64_mask_until_serial_(byte_span);
 
-            sz_u64_t const valid_starts = sz_delimiter_valid_starts_v128_(&decoded, next1_u8x16, next2_u8x16,
-                                                                          next3_u8x16) &
+            sz_u64_t const valid_starts = sz_utf8_tokens_valid_starts_v128_(&decoded, next1_u8x16, next2_u8x16,
+                                                                            next3_u8x16) &
                                           decoded.codepoint_starts & span_mask;
 
             sz_u64_t const four_byte = decoded.four_byte_starts & span_mask;
             sz_u64_t member = 0;
             for (int quarter = 0; quarter < 4; ++quarter) {
-                v128_t const bmp_u8x16 = sz_delimiter_bmp_membership_v128_(decoded.window_u8x16s[quarter],
-                                                                           decoded.high_byte_u8x16s[quarter],
-                                                                           decoded.low_byte_u8x16s[quarter]);
+                v128_t const bmp_u8x16 = sz_utf8_tokens_bmp_membership_v128_(decoded.window_u8x16s[quarter],
+                                                                             decoded.high_byte_u8x16s[quarter],
+                                                                             decoded.low_byte_u8x16s[quarter]);
                 member |= sz_utf8_movemask16_v128_(bmp_u8x16) << (16 * quarter);
             }
             if (four_byte) {

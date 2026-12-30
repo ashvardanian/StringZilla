@@ -12,8 +12,8 @@
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_ICELAKE_
 
-#include "stringzilla/utf8_sentences/tables.h" // `sz_utf8_sentence_break_big_oletter_count_k`
-#include "stringzilla/utf8_sentences/serial.h" // `sz_utf8_sentence_break_carry_t`
+#include "stringzilla/utf8_sentences/tables.h" // `sz_utf8_sentences_big_oletter_count_k`
+#include "stringzilla/utf8_sentences/serial.h" // `sz_utf8_sentences_carry_t`
 #include "stringzilla/utf8_runes/icelake.h"    // `sz_utf8_rune_window_t`
 
 #if defined(__cplusplus)
@@ -60,7 +60,7 @@ STRINGZILLA_INLINE __m512i sz_utf8_sentence_break_cold_compact_icelake_( //
         _mm512_slli_epi32(_mm512_cvtepu8_epi32(_mm512_castsi512_si128(high_packed_u8x64)), 8),
         _mm512_cvtepu8_epi32(_mm512_castsi512_si128(low_packed_u8x64)));
     __m128i const classes_first_u8x16 = _mm512_cvtepi32_epi8(sz_utf8_rune_flat_lookup_icelake_(
-        sz_utf8_sentence_break_bmp_page_lut_, sz_utf8_sentence_break_flat_bmp_, codepoints_first_u32x16));
+        sz_utf8_sentences_bmp_page_lut_, sz_utf8_sentences_flat_bmp_, codepoints_first_u32x16));
     __m512i classes_packed_u8x64 = _mm512_castsi128_si512(classes_first_u8x16);
 
     if (_mm_popcnt_u64(cold_starts) > 16) {
@@ -68,7 +68,7 @@ STRINGZILLA_INLINE __m512i sz_utf8_sentence_break_cold_compact_icelake_( //
             _mm512_slli_epi32(_mm512_cvtepu8_epi32(_mm512_extracti32x4_epi32(high_packed_u8x64, 1)), 8),
             _mm512_cvtepu8_epi32(_mm512_extracti32x4_epi32(low_packed_u8x64, 1)));
         __m128i const classes_second_u8x16 = _mm512_cvtepi32_epi8(sz_utf8_rune_flat_lookup_icelake_(
-            sz_utf8_sentence_break_bmp_page_lut_, sz_utf8_sentence_break_flat_bmp_, codepoints_second_u32x16));
+            sz_utf8_sentences_bmp_page_lut_, sz_utf8_sentences_flat_bmp_, codepoints_second_u32x16));
         classes_packed_u8x64 = _mm512_inserti32x4(classes_packed_u8x64, classes_second_u8x16, 1);
     }
     return _mm512_mask_expand_epi8(classes_u8x64, cold_start_mask_m64, classes_packed_u8x64);
@@ -100,7 +100,7 @@ STRINGZILLA_INLINE __m512i sz_utf8_sentence_break_cold_compact_icelake_( //
  *      0x10000 astral test.
  *  @param[in] codepoint_starts_m64 Lanes that begin any codepoint, non-continuation and in range.
  */
-STRINGZILLA_INLINE __m512i sz_utf8_sentence_break_classify_window_icelake_(                              //
+STRINGZILLA_INLINE __m512i sz_utf8_sentences_classify_window_icelake_(                                   //
     __m512i raw_window_u8x64, __m512i raw_next1_u8x64, __m512i raw_next2_u8x64, __m512i raw_next3_u8x64, //
     __m512i high_u8x64, __m512i low_u8x64,                                                               //
     __mmask64 four_byte_starts_m64, __mmask64 codepoint_starts_m64) {
@@ -125,9 +125,9 @@ STRINGZILLA_INLINE __m512i sz_utf8_sentence_break_classify_window_icelake_(     
     // (high<<8|low). These resolve the vast majority of CJK / Kana with zero table reads, so a pure-CJK window
     // skips the flat-table gather entirely below.
     __mmask64 oletter_m64 = 0;
-    for (int range = 0; range < sz_utf8_sentence_break_big_oletter_count_k; ++range) {
-        sz_u32_t const lo = sz_utf8_sentence_break_big_oletter_lo_[range];
-        sz_u32_t const hi = sz_utf8_sentence_break_big_oletter_hi_[range];
+    for (int range = 0; range < sz_utf8_sentences_big_oletter_count_k; ++range) {
+        sz_u32_t const lo = sz_utf8_sentences_big_oletter_low_[range];
+        sz_u32_t const hi = sz_utf8_sentences_big_oletter_high_[range];
         if (lo >= 0x10000u) continue; // astral OLetter handled by the astral sweep below
         __m512i const lo_hi_u8x64 = _mm512_set1_epi8((char)(sz_u8_t)(lo >> 8));
         __m512i const lo_lo_u8x64 = _mm512_set1_epi8((char)(sz_u8_t)lo);
@@ -143,7 +143,7 @@ STRINGZILLA_INLINE __m512i sz_utf8_sentence_break_classify_window_icelake_(     
     }
     oletter_m64 &= bmp_starts_m64;
 
-    __m512i classes_u8x64 = _mm512_set1_epi8((char)sz_sentence_break_other_k);
+    __m512i classes_u8x64 = _mm512_set1_epi8((char)sz_utf8_sentences_other_k);
 
     // Page LUT for codepoint < 0x800 (`high[2:0]:low[7:0]` via a `vpermi2b` segment-pair cascade), gated on a small
     // lane being present so a pure-3-byte (CJK) window pays nothing here.
@@ -174,7 +174,7 @@ STRINGZILLA_INLINE __m512i sz_utf8_sentence_break_classify_window_icelake_(     
                                                                      _cvtmask64_u64(cold_residual_m64));
 
     classes_u8x64 = _mm512_mask_mov_epi8(classes_u8x64, oletter_m64,
-                                         _mm512_set1_epi8((char)sz_sentence_break_oletter_k));
+                                         _mm512_set1_epi8((char)sz_utf8_sentences_oletter_k));
 
     // Astral (4-byte) lanes: reconstruct the full 21-bit codepoint per lane and resolve through the sorted astral
     // range list with arithmetic compares (no table lookup at all). cp = ((b0&7)<<18)|((b1&0x3F)<<12)|((b2&0x3F)<<6)|(b3&0x3F).
@@ -208,27 +208,26 @@ STRINGZILLA_INLINE __m512i sz_utf8_sentence_break_classify_window_icelake_(     
             // Hangul/Kana, ...) are skipped by the BMP OLetter loop above and are not duplicated in
             // the astral range list; the serial reference resolves them from `big_oletter` first,
             // so check them here before the astral list with the same first-match-wins precedence.
-            for (int range = 0; range < sz_utf8_sentence_break_big_oletter_count_k; ++range) {
-                sz_u32_t const lo = sz_utf8_sentence_break_big_oletter_lo_[range];
-                sz_u32_t const hi = sz_utf8_sentence_break_big_oletter_hi_[range];
+            for (int range = 0; range < sz_utf8_sentences_big_oletter_count_k; ++range) {
+                sz_u32_t const lo = sz_utf8_sentences_big_oletter_low_[range];
+                sz_u32_t const hi = sz_utf8_sentences_big_oletter_high_[range];
                 if (lo < 0x10000u) continue; // BMP OLetter blocks are resolved by the page LUT / flat gather path
                 __mmask16 const in_range_m16 = _mm512_cmpge_epu32_mask(cp_u32x16, _mm512_set1_epi32((int)lo)) &
                                                _mm512_cmple_epu32_mask(cp_u32x16, _mm512_set1_epi32((int)hi)) &
                                                lane_is_four_m16 & ~matched_m16;
                 astral_class_u32x16 = _mm512_mask_mov_epi32(astral_class_u32x16, in_range_m16,
-                                                            _mm512_set1_epi32((int)sz_sentence_break_oletter_k));
+                                                            _mm512_set1_epi32((int)sz_utf8_sentences_oletter_k));
                 matched_m16 |= in_range_m16;
             }
-            for (int range = 0; range < sz_utf8_sentence_break_astral_count_k; ++range) {
-                sz_u32_t const lo = sz_utf8_sentence_break_astral_lo_[range];
-                sz_u32_t const hi = sz_utf8_sentence_break_astral_hi_[range];
+            for (int range = 0; range < sz_utf8_sentences_astral_count_k; ++range) {
+                sz_u32_t const lo = sz_utf8_sentences_astral_low_[range];
+                sz_u32_t const hi = sz_utf8_sentences_astral_high_[range];
                 if (hi < 0x10000u) continue; // BMP ranges are already resolved by the page LUT / flat gather / OLetter
                 __mmask16 const in_range_m16 = _mm512_cmpge_epu32_mask(cp_u32x16, _mm512_set1_epi32((int)lo)) &
                                                _mm512_cmple_epu32_mask(cp_u32x16, _mm512_set1_epi32((int)hi)) &
                                                lane_is_four_m16 & ~matched_m16;
                 astral_class_u32x16 = _mm512_mask_mov_epi32(
-                    astral_class_u32x16, in_range_m16,
-                    _mm512_set1_epi32((int)sz_utf8_sentence_break_astral_cls_[range]));
+                    astral_class_u32x16, in_range_m16, _mm512_set1_epi32((int)sz_utf8_sentences_astral_cls_[range]));
                 matched_m16 |= in_range_m16;
             }
             // Narrow the 16 32-bit astral classes to 16 bytes (`vpmovdb`), broadcast them back to this chunk's byte
@@ -253,20 +252,20 @@ STRINGZILLA_INLINE __m512i sz_utf8_sentence_break_classify_window_icelake_(     
  *  Builds the per-class membership frame from the dense codepoint-class register with fifteen
  *  @c vpcmpeqb masks and no scalar pass, stores the dense class bytes for the engine's three
  *  trailing-context reads, then delegates every SB3-SB998 decision to
- *  @ref sz_utf8_sentence_break_decide_block_. The @c __m512i → mask contact lives here; the rule
+ *  @ref sz_utf8_sentences_decide_block_. The @c __m512i → mask contact lives here; the rule
  *  algebra is intrinsic-free and shared verbatim with serial and Haswell. Force-inlined so the
  *  24-byte window result stays in registers instead of spilling through an @c sret.
  */
-STRINGZILLA_INLINE sz_utf8_sentence_break_window_t sz_utf8_sentence_break_block_breaks_( //
-    __m512i classes_u8x64, sz_size_t count, sz_utf8_sentence_break_carry_t *carry, sz_bool_t more_text) {
+STRINGZILLA_INLINE sz_utf8_sentences_window_t sz_utf8_sentences_block_breaks_icelake_( //
+    __m512i classes_u8x64, sz_size_t count, sz_utf8_sentences_carry_t *carry, sz_bool_t more_text) {
     sz_u64_t const valid = (count >= 64) ? ~0ull : ((1ull << count) - 1);
-    sz_utf8_sentence_break_frame_t frame;
+    sz_utf8_sentences_frame_t frame;
     for (int cls = 0; cls < 15; ++cls)
         frame.by_class[cls] = _cvtmask64_u64(_mm512_cmpeq_epi8_mask(classes_u8x64, _mm512_set1_epi8((char)cls))) &
                               valid;
     sz_u8_t dense_classes[64];
     _mm512_storeu_si512((void *)dense_classes, classes_u8x64);
-    return sz_utf8_sentence_break_decide_block_(&frame, dense_classes, count, carry, more_text);
+    return sz_utf8_sentences_decide_block_(&frame, dense_classes, count, carry, more_text);
 }
 
 #pragma endregion Sentence_Break boundary algebra
@@ -286,9 +285,9 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_sentences_icelake_( //
     sz_size_t position = 0;
     __m512i const lane_identity_u8x64 = sz_utf8_lane_identity_icelake_();
 
-    sz_utf8_sentence_break_carry_t carry;
+    sz_utf8_sentences_carry_t carry;
     carry.have_prev = 0;
-    carry.prev_raw = carry.prev_eff = carry.prev_prev_eff = (sz_u8_t)sz_sentence_break_other_k;
+    carry.prev_raw = carry.prev_eff = carry.prev_prev_eff = (sz_u8_t)sz_utf8_sentences_other_k;
     carry.in_shadow = carry.shadow_aterm = carry.shadow_saw_sp = 0;
     carry.sb8_pending = 0;
 
@@ -339,7 +338,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_sentences_icelake_( //
         low_u8x64 = _mm512_mask_mov_epi8(low_u8x64, decoded.two_byte_starts, two_low_u8x64);
         low_u8x64 = _mm512_mask_mov_epi8(low_u8x64, decoded.three_byte_starts, three_low_u8x64);
         low_u8x64 = _mm512_mask_mov_epi8(low_u8x64, decoded.four_byte_starts, four_low_u8x64);
-        __m512i const classes_u8x64 = sz_utf8_sentence_break_classify_window_icelake_(
+        __m512i const classes_u8x64 = sz_utf8_sentences_classify_window_icelake_(
             window_u8x64, next1_u8x64, next2_u8x64, next3_u8x64, high_u8x64, low_u8x64, decoded.four_byte_starts,
             codepoint_starts_m64);
 
@@ -373,9 +372,9 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_sentences_icelake_( //
         __m512i const dense_classes_u8x64 = _mm512_maskz_compress_epi8(_cvtu64_mask64(dense_start_lanes),
                                                                        classes_u8x64);
 
-        sz_utf8_sentence_break_carry_t carry_full = carry;
-        sz_utf8_sentence_break_window_t const win = sz_utf8_sentence_break_block_breaks_(
-            dense_classes_u8x64, dense_count, &carry_full, more_text);
+        sz_utf8_sentences_carry_t carry_full = carry;
+        sz_utf8_sentences_window_t const win = sz_utf8_sentences_block_breaks_icelake_(dense_classes_u8x64, dense_count,
+                                                                                       &carry_full, more_text);
 
         // Resolve a previously deferred SB8 boundary before any of this window's boundaries.
         if (sb8_pending_active && win.sb8_resolution != 0) {
@@ -416,8 +415,8 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_sentences_icelake_( //
         }
         else if (dense_adv > 0) {
             // SB8 clamp strictly before the dense edge: rebuild the carry to the clamp point.
-            sz_utf8_sentence_break_carry_t carry_to_edge = carry;
-            sz_utf8_sentence_break_block_breaks_(dense_classes_u8x64, dense_adv, &carry_to_edge, sz_true_k);
+            sz_utf8_sentences_carry_t carry_to_edge = carry;
+            sz_utf8_sentences_block_breaks_icelake_(dense_classes_u8x64, dense_adv, &carry_to_edge, sz_true_k);
             carry = carry_to_edge;
             position += byte_adv;
         }

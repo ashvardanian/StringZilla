@@ -275,7 +275,7 @@ STRINGZILLA_OUTLINED void sz_sort_casefold_windows_sve_(
     // A window's lowest 21-bit field is non-zero only when it was filled to capacity, so the equal
     // group may still carry more folded code-points and must walk one window deeper, as the serial
     // folded sort does.
-    sz_size_t const fields_per_pgram = sz_argsort_casefold_fields_(sz_pgram_t);
+    sz_size_t const fields_per_pgram = sz_sort_casefold_fields_(sz_pgram_t);
     sz_pgram_t const lowest_field_mask = ((sz_pgram_t)1 << sz_argsort_casefold_field_bits_) - 1;
     sz_size_t frames_count = 1;
     frames[0].start = start_in_strings, frames[0].end = end_in_strings, frames[0].start_character = folded_skip_count;

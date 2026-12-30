@@ -77,14 +77,14 @@ static char const *const sz_levenshtein_threaded_names_metal_[2][sz_levenshtein_
      "sz_levenshtein_distances_utf8_w15_metal_kernel_"},
 };
 static char const *const sz_levenshtein_warped_names_metal_[2][sz_levenshtein_gpu_warp_words_per_lane_max_k] = {
-    {"sz_levenshtein_distances_k1_metal_kernel_", "sz_levenshtein_distances_k2_metal_kernel_",
-     "sz_levenshtein_distances_k3_metal_kernel_", "sz_levenshtein_distances_k4_metal_kernel_",
-     "sz_levenshtein_distances_k5_metal_kernel_", "sz_levenshtein_distances_k6_metal_kernel_",
-     "sz_levenshtein_distances_k7_metal_kernel_", "sz_levenshtein_distances_k8_metal_kernel_"},
-    {"sz_levenshtein_distances_utf8_k1_metal_kernel_", "sz_levenshtein_distances_utf8_k2_metal_kernel_",
-     "sz_levenshtein_distances_utf8_k3_metal_kernel_", "sz_levenshtein_distances_utf8_k4_metal_kernel_",
-     "sz_levenshtein_distances_utf8_k5_metal_kernel_", "sz_levenshtein_distances_utf8_k6_metal_kernel_",
-     "sz_levenshtein_distances_utf8_k7_metal_kernel_", "sz_levenshtein_distances_utf8_k8_metal_kernel_"},
+    {"sz_levenshtein_distances_warp_w1_metal_kernel_", "sz_levenshtein_distances_warp_w2_metal_kernel_",
+     "sz_levenshtein_distances_warp_w3_metal_kernel_", "sz_levenshtein_distances_warp_w4_metal_kernel_",
+     "sz_levenshtein_distances_warp_w5_metal_kernel_", "sz_levenshtein_distances_warp_w6_metal_kernel_",
+     "sz_levenshtein_distances_warp_w7_metal_kernel_", "sz_levenshtein_distances_warp_w8_metal_kernel_"},
+    {"sz_levenshtein_distances_utf8_warp_w1_metal_kernel_", "sz_levenshtein_distances_utf8_warp_w2_metal_kernel_",
+     "sz_levenshtein_distances_utf8_warp_w3_metal_kernel_", "sz_levenshtein_distances_utf8_warp_w4_metal_kernel_",
+     "sz_levenshtein_distances_utf8_warp_w5_metal_kernel_", "sz_levenshtein_distances_utf8_warp_w6_metal_kernel_",
+     "sz_levenshtein_distances_utf8_warp_w7_metal_kernel_", "sz_levenshtein_distances_utf8_warp_w8_metal_kernel_"},
 };
 
 /** The entry point @p bucket 's queries, of one more word each than the bucket's index, launch
@@ -301,8 +301,8 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_metal(sz_levenshtein_engi
     if (aligned_head_bytes > STRINGZILLA_SIZE_MAX - offsets_bytes ||
         text_bytes > STRINGZILLA_SIZE_MAX - offsets_bytes - aligned_head_bytes)
         return sz_unexpected_dimensions_k;
-    status = sz_levenshtein_engine_build_(queries, symbol, sz_cap_metal_k,
-                                          aligned_head_bytes + offsets_bytes + text_bytes, &unified, stream, &built);
+    status = sz_levenshtein_engine_init_(queries, symbol, sz_cap_metal_k,
+                                         aligned_head_bytes + offsets_bytes + text_bytes, &unified, stream, &built);
     if (status != sz_success_k) return status;
     sz_metal_bound_t memory;
     if (!sz_metal_resolve_(record, built.tables.host, built.tables.bytes, &memory))

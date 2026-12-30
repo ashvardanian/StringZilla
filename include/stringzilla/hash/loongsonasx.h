@@ -383,7 +383,7 @@ STRINGZILLA_INLINE void sz_hash_state_short_init_loongsonasx_(sz_hash_state_alig
 
 STRINGZILLA_INLINE void sz_hash_state_short_update_loongsonasx_(sz_hash_state_aligned_for_short_t *state,
                                                                 sz_u128_vec_t block_vec) {
-    sz_u8_t const *shuffle = sz_hash_u8x16x4_shuffle_();
+    sz_u8_t const *shuffle = sz_hash_shuffle_u8x16x4_();
     __m128i aes_u8x16 = sz_emulate_aesenc_loongsonasx_(sz_lsx_load128_(&state->aes), sz_lsx_load128_(&block_vec));
     sz_lsx_store128_(&state->aes, aes_u8x16);
     state->sum = sz_emulate_shuffle_epi8_serial_(state->sum, shuffle);
@@ -569,7 +569,7 @@ STRINGZILLA_INLINE void sz_hash_state_store_loongsonasx_(sz_hash_state_t *packed
  *  @param[in,out] state Pointer to the aligned hash state whose @c ins lanes are consumed.
  */
 STRINGZILLA_INLINE void sz_hash_state_absorb_loongsonasx_(sz_hash_state_aligned_t *state) {
-    sz_u8_t const *shuffle = sz_hash_u8x16x4_shuffle_();
+    sz_u8_t const *shuffle = sz_hash_shuffle_u8x16x4_();
     for (sz_size_t lane_index = 0; lane_index < 4; ++lane_index) {
         sz_u128_vec_t *aes_vec = &state->aes.u128s[lane_index];
         sz_u128_vec_t *sum_vec = &state->sum.u128s[lane_index];
@@ -586,7 +586,7 @@ STRINGZILLA_INLINE void sz_hash_state_absorb_loongsonasx_(sz_hash_state_aligned_
  *  @return 64-bit hash value derived by folding the four AES lanes together with the key.
  */
 STRINGZILLA_INLINE sz_u64_t sz_hash_state_finalize_loongsonasx_(sz_hash_state_aligned_t state) {
-    sz_u8_t const *shuffle = sz_hash_u8x16x4_shuffle_();
+    sz_u8_t const *shuffle = sz_hash_shuffle_u8x16x4_();
     sz_u128_vec_t key_with_length_vec;
     key_with_length_vec.u64s[0] = state.key.u64s[0] + state.ins_length;
     key_with_length_vec.u64s[1] = state.key.u64s[1];

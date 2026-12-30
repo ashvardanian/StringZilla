@@ -3,7 +3,7 @@
  *  @author Ash Vardanian
  *  @date November 30, 2025
  *  @brief UAX-29 Word_Break property tables. A codepoint maps to one of the 16
- *      @c sz_utf8_word_break_t values (see the walk in @c sz_rune_word_break_property).
+ *      @c sz_utf8_wordbreaks_t values (see the walk in @c sz_rune_word_break_property).
  *
  *  ! The SIMD kernels resolve the BMP through the page-compressed flat table in the !
  *  <tt>Flat BMP classifier tables</tt> region (one indexed lookup per codepoint, @c vpgatherdd on x86). !
@@ -73,88 +73,88 @@ extern "C" {
  *  These values correspond to the Word_Break property from Unicode TR29, used by
  *  <tt>sz_rune_word_break_property()</tt> for full TR29-compliant boundary detection.
  */
-enum sz_utf8_word_break_t {
+enum sz_utf8_wordbreaks_t {
 
     /** Default - creates word boundary. */
-    sz_utf8_word_break_other_k = 0,
+    sz_utf8_wordbreaks_other_k = 0,
 
     /** Carriage Return (U+000D). */
-    sz_utf8_word_break_cr_k = 1,
+    sz_utf8_wordbreaks_cr_k = 1,
 
     /** Line Feed (U+000A). */
-    sz_utf8_word_break_lf_k = 2,
+    sz_utf8_wordbreaks_lf_k = 2,
 
     /** Other newlines (VT, FF, NEL, LS, PS). */
-    sz_utf8_word_break_newline_k = 3,
+    sz_utf8_wordbreaks_newline_k = 3,
 
     /** Combining marks (Mn, Me, Mc). */
-    sz_utf8_word_break_extend_k = 4,
+    sz_utf8_wordbreaks_extend_k = 4,
 
     /** Zero Width Joiner (U+200D). */
-    sz_utf8_word_break_zwj_k = 5,
+    sz_utf8_wordbreaks_zwj_k = 5,
 
     /** Format characters (Cf). */
-    sz_utf8_word_break_format_k = 6,
+    sz_utf8_wordbreaks_format_k = 6,
 
     /** Regional Indicator (U+1F1E6-U+1F1FF). */
-    sz_utf8_word_break_regional_ind_k = 7,
+    sz_utf8_wordbreaks_regional_ind_k = 7,
 
     /** Alphabetic letters. */
-    sz_utf8_word_break_aletter_k = 8,
+    sz_utf8_wordbreaks_aletter_k = 8,
 
     /** Hebrew script letters. */
-    sz_utf8_word_break_hebrew_letter_k = 9,
+    sz_utf8_wordbreaks_hebrew_letter_k = 9,
 
     /** Digits (0-9 and other scripts). */
-    sz_utf8_word_break_numeric_k = 10,
+    sz_utf8_wordbreaks_numeric_k = 10,
 
     /** Japanese Katakana. */
-    sz_utf8_word_break_katakana_k = 11,
+    sz_utf8_wordbreaks_katakana_k = 11,
 
     /** Underscore, connector punctuation. */
-    sz_utf8_word_break_extendnumlet_k = 12,
+    sz_utf8_wordbreaks_extendnumlet_k = 12,
 
     /** Mid-letter punctuation (colon, etc.). */
-    sz_utf8_word_break_midletter_k = 13,
+    sz_utf8_wordbreaks_midletter_k = 13,
 
     /** Mid-number punctuation (comma, etc.). */
-    sz_utf8_word_break_midnum_k = 14,
+    sz_utf8_wordbreaks_midnum_k = 14,
 
     /** MidNumLet + Single_Quote + Double_Quote. */
-    sz_utf8_word_break_mid_quotes_k = 15,
+    sz_utf8_wordbreaks_mid_quotes_k = 15,
 };
 
 #pragma region Word_Break tables
 
 enum {
-    sz_utf8_word_break_big_count_k = 4,
-    sz_utf8_word_break_trie_block_k = 8,
-    sz_utf8_word_break_trie_subblock_k = 16,
-    sz_utf8_word_break_astral_count_k = 476,
+    sz_utf8_wordbreaks_big_count_k = 4,
+    sz_utf8_wordbreaks_trie_block_k = 8,
+    sz_utf8_wordbreaks_trie_subblock_k = 16,
+    sz_utf8_wordbreaks_astral_count_k = 476,
 };
 
-static const sz_u32_t sz_utf8_word_break_big_lo_[4] = {
+static const sz_u32_t sz_utf8_wordbreaks_big_low_[4] = {
     0x100,
     0x3400,
     0x4E00,
     0xAC00,
 };
 
-static const sz_u32_t sz_utf8_word_break_big_hi_[4] = {
+static const sz_u32_t sz_utf8_wordbreaks_big_high_[4] = {
     0x24F,
     0x4DBF,
     0x9FFF,
     0xD7A3,
 };
 
-static const sz_u8_t sz_utf8_word_break_big_cls_[4] = {
+static const sz_u8_t sz_utf8_wordbreaks_big_cls_[4] = {
     0x8,
     0x0,
     0x0,
     0x8,
 };
 
-static const sz_u8_t sz_utf8_word_break_flat_lut_0800_[2048] = {
+static const sz_u8_t sz_utf8_wordbreaks_flat_lut_0800_[2048] = {
     0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x2, 0x3, 0x3, 0x1, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
     0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0xF, 0x0, 0x0, 0x0, 0x0, 0xF, 0x0, 0x0, 0x0, 0x0, 0xE, 0x0,
     0xF, 0x0, 0xA, 0xA, 0xA, 0xA, 0xA, 0xA, 0xA, 0xA, 0xA, 0xA, 0xD, 0xE, 0x0, 0x0, 0x0, 0x0, 0x0, 0x8, 0x8, 0x8, 0x8,
@@ -247,7 +247,7 @@ static const sz_u8_t sz_utf8_word_break_flat_lut_0800_[2048] = {
     0x0,
 };
 
-static const sz_u8_t sz_utf8_word_break_trie_leaf_[1488] = {
+static const sz_u8_t sz_utf8_wordbreaks_trie_leaf_[1488] = {
     0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x4, 0x4, 0x4, 0x4, 0x8, 0x4, 0x4, 0x4, 0x4,
     0x4, 0x4, 0x4, 0x4, 0x4, 0x8, 0x4, 0x4, 0x4, 0x8, 0x4, 0x4, 0x4, 0x4, 0x4, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
     0x0, 0x0, 0x8, 0x4, 0x4, 0x4, 0x0, 0x0, 0x0, 0x0, 0x8, 0x8, 0x8, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x8, 0x8, 0x8, 0x8,
@@ -315,7 +315,7 @@ static const sz_u8_t sz_utf8_word_break_trie_leaf_[1488] = {
     0x0, 0x0, 0x8, 0x8, 0x8, 0x0, 0x0, 0x0, 0x0, 0x6, 0x6, 0x6, 0x0, 0x0, 0x0, 0x0,
 };
 
-static const sz_u16_t sz_utf8_word_break_trie_l2_[1264] = {
+static const sz_u16_t sz_utf8_wordbreaks_trie_l2_[1264] = {
     0,   0,   1,   2,   3,   4,   5,   5,   0,   0,   0,   6,   0,   7,   0,   0,   0,   8,   9,   10,  0,   0,   0,
     0,   0,   11,  10,  10,  12,  10,  10,  10,  13,  0,   0,   0,   0,   0,   0,   14,  10,  10,  15,  0,   16,  17,
     8,   0,   18,  19,  20,  0,   0,   21,  22,  23,  24,  25,  26,  27,  16,  17,  28,  29,  30,  31,  20,  0,   0,
@@ -373,7 +373,7 @@ static const sz_u16_t sz_utf8_word_break_trie_l2_[1264] = {
     0,   7,   182, 149, 149, 149, 149, 149, 149, 183, 0,   0,   0,   71,  70,  70,  70,  184, 5,   5,   5,   185,
 };
 
-static const sz_u8_t sz_utf8_word_break_trie_l1_[496] = {
+static const sz_u8_t sz_utf8_wordbreaks_trie_l1_[496] = {
     0x0,  0x1,  0x2,  0x3,  0x4,  0x5,  0x6,  0x7,  0x8,  0x9,  0xA,  0xB,  0xC,  0xD,  0xE,  0xF,  0x10, 0x11, 0x12,
     0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x12, 0x12, 0x12, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F, 0x20, 0x21,
     0x22, 0x23, 0x24, 0x25, 0x12, 0x26, 0x12, 0x12, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2D, 0x2D, 0x2D, 0x2D,
@@ -404,10 +404,10 @@ static const sz_u8_t sz_utf8_word_break_trie_l1_[496] = {
 };
 
 /** Word_Break property of every ASCII codepoint U+0000..U+007F, the 128-entry slice of
- *  @c sz_utf8_word_break_flat_lut_0800_. Used by the per-ISA all-ASCII fast paths (Ice
+ *  @c sz_utf8_wordbreaks_flat_lut_0800_. Used by the per-ISA all-ASCII fast paths (Ice
  *  Lake, Haswell, NEON, SVE2, RVV) that classify a 64-byte window by a
  *  register-resident table permute. */
-static const sz_u8_t sz_utf8_word_break_property_ascii_[128] = {
+static const sz_u8_t sz_utf8_wordbreaks_property_ascii_[128] = {
     0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x2, 0x3, 0x3, 0x1, 0x0, 0x0, //
     0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, //
     0x0, 0x0, 0xF, 0x0, 0x0, 0x0, 0x0, 0xF, 0x0, 0x0, 0x0, 0x0, 0xE, 0x0, 0xF, 0x0, //
@@ -423,19 +423,19 @@ static const sz_u8_t sz_utf8_word_break_property_ascii_[128] = {
  *  branchless in-register range membership; SMP ranges are plane-1 low-16 bits (all
  *  Extended_Pictographic SMP is in plane 1). */
 enum {
-    sz_utf8_word_break_wseg_count_k = 6,
-    sz_utf8_word_break_pict_bmp_count_k = 87,
-    sz_utf8_word_break_pict_smp_count_k = 69
+    sz_utf8_wordbreaks_wseg_count_k = 6,
+    sz_utf8_wordbreaks_pict_bmp_count_k = 87,
+    sz_utf8_wordbreaks_pict_smp_count_k = 69
 };
-static const sz_u16_t sz_utf8_word_break_wseg_lo_[6] = {
+static const sz_u16_t sz_utf8_wordbreaks_wseg_low_[6] = {
     0x0020, 0x1680, 0x2000, 0x2008, 0x205F, 0x3000,
 };
 
-static const sz_u16_t sz_utf8_word_break_wseg_hi_[6] = {
+static const sz_u16_t sz_utf8_wordbreaks_wseg_high_[6] = {
     0x0020, 0x1680, 0x2006, 0x200A, 0x205F, 0x3000,
 };
 
-static const sz_u16_t sz_utf8_word_break_pict_bmp_lo_[87] = {
+static const sz_u16_t sz_utf8_wordbreaks_pict_bmp_low_[87] = {
     0x00A9, 0x00AE, 0x203C, 0x2049, 0x2122, 0x2139, 0x2194, 0x21A9, 0x231A, 0x2328, 0x23CF, 0x23E9, 0x23F8,
     0x24C2, 0x25AA, 0x25B6, 0x25C0, 0x25FB, 0x2600, 0x260E, 0x2611, 0x2614, 0x2618, 0x261D, 0x2620, 0x2622,
     0x2626, 0x262A, 0x262E, 0x2638, 0x2640, 0x2642, 0x2648, 0x265F, 0x2663, 0x2665, 0x2668, 0x267B, 0x267E,
@@ -445,7 +445,7 @@ static const sz_u16_t sz_utf8_word_break_pict_bmp_lo_[87] = {
     0x2934, 0x2B05, 0x2B1B, 0x2B50, 0x2B55, 0x3030, 0x303D, 0x3297, 0x3299,
 };
 
-static const sz_u16_t sz_utf8_word_break_pict_bmp_hi_[87] = {
+static const sz_u16_t sz_utf8_wordbreaks_pict_bmp_high_[87] = {
     0x00A9, 0x00AE, 0x203C, 0x2049, 0x2122, 0x2139, 0x2199, 0x21AA, 0x231B, 0x2328, 0x23CF, 0x23F3, 0x23FA,
     0x24C2, 0x25AB, 0x25B6, 0x25C0, 0x25FE, 0x2604, 0x260E, 0x2611, 0x2615, 0x2618, 0x261D, 0x2620, 0x2623,
     0x2626, 0x262A, 0x262F, 0x263A, 0x2640, 0x2642, 0x2653, 0x2660, 0x2663, 0x2666, 0x2668, 0x267B, 0x267F,
@@ -455,7 +455,7 @@ static const sz_u16_t sz_utf8_word_break_pict_bmp_hi_[87] = {
     0x2935, 0x2B07, 0x2B1C, 0x2B50, 0x2B55, 0x3030, 0x303D, 0x3297, 0x3299,
 };
 
-static const sz_u16_t sz_utf8_word_break_pict_smp_lo_[69] = {
+static const sz_u16_t sz_utf8_wordbreaks_pict_smp_low_[69] = {
     0xF004, 0xF02C, 0xF094, 0xF0AF, 0xF0C0, 0xF0CF, 0xF0F6, 0xF170, 0xF17E, 0xF18E, 0xF191, 0xF1AE, 0xF201, 0xF21A,
     0xF22F, 0xF232, 0xF23C, 0xF249, 0xF266, 0xF324, 0xF396, 0xF399, 0xF39E, 0xF3F3, 0xF3F7, 0xF400, 0xF4FF, 0xF549,
     0xF550, 0xF56F, 0xF573, 0xF587, 0xF58A, 0xF590, 0xF595, 0xF5A4, 0xF5A8, 0xF5B1, 0xF5BC, 0xF5C2, 0xF5D1, 0xF5DC,
@@ -463,7 +463,7 @@ static const sz_u16_t sz_utf8_word_break_pict_smp_lo_[69] = {
     0xF848, 0xF85A, 0xF888, 0xF8AE, 0xF8BC, 0xF8C2, 0xF8D9, 0xF90C, 0xF93C, 0xF947, 0xFA58, 0xFA6E, 0xFC00,
 };
 
-static const sz_u16_t sz_utf8_word_break_pict_smp_hi_[69] = {
+static const sz_u16_t sz_utf8_wordbreaks_pict_smp_high_[69] = {
     0xF004, 0xF02F, 0xF09F, 0xF0B0, 0xF0C0, 0xF0D0, 0xF0FF, 0xF171, 0xF17F, 0xF18E, 0xF19A, 0xF1E5, 0xF20F, 0xF21A,
     0xF22F, 0xF23A, 0xF23F, 0xF25F, 0xF321, 0xF393, 0xF397, 0xF39B, 0xF3F0, 0xF3F5, 0xF3FA, 0xF4FD, 0xF53D, 0xF54E,
     0xF567, 0xF570, 0xF57A, 0xF587, 0xF58D, 0xF590, 0xF596, 0xF5A5, 0xF5A8, 0xF5B2, 0xF5BC, 0xF5C4, 0xF5D3, 0xF5DE,
@@ -473,16 +473,16 @@ static const sz_u16_t sz_utf8_word_break_pict_smp_hi_[69] = {
 
 /*  Full-codepoint u32 range tables for the scalar WSegSpace (WB3d) and
  *  Extended_Pictographic (WB3c) predicates. */
-enum { sz_utf8_word_break_wseg_u32_count_k = 6, sz_utf8_word_break_pict_u32_count_k = 156 };
-static const sz_u32_t sz_utf8_word_break_wseg_u32_lo_[6] = {
+enum { sz_utf8_wordbreaks_wseg_count_u32_k = 6, sz_utf8_wordbreaks_pict_count_u32_k = 156 };
+static const sz_u32_t sz_utf8_wordbreaks_wseg_low_u32_[6] = {
     0x000020, 0x001680, 0x002000, 0x002008, 0x00205F, 0x003000,
 };
 
-static const sz_u32_t sz_utf8_word_break_wseg_u32_hi_[6] = {
+static const sz_u32_t sz_utf8_wordbreaks_wseg_high_u32_[6] = {
     0x000020, 0x001680, 0x002006, 0x00200A, 0x00205F, 0x003000,
 };
 
-static const sz_u32_t sz_utf8_word_break_pict_u32_lo_[156] = {
+static const sz_u32_t sz_utf8_wordbreaks_pict_low_u32_[156] = {
     0x0000A9, 0x0000AE, 0x00203C, 0x002049, 0x002122, 0x002139, 0x002194, 0x0021A9, 0x00231A, 0x002328, 0x0023CF,
     0x0023E9, 0x0023F8, 0x0024C2, 0x0025AA, 0x0025B6, 0x0025C0, 0x0025FB, 0x002600, 0x00260E, 0x002611, 0x002614,
     0x002618, 0x00261D, 0x002620, 0x002622, 0x002626, 0x00262A, 0x00262E, 0x002638, 0x002640, 0x002642, 0x002648,
@@ -500,7 +500,7 @@ static const sz_u32_t sz_utf8_word_break_pict_u32_lo_[156] = {
     0x01FA6E, 0x01FC00,
 };
 
-static const sz_u32_t sz_utf8_word_break_pict_u32_hi_[156] = {
+static const sz_u32_t sz_utf8_wordbreaks_pict_high_u32_[156] = {
     0x0000A9, 0x0000AE, 0x00203C, 0x002049, 0x002122, 0x002139, 0x002199, 0x0021AA, 0x00231B, 0x002328, 0x0023CF,
     0x0023F3, 0x0023FA, 0x0024C2, 0x0025AB, 0x0025B6, 0x0025C0, 0x0025FE, 0x002604, 0x00260E, 0x002611, 0x002615,
     0x002618, 0x00261D, 0x002620, 0x002623, 0x002626, 0x00262A, 0x00262F, 0x00263A, 0x002640, 0x002642, 0x002653,
@@ -522,7 +522,7 @@ static const sz_u32_t sz_utf8_word_break_pict_u32_hi_[156] = {
  *  `sz_rune_word_break_property(codepoint)` for every codepoint, byte-identical to the serial
  *  oracle by construction. The BMP fast paths (ASCII permute, arithmetic ranges, 2-byte page LUT,
  *  flat-table gather) classify the common scripts without touching it. */
-sz_align_(64) static const sz_u8_t sz_utf8_word_break_astral_s2_[1216] = {
+sz_align_(64) static const sz_u8_t sz_utf8_wordbreaks_astral_s2_[1216] = {
     0,   1,   2,   3,   4,   4,   5,   5,   1,   1,   1,   1,   1,   1,   1,   6,   5,   5,   5,   5,   1,   1,   1,
     7,   5,   5,   5,   5,   5,   5,   5,   8,   5,   5,   5,   5,   5,   5,   5,   5,   1,   9,   1,   1,   1,   10,
     11,  5,   1,   1,   12,  1,   6,   1,   1,   13,  1,   4,   1,   1,   14,  15,  5,   5,   1,   1,   1,   1,   1,
@@ -577,7 +577,7 @@ sz_align_(64) static const sz_u8_t sz_utf8_word_break_astral_s2_[1216] = {
     88,  88,  88,  88,  88,  88,  88,  88,  88,  88,  5,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
     0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
 };
-sz_align_(64) static const sz_u8_t sz_utf8_word_break_astral_leaf_packed_[1600] = {
+sz_align_(64) static const sz_u8_t sz_utf8_wordbreaks_astral_leaf_packed_[1600] = {
     0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x80, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88,
     0x8,  0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88, 0x8,  0x88, 0x80, 0x88, 0x88, 0x88, 0x88, 0x88, 0x88,
     0x88, 0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x0,  0x88, 0x88, 0x88, 0x88, 0x88, 0x8,  0x0,  0x0,  0x88,
@@ -667,7 +667,7 @@ sz_align_(64) static const sz_u8_t sz_utf8_word_break_astral_leaf_packed_[1600] 
 
 /*  Auxiliary astral ranges consumed by the serial Word_Break oracle,
  *  @c sz_rune_word_break_property. */
-static const sz_u32_t sz_utf8_word_break_astral_lo_[476] = {
+static const sz_u32_t sz_utf8_wordbreaks_astral_low_[476] = {
     0x10000, 0x1000D, 0x10028, 0x1003C, 0x1003F, 0x10050, 0x10080, 0x10140, 0x101FD, 0x10280, 0x102A0, 0x102E0, 0x10300,
     0x1032D, 0x10350, 0x10376, 0x10380, 0x103A0, 0x103C8, 0x103D1, 0x10400, 0x104A0, 0x104B0, 0x104D8, 0x10500, 0x10530,
     0x10570, 0x1057C, 0x1058C, 0x10594, 0x10597, 0x105A3, 0x105B3, 0x105BB, 0x105C0, 0x10600, 0x10740, 0x10760, 0x10780,
@@ -707,7 +707,7 @@ static const sz_u32_t sz_utf8_word_break_astral_lo_[476] = {
     0x1F150, 0x1F170, 0x1F1E6, 0x1F3FB, 0x1FBF0, 0xE0001, 0xE0020, 0xE0100,
 };
 
-static const sz_u32_t sz_utf8_word_break_astral_hi_[476] = {
+static const sz_u32_t sz_utf8_wordbreaks_astral_high_[476] = {
     0x1000B, 0x10026, 0x1003A, 0x1003D, 0x1004D, 0x1005D, 0x100FA, 0x10174, 0x101FD, 0x1029C, 0x102D0, 0x102E0, 0x1031F,
     0x1034A, 0x10375, 0x1037A, 0x1039D, 0x103C3, 0x103CF, 0x103D5, 0x1049D, 0x104A9, 0x104D3, 0x104FB, 0x10527, 0x10563,
     0x1057A, 0x1058A, 0x10592, 0x10595, 0x105A1, 0x105B1, 0x105B9, 0x105BC, 0x105F3, 0x10736, 0x10755, 0x10767, 0x10785,
@@ -747,7 +747,7 @@ static const sz_u32_t sz_utf8_word_break_astral_hi_[476] = {
     0x1F169, 0x1F189, 0x1F1FF, 0x1F3FF, 0x1FBF9, 0xE0001, 0xE007F, 0xE01EF,
 };
 
-static const sz_u8_t sz_utf8_word_break_astral_cls_[476] = {
+static const sz_u8_t sz_utf8_wordbreaks_astral_cls_[476] = {
     0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x4, 0x8, 0x8, 0x4, 0x8, 0x8, 0x8, 0x4, 0x8, 0x8, 0x8, 0x8, 0x8, 0xA, 0x8,
     0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8,
     0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x8, 0x4, 0x4, 0x4, 0x8, 0x8, 0x8, 0x4, 0x4, 0x8, 0x8, 0x8, 0x8,
@@ -786,7 +786,7 @@ static const sz_u8_t sz_utf8_word_break_astral_cls_[476] = {
  */
 #if STRINGZILLA_ARCH_X8664_HASWELL_ || STRINGZILLA_ARCH_ARM64_NEON_ || STRINGZILLA_ARCH_RISCV64_RVV_ || \
     STRINGZILLA_ARCH_WASM_V128_ || STRINGZILLA_ARCH_LOONGARCH64_LOONGSONASX_ || STRINGZILLA_ARCH_PPC64_POWERVSX_
-sz_align_(64) static const sz_u8_t sz_utf8_word_break_bmp_page_lut_[256] = {
+sz_align_(64) static const sz_u8_t sz_utf8_wordbreaks_bmp_page_lut_[256] = {
     0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15, 16, 1,  17, 18, 19, 1,  20, 21, 22, 23, 24, 25, 26,
     27, 1,  28, 29, 30, 31, 31, 32, 31, 31, 31, 31, 31, 31, 31, 33, 34, 35, 31, 36, 37, 38, 39, 31, 31, 31, 31, 31, 31,
     31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31,
@@ -798,12 +798,12 @@ sz_align_(64) static const sz_u8_t sz_utf8_word_break_bmp_page_lut_[256] = {
     31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 48, 1,  49, 50, 51,
 };
 enum {
-    sz_utf8_word_break_astral_stage2_low_count_k = 224,
-    sz_utf8_word_break_astral_stage3_low_count_k = 1184,
-    sz_utf8_word_break_astral_stage3_high_count_k = 1184,
-    sz_utf8_word_break_astral_leaf_groups_k = 13,
+    sz_utf8_wordbreaks_astral_stage2_low_count_k = 224,
+    sz_utf8_wordbreaks_astral_stage3_low_count_k = 1184,
+    sz_utf8_wordbreaks_astral_stage3_high_count_k = 1184,
+    sz_utf8_wordbreaks_astral_leaf_groups_k = 13,
 };
-sz_align_(64) static const sz_u8_t sz_utf8_word_break_astral_stage1_[256] = {
+sz_align_(64) static const sz_u8_t sz_utf8_wordbreaks_astral_stage1_[256] = {
     0, 1, 2, 3, 4, 5, 6, 5, 5, 5, 7, 8, 9, 10, 11, 12, 5, 5, 5, 5, 5, 5, 5, 5,  5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5,
     5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5,  5,  5,  5, 5, 5, 5, 5, 5, 5, 5,  5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5,
     5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5,  5,  5,  5, 5, 5, 5, 5, 5, 5, 5,  5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5,
@@ -814,7 +814,7 @@ sz_align_(64) static const sz_u8_t sz_utf8_word_break_astral_stage1_[256] = {
 };
 
 /** Zero-padded to 64-byte tiles for the Ice Lake cascade; @c _count_k holds the live length. */
-sz_align_(64) static const sz_u8_t sz_utf8_word_break_astral_stage2_low_[256] = {
+sz_align_(64) static const sz_u8_t sz_utf8_wordbreaks_astral_stage2_low_[256] = {
     0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
     29, 30, 31, 6,  6,  6,  32, 33, 34, 35, 35, 35, 35, 35, 35, 35, 35, 35, 36, 6,  6,  6,  6,  37, 6,  6,  6,  6,  6,
     6,  6,  6,  6,  6,  6,  6,  6,  6,  38, 6,  6,  39, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35,
@@ -825,7 +825,7 @@ sz_align_(64) static const sz_u8_t sz_utf8_word_break_astral_stage2_low_[256] = 
     50, 35, 35, 35, 35, 72, 73, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 0,  0,  0,  0,  0,  0,  0,  0,
     0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
 };
-static const sz_u8_t sz_utf8_word_break_astral_stage3_low_[1184] = {
+static const sz_u8_t sz_utf8_wordbreaks_astral_stage3_low_[1184] = {
     0,   1,   2,   3,   4,   4,   5,   5,   1,   1,   1,   1,   1,   1,   1,   6,   5,   5,   5,   5,   1,   1,   1,
     7,   5,   5,   5,   5,   5,   5,   5,   8,   5,   5,   5,   5,   5,   5,   5,   5,   1,   9,   1,   1,   1,   10,
     11,  5,   1,   1,   12,  1,   6,   1,   1,   13,  1,   4,   1,   1,   14,  15,  5,   5,   1,   1,   1,   1,   1,
@@ -879,7 +879,7 @@ static const sz_u8_t sz_utf8_word_break_astral_stage3_low_[1184] = {
     5,   170, 194, 5,   88,  88,  88,  88,  88,  88,  5,   5,   5,   5,   5,   5,   5,   5,   88,  88,  88,  88,  88,
     88,  88,  88,  88,  88,  88,  88,  88,  88,  88,  5,
 };
-static const sz_u8_t sz_utf8_word_break_astral_stage3_high_[1184] = {
+static const sz_u8_t sz_utf8_wordbreaks_astral_stage3_high_[1184] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -912,7 +912,7 @@ static const sz_u8_t sz_utf8_word_break_astral_stage3_high_[1184] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 };
-static const sz_u8_t sz_utf8_word_break_astral_stage4_groups_[3328] = {
+static const sz_u8_t sz_utf8_wordbreaks_astral_stage4_groups_[3328] = {
     8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  0,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,
     8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  0,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,
     8,  0,  8,  8,  0,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  8,  0,  0,  0,  0,  0,  0,  0,  0,  0,
@@ -1062,13 +1062,13 @@ static const sz_u8_t sz_utf8_word_break_astral_stage4_groups_[3328] = {
 enum {
 
     /** Distinct 256-byte pages the BMP compresses to. */
-    sz_utf8_word_break_flat_pages_k = 52,
+    sz_utf8_wordbreaks_flat_pages_k = 52,
 
     /** Logical entries of the flat leaf (the array is padded). */
-    sz_utf8_word_break_flat_count_k = 13312,
+    sz_utf8_wordbreaks_flat_count_k = 13312,
 };
 
-sz_align_(64) static const sz_u8_t sz_utf8_word_break_flat_bmp_[13376] = {
+sz_align_(64) static const sz_u8_t sz_utf8_wordbreaks_flat_bmp_[13376] = {
     0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x2, 0x3, 0x3, 0x1, 0x0, 0x0,
     0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
     0x0, 0x0, 0xF, 0x0, 0x0, 0x0, 0x0, 0xF, 0x0, 0x0, 0x0, 0x0, 0xE, 0x0, 0xF, 0x0,

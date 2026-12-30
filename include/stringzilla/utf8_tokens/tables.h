@@ -18,8 +18,8 @@
  *  ? and has not been re-measured against a flat-table shape.
  *
  *  BMP (cp < 0x10000): the high byte <tt>cp >> 8</tt> (0..255) selects a 32-byte bitmap row id via
- *  @c sz_utf8_delimiter_bmp_block_; the bitmap byte <tt>bitmap[id * 32 + ((cp & 0xFF) >> 3)]</tt> of
- *  @c sz_utf8_delimiter_bmp_bitmaps_ tested at bit <tt>(cp & 7)</tt> is the verdict.
+ *  @c sz_utf8_tokens_bmp_block_; the bitmap byte <tt>bitmap[id * 32 + ((cp & 0xFF) >> 3)]</tt> of
+ *  @c sz_utf8_tokens_bmp_bitmaps_ tested at bit <tt>(cp & 7)</tt> is the verdict.
  *
  *  Astral (cp ≥ 0x10000): the super nibble <tt>(cp - 0x10000) >> 12</tt> (0..15) selects a group via
  *  @c sz_utf8_delimiter_astral_l1_; the sub byte <tt>((cp - 0x10000) >> 8) & 0xFF</tt> selects a 32-byte
@@ -44,7 +44,7 @@
  *          if key not in seen: seen[key]=len(bms); bms.append(bm)
  *          idx.append(seen[key])
  *      return idx, bms
- *  bmp_idx, bmp_bms = build_blocks(0x0, 256)        # -> sz_utf8_delimiter_bmp_block_ / _bmp_bitmaps_
+ *  bmp_idx, bmp_bms = build_blocks(0x0, 256)        # -> sz_utf8_tokens_bmp_block_ / _bmp_bitmaps_
  *  ablk_idx, abms   = build_blocks(0x10000, 4096)   # astral 256-cp blocks
  *  l1=[]; l2=[]; gseen={}                           # fold the 4096 astral blocks to L1[16] -> L2[group*256]
  *  for s in range(16):
@@ -63,13 +63,13 @@ extern "C" {
 #endif
 
 enum {
-    sz_utf8_delimiter_bmp_bitmaps_count_k = 52,
-    sz_utf8_delimiter_astral_groups_count_k = 2,
-    sz_utf8_delimiter_astral_bitmaps_count_k = 54
+    sz_utf8_tokens_bmp_bitmaps_count_k = 52,
+    sz_utf8_tokens_astral_groups_count_k = 2,
+    sz_utf8_tokens_astral_bitmaps_count_k = 54
 };
 
 /** BMP block id per high byte <tt>cp >> 8</tt> (0..255), indexing a 32-byte bitmap row. */
-static sz_align_(64) sz_u8_t const sz_utf8_delimiter_bmp_block_[256] = {
+static sz_align_(64) sz_u8_t const sz_utf8_tokens_bmp_block_[256] = {
     0, 1, 2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15, 16, 1,  1,  17, 18, 1,  19, 20, 21, 22, 23, 24, 25,
     1, 1, 26, 27, 28, 29, 29, 30, 29, 29, 31, 29, 29, 29, 32, 33, 34, 35, 36, 37, 38, 39, 29, 1,  1,  1,  1,  1,  1,
     1, 1, 1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  40, 1,  1,  1,  1,  1,  1,  1,  1,  1,
@@ -88,14 +88,14 @@ static sz_align_(64) sz_u8_t const sz_utf8_delimiter_bmp_block_[256] = {
  *  iff <tt>[high >> 3] & (1 << (high & 7))</tt>. Bit 0 is cleared: vector fronts resolve <tt>high == 0</tt> lanes
  *  exactly against bitmap row 0 and pre-filter the rest here.
  */
-static sz_align_(64) sz_u8_t const sz_utf8_delimiter_bmp_suspicious_highs_[32] = {
+static sz_align_(64) sz_u8_t const sz_utf8_tokens_bmp_suspicious_highs_[32] = {
     0xFC, 0xFF, 0xD9, 0x9F, 0xFF, 0xFF, 0x0F, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0x00, 0x00, 0xD0, 0x0F, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xE8,
 };
 
 /** Unique 256-bit (32-byte) BMP membership bitmaps; member iff
  *  <tt>bitmap[id * 32 + (low >> 3)] & (1 << (low & 7))</tt>. */
-static sz_u8_t const sz_utf8_delimiter_bmp_bitmaps_[1664] = {
+static sz_u8_t const sz_utf8_tokens_bmp_bitmaps_[1664] = {
     0,   62,  0,   0,   255, 255, 0,   252, 1,   0,   0,   248, 1,   0,   0,   120, 32,  0,   0,   0,   255, 219, 211,
     137, 0,   0,   128, 0,   0,   0,   128, 0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
     0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
@@ -282,7 +282,7 @@ static sz_u8_t const sz_utf8_delimiter_astral_bitmaps_[1728] = {
 /** Transposed BMP bitmaps for the lut256-only Haswell and NEON backends: column @c c (0..31) holds
  *  <tt>bitmaps[id * 32 + c]</tt> per row id, padded to 64 ids, and the bitmap byte is the @c block_id
  *  entry of column <tt>low >> 3</tt>. */
-static sz_align_(64) sz_u8_t const sz_utf8_delimiter_bmp_bitmaps_columns_[2048] = {
+static sz_align_(64) sz_u8_t const sz_utf8_tokens_bmp_bitmaps_columns_[2048] = {
     0,   0,   0,   0,   0,   0,   192, 255, 0,   0,   0,   0,   0,   0,   0,   254, 0,   0,   1,   0,   0,   255, 0,
     0,   0,   0,   0,   255, 123, 255, 255, 255, 255, 0,   0,   255, 255, 31,  0,   255, 0,   0,   0,   255, 0,   0,
     0,   0,   0,   0,   0,   254, 0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   62,  0,   0,   0,   0,
@@ -376,7 +376,7 @@ static sz_align_(64) sz_u8_t const sz_utf8_delimiter_bmp_bitmaps_columns_[2048] 
 };
 
 /** Transposed astral bitmaps for the lut256-only Haswell and NEON backends, as the BMP ones. */
-static sz_align_(64) sz_u8_t const sz_utf8_delimiter_astral_bitmaps_columns_[2048] = {
+static sz_align_(64) sz_u8_t const sz_utf8_tokens_astral_bitmaps_columns_[2048] = {
     0,   7,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   255, 0,   0,
     0,   0,   0,   0,   0,   0,   0,   0,   0,   255, 255, 255, 255, 0,   0,   255, 0,   0,   0,   0,   0,   0,   0,
     255, 0,   7,   255, 255, 255, 255, 255, 0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
@@ -476,8 +476,8 @@ static sz_align_(64) sz_u8_t const sz_utf8_delimiter_astral_bitmaps_columns_[204
 STRINGZILLA_CONSTEXPR int sz_rune_is_delimiter_(sz_rune_t codepoint) {
     sz_u8_t const low = (sz_u8_t)(codepoint & 0xFF);
     if (codepoint < 0x10000u) {
-        sz_u8_t const block_id = sz_utf8_delimiter_bmp_block_[(sz_size_t)(codepoint >> 8)];
-        sz_u8_t const byte = sz_utf8_delimiter_bmp_bitmaps_[(sz_size_t)block_id * 32 + (low >> 3)];
+        sz_u8_t const block_id = sz_utf8_tokens_bmp_block_[(sz_size_t)(codepoint >> 8)];
+        sz_u8_t const byte = sz_utf8_tokens_bmp_bitmaps_[(sz_size_t)block_id * 32 + (low >> 3)];
         return (byte >> (low & 7)) & 1;
     }
     if (codepoint >= 0x110000u) return 0;

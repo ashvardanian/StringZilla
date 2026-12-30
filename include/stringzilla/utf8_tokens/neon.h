@@ -14,7 +14,7 @@
 
 #include "stringzilla/utf8_tokens/serial.h" // `sz_utf8_whitespaces_serial_`
 #include "stringzilla/utf8_runes/neon.h"    // `sz_utf8_rune_window_neon_t`
-#include "stringzilla/utf8_tokens/tables.h" // `sz_utf8_delimiter_bmp_bitmaps_`
+#include "stringzilla/utf8_tokens/tables.h" // `sz_utf8_tokens_bmp_bitmaps_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -289,7 +289,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_whitespaces_neon_( //
 
 /** Per-lane single-bit test <tt>(bitmap_byte >> (low & 7)) & 1</tt> for one quarter, returned as 0x00/0xFF
  *  lanes. */
-STRINGZILLA_INLINE uint8x16_t sz_delimiter_test_bit_neon_(uint8x16_t bitmap_byte_u8x16, uint8x16_t low_u8x16) {
+STRINGZILLA_INLINE uint8x16_t sz_utf8_tokens_test_bit_neon_(uint8x16_t bitmap_byte_u8x16, uint8x16_t low_u8x16) {
     static sz_u8_t const bit_for_low3[16] = {1, 2, 4, 8, 16, 32, 64, 128, 0, 0, 0, 0, 0, 0, 0, 0};
     uint8x16_t const bit_table_u8x16 = vld1q_u8(bit_for_low3);
     uint8x16_t const bit_mask_u8x16 = vqtbl1q_u8(bit_table_u8x16, vandq_u8(low_u8x16, vdupq_n_u8(0x07)));
@@ -308,32 +308,32 @@ STRINGZILLA_INLINE uint8x16_t sz_delimiter_test_bit_neon_(uint8x16_t bitmap_byte
  *  per quarter, and each round loads that block's 32-byte row into a @c vqtbl2q_u8 pair and settles
  *  every lane carrying it, with no per-lane scalar walk.
  */
-STRINGZILLA_INLINE uint8x16_t sz_delimiter_bmp_membership_neon_(uint8x16_t window_u8x16, uint8x16_t high_in_u8x16,
-                                                                uint8x16_t low_in_u8x16) {
+STRINGZILLA_INLINE uint8x16_t sz_utf8_tokens_bmp_membership_neon_(uint8x16_t window_u8x16, uint8x16_t high_in_u8x16,
+                                                                  uint8x16_t low_in_u8x16) {
     uint8x16_t const is_ascii_u8x16 = vcltq_u8(window_u8x16, vdupq_n_u8(0x80));
     uint8x16_t const high_u8x16 = vbicq_u8(high_in_u8x16, is_ascii_u8x16);             // high = is_ascii ? 0 : high_in
     uint8x16_t const low_u8x16 = vbslq_u8(is_ascii_u8x16, window_u8x16, low_in_u8x16); // low = is_ascii ? byte : low_in
 
-    uint8x16x2_t const row0_u8x16x2 = vld1q_u8_x2(sz_utf8_delimiter_bmp_bitmaps_);
-    uint8x16x2_t const suspicious_u8x16x2 = vld1q_u8_x2(sz_utf8_delimiter_bmp_suspicious_highs_);
+    uint8x16x2_t const row0_u8x16x2 = vld1q_u8_x2(sz_utf8_tokens_bmp_bitmaps_);
+    uint8x16x2_t const suspicious_u8x16x2 = vld1q_u8_x2(sz_utf8_tokens_bmp_suspicious_highs_);
     uint8x16_t const high_is_zero_u8x16 = vceqq_u8(high_u8x16, vdupq_n_u8(0));
     uint8x16_t const row0_byte_u8x16 = vqtbl2q_u8(row0_u8x16x2, vshrq_n_u8(low_u8x16, 3));
-    uint8x16_t result_u8x16 = vandq_u8(sz_delimiter_test_bit_neon_(row0_byte_u8x16, low_u8x16), high_is_zero_u8x16);
+    uint8x16_t result_u8x16 = vandq_u8(sz_utf8_tokens_test_bit_neon_(row0_byte_u8x16, low_u8x16), high_is_zero_u8x16);
 
     uint8x16_t const suspicious_byte_u8x16 = vqtbl2q_u8(suspicious_u8x16x2, vshrq_n_u8(high_u8x16, 3));
     uint8x16_t const is_continuation_u8x16 = vceqq_u8(vandq_u8(window_u8x16, vdupq_n_u8(0xC0)), vdupq_n_u8(0x80));
     uint8x16_t unresolved_u8x16 = vbicq_u8(
-        vbicq_u8(sz_delimiter_test_bit_neon_(suspicious_byte_u8x16, high_u8x16), high_is_zero_u8x16),
+        vbicq_u8(sz_utf8_tokens_test_bit_neon_(suspicious_byte_u8x16, high_u8x16), high_is_zero_u8x16),
         is_continuation_u8x16);
     for (;;) {
         sz_u8_t const shared_high = vmaxvq_u8(vandq_u8(high_u8x16, unresolved_u8x16)); // zero iff no lane left
         if (!shared_high) break;
-        uint8x16x2_t const row_u8x16x2 = vld1q_u8_x2(sz_utf8_delimiter_bmp_bitmaps_ +
-                                                     (sz_size_t)sz_utf8_delimiter_bmp_block_[shared_high] * 32);
+        uint8x16x2_t const row_u8x16x2 = vld1q_u8_x2(sz_utf8_tokens_bmp_bitmaps_ +
+                                                     (sz_size_t)sz_utf8_tokens_bmp_block_[shared_high] * 32);
         uint8x16_t const same_u8x16 = vandq_u8(unresolved_u8x16, vceqq_u8(high_u8x16, vdupq_n_u8(shared_high)));
         uint8x16_t const row_byte_u8x16 = vqtbl2q_u8(row_u8x16x2, vshrq_n_u8(low_u8x16, 3));
         result_u8x16 = vorrq_u8(result_u8x16,
-                                vandq_u8(sz_delimiter_test_bit_neon_(row_byte_u8x16, low_u8x16), same_u8x16));
+                                vandq_u8(sz_utf8_tokens_test_bit_neon_(row_byte_u8x16, low_u8x16), same_u8x16));
         unresolved_u8x16 = vbicq_u8(unresolved_u8x16, same_u8x16);
     }
     return result_u8x16;
@@ -383,7 +383,7 @@ STRINGZILLA_INLINE uint8x16_t sz_delimiter_astral_membership_neon_(uint8x16_t wi
         uint8x16_t const same_u8x16 = vandq_u8(plane_same_u8x16, vceqq_u8(sub_u8x16, vdupq_n_u8(shared_sub)));
         uint8x16_t const row_byte_u8x16 = vqtbl2q_u8(row_pair_u8x16x2, vshrq_n_u8(low8_u8x16, 3));
         result_u8x16 = vorrq_u8(result_u8x16,
-                                vandq_u8(sz_delimiter_test_bit_neon_(row_byte_u8x16, low8_u8x16), same_u8x16));
+                                vandq_u8(sz_utf8_tokens_test_bit_neon_(row_byte_u8x16, low8_u8x16), same_u8x16));
         remaining_u8x16 = vbicq_u8(remaining_u8x16, same_u8x16);
     }
     return result_u8x16;
@@ -398,10 +398,10 @@ STRINGZILLA_INLINE uint8x16_t sz_delimiter_astral_membership_neon_(uint8x16_t wi
  *  caller via @c byte_span; here the substrate masks are already loaded-clamped. An invalid lead is
  *  never reported, as serial advances one byte and re-syncs.
  */
-STRINGZILLA_INLINE sz_u64_t sz_delimiter_valid_starts_neon_(sz_utf8_rune_window_neon_t const *decoded,
-                                                            uint8x16_t const *next1_u8x16,
-                                                            uint8x16_t const *next2_u8x16,
-                                                            uint8x16_t const *next3_u8x16) {
+STRINGZILLA_INLINE sz_u64_t sz_utf8_tokens_valid_starts_neon_(sz_utf8_rune_window_neon_t const *decoded,
+                                                              uint8x16_t const *next1_u8x16,
+                                                              uint8x16_t const *next2_u8x16,
+                                                              uint8x16_t const *next3_u8x16) {
     uint8x16_t const continuation_mask_u8x16 = vdupq_n_u8(0xC0), continuation_pattern_u8x16 = vdupq_n_u8(0x80);
     uint8x16_t valid_bool_u8x16[4];
     for (int quarter = 0; quarter < 4; ++quarter) {
@@ -483,10 +483,10 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_neon_(  //
         int const all_ascii = decoded.codepoint_starts == loaded_mask &&
                               !(decoded.two_byte_starts | decoded.three_byte_starts | decoded.four_byte_starts);
         if (all_ascii) {
-            uint8x16_t const row0_u8x16 = vld1q_u8(sz_utf8_delimiter_bmp_bitmaps_);
+            uint8x16_t const row0_u8x16 = vld1q_u8(sz_utf8_tokens_bmp_bitmaps_);
             uint8x16_t member_bool_u8x16[4];
             for (int quarter = 0; quarter < 4; ++quarter)
-                member_bool_u8x16[quarter] = sz_delimiter_test_bit_neon_(
+                member_bool_u8x16[quarter] = sz_utf8_tokens_test_bit_neon_(
                     vqtbl1q_u8(row0_u8x16, vshrq_n_u8(decoded.window_u8x16s[quarter], 3)),
                     decoded.window_u8x16s[quarter]);
             hits = sz_utf8_mask_combine_neon_(member_bool_u8x16[0], member_bool_u8x16[1], member_bool_u8x16[2],
@@ -500,21 +500,21 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_neon_(  //
             // Effective-window trim: a multi-byte lead near the 64-byte edge whose span runs past `loaded` would
             // decode against a wrapped neighbour; defer it to the next window.
             if (loaded >= 64)
-                byte_span = sz_utf8_delimiter_complete_span_(decoded.two_byte_starts, decoded.three_byte_starts,
-                                                             decoded.four_byte_starts, loaded);
+                byte_span = sz_utf8_tokens_complete_span_(decoded.two_byte_starts, decoded.three_byte_starts,
+                                                          decoded.four_byte_starts, loaded);
             sz_u64_t const span_mask = sz_u64_mask_until_serial_(byte_span);
 
-            sz_u64_t const valid_starts = sz_delimiter_valid_starts_neon_(&decoded, next1_u8x16, next2_u8x16,
-                                                                          next3_u8x16) &
+            sz_u64_t const valid_starts = sz_utf8_tokens_valid_starts_neon_(&decoded, next1_u8x16, next2_u8x16,
+                                                                            next3_u8x16) &
                                           decoded.codepoint_starts & span_mask;
 
             // BMP membership for every lane; astral membership blended onto the four-byte lanes (gated on presence).
             sz_u64_t const four_byte = decoded.four_byte_starts & span_mask;
             sz_u64_t member = 0;
             for (int quarter = 0; quarter < 4; ++quarter) {
-                uint8x16_t const bmp_u8x16 = sz_delimiter_bmp_membership_neon_(decoded.window_u8x16s[quarter],
-                                                                               decoded.high_byte_u8x16s[quarter],
-                                                                               decoded.low_byte_u8x16s[quarter]);
+                uint8x16_t const bmp_u8x16 = sz_utf8_tokens_bmp_membership_neon_(decoded.window_u8x16s[quarter],
+                                                                                 decoded.high_byte_u8x16s[quarter],
+                                                                                 decoded.low_byte_u8x16s[quarter]);
                 member |= sz_utf8_movemask16_neon_(bmp_u8x16) << (16 * quarter);
             }
             // Blend astral over the four-byte lanes; the per-lane BMP/astral decision stays exact on the bit masks.

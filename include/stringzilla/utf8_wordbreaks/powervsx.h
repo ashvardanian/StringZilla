@@ -16,8 +16,8 @@
  *  rows are gathered by one @c vec_perm each, bit-identical to @c sz_rune_word_break_property over
  *  the whole code space.
  *
- *  The classified window is lowered to the portable @ref sz_utf8_word_break_frame_t and handed to
- *  the SHARED @c sz_utf8_word_break_decide_window_ rule engine, so WB1-WB16 (including the
+ *  The classified window is lowered to the portable @ref sz_utf8_wordbreaks_frame_t and handed to
+ *  the SHARED @c sz_utf8_wordbreaks_decide_window_ rule engine, so WB1-WB16 (including the
  *  cross-window bridge shadow / RI parity / left-context carry / WB3c neighbour coupling) run once
  *  in portable @c sz_u64_t bit algebra. Boundary-mask compaction avoids @c vpcompressb/pext (and
  *  the banned scalar @c ctz/popcount): set lanes left-pack through the substrate @c vec_perm
@@ -35,8 +35,8 @@
 #if STRINGZILLA_ARCH_PPC64_
 #if STRINGZILLA_ARCH_PPC64_POWERVSX_
 
-#include "stringzilla/utf8_wordbreaks/tables.h" // `sz_utf8_word_break_zwj_k`
-#include "stringzilla/utf8_wordbreaks/serial.h" // `sz_utf8_word_break_frame_t`
+#include "stringzilla/utf8_wordbreaks/tables.h" // `sz_utf8_wordbreaks_zwj_k`
+#include "stringzilla/utf8_wordbreaks/serial.h" // `sz_utf8_wordbreaks_frame_t`
 #include "stringzilla/utf8_runes/powervsx.h"    // `sz_utf8_rune_window_powervsx_t`
 
 #if defined(__cplusplus)
@@ -57,9 +57,9 @@ extern "C" {
 #pragma region In register vectorized classifier
 
 /** Build a per-quarter byte-boolean selector (0x00/0xFF) from the 16 lane bits of @p bits at
- *  offset @p shift, the VSX twin of @ref sz_utf8_word_break_byte_mask_from_bits_neon_ confined
+ *  offset @p shift, the VSX twin of @ref sz_utf8_wordbreaks_byte_mask_from_bits_neon_ confined
  *  to one quarter. */
-STRINGZILLA_INLINE __vector unsigned char sz_utf8_word_break_byte_mask_from_bits_powervsx_(sz_u64_t bits, int shift) {
+STRINGZILLA_INLINE __vector unsigned char sz_utf8_wordbreaks_byte_mask_from_bits_powervsx_(sz_u64_t bits, int shift) {
     static unsigned char const bit_position_lanes[16] = {1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128};
     static unsigned char const lane_half[16] = {0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
     unsigned char const low_byte = (unsigned char)((bits >> shift) & 0xFF);
@@ -72,37 +72,37 @@ STRINGZILLA_INLINE __vector unsigned char sz_utf8_word_break_byte_mask_from_bits
 
 /** Word_Break class byte for sixteen BMP codepoints (per-lane high = cp>>8, low = cp&0xFF) from the
  *  flat page-compressed table via @c sz_utf8_rune_flat_lookup_powervsx_, the VSX twin of
- *  @ref sz_utf8_word_break_bmp_class_neon_. Bit-exact with @c sz_rune_word_break_property over the
+ *  @ref sz_utf8_wordbreaks_bmp_class_neon_. Bit-exact with @c sz_rune_word_break_property over the
  *  whole BMP. Addresses one quarter; the caller iterates the four quarters. */
-STRINGZILLA_INLINE __vector unsigned char sz_utf8_word_break_bmp_class_powervsx_(
+STRINGZILLA_INLINE __vector unsigned char sz_utf8_wordbreaks_bmp_class_powervsx_(
     __vector unsigned char high_bytes_u8x16, __vector unsigned char low_bytes_u8x16) {
-    return sz_utf8_rune_flat_lookup_powervsx_(sz_utf8_word_break_bmp_page_lut_, sz_utf8_word_break_flat_bmp_,
-                                              (int)sz_utf8_word_break_flat_pages_k, high_bytes_u8x16, low_bytes_u8x16);
+    return sz_utf8_rune_flat_lookup_powervsx_(sz_utf8_wordbreaks_bmp_page_lut_, sz_utf8_wordbreaks_flat_bmp_,
+                                              (int)sz_utf8_wordbreaks_flat_pages_k, high_bytes_u8x16, low_bytes_u8x16);
 }
 
 /** Word_Break class byte for sixteen astral codepoints over the 20-bit offset = cp - 0x10000
- *  (5-nibble cascade), the VSX twin of @ref sz_utf8_word_break_astral_class_neon_. Per-lane bytes:
+ *  (5-nibble cascade), the VSX twin of @ref sz_utf8_wordbreaks_astral_class_neon_. Per-lane bytes:
  *  @p plane_off = (offset>>16)&0xFF (low nibble meaningful), @p high = (offset>>8)&0xFF, @p low =
  *  offset&0xFF. Bit-exact with @c sz_rune_word_break_property over the Supplementary Planes.
  *  Addresses one quarter. */
-STRINGZILLA_INLINE __vector unsigned char sz_utf8_word_break_astral_class_powervsx_( //
+STRINGZILLA_INLINE __vector unsigned char sz_utf8_wordbreaks_astral_class_powervsx_( //
     __vector unsigned char plane_off_u8x16, __vector unsigned char high_u8x16, __vector unsigned char low_u8x16) {
     __vector unsigned char const low_nibble_mask_u8x16 = vec_splats((unsigned char)0x0F);
     __vector unsigned char const shift_four_u8x16 = vec_splats((unsigned char)4);
     __vector unsigned char const n4_u8x16 = vec_and(plane_off_u8x16, low_nibble_mask_u8x16);
     __vector unsigned char const n3_u8x16 = vec_and(vec_sr(high_u8x16, shift_four_u8x16), low_nibble_mask_u8x16);
     __vector unsigned char const stage1_index_u8x16 = vec_or(vec_sl(n4_u8x16, shift_four_u8x16), n3_u8x16);
-    __vector unsigned char const page_u8x16 = sz_utf8_rune_lut256_powervsx_(sz_utf8_word_break_astral_stage1_,
+    __vector unsigned char const page_u8x16 = sz_utf8_rune_lut256_powervsx_(sz_utf8_wordbreaks_astral_stage1_,
                                                                             stage1_index_u8x16);
     __vector unsigned char const n2_u8x16 = vec_and(high_u8x16, low_nibble_mask_u8x16);
     __vector unsigned char const leaf2_u8x16 = sz_utf8_rune_cascade_stage_powervsx_(
-        sz_utf8_word_break_astral_stage2_low_, sz_utf8_word_break_astral_stage2_low_count_k / 16, page_u8x16, n2_u8x16);
+        sz_utf8_wordbreaks_astral_stage2_low_, sz_utf8_wordbreaks_astral_stage2_low_count_k / 16, page_u8x16, n2_u8x16);
     __vector unsigned char const n1_u8x16 = vec_and(vec_sr(low_u8x16, shift_four_u8x16), low_nibble_mask_u8x16);
     __vector unsigned char const leaf_lo_u8x16 = sz_utf8_rune_cascade_stage_powervsx_(
-        sz_utf8_word_break_astral_stage3_low_, sz_utf8_word_break_astral_stage3_low_count_k / 16, leaf2_u8x16,
+        sz_utf8_wordbreaks_astral_stage3_low_, sz_utf8_wordbreaks_astral_stage3_low_count_k / 16, leaf2_u8x16,
         n1_u8x16);
     __vector unsigned char const leaf_hi_u8x16 = sz_utf8_rune_cascade_stage_powervsx_(
-        sz_utf8_word_break_astral_stage3_high_, sz_utf8_word_break_astral_stage3_high_count_k / 16, leaf2_u8x16,
+        sz_utf8_wordbreaks_astral_stage3_high_, sz_utf8_wordbreaks_astral_stage3_high_count_k / 16, leaf2_u8x16,
         n1_u8x16);
     __vector unsigned char const n0_u8x16 = vec_and(low_u8x16, low_nibble_mask_u8x16);
     __vector unsigned char const leaf_group_u8x16 = vec_or(
@@ -112,9 +112,9 @@ STRINGZILLA_INLINE __vector unsigned char sz_utf8_word_break_astral_class_powerv
     __vector unsigned char const stage4_lut_index_u8x16 = vec_or(vec_sl(leaf_low_nibble_u8x16, shift_four_u8x16),
                                                                  n0_u8x16);
     __vector unsigned char result_u8x16 = vec_splats((unsigned char)0);
-    for (int group = 0; group < (int)sz_utf8_word_break_astral_leaf_groups_k; ++group) {
+    for (int group = 0; group < (int)sz_utf8_wordbreaks_astral_leaf_groups_k; ++group) {
         __vector unsigned char const value_u8x16 = sz_utf8_rune_lut256_powervsx_(
-            sz_utf8_word_break_astral_stage4_groups_ + group * 256, stage4_lut_index_u8x16);
+            sz_utf8_wordbreaks_astral_stage4_groups_ + group * 256, stage4_lut_index_u8x16);
         __vector __bool char const here_u8x16 = vec_cmpeq(leaf_group_u8x16, vec_splats((unsigned char)group));
         result_u8x16 = vec_sel(result_u8x16, value_u8x16, here_u8x16);
     }
@@ -122,24 +122,24 @@ STRINGZILLA_INLINE __vector unsigned char sz_utf8_word_break_astral_class_powerv
 }
 
 /** Word_Break class byte for sixteen ASCII codepoints (cp < 0x80) via the existing 128-entry
- *  property table, the VSX twin of @ref sz_utf8_word_break_ascii_class_neon_, read by a bounded
+ *  property table, the VSX twin of @ref sz_utf8_wordbreaks_ascii_class_neon_, read by a bounded
  *  scalar L1 walk (the window byte equals the codepoint on ASCII lanes). Addresses one quarter. */
-STRINGZILLA_INLINE __vector unsigned char sz_utf8_word_break_ascii_class_powervsx_(__vector unsigned char bytes_u8x16) {
+STRINGZILLA_INLINE __vector unsigned char sz_utf8_wordbreaks_ascii_class_powervsx_(__vector unsigned char bytes_u8x16) {
     sz_u128_vec_t bytes_vec, result_vec;
     bytes_vec.vsx_u8 = bytes_u8x16;
     for (int lane = 0; lane < 16; ++lane)
-        result_vec.u8s[lane] = sz_utf8_word_break_property_ascii_[bytes_vec.u8s[lane] & 0x7F];
+        result_vec.u8s[lane] = sz_utf8_wordbreaks_property_ascii_[bytes_vec.u8s[lane] & 0x7F];
     return result_vec.vsx_u8;
 }
 
-/** Start-compacting BMP classify, the VSX twin of @ref sz_utf8_word_break_bmp_compact_neon_:
+/** Start-compacting BMP classify, the VSX twin of @ref sz_utf8_wordbreaks_bmp_compact_neon_:
  *  the BMP class is consumed only on 2-/3-byte codepoint-start lanes, so this gathers their
  *  high and low bytes into a dense buffer (left-packed through the substrate @c vec_perm
  *  shuffle-LUT, no scalar @c ctz), runs the flat lookup only over the populated quarters, then
  *  scatters the dense class bytes back to their original byte lanes in @p bmp_out_u8x16 (zeroed
- *  elsewhere). Bit-identical to four full @ref sz_utf8_word_break_bmp_class_powervsx_ quarters
+ *  elsewhere). Bit-identical to four full @ref sz_utf8_wordbreaks_bmp_class_powervsx_ quarters
  *  on every BMP-start lane. */
-STRINGZILLA_INLINE void sz_utf8_word_break_bmp_compact_powervsx_(sz_u64_t bmp_starts,
+STRINGZILLA_INLINE void sz_utf8_wordbreaks_bmp_compact_powervsx_(sz_u64_t bmp_starts,
                                                                  __vector unsigned char const *high_u8x16,
                                                                  __vector unsigned char const *low_u8x16,
                                                                  __vector unsigned char *bmp_out_u8x16) {
@@ -165,7 +165,7 @@ STRINGZILLA_INLINE void sz_utf8_word_break_bmp_compact_powervsx_(sz_u64_t bmp_st
     sz_u8_t class_bytes[64];
     int const populated_quarters = (int)sz_size_divide_round_up(dense_count, 16);
     for (int quarter = 0; quarter < populated_quarters; ++quarter) {
-        __vector unsigned char const dense_class_u8x16 = sz_utf8_word_break_bmp_class_powervsx_(
+        __vector unsigned char const dense_class_u8x16 = sz_utf8_wordbreaks_bmp_class_powervsx_(
             vec_xl(0, dense_high + quarter * 16), vec_xl(0, dense_low + quarter * 16));
         vec_xst(dense_class_u8x16, 0, class_bytes + quarter * 16);
     }
@@ -178,11 +178,11 @@ STRINGZILLA_INLINE void sz_utf8_word_break_bmp_compact_powervsx_(sz_u64_t bmp_st
 
 /** Per-window byte-lane classification for VSX: the Word_Break class byte per lane as four
  *  quarters of <tt>__vector unsigned char</tt>, valid only on codepoint-start lanes (the engine reads
- *  classes only at starts). The VSX twin of @ref sz_utf8_word_break_classify_window_neon_,
+ *  classes only at starts). The VSX twin of @ref sz_utf8_wordbreaks_classify_window_neon_,
  *  bit-identical on every start lane. ASCII through the property table, BMP through the flat
  *  lookup, 4-byte leads through the astral cascade with the codepoint high/low/plane reconstructed
  *  from the forward neighbours. */
-STRINGZILLA_INLINE void sz_utf8_word_break_classify_window_powervsx_( //
+STRINGZILLA_INLINE void sz_utf8_wordbreaks_classify_window_powervsx_( //
     sz_utf8_rune_window_powervsx_t window, __vector unsigned char *classes_u8x16) {
     __vector unsigned char const *raw_u8x16 = window.window_u8x16s;
     sz_u64_t const ascii_starts = window.codepoint_starts & ~window.two_byte_starts & ~window.three_byte_starts &
@@ -209,7 +209,7 @@ STRINGZILLA_INLINE void sz_utf8_word_break_classify_window_powervsx_( //
                                                vec_splats((unsigned char)0), vec_splats((unsigned char)0)};
     sz_u64_t const bmp_starts = window.two_byte_starts | window.three_byte_starts;
     if (bmp_starts)
-        sz_utf8_word_break_bmp_compact_powervsx_(bmp_starts, window.high_byte_u8x16s, window.low_byte_u8x16s,
+        sz_utf8_wordbreaks_bmp_compact_powervsx_(bmp_starts, window.high_byte_u8x16s, window.low_byte_u8x16s,
                                                  bmp_out_u8x16);
 
     for (int quarter = 0; quarter < 4; ++quarter) {
@@ -219,9 +219,9 @@ STRINGZILLA_INLINE void sz_utf8_word_break_classify_window_powervsx_( //
         __vector unsigned char out_q_u8x16 = bmp_out_u8x16[quarter];
 
         // ASCII lanes: read the 128-entry property table directly off the raw byte.
-        __vector unsigned char const ascii_select_u8x16 = sz_utf8_word_break_byte_mask_from_bits_powervsx_(ascii_starts,
+        __vector unsigned char const ascii_select_u8x16 = sz_utf8_wordbreaks_byte_mask_from_bits_powervsx_(ascii_starts,
                                                                                                            lane_base);
-        out_q_u8x16 = vec_sel(out_q_u8x16, sz_utf8_word_break_ascii_class_powervsx_(raw_q_u8x16),
+        out_q_u8x16 = vec_sel(out_q_u8x16, sz_utf8_wordbreaks_ascii_class_powervsx_(raw_q_u8x16),
                               (__vector __bool char)ascii_select_u8x16);
 
         // 4-byte (astral) lanes: reconstruct the codepoint from the lead + three forward neighbours, then the astral
@@ -229,7 +229,7 @@ STRINGZILLA_INLINE void sz_utf8_word_break_classify_window_powervsx_( //
         if (window.four_byte_starts) {
             __vector unsigned char const n1_u8x16 = next1_u8x16[quarter], n2_u8x16 = next2_u8x16[quarter],
                                          n3_u8x16 = next3_u8x16[quarter];
-            __vector unsigned char const four_select_u8x16 = sz_utf8_word_break_byte_mask_from_bits_powervsx_(
+            __vector unsigned char const four_select_u8x16 = sz_utf8_wordbreaks_byte_mask_from_bits_powervsx_(
                 window.four_byte_starts, lane_base);
             __vector unsigned char const plane_u8x16 = vec_or(
                 vec_and(vec_sl(vec_and(raw_q_u8x16, low_three_bits_u8x16), shift_two_u8x16), plane_high_bits_u8x16),
@@ -243,7 +243,7 @@ STRINGZILLA_INLINE void sz_utf8_word_break_classify_window_powervsx_( //
             __vector unsigned char const plane_off_u8x16 = vec_sub(plane_u8x16, vec_splats((unsigned char)1));
             out_q_u8x16 = vec_sel(
                 out_q_u8x16,
-                sz_utf8_word_break_astral_class_powervsx_(plane_off_u8x16, high_four_u8x16, low_four_u8x16),
+                sz_utf8_wordbreaks_astral_class_powervsx_(plane_off_u8x16, high_four_u8x16, low_four_u8x16),
                 (__vector __bool char)four_select_u8x16);
         }
         classes_u8x16[quarter] = out_q_u8x16;
@@ -256,7 +256,7 @@ STRINGZILLA_INLINE void sz_utf8_word_break_classify_window_powervsx_( //
 
 /** A 64-bit "class byte == @p value" lane mask over the four class quarters (four @c vec_cmpeq →
  *  combine). */
-STRINGZILLA_INLINE sz_u64_t sz_utf8_word_break_class_mask_powervsx_(__vector unsigned char const *classes_u8x16,
+STRINGZILLA_INLINE sz_u64_t sz_utf8_wordbreaks_class_mask_powervsx_(__vector unsigned char const *classes_u8x16,
                                                                     sz_u8_t value) {
     __vector unsigned char const value_u8x16 = vec_splats(value);
     __vector unsigned char equal_u8x16[4];
@@ -266,7 +266,7 @@ STRINGZILLA_INLINE sz_u64_t sz_utf8_word_break_class_mask_powervsx_(__vector uns
 }
 
 /** A 64-bit "raw window byte == @p value" lane mask over the four window quarters. */
-STRINGZILLA_INLINE sz_u64_t sz_utf8_word_break_byte_equal_powervsx_(__vector unsigned char const *quarters,
+STRINGZILLA_INLINE sz_u64_t sz_utf8_wordbreaks_byte_equal_powervsx_(__vector unsigned char const *quarters,
                                                                     sz_u8_t value) {
     __vector unsigned char const value_u8x16 = vec_splats(value);
     __vector unsigned char equal_u8x16[4];
@@ -277,7 +277,7 @@ STRINGZILLA_INLINE sz_u64_t sz_utf8_word_break_byte_equal_powervsx_(__vector uns
 
 /** A 64-bit "raw window byte >= @p bound" (unsigned) lane mask over the four window quarters
  *  (vec_cmpge). */
-STRINGZILLA_INLINE sz_u64_t sz_utf8_word_break_byte_ge_powervsx_(__vector unsigned char const *quarters,
+STRINGZILLA_INLINE sz_u64_t sz_utf8_wordbreaks_byte_ge_powervsx_(__vector unsigned char const *quarters,
                                                                  sz_u8_t bound) {
     __vector unsigned char const bound_u8x16 = vec_splats(bound);
     __vector unsigned char ge_u8x16[4];
@@ -287,9 +287,9 @@ STRINGZILLA_INLINE sz_u64_t sz_utf8_word_break_byte_ge_powervsx_(__vector unsign
 }
 
 /** Per-quarter "(high,low) 16-bit value in <tt>[lo, hi]</tt>" membership for one range, the VSX unsigned
- *  16-bit window-compare building block of @ref sz_utf8_word_break_range16_mask_powervsx_.
+ *  16-bit window-compare building block of @ref sz_utf8_wordbreaks_range16_mask_powervsx_.
  *  @c vec_cmpge/vec_cmplt are native, so no @c max_epu8 emulation is needed. */
-STRINGZILLA_INLINE __vector unsigned char sz_utf8_word_break_range16_one_powervsx_(__vector unsigned char high_u8x16,
+STRINGZILLA_INLINE __vector unsigned char sz_utf8_wordbreaks_range16_one_powervsx_(__vector unsigned char high_u8x16,
                                                                                    __vector unsigned char low_u8x16,
                                                                                    sz_u16_t lo, sz_u16_t hi) {
     __vector unsigned char const lo_high_u8x16 = vec_splats((unsigned char)(lo >> 8)),
@@ -310,9 +310,9 @@ STRINGZILLA_INLINE __vector unsigned char sz_utf8_word_break_range16_one_powervs
 }
 
 /** A 64-bit "(high,low) 16-bit value in any sorted <tt>[lo, hi]</tt> range" lane mask over the four window
- *  quarters, the VSX twin of @ref sz_utf8_word_break_range16_mask_neon_ (WSegSpace /
+ *  quarters, the VSX twin of @ref sz_utf8_wordbreaks_range16_mask_neon_ (WSegSpace /
  *  Extended_Pictographic). */
-STRINGZILLA_INLINE sz_u64_t sz_utf8_word_break_range16_mask_powervsx_( //
+STRINGZILLA_INLINE sz_u64_t sz_utf8_wordbreaks_range16_mask_powervsx_( //
     __vector unsigned char const *high_u8x16, __vector unsigned char const *low_u8x16, sz_u16_t const *lo_table,
     sz_u16_t const *hi_table, int count) {
     __vector unsigned char hit_u8x16[4] = {vec_splats((unsigned char)0), vec_splats((unsigned char)0),
@@ -320,17 +320,17 @@ STRINGZILLA_INLINE sz_u64_t sz_utf8_word_break_range16_mask_powervsx_( //
     for (int range = 0; range < count; ++range)
         for (int quarter = 0; quarter < 4; ++quarter)
             hit_u8x16[quarter] = vec_or(
-                hit_u8x16[quarter], sz_utf8_word_break_range16_one_powervsx_(high_u8x16[quarter], low_u8x16[quarter],
+                hit_u8x16[quarter], sz_utf8_wordbreaks_range16_one_powervsx_(high_u8x16[quarter], low_u8x16[quarter],
                                                                              lo_table[range], hi_table[range]));
     return sz_utf8_mask_combine_powervsx_(hit_u8x16);
 }
 
 /** Per-ISA extractor: lower one classified 64-byte window to the portable
- *  @ref sz_utf8_word_break_frame_t, the VSX twin of @ref sz_utf8_word_break_build_frame_neon_.
+ *  @ref sz_utf8_wordbreaks_frame_t, the VSX twin of @ref sz_utf8_wordbreaks_build_frame_neon_.
  *  Applies the truncated-edge U+FFFD reclassify to the class quarters, materializes every per-class
  *  lane mask + the raw-byte membership masks, the Extended_Pictographic mask (BMP + SMP range
  *  scan), and the per-lane class byte array. */
-STRINGZILLA_INLINE sz_utf8_word_break_frame_t sz_utf8_word_break_build_frame_powervsx_(
+STRINGZILLA_INLINE sz_utf8_wordbreaks_frame_t sz_utf8_wordbreaks_build_frame_powervsx_(
     sz_utf8_rune_window_powervsx_t window, __vector unsigned char *classes_u8x16, sz_u64_t start_bytes_all,
     sz_u64_t length_two, sz_u64_t length_three, sz_u64_t length_four, int want_pictographic) {
 
@@ -348,45 +348,45 @@ STRINGZILLA_INLINE sz_utf8_word_break_frame_t sz_utf8_word_break_build_frame_pow
                                     (lead_four & ~sz_u64_mask_until_serial_(loaded > 3 ? loaded - 3 : 0))) &
                                    valid;
     if (truncated_raw) {
-        __vector unsigned char const other_u8x16 = vec_splats((unsigned char)sz_utf8_word_break_other_k);
+        __vector unsigned char const other_u8x16 = vec_splats((unsigned char)sz_utf8_wordbreaks_other_k);
         for (int quarter = 0; quarter < 4; ++quarter) {
-            __vector unsigned char const select_u8x16 = sz_utf8_word_break_byte_mask_from_bits_powervsx_(truncated_raw,
+            __vector unsigned char const select_u8x16 = sz_utf8_wordbreaks_byte_mask_from_bits_powervsx_(truncated_raw,
                                                                                                          quarter * 16);
             classes_u8x16[quarter] = vec_sel(classes_u8x16[quarter], other_u8x16, (__vector __bool char)select_u8x16);
         }
     }
 
-    sz_utf8_word_break_frame_t frame;
-    frame.class_aletter = sz_utf8_word_break_class_mask_powervsx_(classes_u8x16, sz_utf8_word_break_aletter_k);
-    frame.class_hebrew = sz_utf8_word_break_class_mask_powervsx_(classes_u8x16, sz_utf8_word_break_hebrew_letter_k);
-    frame.class_numeric = sz_utf8_word_break_class_mask_powervsx_(classes_u8x16, sz_utf8_word_break_numeric_k);
-    frame.class_katakana = sz_utf8_word_break_class_mask_powervsx_(classes_u8x16, sz_utf8_word_break_katakana_k);
-    frame.class_extendnumlet = sz_utf8_word_break_class_mask_powervsx_(classes_u8x16,
-                                                                       sz_utf8_word_break_extendnumlet_k);
-    frame.class_extend = sz_utf8_word_break_class_mask_powervsx_(classes_u8x16, sz_utf8_word_break_extend_k);
-    frame.class_zwj = sz_utf8_word_break_class_mask_powervsx_(classes_u8x16, sz_utf8_word_break_zwj_k);
-    frame.class_format = sz_utf8_word_break_class_mask_powervsx_(classes_u8x16, sz_utf8_word_break_format_k);
-    frame.class_midletter = sz_utf8_word_break_class_mask_powervsx_(classes_u8x16, sz_utf8_word_break_midletter_k);
-    frame.class_midnum = sz_utf8_word_break_class_mask_powervsx_(classes_u8x16, sz_utf8_word_break_midnum_k);
-    frame.class_mid_quotes = sz_utf8_word_break_class_mask_powervsx_(classes_u8x16, sz_utf8_word_break_mid_quotes_k);
-    frame.class_cr = sz_utf8_word_break_class_mask_powervsx_(classes_u8x16, sz_utf8_word_break_cr_k);
-    frame.class_lf = sz_utf8_word_break_class_mask_powervsx_(classes_u8x16, sz_utf8_word_break_lf_k);
-    frame.class_newline = sz_utf8_word_break_class_mask_powervsx_(classes_u8x16, sz_utf8_word_break_newline_k);
-    frame.class_regional = sz_utf8_word_break_class_mask_powervsx_(classes_u8x16, sz_utf8_word_break_regional_ind_k);
+    sz_utf8_wordbreaks_frame_t frame;
+    frame.class_aletter = sz_utf8_wordbreaks_class_mask_powervsx_(classes_u8x16, sz_utf8_wordbreaks_aletter_k);
+    frame.class_hebrew = sz_utf8_wordbreaks_class_mask_powervsx_(classes_u8x16, sz_utf8_wordbreaks_hebrew_letter_k);
+    frame.class_numeric = sz_utf8_wordbreaks_class_mask_powervsx_(classes_u8x16, sz_utf8_wordbreaks_numeric_k);
+    frame.class_katakana = sz_utf8_wordbreaks_class_mask_powervsx_(classes_u8x16, sz_utf8_wordbreaks_katakana_k);
+    frame.class_extendnumlet = sz_utf8_wordbreaks_class_mask_powervsx_(classes_u8x16,
+                                                                       sz_utf8_wordbreaks_extendnumlet_k);
+    frame.class_extend = sz_utf8_wordbreaks_class_mask_powervsx_(classes_u8x16, sz_utf8_wordbreaks_extend_k);
+    frame.class_zwj = sz_utf8_wordbreaks_class_mask_powervsx_(classes_u8x16, sz_utf8_wordbreaks_zwj_k);
+    frame.class_format = sz_utf8_wordbreaks_class_mask_powervsx_(classes_u8x16, sz_utf8_wordbreaks_format_k);
+    frame.class_midletter = sz_utf8_wordbreaks_class_mask_powervsx_(classes_u8x16, sz_utf8_wordbreaks_midletter_k);
+    frame.class_midnum = sz_utf8_wordbreaks_class_mask_powervsx_(classes_u8x16, sz_utf8_wordbreaks_midnum_k);
+    frame.class_mid_quotes = sz_utf8_wordbreaks_class_mask_powervsx_(classes_u8x16, sz_utf8_wordbreaks_mid_quotes_k);
+    frame.class_cr = sz_utf8_wordbreaks_class_mask_powervsx_(classes_u8x16, sz_utf8_wordbreaks_cr_k);
+    frame.class_lf = sz_utf8_wordbreaks_class_mask_powervsx_(classes_u8x16, sz_utf8_wordbreaks_lf_k);
+    frame.class_newline = sz_utf8_wordbreaks_class_mask_powervsx_(classes_u8x16, sz_utf8_wordbreaks_newline_k);
+    frame.class_regional = sz_utf8_wordbreaks_class_mask_powervsx_(classes_u8x16, sz_utf8_wordbreaks_regional_ind_k);
 
-    sz_u64_t const non_ascii_lanes = sz_utf8_word_break_byte_ge_powervsx_(raw_u8x16, 0x80) & valid;
+    sz_u64_t const non_ascii_lanes = sz_utf8_wordbreaks_byte_ge_powervsx_(raw_u8x16, 0x80) & valid;
     frame.non_ascii_lanes = non_ascii_lanes;
-    frame.double_quote_byte = sz_utf8_word_break_byte_equal_powervsx_(raw_u8x16, 0x22) & valid;
-    frame.single_quote_byte = sz_utf8_word_break_byte_equal_powervsx_(raw_u8x16, 0x27) & valid;
+    frame.double_quote_byte = sz_utf8_wordbreaks_byte_equal_powervsx_(raw_u8x16, 0x22) & valid;
+    frame.single_quote_byte = sz_utf8_wordbreaks_byte_equal_powervsx_(raw_u8x16, 0x27) & valid;
 
     // WB3d WSegSpace raw membership: the ASCII U+0020 byte compare OR the multibyte (high,low) range scan.
     sz_u64_t wseg_multibyte = 0ull;
     if (non_ascii_lanes)
-        wseg_multibyte = sz_utf8_word_break_range16_mask_powervsx_(
-                             window.high_byte_u8x16s, window.low_byte_u8x16s, sz_utf8_word_break_wseg_lo_,
-                             sz_utf8_word_break_wseg_hi_, sz_utf8_word_break_wseg_count_k) &
+        wseg_multibyte = sz_utf8_wordbreaks_range16_mask_powervsx_(
+                             window.high_byte_u8x16s, window.low_byte_u8x16s, sz_utf8_wordbreaks_wseg_low_,
+                             sz_utf8_wordbreaks_wseg_high_, sz_utf8_wordbreaks_wseg_count_k) &
                          non_ascii_lanes;
-    frame.wseg = (wseg_multibyte | (sz_utf8_word_break_byte_equal_powervsx_(raw_u8x16, 0x20) & valid));
+    frame.wseg = (wseg_multibyte | (sz_utf8_wordbreaks_byte_equal_powervsx_(raw_u8x16, 0x20) & valid));
 
     // WB3c Extended_Pictographic raw membership (BMP range scan on non-4-byte lanes, SMP range scan on plane-one
     // 4-byte lanes). Rare-class gated on `want_pictographic` (an in-window ZWJ or the carried `prev_ends_in_zwj`), so
@@ -425,12 +425,12 @@ STRINGZILLA_INLINE sz_utf8_word_break_frame_t sz_utf8_word_break_build_frame_pow
         for (int quarter = 0; quarter < 4; ++quarter)
             plane_one_bool_u8x16[quarter] = (__vector unsigned char)vec_cmpeq(plane_q_u8x16[quarter], one_u8x16);
         sz_u64_t const plane_one = sz_utf8_mask_combine_powervsx_(plane_one_bool_u8x16);
-        sz_u64_t const pictographic_bmp = sz_utf8_word_break_range16_mask_powervsx_(
-            window.high_byte_u8x16s, window.low_byte_u8x16s, sz_utf8_word_break_pict_bmp_lo_,
-            sz_utf8_word_break_pict_bmp_hi_, sz_utf8_word_break_pict_bmp_count_k);
-        sz_u64_t const pictographic_smp = sz_utf8_word_break_range16_mask_powervsx_(
-            smp_high_u8x16, smp_low_u8x16, sz_utf8_word_break_pict_smp_lo_, sz_utf8_word_break_pict_smp_hi_,
-            sz_utf8_word_break_pict_smp_count_k);
+        sz_u64_t const pictographic_bmp = sz_utf8_wordbreaks_range16_mask_powervsx_(
+            window.high_byte_u8x16s, window.low_byte_u8x16s, sz_utf8_wordbreaks_pict_bmp_low_,
+            sz_utf8_wordbreaks_pict_bmp_high_, sz_utf8_wordbreaks_pict_bmp_count_k);
+        sz_u64_t const pictographic_smp = sz_utf8_wordbreaks_range16_mask_powervsx_(
+            smp_high_u8x16, smp_low_u8x16, sz_utf8_wordbreaks_pict_smp_low_, sz_utf8_wordbreaks_pict_smp_high_,
+            sz_utf8_wordbreaks_pict_smp_count_k);
         frame.pictographic = (pictographic_bmp & non_ascii_lanes & ~four_byte) |
                              (pictographic_smp & four_byte & plane_one);
     }
@@ -444,9 +444,9 @@ STRINGZILLA_INLINE sz_utf8_word_break_frame_t sz_utf8_word_break_build_frame_pow
 #pragma region Codepoint partition
 
 /** Resolve one window into the maximal-subpart partition, the VSX twin of
- *  @ref sz_utf8_word_break_partition_neon_: compute the per-ISA @c sz_u64_t masks and delegate to
- *  the portable @ref sz_utf8_word_break_partition_from_masks_. */
-STRINGZILLA_INLINE sz_utf8_word_break_partition_t sz_utf8_word_break_partition_powervsx_( //
+ *  @ref sz_utf8_wordbreaks_partition_neon_: compute the per-ISA @c sz_u64_t masks and delegate to
+ *  the portable @ref sz_utf8_wordbreaks_partition_from_masks_. */
+STRINGZILLA_INLINE sz_utf8_wordbreaks_partition_t sz_utf8_wordbreaks_partition_powervsx_( //
     sz_utf8_rune_window_powervsx_t window, sz_u64_t valid, int at_end_of_text) {
     __vector unsigned char const *raw_u8x16 = window.window_u8x16s;
     sz_u64_t const real_continuation = window.continuation & valid;
@@ -455,27 +455,27 @@ STRINGZILLA_INLINE sz_utf8_word_break_partition_t sz_utf8_word_break_partition_p
     // the ill-formed leads 0xF8-0xFF so they collapse to U+FFFD like serial/Haswell instead of leaking as a class.
     sz_u64_t const length_two = window.two_byte_starts & valid;
     sz_u64_t const length_three = window.three_byte_starts & valid;
-    sz_u64_t const length_four = (window.four_byte_starts | sz_utf8_word_break_byte_ge_powervsx_(raw_u8x16, 0xF8)) &
+    sz_u64_t const length_four = (window.four_byte_starts | sz_utf8_wordbreaks_byte_ge_powervsx_(raw_u8x16, 0xF8)) &
                                  valid;
     sz_u64_t const length_ge_two = length_two | length_three | length_four;
     sz_u64_t bad_second_byte = 0ull;
     if (length_ge_two) {
         __vector unsigned char next1_u8x16[4], next2_u8x16[4], next3_u8x16[4];
         sz_utf8_forward_neighbours_powervsx_(raw_u8x16, next1_u8x16, next2_u8x16, next3_u8x16);
-        sz_u64_t const next1_at_least_a0 = sz_utf8_word_break_byte_ge_powervsx_(next1_u8x16, 0xA0);
-        sz_u64_t const next1_at_least_90 = sz_utf8_word_break_byte_ge_powervsx_(next1_u8x16, 0x90);
-        sz_u64_t const lead_c0_c1 = (sz_utf8_word_break_byte_equal_powervsx_(raw_u8x16, 0xC0) |
-                                     sz_utf8_word_break_byte_equal_powervsx_(raw_u8x16, 0xC1)) &
+        sz_u64_t const next1_at_least_a0 = sz_utf8_wordbreaks_byte_ge_powervsx_(next1_u8x16, 0xA0);
+        sz_u64_t const next1_at_least_90 = sz_utf8_wordbreaks_byte_ge_powervsx_(next1_u8x16, 0x90);
+        sz_u64_t const lead_c0_c1 = (sz_utf8_wordbreaks_byte_equal_powervsx_(raw_u8x16, 0xC0) |
+                                     sz_utf8_wordbreaks_byte_equal_powervsx_(raw_u8x16, 0xC1)) &
                                     valid;
-        sz_u64_t const lead_e0 = sz_utf8_word_break_byte_equal_powervsx_(raw_u8x16, 0xE0) & valid;
-        sz_u64_t const lead_ed = sz_utf8_word_break_byte_equal_powervsx_(raw_u8x16, 0xED) & valid;
-        sz_u64_t const lead_f0 = sz_utf8_word_break_byte_equal_powervsx_(raw_u8x16, 0xF0) & valid;
-        sz_u64_t const lead_f4 = sz_utf8_word_break_byte_equal_powervsx_(raw_u8x16, 0xF4) & valid;
-        sz_u64_t const lead_f5_or_more = sz_utf8_word_break_byte_ge_powervsx_(raw_u8x16, 0xF5) & valid;
+        sz_u64_t const lead_e0 = sz_utf8_wordbreaks_byte_equal_powervsx_(raw_u8x16, 0xE0) & valid;
+        sz_u64_t const lead_ed = sz_utf8_wordbreaks_byte_equal_powervsx_(raw_u8x16, 0xED) & valid;
+        sz_u64_t const lead_f0 = sz_utf8_wordbreaks_byte_equal_powervsx_(raw_u8x16, 0xF0) & valid;
+        sz_u64_t const lead_f4 = sz_utf8_wordbreaks_byte_equal_powervsx_(raw_u8x16, 0xF4) & valid;
+        sz_u64_t const lead_f5_or_more = sz_utf8_wordbreaks_byte_ge_powervsx_(raw_u8x16, 0xF5) & valid;
         bad_second_byte = lead_c0_c1 | (lead_e0 & ~next1_at_least_a0) | (lead_ed & next1_at_least_a0) |
                           (lead_f0 & ~next1_at_least_90) | (lead_f4 & next1_at_least_90) | lead_f5_or_more;
     }
-    return sz_utf8_word_break_partition_from_masks_(real_continuation, length_two, length_three, length_four,
+    return sz_utf8_wordbreaks_partition_from_masks_(real_continuation, length_two, length_three, length_four,
                                                     bad_second_byte, valid, at_end_of_text);
 }
 
@@ -500,7 +500,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_wordbreaks_powervsx_( //
     sz_size_t bridge_anchor = 0; // byte offset of the consumed, still-unresolved Mid* (valid while bridge_open)
     sz_size_t position = 0;      // codepoint-aligned anchor of the next window (advances cleanly)
 
-    sz_utf8_word_break_carry_t carry = sz_utf8_word_break_carry_sot_();
+    sz_utf8_wordbreaks_carry_t carry = sz_utf8_wordbreaks_carry_sot_();
 
     while (position < length) {
         sz_utf8_rune_window_powervsx_t const window = sz_utf8_rune_decode_window_powervsx_(text_u8 + position,
@@ -509,9 +509,9 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_wordbreaks_powervsx_( //
         sz_u64_t const valid = sz_u64_mask_until_serial_(loaded);
 
         __vector unsigned char classes_u8x16[4];
-        sz_utf8_word_break_classify_window_powervsx_(window, classes_u8x16);
+        sz_utf8_wordbreaks_classify_window_powervsx_(window, classes_u8x16);
 
-        sz_utf8_word_break_partition_t const partition = sz_utf8_word_break_partition_powervsx_(
+        sz_utf8_wordbreaks_partition_t const partition = sz_utf8_wordbreaks_partition_powervsx_(
             window, valid, position + loaded >= length);
         sz_u64_t const start_bytes_all = partition.start_bytes;
         sz_u64_t const continuation_all = partition.continuation;
@@ -520,9 +520,9 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_wordbreaks_powervsx_( //
         sz_u64_t const length_three = partition.length_three;
         sz_u64_t const length_four = partition.length_four;
         if (forced_other) {
-            __vector unsigned char const other_u8x16 = vec_splats((unsigned char)sz_utf8_word_break_other_k);
+            __vector unsigned char const other_u8x16 = vec_splats((unsigned char)sz_utf8_wordbreaks_other_k);
             for (int quarter = 0; quarter < 4; ++quarter) {
-                __vector unsigned char const select_u8x16 = sz_utf8_word_break_byte_mask_from_bits_powervsx_(
+                __vector unsigned char const select_u8x16 = sz_utf8_wordbreaks_byte_mask_from_bits_powervsx_(
                     forced_other, quarter * 16);
                 classes_u8x16[quarter] = vec_sel(classes_u8x16[quarter], other_u8x16,
                                                  (__vector __bool char)select_u8x16);
@@ -553,14 +553,14 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_wordbreaks_powervsx_( //
             if (limit > 0) complete_limit = limit;
         }
 
-        int const want_pictographic = sz_utf8_word_break_class_mask_powervsx_(classes_u8x16,
-                                                                              sz_utf8_word_break_zwj_k) != 0 ||
+        int const want_pictographic = sz_utf8_wordbreaks_class_mask_powervsx_(classes_u8x16,
+                                                                              sz_utf8_wordbreaks_zwj_k) != 0 ||
                                       carry.prev_ends_in_zwj;
-        sz_utf8_word_break_frame_t const frame = sz_utf8_word_break_build_frame_powervsx_(
+        sz_utf8_wordbreaks_frame_t const frame = sz_utf8_wordbreaks_build_frame_powervsx_(
             window, classes_u8x16, start_bytes_all, length_two, length_three, length_four, want_pictographic);
 
-        sz_utf8_word_break_carry_t carry_full = carry;
-        sz_utf8_word_break_window_t const win = sz_utf8_word_break_decide_window_(
+        sz_utf8_wordbreaks_carry_t carry_full = carry;
+        sz_utf8_wordbreaks_window_t const win = sz_utf8_wordbreaks_decide_window_(
             &frame, start_bytes_all, continuation_all, forced_other, length_two, length_three, length_four,
             complete_limit, &carry_full, more_text);
 
@@ -578,8 +578,8 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_wordbreaks_powervsx_( //
         if (words == words_capacity) return words;
 
         if (adv > 0 && adv < complete_limit) {
-            sz_utf8_word_break_carry_t carry_to_edge = carry;
-            sz_utf8_word_break_decide_window_(&frame, start_bytes_all, continuation_all, forced_other, length_two,
+            sz_utf8_wordbreaks_carry_t carry_to_edge = carry;
+            sz_utf8_wordbreaks_decide_window_(&frame, start_bytes_all, continuation_all, forced_other, length_two,
                                               length_three, length_four, adv, &carry_to_edge, sz_true_k);
             carry = carry_to_edge;
             position += adv;

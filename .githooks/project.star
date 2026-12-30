@@ -1828,6 +1828,148 @@ example(rejects = "helpers_end_in_capability", path = "include/stringzilla/probe
 example(accepts = "helpers_end_in_capability", path = "include/stringzilla/probe/haswell.h", text = _guarded_source("include/stringzilla/probe/haswell.h", r"""STRINGZILLA_INLINE int sz_probe_validate_haswell_(void) { return 1; }
 """))
 
+def _macro_functions(body):
+    """The header of each function a macro body defines, with every parenthesized list in it as one `@`."""
+    headers = []
+    depth = 0
+    start = 0
+    for mark in re.finditer("[{};]", body):
+        if mark.group(0) == "{":
+            if depth == 0:
+                header = re.sub(r"\s*##\s*", "##", body[start:mark.start()])
+                for _ in range(header.count("(")):
+                    header = re.sub(r"\([^()]*\)", "@", header)
+                named = re.search(r"[A-Za-z0-9_@>#][\s*&]+([A-Za-z_][A-Za-z0-9_#]*)\s*@[^@=]*$", header)
+                if named and not named.group(1) in ["if", "for", "while", "switch", "constexpr"]:
+                    headers.append(header.strip())
+            depth += 1
+        elif mark.group(0) == "}":
+            depth -= 1
+        if depth == 0:
+            start = mark.end()
+    return headers
+
+def _macro_last_line(lines, first):
+    for last in range(first, len(lines)):
+        if not re.search(r"\\\s*$", lines[last - 1]):
+            return last
+    return len(lines)
+
+def _macros_define_no_functions(c):
+    if not c.added() or not c.hit_lines("define"):
+        return []
+    generated = []
+    for first in c.hit_lines("define"):
+        last = _macro_last_line(c.lines(), first)
+        if not any([c.is_added(number) for number in range(first, last + 1)]):
+            continue
+        macro = blank(blank(c.lines()[first - 1:last], "comments"), "literals")
+        text = " ".join([re.sub(r"\\\s*$", "", line, 1).strip() for line in macro])
+        name = re.match(r"\s*#\s*define\s+([A-Za-z0-9_]+)(\([^)]*\))?", text)
+        generated.extend(["line %d: %s defines %s" % (first, name.group(1), function) for function in _macro_functions(text[name.end():])])
+    if not generated:
+        return []
+    return [c.deny(generated, "%s defines a function through a macro, which no search finds;\n" % c.path() +
+                              "            write each function out, over helpers its capabilities share in serial.h or simt.cuh:")]
+
+check("macros_define_no_functions", _macros_define_no_functions, paths = C_SOURCES, when = "always",
+      patterns = {"define": r"^\s*#\s*define\s+[A-Za-z_]"})
+example(rejects = "macros_define_no_functions", path = "include/stringzilla/probe.h", text = source_file("include/stringzilla/probe.h", r"""#define sz_probe_kernels_(isa) \
+    /* Probes one value of the capability named by the argument, and answers one for \
+       every value it reads. */ \
+    STRINGZILLA_INLINE int sz_probe_##isa##_(void) { return 1; }
+"""))
+example(rejects = "macros_define_no_functions", path = "include/stringzilla/probe.cuh", text = source_file("include/stringzilla/probe.cuh", r"""#define PROBE_KERNEL \
+    __global__ static void __launch_bounds__(sz_probe_threads_k, 1) sz_probe_simt_kernel_(void) { sz_probe_simt_(); }
+"""))
+example(accepts = "macros_define_no_functions", path = "include/stringzilla/probe.h", text = source_file("include/stringzilla/probe.h", r"""#define sz_probe_swap_(i, j)                \
+    do {                                    \
+        if (pgrams[i] > pgrams[j]) {        \
+            sz_swap_(sz_pgram_t, pgrams[i], pgrams[j]); \
+        }                                   \
+        else if (i) { sz_probe_note_("{"); } \
+    } while (0)
+#define sz_probe_assert_(condition, name) typedef char sz_probe_assert_##name[(condition) ? 1 : -1]
+#define sz_probe_order_(a, b) ((sz_ordering_t) {sz_probe_(a), sz_probe_(b)})
+"""))
+
+def _names_in_head(t):
+    """Every `sz_*` name of HEAD's C sources, so a check judges only the names a change introduces."""
+    names = {}
+    for path in t.files("head", within(["c", "include", "src"], C_SOURCES)):
+        for name in re.findall(r"\bsz_[a-z0-9_]+", t.read("head", path) or ""):
+            names[name] = True
+    return names
+
+fact("names_in_head", _names_in_head)
+
+def _names_introduced(c, names):
+    """Each name of the `[line, name]` pairs that HEAD never spells, as evidence at its first line."""
+    first = {}
+    for line, name in names:
+        if not name in first and not name in c.fact("names_in_head"):
+            first[name] = "line %d: %s" % (line, name)
+    return list(first.values())
+
+HELPER_DTYPE_WORD = "(f[0-9]+|[iub][0-9]+)(x|m[1248]|(x[0-9]+)+)?"
+
+def _role_follows_dtype(name, suffixes):
+    """Whether a helper names its role after its dtype; one that opens with a dtype has no family, and a conversion no role."""
+    words = name[:-1].split("_")[1:]
+    dtypes = [index for index, word in enumerate(words) if re.fullmatch(HELPER_DTYPE_WORD, word)]
+    if not dtypes or dtypes[0] == 0:
+        return False
+    following = [word for word in words[dtypes[0] + 1:] if not re.fullmatch(HELPER_DTYPE_WORD, word)]
+    if any([word in ["to", "as", "from"] for word in following]):
+        return False
+    return any([not word in suffixes for word in following])
+
+def _helpers_name_role_before_dtype(c):
+    suffixes = c.setting("generation_suffixes") + ["simt", "kernel", "t"]
+    names = [[hit.line, hit.text[hit.start:hit.end]] for hit in c.hits("helper")]
+    reversed_names = _names_introduced(c, [pair for pair in names if _role_follows_dtype(pair[1], suffixes)])
+    if not reversed_names:
+        return []
+    return [c.deny(reversed_names, "%s names a helper's dtype before its role;\n" % c.path() +
+                                   "            name it sz_<family>_<role>_<dtype>_<capability>_, like sz_levenshtein_step_u64x4_haswell_:")]
+
+check("helpers_name_role_before_dtype", _helpers_name_role_before_dtype, paths = within(["c", "include", "src"], C_SOURCES),
+      patterns = {"helper": r"\bsz_[a-z0-9_]+_\b"})
+example(rejects = "helpers_name_role_before_dtype", path = "include/stringzilla/probe/haswell.h", text = _guarded_source("include/stringzilla/probe/haswell.h", r"""STRINGZILLA_INLINE int sz_probe_u64x4_step_haswell_(void) { return 1; }
+"""))
+example(accepts = "helpers_name_role_before_dtype", path = "include/stringzilla/probe/haswell.h", text = _guarded_source("include/stringzilla/probe/haswell.h", r"""STRINGZILLA_INLINE int sz_probe_step_u64x4_haswell_(void) { return 1; }
+STRINGZILLA_INLINE int sz_u32_ctz_haswell_(void) { return 1; }
+STRINGZILLA_INLINE int sz_u8x32_to_u16x16x2_haswell_(void) { return 1; }
+"""))
+example(accepts = "helpers_name_role_before_dtype", path = "include/stringzilla/probe/haswell.h",
+        head = {"include/stringzilla/probe/skylake.h": "STRINGZILLA_INLINE int sz_probe_u8_row_haswell_(void) { return 1; }\n"},
+        text = _guarded_source("include/stringzilla/probe/haswell.h", r"""STRINGZILLA_INLINE int sz_probe_u8_row_haswell_(void) { return 1; }
+"""))
+
+def _helpers_use_listed_roles(c):
+    retired = _names_introduced(c, [[hit.line, hit.text[hit.start:hit.end]] for hit in c.hits(["walk", "engine"])])
+    if not retired:
+        return []
+    return [c.deny(retired, "%s introduces a helper with a retired word;\n" % c.path() +
+                            "            a pass over the text is a walk, and an engine is made by init and released by free, as in sz_ngrams_engine_init_:")]
+
+check("helpers_use_listed_roles", _helpers_use_listed_roles, paths = within(["c", "include", "src"], C_SOURCES),
+      patterns = {"walk": r"\bsz_([a-z0-9_]+_sweep|(levenshtein|ngrams)_([a-z0-9_]+_)?round)_([a-z0-9_]*_)?\b",
+                  "engine": r"\bsz_[a-z0-9_]+_engine_(build|open|close)_([a-z0-9_]*_)?\b"})
+example(rejects = "helpers_use_listed_roles", path = "include/stringzilla/probe/haswell.h", text = _guarded_source("include/stringzilla/probe/haswell.h", r"""STRINGZILLA_INLINE int sz_probe_sweep_u64x4_haswell_(void) { return 1; }
+"""))
+example(rejects = "helpers_use_listed_roles", path = "include/stringzilla/probe/haswell.h", text = _guarded_source("include/stringzilla/probe/haswell.h", r"""STRINGZILLA_INLINE int sz_ngrams_overlaps_round_haswell_(void) { return 1; }
+"""))
+example(rejects = "helpers_use_listed_roles", path = "include/stringzilla/probe/haswell.h", text = _guarded_source("include/stringzilla/probe/haswell.h", r"""STRINGZILLA_INLINE int sz_probe_engine_open_haswell_(void) { return 1; }
+"""))
+example(rejects = "helpers_use_listed_roles", path = "include/stringzilla/probe/haswell.h", text = _guarded_source("include/stringzilla/probe/haswell.h", r"""STRINGZILLA_INLINE int sz_probe_engine_build_haswell_(void) { return 1; }
+"""))
+example(accepts = "helpers_use_listed_roles", path = "include/stringzilla/probe/haswell.h", text = _guarded_source("include/stringzilla/probe/haswell.h", r"""STRINGZILLA_INLINE int sz_probe_walk_u64x4_haswell_(void) { return 1; }
+STRINGZILLA_INLINE int sz_aes256_round_key_haswell_(void) { return 1; }
+STRINGZILLA_INLINE int sz_probe_engine_init_haswell_(void) { return 1; }
+STRINGZILLA_INLINE int sz_probe_engine_free_haswell_(void) { return 1; }
+"""))
+
 SDK_SOURCES = ["c/*", "cpp/*", "python/*", "rust/*", "golang/*", "java/*", "csharp/*", "swift/*", "javascript/*", "mojo/*",
                "include/stringzilla/*.hpp"]
 

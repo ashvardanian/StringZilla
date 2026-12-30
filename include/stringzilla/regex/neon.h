@@ -179,9 +179,9 @@ STRINGZILLA_API sz_status_t sz_regex_search_neon(sz_regex_engine_t const *engine
                                                  sz_size_t workspace_bytes, sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_neon_k) return sz_device_code_mismatch_k;
-    return sz_regex_find_with_(engine, haystacks, matches, matches_capacity, matches_offsets, &sz_rfind_byteset_neon_,
-                               &sz_find_byteset_neon_, &sz_regex_find_prefixes_neon_, &sz_regex_fill_looks_neon_,
-                               overflow, workspace, workspace_bytes);
+    return sz_regex_search_with_(engine, haystacks, matches, matches_capacity, matches_offsets, &sz_rfind_byteset_neon_,
+                                 &sz_find_byteset_neon_, &sz_regex_find_prefixes_neon_, &sz_regex_fill_looks_neon_,
+                                 overflow, workspace, workspace_bytes);
 }
 
 STRINGZILLA_API sz_status_t sz_regex_replace_neon(sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks,

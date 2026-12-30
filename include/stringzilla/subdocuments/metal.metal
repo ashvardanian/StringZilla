@@ -534,15 +534,15 @@ inline bool sz_subdocuments_dead_metal_(device ulong const *live, uint words) {
 }
 
 /** Whether nonzero bits were dropped past a significand, the sticky bit of IEEE 754 rounding. */
-enum sz_subdocuments_f64_tail_metal_t : uint {
-    sz_subdocuments_f64_exact_metal_k = 0,
-    sz_subdocuments_f64_inexact_metal_k = 1,
+enum sz_subdocuments_tail_f64_metal_t : uint {
+    sz_subdocuments_exact_f64_metal_k = 0,
+    sz_subdocuments_inexact_f64_metal_k = 1,
 };
 
 /** The binary64 bits of significand × 2^exponent for a nonzero @p significand, past which @p tail
  *  says whether nonzero bits were dropped, rounded to nearest even, to a subnormal or to infinity
  *  as IEEE 754 rounds. */
-inline ulong sz_subdocuments_f64_pack_metal_(ulong significand, int exponent, sz_subdocuments_f64_tail_metal_t tail) {
+inline ulong sz_subdocuments_pack_f64_metal_(ulong significand, int exponent, sz_subdocuments_tail_f64_metal_t tail) {
     int const lead = 63 - int(clz(significand));
     int biased = exponent + lead + 1023, shift = lead - 52;
     if (biased < 1) shift += 1 - biased, biased = 1;
@@ -554,18 +554,18 @@ inline ulong sz_subdocuments_f64_pack_metal_(ulong significand, int exponent, sz
     if (shift > 0) {
         ulong const dropped = significand & ((1ul << shift) - 1), halfway = 1ul << (shift - 1);
         bits += dropped > halfway ||
-                (dropped == halfway && (tail == sz_subdocuments_f64_inexact_metal_k || (bits & 1)));
+                (dropped == halfway && (tail == sz_subdocuments_inexact_f64_metal_k || (bits & 1)));
     }
     return min(bits, 0x7FF0000000000000ul);
 }
 
 /** The binary64 bits of @p value. */
 inline ulong sz_subdocuments_f64_from_u64_metal_(ulong value) {
-    return value ? sz_subdocuments_f64_pack_metal_(value, 0, sz_subdocuments_f64_exact_metal_k) : 0;
+    return value ? sz_subdocuments_pack_f64_metal_(value, 0, sz_subdocuments_exact_f64_metal_k) : 0;
 }
 
 /** The product of two non-negative binary64 values, NaN for zero times infinity. */
-inline ulong sz_subdocuments_f64_multiply_metal_(ulong left, ulong right) {
+inline ulong sz_subdocuments_multiply_f64_metal_(ulong left, ulong right) {
     ulong const infinity = 0x7FF0000000000000ul, fraction = 0xFFFFFFFFFFFFFul;
     if (left == infinity || right == infinity) return left && right ? infinity : 0x7FF8000000000000ul;
     if (!left || !right) return 0;
@@ -574,13 +574,13 @@ inline ulong sz_subdocuments_f64_multiply_metal_(ulong left, ulong right) {
     int const exponent = max(int(left >> 52), 1) + max(int(right >> 52), 1) - 2150;
     ulong const high = mulhi(left_mantissa, right_mantissa), low = left_mantissa * right_mantissa;
     // The 106-bit product's top 64 bits, the 42 below folded into the sticky bit.
-    return sz_subdocuments_f64_pack_metal_(
+    return sz_subdocuments_pack_f64_metal_(
         high << 22 | low >> 42, exponent + 42,
-        (low << 22) != 0 ? sz_subdocuments_f64_inexact_metal_k : sz_subdocuments_f64_exact_metal_k);
+        (low << 22) != 0 ? sz_subdocuments_inexact_f64_metal_k : sz_subdocuments_exact_f64_metal_k);
 }
 
 /** The quotient of a finite non-negative binary64 value by one at least one, finite or infinite. */
-inline ulong sz_subdocuments_f64_divide_metal_(ulong left, ulong right) {
+inline ulong sz_subdocuments_divide_f64_metal_(ulong left, ulong right) {
     ulong const fraction = 0xFFFFFFFFFFFFFul;
     if (!left || right == 0x7FF0000000000000ul) return 0;
     ulong const left_mantissa = (left & fraction) | (left >> 52 ? fraction + 1 : 0);
@@ -592,13 +592,13 @@ inline ulong sz_subdocuments_f64_divide_metal_(ulong left, ulong right) {
         if (remainder >= right_mantissa) remainder -= right_mantissa;
         remainder <<= 1;
     }
-    return sz_subdocuments_f64_pack_metal_(
+    return sz_subdocuments_pack_f64_metal_(
         quotient, max(int(left >> 52), 1) - int(right >> 52) - 63,
-        remainder != 0 ? sz_subdocuments_f64_inexact_metal_k : sz_subdocuments_f64_exact_metal_k);
+        remainder != 0 ? sz_subdocuments_inexact_f64_metal_k : sz_subdocuments_exact_f64_metal_k);
 }
 
 /** Orders two binary64 values as IEEE 754 compares them: -1, 0 or 1, or 2 when either is NaN. */
-inline int sz_subdocuments_f64_order_metal_(ulong left, ulong right) {
+inline int sz_subdocuments_order_f64_metal_(ulong left, ulong right) {
     ulong const magnitude = 0x7FFFFFFFFFFFFFFFul, infinity = 0x7FF0000000000000ul, sign = ~magnitude;
     if ((left & magnitude) > infinity || (right & magnitude) > infinity) return 2;
     if (!((left | right) & magnitude)) return 0;
@@ -629,10 +629,10 @@ inline ulong sz_subdocuments_number_metal_(device uchar const *text, ulong lengt
     }
     // The serial tier's `scale < 1e308` and `scale *= 10`, on the patterns of both numbers.
     for (magnitude = exponent < 0 ? -exponent : exponent; magnitude > 0 && scale < 0x7FE1CCF385EBC8A0ul; --magnitude)
-        scale = sz_subdocuments_f64_multiply_metal_(scale, 0x4024000000000000ul);
+        scale = sz_subdocuments_multiply_f64_metal_(scale, 0x4024000000000000ul);
     ulong const result = exponent < 0
-                             ? sz_subdocuments_f64_divide_metal_(sz_subdocuments_f64_from_u64_metal_(mantissa), scale)
-                             : sz_subdocuments_f64_multiply_metal_(sz_subdocuments_f64_from_u64_metal_(mantissa),
+                             ? sz_subdocuments_divide_f64_metal_(sz_subdocuments_f64_from_u64_metal_(mantissa), scale)
+                             : sz_subdocuments_multiply_f64_metal_(sz_subdocuments_f64_from_u64_metal_(mantissa),
                                                                    scale);
     return text[0] == '-' ? result ^ (1ul << 63) : result;
 }
@@ -674,7 +674,7 @@ inline bool sz_subdocuments_compare_metal_(thread sz_subdocuments_value_metal_t 
                                            device uchar *buffer, ulong capacity) {
     int order = 2;
     if (left.kind == right.kind && left.kind == sz_subdocuments_kind_number_metal_k)
-        order = sz_subdocuments_f64_order_metal_(left.number, right.number);
+        order = sz_subdocuments_order_f64_metal_(left.number, right.number);
     else if (left.kind == right.kind && left.kind == sz_subdocuments_kind_string_metal_k)
         order = sz_subdocuments_order_strings_metal_(left, right, buffer, capacity);
     else if (left.kind == right.kind) order = 0;

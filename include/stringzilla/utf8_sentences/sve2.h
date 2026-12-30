@@ -12,8 +12,8 @@
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_SVE2_
 
-#include "stringzilla/utf8_sentences/tables.h" // `sz_utf8_sentence_break_astral_stage3_low_count_k`
-#include "stringzilla/utf8_sentences/serial.h" // `sz_utf8_sentence_break_frame_t`
+#include "stringzilla/utf8_sentences/tables.h" // `sz_utf8_sentences_astral_stage3_low_count_k`
+#include "stringzilla/utf8_sentences/serial.h" // `sz_utf8_sentences_frame_t`
 #include "stringzilla/utf8_runes/sve2.h"       // `sz_utf8_rune_pred_to_u64_sve2_`
 
 #if defined(__cplusplus)
@@ -30,28 +30,27 @@ extern "C" {
 #pragma region UAX 29 Sentence Boundaries forward kernel
 
 /** Sentence_Break class byte for one chunk of astral codepoints over the 20-bit offset = cp -
- *  0x10000 with a 5-nibble cascade, the SVE2 twin of
- *  @ref sz_utf8_sentence_break_astral_class_neon_. Per-lane bytes: @p plane = (offset >> 16) &
- *  0xFF with only the low nibble meaningful, @p high = (offset >> 8) & 0xFF, @p low = offset &
- *  0xFF. Bit-exact with @c sz_rune_sentence_break_property over all astral planes. */
-STRINGZILLA_INLINE svuint8_t sz_utf8_sentence_break_astral_class_sve2_(svuint8_t plane_u8x, svuint8_t high_u8x,
-                                                                       svuint8_t low_u8x) {
+ *  0x10000 with a 5-nibble cascade, the SVE2 twin of @ref sz_utf8_sentences_astral_class_neon_.
+ *  Per-lane bytes: @p plane = (offset >> 16) & 0xFF with only the low nibble meaningful, @p high =
+ *  (offset >> 8) & 0xFF, @p low = offset & 0xFF. Bit-exact with @c sz_rune_sentence_break_property
+ *  over all astral planes. */
+STRINGZILLA_INLINE svuint8_t sz_utf8_sentences_astral_class_sve2_(svuint8_t plane_u8x, svuint8_t high_u8x,
+                                                                  svuint8_t low_u8x) {
     svbool_t const all_b8x = svptrue_b8();
     svuint8_t const n4_u8x = svand_n_u8_x(all_b8x, plane_u8x, 0x0F);
     svuint8_t const n3_u8x = svand_n_u8_x(all_b8x, svlsr_n_u8_x(all_b8x, high_u8x, 4), 0x0F);
     svuint8_t const stage1_index_u8x = svorr_u8_x(all_b8x, svlsl_n_u8_x(all_b8x, n4_u8x, 4), n3_u8x);
-    svuint8_t const page_u8x = sz_utf8_rune_lut_sve2_(sz_utf8_sentence_break_astral_stage1_, 256, stage1_index_u8x);
+    svuint8_t const page_u8x = sz_utf8_rune_lut_sve2_(sz_utf8_sentences_astral_stage1_, 256, stage1_index_u8x);
     svuint8_t const n2_u8x = svand_n_u8_x(all_b8x, high_u8x, 0x0F);
     svuint8_t const leaf2_lo_u8x = sz_utf8_rune_cascade_sve2_(
-        sz_utf8_sentence_break_astral_stage2_low_, (int)sz_utf8_sentence_break_astral_stage2_low_count_k / 16, page_u8x,
-        n2_u8x);
+        sz_utf8_sentences_astral_stage2_low_, (int)sz_utf8_sentences_astral_stage2_low_count_k / 16, page_u8x, n2_u8x);
     svuint8_t const n1_u8x = svand_n_u8_x(all_b8x, svlsr_n_u8_x(all_b8x, low_u8x, 4), 0x0F);
-    svuint8_t const leaf_lo_u8x = sz_utf8_rune_cascade_sve2_(sz_utf8_sentence_break_astral_stage3_low_,
-                                                             (int)sz_utf8_sentence_break_astral_stage3_low_count_k / 16,
+    svuint8_t const leaf_lo_u8x = sz_utf8_rune_cascade_sve2_(sz_utf8_sentences_astral_stage3_low_,
+                                                             (int)sz_utf8_sentences_astral_stage3_low_count_k / 16,
                                                              leaf2_lo_u8x, n1_u8x);
-    svuint8_t const leaf_hi_u8x = sz_utf8_rune_cascade_sve2_(
-        sz_utf8_sentence_break_astral_stage3_high_, (int)sz_utf8_sentence_break_astral_stage3_high_count_k / 16,
-        leaf2_lo_u8x, n1_u8x);
+    svuint8_t const leaf_hi_u8x = sz_utf8_rune_cascade_sve2_(sz_utf8_sentences_astral_stage3_high_,
+                                                             (int)sz_utf8_sentences_astral_stage3_high_count_k / 16,
+                                                             leaf2_lo_u8x, n1_u8x);
     svuint8_t const n0_u8x = svand_n_u8_x(all_b8x, low_u8x, 0x0F);
     svuint8_t const leaf_group_u8x = svorr_u8_x(all_b8x,
                                                 svand_n_u8_x(all_b8x, svlsr_n_u8_x(all_b8x, leaf_lo_u8x, 4), 0x0F),
@@ -59,9 +58,9 @@ STRINGZILLA_INLINE svuint8_t sz_utf8_sentence_break_astral_class_sve2_(svuint8_t
     svuint8_t const stage4_index_u8x = svorr_u8_x(
         all_b8x, svlsl_n_u8_x(all_b8x, svand_n_u8_x(all_b8x, leaf_lo_u8x, 0x0F), 4), n0_u8x);
     svuint8_t result_u8x = svdup_n_u8(0);
-    for (int group = 0; group < (int)sz_utf8_sentence_break_astral_leaf_groups_k; ++group) {
-        svuint8_t const value_u8x = sz_utf8_rune_lut_sve2_(sz_utf8_sentence_break_astral_stage4_groups_ + group * 256,
-                                                           256, stage4_index_u8x);
+    for (int group = 0; group < (int)sz_utf8_sentences_astral_leaf_groups_k; ++group) {
+        svuint8_t const value_u8x = sz_utf8_rune_lut_sve2_(sz_utf8_sentences_astral_stage4_groups_ + group * 256, 256,
+                                                           stage4_index_u8x);
         result_u8x = svsel_u8(svcmpeq_n_u8(all_b8x, leaf_group_u8x, (sz_u8_t)group), value_u8x, result_u8x);
     }
     return result_u8x;
@@ -69,7 +68,7 @@ STRINGZILLA_INLINE svuint8_t sz_utf8_sentence_break_astral_class_sve2_(svuint8_t
 
 /**
  *  @brief Per-byte-lane Sentence_Break class for one window chunk, fully in-register: the SVE2 twin
- *      of @ref sz_utf8_sentence_break_classify_quarter_neon_.
+ *      of @ref sz_utf8_sentences_classify_quarter_neon_.
  *
  *  Raw lanes, ASCII, continuation bytes, and <tt>>= 0xF8</tt>, keep <tt>low = raw, high = 0</tt> exactly like the
  *  serial blind decode; 2- and 3-byte leads rebuild the BMP high and low pair from the peeked
@@ -77,7 +76,7 @@ STRINGZILLA_INLINE svuint8_t sz_utf8_sentence_break_astral_class_sve2_(svuint8_t
  *  overlong encodings, the astral cascade for planes 1..16, and class Other for planes over 16,
  *  such as <tt>F5..F7</tt> leads. The class on non-start lanes is irrelevant, as only start lanes compact.
  */
-STRINGZILLA_INLINE svuint8_t sz_utf8_sentence_break_classify_chunk_sve2_(               //
+STRINGZILLA_INLINE svuint8_t sz_utf8_sentences_classify_chunk_sve2_(                    //
     svuint8_t bytes_u8x, svuint8_t next1_u8x, svuint8_t next2_u8x, svuint8_t next3_u8x, //
     svbool_t two_b8x, svbool_t three_b8x, svbool_t four_b8x) {
     svbool_t const all_b8x = svptrue_b8();
@@ -120,21 +119,21 @@ STRINGZILLA_INLINE svuint8_t sz_utf8_sentence_break_classify_chunk_sve2_(       
         svbool_t const is_overrange_b8x = svbic_b_z(all_b8x, plane_nonzero_b8x, plane_le16_b8x);
         svuint8_t const plane_off_u8x = svsub_n_u8_x(all_b8x, svsel_u8(is_astral_b8x, plane_u8x, svdup_n_u8(1)), 1);
         svuint8_t const bmp_u8x = sz_utf8_rune_flat_lookup_ascii_gated_sve2_(
-            sz_utf8_sentence_break_bmp_page_lut_, sz_utf8_sentence_break_flat_bmp_, bytes_u8x, high_u8x, low_u8x);
-        svuint8_t const astral_u8x = sz_utf8_sentence_break_astral_class_sve2_(plane_off_u8x, high_u8x, low_u8x);
+            sz_utf8_sentences_bmp_page_lut_, sz_utf8_sentences_flat_bmp_, bytes_u8x, high_u8x, low_u8x);
+        svuint8_t const astral_u8x = sz_utf8_sentences_astral_class_sve2_(plane_off_u8x, high_u8x, low_u8x);
         svuint8_t const classed_u8x = svsel_u8(is_astral_b8x, astral_u8x, bmp_u8x);
         return svsel_u8(is_overrange_b8x, svdup_n_u8(0), classed_u8x); // cp >= 0x110000 lanes force class Other
     }
-    return sz_utf8_rune_flat_lookup_ascii_gated_sve2_(sz_utf8_sentence_break_bmp_page_lut_,
-                                                      sz_utf8_sentence_break_flat_bmp_, bytes_u8x, high_u8x, low_u8x);
+    return sz_utf8_rune_flat_lookup_ascii_gated_sve2_(sz_utf8_sentences_bmp_page_lut_, sz_utf8_sentences_flat_bmp_,
+                                                      bytes_u8x, high_u8x, low_u8x);
 }
 
 /** Builds the per-class membership frame from the dense class byte stream via its four
  *  bit-planes: each plane lowers to a u64 with the shared predicate bridge, and the fifteen
  *  class masks assemble from the planes with scalar mask algebra, 4 predicate compares per dense
  *  vector instead of 15. */
-STRINGZILLA_INLINE sz_utf8_sentence_break_frame_t sz_utf8_sentence_break_frame_sve2_(sz_u8_t const *dense_classes,
-                                                                                     sz_size_t count) {
+STRINGZILLA_INLINE sz_utf8_sentences_frame_t sz_utf8_sentences_frame_sve2_(sz_u8_t const *dense_classes,
+                                                                           sz_size_t count) {
     sz_size_t const vector_bytes = svcntb() < 64 ? svcntb() : 64;
     sz_u64_t planes[4] = {0, 0, 0, 0};
     for (sz_size_t base = 0; base < count; base += vector_bytes) {
@@ -154,7 +153,7 @@ STRINGZILLA_INLINE sz_utf8_sentence_break_frame_t sz_utf8_sentence_break_frame_s
             << base;
     }
     sz_u64_t const valid = (count >= 64) ? ~0ull : ((1ull << count) - 1);
-    sz_utf8_sentence_break_frame_t frame;
+    sz_utf8_sentences_frame_t frame;
     for (int cls = 0; cls < 15; ++cls)
         frame.by_class[cls] = ((cls & 1) ? planes[0] : ~planes[0]) & ((cls & 2) ? planes[1] : ~planes[1]) &
                               ((cls & 4) ? planes[2] : ~planes[2]) & ((cls & 8) ? planes[3] : ~planes[3]) & valid;
@@ -166,8 +165,8 @@ STRINGZILLA_INLINE sz_utf8_sentence_break_frame_t sz_utf8_sentence_break_frame_s
  *
  *  Bit-exact with @c sz_utf8_sentences_serial and the other ISA fronts: a chunked-window classify
  *  and dense-compaction front-end feeds the shared portable rule engine
- *  @ref sz_utf8_sentence_break_decide_block_, whose dense break bits map back to byte positions in
- *  one walk over the codepoint-start lanes.
+ *  @ref sz_utf8_sentences_decide_block_, whose dense break bits map back to byte positions in one
+ *  walk over the codepoint-start lanes.
  *
  *  Each 64-byte window streams as <tt>64 / svcntb()</tt> register chunks with one peeked vector ahead:
  *  @c svext supplies the classifier's forward neighbours across chunk edges, and the per-chunk
@@ -193,9 +192,9 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_sentences_sve2_( //
     sz_size_t sentence_start = 0;
     sz_size_t position = 0;
 
-    sz_utf8_sentence_break_carry_t carry;
+    sz_utf8_sentences_carry_t carry;
     carry.have_prev = 0;
-    carry.prev_raw = carry.prev_eff = carry.prev_prev_eff = (sz_u8_t)sz_sentence_break_other_k;
+    carry.prev_raw = carry.prev_eff = carry.prev_prev_eff = (sz_u8_t)sz_utf8_sentences_other_k;
     carry.in_shadow = carry.shadow_aterm = carry.shadow_saw_sp = 0;
     carry.sb8_pending = 0;
 
@@ -246,8 +245,8 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_sentences_sve2_( //
                 sz_u64_t const chunk_two = sz_utf8_rune_pred_to_u64_sve2_(two_b8x) << chunk_base;
                 sz_u64_t const chunk_three = sz_utf8_rune_pred_to_u64_sve2_(three_b8x) << chunk_base;
                 sz_u64_t const chunk_four = sz_utf8_rune_pred_to_u64_sve2_(four_b8x) << chunk_base;
-                complete_limit = sz_utf8_sentence_break_complete_limit_masks_(
-                    loaded, start_bytes, chunk_two, chunk_three, chunk_four, byte_after, more_text);
+                complete_limit = sz_utf8_sentences_complete_limit_masks_(loaded, start_bytes, chunk_two, chunk_three,
+                                                                         chunk_four, byte_after, more_text);
                 if (complete_limit < loaded && complete_limit > chunk_base)
                     compact_b8x = svand_b_z(loaded_b8x, compact_b8x,
                                             svwhilelt_b8_u64(0, (sz_u64_t)(complete_limit - chunk_base)));
@@ -255,7 +254,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_sentences_sve2_( //
             }
             compacted_bytes |= sz_utf8_rune_pred_to_u64_sve2_(compact_b8x) << chunk_base;
 
-            svuint8_t const classes_u8x = sz_utf8_sentence_break_classify_chunk_sve2_(
+            svuint8_t const classes_u8x = sz_utf8_sentences_classify_chunk_sve2_(
                 bytes_u8x, next1_u8x, next2_u8x, next3_u8x, two_b8x, three_b8x, four_b8x);
 
             // Dense compaction: one `svcompact_u32` per quarter packs the start-lane classes, and the truncating
@@ -284,10 +283,10 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_sentences_sve2_( //
         // one already-compacted trailing entry past the limit - no start can follow the last lead - so drop it.
         if (compacted_bytes & ~complete_mask) --dense_count;
 
-        sz_utf8_sentence_break_carry_t carry_full = carry;
-        sz_utf8_sentence_break_frame_t const frame = sz_utf8_sentence_break_frame_sve2_(dense_classes, dense_count);
-        sz_utf8_sentence_break_window_t const win = sz_utf8_sentence_break_decide_block_(
-            &frame, dense_classes, dense_count, &carry_full, more_text);
+        sz_utf8_sentences_carry_t carry_full = carry;
+        sz_utf8_sentences_frame_t const frame = sz_utf8_sentences_frame_sve2_(dense_classes, dense_count);
+        sz_utf8_sentences_window_t const win = sz_utf8_sentences_decide_block_(&frame, dense_classes, dense_count,
+                                                                               &carry_full, more_text);
 
         // Resolve a previously deferred SB8 boundary before any of this window's boundaries.
         if (sb8_pending_active && win.sb8_resolution != 0) {
@@ -305,10 +304,10 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_sentences_sve2_( //
         sz_size_t const dense_adv = win.resolved < dense_count ? win.resolved : dense_count;
         sz_u64_t const dense_breaks = win.breaks & sz_u64_mask_until_serial_(dense_adv);
         sz_size_t advance_lane = 0;
-        sentences = sz_utf8_sentence_break_emit_dense_serial_(
-            dense_start_lanes, dense_breaks, dense_adv, position, !carry.have_prev,
-            complete_limit ? complete_limit : loaded, sentence_lengths, sentences, sentences_capacity, &sentence_start,
-            &advance_lane);
+        sentences = sz_utf8_sentences_emit_dense_serial_(dense_start_lanes, dense_breaks, dense_adv, position,
+                                                         !carry.have_prev, complete_limit ? complete_limit : loaded,
+                                                         sentence_lengths, sentences, sentences_capacity,
+                                                         &sentence_start, &advance_lane);
         if (sentences == sentences_capacity) return sentences;
 
         if (dense_adv >= dense_count) {
@@ -316,8 +315,8 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_sentences_sve2_( //
             position += complete_limit ? complete_limit : loaded;
         }
         else if (dense_adv > 0) {
-            sz_utf8_sentence_break_carry_t carry_to_edge = carry;
-            sz_utf8_sentence_break_decide_dense_(dense_classes, dense_adv, &carry_to_edge, sz_true_k);
+            sz_utf8_sentences_carry_t carry_to_edge = carry;
+            sz_utf8_sentences_decide_dense_(dense_classes, dense_adv, &carry_to_edge, sz_true_k);
             carry = carry_to_edge;
             position += advance_lane;
         }

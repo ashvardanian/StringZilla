@@ -409,9 +409,9 @@ STRINGZILLA_INLINE void sz_levenshtein_u64x4_distances_haswell_(
         sz_cptr_t texts[candidates_per_position_k];
         sz_u64_t byte_counts[candidates_per_position_k], sweep_symbol_counts[candidates_per_position_k];
         sz_size_t indices[candidates_per_position_k], sweep_distances[candidates_per_position_k];
-        sz_size_t const sweep_count = sz_levenshtein_sweep_seed_(candidates, symbol_counts, order, query, bound,
-                                                                 &next_rank, candidates_per_position_k, indices, texts,
-                                                                 byte_counts, sweep_symbol_counts, distances);
+        sz_size_t const sweep_count = sz_levenshtein_walk_seed_(candidates, symbol_counts, order, query, bound,
+                                                                &next_rank, candidates_per_position_k, indices, texts,
+                                                                byte_counts, sweep_symbol_counts, distances);
         if (!sweep_count) break;
         if (words == 1)
             sz_levenshtein_u64x4_sweep_haswell_(query, texts, byte_counts, sweep_symbol_counts, sweep_count, transpose,
@@ -498,9 +498,9 @@ STRINGZILLA_INLINE void sz_levenshtein_u64x4_recycle_haswell_(
         for (; idle; idle &= idle - 1) {
             if (fresh_taken == fresh_count) {
                 if (next_rank == candidates->count) break;
-                fresh_count = sz_levenshtein_sweep_seed_(candidates, symbol_counts, order, query, bound, &next_rank, 64,
-                                                         fresh_slots, fresh_texts, fresh_bytes, fresh_symbols,
-                                                         distances);
+                fresh_count = sz_levenshtein_walk_seed_(candidates, symbol_counts, order, query, bound, &next_rank, 64,
+                                                        fresh_slots, fresh_texts, fresh_bytes, fresh_symbols,
+                                                        distances);
                 fresh_taken = 0;
                 if (!fresh_count) break;
             }

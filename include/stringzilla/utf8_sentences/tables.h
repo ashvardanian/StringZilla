@@ -4,7 +4,7 @@
  *  @date June 20, 2026
  *  @brief UAX-29 Sentence_Break property tables.
  *
- *  A codepoint maps to one of the 15 @c sz_sentence_break_t values; see
+ *  A codepoint maps to one of the 15 @c sz_utf8_sentences_t values; see
  *  @c sz_rune_sentence_break_property.
  *
  *  The SIMD kernels resolve the BMP through the page-compressed flat table in the "Flat BMP
@@ -37,69 +37,69 @@ extern "C" {
  *  These values correspond to the Sentence_Break property from Unicode UAX-29. Used by
  *  <tt>sz_rune_sentence_break_property()</tt> for full UAX-29-compliant sentence boundary detection.
  */
-enum sz_sentence_break_t {
+enum sz_utf8_sentences_t {
 
     /** Default - any non-special codepoint (SB998). */
-    sz_sentence_break_other_k = 0,
+    sz_utf8_sentences_other_k = 0,
 
     /** Carriage Return (U+000D). */
-    sz_sentence_break_cr_k = 1,
+    sz_utf8_sentences_cr_k = 1,
 
     /** Line Feed (U+000A). */
-    sz_sentence_break_lf_k = 2,
+    sz_utf8_sentences_lf_k = 2,
 
     /** Combining marks and extenders (Extend). */
-    sz_sentence_break_extend_k = 3,
+    sz_utf8_sentences_extend_k = 3,
 
     /** Paragraph separators (U+0085, U+2028, U+2029). */
-    sz_sentence_break_sep_k = 4,
+    sz_utf8_sentences_sep_k = 4,
 
     /** Format characters (Cf). */
-    sz_sentence_break_format_k = 5,
+    sz_utf8_sentences_format_k = 5,
 
     /** Whitespace (White_Space, excluding separators). */
-    sz_sentence_break_sp_k = 6,
+    sz_utf8_sentences_sp_k = 6,
 
     /** Lowercase letters (Lowercase). */
-    sz_sentence_break_lower_k = 7,
+    sz_utf8_sentences_lower_k = 7,
 
     /** Uppercase letters (Uppercase, excluding titlecase). */
-    sz_sentence_break_upper_k = 8,
+    sz_utf8_sentences_upper_k = 8,
 
     /** Other letters (alphabetic, not Upper/Lower). */
-    sz_sentence_break_oletter_k = 9,
+    sz_utf8_sentences_oletter_k = 9,
 
     /** Digits (Nd and other numerics). */
-    sz_sentence_break_numeric_k = 10,
+    sz_utf8_sentences_numeric_k = 10,
 
     /** Ambiguous terminator (U+002E full stop, etc.). */
-    sz_sentence_break_aterm_k = 11,
+    sz_utf8_sentences_aterm_k = 11,
 
     /** Sentence continuation punctuation (comma, colon, etc.). */
-    sz_sentence_break_scontinue_k = 12,
+    sz_utf8_sentences_scontinue_k = 12,
 
     /** Sentence terminator (U+0021, U+003F, etc.). */
-    sz_sentence_break_sterm_k = 13,
+    sz_utf8_sentences_sterm_k = 13,
 
     /** Closing punctuation and quotes (Ps, Pe, Pi, Pf). */
-    sz_sentence_break_close_k = 14,
+    sz_utf8_sentences_close_k = 14,
 };
 
 #pragma region Sentence_Break tables
 
 enum {
-    sz_utf8_sentence_break_big_oletter_count_k = 18,
-    sz_utf8_sentence_break_trie_block_k = 8,
-    sz_utf8_sentence_break_trie_subblock_k = 16,
-    sz_utf8_sentence_break_astral_count_k = 550,
+    sz_utf8_sentences_big_oletter_count_k = 18,
+    sz_utf8_sentences_trie_block_k = 8,
+    sz_utf8_sentences_trie_subblock_k = 16,
+    sz_utf8_sentences_astral_count_k = 550,
 };
 
-static const sz_u32_t sz_utf8_sentence_break_big_oletter_lo_[18] = {
+static const sz_u32_t sz_utf8_sentences_big_oletter_low_[18] = {
     0x1401,  0x3400,  0x4E00,  0xAC00,  0x12000, 0x13000, 0x13460, 0x14400, 0x16800,
     0x17000, 0x20000, 0x2A700, 0x2B820, 0x2CEB0, 0x2EBF0, 0x2F800, 0x30000, 0x31350,
 };
 
-static const sz_u32_t sz_utf8_sentence_break_big_oletter_hi_[18] = {
+static const sz_u32_t sz_utf8_sentences_big_oletter_high_[18] = {
     0x166C,  0x4DBF,  0xA48C,  0xD7A3,  0x12399, 0x1342F, 0x143FA, 0x14646, 0x16A38,
     0x18CD5, 0x2A6DF, 0x2B81D, 0x2CEAD, 0x2EBE0, 0x2EE5D, 0x2FA1D, 0x3134A, 0x33479,
 };
@@ -197,7 +197,7 @@ static const sz_u8_t sz_utf8_sentence_break_flat_lut_0800_[2048] = {
     0x0,
 };
 
-static const sz_u8_t sz_utf8_sentence_break_trie_leaf_[2248] = {
+static const sz_u8_t sz_utf8_sentences_trie_leaf_[2248] = {
     0x9, 0x9, 0x9, 0x9, 0x9, 0x9, 0x9, 0x9, 0x9, 0x9, 0x9, 0x9, 0x9, 0x9, 0x3, 0x3, 0x3, 0x3, 0x9, 0x3, 0x3, 0x3, 0x3,
     0x3, 0x3, 0x3, 0x3, 0x3, 0x9, 0x3, 0x3, 0x3, 0x9, 0x3, 0x3, 0x3, 0x3, 0x3, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
     0x0, 0xD, 0x0, 0xD, 0x0, 0x0, 0x0, 0xD, 0xD, 0x0, 0x9, 0x3, 0x3, 0x3, 0x0, 0x0, 0x0, 0x0, 0x9, 0x9, 0x9, 0x0, 0x0,
@@ -298,7 +298,7 @@ static const sz_u8_t sz_utf8_sentence_break_trie_leaf_[2248] = {
     0x9, 0x0, 0x0, 0x9, 0x9, 0x9, 0x0, 0x0, 0x0, 0x0, 0x5, 0x5, 0x5, 0x0, 0x0, 0x0, 0x0,
 };
 
-static const sz_u16_t sz_utf8_sentence_break_trie_l2_[1376] = {
+static const sz_u16_t sz_utf8_sentences_trie_l2_[1376] = {
     0,   0,   1,   2,   3,   4,   5,   6,   0,   0,   0,   7,   0,   8,   0,   0,   0,   9,   10,  11,  0,   0,   0,
     0,   0,   12,  11,  11,  13,  11,  11,  11,  14,  0,   0,   0,   0,   0,   0,   15,  11,  11,  16,  0,   17,  18,
     9,   0,   19,  20,  21,  0,   0,   22,  23,  24,  25,  26,  27,  28,  29,  18,  30,  31,  32,  33,  21,  0,   0,
@@ -361,7 +361,7 @@ static const sz_u16_t sz_utf8_sentence_break_trie_l2_[1376] = {
     0,   0,   0,   0,   0,   0,   1,   0,   0,   0,   74,  73,  73,  73,  279, 42,  42,  42,  280,
 };
 
-static const sz_u8_t sz_utf8_sentence_break_trie_l1_[496] = {
+static const sz_u8_t sz_utf8_sentences_trie_l1_[496] = {
     0x0,  0x1,  0x2,  0x3,  0x4,  0x5,  0x6,  0x7,  0x8,  0x9,  0xA,  0xB,  0xC,  0xD,  0xE,  0xF,  0x10, 0x11, 0x12,
     0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x17, 0x17, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F, 0x20, 0x21,
     0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F, 0x17, 0x17, 0x30, 0x17, 0x17,
@@ -391,7 +391,7 @@ static const sz_u8_t sz_utf8_sentence_break_trie_l1_[496] = {
     0x54, 0x55,
 };
 
-static const sz_u32_t sz_utf8_sentence_break_astral_lo_[550] = {
+static const sz_u32_t sz_utf8_sentences_astral_low_[550] = {
     0x10000, 0x1000D, 0x10028, 0x1003C, 0x1003F, 0x10050, 0x10080, 0x10140, 0x101FD, 0x10280, 0x102A0, 0x102E0, 0x10300,
     0x1032D, 0x10350, 0x10376, 0x10380, 0x103A0, 0x103C8, 0x103D1, 0x10400, 0x10428, 0x10450, 0x104A0, 0x104B0, 0x104D8,
     0x10500, 0x10530, 0x10570, 0x1057C, 0x1058C, 0x10594, 0x10597, 0x105A3, 0x105B3, 0x105BB, 0x105C0, 0x10600, 0x10740,
@@ -437,7 +437,7 @@ static const sz_u32_t sz_utf8_sentence_break_astral_lo_[550] = {
     0x1FBF0, 0xE0001, 0xE0020, 0xE0100,
 };
 
-static const sz_u32_t sz_utf8_sentence_break_astral_hi_[550] = {
+static const sz_u32_t sz_utf8_sentences_astral_high_[550] = {
     0x1000B, 0x10026, 0x1003A, 0x1003D, 0x1004D, 0x1005D, 0x100FA, 0x10174, 0x101FD, 0x1029C, 0x102D0, 0x102E0, 0x1031F,
     0x1034A, 0x10375, 0x1037A, 0x1039D, 0x103C3, 0x103CF, 0x103D5, 0x10427, 0x1044F, 0x1049D, 0x104A9, 0x104D3, 0x104FB,
     0x10527, 0x10563, 0x1057A, 0x1058A, 0x10592, 0x10595, 0x105A1, 0x105B1, 0x105B9, 0x105BC, 0x105F3, 0x10736, 0x10755,
@@ -483,7 +483,7 @@ static const sz_u32_t sz_utf8_sentence_break_astral_hi_[550] = {
     0x1FBF9, 0xE0001, 0xE007F, 0xE01EF,
 };
 
-static const sz_u8_t sz_utf8_sentence_break_astral_cls_[550] = {
+static const sz_u8_t sz_utf8_sentences_astral_cls_[550] = {
     0x9, 0x9, 0x9, 0x9, 0x9, 0x9, 0x9, 0x9, 0x3, 0x9, 0x9, 0x3, 0x9, 0x9, 0x9, 0x3, 0x9, 0x9, 0x9, 0x9, 0x8, 0x7, 0x9,
     0xA, 0x8, 0x7, 0x9, 0x9, 0x8, 0x8, 0x8, 0x8, 0x7, 0x7, 0x7, 0x7, 0x9, 0x9, 0x9, 0x9, 0x7, 0x9, 0x7, 0x7, 0x7, 0x9,
     0x9, 0x9, 0x9, 0x9, 0x9, 0x9, 0x9, 0x9, 0x9, 0x9, 0x9, 0x9, 0x9, 0x9, 0x9, 0x3, 0x3, 0x3, 0x9, 0x9, 0x9, 0x3, 0x3,
@@ -528,12 +528,12 @@ static const sz_u8_t sz_utf8_sentence_break_astral_cls_[550] = {
  *  @endcode
  */
 enum {
-    sz_utf8_sentence_break_astral_stage2_low_count_k = 368,
-    sz_utf8_sentence_break_astral_stage3_low_count_k = 1344,
-    sz_utf8_sentence_break_astral_stage3_high_count_k = 1344,
-    sz_utf8_sentence_break_astral_leaf_groups_k = 15,
+    sz_utf8_sentences_astral_stage2_low_count_k = 368,
+    sz_utf8_sentences_astral_stage3_low_count_k = 1344,
+    sz_utf8_sentences_astral_stage3_high_count_k = 1344,
+    sz_utf8_sentences_astral_leaf_groups_k = 15,
 };
-sz_align_(64) static const sz_u8_t sz_utf8_sentence_break_bmp_page_lut_[256] = {
+sz_align_(64) static const sz_u8_t sz_utf8_sentences_bmp_page_lut_[256] = {
     0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 17, 21, 22, 23, 24, 25, 26, 27,
     28, 29, 30, 31, 32, 33, 34, 35, 33, 33, 36, 33, 37, 33, 33, 38, 39, 40, 33, 41, 42, 33, 33, 17, 17, 17, 17, 17, 17,
     17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 43, 17, 17, 17, 17, 17, 17, 17, 17, 17,
@@ -543,7 +543,7 @@ sz_align_(64) static const sz_u8_t sz_utf8_sentence_break_bmp_page_lut_[256] = {
     17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17,
     17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 51, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33,
     33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 17, 52, 53, 17, 54, 55, 56};
-static const sz_u8_t sz_utf8_sentence_break_astral_stage1_[256] = {
+static const sz_u8_t sz_utf8_sentences_astral_stage1_[256] = {
     0, 1,  2, 3,  4, 5, 6, 7, 8, 5, 9, 10, 11, 12, 13, 14, 7,  7, 7, 7, 7, 7, 7, 7, 7, 7, 15, 16, 17, 7, 18, 19,
     7, 20, 7, 21, 5, 5, 5, 5, 5, 5, 5, 5,  5,  5,  5,  5,  5,  5, 5, 5, 5, 5, 5, 5, 5, 5, 5,  5,  5,  5, 5,  5,
     5, 5,  5, 5,  5, 5, 5, 5, 5, 5, 5, 5,  5,  5,  5,  5,  5,  5, 5, 5, 5, 5, 5, 5, 5, 5, 5,  5,  5,  5, 5,  5,
@@ -552,7 +552,7 @@ static const sz_u8_t sz_utf8_sentence_break_astral_stage1_[256] = {
     5, 5,  5, 5,  5, 5, 5, 5, 5, 5, 5, 5,  5,  5,  5,  5,  5,  5, 5, 5, 5, 5, 5, 5, 5, 5, 5,  5,  5,  5, 5,  5,
     5, 5,  5, 5,  5, 5, 5, 5, 5, 5, 5, 5,  5,  5,  5,  5,  22, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5,  5,  5,  5, 5,  5,
     5, 5,  5, 5,  5, 5, 5, 5, 5, 5, 5, 5,  5,  5,  5,  5,  5,  5, 5, 5, 5, 5, 5, 5, 5, 5, 5,  5,  5,  5, 5,  5};
-static const sz_u8_t sz_utf8_sentence_break_astral_stage2_low_[368] = {
+static const sz_u8_t sz_utf8_sentences_astral_stage2_low_[368] = {
     0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
     29, 30, 31, 6,  6,  6,  32, 33, 34, 35, 35, 35, 35, 35, 35, 35, 35, 35, 36, 6,  6,  6,  6,  37, 6,  6,  6,  6,  6,
     6,  6,  6,  6,  6,  6,  6,  6,  6,  38, 6,  6,  39, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35,
@@ -566,7 +566,7 @@ static const sz_u8_t sz_utf8_sentence_break_astral_stage2_low_[368] = {
     6,  6,  6,  6,  6,  6,  6,  6,  6,  77, 6,  6,  78, 35, 35, 35, 35, 35, 35, 35, 35, 35, 6,  6,  79, 35, 35, 35, 35,
     35, 6,  6,  6,  80, 6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  81, 35, 35, 35, 35, 35, 35, 35,
     35, 35, 35, 35, 82, 83, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35, 35};
-static const sz_u8_t sz_utf8_sentence_break_astral_stage3_low_[1344] = {
+static const sz_u8_t sz_utf8_sentences_astral_stage3_low_[1344] = {
     0,   1,   2,   3,   4,   4,   5,   5,   1,   1,   1,   1,   1,   1,   1,   6,   5,   5,   5,   5,   1,   1,   1,
     7,   5,   5,   5,   5,   5,   5,   5,   8,   5,   5,   5,   5,   5,   5,   5,   5,   1,   9,   1,   1,   1,   10,
     11,  5,   1,   1,   12,  1,   6,   1,   1,   13,  1,   4,   1,   1,   14,  15,  5,   5,   16,  16,  17,  18,  18,
@@ -626,7 +626,7 @@ static const sz_u8_t sz_utf8_sentence_break_astral_stage3_low_[1344] = {
     1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   1,   36,  5,   5,   5,   5,   5,   5,   5,
     5,   236, 5,   99,  99,  99,  99,  99,  99,  5,   5,   5,   5,   5,   5,   5,   5,   99,  99,  99,  99,  99,  99,
     99,  99,  99,  99,  99,  99,  99,  99,  99,  5};
-static const sz_u8_t sz_utf8_sentence_break_astral_stage3_high_[1344] = {
+static const sz_u8_t sz_utf8_sentences_astral_stage3_high_[1344] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -662,7 +662,7 @@ static const sz_u8_t sz_utf8_sentence_break_astral_stage3_high_[1344] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
-static const sz_u8_t sz_utf8_sentence_break_astral_stage4_groups_[3840] = {
+static const sz_u8_t sz_utf8_sentences_astral_stage4_groups_[3840] = {
     9,  9,  9,  9,  9,  9,  9,  9,  9,  9,  9,  9,  0,  9,  9,  9,  9,  9,  9,  9,  9,  9,  9,  9,  9,  9,  9,  9,  9,
     9,  9,  9,  9,  9,  9,  9,  9,  9,  9,  0,  9,  9,  9,  9,  9,  9,  9,  9,  9,  9,  9,  9,  9,  9,  9,  9,  9,  9,
     9,  0,  9,  9,  0,  9,  9,  9,  9,  9,  9,  9,  9,  9,  9,  9,  9,  9,  9,  9,  0,  0,  0,  0,  0,  0,  0,  0,  0,
@@ -828,13 +828,13 @@ static const sz_u8_t sz_utf8_sentence_break_astral_stage4_groups_[3840] = {
 enum {
 
     /** Distinct 256-byte pages the BMP compresses to. */
-    sz_utf8_sentence_break_flat_pages_k = 57,
+    sz_utf8_sentences_flat_pages_k = 57,
 
     /** Logical entries of the flat leaf (the array is padded). */
-    sz_utf8_sentence_break_flat_count_k = 14592,
+    sz_utf8_sentences_flat_count_k = 14592,
 };
 
-sz_align_(64) static const sz_u8_t sz_utf8_sentence_break_flat_bmp_[14656] = {
+sz_align_(64) static const sz_u8_t sz_utf8_sentences_flat_bmp_[14656] = {
     0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x6, 0x2, 0x6, 0x6, 0x1, 0x0, 0x0,
     0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
     0x6, 0xD, 0xE, 0x0, 0x0, 0x0, 0x0, 0xE, 0xE, 0xE, 0x0, 0x0, 0xC, 0xC, 0xB, 0x0,

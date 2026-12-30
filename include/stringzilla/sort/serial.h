@@ -623,7 +623,7 @@ STRINGZILLA_INLINE sz_status_t sz_sort_pgrams_serial_(sz_pgram_t *pgrams, sz_siz
 #define sz_argsort_casefold_field_bits_ ((sz_size_t)21)
 
 /** Number of folded code-points packed into one pgram (3 on 64-bit, 1 on 32-bit). */
-#define sz_argsort_casefold_fields_(pgram_type) ((sz_size_t)(sizeof(pgram_type) * 8) / sz_argsort_casefold_field_bits_)
+#define sz_sort_casefold_fields_(pgram_type) ((sz_size_t)(sizeof(pgram_type) * 8) / sz_argsort_casefold_field_bits_)
 
 /**
  *  @brief Uncased counterpart of @c sz_sort_export_byte_window_serial_.
@@ -655,7 +655,7 @@ STRINGZILLA_CONSTEXPR void sz_sort_export_casefold_window_serial_(        //
     sz_size_t const start_in_strings, sz_size_t const end_in_strings,     //
     sz_size_t const folded_skip_count, sz_bool_t const reverse) {
 
-    sz_size_t const fields_per_pgram = sz_argsort_casefold_fields_(sz_pgram_t);
+    sz_size_t const fields_per_pgram = sz_sort_casefold_fields_(sz_pgram_t);
     sz_pgram_t const reverse_mask = reverse ? ~(sz_pgram_t)0 : (sz_pgram_t)0;
 
     sz_string_view_t views[sz_strings_block_views_k];
@@ -735,7 +735,7 @@ STRINGZILLA_CONSTEXPR void sz_sort_casefold_windows_serial_(          //
 
     // The lowest 21-bit field is non-zero only when the window was filled to capacity, i.e. the strings may
     // still carry more folded code-points and the equal group must walk one window deeper.
-    sz_size_t const fields_per_pgram = sz_argsort_casefold_fields_(sz_pgram_t);
+    sz_size_t const fields_per_pgram = sz_sort_casefold_fields_(sz_pgram_t);
     sz_pgram_t const lowest_field_mask = ((sz_pgram_t)1 << sz_argsort_casefold_field_bits_) - 1;
     sz_size_t frames_count = 1;
     frames[0].start = start_in_strings, frames[0].end = end_in_strings, frames[0].start_character = folded_skip_count;

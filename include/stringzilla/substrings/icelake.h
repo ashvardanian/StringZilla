@@ -133,10 +133,10 @@ STRINGZILLA_INLINE sz_size_t sz_substrings_count_bytes_icelake(sz_substrings_eng
     return sz_substrings_count_bytes_icelake_(engine, haystack, length);
 }
 
-/** @ref sz_substrings_find_ascending_ with each round's classes resolved before its walk. */
-STRINGZILLA_INLINE void sz_substrings_find_ascending_icelake_(sz_substrings_engine_t const *engine, sz_cptr_t haystack,
-                                                              sz_size_t length, sz_substrings_reporter_t reporter,
-                                                              void *context) {
+/** @ref sz_substrings_search_ascending_ with each round's classes resolved before its walk. */
+STRINGZILLA_INLINE void sz_substrings_search_ascending_icelake_(sz_substrings_engine_t const *engine,
+                                                                sz_cptr_t haystack, sz_size_t length,
+                                                                sz_substrings_reporter_t reporter, void *context) {
     sz_size_t const warm_up = sz_substrings_bytes_warm_up_(engine);
     sz_size_t const window = sz_substrings_ordered_window_icelake_k;
     sz_size_t const round_bytes = sz_substrings_chains_icelake_k * window;
@@ -195,11 +195,11 @@ STRINGZILLA_INLINE void sz_substrings_find_ascending_icelake_(sz_substrings_engi
 }
 
 /** Unordered reports over the eight-chain split, with classes resolved 64 bytes ahead. */
-STRINGZILLA_INLINE void sz_substrings_find_unordered_icelake_(sz_substrings_engine_t const *engine,
-                                                              sz_u8_t const *bytes, sz_size_t length,
-                                                              sz_u8_t const *slices[sz_substrings_chains_icelake_k],
-                                                              sz_u32_t states[sz_substrings_chains_icelake_k],
-                                                              sz_substrings_reporter_t reporter, void *context) {
+STRINGZILLA_INLINE void sz_substrings_search_unordered_icelake_(sz_substrings_engine_t const *engine,
+                                                                sz_u8_t const *bytes, sz_size_t length,
+                                                                sz_u8_t const *slices[sz_substrings_chains_icelake_k],
+                                                                sz_u32_t states[sz_substrings_chains_icelake_k],
+                                                                sz_substrings_reporter_t reporter, void *context) {
     sz_size_t const share = length / sz_substrings_chains_icelake_k,
                     remainder = length % sz_substrings_chains_icelake_k;
     sz_u8_t classes[sz_substrings_chains_icelake_k][64];
@@ -242,37 +242,37 @@ STRINGZILLA_INLINE void sz_substrings_find_unordered_icelake_(sz_substrings_engi
     }
 }
 
-STRINGZILLA_INLINE void sz_substrings_find_bytes_icelake_(sz_substrings_engine_t const *engine, sz_cptr_t haystack,
-                                                          sz_size_t length, sz_substrings_report_order_t order,
-                                                          sz_substrings_reporter_t reporter, void *context) {
+STRINGZILLA_INLINE void sz_substrings_search_bytes_icelake_(sz_substrings_engine_t const *engine, sz_cptr_t haystack,
+                                                            sz_size_t length, sz_substrings_report_order_t order,
+                                                            sz_substrings_reporter_t reporter, void *context) {
     sz_u8_t const *slices[sz_substrings_chains_icelake_k];
     sz_u32_t states[sz_substrings_chains_icelake_k];
     // One chain reports in ascending end order, which satisfies either order a consumer asks for.
     if (sz_substrings_skipping_pays_(engine, haystack, length))
-        sz_substrings_find_skipping_(engine, haystack, length, reporter, context, &sz_find_byteset_icelake_);
+        sz_substrings_search_skipping_(engine, haystack, length, reporter, context, &sz_find_byteset_icelake_);
     else if (order == sz_substrings_ascending_ends_k &&
              sz_substrings_bytes_warm_up_(engine) * 4 <= sz_substrings_ordered_window_icelake_k)
-        sz_substrings_find_ascending_icelake_(engine, haystack, length, reporter, context);
+        sz_substrings_search_ascending_icelake_(engine, haystack, length, reporter, context);
     else if (order == sz_substrings_ascending_ends_k ||
              !sz_substrings_split_icelake_(engine, (sz_u8_t const *)haystack, length, slices, states))
-        sz_substrings_find_bytes_serial_(engine, haystack, length, order, reporter, context);
+        sz_substrings_search_bytes_serial_(engine, haystack, length, order, reporter, context);
     else
-        sz_substrings_find_unordered_icelake_(engine, (sz_u8_t const *)haystack, length, slices, states, reporter,
-                                              context);
+        sz_substrings_search_unordered_icelake_(engine, (sz_u8_t const *)haystack, length, slices, states, reporter,
+                                                context);
 }
 
 /** Overlapping reports of one haystack, skipping from the root wherever live bytes are sparse. */
 STRINGZILLA_INLINE void sz_substrings_search_bytes_icelake(sz_substrings_engine_t const *engine, sz_cptr_t haystack,
                                                            sz_size_t length, sz_substrings_report_order_t order,
                                                            sz_substrings_reporter_t reporter, void *context) {
-    sz_substrings_find_bytes_icelake_(engine, haystack, length, order, reporter, context);
+    sz_substrings_search_bytes_icelake_(engine, haystack, length, order, reporter, context);
 }
 
 /** The Ice Lake stages. */
 STRINGZILLA_INLINE sz_substrings_walks_t sz_substrings_walks_icelake_(void) {
     sz_substrings_walks_t walks;
     walks.count_bytes = &sz_substrings_count_bytes_icelake_;
-    walks.find_bytes = &sz_substrings_find_bytes_icelake_;
+    walks.find_bytes = &sz_substrings_search_bytes_icelake_;
     return walks;
 }
 
@@ -324,8 +324,8 @@ STRINGZILLA_API sz_status_t sz_substrings_search_icelake(sz_substrings_engine_t 
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_icelake_k) return sz_device_code_mismatch_k;
     sz_substrings_walks_t const walks = sz_substrings_walks_icelake_();
-    return sz_substrings_find_with_(engine, &walks, haystacks, matches, matches_capacity, matches_offsets, overflow,
-                                    workspace, workspace_bytes);
+    return sz_substrings_search_with_(engine, &walks, haystacks, matches, matches_capacity, matches_offsets, overflow,
+                                      workspace, workspace_bytes);
 }
 
 STRINGZILLA_API sz_status_t sz_substrings_replace_icelake(sz_substrings_engine_t const *engine,

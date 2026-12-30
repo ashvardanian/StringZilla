@@ -28,7 +28,7 @@
 #if STRINGZILLA_ARCH_METAL_
 
 #include "stringzilla/metal.h"         // `sz_metal_call_t`
-#include "stringzilla/ngrams/serial.h" // `sz_ngrams_engine_close_`
+#include "stringzilla/ngrams/serial.h" // `sz_ngrams_engine_free_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -118,12 +118,12 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_metal(sz_ngrams_engine_t *engi
     sz_allocator_t unified;
     if (allocator) unified = *allocator;
     else sz_unused_(sz_allocator_init_unified_metal_(&unified));
-    sz_status_t const opened = sz_ngrams_engine_open_(queries, window_widths, window_widths_count,
+    sz_status_t const opened = sz_ngrams_engine_init_(queries, window_widths, window_widths_count,
                                                       sizeof(sz_ngrams_geometry_metal_t), &unified, stream, &built);
     if (opened != sz_success_k) return opened;
     sz_metal_bound_t bound;
     if (!sz_metal_resolve_(record, built.tables.host, built.tables.bytes, &bound)) {
-        sz_ngrams_engine_close_(&built, stream);
+        sz_ngrams_engine_free_(&built, stream);
         return sz_device_memory_mismatch_k;
     }
 
@@ -135,7 +135,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_metal(sz_ngrams_engine_t *engi
     sz_allocator_t host;
     sz_status_t const status = sz_allocator_init_heap(&host);
     if (status != sz_success_k) {
-        sz_ngrams_engine_close_(&built, stream);
+        sz_ngrams_engine_free_(&built, stream);
         return status;
     }
     sz_size_t const prefixes_bytes = (longest_query + 1) * sizeof(sz_f64_t) +
@@ -143,7 +143,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_metal(sz_ngrams_engine_t *engi
                                          sizeof(sz_u32_t);
     sz_f64_t *const prefixes = (sz_f64_t *)host.allocate(prefixes_bytes, host.handle, stream);
     if (!prefixes) {
-        sz_ngrams_engine_close_(&built, stream);
+        sz_ngrams_engine_free_(&built, stream);
         return sz_bad_alloc_k;
     }
     sz_ngrams_engine_fill_serial_(&built, queries, prefixes, (sz_u32_t *)(prefixes + longest_query + 1));
@@ -158,14 +158,14 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_metal(sz_ngrams_engine_t *engi
     // than at the first round.
     void *const pipeline = sz_metal_pipeline_(record, sz_ngrams_source_metal, "sz_ngrams_overlaps_metal_kernel_");
     if (!pipeline) {
-        sz_ngrams_engine_close_(&built, stream);
+        sz_ngrams_engine_free_(&built, stream);
         return sz_device_code_mismatch_k;
     }
     sz_size_t const threads_ceiling = sz_metal_count_(pipeline, "maxTotalThreadsPerThreadgroup") / 32 * 32;
     sz_size_t const threadgroup_ceiling = sz_metal_count_(record->state->device, "maxThreadgroupMemoryLength");
     sz_size_t const hit_words = sz_size_divide_round_up(sz_ngrams_engine_widest_ngrams_(&built), 32);
     if (!threads_ceiling || sz_ngrams_threadgroup_bytes_metal_(0, 32, hit_words) > threadgroup_ceiling) {
-        sz_ngrams_engine_close_(&built, stream);
+        sz_ngrams_engine_free_(&built, stream);
         return sz_unexpected_dimensions_k;
     }
     sz_ngrams_geometry_metal_t *const geometry = (sz_ngrams_geometry_metal_t *)sz_ngrams_engine_head_(&built);

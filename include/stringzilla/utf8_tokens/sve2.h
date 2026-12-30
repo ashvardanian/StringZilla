@@ -12,7 +12,7 @@
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_SVE2_
 
-#include "stringzilla/utf8_tokens/serial.h" // `sz_utf8_delimiter_emit_matches_`
+#include "stringzilla/utf8_tokens/serial.h" // `sz_utf8_tokens_emit_matches_`
 #include "stringzilla/utf8_tokens/neon.h"   // `sz_utf8_whitespaces_neon_`
 #include "stringzilla/utf8_runes/sve2.h"    // `sz_utf8_rune_quarter_words_sve2_`
 
@@ -38,7 +38,7 @@ extern "C" {
  *  64-bit widening, so multi-gigabyte inputs never truncate. The caller's @c while loop resumes
  *  past the last emitted match when the capacity cuts the tile.
  */
-STRINGZILLA_INLINE void sz_utf8_token_drain_sve2_(                                  //
+STRINGZILLA_INLINE void sz_utf8_tokens_drain_sve2_(                                 //
     svbool_t starts_b8x, svuint8_t lengths_u8x, sz_size_t position, sz_size_t span, //
     sz_size_t emit_count, sz_size_t *match_offsets, sz_size_t *match_lengths) {
 
@@ -152,8 +152,8 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_newlines_sve2_(    //
         sz_size_t const span_matches = svcntp_b8(pg_b8x, starts_b8x);
         sz_size_t const emit_count = sz_min_of_two(span_matches, matches_capacity - count);
         if (emit_count)
-            sz_utf8_token_drain_sve2_(starts_b8x, lengths_u8x, position, usable, emit_count, match_offsets + count,
-                                      match_lengths + count);
+            sz_utf8_tokens_drain_sve2_(starts_b8x, lengths_u8x, position, usable, emit_count, match_offsets + count,
+                                       match_lengths + count);
         count += emit_count;
         // The whole span is scanned, so skip it wholesale unless the capacity cut the tile short - then resume
         // past the last emitted match; a trailing match may extend beyond the span edge and wins the `max`.
@@ -257,8 +257,8 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_whitespaces_sve2_( //
         sz_size_t const span_matches = svcntp_b8(pg_b8x, starts_b8x);
         sz_size_t const emit_count = sz_min_of_two(span_matches, matches_capacity - count);
         if (emit_count)
-            sz_utf8_token_drain_sve2_(starts_b8x, lengths_u8x, position, usable, emit_count, match_offsets + count,
-                                      match_lengths + count);
+            sz_utf8_tokens_drain_sve2_(starts_b8x, lengths_u8x, position, usable, emit_count, match_offsets + count,
+                                       match_lengths + count);
         count += emit_count;
         // The whole span is scanned, so skip it wholesale unless the capacity cut the tile short - then resume
         // past the last emitted match; a trailing match may extend beyond the span edge and wins the `max`.
@@ -306,10 +306,10 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_sve2_(  //
     // Two 32-byte bitmaps as zero-padded 16-byte table pairs: BMP row 0 (exact membership of every codepoint
     // below U+0100) and the block-level pre-filter over `cp >> 8`.
     svbool_t const table_b8x = svwhilelt_b8_u64(0, 16);
-    svuint8_t const row0_low_u8x = svld1_u8(table_b8x, sz_utf8_delimiter_bmp_bitmaps_);
-    svuint8_t const row0_high_u8x = svld1_u8(table_b8x, sz_utf8_delimiter_bmp_bitmaps_ + 16);
-    svuint8_t const suspicious_low_u8x = svld1_u8(table_b8x, sz_utf8_delimiter_bmp_suspicious_highs_);
-    svuint8_t const suspicious_high_u8x = svld1_u8(table_b8x, sz_utf8_delimiter_bmp_suspicious_highs_ + 16);
+    svuint8_t const row0_low_u8x = svld1_u8(table_b8x, sz_utf8_tokens_bmp_bitmaps_);
+    svuint8_t const row0_high_u8x = svld1_u8(table_b8x, sz_utf8_tokens_bmp_bitmaps_ + 16);
+    svuint8_t const suspicious_low_u8x = svld1_u8(table_b8x, sz_utf8_tokens_bmp_suspicious_highs_);
+    svuint8_t const suspicious_high_u8x = svld1_u8(table_b8x, sz_utf8_tokens_bmp_suspicious_highs_ + 16);
     sz_size_t count = 0, position = 0;
 
     // 64-byte windows streamed as register chunks, each peeking one vector ahead so `svext` views cover every
@@ -430,8 +430,8 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_sve2_(  //
                 svbic_b_z(pg_b8x, svbic_b_z(pg_b8x, block_suspicious_b8x, high0_b8x), is_four_b8x));
             while (svptest_any(pg_b8x, unresolved_b8x)) {
                 sz_u8_t const shared_high = svlastb_u8(unresolved_b8x, high_u8x);
-                sz_u8_t const *row = sz_utf8_delimiter_bmp_bitmaps_ +
-                                     (sz_size_t)sz_utf8_delimiter_bmp_block_[shared_high] * 32;
+                sz_u8_t const *row = sz_utf8_tokens_bmp_bitmaps_ +
+                                     (sz_size_t)sz_utf8_tokens_bmp_block_[shared_high] * 32;
                 svuint8_t const row_low_u8x = svld1_u8(table_b8x, row);
                 svuint8_t const row_high_u8x = svld1_u8(table_b8x, row + 16);
                 svbool_t const same_b8x = svand_b_z(pg_b8x, unresolved_b8x,
@@ -485,7 +485,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_sve2_(  //
             chunk_offset += step;
         }
 
-        sz_size_t const emit_count = hits_mask ? sz_utf8_delimiter_emit_matches_(
+        sz_size_t const emit_count = hits_mask ? sz_utf8_tokens_emit_matches_(
                                                      text_u8, position, hits_mask, match_offsets + count,
                                                      match_lengths + count, matches_capacity - count)
                                                : 0;

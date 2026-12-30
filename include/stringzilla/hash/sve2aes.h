@@ -14,7 +14,7 @@
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_SVE2AES_
 
-#include "stringzilla/hash/serial.h"  // `sz_hash_u8x16x4_shuffle_`
+#include "stringzilla/hash/serial.h" // `sz_hash_shuffle_u8x16x4_`
 #include "stringzilla/hash/neonaes.h" // `sz_hash_state_update_neonaes_`
 
 #if defined(__cplusplus)
@@ -55,7 +55,7 @@ STRINGZILLA_INLINE sz_u64_t sz_hash_upto16_sve2aes_(sz_cptr_t text, sz_size_t le
     state_sum_u8x = sveor_u8_x(all_b8x, state_key_u8x, svreinterpret_u8_u64(pi1_u64x));
 
     // We will only use the first 128 bits of the shuffle mask
-    svuint8_t const order_u8x = svld1_u8(all_b8x, sz_hash_u8x16x4_shuffle_());
+    svuint8_t const order_u8x = svld1_u8(all_b8x, sz_hash_shuffle_u8x16x4_());
 
     // This is our best case for SVE2 dominance over NEON - we can load the data in one go with a predicate.
     svuint8_t block_u8x = svld1_u8(svwhilelt_b8((sz_u64_t)0, (sz_u64_t)length), (sz_u8_t const *)text);

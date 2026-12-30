@@ -189,7 +189,7 @@ STRINGZILLA_INLINE STRINGZILLA_NO_STACK_PROTECTOR_ sz_u64_t sz_hash_icelake_(sz_
         data_vec.xmm = _mm_maskz_loadu_epi8(sz_u16_mask_until_(length), start);
 
         // Shuffle with the same mask
-        __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_u8x16x4_shuffle_());
+        __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_shuffle_u8x16x4_());
         sz_hash_state_short_update_aligned_westmere_(&state, data_vec.xmm, order_u8x16);
         return sz_hash_state_short_finalize_aligned_westmere_(&state, length);
     }
@@ -204,7 +204,7 @@ STRINGZILLA_INLINE STRINGZILLA_NO_STACK_PROTECTOR_ sz_u64_t sz_hash_icelake_(sz_
         data1_vec.xmm = _mm_maskz_loadu_epi8(sz_u16_mask_until_(length - 16), start + 16);
 
         // Shuffle with the same mask
-        __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_u8x16x4_shuffle_());
+        __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_shuffle_u8x16x4_());
         sz_hash_state_short_update_aligned_westmere_(&state, data0_vec.xmm, order_u8x16);
         sz_hash_state_short_update_aligned_westmere_(&state, data1_vec.xmm, order_u8x16);
         return sz_hash_state_short_finalize_aligned_westmere_(&state, length);
@@ -221,7 +221,7 @@ STRINGZILLA_INLINE STRINGZILLA_NO_STACK_PROTECTOR_ sz_u64_t sz_hash_icelake_(sz_
         data2_vec.xmm = _mm_maskz_loadu_epi8(sz_u16_mask_until_(length - 32), start + 32);
 
         // Shuffle with the same mask
-        __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_u8x16x4_shuffle_());
+        __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_shuffle_u8x16x4_());
         sz_hash_state_short_update_aligned_westmere_(&state, data0_vec.xmm, order_u8x16);
         sz_hash_state_short_update_aligned_westmere_(&state, data1_vec.xmm, order_u8x16);
         sz_hash_state_short_update_aligned_westmere_(&state, data2_vec.xmm, order_u8x16);
@@ -240,7 +240,7 @@ STRINGZILLA_INLINE STRINGZILLA_NO_STACK_PROTECTOR_ sz_u64_t sz_hash_icelake_(sz_
         data3_vec.xmm = _mm_maskz_loadu_epi8(sz_u16_mask_until_(length - 48), start + 48);
 
         // Shuffle with the same mask
-        __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_u8x16x4_shuffle_());
+        __m128i const order_u8x16 = _mm_load_si128((__m128i const *)sz_hash_shuffle_u8x16x4_());
         sz_hash_state_short_update_aligned_westmere_(&state, data0_vec.xmm, order_u8x16);
         sz_hash_state_short_update_aligned_westmere_(&state, data1_vec.xmm, order_u8x16);
         sz_hash_state_short_update_aligned_westmere_(&state, data2_vec.xmm, order_u8x16);
@@ -255,7 +255,7 @@ STRINGZILLA_INLINE STRINGZILLA_NO_STACK_PROTECTOR_ sz_u64_t sz_hash_icelake_(sz_
         // Absorb every full 64-byte block except the last; the final block (a full 64 or a partial
         // tail) stays buffered in `ins` for `sz_hash_state_finalize_westmere_` to fold - the same
         // deferral the streaming path uses.
-        __m512i const order_u8x64 = _mm512_load_si512((__m512i const *)sz_hash_u8x16x4_shuffle_());
+        __m512i const order_u8x64 = _mm512_load_si512((__m512i const *)sz_hash_shuffle_u8x16x4_());
         for (; state.ins_length + 64 < length; state.ins_length += 64) {
             state.ins.zmm = _mm512_loadu_epi8(start + state.ins_length);
             state.aes.zmm = _mm512_aesenc_epi128(state.aes.zmm, state.ins.zmm);
@@ -310,7 +310,7 @@ STRINGZILLA_INLINE void sz_hash_state_store_icelake_(sz_hash_state_t *packed, sz
 /** Absorbs the buffered 64-byte block into the aligned state with a single VAES @c VAESENC
  *  over four lanes. */
 STRINGZILLA_INLINE void sz_hash_state_absorb_icelake_(sz_hash_state_aligned_t *state) {
-    __m512i const order_u8x64 = _mm512_load_si512((__m512i const *)sz_hash_u8x16x4_shuffle_());
+    __m512i const order_u8x64 = _mm512_load_si512((__m512i const *)sz_hash_shuffle_u8x16x4_());
     state->aes.zmm = _mm512_aesenc_epi128(state->aes.zmm, state->ins.zmm);
     state->sum.zmm = _mm512_add_epi64(_mm512_shuffle_epi8(state->sum.zmm, order_u8x64), state->ins.zmm);
 }
@@ -498,7 +498,7 @@ STRINGZILLA_INLINE __m256i sz_hash_state_short_x4_finalize_icelake_(
  */
 STRINGZILLA_INLINE void sz_hash_state_short_x4_update_icelake_(sz_hash_state_aligned_for_short_x4_t *state,
                                                                __m512i blocks_u8x64) {
-    __m512i const order_u8x64 = _mm512_load_si512((__m512i const *)sz_hash_u8x16x4_shuffle_());
+    __m512i const order_u8x64 = _mm512_load_si512((__m512i const *)sz_hash_shuffle_u8x16x4_());
     state->aes_vec.zmm = _mm512_aesenc_epi128(state->aes_vec.zmm, blocks_u8x64);
     state->sum_vec.zmm = _mm512_add_epi64(_mm512_shuffle_epi8(state->sum_vec.zmm, order_u8x64), blocks_u8x64);
 }
@@ -564,7 +564,7 @@ STRINGZILLA_INLINE __m256i sz_hash_window_keys_icelake_(sz_strings_view_t const 
         starts[lane] = start,
         lengths[lane] = lane < keys ? sz_strings_view_offset_(strings, row + lane + 1) - window - start : 0;
     }
-    __m512i const order_u8x64 = _mm512_load_si512((__m512i const *)sz_hash_u8x16x4_shuffle_());
+    __m512i const order_u8x64 = _mm512_load_si512((__m512i const *)sz_hash_shuffle_u8x16x4_());
     __m512i const iota_u8x64 = _mm512_broadcast_i32x4(_mm_loadu_si128((__m128i const *)iota));
     __m512i const starts_u8x64 = _mm512_set_epi64((long long)(starts[3] * spread), (long long)(starts[3] * spread),
                                                   (long long)(starts[2] * spread), (long long)(starts[2] * spread),
@@ -628,7 +628,7 @@ STRINGZILLA_API sz_status_t sz_hash_strings_icelake(sz_strings_view_t const *str
     sz_hash_state_short_x4_init_icelake_(&state, seed);
     __m512i const aes_u8x64 = _mm512_aesenc_epi128(state.aes_vec.zmm, _mm512_setzero_si512());
     __m512i const sum_u8x64 = _mm512_shuffle_epi8(state.sum_vec.zmm,
-                                                  _mm512_load_si512((__m512i const *)sz_hash_u8x16x4_shuffle_()));
+                                                  _mm512_load_si512((__m512i const *)sz_hash_shuffle_u8x16x4_()));
     // Each window starts at the first key not hashed yet and takes every key of up to 64 bytes that
     // ends within its 128.
     for (sz_size_t row = 0; row != count;) {

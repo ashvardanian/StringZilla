@@ -986,10 +986,10 @@ STRINGZILLA_INLINE void sz_levenshtein_engine_fill_(sz_levenshtein_engine_t *eng
 
 /** Sizes @p engine 's batch block through @p allocator and binds its tensors, leaving the planes
  *  unwritten and laid out as @p capability , which the engine records, reads them. */
-STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_build_(sz_strings_view_t const *queries,
-                                                            sz_levenshtein_symbol_t symbol, sz_capability_t capability,
-                                                            sz_size_t head_bytes, sz_allocator_t const *allocator,
-                                                            sz_stream_t stream, sz_levenshtein_engine_t *engine) {
+STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_init_(sz_strings_view_t const *queries,
+                                                           sz_levenshtein_symbol_t symbol, sz_capability_t capability,
+                                                           sz_size_t head_bytes, sz_allocator_t const *allocator,
+                                                           sz_stream_t stream, sz_levenshtein_engine_t *engine) {
     sz_size_t const count = queries->count;
     if (count > STRINGZILLA_SIZE_MAX / sizeof(sz_levenshtein_engine_shape_t)) return sz_unexpected_dimensions_k;
     sz_size_t const shapes_bytes = (count != 0 ? count : 1) * sizeof(sz_levenshtein_engine_shape_t);
@@ -1039,7 +1039,7 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_init_cpu_(sz_levenshtein_en
         sz_status_t const status = sz_allocator_init_heap(&host);
         if (status != sz_success_k) return status;
     }
-    sz_status_t const built = sz_levenshtein_engine_build_(queries, symbol, capability, 0, &host, stream, engine);
+    sz_status_t const built = sz_levenshtein_engine_init_(queries, symbol, capability, 0, &host, stream, engine);
     if (built != sz_success_k) return built;
     sz_levenshtein_engine_fill_(engine, queries);
     return sz_success_k;
@@ -1258,12 +1258,12 @@ STRINGZILLA_INLINE void sz_levenshtein_u64x1_sweep_serial_(sz_levenshtein_query_
  *  counts, the caller's when it has them and the byte counts otherwise. A candidate whose length
  *  alone puts it past @p bound from @p query reports @p bound + 1 into @p distances instead, and
  *  the next one in order takes its lane, so only the last sweep runs short. */
-STRINGZILLA_INLINE sz_size_t sz_levenshtein_sweep_seed_(sz_strings_view_t const *candidates,
-                                                        sz_size_t const *symbol_counts, sz_size_t const *order,
-                                                        sz_levenshtein_query_t const *query, sz_size_t bound,
-                                                        sz_size_t *next_rank, sz_size_t capacity, sz_size_t *indices,
-                                                        sz_cptr_t *texts, sz_u64_t *byte_counts,
-                                                        sz_u64_t *sweep_symbol_counts, sz_size_t *distances) {
+STRINGZILLA_INLINE sz_size_t sz_levenshtein_walk_seed_(sz_strings_view_t const *candidates,
+                                                       sz_size_t const *symbol_counts, sz_size_t const *order,
+                                                       sz_levenshtein_query_t const *query, sz_size_t bound,
+                                                       sz_size_t *next_rank, sz_size_t capacity, sz_size_t *indices,
+                                                       sz_cptr_t *texts, sz_u64_t *byte_counts,
+                                                       sz_u64_t *sweep_symbol_counts, sz_size_t *distances) {
     sz_levenshtein_symbol_t const symbol = query->page_rows ? sz_levenshtein_runes_k : sz_levenshtein_bytes_k;
     sz_size_t const count = candidates->count;
     sz_size_t offered_indices[64];
@@ -1316,9 +1316,9 @@ STRINGZILLA_INLINE void sz_levenshtein_u64x1_distances_serial_(sz_levenshtein_qu
         sz_cptr_t texts[candidates_per_position_k];
         sz_u64_t byte_counts[candidates_per_position_k], sweep_symbol_counts[candidates_per_position_k];
         sz_size_t indices[candidates_per_position_k], sweep_distances[candidates_per_position_k] = {0};
-        sz_size_t const sweep_count = sz_levenshtein_sweep_seed_(candidates, symbol_counts, order, query, bound,
-                                                                 &next_rank, candidates_per_position_k, indices, texts,
-                                                                 byte_counts, sweep_symbol_counts, distances);
+        sz_size_t const sweep_count = sz_levenshtein_walk_seed_(candidates, symbol_counts, order, query, bound,
+                                                                &next_rank, candidates_per_position_k, indices, texts,
+                                                                byte_counts, sweep_symbol_counts, distances);
         if (!sweep_count) break;
         if (words == 1)
             sz_levenshtein_u64x1_sweep_serial_(query, texts, byte_counts, sweep_symbol_counts, sweep_count, transpose,

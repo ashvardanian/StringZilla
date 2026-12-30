@@ -213,7 +213,7 @@ STRINGZILLA_INLINE sz_u64_t const *sz_hash_pi_constants_(void) {
  *  @brief Provides a shuffle mask for the additive part, identical to "aHash" in a single lane.
  *  @return Pointer aligned to 64 bytes on SIMD-capable platforms.
  */
-STRINGZILLA_INLINE sz_u8_t const *sz_hash_u8x16x4_shuffle_(void) {
+STRINGZILLA_INLINE sz_u8_t const *sz_hash_shuffle_u8x16x4_(void) {
     static sz_align_(64) sz_u8_t const shuffle[64] = {
         0x04, 0x0b, 0x09, 0x06, 0x08, 0x0d, 0x0f, 0x05, //
         0x0e, 0x03, 0x01, 0x0c, 0x00, 0x07, 0x0a, 0x02, //
@@ -293,7 +293,7 @@ STRINGZILLA_INLINE void sz_hash_state_short_init_serial_(sz_hash_state_aligned_f
  */
 STRINGZILLA_INLINE void sz_hash_state_short_update_serial_(sz_hash_state_aligned_for_short_t *state,
                                                            sz_u128_vec_t block_vec) {
-    sz_u8_t const *shuffle = sz_hash_u8x16x4_shuffle_();
+    sz_u8_t const *shuffle = sz_hash_shuffle_u8x16x4_();
     state->aes = sz_emulate_aesenc_si128_serial_(state->aes, block_vec);
     state->sum = sz_emulate_shuffle_epi8_serial_(state->sum, shuffle);
     state->sum.u64s[0] += block_vec.u64s[0], state->sum.u64s[1] += block_vec.u64s[1];
@@ -407,7 +407,7 @@ STRINGZILLA_INLINE void sz_hash_state_store_serial_(sz_hash_state_t *packed, sz_
  *  @param[in,out] state Pointer to the aligned hash state whose @c ins lanes are consumed.
  */
 STRINGZILLA_INLINE void sz_hash_state_absorb_serial_(sz_hash_state_aligned_t *state) {
-    sz_u8_t const *shuffle = sz_hash_u8x16x4_shuffle_();
+    sz_u8_t const *shuffle = sz_hash_shuffle_u8x16x4_();
 
     // First 128-bit block
     state->aes.u128s[0] = sz_emulate_aesenc_si128_serial_(state->aes.u128s[0], state->ins.u128s[0]);
@@ -440,7 +440,7 @@ STRINGZILLA_INLINE void sz_hash_state_absorb_serial_(sz_hash_state_aligned_t *st
  *  @return 64-bit hash value derived by folding the four AES lanes together with the key.
  */
 STRINGZILLA_INLINE sz_u64_t sz_hash_state_finalize_serial_(sz_hash_state_aligned_t state) {
-    sz_u8_t const *shuffle = sz_hash_u8x16x4_shuffle_();
+    sz_u8_t const *shuffle = sz_hash_shuffle_u8x16x4_();
 
     // Mix the length into the key
     sz_u128_vec_t key_with_length_vec;

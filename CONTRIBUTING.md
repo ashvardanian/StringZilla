@@ -154,7 +154,13 @@ Only the Platform Identity region of `c/stringzilla/types.h` reads operating-sys
 Compiler predefines like `__clang__`, `__GNUC__` and `_MSC_VER` are read raw where they matter.
 
 C names put the capability last, `sz_<family>_<what>_<capability>`, like `sz_find_haswell`.
-Only a role suffix may follow it: `_t` for a type, `_k` for a constant, `_kernel_` for a GPU entry point, or the trailing `_` of an internal name, like `sz_levenshtein_u64x1_sweep_serial_` and `sz_ngrams_overlaps_blackwell_kernel_`.
+Only a role suffix may follow it: `_t` for a type, `_k` for a constant, `_kernel_` for a GPU entry point, or the trailing `_` of an internal name, like `sz_levenshtein_walk_simt_` and `sz_ngrams_overlaps_blackwell_kernel_`.
+An internal helper puts its role before its dtype, `sz_<family>_<role>_<dtype>_<capability>_`, like `sz_ngrams_mix_u32x8_haswell_`, and its family is the public family it serves, which is the folder's name wherever a folder holds one family.
+Only conversions and helpers of no family open with a dtype, like `sz_u32_ctz_neon_`.
+Checked by `check_helpers_name_role_before_dtype`.
+A `walk` is one pass over text, an `advance` one step of a state, and a `round` one launch over a workspace, like `sz_levenshtein_walk_simt_`, `sz_utf8_graphemes_advance_serial_` and `sz_ngrams_overlaps_round_`.
+An engine is made by `init` and released by `free`, in public and internal names alike, like `sz_ngrams_engine_init_` and `sz_ngrams_engine_free_`.
+Checked by `check_helpers_use_listed_roles`.
 A dispatch point puts `best` in the capability's place, like `sz_strings_lookup_best`, and the kernels it picks from are its twins, like `sz_strings_lookup_haswell`.
 
 Code that several capabilities share belongs to one of three layers, named in the capability's place:
@@ -238,6 +244,7 @@ For C++ code:
 - Use lower-case names for everything, except settings/conditions macros.
   Function-like macros, that take arguments, should be lowercase as well.
 - Macros expand expressions and never define functions.
+  Checked by `check_macros_define_no_functions`.
 - In templates prefer `typename` over `class`.
 
 For Python code:

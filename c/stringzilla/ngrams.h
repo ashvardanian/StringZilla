@@ -655,7 +655,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_find_kernel(sz_kernel_kind_t kind, sz_capa
 #pragma endregion Core API
 
 #if STRINGZILLA_HEADER_ONLY
-#include "stringzilla/ngrams/serial.h"      // `sz_ngrams_engine_close_`
+#include "stringzilla/ngrams/serial.h"      // `sz_ngrams_engine_free_`
 #include "stringzilla/ngrams/haswell.h"     // `sz_ngrams_engine_init_haswell`
 #include "stringzilla/ngrams/skylake.h"     // `sz_ngrams_engine_init_skylake`
 #include "stringzilla/ngrams/neon.h"        // `sz_ngrams_engine_init_neon`
@@ -679,7 +679,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init(sz_ngrams_engine_t *engine, sz
 
 STRINGZILLA_API void sz_ngrams_engine_free(sz_ngrams_engine_t *engine, sz_stream_t stream) {
     sz_engine_release_device_(&engine->tables, engine->capability, stream);
-    sz_ngrams_engine_close_(engine, stream);
+    sz_ngrams_engine_free_(engine, stream);
 }
 
 STRINGZILLA_API sz_status_t sz_ngrams_overlaps(sz_ngrams_engine_t const *engine, sz_strings_view_t const *candidates,

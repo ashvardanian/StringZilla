@@ -19,12 +19,12 @@
  *  a capacity × alignment sweep, and ≥ 2,000,000 random valid/malformed inputs at <tt>svcntb()==64</tt>
  *  (so one window == one 64-bit lane-mask domain) - but that campaign predates the flat BMP leaf
  *  and must be re-run on Arm hardware to cover it. The flat table is bit-exact with the cascade by
- *  construction (see @c sz_utf8_word_break_flat_bmp_), and the flat leaf's throughput on Arm is
+ *  construction (see @c sz_utf8_wordbreaks_flat_bmp_), and the flat leaf's throughput on Arm is
  *  likewise unmeasured to date.
  *
  *  Implementation note: the engine's <tt><<k</tt> / <tt>>>1</tt> lane algebra is realized with @c svext-based
- *  shift macros (<tt>sz_utf8_word_break_lane_up_sve2_(v, k)</tt> /
- *  <tt>sz_utf8_word_break_lane_dn_sve2_(v, k)</tt>) so the shift amount stays an integer-constant
+ *  shift macros (<tt>sz_utf8_wordbreaks_lane_up_sve2_(v, k)</tt> /
+ *  <tt>sz_utf8_wordbreaks_lane_dn_sve2_(v, k)</tt>) so the shift amount stays an integer-constant
  *  expression and the whole file compiles as both C99 and C++, matching the sibling kernels.
  */
 #ifndef STRINGZILLA_UTF8_WORDBREAKS_SVE2_H_
@@ -35,8 +35,8 @@
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_SVE2_
 
-#include "stringzilla/utf8_wordbreaks/tables.h" // `sz_utf8_word_break_newline_k`
-#include "stringzilla/utf8_wordbreaks/serial.h" // `sz_utf8_word_break_carry_t`
+#include "stringzilla/utf8_wordbreaks/tables.h" // `sz_utf8_wordbreaks_newline_k`
+#include "stringzilla/utf8_wordbreaks/serial.h" // `sz_utf8_wordbreaks_carry_t`
 #include "stringzilla/utf8_runes/sve2.h"        // `sz_utf8_rune_cascade_sve2_`
 
 #if defined(__cplusplus)
@@ -54,35 +54,35 @@ extern "C" {
 
 /** Word_Break class byte for sixteen-bit-wide BMP codepoints (per-lane high = cp>>8, low =
  *  cp&0xFF). */
-STRINGZILLA_INLINE svuint8_t sz_utf8_word_break_bmp_class_sve2_(svuint8_t high_u8x, svuint8_t low_u8x) {
-    return sz_utf8_rune_flat_lookup_sve2_(sz_utf8_word_break_bmp_page_lut_, sz_utf8_word_break_flat_bmp_, high_u8x,
+STRINGZILLA_INLINE svuint8_t sz_utf8_wordbreaks_bmp_class_sve2_(svuint8_t high_u8x, svuint8_t low_u8x) {
+    return sz_utf8_rune_flat_lookup_sve2_(sz_utf8_wordbreaks_bmp_page_lut_, sz_utf8_wordbreaks_flat_bmp_, high_u8x,
                                           low_u8x);
 }
 
 /** Word_Break class byte for sixteen astral codepoints over the 20-bit offset = cp - 0x10000. */
-STRINGZILLA_INLINE svuint8_t sz_utf8_word_break_astral_class_sve2_(svuint8_t plane_off_u8x, svuint8_t high_u8x,
+STRINGZILLA_INLINE svuint8_t sz_utf8_wordbreaks_astral_class_sve2_(svuint8_t plane_off_u8x, svuint8_t high_u8x,
                                                                    svuint8_t low_u8x) {
     svbool_t const pg_b8x = svptrue_b8();
     svuint8_t const n4_u8x = svand_n_u8_x(pg_b8x, plane_off_u8x, 0x0F);
     svuint8_t const n3_u8x = svand_n_u8_x(pg_b8x, svlsr_n_u8_x(pg_b8x, high_u8x, 4), 0x0F);
     svuint8_t const stage1_index_u8x = svorr_u8_x(pg_b8x, svlsl_n_u8_x(pg_b8x, n4_u8x, 4), n3_u8x);
-    svuint8_t const page_u8x = sz_utf8_rune_lut_sve2_(sz_utf8_word_break_astral_stage1_, 256, stage1_index_u8x);
+    svuint8_t const page_u8x = sz_utf8_rune_lut_sve2_(sz_utf8_wordbreaks_astral_stage1_, 256, stage1_index_u8x);
     svuint8_t const n2_u8x = svand_n_u8_x(pg_b8x, high_u8x, 0x0F);
     svuint8_t const leaf2_u8x = sz_utf8_rune_cascade_sve2_(
-        sz_utf8_word_break_astral_stage2_low_, sz_utf8_word_break_astral_stage2_low_count_k / 16, page_u8x, n2_u8x);
+        sz_utf8_wordbreaks_astral_stage2_low_, sz_utf8_wordbreaks_astral_stage2_low_count_k / 16, page_u8x, n2_u8x);
     svuint8_t const n1_u8x = svand_n_u8_x(pg_b8x, svlsr_n_u8_x(pg_b8x, low_u8x, 4), 0x0F);
     svuint8_t const leaf_lo_u8x = sz_utf8_rune_cascade_sve2_(
-        sz_utf8_word_break_astral_stage3_low_, sz_utf8_word_break_astral_stage3_low_count_k / 16, leaf2_u8x, n1_u8x);
+        sz_utf8_wordbreaks_astral_stage3_low_, sz_utf8_wordbreaks_astral_stage3_low_count_k / 16, leaf2_u8x, n1_u8x);
     svuint8_t const leaf_hi_u8x = sz_utf8_rune_cascade_sve2_(
-        sz_utf8_word_break_astral_stage3_high_, sz_utf8_word_break_astral_stage3_high_count_k / 16, leaf2_u8x, n1_u8x);
+        sz_utf8_wordbreaks_astral_stage3_high_, sz_utf8_wordbreaks_astral_stage3_high_count_k / 16, leaf2_u8x, n1_u8x);
     svuint8_t const n0_u8x = svand_n_u8_x(pg_b8x, low_u8x, 0x0F);
     svuint8_t const leaf_group_u8x = svorr_u8_x(
         pg_b8x, svand_n_u8_x(pg_b8x, svlsr_n_u8_x(pg_b8x, leaf_lo_u8x, 4), 0x0F), svlsl_n_u8_x(pg_b8x, leaf_hi_u8x, 4));
     svuint8_t const leaf_low_nibble_u8x = svand_n_u8_x(pg_b8x, leaf_lo_u8x, 0x0F);
     svuint8_t const stage4_index_u8x = svorr_u8_x(pg_b8x, svlsl_n_u8_x(pg_b8x, leaf_low_nibble_u8x, 4), n0_u8x);
     svuint8_t result_u8x = svdup_n_u8(0);
-    for (int group = 0; group < (int)sz_utf8_word_break_astral_leaf_groups_k; ++group) {
-        svuint8_t const value_u8x = sz_utf8_rune_lut_sve2_(sz_utf8_word_break_astral_stage4_groups_ + group * 256, 256,
+    for (int group = 0; group < (int)sz_utf8_wordbreaks_astral_leaf_groups_k; ++group) {
+        svuint8_t const value_u8x = sz_utf8_rune_lut_sve2_(sz_utf8_wordbreaks_astral_stage4_groups_ + group * 256, 256,
                                                            stage4_index_u8x);
         result_u8x = svsel_u8(svcmpeq_n_u8(pg_b8x, leaf_group_u8x, (sz_u8_t)group), value_u8x, result_u8x);
     }
@@ -121,16 +121,16 @@ STRINGZILLA_INLINE svbool_t sz_utf8_u64_to_pred_sve2_(sz_u64_t mask, sz_size_t l
 }
 
 /** Decode + classify one window. */
-typedef struct sz_utf8_word_window_sve2_t {
-    sz_utf8_word_break_partition_t partition;
+typedef struct sz_utf8_wordbreaks_window_sve2_t {
+    sz_utf8_wordbreaks_partition_t partition;
     sz_u64_t four_byte_starts;
     sz_size_t loaded;
-} sz_utf8_word_window_sve2_t;
+} sz_utf8_wordbreaks_window_sve2_t;
 
 /** Decode one window into per-lane (high, low, plane_off) substrate bytes + the codepoint
  *  partition. */
-STRINGZILLA_INLINE sz_utf8_word_window_sve2_t sz_utf8_word_decode_window_sve2_( //
-    sz_u8_t const *text, sz_size_t available, int at_end_of_text,               //
+STRINGZILLA_INLINE sz_utf8_wordbreaks_window_sve2_t sz_utf8_wordbreaks_decode_window_sve2_( //
+    sz_u8_t const *text, sz_size_t available, int at_end_of_text,                           //
     sz_u8_t *high_out, sz_u8_t *low_out, sz_u8_t *plane_off_out) {
 
     svbool_t const pg_b8x = svptrue_b8();
@@ -201,8 +201,8 @@ STRINGZILLA_INLINE sz_utf8_word_window_sve2_t sz_utf8_word_decode_window_sve2_( 
     svst1_u8(loaded_b8x, low_out, low_u8x);
     svst1_u8(loaded_b8x, plane_off_out, plane_off_u8x);
 
-    sz_utf8_word_window_sve2_t result;
-    result.partition = sz_utf8_word_break_partition_from_masks_(continuation, length_two, length_three, length_four,
+    sz_utf8_wordbreaks_window_sve2_t result;
+    result.partition = sz_utf8_wordbreaks_partition_from_masks_(continuation, length_two, length_three, length_four,
                                                                 bad_second_byte, valid, at_end_of_text);
     result.four_byte_starts = four_strict;
     result.loaded = loaded;
@@ -211,22 +211,22 @@ STRINGZILLA_INLINE sz_utf8_word_window_sve2_t sz_utf8_word_decode_window_sve2_( 
 
 /** Classify each lane of one window into its Word_Break class byte (ASCII/BMP/astral,
  *  forced-Other). */
-STRINGZILLA_INLINE void sz_utf8_word_classify_window_sve2_(            //
+STRINGZILLA_INLINE void sz_utf8_wordbreaks_classify_window_sve2_(      //
     sz_u8_t const *high, sz_u8_t const *low, sz_u8_t const *plane_off, //
     sz_u64_t four_byte_starts, sz_u64_t forced_other, sz_size_t loaded, sz_u8_t *out) {
     svbool_t const loaded_b8x = svwhilelt_b8_u64(0, (sz_u64_t)loaded);
     svuint8_t const high_u8x = svld1_u8(loaded_b8x, high);
     svuint8_t const low_u8x = svld1_u8(loaded_b8x, low);
-    svuint8_t classes_u8x = sz_utf8_word_break_bmp_class_sve2_(high_u8x, low_u8x);
+    svuint8_t classes_u8x = sz_utf8_wordbreaks_bmp_class_sve2_(high_u8x, low_u8x);
     if (four_byte_starts) {
         svuint8_t const plane_off_u8x = svld1_u8(loaded_b8x, plane_off);
         svbool_t const four_b8x = sz_utf8_u64_to_pred_sve2_(four_byte_starts, loaded);
-        classes_u8x = svsel_u8(four_b8x, sz_utf8_word_break_astral_class_sve2_(plane_off_u8x, high_u8x, low_u8x),
+        classes_u8x = svsel_u8(four_b8x, sz_utf8_wordbreaks_astral_class_sve2_(plane_off_u8x, high_u8x, low_u8x),
                                classes_u8x);
     }
     if (forced_other) {
         svbool_t const other_b8x = sz_utf8_u64_to_pred_sve2_(forced_other, loaded);
-        classes_u8x = svsel_u8(other_b8x, svdup_n_u8((sz_u8_t)sz_utf8_word_break_other_k), classes_u8x);
+        classes_u8x = svsel_u8(other_b8x, svdup_n_u8((sz_u8_t)sz_utf8_wordbreaks_other_k), classes_u8x);
     }
     svst1_u8(loaded_b8x, out, classes_u8x);
 }
@@ -234,8 +234,8 @@ STRINGZILLA_INLINE void sz_utf8_word_classify_window_sve2_(            //
 /** Full-width SVE2 rule engine; the portable @c sz_u64_t engine's <tt><<k</tt> / <tt>>>1</tt> lane
  *  algebra is realized on per-lane 0/1 vectors via @c svext-based lane shifts, which scale
  *  beyond a 64-bit movemask. */
-STRINGZILLA_INLINE svuint8_t sz_utf8_word_break_lane_up1_sve2_(svuint8_t a_u8x) { return svinsr_n_u8(a_u8x, 0); }
-STRINGZILLA_INLINE svuint8_t sz_utf8_word_break_lane_dn1_sve2_(svuint8_t a_u8x) {
+STRINGZILLA_INLINE svuint8_t sz_utf8_wordbreaks_lane_up1_sve2_(svuint8_t a_u8x) { return svinsr_n_u8(a_u8x, 0); }
+STRINGZILLA_INLINE svuint8_t sz_utf8_wordbreaks_lane_dn1_sve2_(svuint8_t a_u8x) {
     return svext_u8(a_u8x, svdup_n_u8(0), 1);
 }
 
@@ -244,103 +244,103 @@ STRINGZILLA_INLINE svuint8_t sz_utf8_word_break_lane_dn1_sve2_(svuint8_t a_u8x) 
  *  intrinsic unchanged. Macros also keep this header a single code path for C99 and C++, as the C99
  *  library compiles it in <tt>src/capabilities/sve2.c</tt>, which cannot parse C++ templates or an
  *  <tt>extern "C++"</tt> island. */
-#define sz_utf8_word_break_lane_up_sve2_(v, k) svrev_u8(svext_u8(svrev_u8((v)), svdup_n_u8(0), (k)))
-#define sz_utf8_word_break_lane_dn_sve2_(v, k) svext_u8((v), svdup_n_u8(0), (k))
+#define sz_utf8_wordbreaks_lane_up_sve2_(v, k) svrev_u8(svext_u8(svrev_u8((v)), svdup_n_u8(0), (k)))
+#define sz_utf8_wordbreaks_lane_dn_sve2_(v, k) svext_u8((v), svdup_n_u8(0), (k))
 
-STRINGZILLA_INLINE svuint8_t sz_utf8_word_break_fill_right_sve2_(svuint8_t seed_u8x, svuint8_t gate_u8x) {
+STRINGZILLA_INLINE svuint8_t sz_utf8_wordbreaks_fill_right_sve2_(svuint8_t seed_u8x, svuint8_t gate_u8x) {
     svbool_t const pg_b8x = svptrue_b8();
     svuint8_t bits_u8x = seed_u8x, reach_u8x = gate_u8x;
     bits_u8x = svorr_u8_x(pg_b8x, bits_u8x,
-                          svand_u8_x(pg_b8x, sz_utf8_word_break_lane_up_sve2_(bits_u8x, 1), reach_u8x));
-    reach_u8x = svand_u8_x(pg_b8x, reach_u8x, sz_utf8_word_break_lane_up_sve2_(reach_u8x, 1));
+                          svand_u8_x(pg_b8x, sz_utf8_wordbreaks_lane_up_sve2_(bits_u8x, 1), reach_u8x));
+    reach_u8x = svand_u8_x(pg_b8x, reach_u8x, sz_utf8_wordbreaks_lane_up_sve2_(reach_u8x, 1));
     bits_u8x = svorr_u8_x(pg_b8x, bits_u8x,
-                          svand_u8_x(pg_b8x, sz_utf8_word_break_lane_up_sve2_(bits_u8x, 2), reach_u8x));
-    reach_u8x = svand_u8_x(pg_b8x, reach_u8x, sz_utf8_word_break_lane_up_sve2_(reach_u8x, 2));
+                          svand_u8_x(pg_b8x, sz_utf8_wordbreaks_lane_up_sve2_(bits_u8x, 2), reach_u8x));
+    reach_u8x = svand_u8_x(pg_b8x, reach_u8x, sz_utf8_wordbreaks_lane_up_sve2_(reach_u8x, 2));
     bits_u8x = svorr_u8_x(pg_b8x, bits_u8x,
-                          svand_u8_x(pg_b8x, sz_utf8_word_break_lane_up_sve2_(bits_u8x, 4), reach_u8x));
-    reach_u8x = svand_u8_x(pg_b8x, reach_u8x, sz_utf8_word_break_lane_up_sve2_(reach_u8x, 4));
+                          svand_u8_x(pg_b8x, sz_utf8_wordbreaks_lane_up_sve2_(bits_u8x, 4), reach_u8x));
+    reach_u8x = svand_u8_x(pg_b8x, reach_u8x, sz_utf8_wordbreaks_lane_up_sve2_(reach_u8x, 4));
     bits_u8x = svorr_u8_x(pg_b8x, bits_u8x,
-                          svand_u8_x(pg_b8x, sz_utf8_word_break_lane_up_sve2_(bits_u8x, 8), reach_u8x));
-    reach_u8x = svand_u8_x(pg_b8x, reach_u8x, sz_utf8_word_break_lane_up_sve2_(reach_u8x, 8));
+                          svand_u8_x(pg_b8x, sz_utf8_wordbreaks_lane_up_sve2_(bits_u8x, 8), reach_u8x));
+    reach_u8x = svand_u8_x(pg_b8x, reach_u8x, sz_utf8_wordbreaks_lane_up_sve2_(reach_u8x, 8));
     bits_u8x = svorr_u8_x(pg_b8x, bits_u8x,
-                          svand_u8_x(pg_b8x, sz_utf8_word_break_lane_up_sve2_(bits_u8x, 16), reach_u8x));
-    reach_u8x = svand_u8_x(pg_b8x, reach_u8x, sz_utf8_word_break_lane_up_sve2_(reach_u8x, 16));
+                          svand_u8_x(pg_b8x, sz_utf8_wordbreaks_lane_up_sve2_(bits_u8x, 16), reach_u8x));
+    reach_u8x = svand_u8_x(pg_b8x, reach_u8x, sz_utf8_wordbreaks_lane_up_sve2_(reach_u8x, 16));
     bits_u8x = svorr_u8_x(pg_b8x, bits_u8x,
-                          svand_u8_x(pg_b8x, sz_utf8_word_break_lane_up_sve2_(bits_u8x, 32), reach_u8x));
+                          svand_u8_x(pg_b8x, sz_utf8_wordbreaks_lane_up_sve2_(bits_u8x, 32), reach_u8x));
     return bits_u8x;
 }
-STRINGZILLA_INLINE svuint8_t sz_utf8_word_break_fill_left_sve2_(svuint8_t seed_u8x, svuint8_t gate_u8x) {
+STRINGZILLA_INLINE svuint8_t sz_utf8_wordbreaks_fill_left_sve2_(svuint8_t seed_u8x, svuint8_t gate_u8x) {
     svbool_t const pg_b8x = svptrue_b8();
     svuint8_t bits_u8x = seed_u8x, reach_u8x = gate_u8x;
     bits_u8x = svorr_u8_x(pg_b8x, bits_u8x,
-                          svand_u8_x(pg_b8x, sz_utf8_word_break_lane_dn_sve2_(bits_u8x, 1), reach_u8x));
-    reach_u8x = svand_u8_x(pg_b8x, reach_u8x, sz_utf8_word_break_lane_dn_sve2_(reach_u8x, 1));
+                          svand_u8_x(pg_b8x, sz_utf8_wordbreaks_lane_dn_sve2_(bits_u8x, 1), reach_u8x));
+    reach_u8x = svand_u8_x(pg_b8x, reach_u8x, sz_utf8_wordbreaks_lane_dn_sve2_(reach_u8x, 1));
     bits_u8x = svorr_u8_x(pg_b8x, bits_u8x,
-                          svand_u8_x(pg_b8x, sz_utf8_word_break_lane_dn_sve2_(bits_u8x, 2), reach_u8x));
-    reach_u8x = svand_u8_x(pg_b8x, reach_u8x, sz_utf8_word_break_lane_dn_sve2_(reach_u8x, 2));
+                          svand_u8_x(pg_b8x, sz_utf8_wordbreaks_lane_dn_sve2_(bits_u8x, 2), reach_u8x));
+    reach_u8x = svand_u8_x(pg_b8x, reach_u8x, sz_utf8_wordbreaks_lane_dn_sve2_(reach_u8x, 2));
     bits_u8x = svorr_u8_x(pg_b8x, bits_u8x,
-                          svand_u8_x(pg_b8x, sz_utf8_word_break_lane_dn_sve2_(bits_u8x, 4), reach_u8x));
-    reach_u8x = svand_u8_x(pg_b8x, reach_u8x, sz_utf8_word_break_lane_dn_sve2_(reach_u8x, 4));
+                          svand_u8_x(pg_b8x, sz_utf8_wordbreaks_lane_dn_sve2_(bits_u8x, 4), reach_u8x));
+    reach_u8x = svand_u8_x(pg_b8x, reach_u8x, sz_utf8_wordbreaks_lane_dn_sve2_(reach_u8x, 4));
     bits_u8x = svorr_u8_x(pg_b8x, bits_u8x,
-                          svand_u8_x(pg_b8x, sz_utf8_word_break_lane_dn_sve2_(bits_u8x, 8), reach_u8x));
-    reach_u8x = svand_u8_x(pg_b8x, reach_u8x, sz_utf8_word_break_lane_dn_sve2_(reach_u8x, 8));
+                          svand_u8_x(pg_b8x, sz_utf8_wordbreaks_lane_dn_sve2_(bits_u8x, 8), reach_u8x));
+    reach_u8x = svand_u8_x(pg_b8x, reach_u8x, sz_utf8_wordbreaks_lane_dn_sve2_(reach_u8x, 8));
     bits_u8x = svorr_u8_x(pg_b8x, bits_u8x,
-                          svand_u8_x(pg_b8x, sz_utf8_word_break_lane_dn_sve2_(bits_u8x, 16), reach_u8x));
-    reach_u8x = svand_u8_x(pg_b8x, reach_u8x, sz_utf8_word_break_lane_dn_sve2_(reach_u8x, 16));
+                          svand_u8_x(pg_b8x, sz_utf8_wordbreaks_lane_dn_sve2_(bits_u8x, 16), reach_u8x));
+    reach_u8x = svand_u8_x(pg_b8x, reach_u8x, sz_utf8_wordbreaks_lane_dn_sve2_(reach_u8x, 16));
     bits_u8x = svorr_u8_x(pg_b8x, bits_u8x,
-                          svand_u8_x(pg_b8x, sz_utf8_word_break_lane_dn_sve2_(bits_u8x, 32), reach_u8x));
+                          svand_u8_x(pg_b8x, sz_utf8_wordbreaks_lane_dn_sve2_(bits_u8x, 32), reach_u8x));
     return bits_u8x;
 }
-STRINGZILLA_INLINE svuint8_t sz_utf8_word_break_smear_right_sve2_(svuint8_t bits_u8x, svuint8_t reach_u8x) {
+STRINGZILLA_INLINE svuint8_t sz_utf8_wordbreaks_smear_right_sve2_(svuint8_t bits_u8x, svuint8_t reach_u8x) {
     svbool_t const pg_b8x = svptrue_b8();
-    for (int s = 0; s < sz_utf8_word_break_smear_steps_k; ++s)
+    for (int s = 0; s < sz_utf8_wordbreaks_smear_steps_k; ++s)
         bits_u8x = svorr_u8_x(pg_b8x, bits_u8x,
-                              svand_u8_x(pg_b8x, sz_utf8_word_break_lane_up1_sve2_(bits_u8x), reach_u8x));
+                              svand_u8_x(pg_b8x, sz_utf8_wordbreaks_lane_up1_sve2_(bits_u8x), reach_u8x));
     return bits_u8x;
 }
-STRINGZILLA_INLINE svuint8_t sz_utf8_word_break_ri_join_sve2_(svuint8_t ri_u8x, svuint8_t run_gate_u8x,
+STRINGZILLA_INLINE svuint8_t sz_utf8_wordbreaks_ri_join_sve2_(svuint8_t ri_u8x, svuint8_t run_gate_u8x,
                                                               int inbound_parity, svuint8_t *inclusive_out_u8x) {
     svbool_t const pg_b8x = svptrue_b8();
     svuint8_t bits_u8x = ri_u8x, reach_u8x = run_gate_u8x;
     bits_u8x = sveor_u8_x(pg_b8x, bits_u8x,
-                          svand_u8_x(pg_b8x, sz_utf8_word_break_lane_up_sve2_(bits_u8x, 1), reach_u8x));
-    reach_u8x = svand_u8_x(pg_b8x, reach_u8x, sz_utf8_word_break_lane_up_sve2_(reach_u8x, 1));
+                          svand_u8_x(pg_b8x, sz_utf8_wordbreaks_lane_up_sve2_(bits_u8x, 1), reach_u8x));
+    reach_u8x = svand_u8_x(pg_b8x, reach_u8x, sz_utf8_wordbreaks_lane_up_sve2_(reach_u8x, 1));
     bits_u8x = sveor_u8_x(pg_b8x, bits_u8x,
-                          svand_u8_x(pg_b8x, sz_utf8_word_break_lane_up_sve2_(bits_u8x, 2), reach_u8x));
-    reach_u8x = svand_u8_x(pg_b8x, reach_u8x, sz_utf8_word_break_lane_up_sve2_(reach_u8x, 2));
+                          svand_u8_x(pg_b8x, sz_utf8_wordbreaks_lane_up_sve2_(bits_u8x, 2), reach_u8x));
+    reach_u8x = svand_u8_x(pg_b8x, reach_u8x, sz_utf8_wordbreaks_lane_up_sve2_(reach_u8x, 2));
     bits_u8x = sveor_u8_x(pg_b8x, bits_u8x,
-                          svand_u8_x(pg_b8x, sz_utf8_word_break_lane_up_sve2_(bits_u8x, 4), reach_u8x));
-    reach_u8x = svand_u8_x(pg_b8x, reach_u8x, sz_utf8_word_break_lane_up_sve2_(reach_u8x, 4));
+                          svand_u8_x(pg_b8x, sz_utf8_wordbreaks_lane_up_sve2_(bits_u8x, 4), reach_u8x));
+    reach_u8x = svand_u8_x(pg_b8x, reach_u8x, sz_utf8_wordbreaks_lane_up_sve2_(reach_u8x, 4));
     bits_u8x = sveor_u8_x(pg_b8x, bits_u8x,
-                          svand_u8_x(pg_b8x, sz_utf8_word_break_lane_up_sve2_(bits_u8x, 8), reach_u8x));
-    reach_u8x = svand_u8_x(pg_b8x, reach_u8x, sz_utf8_word_break_lane_up_sve2_(reach_u8x, 8));
+                          svand_u8_x(pg_b8x, sz_utf8_wordbreaks_lane_up_sve2_(bits_u8x, 8), reach_u8x));
+    reach_u8x = svand_u8_x(pg_b8x, reach_u8x, sz_utf8_wordbreaks_lane_up_sve2_(reach_u8x, 8));
     bits_u8x = sveor_u8_x(pg_b8x, bits_u8x,
-                          svand_u8_x(pg_b8x, sz_utf8_word_break_lane_up_sve2_(bits_u8x, 16), reach_u8x));
-    reach_u8x = svand_u8_x(pg_b8x, reach_u8x, sz_utf8_word_break_lane_up_sve2_(reach_u8x, 16));
+                          svand_u8_x(pg_b8x, sz_utf8_wordbreaks_lane_up_sve2_(bits_u8x, 16), reach_u8x));
+    reach_u8x = svand_u8_x(pg_b8x, reach_u8x, sz_utf8_wordbreaks_lane_up_sve2_(reach_u8x, 16));
     bits_u8x = sveor_u8_x(pg_b8x, bits_u8x,
-                          svand_u8_x(pg_b8x, sz_utf8_word_break_lane_up_sve2_(bits_u8x, 32), reach_u8x));
+                          svand_u8_x(pg_b8x, sz_utf8_wordbreaks_lane_up_sve2_(bits_u8x, 32), reach_u8x));
     if (inbound_parity) {
         svuint8_t const lane0_u8x = svdup_u8_z(svwhilelt_b8_u64(0, 1), 1);
         bits_u8x = sveor_u8_x(
             pg_b8x, bits_u8x,
-            sz_utf8_word_break_fill_right_sve2_(svand_u8_x(pg_b8x, run_gate_u8x, lane0_u8x), run_gate_u8x));
+            sz_utf8_wordbreaks_fill_right_sve2_(svand_u8_x(pg_b8x, run_gate_u8x, lane0_u8x), run_gate_u8x));
     }
     *inclusive_out_u8x = bits_u8x;
     return svand_u8_x(pg_b8x, ri_u8x, sveor_u8_x(pg_b8x, bits_u8x, ri_u8x));
 }
-STRINGZILLA_INLINE sz_u8_t sz_utf8_word_break_at_first_sve2_(svuint8_t m_u8x, svuint8_t v_u8x) {
+STRINGZILLA_INLINE sz_u8_t sz_utf8_wordbreaks_at_first_sve2_(svuint8_t m_u8x, svuint8_t v_u8x) {
     svbool_t const pg_b8x = svptrue_b8();
     svbool_t const p_b8x = svcmpne_n_u8(pg_b8x, m_u8x, 0);
     svbool_t const first_b8x = svand_b_z(svptrue_b8(), p_b8x, svbrka_b_z(svptrue_b8(), p_b8x));
     return svlastb_u8(first_b8x, v_u8x);
 }
-STRINGZILLA_INLINE sz_u8_t sz_utf8_word_break_at_last_sve2_(svuint8_t m_u8x, svuint8_t v_u8x) {
+STRINGZILLA_INLINE sz_u8_t sz_utf8_wordbreaks_at_last_sve2_(svuint8_t m_u8x, svuint8_t v_u8x) {
     svbool_t const pg_b8x = svptrue_b8();
     return svlastb_u8(svcmpne_n_u8(pg_b8x, m_u8x, 0), v_u8x);
 }
-STRINGZILLA_INLINE sz_u8_t sz_utf8_word_break_lane0_sve2_(svuint8_t v_u8x) { return svlasta_u8(svpfalse_b(), v_u8x); }
+STRINGZILLA_INLINE sz_u8_t sz_utf8_wordbreaks_lane0_sve2_(svuint8_t v_u8x) { return svlasta_u8(svpfalse_b(), v_u8x); }
 
-STRINGZILLA_INLINE sz_size_t sz_utf8_word_break_decide_window_sve2_(                                        //
+STRINGZILLA_INLINE sz_size_t sz_utf8_wordbreaks_decide_window_sve2_(                                        //
     svuint8_t class_aletter_in_u8x, svuint8_t class_hebrew_in_u8x, svuint8_t class_numeric_in_u8x,          //
     svuint8_t class_katakana_in_u8x, svuint8_t class_extendnumlet_in_u8x, svuint8_t class_extend_in_u8x,    //
     svuint8_t class_zwj_in_u8x, svuint8_t class_format_in_u8x, svuint8_t class_midletter_in_u8x,            //
@@ -350,7 +350,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_word_break_decide_window_sve2_(            
     svuint8_t single_quote_byte_in_u8x,                                                                     //
     svuint8_t start_bytes_all_u8x, svuint8_t continuation_all_u8x, svuint8_t forced_other_u8x,              //
     svuint8_t length_two_u8x, svuint8_t length_three_u8x, svuint8_t length_four_u8x, svuint8_t classes_u8x, //
-    sz_size_t loaded, sz_utf8_word_break_carry_t *carry, sz_bool_t more_text, svbool_t *breaks_out_b8x,
+    sz_size_t loaded, sz_utf8_wordbreaks_carry_t *carry, sz_bool_t more_text, svbool_t *breaks_out_b8x,
     sz_u8_t *deferred_break_out) {
     svbool_t const pg_b8x = svptrue_b8();
 
@@ -415,12 +415,12 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_word_break_decide_window_sve2_(            
                                           sveor_n_u8_x(pg_b8x, truncated_u8x, 1));
 
     svuint8_t const flow_ignorable_u8x = svorr_u8_x(pg_b8x, continuation_u8x, lead_ignorable_u8x);
-    svuint8_t const aletter_right_base_u8x = sz_utf8_word_break_fill_right_sve2_(class_aletter_u8x, flow_ignorable_u8x);
-    svuint8_t const numeric_right_base_u8x = sz_utf8_word_break_fill_right_sve2_(class_numeric_u8x, flow_ignorable_u8x);
-    svuint8_t const hebrew_right_base_u8x = sz_utf8_word_break_fill_right_sve2_(class_hebrew_u8x, flow_ignorable_u8x);
-    svuint8_t const aletter_left_base_u8x = sz_utf8_word_break_fill_left_sve2_(class_aletter_u8x, flow_ignorable_u8x);
-    svuint8_t const numeric_left_base_u8x = sz_utf8_word_break_fill_left_sve2_(class_numeric_u8x, flow_ignorable_u8x);
-    svuint8_t const hebrew_left_base_u8x = sz_utf8_word_break_fill_left_sve2_(class_hebrew_u8x, flow_ignorable_u8x);
+    svuint8_t const aletter_right_base_u8x = sz_utf8_wordbreaks_fill_right_sve2_(class_aletter_u8x, flow_ignorable_u8x);
+    svuint8_t const numeric_right_base_u8x = sz_utf8_wordbreaks_fill_right_sve2_(class_numeric_u8x, flow_ignorable_u8x);
+    svuint8_t const hebrew_right_base_u8x = sz_utf8_wordbreaks_fill_right_sve2_(class_hebrew_u8x, flow_ignorable_u8x);
+    svuint8_t const aletter_left_base_u8x = sz_utf8_wordbreaks_fill_left_sve2_(class_aletter_u8x, flow_ignorable_u8x);
+    svuint8_t const numeric_left_base_u8x = sz_utf8_wordbreaks_fill_left_sve2_(class_numeric_u8x, flow_ignorable_u8x);
+    svuint8_t const hebrew_left_base_u8x = sz_utf8_wordbreaks_fill_left_sve2_(class_hebrew_u8x, flow_ignorable_u8x);
     svuint8_t const significant_leads_u8x = svand_u8_x(pg_b8x, start_bytes_u8x,
                                                        sveor_n_u8_x(pg_b8x, lead_ignorable_u8x, 1));
     svuint8_t const edge_region_u8x = svand_u8_x(
@@ -433,22 +433,22 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_word_break_decide_window_sve2_(            
     int const significant_any = svptest_any(svptrue_b8(), svcmpne_n_u8(pg_b8x, significant_leads_u8x, 0));
     if (carry->bridge_open && (significant_any || at_tail)) {
         sz_u8_t const first_class = significant_any
-                                        ? sz_utf8_word_break_at_first_sve2_(significant_leads_u8x, classes_u8x)
-                                        : (sz_u8_t)sz_utf8_word_break_other_k;
-        int const completes = (carry->bridge_kind == sz_utf8_word_break_bridge_numeric_k &&
-                               first_class == sz_utf8_word_break_numeric_k) ||
-                              (carry->bridge_kind == sz_utf8_word_break_bridge_aletter_k &&
-                               sz_utf8_word_break_is_aletter_or_hebrew_(first_class)) ||
-                              (carry->bridge_kind == sz_utf8_word_break_bridge_hebrew_k &&
-                               first_class == sz_utf8_word_break_hebrew_letter_k);
+                                        ? sz_utf8_wordbreaks_at_first_sve2_(significant_leads_u8x, classes_u8x)
+                                        : (sz_u8_t)sz_utf8_wordbreaks_other_k;
+        int const completes = (carry->bridge_kind == sz_utf8_wordbreaks_bridge_numeric_k &&
+                               first_class == sz_utf8_wordbreaks_numeric_k) ||
+                              (carry->bridge_kind == sz_utf8_wordbreaks_bridge_aletter_k &&
+                               sz_utf8_wordbreaks_is_aletter_or_hebrew_(first_class)) ||
+                              (carry->bridge_kind == sz_utf8_wordbreaks_bridge_hebrew_k &&
+                               first_class == sz_utf8_wordbreaks_hebrew_letter_k);
         deferred_break = (sz_u8_t)(!completes && carry->bridge_unprotected);
         if (!completes) left_property = carry->bridge_mid_class;
         carry->bridge_open = 0;
-        carry->bridge_kind = sz_utf8_word_break_bridge_none_k;
+        carry->bridge_kind = sz_utf8_wordbreaks_bridge_none_k;
     }
-    int const left_is_aletter = left_property == sz_utf8_word_break_aletter_k;
-    int const left_is_hebrew = left_property == sz_utf8_word_break_hebrew_letter_k;
-    int const left_is_numeric = left_property == sz_utf8_word_break_numeric_k;
+    int const left_is_aletter = left_property == sz_utf8_wordbreaks_aletter_k;
+    int const left_is_hebrew = left_property == sz_utf8_wordbreaks_hebrew_letter_k;
+    int const left_is_numeric = left_property == sz_utf8_wordbreaks_numeric_k;
 
     svuint8_t const seed_aletter_pre_u8x = (left_is_aletter || left_is_hebrew) ? edge_region_u8x : zeros_u8x;
     svuint8_t const seed_numeric_pre_u8x = left_is_numeric ? edge_region_u8x : zeros_u8x;
@@ -461,21 +461,21 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_word_break_decide_window_sve2_(            
                                                               sveor_n_u8_x(pg_b8x, double_quote_u8x, 1));
     svuint8_t const mid_open_aletter_u8x = svand_u8_x(
         pg_b8x, mid_letter_quotes_no_double_u8x,
-        svorr_u8_x(pg_b8x, sz_utf8_word_break_lane_up1_sve2_(aletter_right_base_u8x), seed_aletter_pre_u8x));
+        svorr_u8_x(pg_b8x, sz_utf8_wordbreaks_lane_up1_sve2_(aletter_right_base_u8x), seed_aletter_pre_u8x));
     svuint8_t const mid_open_numeric_u8x = svand_u8_x(
         pg_b8x, mid_num_quotes_no_double_u8x,
-        svorr_u8_x(pg_b8x, sz_utf8_word_break_lane_up1_sve2_(numeric_right_base_u8x), seed_numeric_pre_u8x));
+        svorr_u8_x(pg_b8x, sz_utf8_wordbreaks_lane_up1_sve2_(numeric_right_base_u8x), seed_numeric_pre_u8x));
     svuint8_t const mid_open_hebrew_u8x = svand_u8_x(
         pg_b8x, double_quote_u8x,
-        svorr_u8_x(pg_b8x, sz_utf8_word_break_lane_up1_sve2_(hebrew_right_base_u8x), seed_hebrew_pre_u8x));
+        svorr_u8_x(pg_b8x, sz_utf8_wordbreaks_lane_up1_sve2_(hebrew_right_base_u8x), seed_hebrew_pre_u8x));
     svuint8_t const mid_open_u8x = svorr_u8_x(pg_b8x, svorr_u8_x(pg_b8x, mid_open_aletter_u8x, mid_open_numeric_u8x),
                                               mid_open_hebrew_u8x);
     svuint8_t const bridge_u8x = svorr_u8_x(
         pg_b8x,
         svorr_u8_x(pg_b8x,
-                   svand_u8_x(pg_b8x, mid_open_aletter_u8x, sz_utf8_word_break_lane_dn1_sve2_(aletter_left_base_u8x)),
-                   svand_u8_x(pg_b8x, mid_open_numeric_u8x, sz_utf8_word_break_lane_dn1_sve2_(numeric_left_base_u8x))),
-        svand_u8_x(pg_b8x, mid_open_hebrew_u8x, sz_utf8_word_break_lane_dn1_sve2_(hebrew_left_base_u8x)));
+                   svand_u8_x(pg_b8x, mid_open_aletter_u8x, sz_utf8_wordbreaks_lane_dn1_sve2_(aletter_left_base_u8x)),
+                   svand_u8_x(pg_b8x, mid_open_numeric_u8x, sz_utf8_wordbreaks_lane_dn1_sve2_(numeric_left_base_u8x))),
+        svand_u8_x(pg_b8x, mid_open_hebrew_u8x, sz_utf8_wordbreaks_lane_dn1_sve2_(hebrew_left_base_u8x)));
     int const bridge_any = svptest_any(svptrue_b8(), svcmpne_n_u8(pg_b8x, bridge_u8x, 0));
 
     svuint8_t const flow_u8x = svorr_u8_x(pg_b8x, flow_ignorable_u8x, bridge_u8x);
@@ -487,28 +487,28 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_word_break_decide_window_sve2_(            
         numeric_left_u8x = numeric_left_base_u8x;
     }
     else {
-        aletter_right_u8x = sz_utf8_word_break_fill_right_sve2_(class_aletter_u8x, flow_u8x);
-        numeric_right_u8x = sz_utf8_word_break_fill_right_sve2_(class_numeric_u8x, flow_u8x);
-        aletter_left_u8x = sz_utf8_word_break_fill_left_sve2_(class_aletter_u8x, flow_u8x);
-        numeric_left_u8x = sz_utf8_word_break_fill_left_sve2_(class_numeric_u8x, flow_u8x);
+        aletter_right_u8x = sz_utf8_wordbreaks_fill_right_sve2_(class_aletter_u8x, flow_u8x);
+        numeric_right_u8x = sz_utf8_wordbreaks_fill_right_sve2_(class_numeric_u8x, flow_u8x);
+        aletter_left_u8x = sz_utf8_wordbreaks_fill_left_sve2_(class_aletter_u8x, flow_u8x);
+        numeric_left_u8x = sz_utf8_wordbreaks_fill_left_sve2_(class_numeric_u8x, flow_u8x);
     }
-    svuint8_t const katakana_right_u8x = sz_utf8_word_break_fill_right_sve2_(class_katakana_u8x, flow_u8x);
-    svuint8_t const extendnumlet_right_u8x = sz_utf8_word_break_fill_right_sve2_(class_extendnumlet_u8x, flow_u8x);
-    svuint8_t const hebrew_right_u8x = sz_utf8_word_break_fill_right_sve2_(class_hebrew_u8x, flow_u8x);
-    svuint8_t const katakana_left_u8x = sz_utf8_word_break_fill_left_sve2_(class_katakana_u8x, flow_u8x);
-    svuint8_t const extendnumlet_left_u8x = sz_utf8_word_break_fill_left_sve2_(class_extendnumlet_u8x, flow_u8x);
+    svuint8_t const katakana_right_u8x = sz_utf8_wordbreaks_fill_right_sve2_(class_katakana_u8x, flow_u8x);
+    svuint8_t const extendnumlet_right_u8x = sz_utf8_wordbreaks_fill_right_sve2_(class_extendnumlet_u8x, flow_u8x);
+    svuint8_t const hebrew_right_u8x = sz_utf8_wordbreaks_fill_right_sve2_(class_hebrew_u8x, flow_u8x);
+    svuint8_t const katakana_left_u8x = sz_utf8_wordbreaks_fill_left_sve2_(class_katakana_u8x, flow_u8x);
+    svuint8_t const extendnumlet_left_u8x = sz_utf8_wordbreaks_fill_left_sve2_(class_extendnumlet_u8x, flow_u8x);
 
-    svuint8_t previous_newline_u8x = sz_utf8_word_break_lane_up1_sve2_(
-        sz_utf8_word_break_smear_right_sve2_(class_newline_u8x, continuation_u8x));
-    svuint8_t previous_cr_u8x = sz_utf8_word_break_lane_up1_sve2_(
-        sz_utf8_word_break_smear_right_sve2_(class_cr_u8x, continuation_u8x));
+    svuint8_t previous_newline_u8x = sz_utf8_wordbreaks_lane_up1_sve2_(
+        sz_utf8_wordbreaks_smear_right_sve2_(class_newline_u8x, continuation_u8x));
+    svuint8_t previous_cr_u8x = sz_utf8_wordbreaks_lane_up1_sve2_(
+        sz_utf8_wordbreaks_smear_right_sve2_(class_cr_u8x, continuation_u8x));
     svuint8_t const previous_zwj_u8x = svorr_u8_x(
         pg_b8x,
-        sz_utf8_word_break_lane_up1_sve2_(sz_utf8_word_break_smear_right_sve2_(class_zwj_u8x, continuation_u8x)),
+        sz_utf8_wordbreaks_lane_up1_sve2_(sz_utf8_wordbreaks_smear_right_sve2_(class_zwj_u8x, continuation_u8x)),
         carry->prev_ends_in_zwj ? lane0mask_u8x : zeros_u8x);
-    int const left_is_cr = left_property == sz_utf8_word_break_cr_k;
-    int const left_is_newline = left_is_cr || left_property == sz_utf8_word_break_lf_k ||
-                                left_property == sz_utf8_word_break_newline_k;
+    int const left_is_cr = left_property == sz_utf8_wordbreaks_cr_k;
+    int const left_is_newline = left_is_cr || left_property == sz_utf8_wordbreaks_lf_k ||
+                                left_property == sz_utf8_wordbreaks_newline_k;
     if (left_is_cr) previous_cr_u8x = svorr_u8_x(pg_b8x, previous_cr_u8x, lane0mask_u8x);
     if (left_is_newline) previous_newline_u8x = svorr_u8_x(pg_b8x, previous_newline_u8x, lane0mask_u8x);
 
@@ -518,26 +518,26 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_word_break_decide_window_sve2_(            
         leading_mid_bridged
             ? svand_u8_x(
                   pg_b8x,
-                  sz_utf8_word_break_lane_up1_sve2_(sz_utf8_word_break_fill_right_sve2_(edge_region_u8x, flow_u8x)),
+                  sz_utf8_wordbreaks_lane_up1_sve2_(sz_utf8_wordbreaks_fill_right_sve2_(edge_region_u8x, flow_u8x)),
                   start_bytes_u8x)
             : zeros_u8x;
     svuint8_t const carry_seed_u8x = svorr_u8_x(pg_b8x, edge_region_u8x, carry_seed_extension_u8x);
     svuint8_t const seed_aletter_u8x = (left_is_aletter || left_is_hebrew) ? carry_seed_u8x : zeros_u8x;
     svuint8_t const seed_numeric_u8x = left_is_numeric ? carry_seed_u8x : zeros_u8x;
     svuint8_t const seed_hebrew_u8x = left_is_hebrew ? carry_seed_u8x : zeros_u8x;
-    svuint8_t const seed_katakana_u8x = (left_property == sz_utf8_word_break_katakana_k) ? carry_seed_u8x : zeros_u8x;
-    svuint8_t const seed_extendnumlet_u8x = (left_property == sz_utf8_word_break_extendnumlet_k) ? carry_seed_u8x
+    svuint8_t const seed_katakana_u8x = (left_property == sz_utf8_wordbreaks_katakana_k) ? carry_seed_u8x : zeros_u8x;
+    svuint8_t const seed_extendnumlet_u8x = (left_property == sz_utf8_wordbreaks_extendnumlet_k) ? carry_seed_u8x
                                                                                                  : zeros_u8x;
-    svuint8_t const previous_hebrew_u8x = svorr_u8_x(pg_b8x, sz_utf8_word_break_lane_up1_sve2_(hebrew_right_u8x),
+    svuint8_t const previous_hebrew_u8x = svorr_u8_x(pg_b8x, sz_utf8_wordbreaks_lane_up1_sve2_(hebrew_right_u8x),
                                                      seed_hebrew_u8x);
-    svuint8_t const previous_aletter_u8x = svorr_u8_x(pg_b8x, sz_utf8_word_break_lane_up1_sve2_(aletter_right_u8x),
+    svuint8_t const previous_aletter_u8x = svorr_u8_x(pg_b8x, sz_utf8_wordbreaks_lane_up1_sve2_(aletter_right_u8x),
                                                       seed_aletter_u8x);
-    svuint8_t const previous_numeric_u8x = svorr_u8_x(pg_b8x, sz_utf8_word_break_lane_up1_sve2_(numeric_right_u8x),
+    svuint8_t const previous_numeric_u8x = svorr_u8_x(pg_b8x, sz_utf8_wordbreaks_lane_up1_sve2_(numeric_right_u8x),
                                                       seed_numeric_u8x);
-    svuint8_t const previous_katakana_u8x = svorr_u8_x(pg_b8x, sz_utf8_word_break_lane_up1_sve2_(katakana_right_u8x),
+    svuint8_t const previous_katakana_u8x = svorr_u8_x(pg_b8x, sz_utf8_wordbreaks_lane_up1_sve2_(katakana_right_u8x),
                                                        seed_katakana_u8x);
     svuint8_t const previous_extendnumlet_u8x = svorr_u8_x(
-        pg_b8x, sz_utf8_word_break_lane_up1_sve2_(extendnumlet_right_u8x), seed_extendnumlet_u8x);
+        pg_b8x, sz_utf8_wordbreaks_lane_up1_sve2_(extendnumlet_right_u8x), seed_extendnumlet_u8x);
     svuint8_t const next_aletter_u8x = aletter_left_u8x;
     svuint8_t const next_numeric_u8x = numeric_left_u8x;
     svuint8_t const next_katakana_u8x = katakana_left_u8x;
@@ -570,21 +570,21 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_word_break_decide_window_sve2_(            
     }
 
     svuint8_t const previous_wseg_u8x = svorr_u8_x(
-        pg_b8x, sz_utf8_word_break_lane_up1_sve2_(sz_utf8_word_break_smear_right_sve2_(wseg_u8x, continuation_u8x)),
+        pg_b8x, sz_utf8_wordbreaks_lane_up1_sve2_(sz_utf8_wordbreaks_smear_right_sve2_(wseg_u8x, continuation_u8x)),
         carry->prev_is_wseg ? lane0mask_u8x : zeros_u8x);
     join_u8x = svorr_u8_x(pg_b8x, join_u8x, svand_u8_x(pg_b8x, previous_wseg_u8x, wseg_u8x));
 
     svuint8_t ri_inclusive_u8x = zeros_u8x;
     int const lane0_continues_ri =
-        carry->left_property == sz_utf8_word_break_regional_ind_k &&
-        (sz_utf8_word_break_lane0_sve2_(svorr_u8_x(pg_b8x, class_regional_u8x, flow_ignorable_u8x)) != 0);
+        carry->left_property == sz_utf8_wordbreaks_regional_ind_k &&
+        (sz_utf8_wordbreaks_lane0_sve2_(svorr_u8_x(pg_b8x, class_regional_u8x, flow_ignorable_u8x)) != 0);
     svuint8_t ri_run_gate_u8x = svorr_u8_x(
         pg_b8x,
-        svorr_u8_x(pg_b8x, sz_utf8_word_break_fill_right_sve2_(class_regional_u8x, flow_ignorable_u8x),
-                   sz_utf8_word_break_fill_left_sve2_(class_regional_u8x, flow_ignorable_u8x)),
+        svorr_u8_x(pg_b8x, sz_utf8_wordbreaks_fill_right_sve2_(class_regional_u8x, flow_ignorable_u8x),
+                   sz_utf8_wordbreaks_fill_left_sve2_(class_regional_u8x, flow_ignorable_u8x)),
         class_regional_u8x);
     if (lane0_continues_ri) ri_run_gate_u8x = svorr_u8_x(pg_b8x, ri_run_gate_u8x, lane0mask_u8x);
-    svuint8_t const ri_join_u8x = sz_utf8_word_break_ri_join_sve2_(
+    svuint8_t const ri_join_u8x = sz_utf8_wordbreaks_ri_join_sve2_(
         class_regional_u8x, ri_run_gate_u8x, lane0_continues_ri ? carry->ri_parity : 0, &ri_inclusive_u8x);
     join_u8x = svorr_u8_x(pg_b8x, join_u8x, ri_join_u8x);
 
@@ -608,11 +608,11 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_word_break_decide_window_sve2_(            
     svuint8_t const top_bit_u8x = at_tail ? zeros_u8x
                                           : svdup_u8_z(svcmpeq_n_u8(svptrue_b8(), iota_u8x, (sz_u8_t)high_lane), 1);
     svuint8_t const open_to_edge_u8x = svand_u8_x(
-        pg_b8x, sz_utf8_word_break_fill_right_sve2_(mid_open_u8x, reach_gate_u8x), top_bit_u8x);
+        pg_b8x, sz_utf8_wordbreaks_fill_right_sve2_(mid_open_u8x, reach_gate_u8x), top_bit_u8x);
     int const open_to_edge_any = !at_tail && svptest_any(svptrue_b8(), svcmpne_n_u8(pg_b8x, open_to_edge_u8x, 0));
     svuint8_t const undecided_u8x =
         open_to_edge_any
-            ? svand_u8_x(pg_b8x, mid_open_u8x, sz_utf8_word_break_fill_left_sve2_(open_to_edge_u8x, back_gate_u8x))
+            ? svand_u8_x(pg_b8x, mid_open_u8x, sz_utf8_wordbreaks_fill_left_sve2_(open_to_edge_u8x, back_gate_u8x))
             : zeros_u8x;
 
     svuint8_t const produced_u8x = svand_u8_x(
@@ -635,39 +635,39 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_word_break_decide_window_sve2_(            
 
     sz_u8_t left_out;
     if (!resolved_sig_any) {
-        int const carry_is_newline = left_property == sz_utf8_word_break_cr_k ||
-                                     left_property == sz_utf8_word_break_lf_k ||
-                                     left_property == sz_utf8_word_break_newline_k;
+        int const carry_is_newline = left_property == sz_utf8_wordbreaks_cr_k ||
+                                     left_property == sz_utf8_wordbreaks_lf_k ||
+                                     left_property == sz_utf8_wordbreaks_newline_k;
         svuint8_t const ignorable_here_u8x = svand_u8_x(pg_b8x, lead_ignorable_u8x, resolved_valid_u8x);
         int const ign_any = svptest_any(svptrue_b8(), svcmpne_n_u8(pg_b8x, ignorable_here_u8x, 0));
         if ((carry_is_newline || carry->have_prev == 0) && ign_any)
-            left_out = sz_utf8_word_break_at_first_sve2_(ignorable_here_u8x, classes_u8x);
+            left_out = sz_utf8_wordbreaks_at_first_sve2_(ignorable_here_u8x, classes_u8x);
         else left_out = left_property;
     }
     else {
-        sz_u8_t base_class = sz_utf8_word_break_at_last_sve2_(resolved_significant_u8x, classes_u8x);
-        int const base_is_newline = base_class == sz_utf8_word_break_cr_k || base_class == sz_utf8_word_break_lf_k ||
-                                    base_class == sz_utf8_word_break_newline_k;
-        svuint8_t const incl_to_last_u8x = sz_utf8_word_break_fill_left_sve2_(resolved_significant_u8x, ones_u8x);
+        sz_u8_t base_class = sz_utf8_wordbreaks_at_last_sve2_(resolved_significant_u8x, classes_u8x);
+        int const base_is_newline = base_class == sz_utf8_wordbreaks_cr_k || base_class == sz_utf8_wordbreaks_lf_k ||
+                                    base_class == sz_utf8_wordbreaks_newline_k;
+        svuint8_t const incl_to_last_u8x = sz_utf8_wordbreaks_fill_left_sve2_(resolved_significant_u8x, ones_u8x);
         svuint8_t const ignorable_after_u8x = svand_u8_x(pg_b8x,
                                                          svand_u8_x(pg_b8x, lead_ignorable_u8x, resolved_valid_u8x),
                                                          sveor_n_u8_x(pg_b8x, incl_to_last_u8x, 1));
         if (base_is_newline && svptest_any(svptrue_b8(), svcmpne_n_u8(pg_b8x, ignorable_after_u8x, 0)))
-            base_class = sz_utf8_word_break_at_first_sve2_(ignorable_after_u8x, classes_u8x);
+            base_class = sz_utf8_wordbreaks_at_first_sve2_(ignorable_after_u8x, classes_u8x);
         left_out = base_class;
     }
     carry->left_property = left_out;
     carry->have_prev = 1;
 
     if (resolved_sig_any) {
-        sz_u8_t const top_is_regional = sz_utf8_word_break_at_last_sve2_(resolved_significant_u8x, class_regional_u8x);
-        sz_u8_t const edge_parity = sz_utf8_word_break_at_last_sve2_(resolved_significant_u8x, ri_inclusive_u8x);
+        sz_u8_t const top_is_regional = sz_utf8_wordbreaks_at_last_sve2_(resolved_significant_u8x, class_regional_u8x);
+        sz_u8_t const edge_parity = sz_utf8_wordbreaks_at_last_sve2_(resolved_significant_u8x, ri_inclusive_u8x);
         carry->ri_parity = top_is_regional ? edge_parity : 0;
     }
 
     if (svptest_any(svptrue_b8(), svcmpne_n_u8(pg_b8x, resolved_starts_u8x, 0))) {
-        carry->prev_is_wseg = sz_utf8_word_break_at_last_sve2_(resolved_starts_u8x, wseg_u8x);
-        carry->prev_ends_in_zwj = sz_utf8_word_break_at_last_sve2_(resolved_starts_u8x, class_zwj_u8x);
+        carry->prev_is_wseg = sz_utf8_wordbreaks_at_last_sve2_(resolved_starts_u8x, wseg_u8x);
+        carry->prev_ends_in_zwj = sz_utf8_wordbreaks_at_last_sve2_(resolved_starts_u8x, class_zwj_u8x);
     }
     else {
         carry->prev_is_wseg = 0;
@@ -676,17 +676,17 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_word_break_decide_window_sve2_(            
 
     // Outbound bridge shadow: an unresolved Mid* at lane 0 (`resolved == 0`) is about to be consumed by the
     // driver's forced advance; carry its kind, class, and WB7a protection until a significant lead resolves it.
-    if (sz_utf8_word_break_lane0_sve2_(undecided_u8x)) {
+    if (sz_utf8_wordbreaks_lane0_sve2_(undecided_u8x)) {
         carry->bridge_open = 1;
-        carry->bridge_kind = sz_utf8_word_break_lane0_sve2_(mid_open_hebrew_u8x)
-                                 ? sz_utf8_word_break_bridge_hebrew_k
-                                 : (sz_utf8_word_break_lane0_sve2_(mid_open_numeric_u8x)
-                                        ? sz_utf8_word_break_bridge_numeric_k
-                                        : sz_utf8_word_break_bridge_aletter_k);
-        carry->bridge_mid_class = sz_utf8_word_break_lane0_sve2_(classes_u8x);
+        carry->bridge_kind = sz_utf8_wordbreaks_lane0_sve2_(mid_open_hebrew_u8x)
+                                 ? sz_utf8_wordbreaks_bridge_hebrew_k
+                                 : (sz_utf8_wordbreaks_lane0_sve2_(mid_open_numeric_u8x)
+                                        ? sz_utf8_wordbreaks_bridge_numeric_k
+                                        : sz_utf8_wordbreaks_bridge_aletter_k);
+        carry->bridge_mid_class = sz_utf8_wordbreaks_lane0_sve2_(classes_u8x);
         carry->bridge_unprotected =
             (sz_u8_t)(1u ^
-                      (sz_utf8_word_break_lane0_sve2_(svand_u8_x(pg_b8x, single_quote_u8x, previous_hebrew_u8x)) & 1u));
+                      (sz_utf8_wordbreaks_lane0_sve2_(svand_u8_x(pg_b8x, single_quote_u8x, previous_hebrew_u8x)) & 1u));
     }
 
     *deferred_break_out = deferred_break;
@@ -695,10 +695,10 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_word_break_decide_window_sve2_(            
 }
 
 /** Per-lane u16 (=(high<<8)|low) membership in any sorted [lo,hi] range → 0/1 byte mask; mirrors
- *  @c sz_utf8_word_break_range16_one_neon_ (not-below: high greater, or equal-high with low at
+ *  @c sz_utf8_wordbreaks_range16_one_neon_ (not-below: high greater, or equal-high with low at
  *  least lo; symmetric for not-above). Used by the WSegSpace / Extended_Pictographic scans inside
- *  @ref sz_utf8_word_break_resolve_window_sve2_. */
-STRINGZILLA_INLINE svuint8_t sz_utf8_word_break_range16_sve2_(svuint8_t high_u8x, svuint8_t low_u8x,
+ *  @ref sz_utf8_wordbreaks_resolve_window_sve2_. */
+STRINGZILLA_INLINE svuint8_t sz_utf8_wordbreaks_range16_sve2_(svuint8_t high_u8x, svuint8_t low_u8x,
                                                               sz_u16_t const *lo_t, sz_u16_t const *hi_t, int count) {
     svbool_t const pg_b8x = svptrue_b8();
     svbool_t acc_b8x = svpfalse_b();
@@ -721,12 +721,12 @@ STRINGZILLA_INLINE svuint8_t sz_utf8_word_break_range16_sve2_(svuint8_t high_u8x
  *  quote bytes + partition masks, then decides for @p complete_limit and re-resolves the carry to
  *  @p adv when an open bridge is still undecided at the edge - the two-edge carry logic mirroring
  *  the NEON driver. */
-STRINGZILLA_INLINE sz_size_t sz_utf8_word_break_resolve_window_sve2_(                                              //
+STRINGZILLA_INLINE sz_size_t sz_utf8_wordbreaks_resolve_window_sve2_(                                              //
     sz_u8_t const *raw, sz_u8_t const *high_a, sz_u8_t const *low_a, sz_u8_t const *plane_a, sz_u8_t const *cls_a, //
     sz_u64_t start_bytes_all, sz_u64_t length_two, sz_u64_t length_three, sz_u64_t length_four,                    //
     sz_u64_t continuation_all, sz_u64_t forced_other, sz_u64_t four_byte_starts,                                   //
     sz_size_t loaded, sz_size_t complete_limit, sz_bool_t more_text, int want_pictographic,                        //
-    sz_utf8_word_break_carry_t *carry, svbool_t *breaks_out_b8x, sz_u8_t *deferred_break_out) {
+    sz_utf8_wordbreaks_carry_t *carry, svbool_t *breaks_out_b8x, sz_u8_t *deferred_break_out) {
 
     svbool_t const pg_b8x = svptrue_b8();
     svbool_t const loaded_b8x = svwhilelt_b8_u64(0, (sz_u64_t)loaded);
@@ -745,39 +745,39 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_word_break_resolve_window_sve2_(           
                                    valid;
     if (truncated_raw)
         classes_u8x = svsel_u8(sz_utf8_u64_to_pred_sve2_(truncated_raw, loaded),
-                               svdup_n_u8((sz_u8_t)sz_utf8_word_break_other_k), classes_u8x);
+                               svdup_n_u8((sz_u8_t)sz_utf8_wordbreaks_other_k), classes_u8x);
 
     // 15 Word_Break class masks as in-register 0/1 byte vectors.
     svuint8_t const class_aletter_u8x = svdup_u8_z(
-        svcmpeq_n_u8(loaded_b8x, classes_u8x, (sz_u8_t)sz_utf8_word_break_aletter_k), 1);
+        svcmpeq_n_u8(loaded_b8x, classes_u8x, (sz_u8_t)sz_utf8_wordbreaks_aletter_k), 1);
     svuint8_t const class_hebrew_u8x = svdup_u8_z(
-        svcmpeq_n_u8(loaded_b8x, classes_u8x, (sz_u8_t)sz_utf8_word_break_hebrew_letter_k), 1);
+        svcmpeq_n_u8(loaded_b8x, classes_u8x, (sz_u8_t)sz_utf8_wordbreaks_hebrew_letter_k), 1);
     svuint8_t const class_numeric_u8x = svdup_u8_z(
-        svcmpeq_n_u8(loaded_b8x, classes_u8x, (sz_u8_t)sz_utf8_word_break_numeric_k), 1);
+        svcmpeq_n_u8(loaded_b8x, classes_u8x, (sz_u8_t)sz_utf8_wordbreaks_numeric_k), 1);
     svuint8_t const class_katakana_u8x = svdup_u8_z(
-        svcmpeq_n_u8(loaded_b8x, classes_u8x, (sz_u8_t)sz_utf8_word_break_katakana_k), 1);
+        svcmpeq_n_u8(loaded_b8x, classes_u8x, (sz_u8_t)sz_utf8_wordbreaks_katakana_k), 1);
     svuint8_t const class_extendnumlet_u8x = svdup_u8_z(
-        svcmpeq_n_u8(loaded_b8x, classes_u8x, (sz_u8_t)sz_utf8_word_break_extendnumlet_k), 1);
+        svcmpeq_n_u8(loaded_b8x, classes_u8x, (sz_u8_t)sz_utf8_wordbreaks_extendnumlet_k), 1);
     svuint8_t const class_extend_u8x = svdup_u8_z(
-        svcmpeq_n_u8(loaded_b8x, classes_u8x, (sz_u8_t)sz_utf8_word_break_extend_k), 1);
-    svuint8_t const class_zwj_u8x = svdup_u8_z(svcmpeq_n_u8(loaded_b8x, classes_u8x, (sz_u8_t)sz_utf8_word_break_zwj_k),
+        svcmpeq_n_u8(loaded_b8x, classes_u8x, (sz_u8_t)sz_utf8_wordbreaks_extend_k), 1);
+    svuint8_t const class_zwj_u8x = svdup_u8_z(svcmpeq_n_u8(loaded_b8x, classes_u8x, (sz_u8_t)sz_utf8_wordbreaks_zwj_k),
                                                1);
     svuint8_t const class_format_u8x = svdup_u8_z(
-        svcmpeq_n_u8(loaded_b8x, classes_u8x, (sz_u8_t)sz_utf8_word_break_format_k), 1);
+        svcmpeq_n_u8(loaded_b8x, classes_u8x, (sz_u8_t)sz_utf8_wordbreaks_format_k), 1);
     svuint8_t const class_midletter_u8x = svdup_u8_z(
-        svcmpeq_n_u8(loaded_b8x, classes_u8x, (sz_u8_t)sz_utf8_word_break_midletter_k), 1);
+        svcmpeq_n_u8(loaded_b8x, classes_u8x, (sz_u8_t)sz_utf8_wordbreaks_midletter_k), 1);
     svuint8_t const class_midnum_u8x = svdup_u8_z(
-        svcmpeq_n_u8(loaded_b8x, classes_u8x, (sz_u8_t)sz_utf8_word_break_midnum_k), 1);
+        svcmpeq_n_u8(loaded_b8x, classes_u8x, (sz_u8_t)sz_utf8_wordbreaks_midnum_k), 1);
     svuint8_t const class_mid_quotes_u8x = svdup_u8_z(
-        svcmpeq_n_u8(loaded_b8x, classes_u8x, (sz_u8_t)sz_utf8_word_break_mid_quotes_k), 1);
-    svuint8_t const class_cr_u8x = svdup_u8_z(svcmpeq_n_u8(loaded_b8x, classes_u8x, (sz_u8_t)sz_utf8_word_break_cr_k),
+        svcmpeq_n_u8(loaded_b8x, classes_u8x, (sz_u8_t)sz_utf8_wordbreaks_mid_quotes_k), 1);
+    svuint8_t const class_cr_u8x = svdup_u8_z(svcmpeq_n_u8(loaded_b8x, classes_u8x, (sz_u8_t)sz_utf8_wordbreaks_cr_k),
                                               1);
-    svuint8_t const class_lf_u8x = svdup_u8_z(svcmpeq_n_u8(loaded_b8x, classes_u8x, (sz_u8_t)sz_utf8_word_break_lf_k),
+    svuint8_t const class_lf_u8x = svdup_u8_z(svcmpeq_n_u8(loaded_b8x, classes_u8x, (sz_u8_t)sz_utf8_wordbreaks_lf_k),
                                               1);
     svuint8_t const class_newline_u8x = svdup_u8_z(
-        svcmpeq_n_u8(loaded_b8x, classes_u8x, (sz_u8_t)sz_utf8_word_break_newline_k), 1);
+        svcmpeq_n_u8(loaded_b8x, classes_u8x, (sz_u8_t)sz_utf8_wordbreaks_newline_k), 1);
     svuint8_t const class_regional_u8x = svdup_u8_z(
-        svcmpeq_n_u8(loaded_b8x, classes_u8x, (sz_u8_t)sz_utf8_word_break_regional_ind_k), 1);
+        svcmpeq_n_u8(loaded_b8x, classes_u8x, (sz_u8_t)sz_utf8_wordbreaks_regional_ind_k), 1);
 
     svuint8_t const validv_u8x = svdup_u8_z(loaded_b8x, 1);
     svuint8_t const raw_u8x = svld1_u8(loaded_b8x, raw);
@@ -802,8 +802,8 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_word_break_resolve_window_sve2_(           
     if (svptest_any(loaded_b8x, svcmpne_n_u8(pg_b8x, bmp_lane_u8x, 0))) {
         wseg_multibyte_u8x = svand_u8_x(
             pg_b8x,
-            sz_utf8_word_break_range16_sve2_(high_u8x, low_u8x, sz_utf8_word_break_wseg_lo_,
-                                             sz_utf8_word_break_wseg_hi_, sz_utf8_word_break_wseg_count_k),
+            sz_utf8_wordbreaks_range16_sve2_(high_u8x, low_u8x, sz_utf8_wordbreaks_wseg_low_,
+                                             sz_utf8_wordbreaks_wseg_high_, sz_utf8_wordbreaks_wseg_count_k),
             bmp_lane_u8x);
     }
     svuint8_t const wseg_u8x = svorr_u8_x(pg_b8x, wseg_multibyte_u8x, wseg_ascii_u8x);
@@ -816,19 +816,19 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_word_break_resolve_window_sve2_(           
         svuint8_t const plane_one_u8x = svdup_u8_z(svcmpeq_n_u8(pg_b8x, plane_off_u8x, 0), 1);
         svuint8_t const pict_bmp_u8x = svand_u8_x(
             pg_b8x,
-            svand_u8_x(
-                pg_b8x,
-                sz_utf8_word_break_range16_sve2_(high_u8x, low_u8x, sz_utf8_word_break_pict_bmp_lo_,
-                                                 sz_utf8_word_break_pict_bmp_hi_, sz_utf8_word_break_pict_bmp_count_k),
-                non_ascii_u8x),
+            svand_u8_x(pg_b8x,
+                       sz_utf8_wordbreaks_range16_sve2_(high_u8x, low_u8x, sz_utf8_wordbreaks_pict_bmp_low_,
+                                                        sz_utf8_wordbreaks_pict_bmp_high_,
+                                                        sz_utf8_wordbreaks_pict_bmp_count_k),
+                       non_ascii_u8x),
             sveor_n_u8_x(pg_b8x, four_u8x, 1));
         svuint8_t const pict_smp_u8x = svand_u8_x(
             pg_b8x,
-            svand_u8_x(
-                pg_b8x,
-                sz_utf8_word_break_range16_sve2_(high_u8x, low_u8x, sz_utf8_word_break_pict_smp_lo_,
-                                                 sz_utf8_word_break_pict_smp_hi_, sz_utf8_word_break_pict_smp_count_k),
-                four_u8x),
+            svand_u8_x(pg_b8x,
+                       sz_utf8_wordbreaks_range16_sve2_(high_u8x, low_u8x, sz_utf8_wordbreaks_pict_smp_low_,
+                                                        sz_utf8_wordbreaks_pict_smp_high_,
+                                                        sz_utf8_wordbreaks_pict_smp_count_k),
+                       four_u8x),
             plane_one_u8x);
         pictographic_u8x = svorr_u8_x(pg_b8x, pict_bmp_u8x, pict_smp_u8x);
     }
@@ -841,8 +841,8 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_word_break_resolve_window_sve2_(           
     svuint8_t const length_four_u8x = svdup_u8_z(sz_utf8_u64_to_pred_sve2_(length_four, loaded), 1);
 
     // Decide for the per-iteration `complete_limit` edge; re-resolve the carry to `adv` if the bridge is still open.
-    sz_utf8_word_break_carry_t carry_full = *carry;
-    sz_size_t const adv = sz_utf8_word_break_decide_window_sve2_(
+    sz_utf8_wordbreaks_carry_t carry_full = *carry;
+    sz_size_t const adv = sz_utf8_wordbreaks_decide_window_sve2_(
         class_aletter_u8x, class_hebrew_u8x, class_numeric_u8x, class_katakana_u8x, class_extendnumlet_u8x,
         class_extend_u8x, class_zwj_u8x, class_format_u8x, class_midletter_u8x, class_midnum_u8x, class_mid_quotes_u8x,
         class_cr_u8x, class_lf_u8x, class_newline_u8x, class_regional_u8x, wseg_u8x, pictographic_u8x,
@@ -850,10 +850,10 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_word_break_resolve_window_sve2_(           
         length_two_u8x, length_three_u8x, length_four_u8x, classes_u8x, complete_limit, &carry_full, more_text,
         breaks_out_b8x, deferred_break_out);
     if (adv > 0 && adv < complete_limit) {
-        sz_utf8_word_break_carry_t carry_to_edge = *carry;
+        sz_utf8_wordbreaks_carry_t carry_to_edge = *carry;
         svbool_t tmp_b8x;
         sz_u8_t tmp_deferred;
-        sz_utf8_word_break_decide_window_sve2_(
+        sz_utf8_wordbreaks_decide_window_sve2_(
             class_aletter_u8x, class_hebrew_u8x, class_numeric_u8x, class_katakana_u8x, class_extendnumlet_u8x,
             class_extend_u8x, class_zwj_u8x, class_format_u8x, class_midletter_u8x, class_midnum_u8x,
             class_mid_quotes_u8x, class_cr_u8x, class_lf_u8x, class_newline_u8x, class_regional_u8x, wseg_u8x,
@@ -870,9 +870,9 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_word_break_resolve_window_sve2_(           
  *  @p boundary_b8x is compacted, widened to absolute 64-bit positions, and chained through the
  *  carried open @c word_start with an @c svinsr shift-in, so consecutive boundaries become word
  *  lengths without a stack round-trip. */
-STRINGZILLA_INLINE sz_size_t sz_utf8_word_drain_sve2_(svbool_t boundary_b8x, sz_size_t base, sz_size_t *lengths,
-                                                      sz_size_t produced, sz_size_t capacity,
-                                                      sz_size_t *word_start_io) {
+STRINGZILLA_INLINE sz_size_t sz_utf8_wordbreaks_drain_sve2_(svbool_t boundary_b8x, sz_size_t base, sz_size_t *lengths,
+                                                            sz_size_t produced, sz_size_t capacity,
+                                                            sz_size_t *word_start_io) {
     svbool_t const pg_b32x = svptrue_b32();
     svbool_t const pg_b64x = svptrue_b64();
     sz_size_t const quarter_lanes = svcntw();
@@ -927,7 +927,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_wordbreaks_sve2_( //
     sz_size_t position = 0;      // codepoint-aligned anchor of the next window
     sz_size_t bridge_anchor = 0; // byte offset of the consumed, still-unresolved Mid* (valid while bridge_open)
 
-    sz_utf8_word_break_carry_t carry = sz_utf8_word_break_carry_sot_();
+    sz_utf8_wordbreaks_carry_t carry = sz_utf8_wordbreaks_carry_sot_();
 
     while (position < length) {
         sz_size_t const available = length - position;
@@ -935,8 +935,8 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_wordbreaks_sve2_( //
         int const decode_at_end = (position + loaded_guess >= length);
 
         sz_u8_t high[64], low[64], plane[64], cls[64];
-        sz_utf8_word_window_sve2_t const w = sz_utf8_word_decode_window_sve2_(text_u8 + position, available,
-                                                                              decode_at_end, high, low, plane);
+        sz_utf8_wordbreaks_window_sve2_t const w = sz_utf8_wordbreaks_decode_window_sve2_(
+            text_u8 + position, available, decode_at_end, high, low, plane);
         sz_size_t const loaded = w.loaded;
         sz_u64_t const start_bytes_all = w.partition.start_bytes;
         sz_u64_t const continuation_all = w.partition.continuation;
@@ -944,7 +944,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_wordbreaks_sve2_( //
         sz_u64_t const length_two = w.partition.length_two;
         sz_u64_t const length_three = w.partition.length_three;
         sz_u64_t const length_four = w.partition.length_four;
-        sz_utf8_word_classify_window_sve2_(high, low, plane, w.four_byte_starts, forced_other, loaded, cls);
+        sz_utf8_wordbreaks_classify_window_sve2_(high, low, plane, w.four_byte_starts, forced_other, loaded, cls);
 
         // Effective per-iteration commit edge: at most `cap` bytes (the single-`svcompact` ceiling).
         sz_size_t const effective = loaded < cap ? loaded : cap;
@@ -975,13 +975,13 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_wordbreaks_sve2_( //
         if (!want_pictographic) {
             svbool_t const loaded_b8x = svwhilelt_b8_u64(0, (sz_u64_t)loaded);
             want_pictographic = svptest_any(
-                loaded_b8x, svcmpeq_n_u8(loaded_b8x, svld1_u8(loaded_b8x, cls), (sz_u8_t)sz_utf8_word_break_zwj_k));
+                loaded_b8x, svcmpeq_n_u8(loaded_b8x, svld1_u8(loaded_b8x, cls), (sz_u8_t)sz_utf8_wordbreaks_zwj_k));
         }
 
         svbool_t breaks_b8x;
         sz_u8_t deferred_break = 0;
         sz_u8_t const bridge_was_open = carry.bridge_open;
-        sz_size_t const adv = sz_utf8_word_break_resolve_window_sve2_(
+        sz_size_t const adv = sz_utf8_wordbreaks_resolve_window_sve2_(
             text_u8 + position, high, low, plane, cls, start_bytes_all, length_two, length_three, length_four,
             continuation_all, forced_other, w.four_byte_starts, loaded, complete_limit, more_text, want_pictographic,
             &carry, &breaks_b8x, &deferred_break);
@@ -995,7 +995,8 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_wordbreaks_sve2_( //
         if (carry.bridge_open && !bridge_was_open) bridge_anchor = position;
 
         svbool_t const boundary_b8x = svand_b_z(svptrue_b8(), breaks_b8x, svwhilelt_b8_u64(0, (sz_u64_t)adv));
-        words = sz_utf8_word_drain_sve2_(boundary_b8x, position, word_lengths, words, words_capacity, &word_start);
+        words = sz_utf8_wordbreaks_drain_sve2_(boundary_b8x, position, word_lengths, words, words_capacity,
+                                               &word_start);
         if (words == words_capacity) return words;
 
         position += (adv > 0 && adv < complete_limit) ? adv : (complete_limit ? complete_limit : loaded);

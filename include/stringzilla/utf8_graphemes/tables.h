@@ -57,49 +57,49 @@ extern "C" {
  *  These values correspond to the Grapheme_Cluster_Break property from Unicode UAX-29. Used by
  *  <tt>sz_rune_grapheme_break_property()</tt> for full UAX-29-compliant grapheme cluster detection.
  */
-enum sz_grapheme_break_t {
+enum sz_utf8_graphemes_t {
 
     /** Default - any non-special codepoint (GB999). */
-    sz_grapheme_break_other_k = 0,
+    sz_utf8_graphemes_other_k = 0,
 
     /** Carriage Return (U+000D). */
-    sz_grapheme_break_cr_k = 1,
+    sz_utf8_graphemes_cr_k = 1,
 
     /** Line Feed (U+000A). */
-    sz_grapheme_break_lf_k = 2,
+    sz_utf8_graphemes_lf_k = 2,
 
     /** Control characters (Cc, Cf, line/para separators). */
-    sz_grapheme_break_control_k = 3,
+    sz_utf8_graphemes_control_k = 3,
 
     /** Combining marks and extenders (Grapheme_Extend). */
-    sz_grapheme_break_extend_k = 4,
+    sz_utf8_graphemes_extend_k = 4,
 
     /** Zero Width Joiner (U+200D). */
-    sz_grapheme_break_zwj_k = 5,
+    sz_utf8_graphemes_zwj_k = 5,
 
     /** Regional Indicator (U+1F1E6-U+1F1FF). */
-    sz_grapheme_break_regional_indicator_k = 6,
+    sz_utf8_graphemes_regional_indicator_k = 6,
 
     /** Prepended concatenation marks. */
-    sz_grapheme_break_prepend_k = 7,
+    sz_utf8_graphemes_prepend_k = 7,
 
     /** Spacing combining marks (Mc, excluding exceptions). */
-    sz_grapheme_break_spacingmark_k = 8,
+    sz_utf8_graphemes_spacingmark_k = 8,
 
     /** Hangul leading consonant jamo (L). */
-    sz_grapheme_break_hangul_l_k = 9,
+    sz_utf8_graphemes_hangul_l_k = 9,
 
     /** Hangul vowel jamo (V). */
-    sz_grapheme_break_hangul_v_k = 10,
+    sz_utf8_graphemes_hangul_v_k = 10,
 
     /** Hangul trailing consonant jamo (T). */
-    sz_grapheme_break_hangul_t_k = 11,
+    sz_utf8_graphemes_hangul_t_k = 11,
 
     /** Precomposed Hangul LV syllable. */
-    sz_grapheme_break_hangul_lv_k = 12,
+    sz_utf8_graphemes_hangul_lv_k = 12,
 
     /** Precomposed Hangul LVT syllable. */
-    sz_grapheme_break_hangul_lvt_k = 13,
+    sz_utf8_graphemes_hangul_lvt_k = 13,
 };
 
 /**
@@ -108,37 +108,37 @@ enum sz_grapheme_break_t {
  *  These values support the GB9c rule for Indic conjunct sequences, consonant + linker + consonant.
  *  Carried alongside the Grapheme_Cluster_Break class in each codepoint's property descriptor.
  */
-enum sz_grapheme_incb_t {
+enum sz_utf8_graphemes_incb_t {
 
     /** Not part of an Indic conjunct sequence. */
-    sz_grapheme_incb_none_k = 0,
+    sz_utf8_graphemes_incb_none_k = 0,
 
     /** InCB=Consonant (Indic consonant). */
-    sz_grapheme_incb_consonant_k = 1,
+    sz_utf8_graphemes_incb_consonant_k = 1,
 
     /** InCB=Extend (combining mark inside a conjunct). */
-    sz_grapheme_incb_extend_k = 2,
+    sz_utf8_graphemes_incb_extend_k = 2,
 
     /** InCB=Linker (virama joining two consonants). */
-    sz_grapheme_incb_linker_k = 3,
+    sz_utf8_graphemes_incb_linker_k = 3,
 };
 
 #pragma region Grapheme_Break tables
 
 enum {
-    sz_utf8_grapheme_break_desc_count_k = 18,
-    sz_utf8_grapheme_break_sub_count_k = 197,
-    sz_utf8_grapheme_break_mid_count_k = 47,
-    sz_utf8_grapheme_break_astral_count_k = 348,
+    sz_utf8_graphemes_desc_count_k = 18,
+    sz_utf8_graphemes_sub_count_k = 197,
+    sz_utf8_graphemes_mid_count_k = 47,
+    sz_utf8_graphemes_astral_count_k = 348,
 };
 
-sz_align_(64) static const sz_u8_t sz_utf8_grapheme_break_id_to_desc_[64] = {
+sz_align_(64) static const sz_u8_t sz_utf8_graphemes_id_to_desc_[64] = {
     0x0, 0x3, 0x2, 0x1, 0x40, 0x24, 0x7, 0x8, 0x10, 0x34, 0x9, 0xA, 0xB, 0x4, 0x25, 0xC, 0xD, 0x6, 0, 0, 0, 0,
     0,   0,   0,   0,   0,    0,    0,   0,   0,    0,    0,   0,   0,   0,   0,    0,   0,   0,   0, 0, 0, 0,
     0,   0,   0,   0,   0,    0,    0,   0,   0,    0,    0,   0,   0,   0,   0,    0,   0,   0,   0, 0,
 };
 
-sz_align_(64) static const sz_u8_t sz_utf8_grapheme_break_stage_hi_[256] = {
+sz_align_(64) static const sz_u8_t sz_utf8_graphemes_stage_high_[256] = {
     0x0,  0x1,  0x1, 0x2,  0x3,  0x4,  0x5,  0x6,  0x7,  0x8,  0x9,  0xA, 0xB,  0xC,  0xD,  0xE, 0xF,  0x10, 0x1,
     0x11, 0x1,  0x1, 0x1,  0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x1, 0x1,  0x19, 0x1A, 0x1, 0x1B, 0x1C, 0x1D,
     0x1E, 0x1F, 0x1, 0x20, 0x1,  0x21, 0x22, 0x23, 0x1,  0x1,  0x24, 0x1, 0x25, 0x1,  0x1,  0x1, 0x1,  0x1,  0x1,
@@ -155,7 +155,7 @@ sz_align_(64) static const sz_u8_t sz_utf8_grapheme_break_stage_hi_[256] = {
     0x1,  0x1,  0x1, 0x1,  0x2C, 0x1,  0x1,  0x2D, 0x2E,
 };
 
-sz_align_(64) static const sz_u8_t sz_utf8_grapheme_break_stage_mid_[768] = {
+sz_align_(64) static const sz_u8_t sz_utf8_graphemes_stage_mid_[768] = {
     0x0,  0x1,  0x2,  0x2,  0x2,  0x2,  0x2,  0x3,  0x1,  0x1,  0x4,  0x2,  0x2,  0x2,  0x2,  0x2,  0x2,  0x2,  0x2,
     0x2,  0x2,  0x2,  0x2,  0x2,  0x2,  0x2,  0x2,  0x2,  0x2,  0x2,  0x2,  0x2,  0x5,  0x5,  0x5,  0x5,  0x5,  0x5,
     0x5,  0x2,  0x2,  0x2,  0x2,  0x2,  0x2,  0x2,  0x2,  0x2,  0x2,  0x2,  0x2,  0x2,  0x2,  0x2,  0x2,  0x2,  0x6,
@@ -199,7 +199,7 @@ sz_align_(64) static const sz_u8_t sz_utf8_grapheme_break_stage_mid_[768] = {
     0,    0,    0,    0,    0,    0,    0,    0,
 };
 
-sz_align_(64) static const sz_u8_t sz_utf8_grapheme_break_stage_sub_[3200] = {
+sz_align_(64) static const sz_u8_t sz_utf8_graphemes_stage_sub_[3200] = {
     0x1, 0x1, 0x1, 0x1, 0x1, 0x1, 0x1, 0x1, 0x1, 0x1, 0x2, 0x1, 0x1, 0x3, 0x1, 0x1, 0x1, 0x1, 0x1, 0x1, 0x1, 0x1, 0x1,
     0x1, 0x1, 0x1, 0x1, 0x1, 0x1, 0x1, 0x1, 0x1, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
     0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x1, 0x0, 0x0, 0x0, 0x0, 0x0,
@@ -342,7 +342,7 @@ sz_align_(64) static const sz_u8_t sz_utf8_grapheme_break_stage_sub_[3200] = {
     0,   0,   0,
 };
 
-static const sz_u32_t sz_utf8_grapheme_break_astral_lo_[348] = {
+static const sz_u32_t sz_utf8_graphemes_astral_low_[348] = {
     0x101FD, 0x102E0, 0x10376, 0x10A00, 0x10A01, 0x10A05, 0x10A0C, 0x10A10, 0x10A15, 0x10A19, 0x10A38, 0x10A3F, 0x10AE5,
     0x10D24, 0x10D69, 0x10EAB, 0x10EFA, 0x10F46, 0x10F82, 0x11000, 0x11001, 0x11002, 0x11038, 0x11070, 0x11073, 0x1107F,
     0x11082, 0x110B0, 0x110B3, 0x110B7, 0x110B9, 0x110BD, 0x110C2, 0x110CD, 0x11100, 0x11103, 0x11127, 0x1112C, 0x1112D,
@@ -372,7 +372,7 @@ static const sz_u32_t sz_utf8_grapheme_break_astral_lo_[348] = {
     0x1F93C, 0x1F947, 0x1FA58, 0x1FA6E, 0x1FC00, 0xE0000, 0xE0020, 0xE0080, 0xE0100, 0xE01F0,
 };
 
-static const sz_u32_t sz_utf8_grapheme_break_astral_hi_[348] = {
+static const sz_u32_t sz_utf8_graphemes_astral_high_[348] = {
     0x101FD, 0x102E0, 0x1037A, 0x10A00, 0x10A03, 0x10A06, 0x10A0F, 0x10A13, 0x10A17, 0x10A35, 0x10A3A, 0x10A3F, 0x10AE6,
     0x10D27, 0x10D6D, 0x10EAC, 0x10EFF, 0x10F50, 0x10F85, 0x11000, 0x11001, 0x11002, 0x11046, 0x11070, 0x11074, 0x11081,
     0x11082, 0x110B2, 0x110B6, 0x110B8, 0x110BA, 0x110BD, 0x110C2, 0x110CD, 0x11102, 0x11126, 0x1112B, 0x1112C, 0x11132,
@@ -402,7 +402,7 @@ static const sz_u32_t sz_utf8_grapheme_break_astral_hi_[348] = {
     0x1F945, 0x1F9FF, 0x1FA5F, 0x1FAFF, 0x1FFFD, 0xE001F, 0xE007F, 0xE00FF, 0xE01EF, 0xE0FFF,
 };
 
-static const sz_u8_t sz_utf8_grapheme_break_astral_id_[348] = {
+static const sz_u8_t sz_utf8_graphemes_astral_id_[348] = {
     0x5, 0x5, 0x5, 0x8, 0x5, 0x5, 0x5, 0x8, 0x8, 0x8, 0x5, 0x9, 0x5, 0x5, 0x5, 0x5, 0x5, 0x5, 0x5, 0x7, 0x5,  0x7,
     0x5, 0x5, 0x5, 0x5, 0x7, 0x7, 0x5, 0x7, 0x5, 0x6, 0x5, 0x6, 0x5, 0x8, 0x5, 0x7, 0x5, 0x9, 0x5, 0x8, 0x7,  0x8,
     0x5, 0x5, 0x7, 0x7, 0x5, 0x7, 0x5, 0x6, 0x5, 0x7, 0x5, 0x7, 0x5, 0x7, 0x5, 0x5, 0x5, 0x5, 0x7, 0x5, 0x5,  0x7,
@@ -425,13 +425,13 @@ static const sz_u8_t sz_utf8_grapheme_break_astral_id_[348] = {
  *  sz_rune_grapheme_break_property(codepoint) for every codepoint, byte-identical to the serial
  *  oracle. The cheap ASCII, 2-byte, and astral paths front the 3-stage BMP cascade so the
  *  per-window cost tracks content; see the embedded generator above. */
-sz_align_(64) static const sz_u8_t sz_utf8_grapheme_break_ascii_desc_[128] = {
+sz_align_(64) static const sz_u8_t sz_utf8_graphemes_ascii_desc_[128] = {
     3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 3, 3, 1, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3,
 };
-sz_align_(64) static const sz_u8_t sz_utf8_grapheme_break_page_0800_[2048] = {
+sz_align_(64) static const sz_u8_t sz_utf8_graphemes_page_0800_[2048] = {
     3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  2,  3,  3,  1,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,  3,
     3,  3,  3,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
     0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
@@ -503,7 +503,7 @@ sz_align_(64) static const sz_u8_t sz_utf8_grapheme_break_page_0800_[2048] = {
     0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
     0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  36, 36, 36,
     36, 36, 36, 36, 36, 36, 0,  0,  0,  0,  0,  0,  0,  0,  0,  36, 0,  0};
-sz_align_(64) static const sz_u8_t sz_utf8_grapheme_break_astral_s2_[960] = {
+sz_align_(64) static const sz_u8_t sz_utf8_graphemes_astral_s2_[960] = {
     0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
     0,   0,   0,   0,   0,   0,   0,   0,   1,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
     2,   0,   0,   0,   0,   0,   0,   0,   0,   3,   0,   0,   0,   0,   0,   0,   0,   0,   4,   5,   6,   7,   0,
@@ -547,7 +547,7 @@ sz_align_(64) static const sz_u8_t sz_utf8_grapheme_break_astral_s2_[960] = {
     86,  86,  86,  86,  86,  86,  86,  86,  0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
     0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
 };
-sz_align_(64) static const sz_u8_t sz_utf8_grapheme_break_astral_leaf_[2624] = {
+sz_align_(64) static const sz_u8_t sz_utf8_graphemes_astral_leaf_[2624] = {
     0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
     36, 0,  0,  36, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  36, 36, 36, 36,
     36, 0,  0,  0,  0,  0,  16, 36, 36, 36, 0,  36, 36, 0,  0,  0,  0,  0,  36, 36, 36, 36, 16, 16, 16, 16, 0,  16, 16,
@@ -664,7 +664,7 @@ sz_align_(64) static const sz_u8_t sz_utf8_grapheme_break_astral_leaf_[2624] = {
  *  #         desc=astral_stage4_groups[leaf>>4][(leaf&0xF)*16+n0]
  *  @endcode
  */
-static const sz_u8_t sz_utf8_grapheme_break_ascii_desc_lut_[256] = {
+static const sz_u8_t sz_utf8_graphemes_ascii_desc_lut_[256] = {
     3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 3, 3, 1, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -685,12 +685,12 @@ sz_align_(64) static const sz_u8_t sz_utf8_grapheme_break_bmp_page_lut_[256] = {
     1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  51, 1,  1,  52, 53,
 };
 enum {
-    sz_utf8_grapheme_break_astral_stage2_low_count_k = 192,
-    sz_utf8_grapheme_break_astral_stage3_low_count_k = 928,
-    sz_utf8_grapheme_break_astral_stage3_high_count_k = 928,
-    sz_utf8_grapheme_break_astral_leaf_groups_k = 11,
+    sz_utf8_graphemes_astral_stage2_low_count_k = 192,
+    sz_utf8_graphemes_astral_stage3_low_count_k = 928,
+    sz_utf8_graphemes_astral_stage3_high_count_k = 928,
+    sz_utf8_graphemes_astral_leaf_groups_k = 11,
 };
-sz_align_(64) static const sz_u8_t sz_utf8_grapheme_break_astral_stage1_[256] = {
+sz_align_(64) static const sz_u8_t sz_utf8_graphemes_astral_stage1_[256] = {
     0, 1, 2, 3, 2, 2, 4, 2, 2, 2, 2, 5, 6, 7, 8, 9, 2, 2, 2, 2, 2, 2, 2, 2,  2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
     2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,  2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
     2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,  2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
@@ -699,7 +699,7 @@ sz_align_(64) static const sz_u8_t sz_utf8_grapheme_break_astral_stage1_[256] = 
     2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 10, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
     2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,  2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
 };
-sz_align_(64) static const sz_u8_t sz_utf8_grapheme_break_astral_stage2_low_[192] = {
+sz_align_(64) static const sz_u8_t sz_utf8_graphemes_astral_stage2_low_[192] = {
     0,  1,  2,  3,  0,  0,  0,  0,  0,  0,  4,  0,  0,  5,  6,  7, 8,  9,  10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
     20, 21, 22, 23, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0, 0,  0,  0,  0,  0,  0,  0,  0,  24, 0,  0,  0,
     0,  0,  0,  0,  0,  0,  0,  0,  0,  25, 0,  0,  0,  0,  0,  0, 0,  0,  26, 27, 0,  28, 0,  29, 0,  0,  0,  0,
@@ -708,7 +708,7 @@ sz_align_(64) static const sz_u8_t sz_utf8_grapheme_break_astral_stage2_low_[192
     0,  0,  0,  0,  42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 0, 53, 53, 53, 54, 55, 56, 57, 57, 57, 57, 57, 57,
     57, 57, 57, 57, 57, 57, 57, 57, 0,  0,  0,  0,  0,  0,  0,  0, 0,  0,  0,  0,  0,  0,  0,  0,
 };
-static const sz_u8_t sz_utf8_grapheme_break_astral_stage3_low_[928] = {
+static const sz_u8_t sz_utf8_graphemes_astral_stage3_low_[928] = {
     0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
     0,   0,   0,   0,   0,   0,   0,   0,   1,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
     2,   0,   0,   0,   0,   0,   0,   0,   0,   3,   0,   0,   0,   0,   0,   0,   0,   0,   4,   5,   6,   7,   0,
@@ -751,7 +751,7 @@ static const sz_u8_t sz_utf8_grapheme_break_astral_stage3_low_[928] = {
     100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 86,  86,  86,  86,  86,  86,  86,  86,  86,
     86,  86,  86,  86,  86,  86,  86,  86,
 };
-static const sz_u8_t sz_utf8_grapheme_break_astral_stage3_high_[928] = {
+static const sz_u8_t sz_utf8_graphemes_astral_stage3_high_[928] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
@@ -777,7 +777,7 @@ static const sz_u8_t sz_utf8_grapheme_break_astral_stage3_high_[928] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 };
-static const sz_u8_t sz_utf8_grapheme_break_astral_stage4_groups_[2816] = {
+static const sz_u8_t sz_utf8_graphemes_astral_stage4_groups_[2816] = {
     0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
     36, 0,  0,  36, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  36, 36, 36, 36,
     36, 0,  0,  0,  0,  0,  16, 36, 36, 36, 0,  36, 36, 0,  0,  0,  0,  0,  36, 36, 36, 36, 16, 16, 16, 16, 0,  16, 16,
@@ -907,10 +907,10 @@ static const sz_u8_t sz_utf8_grapheme_break_astral_stage4_groups_[2816] = {
 enum {
 
     /** Distinct 256-byte pages the BMP compresses to. */
-    sz_utf8_grapheme_break_flat_pages_k = 54,
+    sz_utf8_graphemes_flat_pages_k = 54,
 
     /** Logical entries of the flat leaf (the array is padded). */
-    sz_utf8_grapheme_break_flat_count_k = 13824,
+    sz_utf8_graphemes_flat_count_k = 13824,
 };
 
 sz_align_(64) static const sz_u8_t sz_utf8_grapheme_break_flat_bmp_[13888] = {

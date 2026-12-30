@@ -27,8 +27,8 @@
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_HASWELL_
 
-#include "stringzilla/utf8_sentences/tables.h" // `sz_utf8_sentence_break_astral_stage3_low_count_k`
-#include "stringzilla/utf8_sentences/serial.h" // `sz_utf8_sentence_break_carry_t`
+#include "stringzilla/utf8_sentences/tables.h" // `sz_utf8_sentences_astral_stage3_low_count_k`
+#include "stringzilla/utf8_sentences/serial.h" // `sz_utf8_sentences_carry_t`
 #include "stringzilla/utf8_runes/haswell.h"    // `sz_utf8_rune_window_haswell_t`
 
 #if defined(__cplusplus)
@@ -50,9 +50,8 @@ extern "C" {
  *  = cp & 0xFF. The @c bmp_page_lut_ page LUT selects one of the 57 distinct 256-byte pages, then
  *  @c flat_bmp_ is fetched by @c vpgatherdd. Bit-exact with
  *  @c sz_rune_sentence_break_property over the whole BMP. */
-STRINGZILLA_INLINE __m256i sz_utf8_sentence_break_bmp_class_haswell_(__m256i high_bytes_u8x32,
-                                                                     __m256i low_bytes_u8x32) {
-    return sz_utf8_rune_flat_lookup_haswell_(sz_utf8_sentence_break_bmp_page_lut_, sz_utf8_sentence_break_flat_bmp_,
+STRINGZILLA_INLINE __m256i sz_utf8_sentences_bmp_class_haswell_(__m256i high_bytes_u8x32, __m256i low_bytes_u8x32) {
+    return sz_utf8_rune_flat_lookup_haswell_(sz_utf8_sentences_bmp_page_lut_, sz_utf8_sentences_flat_bmp_,
                                              high_bytes_u8x32, low_bytes_u8x32);
 }
 
@@ -60,24 +59,23 @@ STRINGZILLA_INLINE __m256i sz_utf8_sentence_break_bmp_class_haswell_(__m256i hig
  *  0x10000 with a 5-nibble cascade. Per-lane bytes: @p plane_u8x32 = (offset >> 16) & 0xFF with
  *  only the low nibble meaningful, @p high_u8x32 = (offset >> 8) & 0xFF, @p low_u8x32 = offset &
  *  0xFF. Bit-exact with @c sz_rune_sentence_break_property over all of the astral planes. */
-STRINGZILLA_INLINE __m256i sz_utf8_sentence_break_astral_class_haswell_(__m256i plane_u8x32, __m256i high_u8x32,
-                                                                        __m256i low_u8x32) {
+STRINGZILLA_INLINE __m256i sz_utf8_sentences_astral_class_haswell_(__m256i plane_u8x32, __m256i high_u8x32,
+                                                                   __m256i low_u8x32) {
     __m256i const low_nibble_mask_u8x32 = _mm256_set1_epi8(0x0F);
     __m256i const n4_u8x32 = _mm256_and_si256(plane_u8x32, low_nibble_mask_u8x32);
     __m256i const n3_u8x32 = _mm256_and_si256(_mm256_srli_epi16(high_u8x32, 4), low_nibble_mask_u8x32);
     __m256i const stage1_index_u8x32 = _mm256_or_si256(_mm256_slli_epi16(n4_u8x32, 4), n3_u8x32);
-    __m256i const page_u8x32 = sz_utf8_rune_lut256_haswell_(sz_utf8_sentence_break_astral_stage1_, stage1_index_u8x32);
+    __m256i const page_u8x32 = sz_utf8_rune_lut256_haswell_(sz_utf8_sentences_astral_stage1_, stage1_index_u8x32);
     __m256i const n2_u8x32 = _mm256_and_si256(high_u8x32, low_nibble_mask_u8x32);
     __m256i const leaf2_lo_u8x32 = sz_utf8_rune_cascade_stage_haswell_(
-        sz_utf8_sentence_break_astral_stage2_low_, sz_utf8_sentence_break_astral_stage2_low_count_k / 16, page_u8x32,
-        n2_u8x32);
+        sz_utf8_sentences_astral_stage2_low_, sz_utf8_sentences_astral_stage2_low_count_k / 16, page_u8x32, n2_u8x32);
     __m256i const n1_u8x32 = _mm256_and_si256(_mm256_srli_epi16(low_u8x32, 4), low_nibble_mask_u8x32);
-    __m256i const leaf_lo_u8x32 = sz_utf8_rune_cascade_stage_haswell_(
-        sz_utf8_sentence_break_astral_stage3_low_, sz_utf8_sentence_break_astral_stage3_low_count_k / 16,
-        leaf2_lo_u8x32, n1_u8x32);
-    __m256i const leaf_hi_u8x32 = sz_utf8_rune_cascade_stage_haswell_(
-        sz_utf8_sentence_break_astral_stage3_high_, sz_utf8_sentence_break_astral_stage3_high_count_k / 16,
-        leaf2_lo_u8x32, n1_u8x32);
+    __m256i const leaf_lo_u8x32 = sz_utf8_rune_cascade_stage_haswell_(sz_utf8_sentences_astral_stage3_low_,
+                                                                      sz_utf8_sentences_astral_stage3_low_count_k / 16,
+                                                                      leaf2_lo_u8x32, n1_u8x32);
+    __m256i const leaf_hi_u8x32 = sz_utf8_rune_cascade_stage_haswell_(sz_utf8_sentences_astral_stage3_high_,
+                                                                      sz_utf8_sentences_astral_stage3_high_count_k / 16,
+                                                                      leaf2_lo_u8x32, n1_u8x32);
     __m256i const n0_u8x32 = _mm256_and_si256(low_u8x32, low_nibble_mask_u8x32);
     __m256i const leaf_group_u8x32 = _mm256_or_si256(
         _mm256_and_si256(_mm256_srli_epi16(leaf_lo_u8x32, 4), low_nibble_mask_u8x32),
@@ -85,9 +83,9 @@ STRINGZILLA_INLINE __m256i sz_utf8_sentence_break_astral_class_haswell_(__m256i 
     __m256i const leaf_low_nibble_u8x32 = _mm256_and_si256(leaf_lo_u8x32, low_nibble_mask_u8x32);
     __m256i const stage4_lut_index_u8x32 = _mm256_or_si256(_mm256_slli_epi16(leaf_low_nibble_u8x32, 4), n0_u8x32);
     __m256i result_u8x32 = _mm256_setzero_si256();
-    for (int group = 0; group < (int)sz_utf8_sentence_break_astral_leaf_groups_k; ++group) {
-        __m256i const value_u8x32 = sz_utf8_rune_lut256_haswell_(
-            sz_utf8_sentence_break_astral_stage4_groups_ + group * 256, stage4_lut_index_u8x32);
+    for (int group = 0; group < (int)sz_utf8_sentences_astral_leaf_groups_k; ++group) {
+        __m256i const value_u8x32 = sz_utf8_rune_lut256_haswell_(sz_utf8_sentences_astral_stage4_groups_ + group * 256,
+                                                                 stage4_lut_index_u8x32);
         __m256i const here_u8x32 = _mm256_cmpeq_epi8(leaf_group_u8x32, _mm256_set1_epi8((char)group));
         result_u8x32 = _mm256_blendv_epi8(result_u8x32, value_u8x32, here_u8x32);
     }
@@ -96,7 +94,7 @@ STRINGZILLA_INLINE __m256i sz_utf8_sentence_break_astral_class_haswell_(__m256i 
 
 /**
  *  @brief Per-byte-lane Sentence_Break class for one decoded window half, fully in-register and
- *      zero-scalar: the AVX2 twin of @ref sz_utf8_sentence_break_classify_window_icelake_.
+ *      zero-scalar: the AVX2 twin of @ref sz_utf8_sentences_classify_window_icelake_.
  *
  *  The decoded window only carries the 2- and 3-byte high and low reconstruction; this leaf
  *  rebuilds the ASCII codepoint bytes, <tt>low_u8x32 = raw_u8x32</tt> and <tt>high_u8x32 = 0</tt>, and the
@@ -106,7 +104,7 @@ STRINGZILLA_INLINE __m256i sz_utf8_sentence_break_astral_class_haswell_(__m256i 
  *  non-codepoint-start lanes is irrelevant, as the dense compaction only reads start lanes, so
  *  those lanes are never selected.
  */
-STRINGZILLA_INLINE __m256i sz_utf8_sentence_break_classify_half_haswell_( //
+STRINGZILLA_INLINE __m256i sz_utf8_sentences_classify_half_haswell_( //
     __m256i window_high_u8x32, __m256i window_low_u8x32, __m256i raw_u8x32, __m256i next1_u8x32, __m256i next2_u8x32,
     __m256i next3_u8x32, sz_u32_t four_byte_bits) {
     __m256i const low_two_bits_u8x32 = _mm256_set1_epi8(0x03);
@@ -169,14 +167,13 @@ STRINGZILLA_INLINE __m256i sz_utf8_sentence_break_classify_half_haswell_( //
         __m256i const is_overrange_lanes_u8x32 = _mm256_andnot_si256(plane_le_16_u8x32, plane_nonzero_u8x32);
         __m256i const plane_off_u8x32 = _mm256_sub_epi8(_mm256_and_si256(is_astral_lanes_u8x32, plane_u8x32),
                                                         _mm256_set1_epi8(1));
-        __m256i const bmp_u8x32 = sz_utf8_sentence_break_bmp_class_haswell_(high_u8x32, low_u8x32);
-        __m256i const astral_u8x32 = sz_utf8_sentence_break_astral_class_haswell_(plane_off_u8x32, high_u8x32,
-                                                                                  low_u8x32);
+        __m256i const bmp_u8x32 = sz_utf8_sentences_bmp_class_haswell_(high_u8x32, low_u8x32);
+        __m256i const astral_u8x32 = sz_utf8_sentences_astral_class_haswell_(plane_off_u8x32, high_u8x32, low_u8x32);
         //  BMP for plane 0, astral for plane in [1,16], then force plane >= 17 lanes to Other (0).
         __m256i const classed_u8x32 = _mm256_blendv_epi8(bmp_u8x32, astral_u8x32, is_astral_lanes_u8x32);
         return _mm256_andnot_si256(is_overrange_lanes_u8x32, classed_u8x32);
     }
-    return sz_utf8_sentence_break_bmp_class_haswell_(high_u8x32, low_u8x32);
+    return sz_utf8_sentences_bmp_class_haswell_(high_u8x32, low_u8x32);
 }
 
 /**
@@ -189,7 +186,7 @@ STRINGZILLA_INLINE __m256i sz_utf8_sentence_break_classify_half_haswell_( //
  *  Used by the sentence driver so a truncated trailing multi-byte lead reads its missing
  *  continuations as zero, exactly like serial and Ice Lake, with no mod-64 wrap aliasing.
  */
-STRINGZILLA_INLINE void sz_utf8_sentence_break_bmp_highlow_haswell_( //
+STRINGZILLA_INLINE void sz_utf8_sentences_bmp_highlow_haswell_( //
     __m256i raw_u8x32, __m256i next1_u8x32, __m256i next2_u8x32, sz_u32_t two_byte_bits, sz_u32_t three_byte_bits,
     __m256i *out_high_u8x32, __m256i *out_low_u8x32) {
     __m256i const low_two_bits_u8x32 = _mm256_set1_epi8(0x03);
@@ -221,8 +218,8 @@ STRINGZILLA_INLINE void sz_utf8_sentence_break_bmp_highlow_haswell_( //
 /** Third forward neighbour <tt>next3[i] = window[i+3]</tt> over all 64 lanes with mod-64 wrap, the
  *  AVX2 twin of the Ice Lake <tt>_mm512_permutexvar_epi8(lane_identity+3)</tt>, the idiom of the
  *  substrate @c forward_neighbours_. */
-STRINGZILLA_INLINE void sz_utf8_sentence_break_next3_haswell_(__m256i window_lo_u8x32, __m256i window_hi_u8x32,
-                                                              __m256i *next3_lo_u8x32, __m256i *next3_hi_u8x32) {
+STRINGZILLA_INLINE void sz_utf8_sentences_next3_haswell_(__m256i window_lo_u8x32, __m256i window_hi_u8x32,
+                                                         __m256i *next3_lo_u8x32, __m256i *next3_hi_u8x32) {
     __m256i const low_successor_u8x32 = _mm256_permute2x128_si256(window_lo_u8x32, window_hi_u8x32, 0x21);
     *next3_lo_u8x32 = _mm256_alignr_epi8(low_successor_u8x32, window_lo_u8x32, 3);
     __m256i const high_successor_u8x32 = _mm256_permute2x128_si256(window_hi_u8x32, window_lo_u8x32, 0x21);
@@ -237,11 +234,11 @@ STRINGZILLA_INLINE void sz_utf8_sentence_break_next3_haswell_(__m256i window_lo_
  *  each class is one @c vpcmpeqb per 32-lane half OR-combined to a u64, the AVX2 twin of the Ice
  *  Lake build of fifteen @c vpcmpeqb with no scalar pass. The dense stream is at most 64 lanes,
  *  held as two @c __m256i. */
-STRINGZILLA_INLINE sz_utf8_sentence_break_frame_t sz_utf8_sentence_break_frame_haswell_(sz_u8_t const *dense_classes,
-                                                                                        sz_u64_t valid) {
+STRINGZILLA_INLINE sz_utf8_sentences_frame_t sz_utf8_sentences_frame_haswell_(sz_u8_t const *dense_classes,
+                                                                              sz_u64_t valid) {
     __m256i const dense_lo_u8x32 = _mm256_loadu_si256((__m256i const *)(dense_classes + 0));
     __m256i const dense_hi_u8x32 = _mm256_loadu_si256((__m256i const *)(dense_classes + 32));
-    sz_utf8_sentence_break_frame_t frame;
+    sz_utf8_sentences_frame_t frame;
     for (int cls = 0; cls < 15; ++cls) {
         __m256i const value_u8x32 = _mm256_set1_epi8((char)cls);
         frame.by_class[cls] = sz_utf8_mask_combine_haswell_(_mm256_cmpeq_epi8(dense_lo_u8x32, value_u8x32),
@@ -253,19 +250,19 @@ STRINGZILLA_INLINE sz_utf8_sentence_break_frame_t sz_utf8_sentence_break_frame_h
 
 /** Runs the portable rule engine over a dense class stream, building the frame with
  *  AVX2 compares first. */
-STRINGZILLA_INLINE sz_utf8_sentence_break_window_t sz_utf8_sentence_break_decide_dense_haswell_( //
-    sz_u8_t const *dense_classes, sz_size_t count, sz_utf8_sentence_break_carry_t *carry, sz_bool_t more_text) {
+STRINGZILLA_INLINE sz_utf8_sentences_window_t sz_utf8_sentences_decide_dense_haswell_( //
+    sz_u8_t const *dense_classes, sz_size_t count, sz_utf8_sentences_carry_t *carry, sz_bool_t more_text) {
     sz_u64_t const valid = (count >= 64) ? ~0ull : ((1ull << count) - 1);
-    sz_utf8_sentence_break_frame_t const frame = sz_utf8_sentence_break_frame_haswell_(dense_classes, valid);
-    return sz_utf8_sentence_break_decide_block_(&frame, dense_classes, count, carry, more_text);
+    sz_utf8_sentences_frame_t const frame = sz_utf8_sentences_frame_haswell_(dense_classes, valid);
+    return sz_utf8_sentences_decide_block_(&frame, dense_classes, count, carry, more_text);
 }
 
 /** Largest byte prefix of the window whose codepoints are all fully loaded, the AVX2 twin
  *  of the Ice Lake driver's effective-window trim below 64 bytes. Never below 1 when the
  *  window is non-empty. */
-STRINGZILLA_INLINE sz_size_t sz_utf8_sentence_break_complete_limit_haswell_(sz_utf8_rune_window_haswell_t window,
-                                                                            sz_u8_t const *bytes_after,
-                                                                            sz_bool_t more_text) {
+STRINGZILLA_INLINE sz_size_t sz_utf8_sentences_complete_limit_haswell_(sz_utf8_rune_window_haswell_t window,
+                                                                       sz_u8_t const *bytes_after,
+                                                                       sz_bool_t more_text) {
     sz_size_t const loaded = window.loaded;
     if (!more_text) return loaded;
     sz_u64_t const valid = sz_u64_mask_until_serial_(loaded);
@@ -291,10 +288,9 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_sentence_break_complete_limit_haswell_(sz_u
 #pragma region Forward driver
 
 /** Forward UAX-29 sentence segmentation kernel for Haswell AVX2. Bit-exact with
- *  @c sz_utf8_sentences_serial and @c sz_utf8_sentences_icelake: an AVX2 window,
- *  classify, and dense-compaction front-end feeds the shared portable rule engine
- *  @ref sz_utf8_sentence_break_decide_block_, whose dense breaks are scattered back
- *  to byte lanes. */
+ *  @c sz_utf8_sentences_serial and @c sz_utf8_sentences_icelake: an AVX2 window, classify, and
+ *  dense-compaction front-end feeds the shared portable rule engine
+ *  @ref sz_utf8_sentences_decide_block_, whose dense breaks are scattered back to byte lanes. */
 STRINGZILLA_INLINE sz_size_t sz_utf8_sentences_haswell_( //
     sz_cptr_t text, sz_size_t length,                    //
     sz_size_t *sentence_lengths, sz_size_t sentences_capacity) {
@@ -307,9 +303,9 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_sentences_haswell_( //
     sz_size_t sentence_start = 0;
     sz_size_t position = 0;
 
-    sz_utf8_sentence_break_carry_t carry;
+    sz_utf8_sentences_carry_t carry;
     carry.have_prev = 0;
-    carry.prev_raw = carry.prev_eff = carry.prev_prev_eff = (sz_u8_t)sz_sentence_break_other_k;
+    carry.prev_raw = carry.prev_eff = carry.prev_prev_eff = (sz_u8_t)sz_utf8_sentences_other_k;
     carry.in_shadow = carry.shadow_aterm = carry.shadow_saw_sp = 0;
     carry.sb8_pending = 0;
 
@@ -333,8 +329,8 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_sentences_haswell_( //
         __m256i next1_lo_u8x32, next1_hi_u8x32, next2_lo_u8x32, next2_hi_u8x32, next3_lo_u8x32, next3_hi_u8x32;
         sz_utf8_forward_neighbours_haswell_(window.window_low_u8x32, window.window_high_u8x32, &next1_lo_u8x32,
                                             &next1_hi_u8x32, &next2_lo_u8x32, &next2_hi_u8x32);
-        sz_utf8_sentence_break_next3_haswell_(window.window_low_u8x32, window.window_high_u8x32, &next3_lo_u8x32,
-                                              &next3_hi_u8x32);
+        sz_utf8_sentences_next3_haswell_(window.window_low_u8x32, window.window_high_u8x32, &next3_lo_u8x32,
+                                         &next3_hi_u8x32);
         sz_u64_t const keep1 = sz_u64_mask_until_serial_(loaded >= 1 ? loaded - 1 : 0);
         sz_u64_t const keep2 = sz_u64_mask_until_serial_(loaded >= 2 ? loaded - 2 : 0);
         sz_u64_t const keep3 = sz_u64_mask_until_serial_(loaded >= 3 ? loaded - 3 : 0);
@@ -353,24 +349,24 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_sentences_haswell_( //
         //  the loaded edge would read a wrapped byte as its missing continuation (icelake recomputes high/low from
         //  its `keep*`-masked neighbours for exactly this reason; here we patch the decoded pair to match).
         __m256i high_lo_u8x32, high_hi_u8x32, low_lo_u8x32, low_hi_u8x32;
-        sz_utf8_sentence_break_bmp_highlow_haswell_(window.window_low_u8x32, next1_lo_u8x32, next2_lo_u8x32,
-                                                    (sz_u32_t)window.two_byte_starts,
-                                                    (sz_u32_t)window.three_byte_starts, &high_lo_u8x32, &low_lo_u8x32);
-        sz_utf8_sentence_break_bmp_highlow_haswell_(
+        sz_utf8_sentences_bmp_highlow_haswell_(window.window_low_u8x32, next1_lo_u8x32, next2_lo_u8x32,
+                                               (sz_u32_t)window.two_byte_starts, (sz_u32_t)window.three_byte_starts,
+                                               &high_lo_u8x32, &low_lo_u8x32);
+        sz_utf8_sentences_bmp_highlow_haswell_(
             window.window_high_u8x32, next1_hi_u8x32, next2_hi_u8x32, (sz_u32_t)(window.two_byte_starts >> 32),
             (sz_u32_t)(window.three_byte_starts >> 32), &high_hi_u8x32, &low_hi_u8x32);
 
         //  The classifier reconstructs the raw-byte (ASCII / continuation / `>= 0xF8`) and 4-byte codepoints from
         //  the raw window bytes itself, so no per-half ASCII mask needs to be threaded in.
-        __m256i const classes_lo_u8x32 = sz_utf8_sentence_break_classify_half_haswell_(
+        __m256i const classes_lo_u8x32 = sz_utf8_sentences_classify_half_haswell_(
             high_lo_u8x32, low_lo_u8x32, window.window_low_u8x32, next1_lo_u8x32, next2_lo_u8x32, next3_lo_u8x32,
             (sz_u32_t)window.four_byte_starts);
-        __m256i const classes_hi_u8x32 = sz_utf8_sentence_break_classify_half_haswell_(
+        __m256i const classes_hi_u8x32 = sz_utf8_sentences_classify_half_haswell_(
             high_hi_u8x32, low_hi_u8x32, window.window_high_u8x32, next1_hi_u8x32, next2_hi_u8x32, next3_hi_u8x32,
             (sz_u32_t)(window.four_byte_starts >> 32));
 
-        sz_size_t const complete_limit = sz_utf8_sentence_break_complete_limit_haswell_(
-            window, text_u8 + position + loaded, more_text);
+        sz_size_t const complete_limit = sz_utf8_sentences_complete_limit_haswell_(window, text_u8 + position + loaded,
+                                                                                   more_text);
 
         //  Dense compaction: store the per-byte-lane class bytes once, then pack the start-lane classes into a dense
         //  `0..count-1` array via BMI2 lane-index unpacking (AVX2 has no `vpcompressb`).
@@ -392,9 +388,9 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_sentences_haswell_( //
             }
         }
 
-        sz_utf8_sentence_break_carry_t carry_full = carry;
-        sz_utf8_sentence_break_window_t const win = sz_utf8_sentence_break_decide_dense_haswell_(
-            dense_classes, dense_count, &carry_full, more_text);
+        sz_utf8_sentences_carry_t carry_full = carry;
+        sz_utf8_sentences_window_t const win = sz_utf8_sentences_decide_dense_haswell_(dense_classes, dense_count,
+                                                                                       &carry_full, more_text);
 
         //  Resolve a previously deferred SB8 boundary before any of this window's boundaries.
         if (sb8_pending_active && win.sb8_resolution != 0) {
@@ -429,8 +425,8 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_sentences_haswell_( //
             position += byte_adv;
         }
         else if (dense_adv > 0) {
-            sz_utf8_sentence_break_carry_t carry_to_edge = carry;
-            sz_utf8_sentence_break_decide_dense_haswell_(dense_classes, dense_adv, &carry_to_edge, sz_true_k);
+            sz_utf8_sentences_carry_t carry_to_edge = carry;
+            sz_utf8_sentences_decide_dense_haswell_(dense_classes, dense_adv, &carry_to_edge, sz_true_k);
             carry = carry_to_edge;
             position += byte_adv;
         }

@@ -264,7 +264,7 @@ STRINGZILLA_API sz_status_t sz_utf8_whitespaces_loongsonasx(                    
 
 /** Per-lane lookup into a 32-byte table at @p table indexed below 32, as NEON's @c vqtbl2q_u8:
  *  @c xvshuf.b indexes within each 128-bit lane, so both table halves go to both lanes. */
-STRINGZILLA_INLINE __m256i sz_delimiter_lookup32_loongsonasx_(sz_u8_t const *table, __m256i index_u8x32) {
+STRINGZILLA_INLINE __m256i sz_utf8_tokens_lookup32_loongsonasx_(sz_u8_t const *table, __m256i index_u8x32) {
     __m256i const table_u8x32 = __lasx_xvld(table, 0);
     __m256i const low_half_u8x32 = __lasx_xvpermi_q(table_u8x32, table_u8x32, 0x00);
     __m256i const high_half_u8x32 = __lasx_xvpermi_q(table_u8x32, table_u8x32, 0x11);
@@ -272,7 +272,7 @@ STRINGZILLA_INLINE __m256i sz_delimiter_lookup32_loongsonasx_(sz_u8_t const *tab
 }
 
 /** Per-lane single-bit test <tt>(bitmap_byte >> (low & 7)) & 1</tt>, as 0x00/0xFF lanes. */
-STRINGZILLA_INLINE __m256i sz_delimiter_test_bit_loongsonasx_(__m256i bitmap_byte_u8x32, __m256i low_u8x32) {
+STRINGZILLA_INLINE __m256i sz_utf8_tokens_test_bit_loongsonasx_(__m256i bitmap_byte_u8x32, __m256i low_u8x32) {
     static sz_u8_t const bit_for_low3[32] = {1, 2, 4, 8, 16, 32, 64, 128, 0, 0, 0, 0, 0, 0, 0, 0,
                                              1, 2, 4, 8, 16, 32, 64, 128, 0, 0, 0, 0, 0, 0, 0, 0};
     __m256i const bit_table_u8x32 = __lasx_xvld(bit_for_low3, 0);
@@ -286,24 +286,24 @@ STRINGZILLA_INLINE __m256i sz_delimiter_test_bit_loongsonasx_(__m256i bitmap_byt
 /** BMP (codepoint < 0x10000) delimiter membership for one 32-byte half, as 0x00/0xFF lanes.
  *  Lanes below U+0100 read bitmap row 0; the rest survive a pre-filter over @p high_in_u8x32
  *  and resolve one distinct high byte at a time, each round settling every lane carrying it. */
-STRINGZILLA_INLINE __m256i sz_delimiter_bmp_membership_loongsonasx_(__m256i window_u8x32, __m256i high_in_u8x32,
-                                                                    __m256i low_in_u8x32) {
+STRINGZILLA_INLINE __m256i sz_utf8_tokens_bmp_membership_loongsonasx_(__m256i window_u8x32, __m256i high_in_u8x32,
+                                                                      __m256i low_in_u8x32) {
     __m256i const is_ascii_u8x32 = __lasx_xvslt_bu(window_u8x32, __lasx_xvreplgr2vr_b((char)0x80));
     __m256i const high_u8x32 = __lasx_xvandn_v(is_ascii_u8x32, high_in_u8x32);
     __m256i const low_u8x32 = __lasx_xvbitsel_v(low_in_u8x32, window_u8x32, is_ascii_u8x32);
 
     __m256i const high_is_zero_u8x32 = __lasx_xvseq_b(high_u8x32, __lasx_xvreplgr2vr_b(0));
-    __m256i const row0_byte_u8x32 = sz_delimiter_lookup32_loongsonasx_(sz_utf8_delimiter_bmp_bitmaps_,
-                                                                       __lasx_xvsrli_b(low_u8x32, 3));
-    __m256i result_u8x32 = __lasx_xvand_v(sz_delimiter_test_bit_loongsonasx_(row0_byte_u8x32, low_u8x32),
+    __m256i const row0_byte_u8x32 = sz_utf8_tokens_lookup32_loongsonasx_(sz_utf8_tokens_bmp_bitmaps_,
+                                                                         __lasx_xvsrli_b(low_u8x32, 3));
+    __m256i result_u8x32 = __lasx_xvand_v(sz_utf8_tokens_test_bit_loongsonasx_(row0_byte_u8x32, low_u8x32),
                                           high_is_zero_u8x32);
 
-    __m256i const suspicious_byte_u8x32 = sz_delimiter_lookup32_loongsonasx_(sz_utf8_delimiter_bmp_suspicious_highs_,
-                                                                             __lasx_xvsrli_b(high_u8x32, 3));
+    __m256i const suspicious_byte_u8x32 = sz_utf8_tokens_lookup32_loongsonasx_(sz_utf8_tokens_bmp_suspicious_highs_,
+                                                                               __lasx_xvsrli_b(high_u8x32, 3));
     __m256i const is_continuation_u8x32 = __lasx_xvseq_b(__lasx_xvand_v(window_u8x32, __lasx_xvreplgr2vr_b((char)0xC0)),
                                                          __lasx_xvreplgr2vr_b((char)0x80));
     __m256i unresolved_u8x32 = __lasx_xvandn_v(__lasx_xvor_v(high_is_zero_u8x32, is_continuation_u8x32),
-                                               sz_delimiter_test_bit_loongsonasx_(suspicious_byte_u8x32, high_u8x32));
+                                               sz_utf8_tokens_test_bit_loongsonasx_(suspicious_byte_u8x32, high_u8x32));
     sz_u256_vec_t high_vec;
     high_vec.lasx = high_u8x32;
     for (sz_u32_t unresolved_bits = sz_xvmovemask_b_utf8_loongsonasx_(unresolved_u8x32); unresolved_bits;
@@ -311,11 +311,11 @@ STRINGZILLA_INLINE __m256i sz_delimiter_bmp_membership_loongsonasx_(__m256i wind
         sz_u8_t const shared_high = high_vec.u8s[sz_u32_ctz(unresolved_bits)];
         __m256i const same_u8x32 = __lasx_xvand_v(unresolved_u8x32,
                                                   __lasx_xvseq_b(high_u8x32, __lasx_xvreplgr2vr_b((char)shared_high)));
-        __m256i const row_byte_u8x32 = sz_delimiter_lookup32_loongsonasx_(
-            sz_utf8_delimiter_bmp_bitmaps_ + (sz_size_t)sz_utf8_delimiter_bmp_block_[shared_high] * 32,
+        __m256i const row_byte_u8x32 = sz_utf8_tokens_lookup32_loongsonasx_(
+            sz_utf8_tokens_bmp_bitmaps_ + (sz_size_t)sz_utf8_tokens_bmp_block_[shared_high] * 32,
             __lasx_xvsrli_b(low_u8x32, 3));
         result_u8x32 = __lasx_xvor_v(
-            result_u8x32, __lasx_xvand_v(sz_delimiter_test_bit_loongsonasx_(row_byte_u8x32, low_u8x32), same_u8x32));
+            result_u8x32, __lasx_xvand_v(sz_utf8_tokens_test_bit_loongsonasx_(row_byte_u8x32, low_u8x32), same_u8x32));
         unresolved_u8x32 = __lasx_xvandn_v(same_u8x32, unresolved_u8x32);
     }
     return result_u8x32;
@@ -359,9 +359,9 @@ STRINGZILLA_INLINE __m256i sz_delimiter_astral_membership_loongsonasx_(__m256i w
             remaining_u8x32,
             __lasx_xvand_v(__lasx_xvseq_b(codepoint_high_u8x32, __lasx_xvreplgr2vr_b((char)shared_plane)),
                            __lasx_xvseq_b(sub_u8x32, __lasx_xvreplgr2vr_b((char)shared_sub))));
-        __m256i const row_byte_u8x32 = sz_delimiter_lookup32_loongsonasx_(row, __lasx_xvsrli_b(low8_u8x32, 3));
+        __m256i const row_byte_u8x32 = sz_utf8_tokens_lookup32_loongsonasx_(row, __lasx_xvsrli_b(low8_u8x32, 3));
         result_u8x32 = __lasx_xvor_v(
-            result_u8x32, __lasx_xvand_v(sz_delimiter_test_bit_loongsonasx_(row_byte_u8x32, low8_u8x32), same_u8x32));
+            result_u8x32, __lasx_xvand_v(sz_utf8_tokens_test_bit_loongsonasx_(row_byte_u8x32, low8_u8x32), same_u8x32));
         remaining_u8x32 = __lasx_xvandn_v(same_u8x32, remaining_u8x32);
     }
     return result_u8x32;
@@ -370,10 +370,10 @@ STRINGZILLA_INLINE __m256i sz_delimiter_astral_membership_loongsonasx_(__m256i w
 /** Per-lane UTF-8 validity for the 64 lanes of a decoded window, mirroring @ref sz_rune_decode: a
  *  2/3/4-byte lead is valid only with well-formed continuations and no overlong, surrogate or
  *  beyond-U+10FFFF form. A lead whose span runs past the loaded bytes is never valid. */
-STRINGZILLA_INLINE sz_u64_t sz_delimiter_valid_starts_loongsonasx_(sz_utf8_rune_window_loongsonasx_t const *decoded,
-                                                                   __m256i const *next1_u8x32,
-                                                                   __m256i const *next2_u8x32,
-                                                                   __m256i const *next3_u8x32) {
+STRINGZILLA_INLINE sz_u64_t sz_utf8_tokens_valid_starts_loongsonasx_(sz_utf8_rune_window_loongsonasx_t const *decoded,
+                                                                     __m256i const *next1_u8x32,
+                                                                     __m256i const *next2_u8x32,
+                                                                     __m256i const *next3_u8x32) {
     __m256i const continuation_mask_u8x32 = __lasx_xvreplgr2vr_b((char)0xC0);
     __m256i const continuation_pattern_u8x32 = __lasx_xvreplgr2vr_b((char)0x80);
     __m256i const lead_c0_u8x32 = __lasx_xvreplgr2vr_b((char)0xC0), lead_e0_u8x32 = __lasx_xvreplgr2vr_b((char)0xE0),
@@ -452,13 +452,13 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_loongsonasx_( //
         int const all_ascii = decoded.codepoint_starts == loaded_mask &&
                               !(decoded.two_byte_starts | decoded.three_byte_starts | decoded.four_byte_starts);
         if (all_ascii) {
-            __m256i const low_member_u8x32 = sz_delimiter_test_bit_loongsonasx_(
-                sz_delimiter_lookup32_loongsonasx_(sz_utf8_delimiter_bmp_bitmaps_,
-                                                   __lasx_xvsrli_b(decoded.window_low_u8x32, 3)),
+            __m256i const low_member_u8x32 = sz_utf8_tokens_test_bit_loongsonasx_(
+                sz_utf8_tokens_lookup32_loongsonasx_(sz_utf8_tokens_bmp_bitmaps_,
+                                                     __lasx_xvsrli_b(decoded.window_low_u8x32, 3)),
                 decoded.window_low_u8x32);
-            __m256i const high_member_u8x32 = sz_delimiter_test_bit_loongsonasx_(
-                sz_delimiter_lookup32_loongsonasx_(sz_utf8_delimiter_bmp_bitmaps_,
-                                                   __lasx_xvsrli_b(decoded.window_high_u8x32, 3)),
+            __m256i const high_member_u8x32 = sz_utf8_tokens_test_bit_loongsonasx_(
+                sz_utf8_tokens_lookup32_loongsonasx_(sz_utf8_tokens_bmp_bitmaps_,
+                                                     __lasx_xvsrli_b(decoded.window_high_u8x32, 3)),
                 decoded.window_high_u8x32);
             hits = sz_utf8_mask_combine_loongsonasx_(low_member_u8x32, high_member_u8x32) & loaded_mask;
         }
@@ -471,20 +471,20 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_loongsonasx_( //
             // A multi-byte lead near the 64-byte edge whose span runs past `loaded`
             // defers to the next window.
             if (loaded >= 64)
-                byte_span = sz_utf8_delimiter_complete_span_(decoded.two_byte_starts, decoded.three_byte_starts,
-                                                             decoded.four_byte_starts, loaded);
+                byte_span = sz_utf8_tokens_complete_span_(decoded.two_byte_starts, decoded.three_byte_starts,
+                                                          decoded.four_byte_starts, loaded);
             sz_u64_t const span_mask = sz_u64_mask_until_serial_(byte_span);
 
-            sz_u64_t const valid_starts = sz_delimiter_valid_starts_loongsonasx_(&decoded, next1_u8x32, next2_u8x32,
-                                                                                 next3_u8x32) &
+            sz_u64_t const valid_starts = sz_utf8_tokens_valid_starts_loongsonasx_(&decoded, next1_u8x32, next2_u8x32,
+                                                                                   next3_u8x32) &
                                           decoded.codepoint_starts & span_mask;
 
             sz_u64_t const four_byte = decoded.four_byte_starts & span_mask;
             sz_u64_t member = sz_utf8_mask_combine_loongsonasx_(
-                sz_delimiter_bmp_membership_loongsonasx_(decoded.window_low_u8x32, decoded.high_byte_low_u8x32,
-                                                         decoded.low_byte_low_u8x32),
-                sz_delimiter_bmp_membership_loongsonasx_(decoded.window_high_u8x32, decoded.high_byte_high_u8x32,
-                                                         decoded.low_byte_high_u8x32));
+                sz_utf8_tokens_bmp_membership_loongsonasx_(decoded.window_low_u8x32, decoded.high_byte_low_u8x32,
+                                                           decoded.low_byte_low_u8x32),
+                sz_utf8_tokens_bmp_membership_loongsonasx_(decoded.window_high_u8x32, decoded.high_byte_high_u8x32,
+                                                           decoded.low_byte_high_u8x32));
             if (four_byte) {
                 sz_u64_t const astral_member = sz_utf8_mask_combine_loongsonasx_(
                     sz_delimiter_astral_membership_loongsonasx_(decoded.window_low_u8x32, next1_u8x32[0],

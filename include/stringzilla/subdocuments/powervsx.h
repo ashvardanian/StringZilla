@@ -140,11 +140,11 @@ STRINGZILLA_API sz_status_t sz_subdocuments_search_powervsx(sz_subdocuments_engi
                                                             sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_powervsx_k) return sz_device_code_mismatch_k;
-    return sz_subdocuments_find_with_(engine, &sz_subdocuments_classify_powervsx_, &sz_subdocuments_classify_powervsx_,
-                                      &sz_find_byte_powervsx_, &sz_rfind_byteset_powervsx_, &sz_find_byteset_powervsx_,
-                                      &sz_regex_find_prefixes_powervsx_, &sz_regex_fill_looks_powervsx_, documents,
-                                      matches, matches_capacity, matches_offsets, malformed_index, overflow, workspace,
-                                      workspace_bytes);
+    return sz_subdocuments_search_with_(
+        engine, &sz_subdocuments_classify_powervsx_, &sz_subdocuments_classify_powervsx_, &sz_find_byte_powervsx_,
+        &sz_rfind_byteset_powervsx_, &sz_find_byteset_powervsx_, &sz_regex_find_prefixes_powervsx_,
+        &sz_regex_fill_looks_powervsx_, documents, matches, matches_capacity, matches_offsets, malformed_index,
+        overflow, workspace, workspace_bytes);
 }
 
 #pragma endregion VSX
