@@ -14,7 +14,8 @@
 #if STRINGZILLA_ARCH_X8664_
 #if STRINGZILLA_ARCH_X8664_HASWELL_
 
-#include "stringzilla/hash/serial.h" // `sz_bytesum_serial_`
+#include "stringzilla/compare/westmere.h" // `sz_load_block_westmere_`
+#include "stringzilla/hash/serial.h"      // `sz_bytesum_serial_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -618,29 +619,34 @@ STRINGZILLA_API sz_status_t sz_sha256_multistate_update_haswell(sz_sha256_state_
             }
 
             state->total_length += remaining[lane_index];
-            if (state->block_length != 0) {
-                sz_size_t const missing = STRINGZILLA_SHA256_BLOCK_LENGTH - state->block_length;
-                if (remaining[lane_index] >= missing) {
-                    for (sz_size_t byte_index = 0; byte_index != missing; ++byte_index)
-                        state->block[state->block_length + byte_index] = cursors[lane_index][byte_index];
-                    buffered_bitmask |= (sz_u32_t)1 << lane_index;
-                    state->block_length = 0;
-                    cursors[lane_index] += missing, remaining[lane_index] -= missing;
-                }
-            }
+            sz_size_t const buffered = state->block_length;
+            sz_size_t const missing = buffered ? STRINGZILLA_SHA256_BLOCK_LENGTH - buffered : 0;
+            sz_size_t const head_length = sz_min_of_two(missing, remaining[lane_index]);
+            remaining[lane_index] -= head_length;
             blocks_per_lane[lane_index] = remaining[lane_index] / STRINGZILLA_SHA256_BLOCK_LENGTH;
+            if (!head_length) continue; // An empty text may be null
+
+            for (sz_size_t byte_index = 0; byte_index != head_length; ++byte_index)
+                state->block[buffered + byte_index] = cursors[lane_index][byte_index];
+            cursors[lane_index] += head_length;
+            buffered_bitmask |= (sz_u32_t)(head_length == missing) << lane_index;
+            state->block_length = (sz_u8_t)((buffered + head_length) % STRINGZILLA_SHA256_BLOCK_LENGTH);
         }
 
         sz_sha256_multistate_blocks_haswell_(&states[first_lane_index], active_lanes_count, buffered_bitmask, cursors,
                                              blocks_per_lane);
 
-        // Whatever is left cannot fill a block, so it only ever buffers.
+        // Whatever is left cannot fill a block, and is only left if none is pending.
         for (sz_size_t lane_index = 0; lane_index != active_lanes_count; ++lane_index) {
             sz_sha256_state_t *const state = &states[first_lane_index + lane_index];
             sz_size_t const tail_length = remaining[lane_index] % STRINGZILLA_SHA256_BLOCK_LENGTH;
-            for (sz_size_t byte_index = 0; byte_index != tail_length; ++byte_index)
-                state->block[state->block_length + byte_index] = cursors[lane_index][byte_index];
-            state->block_length += tail_length;
+            if (!tail_length) continue;
+            // As wide as the digest reads it back, since narrower stores would stall each read
+            __m128i tail_u8x16[4];
+            sz_load_block_westmere_((sz_cptr_t)cursors[lane_index], tail_length, tail_u8x16);
+            _mm256_storeu_si256((__m256i *)&state->block[0], _mm256_set_m128i(tail_u8x16[1], tail_u8x16[0]));
+            _mm256_storeu_si256((__m256i *)&state->block[32], _mm256_set_m128i(tail_u8x16[3], tail_u8x16[2]));
+            state->block_length = (sz_u8_t)tail_length;
         }
     }
     return sz_success_k;

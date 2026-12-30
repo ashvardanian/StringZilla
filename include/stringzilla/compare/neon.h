@@ -48,6 +48,17 @@ STRINGZILLA_INLINE uint8x16_t sz_load_short_neon_(sz_cptr_t text, sz_size_t leng
     return vcombine_u8(vcreate_u8(low), vcreate_u8(high));
 }
 
+/** Loads the @p length bytes, at most 64, of @p text into 4 lanes, zeros past them. */
+STRINGZILLA_INLINE void sz_load_block_neon_(sz_cptr_t text, sz_size_t length,
+                                            uint8x16_t quarters_u8x16[sz_at_least_(4)]) {
+    for (sz_size_t quarter = 0; quarter != 4; ++quarter) {
+        sz_size_t const quarter_length = sz_min_of_two(length, 16);
+        quarters_u8x16[quarter] = quarter_length == 16 ? vld1q_u8((sz_u8_t const *)text)
+                                                       : sz_load_short_neon_(text, quarter_length);
+        text += quarter_length, length -= quarter_length;
+    }
+}
+
 STRINGZILLA_INLINE sz_ordering_t sz_order_neon_(sz_cptr_t a, sz_size_t a_length, sz_cptr_t b, sz_size_t b_length) {
     //! Before optimizing this, read the "Operations Not Worth Optimizing" in Contributions Guide:
     //! https://github.com/ashvardanian/StringZilla/blob/main/CONTRIBUTING.md#general-performance-observations

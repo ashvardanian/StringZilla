@@ -48,6 +48,17 @@ STRINGZILLA_INLINE __m128i sz_load_short_westmere_(sz_cptr_t text, sz_size_t len
     return _mm_set_epi64x((long long)high, (long long)low);
 }
 
+/** Loads the @p length bytes, at most 64, of @p text into 4 lanes, zeros past them. */
+STRINGZILLA_INLINE void sz_load_block_westmere_(sz_cptr_t text, sz_size_t length,
+                                                __m128i quarters_u8x16[sz_at_least_(4)]) {
+    for (sz_size_t quarter = 0; quarter != 4; ++quarter) {
+        sz_size_t const quarter_length = sz_min_of_two(length, 16);
+        quarters_u8x16[quarter] = quarter_length == 16 ? _mm_loadu_si128((__m128i const *)text)
+                                                       : sz_load_short_westmere_(text, quarter_length);
+        text += quarter_length, length -= quarter_length;
+    }
+}
+
 STRINGZILLA_INLINE sz_ordering_t sz_order_westmere_(sz_cptr_t a, sz_size_t a_length, sz_cptr_t b, sz_size_t b_length) {
     //! Before optimizing this, read the "Operations Not Worth Optimizing" in Contributions Guide:
     //! https://github.com/ashvardanian/StringZilla/blob/main/CONTRIBUTING.md#general-performance-observations

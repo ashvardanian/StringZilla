@@ -285,7 +285,7 @@ STRINGZILLA_INLINE sz_capability_t sz_capabilities_detected_x8664_(void) {
 
     // A tier needs every feature its target pragmas and flags enable, even beyond its namesake CPU.
     unsigned supports_westmere = supports_sse42 && supports_aesni && supports_pclmul;
-    unsigned supports_goldmont = supports_sse3 && supports_ssse3 && supports_sse41 && supports_shani;
+    unsigned supports_goldmont = supports_sse3 && supports_ssse3 && supports_sse41 && supports_sse42 && supports_shani;
     unsigned supports_haswell = supports_avx2 && supports_fma && supports_bmi1 && supports_bmi2 && supports_popcnt &&
                                 supports_lzcnt && supports_pclmul;
     unsigned supports_skylake = supports_avx2 && supports_avx512f && supports_avx512vl && supports_avx512bw &&

@@ -71,6 +71,15 @@ STRINGZILLA_INLINE v128_t sz_load_partial_v128_(sz_cptr_t source, sz_size_t leng
     return sz_load_partial_lo8_v128_(source_pointer, length);
 }
 
+/** Loads the @p length bytes, at most 64, of @p text into 4 lanes, zeros past them. */
+STRINGZILLA_INLINE void sz_load_block_v128_(sz_cptr_t text, sz_size_t length, v128_t quarters_u8x16[sz_at_least_(4)]) {
+    for (sz_size_t quarter = 0; quarter != 4; ++quarter) {
+        sz_size_t const quarter_length = sz_min_of_two(length, 16);
+        quarters_u8x16[quarter] = sz_load_partial_v128_(text, quarter_length);
+        text += quarter_length, length -= quarter_length;
+    }
+}
+
 STRINGZILLA_INLINE void sz_store_partial_lo8_v128_(sz_u8_t *target_pointer, v128_t data_u8x16, sz_size_t remainder) {
     switch (remainder) {
     case 1: wasm_v128_store8_lane(target_pointer, data_u8x16, 0); break;

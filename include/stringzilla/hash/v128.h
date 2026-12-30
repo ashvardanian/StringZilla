@@ -428,7 +428,7 @@ STRINGZILLA_INLINE v128_t sz_sha256_sigma1_lower_v128_(v128_t x_u32x4) {
 }
 
 /**
- *  @brief Process one 64-byte block with a SIMD message schedule, bit-exact with
+ *  @brief Processes consecutive 64-byte blocks with a SIMD message schedule, bit-exact with
  *      the serial reference.
  *
  *  The 64-round compression is sequential in <tt>a..h</tt>, so it stays scalar; the gain is the message
@@ -437,51 +437,51 @@ STRINGZILLA_INLINE v128_t sz_sha256_sigma1_lower_v128_(v128_t x_u32x4) {
  *  computed — handled with a two-phase @c sigma1 and a final lane blend. The input words are loaded
  *  big-endian via one shuffle.
  */
-STRINGZILLA_INLINE void sz_sha256_process_block_v128_(
-    sz_u32_t hash[sz_at_least_(8)], sz_u8_t const block[sz_at_least_(STRINGZILLA_SHA256_BLOCK_LENGTH)]) {
+STRINGZILLA_INLINE void sz_sha256_process_blocks_v128_(sz_u32_t hash[sz_at_least_(8)], sz_u8_t const *blocks,
+                                                       sz_size_t blocks_count) {
     sz_u32_t const *round_constants = sz_sha256_round_constants_();
     sz_align_(16) sz_u32_t w[64];
 
-    // Load the first 16 words big-endian: reverse the 4 bytes of each 32-bit word. This is a
-    // compile-time-constant permutation, so `wasm_i8x16_shuffle` (a fixed lane shuffle) is optimal
-    // — there is no data-dependent table here, hence nothing for `relaxed_swizzle` to accelerate.
-    for (sz_size_t group_index = 0; group_index < 4; ++group_index) {
-        v128_t loaded_u8x16 = wasm_v128_load(block + group_index * 16);
-        wasm_v128_store(&w[group_index * 4], wasm_i8x16_shuffle(loaded_u8x16, loaded_u8x16, 3, 2, 1, 0, 7, 6, 5, 4, 11,
-                                                                10, 9, 8, 15, 14, 13, 12));
-    }
+    for (; blocks_count; --blocks_count, blocks += STRINGZILLA_SHA256_BLOCK_LENGTH) {
+        // Load the first 16 words big-endian, reversing the 4 bytes of each. The permutation is
+        // constant, so the fixed `wasm_i8x16_shuffle` leaves `relaxed_swizzle` nothing to speed up.
+        for (sz_size_t group_index = 0; group_index < 4; ++group_index) {
+            v128_t loaded_u8x16 = wasm_v128_load(blocks + group_index * 16);
+            wasm_v128_store(&w[group_index * 4], wasm_i8x16_shuffle(loaded_u8x16, loaded_u8x16, 3, 2, 1, 0, 7, 6, 5, 4,
+                                                                    11, 10, 9, 8, 15, 14, 13, 12));
+        }
 
-    // Extend to 64 words, four at a time.
-    for (sz_size_t word_index = 16; word_index < 64; word_index += 4) {
-        v128_t w_m16_u32x4 = wasm_v128_load(&w[word_index - 16]);
-        v128_t w_m15_u32x4 = wasm_v128_load(&w[word_index - 15]);
-        v128_t w_m7_u32x4 = wasm_v128_load(&w[word_index - 7]);
-        v128_t w_m2_u32x4 = wasm_v128_load(
-            &w[word_index - 2]); // lanes 2,3 = W[i],W[i+1] are still zero (computed below)
-        v128_t partial_u32x4 = wasm_i32x4_add(wasm_i32x4_add(w_m16_u32x4, sz_sha256_sigma0_lower_v128_(w_m15_u32x4)),
-                                              w_m7_u32x4);
-        // Phase 1: sigma1 of lanes 0,1 (W[i-2],W[i-1]) gives correct W[i],W[i+1] in t0's low lanes.
-        v128_t t0_u32x4 = wasm_i32x4_add(partial_u32x4, sz_sha256_sigma1_lower_v128_(w_m2_u32x4));
-        // Phase 2: feed those W[i],W[i+1] into lanes 2,3 for the remaining sigma1.
-        v128_t w_hi_u32x4 = wasm_i32x4_shuffle(t0_u32x4, t0_u32x4, 0, 1, 0, 1); // lanes 2,3 = W[i],W[i+1]
-        v128_t t1_u32x4 = wasm_i32x4_add(partial_u32x4, sz_sha256_sigma1_lower_v128_(w_hi_u32x4));
-        // Blend: low two lanes from phase 1, high two from phase 2.
-        wasm_v128_store(&w[word_index], wasm_i32x4_shuffle(t0_u32x4, t1_u32x4, 0, 1, 6, 7));
-    }
+        // Extend to 64 words, four at a time.
+        for (sz_size_t word_index = 16; word_index < 64; word_index += 4) {
+            v128_t w_m16_u32x4 = wasm_v128_load(&w[word_index - 16]);
+            v128_t w_m15_u32x4 = wasm_v128_load(&w[word_index - 15]);
+            v128_t w_m7_u32x4 = wasm_v128_load(&w[word_index - 7]);
+            v128_t w_m2_u32x4 = wasm_v128_load(&w[word_index - 2]); // The blend drops stale lanes 2,3
+            v128_t partial_u32x4 = wasm_i32x4_add(
+                wasm_i32x4_add(w_m16_u32x4, sz_sha256_sigma0_lower_v128_(w_m15_u32x4)), w_m7_u32x4);
+            // Phase 1: sigma1 of W[i-2],W[i-1] gives correct W[i],W[i+1] in the low lanes.
+            v128_t t0_u32x4 = wasm_i32x4_add(partial_u32x4, sz_sha256_sigma1_lower_v128_(w_m2_u32x4));
+            // Phase 2: feed those W[i],W[i+1] into lanes 2,3 for the remaining sigma1.
+            v128_t w_hi_u32x4 = wasm_i32x4_shuffle(t0_u32x4, t0_u32x4, 0, 1, 0, 1); // lanes 2,3 = W[i],W[i+1]
+            v128_t t1_u32x4 = wasm_i32x4_add(partial_u32x4, sz_sha256_sigma1_lower_v128_(w_hi_u32x4));
+            // Blend: low two lanes from phase 1, high two from phase 2.
+            wasm_v128_store(&w[word_index], wasm_i32x4_shuffle(t0_u32x4, t1_u32x4, 0, 1, 6, 7));
+        }
 
-    sz_u32_t a = hash[0], b = hash[1], c = hash[2], d = hash[3];
-    sz_u32_t e = hash[4], f = hash[5], g = hash[6], h = hash[7];
-    for (sz_size_t round_index = 0; round_index < 64; ++round_index) {
-        sz_u32_t temp1 = h + sz_sha256_sigma1_(e) + sz_sha256_ch_(e, f, g) + round_constants[round_index] +
-                         w[round_index];
-        sz_u32_t temp2 = sz_sha256_sigma0_(a) + sz_sha256_maj_(a, b, c);
-        h = g, g = f, f = e;
-        e = d + temp1;
-        d = c, c = b, b = a;
-        a = temp1 + temp2;
+        sz_u32_t a = hash[0], b = hash[1], c = hash[2], d = hash[3];
+        sz_u32_t e = hash[4], f = hash[5], g = hash[6], h = hash[7];
+        for (sz_size_t round_index = 0; round_index < 64; ++round_index) {
+            sz_u32_t temp1 = h + sz_sha256_sigma1_(e) + sz_sha256_ch_(e, f, g) + round_constants[round_index] +
+                             w[round_index];
+            sz_u32_t temp2 = sz_sha256_sigma0_(a) + sz_sha256_maj_(a, b, c);
+            h = g, g = f, f = e;
+            e = d + temp1;
+            d = c, c = b, b = a;
+            a = temp1 + temp2;
+        }
+        hash[0] += a, hash[1] += b, hash[2] += c, hash[3] += d;
+        hash[4] += e, hash[5] += f, hash[6] += g, hash[7] += h;
     }
-    hash[0] += a, hash[1] += b, hash[2] += c, hash[3] += d;
-    hash[4] += e, hash[5] += f, hash[6] += g, hash[7] += h;
 }
 
 #if STRINGZILLA_TARGET_V128
@@ -612,42 +612,34 @@ STRINGZILLA_API sz_status_t sz_sha256_state_init_v128(sz_sha256_state_t *state, 
 STRINGZILLA_API sz_status_t sz_sha256_state_update_v128(sz_sha256_state_t *state_ptr, sz_cptr_t text, sz_size_t length,
                                                         sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
-    // Identical driver to `sz_sha256_state_update_serial`, routed through the SIMD block processor.
     sz_u8_t const *input = (sz_u8_t const *)text;
-    sz_size_t const current_block_index = state_ptr->block_length / STRINGZILLA_SHA256_BLOCK_LENGTH;
-    sz_size_t const final_block_index = (state_ptr->block_length + length) / STRINGZILLA_SHA256_BLOCK_LENGTH;
-    int const stays_in_the_block = current_block_index == final_block_index;
-    int const fills_the_block = (state_ptr->block_length + length) % STRINGZILLA_SHA256_BLOCK_LENGTH == 0;
-
+    if (!length) return sz_success_k; // The text may be null
     state_ptr->total_length += length;
-    if (stays_in_the_block && !fills_the_block) {
-        for (; length; --length, ++state_ptr->block_length, ++input) state_ptr->block[state_ptr->block_length] = *input;
-        return sz_success_k;
+
+    // Only a caller streaming in pieces leaves a block pending
+    if (state_ptr->block_length) {
+        sz_size_t const buffered = state_ptr->block_length;
+        sz_size_t const head_length = sz_min_of_two(STRINGZILLA_SHA256_BLOCK_LENGTH - buffered, length);
+        for (sz_size_t byte_index = 0; byte_index != head_length; ++byte_index)
+            state_ptr->block[buffered + byte_index] = input[byte_index];
+        state_ptr->block_length = (sz_u8_t)(buffered + head_length);
+        input += head_length, length -= head_length;
+        if (state_ptr->block_length != STRINGZILLA_SHA256_BLOCK_LENGTH) return sz_success_k;
+        sz_sha256_process_blocks_v128_(state_ptr->hash, state_ptr->block, 1);
     }
 
-    sz_size_t const head_length = (STRINGZILLA_SHA256_BLOCK_LENGTH - state_ptr->block_length) %
-                                  STRINGZILLA_SHA256_BLOCK_LENGTH;
-    sz_size_t const tail_length = (state_ptr->block_length + length) % STRINGZILLA_SHA256_BLOCK_LENGTH;
-    sz_size_t const body_length = length - head_length - tail_length;
+    sz_size_t const blocks_count = length / STRINGZILLA_SHA256_BLOCK_LENGTH;
+    sz_size_t const tail_length = length % STRINGZILLA_SHA256_BLOCK_LENGTH;
+    if (blocks_count) sz_sha256_process_blocks_v128_(state_ptr->hash, input, blocks_count);
 
-    sz_align_(32) sz_u32_t hash[8];
-    for (sz_size_t word_index = 0; word_index < 8; ++word_index) hash[word_index] = state_ptr->hash[word_index];
-
-    if (head_length) {
-        for (sz_size_t byte_index = 0; byte_index < head_length; ++byte_index)
-            state_ptr->block[state_ptr->block_length++] = input[byte_index];
-        sz_sha256_process_block_v128_(hash, state_ptr->block);
-        state_ptr->block_length = 0;
-        input += head_length;
-    }
-    for (sz_size_t processed = 0; processed < body_length;
-         processed += STRINGZILLA_SHA256_BLOCK_LENGTH, input += STRINGZILLA_SHA256_BLOCK_LENGTH)
-        sz_sha256_process_block_v128_(hash, input);
-    for (sz_size_t byte_index = 0; byte_index < tail_length; ++byte_index)
-        state_ptr->block[byte_index] = input[byte_index];
-    state_ptr->block_length = tail_length;
-
-    for (sz_size_t word_index = 0; word_index < 8; ++word_index) state_ptr->hash[word_index] = hash[word_index];
+    // Whole lanes, as 4 stores instead of up to 63
+    v128_t tail_u8x16[4];
+    sz_load_block_v128_((sz_cptr_t)input + length - tail_length, tail_length, tail_u8x16);
+    wasm_v128_store(&state_ptr->block[0], tail_u8x16[0]);
+    wasm_v128_store(&state_ptr->block[16], tail_u8x16[1]);
+    wasm_v128_store(&state_ptr->block[32], tail_u8x16[2]);
+    wasm_v128_store(&state_ptr->block[48], tail_u8x16[3]);
+    state_ptr->block_length = (sz_u8_t)tail_length;
     return sz_success_k;
 }
 

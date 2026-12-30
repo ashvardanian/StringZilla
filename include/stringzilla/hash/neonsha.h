@@ -14,7 +14,8 @@
 #if STRINGZILLA_ARCH_ARM64_
 #if STRINGZILLA_ARCH_ARM64_NEONSHA_
 
-#include "stringzilla/hash/serial.h" // `sz_sha256_round_constants_`
+#include "stringzilla/compare/neon.h" // `sz_load_block_neon_`
+#include "stringzilla/hash/serial.h"  // `sz_sha256_round_constants_`
 
 #if defined(__cplusplus)
 extern "C" {
@@ -28,12 +29,13 @@ extern "C" {
 #endif
 
 /**
- *  @brief Process a single 512-bit (64-byte) block of data using SHA256.
+ *  @brief Processes consecutive 64-byte blocks of data using SHA256.
  *  @param[in,out] hash Pointer to 8x 32-bit hash values, modified in place.
- *  @param[in] block Pointer to 64-byte message block.
+ *  @param[in] blocks Pointer to the first message block.
+ *  @param[in] blocks_count Number of blocks, possibly zero.
  */
-STRINGZILLA_INLINE void sz_sha256_process_block_neon_(
-    sz_u32_t hash[sz_at_least_(8)], sz_u8_t const block[sz_at_least_(STRINGZILLA_SHA256_BLOCK_LENGTH)]) {
+STRINGZILLA_INLINE void sz_sha256_process_blocks_neonsha_(sz_u32_t hash[sz_at_least_(8)], sz_u8_t const *blocks,
+                                                          sz_size_t blocks_count) {
     sz_u32_t const *round_constants = sz_sha256_round_constants_();
 
     // Pre-load all round constants using multi-vector loads (4x16 = 64 bytes per load)
@@ -62,140 +64,143 @@ STRINGZILLA_INLINE void sz_sha256_process_block_neon_(
     // Load current hash state
     uint32x4_t state0 = vld1q_u32(&hash[0]); // a, b, c, d
     uint32x4_t state1 = vld1q_u32(&hash[4]); // e, f, g, h
-    uint32x4_t state0_saved = state0;
-    uint32x4_t state1_saved = state1;
 
-    // Load message schedule (big-endian)
-    uint32x4_t msg0 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(&block[0])));
-    uint32x4_t msg1 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(&block[16])));
-    uint32x4_t msg2 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(&block[32])));
-    uint32x4_t msg3 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(&block[48])));
+    for (; blocks_count; --blocks_count, blocks += STRINGZILLA_SHA256_BLOCK_LENGTH) {
+        uint32x4_t state0_saved = state0;
+        uint32x4_t state1_saved = state1;
 
-    uint32x4_t scratch_0, scratch_1;
+        // Load message schedule (big-endian)
+        uint32x4_t msg0 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(&blocks[0])));
+        uint32x4_t msg1 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(&blocks[16])));
+        uint32x4_t msg2 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(&blocks[32])));
+        uint32x4_t msg3 = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(&blocks[48])));
 
-    // Rounds 0-3
-    scratch_0 = vaddq_u32(msg0, k0);
-    scratch_1 = state0;
-    state0 = vsha256hq_u32(state0, state1, scratch_0);
-    state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
+        uint32x4_t scratch_0, scratch_1;
 
-    // Rounds 4-7
-    scratch_0 = vaddq_u32(msg1, k1);
-    scratch_1 = state0;
-    state0 = vsha256hq_u32(state0, state1, scratch_0);
-    state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
+        // Rounds 0-3
+        scratch_0 = vaddq_u32(msg0, k0);
+        scratch_1 = state0;
+        state0 = vsha256hq_u32(state0, state1, scratch_0);
+        state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
 
-    // Rounds 8-11
-    scratch_0 = vaddq_u32(msg2, k2);
-    scratch_1 = state0;
-    state0 = vsha256hq_u32(state0, state1, scratch_0);
-    state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
+        // Rounds 4-7
+        scratch_0 = vaddq_u32(msg1, k1);
+        scratch_1 = state0;
+        state0 = vsha256hq_u32(state0, state1, scratch_0);
+        state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
 
-    // Rounds 12-15: OpenSSL pattern - add K first, then message schedule during hash
-    scratch_0 = vaddq_u32(msg3, k3);
-    msg0 = vsha256su0q_u32(msg0, msg1);
-    scratch_1 = state0;
-    state0 = vsha256hq_u32(state0, state1, scratch_0);
-    state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
-    msg0 = vsha256su1q_u32(msg0, msg2, msg3);
+        // Rounds 8-11
+        scratch_0 = vaddq_u32(msg2, k2);
+        scratch_1 = state0;
+        state0 = vsha256hq_u32(state0, state1, scratch_0);
+        state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
 
-    // Rounds 16-19
-    scratch_0 = vaddq_u32(msg0, k4);
-    msg1 = vsha256su0q_u32(msg1, msg2);
-    scratch_1 = state0;
-    state0 = vsha256hq_u32(state0, state1, scratch_0);
-    state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
-    msg1 = vsha256su1q_u32(msg1, msg3, msg0);
+        // Rounds 12-15: OpenSSL pattern - add K first, then message schedule during hash
+        scratch_0 = vaddq_u32(msg3, k3);
+        msg0 = vsha256su0q_u32(msg0, msg1);
+        scratch_1 = state0;
+        state0 = vsha256hq_u32(state0, state1, scratch_0);
+        state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
+        msg0 = vsha256su1q_u32(msg0, msg2, msg3);
 
-    // Rounds 20-23
-    scratch_0 = vaddq_u32(msg1, k5);
-    msg2 = vsha256su0q_u32(msg2, msg3);
-    scratch_1 = state0;
-    state0 = vsha256hq_u32(state0, state1, scratch_0);
-    state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
-    msg2 = vsha256su1q_u32(msg2, msg0, msg1);
+        // Rounds 16-19
+        scratch_0 = vaddq_u32(msg0, k4);
+        msg1 = vsha256su0q_u32(msg1, msg2);
+        scratch_1 = state0;
+        state0 = vsha256hq_u32(state0, state1, scratch_0);
+        state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
+        msg1 = vsha256su1q_u32(msg1, msg3, msg0);
 
-    // Rounds 24-27
-    scratch_0 = vaddq_u32(msg2, k6);
-    msg3 = vsha256su0q_u32(msg3, msg0);
-    scratch_1 = state0;
-    state0 = vsha256hq_u32(state0, state1, scratch_0);
-    state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
-    msg3 = vsha256su1q_u32(msg3, msg1, msg2);
+        // Rounds 20-23
+        scratch_0 = vaddq_u32(msg1, k5);
+        msg2 = vsha256su0q_u32(msg2, msg3);
+        scratch_1 = state0;
+        state0 = vsha256hq_u32(state0, state1, scratch_0);
+        state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
+        msg2 = vsha256su1q_u32(msg2, msg0, msg1);
 
-    // Rounds 28-31
-    scratch_0 = vaddq_u32(msg3, k7);
-    msg0 = vsha256su0q_u32(msg0, msg1);
-    scratch_1 = state0;
-    state0 = vsha256hq_u32(state0, state1, scratch_0);
-    state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
-    msg0 = vsha256su1q_u32(msg0, msg2, msg3);
+        // Rounds 24-27
+        scratch_0 = vaddq_u32(msg2, k6);
+        msg3 = vsha256su0q_u32(msg3, msg0);
+        scratch_1 = state0;
+        state0 = vsha256hq_u32(state0, state1, scratch_0);
+        state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
+        msg3 = vsha256su1q_u32(msg3, msg1, msg2);
 
-    // Rounds 32-35
-    scratch_0 = vaddq_u32(msg0, k8);
-    msg1 = vsha256su0q_u32(msg1, msg2);
-    scratch_1 = state0;
-    state0 = vsha256hq_u32(state0, state1, scratch_0);
-    state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
-    msg1 = vsha256su1q_u32(msg1, msg3, msg0);
+        // Rounds 28-31
+        scratch_0 = vaddq_u32(msg3, k7);
+        msg0 = vsha256su0q_u32(msg0, msg1);
+        scratch_1 = state0;
+        state0 = vsha256hq_u32(state0, state1, scratch_0);
+        state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
+        msg0 = vsha256su1q_u32(msg0, msg2, msg3);
 
-    // Rounds 36-39
-    scratch_0 = vaddq_u32(msg1, k9);
-    msg2 = vsha256su0q_u32(msg2, msg3);
-    scratch_1 = state0;
-    state0 = vsha256hq_u32(state0, state1, scratch_0);
-    state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
-    msg2 = vsha256su1q_u32(msg2, msg0, msg1);
+        // Rounds 32-35
+        scratch_0 = vaddq_u32(msg0, k8);
+        msg1 = vsha256su0q_u32(msg1, msg2);
+        scratch_1 = state0;
+        state0 = vsha256hq_u32(state0, state1, scratch_0);
+        state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
+        msg1 = vsha256su1q_u32(msg1, msg3, msg0);
 
-    // Rounds 40-43
-    scratch_0 = vaddq_u32(msg2, k10);
-    msg3 = vsha256su0q_u32(msg3, msg0);
-    scratch_1 = state0;
-    state0 = vsha256hq_u32(state0, state1, scratch_0);
-    state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
-    msg3 = vsha256su1q_u32(msg3, msg1, msg2);
+        // Rounds 36-39
+        scratch_0 = vaddq_u32(msg1, k9);
+        msg2 = vsha256su0q_u32(msg2, msg3);
+        scratch_1 = state0;
+        state0 = vsha256hq_u32(state0, state1, scratch_0);
+        state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
+        msg2 = vsha256su1q_u32(msg2, msg0, msg1);
 
-    // Rounds 44-47
-    scratch_0 = vaddq_u32(msg3, k11);
-    msg0 = vsha256su0q_u32(msg0, msg1);
-    scratch_1 = state0;
-    state0 = vsha256hq_u32(state0, state1, scratch_0);
-    state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
-    msg0 = vsha256su1q_u32(msg0, msg2, msg3);
+        // Rounds 40-43
+        scratch_0 = vaddq_u32(msg2, k10);
+        msg3 = vsha256su0q_u32(msg3, msg0);
+        scratch_1 = state0;
+        state0 = vsha256hq_u32(state0, state1, scratch_0);
+        state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
+        msg3 = vsha256su1q_u32(msg3, msg1, msg2);
 
-    // Rounds 48-51
-    scratch_0 = vaddq_u32(msg0, k12);
-    msg1 = vsha256su0q_u32(msg1, msg2);
-    scratch_1 = state0;
-    state0 = vsha256hq_u32(state0, state1, scratch_0);
-    state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
-    msg1 = vsha256su1q_u32(msg1, msg3, msg0);
+        // Rounds 44-47
+        scratch_0 = vaddq_u32(msg3, k11);
+        msg0 = vsha256su0q_u32(msg0, msg1);
+        scratch_1 = state0;
+        state0 = vsha256hq_u32(state0, state1, scratch_0);
+        state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
+        msg0 = vsha256su1q_u32(msg0, msg2, msg3);
 
-    // Rounds 52-55
-    scratch_0 = vaddq_u32(msg1, k13);
-    msg2 = vsha256su0q_u32(msg2, msg3);
-    scratch_1 = state0;
-    state0 = vsha256hq_u32(state0, state1, scratch_0);
-    state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
-    msg2 = vsha256su1q_u32(msg2, msg0, msg1);
+        // Rounds 48-51
+        scratch_0 = vaddq_u32(msg0, k12);
+        msg1 = vsha256su0q_u32(msg1, msg2);
+        scratch_1 = state0;
+        state0 = vsha256hq_u32(state0, state1, scratch_0);
+        state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
+        msg1 = vsha256su1q_u32(msg1, msg3, msg0);
 
-    // Rounds 56-59
-    scratch_0 = vaddq_u32(msg2, k14);
-    msg3 = vsha256su0q_u32(msg3, msg0);
-    scratch_1 = state0;
-    state0 = vsha256hq_u32(state0, state1, scratch_0);
-    state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
-    msg3 = vsha256su1q_u32(msg3, msg1, msg2);
+        // Rounds 52-55
+        scratch_0 = vaddq_u32(msg1, k13);
+        msg2 = vsha256su0q_u32(msg2, msg3);
+        scratch_1 = state0;
+        state0 = vsha256hq_u32(state0, state1, scratch_0);
+        state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
+        msg2 = vsha256su1q_u32(msg2, msg0, msg1);
 
-    // Rounds 60-63 (no next message to prepare, just process with msg3)
-    scratch_0 = vaddq_u32(msg3, k15);
-    scratch_1 = state0;
-    state0 = vsha256hq_u32(state0, state1, scratch_0);
-    state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
+        // Rounds 56-59
+        scratch_0 = vaddq_u32(msg2, k14);
+        msg3 = vsha256su0q_u32(msg3, msg0);
+        scratch_1 = state0;
+        state0 = vsha256hq_u32(state0, state1, scratch_0);
+        state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
+        msg3 = vsha256su1q_u32(msg3, msg1, msg2);
 
-    // Add compressed chunk to current hash value
-    state0 = vaddq_u32(state0, state0_saved);
-    state1 = vaddq_u32(state1, state1_saved);
+        // Rounds 60-63 (no next message to prepare, just process with msg3)
+        scratch_0 = vaddq_u32(msg3, k15);
+        scratch_1 = state0;
+        state0 = vsha256hq_u32(state0, state1, scratch_0);
+        state1 = vsha256h2q_u32(state1, scratch_1, scratch_0);
+
+        // Add compressed chunk to current hash value
+        state0 = vaddq_u32(state0, state0_saved);
+        state1 = vaddq_u32(state1, state1_saved);
+    }
 
     // Store result back
     vst1q_u32(&hash[0], state0);
@@ -215,115 +220,75 @@ STRINGZILLA_API sz_status_t sz_sha256_state_init_neonsha(sz_sha256_state_t *stat
     return sz_success_k;
 }
 
+/** Replaces the block pending in @p state with the @p length bytes, below 64, of @p text. */
+STRINGZILLA_INLINE void sz_sha256_state_buffer_neonsha_(sz_sha256_state_t *state, sz_u8_t const *text,
+                                                        sz_size_t length) {
+    // Whole lanes, as the digest reads them back as lanes and byte stores would stall each read
+    uint8x16_t tail_u8x16[4];
+    sz_load_block_neon_((sz_cptr_t)text, length, tail_u8x16);
+    vst1q_u8(&state->block[0], tail_u8x16[0]);
+    vst1q_u8(&state->block[16], tail_u8x16[1]);
+    vst1q_u8(&state->block[32], tail_u8x16[2]);
+    vst1q_u8(&state->block[48], tail_u8x16[3]);
+    state->block_length = (sz_u8_t)length;
+}
+
 STRINGZILLA_API sz_status_t sz_sha256_state_update_neonsha(sz_sha256_state_t *state, sz_cptr_t text, sz_size_t length,
                                                            sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
-    sz_u8_t const *input_cursor = (sz_u8_t const *)text;
-    sz_size_t const current_block_index = state->block_length / STRINGZILLA_SHA256_BLOCK_LENGTH;
-    sz_size_t const final_block_index = (state->block_length + length) / STRINGZILLA_SHA256_BLOCK_LENGTH;
-    int const stays_in_the_block = current_block_index == final_block_index;
-    int const fills_the_block = (state->block_length + length) % STRINGZILLA_SHA256_BLOCK_LENGTH == 0;
-
+    sz_u8_t const *input = (sz_u8_t const *)text;
+    if (!length) return sz_success_k; // The text may be null
     state->total_length += length;
 
-    // Fast path: stays in same block and doesn't fill it
-    if (stays_in_the_block && !fills_the_block) {
-        for (; length; --length, ++state->block_length, ++input_cursor)
-            state->block[state->block_length] = *input_cursor;
-        return sz_success_k;
+    // Only a caller streaming in pieces leaves a block pending
+    if (state->block_length) {
+        sz_size_t const buffered = state->block_length;
+        sz_size_t const head_length = sz_min_of_two(STRINGZILLA_SHA256_BLOCK_LENGTH - buffered, length);
+        for (sz_size_t byte_index = 0; byte_index != head_length; ++byte_index)
+            state->block[buffered + byte_index] = input[byte_index];
+        state->block_length = (sz_u8_t)(buffered + head_length);
+        input += head_length, length -= head_length;
+        if (state->block_length != STRINGZILLA_SHA256_BLOCK_LENGTH) return sz_success_k;
+        sz_sha256_process_blocks_neonsha_(state->hash, state->block, 1);
     }
 
-    // Calculate head, body, and tail lengths
-    sz_size_t const head_length = (STRINGZILLA_SHA256_BLOCK_LENGTH - state->block_length) %
-                                  STRINGZILLA_SHA256_BLOCK_LENGTH;
-    sz_size_t const tail_length = (state->block_length + length) % STRINGZILLA_SHA256_BLOCK_LENGTH;
-    sz_size_t const body_length = length - head_length - tail_length;
-
-    // Copy hash to aligned local buffer
-    sz_align_(16) sz_u32_t hash[8];
-    vst1q_u32(&hash[0], vld1q_u32(&state->hash[0]));
-    vst1q_u32(&hash[4], vld1q_u32(&state->hash[4]));
-
-    // Process head to complete the current block
-    if (head_length) {
-        for (sz_size_t byte_index = 0; byte_index < head_length; ++byte_index)
-            state->block[state->block_length++] = input_cursor[byte_index];
-        sz_sha256_process_block_neon_(hash, state->block);
-        state->block_length = 0;
-        input_cursor += head_length;
-    }
-
-    // Process body (complete aligned blocks)
-    for (sz_size_t processed = 0; processed < body_length;
-         processed += STRINGZILLA_SHA256_BLOCK_LENGTH, input_cursor += STRINGZILLA_SHA256_BLOCK_LENGTH)
-        sz_sha256_process_block_neon_(hash, input_cursor);
-
-    // Process tail (remaining bytes into block buffer)
-    for (sz_size_t byte_index = 0; byte_index < tail_length; ++byte_index)
-        state->block[byte_index] = input_cursor[byte_index];
-    state->block_length = tail_length;
-
-    // Copy hash back
-    vst1q_u32(&state->hash[0], vld1q_u32(&hash[0]));
-    vst1q_u32(&state->hash[4], vld1q_u32(&hash[4]));
+    sz_size_t const blocks_count = length / STRINGZILLA_SHA256_BLOCK_LENGTH;
+    sz_size_t const tail_length = length % STRINGZILLA_SHA256_BLOCK_LENGTH;
+    if (blocks_count) sz_sha256_process_blocks_neonsha_(state->hash, input, blocks_count);
+    sz_sha256_state_buffer_neonsha_(state, input + length - tail_length, tail_length);
     return sz_success_k;
 }
 
 STRINGZILLA_INLINE void sz_sha256_state_digest_neonsha_(
     sz_sha256_state_t const *state, sz_u8_t digest[sz_at_least_(STRINGZILLA_SHA256_DIGEST_LENGTH)]) {
-    // Create a copy of the state for padding
-    sz_sha256_state_t local_state = *state;
+    static sz_u8_t const offsets[16] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+    // From the total, as compilers read the one-byte `block_length` wider than its store and stall
+    sz_size_t const buffered = (sz_size_t)(state->total_length % STRINGZILLA_SHA256_BLOCK_LENGTH);
+    sz_size_t const blocks_count = buffered < STRINGZILLA_SHA256_BLOCK_LENGTH - 8 ? 1 : 2;
+    uint8x16_t const buffered_u8x16 = vdupq_n_u8((sz_u8_t)buffered);
+    uint8x16_t const terminator_u8x16 = vdupq_n_u8(0x80);
+    uint8x16_t const length_u8x16 = vcombine_u8(vdup_n_u8(0), vrev64_u8(vcreate_u8(state->total_length * 8)));
 
-    // Append the '1' bit (0x80 byte) after the message
-    local_state.block[local_state.block_length++] = 0x80;
-
-    // If there's not enough room for the 64-bit length, pad this block and process it
-    if (local_state.block_length > 56) {
-        // Zero remaining bytes using vectorized writes
-        sz_size_t remaining = STRINGZILLA_SHA256_BLOCK_LENGTH - local_state.block_length;
-        sz_size_t vec_bytes = (remaining / 16) * 16;
-        uint8x16_t zeros_u8x16 = vdupq_n_u8(0);
-        for (sz_size_t byte_index = 0; byte_index < vec_bytes; byte_index += 16)
-            vst1q_u8(&local_state.block[local_state.block_length + byte_index], zeros_u8x16);
-        for (sz_size_t byte_index = vec_bytes; byte_index < remaining; ++byte_index)
-            local_state.block[local_state.block_length + byte_index] = 0;
-        sz_sha256_process_block_neon_(local_state.hash, local_state.block);
-        local_state.block_length = 0;
+    // Whole lanes, as the rounds read them back as lanes and byte stores would stall each read
+    uint8x16_t staged_u8x16[8];
+    uint8x16_t offsets_u8x16 = vld1q_u8(offsets);
+    for (sz_size_t lane = 0; lane != 4; ++lane) {
+        uint8x16_t const block_u8x16 = vld1q_u8(&state->block[lane * 16]);
+        staged_u8x16[lane] = vorrq_u8(vandq_u8(block_u8x16, vcltq_u8(offsets_u8x16, buffered_u8x16)),
+                                      vandq_u8(terminator_u8x16, vceqq_u8(offsets_u8x16, buffered_u8x16)));
+        staged_u8x16[lane + 4] = vdupq_n_u8(0);
+        offsets_u8x16 = vaddq_u8(offsets_u8x16, vdupq_n_u8(16));
     }
+    staged_u8x16[blocks_count * 4 - 1] = vorrq_u8(staged_u8x16[blocks_count * 4 - 1], length_u8x16);
 
-    // Pad with zeros until we have 56 bytes
-    sz_size_t remaining = 56 - local_state.block_length;
-    sz_size_t vec_bytes = (remaining / 16) * 16;
-    uint8x16_t zeros_u8x16 = vdupq_n_u8(0);
-
-    for (sz_size_t byte_index = 0; byte_index < vec_bytes; byte_index += 16)
-        vst1q_u8(&local_state.block[local_state.block_length + byte_index], zeros_u8x16);
-
-    for (sz_size_t byte_index = vec_bytes; byte_index < remaining; ++byte_index)
-        local_state.block[local_state.block_length + byte_index] = 0;
-    local_state.block_length = 56;
-
-    // Append the message length in bits as a 64-bit big-endian integer
-    sz_u64_t bit_length = local_state.total_length * 8;
-    local_state.block[56] = (sz_u8_t)(bit_length >> 56);
-    local_state.block[57] = (sz_u8_t)(bit_length >> 48);
-    local_state.block[58] = (sz_u8_t)(bit_length >> 40);
-    local_state.block[59] = (sz_u8_t)(bit_length >> 32);
-    local_state.block[60] = (sz_u8_t)(bit_length >> 24);
-    local_state.block[61] = (sz_u8_t)(bit_length >> 16);
-    local_state.block[62] = (sz_u8_t)(bit_length >> 8);
-    local_state.block[63] = (sz_u8_t)(bit_length >> 0);
-
-    // Process the final block
-    sz_sha256_process_block_neon_(local_state.hash, local_state.block);
+    sz_align_(16) sz_u32_t hash[8];
+    vst1q_u32(&hash[0], vld1q_u32(&state->hash[0]));
+    vst1q_u32(&hash[4], vld1q_u32(&state->hash[4]));
+    sz_sha256_process_blocks_neonsha_(hash, (sz_u8_t const *)staged_u8x16, blocks_count);
 
     // Produce the final hash digest in big-endian format
-    for (sz_size_t lane_index = 0; lane_index < 8; ++lane_index) {
-        digest[lane_index * 4 + 0] = (sz_u8_t)(local_state.hash[lane_index] >> 24);
-        digest[lane_index * 4 + 1] = (sz_u8_t)(local_state.hash[lane_index] >> 16);
-        digest[lane_index * 4 + 2] = (sz_u8_t)(local_state.hash[lane_index] >> 8);
-        digest[lane_index * 4 + 3] = (sz_u8_t)(local_state.hash[lane_index] >> 0);
-    }
+    vst1q_u8(&digest[0], vrev32q_u8(vreinterpretq_u8_u32(vld1q_u32(&hash[0]))));
+    vst1q_u8(&digest[16], vrev32q_u8(vreinterpretq_u8_u32(vld1q_u32(&hash[4]))));
 }
 
 STRINGZILLA_API sz_status_t sz_sha256_state_digest_neonsha(
@@ -542,29 +507,29 @@ STRINGZILLA_API sz_status_t sz_sha256_multistate_update_neonsha(sz_sha256_state_
             cursors[lane_index] = (sz_u8_t const *)lane_views[lane_index].start;
             remaining[lane_index] = lane_views[lane_index].length;
             state->total_length += remaining[lane_index];
-            if (state->block_length != 0) {
-                sz_size_t const missing = STRINGZILLA_SHA256_BLOCK_LENGTH - state->block_length;
-                if (remaining[lane_index] >= missing) {
-                    for (sz_size_t byte_index = 0; byte_index != missing; ++byte_index)
-                        state->block[state->block_length + byte_index] = cursors[lane_index][byte_index];
-                    buffered_bitmask |= (sz_u32_t)1 << lane_index;
-                    state->block_length = 0;
-                    cursors[lane_index] += missing, remaining[lane_index] -= missing;
-                }
-            }
+            sz_size_t const buffered = state->block_length;
+            sz_size_t const missing = buffered ? STRINGZILLA_SHA256_BLOCK_LENGTH - buffered : 0;
+            sz_size_t const head_length = sz_min_of_two(missing, remaining[lane_index]);
+            remaining[lane_index] -= head_length;
             blocks_per_lane[lane_index] = remaining[lane_index] / STRINGZILLA_SHA256_BLOCK_LENGTH;
+            if (!head_length) continue; // An empty text may be null
+
+            for (sz_size_t byte_index = 0; byte_index != head_length; ++byte_index)
+                state->block[buffered + byte_index] = cursors[lane_index][byte_index];
+            cursors[lane_index] += head_length;
+            buffered_bitmask |= (sz_u32_t)(head_length == missing) << lane_index;
+            state->block_length = (sz_u8_t)((buffered + head_length) % STRINGZILLA_SHA256_BLOCK_LENGTH);
         }
 
         sz_sha256_multistate_blocks_neonsha_(&states[first_lane_index], active_lanes_count, buffered_bitmask, cursors,
                                              blocks_per_lane);
 
-        // Whatever is left cannot fill a block, so it only ever buffers.
+        // Whatever is left cannot fill a block, and is only left if none is pending.
         for (sz_size_t lane_index = 0; lane_index != active_lanes_count; ++lane_index) {
-            sz_sha256_state_t *const state = &states[first_lane_index + lane_index];
             sz_size_t const tail_length = remaining[lane_index] % STRINGZILLA_SHA256_BLOCK_LENGTH;
-            for (sz_size_t byte_index = 0; byte_index != tail_length; ++byte_index)
-                state->block[state->block_length + byte_index] = cursors[lane_index][byte_index];
-            state->block_length += tail_length;
+            if (tail_length)
+                sz_sha256_state_buffer_neonsha_(&states[first_lane_index + lane_index], cursors[lane_index],
+                                                tail_length);
         }
     }
     return sz_success_k;

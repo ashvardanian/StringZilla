@@ -749,54 +749,57 @@ STRINGZILLA_INLINE sz_u32_t sz_sha256_sigma1_lower_(sz_u32_t x) {
 }
 
 /**
- *  @brief Process a single 512-bit (64-byte) block of data using SHA256.
+ *  @brief Processes consecutive 64-byte blocks of data using SHA256.
  *  @param[in,out] hash Pointer to 8x 32-bit hash values, modified in place.
- *  @param[in] block Pointer to 64-byte message block.
+ *  @param[in] blocks Pointer to the first message block.
+ *  @param[in] blocks_count Number of blocks, possibly zero.
  */
-STRINGZILLA_INLINE void sz_sha256_process_block_serial_(
-    sz_u32_t hash[sz_at_least_(8)], sz_u8_t const block[sz_at_least_(STRINGZILLA_SHA256_BLOCK_LENGTH)]) {
+STRINGZILLA_INLINE void sz_sha256_process_blocks_serial_(sz_u32_t hash[sz_at_least_(8)], sz_u8_t const *blocks,
+                                                         sz_size_t blocks_count) {
     sz_u32_t const *round_constants = sz_sha256_round_constants_();
     sz_u32_t message_schedule[16];
     sz_u32_t a, b, c, d, e, f, g, h, temp1, temp2;
 
-    // Initialize working variables
-    a = hash[0], b = hash[1], c = hash[2], d = hash[3];
-    e = hash[4], f = hash[5], g = hash[6], h = hash[7];
+    for (; blocks_count; --blocks_count, blocks += STRINGZILLA_SHA256_BLOCK_LENGTH) {
+        // Initialize working variables
+        a = hash[0], b = hash[1], c = hash[2], d = hash[3];
+        e = hash[4], f = hash[5], g = hash[6], h = hash[7];
 
-    // Main compression loop - rounds until 16th
-    for (sz_size_t round_index = 0; round_index < 16; ++round_index) {
-        // Read big-endian 32-bit words from the block
-        message_schedule[round_index] = ((sz_u32_t)block[round_index * 4 + 0] << 24) |
-                                        ((sz_u32_t)block[round_index * 4 + 1] << 16) |
-                                        ((sz_u32_t)block[round_index * 4 + 2] << 8) |
-                                        ((sz_u32_t)block[round_index * 4 + 3] << 0);
-        temp1 = h + sz_sha256_sigma1_(e) + sz_sha256_ch_(e, f, g) + round_constants[round_index] +
-                message_schedule[round_index % 16];
-        temp2 = sz_sha256_sigma0_(a) + sz_sha256_maj_(a, b, c);
-        h = g, g = f, f = e;
-        e = d + temp1;
-        d = c, c = b, b = a;
-        a = temp1 + temp2;
+        // Main compression loop - rounds until 16th
+        for (sz_size_t round_index = 0; round_index < 16; ++round_index) {
+            // Read big-endian 32-bit words from the block
+            message_schedule[round_index] = ((sz_u32_t)blocks[round_index * 4 + 0] << 24) |
+                                            ((sz_u32_t)blocks[round_index * 4 + 1] << 16) |
+                                            ((sz_u32_t)blocks[round_index * 4 + 2] << 8) |
+                                            ((sz_u32_t)blocks[round_index * 4 + 3] << 0);
+            temp1 = h + sz_sha256_sigma1_(e) + sz_sha256_ch_(e, f, g) + round_constants[round_index] +
+                    message_schedule[round_index % 16];
+            temp2 = sz_sha256_sigma0_(a) + sz_sha256_maj_(a, b, c);
+            h = g, g = f, f = e;
+            e = d + temp1;
+            d = c, c = b, b = a;
+            a = temp1 + temp2;
+        }
+
+        // Main compression loop - rounds from 16th to 64th
+        for (sz_size_t round_index = 16; round_index < 64; ++round_index) {
+            message_schedule[(round_index) % 16] = sz_sha256_sigma1_lower_(message_schedule[(round_index - 2) % 16]) +
+                                                   message_schedule[(round_index - 7) % 16] +
+                                                   sz_sha256_sigma0_lower_(message_schedule[(round_index - 15) % 16]) +
+                                                   message_schedule[(round_index - 16) % 16];
+            temp1 = h + sz_sha256_sigma1_(e) + sz_sha256_ch_(e, f, g) + round_constants[round_index] +
+                    message_schedule[round_index % 16];
+            temp2 = sz_sha256_sigma0_(a) + sz_sha256_maj_(a, b, c);
+            h = g, g = f, f = e;
+            e = d + temp1;
+            d = c, c = b, b = a;
+            a = temp1 + temp2;
+        }
+
+        // Add compressed chunk to current hash value
+        hash[0] += a, hash[1] += b, hash[2] += c, hash[3] += d;
+        hash[4] += e, hash[5] += f, hash[6] += g, hash[7] += h;
     }
-
-    // Main compression loop - rounds from 16th to 64th
-    for (sz_size_t round_index = 16; round_index < 64; ++round_index) {
-        message_schedule[(round_index) % 16] = sz_sha256_sigma1_lower_(message_schedule[(round_index - 2) % 16]) +
-                                               message_schedule[(round_index - 7) % 16] +
-                                               sz_sha256_sigma0_lower_(message_schedule[(round_index - 15) % 16]) +
-                                               message_schedule[(round_index - 16) % 16];
-        temp1 = h + sz_sha256_sigma1_(e) + sz_sha256_ch_(e, f, g) + round_constants[round_index] +
-                message_schedule[round_index % 16];
-        temp2 = sz_sha256_sigma0_(a) + sz_sha256_maj_(a, b, c);
-        h = g, g = f, f = e;
-        e = d + temp1;
-        d = c, c = b, b = a;
-        a = temp1 + temp2;
-    }
-
-    // Add compressed chunk to current hash value
-    hash[0] += a, hash[1] += b, hash[2] += c, hash[3] += d;
-    hash[4] += e, hash[5] += f, hash[6] += g, hash[7] += h;
 }
 
 STRINGZILLA_INLINE void sz_sha256_state_init_serial_(sz_sha256_state_t *state_ptr) {
@@ -813,55 +816,28 @@ STRINGZILLA_INLINE void sz_sha256_state_init_serial_(sz_sha256_state_t *state_pt
 STRINGZILLA_OUTLINED void sz_sha256_state_update_serial_(sz_sha256_state_t *state_ptr, sz_cptr_t data,
                                                          sz_size_t length) {
     sz_u8_t const *input = (sz_u8_t const *)data;
-    sz_size_t const current_block_index = state_ptr->block_length / STRINGZILLA_SHA256_BLOCK_LENGTH;
-    sz_size_t const final_block_index = (state_ptr->block_length + length) / STRINGZILLA_SHA256_BLOCK_LENGTH;
-    int const stays_in_the_block = current_block_index == final_block_index;
-    int const fills_the_block = (state_ptr->block_length + length) % STRINGZILLA_SHA256_BLOCK_LENGTH == 0;
-
+    if (!length) return; // The text may be null
     state_ptr->total_length += length;
 
-    // Fast path: stays in same block and doesn't fill it
-    if (stays_in_the_block && !fills_the_block) {
-        for (; length; --length, ++state_ptr->block_length, ++input) state_ptr->block[state_ptr->block_length] = *input;
-        return;
+    // Only a caller streaming in pieces leaves a block pending
+    if (state_ptr->block_length) {
+        sz_size_t const buffered = state_ptr->block_length;
+        sz_size_t const head_length = sz_min_of_two(STRINGZILLA_SHA256_BLOCK_LENGTH - buffered, length);
+        for (sz_size_t byte_index = 0; byte_index != head_length; ++byte_index)
+            state_ptr->block[buffered + byte_index] = input[byte_index];
+        state_ptr->block_length = (sz_u8_t)(buffered + head_length);
+        input += head_length, length -= head_length;
+        if (state_ptr->block_length != STRINGZILLA_SHA256_BLOCK_LENGTH) return;
+        sz_sha256_process_blocks_serial_(state_ptr->hash, state_ptr->block, 1);
     }
 
-    // Calculate head, body, and tail lengths
-    sz_size_t const head_length = (STRINGZILLA_SHA256_BLOCK_LENGTH - state_ptr->block_length) %
-                                  STRINGZILLA_SHA256_BLOCK_LENGTH;
-    sz_size_t const tail_length = (state_ptr->block_length + length) % STRINGZILLA_SHA256_BLOCK_LENGTH;
-    sz_size_t const body_length = length - head_length - tail_length;
-
-    // Copy hash to aligned local buffer
-    sz_align_(32) sz_u32_t hash[8];
-    hash[0] = state_ptr->hash[0], hash[1] = state_ptr->hash[1], hash[2] = state_ptr->hash[2],
-    hash[3] = state_ptr->hash[3], hash[4] = state_ptr->hash[4], hash[5] = state_ptr->hash[5],
-    hash[6] = state_ptr->hash[6], hash[7] = state_ptr->hash[7];
-
-    // Process head to complete the current block
-    if (head_length) {
-        for (sz_size_t byte_index = 0; byte_index < head_length; ++byte_index)
-            state_ptr->block[state_ptr->block_length++] = input[byte_index];
-        sz_sha256_process_block_serial_(hash, state_ptr->block);
-        state_ptr->block_length = 0;
-        input += head_length;
-    }
-
-    // Process body (complete aligned blocks)
-    for (sz_size_t processed = 0; processed < body_length;
-         processed += STRINGZILLA_SHA256_BLOCK_LENGTH, input += STRINGZILLA_SHA256_BLOCK_LENGTH)
-        sz_sha256_process_block_serial_(hash, input);
-
-    // Process tail (remaining bytes into block buffer)
-    for (sz_size_t byte_index = 0; byte_index < tail_length; ++byte_index)
+    sz_size_t const blocks_count = length / STRINGZILLA_SHA256_BLOCK_LENGTH;
+    sz_size_t const tail_length = length % STRINGZILLA_SHA256_BLOCK_LENGTH;
+    sz_sha256_process_blocks_serial_(state_ptr->hash, input, blocks_count);
+    input += length - tail_length;
+    for (sz_size_t byte_index = 0; byte_index != tail_length; ++byte_index)
         state_ptr->block[byte_index] = input[byte_index];
     state_ptr->block_length = (sz_u8_t)tail_length;
-
-    // Copy hash back
-    state_ptr->hash[0] = hash[0], state_ptr->hash[1] = hash[1], state_ptr->hash[2] = hash[2],
-    state_ptr->hash[3] = hash[3];
-    state_ptr->hash[4] = hash[4], state_ptr->hash[5] = hash[5], state_ptr->hash[6] = hash[6],
-    state_ptr->hash[7] = hash[7];
 }
 
 STRINGZILLA_OUTLINED void sz_sha256_state_digest_serial_(
@@ -882,7 +858,7 @@ STRINGZILLA_OUTLINED void sz_sha256_state_digest_serial_(
             sz_u64_store((sz_ptr_t)&state.block[state.block_length + byte_index], 0);
         for (sz_size_t byte_index = word_bytes; byte_index < remaining; ++byte_index)
             state.block[state.block_length + byte_index] = 0;
-        sz_sha256_process_block_serial_(state.hash, state.block);
+        sz_sha256_process_blocks_serial_(state.hash, state.block, 1);
         state.block_length = 0;
     }
 
@@ -908,7 +884,7 @@ STRINGZILLA_OUTLINED void sz_sha256_state_digest_serial_(
     state.block[63] = (sz_u8_t)(bit_length >> 0);
 
     // Process the final block
-    sz_sha256_process_block_serial_(state.hash, state.block);
+    sz_sha256_process_blocks_serial_(state.hash, state.block, 1);
 
     // Produce the final hash digest in big-endian format
     for (sz_size_t lane_index = 0; lane_index < 8; ++lane_index) {

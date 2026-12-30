@@ -662,6 +662,16 @@ STRINGZILLA_API sz_status_t sz_fill_random_powervsx(sz_ptr_t target, sz_size_t l
  *  register, so the rounds need no lane bookkeeping, and the schedule grows four words at once. */
 #pragma region SHA256
 
+/** Loads the @p length bytes, at most 64, of @p text into 4 lanes, zeros past them. */
+STRINGZILLA_INLINE void sz_load_block_powervsx_(sz_cptr_t text, sz_size_t length,
+                                                __vector unsigned char quarters_u8x16[sz_at_least_(4)]) {
+    for (sz_size_t quarter = 0; quarter != 4; ++quarter) {
+        sz_size_t const quarter_length = sz_min_of_two(length, 16);
+        quarters_u8x16[quarter] = vec_xl_len((unsigned char *)text, quarter_length);
+        text += quarter_length, length -= quarter_length;
+    }
+}
+
 /** Loads four big-endian SHA-256 message words, byte-swapping each on little-endian Power. */
 STRINGZILLA_INLINE __vector unsigned int sz_sha256_load_words_powervsx_(sz_u8_t const *bytes) {
     __vector unsigned int words_u32x4 = (__vector unsigned int)vec_xl(0, (unsigned char const *)bytes);
@@ -724,65 +734,70 @@ STRINGZILLA_INLINE __vector unsigned int sz_sha256_extend_powervsx_(            
 }
 
 /**
- *  @brief Processes a single 512-bit (64-byte) block using SHA256 with the POWER8 @c vshasigmaw.
+ *  @brief Processes consecutive 64-byte blocks using SHA256 with the POWER8 @c vshasigmaw.
  *  @param[in,out] hash Pointer to 8x 32-bit hash values, modified in place.
- *  @param[in] block Pointer to 64-byte message block.
+ *  @param[in] blocks Pointer to the first message block.
+ *  @param[in] blocks_count Number of blocks, possibly zero.
  */
-STRINGZILLA_INLINE void sz_sha256_process_block_powervsx_(
-    sz_u32_t hash[sz_at_least_(8)], sz_u8_t const block[sz_at_least_(STRINGZILLA_SHA256_BLOCK_LENGTH)]) {
+STRINGZILLA_INLINE void sz_sha256_process_blocks_powervsx_(sz_u32_t hash[sz_at_least_(8)], sz_u8_t const *blocks,
+                                                           sz_size_t blocks_count) {
     sz_u32_t const *round_constants = sz_sha256_round_constants_();
-    __vector unsigned int const abcd_saved_u32x4 = vec_xl(0, &hash[0]);
-    __vector unsigned int const efgh_saved_u32x4 = vec_xl(0, &hash[4]);
-    __vector unsigned int a_u32x4 = vec_splat(abcd_saved_u32x4, 0), b_u32x4 = vec_splat(abcd_saved_u32x4, 1);
-    __vector unsigned int c_u32x4 = vec_splat(abcd_saved_u32x4, 2), d_u32x4 = vec_splat(abcd_saved_u32x4, 3);
-    __vector unsigned int e_u32x4 = vec_splat(efgh_saved_u32x4, 0), f_u32x4 = vec_splat(efgh_saved_u32x4, 1);
-    __vector unsigned int g_u32x4 = vec_splat(efgh_saved_u32x4, 2), h_u32x4 = vec_splat(efgh_saved_u32x4, 3);
+    __vector unsigned int abcd_saved_u32x4 = vec_xl(0, &hash[0]);
+    __vector unsigned int efgh_saved_u32x4 = vec_xl(0, &hash[4]);
+    for (; blocks_count; --blocks_count, blocks += STRINGZILLA_SHA256_BLOCK_LENGTH) {
+        __vector unsigned int a_u32x4 = vec_splat(abcd_saved_u32x4, 0), b_u32x4 = vec_splat(abcd_saved_u32x4, 1);
+        __vector unsigned int c_u32x4 = vec_splat(abcd_saved_u32x4, 2), d_u32x4 = vec_splat(abcd_saved_u32x4, 3);
+        __vector unsigned int e_u32x4 = vec_splat(efgh_saved_u32x4, 0), f_u32x4 = vec_splat(efgh_saved_u32x4, 1);
+        __vector unsigned int g_u32x4 = vec_splat(efgh_saved_u32x4, 2), h_u32x4 = vec_splat(efgh_saved_u32x4, 3);
 
-    __vector unsigned int schedule0_u32x4 = sz_sha256_load_words_powervsx_(block + 0);
-    __vector unsigned int schedule1_u32x4 = sz_sha256_load_words_powervsx_(block + 16);
-    __vector unsigned int schedule2_u32x4 = sz_sha256_load_words_powervsx_(block + 32);
-    __vector unsigned int schedule3_u32x4 = sz_sha256_load_words_powervsx_(block + 48);
+        __vector unsigned int schedule0_u32x4 = sz_sha256_load_words_powervsx_(blocks + 0);
+        __vector unsigned int schedule1_u32x4 = sz_sha256_load_words_powervsx_(blocks + 16);
+        __vector unsigned int schedule2_u32x4 = sz_sha256_load_words_powervsx_(blocks + 32);
+        __vector unsigned int schedule3_u32x4 = sz_sha256_load_words_powervsx_(blocks + 48);
 
-    // Rounds 0-15, straight from the block; every four rounds the roles of `a..d` and `e..h` swap.
-    sz_sha256_quad_round_powervsx_(&a_u32x4, &b_u32x4, &c_u32x4, &d_u32x4, &e_u32x4, &f_u32x4, &g_u32x4, &h_u32x4,
-                                   vec_add(schedule0_u32x4, vec_xl(0, round_constants + 0)));
-    sz_sha256_quad_round_powervsx_(&e_u32x4, &f_u32x4, &g_u32x4, &h_u32x4, &a_u32x4, &b_u32x4, &c_u32x4, &d_u32x4,
-                                   vec_add(schedule1_u32x4, vec_xl(0, round_constants + 4)));
-    sz_sha256_quad_round_powervsx_(&a_u32x4, &b_u32x4, &c_u32x4, &d_u32x4, &e_u32x4, &f_u32x4, &g_u32x4, &h_u32x4,
-                                   vec_add(schedule2_u32x4, vec_xl(0, round_constants + 8)));
-    sz_sha256_quad_round_powervsx_(&e_u32x4, &f_u32x4, &g_u32x4, &h_u32x4, &a_u32x4, &b_u32x4, &c_u32x4, &d_u32x4,
-                                   vec_add(schedule3_u32x4, vec_xl(0, round_constants + 12)));
-
-    // Rounds 16-63, sixteen per turn, so each turn starts with the roles where the first one did.
-    for (sz_size_t turn_index = 1; turn_index != 4; ++turn_index) {
-        sz_u32_t const *turn_constants = round_constants + turn_index * 16;
-        schedule0_u32x4 = sz_sha256_extend_powervsx_(schedule0_u32x4, schedule1_u32x4, schedule2_u32x4,
-                                                     schedule3_u32x4);
+        // Rounds 0-15, straight from the block, swapping `a..d` with `e..h` every four rounds.
         sz_sha256_quad_round_powervsx_(&a_u32x4, &b_u32x4, &c_u32x4, &d_u32x4, &e_u32x4, &f_u32x4, &g_u32x4, &h_u32x4,
-                                       vec_add(schedule0_u32x4, vec_xl(0, turn_constants + 0)));
-        schedule1_u32x4 = sz_sha256_extend_powervsx_(schedule1_u32x4, schedule2_u32x4, schedule3_u32x4,
-                                                     schedule0_u32x4);
+                                       vec_add(schedule0_u32x4, vec_xl(0, round_constants + 0)));
         sz_sha256_quad_round_powervsx_(&e_u32x4, &f_u32x4, &g_u32x4, &h_u32x4, &a_u32x4, &b_u32x4, &c_u32x4, &d_u32x4,
-                                       vec_add(schedule1_u32x4, vec_xl(0, turn_constants + 4)));
-        schedule2_u32x4 = sz_sha256_extend_powervsx_(schedule2_u32x4, schedule3_u32x4, schedule0_u32x4,
-                                                     schedule1_u32x4);
+                                       vec_add(schedule1_u32x4, vec_xl(0, round_constants + 4)));
         sz_sha256_quad_round_powervsx_(&a_u32x4, &b_u32x4, &c_u32x4, &d_u32x4, &e_u32x4, &f_u32x4, &g_u32x4, &h_u32x4,
-                                       vec_add(schedule2_u32x4, vec_xl(0, turn_constants + 8)));
-        schedule3_u32x4 = sz_sha256_extend_powervsx_(schedule3_u32x4, schedule0_u32x4, schedule1_u32x4,
-                                                     schedule2_u32x4);
+                                       vec_add(schedule2_u32x4, vec_xl(0, round_constants + 8)));
         sz_sha256_quad_round_powervsx_(&e_u32x4, &f_u32x4, &g_u32x4, &h_u32x4, &a_u32x4, &b_u32x4, &c_u32x4, &d_u32x4,
-                                       vec_add(schedule3_u32x4, vec_xl(0, turn_constants + 12)));
+                                       vec_add(schedule3_u32x4, vec_xl(0, round_constants + 12)));
+
+        // Rounds 16-63, sixteen per turn, so each turn starts with the roles of the first one.
+        for (sz_size_t turn_index = 1; turn_index != 4; ++turn_index) {
+            sz_u32_t const *turn_constants = round_constants + turn_index * 16;
+            schedule0_u32x4 = sz_sha256_extend_powervsx_(schedule0_u32x4, schedule1_u32x4, schedule2_u32x4,
+                                                         schedule3_u32x4);
+            sz_sha256_quad_round_powervsx_(&a_u32x4, &b_u32x4, &c_u32x4, &d_u32x4, &e_u32x4, &f_u32x4, &g_u32x4,
+                                           &h_u32x4, vec_add(schedule0_u32x4, vec_xl(0, turn_constants + 0)));
+            schedule1_u32x4 = sz_sha256_extend_powervsx_(schedule1_u32x4, schedule2_u32x4, schedule3_u32x4,
+                                                         schedule0_u32x4);
+            sz_sha256_quad_round_powervsx_(&e_u32x4, &f_u32x4, &g_u32x4, &h_u32x4, &a_u32x4, &b_u32x4, &c_u32x4,
+                                           &d_u32x4, vec_add(schedule1_u32x4, vec_xl(0, turn_constants + 4)));
+            schedule2_u32x4 = sz_sha256_extend_powervsx_(schedule2_u32x4, schedule3_u32x4, schedule0_u32x4,
+                                                         schedule1_u32x4);
+            sz_sha256_quad_round_powervsx_(&a_u32x4, &b_u32x4, &c_u32x4, &d_u32x4, &e_u32x4, &f_u32x4, &g_u32x4,
+                                           &h_u32x4, vec_add(schedule2_u32x4, vec_xl(0, turn_constants + 8)));
+            schedule3_u32x4 = sz_sha256_extend_powervsx_(schedule3_u32x4, schedule0_u32x4, schedule1_u32x4,
+                                                         schedule2_u32x4);
+            sz_sha256_quad_round_powervsx_(&e_u32x4, &f_u32x4, &g_u32x4, &h_u32x4, &a_u32x4, &b_u32x4, &c_u32x4,
+                                           &d_u32x4, vec_add(schedule3_u32x4, vec_xl(0, turn_constants + 12)));
+        }
+
+        // Gather the splatted variables back into `abcd` and `efgh`, then add the compressed chunk.
+        __vector unsigned int const abcd_u32x4 = (__vector unsigned int)vec_mergeh(
+            (__vector unsigned long long)vec_mergeh(a_u32x4, b_u32x4),
+            (__vector unsigned long long)vec_mergeh(c_u32x4, d_u32x4));
+        __vector unsigned int const efgh_u32x4 = (__vector unsigned int)vec_mergeh(
+            (__vector unsigned long long)vec_mergeh(e_u32x4, f_u32x4),
+            (__vector unsigned long long)vec_mergeh(g_u32x4, h_u32x4));
+        abcd_saved_u32x4 = vec_add(abcd_u32x4, abcd_saved_u32x4);
+        efgh_saved_u32x4 = vec_add(efgh_u32x4, efgh_saved_u32x4);
     }
-
-    // Gather the splatted variables back into `abcd` and `efgh`, then add the compressed chunk.
-    __vector unsigned int const abcd_u32x4 = (__vector unsigned int)vec_mergeh(
-        (__vector unsigned long long)vec_mergeh(a_u32x4, b_u32x4),
-        (__vector unsigned long long)vec_mergeh(c_u32x4, d_u32x4));
-    __vector unsigned int const efgh_u32x4 = (__vector unsigned int)vec_mergeh(
-        (__vector unsigned long long)vec_mergeh(e_u32x4, f_u32x4),
-        (__vector unsigned long long)vec_mergeh(g_u32x4, h_u32x4));
-    vec_xst(vec_add(abcd_u32x4, abcd_saved_u32x4), 0, &hash[0]);
-    vec_xst(vec_add(efgh_u32x4, efgh_saved_u32x4), 0, &hash[4]);
+    vec_xst(abcd_saved_u32x4, 0, &hash[0]);
+    vec_xst(efgh_saved_u32x4, 0, &hash[4]);
 }
 
 #if STRINGZILLA_FAMILY_HASH
@@ -798,51 +813,33 @@ STRINGZILLA_API sz_status_t sz_sha256_state_init_powervsx(sz_sha256_state_t *sta
 
 STRINGZILLA_INLINE void sz_sha256_state_update_powervsx_(sz_sha256_state_t *state, sz_cptr_t data, sz_size_t length) {
     sz_u8_t const *input = (sz_u8_t const *)data;
-    sz_size_t const current_block_index = state->block_length / STRINGZILLA_SHA256_BLOCK_LENGTH;
-    sz_size_t const final_block_index = (state->block_length + length) / STRINGZILLA_SHA256_BLOCK_LENGTH;
-    int const stays_in_the_block = current_block_index == final_block_index;
-    int const fills_the_block = (state->block_length + length) % STRINGZILLA_SHA256_BLOCK_LENGTH == 0;
-
+    if (!length) return; // The text may be null
     state->total_length += length;
 
-    // Fast path: stays in same block and doesn't fill it
-    if (stays_in_the_block && !fills_the_block) {
-        for (; length; --length, ++state->block_length, ++input) state->block[state->block_length] = *input;
-        return;
+    // Only a caller streaming in pieces leaves a block pending
+    if (state->block_length) {
+        sz_size_t const buffered = state->block_length;
+        sz_size_t const head_length = sz_min_of_two(STRINGZILLA_SHA256_BLOCK_LENGTH - buffered, length);
+        for (sz_size_t byte_index = 0; byte_index != head_length; ++byte_index)
+            state->block[buffered + byte_index] = input[byte_index];
+        state->block_length = (sz_u8_t)(buffered + head_length);
+        input += head_length, length -= head_length;
+        if (state->block_length != STRINGZILLA_SHA256_BLOCK_LENGTH) return;
+        sz_sha256_process_blocks_powervsx_(state->hash, state->block, 1);
     }
 
-    // Calculate head, body, and tail lengths
-    sz_size_t const head_length = (STRINGZILLA_SHA256_BLOCK_LENGTH - state->block_length) %
-                                  STRINGZILLA_SHA256_BLOCK_LENGTH;
-    sz_size_t const tail_length = (state->block_length + length) % STRINGZILLA_SHA256_BLOCK_LENGTH;
-    sz_size_t const body_length = length - head_length - tail_length;
+    sz_size_t const blocks_count = length / STRINGZILLA_SHA256_BLOCK_LENGTH;
+    sz_size_t const tail_length = length % STRINGZILLA_SHA256_BLOCK_LENGTH;
+    if (blocks_count) sz_sha256_process_blocks_powervsx_(state->hash, input, blocks_count);
 
-    // Copy hash to aligned local buffer
-    sz_align_(16) sz_u32_t hash[8];
-    vec_xst(vec_xl(0, &state->hash[0]), 0, &hash[0]);
-    vec_xst(vec_xl(0, &state->hash[4]), 0, &hash[4]);
-
-    // Process head to complete the current block
-    if (head_length) {
-        for (sz_size_t byte_index = 0; byte_index < head_length; ++byte_index)
-            state->block[state->block_length++] = input[byte_index];
-        sz_sha256_process_block_powervsx_(hash, state->block);
-        state->block_length = 0;
-        input += head_length;
-    }
-
-    // Process body (complete aligned blocks)
-    for (sz_size_t processed = 0; processed < body_length;
-         processed += STRINGZILLA_SHA256_BLOCK_LENGTH, input += STRINGZILLA_SHA256_BLOCK_LENGTH)
-        sz_sha256_process_block_powervsx_(hash, input);
-
-    // Process tail (remaining bytes into block buffer)
-    for (sz_size_t byte_index = 0; byte_index < tail_length; ++byte_index) state->block[byte_index] = input[byte_index];
+    // Whole lanes, as the digest reads them back as lanes and byte stores would stall each read
+    __vector unsigned char tail_u8x16[4];
+    sz_load_block_powervsx_((sz_cptr_t)input + length - tail_length, tail_length, tail_u8x16);
+    vec_xst(tail_u8x16[0], 0, &state->block[0]);
+    vec_xst(tail_u8x16[1], 0, &state->block[16]);
+    vec_xst(tail_u8x16[2], 0, &state->block[32]);
+    vec_xst(tail_u8x16[3], 0, &state->block[48]);
     state->block_length = (sz_u8_t)tail_length;
-
-    // Copy hash back
-    vec_xst(vec_xl(0, &hash[0]), 0, &state->hash[0]);
-    vec_xst(vec_xl(0, &hash[4]), 0, &state->hash[4]);
 }
 
 #if STRINGZILLA_FAMILY_HASH
@@ -855,56 +852,40 @@ STRINGZILLA_API sz_status_t sz_sha256_state_update_powervsx(sz_sha256_state_t *s
 #endif // STRINGZILLA_FAMILY_HASH
 
 STRINGZILLA_INLINE void sz_sha256_state_digest_powervsx_(
-    sz_sha256_state_t const *state_ptr, sz_u8_t digest[sz_at_least_(STRINGZILLA_SHA256_DIGEST_LENGTH)]) {
-    // Create a copy of the state for padding
-    sz_sha256_state_t state = *state_ptr;
+    sz_sha256_state_t const *state, sz_u8_t digest[sz_at_least_(STRINGZILLA_SHA256_DIGEST_LENGTH)]) {
+    // From the total, as compilers read the one-byte `block_length` wider than its store and stall
+    sz_size_t const buffered = (sz_size_t)(state->total_length % STRINGZILLA_SHA256_BLOCK_LENGTH);
+    sz_size_t const blocks_count = buffered < STRINGZILLA_SHA256_BLOCK_LENGTH - 8 ? 1 : 2;
     __vector unsigned char const zeros_u8x16 = vec_splats((unsigned char)0);
+    __vector unsigned char const buffered_u8x16 = vec_splats((unsigned char)buffered);
+    __vector unsigned char const terminator_u8x16 = vec_splats((unsigned char)0x80);
+    __vector unsigned long long length_u64x2 = {0, state->total_length * 8};
+#if !STRINGZILLA_ARCH_BIG_ENDIAN_
+    length_u64x2 = vec_revb(length_u64x2);
+#endif
 
-    // Append the '1' bit (0x80 byte) after the message
-    state.block[state.block_length++] = 0x80;
-
-    // If there's not enough room for the 64-bit length, pad this block and process it
-    if (state.block_length > 56) {
-        sz_size_t remaining = STRINGZILLA_SHA256_BLOCK_LENGTH - state.block_length;
-        sz_size_t vector_bytes = (remaining / 16) * 16;
-        for (sz_size_t byte_index = 0; byte_index < vector_bytes; byte_index += 16)
-            vec_xst(zeros_u8x16, 0, &state.block[state.block_length + byte_index]);
-        for (sz_size_t byte_index = vector_bytes; byte_index < remaining; ++byte_index)
-            state.block[state.block_length + byte_index] = 0;
-        sz_sha256_process_block_powervsx_(state.hash, state.block);
-        state.block_length = 0;
+    // Whole lanes, as the rounds read them back as lanes and byte stores would stall each read
+    __vector unsigned char staged_u8x16[8];
+    __vector unsigned char offsets_u8x16 = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+    for (sz_size_t lane = 0; lane != 4; ++lane) {
+        __vector unsigned char const block_u8x16 = vec_xl(0, &state->block[lane * 16]);
+        staged_u8x16[lane] = vec_or(
+            vec_and(block_u8x16, (__vector unsigned char)vec_cmplt(offsets_u8x16, buffered_u8x16)),
+            vec_and(terminator_u8x16, (__vector unsigned char)vec_cmpeq(offsets_u8x16, buffered_u8x16)));
+        staged_u8x16[lane + 4] = zeros_u8x16;
+        offsets_u8x16 = vec_add(offsets_u8x16, vec_splats((unsigned char)16));
     }
+    staged_u8x16[blocks_count * 4 - 1] = vec_or(staged_u8x16[blocks_count * 4 - 1],
+                                                (__vector unsigned char)length_u64x2);
 
-    // Pad with zeros until we have 56 bytes
-    sz_size_t remaining = 56 - state.block_length;
-    sz_size_t vector_bytes = (remaining / 16) * 16;
-    for (sz_size_t byte_index = 0; byte_index < vector_bytes; byte_index += 16)
-        vec_xst(zeros_u8x16, 0, &state.block[state.block_length + byte_index]);
-    for (sz_size_t byte_index = vector_bytes; byte_index < remaining; ++byte_index)
-        state.block[state.block_length + byte_index] = 0;
-    state.block_length = 56;
-
-    // Append the message length in bits as a 64-bit big-endian integer
-    sz_u64_t bit_length = state.total_length * 8;
-    state.block[56] = (sz_u8_t)(bit_length >> 56);
-    state.block[57] = (sz_u8_t)(bit_length >> 48);
-    state.block[58] = (sz_u8_t)(bit_length >> 40);
-    state.block[59] = (sz_u8_t)(bit_length >> 32);
-    state.block[60] = (sz_u8_t)(bit_length >> 24);
-    state.block[61] = (sz_u8_t)(bit_length >> 16);
-    state.block[62] = (sz_u8_t)(bit_length >> 8);
-    state.block[63] = (sz_u8_t)(bit_length >> 0);
-
-    // Process the final block
-    sz_sha256_process_block_powervsx_(state.hash, state.block);
+    sz_align_(16) sz_u32_t hash[8];
+    vec_xst(vec_xl(0, &state->hash[0]), 0, &hash[0]);
+    vec_xst(vec_xl(0, &state->hash[4]), 0, &hash[4]);
+    sz_sha256_process_blocks_powervsx_(hash, (sz_u8_t const *)staged_u8x16, blocks_count);
 
     // Produce the final hash digest in big-endian format
-    for (sz_size_t lane_index = 0; lane_index < 8; ++lane_index) {
-        digest[lane_index * 4 + 0] = (sz_u8_t)(state.hash[lane_index] >> 24);
-        digest[lane_index * 4 + 1] = (sz_u8_t)(state.hash[lane_index] >> 16);
-        digest[lane_index * 4 + 2] = (sz_u8_t)(state.hash[lane_index] >> 8);
-        digest[lane_index * 4 + 3] = (sz_u8_t)(state.hash[lane_index] >> 0);
-    }
+    vec_xst((__vector unsigned char)sz_sha256_load_words_powervsx_((sz_u8_t const *)&hash[0]), 0, &digest[0]);
+    vec_xst((__vector unsigned char)sz_sha256_load_words_powervsx_((sz_u8_t const *)&hash[4]), 0, &digest[16]);
 }
 
 #if STRINGZILLA_FAMILY_HASH

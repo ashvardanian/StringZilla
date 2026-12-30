@@ -491,9 +491,10 @@ STRINGZILLA_API sz_status_t sz_fill_random_rvvcrypto(sz_ptr_t target, sz_size_t 
 #pragma region RVV Crypto SHA 256 via Zvknhb
 
 /**
- *  @brief Process a single 512-bit, 64-byte block of data using SHA-256 via @c Zvknhb.
+ *  @brief Processes consecutive 64-byte blocks of data using SHA-256 via @c Zvknhb.
  *  @param[in,out] hash Pointer to 8x 32-bit hash values {a,b,c,d,e,f,g,h}, modified in place.
- *  @param[in] block Pointer to a 64-byte message block.
+ *  @param[in] blocks Pointer to the first message block.
+ *  @param[in] blocks_count Number of blocks, possibly zero.
  *
  *  The @c Zvknh state is held in two 128-bit element groups, each four 32-bit lanes. Per the RISC-V
  *  Vector Crypto spec, <tt>vsha2c[hl].vv</tt> reads <tt>vs2 = {a,b,e,f}</tt> and <tt>vd = {c,d,g,h}</tt>, where
@@ -505,11 +506,11 @@ STRINGZILLA_API sz_status_t sz_fill_random_rvvcrypto(sz_ptr_t target, sz_size_t 
  *  The intrinsic argument order matches @c sha256_block_data_order_zvkb_zvknha_or_zvknhb of
  *  OpenSSL: <tt>cdgh = vsha2cl(cdgh, abef, k_plus_w)</tt> then <tt>abef = vsha2ch(abef, cdgh, k_plus_w)</tt> per
  *  quad-round, and <tt>wN = vsha2ms(wN, vmerge(w_older, w_newer, mask_lane0), w_newest)</tt> to roll the
- *  schedule forward. SHA-256 words are big-endian; we load them with a scalar byte-swap so this
- *  path needs only the @c Zvknhb extension, not the @c vrev8 of @c Zvbb or @c Zvkb.
+ *  schedule forward. SHA-256 words are big-endian; a byte gather swaps them, so this path needs
+ *  only the @c Zvknhb extension, not the @c vrev8 of @c Zvbb or @c Zvkb.
  */
-STRINGZILLA_INLINE void sz_sha256_process_block_rvvcrypto_(
-    sz_u32_t hash[sz_at_least_(8)], sz_u8_t const block[sz_at_least_(STRINGZILLA_SHA256_BLOCK_LENGTH)]) {
+STRINGZILLA_INLINE void sz_sha256_process_blocks_rvvcrypto_(sz_u32_t hash[sz_at_least_(8)], sz_u8_t const *blocks,
+                                                            sz_size_t blocks_count) {
     sz_u32_t const *round_constants = sz_sha256_round_constants_();
     sz_size_t const vector_length = __riscv_vsetvl_e32m1(4);
 
@@ -518,61 +519,60 @@ STRINGZILLA_INLINE void sz_sha256_process_block_rvvcrypto_(
     vbool32_t const lane0_mask_b32 = __riscv_vmsne_vx_u32m1_b32(__riscv_vle32_v_u32m1(mask_seed, vector_length), 0,
                                                                 vector_length);
 
-    // Build the two state vectors: abef = {f,e,b,a} (lane0..3), cdgh = {h,g,d,c}.
-    sz_align_(16) sz_u32_t const abef_seed[4] = {hash[5], hash[4], hash[1], hash[0]};
-    sz_align_(16) sz_u32_t const cdgh_seed[4] = {hash[7], hash[6], hash[3], hash[2]};
-    vuint32m1_t abef_u32m1 = __riscv_vle32_v_u32m1(abef_seed, vector_length);
-    vuint32m1_t cdgh_u32m1 = __riscv_vle32_v_u32m1(cdgh_seed, vector_length);
-    vuint32m1_t const abef_saved_u32m1 = abef_u32m1;
-    vuint32m1_t const cdgh_saved_u32m1 = cdgh_u32m1;
+    static sz_u8_t const byte_reverse_indices[16] = {3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12};
+    vuint8m1_t const byte_reverse_u8m1 = __riscv_vle8_v_u8m1(byte_reverse_indices, 16);
 
-    // Big-endian load of the 16 message words (scalar swap keeps us within `Zvknhb` only).
-    sz_align_(64) sz_u32_t message_words[16];
-    for (sz_size_t word_index = 0; word_index < 16; ++word_index)
-        message_words[word_index] = ((sz_u32_t)block[word_index * 4 + 0] << 24) |
-                                    ((sz_u32_t)block[word_index * 4 + 1] << 16) |
-                                    ((sz_u32_t)block[word_index * 4 + 2] << 8) |
-                                    ((sz_u32_t)block[word_index * 4 + 3] << 0);
+    // Byte offsets of abef = {f,e,b,a} in the hash, while cdgh = {h,g,d,c} sits 8 bytes further
+    static sz_u32_t const abef_offsets[4] = {20, 16, 4, 0};
+    vuint32m1_t const abef_offsets_u32m1 = __riscv_vle32_v_u32m1(abef_offsets, vector_length);
+    vuint32m1_t abef_u32m1 = __riscv_vluxei32_v_u32m1(&hash[0], abef_offsets_u32m1, vector_length);
+    vuint32m1_t cdgh_u32m1 = __riscv_vluxei32_v_u32m1(&hash[2], abef_offsets_u32m1, vector_length);
 
-    // Four schedule vectors hold {W3,W2,W1,W0}, {W7..W4}, {W11..W8}, {W15..W12}. RVV sizeless
-    // types cannot live in an array, so each quad-round consumes `w0` and rotates the four locals.
-    vuint32m1_t w0_u32m1 = __riscv_vle32_v_u32m1(&message_words[0], vector_length);
-    vuint32m1_t w1_u32m1 = __riscv_vle32_v_u32m1(&message_words[4], vector_length);
-    vuint32m1_t w2_u32m1 = __riscv_vle32_v_u32m1(&message_words[8], vector_length);
-    vuint32m1_t w3_u32m1 = __riscv_vle32_v_u32m1(&message_words[12], vector_length);
+    for (; blocks_count; --blocks_count, blocks += STRINGZILLA_SHA256_BLOCK_LENGTH) {
+        vuint32m1_t const abef_saved_u32m1 = abef_u32m1;
+        vuint32m1_t const cdgh_saved_u32m1 = cdgh_u32m1;
 
-    // Quad-rounds 0..11 compress (`cl` then `ch`) and extend the schedule via `ms`: the lane-0
-    // merge of `w1` into `w2` builds {W11,W10,W9,W4}, and `w3` supplies {W15,W14,-,W12}.
-    for (sz_size_t round_index = 0; round_index != 48; round_index += 4) {
-        vuint32m1_t const round_key_u32m1 = __riscv_vadd_vv_u32m1(
-            __riscv_vle32_v_u32m1(&round_constants[round_index], vector_length), w0_u32m1, vector_length);
-        cdgh_u32m1 = __riscv_vsha2cl_vv_u32m1(cdgh_u32m1, abef_u32m1, round_key_u32m1, vector_length);
-        abef_u32m1 = __riscv_vsha2ch_vv_u32m1(abef_u32m1, cdgh_u32m1, round_key_u32m1, vector_length);
-        vuint32m1_t const merged_u32m1 = __riscv_vmerge_vvm_u32m1(w2_u32m1, w1_u32m1, lane0_mask_b32, vector_length);
-        vuint32m1_t const extended_u32m1 = __riscv_vsha2ms_vv_u32m1(w0_u32m1, merged_u32m1, w3_u32m1, vector_length);
-        w0_u32m1 = w1_u32m1, w1_u32m1 = w2_u32m1, w2_u32m1 = w3_u32m1, w3_u32m1 = extended_u32m1;
+        // Four schedule vectors hold {W3,W2,W1,W0}, {W7..W4}, {W11..W8}, {W15..W12}. Sizeless types
+        // cannot live in an array, so each quad-round consumes `w0` and rotates the four locals.
+        vuint32m1_t w0_u32m1 = __riscv_vreinterpret_v_u8m1_u32m1(
+            __riscv_vrgather_vv_u8m1(__riscv_vle8_v_u8m1(&blocks[0], 16), byte_reverse_u8m1, 16));
+        vuint32m1_t w1_u32m1 = __riscv_vreinterpret_v_u8m1_u32m1(
+            __riscv_vrgather_vv_u8m1(__riscv_vle8_v_u8m1(&blocks[16], 16), byte_reverse_u8m1, 16));
+        vuint32m1_t w2_u32m1 = __riscv_vreinterpret_v_u8m1_u32m1(
+            __riscv_vrgather_vv_u8m1(__riscv_vle8_v_u8m1(&blocks[32], 16), byte_reverse_u8m1, 16));
+        vuint32m1_t w3_u32m1 = __riscv_vreinterpret_v_u8m1_u32m1(
+            __riscv_vrgather_vv_u8m1(__riscv_vle8_v_u8m1(&blocks[48], 16), byte_reverse_u8m1, 16));
+
+        // Quad-rounds 0..11 compress (`cl` then `ch`) and extend the schedule via `ms`: the lane-0
+        // merge of `w1` into `w2` builds {W11,W10,W9,W4}, and `w3` supplies {W15,W14,-,W12}.
+        for (sz_size_t round_index = 0; round_index != 48; round_index += 4) {
+            vuint32m1_t const round_key_u32m1 = __riscv_vadd_vv_u32m1(
+                __riscv_vle32_v_u32m1(&round_constants[round_index], vector_length), w0_u32m1, vector_length);
+            cdgh_u32m1 = __riscv_vsha2cl_vv_u32m1(cdgh_u32m1, abef_u32m1, round_key_u32m1, vector_length);
+            abef_u32m1 = __riscv_vsha2ch_vv_u32m1(abef_u32m1, cdgh_u32m1, round_key_u32m1, vector_length);
+            vuint32m1_t const merged_u32m1 = __riscv_vmerge_vvm_u32m1(w2_u32m1, w1_u32m1, lane0_mask_b32,
+                                                                      vector_length);
+            vuint32m1_t const extended_u32m1 = __riscv_vsha2ms_vv_u32m1(w0_u32m1, merged_u32m1, w3_u32m1,
+                                                                        vector_length);
+            w0_u32m1 = w1_u32m1, w1_u32m1 = w2_u32m1, w2_u32m1 = w3_u32m1, w3_u32m1 = extended_u32m1;
+        }
+
+        // Quad-rounds 12..15 only compress; every schedule word they consume already exists.
+        for (sz_size_t round_index = 48; round_index != 64; round_index += 4) {
+            vuint32m1_t const round_key_u32m1 = __riscv_vadd_vv_u32m1(
+                __riscv_vle32_v_u32m1(&round_constants[round_index], vector_length), w0_u32m1, vector_length);
+            cdgh_u32m1 = __riscv_vsha2cl_vv_u32m1(cdgh_u32m1, abef_u32m1, round_key_u32m1, vector_length);
+            abef_u32m1 = __riscv_vsha2ch_vv_u32m1(abef_u32m1, cdgh_u32m1, round_key_u32m1, vector_length);
+            w0_u32m1 = w1_u32m1, w1_u32m1 = w2_u32m1, w2_u32m1 = w3_u32m1;
+        }
+
+        // Add the compressed working state back into the running hash.
+        abef_u32m1 = __riscv_vadd_vv_u32m1(abef_saved_u32m1, abef_u32m1, vector_length);
+        cdgh_u32m1 = __riscv_vadd_vv_u32m1(cdgh_saved_u32m1, cdgh_u32m1, vector_length);
     }
 
-    // Quad-rounds 12..15 only compress; every schedule word they consume already exists.
-    for (sz_size_t round_index = 48; round_index != 64; round_index += 4) {
-        vuint32m1_t const round_key_u32m1 = __riscv_vadd_vv_u32m1(
-            __riscv_vle32_v_u32m1(&round_constants[round_index], vector_length), w0_u32m1, vector_length);
-        cdgh_u32m1 = __riscv_vsha2cl_vv_u32m1(cdgh_u32m1, abef_u32m1, round_key_u32m1, vector_length);
-        abef_u32m1 = __riscv_vsha2ch_vv_u32m1(abef_u32m1, cdgh_u32m1, round_key_u32m1, vector_length);
-        w0_u32m1 = w1_u32m1, w1_u32m1 = w2_u32m1, w2_u32m1 = w3_u32m1;
-    }
-
-    // Add the compressed working state back into the running hash.
-    abef_u32m1 = __riscv_vadd_vv_u32m1(abef_saved_u32m1, abef_u32m1, vector_length);
-    cdgh_u32m1 = __riscv_vadd_vv_u32m1(cdgh_saved_u32m1, cdgh_u32m1, vector_length);
-
-    // Unpack abef = {f,e,b,a}, cdgh = {h,g,d,c} back into {a,b,c,d,e,f,g,h}.
-    sz_align_(16) sz_u32_t abef_out[4];
-    sz_align_(16) sz_u32_t cdgh_out[4];
-    __riscv_vse32_v_u32m1(abef_out, abef_u32m1, vector_length);
-    __riscv_vse32_v_u32m1(cdgh_out, cdgh_u32m1, vector_length);
-    hash[5] = abef_out[0], hash[4] = abef_out[1], hash[1] = abef_out[2], hash[0] = abef_out[3];
-    hash[7] = cdgh_out[0], hash[6] = cdgh_out[1], hash[3] = cdgh_out[2], hash[2] = cdgh_out[3];
+    __riscv_vsuxei32_v_u32m1(&hash[0], abef_offsets_u32m1, abef_u32m1, vector_length);
+    __riscv_vsuxei32_v_u32m1(&hash[2], abef_offsets_u32m1, cdgh_u32m1, vector_length);
 }
 
 #if STRINGZILLA_FAMILY_HASH
@@ -592,55 +592,28 @@ STRINGZILLA_API sz_status_t sz_sha256_state_init_rvvcrypto(sz_sha256_state_t *st
 STRINGZILLA_INLINE void sz_sha256_state_update_rvvcrypto_(sz_sha256_state_t *state_ptr, sz_cptr_t text,
                                                           sz_size_t length) {
     sz_u8_t const *input = (sz_u8_t const *)text;
-    sz_size_t const current_block_index = state_ptr->block_length / STRINGZILLA_SHA256_BLOCK_LENGTH;
-    sz_size_t const final_block_index = (state_ptr->block_length + length) / STRINGZILLA_SHA256_BLOCK_LENGTH;
-    int const stays_in_the_block = current_block_index == final_block_index;
-    int const fills_the_block = (state_ptr->block_length + length) % STRINGZILLA_SHA256_BLOCK_LENGTH == 0;
-
+    if (!length) return; // The text may be null
     state_ptr->total_length += length;
 
-    // Fast path: stays in same block and doesn't fill it
-    if (stays_in_the_block && !fills_the_block) {
-        for (; length; --length, ++state_ptr->block_length, ++input) state_ptr->block[state_ptr->block_length] = *input;
-        return;
+    // Only a caller streaming in pieces leaves a block pending
+    if (state_ptr->block_length) {
+        sz_size_t const buffered = state_ptr->block_length;
+        sz_size_t const head_length = sz_min_of_two(STRINGZILLA_SHA256_BLOCK_LENGTH - buffered, length);
+        for (sz_size_t byte_index = 0; byte_index != head_length; ++byte_index)
+            state_ptr->block[buffered + byte_index] = input[byte_index];
+        state_ptr->block_length = (sz_u8_t)(buffered + head_length);
+        input += head_length, length -= head_length;
+        if (state_ptr->block_length != STRINGZILLA_SHA256_BLOCK_LENGTH) return;
+        sz_sha256_process_blocks_rvvcrypto_(state_ptr->hash, state_ptr->block, 1);
     }
 
-    // Calculate head, body, and tail lengths
-    sz_size_t const head_length = (STRINGZILLA_SHA256_BLOCK_LENGTH - state_ptr->block_length) %
-                                  STRINGZILLA_SHA256_BLOCK_LENGTH;
-    sz_size_t const tail_length = (state_ptr->block_length + length) % STRINGZILLA_SHA256_BLOCK_LENGTH;
-    sz_size_t const body_length = length - head_length - tail_length;
+    sz_size_t const blocks_count = length / STRINGZILLA_SHA256_BLOCK_LENGTH;
+    sz_size_t const tail_length = length % STRINGZILLA_SHA256_BLOCK_LENGTH;
+    if (blocks_count) sz_sha256_process_blocks_rvvcrypto_(state_ptr->hash, input, blocks_count);
 
-    // Copy hash to aligned local buffer
-    sz_align_(32) sz_u32_t hash[8];
-    hash[0] = state_ptr->hash[0], hash[1] = state_ptr->hash[1], hash[2] = state_ptr->hash[2],
-    hash[3] = state_ptr->hash[3], hash[4] = state_ptr->hash[4], hash[5] = state_ptr->hash[5],
-    hash[6] = state_ptr->hash[6], hash[7] = state_ptr->hash[7];
-
-    // Process head to complete the current block
-    if (head_length) {
-        for (sz_size_t byte_index = 0; byte_index < head_length; ++byte_index)
-            state_ptr->block[state_ptr->block_length++] = input[byte_index];
-        sz_sha256_process_block_rvvcrypto_(hash, state_ptr->block);
-        state_ptr->block_length = 0;
-        input += head_length;
-    }
-
-    // Process body (complete aligned blocks)
-    for (sz_size_t processed = 0; processed < body_length;
-         processed += STRINGZILLA_SHA256_BLOCK_LENGTH, input += STRINGZILLA_SHA256_BLOCK_LENGTH)
-        sz_sha256_process_block_rvvcrypto_(hash, input);
-
-    // Process tail (remaining bytes into block buffer)
-    for (sz_size_t byte_index = 0; byte_index < tail_length; ++byte_index)
-        state_ptr->block[byte_index] = input[byte_index];
-    state_ptr->block_length = tail_length;
-
-    // Copy hash back
-    state_ptr->hash[0] = hash[0], state_ptr->hash[1] = hash[1], state_ptr->hash[2] = hash[2],
-    state_ptr->hash[3] = hash[3];
-    state_ptr->hash[4] = hash[4], state_ptr->hash[5] = hash[5], state_ptr->hash[6] = hash[6],
-    state_ptr->hash[7] = hash[7];
+    // One store, as the digest reads vectors back and byte stores would stall each read
+    __riscv_vse8_v_u8m4(state_ptr->block, __riscv_vle8_v_u8m4(input + length - tail_length, tail_length), tail_length);
+    state_ptr->block_length = (sz_u8_t)tail_length;
 }
 
 #if STRINGZILLA_FAMILY_HASH
@@ -654,48 +627,34 @@ STRINGZILLA_API sz_status_t sz_sha256_state_update_rvvcrypto(sz_sha256_state_t *
 
 STRINGZILLA_INLINE void sz_sha256_state_digest_rvvcrypto_(
     sz_sha256_state_t const *state_ptr, sz_u8_t digest[sz_at_least_(STRINGZILLA_SHA256_DIGEST_LENGTH)]) {
-    // Create a copy of the state for padding
-    sz_sha256_state_t state = *state_ptr;
+    sz_size_t const buffered = (sz_size_t)(state_ptr->total_length % STRINGZILLA_SHA256_BLOCK_LENGTH);
+    int const needs_extra_block = buffered >= STRINGZILLA_SHA256_BLOCK_LENGTH - 8;
+    sz_u64_t const length_big_endian = sz_u64_bytes_reverse(state_ptr->total_length * 8);
 
-    // Append the '1' bit (0x80 byte) after the message
-    state.block[state.block_length++] = 0x80;
+    // Whole vectors, as the rounds read them back as vectors and byte stores would stall each read
+    sz_align_(64) sz_u8_t staged[2 * STRINGZILLA_SHA256_BLOCK_LENGTH];
+    vuint8m4_t const zeros_u8m4 = __riscv_vmv_v_x_u8m4(0, 64);
+    vuint8m4_t const kept_u8m4 = __riscv_vle8_v_u8m4_tu(zeros_u8m4, state_ptr->block, buffered);
+    vuint8m4_t const first_u8m4 = __riscv_vmerge_vxm_u8m4(
+        kept_u8m4, 0x80, __riscv_vmseq_vx_u8m4_b2(__riscv_vid_v_u8m4(64), (sz_u8_t)buffered, 64), 64);
+    vbool16_t const length_mask_b16 = __riscv_vmseq_vx_u64m4_b16(__riscv_vid_v_u64m4(8), 7, 8);
+    vuint8m4_t const last_u8m4 = needs_extra_block ? zeros_u8m4 : first_u8m4;
+    __riscv_vse8_v_u8m4(staged, first_u8m4, 64);
+    __riscv_vse8_v_u8m4(staged + (needs_extra_block ? STRINGZILLA_SHA256_BLOCK_LENGTH : 0),
+                        __riscv_vreinterpret_v_u64m4_u8m4(__riscv_vmerge_vxm_u64m4(
+                            __riscv_vreinterpret_v_u8m4_u64m4(last_u8m4), length_big_endian, length_mask_b16, 8)),
+                        64);
 
-    // If there's not enough room for the 64-bit length, pad this block and process it
-    if (state.block_length > 56) {
-        sz_size_t remaining = STRINGZILLA_SHA256_BLOCK_LENGTH - state.block_length;
-        for (sz_size_t byte_index = 0; byte_index < remaining; ++byte_index)
-            state.block[state.block_length + byte_index] = 0;
-        sz_sha256_process_block_rvvcrypto_(state.hash, state.block);
-        state.block_length = 0;
-    }
-
-    // Pad with zeros until we have 56 bytes
-    sz_size_t remaining = 56 - state.block_length;
-
-    for (sz_size_t byte_index = 0; byte_index < remaining; ++byte_index)
-        state.block[state.block_length + byte_index] = 0;
-    state.block_length = 56;
-
-    // Append the message length in bits as a 64-bit big-endian integer
-    sz_u64_t bit_length = state.total_length * 8;
-    state.block[56] = (sz_u8_t)(bit_length >> 56);
-    state.block[57] = (sz_u8_t)(bit_length >> 48);
-    state.block[58] = (sz_u8_t)(bit_length >> 40);
-    state.block[59] = (sz_u8_t)(bit_length >> 32);
-    state.block[60] = (sz_u8_t)(bit_length >> 24);
-    state.block[61] = (sz_u8_t)(bit_length >> 16);
-    state.block[62] = (sz_u8_t)(bit_length >> 8);
-    state.block[63] = (sz_u8_t)(bit_length >> 0);
-
-    // Process the final block
-    sz_sha256_process_block_rvvcrypto_(state.hash, state.block);
+    sz_align_(16) sz_u32_t hash[8];
+    __riscv_vse32_v_u32m2(hash, __riscv_vle32_v_u32m2(state_ptr->hash, 8), 8);
+    sz_sha256_process_blocks_rvvcrypto_(hash, staged, needs_extra_block ? 2 : 1);
 
     // Produce the final hash digest in big-endian format
     for (sz_size_t lane_index = 0; lane_index < 8; ++lane_index) {
-        digest[lane_index * 4 + 0] = (sz_u8_t)(state.hash[lane_index] >> 24);
-        digest[lane_index * 4 + 1] = (sz_u8_t)(state.hash[lane_index] >> 16);
-        digest[lane_index * 4 + 2] = (sz_u8_t)(state.hash[lane_index] >> 8);
-        digest[lane_index * 4 + 3] = (sz_u8_t)(state.hash[lane_index] >> 0);
+        digest[lane_index * 4 + 0] = (sz_u8_t)(hash[lane_index] >> 24);
+        digest[lane_index * 4 + 1] = (sz_u8_t)(hash[lane_index] >> 16);
+        digest[lane_index * 4 + 2] = (sz_u8_t)(hash[lane_index] >> 8);
+        digest[lane_index * 4 + 3] = (sz_u8_t)(hash[lane_index] >> 0);
     }
 }
 

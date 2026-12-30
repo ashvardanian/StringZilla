@@ -430,6 +430,17 @@ STRINGZILLA_INLINE sz_u128_vec_t sz_load_short_loongsonasx_(sz_cptr_t text, sz_s
     return lane_vec;
 }
 
+/** Loads the @p length bytes, at most 64, of @p text into 4 lanes, zeros past them. */
+STRINGZILLA_INLINE void sz_load_block_loongsonasx_(sz_cptr_t text, sz_size_t length,
+                                                   __m128i quarters_u8x16[sz_at_least_(4)]) {
+    for (sz_size_t quarter = 0; quarter != 4; ++quarter) {
+        sz_size_t const quarter_length = sz_min_of_two(length, 16);
+        quarters_u8x16[quarter] = quarter_length == 16 ? __lsx_vld(text, 0)
+                                                       : sz_load_short_loongsonasx_(text, quarter_length).lsx;
+        text += quarter_length, length -= quarter_length;
+    }
+}
+
 STRINGZILLA_INLINE STRINGZILLA_NO_STACK_PROTECTOR_ sz_u64_t sz_hash_loongsonasx_(sz_cptr_t start, sz_size_t length,
                                                                                  sz_u64_t seed) {
     if (length <= 16) {
@@ -734,7 +745,7 @@ STRINGZILLA_API sz_status_t sz_fill_random_loongsonasx(sz_ptr_t target, sz_size_
  *  The schedule follows FIPS 180-4 and mirrors the standard SIMD message-schedule
  *  decomposition of J. Guilford et al., "Fast SHA-256 Implementations on Intel Architecture
  *  Processors". It is validated against the byte-exact oracle
- *  @c sz_sha256_process_block_serial_ in `hash/serial.h`. */
+ *  @c sz_sha256_process_blocks_serial_ in `hash/serial.h`. */
 
 /** Lane-wise SHA-256 lowercase-sigma0: <tt>ROTR(x,7) ^ ROTR(x,18) ^ SHR(x,3)</tt> over 4x u32. */
 STRINGZILLA_INLINE __m128i sz_sha256_sigma0_lower_loongsonasx_(__m128i words_u32x4) {
@@ -748,8 +759,8 @@ STRINGZILLA_INLINE __m128i sz_sha256_sigma1_lower_loongsonasx_(__m128i words_u32
                         __lsx_vsrli_w(words_u32x4, 10));
 }
 
-STRINGZILLA_INLINE void sz_sha256_process_block_loongsonasx_(
-    sz_u32_t hash[sz_at_least_(8)], sz_u8_t const block[sz_at_least_(STRINGZILLA_SHA256_BLOCK_LENGTH)]) {
+STRINGZILLA_INLINE void sz_sha256_process_blocks_loongsonasx_(sz_u32_t hash[sz_at_least_(8)], sz_u8_t const *blocks,
+                                                              sz_size_t blocks_count) {
     sz_u32_t const *round_constants = sz_sha256_round_constants_();
     sz_align_(16) sz_u32_t message_schedule[64];
 
@@ -757,43 +768,46 @@ STRINGZILLA_INLINE void sz_sha256_process_block_loongsonasx_(
     static
         sz_align_(16) sz_u8_t const byte_reverse_indices[16] = {3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12};
     __m128i byte_reverse_u8x16 = __lsx_vld(byte_reverse_indices, 0);
-    for (sz_size_t group_index = 0; group_index < 4; ++group_index) {
-        __m128i raw_u8x16 = __lsx_vld(block + group_index * 16, 0);
-        __lsx_vst(__lsx_vshuf_b(raw_u8x16, raw_u8x16, byte_reverse_u8x16), &message_schedule[group_index * 4], 0);
-    }
-
-    // Expand W[16..63] four lanes at a time. `low_pair_mask` keeps lanes 0,1 and zeroes lanes 2,3,
-    // so `sigma1` of the not-yet-computed high pair contributes nothing in step one.
     __m128i const low_pair_mask_u32x4 = __lsx_vinsgr2vr_d(__lsx_vreplgr2vr_d(-1), 0, 1); // [~0, ~0, 0, 0]
-    for (sz_size_t word_index = 16; word_index < 64; word_index += 4) {
-        __m128i window_16_u32x4 = __lsx_vld(&message_schedule[word_index - 16], 0); // W[t-16 .. t-13]
-        __m128i window_15_u32x4 = __lsx_vld(&message_schedule[word_index - 15], 0); // W[t-15 .. t-12]
-        __m128i window_7_u32x4 = __lsx_vld(&message_schedule[word_index - 7], 0);   // W[t-7  .. t-4]
-        __m128i base_u32x4 = __lsx_vadd_w(
-            __lsx_vadd_w(window_16_u32x4, sz_sha256_sigma0_lower_loongsonasx_(window_15_u32x4)), window_7_u32x4);
-        // Step 1: sigma1 of [W[t-2], W[t-1], 0, 0] finalizes lanes 0,1 (W[t], W[t+1]).
-        __m128i prev_pair_u32x4 = __lsx_vand_v(__lsx_vld(&message_schedule[word_index - 2], 0), low_pair_mask_u32x4);
-        __m128i schedule_u32x4 = __lsx_vadd_w(base_u32x4, sz_sha256_sigma1_lower_loongsonasx_(prev_pair_u32x4));
-        // Step 2: shift the fresh low pair into lanes 2,3, adding its sigma1 to finish W[t+2..t+3].
-        __m128i new_pair_u32x4 = __lsx_vbsll_v(schedule_u32x4, 8); // [0, 0, W[t], W[t+1]]
-        schedule_u32x4 = __lsx_vadd_w(schedule_u32x4, sz_sha256_sigma1_lower_loongsonasx_(new_pair_u32x4));
-        __lsx_vst(schedule_u32x4, &message_schedule[word_index], 0);
-    }
+    for (; blocks_count; --blocks_count, blocks += STRINGZILLA_SHA256_BLOCK_LENGTH) {
+        for (sz_size_t group_index = 0; group_index < 4; ++group_index) {
+            __m128i raw_u8x16 = __lsx_vld(blocks + group_index * 16, 0);
+            __lsx_vst(__lsx_vshuf_b(raw_u8x16, raw_u8x16, byte_reverse_u8x16), &message_schedule[group_index * 4], 0);
+        }
 
-    // Scalar compression — sequential, identical to `sz_sha256_process_block_serial_`.
-    sz_u32_t a = hash[0], b = hash[1], c = hash[2], d = hash[3];
-    sz_u32_t e = hash[4], f = hash[5], g = hash[6], h = hash[7], temp1, temp2;
-    for (sz_size_t round_index = 0; round_index < 64; ++round_index) {
-        temp1 = h + sz_sha256_sigma1_(e) + sz_sha256_ch_(e, f, g) + round_constants[round_index] +
-                message_schedule[round_index];
-        temp2 = sz_sha256_sigma0_(a) + sz_sha256_maj_(a, b, c);
-        h = g, g = f, f = e;
-        e = d + temp1;
-        d = c, c = b, b = a;
-        a = temp1 + temp2;
+        // Expand W[16..63] four lanes at a time. `low_pair_mask` keeps lanes 0,1 and zeroes the
+        // others, so `sigma1` of the not-yet-computed high pair contributes nothing in step one.
+        for (sz_size_t word_index = 16; word_index < 64; word_index += 4) {
+            __m128i window_16_u32x4 = __lsx_vld(&message_schedule[word_index - 16], 0); // W[t-16 .. t-13]
+            __m128i window_15_u32x4 = __lsx_vld(&message_schedule[word_index - 15], 0); // W[t-15 .. t-12]
+            __m128i window_7_u32x4 = __lsx_vld(&message_schedule[word_index - 7], 0);   // W[t-7  .. t-4]
+            __m128i base_u32x4 = __lsx_vadd_w(
+                __lsx_vadd_w(window_16_u32x4, sz_sha256_sigma0_lower_loongsonasx_(window_15_u32x4)), window_7_u32x4);
+            // Step 1: sigma1 of [W[t-2], W[t-1], 0, 0] finalizes lanes 0,1 (W[t], W[t+1]).
+            __m128i prev_pair_u32x4 = __lsx_vand_v(__lsx_vld(&message_schedule[word_index - 2], 0),
+                                                   low_pair_mask_u32x4);
+            __m128i schedule_u32x4 = __lsx_vadd_w(base_u32x4, sz_sha256_sigma1_lower_loongsonasx_(prev_pair_u32x4));
+            // Step 2: shift the fresh low pair up, adding its sigma1 to finish W[t+2..t+3].
+            __m128i new_pair_u32x4 = __lsx_vbsll_v(schedule_u32x4, 8); // [0, 0, W[t], W[t+1]]
+            schedule_u32x4 = __lsx_vadd_w(schedule_u32x4, sz_sha256_sigma1_lower_loongsonasx_(new_pair_u32x4));
+            __lsx_vst(schedule_u32x4, &message_schedule[word_index], 0);
+        }
+
+        // Scalar compression — sequential, identical to `sz_sha256_process_blocks_serial_`.
+        sz_u32_t a = hash[0], b = hash[1], c = hash[2], d = hash[3];
+        sz_u32_t e = hash[4], f = hash[5], g = hash[6], h = hash[7], temp1, temp2;
+        for (sz_size_t round_index = 0; round_index < 64; ++round_index) {
+            temp1 = h + sz_sha256_sigma1_(e) + sz_sha256_ch_(e, f, g) + round_constants[round_index] +
+                    message_schedule[round_index];
+            temp2 = sz_sha256_sigma0_(a) + sz_sha256_maj_(a, b, c);
+            h = g, g = f, f = e;
+            e = d + temp1;
+            d = c, c = b, b = a;
+            a = temp1 + temp2;
+        }
+        hash[0] += a, hash[1] += b, hash[2] += c, hash[3] += d;
+        hash[4] += e, hash[5] += f, hash[6] += g, hash[7] += h;
     }
-    hash[0] += a, hash[1] += b, hash[2] += c, hash[3] += d;
-    hash[4] += e, hash[5] += f, hash[6] += g, hash[7] += h;
 }
 
 #if STRINGZILLA_FAMILY_HASH
@@ -807,47 +821,33 @@ STRINGZILLA_API sz_status_t sz_sha256_state_update_loongsonasx(sz_sha256_state_t
                                                                sz_size_t length, sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
     sz_u8_t const *input = (sz_u8_t const *)text;
-    sz_size_t const current_block_index = state_ptr->block_length / STRINGZILLA_SHA256_BLOCK_LENGTH;
-    sz_size_t const final_block_index = (state_ptr->block_length + length) / STRINGZILLA_SHA256_BLOCK_LENGTH;
-    int const stays_in_the_block = current_block_index == final_block_index;
-    int const fills_the_block = (state_ptr->block_length + length) % STRINGZILLA_SHA256_BLOCK_LENGTH == 0;
-
+    if (!length) return sz_success_k; // The text may be null
     state_ptr->total_length += length;
 
-    // Fast path: stays in the same block and doesn't fill it.
-    if (stays_in_the_block && !fills_the_block) {
-        for (; length; --length, ++state_ptr->block_length, ++input) state_ptr->block[state_ptr->block_length] = *input;
-        return sz_success_k;
+    // Only a caller streaming in pieces leaves a block pending
+    if (state_ptr->block_length) {
+        sz_size_t const buffered = state_ptr->block_length;
+        sz_size_t const head_length = sz_min_of_two(STRINGZILLA_SHA256_BLOCK_LENGTH - buffered, length);
+        for (sz_size_t byte_index = 0; byte_index != head_length; ++byte_index)
+            state_ptr->block[buffered + byte_index] = input[byte_index];
+        state_ptr->block_length = (sz_u8_t)(buffered + head_length);
+        input += head_length, length -= head_length;
+        if (state_ptr->block_length != STRINGZILLA_SHA256_BLOCK_LENGTH) return sz_success_k;
+        sz_sha256_process_blocks_loongsonasx_(state_ptr->hash, state_ptr->block, 1);
     }
 
-    sz_size_t const head_length = (STRINGZILLA_SHA256_BLOCK_LENGTH - state_ptr->block_length) %
-                                  STRINGZILLA_SHA256_BLOCK_LENGTH;
-    sz_size_t const tail_length = (state_ptr->block_length + length) % STRINGZILLA_SHA256_BLOCK_LENGTH;
-    sz_size_t const body_length = length - head_length - tail_length;
+    sz_size_t const blocks_count = length / STRINGZILLA_SHA256_BLOCK_LENGTH;
+    sz_size_t const tail_length = length % STRINGZILLA_SHA256_BLOCK_LENGTH;
+    if (blocks_count) sz_sha256_process_blocks_loongsonasx_(state_ptr->hash, input, blocks_count);
 
-    sz_align_(32) sz_u32_t hash[8];
-    hash[0] = state_ptr->hash[0], hash[1] = state_ptr->hash[1], hash[2] = state_ptr->hash[2],
-    hash[3] = state_ptr->hash[3], hash[4] = state_ptr->hash[4], hash[5] = state_ptr->hash[5],
-    hash[6] = state_ptr->hash[6], hash[7] = state_ptr->hash[7];
-
-    // Complete the partial block with the head, then run aligned bodies, then buffer the tail.
-    if (head_length) {
-        for (sz_size_t byte_index = 0; byte_index < head_length; ++byte_index)
-            state_ptr->block[state_ptr->block_length++] = input[byte_index];
-        sz_sha256_process_block_loongsonasx_(hash, state_ptr->block);
-        state_ptr->block_length = 0;
-        input += head_length;
-    }
-    for (sz_size_t processed = 0; processed < body_length;
-         processed += STRINGZILLA_SHA256_BLOCK_LENGTH, input += STRINGZILLA_SHA256_BLOCK_LENGTH)
-        sz_sha256_process_block_loongsonasx_(hash, input);
-    for (sz_size_t byte_index = 0; byte_index < tail_length; ++byte_index)
-        state_ptr->block[byte_index] = input[byte_index];
-    state_ptr->block_length = tail_length;
-
-    state_ptr->hash[0] = hash[0], state_ptr->hash[1] = hash[1], state_ptr->hash[2] = hash[2],
-    state_ptr->hash[3] = hash[3], state_ptr->hash[4] = hash[4], state_ptr->hash[5] = hash[5],
-    state_ptr->hash[6] = hash[6], state_ptr->hash[7] = hash[7];
+    // Whole lanes, as the digest reads them back as lanes and byte stores would stall each read
+    __m128i tail_u8x16[4];
+    sz_load_block_loongsonasx_((sz_cptr_t)input + length - tail_length, tail_length, tail_u8x16);
+    __lsx_vst(tail_u8x16[0], &state_ptr->block[0], 0);
+    __lsx_vst(tail_u8x16[1], &state_ptr->block[16], 0);
+    __lsx_vst(tail_u8x16[2], &state_ptr->block[32], 0);
+    __lsx_vst(tail_u8x16[3], &state_ptr->block[48], 0);
+    state_ptr->block_length = (sz_u8_t)tail_length;
     return sz_success_k;
 }
 
@@ -855,38 +855,35 @@ STRINGZILLA_API sz_status_t sz_sha256_state_digest_loongsonasx(
     sz_sha256_state_t const *state_ptr, sz_u8_t digest[sz_at_least_(STRINGZILLA_SHA256_DIGEST_LENGTH)],
     sz_stream_t stream) {
     sz_assert_(stream == STRINGZILLA_NULL);
-    sz_sha256_state_t state = *state_ptr;
+    static sz_align_(16) sz_u8_t const offsets[16] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+    // From the total, as compilers read the one-byte `block_length` wider than its store and stall
+    sz_size_t const buffered = (sz_size_t)(state_ptr->total_length % STRINGZILLA_SHA256_BLOCK_LENGTH);
+    sz_size_t const blocks_count = buffered < STRINGZILLA_SHA256_BLOCK_LENGTH - 8 ? 1 : 2;
+    __m128i const buffered_u8x16 = __lsx_vreplgr2vr_b((int)buffered);
+    __m128i const terminator_u8x16 = __lsx_vreplgr2vr_b(0x80);
+    __m128i const length_u64x2 = __lsx_vinsgr2vr_d(__lsx_vldi(0),
+                                                   (long int)sz_u64_bytes_reverse(state_ptr->total_length * 8), 1);
 
-    // Append the '1' bit, 0x80, then zeros, processing an extra block if the length won't fit.
-    state.block[state.block_length++] = 0x80;
-    if (state.block_length > 56) {
-        for (sz_size_t byte_index = state.block_length; byte_index < STRINGZILLA_SHA256_BLOCK_LENGTH; ++byte_index)
-            state.block[byte_index] = 0;
-        sz_sha256_process_block_loongsonasx_(state.hash, state.block);
-        state.block_length = 0;
+    // Whole lanes, as the schedule reads them back as lanes and byte stores would stall each read
+    __m128i staged_u8x16[8];
+    __m128i offsets_u8x16 = __lsx_vld(offsets, 0);
+    for (sz_size_t lane = 0; lane != 4; ++lane) {
+        __m128i const block_u8x16 = __lsx_vld(&state_ptr->block[lane * 16], 0);
+        staged_u8x16[lane] = __lsx_vor_v(__lsx_vand_v(block_u8x16, __lsx_vslt_bu(offsets_u8x16, buffered_u8x16)),
+                                         __lsx_vand_v(terminator_u8x16, __lsx_vseq_b(offsets_u8x16, buffered_u8x16)));
+        staged_u8x16[lane + 4] = __lsx_vldi(0);
+        offsets_u8x16 = __lsx_vaddi_bu(offsets_u8x16, 16);
     }
-    for (sz_size_t byte_index = state.block_length; byte_index < 56; ++byte_index) state.block[byte_index] = 0;
-    state.block_length = 56;
+    staged_u8x16[blocks_count * 4 - 1] = __lsx_vor_v(staged_u8x16[blocks_count * 4 - 1], length_u64x2);
 
-    // Append the message length in bits as a big-endian 64-bit integer and process the final block.
-    sz_u64_t bit_length = state.total_length * 8;
-    state.block[56] = (sz_u8_t)(bit_length >> 56);
-    state.block[57] = (sz_u8_t)(bit_length >> 48);
-    state.block[58] = (sz_u8_t)(bit_length >> 40);
-    state.block[59] = (sz_u8_t)(bit_length >> 32);
-    state.block[60] = (sz_u8_t)(bit_length >> 24);
-    state.block[61] = (sz_u8_t)(bit_length >> 16);
-    state.block[62] = (sz_u8_t)(bit_length >> 8);
-    state.block[63] = (sz_u8_t)(bit_length >> 0);
-    sz_sha256_process_block_loongsonasx_(state.hash, state.block);
+    sz_align_(16) sz_u32_t hash[8];
+    __lsx_vst(__lsx_vld(&state_ptr->hash[0], 0), &hash[0], 0);
+    __lsx_vst(__lsx_vld(&state_ptr->hash[4], 0), &hash[4], 0);
+    sz_sha256_process_blocks_loongsonasx_(hash, (sz_u8_t const *)staged_u8x16, blocks_count);
 
-    // Emit the digest big-endian.
-    for (sz_size_t word_index = 0; word_index < 8; ++word_index) {
-        digest[word_index * 4 + 0] = (sz_u8_t)(state.hash[word_index] >> 24);
-        digest[word_index * 4 + 1] = (sz_u8_t)(state.hash[word_index] >> 16);
-        digest[word_index * 4 + 2] = (sz_u8_t)(state.hash[word_index] >> 8);
-        digest[word_index * 4 + 3] = (sz_u8_t)(state.hash[word_index] >> 0);
-    }
+    // Produce the final hash digest in big-endian format
+    __lsx_vst(__lsx_vshuf4i_b(__lsx_vld(&hash[0], 0), 0x1B), &digest[0], 0);
+    __lsx_vst(__lsx_vshuf4i_b(__lsx_vld(&hash[4], 0), 0x1B), &digest[16], 0);
     return sz_success_k;
 }
 #endif // STRINGZILLA_FAMILY_HASH

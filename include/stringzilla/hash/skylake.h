@@ -893,29 +893,32 @@ STRINGZILLA_API sz_status_t sz_sha256_multistate_update_skylake(sz_sha256_state_
             }
 
             state->total_length += remaining[lane_index];
-            if (state->block_length != 0) {
-                sz_size_t const missing = STRINGZILLA_SHA256_BLOCK_LENGTH - state->block_length;
-                if (remaining[lane_index] >= missing) {
-                    for (sz_size_t byte_index = 0; byte_index != missing; ++byte_index)
-                        state->block[state->block_length + byte_index] = cursors[lane_index][byte_index];
-                    buffered_bitmask |= (sz_u32_t)1 << lane_index;
-                    state->block_length = 0;
-                    cursors[lane_index] += missing, remaining[lane_index] -= missing;
-                }
-            }
+            sz_size_t const buffered = state->block_length;
+            sz_size_t const missing = buffered ? STRINGZILLA_SHA256_BLOCK_LENGTH - buffered : 0;
+            sz_size_t const head_length = sz_min_of_two(missing, remaining[lane_index]);
+            remaining[lane_index] -= head_length;
             blocks_per_lane[lane_index] = remaining[lane_index] / STRINGZILLA_SHA256_BLOCK_LENGTH;
+            if (!head_length) continue; // An empty text may be null
+
+            for (sz_size_t byte_index = 0; byte_index != head_length; ++byte_index)
+                state->block[buffered + byte_index] = cursors[lane_index][byte_index];
+            cursors[lane_index] += head_length;
+            buffered_bitmask |= (sz_u32_t)(head_length == missing) << lane_index;
+            state->block_length = (sz_u8_t)((buffered + head_length) % STRINGZILLA_SHA256_BLOCK_LENGTH);
         }
 
         sz_sha256_multistate_blocks_skylake_(&states[first_lane_index], active_lanes_count, buffered_bitmask, cursors,
                                              blocks_per_lane);
 
-        // Whatever is left cannot fill a block, so it only ever buffers.
+        // Whatever is left cannot fill a block, and is only left if none is pending.
         for (sz_size_t lane_index = 0; lane_index != active_lanes_count; ++lane_index) {
             sz_sha256_state_t *const state = &states[first_lane_index + lane_index];
             sz_size_t const tail_length = remaining[lane_index] % STRINGZILLA_SHA256_BLOCK_LENGTH;
-            for (sz_size_t byte_index = 0; byte_index != tail_length; ++byte_index)
-                state->block[state->block_length + byte_index] = cursors[lane_index][byte_index];
-            state->block_length += tail_length;
+            if (!tail_length) continue;
+            // One store, as the digest reads one register and byte stores would stall it
+            __m512i const tail_u8x64 = _mm512_maskz_loadu_epi8(sz_u64_mask_until_(tail_length), cursors[lane_index]);
+            _mm512_storeu_si512(state->block, tail_u8x64);
+            state->block_length = (sz_u8_t)tail_length;
         }
     }
     return sz_success_k;
