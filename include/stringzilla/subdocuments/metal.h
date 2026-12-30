@@ -100,7 +100,7 @@ enum {
 };
 
 /** The kernels a call dispatches, by their names in the embedded source, as
- *  @c sz_subdocuments_entry_points_simt_t holds the CUDA tier's. */
+ *  @c sz_subdocuments_entry_points_simt_t holds a CUDA or ROCm tier's. */
 typedef struct sz_subdocuments_entry_points_metal_t {
 
     /** Clears the header, as @c sz_subdocuments_start_metal_kernel_ does where CUDA memsets it. */
@@ -642,7 +642,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_walks_metal_(
     arguments[0].names_slots_count = engine->names_slots_count;
     arguments[0].filters_count = engine->filters_count, arguments[0].format = (sz_u32_t)engine->format;
     arguments[0].large.tiles = block + plan.tiles;
-    // A find over no documents stores only its boundary, which the start kernel writes in order.
+    // A search over no documents stores only its boundary, which the start kernel writes in order.
     arguments[0].storing = !count && !contained && !counts;
 
     status = sz_subdocuments_open_metal_(engine, documents, outputs, outputs_bytes, matches, matches_capacity,

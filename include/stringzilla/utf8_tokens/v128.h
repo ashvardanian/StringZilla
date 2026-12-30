@@ -330,8 +330,8 @@ STRINGZILLA_INLINE v128_t sz_utf8_tokens_bmp_membership_v128_(v128_t window_u8x1
 
 /** Astral delimiter membership for one quarter as 0x00/0xFF lanes, keyed on the
  *  <tt>(cp >> 16, (cp >> 8) & 0xFF)</tt> pair of each four-byte lead. */
-STRINGZILLA_INLINE v128_t sz_delimiter_astral_membership_v128_(v128_t window_u8x16, v128_t next1_u8x16,
-                                                               v128_t next2_u8x16, v128_t next3_u8x16) {
+STRINGZILLA_INLINE v128_t sz_utf8_tokens_astral_membership_v128_(v128_t window_u8x16, v128_t next1_u8x16,
+                                                                 v128_t next2_u8x16, v128_t next3_u8x16) {
     v128_t const b0_u8x16 = wasm_v128_and(window_u8x16, wasm_i8x16_splat(0x07));
     v128_t const b1_u8x16 = wasm_v128_and(next1_u8x16, wasm_i8x16_splat(0x3F));
     v128_t const b2_u8x16 = wasm_v128_and(next2_u8x16, wasm_i8x16_splat(0x3F));
@@ -352,9 +352,9 @@ STRINGZILLA_INLINE v128_t sz_delimiter_astral_membership_v128_(v128_t window_u8x
         int const lane = sz_u64_ctz(sz_utf8_movemask16_v128_(remaining_u8x16));
         sz_u8_t const shared_plane = codepoint_high_bytes[lane], shared_sub = sub_bytes[lane];
         sz_u8_t const *row =
-            sz_utf8_delimiter_astral_bitmaps_ +
-            (sz_size_t)sz_utf8_delimiter_astral_l2_[(sz_size_t)sz_utf8_delimiter_astral_l1_[shared_plane - 1] * 256 +
-                                                    shared_sub] *
+            sz_utf8_tokens_astral_bitmaps_ +
+            (sz_size_t)sz_utf8_tokens_astral_l2_[(sz_size_t)sz_utf8_tokens_astral_l1_[shared_plane - 1] * 256 +
+                                                 shared_sub] *
                 32;
         v128_t const same_u8x16 = wasm_v128_and(
             remaining_u8x16, wasm_v128_and(wasm_i8x16_eq(codepoint_high_u8x16, wasm_i8x16_splat((sz_i8_t)shared_plane)),
@@ -482,16 +482,13 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_v128_(  //
                                                                              decoded.low_byte_u8x16s[quarter]);
                 member |= sz_utf8_movemask16_v128_(bmp_u8x16) << (16 * quarter);
             }
-            if (four_byte) {
-                sz_u64_t astral_member = 0;
-                for (int quarter = 0; quarter < 4; ++quarter) {
-                    v128_t const astral_u8x16 = sz_delimiter_astral_membership_v128_(
-                        decoded.window_u8x16s[quarter], next1_u8x16[quarter], next2_u8x16[quarter],
-                        next3_u8x16[quarter]);
-                    astral_member |= sz_utf8_movemask16_v128_(astral_u8x16) << (16 * quarter);
-                }
-                member = (member & ~four_byte) | (astral_member & four_byte);
+            sz_u64_t astral_member = 0;
+            for (int quarter = 0; four_byte && quarter < 4; ++quarter) {
+                v128_t const astral_u8x16 = sz_utf8_tokens_astral_membership_v128_(
+                    decoded.window_u8x16s[quarter], next1_u8x16[quarter], next2_u8x16[quarter], next3_u8x16[quarter]);
+                astral_member |= sz_utf8_movemask16_v128_(astral_u8x16) << (16 * quarter);
             }
+            member = (member & ~four_byte) | (astral_member & four_byte);
 
             hits = member & valid_starts;
         }

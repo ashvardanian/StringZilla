@@ -351,46 +351,30 @@ STRINGZILLA_API sz_status_t sz_find_strings_neon(sz_strings_view_t const *string
     sz_string_view_t views[sz_strings_block_views_k];
     sz_bool_t const by_row = (sz_bool_t)(order || strings->layout == sz_strings_accessor_k);
     for (sz_size_t row = 0; by_row && row != count; ++row) {
-        if (row % sz_strings_block_views_k == 0 && order)
-            sz_strings_get_(strings, order + row, sz_min_of_two(count - row, (sz_size_t)sz_strings_block_views_k),
-                            views);
-        if (row % sz_strings_block_views_k == 0 && !order) sz_strings_get_block_(strings, row, views);
+        if (row % sz_strings_block_views_k == 0) sz_find_views_serial_(strings, order, row, count, views);
         sz_string_view_t const view = views[row % sz_strings_block_views_k];
         sz_cptr_t const match = sz_find_neon_(view.start, view.length, needle, needle_length);
         positions[row] = match ? (sz_size_t)(match - view.start) : STRINGZILLA_SIZE_MAX;
     }
     if (by_row || !count) return sz_success_k;
 
-    sz_u8_t const *const data = (sz_u8_t const *)sz_strings_view_data_(strings);
-    sz_size_t offsets[3];
-    sz_locate_needle_anomalies_(needle, needle_length, &offsets[0], &offsets[1], &offsets[2]);
-    sz_u8_t const bytes[3] = {(sz_u8_t)needle[offsets[0]], (sz_u8_t)needle[offsets[1]], (sz_u8_t)needle[offsets[2]]};
-    sz_size_t const end = sz_strings_view_offset_(strings, count);
-    sz_size_t row = 0, row_start = sz_strings_view_offset_(strings, 0), row_end = sz_strings_view_offset_(strings, 1);
+    sz_find_column_t column = sz_find_column_init_serial_(strings, count, needle, needle_length, positions);
     // A block of 64 starts begins at the first unsettled string, or right after the last block.
-    for (sz_size_t block = row_start; row != count; block = sz_max_of_two(block + 64, row_start)) {
-        sz_size_t const starts = end > block + offsets[2] ? sz_min_of_two(end - block - offsets[2], (sz_size_t)64) : 0;
+    for (sz_size_t block = column.row_start; column.row != count; block = sz_max_of_two(block + 64, column.row_start)) {
         // The last block backs off to end where the payload does, dropping the starts it repeats.
-        sz_size_t const back = 64 - starts;
-        sz_u64_t candidates = starts && block >= back
-                                  ? sz_find_candidates_neon_(data + block - back, offsets, bytes) >> back
-                                  : sz_find_candidates_serial_(data + block, starts, offsets, bytes);
+        sz_size_t const starts = sz_find_column_starts_serial_(&column, block), back = 64 - starts;
+        sz_u64_t candidates =
+            starts && block >= back
+                ? sz_find_candidates_neon_(column.data + block - back, column.offsets, column.bytes) >> back
+                : sz_find_candidates_serial_(column.data + block, starts, column.offsets, column.bytes);
         // Each step settles a string or drops one of its candidates, until one outruns the block.
-        while (row != count && row_start < block + 64) {
-            // The lanes of the string's starts in the block, none when the needle outgrows it.
-            sz_size_t const first_lane = row_start > block ? row_start - block : 0;
-            sz_size_t const end_lane = row_end - row_start < needle_length ? first_lane
-                                                                           : row_end - needle_length + 1 - block;
-            sz_u64_t const own = candidates & sz_u64_mask_until_serial_(end_lane) &
-                                 ~sz_u64_mask_until_serial_(first_lane);
-            if (!own && end_lane > 64) break;
-            sz_size_t const lane = own ? (sz_size_t)sz_u64_ctz_neon_(own) : 64;
-            candidates &= ~(own & (0 - own));
-            if (own && needle_length > 3 && !sz_equal_neon_((sz_cptr_t)data + block + lane, needle, needle_length))
-                continue;
-            positions[row] = own ? block + lane - row_start : STRINGZILLA_SIZE_MAX;
-            row_start = row_end, ++row;
-            row_end = sz_strings_view_offset_(strings, sz_min_of_two(row + 1, count));
+        sz_size_t first;
+        for (sz_u64_t own = candidates; sz_find_column_next_serial_(&column, block, &own, &first); own = candidates) {
+            sz_size_t const start = first + (own ? (sz_size_t)sz_u64_ctz_neon_(own) : 64);
+            sz_bool_t const fits = (sz_bool_t)(start + needle_length <= column.row_end);
+            if (needle_length > 3 && fits && !sz_equal_neon_((sz_cptr_t)column.data + start, needle, needle_length))
+                candidates &= ~((sz_u64_t)1 << (start - block));
+            else sz_find_column_settle_serial_(&column, fits ? start - column.row_start : STRINGZILLA_SIZE_MAX);
         }
     }
     return sz_success_k;

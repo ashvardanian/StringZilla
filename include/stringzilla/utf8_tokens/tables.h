@@ -22,9 +22,9 @@
  *  @c sz_utf8_tokens_bmp_bitmaps_ tested at bit <tt>(cp & 7)</tt> is the verdict.
  *
  *  Astral (cp ≥ 0x10000): the super nibble <tt>(cp - 0x10000) >> 12</tt> (0..15) selects a group via
- *  @c sz_utf8_delimiter_astral_l1_; the sub byte <tt>((cp - 0x10000) >> 8) & 0xFF</tt> selects a 32-byte
- *  bitmap row id via <tt>sz_utf8_delimiter_astral_l2_[group * 256 + sub]</tt>; the bitmap byte of
- *  @c sz_utf8_delimiter_astral_bitmaps_ is tested as for BMP.
+ *  @c sz_utf8_tokens_astral_l1_; the sub byte <tt>((cp - 0x10000) >> 8) & 0xFF</tt> selects a
+ *  32-byte bitmap row id via <tt>sz_utf8_tokens_astral_l2_[group * 256 + sub]</tt>; the bitmap byte
+ *  of @c sz_utf8_tokens_astral_bitmaps_ is tested as for BMP.
  *
  *  @code{.py}
  *  import unicodedata
@@ -174,12 +174,12 @@ static sz_u8_t const sz_utf8_tokens_bmp_bitmaps_[1664] = {
 /** Astral super-nibble <tt>(cp - 0x10000) >> 12</tt> (0..15) → L2 group id. Padded to a full 64-byte tile
  *  so the Ice Lake @ref sz_utf8_rune_lut_cascade_icelake_ whole-tile @c _mm512_load_si512 stays in
  *  bounds; the tail beyond index 15 is never permute-selected, as the super nibble caps at 15. */
-static sz_align_(64) sz_u8_t const sz_utf8_delimiter_astral_l1_[64] = {
+static sz_align_(64) sz_u8_t const sz_utf8_tokens_astral_l1_[64] = {
     0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
 };
 
 /** Astral <tt>group * 256 + (((cp - 0x10000) >> 8) & 0xFF)</tt> → 32-byte bitmap row id. */
-static sz_align_(64) sz_u8_t const sz_utf8_delimiter_astral_l2_[512] = {
+static sz_align_(64) sz_u8_t const sz_utf8_tokens_astral_l2_[512] = {
     0,  1,  0,  2,  0, 3,  0, 0, 4,  5,  6, 7, 0, 0,  8,  9, 10, 11, 12, 0,  13, 14, 15, 16, 17, 18, 19, 20, 21, 0,  22,
     23, 0,  0,  0,  0, 24, 0, 0, 0,  0,  0, 0, 0, 0,  0,  0, 25, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
     0,  0,  0,  0,  0, 0,  0, 0, 0,  0,  0, 0, 0, 0,  0,  0, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
@@ -200,7 +200,7 @@ static sz_align_(64) sz_u8_t const sz_utf8_delimiter_astral_l2_[512] = {
 };
 
 /** Unique astral membership bitmaps, tested as for the BMP bitmaps. */
-static sz_u8_t const sz_utf8_delimiter_astral_bitmaps_[1728] = {
+static sz_u8_t const sz_utf8_tokens_astral_bitmaps_[1728] = {
     0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,   0,
     0,   0,   0,   0,   0,   0,   0,   0,   0,   7,   0,   0,   0,   0,   0,   128, 255, 0,   0,   0,   0,   0,   0,
     0,   254, 255, 115, 255, 31,  1,   0,   0,   0,   0,   0,   255, 255, 255, 255, 255, 31,  0,   0,   0,   0,   0,
@@ -482,9 +482,9 @@ STRINGZILLA_CONSTEXPR int sz_rune_is_delimiter_(sz_rune_t codepoint) {
     }
     if (codepoint >= 0x110000u) return 0;
     sz_size_t const offset = (sz_size_t)(codepoint - 0x10000u);
-    sz_u8_t const group = sz_utf8_delimiter_astral_l1_[offset >> 16];
-    sz_u8_t const block_id = sz_utf8_delimiter_astral_l2_[(sz_size_t)group * 256 + ((offset >> 8) & 0xFF)];
-    sz_u8_t const byte = sz_utf8_delimiter_astral_bitmaps_[(sz_size_t)block_id * 32 + (low >> 3)];
+    sz_u8_t const group = sz_utf8_tokens_astral_l1_[offset >> 16];
+    sz_u8_t const block_id = sz_utf8_tokens_astral_l2_[(sz_size_t)group * 256 + ((offset >> 8) & 0xFF)];
+    sz_u8_t const byte = sz_utf8_tokens_astral_bitmaps_[(sz_size_t)block_id * 32 + (low >> 3)];
     return (byte >> (low & 7)) & 1;
 }
 

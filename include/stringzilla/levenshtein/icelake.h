@@ -19,7 +19,7 @@
 #if STRINGZILLA_ARCH_X8664_ICELAKE_
 
 #include "stringzilla/levenshtein/serial.h"  // `sz_size_t`, `sz_levenshtein_query_t`
-#include "stringzilla/levenshtein/skylake.h" // `sz_levenshtein_u64x8_vertical_skylake_t`
+#include "stringzilla/levenshtein/skylake.h" // `sz_levenshtein_vertical_u64x8_skylake_t`
 #include "stringzilla/utf8_runes/icelake.h" // `sz_utf8_decode_icelake_`
 
 #if defined(__cplusplus)
@@ -46,46 +46,46 @@ extern "C" {
 #pragma region Narrow Lanes
 
 /** Sixty-four candidates' score movement since the last flush, one signed byte per candidate. */
-typedef struct sz_levenshtein_u8x64_state_icelake_t {
+typedef struct sz_levenshtein_state_u8x64_icelake_t {
 
     /** How far each candidate's score has moved since the last flush. */
     sz_u512_vec_t deltas_vec;
-} sz_levenshtein_u8x64_state_icelake_t;
+} sz_levenshtein_state_u8x64_icelake_t;
 
 /** Sixty-four candidates' Myers state for a query of at most eight symbols - one byte-wide
  *  word per candidate. */
-typedef struct sz_levenshtein_u8x64_vertical_icelake_t {
+typedef struct sz_levenshtein_vertical_u8x64_icelake_t {
 
     /** Myers' VP per candidate, the query's symbols in the low bits. */
     sz_u512_vec_t positive_vec;
 
     /** Myers' VN per candidate, the query's symbols in the low bits. */
     sz_u512_vec_t negative_vec;
-} sz_levenshtein_u8x64_vertical_icelake_t;
+} sz_levenshtein_vertical_u8x64_icelake_t;
 
 /** A query of at most eight symbols as the byte lanes read it, so a step looks its masks up
  *  without a gather. */
-typedef struct sz_levenshtein_u8x64_query_icelake_t {
+typedef struct sz_levenshtein_query_u8x64_icelake_t {
 
     /** Class @c c 's match mask at byte @c c, every other byte zero. */
     sz_u512_vec_t masks_vec;
 
     /** The query's last symbol's bit, repeated in all sixty-four lanes. */
     sz_u512_vec_t last_symbol_bit_vec;
-} sz_levenshtein_u8x64_query_icelake_t;
+} sz_levenshtein_query_u8x64_icelake_t;
 
 /** One ZMM per position, sixty-four candidates in it, and the vertical never leaves a register. */
 enum {
-    sz_levenshtein_u8x64_candidates_per_step_icelake_k = 64,
-    sz_levenshtein_u8x64_registers_per_position_icelake_k = 1
+    sz_levenshtein_candidates_per_step_u8x64_icelake_k = 64,
+    sz_levenshtein_registers_per_position_u8x64_icelake_k = 1
 };
 
 /** Positions the byte-lane deltas span before a signed byte could wrap: a score moves by at most
  *  one per step. */
-enum { sz_levenshtein_u8x64_positions_per_flush_icelake_k = 64 };
+enum { sz_levenshtein_positions_per_flush_u8x64_icelake_k = 64 };
 
-STRINGZILLA_INLINE void sz_levenshtein_u8x64_pack_icelake_(sz_levenshtein_query_t const *query,
-                                                           sz_levenshtein_u8x64_query_icelake_t *packed) {
+STRINGZILLA_INLINE void sz_levenshtein_pack_u8x64_icelake_(sz_levenshtein_query_t const *query,
+                                                           sz_levenshtein_query_u8x64_icelake_t *packed) {
     sz_u512_vec_t masks_vec;
     masks_vec.zmm = _mm512_setzero_si512();
     for (sz_size_t class_id = 0; class_id != query->classes; ++class_id)
@@ -95,25 +95,25 @@ STRINGZILLA_INLINE void sz_levenshtein_u8x64_pack_icelake_(sz_levenshtein_query_
 }
 
 /** Packs a query of at most eight symbols into one byte per class, the table @c VPERMB indexes. */
-STRINGZILLA_INLINE void sz_levenshtein_u8x64_pack_icelake(sz_levenshtein_query_t const *query,
-                                                          sz_levenshtein_u8x64_query_icelake_t *packed) {
-    sz_levenshtein_u8x64_pack_icelake_(query, packed);
+STRINGZILLA_INLINE void sz_levenshtein_pack_u8x64_icelake(sz_levenshtein_query_t const *query,
+                                                          sz_levenshtein_query_u8x64_icelake_t *packed) {
+    sz_levenshtein_pack_u8x64_icelake_(query, packed);
 }
 
-STRINGZILLA_INLINE void sz_levenshtein_u8x64_init_icelake_(sz_levenshtein_u8x64_state_icelake_t *state,
-                                                           sz_levenshtein_u8x64_vertical_icelake_t *vertical) {
+STRINGZILLA_INLINE void sz_levenshtein_init_u8x64_icelake_(sz_levenshtein_state_u8x64_icelake_t *state,
+                                                           sz_levenshtein_vertical_u8x64_icelake_t *vertical) {
     state->deltas_vec.zmm = _mm512_setzero_si512();
     vertical->positive_vec.zmm = _mm512_set1_epi8((char)-1);
     vertical->negative_vec.zmm = _mm512_setzero_si512();
 }
 
 /** Starts sixty-four candidates: no score movement yet, and the vertical at the top boundary. */
-STRINGZILLA_INLINE void sz_levenshtein_u8x64_init_icelake(sz_levenshtein_u8x64_state_icelake_t *state,
-                                                          sz_levenshtein_u8x64_vertical_icelake_t *vertical) {
-    sz_levenshtein_u8x64_init_icelake_(state, vertical);
+STRINGZILLA_INLINE void sz_levenshtein_init_u8x64_icelake(sz_levenshtein_state_u8x64_icelake_t *state,
+                                                          sz_levenshtein_vertical_u8x64_icelake_t *vertical) {
+    sz_levenshtein_init_u8x64_icelake_(state, vertical);
 }
 
-STRINGZILLA_INLINE sz_u512_vec_t sz_levenshtein_u8x64_classes_u8_icelake_(sz_u8_t const *classes) {
+STRINGZILLA_INLINE sz_u512_vec_t sz_levenshtein_classes_u8x64_icelake_(sz_u8_t const *classes) {
     sz_u512_vec_t classes_vec;
     classes_vec.zmm = _mm512_loadu_si512((void const *)classes);
     return classes_vec;
@@ -121,15 +121,15 @@ STRINGZILLA_INLINE sz_u512_vec_t sz_levenshtein_u8x64_classes_u8_icelake_(sz_u8_
 
 /** Sixty-four byte-wide class ids, as the byte transpose emits them, already the indices the
  *  mask table takes. */
-STRINGZILLA_INLINE sz_u512_vec_t sz_levenshtein_u8x64_classes_u8_icelake(sz_u8_t const *classes) {
-    return sz_levenshtein_u8x64_classes_u8_icelake_(classes);
+STRINGZILLA_INLINE sz_u512_vec_t sz_levenshtein_classes_u8x64_icelake(sz_u8_t const *classes) {
+    return sz_levenshtein_classes_u8x64_icelake_(classes);
 }
 
 /** The step, moving the score deltas of only the @p active_m64 candidates, so a candidate past its
  *  text keeps the delta it had where the text ended. */
-STRINGZILLA_INLINE void sz_levenshtein_u8x64_step_icelake_(sz_levenshtein_u8x64_state_icelake_t *state,
-                                                           sz_levenshtein_u8x64_vertical_icelake_t *vertical,
-                                                           sz_levenshtein_u8x64_query_icelake_t const *packed,
+STRINGZILLA_INLINE void sz_levenshtein_step_u8x64_icelake_(sz_levenshtein_state_u8x64_icelake_t *state,
+                                                           sz_levenshtein_vertical_u8x64_icelake_t *vertical,
+                                                           sz_levenshtein_query_u8x64_icelake_t const *packed,
                                                            sz_u512_vec_t classes_vec, __mmask64 active_m64) {
     enum { ternary_xor_or_k = 0xBE, ternary_or_nor_k = 0xF1 };
     __m512i const ones_u8x64 = _mm512_set1_epi8((char)-1);
@@ -160,16 +160,16 @@ STRINGZILLA_INLINE void sz_levenshtein_u8x64_step_icelake_(sz_levenshtein_u8x64_
 /** Advances sixty-four candidates one symbol through one byte-wide Myers word, the masks read by a
  *  single permute. A candidate past its text keeps stepping whatever class the transpose emits; its
  *  score is read where its text ends. */
-STRINGZILLA_INLINE void sz_levenshtein_u8x64_step_icelake(sz_levenshtein_u8x64_state_icelake_t *state,
-                                                          sz_levenshtein_u8x64_vertical_icelake_t *vertical,
-                                                          sz_levenshtein_u8x64_query_icelake_t const *packed,
+STRINGZILLA_INLINE void sz_levenshtein_step_u8x64_icelake(sz_levenshtein_state_u8x64_icelake_t *state,
+                                                          sz_levenshtein_vertical_u8x64_icelake_t *vertical,
+                                                          sz_levenshtein_query_u8x64_icelake_t const *packed,
                                                           sz_u512_vec_t classes_vec) {
-    sz_levenshtein_u8x64_step_icelake_(state, vertical, packed, classes_vec, (__mmask64) ~(sz_u64_t)0);
+    sz_levenshtein_step_u8x64_icelake_(state, vertical, packed, classes_vec, (__mmask64) ~(sz_u64_t)0);
 }
 
-STRINGZILLA_INLINE void sz_levenshtein_u8x64_flush_icelake_(sz_levenshtein_u8x64_state_icelake_t *state,
+STRINGZILLA_INLINE void sz_levenshtein_flush_u8x64_icelake_(sz_levenshtein_state_u8x64_icelake_t *state,
                                                             sz_size_t *scores) {
-    enum { lanes_k = sz_levenshtein_u8x64_candidates_per_step_icelake_k };
+    enum { lanes_k = sz_levenshtein_candidates_per_step_u8x64_icelake_k };
     sz_u512_vec_t const deltas_vec = state->deltas_vec;
     for (sz_size_t candidate = 0; candidate != lanes_k; ++candidate)
         scores[candidate] = (sz_size_t)((sz_ssize_t)scores[candidate] + deltas_vec.i8s[candidate]);
@@ -178,9 +178,9 @@ STRINGZILLA_INLINE void sz_levenshtein_u8x64_flush_icelake_(sz_levenshtein_u8x64
 
 /** Folds the byte-lane deltas into @p scores and clears them, so every candidate's score
  *  is exact again. */
-STRINGZILLA_INLINE void sz_levenshtein_u8x64_flush_icelake(sz_levenshtein_u8x64_state_icelake_t *state,
+STRINGZILLA_INLINE void sz_levenshtein_flush_u8x64_icelake(sz_levenshtein_state_u8x64_icelake_t *state,
                                                            sz_size_t *scores) {
-    sz_levenshtein_u8x64_flush_icelake_(state, scores);
+    sz_levenshtein_flush_u8x64_icelake_(state, scores);
 }
 
 /** Classes sixteen positions of the first @p lanes, eight or a multiple of eight up to sixty-four,
@@ -304,13 +304,13 @@ STRINGZILLA_INLINE sz_size_t sz_levenshtein_transpose_lanes_icelake_(sz_u8_t con
     return filled;
 }
 
-STRINGZILLA_INLINE sz_size_t sz_levenshtein_u8x64_transpose_icelake_(sz_levenshtein_query_t const *query,
+STRINGZILLA_INLINE sz_size_t sz_levenshtein_transpose_u8x64_icelake_(sz_levenshtein_query_t const *query,
                                                                      sz_cptr_t const *texts,
                                                                      sz_u64_t const *byte_counts, sz_size_t candidates,
                                                                      sz_size_t *cursors, sz_u64_t *symbol_counts,
                                                                      sz_size_t transpose_start, sz_size_t positions,
                                                                      void *transpose_classes) {
-    enum { lanes_k = sz_levenshtein_u8x64_candidates_per_step_icelake_k };
+    enum { lanes_k = sz_levenshtein_candidates_per_step_u8x64_icelake_k };
     sz_unused_(symbol_counts), sz_unused_(transpose_start), sz_unused_(candidates);
     return sz_levenshtein_transpose_lanes_icelake_(query->byte_to_class, texts, byte_counts, cursors, lanes_k,
                                                    positions, (sz_u8_t *)transpose_classes);
@@ -320,18 +320,18 @@ STRINGZILLA_INLINE sz_size_t sz_levenshtein_u8x64_transpose_icelake_(sz_levensht
  *  candidate @c c lands at @c p * 64 + c. The bytes are staged first and classed a whole position
  *  at a time, so a class id costs a lane of a permute rather than a scalar load; a lane past its
  *  text pads with a zero byte, classed like any other. */
-STRINGZILLA_INLINE sz_size_t sz_levenshtein_u8x64_transpose_icelake(sz_levenshtein_query_t const *query,
+STRINGZILLA_INLINE sz_size_t sz_levenshtein_transpose_u8x64_icelake(sz_levenshtein_query_t const *query,
                                                                     sz_cptr_t const *texts, sz_u64_t const *byte_counts,
                                                                     sz_size_t candidates, sz_size_t *cursors,
                                                                     sz_u64_t *symbol_counts, sz_size_t transpose_start,
                                                                     sz_size_t positions, void *transpose_classes) {
-    return sz_levenshtein_u8x64_transpose_icelake_(query, texts, byte_counts, candidates, cursors, symbol_counts,
+    return sz_levenshtein_transpose_u8x64_icelake_(query, texts, byte_counts, candidates, cursors, symbol_counts,
                                                    transpose_start, positions, transpose_classes);
 }
 
 /** The byte transpose for the eight lanes of the Skylake kernels, sixteen positions per pair of
  *  permutes and classed by @c VPERMI2B rather than a byte at a time. */
-STRINGZILLA_INLINE sz_size_t sz_levenshtein_u8x8_transpose_icelake_(sz_levenshtein_query_t const *query,
+STRINGZILLA_INLINE sz_size_t sz_levenshtein_transpose_u8x8_icelake_(sz_levenshtein_query_t const *query,
                                                                     sz_cptr_t const *texts, sz_u64_t const *byte_counts,
                                                                     sz_size_t candidates, sz_size_t *cursors,
                                                                     sz_u64_t *symbol_counts, sz_size_t transpose_start,
@@ -343,43 +343,43 @@ STRINGZILLA_INLINE sz_size_t sz_levenshtein_u8x8_transpose_icelake_(sz_levenshte
 
 /** Thirty-two candidates' score movement since the last flush, one signed 16-bit integer
  *  for each candidate. */
-typedef struct sz_levenshtein_u16x32_state_icelake_t {
+typedef struct sz_levenshtein_state_u16x32_icelake_t {
 
     /** How far each candidate's score has moved since the last flush. */
     sz_u512_vec_t deltas_vec;
-} sz_levenshtein_u16x32_state_icelake_t;
+} sz_levenshtein_state_u16x32_icelake_t;
 
 /** Thirty-two candidates' Myers state for a query of at most sixteen symbols - one 16-bit
  *  word per candidate. */
-typedef struct sz_levenshtein_u16x32_vertical_icelake_t {
+typedef struct sz_levenshtein_vertical_u16x32_icelake_t {
 
     /** Myers' VP per candidate, the query's symbols in the low bits. */
     sz_u512_vec_t positive_vec;
 
     /** Myers' VN per candidate, the query's symbols in the low bits. */
     sz_u512_vec_t negative_vec;
-} sz_levenshtein_u16x32_vertical_icelake_t;
+} sz_levenshtein_vertical_u16x32_icelake_t;
 
 /** A query of at most sixteen symbols as the 16-bit lanes read it, so a step looks its masks up
  *  with @c VPERMW instead of a gather (since $\le 16$ byte symbols produce at most 17 classes). */
-typedef struct sz_levenshtein_u16x32_query_icelake_t {
+typedef struct sz_levenshtein_query_u16x32_icelake_t {
 
     /** Class @c c 's match mask at 16-bit lane @c c, every other lane zero. */
     sz_u512_vec_t masks_vec;
 
     /** The query's last symbol's bit, repeated in all thirty-two lanes. */
     sz_u512_vec_t last_symbol_bit_vec;
-} sz_levenshtein_u16x32_query_icelake_t;
+} sz_levenshtein_query_u16x32_icelake_t;
 
 /** One ZMM per position, thirty-two candidates in it, and the vertical never leaves a register. */
 enum {
-    sz_levenshtein_u16x32_candidates_per_step_icelake_k = 32,
-    sz_levenshtein_u16x32_registers_per_position_icelake_k = 1,
-    sz_levenshtein_u16x32_positions_per_flush_icelake_k = 64
+    sz_levenshtein_candidates_per_step_u16x32_icelake_k = 32,
+    sz_levenshtein_registers_per_position_u16x32_icelake_k = 1,
+    sz_levenshtein_positions_per_flush_u16x32_icelake_k = 64
 };
 
-STRINGZILLA_INLINE void sz_levenshtein_u16x32_pack_icelake_(sz_levenshtein_query_t const *query,
-                                                            sz_levenshtein_u16x32_query_icelake_t *packed) {
+STRINGZILLA_INLINE void sz_levenshtein_pack_u16x32_icelake_(sz_levenshtein_query_t const *query,
+                                                            sz_levenshtein_query_u16x32_icelake_t *packed) {
     sz_u512_vec_t masks_vec;
     masks_vec.zmm = _mm512_setzero_si512();
     for (sz_size_t class_id = 0; class_id != query->classes; ++class_id)
@@ -390,40 +390,40 @@ STRINGZILLA_INLINE void sz_levenshtein_u16x32_pack_icelake_(sz_levenshtein_query
 
 /** Packs a query of at most sixteen symbols into one 16-bit lane per class, the table
  *  @c VPERMW indexes. */
-STRINGZILLA_INLINE void sz_levenshtein_u16x32_pack_icelake(sz_levenshtein_query_t const *query,
-                                                           sz_levenshtein_u16x32_query_icelake_t *packed) {
-    sz_levenshtein_u16x32_pack_icelake_(query, packed);
+STRINGZILLA_INLINE void sz_levenshtein_pack_u16x32_icelake(sz_levenshtein_query_t const *query,
+                                                           sz_levenshtein_query_u16x32_icelake_t *packed) {
+    sz_levenshtein_pack_u16x32_icelake_(query, packed);
 }
 
-STRINGZILLA_INLINE void sz_levenshtein_u16x32_init_icelake_(sz_levenshtein_u16x32_state_icelake_t *state,
-                                                            sz_levenshtein_u16x32_vertical_icelake_t *vertical) {
+STRINGZILLA_INLINE void sz_levenshtein_init_u16x32_icelake_(sz_levenshtein_state_u16x32_icelake_t *state,
+                                                            sz_levenshtein_vertical_u16x32_icelake_t *vertical) {
     state->deltas_vec.zmm = _mm512_setzero_si512();
     vertical->positive_vec.zmm = _mm512_set1_epi16((short)-1);
     vertical->negative_vec.zmm = _mm512_setzero_si512();
 }
 
 /** Starts thirty-two candidates: no score movement yet, and the vertical at the top boundary. */
-STRINGZILLA_INLINE void sz_levenshtein_u16x32_init_icelake(sz_levenshtein_u16x32_state_icelake_t *state,
-                                                           sz_levenshtein_u16x32_vertical_icelake_t *vertical) {
-    sz_levenshtein_u16x32_init_icelake_(state, vertical);
+STRINGZILLA_INLINE void sz_levenshtein_init_u16x32_icelake(sz_levenshtein_state_u16x32_icelake_t *state,
+                                                           sz_levenshtein_vertical_u16x32_icelake_t *vertical) {
+    sz_levenshtein_init_u16x32_icelake_(state, vertical);
 }
 
-STRINGZILLA_INLINE sz_u512_vec_t sz_levenshtein_u16x32_classes_u8_icelake_(sz_u8_t const *classes) {
+STRINGZILLA_INLINE sz_u512_vec_t sz_levenshtein_classes_u8x32_to_u16x32_icelake_(sz_u8_t const *classes) {
     sz_u512_vec_t classes_vec;
     classes_vec.zmm = _mm512_cvtepu8_epi16(_mm256_loadu_si256((__m256i const *)classes));
     return classes_vec;
 }
 
 /** Thirty-two byte-wide class ids, widened to 16-bit indices for @c VPERMW. */
-STRINGZILLA_INLINE sz_u512_vec_t sz_levenshtein_u16x32_classes_u8_icelake(sz_u8_t const *classes) {
-    return sz_levenshtein_u16x32_classes_u8_icelake_(classes);
+STRINGZILLA_INLINE sz_u512_vec_t sz_levenshtein_classes_u8x32_to_u16x32_icelake(sz_u8_t const *classes) {
+    return sz_levenshtein_classes_u8x32_to_u16x32_icelake_(classes);
 }
 
 /** The step, moving the score deltas of only the @p active_m32 candidates, so a candidate past its
  *  text keeps the delta it had where the text ended. */
-STRINGZILLA_INLINE void sz_levenshtein_u16x32_step_icelake_(sz_levenshtein_u16x32_state_icelake_t *state,
-                                                            sz_levenshtein_u16x32_vertical_icelake_t *vertical,
-                                                            sz_levenshtein_u16x32_query_icelake_t const *packed,
+STRINGZILLA_INLINE void sz_levenshtein_step_u16x32_icelake_(sz_levenshtein_state_u16x32_icelake_t *state,
+                                                            sz_levenshtein_vertical_u16x32_icelake_t *vertical,
+                                                            sz_levenshtein_query_u16x32_icelake_t const *packed,
                                                             sz_u512_vec_t classes_vec, __mmask32 active_m32) {
     enum { ternary_xor_or_k = 0xBE, ternary_or_nor_k = 0xF1 };
     __m512i const ones_u16x32 = _mm512_set1_epi16((short)-1);
@@ -452,16 +452,16 @@ STRINGZILLA_INLINE void sz_levenshtein_u16x32_step_icelake_(sz_levenshtein_u16x3
 
 /** Advances thirty-two candidates one symbol through one 16-bit Myers word, the masks read by a
  *  single @c VPERMW permute. */
-STRINGZILLA_INLINE void sz_levenshtein_u16x32_step_icelake(sz_levenshtein_u16x32_state_icelake_t *state,
-                                                           sz_levenshtein_u16x32_vertical_icelake_t *vertical,
-                                                           sz_levenshtein_u16x32_query_icelake_t const *packed,
+STRINGZILLA_INLINE void sz_levenshtein_step_u16x32_icelake(sz_levenshtein_state_u16x32_icelake_t *state,
+                                                           sz_levenshtein_vertical_u16x32_icelake_t *vertical,
+                                                           sz_levenshtein_query_u16x32_icelake_t const *packed,
                                                            sz_u512_vec_t classes_vec) {
-    sz_levenshtein_u16x32_step_icelake_(state, vertical, packed, classes_vec, (__mmask32) ~(sz_u32_t)0);
+    sz_levenshtein_step_u16x32_icelake_(state, vertical, packed, classes_vec, (__mmask32) ~(sz_u32_t)0);
 }
 
-STRINGZILLA_INLINE void sz_levenshtein_u16x32_flush_icelake_(sz_levenshtein_u16x32_state_icelake_t *state,
+STRINGZILLA_INLINE void sz_levenshtein_flush_u16x32_icelake_(sz_levenshtein_state_u16x32_icelake_t *state,
                                                              sz_size_t *scores) {
-    enum { lanes_k = sz_levenshtein_u16x32_candidates_per_step_icelake_k };
+    enum { lanes_k = sz_levenshtein_candidates_per_step_u16x32_icelake_k };
     sz_u512_vec_t const deltas_vec = state->deltas_vec;
     for (sz_size_t candidate = 0; candidate != lanes_k; ++candidate)
         scores[candidate] = (sz_size_t)((sz_ssize_t)scores[candidate] + deltas_vec.i16s[candidate]);
@@ -469,18 +469,18 @@ STRINGZILLA_INLINE void sz_levenshtein_u16x32_flush_icelake_(sz_levenshtein_u16x
 }
 
 /** Folds the 16-bit lane deltas into @p scores and clears them. */
-STRINGZILLA_INLINE void sz_levenshtein_u16x32_flush_icelake(sz_levenshtein_u16x32_state_icelake_t *state,
+STRINGZILLA_INLINE void sz_levenshtein_flush_u16x32_icelake(sz_levenshtein_state_u16x32_icelake_t *state,
                                                             sz_size_t *scores) {
-    sz_levenshtein_u16x32_flush_icelake_(state, scores);
+    sz_levenshtein_flush_u16x32_icelake_(state, scores);
 }
 
-STRINGZILLA_INLINE sz_size_t sz_levenshtein_u16x32_transpose_icelake_(sz_levenshtein_query_t const *query,
+STRINGZILLA_INLINE sz_size_t sz_levenshtein_transpose_u16x32_icelake_(sz_levenshtein_query_t const *query,
                                                                       sz_cptr_t const *texts,
                                                                       sz_u64_t const *byte_counts, sz_size_t candidates,
                                                                       sz_size_t *cursors, sz_u64_t *symbol_counts,
                                                                       sz_size_t transpose_start, sz_size_t positions,
                                                                       void *transpose_classes) {
-    enum { lanes_k = sz_levenshtein_u16x32_candidates_per_step_icelake_k };
+    enum { lanes_k = sz_levenshtein_candidates_per_step_u16x32_icelake_k };
     sz_unused_(symbol_counts), sz_unused_(transpose_start), sz_unused_(candidates);
     return sz_levenshtein_transpose_lanes_icelake_(query->byte_to_class, texts, byte_counts, cursors, lanes_k,
                                                    positions, (sz_u8_t *)transpose_classes);
@@ -488,13 +488,13 @@ STRINGZILLA_INLINE sz_size_t sz_levenshtein_u16x32_transpose_icelake_(sz_levensh
 
 /** The byte transpose for thirty-two candidates: position @c p of candidate @c c lands at
  *  @c p * 32 + c. */
-STRINGZILLA_INLINE sz_size_t sz_levenshtein_u16x32_transpose_icelake(sz_levenshtein_query_t const *query,
+STRINGZILLA_INLINE sz_size_t sz_levenshtein_transpose_u16x32_icelake(sz_levenshtein_query_t const *query,
                                                                      sz_cptr_t const *texts,
                                                                      sz_u64_t const *byte_counts, sz_size_t candidates,
                                                                      sz_size_t *cursors, sz_u64_t *symbol_counts,
                                                                      sz_size_t transpose_start, sz_size_t positions,
                                                                      void *transpose_classes) {
-    return sz_levenshtein_u16x32_transpose_icelake_(query, texts, byte_counts, candidates, cursors, symbol_counts,
+    return sz_levenshtein_transpose_u16x32_icelake_(query, texts, byte_counts, candidates, cursors, symbol_counts,
                                                     transpose_start, positions, transpose_classes);
 }
 
@@ -586,14 +586,14 @@ STRINGZILLA_INLINE sz_u64_t sz_levenshtein_retire_icelake_(sz_u512_vec_t deltas_
  *  bound is reported at the block's end and takes the next candidate in @p order at the next
  *  block's start. A lane's score delta stops moving where its text ends, so a block steps straight
  *  through and its bookkeeping is one vector pass. */
-STRINGZILLA_INLINE void sz_levenshtein_u8x64_recycled_icelake_(sz_levenshtein_query_t const *shared_query,
+STRINGZILLA_INLINE void sz_levenshtein_recycled_u8x64_icelake_(sz_levenshtein_query_t const *shared_query,
                                                                sz_strings_view_t const *candidates,
                                                                sz_size_t const *order, sz_size_t bound,
                                                                sz_size_t *distances) {
     enum { lanes_k = 64, block_k = sz_levenshtein_freeze_positions_k };
     sz_levenshtein_query_t const local_query = *shared_query;
-    sz_levenshtein_u8x64_query_icelake_t packed;
-    sz_levenshtein_u8x64_pack_icelake_(&local_query, &packed);
+    sz_levenshtein_query_u8x64_icelake_t packed;
+    sz_levenshtein_pack_u8x64_icelake_(&local_query, &packed);
     sz_cptr_t texts[lanes_k] = {STRINGZILLA_NULL};
     sz_u64_t byte_counts[lanes_k] = {0};
     sz_size_t cursors[lanes_k] = {0}, slots[lanes_k] = {0}, scores[lanes_k] = {0};
@@ -604,9 +604,9 @@ STRINGZILLA_INLINE void sz_levenshtein_u8x64_recycled_icelake_(sz_levenshtein_qu
     sz_ssize_t const radius = sz_levenshtein_radius_(bound);
     sz_u8_t transpose_classes[block_k][lanes_k];
     sz_u512_vec_t lefts_vec;
-    sz_levenshtein_u8x64_state_icelake_t state;
-    sz_levenshtein_u8x64_vertical_icelake_t vertical;
-    sz_levenshtein_u8x64_init_icelake_(&state, &vertical);
+    sz_levenshtein_state_u8x64_icelake_t state;
+    sz_levenshtein_vertical_u8x64_icelake_t vertical;
+    sz_levenshtein_init_u8x64_icelake_(&state, &vertical);
     sz_u64_t live = 0;
     sz_size_t next_rank = 0;
     for (;;) {
@@ -628,8 +628,8 @@ STRINGZILLA_INLINE void sz_levenshtein_u8x64_recycled_icelake_(sz_levenshtein_qu
         sz_levenshtein_lefts_icelake_(byte_counts, cursors, lanes_k, lefts_vec.u8s);
         __m512i position_u8x64 = _mm512_setzero_si512();
         for (sz_size_t position = 0; position != block_k; ++position) {
-            sz_levenshtein_u8x64_step_icelake_(&state, &vertical, &packed,
-                                               sz_levenshtein_u8x64_classes_u8_icelake_(transpose_classes[position]),
+            sz_levenshtein_step_u8x64_icelake_(&state, &vertical, &packed,
+                                               sz_levenshtein_classes_u8x64_icelake_(transpose_classes[position]),
                                                _mm512_cmpgt_epu8_mask(lefts_vec.zmm, position_u8x64));
             position_u8x64 = _mm512_add_epi8(position_u8x64, _mm512_set1_epi8(1));
         }
@@ -640,15 +640,15 @@ STRINGZILLA_INLINE void sz_levenshtein_u8x64_recycled_icelake_(sz_levenshtein_qu
 }
 
 /** Streams every candidate through a prepared byte @p query in thirty-two recycling lanes, as
- *  @ref sz_levenshtein_u8x64_recycled_icelake_ does in sixty-four, a block of sixteen at a time. */
-STRINGZILLA_INLINE void sz_levenshtein_u16x32_recycled_icelake_(sz_levenshtein_query_t const *shared_query,
+ *  @ref sz_levenshtein_recycled_u8x64_icelake_ does in sixty-four, a block of sixteen at a time. */
+STRINGZILLA_INLINE void sz_levenshtein_recycled_u16x32_icelake_(sz_levenshtein_query_t const *shared_query,
                                                                 sz_strings_view_t const *candidates,
                                                                 sz_size_t const *order, sz_size_t bound,
                                                                 sz_size_t *distances) {
     enum { lanes_k = 32, block_k = sz_levenshtein_freeze_positions_k };
     sz_levenshtein_query_t const local_query = *shared_query;
-    sz_levenshtein_u16x32_query_icelake_t packed;
-    sz_levenshtein_u16x32_pack_icelake_(&local_query, &packed);
+    sz_levenshtein_query_u16x32_icelake_t packed;
+    sz_levenshtein_pack_u16x32_icelake_(&local_query, &packed);
     sz_cptr_t texts[lanes_k] = {STRINGZILLA_NULL};
     sz_u64_t byte_counts[lanes_k] = {0};
     sz_size_t cursors[lanes_k] = {0}, slots[lanes_k] = {0}, scores[lanes_k] = {0};
@@ -659,9 +659,9 @@ STRINGZILLA_INLINE void sz_levenshtein_u16x32_recycled_icelake_(sz_levenshtein_q
     sz_ssize_t const radius = sz_levenshtein_radius_(bound);
     sz_u8_t transpose_classes[block_k][lanes_k];
     sz_u256_vec_t lefts_vec;
-    sz_levenshtein_u16x32_state_icelake_t state;
-    sz_levenshtein_u16x32_vertical_icelake_t vertical;
-    sz_levenshtein_u16x32_init_icelake_(&state, &vertical);
+    sz_levenshtein_state_u16x32_icelake_t state;
+    sz_levenshtein_vertical_u16x32_icelake_t vertical;
+    sz_levenshtein_init_u16x32_icelake_(&state, &vertical);
     sz_u64_t live = 0;
     sz_size_t next_rank = 0;
     for (;;) {
@@ -684,9 +684,10 @@ STRINGZILLA_INLINE void sz_levenshtein_u16x32_recycled_icelake_(sz_levenshtein_q
         __m512i const lefts_u16x32 = _mm512_cvtepu8_epi16(lefts_vec.ymm);
         __m512i position_u16x32 = _mm512_setzero_si512();
         for (sz_size_t position = 0; position != block_k; ++position) {
-            sz_levenshtein_u16x32_step_icelake_(&state, &vertical, &packed,
-                                                sz_levenshtein_u16x32_classes_u8_icelake_(transpose_classes[position]),
-                                                _mm512_cmpgt_epu16_mask(lefts_u16x32, position_u16x32));
+            sz_levenshtein_step_u16x32_icelake_(
+                &state, &vertical, &packed,
+                sz_levenshtein_classes_u8x32_to_u16x32_icelake_(transpose_classes[position]),
+                _mm512_cmpgt_epu16_mask(lefts_u16x32, position_u16x32));
             position_u16x32 = _mm512_add_epi16(position_u16x32, _mm512_set1_epi16(1));
         }
         live &= ~sz_levenshtein_retire_icelake_(state.deltas_vec, lanes_k, live, byte_counts, cursors, slots, scores,
@@ -735,18 +736,18 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_icelake(sz_levenshtein_en
 STRINGZILLA_INLINE void sz_levenshtein_run_icelake_(sz_levenshtein_engine_t const *engine, sz_size_t index,
                                                     sz_strings_view_t const *scored, sz_size_t const *symbol_counts,
                                                     sz_size_t const *order, sz_size_t bound,
-                                                    sz_levenshtein_u64x8_vertical_skylake_t *verticals,
+                                                    sz_levenshtein_vertical_u64x8_skylake_t *verticals,
                                                     sz_size_t *distances) {
     sz_levenshtein_lanes_icelake_t const lanes = sz_levenshtein_lanes_icelake(engine->lengths[index]);
     if (engine->lengths[index] == 0 || lanes == sz_levenshtein_lanes_u64x8_k) {
         sz_levenshtein_run_skylake_(engine, index, scored, symbol_counts, order, bound,
-                                    sz_levenshtein_u8x8_transpose_icelake_, verticals, distances);
+                                    sz_levenshtein_transpose_u8x8_icelake_, verticals, distances);
         return;
     }
     sz_levenshtein_query_t const query = sz_levenshtein_engine_row_(engine, index);
     if (lanes == sz_levenshtein_lanes_u8x64_k)
-        sz_levenshtein_u8x64_recycled_icelake_(&query, scored, order, bound, distances);
-    else sz_levenshtein_u16x32_recycled_icelake_(&query, scored, order, bound, distances);
+        sz_levenshtein_recycled_u8x64_icelake_(&query, scored, order, bound, distances);
+    else sz_levenshtein_recycled_u16x32_icelake_(&query, scored, order, bound, distances);
 }
 
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace_icelake(sz_levenshtein_engine_t const *engine,
@@ -772,22 +773,16 @@ STRINGZILLA_API sz_status_t sz_levenshtein_distances_icelake(sz_levenshtein_engi
     if (engine->symbol != sz_levenshtein_bytes_k)
         return sz_levenshtein_distances_skylake_(engine, candidates, symbol_counts, order, bound, distances,
                                                  distances_stride, workspace, workspace_bytes, sz_utf8_decode_icelake_);
-    sz_size_t distances_stride_entries;
-    sz_status_t const strided = sz_stride_entries_(distances_stride, sizeof(sz_size_t), candidates->count,
-                                                   &distances_stride_entries);
-    if (strided != sz_success_k) return strided;
     // Queries up to 16 symbols use 8-bit or 16-bit lanes; wider ones keep the Skylake verticals.
-    sz_strings_view_t scored;
-    sz_size_t const *candidate_order;
-    void *verticals;
+    sz_levenshtein_round_t round;
     sz_status_t const prepared = sz_levenshtein_engine_round_(
-        engine, candidates, order, sz_levenshtein_verticals_bytes_skylake_(engine), sz_utf8_decode_icelake_, workspace,
-        workspace_bytes, &scored, &symbol_counts, &candidate_order, &verticals);
+        engine, candidates, symbol_counts, order, distances_stride, sz_levenshtein_verticals_bytes_skylake_(engine),
+        sz_utf8_decode_icelake_, workspace, workspace_bytes, &round);
     if (prepared != sz_success_k) return prepared;
     for (sz_size_t index = 0; index != engine->count; ++index)
-        sz_levenshtein_run_icelake_(engine, index, &scored, symbol_counts, candidate_order, bound,
-                                    (sz_levenshtein_u64x8_vertical_skylake_t *)verticals,
-                                    distances + index * distances_stride_entries);
+        sz_levenshtein_run_icelake_(engine, index, &round.scored, round.symbol_counts, round.order, bound,
+                                    (sz_levenshtein_vertical_u64x8_skylake_t *)round.verticals,
+                                    distances + index * round.distances_stride);
     return sz_success_k;
 }
 #endif // STRINGZILLA_FAMILY_LEVENSHTEIN

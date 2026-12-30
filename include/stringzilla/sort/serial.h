@@ -19,8 +19,8 @@ extern "C" {
 
 #pragma region Generic Public Helpers
 
-/** Quadratic complexity @b stable insertion sort adjust for our @b argsort usecase. Needs no extra
- *  memory and is used as a fallback for small inputs. */
+/** Quadratic complexity @b stable insertion sort adjust for our @b sort_order usecase. Needs no
+ *  extra memory and is used as a fallback for small inputs. */
 STRINGZILLA_INLINE void sz_sort_insertion_(sz_strings_view_t const *strings, sz_size_t *order) {
     // Assume `order` is already initialized with 0, 1, 2, ... N.
     for (sz_size_t element_index = 1; element_index < strings->count; ++element_index) {
@@ -519,6 +519,45 @@ typedef struct sz_sort_window_t {
 } sz_sort_window_t;
 
 /**
+ *  @brief Splits a sorted window into its groups of equal pgrams, queueing each group with more
+ *      bytes left one window deeper and restoring the original order within every exhausted one.
+ *
+ *  @param[in] global_pgrams Pgrams exported by @c sz_sort_export_byte_window_serial_, then sorted.
+ *  @param[in,out] global_order Current permutation array, sorted in sync with @p global_pgrams.
+ *  @param[in] window The sorted range and the byte offset its pgrams were exported from.
+ *  @param[in] top_count Global top-K cut-off, past which groups need no order; 0 visits them all.
+ *  @param[in] reverse Whether the pgrams were exported complemented.
+ *  @param[in,out] frames Stack of pending windows, receiving the queued groups.
+ *  @param[in] frames_count Number of windows already pending.
+ *  @return Number of windows pending afterwards.
+ */
+STRINGZILLA_CONSTEXPR sz_size_t sz_sort_split_byte_window_serial_(        //
+    sz_pgram_t const *const global_pgrams, sz_size_t *const global_order, //
+    sz_sort_window_t const window, sz_size_t const top_count, sz_bool_t const reverse, sz_sort_window_t *const frames,
+    sz_size_t frames_count) {
+
+    sz_size_t const pgram_capacity = sizeof(sz_pgram_t) - 1;
+    sz_size_t nested_start = window.start, nested_end = window.start;
+    while (nested_end != window.end) {
+        // Everything from `top_count` onwards needs no ordering, as the wanted elements lead.
+        if (top_count != 0 && nested_start >= top_count) break;
+
+        sz_pgram_t const current_pgram = global_pgrams[nested_start];
+        while (nested_end != window.end && current_pgram == global_pgrams[nested_end]) ++nested_end;
+
+        if (nested_end - nested_start > 1) {
+            // Only little-endian exports swap, so the length is the lowest byte on either order.
+            sz_size_t const current_pgram_length = (sz_u8_t)(reverse ? ~current_pgram : current_pgram);
+            sz_sort_window_t const nested = {nested_start, nested_end, window.start_character + pgram_capacity};
+            if (current_pgram_length == pgram_capacity) frames[frames_count++] = nested;
+            else sz_order_indices_ascending_(global_order + nested_start, nested_end - nested_start);
+        }
+        nested_start = nested_end;
+    }
+    return frames_count;
+}
+
+/**
  *  @brief Quick-Sort adaptation for strings, processing them a few N-grams at a time.
  *
  *  Combines @c sz_sort_export_byte_window_serial_ with @c sz_sort_quicksort_pgrams_serial_,
@@ -543,10 +582,6 @@ STRINGZILLA_CONSTEXPR void sz_sort_byte_windows_serial_(              //
     sz_size_t const start_character, sz_size_t const top_count, sz_bool_t const reverse,
     sz_sort_window_t *const frames) {
 
-    // Depending on the architecture, we will export a different number of bytes.
-    // On 32-bit architectures, we will export 3 bytes, and on 64-bit architectures - 7 bytes.
-    sz_size_t const pgram_capacity = sizeof(sz_pgram_t) - 1;
-
     // Export and sort each window, then queue every group of identical pgrams one window deeper.
     sz_size_t frames_count = 1;
     frames[0].start = start_in_strings, frames[0].end = end_in_strings, frames[0].start_character = start_character;
@@ -556,39 +591,8 @@ STRINGZILLA_CONSTEXPR void sz_sort_byte_windows_serial_(              //
                                            window.start_character, reverse);
         sz_sort_quicksort_pgrams_serial_(global_pgrams, global_order, window.start, window.end, top_count);
 
-        sz_size_t nested_start = window.start;
-        sz_size_t nested_end = window.start;
-        while (nested_end != window.end) {
-            // Everything from `top_count` onwards needs no ordering, as the wanted elements lead.
-            if (top_count != 0 && nested_start >= top_count) break;
-
-            // Find the end of the identical pgrams
-            sz_pgram_t current_pgram = global_pgrams[nested_start];
-            while (nested_end != window.end && current_pgram == global_pgrams[nested_end]) ++nested_end;
-
-            // The packed length byte lives in the low byte after the byte-reversal; under `reverse`
-            // the whole key was complemented, so we complement back before reading it.
-            sz_pgram_t const length_source = reverse ? ~current_pgram : current_pgram;
-            sz_cptr_t const length_str = (sz_cptr_t)&length_source;
-#if !STRINGZILLA_ARCH_BIG_ENDIAN_
-            sz_size_t current_pgram_length = (sz_size_t)(sz_u8_t)length_str[0]; //! The byte order was swapped
-#else
-            sz_size_t current_pgram_length = (sz_size_t)(sz_u8_t)length_str[pgram_capacity]; //! No swaps on big-endian
-#endif
-            int has_multiple_strings = nested_end - nested_start > 1;
-            int has_more_characters_in_each = current_pgram_length == pgram_capacity;
-            if (has_multiple_strings && has_more_characters_in_each) {
-                sz_sort_window_t const nested = {nested_start, nested_end, window.start_character + pgram_capacity};
-                frames[frames_count++] = nested;
-            }
-            else if (has_multiple_strings) {
-                // Terminal run of byte-identical strings: their pgrams are equal and exhausted,
-                // so restore stable order by sorting this slice ascending by original index.
-                sz_order_indices_ascending_(global_order + nested_start, nested_end - nested_start);
-            }
-            // Move to the next
-            nested_start = nested_end;
-        }
+        frames_count = sz_sort_split_byte_window_serial_(global_pgrams, global_order, window, top_count, reverse,
+                                                         frames, frames_count);
     }
 }
 
@@ -620,10 +624,63 @@ STRINGZILLA_INLINE sz_status_t sz_sort_pgrams_serial_(sz_pgram_t *pgrams, sz_siz
 
 /** Bit-width of one packed folded code-point: <tt>code-point + 1</tt> for any Unicode
  *  scalar (<= U+10FFFF). */
-#define sz_argsort_casefold_field_bits_ ((sz_size_t)21)
+#define sz_sort_casefold_field_bits_ ((sz_size_t)21)
 
 /** Number of folded code-points packed into one pgram (3 on 64-bit, 1 on 32-bit). */
-#define sz_sort_casefold_fields_(pgram_type) ((sz_size_t)(sizeof(pgram_type) * 8) / sz_argsort_casefold_field_bits_)
+#define sz_sort_casefold_fields_(pgram_type) ((sz_size_t)(sizeof(pgram_type) * 8) / sz_sort_casefold_field_bits_)
+
+/** One string's key for its window: the folded code-points after the first @p folded_skip_count,
+ *  packed most significant first, with a malformed byte as a field of its own. */
+STRINGZILLA_CONSTEXPR sz_pgram_t sz_sort_export_casefold_key_serial_( //
+    sz_cptr_t const source_str, sz_size_t const source_length, sz_size_t const folded_skip_count) {
+
+    sz_size_t const fields_per_pgram = sz_sort_casefold_fields_(sz_pgram_t);
+    sz_pgram_t key = 0;
+    sz_size_t produced = 0, skipped = 0, raw_position = 0;
+
+    // Re-fold from the start, dropping the shared prefix, until this window's fields
+    // are filled or the string ends. The loop stops after
+    // `folded_skip_count + fields_per_pgram` folded code-points, so it never scans past
+    // the current window.
+    while (produced < fields_per_pgram && raw_position < source_length) {
+
+        // A byte that does not begin a well-formed codepoint is its own 1-byte maximal
+        // subpart: it contributes one field equal to its raw byte value, always 0x80 or
+        // above and so untouched by case folding, and the walk resyncs at the next byte,
+        // keeping the order total while well-formed text sorts as `sz_rune_decode` reads.
+        sz_rune_t source_rune;
+        sz_rune_length_t const source_rune_length = sz_rune_decode(source_str + raw_position,
+                                                                   source_str + source_length, &source_rune);
+        if (source_rune_length == sz_rune_invalid_k) {
+            ++raw_position;
+            if (skipped < folded_skip_count) {
+                ++skipped;
+                continue;
+            }
+            sz_size_t const shift = (fields_per_pgram - 1 - produced) * sz_sort_casefold_field_bits_;
+            sz_u8_t const literal_byte = (sz_u8_t)source_str[raw_position - 1];
+            key |= (sz_pgram_t)((sz_rune_t)literal_byte + 1) << shift;
+            ++produced;
+            continue;
+        }
+        raw_position += (sz_size_t)source_rune_length;
+
+        sz_rune_t folded_runes[3];
+        sz_size_t const folded_runes_count = sz_unicode_fold_codepoint_(source_rune, folded_runes);
+
+        // Pack whole folded code-points into 21-bit fields, MSB first, as `code-point + 1`.
+        for (sz_size_t rune_index = 0; rune_index < folded_runes_count && produced < fields_per_pgram; ++rune_index) {
+            if (skipped < folded_skip_count) {
+                ++skipped;
+                continue;
+            }
+            sz_size_t const shift = (fields_per_pgram - 1 - produced) * sz_sort_casefold_field_bits_;
+            key |= (sz_pgram_t)(folded_runes[rune_index] + 1) << shift;
+            ++produced;
+        }
+    }
+    return key;
+}
 
 /**
  *  @brief Uncased counterpart of @c sz_sort_export_byte_window_serial_.
@@ -655,7 +712,6 @@ STRINGZILLA_CONSTEXPR void sz_sort_export_casefold_window_serial_(        //
     sz_size_t const start_in_strings, sz_size_t const end_in_strings,     //
     sz_size_t const folded_skip_count, sz_bool_t const reverse) {
 
-    sz_size_t const fields_per_pgram = sz_sort_casefold_fields_(sz_pgram_t);
     sz_pgram_t const reverse_mask = reverse ? ~(sz_pgram_t)0 : (sz_pgram_t)0;
 
     sz_string_view_t views[sz_strings_block_views_k];
@@ -669,58 +725,38 @@ STRINGZILLA_CONSTEXPR void sz_sort_export_casefold_window_serial_(        //
                 sz_assert_(global_order[strings_index] == strings_index &&
                            "At start this must be an identity permutation.");
 
-            sz_cptr_t const source_str = views[position].start;
-            sz_size_t const source_length = views[position].length;
-
-            sz_pgram_t key = 0;
-            sz_size_t produced = 0, skipped = 0, raw_position = 0;
-
-            // Re-fold from the start, dropping the shared prefix, until this window's fields
-            // are filled or the string ends. The loop stops after
-            // `folded_skip_count + fields_per_pgram` folded code-points, so it never scans past
-            // the current window.
-            while (produced < fields_per_pgram && raw_position < source_length) {
-
-                // A byte that does not begin a well-formed codepoint is its own 1-byte maximal
-                // subpart: it contributes one field equal to its raw byte value, always 0x80 or
-                // above and so untouched by case folding, and the walk resyncs at the next byte,
-                // keeping the order total while well-formed text sorts as `sz_rune_decode` reads.
-                sz_rune_t source_rune;
-                sz_rune_length_t const source_rune_length = sz_rune_decode(source_str + raw_position,
-                                                                           source_str + source_length, &source_rune);
-                if (source_rune_length == sz_rune_invalid_k) {
-                    ++raw_position;
-                    if (skipped < folded_skip_count) {
-                        ++skipped;
-                        continue;
-                    }
-                    sz_size_t const shift = (fields_per_pgram - 1 - produced) * sz_argsort_casefold_field_bits_;
-                    sz_u8_t const literal_byte = (sz_u8_t)source_str[raw_position - 1];
-                    key |= (sz_pgram_t)((sz_rune_t)literal_byte + 1) << shift;
-                    ++produced;
-                    continue;
-                }
-                raw_position += (sz_size_t)source_rune_length;
-
-                sz_rune_t folded_runes[3];
-                sz_size_t const folded_runes_count = sz_unicode_fold_codepoint_(source_rune, folded_runes);
-
-                // Pack whole folded code-points into 21-bit fields, MSB first, as `code-point + 1`.
-                for (sz_size_t rune_index = 0; rune_index < folded_runes_count && produced < fields_per_pgram;
-                     ++rune_index) {
-                    if (skipped < folded_skip_count) {
-                        ++skipped;
-                        continue;
-                    }
-                    sz_size_t const shift = (fields_per_pgram - 1 - produced) * sz_argsort_casefold_field_bits_;
-                    key |= (sz_pgram_t)(folded_runes[rune_index] + 1) << shift;
-                    ++produced;
-                }
-            }
-
+            sz_pgram_t const key = sz_sort_export_casefold_key_serial_( //
+                views[position].start, views[position].length, folded_skip_count);
             global_pgrams[strings_index] = key ^ reverse_mask;
         }
     }
+}
+
+/** Uncased counterpart of @c sz_sort_split_byte_window_serial_, whose window counts folded
+ *  code-points: the lowest field is non-zero in full pgrams alone, whose groups may yet differ. */
+STRINGZILLA_CONSTEXPR sz_size_t sz_sort_split_casefold_window_serial_(    //
+    sz_pgram_t const *const global_pgrams, sz_size_t *const global_order, //
+    sz_sort_window_t const window, sz_size_t const top_count, sz_bool_t const reverse, sz_sort_window_t *const frames,
+    sz_size_t frames_count) {
+
+    sz_size_t const fields_per_pgram = sz_sort_casefold_fields_(sz_pgram_t);
+    sz_pgram_t const lowest_field_mask = ((sz_pgram_t)1 << sz_sort_casefold_field_bits_) - 1;
+    sz_size_t nested_start = window.start, nested_end = window.start;
+    while (nested_end != window.end) {
+        if (top_count != 0 && nested_start >= top_count) break;
+
+        sz_pgram_t const current_pgram = global_pgrams[nested_start];
+        while (nested_end != window.end && current_pgram == global_pgrams[nested_end]) ++nested_end;
+
+        if (nested_end - nested_start > 1) {
+            sz_pgram_t const lowest_field = (reverse ? ~current_pgram : current_pgram) & lowest_field_mask;
+            sz_sort_window_t const nested = {nested_start, nested_end, window.start_character + fields_per_pgram};
+            if (lowest_field != 0) frames[frames_count++] = nested;
+            else sz_order_indices_ascending_(global_order + nested_start, nested_end - nested_start);
+        }
+        nested_start = nested_end;
+    }
+    return frames_count;
 }
 
 /** Uncased counterpart of @c sz_sort_byte_windows_serial_: sorts a range by its folded pgram window
@@ -733,10 +769,6 @@ STRINGZILLA_CONSTEXPR void sz_sort_casefold_windows_serial_(          //
     sz_size_t const folded_skip_count, sz_size_t const top_count, sz_bool_t const reverse,
     sz_sort_window_t *const frames) {
 
-    // The lowest 21-bit field is non-zero only when the window was filled to capacity, i.e. the strings may
-    // still carry more folded code-points and the equal group must walk one window deeper.
-    sz_size_t const fields_per_pgram = sz_sort_casefold_fields_(sz_pgram_t);
-    sz_pgram_t const lowest_field_mask = ((sz_pgram_t)1 << sz_argsort_casefold_field_bits_) - 1;
     sz_size_t frames_count = 1;
     frames[0].start = start_in_strings, frames[0].end = end_in_strings, frames[0].start_character = folded_skip_count;
     while (frames_count) {
@@ -745,27 +777,8 @@ STRINGZILLA_CONSTEXPR void sz_sort_casefold_windows_serial_(          //
                                                window.start_character, reverse);
         sz_sort_quicksort_pgrams_serial_(global_pgrams, global_order, window.start, window.end, top_count);
 
-        sz_size_t nested_start = window.start;
-        sz_size_t nested_end = window.start;
-        while (nested_end != window.end) {
-            if (top_count != 0 && nested_start >= top_count) break;
-
-            sz_pgram_t current_pgram = global_pgrams[nested_start];
-            while (nested_end != window.end && current_pgram == global_pgrams[nested_end]) ++nested_end;
-
-            sz_pgram_t const decoded_pgram = reverse ? ~current_pgram : current_pgram;
-            int has_multiple_strings = nested_end - nested_start > 1;
-            int has_more_characters_in_each = (decoded_pgram & lowest_field_mask) != 0;
-            if (has_multiple_strings && has_more_characters_in_each) {
-                sz_sort_window_t const nested = {nested_start, nested_end, window.start_character + fields_per_pgram};
-                frames[frames_count++] = nested;
-            }
-            else if (has_multiple_strings) {
-                // Terminal run of fold-identical strings: restore stable order by original index.
-                sz_order_indices_ascending_(global_order + nested_start, nested_end - nested_start);
-            }
-            nested_start = nested_end;
-        }
+        frames_count = sz_sort_split_casefold_window_serial_(global_pgrams, global_order, window, top_count, reverse,
+                                                             frames, frames_count);
     }
 }
 

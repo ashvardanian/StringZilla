@@ -52,7 +52,7 @@ STRINGZILLA_CONSTEXPR sz_size_t sz_utf8_graphemes_next_start_(sz_cptr_t text, sz
 
 /**
  *  @brief Grapheme_Cluster_Break descriptor of the codepoint starting at @p start, decoded blindly
- *      to mirror the Ice Lake @c sz_grapheme_classify_window_ value reconstruction byte-for-byte.
+ *      as @c sz_utf8_graphemes_classify_window_icelake_ reconstructs it, byte for byte.
  *
  *  Dispatches on the value. The lead's strict length class selects the fold width: ASCII <tt>< 0x80</tt>
  *  stays the raw byte, 3-byte @c 1110xxxx and 4-byte @c 11110xxx use their reconstruction, and
@@ -588,9 +588,9 @@ STRINGZILLA_INLINE sz_u64_t sz_utf8_graphemes_previous_(sz_u64_t current, sz_utf
  *  twin of the Ice Lake fused window-boundaries; a per-ISA extractor builds @p window from
  *  descriptors, then calls this. Pure @c sz_u64_t algebra, no intrinsics.
  */
-STRINGZILLA_INLINE sz_u64_t sz_grapheme_window_boundaries_(sz_utf8_graphemes_window_masks_t const *window,
-                                                           int codepoint_count, sz_u64_t valid,
-                                                           sz_utf8_graphemes_carry_t *carry) {
+STRINGZILLA_INLINE sz_u64_t sz_utf8_graphemes_window_boundaries_(sz_utf8_graphemes_window_masks_t const *window,
+                                                                 int codepoint_count, sz_u64_t valid,
+                                                                 sz_utf8_graphemes_carry_t *carry) {
     sz_utf8_graphemes_carry_t const previous = *carry;
 
     sz_u64_t const carriage_return = window->class_bit[sz_utf8_graphemes_cr_k];

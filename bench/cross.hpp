@@ -1757,7 +1757,7 @@ struct levenshtein_distances_from_sz {
 #if STRINGZILLA_HEADER_ONLY
         // A header-only build links no dispatch point, and no CPU tier walks over 64 candidates.
         sz_size_t const verticals_bytes = sz_levenshtein_engine_verticals_bytes_(
-            64, sz_levenshtein_engine_words_max_(&engine.raw()), sizeof(sz_levenshtein_u64x1_vertical_serial_t));
+            64, sz_levenshtein_engine_words_max_(&engine.raw()), sizeof(sz_levenshtein_vertical_u64x1_serial_t));
         if (sz_levenshtein_engine_workspace_(&engine.raw(), verticals_bytes, candidates, candidates_bytes, &needed) !=
             sz_success_k)
 #else
@@ -1955,7 +1955,12 @@ struct overlaps_from_sz {
         else
             for (sz_string_view_t const &view : fixed_views) candidates_bytes += view.length;
         sz_workspace_t needed {};
+#if STRINGZILLA_HEADER_ONLY
+        if (sz_ngrams_overlaps_workspace_host_(&engine.raw(), engine.raw().capability, candidates, candidates_bytes,
+                                               &needed, stream) != sz_success_k)
+#else
         if (sz_ngrams_overlaps_workspace(&engine.raw(), candidates, candidates_bytes, &needed, stream) != sz_success_k)
+#endif
             throw std::runtime_error("The workspace could not be sized.");
         bool const separate = runtime && runtime->get().separate();
         sz_allocator_t const scratch = separate ? runtime->get().device : workspace_policy_(engine.raw().capability);

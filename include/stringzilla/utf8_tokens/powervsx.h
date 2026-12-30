@@ -372,13 +372,12 @@ STRINGZILLA_INLINE __vector unsigned char sz_utf8_tokens_bmp_membership_powervsx
 /**
  *  @brief Astral (codepoint >= 0x10000) delimiter membership for one quarter, as 0x00/0xFF lanes.
  *
- *  The POWER twin of @c sz_delimiter_astral_membership_neon_. The plane and sub byte of each
+ *  The POWER twin of @c sz_utf8_tokens_astral_membership_neon_. The plane and sub byte of each
  *  lane select a 32-byte bitmap row, resolved one distinct pair at a time.
  */
-STRINGZILLA_INLINE __vector unsigned char sz_delimiter_astral_membership_powervsx_(__vector unsigned char window_u8x16,
-                                                                                   __vector unsigned char next1_u8x16,
-                                                                                   __vector unsigned char next2_u8x16,
-                                                                                   __vector unsigned char next3_u8x16) {
+STRINGZILLA_INLINE __vector unsigned char sz_utf8_tokens_astral_membership_powervsx_(
+    __vector unsigned char window_u8x16, __vector unsigned char next1_u8x16, __vector unsigned char next2_u8x16,
+    __vector unsigned char next3_u8x16) {
     __vector unsigned char const b0_u8x16 = vec_and(window_u8x16, vec_splats((unsigned char)0x07));
     __vector unsigned char const b1_u8x16 = vec_and(next1_u8x16, vec_splats((unsigned char)0x3F));
     __vector unsigned char const b2_u8x16 = vec_and(next2_u8x16, vec_splats((unsigned char)0x3F));
@@ -401,9 +400,9 @@ STRINGZILLA_INLINE __vector unsigned char sz_delimiter_astral_membership_powervs
             remaining_u8x16, (__vector unsigned char)vec_cmpeq(codepoint_high_u8x16, vec_splats(shared_plane)));
         sz_u8_t const shared_sub = sz_utf8_max_reduce_powervsx_(vec_and(sub_u8x16, plane_same_u8x16));
         sz_u8_t const *row =
-            sz_utf8_delimiter_astral_bitmaps_ +
-            (sz_size_t)sz_utf8_delimiter_astral_l2_[(sz_size_t)sz_utf8_delimiter_astral_l1_[shared_plane - 1] * 256 +
-                                                    shared_sub] *
+            sz_utf8_tokens_astral_bitmaps_ +
+            (sz_size_t)sz_utf8_tokens_astral_l2_[(sz_size_t)sz_utf8_tokens_astral_l1_[shared_plane - 1] * 256 +
+                                                 shared_sub] *
                 32;
         __vector unsigned char const same_u8x16 = vec_and(
             plane_same_u8x16, (__vector unsigned char)vec_cmpeq(sub_u8x16, vec_splats(shared_sub)));
@@ -549,16 +548,13 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_powervsx_( //
                     decoded.low_byte_u8x16s[quarter]);
                 member |= (sz_u64_t)sz_utf8_movemask16_powervsx_(bmp_u8x16) << (16 * quarter);
             }
-            if (four_byte) {
-                sz_u64_t astral_member = 0;
-                for (int quarter = 0; quarter < 4; ++quarter) {
-                    __vector unsigned char const astral_u8x16 = sz_delimiter_astral_membership_powervsx_(
-                        decoded.window_u8x16s[quarter], next1_u8x16[quarter], next2_u8x16[quarter],
-                        next3_u8x16[quarter]);
-                    astral_member |= (sz_u64_t)sz_utf8_movemask16_powervsx_(astral_u8x16) << (16 * quarter);
-                }
-                member = (member & ~four_byte) | (astral_member & four_byte);
+            sz_u64_t astral_member = 0;
+            for (int quarter = 0; four_byte && quarter < 4; ++quarter) {
+                __vector unsigned char const astral_u8x16 = sz_utf8_tokens_astral_membership_powervsx_(
+                    decoded.window_u8x16s[quarter], next1_u8x16[quarter], next2_u8x16[quarter], next3_u8x16[quarter]);
+                astral_member |= (sz_u64_t)sz_utf8_movemask16_powervsx_(astral_u8x16) << (16 * quarter);
             }
+            member = (member & ~four_byte) | (astral_member & four_byte);
 
             hits = member & valid_starts;
         }

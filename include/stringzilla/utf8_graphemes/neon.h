@@ -52,8 +52,7 @@ STRINGZILLA_INLINE void sz_utf8_graphemes_descriptors_neon_(sz_cptr_t text, sz_s
                                                vbslq_u8(three_u8x16, three_high_u8x16, two_high_u8x16));
         uint8x16_t const low_u8x16 = vbslq_u8(ascii_u8x16, lead_u8x16,
                                               vbslq_u8(three_u8x16, three_low_u8x16, two_low_u8x16));
-        descriptors_u8x16 = sz_utf8_rune_flat_lookup_neon_(sz_utf8_grapheme_break_bmp_page_lut_,
-                                                           sz_utf8_grapheme_break_flat_bmp_,
+        descriptors_u8x16 = sz_utf8_rune_flat_lookup_neon_(sz_utf8_graphemes_bmp_page_lut_, sz_utf8_graphemes_flat_bmp_,
                                                            sz_utf8_graphemes_flat_pages_k, high_u8x16, low_u8x16);
     }
     vst1q_u8(descriptors, descriptors_u8x16);

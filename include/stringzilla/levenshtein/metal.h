@@ -350,7 +350,7 @@ typedef struct sz_levenshtein_long_layout_metal_t {
 /** One pass of the bucket of long @p queries over @p candidates_count candidates within the
  *  engine's @p budget , four waves of the @p resident threadgroups, from the query side alone: the
  *  @p tiled wavefront keeps three planes of tile edges along the shorter text of a pair, never
- *  longer than the query, a threadgroup each, and the one-thread pass sweeps verticals of the
+ *  longer than the query, a threadgroup each, and the one-thread pass walks verticals of the
  *  query's words, 32 pairs a threadgroup. */
 STRINGZILLA_INLINE sz_levenshtein_long_layout_metal_t sz_levenshtein_long_layout_metal_(
     sz_levenshtein_length_bucket_t queries, sz_size_t candidates_count, sz_size_t budget, sz_size_t resident,

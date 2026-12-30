@@ -1869,15 +1869,15 @@ typedef struct sz_substrings_walks_t {
     sz_size_t (*count_bytes)(sz_substrings_engine_t const *, sz_cptr_t, sz_size_t);
 
     /** Overlapping reports of one haystack walked byte for byte, in the order asked. */
-    void (*find_bytes)(sz_substrings_engine_t const *, sz_cptr_t, sz_size_t, sz_substrings_report_order_t,
-                       sz_substrings_reporter_t, void *);
+    void (*search_bytes)(sz_substrings_engine_t const *, sz_cptr_t, sz_size_t, sz_substrings_report_order_t,
+                         sz_substrings_reporter_t, void *);
 } sz_substrings_walks_t;
 
 /** The serial stages, which every tier starts from. */
 STRINGZILLA_INLINE sz_substrings_walks_t sz_substrings_walks_serial_(void) {
     sz_substrings_walks_t walks;
     walks.count_bytes = &sz_substrings_count_bytes_serial_;
-    walks.find_bytes = &sz_substrings_search_bytes_serial_;
+    walks.search_bytes = &sz_substrings_search_bytes_serial_;
     return walks;
 }
 
@@ -1944,7 +1944,7 @@ STRINGZILLA_INLINE void sz_substrings_search_all_(sz_substrings_engine_t const *
                                                   sz_substrings_walks_t const *walks, sz_cptr_t haystack,
                                                   sz_size_t length, sz_substrings_report_order_t order,
                                                   sz_substrings_reporter_t reporter, void *context) {
-    if (sz_substrings_walks_bytes_(engine)) walks->find_bytes(engine, haystack, length, order, reporter, context);
+    if (sz_substrings_walks_bytes_(engine)) walks->search_bytes(engine, haystack, length, order, reporter, context);
     else sz_substrings_search_uncased_(engine, haystack, length, reporter, context);
 }
 
@@ -2086,7 +2086,7 @@ STRINGZILLA_INLINE void sz_substrings_search_leftmost_(sz_substrings_engine_t co
     leftmost.reporter = reporter, leftmost.context = context;
     leftmost.cursor = 0, leftmost.settled = 0, leftmost.undrained_end = 0;
     leftmost.walk = sz_substrings_continue_k;
-    sz_assert_(policy != sz_substrings_overlapping_k && "Overlapping matches are reported through `find_all`");
+    sz_assert_(policy != sz_substrings_overlapping_k && "Overlapping matches are reported through `search_all`");
     sz_assert_((ring->width & (ring->width - 1)) == 0 && "A power-of-two width turns the lookup into a mask");
 
     sz_substrings_search_all_(engine, walks, haystack, length, sz_substrings_ascending_ends_k,

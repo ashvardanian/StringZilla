@@ -324,8 +324,8 @@ STRINGZILLA_INLINE __m256i sz_utf8_tokens_bmp_membership_loongsonasx_(__m256i wi
 /** Astral (codepoint >= 0x10000) delimiter membership for one 32-byte half, as 0x00/0xFF lanes,
  *  over the byte-domain parts of @c offset=cp-0x10000, as the NEON twin does: plane selects an L1
  *  group, group and sub byte select a bitmap row, and @c low8&7 is the bit. */
-STRINGZILLA_INLINE __m256i sz_delimiter_astral_membership_loongsonasx_(__m256i window_u8x32, __m256i next1_u8x32,
-                                                                       __m256i next2_u8x32, __m256i next3_u8x32) {
+STRINGZILLA_INLINE __m256i sz_utf8_tokens_astral_membership_loongsonasx_(__m256i window_u8x32, __m256i next1_u8x32,
+                                                                         __m256i next2_u8x32, __m256i next3_u8x32) {
     __m256i const b0_u8x32 = __lasx_xvand_v(window_u8x32, __lasx_xvreplgr2vr_b(0x07));
     __m256i const b1_u8x32 = __lasx_xvand_v(next1_u8x32, __lasx_xvreplgr2vr_b(0x3F));
     __m256i const b2_u8x32 = __lasx_xvand_v(next2_u8x32, __lasx_xvreplgr2vr_b(0x3F));
@@ -351,9 +351,9 @@ STRINGZILLA_INLINE __m256i sz_delimiter_astral_membership_loongsonasx_(__m256i w
         sz_u32_t const first_lane = sz_u32_ctz(remaining_bits);
         sz_u8_t const shared_plane = codepoint_high_vec.u8s[first_lane], shared_sub = sub_vec.u8s[first_lane];
         sz_u8_t const *row =
-            sz_utf8_delimiter_astral_bitmaps_ +
-            (sz_size_t)sz_utf8_delimiter_astral_l2_[(sz_size_t)sz_utf8_delimiter_astral_l1_[shared_plane - 1] * 256 +
-                                                    shared_sub] *
+            sz_utf8_tokens_astral_bitmaps_ +
+            (sz_size_t)sz_utf8_tokens_astral_l2_[(sz_size_t)sz_utf8_tokens_astral_l1_[shared_plane - 1] * 256 +
+                                                 shared_sub] *
                 32;
         __m256i const same_u8x32 = __lasx_xvand_v(
             remaining_u8x32,
@@ -487,10 +487,10 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_loongsonasx_( //
                                                            decoded.low_byte_high_u8x32));
             if (four_byte) {
                 sz_u64_t const astral_member = sz_utf8_mask_combine_loongsonasx_(
-                    sz_delimiter_astral_membership_loongsonasx_(decoded.window_low_u8x32, next1_u8x32[0],
-                                                                next2_u8x32[0], next3_u8x32[0]),
-                    sz_delimiter_astral_membership_loongsonasx_(decoded.window_high_u8x32, next1_u8x32[1],
-                                                                next2_u8x32[1], next3_u8x32[1]));
+                    sz_utf8_tokens_astral_membership_loongsonasx_(decoded.window_low_u8x32, next1_u8x32[0],
+                                                                  next2_u8x32[0], next3_u8x32[0]),
+                    sz_utf8_tokens_astral_membership_loongsonasx_(decoded.window_high_u8x32, next1_u8x32[1],
+                                                                  next2_u8x32[1], next3_u8x32[1]));
                 member = (member & ~four_byte) | (astral_member & four_byte);
             }
             hits = member & valid_starts;

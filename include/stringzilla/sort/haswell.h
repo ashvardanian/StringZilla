@@ -284,7 +284,6 @@ STRINGZILLA_OUTLINED void sz_sort_byte_windows_haswell_(
     sz_size_t const end_in_strings, sz_size_t const start_character, sz_size_t const top_count, sz_bool_t const reverse,
     sz_sort_window_t *const frames) {
 
-    sz_size_t const pgram_capacity = sizeof(sz_pgram_t) - 1;
     sz_size_t frames_count = 1;
     frames[0].start = start_in_strings, frames[0].end = end_in_strings, frames[0].start_character = start_character;
     while (frames_count) {
@@ -294,28 +293,8 @@ STRINGZILLA_OUTLINED void sz_sort_byte_windows_haswell_(
         sz_sort_quicksort_pgrams_haswell_(global_pgrams, global_order, temporary_pgrams, temporary_order, window.start,
                                           window.end, top_count);
 
-        sz_size_t nested_start = window.start;
-        sz_size_t nested_end = window.start;
-        while (nested_end != window.end) {
-            if (top_count != 0 && nested_start >= top_count) break;
-
-            sz_pgram_t current_pgram = global_pgrams[nested_start];
-            while (nested_end != window.end && current_pgram == global_pgrams[nested_end]) ++nested_end;
-
-            // x86 is always little-endian, so the packed length byte is the least-significant byte
-            // of the (byte-reversed) pgram - a plain cast reads it with no endianness branch.
-            sz_pgram_t const length_source = reverse ? ~current_pgram : current_pgram;
-            sz_size_t current_pgram_length = (sz_size_t)(sz_u8_t)length_source;
-            int has_multiple_strings = nested_end - nested_start > 1;
-            int has_more_characters_in_each = current_pgram_length == pgram_capacity;
-            if (has_multiple_strings && has_more_characters_in_each) {
-                sz_sort_window_t const nested = {nested_start, nested_end, window.start_character + pgram_capacity};
-                frames[frames_count++] = nested;
-            }
-            else if (has_multiple_strings)
-                sz_order_indices_ascending_(global_order + nested_start, nested_end - nested_start);
-            nested_start = nested_end;
-        }
+        frames_count = sz_sort_split_byte_window_serial_(global_pgrams, global_order, window, top_count, reverse,
+                                                         frames, frames_count);
     }
 }
 
@@ -328,11 +307,6 @@ STRINGZILLA_OUTLINED void sz_sort_casefold_windows_haswell_(
     sz_size_t const end_in_strings, sz_size_t const folded_skip_count, sz_size_t const top_count,
     sz_bool_t const reverse, sz_sort_window_t *const frames) {
 
-    // A window's lowest 21-bit field is non-zero only when it was filled to capacity, so the equal
-    // group may still carry more folded code-points and must walk one window deeper, as the serial
-    // folded sort does.
-    sz_size_t const fields_per_pgram = sz_sort_casefold_fields_(sz_pgram_t);
-    sz_pgram_t const lowest_field_mask = ((sz_pgram_t)1 << sz_argsort_casefold_field_bits_) - 1;
     sz_size_t frames_count = 1;
     frames[0].start = start_in_strings, frames[0].end = end_in_strings, frames[0].start_character = folded_skip_count;
     while (frames_count) {
@@ -342,25 +316,8 @@ STRINGZILLA_OUTLINED void sz_sort_casefold_windows_haswell_(
         sz_sort_quicksort_pgrams_haswell_(global_pgrams, global_order, temporary_pgrams, temporary_order, window.start,
                                           window.end, top_count);
 
-        sz_size_t nested_start = window.start;
-        sz_size_t nested_end = window.start;
-        while (nested_end != window.end) {
-            if (top_count != 0 && nested_start >= top_count) break;
-
-            sz_pgram_t current_pgram = global_pgrams[nested_start];
-            while (nested_end != window.end && current_pgram == global_pgrams[nested_end]) ++nested_end;
-
-            sz_pgram_t const decoded_pgram = reverse ? ~current_pgram : current_pgram;
-            int has_multiple_strings = nested_end - nested_start > 1;
-            int has_more_characters_in_each = (decoded_pgram & lowest_field_mask) != 0;
-            if (has_multiple_strings && has_more_characters_in_each) {
-                sz_sort_window_t const nested = {nested_start, nested_end, window.start_character + fields_per_pgram};
-                frames[frames_count++] = nested;
-            }
-            else if (has_multiple_strings)
-                sz_order_indices_ascending_(global_order + nested_start, nested_end - nested_start);
-            nested_start = nested_end;
-        }
+        frames_count = sz_sort_split_casefold_window_serial_(global_pgrams, global_order, window, top_count, reverse,
+                                                             frames, frames_count);
     }
 }
 

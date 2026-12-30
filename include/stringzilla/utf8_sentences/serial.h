@@ -23,7 +23,7 @@ STRINGZILLA_CONSTEXPR sz_u8_t sz_rune_sentence_break_property(sz_rune_t rune) {
         if (rune >= sz_utf8_sentences_big_oletter_low_[range] && rune <= sz_utf8_sentences_big_oletter_high_[range])
             return sz_utf8_sentences_oletter_k;
 
-    if (rune < 0x800u) return sz_utf8_sentence_break_flat_lut_0800_[rune];
+    if (rune < 0x800u) return sz_utf8_sentences_flat_lut_0800_[rune];
 
     if (rune < 0x10000u) {
         sz_u32_t const offset = (sz_u32_t)(rune - 0x800u);
@@ -211,7 +211,7 @@ STRINGZILLA_CONSTEXPR sz_utf8_sentences_decision_t sz_utf8_sentences_boundary_se
         if (after == sz_utf8_sentences_sp_k || sz_utf8_sentences_is_parasep_(after))
             return sz_utf8_sentences_decision_no_break_k; // SB10
         if (state->terminator == sz_utf8_sentences_aterm_k && !sz_utf8_sentences_sb8_stops_(after))
-            return sz_utf8_sentences_decision_pending_k; // SB8 undecided: a Lower may still follow through the neutral run
+            return sz_utf8_sentences_decision_pending_k; // SB8 undecided: a Lower may still follow the neutral run
         return sz_utf8_sentences_decision_break_k;       // SB11
     }
     return sz_utf8_sentences_decision_no_break_k; // SB998

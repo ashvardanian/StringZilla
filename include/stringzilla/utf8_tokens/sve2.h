@@ -284,13 +284,47 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_whitespaces_sve2_( //
  *  16-byte table vectors: the byte at <tt>value >> 3</tt> rides two @c svtbl tables - the second addressed
  *  at <tt>index - 16</tt>, where the wrap past the zero-padded table reads zero at any vector length - and
  *  the bit <tt>value & 7</tt> decides. The in-register alternative to a gathered two-level walk. */
-STRINGZILLA_INLINE svbool_t sz_utf8_delimiter_bitmap32_sve2_(svbool_t pg_b8x, svuint8_t table_low_u8x,
-                                                             svuint8_t table_high_u8x, svuint8_t value_u8x) {
+STRINGZILLA_INLINE svbool_t sz_utf8_tokens_bitmap32_sve2_(svbool_t pg_b8x, svuint8_t table_low_u8x,
+                                                          svuint8_t table_high_u8x, svuint8_t value_u8x) {
     svuint8_t const byte_index_u8x = svlsr_n_u8_x(pg_b8x, value_u8x, 3);
     svuint8_t const bitmap_u8x = svorr_u8_x(pg_b8x, svtbl_u8(table_low_u8x, byte_index_u8x),
                                             svtbl_u8(table_high_u8x, svsub_n_u8_x(pg_b8x, byte_index_u8x, 16)));
     svuint8_t const bit_mask_u8x = svlsl_u8_x(pg_b8x, svdup_n_u8(1), svand_n_u8_x(pg_b8x, value_u8x, 7));
     return svcmpne_n_u8(pg_b8x, svand_u8_x(pg_b8x, bitmap_u8x, bit_mask_u8x), 0);
+}
+
+/** Delimiter lanes among the valid four-byte leads @p four_valid_b8x, resolving one distinct
+ *  (super, sub) pair at a time, where <tt>super = (codepoint >> 16) - 1</tt> never borrows for a
+ *  valid sequence. Rare lanes, still fully in-register. */
+STRINGZILLA_INLINE svbool_t sz_utf8_tokens_astral_membership_sve2_(svbool_t pg_b8x, svbool_t four_valid_b8x,
+                                                                   svuint8_t text0_u8x, svuint8_t text1_u8x,
+                                                                   svuint8_t text2_u8x, svuint8_t text3_u8x) {
+    svbool_t const table_b8x = svwhilelt_b8_u64(0, 16);
+    svuint8_t const b1_u8x = svand_n_u8_x(pg_b8x, text1_u8x, 0x3F);
+    svuint8_t const b2_u8x = svand_n_u8_x(pg_b8x, text2_u8x, 0x3F);
+    svuint8_t const super_u8x = svsub_n_u8_x(
+        pg_b8x,
+        svorr_u8_x(pg_b8x, svlsl_n_u8_x(pg_b8x, svand_n_u8_x(pg_b8x, text0_u8x, 0x07), 2),
+                   svlsr_n_u8_x(pg_b8x, b1_u8x, 4)),
+        1);
+    svuint8_t const sub_u8x = svorr_u8_x(pg_b8x, svlsl_n_u8_x(pg_b8x, b1_u8x, 4), svlsr_n_u8_x(pg_b8x, b2_u8x, 2));
+    svuint8_t const low8_u8x = svorr_u8_x(pg_b8x, svlsl_n_u8_x(pg_b8x, b2_u8x, 6),
+                                          svand_n_u8_x(pg_b8x, text3_u8x, 0x3F));
+    svbool_t members_b8x = svpfalse_b(), remaining_b8x = four_valid_b8x;
+    while (svptest_any(pg_b8x, remaining_b8x)) {
+        sz_u8_t const shared_super = svlastb_u8(remaining_b8x, super_u8x);
+        svbool_t const super_same_b8x = svand_b_z(pg_b8x, remaining_b8x, svcmpeq_n_u8(pg_b8x, super_u8x, shared_super));
+        sz_u8_t const shared_sub = svlastb_u8(super_same_b8x, sub_u8x);
+        sz_size_t const pair = (sz_size_t)sz_utf8_tokens_astral_l1_[shared_super] * 256 + shared_sub;
+        sz_u8_t const *row = sz_utf8_tokens_astral_bitmaps_ + (sz_size_t)sz_utf8_tokens_astral_l2_[pair] * 32;
+        svuint8_t const row_low_u8x = svld1_u8(table_b8x, row);
+        svuint8_t const row_high_u8x = svld1_u8(table_b8x, row + 16);
+        svbool_t const same_b8x = svand_b_z(pg_b8x, super_same_b8x, svcmpeq_n_u8(pg_b8x, sub_u8x, shared_sub));
+        svbool_t const member_b8x = sz_utf8_tokens_bitmap32_sve2_(same_b8x, row_low_u8x, row_high_u8x, low8_u8x);
+        members_b8x = svorr_b_z(pg_b8x, members_b8x, svand_b_z(same_b8x, member_b8x, same_b8x));
+        remaining_b8x = svbic_b_z(pg_b8x, remaining_b8x, same_b8x);
+    }
+    return members_b8x;
 }
 
 STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_sve2_(  //
@@ -334,8 +368,8 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_sve2_(  //
             // stop in the low table half); every lane is a one-byte start.
             svbool_t const non_ascii_b8x = svcmplt_n_s8(pg_b8x, svreinterpret_s8_u8(text0_u8x), 0);
             if (!svptest_any(pg_b8x, non_ascii_b8x)) {
-                svbool_t const starts_b8x = sz_utf8_delimiter_bitmap32_sve2_(pg_b8x, row0_low_u8x, row0_high_u8x,
-                                                                             text0_u8x);
+                svbool_t const starts_b8x = sz_utf8_tokens_bitmap32_sve2_(pg_b8x, row0_low_u8x, row0_high_u8x,
+                                                                          text0_u8x);
                 if (svptest_any(pg_b8x, starts_b8x))
                     hits_mask |= sz_utf8_rune_pred_to_u64_sve2_(starts_b8x) << chunk_offset;
                 chunk_u8x = peek_u8x;
@@ -420,10 +454,10 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_sve2_(  //
             svbool_t const noncont_b8x = svcmpne_n_u8(pg_b8x, svand_n_u8_x(pg_b8x, text0_u8x, 0xC0), 0x80);
             svbool_t const startable_b8x = svand_b_z(pg_b8x, valid_b8x, noncont_b8x);
             svbool_t const high0_b8x = svcmpeq_n_u8(pg_b8x, high_u8x, 0);
-            svbool_t const row0_member_b8x = sz_utf8_delimiter_bitmap32_sve2_(pg_b8x, row0_low_u8x, row0_high_u8x,
-                                                                              low_u8x);
-            svbool_t const block_suspicious_b8x = sz_utf8_delimiter_bitmap32_sve2_(pg_b8x, suspicious_low_u8x,
-                                                                                   suspicious_high_u8x, high_u8x);
+            svbool_t const row0_member_b8x = sz_utf8_tokens_bitmap32_sve2_(pg_b8x, row0_low_u8x, row0_high_u8x,
+                                                                           low_u8x);
+            svbool_t const block_suspicious_b8x = sz_utf8_tokens_bitmap32_sve2_(pg_b8x, suspicious_low_u8x,
+                                                                                suspicious_high_u8x, high_u8x);
             svbool_t hits_b8x = svand_b_z(pg_b8x, startable_b8x, svand_b_z(pg_b8x, high0_b8x, row0_member_b8x));
             svbool_t unresolved_b8x = svand_b_z(
                 pg_b8x, startable_b8x,
@@ -436,49 +470,17 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_sve2_(  //
                 svuint8_t const row_high_u8x = svld1_u8(table_b8x, row + 16);
                 svbool_t const same_b8x = svand_b_z(pg_b8x, unresolved_b8x,
                                                     svcmpeq_n_u8(pg_b8x, high_u8x, shared_high));
-                svbool_t const member_b8x = sz_utf8_delimiter_bitmap32_sve2_(same_b8x, row_low_u8x, row_high_u8x,
-                                                                             low_u8x);
+                svbool_t const member_b8x = sz_utf8_tokens_bitmap32_sve2_(same_b8x, row_low_u8x, row_high_u8x, low_u8x);
                 hits_b8x = svorr_b_z(pg_b8x, hits_b8x, svand_b_z(same_b8x, member_b8x, same_b8x));
                 unresolved_b8x = svbic_b_z(pg_b8x, unresolved_b8x, same_b8x);
             }
 
-            // Astral membership: the same distinct-value resolution keyed on the (super, sub) pair, where
-            // `super = (codepoint >> 16) - 1` never borrows for a valid 4-byte sequence. Rare lanes, still
-            // fully in-register.
-            if (svptest_any(pg_b8x, four_valid_b8x)) {
-                svuint8_t const b1_u8x = svand_n_u8_x(pg_b8x, text1_u8x, 0x3F);
-                svuint8_t const b2_u8x = svand_n_u8_x(pg_b8x, text2_u8x, 0x3F);
-                svuint8_t const super_u8x = svsub_n_u8_x(
-                    pg_b8x,
-                    svorr_u8_x(pg_b8x, svlsl_n_u8_x(pg_b8x, svand_n_u8_x(pg_b8x, text0_u8x, 0x07), 2),
-                               svlsr_n_u8_x(pg_b8x, b1_u8x, 4)),
-                    1);
-                svuint8_t const sub_u8x = svorr_u8_x(pg_b8x, svlsl_n_u8_x(pg_b8x, b1_u8x, 4),
-                                                     svlsr_n_u8_x(pg_b8x, b2_u8x, 2));
-                svuint8_t const low8_u8x = svorr_u8_x(pg_b8x, svlsl_n_u8_x(pg_b8x, b2_u8x, 6),
-                                                      svand_n_u8_x(pg_b8x, svext_u8(text0_u8x, peek_u8x, 3), 0x3F));
-                svbool_t remaining_b8x = four_valid_b8x;
-                while (svptest_any(pg_b8x, remaining_b8x)) {
-                    sz_u8_t const shared_super = svlastb_u8(remaining_b8x, super_u8x);
-                    svbool_t const super_same_b8x = svand_b_z(pg_b8x, remaining_b8x,
-                                                              svcmpeq_n_u8(pg_b8x, super_u8x, shared_super));
-                    sz_u8_t const shared_sub = svlastb_u8(super_same_b8x, sub_u8x);
-                    sz_u8_t const *row =
-                        sz_utf8_delimiter_astral_bitmaps_ +
-                        (sz_size_t)sz_utf8_delimiter_astral_l2_[(sz_size_t)sz_utf8_delimiter_astral_l1_[shared_super] *
-                                                                    256 +
-                                                                shared_sub] *
-                            32;
-                    svuint8_t const row_low_u8x = svld1_u8(table_b8x, row);
-                    svuint8_t const row_high_u8x = svld1_u8(table_b8x, row + 16);
-                    svbool_t const same_b8x = svand_b_z(pg_b8x, super_same_b8x,
-                                                        svcmpeq_n_u8(pg_b8x, sub_u8x, shared_sub));
-                    svbool_t const member_b8x = sz_utf8_delimiter_bitmap32_sve2_(same_b8x, row_low_u8x, row_high_u8x,
-                                                                                 low8_u8x);
-                    hits_b8x = svorr_b_z(pg_b8x, hits_b8x, svand_b_z(same_b8x, member_b8x, same_b8x));
-                    remaining_b8x = svbic_b_z(pg_b8x, remaining_b8x, same_b8x);
-                }
-            }
+            // Astral membership: the same distinct-value resolution over the four-byte leads.
+            if (svptest_any(pg_b8x, four_valid_b8x))
+                hits_b8x = svorr_b_z(
+                    pg_b8x, hits_b8x,
+                    sz_utf8_tokens_astral_membership_sve2_(pg_b8x, four_valid_b8x, text0_u8x, text1_u8x, text2_u8x,
+                                                           svext_u8(text0_u8x, peek_u8x, 3)));
 
             if (svptest_any(pg_b8x, hits_b8x)) hits_mask |= sz_utf8_rune_pred_to_u64_sve2_(hits_b8x) << chunk_offset;
             chunk_u8x = peek_u8x;

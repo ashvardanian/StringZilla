@@ -673,7 +673,7 @@ static const sz_u8_t sz_utf8_graphemes_ascii_desc_lut_[256] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 };
-sz_align_(64) static const sz_u8_t sz_utf8_grapheme_break_bmp_page_lut_[256] = {
+sz_align_(64) static const sz_u8_t sz_utf8_graphemes_bmp_page_lut_[256] = {
     0,  1,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15, 16, 1,  17, 1,  1,  1,  18, 19, 20, 21, 22, 23,
     24, 1,  1,  25, 26, 1,  27, 28, 29, 30, 31, 1,  32, 1,  33, 34, 35, 1,  1,  36, 1,  37, 1,  1,  1,  1,  1,  1,  1,
     1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,
@@ -913,7 +913,7 @@ enum {
     sz_utf8_graphemes_flat_count_k = 13824,
 };
 
-sz_align_(64) static const sz_u8_t sz_utf8_grapheme_break_flat_bmp_[13888] = {
+sz_align_(64) static const sz_u8_t sz_utf8_graphemes_flat_bmp_[13888] = {
     0x3, 0x3, 0x3, 0x3, 0x3, 0x3, 0x3, 0x3, 0x3, 0x3, 0x2, 0x3, 0x3, 0x1, 0x3, 0x3,
     0x3, 0x3, 0x3, 0x3, 0x3, 0x3, 0x3, 0x3, 0x3, 0x3, 0x3, 0x3, 0x3, 0x3, 0x3, 0x3,
     0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,

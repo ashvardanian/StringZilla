@@ -963,8 +963,8 @@ STRINGZILLA_INLINE sz_utf8_linebreaks_window_t sz_utf8_linebreaks_decide_window_
         sz_u64_t const b2_seed = class_break_both | (carry_b2 && (class_space & first_base) ? first_base : 0);
         sz_u64_t const zw_seed = class_zero_width_space | (carry_zw && (class_space & first_base) ? first_base : 0);
         //  The four "X SP*" floods (LB8/14/16/17) share one transparent reach `gate | spaces`:
-        //  hoist the Kogge-Stone reach recurrence once and step the four seeds together. Equivalent
-        //  to four `sz_utf8_linebreaks_run_byte_` calls.
+        //  hoist the Kogge-Stone reach recurrence once and step the four seeds together.
+        //  Equivalent to four `sz_utf8_linebreaks_run_byte_` calls.
         sz_u64_t const flood_gate = gate | class_space;
         sz_u64_t opener_bits = op_seed, close_bits = clcp_seed, break_both_bits = b2_seed, zero_width_bits = zw_seed,
                  reach = flood_gate;

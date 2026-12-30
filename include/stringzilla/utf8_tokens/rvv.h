@@ -235,9 +235,9 @@ STRINGZILLA_INLINE vbool2_t sz_utf8_tokens_bmp_membership_rvv_(vuint8m4_t high_u
 /*  Astral membership over the lanes in @p four_byte_b2, the only ones whose gathers are enabled:
  *  plane group by @c vluxei8, bitmap row by @c vluxei16 over the 512-entry level two,
  *  then the bitmap byte. */
-STRINGZILLA_INLINE vbool2_t sz_delimiter_astral_membership_rvv_(vbool2_t four_byte_b2, vuint8m4_t lead_u8m4,
-                                                                vuint8m4_t next1_u8m4, vuint8m4_t next2_u8m4,
-                                                                vuint8m4_t next3_u8m4, sz_size_t vector_length) {
+STRINGZILLA_INLINE vbool2_t sz_utf8_tokens_astral_membership_rvv_(vbool2_t four_byte_b2, vuint8m4_t lead_u8m4,
+                                                                  vuint8m4_t next1_u8m4, vuint8m4_t next2_u8m4,
+                                                                  vuint8m4_t next3_u8m4, sz_size_t vector_length) {
     vuint8m4_t b1_u8m4 = __riscv_vand_vx_u8m4(next1_u8m4, 0x3F, vector_length);
     vuint8m4_t b2_u8m4 = __riscv_vand_vx_u8m4(next2_u8m4, 0x3F, vector_length);
     vuint8m4_t plane_u8m4 = __riscv_vor_vv_u8m4(
@@ -249,16 +249,16 @@ STRINGZILLA_INLINE vbool2_t sz_delimiter_astral_membership_rvv_(vbool2_t four_by
                                               __riscv_vand_vx_u8m4(next3_u8m4, 0x3F, vector_length), vector_length);
 
     // A well-formed four-byte lead has `plane` in [1, 16]; the other lanes never touch memory.
-    vuint8m4_t group_u8m4 = __riscv_vluxei8_v_u8m4_m(four_byte_b2, sz_utf8_delimiter_astral_l1_,
+    vuint8m4_t group_u8m4 = __riscv_vluxei8_v_u8m4_m(four_byte_b2, sz_utf8_tokens_astral_l1_,
                                                      __riscv_vsub_vx_u8m4(plane_u8m4, 1, vector_length), vector_length);
     vuint16m8_t level_two_u16m8 = __riscv_vadd_vv_u16m8(
         __riscv_vsll_vx_u16m8(__riscv_vzext_vf2_u16m8(group_u8m4, vector_length), 8, vector_length),
         __riscv_vzext_vf2_u16m8(sub_u8m4, vector_length), vector_length);
-    vuint8m4_t block_u8m4 = __riscv_vluxei16_v_u8m4_m(four_byte_b2, sz_utf8_delimiter_astral_l2_, level_two_u16m8,
+    vuint8m4_t block_u8m4 = __riscv_vluxei16_v_u8m4_m(four_byte_b2, sz_utf8_tokens_astral_l2_, level_two_u16m8,
                                                       vector_length);
     vuint16m8_t row_u16m8 = __riscv_vsll_vx_u16m8(__riscv_vzext_vf2_u16m8(block_u8m4, vector_length), 5, vector_length);
     vuint16m8_t column_u16m8 = __riscv_vzext_vf2_u16m8(__riscv_vsrl_vx_u8m4(low_u8m4, 3, vector_length), vector_length);
-    vuint8m4_t byte_u8m4 = __riscv_vluxei16_v_u8m4_m(four_byte_b2, sz_utf8_delimiter_astral_bitmaps_,
+    vuint8m4_t byte_u8m4 = __riscv_vluxei16_v_u8m4_m(four_byte_b2, sz_utf8_tokens_astral_bitmaps_,
                                                      __riscv_vadd_vv_u16m8(row_u16m8, column_u16m8, vector_length),
                                                      vector_length);
     return __riscv_vmand_mm_b2(four_byte_b2, sz_utf8_tokens_test_bit_rvv_(byte_u8m4, low_u8m4, vector_length),
@@ -356,8 +356,8 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_rvv_( //
             bmp_b2, sz_utf8_tokens_bmp_membership_rvv_(high_u8m4, low_u8m4, vector_length), vector_length);
         if (__riscv_vfirst_m_b2(four_byte_b2, vector_length) >= 0)
             member_b2 = __riscv_vmor_mm_b2(member_b2,
-                                           sz_delimiter_astral_membership_rvv_(four_byte_b2, lead_u8m4, next1_u8m4,
-                                                                               next2_u8m4, next3_u8m4, vector_length),
+                                           sz_utf8_tokens_astral_membership_rvv_(four_byte_b2, lead_u8m4, next1_u8m4,
+                                                                                 next2_u8m4, next3_u8m4, vector_length),
                                            vector_length);
 
         // Byte length per lane: 1, plus 1 on a two-byte, 2 on a three-byte

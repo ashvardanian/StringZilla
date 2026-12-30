@@ -96,8 +96,8 @@ STRINGZILLA_INLINE __m512i sz_utf8_graphemes_small_page_icelake_(__m512i codepoi
  *  @c vpgatherdd for all sixteen lanes. The leaf carries the packed descriptor directly,
  *  so no @c id_to_desc permute follows. */
 STRINGZILLA_INLINE __m512i sz_utf8_graphemes_classify_bmp_icelake_(__m512i codepoints_u32x16) {
-    return _mm512_and_si512(sz_utf8_rune_flat_lookup_icelake_(sz_utf8_grapheme_break_bmp_page_lut_,
-                                                              sz_utf8_grapheme_break_flat_bmp_, codepoints_u32x16),
+    return _mm512_and_si512(sz_utf8_rune_flat_lookup_icelake_(sz_utf8_graphemes_bmp_page_lut_,
+                                                              sz_utf8_graphemes_flat_bmp_, codepoints_u32x16),
                             _mm512_set1_epi32(0xFF));
 }
 
@@ -133,7 +133,7 @@ STRINGZILLA_INLINE __m512i sz_utf8_graphemes_classify_astral16_icelake_(__m512i 
  *  voicing marks 302A-3030 and 3099-309A, 303D, and enclosed 3297 and 3299. Mirrors the word
  *  kernel's @c cjk_combined carve. Six @c vpcmp; called only when a cold lane is present.
  */
-STRINGZILLA_INLINE __mmask16 sz_grapheme_cjk_other_icelake_(__m512i codepoints_u32x16) {
+STRINGZILLA_INLINE __mmask16 sz_utf8_graphemes_cjk_other_icelake_(__m512i codepoints_u32x16) {
     __mmask16 const run_a_m16 = _kand_mask16(_mm512_cmpge_epu32_mask(codepoints_u32x16, _mm512_set1_epi32(0x3000)),
                                              _mm512_cmple_epu32_mask(codepoints_u32x16, _mm512_set1_epi32(0xA66E)));
     __mmask16 const run_b_m16 = _kand_mask16(_mm512_cmpge_epu32_mask(codepoints_u32x16, _mm512_set1_epi32(0xD7FC)),
@@ -186,7 +186,8 @@ STRINGZILLA_INLINE __m512i sz_utf8_graphemes_classify16_icelake_(__m512i codepoi
     // lanes resolve to GCB=Other (descriptor 0, the zero-init value), so a pure-CJK window skips the flat-table
     // gather. Byte-identical: the flat table holds the same Other for these lanes whether or not cold residue remains.
     __mmask16 is_cold_m16 = cold_raw_m16;
-    if (cold_raw_m16) is_cold_m16 = _kandn_mask16(sz_grapheme_cjk_other_icelake_(codepoints_u32x16), cold_raw_m16);
+    if (cold_raw_m16)
+        is_cold_m16 = _kandn_mask16(sz_utf8_graphemes_cjk_other_icelake_(codepoints_u32x16), cold_raw_m16);
     // `cp >= 0x110000` (e.g. the overlong `F4 90 80 80`) stays Other, matching serial.
     __mmask16 const is_astral_m16 = _kand_mask16(
         _kandn_mask16(is_bmp_m16, (__mmask16)0xFFFF),
@@ -325,9 +326,9 @@ STRINGZILLA_INLINE __m512i sz_utf8_graphemes_classify_window_icelake_( //
 
 /*  The @c sz_utf8_graphemes_carry_t, @c sz_utf8_graphemes_window_masks_t,
  *  @c sz_utf8_graphemes_carry_empty_, @c sz_utf8_graphemes_stateful_joins_,
- *  @c sz_utf8_graphemes_previous_ and the portable @c sz_grapheme_window_boundaries_ engine live in
- *  @c serial.h; only the @c __m512i → @c sz_u64_t mask extractor and the thin wrapper that feeds
- *  the portable engine are ISA-specific here. */
+ *  @c sz_utf8_graphemes_previous_ and the portable @c sz_utf8_graphemes_window_boundaries_ engine
+ *  live in @c serial.h; only the @c __m512i → @c sz_u64_t mask extractor and the thin wrapper that
+ *  feeds the portable engine are ISA-specific here. */
 #pragma region Grapheme boundary algebra
 
 /** Reduces the codepoint-dense packed descriptor bytes in a ZMM into per-class membership masks
@@ -361,13 +362,13 @@ STRINGZILLA_INLINE sz_utf8_graphemes_window_masks_t sz_utf8_graphemes_build_mask
  *
  *  Builds the per-class masks in-register, the only @c __m512i → @c sz_u64_t contact, then
  *  delegates every GB1-GB13 decision to the shared portable
- *  @ref sz_grapheme_window_boundaries_ engine.
+ *  @ref sz_utf8_graphemes_window_boundaries_ engine.
  */
 STRINGZILLA_INLINE sz_u64_t sz_utf8_graphemes_window_boundaries_icelake_(__m512i descriptors_u8x64, int codepoint_count,
                                                                          sz_utf8_graphemes_carry_t *carry) {
     sz_u64_t const valid = (codepoint_count >= 64) ? ~0ull : ((1ull << codepoint_count) - 1);
     sz_utf8_graphemes_window_masks_t const window = sz_utf8_graphemes_build_masks_icelake_(descriptors_u8x64, valid);
-    return sz_grapheme_window_boundaries_(&window, codepoint_count, valid, carry);
+    return sz_utf8_graphemes_window_boundaries_(&window, codepoint_count, valid, carry);
 }
 
 #pragma endregion Grapheme boundary algebra

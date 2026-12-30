@@ -38,24 +38,24 @@ extern "C" {
 #pragma region Skylake Implementation
 
 /** Eight candidates' running scores, one per 64-bit ZMM position. */
-typedef struct sz_levenshtein_u64x8_state_skylake_t {
+typedef struct sz_levenshtein_state_u64x8_skylake_t {
 
     /** The running edit distance per candidate. */
     sz_u512_vec_t scores_vec;
-} sz_levenshtein_u64x8_state_skylake_t;
+} sz_levenshtein_state_u64x8_skylake_t;
 
 /** One query word of eight candidates' Myers states - the vertical deltas of that word. */
-typedef struct sz_levenshtein_u64x8_vertical_skylake_t {
+typedef struct sz_levenshtein_vertical_u64x8_skylake_t {
 
     /** Myers' VP per candidate. */
     sz_u512_vec_t positive_vec;
 
     /** Myers' VN per candidate. */
     sz_u512_vec_t negative_vec;
-} sz_levenshtein_u64x8_vertical_skylake_t;
+} sz_levenshtein_vertical_u64x8_skylake_t;
 
-STRINGZILLA_INLINE void sz_levenshtein_u64x8_init_skylake_(sz_levenshtein_u64x8_state_skylake_t *state,
-                                                           sz_levenshtein_u64x8_vertical_skylake_t *verticals,
+STRINGZILLA_INLINE void sz_levenshtein_init_u64x8_skylake_(sz_levenshtein_state_u64x8_skylake_t *state,
+                                                           sz_levenshtein_vertical_u64x8_skylake_t *verticals,
                                                            sz_size_t words, sz_levenshtein_query_t const *query) {
     state->scores_vec.zmm = _mm512_set1_epi64((long long)query->length);
     for (sz_size_t word = 0; word != words; ++word) {
@@ -66,36 +66,36 @@ STRINGZILLA_INLINE void sz_levenshtein_u64x8_init_skylake_(sz_levenshtein_u64x8_
 
 /** Starts eight candidates: the scores at the query's length, and @p words verticals at
  *  the top boundary. */
-STRINGZILLA_INLINE void sz_levenshtein_u64x8_init_skylake(sz_levenshtein_u64x8_state_skylake_t *state,
-                                                          sz_levenshtein_u64x8_vertical_skylake_t *verticals,
+STRINGZILLA_INLINE void sz_levenshtein_init_u64x8_skylake(sz_levenshtein_state_u64x8_skylake_t *state,
+                                                          sz_levenshtein_vertical_u64x8_skylake_t *verticals,
                                                           sz_size_t words, sz_levenshtein_query_t const *query) {
-    sz_levenshtein_u64x8_init_skylake_(state, verticals, words, query);
+    sz_levenshtein_init_u64x8_skylake_(state, verticals, words, query);
 }
 
-STRINGZILLA_INLINE sz_u512_vec_t sz_levenshtein_u64x8_classes_u8_skylake_(sz_u8_t const *classes) {
+STRINGZILLA_INLINE sz_u512_vec_t sz_levenshtein_classes_u8x8_to_u64x8_skylake_(sz_u8_t const *classes) {
     sz_u512_vec_t classes_vec;
     classes_vec.zmm = _mm512_cvtepu8_epi64(_mm_loadl_epi64((__m128i const *)classes));
     return classes_vec;
 }
 
 /** Eight byte-wide class ids, as the byte transpose emits them, widened to gather indices. */
-STRINGZILLA_INLINE sz_u512_vec_t sz_levenshtein_u64x8_classes_u8_skylake(sz_u8_t const *classes) {
-    return sz_levenshtein_u64x8_classes_u8_skylake_(classes);
+STRINGZILLA_INLINE sz_u512_vec_t sz_levenshtein_classes_u8x8_to_u64x8_skylake(sz_u8_t const *classes) {
+    return sz_levenshtein_classes_u8x8_to_u64x8_skylake_(classes);
 }
 
-STRINGZILLA_INLINE sz_u512_vec_t sz_levenshtein_u64x8_classes_u32_skylake_(sz_u32_t const *classes) {
+STRINGZILLA_INLINE sz_u512_vec_t sz_levenshtein_classes_u32x8_to_u64x8_skylake_(sz_u32_t const *classes) {
     sz_u512_vec_t classes_vec;
     classes_vec.zmm = _mm512_cvtepu32_epi64(_mm256_loadu_si256((__m256i const *)classes));
     return classes_vec;
 }
 
 /** Eight four-byte class ids, as the UTF-8 transpose emits them, widened to gather indices. */
-STRINGZILLA_INLINE sz_u512_vec_t sz_levenshtein_u64x8_classes_u32_skylake(sz_u32_t const *classes) {
-    return sz_levenshtein_u64x8_classes_u32_skylake_(classes);
+STRINGZILLA_INLINE sz_u512_vec_t sz_levenshtein_classes_u32x8_to_u64x8_skylake(sz_u32_t const *classes) {
+    return sz_levenshtein_classes_u32x8_to_u64x8_skylake_(classes);
 }
 
-STRINGZILLA_INLINE void sz_levenshtein_u64x8_step_skylake_(sz_levenshtein_u64x8_state_skylake_t *state,
-                                                           sz_levenshtein_u64x8_vertical_skylake_t *verticals,
+STRINGZILLA_INLINE void sz_levenshtein_step_u64x8_skylake_(sz_levenshtein_state_u64x8_skylake_t *state,
+                                                           sz_levenshtein_vertical_u64x8_skylake_t *verticals,
                                                            sz_size_t words, sz_levenshtein_query_t const *query,
                                                            sz_u512_vec_t classes_vec) {
     enum { ternary_xor_or_k = 0xBE, ternary_or_nor_k = 0xF1 };
@@ -105,7 +105,7 @@ STRINGZILLA_INLINE void sz_levenshtein_u64x8_step_skylake_(sz_levenshtein_u64x8_
     positive_carry_vec.zmm = _mm512_set1_epi64(1);
     negative_carry_vec.zmm = _mm512_setzero_si512();
     for (sz_size_t word = 0; word != words; ++word) {
-        sz_levenshtein_u64x8_vertical_skylake_t *const vertical = verticals + word;
+        sz_levenshtein_vertical_u64x8_skylake_t *const vertical = verticals + word;
         sz_u512_vec_t equality_vec, vertical_carry_vec, matched_vec, sum_vec, diagonal_vec;
         sz_u512_vec_t horizontal_positive_vec, horizontal_negative_vec, next_positive_vec, next_negative_vec;
         // A word's classes sit side by side, so a lane's class indexes that word's table directly.
@@ -145,17 +145,17 @@ STRINGZILLA_INLINE void sz_levenshtein_u64x8_step_skylake_(sz_levenshtein_u64x8_
 /** Advances eight candidates one symbol through exactly @p words verticals; the score moves on the
  *  last word. A candidate past its text keeps stepping whatever class the transpose emits; its
  *  score is read where its text ends. */
-STRINGZILLA_INLINE void sz_levenshtein_u64x8_step_skylake(sz_levenshtein_u64x8_state_skylake_t *state,
-                                                          sz_levenshtein_u64x8_vertical_skylake_t *verticals,
+STRINGZILLA_INLINE void sz_levenshtein_step_u64x8_skylake(sz_levenshtein_state_u64x8_skylake_t *state,
+                                                          sz_levenshtein_vertical_u64x8_skylake_t *verticals,
                                                           sz_size_t words, sz_levenshtein_query_t const *query,
                                                           sz_u512_vec_t classes_vec) {
-    sz_levenshtein_u64x8_step_skylake_(state, verticals, words, query, classes_vec);
+    sz_levenshtein_step_u64x8_skylake_(state, verticals, words, query, classes_vec);
 }
 
 /** Whether any of the eight candidates can still come under @p radius at @p position: a score
  *  falls by at most one per remaining symbol. Monotone, so once false it stays false;
  *  @c STRINGZILLA_SSIZE_MAX bounds nothing. */
-STRINGZILLA_INLINE sz_bool_t sz_levenshtein_u64x8_any_active_skylake(sz_levenshtein_u64x8_state_skylake_t const *state,
+STRINGZILLA_INLINE sz_bool_t sz_levenshtein_any_active_u64x8_skylake(sz_levenshtein_state_u64x8_skylake_t const *state,
                                                                      sz_u512_vec_t symbol_counts_vec,
                                                                      sz_size_t position, sz_ssize_t radius) {
     sz_u512_vec_t position_vec, floor_vec;
@@ -166,18 +166,18 @@ STRINGZILLA_INLINE sz_bool_t sz_levenshtein_u64x8_any_active_skylake(sz_levensht
     return active_mask_m8 ? sz_true_k : sz_false_k;
 }
 
-STRINGZILLA_INLINE sz_size_t sz_levenshtein_u64x8_score_skylake_(sz_levenshtein_u64x8_state_skylake_t const *state,
+STRINGZILLA_INLINE sz_size_t sz_levenshtein_score_u64x8_skylake_(sz_levenshtein_state_u64x8_skylake_t const *state,
                                                                  sz_size_t candidate) {
     return state->scores_vec.u64s[candidate];
 }
 
 /** The running score of candidate @p candidate, read at the position where its text ends. */
-STRINGZILLA_INLINE sz_size_t sz_levenshtein_u64x8_score_skylake(sz_levenshtein_u64x8_state_skylake_t const *state,
+STRINGZILLA_INLINE sz_size_t sz_levenshtein_score_u64x8_skylake(sz_levenshtein_state_u64x8_skylake_t const *state,
                                                                 sz_size_t candidate) {
-    return sz_levenshtein_u64x8_score_skylake_(state, candidate);
+    return sz_levenshtein_score_u64x8_skylake_(state, candidate);
 }
 
-STRINGZILLA_INLINE sz_size_t sz_levenshtein_u8x8_transpose_skylake_(sz_levenshtein_query_t const *query,
+STRINGZILLA_INLINE sz_size_t sz_levenshtein_transpose_u8x8_skylake_(sz_levenshtein_query_t const *query,
                                                                     sz_cptr_t const *texts, sz_u64_t const *byte_counts,
                                                                     sz_size_t candidates, sz_size_t *cursors,
                                                                     sz_u64_t *symbol_counts, sz_size_t transpose_start,
@@ -225,42 +225,51 @@ STRINGZILLA_INLINE sz_size_t sz_levenshtein_u8x8_transpose_skylake_(sz_levenshte
 /** The byte transpose for eight candidates: eight positions per eight loads and three rounds of
  *  unpacks while every candidate has eight bytes left, one byte at a time after that; emits the
  *  @c sz_u8_t class of every byte. */
-STRINGZILLA_INLINE sz_size_t sz_levenshtein_u8x8_transpose_skylake(sz_levenshtein_query_t const *query,
+STRINGZILLA_INLINE sz_size_t sz_levenshtein_transpose_u8x8_skylake(sz_levenshtein_query_t const *query,
                                                                    sz_cptr_t const *texts, sz_u64_t const *byte_counts,
                                                                    sz_size_t candidates, sz_size_t *cursors,
                                                                    sz_u64_t *symbol_counts, sz_size_t transpose_start,
                                                                    sz_size_t positions, void *transpose_classes) {
-    return sz_levenshtein_u8x8_transpose_skylake_(query, texts, byte_counts, candidates, cursors, symbol_counts,
+    return sz_levenshtein_transpose_u8x8_skylake_(query, texts, byte_counts, candidates, cursors, symbol_counts,
                                                   transpose_start, positions, transpose_classes);
 }
 
 /** One ZMM register per position; unmeasured, the Haswell reading carried over. */
 enum {
-    sz_levenshtein_u64x8_candidates_per_step_skylake_k = 8,
-    sz_levenshtein_u64x8_registers_per_position_skylake_k = 1
+    sz_levenshtein_candidates_per_step_u64x8_skylake_k = 8,
+    sz_levenshtein_registers_per_position_u64x8_skylake_k = 1
 };
 
-/** Sweeps eight candidates through every transpose; @p words and @p width are constants, keeping
+/** Writes the running score of every candidate in the mask @p ending into @p distances. */
+STRINGZILLA_INLINE void sz_levenshtein_scores_u64x8_skylake_(sz_levenshtein_state_u64x8_skylake_t state,
+                                                             sz_u64_t ending, sz_size_t *distances) {
+    for (; ending; ending &= ending - 1) {
+        sz_size_t const candidate = (sz_size_t)_tzcnt_u64(ending);
+        distances[candidate] = sz_levenshtein_score_u64x8_skylake_(&state, candidate);
+    }
+}
+
+/** Walks eight candidates through every transpose; @p words and @p width are constants, keeping
  *  short queries' verticals in registers and the class loads unbranched. Each transpose is consumed
  *  in runs from one event to the next: a candidate's text ending, where its score is read, or a
- *  freeze test, which ends the sweep once every unread candidate is past @p radius. Whatever is
+ *  freeze test, which ends the walk once every unread candidate is past @p radius. Whatever is
  *  still unread then reads its running score; @p symbol_counts seeds as byte counts and the
  *  transpose refines them as it goes. */
-STRINGZILLA_INLINE void sz_levenshtein_u64x8_sweep_skylake_(sz_levenshtein_query_t const *shared_query,
-                                                            sz_cptr_t const *texts, sz_u64_t const *byte_counts,
-                                                            sz_u64_t *symbol_counts, sz_size_t sweep_count,
-                                                            sz_levenshtein_transpose_t_ transpose,
-                                                            sz_levenshtein_classes_width_t width, sz_ssize_t radius,
-                                                            sz_levenshtein_u64x8_vertical_skylake_t *verticals,
-                                                            sz_size_t words, sz_size_t *distances) {
+STRINGZILLA_INLINE void sz_levenshtein_walk_u64x8_skylake_(sz_levenshtein_query_t const *shared_query,
+                                                           sz_cptr_t const *texts, sz_u64_t const *byte_counts,
+                                                           sz_u64_t *symbol_counts, sz_size_t walk_count,
+                                                           sz_levenshtein_transpose_t_ transpose,
+                                                           sz_levenshtein_classes_width_t width, sz_ssize_t radius,
+                                                           sz_levenshtein_vertical_u64x8_skylake_t *verticals,
+                                                           sz_size_t words, sz_size_t *distances) {
     enum { candidates_per_position_k = 8, positions_per_transpose_k = sz_levenshtein_positions_per_transpose_k };
     // A local copy: nothing stored through the verticals can alias it, so the step keeps its fields in registers.
     sz_levenshtein_query_t const local_query = *shared_query;
     sz_levenshtein_query_t const *const query = &local_query;
     sz_size_t cursors[candidates_per_position_k] = {0};
-    sz_u64_t unread = ((sz_u64_t)1 << sweep_count) - 1;
-    sz_levenshtein_u64x8_state_skylake_t state;
-    sz_levenshtein_u64x8_init_skylake_(&state, verticals, words, query);
+    sz_u64_t unread = sz_u64_mask_until_(walk_count);
+    sz_levenshtein_state_u64x8_skylake_t state;
+    sz_levenshtein_init_u64x8_skylake_(&state, verticals, words, query);
     sz_u32_t transpose_classes[positions_per_transpose_k][candidates_per_position_k];
     sz_size_t freeze_position = sz_levenshtein_freeze_start_(radius);
     for (sz_size_t transpose_start = 0, filled = positions_per_transpose_k; filled == positions_per_transpose_k;
@@ -278,72 +287,63 @@ STRINGZILLA_INLINE void sz_levenshtein_u64x8_sweep_skylake_(sz_levenshtein_query
             for (; position != run_end; ++position) {
                 sz_u512_vec_t const classes_vec =
                     width == sz_levenshtein_classes_u8_k
-                        ? sz_levenshtein_u64x8_classes_u8_skylake_((sz_u8_t const *)&transpose_classes[0][0] +
-                                                                   position * candidates_per_position_k)
-                        : sz_levenshtein_u64x8_classes_u32_skylake_(transpose_classes[position]);
-                sz_levenshtein_u64x8_step_skylake_(&state, verticals, words, query, classes_vec);
+                        ? sz_levenshtein_classes_u8x8_to_u64x8_skylake_((sz_u8_t const *)&transpose_classes[0][0] +
+                                                                        position * candidates_per_position_k)
+                        : sz_levenshtein_classes_u32x8_to_u64x8_skylake_(transpose_classes[position]);
+                sz_levenshtein_step_u64x8_skylake_(&state, verticals, words, query, classes_vec);
             }
             if (position == filled) break;
             if (event == deadline.position) {
                 // The only read of the scores by lane index, so the run keeps them in a register.
-                sz_levenshtein_u64x8_state_skylake_t const ended = state;
-                for (sz_u64_t ending = deadline.retiring; ending; ending &= ending - 1) {
-                    sz_size_t const candidate = (sz_size_t)_tzcnt_u64(ending);
-                    distances[candidate] = sz_levenshtein_u64x8_score_skylake_(&ended, candidate);
-                }
+                sz_levenshtein_scores_u64x8_skylake_(state, deadline.retiring, distances);
                 unread &= ~deadline.retiring;
                 deadline = sz_levenshtein_deadline_(unread, counts);
             }
-            if (event == freeze_position) {
-                sz_u512_vec_t counts_vec;
-                counts_vec.zmm = _mm512_loadu_si512((void const *)counts);
-                // A zero fill ends the transposes, as when every candidate runs dry.
-                if (sz_levenshtein_u64x8_any_active_skylake(&state, counts_vec, event, radius) == sz_false_k) {
-                    filled = 0;
-                    break;
-                }
-                freeze_position += sz_levenshtein_freeze_positions_k;
+            if (event != freeze_position) continue;
+            sz_u512_vec_t counts_vec;
+            counts_vec.zmm = _mm512_loadu_si512((void const *)counts);
+            // A zero fill ends the transposes, as when every candidate runs dry.
+            if (sz_levenshtein_any_active_u64x8_skylake(&state, counts_vec, event, radius) == sz_false_k) {
+                filled = 0;
+                break;
             }
+            freeze_position += sz_levenshtein_freeze_positions_k;
         }
     }
     // Unread candidates end where the transposes ran dry, or froze and read their running score.
-    sz_levenshtein_u64x8_state_skylake_t const ended = state;
-    for (; unread; unread &= unread - 1) {
-        sz_size_t const candidate = (sz_size_t)_tzcnt_u64(unread);
-        distances[candidate] = sz_levenshtein_u64x8_score_skylake_(&ended, candidate);
-    }
+    sz_levenshtein_scores_u64x8_skylake_(state, unread, distances);
 }
 
 /** Streams every candidate through a prepared @p query, eight at a time in @p order, with
  *  @p transpose emitting their classes at @p width, each distance under @p bound; @p verticals
  *  holds enough for a runtime word count. */
-STRINGZILLA_INLINE void sz_levenshtein_u64x8_distances_skylake_(
+STRINGZILLA_INLINE void sz_levenshtein_distances_u64x8_skylake_(
     sz_levenshtein_query_t const *query, sz_strings_view_t const *candidates, sz_size_t const *symbol_counts,
     sz_size_t const *order, sz_levenshtein_transpose_t_ transpose, sz_levenshtein_classes_width_t width,
-    sz_size_t bound, sz_levenshtein_u64x8_vertical_skylake_t *verticals, sz_size_t *distances) {
+    sz_size_t bound, sz_levenshtein_vertical_u64x8_skylake_t *verticals, sz_size_t *distances) {
     enum { candidates_per_position_k = 8 };
     sz_size_t const words = sz_levenshtein_query_words(query->length);
     sz_ssize_t const radius = sz_levenshtein_radius_(bound);
-    sz_levenshtein_u64x8_vertical_skylake_t resident_verticals[2];
+    sz_levenshtein_vertical_u64x8_skylake_t resident_verticals[2];
     for (sz_size_t next_rank = 0; next_rank != candidates->count;) {
         sz_cptr_t texts[candidates_per_position_k];
-        sz_u64_t byte_counts[candidates_per_position_k], sweep_symbol_counts[candidates_per_position_k];
-        sz_size_t indices[candidates_per_position_k], sweep_distances[candidates_per_position_k];
-        sz_size_t const sweep_count = sz_levenshtein_walk_seed_(candidates, symbol_counts, order, query, bound,
-                                                                &next_rank, candidates_per_position_k, indices, texts,
-                                                                byte_counts, sweep_symbol_counts, distances);
-        if (!sweep_count) break;
+        sz_u64_t byte_counts[candidates_per_position_k], walk_symbol_counts[candidates_per_position_k];
+        sz_size_t indices[candidates_per_position_k], walk_distances[candidates_per_position_k];
+        sz_size_t const walk_count = sz_levenshtein_walk_seed_(candidates, symbol_counts, order, query, bound,
+                                                               &next_rank, candidates_per_position_k, indices, texts,
+                                                               byte_counts, walk_symbol_counts, distances);
+        if (!walk_count) break;
         if (words == 1)
-            sz_levenshtein_u64x8_sweep_skylake_(query, texts, byte_counts, sweep_symbol_counts, sweep_count, transpose,
-                                                width, radius, resident_verticals, 1, sweep_distances);
+            sz_levenshtein_walk_u64x8_skylake_(query, texts, byte_counts, walk_symbol_counts, walk_count, transpose,
+                                               width, radius, resident_verticals, 1, walk_distances);
         else if (words == 2)
-            sz_levenshtein_u64x8_sweep_skylake_(query, texts, byte_counts, sweep_symbol_counts, sweep_count, transpose,
-                                                width, radius, resident_verticals, 2, sweep_distances);
+            sz_levenshtein_walk_u64x8_skylake_(query, texts, byte_counts, walk_symbol_counts, walk_count, transpose,
+                                               width, radius, resident_verticals, 2, walk_distances);
         else
-            sz_levenshtein_u64x8_sweep_skylake_(query, texts, byte_counts, sweep_symbol_counts, sweep_count, transpose,
-                                                width, radius, verticals, words, sweep_distances);
-        for (sz_size_t candidate = 0; candidate != sweep_count; ++candidate)
-            distances[indices[candidate]] = sz_levenshtein_bounded_(sweep_distances[candidate], bound);
+            sz_levenshtein_walk_u64x8_skylake_(query, texts, byte_counts, walk_symbol_counts, walk_count, transpose,
+                                               width, radius, verticals, words, walk_distances);
+        for (sz_size_t candidate = 0; candidate != walk_count; ++candidate)
+            distances[indices[candidate]] = sz_levenshtein_bounded_(walk_distances[candidate], bound);
     }
 }
 
@@ -407,7 +407,7 @@ STRINGZILLA_INLINE sz_size_t sz_levenshtein_seed_skylake_(sz_strings_view_t cons
 
 /** The lanes of eight candidates whose floor, their running score less the symbols left before
  *  their @p ends_vec, has passed @p radius at @p position. */
-STRINGZILLA_INLINE __mmask8 sz_levenshtein_u64x8_frozen_skylake_(sz_levenshtein_u64x8_state_skylake_t const *state,
+STRINGZILLA_INLINE __mmask8 sz_levenshtein_frozen_u64x8_skylake_(sz_levenshtein_state_u64x8_skylake_t const *state,
                                                                  sz_u512_vec_t ends_vec, sz_size_t position,
                                                                  sz_ssize_t radius) {
     __m512i const floor_i64x8 = _mm512_sub_epi64(
@@ -417,7 +417,7 @@ STRINGZILLA_INLINE __mmask8 sz_levenshtein_u64x8_frozen_skylake_(sz_levenshtein_
 
 /** The next deadline over the @p live of eight lanes ending at @p ends: one masked reduction and
  *  one compare in place of a walk over the lanes. */
-STRINGZILLA_INLINE sz_levenshtein_deadline_t sz_levenshtein_u64x8_deadline_skylake_(sz_u64_t live,
+STRINGZILLA_INLINE sz_levenshtein_deadline_t sz_levenshtein_deadline_u64x8_skylake_(sz_u64_t live,
                                                                                     sz_u64_t const *ends) {
     __m512i const ends_u64x8 = _mm512_loadu_si512((void const *)ends);
     sz_levenshtein_deadline_t deadline;
@@ -429,8 +429,8 @@ STRINGZILLA_INLINE sz_levenshtein_deadline_t sz_levenshtein_u64x8_deadline_skyla
 
 /** Restarts the lanes of @p fresh_m8 at the top boundary: their scores at the query's length and
  *  their verticals at all positive, leaving every other lane as it is. */
-STRINGZILLA_INLINE void sz_levenshtein_u64x8_restart_skylake_(sz_levenshtein_u64x8_state_skylake_t *state,
-                                                              sz_levenshtein_u64x8_vertical_skylake_t *verticals,
+STRINGZILLA_INLINE void sz_levenshtein_restart_u64x8_skylake_(sz_levenshtein_state_u64x8_skylake_t *state,
+                                                              sz_levenshtein_vertical_u64x8_skylake_t *verticals,
                                                               sz_size_t words, sz_levenshtein_query_t const *query,
                                                               __mmask8 fresh_m8) {
     state->scores_vec.zmm = _mm512_mask_set1_epi64(state->scores_vec.zmm, fresh_m8, (long long)query->length);
@@ -444,11 +444,11 @@ STRINGZILLA_INLINE void sz_levenshtein_u64x8_restart_skylake_(sz_levenshtein_u64
 /** Streams every candidate through eight lanes that recycle: a lane whose candidate ends or freezes
  *  past @p bound is reported and, at the next freeze test, takes the next candidate in @p order, so
  *  lanes idle at most a freeze interval rather than until their group's longest ends. @p words and
- *  @p width are constants, as in @ref sz_levenshtein_u64x8_sweep_skylake_. */
-STRINGZILLA_INLINE void sz_levenshtein_u64x8_recycle_skylake_(
+ *  @p width are constants, as in @ref sz_levenshtein_walk_u64x8_skylake_. */
+STRINGZILLA_INLINE void sz_levenshtein_recycle_u64x8_skylake_(
     sz_levenshtein_query_t const *shared_query, sz_strings_view_t const *candidates, sz_size_t const *symbol_counts,
     sz_size_t const *order, sz_levenshtein_transpose_t_ transpose, sz_levenshtein_classes_width_t width,
-    sz_size_t bound, sz_levenshtein_u64x8_vertical_skylake_t *verticals, sz_size_t words, sz_size_t *distances) {
+    sz_size_t bound, sz_levenshtein_vertical_u64x8_skylake_t *verticals, sz_size_t words, sz_size_t *distances) {
     enum { lanes_k = 8, block_k = sz_levenshtein_freeze_positions_k };
     sz_levenshtein_query_t const local_query = *shared_query;
     sz_levenshtein_query_t const *const query = &local_query;
@@ -461,8 +461,8 @@ STRINGZILLA_INLINE void sz_levenshtein_u64x8_recycle_skylake_(
     sz_size_t fresh_slots[64 + 7], fresh_taken = 0, fresh_count = 0;
     sz_ssize_t const radius = sz_levenshtein_radius_(bound);
     sz_u32_t transpose_classes[block_k][lanes_k] = {{0}};
-    sz_levenshtein_u64x8_state_skylake_t state;
-    sz_levenshtein_u64x8_init_skylake_(&state, verticals, words, query);
+    sz_levenshtein_state_u64x8_skylake_t state;
+    sz_levenshtein_init_u64x8_skylake_(&state, verticals, words, query);
     sz_u64_t live = 0, idle = (1u << lanes_k) - 1;
     sz_size_t next_rank = 0;
     for (sz_size_t block_start = 0;; block_start += block_k) {
@@ -483,7 +483,7 @@ STRINGZILLA_INLINE void sz_levenshtein_u64x8_recycle_skylake_(
             slots[lane] = fresh_slots[fresh_taken], ends[lane] = block_start + fresh_symbols[fresh_taken];
             ++fresh_taken;
         }
-        if (fresh) sz_levenshtein_u64x8_restart_skylake_(&state, verticals, words, query, (__mmask8)fresh);
+        if (fresh) sz_levenshtein_restart_u64x8_skylake_(&state, verticals, words, query, (__mmask8)fresh);
         live |= fresh;
         if (!live) break;
         for (sz_u64_t retired = idle; retired; retired &= retired - 1) {
@@ -492,16 +492,16 @@ STRINGZILLA_INLINE void sz_levenshtein_u64x8_recycle_skylake_(
         }
         transpose(query, texts, byte_counts, lanes_k, cursors, STRINGZILLA_NULL, block_start, block_k,
                   &transpose_classes[0][0]);
-        sz_levenshtein_deadline_t deadline = sz_levenshtein_u64x8_deadline_skylake_(live, ends);
+        sz_levenshtein_deadline_t deadline = sz_levenshtein_deadline_u64x8_skylake_(live, ends);
         for (sz_size_t position = 0;;) {
             sz_size_t const run_end = sz_min_of_two(deadline.position - block_start, (sz_size_t)block_k);
             for (; position < run_end; ++position) {
                 sz_u512_vec_t const classes_vec =
                     width == sz_levenshtein_classes_u8_k
-                        ? sz_levenshtein_u64x8_classes_u8_skylake_((sz_u8_t const *)&transpose_classes[0][0] +
-                                                                   position * lanes_k)
-                        : sz_levenshtein_u64x8_classes_u32_skylake_(transpose_classes[position]);
-                sz_levenshtein_u64x8_step_skylake_(&state, verticals, words, query, classes_vec);
+                        ? sz_levenshtein_classes_u8x8_to_u64x8_skylake_((sz_u8_t const *)&transpose_classes[0][0] +
+                                                                        position * lanes_k)
+                        : sz_levenshtein_classes_u32x8_to_u64x8_skylake_(transpose_classes[position]);
+                sz_levenshtein_step_u64x8_skylake_(&state, verticals, words, query, classes_vec);
             }
             if (deadline.position != block_start + position) break;
             for (sz_u64_t ending = deadline.retiring; ending; ending &= ending - 1) {
@@ -510,12 +510,12 @@ STRINGZILLA_INLINE void sz_levenshtein_u64x8_recycle_skylake_(
             }
             live &= ~deadline.retiring, idle |= deadline.retiring;
             if (!live) break;
-            deadline = sz_levenshtein_u64x8_deadline_skylake_(live, ends);
+            deadline = sz_levenshtein_deadline_u64x8_skylake_(live, ends);
         }
         // At every block's end a lane already past the bound reports it and frees its lane.
         sz_u512_vec_t ends_vec;
         ends_vec.zmm = _mm512_loadu_si512((void const *)ends);
-        sz_u64_t const frozen = live & (sz_u64_t)sz_levenshtein_u64x8_frozen_skylake_(&state, ends_vec,
+        sz_u64_t const frozen = live & (sz_u64_t)sz_levenshtein_frozen_u64x8_skylake_(&state, ends_vec,
                                                                                       block_start + block_k, radius);
         for (sz_u64_t ending = frozen; ending; ending &= ending - 1)
             distances[slots[(sz_size_t)_tzcnt_u64(ending)]] = bound + 1;
@@ -525,20 +525,20 @@ STRINGZILLA_INLINE void sz_levenshtein_u64x8_recycle_skylake_(
 
 /** Streams every candidate through recycling lanes, specializing one- and two-word queries to keep
  *  their verticals in registers. */
-STRINGZILLA_INLINE void sz_levenshtein_u64x8_recycled_skylake_(
+STRINGZILLA_INLINE void sz_levenshtein_recycled_u64x8_skylake_(
     sz_levenshtein_query_t const *query, sz_strings_view_t const *candidates, sz_size_t const *symbol_counts,
     sz_size_t const *order, sz_levenshtein_transpose_t_ transpose, sz_levenshtein_classes_width_t width,
-    sz_size_t bound, sz_levenshtein_u64x8_vertical_skylake_t *verticals, sz_size_t *distances) {
+    sz_size_t bound, sz_levenshtein_vertical_u64x8_skylake_t *verticals, sz_size_t *distances) {
     sz_size_t const words = sz_levenshtein_query_words(query->length);
-    sz_levenshtein_u64x8_vertical_skylake_t resident_verticals[2];
+    sz_levenshtein_vertical_u64x8_skylake_t resident_verticals[2];
     if (words == 1)
-        sz_levenshtein_u64x8_recycle_skylake_(query, candidates, symbol_counts, order, transpose, width, bound,
+        sz_levenshtein_recycle_u64x8_skylake_(query, candidates, symbol_counts, order, transpose, width, bound,
                                               resident_verticals, 1, distances);
     else if (words == 2)
-        sz_levenshtein_u64x8_recycle_skylake_(query, candidates, symbol_counts, order, transpose, width, bound,
+        sz_levenshtein_recycle_u64x8_skylake_(query, candidates, symbol_counts, order, transpose, width, bound,
                                               resident_verticals, 2, distances);
     else
-        sz_levenshtein_u64x8_recycle_skylake_(query, candidates, symbol_counts, order, transpose, width, bound,
+        sz_levenshtein_recycle_u64x8_skylake_(query, candidates, symbol_counts, order, transpose, width, bound,
                                               verticals, words, distances);
 }
 
@@ -548,7 +548,7 @@ STRINGZILLA_INLINE void sz_levenshtein_run_skylake_(sz_levenshtein_engine_t cons
                                                     sz_strings_view_t const *scored, sz_size_t const *symbol_counts,
                                                     sz_size_t const *order, sz_size_t bound,
                                                     sz_levenshtein_transpose_t_ byte_transpose,
-                                                    sz_levenshtein_u64x8_vertical_skylake_t *verticals,
+                                                    sz_levenshtein_vertical_u64x8_skylake_t *verticals,
                                                     sz_size_t *distances) {
     if (engine->lengths[index] == 0) {
         sz_levenshtein_engine_empty_(scored, symbol_counts, bound, distances);
@@ -557,47 +557,42 @@ STRINGZILLA_INLINE void sz_levenshtein_run_skylake_(sz_levenshtein_engine_t cons
     sz_levenshtein_query_t const query = sz_levenshtein_engine_row_(engine, index);
     // A bounded run frees a lane as soon as its candidate passes the bound, where a fixed group of
     // eight keeps it stepping until all eight do; an unbounded run's sorted lengths end together.
-    // Each alphabet passes its transpose and class width as literals, which the sweeps fold.
+    // Each alphabet passes its transpose and class width as literals, which the walks fold.
     if (engine->symbol == sz_levenshtein_bytes_k && bound != STRINGZILLA_SIZE_MAX)
-        sz_levenshtein_u64x8_recycled_skylake_(&query, scored, symbol_counts, order, byte_transpose,
+        sz_levenshtein_recycled_u64x8_skylake_(&query, scored, symbol_counts, order, byte_transpose,
                                                sz_levenshtein_classes_u8_k, bound, verticals, distances);
     else if (engine->symbol == sz_levenshtein_bytes_k)
-        sz_levenshtein_u64x8_distances_skylake_(&query, scored, symbol_counts, order, byte_transpose,
+        sz_levenshtein_distances_u64x8_skylake_(&query, scored, symbol_counts, order, byte_transpose,
                                                 sz_levenshtein_classes_u8_k, bound, verticals, distances);
     else if (bound != STRINGZILLA_SIZE_MAX)
-        sz_levenshtein_u64x8_recycled_skylake_(&query, scored, symbol_counts, order, sz_levenshtein_transpose_runes_,
+        sz_levenshtein_recycled_u64x8_skylake_(&query, scored, symbol_counts, order, sz_levenshtein_transpose_runes_,
                                                sz_levenshtein_classes_u32_k, bound, verticals, distances);
     else
-        sz_levenshtein_u64x8_distances_skylake_(&query, scored, symbol_counts, order, sz_levenshtein_transpose_runes_,
+        sz_levenshtein_distances_u64x8_skylake_(&query, scored, symbol_counts, order, sz_levenshtein_transpose_runes_,
                                                 sz_levenshtein_classes_u32_k, bound, verticals, distances);
 }
 
 /** Bytes one round's eight-wide verticals take, sized for the batch's widest query. */
 STRINGZILLA_INLINE sz_size_t sz_levenshtein_verticals_bytes_skylake_(sz_levenshtein_engine_t const *engine) {
-    return sz_levenshtein_engine_verticals_bytes_(sz_levenshtein_u64x8_registers_per_position_skylake_k,
+    return sz_levenshtein_engine_verticals_bytes_(sz_levenshtein_registers_per_position_u64x8_skylake_k,
                                                   sz_levenshtein_engine_words_max_(engine),
-                                                  sizeof(sz_levenshtein_u64x8_vertical_skylake_t));
+                                                  sizeof(sz_levenshtein_vertical_u64x8_skylake_t));
 }
 
 STRINGZILLA_INLINE sz_status_t sz_levenshtein_distances_skylake_(
     sz_levenshtein_engine_t const *engine, sz_strings_view_t const *candidates, sz_size_t const *symbol_counts,
     sz_size_t const *order, sz_size_t bound, sz_size_t *distances, sz_size_t distances_stride, void *workspace,
     sz_size_t workspace_bytes, sz_levenshtein_decode_t_ decode) {
-    sz_size_t distances_stride_entries;
-    sz_status_t const strided = sz_stride_entries_(distances_stride, sizeof(sz_size_t), candidates->count,
-                                                   &distances_stride_entries);
-    if (strided != sz_success_k) return strided;
-    sz_strings_view_t scored;
-    sz_size_t const *candidate_order;
-    void *verticals;
+    sz_levenshtein_round_t round;
     sz_status_t const prepared = sz_levenshtein_engine_round_(
-        engine, candidates, order, sz_levenshtein_verticals_bytes_skylake_(engine), decode, workspace, workspace_bytes,
-        &scored, &symbol_counts, &candidate_order, &verticals);
+        engine, candidates, symbol_counts, order, distances_stride, sz_levenshtein_verticals_bytes_skylake_(engine),
+        decode, workspace, workspace_bytes, &round);
     if (prepared != sz_success_k) return prepared;
     for (sz_size_t index = 0; index != engine->count; ++index)
-        sz_levenshtein_run_skylake_(
-            engine, index, &scored, symbol_counts, candidate_order, bound, sz_levenshtein_u8x8_transpose_skylake_,
-            (sz_levenshtein_u64x8_vertical_skylake_t *)verticals, distances + index * distances_stride_entries);
+        sz_levenshtein_run_skylake_(engine, index, &round.scored, round.symbol_counts, round.order, bound,
+                                    sz_levenshtein_transpose_u8x8_skylake_,
+                                    (sz_levenshtein_vertical_u64x8_skylake_t *)round.verticals,
+                                    distances + index * round.distances_stride);
     return sz_success_k;
 }
 

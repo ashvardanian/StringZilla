@@ -148,11 +148,11 @@ STRINGZILLA_INLINE void sz_utf8_linebreaks_flat_palette_descriptors_neon_(uint8x
  *  @brief Expand sixteen flat-palette indices to the LB1-resolved class byte, the engine side byte
  *      and the DottedCircle select, 0xFF where set.
  *
- *  The NEON twin of @ref sz_line_break_flat_palette_unpack_haswell_. Every descriptor field the
- *  engine reads lives below bit 14 - class in bits 0-5, Pi/Pf in 6/7, EAW and Cn|Ext in 8/9,
- *  SA-is-mark in 12, DottedCircle in 13 - so the whole unpack stays in the byte domain. Applies the
- *  serial resolution aliasing (SA → AL/CM, AI/SG/XX → AL, CJ → NS); the RI and ZWJ side bits come
- *  from the raw class, the mark side bit from the resolved class.
+ *  The NEON twin of @ref sz_utf8_linebreaks_flat_palette_unpack_haswell_. Every descriptor field
+ *  the engine reads lives below bit 14 - class in bits 0-5, Pi/Pf in 6/7, EAW and Cn|ExtPict in
+ *  8/9, SA-is-mark in 12, DottedCircle in 13 - so the whole unpack stays in the byte domain.
+ *  Applies the serial resolution aliasing (SA → AL/CM, AI/SG/XX → AL, CJ → NS); the RI and ZWJ side
+ *  bits come from the raw class, the mark side bit from the resolved class.
  */
 STRINGZILLA_INLINE void sz_utf8_linebreaks_flat_palette_unpack_neon_(uint8x16_t palette_indices_u8x16,
                                                                      uint8x16_t *classes_out_u8x16,

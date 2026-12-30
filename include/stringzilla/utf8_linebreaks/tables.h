@@ -953,10 +953,10 @@ sz_align_(64) static const sz_u8_t sz_utf8_linebreaks_palette_dotted_[256] = {
  *  @brief SIMD palette-index tables mapping a codepoint to the 6-bit palette index to unpack.
  *
  *  @c bmp_page_lut_ maps <tt>cp >> 8</tt> to a page index and doubles as the page LUT of the flat BMP
- *  classifier below; <tt>sz_utf8_linebreaks_palette_*</tt> unpacks the resulting index. Astral codepoints,
- *  cp ≥ 0x10000 addressed by <tt>cp - 0x10000</tt>, resolve via a 5-nibble in-register @c vpshufb cascade
- *  over stage1, stage2 in low and high planes, stage3 in low and high planes, and stage4,
- *  exhaustively bit-exact with the serial oracle. Derived by:
+ *  classifier below; <tt>sz_utf8_linebreaks_palette_*</tt> unpacks the resulting index. Astral
+ *  codepoints, cp ≥ 0x10000 addressed by <tt>cp - 0x10000</tt>, resolve via a 5-nibble in-register
+ *  @c vpshufb cascade over stage1, stage2 in low and high planes, stage3 in low and high planes,
+ *  and stage4, exhaustively bit-exact with the serial oracle. Derived by:
  *
  *  @code{.py}
  *  # ASTRAL: palette index per (cp-0x10000) deduplicated into a 5-nibble cascade.

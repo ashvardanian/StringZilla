@@ -49,7 +49,7 @@ extern "C" {
  *  The second half only runs when more than sixteen cold starts are present. Every other lane keeps
  *  its prior value.
  */
-STRINGZILLA_INLINE __m512i sz_utf8_sentence_break_cold_compact_icelake_( //
+STRINGZILLA_INLINE __m512i sz_utf8_sentences_cold_compact_icelake_( //
     __m512i classes_u8x64, __m512i high_bytes_u8x64, __m512i low_bytes_u8x64, sz_u64_t cold_starts) {
     __mmask64 const cold_start_mask_m64 = _cvtu64_mask64(cold_starts);
     __m512i const high_packed_u8x64 = _mm512_maskz_compress_epi8(cold_start_mask_m64, high_bytes_u8x64);
@@ -79,13 +79,13 @@ STRINGZILLA_INLINE __m512i sz_utf8_sentence_break_cold_compact_icelake_( //
  *      @p low_u8x64 byte halves, into per-lane Sentence_Break properties.
  *
  *  The dominant <tt>cp < 0x800</tt> region, Latin, Greek, Cyrillic, Arabic, and Hebrew, is resolved by an
- *  in-register @c vpermi2b page network over @c sz_utf8_sentence_break_flat_lut_0800_; the big
+ *  in-register @c vpermi2b page network over @c sz_utf8_sentences_flat_lut_0800_; the big
  *  homogeneous OLetter blocks, CJK, Hangul, and so on, by arithmetic range compares with zero data;
  *  the cold 3-byte-BMP residue by a page-compressed flat table read with one @c vpgatherdd per
- *  sixteen lanes, as in @ref sz_utf8_sentence_break_cold_compact_icelake_. No scalar per-lane loop,
- *  no stack round-trip. Astral 4-byte lanes are reconstructed to full 21-bit codepoints in
- *  register, four 16-lane chunks, and resolved through the canonical sorted astral range list with
- *  arithmetic compares, all 64 lanes uniformly.
+ *  sixteen lanes, as in @ref sz_utf8_sentences_cold_compact_icelake_. No scalar per-lane loop, no
+ *  stack round-trip. Astral 4-byte lanes are reconstructed to full 21-bit codepoints in register,
+ *  four 16-lane chunks, and resolved through the canonical sorted astral range list with arithmetic
+ *  compares, all 64 lanes uniformly.
  *
  *  @param[in] raw_window_u8x64 The raw 64 input bytes, codepoint lead and continuation bytes,
  *      one lane each.
@@ -154,9 +154,8 @@ STRINGZILLA_INLINE __m512i sz_utf8_sentences_classify_window_icelake_(          
             _mm512_slli_epi16(_mm512_and_si512(high_u8x64, _mm512_set1_epi8(0x07)), 1), low_high_bit_u8x64);
         __m512i small_class_u8x64 = _mm512_setzero_si512();
         for (int pair = 0; pair < 16; ++pair) {
-            __m512i const seg_lo_u8x64 = _mm512_loadu_si512(sz_utf8_sentence_break_flat_lut_0800_ + (2 * pair) * 64);
-            __m512i const seg_hi_u8x64 = _mm512_loadu_si512(sz_utf8_sentence_break_flat_lut_0800_ +
-                                                            (2 * pair + 1) * 64);
+            __m512i const seg_lo_u8x64 = _mm512_loadu_si512(sz_utf8_sentences_flat_lut_0800_ + (2 * pair) * 64);
+            __m512i const seg_hi_u8x64 = _mm512_loadu_si512(sz_utf8_sentences_flat_lut_0800_ + (2 * pair + 1) * 64);
             __m512i const permuted_u8x64 = _mm512_permutex2var_epi8(seg_lo_u8x64, in_seven_u8x64, seg_hi_u8x64);
             __mmask64 const hit_m64 = _mm512_cmpeq_epi8_mask(page_u8x64, _mm512_set1_epi8((char)pair));
             small_class_u8x64 = _mm512_mask_mov_epi8(small_class_u8x64, hit_m64, permuted_u8x64);
@@ -170,8 +169,8 @@ STRINGZILLA_INLINE __m512i sz_utf8_sentences_classify_window_icelake_(          
     // anyway, so skipping it is byte-identical.
     __mmask64 const cold_residual_m64 = cold_lanes_m64 & ~oletter_m64;
     if (cold_residual_m64)
-        classes_u8x64 = sz_utf8_sentence_break_cold_compact_icelake_(classes_u8x64, high_u8x64, low_u8x64,
-                                                                     _cvtmask64_u64(cold_residual_m64));
+        classes_u8x64 = sz_utf8_sentences_cold_compact_icelake_(classes_u8x64, high_u8x64, low_u8x64,
+                                                                _cvtmask64_u64(cold_residual_m64));
 
     classes_u8x64 = _mm512_mask_mov_epi8(classes_u8x64, oletter_m64,
                                          _mm512_set1_epi8((char)sz_utf8_sentences_oletter_k));

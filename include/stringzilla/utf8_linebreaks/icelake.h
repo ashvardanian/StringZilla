@@ -207,9 +207,9 @@ STRINGZILLA_INLINE void sz_utf8_linebreaks_descriptor_unpack_half_icelake_(__m51
  *  @c vpmovwb. Bit-identical to the cascade's class, side and dotted byte-table permutes,
  *  @c palette_class_ and its siblings, which carry the same resolution baked in.
  */
-STRINGZILLA_INLINE void sz_line_break_flat_palette_unpack_icelake_(__m512i palette_indices_u8x64,
-                                                                   __m512i *classes_out_u8x64, __m512i *side_out_u8x64,
-                                                                   sz_u64_t *dotted_out) {
+STRINGZILLA_INLINE void sz_utf8_linebreaks_flat_palette_unpack_icelake_(__m512i palette_indices_u8x64,
+                                                                        __m512i *classes_out_u8x64,
+                                                                        __m512i *side_out_u8x64, sz_u64_t *dotted_out) {
     __m512i const palette_low_tile_u16x32 = _mm512_load_si512((void const *)sz_utf8_linebreaks_flat_palette_);
     __m512i const palette_high_tile_u16x32 = _mm512_load_si512((void const *)(sz_utf8_linebreaks_flat_palette_ + 32));
     __m512i const indices_low_u16x32 = _mm512_cvtepu8_epi16(_mm512_castsi512_si256(palette_indices_u8x64));
@@ -234,7 +234,7 @@ STRINGZILLA_INLINE void sz_line_break_flat_palette_unpack_icelake_(__m512i palet
 
 /** Per-window byte-lane classification: class and side per lane, plus the effective-start
  *  and U+FFFD masks. */
-typedef struct sz_line_break_classified_t {
+typedef struct sz_utf8_linebreaks_classified_t {
 
     /** Per-byte-lane Line_Break class (valid only on @c starts lanes). */
     __m512i classes_u8x64;
@@ -256,7 +256,7 @@ typedef struct sz_line_break_classified_t {
 
     /** Bytes loaded into this window (<= 64). */
     sz_size_t loaded;
-} sz_line_break_classified_t;
+} sz_utf8_linebreaks_classified_t;
 
 /**
  *  @brief Classify a decoded 64-byte window onto byte-start lanes, in-register and zero-scalar.
@@ -267,8 +267,8 @@ typedef struct sz_line_break_classified_t {
  *  decoded value - page, trie, big or astral - matching the serial resolution precedence. The BMP
  *  trie uses the shared substrate @c trie_walk_icelake_.
  */
-STRINGZILLA_INLINE sz_line_break_classified_t sz_utf8_linebreaks_classify_window_icelake_(sz_utf8_rune_window_t window,
-                                                                                          __m512i lane_identity_u8x64) {
+STRINGZILLA_INLINE sz_utf8_linebreaks_classified_t sz_utf8_linebreaks_classify_window_icelake_(
+    sz_utf8_rune_window_t window, __m512i lane_identity_u8x64) {
     sz_u64_t const loaded_mask = sz_u64_mask_until_(window.loaded);
     sz_u64_t const continuation = _cvtmask64_u64(window.continuation) & loaded_mask;
     sz_u64_t const two_byte = _cvtmask64_u64(window.two_byte_starts);
@@ -389,7 +389,7 @@ STRINGZILLA_INLINE sz_line_break_classified_t sz_utf8_linebreaks_classify_window
     //  Expand the flat-palette indices to the LB1-resolved class byte, the engine side byte and the DottedCircle mask.
     __m512i classes_u8x64, side_u8x64;
     sz_u64_t dotted;
-    sz_line_break_flat_palette_unpack_icelake_(palette_indices_u8x64, &classes_u8x64, &side_u8x64, &dotted);
+    sz_utf8_linebreaks_flat_palette_unpack_icelake_(palette_indices_u8x64, &classes_u8x64, &side_u8x64, &dotted);
 
     if (is_astral) {
         //  Astral is rare: reconstruct the full 32-bit codepoint per sixteen-lane group and resolve through the
@@ -444,7 +444,7 @@ STRINGZILLA_INLINE sz_line_break_classified_t sz_utf8_linebreaks_classify_window
         dotted = (dotted & ~is_astral) | (astral_dotted & is_astral);
     }
 
-    sz_line_break_classified_t result;
+    sz_utf8_linebreaks_classified_t result;
     result.classes_u8x64 = classes_u8x64;
     result.side_u8x64 = side_u8x64;
     result.dotted = dotted & starts;
@@ -514,7 +514,7 @@ typedef struct sz_utf8_linebreaks_byte_frame_t {
 } sz_utf8_linebreaks_byte_frame_t;
 
 STRINGZILLA_INLINE sz_utf8_linebreaks_byte_frame_t sz_utf8_linebreaks_byte_frame_icelake_(
-    sz_line_break_classified_t classified) {
+    sz_utf8_linebreaks_classified_t classified) {
     sz_u64_t const starts = classified.starts, non_start = classified.non_start;
     sz_u64_t const mark_start =
         (sz_utf8_linebreaks_class_mask_icelake_(classified.classes_u8x64, sz_utf8_linebreaks_cm_k) |
@@ -555,7 +555,7 @@ STRINGZILLA_INLINE sz_utf8_linebreaks_byte_frame_t sz_utf8_linebreaks_byte_frame
  *  @c sz_u64_t work lives here, so the rule engine that consumes the frame stays fully portable.
  */
 STRINGZILLA_INLINE sz_utf8_linebreaks_frame_t sz_utf8_linebreaks_build_frame_icelake_(
-    sz_line_break_classified_t classified, sz_u8_t *effective_class_byte_out, sz_u8_t *side_byte_out) {
+    sz_utf8_linebreaks_classified_t classified, sz_u8_t *effective_class_byte_out, sz_u8_t *side_byte_out) {
     sz_utf8_linebreaks_byte_frame_t const byte_frame = sz_utf8_linebreaks_byte_frame_icelake_(classified);
     __m512i const classes_u8x64 = byte_frame.classes_u8x64;
     //  LB10 reclassifies a lone CM/ZWJ to AL; its descriptor side bits (EAW/Pi/Pf/...) must go with it, else LB19/LB15
@@ -592,7 +592,7 @@ STRINGZILLA_INLINE sz_utf8_linebreaks_frame_t sz_utf8_linebreaks_build_frame_ice
  *  delegate every LB1-LB31 decision to the portable @ref sz_utf8_linebreaks_decide_window_. Kept as
  *  the driver's call target so the forward driver is unchanged. */
 STRINGZILLA_INLINE sz_utf8_linebreaks_window_t sz_utf8_linebreaks_decide_window_icelake_(
-    sz_line_break_classified_t classified, sz_utf8_linebreaks_carry_t carry, sz_utf8_linebreaks_carry_t *carry_out,
+    sz_utf8_linebreaks_classified_t classified, sz_utf8_linebreaks_carry_t carry, sz_utf8_linebreaks_carry_t *carry_out,
     sz_size_t complete_limit, sz_bool_t more_text) {
     sz_u8_t effective_class_byte[64], side_byte[64];
     sz_utf8_linebreaks_frame_t const frame = sz_utf8_linebreaks_build_frame_icelake_(classified, effective_class_byte,
@@ -660,8 +660,8 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_linebreaks_icelake_( //
                                                                                  lane_identity_u8x64);
         sz_bool_t const more_text = (sz_bool_t)(position + window.loaded < length);
         sz_size_t const complete_limit = sz_utf8_linebreaks_complete_limit_icelake_(window, more_text);
-        sz_line_break_classified_t const classified = sz_utf8_linebreaks_classify_window_icelake_(window,
-                                                                                                  lane_identity_u8x64);
+        sz_utf8_linebreaks_classified_t const classified = sz_utf8_linebreaks_classify_window_icelake_(
+            window, lane_identity_u8x64);
 
         sz_utf8_linebreaks_carry_t carry_next = carry;
         sz_utf8_linebreaks_window_t const win = sz_utf8_linebreaks_decide_window_icelake_(

@@ -67,7 +67,7 @@ STRINGZILLA_INLINE void sz_substrings_search_bytes_powervsx(sz_substrings_engine
 STRINGZILLA_INLINE sz_substrings_walks_t sz_substrings_walks_powervsx_(void) {
     sz_substrings_walks_t walks;
     walks.count_bytes = &sz_substrings_count_bytes_powervsx_;
-    walks.find_bytes = &sz_substrings_search_bytes_powervsx_;
+    walks.search_bytes = &sz_substrings_search_bytes_powervsx_;
     return walks;
 }
 

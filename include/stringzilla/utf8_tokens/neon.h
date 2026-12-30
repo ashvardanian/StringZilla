@@ -349,8 +349,8 @@ STRINGZILLA_INLINE uint8x16_t sz_utf8_tokens_bmp_membership_neon_(uint8x16_t win
  *  selects an L1 group; group × 256 + sub selects a bitmap row id (group < 2, so the two 256-entry
  *  halves of the L2 table are read and blended by the group bit); the bit <tt>(low8 & 7)</tt> is tested.
  */
-STRINGZILLA_INLINE uint8x16_t sz_delimiter_astral_membership_neon_(uint8x16_t window_u8x16, uint8x16_t next1_u8x16,
-                                                                   uint8x16_t next2_u8x16, uint8x16_t next3_u8x16) {
+STRINGZILLA_INLINE uint8x16_t sz_utf8_tokens_astral_membership_neon_(uint8x16_t window_u8x16, uint8x16_t next1_u8x16,
+                                                                     uint8x16_t next2_u8x16, uint8x16_t next3_u8x16) {
     uint8x16_t const b0_u8x16 = vandq_u8(window_u8x16, vdupq_n_u8(0x07));
     uint8x16_t const b1_u8x16 = vandq_u8(next1_u8x16, vdupq_n_u8(0x3F));
     uint8x16_t const b2_u8x16 = vandq_u8(next2_u8x16, vdupq_n_u8(0x3F));
@@ -375,9 +375,9 @@ STRINGZILLA_INLINE uint8x16_t sz_delimiter_astral_membership_neon_(uint8x16_t wi
         uint8x16_t const plane_same_u8x16 = vandq_u8(remaining_u8x16, vceqq_u8(cp_hi_u8x16, vdupq_n_u8(shared_hi)));
         sz_u8_t const shared_sub = vmaxvq_u8(vandq_u8(sub_u8x16, plane_same_u8x16));
         sz_u8_t const *row =
-            sz_utf8_delimiter_astral_bitmaps_ +
-            (sz_size_t)sz_utf8_delimiter_astral_l2_[(sz_size_t)sz_utf8_delimiter_astral_l1_[shared_hi - 1] * 256 +
-                                                    shared_sub] *
+            sz_utf8_tokens_astral_bitmaps_ +
+            (sz_size_t)
+                    sz_utf8_tokens_astral_l2_[(sz_size_t)sz_utf8_tokens_astral_l1_[shared_hi - 1] * 256 + shared_sub] *
                 32;
         uint8x16x2_t const row_pair_u8x16x2 = vld1q_u8_x2(row);
         uint8x16_t const same_u8x16 = vandq_u8(plane_same_u8x16, vceqq_u8(sub_u8x16, vdupq_n_u8(shared_sub)));
@@ -518,16 +518,13 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_neon_(  //
                 member |= sz_utf8_movemask16_neon_(bmp_u8x16) << (16 * quarter);
             }
             // Blend astral over the four-byte lanes; the per-lane BMP/astral decision stays exact on the bit masks.
-            if (four_byte) {
-                sz_u64_t astral_member = 0;
-                for (int quarter = 0; quarter < 4; ++quarter) {
-                    uint8x16_t const astral_u8x16 = sz_delimiter_astral_membership_neon_(
-                        decoded.window_u8x16s[quarter], next1_u8x16[quarter], next2_u8x16[quarter],
-                        next3_u8x16[quarter]);
-                    astral_member |= sz_utf8_movemask16_neon_(astral_u8x16) << (16 * quarter);
-                }
-                member = (member & ~four_byte) | (astral_member & four_byte);
+            sz_u64_t astral_member = 0;
+            for (int quarter = 0; four_byte && quarter < 4; ++quarter) {
+                uint8x16_t const astral_u8x16 = sz_utf8_tokens_astral_membership_neon_(
+                    decoded.window_u8x16s[quarter], next1_u8x16[quarter], next2_u8x16[quarter], next3_u8x16[quarter]);
+                astral_member |= sz_utf8_movemask16_neon_(astral_u8x16) << (16 * quarter);
             }
+            member = (member & ~four_byte) | (astral_member & four_byte);
 
             hits = member & valid_starts;
         }

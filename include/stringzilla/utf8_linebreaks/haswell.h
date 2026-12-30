@@ -104,16 +104,17 @@ STRINGZILLA_INLINE void sz_utf8_linebreaks_flat_palette_descriptors_haswell_(__m
  *  @brief Expand thirty-two flat-palette indices to the LB1-resolved class byte, the engine side
  *      byte and the all-ones DottedCircle lane mask.
  *
- *  The AVX2 twin of @ref sz_line_break_flat_palette_unpack_icelake_. Every descriptor field the
- *  engine reads lives below bit 14 - class in bits 0-5, Pi/Pf in 6/7, EAW and Cn|Ext in 8/9,
- *  SA-is-mark in 12, DottedCircle in 13 - so the whole unpack stays in the byte domain over the
- *  descriptor's low and high byte, with no 16-bit lane widening. Applies the serial resolution
+ *  The AVX2 twin of @ref sz_utf8_linebreaks_flat_palette_unpack_icelake_. Every descriptor field
+ *  the engine reads lives below bit 14 - class in bits 0-5, Pi/Pf in 6/7, EAW and Cn|ExtPict in
+ *  8/9, SA-is-mark in 12, DottedCircle in 13 - so the whole unpack stays in the byte domain over
+ *  the descriptor's low and high byte, with no 16-bit lane widening. Applies the serial resolution
  *  aliasing (SA → AL/CM, AI/SG/XX → AL, CJ → NS); the RI and ZWJ side bits come from the raw class,
  *  the mark side bit from the resolved class.
  */
-STRINGZILLA_INLINE void sz_line_break_flat_palette_unpack_haswell_(__m256i palette_indices_u8x32,
-                                                                   __m256i *classes_out_u8x32, __m256i *side_out_u8x32,
-                                                                   __m256i *dotted_select_out_u8x32) {
+STRINGZILLA_INLINE void sz_utf8_linebreaks_flat_palette_unpack_haswell_(__m256i palette_indices_u8x32,
+                                                                        __m256i *classes_out_u8x32,
+                                                                        __m256i *side_out_u8x32,
+                                                                        __m256i *dotted_select_out_u8x32) {
     __m256i descriptor_low_bytes_u8x32, descriptor_high_bytes_u8x32;
     sz_utf8_linebreaks_flat_palette_descriptors_haswell_(palette_indices_u8x32, &descriptor_low_bytes_u8x32,
                                                          &descriptor_high_bytes_u8x32);
@@ -271,7 +272,8 @@ STRINGZILLA_INLINE sz_u8_t sz_utf8_linebreaks_byte_at_haswell_(__m256i lanes_lo_
 }
 
 /** Per-window AVX2 byte-lane classification: class and side per lane as two @c __m256i halves, plus
- *  the effective-start and U+FFFD masks. The Haswell twin of @ref sz_line_break_classified_t. */
+ *  the effective-start and U+FFFD masks. The Haswell twin of @ref sz_utf8_linebreaks_classified_t.
+ *   */
 typedef struct sz_utf8_linebreaks_classified_haswell_t {
 
     /** Per-byte-lane Line_Break class, lanes [0,32) (valid only on @c starts lanes). */
@@ -468,10 +470,10 @@ STRINGZILLA_INLINE sz_utf8_linebreaks_classified_haswell_t sz_utf8_linebreaks_cl
 
     sz_utf8_linebreaks_classified_haswell_t result;
     __m256i dotted_select_low_u8x32, dotted_select_high_u8x32;
-    sz_line_break_flat_palette_unpack_haswell_(palette_indices_low_u8x32, &result.classes_low_u8x32,
-                                               &result.side_low_u8x32, &dotted_select_low_u8x32);
-    sz_line_break_flat_palette_unpack_haswell_(palette_indices_high_u8x32, &result.classes_high_u8x32,
-                                               &result.side_high_u8x32, &dotted_select_high_u8x32);
+    sz_utf8_linebreaks_flat_palette_unpack_haswell_(palette_indices_low_u8x32, &result.classes_low_u8x32,
+                                                    &result.side_low_u8x32, &dotted_select_low_u8x32);
+    sz_utf8_linebreaks_flat_palette_unpack_haswell_(palette_indices_high_u8x32, &result.classes_high_u8x32,
+                                                    &result.side_high_u8x32, &dotted_select_high_u8x32);
     if (is_astral) {
         //  The astral cascade is addressed by offset = codepoint - 0x10000; the codepoint's plane
         //  byte is `(cp>>16)` (>=1 for astral), so the offset plane nibble is `plane - 1`. The low

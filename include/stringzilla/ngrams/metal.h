@@ -118,9 +118,9 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_metal(sz_ngrams_engine_t *engi
     sz_allocator_t unified;
     if (allocator) unified = *allocator;
     else sz_unused_(sz_allocator_init_unified_metal_(&unified));
-    sz_status_t const opened = sz_ngrams_engine_init_(queries, window_widths, window_widths_count,
-                                                      sizeof(sz_ngrams_geometry_metal_t), &unified, stream, &built);
-    if (opened != sz_success_k) return opened;
+    sz_status_t status = sz_ngrams_engine_init_(queries, window_widths, window_widths_count,
+                                                sizeof(sz_ngrams_geometry_metal_t), &unified, stream, &built);
+    if (status != sz_success_k) return status;
     sz_metal_bound_t bound;
     if (!sz_metal_resolve_(record, built.tables.host, built.tables.bytes, &bound)) {
         sz_ngrams_engine_free_(&built, stream);
@@ -133,7 +133,7 @@ STRINGZILLA_API sz_status_t sz_ngrams_engine_init_metal(sz_ngrams_engine_t *engi
     for (sz_size_t index = 0; index != built.count; ++index)
         longest_query = sz_max_of_two(longest_query, (sz_size_t)built.lengths[index]);
     sz_allocator_t host;
-    sz_status_t const status = sz_allocator_init_heap(&host);
+    status = sz_allocator_init_heap(&host);
     if (status != sz_success_k) {
         sz_ngrams_engine_free_(&built, stream);
         return status;

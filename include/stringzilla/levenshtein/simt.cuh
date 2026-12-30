@@ -97,9 +97,9 @@ STRINGZILLA_DEVICE void sz_levenshtein_walk_simt_(
     sz_size_t query_index = order[row_index];
     sz_levenshtein_query_t query = sz_levenshtein_engine_row_(&engine, query_index);
     sz_size_t *row = distances + query_index * distances_stride;
-    sz_levenshtein_u64x1_state_serial_t state;
-    sz_levenshtein_u64x1_vertical_serial_t verticals[sz_levenshtein_thread_words_max_simt_k];
-    sz_levenshtein_u64x1_init_serial(&state, verticals, words, &query);
+    sz_levenshtein_state_u64x1_serial_t state;
+    sz_levenshtein_vertical_u64x1_serial_t verticals[sz_levenshtein_thread_words_max_simt_k];
+    sz_levenshtein_init_u64x1_serial(&state, verticals, words, &query);
 
     // One byte per step is one uncoalesced sector per step, and at a one-word query that load is most of the
     // round. A text's eight bytes span two aligned words, and the second is read only once it holds
@@ -113,7 +113,7 @@ STRINGZILLA_DEVICE void sz_levenshtein_walk_simt_(
     sz_u64_t word = left ? cursor[0] : 0;
     for (;;) {
         if (!left || (sz_ssize_t)state.score - (sz_ssize_t)left > radius) {
-            *slot_out = sz_levenshtein_bounded_(sz_levenshtein_u64x1_score_serial(&state, candidate), bound);
+            *slot_out = sz_levenshtein_bounded_(sz_levenshtein_score_u64x1_serial(&state, candidate), bound);
             if (!draw(&queue, tile_size, candidates.count, &drawn_row, &drawn)) break;
             candidate = candidate_order ? candidate_order[drawn] : drawn;
             if (drawn_row != row_index) {
@@ -127,7 +127,7 @@ STRINGZILLA_DEVICE void sz_levenshtein_walk_simt_(
             shift = (sz_u32_t)((sz_size_t)text & 7) * 8;
             cursor = (sz_u64_t const *)(text - shift / 8);
             word = left ? cursor[0] : 0;
-            sz_levenshtein_u64x1_init_serial(&state, verticals, words, &query);
+            sz_levenshtein_init_u64x1_serial(&state, verticals, words, &query);
             continue;
         }
         sz_u64_t const following = left + shift / 8 > 8 ? cursor[1] : 0;
@@ -138,14 +138,14 @@ STRINGZILLA_DEVICE void sz_levenshtein_walk_simt_(
             // Each slot steps the state the last one left, so copies only crowd the registers.
 #pragma unroll 1
             for (sz_size_t slot = 0; slot != 8; ++slot)
-                sz_levenshtein_u64x1_step_masks_serial_(
+                sz_levenshtein_step_masks_u64x1_serial_(
                     &state, verticals, words, &query,
                     query.masks + query.byte_to_class[(sz_u8_t)(octet >> (slot * 8))] * query.stride, 1);
             left -= 8;
             continue;
         }
         for (sz_size_t slot = 0; slot != left; ++slot)
-            sz_levenshtein_u64x1_step_masks_serial_(
+            sz_levenshtein_step_masks_u64x1_serial_(
                 &state, verticals, words, &query,
                 query.masks + query.byte_to_class[(sz_u8_t)(octet >> (slot * 8))] * query.stride, 1);
         left = 0;
@@ -754,21 +754,21 @@ STRINGZILLA_DEVICE void sz_levenshtein_walk_utf8_simt_(
     sz_size_t query_index = order[row_index];
     sz_levenshtein_query_t query = sz_levenshtein_engine_row_(&engine, query_index);
     sz_size_t *row = distances + query_index * distances_stride;
-    sz_levenshtein_u64x1_state_serial_t state;
-    sz_levenshtein_u64x1_vertical_serial_t verticals[sz_levenshtein_thread_words_max_simt_k];
-    sz_levenshtein_u64x1_init_serial(&state, verticals, words, &query);
+    sz_levenshtein_state_u64x1_serial_t state;
+    sz_levenshtein_vertical_u64x1_serial_t verticals[sz_levenshtein_thread_words_max_simt_k];
+    sz_levenshtein_init_u64x1_serial(&state, verticals, words, &query);
     sz_cptr_t text = sz_strings_start_simt_(candidates, candidate);
     sz_size_t length = sz_strings_length_simt_(candidates, candidate);
     sz_size_t position = 0;
     for (;;) {
         if (position < length && (sz_ssize_t)state.score - (sz_ssize_t)(length - position) <= radius) {
             sz_rune_t const rune = sz_levenshtein_next_rune_(text, length, &position);
-            sz_levenshtein_u64x1_step_masks_serial_(
+            sz_levenshtein_step_masks_u64x1_serial_(
                 &state, verticals, words, &query, query.masks + sz_levenshtein_utf8_class(&query, rune) * query.stride,
                 1);
             continue;
         }
-        row[candidate] = sz_levenshtein_bounded_(sz_levenshtein_u64x1_score_serial(&state, candidate), bound);
+        row[candidate] = sz_levenshtein_bounded_(sz_levenshtein_score_u64x1_serial(&state, candidate), bound);
         if (!draw(&queue, tile_size, candidates.count, &drawn_row, &drawn)) break;
         candidate = candidate_order ? candidate_order[drawn] : drawn;
         if (drawn_row != row_index) {
@@ -779,7 +779,7 @@ STRINGZILLA_DEVICE void sz_levenshtein_walk_utf8_simt_(
         text = sz_strings_start_simt_(candidates, candidate);
         length = sz_strings_length_simt_(candidates, candidate);
         position = 0;
-        sz_levenshtein_u64x1_init_serial(&state, verticals, words, &query);
+        sz_levenshtein_init_u64x1_serial(&state, verticals, words, &query);
     }
 }
 
@@ -1345,19 +1345,19 @@ STRINGZILLA_DEVICE void sz_levenshtein_long_simt_(sz_levenshtein_engine_t engine
             for (sz_size_t cursor = 0; cursor < length; ++score) sz_levenshtein_next_rune_(text, length, &cursor);
     }
     else {
-        sz_levenshtein_u64x1_vertical_serial_t *const verticals =
-            (sz_levenshtein_u64x1_vertical_serial_t *)sz_advance_bytes_(workspace, pair * batch.scratch_stride);
-        sz_levenshtein_u64x1_state_serial_t state;
-        sz_levenshtein_u64x1_init_serial(&state, verticals, words, &query);
+        sz_levenshtein_vertical_u64x1_serial_t *const verticals =
+            (sz_levenshtein_vertical_u64x1_serial_t *)sz_advance_bytes_(workspace, pair * batch.scratch_stride);
+        sz_levenshtein_state_u64x1_serial_t state;
+        sz_levenshtein_init_u64x1_serial(&state, verticals, words, &query);
         for (sz_size_t cursor = 0; cursor < length;) {
             sz_u32_t const class_id = engine.symbol == sz_levenshtein_bytes_k
                                           ? query.byte_to_class[(sz_u8_t)text[cursor++]]
                                           : sz_levenshtein_utf8_class(&query,
                                                                       sz_levenshtein_next_rune_(text, length, &cursor));
-            sz_levenshtein_u64x1_step_masks_serial_(&state, verticals, words, &query,
+            sz_levenshtein_step_masks_u64x1_serial_(&state, verticals, words, &query,
                                                     query.masks + class_id * query.stride, 1);
         }
-        score = sz_levenshtein_u64x1_score_serial(&state, 0);
+        score = sz_levenshtein_score_u64x1_serial(&state, 0);
     }
     distances[query_index * batch.distances_stride + candidate] = sz_levenshtein_bounded_(score, batch.bound);
 }
@@ -1405,7 +1405,7 @@ STRINGZILLA_INLINE sz_levenshtein_long_layout_simt_t sz_levenshtein_long_layout_
     }
     else
         pair_bytes = layout.scratch_stride = sz_levenshtein_query_words(queries.length_max) *
-                                             sizeof(sz_levenshtein_u64x1_vertical_serial_t);
+                                             sizeof(sz_levenshtein_vertical_u64x1_serial_t);
     sz_size_t capacity = sz_min_of_two(tiled ? resident * 4 : resident * sz_levenshtein_long_threads_simt_k * 4,
                                        (sz_size_t)sz_levenshtein_gpu_grid_rows_max_k);
     if (pair_bytes)

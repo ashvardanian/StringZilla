@@ -314,8 +314,8 @@ STRINGZILLA_INLINE __mmask64 sz_utf8_tokens_bmp_membership_icelake_(__m512i wind
  *  group × 256 names the bitmap row, and the bit <tt>(offset & 7)</tt> is tested. The walk covers all 64
  *  lanes, and the caller blends the result onto the four-byte lanes.
  */
-STRINGZILLA_INLINE __mmask64 sz_delimiter_astral_membership_icelake_(__m512i window_u8x64, __m512i next1_u8x64,
-                                                                     __m512i next2_u8x64, __m512i next3_u8x64) {
+STRINGZILLA_INLINE __mmask64 sz_utf8_tokens_astral_membership_icelake_(__m512i window_u8x64, __m512i next1_u8x64,
+                                                                       __m512i next2_u8x64, __m512i next3_u8x64) {
     __m512i const byte0_u8x64 = _mm512_and_si512(window_u8x64, _mm512_set1_epi8(0x07));
     __m512i const byte1_u8x64 = _mm512_and_si512(next1_u8x64, _mm512_set1_epi8(0x3F));
     __m512i const byte2_u8x64 = _mm512_and_si512(next2_u8x64, _mm512_set1_epi8(0x3F));
@@ -339,11 +339,11 @@ STRINGZILLA_INLINE __mmask64 sz_delimiter_astral_membership_icelake_(__m512i win
         __m512i const offset_u32x16 = _mm512_sub_epi32(codepoint_u32x16, _mm512_set1_epi32(0x10000));
         __m512i const super_u32x16 = _mm512_and_si512(_mm512_srli_epi32(offset_u32x16, 16), _mm512_set1_epi32(0x0F));
         __m512i const group_u32x16 = sz_utf8_rune_lut_cascade_icelake_(
-            sz_utf8_delimiter_astral_l1_, (int)sz_size_divide_round_up(16, 64), super_u32x16);
+            sz_utf8_tokens_astral_l1_, (int)sz_size_divide_round_up(16, 64), super_u32x16);
         __m512i const sub_u32x16 = _mm512_and_si512(_mm512_srli_epi32(offset_u32x16, 8), _mm512_set1_epi32(0xFF));
         __m512i const l2_index_u32x16 = _mm512_add_epi32(_mm512_slli_epi32(group_u32x16, 8), sub_u32x16);
         __m512i const row_u32x16 = sz_utf8_rune_lut_cascade_icelake_(
-            sz_utf8_delimiter_astral_l2_, (int)sz_size_divide_round_up(sz_utf8_tokens_astral_groups_count_k * 256, 64),
+            sz_utf8_tokens_astral_l2_, (int)sz_size_divide_round_up(sz_utf8_tokens_astral_groups_count_k * 256, 64),
             l2_index_u32x16);
         __m512i const low8_u32x16 = _mm512_and_si512(offset_u32x16, _mm512_set1_epi32(0xFF));
         __m128i const row_packed_u8x16 = _mm512_cvtepi32_epi8(row_u32x16);
@@ -365,9 +365,9 @@ STRINGZILLA_INLINE __mmask64 sz_delimiter_astral_membership_icelake_(__m512i win
             _mm512_and_si512(_mm512_unpackhi_epi8(row_bytes_u8x64, _mm512_setzero_si512()), _mm512_set1_epi16(0x00FF)),
             5),
         _mm512_and_si512(_mm512_unpackhi_epi8(nibble_u8x64, _mm512_setzero_si512()), _mm512_set1_epi16(0x001F)));
-    __m512i const byte_lo_u16x32 = sz_utf8_rune_gather_byte_(sz_utf8_delimiter_astral_bitmaps_,
+    __m512i const byte_lo_u16x32 = sz_utf8_rune_gather_byte_(sz_utf8_tokens_astral_bitmaps_,
                                                              sz_utf8_tokens_astral_bitmaps_count_k * 32, idx_lo_u16x32);
-    __m512i const byte_hi_u16x32 = sz_utf8_rune_gather_byte_(sz_utf8_delimiter_astral_bitmaps_,
+    __m512i const byte_hi_u16x32 = sz_utf8_rune_gather_byte_(sz_utf8_tokens_astral_bitmaps_,
                                                              sz_utf8_tokens_astral_bitmaps_count_k * 32, idx_hi_u16x32);
     __m512i const bitmap_byte_u8x64 = _mm512_packus_epi16(byte_lo_u16x32, byte_hi_u16x32);
     return sz_utf8_tokens_test_bit_icelake_(bitmap_byte_u8x64, low_bytes_u8x64);
@@ -470,8 +470,8 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_icelake_( //
                                                                       decoded.low_byte_u8x64);
         __mmask64 const four_byte_m64 = decoded.four_byte_starts & span_mask_m64;
         if (four_byte_m64) {
-            __mmask64 const astral_member_m64 = sz_delimiter_astral_membership_icelake_(window_u8x64, next1_u8x64,
-                                                                                        next2_u8x64, next3_u8x64);
+            __mmask64 const astral_member_m64 = sz_utf8_tokens_astral_membership_icelake_(window_u8x64, next1_u8x64,
+                                                                                          next2_u8x64, next3_u8x64);
             member_m64 = (member_m64 & ~four_byte_m64) | (astral_member_m64 & four_byte_m64);
         }
 

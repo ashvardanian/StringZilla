@@ -2361,8 +2361,8 @@ kernel void sz_subdocuments_contains_metal_kernel_(device uchar *scratch [[buffe
 }
 
 /** Clears the header for a call, as the CUDA tier's memsets do: no document malformed and none
- *  routed, and, for a find, zeroes the total slot its scan of the counts leaves past them, or, for
- *  a storing find over no documents, its only boundary. */
+ *  routed, and, for a search, zeroes the total slot its scan of the counts leaves past them,
+ *  or, for a storing search over no documents, its only boundary. */
 kernel void sz_subdocuments_start_metal_kernel_(device uchar *scratch [[buffer(1)]],
                                                 device ulong *matches_offsets [[buffer(5)]],
                                                 constant sz_subdocuments_arguments_metal_t &arguments [[buffer(10)]],

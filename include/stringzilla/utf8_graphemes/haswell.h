@@ -9,8 +9,8 @@
  *  @c sz_utf8_rune_decode_window_haswell_, classified into one packed Grapheme_Cluster_Break
  *  descriptor per lane by a register-resident @c vpshufb nibble cascade, the AVX2 twin of the VBMI
  *  BMP trie and 4-stage astral trie, compacted to a codepoint-dense descriptor byte buffer, and
- *  resolved by the shared portable boundary engine, @c sz_grapheme_window_boundaries_. AVX2 lacks
- *  @c vpermb and @c vpcompressb; there is no per-lane scalar rule loop and no serial deferral.
+ *  resolved by the shared portable boundary engine, @c sz_utf8_graphemes_window_boundaries_. AVX2
+ *  lacks @c vpermb and @c vpcompressb; no lane runs a scalar rule loop or defers to serial.
  */
 #ifndef STRINGZILLA_UTF8_GRAPHEMES_HASWELL_H_
 #define STRINGZILLA_UTF8_GRAPHEMES_HASWELL_H_
@@ -44,7 +44,7 @@ extern "C" {
  *  the whole BMP, Hangul included, with no separate formula. */
 STRINGZILLA_INLINE __m256i sz_utf8_graphemes_bmp_descriptor_haswell_(__m256i high_bytes_u8x32,
                                                                      __m256i low_bytes_u8x32) {
-    return sz_utf8_rune_flat_lookup_haswell_(sz_utf8_grapheme_break_bmp_page_lut_, sz_utf8_grapheme_break_flat_bmp_,
+    return sz_utf8_rune_flat_lookup_haswell_(sz_utf8_graphemes_bmp_page_lut_, sz_utf8_graphemes_flat_bmp_,
                                              high_bytes_u8x32, low_bytes_u8x32);
 }
 
@@ -52,8 +52,8 @@ STRINGZILLA_INLINE __m256i sz_utf8_graphemes_bmp_descriptor_haswell_(__m256i hig
  *  5-nibble cascade, the AVX2 twin of the Ice Lake astral trie. Per-lane bytes: @p plane = (offset
  *  >> 16) & 0xFF with only the low nibble meaningful, @p high = (offset >> 8) & 0xFF,
  *  @p low = offset & 0xFF. Gather-free and bit-exact. */
-STRINGZILLA_INLINE __m256i sz_grapheme_astral_descriptor_haswell_(__m256i plane_u8x32, __m256i high_u8x32,
-                                                                  __m256i low_u8x32) {
+STRINGZILLA_INLINE __m256i sz_utf8_graphemes_astral_descriptor_haswell_(__m256i plane_u8x32, __m256i high_u8x32,
+                                                                        __m256i low_u8x32) {
     __m256i const low_nibble_mask_u8x32 = _mm256_set1_epi8(0x0F);
     __m256i const n4_u8x32 = _mm256_and_si256(plane_u8x32, low_nibble_mask_u8x32);
     __m256i const n3_u8x32 = _mm256_and_si256(_mm256_srli_epi16(high_u8x32, 4), low_nibble_mask_u8x32);
@@ -129,11 +129,11 @@ STRINGZILLA_INLINE sz_u64_t sz_utf8_graphemes_cp_in_range_haswell_(__m256i high_
 }
 
 /** Lanes whose BMP codepoint resolves uniformly to GCB=Other via the CJK and Kana arithmetic
- *  ranges, the AVX2 twin of @c sz_grapheme_cjk_other_icelake_:
+ *  ranges, the AVX2 twin of @c sz_utf8_graphemes_cjk_other_icelake_:
  *  <tt>[0x3000,0xA66E] | [0xD7FC,0xFB1D]</tt> minus the interior Extend and enclosed exceptions. Such
  *  lanes need no cold cascade, as their descriptor is 0. */
-STRINGZILLA_INLINE sz_u64_t sz_grapheme_cjk_other_haswell_(__m256i high_lo_u8x32, __m256i low_lo_u8x32,
-                                                           __m256i high_hi_u8x32, __m256i low_hi_u8x32) {
+STRINGZILLA_INLINE sz_u64_t sz_utf8_graphemes_cjk_other_haswell_(__m256i high_lo_u8x32, __m256i low_lo_u8x32,
+                                                                 __m256i high_hi_u8x32, __m256i low_hi_u8x32) {
     sz_u64_t const run_a = sz_utf8_graphemes_cp_in_range_haswell_(high_lo_u8x32, low_lo_u8x32, high_hi_u8x32,
                                                                   low_hi_u8x32, 0x3000, 0xA66E);
     sz_u64_t const run_b = sz_utf8_graphemes_cp_in_range_haswell_(high_lo_u8x32, low_lo_u8x32, high_hi_u8x32,
@@ -162,8 +162,9 @@ STRINGZILLA_INLINE void sz_utf8_graphemes_next3_haswell_(__m256i window_lo_u8x32
     *next3_hi_u8x32 = _mm256_alignr_epi8(high_successor_u8x32, window_hi_u8x32, 3);
 }
 
-/** Per-window per-lane descriptors as two @c __m256i halves, plus the codepoint-start lane mask and
- *  geometry: the AVX2 twin of the @c sz_utf8_graphemes_classify_window_full_icelake_ outputs. */
+/** Per-window per-lane descriptors as two @c __m256i halves, plus the codepoint-start lane mask
+ *  and geometry: the AVX2 twin of the @c sz_utf8_graphemes_classify_window_full_icelake_ outputs.
+ *   */
 typedef struct sz_utf8_graphemes_classified_haswell_t {
 
     /** Packed descriptor per byte-lane for lanes [0,32), valid only on start lanes. */
@@ -326,7 +327,7 @@ STRINGZILLA_INLINE sz_utf8_graphemes_classified_haswell_t sz_utf8_graphemes_clas
     sz_u64_t cold = non_ascii;
     if (non_ascii) {
         sz_u64_t const cjk_other =
-            sz_grapheme_cjk_other_haswell_(high_lo_u8x32, low_lo_u8x32, high_hi_u8x32, low_hi_u8x32) & non_ascii;
+            sz_utf8_graphemes_cjk_other_haswell_(high_lo_u8x32, low_lo_u8x32, high_hi_u8x32, low_hi_u8x32) & non_ascii;
         cold = non_ascii & ~cjk_other;
         // Force the CJK-other lanes to descriptor 0 (their ASCII-LUT value on a non-ASCII byte is junk; clear it).
         __m256i const cjk_sel_lo_u8x32 = sz_utf8_byte_mask_from_bits_haswell_((sz_u32_t)cjk_other);
@@ -370,10 +371,10 @@ STRINGZILLA_INLINE sz_utf8_graphemes_classified_haswell_t sz_utf8_graphemes_clas
                                                            _mm256_set1_epi8(1));
         __m256i const plane_off_hi_u8x32 = _mm256_sub_epi8(_mm256_and_si256(astral_sel_hi_u8x32, plane_hi_u8x32),
                                                            _mm256_set1_epi8(1));
-        __m256i const astral_lo_u8x32 = sz_grapheme_astral_descriptor_haswell_(plane_off_lo_u8x32, mid_lo_u8x32,
-                                                                               alo_lo_u8x32);
-        __m256i const astral_hi_u8x32 = sz_grapheme_astral_descriptor_haswell_(plane_off_hi_u8x32, mid_hi_u8x32,
-                                                                               alo_hi_u8x32);
+        __m256i const astral_lo_u8x32 = sz_utf8_graphemes_astral_descriptor_haswell_(plane_off_lo_u8x32, mid_lo_u8x32,
+                                                                                     alo_lo_u8x32);
+        __m256i const astral_hi_u8x32 = sz_utf8_graphemes_astral_descriptor_haswell_(plane_off_hi_u8x32, mid_hi_u8x32,
+                                                                                     alo_hi_u8x32);
         desc_lo_u8x32 = _mm256_blendv_epi8(desc_lo_u8x32, astral_lo_u8x32, astral_sel_lo_u8x32);
         desc_hi_u8x32 = _mm256_blendv_epi8(desc_hi_u8x32, astral_hi_u8x32, astral_sel_hi_u8x32);
     }
@@ -480,7 +481,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_graphemes_haswell_( //
         int const codepoint_count = (int)window.codepoint_count;
         sz_u64_t const valid = (codepoint_count >= 64) ? ~0ull : ((1ull << codepoint_count) - 1);
         sz_utf8_graphemes_window_masks_t const masks = sz_utf8_graphemes_build_masks_haswell_(window, valid);
-        sz_u64_t const dense_boundary = sz_grapheme_window_boundaries_(&masks, codepoint_count, valid, &carry);
+        sz_u64_t const dense_boundary = sz_utf8_graphemes_window_boundaries_(&masks, codepoint_count, valid, &carry);
         // Scatter dense boundary bits back to codepoint-start byte lanes (`_pdep_u64` deposits the j-th dense bit into
         // the j-th set start lane), recovering the byte-domain boundary mask the drain consumes.
         sz_u64_t boundary = _pdep_u64(dense_boundary, window.start_lanes);

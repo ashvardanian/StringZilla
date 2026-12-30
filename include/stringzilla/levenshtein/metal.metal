@@ -167,7 +167,7 @@ inline void sz_levenshtein_group_step_metal_(thread ulong *positive, thread ulon
 }
 
 /** One Myers step over @c words_ verticals against the @p masks row of the stepped symbol's class,
- *  the score moving on the last word, as @c sz_levenshtein_u64x1_step_serial steps. */
+ *  the score moving on the last word, as @c sz_levenshtein_step_u64x1_serial steps. */
 template <uint words_>
 inline void sz_levenshtein_step_metal_(thread ulong *positive, thread ulong *negative, thread ulong &score,
                                        device ulong const *masks, ulong last_symbol_bit) {

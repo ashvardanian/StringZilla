@@ -33,8 +33,8 @@ extern "C" {
  *  5-nibble cascade over the Haswell astral stage tables. Per-lane bytes:
  *  @p plane = (offset >> 16) & 0xFF with only the low nibble meaningful, @p high = (offset >> 8)
  *  & 0xFF, @p low = offset & 0xFF. Bit-exact. */
-STRINGZILLA_INLINE svuint8_t sz_grapheme_astral_descriptor_sve2_(svuint8_t plane_u8x, svuint8_t high_u8x,
-                                                                 svuint8_t low_u8x) {
+STRINGZILLA_INLINE svuint8_t sz_utf8_graphemes_astral_descriptor_sve2_(svuint8_t plane_u8x, svuint8_t high_u8x,
+                                                                       svuint8_t low_u8x) {
     svbool_t const all_b8x = svptrue_b8();
     svuint8_t const n4_u8x = svand_n_u8_x(all_b8x, plane_u8x, 0x0F);
     svuint8_t const n3_u8x = svand_n_u8_x(all_b8x, svlsr_n_u8_x(all_b8x, high_u8x, 4), 0x0F);
@@ -84,7 +84,7 @@ STRINGZILLA_INLINE svbool_t sz_utf8_graphemes_cp_in_range_sve2_(svuint8_t high_u
 
 /** Lanes whose BMP codepoint resolves uniformly to GCB=Other via the CJK and Kana arithmetic
  *  ranges. Such lanes need no cold cascade, as their descriptor is 0. */
-STRINGZILLA_INLINE svbool_t sz_grapheme_cjk_other_sve2_(svuint8_t high_u8x, svuint8_t low_u8x) {
+STRINGZILLA_INLINE svbool_t sz_utf8_graphemes_cjk_other_sve2_(svuint8_t high_u8x, svuint8_t low_u8x) {
     svbool_t const all_b8x = svptrue_b8();
     svbool_t const run_a_b8x = sz_utf8_graphemes_cp_in_range_sve2_(high_u8x, low_u8x, 0x3000, 0xA66E);
     svbool_t const run_b_b8x = sz_utf8_graphemes_cp_in_range_sve2_(high_u8x, low_u8x, 0xD7FC, 0xFB1D);
@@ -99,6 +99,45 @@ STRINGZILLA_INLINE svbool_t sz_grapheme_cjk_other_sve2_(svuint8_t high_u8x, svui
     return svbic_b_z(all_b8x, svorr_b_z(all_b8x, run_a_b8x, run_b_b8x), exc_b8x);
 }
 
+/** Packed descriptor bytes for one chunk of @p bytes_u8x, whose lanes the reconstruction seated as
+ *  BMP codepoints <tt>(high << 8) | low</tt>, or on the astral @p plane_u8x under a four-byte lead. */
+STRINGZILLA_INLINE svuint8_t sz_utf8_graphemes_descriptors_sve2_(svbool_t loaded_b8x, svbool_t ascii_b8x,
+                                                                 svbool_t four_b8x, svuint8_t bytes_u8x,
+                                                                 svuint8_t high_u8x, svuint8_t low_u8x,
+                                                                 svuint8_t plane_u8x, svuint8_t mid_u8x,
+                                                                 svuint8_t alo_u8x) {
+    svbool_t const all_b8x = svptrue_b8();
+    // ASCII fast path: one 256-LUT on the raw byte; the cold full-BMP cascade only runs when the
+    // chunk holds a non-ASCII, non-CJK-other lane (a pure-ASCII or pure-CJK chunk skips it).
+    svuint8_t const ascii_desc_u8x = sz_utf8_rune_lut_sve2_(sz_utf8_graphemes_ascii_desc_lut_, 256, bytes_u8x);
+    svuint8_t desc_u8x = ascii_desc_u8x;
+    svbool_t const non_ascii_b8x = svbic_b_z(loaded_b8x, loaded_b8x, ascii_b8x);
+    if (svptest_any(loaded_b8x, non_ascii_b8x)) {
+        svbool_t const cjk_other_b8x = svand_b_z(loaded_b8x, sz_utf8_graphemes_cjk_other_sve2_(high_u8x, low_u8x),
+                                                 non_ascii_b8x);
+        desc_u8x = svsel_u8(cjk_other_b8x, svdup_n_u8(0), desc_u8x);
+        if (svptest_any(loaded_b8x, svbic_b_z(loaded_b8x, non_ascii_b8x, cjk_other_b8x))) {
+            svuint8_t const bmp_u8x = sz_utf8_rune_flat_lookup_sve2_(sz_utf8_graphemes_bmp_page_lut_,
+                                                                     sz_utf8_graphemes_flat_bmp_, high_u8x, low_u8x);
+            desc_u8x = svsel_u8(ascii_b8x, ascii_desc_u8x, bmp_u8x);
+        }
+    }
+
+    // A 4-byte lead splits on its blind plane: 0 already went through the BMP path, [1,16] takes
+    // the astral trie, above 16 forces Other; `0xF8..0xFF` leads classify as Other regardless.
+    svbool_t const plane_nonzero_b8x = svand_b_z(loaded_b8x, four_b8x, svcmpgt_n_u8(all_b8x, plane_u8x, 0));
+    svbool_t const plane_le16_b8x = svcmple_n_u8(all_b8x, plane_u8x, 0x10);
+    svbool_t const is_astral_b8x = svand_b_z(loaded_b8x, plane_nonzero_b8x, plane_le16_b8x);
+    if (svptest_any(loaded_b8x, is_astral_b8x)) {
+        svuint8_t const plane_off_u8x = svsub_n_u8_x(all_b8x, svsel_u8(is_astral_b8x, plane_u8x, svdup_n_u8(1)), 1);
+        svuint8_t const astral_u8x = sz_utf8_graphemes_astral_descriptor_sve2_(plane_off_u8x, mid_u8x, alo_u8x);
+        desc_u8x = svsel_u8(is_astral_b8x, astral_u8x, desc_u8x);
+    }
+    svbool_t const clear_b8x = svorr_b_z(loaded_b8x, svbic_b_z(loaded_b8x, plane_nonzero_b8x, plane_le16_b8x),
+                                         svcmpge_n_u8(loaded_b8x, bytes_u8x, 0xF8));
+    return svsel_u8(clear_b8x, svdup_n_u8(0), desc_u8x);
+}
+
 #pragma endregion Grapheme Cluster Break classifier
 
 #pragma region Grapheme forward driver
@@ -106,9 +145,9 @@ STRINGZILLA_INLINE svbool_t sz_grapheme_cjk_other_sve2_(svuint8_t high_u8x, svui
 /**
  *  @brief Forward UAX-29 grapheme-cluster kernel, SVE2 and vector-length agnostic.
  *
- *  Bit-exact with @c sz_utf8_graphemes_serial and the other ISA fronts: a chunked-window
- *  classify feeds the shared portable engine @ref sz_grapheme_window_boundaries_ through the
- *  shared bit-route compaction.
+ *  Bit-exact with @c sz_utf8_graphemes_serial and the other ISA fronts: a chunked-window classify
+ *  feeds the shared portable engine @ref sz_utf8_graphemes_window_boundaries_ through the shared
+ *  bit-route compaction.
  *
  *  Each window streams as <tt>64 / svcntb()</tt> register chunks with one peeked vector ahead; every byte
  *  lane classifies blindly, matching the family's malformed-input policy, to the packed descriptor
@@ -216,38 +255,8 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_graphemes_sve2_( //
                 high_u8x = svsel_u8(four_b8x, mid_u8x, high_u8x);
                 low_u8x = svsel_u8(four_b8x, alo_u8x, low_u8x);
 
-                // ASCII fast path: one 256-LUT on the raw byte; the cold full-BMP cascade only runs when the
-                // chunk holds a non-ASCII, non-CJK-other lane (a pure-ASCII or pure-CJK chunk skips it).
-                svuint8_t const ascii_desc_u8x = sz_utf8_rune_lut_sve2_(sz_utf8_graphemes_ascii_desc_lut_, 256,
-                                                                        bytes_u8x);
-                svuint8_t desc_u8x = ascii_desc_u8x;
-                svbool_t const non_ascii_b8x = svbic_b_z(loaded_b8x, loaded_b8x, ascii_b8x);
-                if (svptest_any(loaded_b8x, non_ascii_b8x)) {
-                    svbool_t const cjk_other_b8x = svand_b_z(loaded_b8x, sz_grapheme_cjk_other_sve2_(high_u8x, low_u8x),
-                                                             non_ascii_b8x);
-                    desc_u8x = svsel_u8(cjk_other_b8x, svdup_n_u8(0), desc_u8x);
-                    if (svptest_any(loaded_b8x, svbic_b_z(loaded_b8x, non_ascii_b8x, cjk_other_b8x))) {
-                        svuint8_t const bmp_u8x = sz_utf8_rune_flat_lookup_sve2_(
-                            sz_utf8_grapheme_break_bmp_page_lut_, sz_utf8_grapheme_break_flat_bmp_, high_u8x, low_u8x);
-                        desc_u8x = svsel_u8(ascii_b8x, ascii_desc_u8x, bmp_u8x);
-                    }
-                }
-
-                // A 4-byte lead splits on its blind plane: 0 already went through the BMP path, [1,16] takes the
-                // astral trie, above 16 forces Other; `0xF8..0xFF` leads classify as Other regardless.
-                svbool_t const plane_nonzero_b8x = svand_b_z(loaded_b8x, four_b8x, svcmpgt_n_u8(all_b8x, plane_u8x, 0));
-                svbool_t const plane_le16_b8x = svcmple_n_u8(all_b8x, plane_u8x, 0x10);
-                svbool_t const is_astral_b8x = svand_b_z(loaded_b8x, plane_nonzero_b8x, plane_le16_b8x);
-                if (svptest_any(loaded_b8x, is_astral_b8x)) {
-                    svuint8_t const plane_off_u8x = svsub_n_u8_x(all_b8x,
-                                                                 svsel_u8(is_astral_b8x, plane_u8x, svdup_n_u8(1)), 1);
-                    svuint8_t const astral_u8x = sz_grapheme_astral_descriptor_sve2_(plane_off_u8x, mid_u8x, alo_u8x);
-                    desc_u8x = svsel_u8(is_astral_b8x, astral_u8x, desc_u8x);
-                }
-                svbool_t const clear_b8x = svorr_b_z(loaded_b8x,
-                                                     svbic_b_z(loaded_b8x, plane_nonzero_b8x, plane_le16_b8x),
-                                                     svcmpge_n_u8(loaded_b8x, bytes_u8x, 0xF8));
-                desc_u8x = svsel_u8(clear_b8x, svdup_n_u8(0), desc_u8x);
+                svuint8_t const desc_u8x = sz_utf8_graphemes_descriptors_sve2_(
+                    loaded_b8x, ascii_b8x, four_b8x, bytes_u8x, high_u8x, low_u8x, plane_u8x, mid_u8x, alo_u8x);
 
                 for (int bit = 0; bit < 7; ++bit)
                     desc_planes[bit] |= sz_utf8_rune_pred_to_u64_sve2_(svcmpne_n_u8(
@@ -300,7 +309,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_graphemes_sve2_( //
             masks.indic_linker = dense_planes[4] & dense_planes[5] & valid;
             masks.extended_pictographic = dense_planes[6] & valid;
 
-            sz_u64_t const dense_boundary = sz_grapheme_window_boundaries_(&masks, count, valid, &carry);
+            sz_u64_t const dense_boundary = sz_utf8_graphemes_window_boundaries_(&masks, count, valid, &carry);
             sz_u64_t boundary = sz_utf8_graphemes_bit_scatter_(dense_boundary, &route);
             if (base == 0) boundary &= ~1ull; // GB1: the first cluster's own start is not a new break
 

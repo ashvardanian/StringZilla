@@ -67,7 +67,7 @@ STRINGZILLA_INLINE void sz_substrings_search_bytes_sve2(sz_substrings_engine_t c
 STRINGZILLA_INLINE sz_substrings_walks_t sz_substrings_walks_sve2_(void) {
     sz_substrings_walks_t walks;
     walks.count_bytes = &sz_substrings_count_bytes_sve2_;
-    walks.find_bytes = &sz_substrings_search_bytes_sve2_;
+    walks.search_bytes = &sz_substrings_search_bytes_sve2_;
     return walks;
 }
 

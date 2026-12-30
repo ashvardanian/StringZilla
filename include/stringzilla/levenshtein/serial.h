@@ -484,11 +484,11 @@ STRINGZILLA_CONSTEXPR sz_u64_t sz_levenshtein_last_symbol_bit_(sz_size_t length)
 /** The shift that turns that bit into a one. */
 STRINGZILLA_CONSTEXPR sz_size_t sz_levenshtein_last_symbol_shift_(sz_size_t length) { return (length - 1) & 63; }
 
-/** When a sweep must next read scores, and whose: one compare a position, and a walk
+/** When a walk must next read scores, and whose: one compare a position, and a scan
  *  with no test. */
 typedef struct sz_levenshtein_deadline_t {
 
-    /** The earliest position, in the sweep's own coordinates, at which a candidate ends. */
+    /** The earliest position, in the walk's own coordinates, at which a candidate ends. */
     sz_size_t position;
 
     /** The candidates whose text ends at that position, one bit each, at most one per lane. */
@@ -508,16 +508,16 @@ STRINGZILLA_INLINE sz_levenshtein_deadline_t sz_levenshtein_deadline_(sz_u64_t u
     return deadline;
 }
 
-/** Positions between radius freeze tests, which a sweep folds into its deadline: a test costs a
- *  fraction of a step, and a sweep past the radius still stops within a few symbols. */
+/** Positions between radius freeze tests, which a walk folds into its deadline: a test costs a
+ *  fraction of a step, and a walk past the radius still stops within a few symbols. */
 enum { sz_levenshtein_freeze_positions_k = 16 };
 
-/** The first freeze test of a sweep, or never when @p radius bounds nothing. */
+/** The first freeze test of a walk, or never when @p radius bounds nothing. */
 STRINGZILLA_CONSTEXPR sz_size_t sz_levenshtein_freeze_start_(sz_ssize_t radius) {
     return radius < STRINGZILLA_SSIZE_MAX ? (sz_size_t)sz_levenshtein_freeze_positions_k : STRINGZILLA_SIZE_MAX;
 }
 
-/** The radius a sweep's freeze tests compare against: @p bound, or @c STRINGZILLA_SSIZE_MAX, which
+/** The radius a walk's freeze tests compare against: @p bound, or @c STRINGZILLA_SSIZE_MAX, which
  *  turns them off, for a bound no signed size reaches. */
 STRINGZILLA_CONSTEXPR sz_ssize_t sz_levenshtein_radius_(sz_size_t bound) {
     return bound < (sz_size_t)STRINGZILLA_SSIZE_MAX ? (sz_ssize_t)bound : STRINGZILLA_SSIZE_MAX;
@@ -739,27 +739,44 @@ STRINGZILLA_INLINE sz_size_t const *sz_levenshtein_engine_decode_(sz_strings_vie
     return rune_counts;
 }
 
+/** A batch of candidates laid out in the caller's workspace for every query of an engine. */
+typedef struct sz_levenshtein_round_t {
+
+    /** The caller's candidates on a byte engine, their decoded runes on a rune engine. */
+    sz_strings_view_t scored;
+
+    /** The caller's counts, or the exact rune counts a rune engine decoded. */
+    sz_size_t const *symbol_counts;
+
+    /** The caller's order, or the round's own by length. */
+    sz_size_t const *order;
+
+    /** The verticals of the widest query, cache-line aligned. */
+    void *verticals;
+
+    /** Entries from one query's distances to the next. */
+    sz_size_t distances_stride;
+} sz_levenshtein_round_t;
+
 /**
- *  @brief Lays the round out in the caller's @p workspace : its verticals, its visiting order, and
+ *  @brief Lays @p round out in the caller's @p workspace : its verticals, its visiting order, and
  *      on a rune engine its candidates decoded once by @p decode, so every query of the batch and
- *      every sweep reads runes rather than decoding them again.
- *  @param[out] scored The candidates the sweeps read: @p candidates on a byte engine, their decoded
- *      runes on a rune engine.
- *  @param[in,out] symbol_counts The caller's counts, which a rune engine replaces by the exact
- *      rune counts it decoded.
- *  @param[out] candidate_order The caller's @p order, or the round's own by length.
- *  @param[out] verticals The round's verticals, cache-line aligned inside @p workspace.
+ *      every walk reads runes rather than decoding them again.
  *
  *  @par Statuses:
- *  - @c sz_unexpected_dimensions_k A null or short @p workspace.
+ *  - @c sz_unexpected_dimensions_k A null or short @p workspace, or a @p distances_stride that is
+ *    not a whole number of entries or under the candidates' bytes.
  *  - @c sz_misaligned_k A @p workspace off @c sz_default_alignment_k.
  */
 STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_round_(sz_levenshtein_engine_t const *engine,
-                                                            sz_strings_view_t const *candidates, sz_size_t const *order,
-                                                            sz_size_t verticals_bytes, sz_levenshtein_decode_t_ decode,
-                                                            void *workspace, sz_size_t workspace_bytes,
-                                                            sz_strings_view_t *scored, sz_size_t const **symbol_counts,
-                                                            sz_size_t const **candidate_order, void **verticals) {
+                                                            sz_strings_view_t const *candidates,
+                                                            sz_size_t const *symbol_counts, sz_size_t const *order,
+                                                            sz_size_t distances_stride, sz_size_t verticals_bytes,
+                                                            sz_levenshtein_decode_t_ decode, void *workspace,
+                                                            sz_size_t workspace_bytes, sz_levenshtein_round_t *round) {
+    sz_status_t const strided = sz_stride_entries_(distances_stride, sizeof(sz_size_t), candidates->count,
+                                                   &round->distances_stride);
+    if (strided != sz_success_k) return strided;
     sz_size_t const round_bytes = sz_levenshtein_engine_round_bytes_(verticals_bytes, candidates->count, order);
     sz_size_t const decoded_bytes = engine->symbol == sz_levenshtein_runes_k
                                         ? sz_levenshtein_engine_decoded_bytes_(candidates)
@@ -768,14 +785,15 @@ STRINGZILLA_INLINE sz_status_t sz_levenshtein_engine_round_(sz_levenshtein_engin
     if ((sz_size_t)workspace % sz_default_alignment_k) return sz_misaligned_k;
     if (round_bytes > workspace_bytes || decoded_bytes > workspace_bytes - round_bytes)
         return sz_unexpected_dimensions_k;
-    *scored = *candidates;
+    round->scored = *candidates, round->symbol_counts = symbol_counts;
     if (engine->symbol == sz_levenshtein_runes_k)
-        *symbol_counts = sz_levenshtein_engine_decode_(candidates, decode, (sz_ptr_t)workspace + round_bytes, scored);
-    *verticals = (void *)sz_levenshtein_align64_((sz_size_t)workspace);
-    *candidate_order = order ? order
-                             : sz_strings_order_by_length_(
-                                   scored,
-                                   (sz_size_t *)sz_advance_bytes_(workspace, sz_levenshtein_align64_(verticals_bytes)));
+        round->symbol_counts = sz_levenshtein_engine_decode_(candidates, decode, (sz_ptr_t)workspace + round_bytes,
+                                                             &round->scored);
+    round->verticals = (void *)sz_levenshtein_align64_((sz_size_t)workspace);
+    round->order = order ? order
+                         : sz_strings_order_by_length_(
+                               &round->scored,
+                               (sz_size_t *)sz_advance_bytes_(workspace, sz_levenshtein_align64_(verticals_bytes)));
     return sz_success_k;
 }
 
@@ -1072,43 +1090,43 @@ STRINGZILLA_INLINE sz_levenshtein_engine_t sz_levenshtein_engine_on_device_(sz_l
 #pragma region Serial Implementation
 
 /** One candidate's running score. */
-typedef struct sz_levenshtein_u64x1_state_serial_t {
+typedef struct sz_levenshtein_state_u64x1_serial_t {
 
     /** The running edit distance. */
     sz_u64_t score;
-} sz_levenshtein_u64x1_state_serial_t;
+} sz_levenshtein_state_u64x1_serial_t;
 
 /** One query word of one candidate's Myers state - its vertical deltas. */
-typedef struct sz_levenshtein_u64x1_vertical_serial_t {
+typedef struct sz_levenshtein_vertical_u64x1_serial_t {
 
     /** Myers' VP. */
     sz_u64_t positive;
 
     /** Myers' VN. */
     sz_u64_t negative;
-} sz_levenshtein_u64x1_vertical_serial_t;
+} sz_levenshtein_vertical_u64x1_serial_t;
 
 /** Starts one candidate: the score at the query's length, and @p words verticals at
  *  the top boundary. */
-STRINGZILLA_CONSTEXPR void sz_levenshtein_u64x1_init_serial(sz_levenshtein_u64x1_state_serial_t *state,
-                                                            sz_levenshtein_u64x1_vertical_serial_t *verticals,
+STRINGZILLA_CONSTEXPR void sz_levenshtein_init_u64x1_serial(sz_levenshtein_state_u64x1_serial_t *state,
+                                                            sz_levenshtein_vertical_u64x1_serial_t *verticals,
                                                             sz_size_t words, sz_levenshtein_query_t const *query) {
     state->score = query->length;
     for (sz_size_t word = 0; word != words; ++word)
         verticals[word].positive = ~(sz_u64_t)0, verticals[word].negative = 0;
 }
 
-/** The step of @ref sz_levenshtein_u64x1_step_serial over one class's @p masks, a word's mask
+/** The step of @ref sz_levenshtein_step_u64x1_serial over one class's @p masks, a word's mask
  *  @p word_stride entries past the last: a host plane's stride, or one on a device's class rows. */
-STRINGZILLA_CONSTEXPR void sz_levenshtein_u64x1_step_masks_serial_(sz_levenshtein_u64x1_state_serial_t *state,
-                                                                   sz_levenshtein_u64x1_vertical_serial_t *verticals,
+STRINGZILLA_CONSTEXPR void sz_levenshtein_step_masks_u64x1_serial_(sz_levenshtein_state_u64x1_serial_t *state,
+                                                                   sz_levenshtein_vertical_u64x1_serial_t *verticals,
                                                                    sz_size_t words, sz_levenshtein_query_t const *query,
                                                                    sz_u64_t const *masks, sz_size_t word_stride) {
     sz_u64_t const last_symbol_bit = sz_levenshtein_last_symbol_bit_(query->length);
     // The top boundary: the row above the first word is one edit higher than the cell to its left.
     sz_u64_t positive_carry = 1, negative_carry = 0;
     for (sz_size_t word = 0; word != words; ++word) {
-        sz_levenshtein_u64x1_vertical_serial_t *const vertical = verticals + word;
+        sz_levenshtein_vertical_u64x1_serial_t *const vertical = verticals + word;
         sz_u64_t const equality = masks[word * word_stride];
         sz_u64_t const vertical_carry = equality | vertical->negative;
         sz_u64_t const matched = equality | negative_carry;
@@ -1144,17 +1162,17 @@ STRINGZILLA_CONSTEXPR void sz_levenshtein_u64x1_step_masks_serial_(sz_levenshtei
  *  @param[in] query A host tier's query, its word-major tables side by side.
  *  @param[in] class_id The candidate's class at this position, as the transpose emitted it.
  */
-STRINGZILLA_CONSTEXPR void sz_levenshtein_u64x1_step_serial(sz_levenshtein_u64x1_state_serial_t *state,
-                                                            sz_levenshtein_u64x1_vertical_serial_t *verticals,
+STRINGZILLA_CONSTEXPR void sz_levenshtein_step_u64x1_serial(sz_levenshtein_state_u64x1_serial_t *state,
+                                                            sz_levenshtein_vertical_u64x1_serial_t *verticals,
                                                             sz_size_t words, sz_levenshtein_query_t const *query,
                                                             sz_u32_t class_id) {
-    sz_levenshtein_u64x1_step_masks_serial_(state, verticals, words, query, query->masks + class_id, query->stride);
+    sz_levenshtein_step_masks_u64x1_serial_(state, verticals, words, query, query->masks + class_id, query->stride);
 }
 
 /** Whether the candidate can still come under @p radius at @p position: its score falls by
  *  at most one per remaining symbol. Monotone, so once false it stays false;
  *  @c STRINGZILLA_SSIZE_MAX bounds nothing. */
-STRINGZILLA_CONSTEXPR sz_bool_t sz_levenshtein_u64x1_any_active_serial(sz_levenshtein_u64x1_state_serial_t const *state,
+STRINGZILLA_CONSTEXPR sz_bool_t sz_levenshtein_any_active_u64x1_serial(sz_levenshtein_state_u64x1_serial_t const *state,
                                                                        sz_u64_t symbol_count, sz_size_t position,
                                                                        sz_ssize_t radius) {
     if (position >= symbol_count) return sz_false_k;
@@ -1162,7 +1180,7 @@ STRINGZILLA_CONSTEXPR sz_bool_t sz_levenshtein_u64x1_any_active_serial(sz_levens
 }
 
 /** The running score of @p candidate, read at the position where that candidate's text ends. */
-STRINGZILLA_CONSTEXPR sz_size_t sz_levenshtein_u64x1_score_serial(sz_levenshtein_u64x1_state_serial_t const *state,
+STRINGZILLA_CONSTEXPR sz_size_t sz_levenshtein_score_u64x1_serial(sz_levenshtein_state_u64x1_serial_t const *state,
                                                                   sz_size_t candidate) {
     return sz_unused_(candidate), state->score;
 }
@@ -1170,34 +1188,54 @@ STRINGZILLA_CONSTEXPR sz_size_t sz_levenshtein_u64x1_score_serial(sz_levenshtein
 /** Scalar candidates advanced per position: one word's recurrence is a dependency chain, and only
  *  independent candidates fill the pipeline behind it. */
 enum {
-    sz_levenshtein_u64x1_candidates_per_step_serial_k = 1,
-    sz_levenshtein_u64x1_registers_per_position_serial_k = 8
+    sz_levenshtein_candidates_per_step_u64x1_serial_k = 1,
+    sz_levenshtein_registers_per_position_u64x1_serial_k = 8
 };
 
-/** Sweeps up to eight candidates through every transpose with @p words verticals each - a constant
+/** Steps the @p stepping_count candidates @p stepping lists by one position, @p classes theirs. */
+STRINGZILLA_INLINE void sz_levenshtein_steps_u64x1_serial_(sz_levenshtein_state_u64x1_serial_t *states,
+                                                           sz_levenshtein_vertical_u64x1_serial_t *verticals,
+                                                           sz_size_t words, sz_levenshtein_query_t const *query,
+                                                           sz_u32_t const *classes, sz_size_t const *stepping,
+                                                           sz_size_t stepping_count) {
+    for (sz_size_t slot = 0; slot != stepping_count; ++slot)
+        sz_levenshtein_step_u64x1_serial(&states[stepping[slot]], verticals + stepping[slot] * words, words, query,
+                                         classes[stepping[slot]]);
+}
+
+/** Writes the running score of every candidate in the mask @p ending into @p distances. */
+STRINGZILLA_INLINE void sz_levenshtein_scores_u64x1_serial_(sz_levenshtein_state_u64x1_serial_t const *states,
+                                                            sz_u64_t ending, sz_size_t *distances) {
+    for (; ending; ending &= ending - 1) {
+        sz_size_t const candidate = (sz_size_t)sz_u64_ctz(ending);
+        distances[candidate] = sz_levenshtein_score_u64x1_serial(&states[candidate], candidate);
+    }
+}
+
+/** Walks up to eight candidates through every transpose with @p words verticals each - a constant
  *  keeps a one- or two-word query's verticals register-resident. Each transpose is consumed in runs
  *  that step every unread candidate unconditionally from one event to the next: a candidate's text
- *  ending, where its score is read, or a freeze test, which ends the sweep once every unread
+ *  ending, where its score is read, or a freeze test, which ends the walk once every unread
  *  candidate is past @p radius. Whatever is still unread then reads its running score. */
-STRINGZILLA_INLINE void sz_levenshtein_u64x1_sweep_serial_(sz_levenshtein_query_t const *shared_query,
-                                                           sz_cptr_t const *texts, sz_u64_t const *byte_counts,
-                                                           sz_u64_t *symbol_counts, sz_size_t sweep_count,
-                                                           sz_levenshtein_transpose_t_ transpose, sz_ssize_t radius,
-                                                           sz_levenshtein_u64x1_vertical_serial_t *verticals,
-                                                           sz_size_t words, sz_size_t *distances) {
+STRINGZILLA_INLINE void sz_levenshtein_walk_u64x1_serial_(sz_levenshtein_query_t const *shared_query,
+                                                          sz_cptr_t const *texts, sz_u64_t const *byte_counts,
+                                                          sz_u64_t *symbol_counts, sz_size_t walk_count,
+                                                          sz_levenshtein_transpose_t_ transpose, sz_ssize_t radius,
+                                                          sz_levenshtein_vertical_u64x1_serial_t *verticals,
+                                                          sz_size_t words, sz_size_t *distances) {
     enum {
-        candidates_per_position_k = sz_levenshtein_u64x1_candidates_per_step_serial_k *
-            sz_levenshtein_u64x1_registers_per_position_serial_k,
+        candidates_per_position_k = sz_levenshtein_candidates_per_step_u64x1_serial_k *
+                                    sz_levenshtein_registers_per_position_u64x1_serial_k,
         positions_per_transpose_k = sz_levenshtein_positions_per_transpose_k,
     };
     // A local copy: nothing stored through the verticals can alias it, so the step keeps its fields in registers.
     sz_levenshtein_query_t const local_query = *shared_query;
     sz_levenshtein_query_t const *const query = &local_query;
     sz_size_t cursors[candidates_per_position_k] = {0};
-    sz_levenshtein_u64x1_state_serial_t states[candidates_per_position_k];
+    sz_levenshtein_state_u64x1_serial_t states[candidates_per_position_k];
     for (sz_size_t candidate = 0; candidate != candidates_per_position_k; ++candidate)
-        sz_levenshtein_u64x1_init_serial(&states[candidate], verticals + candidate * words, words, query);
-    sz_u64_t unread = sz_u64_mask_until_serial_(sweep_count);
+        sz_levenshtein_init_u64x1_serial(&states[candidate], verticals + candidate * words, words, query);
+    sz_u64_t unread = sz_u64_mask_until_serial_(walk_count);
     // The unread candidates, which a run steps without testing any of them.
     sz_size_t stepping[candidates_per_position_k], stepping_count = 0;
     for (sz_u64_t pending = unread; pending; pending &= pending - 1)
@@ -1217,60 +1255,52 @@ STRINGZILLA_INLINE void sz_levenshtein_u64x1_sweep_serial_(sz_levenshtein_query_
             sz_size_t const event = sz_min_of_two(deadline.position, freeze_position);
             sz_size_t const run_end = sz_min_of_two(event - transpose_start, filled);
             for (; position != run_end; ++position)
-                for (sz_size_t slot = 0; slot != stepping_count; ++slot)
-                    sz_levenshtein_u64x1_step_serial(&states[stepping[slot]], verticals + stepping[slot] * words, words,
-                                                     query, transpose_classes[position][stepping[slot]]);
+                sz_levenshtein_steps_u64x1_serial_(states, verticals, words, query, transpose_classes[position],
+                                                   stepping, stepping_count);
             if (position == filled) break;
             if (event == deadline.position) {
-                for (sz_u64_t ending = deadline.retiring; ending; ending &= ending - 1) {
-                    sz_size_t const candidate = (sz_size_t)sz_u64_ctz(ending);
-                    distances[candidate] = sz_levenshtein_u64x1_score_serial(&states[candidate], candidate);
-                }
+                sz_levenshtein_scores_u64x1_serial_(states, deadline.retiring, distances);
                 unread &= ~deadline.retiring;
                 stepping_count = 0;
                 for (sz_u64_t pending = unread; pending; pending &= pending - 1)
                     stepping[stepping_count++] = (sz_size_t)sz_u64_ctz(pending);
                 deadline = sz_levenshtein_deadline_(unread, counts);
             }
-            if (event == freeze_position) {
-                sz_size_t active = 0;
-                for (sz_size_t slot = 0; slot != stepping_count; ++slot)
-                    active += sz_levenshtein_u64x1_any_active_serial(&states[stepping[slot]], counts[stepping[slot]],
-                                                                     event, radius) == sz_true_k;
-                // A zero fill ends the transposes, as when every candidate runs dry.
-                if (active == 0) {
-                    filled = 0;
-                    break;
-                }
-                freeze_position += sz_levenshtein_freeze_positions_k;
+            if (event != freeze_position) continue;
+            sz_size_t active = 0;
+            for (sz_size_t slot = 0; slot != stepping_count; ++slot)
+                active += sz_levenshtein_any_active_u64x1_serial(&states[stepping[slot]], counts[stepping[slot]], event,
+                                                                 radius) == sz_true_k;
+            // A zero fill ends the transposes, as when every candidate runs dry.
+            if (active == 0) {
+                filled = 0;
+                break;
             }
+            freeze_position += sz_levenshtein_freeze_positions_k;
         }
     }
     // Unread candidates end where the transposes ran dry, or froze and read their running score.
-    for (; unread; unread &= unread - 1) {
-        sz_size_t const candidate = (sz_size_t)sz_u64_ctz(unread);
-        distances[candidate] = sz_levenshtein_u64x1_score_serial(&states[candidate], candidate);
-    }
+    sz_levenshtein_scores_u64x1_serial_(states, unread, distances);
 }
 
-/** Seeds one sweep with up to @p capacity of @p candidates, taken in @p order from @p next_rank on
+/** Seeds one walk with up to @p capacity of @p candidates, taken in @p order from @p next_rank on
  *  and advancing it, answering how many it holds: their texts, their byte counts, and their symbol
  *  counts, the caller's when it has them and the byte counts otherwise. A candidate whose length
  *  alone puts it past @p bound from @p query reports @p bound + 1 into @p distances instead, and
- *  the next one in order takes its lane, so only the last sweep runs short. */
+ *  the next one in order takes its lane, so only the last walk runs short. */
 STRINGZILLA_INLINE sz_size_t sz_levenshtein_walk_seed_(sz_strings_view_t const *candidates,
                                                        sz_size_t const *symbol_counts, sz_size_t const *order,
                                                        sz_levenshtein_query_t const *query, sz_size_t bound,
                                                        sz_size_t *next_rank, sz_size_t capacity, sz_size_t *indices,
                                                        sz_cptr_t *texts, sz_u64_t *byte_counts,
-                                                       sz_u64_t *sweep_symbol_counts, sz_size_t *distances) {
+                                                       sz_u64_t *walk_symbol_counts, sz_size_t *distances) {
     sz_levenshtein_symbol_t const symbol = query->page_rows ? sz_levenshtein_runes_k : sz_levenshtein_bytes_k;
     sz_size_t const count = candidates->count;
     sz_size_t offered_indices[64];
     sz_string_view_t views[64];
-    sz_size_t sweep_count = 0;
-    while (sweep_count != capacity && *next_rank != count) {
-        sz_size_t const offered = sz_min_of_two(capacity - sweep_count, count - *next_rank);
+    sz_size_t walk_count = 0;
+    while (walk_count != capacity && *next_rank != count) {
+        sz_size_t const offered = sz_min_of_two(capacity - walk_count, count - *next_rank);
         for (sz_size_t lane = 0; lane != offered; ++lane)
             offered_indices[lane] = order ? order[*next_rank + lane] : *next_rank + lane;
         sz_strings_get_(candidates, offered_indices, offered, views);
@@ -1285,52 +1315,52 @@ STRINGZILLA_INLINE sz_size_t sz_levenshtein_walk_seed_(sz_strings_view_t const *
                 distances[candidate] = bound + 1;
                 continue;
             }
-            indices[sweep_count] = candidate, texts[sweep_count] = views[lane].start;
-            byte_counts[sweep_count] = views[lane].length;
-            sweep_symbol_counts[sweep_count] = symbol_counts ? symbol_counts[candidate] : views[lane].length;
-            ++sweep_count;
+            indices[walk_count] = candidate, texts[walk_count] = views[lane].start;
+            byte_counts[walk_count] = views[lane].length;
+            walk_symbol_counts[walk_count] = symbol_counts ? symbol_counts[candidate] : views[lane].length;
+            ++walk_count;
         }
     }
-    for (sz_size_t lane = sweep_count; lane != capacity; ++lane)
-        texts[lane] = STRINGZILLA_NULL, byte_counts[lane] = 0, sweep_symbol_counts[lane] = 0;
-    return sweep_count;
+    for (sz_size_t lane = walk_count; lane != capacity; ++lane)
+        texts[lane] = STRINGZILLA_NULL, byte_counts[lane] = 0, walk_symbol_counts[lane] = 0;
+    return walk_count;
 }
 
 /** Streams every candidate through a prepared @p query, @c candidates_per_position_k at a time in
  *  @p order, with @p transpose emitting their classes, each distance under @p bound; @p verticals
  *  holds enough for a runtime number of query words. */
-STRINGZILLA_INLINE void sz_levenshtein_u64x1_distances_serial_(sz_levenshtein_query_t const *query,
+STRINGZILLA_INLINE void sz_levenshtein_distances_u64x1_serial_(sz_levenshtein_query_t const *query,
                                                                sz_strings_view_t const *candidates,
                                                                sz_size_t const *symbol_counts, sz_size_t const *order,
                                                                sz_levenshtein_transpose_t_ transpose, sz_size_t bound,
-                                                               sz_levenshtein_u64x1_vertical_serial_t *verticals,
+                                                               sz_levenshtein_vertical_u64x1_serial_t *verticals,
                                                                sz_size_t *distances) {
     enum {
-        candidates_per_position_k = sz_levenshtein_u64x1_candidates_per_step_serial_k *
-        sz_levenshtein_u64x1_registers_per_position_serial_k
+        candidates_per_position_k = sz_levenshtein_candidates_per_step_u64x1_serial_k *
+                                    sz_levenshtein_registers_per_position_u64x1_serial_k
     };
     sz_size_t const words = sz_levenshtein_query_words(query->length);
     sz_ssize_t const radius = sz_levenshtein_radius_(bound);
-    sz_levenshtein_u64x1_vertical_serial_t resident_verticals[candidates_per_position_k * 2];
+    sz_levenshtein_vertical_u64x1_serial_t resident_verticals[candidates_per_position_k * 2];
     for (sz_size_t next_rank = 0; next_rank != candidates->count;) {
         sz_cptr_t texts[candidates_per_position_k];
-        sz_u64_t byte_counts[candidates_per_position_k], sweep_symbol_counts[candidates_per_position_k];
-        sz_size_t indices[candidates_per_position_k], sweep_distances[candidates_per_position_k] = {0};
-        sz_size_t const sweep_count = sz_levenshtein_walk_seed_(candidates, symbol_counts, order, query, bound,
-                                                                &next_rank, candidates_per_position_k, indices, texts,
-                                                                byte_counts, sweep_symbol_counts, distances);
-        if (!sweep_count) break;
+        sz_u64_t byte_counts[candidates_per_position_k], walk_symbol_counts[candidates_per_position_k];
+        sz_size_t indices[candidates_per_position_k], walk_distances[candidates_per_position_k] = {0};
+        sz_size_t const walk_count = sz_levenshtein_walk_seed_(candidates, symbol_counts, order, query, bound,
+                                                               &next_rank, candidates_per_position_k, indices, texts,
+                                                               byte_counts, walk_symbol_counts, distances);
+        if (!walk_count) break;
         if (words == 1)
-            sz_levenshtein_u64x1_sweep_serial_(query, texts, byte_counts, sweep_symbol_counts, sweep_count, transpose,
-                                               radius, resident_verticals, 1, sweep_distances);
+            sz_levenshtein_walk_u64x1_serial_(query, texts, byte_counts, walk_symbol_counts, walk_count, transpose,
+                                              radius, resident_verticals, 1, walk_distances);
         else if (words == 2)
-            sz_levenshtein_u64x1_sweep_serial_(query, texts, byte_counts, sweep_symbol_counts, sweep_count, transpose,
-                                               radius, resident_verticals, 2, sweep_distances);
+            sz_levenshtein_walk_u64x1_serial_(query, texts, byte_counts, walk_symbol_counts, walk_count, transpose,
+                                              radius, resident_verticals, 2, walk_distances);
         else
-            sz_levenshtein_u64x1_sweep_serial_(query, texts, byte_counts, sweep_symbol_counts, sweep_count, transpose,
-                                               radius, verticals, words, sweep_distances);
-        for (sz_size_t candidate = 0; candidate != sweep_count; ++candidate)
-            distances[indices[candidate]] = sz_levenshtein_bounded_(sweep_distances[candidate], bound);
+            sz_levenshtein_walk_u64x1_serial_(query, texts, byte_counts, walk_symbol_counts, walk_count, transpose,
+                                              radius, verticals, words, walk_distances);
+        for (sz_size_t candidate = 0; candidate != walk_count; ++candidate)
+            distances[indices[candidate]] = sz_levenshtein_bounded_(walk_distances[candidate], bound);
     }
 }
 
@@ -1351,7 +1381,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_engine_init_serial(sz_levenshtein_eng
 STRINGZILLA_INLINE void sz_levenshtein_run_serial_(sz_levenshtein_engine_t const *engine, sz_size_t index,
                                                    sz_strings_view_t const *scored, sz_size_t const *symbol_counts,
                                                    sz_size_t const *order, sz_size_t bound,
-                                                   sz_levenshtein_u64x1_vertical_serial_t *verticals,
+                                                   sz_levenshtein_vertical_u64x1_serial_t *verticals,
                                                    sz_size_t *distances) {
     if (engine->lengths[index] == 0) {
         sz_levenshtein_engine_empty_(scored, symbol_counts, bound, distances);
@@ -1361,15 +1391,15 @@ STRINGZILLA_INLINE void sz_levenshtein_run_serial_(sz_levenshtein_engine_t const
     sz_levenshtein_transpose_t_ const transpose = engine->symbol == sz_levenshtein_bytes_k
                                                       ? sz_levenshtein_transpose_
                                                       : sz_levenshtein_transpose_runes_;
-    sz_levenshtein_u64x1_distances_serial_(&query, scored, symbol_counts, order, transpose, bound, verticals,
+    sz_levenshtein_distances_u64x1_serial_(&query, scored, symbol_counts, order, transpose, bound, verticals,
                                            distances);
 }
 
 /** Bytes one round's single-word verticals take, sized for the batch's widest query. */
 STRINGZILLA_INLINE sz_size_t sz_levenshtein_verticals_bytes_serial_(sz_levenshtein_engine_t const *engine) {
-    return sz_levenshtein_engine_verticals_bytes_(sz_levenshtein_u64x1_registers_per_position_serial_k,
+    return sz_levenshtein_engine_verticals_bytes_(sz_levenshtein_registers_per_position_u64x1_serial_k,
                                                   sz_levenshtein_engine_words_max_(engine),
-                                                  sizeof(sz_levenshtein_u64x1_vertical_serial_t));
+                                                  sizeof(sz_levenshtein_vertical_u64x1_serial_t));
 }
 
 STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace_serial(sz_levenshtein_engine_t const *engine,
@@ -1390,21 +1420,15 @@ STRINGZILLA_API sz_status_t sz_levenshtein_distances_serial(sz_levenshtein_engin
                                                             sz_size_t workspace_bytes, sz_stream_t stream) {
     if (stream) return sz_device_memory_mismatch_k;
     if (engine->capability != sz_cap_serial_k) return sz_device_code_mismatch_k;
-    sz_size_t distances_stride_entries;
-    sz_status_t const strided = sz_stride_entries_(distances_stride, sizeof(sz_size_t), candidates->count,
-                                                   &distances_stride_entries);
-    if (strided != sz_success_k) return strided;
-    sz_strings_view_t scored;
-    sz_size_t const *candidate_order;
-    void *verticals;
+    sz_levenshtein_round_t round;
     sz_status_t const prepared = sz_levenshtein_engine_round_(
-        engine, candidates, order, sz_levenshtein_verticals_bytes_serial_(engine), sz_utf8_decode_serial_, workspace,
-        workspace_bytes, &scored, &symbol_counts, &candidate_order, &verticals);
+        engine, candidates, symbol_counts, order, distances_stride, sz_levenshtein_verticals_bytes_serial_(engine),
+        sz_utf8_decode_serial_, workspace, workspace_bytes, &round);
     if (prepared != sz_success_k) return prepared;
     for (sz_size_t index = 0; index != engine->count; ++index)
-        sz_levenshtein_run_serial_(engine, index, &scored, symbol_counts, candidate_order, bound,
-                                   (sz_levenshtein_u64x1_vertical_serial_t *)verticals,
-                                   distances + index * distances_stride_entries);
+        sz_levenshtein_run_serial_(engine, index, &round.scored, round.symbol_counts, round.order, bound,
+                                   (sz_levenshtein_vertical_u64x1_serial_t *)round.verticals,
+                                   distances + index * round.distances_stride);
     return sz_success_k;
 }
 #endif // STRINGZILLA_FAMILY_LEVENSHTEIN

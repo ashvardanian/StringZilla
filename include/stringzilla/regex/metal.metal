@@ -741,7 +741,7 @@ inline sz_regex_result_metal_t sz_regex_settle_metal_(thread sz_regex_round_meta
 }
 
 /** Writes where haystack @p index begins among the kept matches: into the matches offsets of a
- *  find, or, for a count, as the total before it into the count of the haystack before it, which
+ *  search, or, for a count, as the total before it into the count of the haystack before it, which
  *  the counts kernels difference. */
 inline void sz_regex_boundary_store_metal_(constant sz_regex_arguments_metal_t &arguments,
                                            device ulong *matches_offsets, device ulong *counts, ulong index,
@@ -1795,7 +1795,7 @@ inline void sz_regex_compose_exits_metal_(thread sz_regex_exits_metal_t &left,
  *  start-finding state carried from the chunk after it. A walk reads no grid position and stages
  *  nothing, so a product calls it from a kernel of its own under any launch, having staged
  *  `reverse_rows` with `sz_regex_stage_table_metal_`, and with the launch record that
- *  `sz_regex_arguments_metal_` fills on the host. The walks take a byte-exact engine with no
+ *  `sz_regex_round_init_metal_` fills on the host. The walks take a byte-exact engine with no
  *  lookarounds whose `reverse_rows` exist. */
 
 /**
@@ -2136,8 +2136,7 @@ kernel void sz_regex_bound_metal_kernel_(device uchar *engine [[buffer(0)]], dev
 
 /**
  *  @brief Settles every wide chunk of the round's flow, one thread per run of unsettled chunks
- *      holding one in each thread's share of the walks, as
- *      @c sz_regex_flow_pieces_simt_kernel_ does.
+ *      holding one in each thread's share of the walks, as @c sz_regex_prime_pieces_simt_ does.
  *
  *  The run's upstream-most wide chunk walks its haystack downstream from the nearest exact set
  *  upstream of it: a decided chunk's handoff or the set the segment's edge keeps, so no walk leaves

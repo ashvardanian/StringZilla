@@ -312,7 +312,7 @@ STRINGZILLA_INLINE __m256i sz_utf8_tokens_bmp_membership_haswell_(__m256i window
  *  mask. The full 21-bit codepoint is reconstructed in byte-domain from the raw lead/continuation
  *  bytes; the small L1/L2 network and bitmap are then walked exactly as for the BMP path. Only
  *  meaningful on 4-byte lead lanes, which the caller blends. */
-STRINGZILLA_INLINE __m256i sz_delimiter_astral_membership_haswell_( //
+STRINGZILLA_INLINE __m256i sz_utf8_tokens_astral_membership_haswell_( //
     __m256i window_u8x32, __m256i next1_u8x32, __m256i next2_u8x32, __m256i next3_u8x32) {
     __m256i const b0_u8x32 = _mm256_and_si256(window_u8x32, _mm256_set1_epi8(0x07)); // lead bits  cp[20:18]
     __m256i const b1_u8x32 = _mm256_and_si256(next1_u8x32, _mm256_set1_epi8(0x3F));  // cp[17:12]
@@ -336,11 +336,11 @@ STRINGZILLA_INLINE __m256i sz_delimiter_astral_membership_haswell_( //
                                                b3_u8x32);
 
     // group = astral_l1[super]; row id = astral_l2[group*256 + sub]; bitmap byte from astral columns.
-    __m256i const group_u8x32 = sz_utf8_rune_lut16_haswell_(sz_utf8_delimiter_astral_l1_, super_u8x32);
+    __m256i const group_u8x32 = sz_utf8_rune_lut16_haswell_(sz_utf8_tokens_astral_l1_, super_u8x32);
     // l2 index = group*256 + sub. group < 2, so the index high byte is `group` and the low byte is `sub`; a 512-entry
     // table is two 256-entry pages selected by `group`.
-    __m256i const page0_u8x32 = sz_utf8_rune_lut256_haswell_(sz_utf8_delimiter_astral_l2_ + 0, sub_u8x32);
-    __m256i const page1_u8x32 = sz_utf8_rune_lut256_haswell_(sz_utf8_delimiter_astral_l2_ + 256, sub_u8x32);
+    __m256i const page0_u8x32 = sz_utf8_rune_lut256_haswell_(sz_utf8_tokens_astral_l2_ + 0, sub_u8x32);
+    __m256i const page1_u8x32 = sz_utf8_rune_lut256_haswell_(sz_utf8_tokens_astral_l2_ + 256, sub_u8x32);
     __m256i const pick_page1_u8x32 = _mm256_cmpeq_epi8(group_u8x32, _mm256_set1_epi8(1));
     __m256i const row_u8x32 = _mm256_blendv_epi8(page0_u8x32, page1_u8x32, pick_page1_u8x32);
     __m256i const bitmap_byte_u8x32 = sz_utf8_tokens_bitmap_byte_haswell_(sz_utf8_tokens_astral_bitmaps_columns_,
@@ -500,10 +500,10 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_delimiters_haswell_( //
             sz_u64_t const four_byte = decoded.four_byte_starts & span_mask;
             if (four_byte) {
                 sz_u64_t const astral_member = sz_utf8_mask_combine_haswell_(
-                    sz_delimiter_astral_membership_haswell_(decoded.window_low_u8x32, next1_lo_u8x32, next2_lo_u8x32,
-                                                            next3_lo_u8x32),
-                    sz_delimiter_astral_membership_haswell_(decoded.window_high_u8x32, next1_hi_u8x32, next2_hi_u8x32,
-                                                            next3_hi_u8x32));
+                    sz_utf8_tokens_astral_membership_haswell_(decoded.window_low_u8x32, next1_lo_u8x32, next2_lo_u8x32,
+                                                              next3_lo_u8x32),
+                    sz_utf8_tokens_astral_membership_haswell_(decoded.window_high_u8x32, next1_hi_u8x32, next2_hi_u8x32,
+                                                              next3_hi_u8x32));
                 member = (member & ~four_byte) | (astral_member & four_byte);
             }
 

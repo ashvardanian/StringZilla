@@ -68,7 +68,7 @@ STRINGZILLA_INLINE void sz_substrings_search_bytes_haswell(sz_substrings_engine_
 STRINGZILLA_INLINE sz_substrings_walks_t sz_substrings_walks_haswell_(void) {
     sz_substrings_walks_t walks;
     walks.count_bytes = &sz_substrings_count_bytes_haswell_;
-    walks.find_bytes = &sz_substrings_search_bytes_haswell_;
+    walks.search_bytes = &sz_substrings_search_bytes_haswell_;
     return walks;
 }
 

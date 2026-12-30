@@ -68,7 +68,7 @@ STRINGZILLA_INLINE void sz_substrings_search_bytes_loongsonasx(sz_substrings_eng
 STRINGZILLA_INLINE sz_substrings_walks_t sz_substrings_walks_loongsonasx_(void) {
     sz_substrings_walks_t walks;
     walks.count_bytes = &sz_substrings_count_bytes_loongsonasx_;
-    walks.find_bytes = &sz_substrings_search_bytes_loongsonasx_;
+    walks.search_bytes = &sz_substrings_search_bytes_loongsonasx_;
     return walks;
 }
 

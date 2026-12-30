@@ -29,7 +29,7 @@
  *  The building blocks are public as well, for callers that own the loop nest: the query
  *  preparation and the transposes on the query side, and per backend a state, a vertical, and the
  *  init, step, any-active and score verbs over them, named by candidates per step, such as
- *  @c sz_levenshtein_u64x4_step_haswell. Scoring itself has one entry point per backend, such as
+ *  @c sz_levenshtein_step_u64x4_haswell. Scoring itself has one entry point per backend, such as
  *  @c sz_levenshtein_distances_haswell, which takes the caller's order and a bound past which a
  *  distance need not be exact.
  */
@@ -110,7 +110,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace(sz_levenshtein_en
  *
  *  A query prepared once scores any number of candidate batches, and no round writes the engine, so
  *  any number of host threads or device streams may score it at once, each with its own workspace.
- *  A host sweep advances a few candidates together and costs as long as the longest of them, so an
+ *  A host walk advances a few candidates together and costs as long as the longest of them, so an
  *  @p order grouping similar lengths keeps it short, and it stops early once every candidate it
  *  holds is past @p bound.
  *
@@ -118,7 +118,7 @@ STRINGZILLA_API sz_status_t sz_levenshtein_distances_workspace(sz_levenshtein_en
  *  @param[in] candidates The texts, on the residency @p engine was built for: any layout on the
  *      CPU, and on a device a tape the device reaches.
  *  @param[in] symbol_counts Each candidate's length in the engine's symbols by candidate index, as
- *      @ref sz_levenshtein_utf8_runes counts runes, or null to count them as the sweep goes.
+ *      @ref sz_levenshtein_utf8_runes counts runes, or null to count them as the walk goes.
  *  @param[in] order The visiting order, a permutation of the candidate indices, or null for the
  *      engine's own. Neither it nor @p symbol_counts changes a distance, and a device engine, which
  *      orders and counts candidates itself, reads neither.

@@ -5695,7 +5695,7 @@ STRINGZILLA_INLINE sz_status_t sz_regex_counts_with_(
 }
 
 /** Reports the matches of every haystack, skipping with @p rfind_live,
- *  which is every CPU tier's finding verb. */
+ *  which is every CPU tier's searching verb. */
 STRINGZILLA_INLINE sz_status_t sz_regex_search_with_(
     sz_regex_engine_t const *engine, sz_strings_view_t const *haystacks, sz_match_t *matches,
     sz_size_t matches_capacity, sz_size_t *matches_offsets,

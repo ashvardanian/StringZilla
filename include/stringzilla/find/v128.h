@@ -14,7 +14,7 @@
 #if STRINGZILLA_ARCH_WASM_
 #if STRINGZILLA_ARCH_WASM_V128_
 
-#include "stringzilla/find/serial.h" // `sz_locate_needle_anomalies_`
+#include "stringzilla/find/serial.h"  // `sz_locate_needle_anomalies_`
 #include "stringzilla/compare/v128.h" // `sz_equal_v128_`
 
 #if defined(__cplusplus)
