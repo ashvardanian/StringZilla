@@ -1593,6 +1593,9 @@ STRINGZILLA_CONSTEXPR sz_rune_t sz_rune_perfect_hash(sz_rune_t rune) {
  *  into device code, so the sign is taken off one byte at a time instead. */
 STRINGZILLA_CONSTEXPR sz_u8_t sz_utf8_byte_at_(sz_cptr_t utf8, sz_size_t offset) { return (sz_u8_t)utf8[offset]; }
 
+/** Whether @p byte is ASCII (<tt>0x00..0x7F</tt>), so a whole codepoint of its own. */
+STRINGZILLA_CONSTEXPR sz_bool_t sz_utf8_is_ascii_(sz_u8_t byte) { return (sz_bool_t)(byte < 0x80); }
+
 /** Whether @p byte is a UTF-8 continuation byte (<tt>0x80..0xBF</tt>). The single low-level predicate
  *  every decode path shares, so @c sz_rune_decode and @c sz_utf8_maximal_subpart_ can never
  *  disagree on validity. */

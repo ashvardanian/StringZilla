@@ -636,9 +636,14 @@ STRINGZILLA_CONSTEXPR sz_pgram_t sz_sort_export_casefold_key_serial_( //
 
     sz_size_t const fields_per_pgram = sz_sort_casefold_fields_(sz_pgram_t);
     sz_pgram_t key = 0;
-    sz_size_t produced = 0, skipped = 0, raw_position = 0;
+    sz_size_t produced = 0, raw_position = 0;
 
-    // Re-fold from the start, dropping the shared prefix, until this window's fields
+    // ASCII folds one to one, so a prefix already compared passes without decoding.
+    sz_size_t const ascii_limit = sz_min_of_two(folded_skip_count, source_length);
+    while (raw_position < ascii_limit && sz_utf8_is_ascii_(sz_utf8_byte_at_(source_str, raw_position))) ++raw_position;
+    sz_size_t skipped = raw_position;
+
+    // Re-fold from there, dropping the rest of the shared prefix, until this window's fields
     // are filled or the string ends. The loop stops after
     // `folded_skip_count + fields_per_pgram` folded code-points, so it never scans past
     // the current window.
