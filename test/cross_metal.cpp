@@ -130,8 +130,8 @@ void test_cross_metal(std::size_t ordinal) {
         sz_subdocuments_search_metal,
         sz_utf8_uncased_fold_metal,
         sz_utf8_normalize_metal,
-        nullptr,
-        nullptr,
+        sz_sha256_multistate_update_metal,
+        sz_sha256_multistate_digest_metal,
         sz_levenshtein_engine_init_metal,
         sz_levenshtein_distances_workspace_metal,
         sz_ngrams_engine_init_metal,
@@ -168,7 +168,7 @@ void test_cross_metal(std::size_t ordinal) {
                                            sz_strings_normalize_metal};
     check_device_strings_<sz_cap_metal_k>(metal_gate, runtime, strings_metal);
 #endif
-    test_cross_dispatch_device(runtime, nullptr, nullptr);
+    test_cross_dispatch_device(runtime);
 #else
     sz_unused_(ordinal);
 #endif

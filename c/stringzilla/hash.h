@@ -386,11 +386,10 @@ STRINGZILLA_API sz_status_t sz_sha256_state_digest_best(sz_sha256_state_t const 
  *  Hashing one message is a serial dependency chain, so a wider instruction set cannot accelerate
  *  it. Independent messages compress in parallel lanes, which is what this does: sixteen at a time
  *  on AVX-512, eight on AVX2, four on NEON, as many as the registers hold with RISC-V Vector
- *  Crypto, and one per thread on CUDA and ROCm. The serial, SHA-NI and POWER kernels take one
- *  message after another. Supply at least a few kilobytes per lane per call so the lane
- *  transposition is amortized; below one 64-byte block per lane it degrades to the single-message
- *  path. A zero-length chunk is a no-op for that lane. The states must be distinct, while the
- *  chunks may overlap.
+ *  Crypto, and one per GPU thread. The serial, SHA-NI and POWER kernels take one message after
+ *  another. Supply at least a few kilobytes per lane per call so the lane transposition is
+ *  amortized; below one 64-byte block per lane it degrades to the single-message path. A
+ *  zero-length chunk is a no-op for that lane. The states must be distinct; chunks may overlap.
  *
  *  Advancing two lanes by one chunk each, then taking both digests:
  *
@@ -417,7 +416,7 @@ STRINGZILLA_API sz_status_t sz_sha256_state_digest_best(sz_sha256_state_t const 
  *      sz_sha256_multistate_update_haswell, sz_sha256_multistate_update_skylake,
  *      sz_sha256_multistate_update_neonsha, sz_sha256_multistate_update_rvvcrypto,
  *      sz_sha256_multistate_update_powervsx, sz_sha256_multistate_update_cuda,
- *      sz_sha256_multistate_update_rocm
+ *      sz_sha256_multistate_update_rocm, sz_sha256_multistate_update_metal
  *
  *  Lanes are grouped by vector width and a group advances in lockstep, so it costs as much as its
  *  longest member. Inputs sorted by length put similar lengths in the same group, and
@@ -1050,6 +1049,18 @@ STRINGZILLA_API sz_status_t sz_sha256_multistate_digest_rocm(sz_sha256_state_t c
 
 #endif
 
+#if STRINGZILLA_TARGET_METAL
+
+/** @copydoc sz_sha256_multistate_update_best */
+STRINGZILLA_API sz_status_t sz_sha256_multistate_update_metal(sz_sha256_state_t *states, sz_strings_view_t const *texts,
+                                                              sz_stream_t stream);
+
+/** @copydoc sz_sha256_multistate_digest_best */
+STRINGZILLA_API sz_status_t sz_sha256_multistate_digest_metal(sz_sha256_state_t const *states, sz_size_t states_count,
+                                                              sz_u8_t *digests, sz_stream_t stream);
+
+#endif
+
 /**
  *  @brief Finds the hashing kernel of @p kind, from the best of @p capabilities.
  *  @param[in] kind The verb whose kernel to find.
@@ -1105,6 +1116,7 @@ STRINGZILLA_INLINE sz_bool_t sz_hash_state_equal(sz_hash_state_t const *lhs, sz_
 #include "stringzilla/hash/powervsx.h"    // `sz_hash_powervsx`
 #include "stringzilla/hash/cuda.cuh"      // `sz_sha256_multistate_update_cuda`
 #include "stringzilla/hash/rocm.cuh"      // `sz_sha256_multistate_update_rocm`
+#include "stringzilla/hash/metal.h"       // `sz_sha256_multistate_update_metal`
 #endif // STRINGZILLA_HEADER_ONLY
 
 #pragma region Dispatch

@@ -12,7 +12,7 @@ Each `_best` dispatch point runs the best kernel among the capabilities its call
 Hashing one message is a serial dependency chain: every block feeds the next, so no amount of vector width makes a single digest faster, which is why the single-message column tops out at whatever the SHA-NI instructions deliver.
 Independent messages have no such dependency between them.
 `sz_sha256_multistate_update_best` takes one message per lane and runs the ordinary SHA-256 arithmetic across sixteen of them at once on AVX-512, or eight on AVX2, holding the state word-major so each vector register carries the same hash word from every lane.
-On CUDA every message gets its own thread, so a batch of millions of messages, kept as one tape in device memory, fills every SM.
+On CUDA, ROCm and Metal every message gets its own thread, so a batch of millions of messages, kept as one tape in device memory, fills the GPU.
 The CUDA rows hash the whole corpus per call, digests included, where the CPU rows hash sixteen messages per call.
 
 Lanes are grouped by vector width, and a group advances one block per turn until its longest member is done.

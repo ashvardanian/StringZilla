@@ -364,8 +364,7 @@ void test_cross_rocm(std::size_t ordinal) {
     check_device_levenshtein_(cdna5_gate, cdna5);
     check_device_ngrams_(cdna5_gate, cdna5);
 #endif
-    test_cross_dispatch_device(runtime, gpu_best<sz_sha256_multistate_update_best>(runtime.capabilities),
-                               gpu_best<sz_sha256_multistate_digest_best>(runtime.capabilities));
+    test_cross_dispatch_device(runtime);
 #else
     sz_unused_(ordinal);
 #endif

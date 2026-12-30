@@ -12,13 +12,12 @@
 #include <cstddef> // `std::size_t`
 #include <cstring> // `std::memset`
 
-#include <algorithm>   // `std::sort`, `std::copy`
-#include <array>       // `std::array`
-#include <random>      // `std::uniform_real_distribution`
-#include <type_traits> // `std::is_null_pointer_v`
-#include <span>        // `std::span`
-#include <string>      // `std::string`
-#include <vector>      // `std::vector`
+#include <algorithm> // `std::sort`, `std::copy`
+#include <array>     // `std::array`
+#include <random>    // `std::uniform_real_distribution`
+#include <span>      // `std::span`
+#include <string>    // `std::string`
+#include <vector>    // `std::vector`
 
 #include "stringzilla/stringzilla.h"     // `sz_strings_view_t`, `sz_status_t`
 #include "stringzilla/strings.hpp"       // `strings<>::view`
@@ -70,8 +69,6 @@ struct device_kernels {
     sz_kernel_subdocuments_search_t subdocuments_search;
     fold_type_ utf8_uncased_fold;
     norm_type_ utf8_normalize;
-
-    /** Null where the vendor has no multi-state SHA-256, as Metal has none. */
     sha256_update_type_ sha256_multistate_update;
     sha256_digest_type_ sha256_multistate_digest;
 
@@ -4908,21 +4905,17 @@ inline void check_device_kernels_(capability_gate_t const &gate, auto const &bac
                   with_rewound_arena_(backend.runtime, [&](split_mix_generator_t &generator) {
                       check_utf8_normalize_device_safety_(generator, backend);
                   }));
-    if constexpr (!std::is_null_pointer_v<decltype(backend.sha256_multistate_update)>) {
-        run_test_case(fmt::format("check_sha256_multistate_device_equivalence_({})", backend.name), gate,
-                      with_rewound_arena_(backend.runtime, [&](split_mix_generator_t &generator) {
-                          check_sha256_multistate_device_equivalence_(generator, backend);
-                      }));
-        run_test_case(fmt::format("check_sha256_multistate_device_safety_({})", backend.name), gate,
-                      with_rewound_arena_(backend.runtime, [&] { check_sha256_multistate_device_safety_(backend); }));
-    }
+    run_test_case(fmt::format("check_sha256_multistate_device_equivalence_({})", backend.name), gate,
+                  with_rewound_arena_(backend.runtime, [&](split_mix_generator_t &generator) {
+                      check_sha256_multistate_device_equivalence_(generator, backend);
+                  }));
+    run_test_case(fmt::format("check_sha256_multistate_device_safety_({})", backend.name), gate,
+                  with_rewound_arena_(backend.runtime, [&] { check_sha256_multistate_device_safety_(backend); }));
 }
 
 /** The dispatching entry points, over the capabilities of the device the checks launch on, and the
- *  refusals and asynchrony only a dispatch point's engine init promises. The SHA-256 pair is null
- *  where the vendor has no multi-state SHA-256, as in its own @ref device_kernels. */
-inline void test_cross_dispatch_device(device_backend_t const &runtime, auto sha256_multistate_update,
-                                       auto sha256_multistate_digest) {
+ *  refusals and asynchrony only a dispatch point's engine init promises. */
+inline void test_cross_dispatch_device(device_backend_t const &runtime) {
     sz_capability_t const capabilities = runtime.capabilities;
     // Only a group that has the kernel gets a dispatch point.
     auto const offered = [capabilities](sz_kernel_kind_t kind) {
@@ -4950,8 +4943,8 @@ inline void test_cross_dispatch_device(device_backend_t const &runtime, auto sha
                                      sz_subdocuments_search,
                                      gpu_best<sz_utf8_uncased_fold_best>(capabilities),
                                      gpu_best<sz_utf8_normalize_best>(capabilities),
-                                     sha256_multistate_update,
-                                     sha256_multistate_digest,
+                                     gpu_best<sz_sha256_multistate_update_best>(capabilities),
+                                     gpu_best<sz_sha256_multistate_digest_best>(capabilities),
                                      gpu_best<sz_levenshtein_engine_init>(capabilities),
                                      sz_levenshtein_distances_workspace,
                                      gpu_best<sz_ngrams_engine_init>(capabilities),

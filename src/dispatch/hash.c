@@ -722,6 +722,17 @@ static sz_capability_kernels_t const *sz_sha256_multistate_update_capabilities(v
                                                         : (sz_kernel_punned_t)&sz_sha256_multistate_update_rocm,
 #endif
     };
+    enum {
+        metal_above_k = ((sz_cap_metal_k * STRINGZILLA_TARGET_METAL) * !STRINGZILLA_MULTIVERSIONED) >> 48 |
+                        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_HASH
+    };
+    static sz_kernel_punned_t const metal[] = {
+        STRINGZILLA_NULL,
+#if STRINGZILLA_TARGET_METAL
+        metal_above_k & ~((sz_cap_metal_k >> 48) * 2 - 1) ? STRINGZILLA_NULL
+                                                          : (sz_kernel_punned_t)&sz_sha256_multistate_update_metal,
+#endif
+    };
     static sz_capability_kernels_t const lists[sz_capability_groups_k] = {
         {sz_cap_serial_k | sz_cap_goldmont_k * STRINGZILLA_TARGET_GOLDMONT |
              sz_cap_haswell_k * STRINGZILLA_TARGET_HASWELL | sz_cap_skylake_k * STRINGZILLA_TARGET_SKYLAKE |
@@ -730,7 +741,7 @@ static sz_capability_kernels_t const *sz_sha256_multistate_update_capabilities(v
          cpu},
         {sz_cap_cuda_k * STRINGZILLA_TARGET_CUDA, cuda},
         {sz_cap_rocm_k * STRINGZILLA_TARGET_ROCM, rocm},
-        {0, sz_no_kernels_},
+        {sz_cap_metal_k * STRINGZILLA_TARGET_METAL, metal},
     };
     return STRINGZILLA_FAMILY_HASH ? lists : sz_left_out_kernels_;
 }
@@ -795,6 +806,17 @@ static sz_capability_kernels_t const *sz_sha256_multistate_digest_capabilities(v
                                                         : (sz_kernel_punned_t)&sz_sha256_multistate_digest_rocm,
 #endif
     };
+    enum {
+        metal_above_k = ((sz_cap_metal_k * STRINGZILLA_TARGET_METAL) * !STRINGZILLA_MULTIVERSIONED) >> 48 |
+                        sz_cap_cpus_end_k * !STRINGZILLA_FAMILY_HASH
+    };
+    static sz_kernel_punned_t const metal[] = {
+        STRINGZILLA_NULL,
+#if STRINGZILLA_TARGET_METAL
+        metal_above_k & ~((sz_cap_metal_k >> 48) * 2 - 1) ? STRINGZILLA_NULL
+                                                          : (sz_kernel_punned_t)&sz_sha256_multistate_digest_metal,
+#endif
+    };
     static sz_capability_kernels_t const lists[sz_capability_groups_k] = {
         {sz_cap_serial_k | sz_cap_goldmont_k * STRINGZILLA_TARGET_GOLDMONT |
              sz_cap_haswell_k * STRINGZILLA_TARGET_HASWELL | sz_cap_skylake_k * STRINGZILLA_TARGET_SKYLAKE |
@@ -803,7 +825,7 @@ static sz_capability_kernels_t const *sz_sha256_multistate_digest_capabilities(v
          cpu},
         {sz_cap_cuda_k * STRINGZILLA_TARGET_CUDA, cuda},
         {sz_cap_rocm_k * STRINGZILLA_TARGET_ROCM, rocm},
-        {0, sz_no_kernels_},
+        {sz_cap_metal_k * STRINGZILLA_TARGET_METAL, metal},
     };
     return STRINGZILLA_FAMILY_HASH ? lists : sz_left_out_kernels_;
 }

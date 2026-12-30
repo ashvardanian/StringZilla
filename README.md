@@ -844,7 +844,7 @@ What we reserve is the right to change them before the final release: their ABI,
 
 - __Every 🧐 and 🚧 row__ of the [Maturity column](#functionality), from regular expressions, subdocuments and AES-256 encryption to the Unicode segmenters and normalization.
 - __The GPU arms__, which build from source through `STRINGZILLA_CUDA_ARCH`, `STRINGZILLA_ROCM_ARCH` and `STRINGZILLA_METAL_ARCH`.
-  `cuda`, `rocm` and `metal` serve the five engines, the collection conversions, Unicode normalization and case folding, while batched SHA-256 runs on `cuda` and `rocm` alone.
+  `cuda`, `rocm` and `metal` serve the five engines, the collection conversions, Unicode normalization and case folding, and batched SHA-256.
   Over `cuda`, the `ampere` tier serves the five engines, `hopper` multi-pattern search, regular expressions and subdocuments, and `blackwell` edit distances and N-grams.
   Over `rocm`, the `cdna3`, `cdna4` and `cdna5` tiers serve every engine but regular expressions.
 

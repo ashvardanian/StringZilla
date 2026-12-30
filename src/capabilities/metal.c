@@ -5,6 +5,7 @@
  *  @brief The engines' @c metal kernels and the Metal runtime exports, defined once for the library.
  */
 #include "stringzilla/memory.h"            // `sz_memory_copy_metal`
+#include "stringzilla/hash.h"              // `sz_sha256_multistate_update_metal`
 #include "stringzilla/strings.h"           // `sz_strings_to_tape_metal`
 #include "stringzilla/levenshtein.h"       // `sz_levenshtein_engine_init_metal`
 #include "stringzilla/ngrams.h"            // `sz_ngrams_engine_init_metal`
@@ -14,6 +15,7 @@
 #include "stringzilla/utf8_normalize.h"    // `sz_utf8_normalize_metal`
 #include "stringzilla/utf8_uncased_fold.h" // `sz_utf8_uncased_fold_metal`
 
+#include "stringzilla/hash/metal.h"              // `sz_sha256_multistate_update_metal`
 #include "stringzilla/levenshtein/metal.h"       // `sz_levenshtein_engine_init_metal`
 #include "stringzilla/ngrams/metal.h"            // `sz_ngrams_engine_init_metal`
 #include "stringzilla/strings/metal.h"           // `sz_strings_to_tape_metal`
