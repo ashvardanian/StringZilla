@@ -544,7 +544,7 @@ STRINGZILLA_CONSTEXPR sz_cptr_t sz_utf8_normalize_verify_block_(sz_u8_t const **
         sz_u8_t const *codepoint_start = position;
         sz_u8_t lead = *position;
         sz_u16_t value;
-        if (lead < 0x80) {
+        if (sz_utf8_is_ascii_(lead)) {
             previous_canonical_combining_class = 0, ++position;
             continue;
         }

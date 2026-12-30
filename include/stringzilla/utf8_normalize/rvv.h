@@ -86,7 +86,7 @@ STRINGZILLA_OUTLINED sz_cptr_t sz_utf8_normalize_classify_rvv_(sz_cptr_t text, s
 
         if (__riscv_vfirst_m_b1(flagged_b1, vector_length) < 0) { // strip inert for the form: skip and realign
             position += vector_length, previous_canonical_combining_class = 0;
-            while (position < end && (*position & 0xC0) == 0x80) ++position;
+            while (position < end && sz_utf8_is_continuation_(*position)) ++position;
             continue;
         }
 

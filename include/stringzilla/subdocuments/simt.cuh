@@ -1079,7 +1079,7 @@ STRINGZILLA_DEVICE sz_subdocuments_value_t sz_subdocuments_length_simt_(sz_subdo
                 index += 4;
                 if (unit >= 0xD800 && unit <= 0xDBFF) index += 6;
             }
-            else count += (bytes[index] & 0xC0) != 0x80;
+            else count += !sz_utf8_is_continuation_(bytes[index]);
         }
     else if (value->kind == sz_subdocuments_kind_array_k || value->kind == sz_subdocuments_kind_object_k) {
         sz_size_t depth = 0;

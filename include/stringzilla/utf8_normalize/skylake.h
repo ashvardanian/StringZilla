@@ -95,7 +95,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_normalize_scan_skylake_(sz_cptr_t text, sz_
         __mmask64 flagged_m64 = classify(bytes_u8x64, is_lead_m64, form_flag);
         if (flagged_m64 == 0) { // 64 bytes inert for the form: skip, then realign onto a codepoint boundary
             position += 64, previous_canonical_combining_class = 0;
-            while (position < end && (*position & 0xC0) == 0x80) ++position;
+            while (position < end && sz_utf8_is_continuation_(*position)) ++position;
             continue;
         }
         sz_cptr_t violation = sz_utf8_normalize_verify_block_(&position, position + 64, end, form_flag,

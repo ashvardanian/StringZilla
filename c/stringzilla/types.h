@@ -1607,7 +1607,7 @@ STRINGZILLA_CONSTEXPR sz_bool_t sz_utf8_is_continuation_(sz_u8_t byte) { return 
  *  @c sz_rune_decode and @c sz_utf8_maximal_subpart_ so the "is byte 2 in range" rule lives in
  *  exactly one place. */
 STRINGZILLA_CONSTEXPR sz_bool_t sz_utf8_first_continuation_ok_(sz_u8_t lead, sz_u8_t second) {
-    if ((second & 0xC0) != 0x80) return sz_false_k;
+    if (!sz_utf8_is_continuation_(second)) return sz_false_k;
     if (lead == 0xE0) return (sz_bool_t)(second >= 0xA0); // overlong 3-byte
     if (lead == 0xED) return (sz_bool_t)(second < 0xA0);  // surrogate U+D800..U+DFFF
     if (lead == 0xF0) return (sz_bool_t)(second >= 0x90); // overlong 4-byte
@@ -1625,7 +1625,7 @@ STRINGZILLA_CONSTEXPR sz_rune_length_t sz_rune_decode(sz_cptr_t utf8, sz_cptr_t 
     sz_size_t const available = (sz_size_t)(utf8_end - utf8);
     if (!available) return sz_rune_invalid_k;
     sz_u8_t const lead = sz_utf8_byte_at_(utf8, 0);
-    if (lead < 0x80) {
+    if (sz_utf8_is_ascii_(lead)) {
         *rune = lead;
         return sz_rune_1byte_k;
     }

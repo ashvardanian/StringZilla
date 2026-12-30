@@ -466,7 +466,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_wordbreaks_v128_( //
                                        (four & ~sz_u64_mask_until_serial_(loaded > 3 ? loaded - 3 : 0))) &
                                       valid;
             sz_size_t limit = straddle ? (sz_size_t)(63 - sz_u64_clz(straddle & (~straddle + 1ull))) : loaded;
-            if ((text_u8[position + loaded] & 0xC0) == 0x80) {
+            if (sz_utf8_is_continuation_(text_u8[position + loaded])) {
                 sz_size_t const last_lead = (sz_size_t)(63 - sz_u64_clz(start_bytes_all));
                 sz_size_t const last_lead_length = sz_utf8_lead_length(text_u8[position + last_lead]);
                 if (last_lead + last_lead_length > loaded && last_lead < limit) limit = last_lead;

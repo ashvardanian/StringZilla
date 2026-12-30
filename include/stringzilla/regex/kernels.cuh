@@ -1180,7 +1180,7 @@ STRINGZILLA_DEVICE void sz_regex_ends_pike_simt_(sz_regex_engine_t engine, sz_st
             matched = (sz_bool_t)(sz_regex_captures_walk_simt_(&engine, &pike, text, length, start, offset, before,
                                                                stop, length, &last_step) &&
                                   !(offset && last_step == 0) &&
-                                  !(pike.end == start && start < length && (text[start] & 0xC0) == 0x80));
+                                  !(pike.end == start && start < length && sz_utf8_is_continuation_(text[start])));
             saved = matched ? pike.pattern : sz_regex_none_simt_k;
             if (pike.entered_count &&
                 !sz_regex_ends_pike_park_simt_(&round, &parked, &pike, item, offset, saved, edge, start))

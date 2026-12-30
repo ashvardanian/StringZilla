@@ -67,7 +67,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_find_cased_rvv_(sz_cptr_t str, sz_size_t le
         }
         cursor += skip;
         if (cursor >= end) break;
-        if (*cursor < 0x80) return (sz_cptr_t)cursor; // an ASCII letter participates in case
+        if (sz_utf8_is_ascii_(*cursor)) return (sz_cptr_t)cursor; // an ASCII letter participates in case
 
         // A byte that does not begin a well-formed codepoint folds to itself - it is caseless,
         // never a violation - so resync by one byte, matching the serial backend.

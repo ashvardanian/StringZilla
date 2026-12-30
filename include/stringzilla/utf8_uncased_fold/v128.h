@@ -166,7 +166,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_trim_incomplete_v128_(sz_u8_t const *source
                                                            sz_size_t remaining) {
     if (vector_length >= remaining) return vector_length;
     sz_size_t boundary = vector_length;
-    while (boundary && (source_ptr[boundary - 1] & 0xC0) == 0x80) --boundary; // back up to the last lead
+    while (boundary && sz_utf8_is_continuation_(source_ptr[boundary - 1])) --boundary; // back up to the last lead
     if (!boundary) return vector_length;
     sz_u8_t lead = source_ptr[boundary - 1];
     sz_size_t needed = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
@@ -180,7 +180,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_strip_finish_v128_(sz_u8_t const *source_pt
     sz_size_t consumed;
     if (first_stop >= 0) {
         consumed = (sz_size_t)first_stop;
-        while (consumed && (source_ptr[consumed] & 0xC0) == 0x80) --consumed; // back up to the lead
+        while (consumed && sz_utf8_is_continuation_(source_ptr[consumed])) --consumed; // back up to the lead
         *needs_serial = 1;
     }
     else {

@@ -164,7 +164,7 @@ STRINGZILLA_CONSTEXPR sz_bool_t sz_utf8_wordbreaks_is_mid_num_let_q_(sz_u8_t pro
  *  reproduce the single pass. */
 STRINGZILLA_CONSTEXPR sz_size_t sz_utf8_wordbreaks_previous_start_(sz_cptr_t text, sz_size_t position) {
     sz_size_t lead = position - 1;
-    while (lead > 0 && ((sz_u8_t)text[lead] & 0xC0) == 0x80) lead--;
+    while (lead > 0 && sz_utf8_is_continuation_(sz_utf8_byte_at_(text, lead))) lead--;
     sz_size_t reach = lead;
     sz_utf8_next_rune_(text, position, &reach);
     return reach == position ? lead : position - 1;
@@ -260,9 +260,9 @@ STRINGZILLA_CONSTEXPR sz_bool_t sz_utf8_is_word_boundary_serial(sz_cptr_t text, 
     // preceding lead's maximal-subpart sequence is interior. A stray continuation (the lead stops
     // short of it) is its own U+FFFD codepoint, so a boundary may fall before it; matching the
     // canonical forward decode keeps streamed segmentation capacity-independent on malformed input.
-    if (((sz_u8_t)text[position] & 0xC0) == 0x80) {
+    if (sz_utf8_is_continuation_(sz_utf8_byte_at_(text, position))) {
         sz_size_t lead = position;
-        while (lead > 0 && ((sz_u8_t)text[lead] & 0xC0) == 0x80) lead--;
+        while (lead > 0 && sz_utf8_is_continuation_(sz_utf8_byte_at_(text, lead))) lead--;
         sz_size_t reach = lead;
         sz_utf8_next_rune_(text, length, &reach);
         if (reach > position) return sz_false_k; // interior byte of a valid multi-byte codepoint

@@ -340,7 +340,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_uncased_fold_latin_chunk_neon_(uint8x16x4_t
             first_flagged_position = register_index * 16 + (sz_size_t)(sz_u64_ctz_neon_(stop_nibbles) / 4);
             break;
         }
-        while (first_flagged_position && ((sz_u8_t)source[first_flagged_position] & 0xC0) == 0x80)
+        while (first_flagged_position && sz_utf8_is_continuation_(sz_utf8_byte_at_(source, first_flagged_position)))
             --first_flagged_position;
         return first_flagged_position; // A stop boundary is a character boundary - no trim needed
     }
@@ -424,7 +424,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_uncased_fold_cyrillic_chunk_neon_(uint8x16x
             first_flagged_position = register_index * 16 + (sz_size_t)(sz_u64_ctz_neon_(stop_nibbles) / 4);
             break;
         }
-        while (first_flagged_position && ((sz_u8_t)source[first_flagged_position] & 0xC0) == 0x80)
+        while (first_flagged_position && sz_utf8_is_continuation_(sz_utf8_byte_at_(source, first_flagged_position)))
             --first_flagged_position;
         return first_flagged_position;
     }
@@ -512,7 +512,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_uncased_fold_greek_chunk_neon_(uint8x16x4_t
             first_flagged_position = register_index * 16 + (sz_size_t)(sz_u64_ctz_neon_(stop_nibbles) / 4);
             break;
         }
-        while (first_flagged_position && ((sz_u8_t)source[first_flagged_position] & 0xC0) == 0x80)
+        while (first_flagged_position && sz_utf8_is_continuation_(sz_utf8_byte_at_(source, first_flagged_position)))
             --first_flagged_position;
         return first_flagged_position;
     }
@@ -611,7 +611,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_uncased_fold_armenian_chunk_neon_(uint8x16x
             first_flagged_position = register_index * 16 + (sz_size_t)(sz_u64_ctz_neon_(stop_nibbles) / 4);
             break;
         }
-        while (first_flagged_position && ((sz_u8_t)source[first_flagged_position] & 0xC0) == 0x80)
+        while (first_flagged_position && sz_utf8_is_continuation_(sz_utf8_byte_at_(source, first_flagged_position)))
             --first_flagged_position;
         return first_flagged_position;
     }
@@ -722,7 +722,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_uncased_fold_georgian_chunk_neon_(uint8x16x
             first_flagged_position = register_index * 16 + (sz_size_t)(sz_u64_ctz_neon_(stop_nibbles) / 4);
             break;
         }
-        while (first_flagged_position && ((sz_u8_t)source[first_flagged_position] & 0xC0) == 0x80)
+        while (first_flagged_position && sz_utf8_is_continuation_(sz_utf8_byte_at_(source, first_flagged_position)))
             --first_flagged_position;
         return first_flagged_position;
     }
@@ -789,7 +789,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_uncased_fold_guarded_chunk_neon_(uint8x16x4
             first_flagged_position = register_index * 16 + (sz_size_t)(sz_u64_ctz_neon_(stop_nibbles) / 4);
             break;
         }
-        while (first_flagged_position && ((sz_u8_t)source[first_flagged_position] & 0xC0) == 0x80)
+        while (first_flagged_position && sz_utf8_is_continuation_(sz_utf8_byte_at_(source, first_flagged_position)))
             --first_flagged_position;
         return first_flagged_position;
     }

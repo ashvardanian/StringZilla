@@ -100,7 +100,7 @@ STRINGZILLA_OUTLINED sz_cptr_t sz_utf8_normalize_classify_neon_(sz_cptr_t text, 
                      sz_utf8_normalize_classify_lead_neon_(v3_u8x16, lut_u8x16x4, flag_vec_u8x16)));
         if (vmaxvq_u8(flagged_u8x16) == 0) { // 64 bytes inert for the form
             ptr += 64, previous_canonical_combining_class = 0;
-            while (ptr < end && (*ptr & 0xC0) == 0x80) ++ptr;
+            while (ptr < end && sz_utf8_is_continuation_(*ptr)) ++ptr;
             continue;
         }
         // A candidate lead is somewhere in the block; verify exactly, codepoint by codepoint.
@@ -115,7 +115,7 @@ STRINGZILLA_OUTLINED sz_cptr_t sz_utf8_normalize_classify_neon_(sz_cptr_t text, 
         // the straddling codepoint's lead was already classified inert in the chunk we are leaving.
         if (vmaxvq_u8(v_u8x16) < 0x80) {
             ptr += 16, previous_canonical_combining_class = 0;
-            while (ptr < end && (*ptr & 0xC0) == 0x80) ++ptr;
+            while (ptr < end && sz_utf8_is_continuation_(*ptr)) ++ptr;
             continue; // all-ASCII: inert
         }
         // Lead bytes only (non-ASCII and not a 10xxxxxx continuation), classified via
@@ -127,7 +127,7 @@ STRINGZILLA_OUTLINED sz_cptr_t sz_utf8_normalize_classify_neon_(sz_cptr_t text, 
         uint8x16_t flagged_u8x16 = vandq_u8(vandq_u8(families_u8x16, flag_vec_u8x16), is_lead_u8x16);
         if (vmaxvq_u8(flagged_u8x16) == 0) { // no flagged lead: inert for form
             ptr += 16, previous_canonical_combining_class = 0;
-            while (ptr < end && (*ptr & 0xC0) == 0x80) ++ptr;
+            while (ptr < end && sz_utf8_is_continuation_(*ptr)) ++ptr;
             continue;
         }
 

@@ -433,7 +433,7 @@ STRINGZILLA_CONSTEXPR sz_size_t sz_subdocuments_skip_blanks_(sz_cptr_t path, sz_
 /** Bytes a member name shorthand may start with: letters, the underscore, every non-ASCII byte. */
 STRINGZILLA_CONSTEXPR sz_bool_t sz_subdocuments_is_name_first_(sz_u8_t byte) {
     sz_u8_t const lowered = (sz_u8_t)(byte | 0x20);
-    return (lowered >= 'a' && lowered <= 'z') || byte == '_' || byte >= 0x80 ? sz_true_k : sz_false_k;
+    return (lowered >= 'a' && lowered <= 'z') || byte == '_' || !sz_utf8_is_ascii_(byte) ? sz_true_k : sz_false_k;
 }
 
 /** The end of the string literal opened by the quote at @p path [position], one past its closing
@@ -1106,7 +1106,7 @@ STRINGZILLA_INLINE sz_status_t sz_subdocuments_parse_path_(sz_cptr_t path, sz_si
 STRINGZILLA_CONSTEXPR sz_bool_t sz_subdocuments_is_xml_name_(sz_u8_t byte) {
     sz_u8_t const lowered = (sz_u8_t)(byte | 0x20);
     return (lowered >= 'a' && lowered <= 'z') || (byte >= '0' && byte <= ':') || byte == '_' || byte == '-' ||
-                   byte == '.' || byte >= 0x80
+                   byte == '.' || !sz_utf8_is_ascii_(byte)
                ? sz_true_k
                : sz_false_k;
 }
@@ -2222,7 +2222,7 @@ STRINGZILLA_INLINE sz_subdocuments_value_t sz_subdocuments_length_(sz_subdocumen
                 unit = sz_subdocuments_hex_unit_(value->bytes + index + 1), index += 4;
                 if (unit >= 0xD800 && unit <= 0xDBFF) index += 6;
             }
-            else count += (byte & 0xC0) != 0x80;
+            else count += !sz_utf8_is_continuation_(byte);
         }
     else if (value->kind == sz_subdocuments_kind_array_k || value->kind == sz_subdocuments_kind_object_k) {
         sz_size_t depth = 0;

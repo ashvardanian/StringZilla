@@ -115,7 +115,7 @@ STRINGZILLA_OUTLINED sz_cptr_t sz_utf8_normalize_classify_sve_(sz_cptr_t text, s
             previous_canonical_combining_class = 0;
             sz_u8_t const *boundary = text_u8 + offset + step;
             if (boundary > end) boundary = end;
-            while (boundary < end && (*boundary & 0xC0) == 0x80) ++boundary;
+            while (boundary < end && sz_utf8_is_continuation_(*boundary)) ++boundary;
             offset = (sz_size_t)(boundary - text_u8) - step; // loop adds `step` back
             continue;
         }

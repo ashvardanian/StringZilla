@@ -276,7 +276,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_sentences_complete_limit_haswell_(sz_utf8_r
                                (four & ~sz_u64_mask_until_serial_(loaded > 3 ? loaded - 3 : 0))) &
                               valid;
     sz_size_t limit = straddle ? (sz_size_t)_tzcnt_u64(straddle) : loaded;
-    if ((bytes_after[0] & 0xC0) == 0x80) {
+    if (sz_utf8_is_continuation_(bytes_after[0])) {
         sz_size_t const last_lead = (sz_size_t)(63 - (int)_lzcnt_u64(start_bytes));
         if (last_lead < limit) limit = last_lead;
     }

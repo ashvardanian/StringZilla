@@ -4159,7 +4159,7 @@ STRINGZILLA_INLINE sz_size_t sz_regex_unit_before_(sz_regex_engine_t const *engi
     sz_u8_t const last = (sz_u8_t)haystack[end - 1];
     sz_size_t back = 2, low = 0, high = engine->positions_ranges_count;
     sz_rune_t rune = 0;
-    if (last < 0x80) {
+    if (sz_utf8_is_ascii_(last)) {
         *unit_class = engine->positions_ascii[last];
         return end - 1;
     }
@@ -5578,7 +5578,8 @@ STRINGZILLA_INLINE sz_bool_t sz_regex_search_serial_(sz_regex_engine_t const *en
                 : walk->looks
                     ? sz_regex_walk_end_serial_(engine, bytes, length, candidate, walk->looks, walk, end, pattern)
                     : sz_regex_walk_end_serial_(engine, bytes, length, candidate, STRINGZILLA_NULL, walk, end, pattern);
-            if (!found || (*end == candidate && candidate < length && (bytes[candidate] & 0xC0) == 0x80)) continue;
+            if (!found || (*end == candidate && candidate < length && sz_utf8_is_continuation_(bytes[candidate])))
+                continue;
             *start = candidate, *offset = image.rune_starts[rune];
             return sz_true_k;
         }

@@ -924,7 +924,7 @@ STRINGZILLA_DEVICE sz_regex_result_simt_t sz_regex_settle_simt_(sz_regex_round_s
     sz_regex_result_simt_t result = sz_regex_linked_simt_(round, index);
     sz_size_t const start = mark - haystack->first;
     if (result.pattern != sz_regex_none_simt_k && result.end == mark && start < haystack->length &&
-        (haystack->text[start] & 0xC0) == 0x80)
+        sz_utf8_is_continuation_(haystack->text[start]))
         result.pattern = sz_regex_none_simt_k;
     return result;
 }
@@ -1485,7 +1485,7 @@ STRINGZILLA_DEVICE sz_bool_t sz_regex_match_at_simt_(sz_regex_engine_t const *en
     for (;;) {
         sz_bool_t const found = sz_regex_walk_pike_simt_(engine, pike, text, length, start, rune_start,
                                                          engine->nfa_start, length, end, pattern);
-        if (found && !(*end == start && start < length && (text[start] & 0xC0) == 0x80)) {
+        if (found && !(*end == start && start < length && sz_utf8_is_continuation_(text[start]))) {
             *offset = rune_start;
             return sz_true_k;
         }

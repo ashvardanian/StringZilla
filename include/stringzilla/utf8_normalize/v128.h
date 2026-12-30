@@ -91,7 +91,7 @@ STRINGZILLA_OUTLINED sz_cptr_t sz_utf8_normalize_classify_v128_(sz_cptr_t text, 
             // mid-sequence, and the straddling codepoint's lead was already classified inert in the
             // window we are leaving.
             position += 16, previous_canonical_combining_class = 0;
-            while (position < end && (*position & 0xC0) == 0x80) ++position;
+            while (position < end && sz_utf8_is_continuation_(*position)) ++position;
             continue;
         }
 

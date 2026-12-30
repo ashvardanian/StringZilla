@@ -132,7 +132,7 @@ STRINGZILLA_OUTLINED sz_cptr_t sz_utf8_normalize_classify_loongsonasx_(sz_cptr_t
         if (sz_xvmovemask_b_utf8_normalize_loongsonasx_(flagged_u8x32) == 0) {
             // 32 bytes inert for the form: skip, then realign onto a codepoint boundary.
             position += 32, previous_canonical_combining_class = 0;
-            while (position < end && (*position & 0xC0) == 0x80) ++position;
+            while (position < end && sz_utf8_is_continuation_(*position)) ++position;
             continue;
         }
         // A candidate lead is somewhere in the window; verify exactly, codepoint by codepoint.

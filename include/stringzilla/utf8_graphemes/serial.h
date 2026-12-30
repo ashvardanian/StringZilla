@@ -46,7 +46,7 @@ STRINGZILLA_CONSTEXPR sz_u8_t sz_rune_grapheme_break_property(sz_rune_t rune) {
  */
 STRINGZILLA_CONSTEXPR sz_size_t sz_utf8_graphemes_next_start_(sz_cptr_t text, sz_size_t length, sz_size_t position) {
     sz_size_t next = position + 1;
-    while (next < length && ((sz_u8_t)text[next] & 0xC0) == 0x80) ++next;
+    while (next < length && sz_utf8_is_continuation_(sz_utf8_byte_at_(text, next))) ++next;
     return next;
 }
 
@@ -120,7 +120,7 @@ STRINGZILLA_CONSTEXPR sz_bool_t sz_utf8_is_grapheme_boundary_serial(sz_cptr_t te
                                                                     sz_size_t position) {
     if (position == 0) return sz_true_k;      // GB1
     if (position >= length) return sz_true_k; // GB2
-    if (((sz_u8_t)text[position] & 0xC0) == 0x80) return sz_false_k;
+    if (sz_utf8_is_continuation_(sz_utf8_byte_at_(text, position))) return sz_false_k;
 
     sz_size_t before_start = sz_utf8_previous_rune_start_(text, position);
     // When `prev_start` lands on an orphan continuation byte there is no real codepoint before

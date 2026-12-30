@@ -326,7 +326,7 @@ STRINGZILLA_CONSTEXPR sz_bool_t sz_substrings_folded_cursor_next(sz_substrings_f
                                                                  sz_substrings_folded_byte_t *folded) {
     if (cursor->image_index == cursor->image_length) {
         // ASCII is its own codepoint and folds with one add, so it never decodes and never consults a table.
-        if (cursor->runes.ptr < cursor->runes.end && (sz_u8_t)*cursor->runes.ptr < 0x80) {
+        if (cursor->runes.ptr < cursor->runes.end && sz_utf8_is_ascii_(sz_utf8_byte_at_(cursor->runes.ptr, 0))) {
             cursor->image[0] = (sz_u8_t)sz_ascii_fold_((sz_u8_t)*cursor->runes.ptr);
             cursor->image_length = 1;
             cursor->rune_end_mask = 1;

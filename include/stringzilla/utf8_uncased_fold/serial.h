@@ -145,7 +145,8 @@ static sz_u8_t const *const sz_utf8_fold_c6_deltas_lut_ = sz_utf8_fold_c456_delt
  *  the serial fallback path. */
 STRINGZILLA_INLINE sz_size_t sz_utf8_fold_stop_boundary_serial_(sz_u64_t stop_lanes, sz_cptr_t source) {
     sz_size_t first_flagged_position = (sz_size_t)sz_u64_ctz(stop_lanes);
-    while (first_flagged_position && ((sz_u8_t)source[first_flagged_position] & 0xC0) == 0x80) --first_flagged_position;
+    while (first_flagged_position && sz_utf8_is_continuation_(sz_utf8_byte_at_(source, first_flagged_position)))
+        --first_flagged_position;
     return first_flagged_position;
 }
 
@@ -1435,7 +1436,7 @@ STRINGZILLA_INLINE void sz_utf8_uncased_fold_upto_(                 //
     while (source_ptr < source_limit && destination_ptr < destination_limit) {
 
         // Fast path for ASCII optimization
-        while (source_ptr < source_limit && destination_ptr < destination_limit && *source_ptr < 0x80) {
+        while (source_ptr < source_limit && destination_ptr < destination_limit && sz_utf8_is_ascii_(*source_ptr)) {
             *destination_ptr++ = sz_ascii_fold_(*source_ptr++);
             codepoints_read++;
             codepoints_written++;
@@ -1491,7 +1492,8 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_uncased_fold_serial_(sz_cptr_t source, sz_s
     while (source_ptr < source_end) {
         // ASCII fast-path: process consecutive ASCII bytes without UTF-8 decode/encode overhead.
         // This handles ~95% of typical text content with minimal branching.
-        while (source_ptr < source_end && *source_ptr < 0x80) *destination_ptr++ = sz_ascii_fold_(*source_ptr++);
+        while (source_ptr < source_end && sz_utf8_is_ascii_(*source_ptr))
+            *destination_ptr++ = sz_ascii_fold_(*source_ptr++);
         if (source_ptr >= source_end) break;
 
         // Fold only well-formed runes; copy malformed bytes through unchanged, resyncing one byte at a time.
@@ -1571,7 +1573,7 @@ STRINGZILLA_CONSTEXPR sz_bool_t sz_utf8_folded_iter_next_(sz_utf8_folded_iter_t 
 
         // ASCII fast-path: fold inline without buffering
         sz_u8_t lead = *(sz_u8_t const *)it->ptr;
-        if (lead < 0x80) {
+        if (sz_utf8_is_ascii_(lead)) {
             *out_rune = sz_ascii_fold_(lead);
             it->codepoint_begin = it->ptr;
             it->codepoint_length = 1;
@@ -1674,7 +1676,7 @@ STRINGZILLA_CONSTEXPR sz_bool_t sz_utf8_folded_reverse_iter_prev_(sz_utf8_folded
     sz_u8_t const last_byte = *(sz_u8_t const *)(sequence_end - 1);
 
     // ASCII fast-path: a byte < 0x80 is always its own complete 1-byte codepoint.
-    if (last_byte < 0x80) {
+    if (sz_utf8_is_ascii_(last_byte)) {
         it->ptr = sequence_end - 1;
         *out_rune = sz_ascii_fold_(last_byte);
         it->pending_count = 0;
@@ -1685,7 +1687,8 @@ STRINGZILLA_CONSTEXPR sz_bool_t sz_utf8_folded_reverse_iter_prev_(sz_utf8_folded
     // Otherwise walk backwards over up to 3 continuation bytes (0x80-0xBF) to locate a candidate lead.
     // A well-formed multi-byte rune is at most 4 bytes, so stop after considering 4 positions.
     sz_cptr_t candidate = sequence_end - 1;
-    for (sz_size_t back = 0; back < 3 && candidate > it->start && (*(sz_u8_t const *)candidate & 0xC0) == 0x80; ++back)
+    for (sz_size_t back = 0;
+         back < 3 && candidate > it->start && sz_utf8_is_continuation_(sz_utf8_byte_at_(candidate, 0)); ++back)
         candidate--;
 
     // Multi-byte UTF-8: decode (bounded) and fold only if the bytes from the candidate lead form a

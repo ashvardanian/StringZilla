@@ -125,7 +125,7 @@ STRINGZILLA_DEVICE sz_size_t sz_utf8_fold_prev_simt_(sz_u8_t const *start, sz_u8
     sz_u8_t const *lead = end - 1;
     sz_size_t back;
     if (*lead < 0x80) return sz_utf8_fold_next_simt_(lead, end, image);
-    for (back = 0; back < 3 && lead > start && (*lead & 0xC0) == 0x80; ++back) --lead;
+    for (back = 0; back < 3 && lead > start && sz_utf8_is_continuation_(*lead); ++back) --lead;
     if (lead + sz_utf8_fold_next_simt_(lead, end, image) == end && image->rune_ends) return (sz_size_t)(end - lead);
     image->bytes = end[-1], image->length = 1, image->rune_ends = 0;
     return 1;

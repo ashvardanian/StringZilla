@@ -105,7 +105,7 @@ STRINGZILLA_INLINE sz_size_t sz_utf8_count_serial_(sz_cptr_t text, sz_size_t len
 
     while (text_u8 < end_u8) {
         // Count this byte if it's not a continuation byte
-        if ((*text_u8 & 0xC0) != 0x80) char_count++;
+        if (!sz_utf8_is_continuation_(*text_u8)) char_count++;
         text_u8++;
     }
 
@@ -119,7 +119,7 @@ STRINGZILLA_INLINE sz_cptr_t sz_utf8_seek_serial_(sz_cptr_t text, sz_size_t leng
 
     while (text_u8 < end_u8) {
         // Check if this is not a continuation byte
-        if ((*text_u8 & 0xC0) != 0x80) {
+        if (!sz_utf8_is_continuation_(*text_u8)) {
             if (char_count == n) return (sz_cptr_t)text_u8;
             char_count++;
         }
@@ -183,7 +183,7 @@ STRINGZILLA_CONSTEXPR sz_rune_t sz_utf8_next_rune_(sz_cptr_t text, sz_size_t len
 STRINGZILLA_CONSTEXPR sz_size_t sz_utf8_previous_rune_start_(sz_cptr_t text, sz_size_t position) {
     if (position == 0) return 0;
     sz_size_t previous = position - 1;
-    while (previous > 0 && ((sz_u8_t)text[previous] & 0xC0) == 0x80) previous--;
+    while (previous > 0 && sz_utf8_is_continuation_(sz_utf8_byte_at_(text, previous))) previous--;
     return previous;
 }
 
@@ -192,7 +192,7 @@ STRINGZILLA_CONSTEXPR sz_size_t sz_utf8_previous_rune_start_(sz_cptr_t text, sz_
  *  input therefore bounds the cost rather than guaranteeing a real lead byte. */
 STRINGZILLA_CONSTEXPR sz_size_t sz_utf8_rune_start_at_(sz_cptr_t text, sz_size_t length, sz_size_t position) {
     for (sz_size_t step = 0; step < 3 && position > 0 && position < length; ++step) {
-        if (((sz_u8_t)text[position] & 0xC0) != 0x80) break;
+        if (!sz_utf8_is_continuation_(sz_utf8_byte_at_(text, position))) break;
         --position;
     }
     return position;

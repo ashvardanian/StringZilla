@@ -76,7 +76,7 @@ STRINGZILLA_CONSTEXPR sz_bool_t sz_utf8_sentences_sb8_stops_(sz_u8_t property) {
  */
 STRINGZILLA_CONSTEXPR sz_size_t sz_utf8_sentences_next_start_(sz_cptr_t text, sz_size_t length, sz_size_t position) {
     sz_size_t next = position + 1;
-    while (next < length && ((sz_u8_t)text[next] & 0xC0) == 0x80) ++next;
+    while (next < length && sz_utf8_is_continuation_(sz_utf8_byte_at_(text, next))) ++next;
     return next;
 }
 
@@ -588,7 +588,7 @@ STRINGZILLA_CONSTEXPR sz_size_t sz_utf8_sentences_complete_limit_masks_( //
                               (three_byte_starts & ~sz_u64_mask_until_serial_(loaded > 2 ? loaded - 2 : 0)) |
                               (four_byte_starts & ~sz_u64_mask_until_serial_(loaded > 3 ? loaded - 3 : 0));
     sz_size_t limit = straddle ? (sz_size_t)sz_u64_ctz(straddle) : loaded;
-    if ((byte_after & 0xC0) == 0x80) {
+    if (sz_utf8_is_continuation_(byte_after)) {
         sz_size_t const last_lead = (sz_size_t)(63 - sz_u64_clz(start_bytes));
         if (last_lead < limit) limit = last_lead;
     }

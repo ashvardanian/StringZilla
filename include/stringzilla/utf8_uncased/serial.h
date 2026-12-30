@@ -843,7 +843,7 @@ STRINGZILLA_OUTLINED sz_cptr_t sz_utf8_find_cased_serial_(sz_cptr_t str, sz_size
 
         // ASCII fast path: only digits, punctuation, and control chars are caseless
         // A-Z (0x41-0x5A) and a-z (0x61-0x7A) participate in case folding
-        if (lead < 0x80) {
+        if (sz_utf8_is_ascii_(lead)) {
             if ((lead >= 'A' && lead <= 'Z') || (lead >= 'a' && lead <= 'z')) return (sz_cptr_t)text_cursor;
             text_cursor++;
             continue;
@@ -1267,7 +1267,7 @@ STRINGZILLA_CONSTEXPR sz_cptr_t sz_utf8_uncased_search_in_danger_zone_( //
         // Without this check, a continuation byte like 0xBA could be misinterpreted as U+00BA (º),
         // causing false matches when the danger zone starts mid-character.
         sz_u8_t lead_byte = *(sz_u8_t const *)danger_cursor;
-        if ((lead_byte & 0xC0) == 0x80) {
+        if (sz_utf8_is_continuation_(lead_byte)) {
             danger_cursor++;
             continue;
         }
@@ -2465,7 +2465,7 @@ STRINGZILLA_OUTLINED void sz_utf8_uncased_needle_init_serial_(sz_cptr_t needle, 
     for (sz_size_t byte_index = 0; byte_index < folded_length; ++byte_index) {
         sz_u8_t next = (byte_index + 1 < folded_length) ? refined->folded_slice[byte_index + 1]
                                                         : 0xC0; // Fake leader at end
-        if ((next & 0xC0) != 0x80) {                            // Next is not a continuation byte
+        if (!sz_utf8_is_continuation_(next)) {                  // Next is not a continuation byte
             if (char_count < 16) char_ends[char_count++] = byte_index;
         }
     }

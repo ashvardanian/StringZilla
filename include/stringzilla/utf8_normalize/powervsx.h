@@ -100,7 +100,7 @@ STRINGZILLA_OUTLINED sz_cptr_t sz_utf8_normalize_classify_powervsx_(sz_cptr_t te
             position += 16, previous_canonical_combining_class = 0;
             // Realign onto a codepoint boundary: a 16-byte step can land mid-sequence, and the
             // straddling codepoint's lead was already classified inert in the chunk we are leaving.
-            while (position < end && (*position & 0xC0) == 0x80) ++position;
+            while (position < end && sz_utf8_is_continuation_(*position)) ++position;
             continue;
         }
         // The chunk has a possibly-non-inert lead; verify exactly, codepoint by codepoint.

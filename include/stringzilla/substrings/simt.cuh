@@ -517,7 +517,7 @@ sz_substrings_folded_span_simt_(sz_cptr_t haystack, sz_substrings_folded_byte_t 
             sz_size_t candidate, source_bytes;
             if (!position) break;
             candidate = position - 1;
-            for (int back = 0; back != 3 && candidate && (haystack_bytes[candidate] & 0xC0) == 0x80; ++back)
+            for (int back = 0; back != 3 && candidate && sz_utf8_is_continuation_(haystack_bytes[candidate]); ++back)
                 --candidate;
             source_bytes = sz_utf8_fold_next_simt_(haystack_bytes + candidate, haystack_bytes + position, &image);
             if (!image.rune_ends || candidate + source_bytes != position)
@@ -759,8 +759,7 @@ STRINGZILLA_DEVICE sz_size_t sz_substrings_walk_chunk_uncased_simt_(sz_substring
 
     // A fold restarts only on a lead byte, so the walk snaps outward to one - never inward, which
     // would drop a match whose needle began mid-codepoint.
-    while (walk_begin != 0 && haystack_bytes[walk_begin] >= 0x80 && (haystack_bytes[walk_begin] & 0xC0) == 0x80)
-        --walk_begin;
+    while (walk_begin != 0 && sz_utf8_is_continuation_(haystack_bytes[walk_begin])) --walk_begin;
 
     // Each codepoint folds into an image held in registers, which the automaton steps through a
     // byte at a time; only a byte ending a folded rune can end a match.

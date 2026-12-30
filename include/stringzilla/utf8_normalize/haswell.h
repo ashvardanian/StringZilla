@@ -109,7 +109,7 @@ STRINGZILLA_OUTLINED sz_cptr_t sz_utf8_normalize_classify_haswell_(sz_cptr_t tex
         __m256i flagged_u8x32 = sz_utf8_normalize_lead_classify_shuffle_haswell_(bytes_u8x32, is_lead_u8x32, form_flag);
         if (_mm256_movemask_epi8(flagged_u8x32) == 0) { // 32 bytes inert for the form: skip, realign onto a boundary
             position += 32, previous_canonical_combining_class = 0;
-            while (position < end && (*position & 0xC0) == 0x80) ++position;
+            while (position < end && sz_utf8_is_continuation_(*position)) ++position;
             continue;
         }
         sz_cptr_t violation = sz_utf8_normalize_verify_block_(&position, position + 32, end, form_flag,
